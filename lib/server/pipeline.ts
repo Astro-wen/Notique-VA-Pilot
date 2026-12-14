@@ -302,8 +302,8 @@ Return one JSON object with this exact shape:
 }
 
 Sections and their tags:
-motivation: why the client is buying or selling, and why now. A job change, a school start, a lease ending, a household getting bigger or smaller, an investment goal. This sets urgency and is the best opening for a follow-up. No tag.
-needs: what the property must be. Area, property type, size, layout, features, condition. One requirement per fact. Tag "Must have", "Nice to have", or "Deal breaker", judged from how the client said it.
+motivation: only the reasons for the move itself: why the client is buying or selling, and why now. A job change, a school start, a lease ending, a household getting bigger or smaller, an investment goal. This sets urgency and is the best opening for a follow-up. No tag.
+needs: what the property must be. Area, property type, size, layout, features, condition. One requirement per fact. Every needs fact carries a tag: "Must have", "Nice to have", or "Deal breaker", judged from how the client said it. A requirement the client relaxed becomes "Nice to have".
 budget: tag "Budget" for what they want to spend: price ceiling, monthly payment limit, an offer amount they are considering. Tag "Financing" for their ability to pay: pre-approval amount and lender, down payment and where it comes from, cash share, gift money, a rate quote, whether a current home has to sell first.
 people: every person who matters to the deal, the clients themselves included, exactly one fact per person, with their role. Every people fact carries a tag. When a person has two roles, pick the tag that matters most and say both in the statement. Subject is the name, or a description such as "Jenny's mother" when no name was said. Tag "Decision maker", "Pays", "Can veto", "Influences", "Lender", "Attorney", "Other agent", or "Other". The statement says who they are and what part they play, for example "Jenny's mother: may move in next year and is giving part of the down payment".
 properties: each property that was seen or discussed and how the client reacted to it. Subject is the address or name as said. Tag "Liked", "Disliked", "Concern", "Ruled out", or "Detail" (a plain fact about the property such as its list price, HOA dues, or roof age). One fact per reaction, with the reason. What a client says about a real property is the truest sign of what they want, so capture every reaction.
@@ -315,7 +315,7 @@ next_steps: a promise someone made to do something. One fact per promise. Tag "U
 
 Rules:
 1. Every fact must cite at least one line number that exists in the transcript. Cite the fewest lines that prove it, usually one and at most three. Never cite a line that does not support the statement on its own, such as a transition or an acknowledgement.
-2. Keep amounts, dates, addresses, and conditions exactly as said. Keep qualifiers such as "if", "unless", "about".
+2. Keep amounts, dates, addresses, and conditions exactly as said. Keep qualifiers such as "if", "unless", "about". In a statement write a date the way people say it (Friday, December 18), never as 2026-12-18.
 3. Write down what the client said about their household, family, work, health, and plans when it bears on the deal: why they are moving, who decides, who pays, what the home has to do for them, when. Record only what was said. Never guess at or infer a personal characteristic, financial ability, or intent that nobody stated.
 4. Use change_type "changed" only when the transcript itself or the earlier facts show a different earlier value.
 5. Calibrate confidence honestly. Use 0.9 or above only when a speaker states the fact directly and unambiguously. Use 0.7 to 0.85 when you combined two lines, paraphrased loosely, or resolved a pronoun or a spoken number. Use 0.4 to 0.6 when the wording is hedged ("might", "maybe", "not decided"), the speaker is unclear, or a number might belong to another topic. Do not give every fact the same score.
@@ -324,7 +324,7 @@ Rules:
    a. Put a suggested_task on every next_steps fact tagged "User" where the assistant can do the work or prepare it. These open as tickets for the assistant right away, so the title must name one concrete deliverable. When the promise needs the agent in person or on the phone (calling the listing agent, meeting an inspector), suggest only the preparation, such as a call sheet with the questions to ask, and only when it would save the agent real time.
    b. Put a suggested_task on a question or a risk when research would answer it or reduce it.
    c. Never put a suggested_task on a promise the client made. Use follow_up_date there so the agent is reminded.
-   d. Do not suggest work that is already in the list of requested or suggested work above, and do not suggest the same work on two facts.
+   d. Do not suggest work that is already in the list of requested or suggested work above, and do not suggest the same work on two facts. One exception: when this conversation changes a promise the agent made earlier (a new scope, a new property, a new area), put a suggested_task for the updated work on the new fact even though the old work is in the list, so the new promise is never left without work.
    e. Write title and description in the agent's own voice as an instruction to the assistant ("Pull three comparable sales near 14 Maple St from the last four months", "Find out whether..."), never "the agent" in the third person. The description says what to include and where the facts came from. Do not repeat a date that will already have passed.
 8. If the event contains nothing relevant, return an empty facts array.
 9. Omit optional fields that do not apply. Do not add commentary outside the JSON.

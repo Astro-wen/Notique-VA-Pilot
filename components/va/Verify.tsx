@@ -1012,7 +1012,7 @@ export function Verify({ nav, eventId }: { nav: VaNav; eventId: string }) {
           </>
         }
       >
-        <p className="text-sm text-ink-2">The user will see the approved facts on {detail.project.client_name} right away.</p>
+        <p className="text-sm text-ink-2">The user already sees these notes on {detail.project.client_name}, marked Unverified. Submitting turns what you approved to Verified and removes what you declined.</p>
         {event.summary ? (
           <div className="mt-3 rounded-lg bg-page px-3 py-2 text-[13px] text-ink-2">
             <div className="font-medium text-ink">Timeline summary the user will see</div>
@@ -1022,11 +1022,11 @@ export function Verify({ nav, eventId }: { nav: VaNav; eventId: string }) {
         ) : null}
         <dl className="mt-4 divide-y divide-line rounded-lg border border-line text-sm">
           {[
-            ["Published as written", counts.approved],
-            ["Published with your edits", counts.edited],
-            ["Declined and discarded", counts.declined],
+            ["Verified as written", counts.approved],
+            ["Verified with your edits", counts.edited],
+            ["Declined and removed", counts.declined],
             ["Waiting for the user to confirm", counts.insufficient],
-            ["Requests suggested to the user", counts.tasks],
+            ["Notes that carry work for you", counts.tasks],
             ["Earlier items marked answered", event.settles?.length ?? 0],
           ].map(([label, value]) => (
             <div key={label as string} className="flex justify-between px-3 py-2">
