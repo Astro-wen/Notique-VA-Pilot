@@ -82,21 +82,59 @@ export interface TranscriptLine {
 }
 
 export type Section =
-  | "decisions"
-  | "budget"
+  | "motivation"
   | "needs"
-  | "questions"
+  | "budget"
+  | "people"
+  | "properties"
+  | "decisions"
+  | "timeline"
   | "risks"
+  | "questions"
   | "next_steps";
 
+/** Every section, in profile order. The keys needs and next_steps are older than their labels. */
 export const SECTIONS: { key: Section; label: string }[] = [
+  { key: "motivation", label: "Motivation" },
+  { key: "needs", label: "Criteria" },
+  { key: "budget", label: "Budget and financing" },
+  { key: "people", label: "People and roles" },
+  { key: "properties", label: "Properties and reactions" },
   { key: "decisions", label: "Decisions" },
-  { key: "budget", label: "Budget" },
-  { key: "needs", label: "Client needs" },
+  { key: "timeline", label: "Timeline" },
+  { key: "risks", label: "Risks" },
   { key: "questions", label: "Open questions" },
-  { key: "risks", label: "Concerns and risks" },
-  { key: "next_steps", label: "Next steps" },
+  { key: "next_steps", label: "Commitments" },
 ];
+export const SECTION_KEYS: Section[] = SECTIONS.map((s) => s.key);
+
+/** How the profile is shown: risks and open questions share one card. */
+export const PROFILE_GROUPS: { key: string; label: string; sections: Section[] }[] = [
+  { key: "motivation", label: "Motivation", sections: ["motivation"] },
+  { key: "needs", label: "Criteria", sections: ["needs"] },
+  { key: "budget", label: "Budget and financing", sections: ["budget"] },
+  { key: "people", label: "People and roles", sections: ["people"] },
+  { key: "properties", label: "Properties and reactions", sections: ["properties"] },
+  { key: "decisions", label: "Decisions", sections: ["decisions"] },
+  { key: "timeline", label: "Timeline", sections: ["timeline"] },
+  { key: "risks", label: "Risks and open questions", sections: ["risks", "questions"] },
+  { key: "next_steps", label: "Commitments", sections: ["next_steps"] },
+];
+
+/** The short labels an item can carry inside its section. Commitments are tagged by who owes them. */
+export const SECTION_TAGS: Partial<Record<Section, string[]>> = {
+  needs: ["Must have", "Nice to have", "Deal breaker"],
+  budget: ["Budget", "Financing"],
+  people: ["Decision maker", "Pays", "Can veto", "Influences", "Lender", "Attorney", "Other agent", "Other"],
+  properties: ["Liked", "Disliked", "Concern", "Ruled out", "Detail"],
+  timeline: ["Target", "Deadline"],
+  next_steps: ["User", "Client", "Other"],
+};
+
+/** Sections where an item can carry work for the assistant. */
+export const TASK_SECTIONS: Section[] = ["next_steps", "questions", "risks"];
+/** Sections whose items stay open until someone closes them. */
+export const OPEN_SECTIONS: Section[] = ["next_steps", "questions", "risks"];
 
 export type Verdict = "pending" | "approved" | "edited" | "declined" | "insufficient";
 
@@ -131,6 +169,14 @@ export interface Fact {
   follow_up_condition: string | null;
   evidence: Evidence[];
   suggested_task: SuggestedTask | null;
+  /** A short label inside the section, see SECTION_TAGS. */
+  tag?: string | null;
+  /** Who or what the item is about: a person, a property, or who made a commitment. */
+  subject?: string | null;
+  /** User view only: the AI wrote this and the assistant has not checked it yet. */
+  unverified?: boolean;
+  /** User view only: the AI itself was not confident about this note. */
+  unsure?: boolean;
   origin: "ai" | "va";
   resolved_at: string | null;
   verified_at: string | null;

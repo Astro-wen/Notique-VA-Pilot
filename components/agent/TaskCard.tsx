@@ -180,7 +180,7 @@ export function TaskCard({ taskId, vaName, tz, preview, startEditing, onClose, o
                   {left ? `, ${left.text.toLowerCase()}` : ""}
                 </span>
               ) : task.status === "received" ? (
-                <span className="text-[13px] text-ink-3">{vaName} will set a delivery time shortly.</span>
+                <span className="text-[13px] text-ink-3">{task.requested_via === "auto" ? "Opened from what you promised in a conversation. " : ""}{vaName} will set a delivery time shortly.</span>
               ) : null}
             </div>
             <h3 className="mt-2 text-lg font-semibold">{task.title}</h3>

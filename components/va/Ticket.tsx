@@ -214,7 +214,7 @@ export function Ticket({ nav, taskId, onChanged }: { nav: VaNav; taskId: string;
         <div className="flex flex-wrap items-center gap-2">
           <span className="font-mono text-xs text-ink-3">{taskNo(task.number)}</span>
           <Badge tone={STATUS_TONE[task.status]}>{TASK_STATUS_LABEL[task.status]}</Badge>
-          {task.requested_via && task.requested_via !== "in_app" ? <Badge>Requested by {CHANNEL_LABEL[task.requested_via]?.toLowerCase()}</Badge> : null}
+          {task.requested_via === "auto" ? <Badge tone="accent">Opened automatically from a conversation</Badge> : task.requested_via && task.requested_via !== "in_app" ? <Badge>Requested by {CHANNEL_LABEL[task.requested_via]?.toLowerCase()}</Badge> : null}
           {open || task.status === "suggested" ? (
             <Button size="sm" variant="ghost" className="ml-auto" onClick={() => setConfirm("cancel")}>
               Cancel ticket

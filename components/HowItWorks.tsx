@@ -32,9 +32,9 @@ const NODES: Node[] = [
   { stage: 0, lane: "user", title: "Add a conversation", lines: ["After meeting a client, the user", "uploads the recording, a text", "thread, or a typed note."] },
   { stage: 0, lane: "ai", title: "Draft the facts", lines: ["AI writes down what was said", "and pulls out the key facts,", "each linked to its quote."] },
   { stage: 1, lane: "va", title: "Check every fact", lines: ["The VA reads each fact next to", "its quote, fixes or removes", "what is wrong, then submits."] },
-  { stage: 2, lane: "user", title: "See what changed", lines: ["The user sees only the facts", "the VA checked, plus a few", "suggested follow-ups."] },
-  { stage: 3, lane: "user", title: "Ask for help", lines: ["The user taps Send on a", "suggestion, or writes what", "they need in their own words."] },
-  { stage: 3, lane: "ai", title: "Write a first draft", lines: ["AI drafts the work from the", "checked facts. Only the VA", "can see this draft."] },
+  { stage: 2, lane: "user", title: "See the profile", lines: ["The user sees the AI notes in", "minutes, marked Unverified", "until the VA has checked them."] },
+  { stage: 3, lane: "user", title: "Work starts", lines: ["What the user promised opens", "as a ticket on its own. They", "can cancel it or ask for more."] },
+  { stage: 3, lane: "ai", title: "Write a first draft", lines: ["AI drafts the work from the", "profile. Only the VA", "can see this draft."] },
   { stage: 4, lane: "va", title: "Do the work", lines: ["The VA says when it will be", "ready, finishes the draft,", "and delivers it."] },
   { stage: 4, lane: "user", title: "Answer a question", lines: ["If the VA gets stuck, they ask.", "The user replies in the", "same thread."] },
   { stage: 5, lane: "user", title: "Review and send", lines: ["The user reads it, sends it to", "the client, and says whether", "it was useful."] },
@@ -78,9 +78,9 @@ const STAGES: StageInfo[] = [
     name: "Capture",
     line: "A client conversation goes in.",
     user: "Adds a recording, a transcript, screenshots of a text thread, or a typed note, and picks the client.",
-    ai: "Transcribes audio with speakers and timestamps, then drafts facts in six sections. Every draft points at the exact lines it came from.",
+    ai: "Transcribes audio with speakers and timestamps, then writes the client profile in nine sections and the action items. Every note points at the exact lines it came from.",
     va: "Nothing yet. The VA can also add material the user sent by text or email.",
-    meet: "No hand-off. The user sees a notice that the conversation is being verified.",
+    meet: "Within minutes the user sees the AI notes, marked Unverified. What the user promised the client opens as a ticket for the VA on its own.",
     clicks: [{ who: "User", steps: "Tap Add conversation, choose what you are adding, pick the client, attach the file or paste the text, then tap Send." }],
     userHref: "/agent",
     vaHref: "/va?view=sources",
@@ -88,29 +88,29 @@ const STAGES: StageInfo[] = [
   {
     name: "Verify",
     line: "A person checks every AI draft against what was said.",
-    user: "Nothing. They wait for the result.",
+    user: "Nothing. They can already read the AI notes, marked Unverified.",
     ai: "Marks how sure it is about each draft. Drafts it is unsure about cannot be approved without editing.",
-    va: "Reads each draft next to its quote. Approves, edits, declines, or asks the user. Ticks four checks: consent, personal data, fair housing, right client. Submits.",
-    meet: "Submit is the hand-off. Due 9:00 AM the next business day in the user's time zone.",
+    va: "Reads each draft next to its quote. Approves, edits, declines, or asks the user. Ticks four checks: consent, personal data, said not guessed, right client. Submits.",
+    meet: "Submit turns Unverified into Verified. Due 9:00 AM the next business day in the user's time zone.",
     clicks: [{ who: "VA", steps: "Open Queue and click Verify. For each fact, choose Approve, Edit, Decline or Ask user. Tick the four checks, then click Submit." }],
     vaHref: "/va",
   },
   {
     name: "See",
-    line: "The user sees only what was checked.",
-    user: "Opens the client. Deal status shows decisions, budget, client needs, open questions, risks and next steps. Timeline shows what happened each day. Every line opens to its quote.",
-    ai: "Nothing. AI text that a VA has not checked never appears here.",
+    line: "The user sees the profile right away, and which parts are checked.",
+    user: "Opens the client. Deal status shows motivation, criteria, budget and financing, people, properties, decisions, timeline, risks and open questions, and commitments. Each note says Unverified or Verified. Timeline shows what happened each day. Every line opens to its quote.",
+    ai: "Its notes show here marked Unverified until the VA submits. Notes the VA throws out disappear.",
     va: "Can preview exactly what the user sees with User view.",
-    meet: "The facts and the suggested follow-ups arrive together. Anything that needs the user is listed first under Waiting on you.",
+    meet: "The profile and the action items arrive together, minutes after the upload. Anything that needs the user is listed first under Waiting on you.",
     clicks: [{ who: "User", steps: "Open the client and read Deal status. Tap the source under any line to see the exact quote." }],
     userHref: "/agent",
     vaHref: "/va?view=projects",
   },
   {
     name: "Ask",
-    line: "The user asks for follow-up work with one tap.",
-    user: "Taps Send on a suggested follow-up, edits it first, or writes a new request. Or just texts the VA.",
-    ai: "Writes a first draft of the deliverable from the verified facts and lists what still has to be looked up. Only the VA sees it.",
+    line: "Follow-up work starts on its own, or with one tap.",
+    user: "Does nothing for what they promised the client: those tickets are already open and can be cancelled. Taps Send on other suggestions, or writes a new request. Or just texts the VA.",
+    ai: "Opens a ticket for each thing the user promised the client, and writes a first draft of the deliverable with a list of what still has to be looked up. Only the VA sees the draft.",
     va: "Gets a ticket. If the user asked by text or email, the VA logs the ticket and attaches a screenshot as proof.",
     meet: "The request becomes a ticket. Same item, two names: Request for the user, Ticket for the VA.",
     clicks: [
@@ -458,7 +458,7 @@ export function HowItWorks({ role }: { role: "agent" | "va" | "admin" }) {
           <p className="mt-2 text-[13px] text-ink-2">{DAILY[daily].detail}</p>
         </div>
       ) : (
-        <p className="mt-3 text-[13px] text-ink-3">Read left to right. Solid boxes are live today. Dashed boxes are planned. Blue arrows are the moments the user and the VA hand work to each other. Nothing written by AI reaches the user until the VA has checked it.</p>
+        <p className="mt-3 text-[13px] text-ink-3">Read left to right. Solid boxes are live today. Dashed boxes are planned. Blue arrows are the moments the user and the VA hand work to each other. AI notes reach the user at once, marked Unverified, and the VA checks every one. Finished work always goes through the VA.</p>
       )}
       </div>
     </div>

@@ -1,5 +1,4 @@
 /* eslint-disable @typescript-eslint/no-explicit-any */
-import { fairHousingMessage, flaggedWord } from "../fairHousing";
 import { createHmac, randomBytes, randomUUID } from "node:crypto";
 import { after } from "next/server";
 import { BUCKET, db } from "./supabase";
@@ -48,7 +47,9 @@ import type {
   ContactPrefs,
   ReachChannel,
   TaskDraft,
+  SuggestedTask,
 } from "@/lib/types";
+import { SECTION_KEYS, SECTION_TAGS, TASK_SECTIONS } from "@/lib/types";
 
 export class RpcError extends Error {
   status: number;
@@ -206,12 +207,13 @@ async function systemMessage(taskId: string, body: string) {
   await db().from("task_messages").insert({ task_id: taskId, sender_role: "system", channel: "in_app", body });
 }
 
-function stripEvent(e: any, forAgent = false): EventRow {
+function stripEvent(e: any, forAgent = false, withUnverified = false): EventRow {
   const { raw_text: _r, stt_id: _s, source_path: _p, submitted_by: _b, created_by: _c, ...rest } = e;
   void _r; void _s; void _p; void _b; void _c;
   if (!forAgent) return rest as EventRow;
-  // Agents only get what a VA has verified. The AI summary and internal review data stay on the VA side.
-  return { ...rest, settles: [], summary: rest.status === "submitted" ? rest.summary : null, checks: {}, review_ms: 0, escalation_note: null, audio_path: null, speaker_map: {}, error: rest.status === "failed" ? rest.error : null } as EventRow;
+  // Internal review data stays on the VA side. The AI summary shows before verification only where the caller asks for it.
+  const showSummary = rest.status === "submitted" || (withUnverified && (rest.status === "ready" || rest.status === "in_review"));
+  return { ...rest, settles: [], summary: showSummary ? rest.summary : null, checks: {}, review_ms: 0, escalation_note: null, audio_path: null, speaker_map: {}, error: rest.status === "failed" ? rest.error : null } as EventRow;
 }
 
 /**
@@ -274,19 +276,20 @@ async function runExtraction(eventId: string) {
   const lines = await fetchLines(eventId);
   if (lines.length === 0) throw new PipelineError("No readable text was found in this upload.");
 
-  const submitted = q(await db().from("events").select("id").eq("project_id", project.id).eq("status", "submitted")) as { id: string }[];
+  // Earlier conversations count whether or not the VA has checked them yet, so a second upload does not repeat the first.
+  const earlier = q(await db().from("events").select("id").eq("project_id", project.id).in("status", ["submitted", "ready", "in_review"]).neq("id", eventId)) as { id: string }[];
   let prior: { id: string; section: string; statement: string }[] = [];
-  if (submitted.length) {
+  if (earlier.length) {
     prior = q(
       await db()
         .from("facts")
         .select("id,section,statement")
         .eq("project_id", project.id)
-        .in("event_id", submitted.map((e) => e.id))
-        .in("verdict", ["approved", "edited"])
+        .in("event_id", earlier.map((e) => e.id))
+        .in("verdict", ["approved", "edited", "pending"])
         .is("resolved_at", null)
         .order("created_at", { ascending: false })
-        .limit(60),
+        .limit(120),
     ) as any[];
   }
 
@@ -306,8 +309,10 @@ async function runExtraction(eventId: string) {
   // Another run may have finished while the model was working. Never overwrite facts a VA is already deciding on.
   const current = q(await db().from("events").select("status").eq("id", eventId).single()) as { status: string };
   if (current.status !== "extracting") return;
+  // A second read of the same conversation replaces the work the first read opened, unless someone already acted on it.
+  await db().from("tasks").delete().eq("origin_event_id", eventId).is("created_by", null).in("status", ["suggested", "received"]).is("eta", null);
   await db().from("facts").delete().eq("event_id", eventId).eq("origin", "ai");
-  const order: Section[] = ["decisions", "budget", "needs", "questions", "risks", "next_steps"];
+  const order: Section[] = SECTION_KEYS;
   const sorted = [...result.facts].sort((a, b) => order.indexOf(a.section) - order.indexOf(b.section) || a.lineIdx[0] - b.lineIdx[0]);
   const rows = sorted.map((f, position) => {
     const evidence: Evidence[] = f.lineIdx.map((i) => ({
@@ -331,22 +336,69 @@ async function runExtraction(eventId: string) {
       follow_up_condition: f.follow_up_condition,
       evidence,
       suggested_task: f.suggested_task,
+      tag: f.tag,
+      subject: f.subject,
       origin: "ai",
       position,
     };
   });
-  if (rows.length) q(await db().from("facts").insert(rows).select("id"));
+  const inserted = rows.length ? (q(await db().from("facts").insert(rows).select("id,section,tag,statement,suggested_task,position")) as ActionSource[]) : [];
 
-  await audit(null, "event.extract", "event", eventId, { model: lastModelUsed, facts: rows.length });
   const speakerMap = { ...(result.speakers ?? {}), ...(event.speaker_map ?? {}) };
-  q(
+  const ready = q(
     await db()
       .from("events")
       .update({ status: "ready", status_changed_at: new Date().toISOString(), summary: result.summary || null, speaker_map: speakerMap, error: null, ...(result.settles.length ? { settles: result.settles } : {}) })
       .eq("id", eventId)
       .eq("status", "extracting")
       .select("id"),
-  );
+  ) as { id: string }[];
+  // Action items open only once the notes are in place, so a ticket never points at a conversation that is not there.
+  const work = ready.length ? await openActionItems(event, [...inserted].sort((a, b) => a.position - b.position)) : { opened: 0, suggested: 0 };
+  await audit(null, "event.extract", "event", eventId, { model: lastModelUsed, facts: rows.length, tickets_opened: work.opened, suggested: work.suggested });
+}
+
+type ActionSource = { id: string; section: string; tag: string | null; statement: string; suggested_task: SuggestedTask | null; position: number };
+
+/** How many tickets one conversation may open on its own. Anything beyond that waits for one tap from the user. */
+const AUTO_TICKET_LIMIT = 6;
+
+/**
+ * Turns the AI's action items into work as soon as a conversation has been read, without waiting for verification.
+ * What the user promised their client opens as a ticket straight away, and the user can cancel it.
+ * Other ideas show as suggestions the user sends with one tap.
+ */
+async function openActionItems(event: any, facts: ActionSource[]): Promise<{ opened: number; suggested: number }> {
+  let opened = 0;
+  let suggested = 0;
+  for (const f of facts) {
+    const t = f.suggested_task;
+    if (!t?.title || !TASK_SECTIONS.includes(f.section as Section)) continue;
+    const auto = f.section === "next_steps" && f.tag === "User" && opened < AUTO_TICKET_LIMIT;
+    const ins = await db()
+      .from("tasks")
+      .insert({
+        project_id: event.project_id,
+        agent_id: event.agent_id,
+        title: t.title,
+        description: t.description || f.statement,
+        category: t.category || "Research",
+        est_minutes: t.est_minutes ?? null,
+        status: auto ? "received" : "suggested",
+        ...(auto ? { requested_via: "auto", assigned_at: new Date().toISOString() } : {}),
+        origin_fact_id: f.id,
+        origin_event_id: event.id,
+      })
+      .select("*")
+      .single();
+    if (ins.error || !ins.data) continue;
+    if (auto) {
+      opened += 1;
+      await systemMessage((ins.data as Task).id, `Opened automatically from "${event.title}", where this was promised to the client. It can be cancelled if it is not needed.`);
+      draftLater(ins.data as Task);
+    } else suggested += 1;
+  }
+  return { opened, suggested };
 }
 
 async function processText(eventId: string, text: string) {
@@ -834,10 +886,12 @@ async function writeDraft(task: Task, instructions: string | null): Promise<void
   if (claim.error) return;
   try {
     const project = q(await db().from("projects").select("*").eq("id", task.project_id).single()) as Project;
-    const submitted = q(await db().from("events").select("id").eq("project_id", project.id).eq("status", "submitted")) as { id: string }[];
-    const facts = submitted.length
-      ? (q(await db().from("facts").select("section,statement").eq("project_id", project.id).in("event_id", submitted.map((e) => e.id)).in("verdict", ["approved", "edited"]).is("resolved_at", null).limit(40)) as { section: string; statement: string }[])
+    const known = q(await db().from("events").select("id,status").eq("project_id", project.id).in("status", ["submitted", "ready", "in_review"])) as { id: string; status: string }[];
+    const checked = new Set(known.filter((e) => e.status === "submitted").map((e) => e.id));
+    const factRows = known.length
+      ? (q(await db().from("facts").select("section,statement,event_id,verdict").eq("project_id", project.id).in("event_id", known.map((e) => e.id)).in("verdict", ["approved", "edited", "pending"]).is("resolved_at", null).order("created_at", { ascending: false }).limit(80)) as { section: string; statement: string; event_id: string; verdict: string }[])
       : [];
+    const facts = factRows.map((f) => ({ section: f.section, statement: checked.has(f.event_id) ? f.statement : `${f.statement} (unverified)` }));
     const thread = q(await db().from("task_messages").select("sender_role,body").eq("task_id", task.id).neq("sender_role", "system").order("created_at")) as { sender_role: string; body: string }[];
     const out = await draftDeliverable({
       title: task.title,
@@ -933,7 +987,7 @@ async function buildCheckin(p: Profile, agentId: string): Promise<CheckinResult>
   return { items, message, last, history, doneToday, reach: { email: !!reach?.email, sms: !!reach?.sms, emailTo: reach?.emailTo ?? null, smsTo: reach?.smsTo ?? null } };
 }
 
-async function buildProject(project: Project, forAgent: boolean): Promise<ProjectDetail> {
+async function buildProject(project: Project, forAgent: boolean, withUnverified = false): Promise<ProjectDetail> {
   const agentRow = q(await db().from("profiles").select("id,name,timezone").eq("id", project.agent_id).single()) as any;
   const vaLink = q(await db().from("assignments").select("va_id").eq("agent_id", project.agent_id).limit(1)) as any[];
   const vaNames = await nameMap(vaLink.map((l) => l.va_id));
@@ -982,6 +1036,43 @@ async function buildProject(project: Project, forAgent: boolean): Promise<Projec
     userDeclined = forAgent ? [] : decorated.filter((f) => f.verdict === "declined" && f.confirmed_by_user);
   }
 
+  // AI notes from conversations the VA has not submitted yet. Shown to the user at once, marked unverified.
+  const unchecked = withUnverified ? allEvents.filter((e) => e.status === "ready" || e.status === "in_review") : [];
+  if (unchecked.length) {
+    const rows = q(
+      await db()
+        .from("facts")
+        .select("*")
+        .eq("project_id", project.id)
+        .in("event_id", unchecked.map((e) => e.id))
+        .in("verdict", ["pending", "approved", "edited"])
+        .is("resolved_at", null)
+        .order("position", { ascending: true }),
+    ) as any[];
+    const drafts: Fact[] = rows.map((r) => {
+      const ev = unchecked.find((e) => e.id === r.event_id);
+      const speakers = (ev?.speaker_map ?? {}) as Record<string, string>;
+      return {
+        ...r,
+        evidence: ((r.evidence ?? []) as Evidence[]).map((e) => ({ ...e, speaker: speakers[e.speaker] || e.speaker })),
+        // The VA's work in progress stays private: until submit every note reads as an unchecked AI note.
+        verdict: "pending",
+        verified_by: null,
+        verified_at: null,
+        verified_by_name: null,
+        confidence: null,
+        ai_statement: null,
+        unverified: true,
+        unsure: r.confidence !== null && Number(r.confidence) < 0.6,
+        event_title: ev?.title,
+        event_occurred_at: ev?.occurred_at,
+      } as Fact;
+    });
+    // A new note that updates an older one takes its place, so the user never reads two versions side by side.
+    const replaced = new Set(drafts.map((f) => f.supersedes_id).filter(Boolean));
+    facts = [...drafts.sort((a, b) => (b.event_occurred_at ?? "").localeCompare(a.event_occurred_at ?? "")), ...facts.filter((f) => !replaced.has(f.id))];
+  }
+
   const hidden = forAgent ? ["dismissed", "cancelled"] : ["dismissed"];
   const taskRows = (q(await db().from("tasks").select("*").eq("project_id", project.id).order("created_at", { ascending: false })) as Task[]).filter(
     (t) => !hidden.includes(t.status),
@@ -1008,7 +1099,7 @@ async function buildProject(project: Project, forAgent: boolean): Promise<Projec
     project,
     agent: agentRow,
     va: vaLink[0] ? { id: vaLink[0].va_id, name: vaNames[vaLink[0].va_id] ?? "Your assistant" } : null,
-    events: forAgent ? rawEvents.filter((e) => e.status === "submitted").map((e) => stripEvent(e, true)) : allEvents,
+    events: forAgent ? rawEvents.filter((e) => e.status === "submitted" || (withUnverified && (e.status === "ready" || e.status === "in_review"))).map((e) => stripEvent(e, true, withUnverified)) : allEvents,
     processingEvents: allEvents.filter((e) => e.status === "processing" || e.status === "extracting").length,
     facts,
     historyFacts,
@@ -1021,7 +1112,7 @@ async function buildProject(project: Project, forAgent: boolean): Promise<Projec
     pendingDue: allEvents.filter((e) => ["processing", "extracting", "ready", "in_review"].includes(e.status) && e.due_at).map((e) => e.due_at as string).sort().pop() ?? null,
     // What the user sent that is still being verified, so it shows on the timeline right away.
     pendingList: allEvents
-      .filter((e) => ["processing", "extracting", "ready", "in_review"].includes(e.status))
+      .filter((e) => (withUnverified ? ["processing", "extracting"] : ["processing", "extracting", "ready", "in_review"]).includes(e.status))
       .map((e) => ({ id: e.id, title: e.title, occurred_at: e.occurred_at, source: e.source, due_at: e.due_at ?? null })),
     lastVerified,
     watches: await projectWatches(project.id, forAgent),
@@ -1262,7 +1353,8 @@ export const handlers: Record<string, Handler> = {
   async getProject(ctx, args): Promise<ProjectDetail> {
     const p = me(ctx);
     const project = await loadProject(p, args.project_id);
-    return buildProject(project, p.role === "agent" || args.as_agent === true);
+    const asUser = p.role === "agent" || args.as_agent === true;
+    return buildProject(project, asUser, asUser);
   },
 
   /* ---------- uploads and files ---------- */
@@ -1662,13 +1754,18 @@ export const handlers: Record<string, Handler> = {
     if (!["pending", "approved", "edited", "declined", "insufficient"].includes(verdict)) throw new RpcError("Unknown verdict.");
     const patch: Record<string, unknown> = { verdict };
     if (typeof args.section === "string") {
-      if (!["decisions", "budget", "needs", "questions", "risks", "next_steps"].includes(args.section)) throw new RpcError("Choose a section.");
+      if (!SECTION_KEYS.includes(args.section)) throw new RpcError("Choose a section.");
       patch.section = args.section;
-      // A fact moved to another section no longer replaces the earlier fact it was matched with.
-      if (args.section !== fact.section) Object.assign(patch, { supersedes_id: null, change_type: "new", changed_from: null });
-      // A suggested task only makes sense on a question or a next step.
-      if (!["questions", "next_steps"].includes(args.section) && !("suggested_task" in args)) patch.suggested_task = null;
+      // A fact moved to another section no longer replaces the earlier fact it was matched with, and its old label no longer fits.
+      if (args.section !== fact.section) Object.assign(patch, { supersedes_id: null, change_type: "new", changed_from: null, ...("tag" in args ? {} : { tag: null }) });
+      // Work for the assistant only hangs on a commitment, a question or a risk.
+      if (!TASK_SECTIONS.includes(args.section) && !("suggested_task" in args)) patch.suggested_task = null;
     }
+    if ("tag" in args) {
+      const allowed = SECTION_TAGS[(patch.section ?? fact.section) as Section] ?? [];
+      patch.tag = typeof args.tag === "string" && allowed.includes(args.tag) ? args.tag : null;
+    }
+    if ("subject" in args) patch.subject = optStr(args.subject, 80);
     if (verdict === "approved" && fact.origin === "ai" && fact.confidence !== null && Number(fact.confidence) < 0.6) {
       throw new RpcError("Low confidence items cannot be approved as written. Edit the wording, decline it, or mark it insufficient.");
     }
@@ -1677,9 +1774,6 @@ export const handlers: Record<string, Handler> = {
     }
     if (verdict === "approved" && fact.origin === "ai" && fact.ai_statement) {
       patch.statement = fact.ai_statement;
-    }
-    if ((verdict === "approved" || verdict === "edited") && !!flaggedWord(String(patch.statement ?? fact.statement))) {
-      throw new RpcError(fairHousingMessage(String(patch.statement ?? fact.statement)));
     }
     if (verdict === "pending") {
       patch.statement = fact.origin === "ai" && fact.ai_statement ? fact.ai_statement : fact.statement;
@@ -1719,7 +1813,8 @@ export const handlers: Record<string, Handler> = {
     const event = await loadEvent(p, args.event_id);
     if (event.status === "submitted") throw new RpcError("This conversation was already submitted, so the screen now shows it as read only. Reopen it to make changes.");
     const section = str(args.section, "Section", 20) as Section;
-    if (!["decisions", "budget", "needs", "questions", "risks", "next_steps"].includes(section)) throw new RpcError("Choose a section.");
+    if (!SECTION_KEYS.includes(section)) throw new RpcError("Choose a section.");
+    const tag = typeof args.tag === "string" && (SECTION_TAGS[section] ?? []).includes(args.tag) ? args.tag : null;
     const lineIds: string[] = Array.isArray(args.line_ids) ? args.line_ids.slice(0, 4) : [];
     if (lineIds.length === 0) throw new RpcError("Select the transcript lines that support this fact first.");
     const lines = q(await db().from("transcript_lines").select("*").eq("event_id", event.id).in("id", lineIds).order("idx")) as any[];
@@ -1733,6 +1828,8 @@ export const handlers: Record<string, Handler> = {
           project_id: event.project_id,
           section,
           statement: str(args.statement, "Statement", 400),
+          tag,
+          subject: optStr(args.subject, 80),
           verdict: "approved",
           origin: "va",
           evidence,
@@ -1768,7 +1865,6 @@ export const handlers: Record<string, Handler> = {
       for (const key of ["consent", "pii", "fair_housing", "type_match"]) if (typeof args.checks[key] === "boolean") checks[key] = args.checks[key];
     }
     const missing = (["consent", "pii", "fair_housing", "type_match"] as const).filter((k) => !checks[k]);
-    if (event.summary && !!flaggedWord(event.summary)) throw new RpcError(`Reword the summary first. "${flaggedWord(event.summary)}" may describe a person rather than the property.`);
     if (missing.length) throw new RpcError("Confirm all four checks at the top of the page before submitting.");
     const precheck = q(await db().from("facts").select("verdict").eq("event_id", event.id)) as any[];
     const waiting = precheck.filter((f) => f.verdict === "pending").length;
@@ -1812,10 +1908,27 @@ export const handlers: Record<string, Handler> = {
         dismissed.push(...d.map((x) => x.id));
       }
 
-      const withTask = accepted.filter((f) => f.suggested_task && (f.section === "questions" || f.section === "next_steps"));
+      // Work the AI opened or suggested from a note the VA threw out, or took the task off, is withdrawn.
+      const who = p.name.split(" ")[0];
+      const withdrawn = [...facts.filter((f) => f.verdict === "declined").map((f) => f.id), ...accepted.filter((f) => !f.suggested_task).map((f) => f.id)];
+      if (withdrawn.length) {
+        const d = q(await db().from("tasks").update({ status: "dismissed" }).in("origin_fact_id", withdrawn).eq("status", "suggested").select("id")) as { id: string }[];
+        dismissed.push(...d.map((x) => x.id));
+        const c = q(await db().from("tasks").update({ status: "cancelled" }).in("origin_fact_id", withdrawn).eq("status", "received").eq("requested_via", "auto").is("eta", null).select("id")) as { id: string }[];
+        for (const t of c) await systemMessage(t.id, `${who} cancelled this while checking the conversation: it was not actually promised.`);
+      }
+
+      const withTask = accepted.filter((f) => f.suggested_task && TASK_SECTIONS.includes(f.section));
       if (withTask.length) {
-        const existing = q(await db().from("tasks").select("origin_fact_id").in("origin_fact_id", withTask.map((f) => f.id))) as any[];
+        const existing = q(await db().from("tasks").select("id,origin_fact_id,status,requested_via,eta,title,description").in("origin_fact_id", withTask.map((f) => f.id))) as any[];
         const have = new Set(existing.map((e) => e.origin_fact_id));
+        // The VA's wording wins over the AI's while nobody has started on the work.
+        for (const t of existing.filter((e) => e.status === "suggested" || (e.status === "received" && e.requested_via === "auto" && !e.eta))) {
+          const f = withTask.find((x) => x.id === t.origin_fact_id);
+          if (f && (f.suggested_task.title !== t.title || (f.suggested_task.description || f.statement) !== t.description)) {
+            await db().from("tasks").update({ title: f.suggested_task.title, description: f.suggested_task.description || f.statement, category: f.suggested_task.category || "Research" }).eq("id", t.id).eq("status", t.status);
+          }
+        }
         for (const f of withTask.filter((x) => !have.has(x.id))) {
           const ins = await db()
             .from("tasks")
@@ -1951,14 +2064,6 @@ export const handlers: Record<string, Handler> = {
     if (!["yes", "fix", "no"].includes(answer)) throw new RpcError("Unknown answer.");
     if (fact.verdict !== "insufficient" || fact.resolved_at) throw new RpcError(gone, 409);
     const statement = answer === "fix" ? str(args.statement, "Wording", 400) : (fact.statement as string);
-    const word = answer !== "no" ? flaggedWord(statement) : null;
-    if (word) {
-      throw new RpcError(
-        answer === "fix"
-          ? `"${word}" describes a person, not the property, so fair housing rules keep it out of your deal status. Write it as a property need, for example "needs four bedrooms".`
-          : `"${word}" describes a person, not the property, so fair housing rules keep it out of your deal status. Choose Fix it to write it as a property need, or Not true.`,
-      );
-    }
     const verdict = answer === "no" ? "declined" : statement !== fact.statement ? "edited" : "approved";
     const rows = q(
       await db().from("facts").update({ verdict, statement, verified_by: p.id, verified_at: now }).eq("id", fact.id).eq("verdict", "insufficient").is("resolved_at", null).select("id"),
@@ -1978,7 +2083,7 @@ export const handlers: Record<string, Handler> = {
           dismissed.push(...t.map((x) => x.id));
         }
       }
-      if (fact.suggested_task && (fact.section === "questions" || fact.section === "next_steps")) {
+      if (fact.suggested_task && TASK_SECTIONS.includes(fact.section)) {
         const have = q(await db().from("tasks").select("id").eq("origin_fact_id", fact.id).limit(1)) as any[];
         if (have.length === 0) {
           const ins = await db()

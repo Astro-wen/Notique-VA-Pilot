@@ -2,9 +2,8 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { ArrowLeft, Check, CircleHelp, Flag, Pencil, Plus, Quote, RotateCcw, Search, Timer, Trash2, X } from "lucide-react";
 import { rpc } from "@/lib/client/api";
-import { fairHousingMessage, flaggedWord } from "@/lib/fairHousing";
 import { SOURCE_LABEL, clock, dateTime, plainDate, remaining, followUpText } from "@/lib/client/format";
-import { SECTIONS, TASK_CATEGORIES, type EventChecks, type EventDetail, type Fact, type Section, type SuggestedTask, type Verdict } from "@/lib/types";
+import { SECTIONS, SECTION_TAGS, TASK_SECTIONS, TASK_CATEGORIES, type EventChecks, type EventDetail, type Fact, type Section, type SuggestedTask, type Verdict } from "@/lib/types";
 import { Badge, Button, ErrorNote, Field, IconButton, Input, Kbd, Modal, Select, Spinner, Textarea, composing, cx, isTyping, useBackGuard, useToast } from "../ui";
 import type { VaNav } from "./Console";
 import { Coach, TOURS } from "../Coach";
@@ -12,7 +11,7 @@ import { Coach, TOURS } from "../Coach";
 const CHECKS: { key: keyof EventChecks; label: string; help: string }[] = [
   { key: "consent", label: "Consent heard", help: "Everyone was told they are being recorded. Notes and texts need no consent." },
   { key: "pii", label: "Personal data masked", help: "No SSN, bank or card numbers in anything you approved." },
-  { key: "fair_housing", label: "Fair housing safe", help: "Nothing you approved, summary included, mentions race, religion, family, age, disability or military service." },
+  { key: "fair_housing", label: "Said, not guessed", help: "Anything personal you approved (family, health, money, plans) was said in the conversation, not assumed." },
   { key: "type_match", label: "Matches the project", help: "This conversation is about this client." },
 ];
 
@@ -31,6 +30,8 @@ function confidenceLabel(c: number | null): { text: string; tone: "ok" | "warn" 
 
 interface Draft {
   section: Section;
+  tag: string;
+  subject: string;
   statement: string;
   follow_up_date: string;
   follow_up_condition: string;
@@ -41,6 +42,8 @@ interface Draft {
 function toDraft(f: Fact): Draft {
   return {
     section: f.section,
+    tag: f.tag ?? "",
+    subject: f.subject ?? "",
     statement: f.statement,
     follow_up_date: f.follow_up_date ?? "",
     follow_up_condition: f.follow_up_condition ?? "",
@@ -49,7 +52,8 @@ function toDraft(f: Fact): Draft {
   };
 }
 
-const OPEN_LABEL: Record<string, string> = { questions: "Open question", risks: "Concern", next_steps: "Next step" };
+const OPEN_LABEL: Record<string, string> = { questions: "Open question", risks: "Risk", next_steps: "Commitment" };
+const SUBJECT_LABEL: Partial<Record<Section, string>> = { people: "Person", properties: "Property", next_steps: "Who promised" };
 
 /**
  * Earlier open questions, concerns and next steps for this client. The VA ticks the ones this
@@ -251,10 +255,6 @@ export function Verify({ nav, eventId }: { nav: VaNav; eventId: string }) {
 
   async function decide(fact: Fact, verdict: Verdict, extra: Record<string, unknown> = {}): Promise<boolean> {
     if (readOnly) return false;
-    if ((verdict === "approved" || verdict === "edited") && !!flaggedWord(typeof extra.statement === "string" ? extra.statement : fact.statement)) {
-      toast(fairHousingMessage(typeof extra.statement === "string" ? extra.statement : fact.statement), { tone: "error" });
-      return false;
-    }
     if (verdict === "approved" && fact.origin === "ai" && fact.confidence !== null && fact.confidence < 0.6) {
       toast("The AI is not sure about this one. Press E to check the quote and fix the wording, D to decline, or I to ask the user.", { tone: "error" });
       return false;
@@ -291,15 +291,16 @@ export function Verify({ nav, eventId }: { nav: VaNav; eventId: string }) {
   async function saveEdit(fact: Fact) {
     if (!draft) return;
     if (!draft.statement.trim()) return toast("The statement cannot be empty.", { tone: "error" });
-    const canTask = draft.section === "questions" || draft.section === "next_steps";
-    if (canTask && draft.withTask && !draft.task.title.trim()) return toast("Give the suggested request a title, or untick it.", { tone: "error" });
-    if (!!flaggedWord(draft.statement)) return toast(fairHousingMessage(draft.statement), { tone: "error" });
+    const canTask = TASK_SECTIONS.includes(draft.section);
+    if (canTask && draft.withTask && !draft.task.title.trim()) return toast("Give the request a title, or untick it.", { tone: "error" });
     const unchanged = draft.statement.trim() === (fact.ai_statement ?? fact.statement).trim();
     const kept = draft;
     setEditId(null);
     const ok = await decide(fact, unchanged && fact.origin === "ai" && (fact.confidence ?? 1) >= 0.6 ? "approved" : "edited", {
       ...(draft.section !== fact.section ? { section: draft.section } : {}),
       statement: draft.statement.trim(),
+      tag: (SECTION_TAGS[draft.section] ?? []).includes(draft.tag) ? draft.tag : null,
+      subject: SUBJECT_LABEL[draft.section] ? draft.subject.trim() || null : null,
       follow_up_date: draft.follow_up_date || null,
       follow_up_condition: draft.follow_up_condition || null,
       suggested_task: canTask && draft.withTask ? draft.task : null,
@@ -509,7 +510,7 @@ export function Verify({ nav, eventId }: { nav: VaNav; eventId: string }) {
     edited: facts.filter((f) => f.verdict === "edited").length,
     declined: facts.filter((f) => f.verdict === "declined").length,
     insufficient: facts.filter((f) => f.verdict === "insufficient").length,
-    tasks: facts.filter((f) => (f.verdict === "approved" || f.verdict === "edited") && f.suggested_task && (f.section === "questions" || f.section === "next_steps")).length,
+    tasks: facts.filter((f) => (f.verdict === "approved" || f.verdict === "edited") && f.suggested_task && TASK_SECTIONS.includes(f.section)).length,
   };
 
   return (
@@ -753,8 +754,7 @@ export function Verify({ nav, eventId }: { nav: VaNav; eventId: string }) {
               ) : (
                 <p className="mt-1 text-[13px] text-ink-2">{event.summary || "No summary yet. Add one or two sentences on what happened."}</p>
               )}
-              {event.summary && !!flaggedWord(event.summary) && summaryDraft === null ? <p className="mt-1 text-xs font-medium text-bad">&quot;{flaggedWord(event.summary)}&quot; may describe a person rather than the property. Reword the summary before you submit.</p> : null}
-              {!readOnly ? <p className="mt-1 text-xs text-ink-3">The user sees this on their timeline once you submit. Fix anything that is wrong.</p> : null}
+              {!readOnly ? <p className="mt-1 text-xs text-ink-3">The user already sees this, marked Unverified. Fix anything that is wrong.</p> : null}
             </div>
             {facts.length === 0 ? (
               <div className="rounded-xl border border-dashed border-line-strong bg-white p-6 text-center">
@@ -775,7 +775,7 @@ export function Verify({ nav, eventId }: { nav: VaNav; eventId: string }) {
                       const focused = f.id === focusId;
                       const conf = f.origin === "ai" ? confidenceLabel(f.confidence) : null;
                       const editing = editId === f.id && draft;
-                      const canTask = (editing && draft ? draft.section : f.section) === "questions" || (editing && draft ? draft.section : f.section) === "next_steps";
+                      const canTask = TASK_SECTIONS.includes(editing && draft ? draft.section : f.section);
                       const done = f.verdict !== "pending";
                       return (
                         <div
@@ -790,17 +790,14 @@ export function Verify({ nav, eventId }: { nav: VaNav; eventId: string }) {
                             {f.origin === "va" ? <Badge tone="dark">Added by you</Badge> : f.change_type === "changed" ? <Badge tone="warn" className="!whitespace-normal">Changed{f.changed_from ? ` from ${f.changed_from}` : ""}</Badge> : <Badge>New</Badge>}
                             {conf ? <Badge tone={conf.tone}>{conf.text}</Badge> : null}
                             {done ? <Badge tone={VERDICT_TONE[f.verdict]}>{VERDICT_LABEL[f.verdict]}</Badge> : null}
-                            {f.verdict !== "declined" && !!flaggedWord(f.statement) ? (
-                              <span title="This wording may describe a protected characteristic such as family status, age, religion, disability, or military status. Rewrite it as a property requirement, or decline it.">
-                                <Badge tone="bad">Fair housing: &quot;{flaggedWord(f.statement)}&quot;, reword or decline</Badge>
-                              </span>
-                            ) : null}
+{f.section === "next_steps" && f.tag ? <Badge tone={f.tag === "User" ? "accent" : "neutral"}>{f.tag === "User" ? `${f.subject || nav.agent.name.split(" ")[0]} promised` : `${f.subject || f.tag} promised`}</Badge> : f.tag ? <Badge>{f.tag}</Badge> : null}
+                            {f.subject && f.section !== "next_steps" ? <Badge>{f.subject}</Badge> : null}
                           </div>
 
                           {editing ? (
                             <div className="mt-2.5 space-y-3">
                               <Field label="Section" hint="Move it if it was filed in the wrong place. Something the user still has to ask the client belongs in Open questions.">
-                                <Select value={draft.section} onChange={(e) => setDraft({ ...draft, section: e.target.value as Section })}>
+                                <Select value={draft.section} onChange={(e) => setDraft({ ...draft, section: e.target.value as Section, tag: "" })}>
                                   {SECTIONS.map((sec) => (
                                     <option key={sec.key} value={sec.key}>
                                       {sec.label}
@@ -808,6 +805,27 @@ export function Verify({ nav, eventId }: { nav: VaNav; eventId: string }) {
                                   ))}
                                 </Select>
                               </Field>
+                              {SECTION_TAGS[draft.section] || SUBJECT_LABEL[draft.section] ? (
+                                <div className="grid gap-3 sm:grid-cols-2">
+                                  {SECTION_TAGS[draft.section] ? (
+                                    <Field label={draft.section === "next_steps" ? "Promised by" : "Label"}>
+                                      <Select value={draft.tag} onChange={(e) => setDraft({ ...draft, tag: e.target.value })}>
+                                        <option value="">None</option>
+                                        {(SECTION_TAGS[draft.section] ?? []).map((t) => (
+                                          <option key={t} value={t}>
+                                            {draft.section === "next_steps" && t === "User" ? `${nav.agent.name.split(" ")[0]} (the user)` : t}
+                                          </option>
+                                        ))}
+                                      </Select>
+                                    </Field>
+                                  ) : null}
+                                  {SUBJECT_LABEL[draft.section] ? (
+                                    <Field label={SUBJECT_LABEL[draft.section] ?? ""}>
+                                      <Input maxLength={80} value={draft.subject} onChange={(e) => setDraft({ ...draft, subject: e.target.value })} />
+                                    </Field>
+                                  ) : null}
+                                </div>
+                              ) : null}
                               <Textarea autoFocus rows={2} maxLength={400} aria-label="Statement" value={draft.statement} onChange={(e) => setDraft({ ...draft, statement: e.target.value })} onKeyDown={(e) => e.key === "Enter" && !composing(e) && (e.metaKey || e.ctrlKey) && saveEdit(f)} />
                               {draft.statement.length > 340 ? <p className="text-xs text-ink-3">{400 - draft.statement.length} characters left. Keep it to one sentence.</p> : null}
                               <div className="grid gap-3 sm:grid-cols-2">
@@ -822,9 +840,9 @@ export function Verify({ nav, eventId }: { nav: VaNav; eventId: string }) {
                                 <div className="rounded-lg bg-page p-3">
                                   <label className="flex items-center gap-2 text-[13px] font-medium">
                                     <input type="checkbox" className="h-4 w-4 accent-[#0d0d0d]" checked={draft.withTask} onChange={(e) => setDraft({ ...draft, withTask: e.target.checked })} />
-                                    Suggest a request to the user
+                                    Open work for the assistant from this
                                   </label>
-                                  <p className="mt-1 text-xs text-ink-3">If {nav.agent.name.split(" ")[0]} already asked you for this by text or email, untick it and use Log a request on Tickets instead, so it is not suggested twice.</p>
+                                  <p className="mt-1 text-xs text-ink-3">What {nav.agent.name.split(" ")[0]} promised the client opens as a ticket on its own. Other items show to {nav.agent.name.split(" ")[0]} as a suggestion. Untick this if the work is not needed or was already asked for another way.</p>
                                   {draft.withTask ? (
                                     <div className="mt-2 space-y-2">
                                       <Input aria-label="Task title" placeholder="Compare HOA fees for the three shortlisted condos" value={draft.task.title} onChange={(e) => setDraft({ ...draft, task: { ...draft.task, title: e.target.value } })} />
@@ -893,7 +911,7 @@ export function Verify({ nav, eventId }: { nav: VaNav; eventId: string }) {
                                   </div>
                                 ) : (
                                   <div className="mt-3 flex flex-wrap gap-2">
-                                    {(f.origin === "ai" && f.confidence !== null && f.confidence < 0.6) || !!flaggedWord(f.statement) ? (
+                                    {f.origin === "ai" && f.confidence !== null && f.confidence < 0.6 ? (
                                       <Button size="sm" variant="primary" icon={<Pencil className="h-3.5 w-3.5" />} onClick={() => startEdit(f)} title="The AI is not sure about this one. Read the quote, fix the wording, then save to approve it.">
                                         Edit and approve {focused ? <Kbd>E</Kbd> : null}
                                       </Button>
@@ -961,10 +979,6 @@ export function Verify({ nav, eventId }: { nav: VaNav; eventId: string }) {
                 onClick={() => {
                   if (editId || summaryDraft !== null || adding) {
                     toast("You have an edit open. Save or cancel it before you submit.", { tone: "error" });
-                    return;
-                  }
-                  if (event.summary && !!flaggedWord(event.summary)) {
-                    toast(`Reword the summary first. "${flaggedWord(event.summary)}" may describe a person rather than the property.`, { tone: "error" });
                     return;
                   }
                   if (!checksDone) {

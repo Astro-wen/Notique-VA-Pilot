@@ -214,7 +214,7 @@ function AgentApp() {
                   {p.to_review ? <Badge tone="ok">{p.to_review} ready to review</Badge> : null}
                   {p.suggested ? <Badge tone="accent">{p.suggested} {p.suggested === 1 ? "suggestion" : "suggestions"}</Badge> : null}
                   {p.failed_events ? <Badge tone="bad">Could not read {p.failed_events === 1 ? "an upload" : `${p.failed_events} uploads`}</Badge> : null}
-                  {p.pending_events ? <Badge tone={isPast(p.verify_due) ? "warn" : "neutral"}>{isPast(p.verify_due) ? "Being verified, running late" : `Being verified${p.verify_due ? `, ready by ${dateTime(p.verify_due, me?.profile.timezone)}` : ""}`}</Badge> : null}
+                  {p.pending_events ? <Badge tone={isPast(p.verify_due) ? "warn" : "neutral"}>{isPast(p.verify_due) ? "Check running late" : `Being checked${p.verify_due ? `, by ${dateTime(p.verify_due, me?.profile.timezone)}` : ""}`}</Badge> : null}
                   {p.in_progress ? <Badge>{p.in_progress} with {me?.assistant?.split(" ")[0] ?? "your assistant"}</Badge> : null}
                 </button>
               ))}
@@ -255,7 +255,7 @@ function AgentApp() {
         }}
         onCreated={(e) => {
           reload(true);
-          toast(e.status === "failed" ? `We could not process it: ${e.error}` : "Received. It shows on the Timeline as being verified, with facts by 9:00 AM the next business day.", e.status === "failed" ? { tone: "error" } : undefined);
+          toast(e.status === "failed" ? `We could not process it: ${e.error}` : "Received. The notes and action items show here in a few minutes, and your assistant checks them by 9:00 AM the next business day.", e.status === "failed" ? { tone: "error" } : undefined);
           router.push(`/agent?project=${e.project_id}`);
         }}
       />

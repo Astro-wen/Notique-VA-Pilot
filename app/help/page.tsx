@@ -9,8 +9,8 @@ type HelpRole = "va" | "agent" | "admin";
 const STEPS: Record<HelpRole, { title: string; body: string }[]> = {
   agent: [
     { title: "Add a conversation", body: "After a meeting, tap Add conversation and add the recording, a transcript, screenshots of a text thread, or a written note. Choose the client it belongs to." },
-    { title: "Your assistant verifies it", body: "A person checks every fact against what was actually said. Results show under Deal status by 9:00 AM the next business day. Until then you see a notice that it is being verified." },
-    { title: "Read what changed", body: "Deal status lists decisions, budget, client needs, open questions, risks and next steps. Tap the source under any line to read the exact quote. Anything that needs you is at the top under Waiting on you." },
+    { title: "See the notes in minutes", body: "AI writes the client profile and the action items within a few minutes, marked Unverified. Your assistant then checks every note against what was actually said, by 9:00 AM the next business day, and the mark changes to Verified. Notes that were wrong disappear." },
+    { title: "Read what changed", body: "Deal status lists motivation, criteria, budget and financing, people, properties, decisions, timeline, risks and open questions, and commitments. Tap the source under any line to read the exact quote. Anything that needs you is at the top under Waiting on you." },
     { title: "Send the follow-up work", body: "The Requests tab suggests work after each conversation. Tap Send on the ones you want, edit them first, or write your own with Submit a request." },
     { title: "Review and send it yourself", body: "When something is delivered, open it, send it to your client yourself, and say whether you used it. Ask for changes sends it back. Your assistant never contacts your clients." },
   ],
@@ -35,7 +35,10 @@ const FAQ: Record<HelpRole, [string, string][]> = {
   va: [
     ["What is the difference between Decline and Ask user?", "Decline means the AI got it wrong, so the item is thrown away. Ask user means it might be true but the transcript does not prove it. The user sees those under Can you confirm? and answers Yes, Fix it or Not true. Until then they stay under Waiting for the user to confirm on the project and are not in the deal status. If you find out the answer first, mark it resolved."],
     ["What happens to an item I never decide on?", "Nothing is deleted, but you cannot submit while any item is still To decide, so the user sees none of that conversation until you finish and submit."],
-    ["Why is there no Approve button on some items?", "Two reasons. The AI was not sure about the item, or the wording describes a person instead of the property (family, age, religion, disability, military service). Use Edit and approve: read the quote, rewrite it as a property requirement such as \"needs four bedrooms\", and save. Decline it if it has no property meaning."],
+    ["Why is there no Approve button on some items?", "The AI was not sure about the item. Read the quote, tap Edit and approve, fix the wording so it says exactly what was said, and save."],
+    ["What does the user see before I submit?", "Everything the AI wrote, marked Unverified, within minutes of the upload. When you submit, what you approved or edited turns to Verified, and what you declined disappears from their screen. So fix or decline wrong notes first."],
+    ["Why is there already a ticket for a conversation I have not verified?", "When the user promises the client something, a ticket opens on its own so the work can start. If you decline that note while verifying, a ticket nobody has started is cancelled for you. The user can also cancel it."],
+    ["Can I approve personal details such as family or health?", "Yes, when the client said it and it bears on the deal: why they are moving, who decides, who pays, what the home has to do for them. Never approve a guess. That is the Said, not guessed check."],
     ["The recording has no consent notice. What now?", "Do not submit. Choose Escalate and pick No recording consent heard. Nothing from the conversation reaches the user."],
     ["The user answered me by text instead of in the app.", "Open the ticket, switch the message box to Log what they said, pick the channel, and paste what they said. The ticket leaves Waiting on user on its own."],
     ["The user asked for something by text, email or phone.", "Open Tickets and click Log a request from the user. Choose the client, describe what they asked, pick how they asked, and attach a screenshot if you have one. It is tracked like any other request and the deadline counts."],
@@ -45,7 +48,8 @@ const FAQ: Record<HelpRole, [string, string][]> = {
   ],
   agent: [
     ["What can I add?", "A meeting or call recording, a transcript file, screenshots of a text thread, or a note you type after a meeting. You can also store reference files such as a showing schedule. Those are kept for your assistant and not turned into facts."],
-    ["When will I see results?", "By 9:00 AM the next business day in your time zone. Deal status shows a notice while a conversation is being verified."],
+    ["When will I see results?", "The AI notes show within a few minutes, marked Unverified. Your assistant checks them by 9:00 AM the next business day in your time zone, and they then read Verified."],
+    ["Why is there a request I did not send?", "When you promise your client something in a conversation, such as sending comparable sales, a request opens for your assistant on its own so the work starts at once. You find these under Requests, Opened from your conversations. Cancel any you do not need."],
     ["What does Verified mean?", "Your assistant checked that line against the recording or text. Tap the source under it to read the exact quote."],
     ["What is Can you confirm?", "Things your assistant could not tell for sure from the conversation. Tap Yes, correct, Fix it to change the wording, or Not true. Your answer goes into Deal status, and your assistant sees it."],
     ["Does my assistant contact my clients?", "Never. They only prepare research and drafts for you. Review every delivery before you send anything."],

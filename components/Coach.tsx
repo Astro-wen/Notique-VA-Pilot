@@ -292,7 +292,7 @@ export const TOURS = {
   ],
   vaVerify: [
     { title: "Checking a conversation", body: "The transcript is on the left, the AI's drafts are on the right. Your job: decide on every draft, then submit." },
-    { target: "fact", title: "One draft at a time", body: "Read the quote under it. Approve if it matches. Edit to fix the wording or move it to another section. Decline if the AI got it wrong. Ask user if the transcript does not settle it. Keys A, E, D, I do the same. Some drafts carry a suggested request: approving sends that suggestion to the user. No Approve button means the AI was unsure or the wording describes a person instead of the property: use Edit and approve." },
+    { target: "fact", title: "One draft at a time", body: "Read the quote under it. Approve if it matches. Edit to fix the wording or move it to another section. Decline if the AI got it wrong. Ask user if the transcript does not settle it. Keys A, E, D, I do the same. Some drafts carry work for you: what the user promised the client already opened as a ticket, and declining the draft cancels it. No Approve button means the AI was unsure: use Edit and approve." },
     { target: "transcript", title: "Click a quote to jump here", body: "The matching line flashes in the transcript. With a recording, the audio jumps to that moment." },
     { target: "add-fact", title: "The AI missed something?", body: "Click the transcript lines that prove it (they turn blue), then click Add fact and write it yourself." },
     { target: "settles", title: "Did this settle anything from before?", body: "Below the drafts is the client's list of earlier open questions, concerns and next steps. Tick the ones this conversation answered. The AI pre-ticks its guesses. On submit they disappear from the user's deal profile." },
@@ -317,10 +317,10 @@ export const TOURS = {
     { target: "user-menu", title: "Help lives here", body: "Replay this tour or open Help any time." },
   ],
   agentProject: [
-    { target: "waiting", title: "Start here", body: "Anything that needs you is listed at the top: deliveries to review, questions from your assistant, and suggested follow-ups." },
-    { target: "tab-status", title: "Deal status", body: "Facts your assistant checked against the recording: decisions, budget, client needs, open questions, risks. Tap a source to read the exact quote." },
+    { target: "waiting", title: "Start here", body: "Anything that needs you is listed at the top: deliveries to review, questions from your assistant, requests that opened on their own, and suggested follow-ups." },
+    { target: "tab-status", title: "Deal status", body: "Your client profile: why they are moving, what they need, budget, who decides, how they reacted to each home, and what was promised. New notes show in minutes marked Unverified, then Verified once your assistant has checked them. Tap a source to read the exact quote." },
     { target: "tab-timeline", title: "Timeline", body: "Each conversation by day, with a short summary of what happened." },
-    { target: "tab-tasks", title: "Requests", body: "Suggested follow-up work appears here. Send what you want done, edit it first, or write your own. When something is delivered, open it and say if you used it. Your assistant never contacts your clients." },
+    { target: "tab-tasks", title: "Requests", body: "What you promised your client opens here on its own, and you can cancel it. Other suggested work waits for you: send what you want done, edit it first, or write your own. When something is delivered, open it and say if you used it. Your assistant never contacts your clients." },
     { target: "tab-files", title: "Files", body: "Every file in one place: what your assistant delivered, labeled with its request, plus documents you shared." },
     { target: "add-conversation", title: "After every meeting", body: "Add the recording or your notes here. Checked results arrive by 9:00 AM the next business day." },
   ],

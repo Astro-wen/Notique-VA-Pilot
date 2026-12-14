@@ -3,7 +3,7 @@ import { useEffect, useState } from "react";
 import { BadgeCheck, ChevronRight, Clock, FileText, Plus, Radar, Sparkles } from "lucide-react";
 import { rpc } from "@/lib/client/api";
 import { SOURCE_LABEL, dateOnly, dateTime, isPast, projectLine } from "@/lib/client/format";
-import { SECTIONS, type EventRow, type Fact, type ProjectDetail, type Task } from "@/lib/types";
+import { PROFILE_GROUPS, type EventRow, type Fact, type ProjectDetail, type Task } from "@/lib/types";
 import { AddEventDialog } from "../AddEventDialog";
 import { DealFacts, FactRow } from "../DealFacts";
 import { ConfirmItems } from "./ConfirmItems";
@@ -81,7 +81,9 @@ export function AgentProject({ projectId, preview, onBack, openRequest }: { proj
   const tz = data.agent.timezone;
   const vaName = data.va?.name.split(" ")[0] ?? "your assistant";
   const suggested = data.tasks.filter((t) => t.status === "suggested");
-  const active = data.tasks.filter((t) => ["received", "in_progress", "waiting"].includes(t.status));
+  // Opened from what the user promised in a conversation, and not started yet: the user can still call it off in one tap.
+  const autoOpened = data.tasks.filter((t) => t.status === "received" && t.requested_via === "auto");
+  const active = data.tasks.filter((t) => ["received", "in_progress", "waiting"].includes(t.status) && !autoOpened.includes(t));
   const delivered = data.tasks.filter((t) => t.status === "delivered");
   const needsAnswer = active.filter((t) => t.status === "waiting").length;
   const unreviewed = delivered.filter((t) => !t.agent_feedback).length;
@@ -112,6 +114,7 @@ export function AgentProject({ projectId, preview, onBack, openRequest }: { proj
   if (toConfirm.length) attention.push({ text: `${toConfirm.length === 1 ? "1 item" : `${toConfirm.length} items`} for you to confirm`, action: "Confirm", go: () => document.getElementById("to-confirm")?.scrollIntoView({ behavior: "smooth", block: "start" }), primary: true });
   if (waiting.length) attention.push({ text: `${vaName} has ${waiting.length === 1 ? "a question" : `${waiting.length} questions`} for you`, action: "Answer", go: firstOf(waiting), primary: !toConfirm.length });
   if (toReview.length) attention.push({ text: `${toReview.length} finished ${toReview.length === 1 ? "request is" : "requests are"} ready to review`, action: "Review", go: firstOf(toReview), primary: !waiting.length && !toConfirm.length });
+  if (autoOpened.length) attention.push({ text: `${autoOpened.length === 1 ? "1 request was" : `${autoOpened.length} requests were`} opened for ${vaName} from what you promised. Cancel any you do not need`, action: "Review", go: () => setTab("tasks") });
   if (suggested.length) attention.push({ text: `${suggested.length} suggested ${suggested.length === 1 ? "follow-up" : "follow-ups"} from your conversations`, action: "See suggestions", go: () => setTab("tasks") });
 
   const byDay = new Map<string, EventRow[]>();
@@ -180,22 +183,41 @@ export function AgentProject({ projectId, preview, onBack, openRequest }: { proj
 
       {tab === "status" ? (
         <div className="mt-4 space-y-4">
-          {data.pendingEvents ? (
-            <div className="flex items-start gap-2 rounded-xl bg-accent-soft px-3.5 py-2.5 text-[13px] text-[#2f55cc]">
-              <Clock className="mt-0.5 h-4 w-4 shrink-0" />
-              <span>
-                {data.pendingEvents} new {data.pendingEvents === 1 ? "conversation is" : "conversations are"} being verified{data.va ? ` by ${vaName}` : ""}. {isPast(data.pendingDue) ? `It was due ${dateTime(data.pendingDue, tz, true)} and is running late.` : data.pendingDue ? `Ready by ${dateTime(data.pendingDue, tz, true)}.` : "Expect an update by 9:00 AM the next business day."}
-                {data.lastVerified && data.facts.length ? ` What you see below is from earlier conversations, last verified ${dateTime(data.lastVerified.at, tz)}.` : ""}
-              </span>
-            </div>
-          ) : data.lastVerified ? (
-            <div className="flex items-center gap-2 rounded-xl bg-ok-soft px-3.5 py-2.5 text-[13px] text-ok">
-              <BadgeCheck className="h-4 w-4 shrink-0" />
-              <span>
-                Up to date. Everything below was verified by {data.lastVerified.by.split(" ")[0]}, most recently {dateTime(data.lastVerified.at, tz)}.
-              </span>
-            </div>
-          ) : null}
+          {(() => {
+            const who = vaName === "your assistant" ? "your assistant" : vaName;
+            const unchecked = data.events.filter((e) => e.status !== "submitted").length;
+            const reading = data.pendingEvents - unchecked;
+            const due = isPast(data.pendingDue) ? `That was due ${dateTime(data.pendingDue, tz, true)} and is running late.` : data.pendingDue ? `Checked by ${dateTime(data.pendingDue, tz, true)}.` : "Checked by 9:00 AM the next business day.";
+            if (unchecked)
+              return (
+                <div className="flex items-start gap-2 rounded-xl bg-warn-soft px-3.5 py-2.5 text-[13px] text-warn">
+                  <Sparkles className="mt-0.5 h-4 w-4 shrink-0" />
+                  <span>
+                    The AI notes from {unchecked === 1 ? "your latest conversation are" : `${unchecked} conversations are`} below, marked Unverified. {who.charAt(0).toUpperCase() + who.slice(1)} is checking each one against what was said. {due}
+                    {reading > 0 ? ` ${reading} more ${reading === 1 ? "upload is" : "uploads are"} still being read.` : ""}
+                  </span>
+                </div>
+              );
+            if (data.pendingEvents)
+              return (
+                <div className="flex items-start gap-2 rounded-xl bg-accent-soft px-3.5 py-2.5 text-[13px] text-[#2f55cc]">
+                  <Clock className="mt-0.5 h-4 w-4 shrink-0" />
+                  <span>
+                    {data.pendingEvents === 1 ? "Your upload is" : `${data.pendingEvents} uploads are`} being read. The notes and action items show here in a few minutes, and {who} checks them after that.
+                  </span>
+                </div>
+              );
+            if (data.lastVerified)
+              return (
+                <div className="flex items-center gap-2 rounded-xl bg-ok-soft px-3.5 py-2.5 text-[13px] text-ok">
+                  <BadgeCheck className="h-4 w-4 shrink-0" />
+                  <span>
+                    Up to date. Everything below was verified by {data.lastVerified.by.split(" ")[0]}, most recently {dateTime(data.lastVerified.at, tz)}.
+                  </span>
+                </div>
+              );
+            return null;
+          })()}
           {!preview && data.failedUploads?.length ? (
             <div className="rounded-xl bg-bad-soft px-3.5 py-2.5 text-[13px] text-bad">
               We could not read {data.failedUploads.length === 1 ? `"${data.failedUploads[0].title}"` : `${data.failedUploads.length} uploads`}. Your assistant sees it in their queue and will try again. If it was the wrong file, add the right one.
@@ -225,8 +247,8 @@ export function AgentProject({ projectId, preview, onBack, openRequest }: { proj
             <Card>
               <Empty
                 icon={<FileText className="h-5 w-5" />}
-                title={data.pendingEvents ? "Verification in progress" : "Nothing added yet"}
-                body={data.pendingEvents ? `${vaName === "your assistant" ? "Your assistant" : vaName} is checking what was said. Decisions, changes, and open questions will show here.` : "Add a recording, transcript, or text thread and this page fills in with what was decided and what is still open."}
+                title={data.pendingEvents ? "Reading your conversation" : "Nothing added yet"}
+                body={data.pendingEvents ? "The client profile and action items will show here in a few minutes." : "Add a recording, transcript, or text thread and this page fills in with what was decided and what is still open."}
                 action={!preview && !data.pendingEvents ? <Button onClick={() => setAdd(true)}>Add conversation</Button> : null}
               />
             </Card>
@@ -235,13 +257,16 @@ export function AgentProject({ projectId, preview, onBack, openRequest }: { proj
             <>
               {(() => {
                 // A short top line for a long page: what happened last, and a jump to each section.
-                const latest = [...data.events].filter((e) => e.status === "submitted" && e.summary).sort((a, b) => b.occurred_at.localeCompare(a.occurred_at))[0];
-                const counts = SECTIONS.map((s) => ({ ...s, n: data.facts.filter((f) => f.section === s.key).length })).filter((s) => s.n > 0);
+                const latest = [...data.events].filter((e) => e.summary).sort((a, b) => b.occurred_at.localeCompare(a.occurred_at))[0];
+                const counts = PROFILE_GROUPS.map((g) => ({ ...g, n: data.facts.filter((f) => g.sections.includes(f.section)).length })).filter((g) => g.n > 0);
                 return (
                   <Card className="mb-4 p-3.5">
                     {latest ? (
                       <>
-                        <div className="text-xs font-semibold uppercase tracking-wide text-ink-3">Latest, {dateOnly(latest.occurred_at, tz)}</div>
+                        <div className="text-xs font-semibold uppercase tracking-wide text-ink-3">
+                          Latest, {dateOnly(latest.occurred_at, tz)}
+                          {latest.status !== "submitted" ? <span className="ml-2 normal-case tracking-normal text-warn">Unverified AI summary</span> : null}
+                        </div>
                         <p className="mt-1 text-[13px] text-ink-2">{latest.summary}</p>
                       </>
                     ) : null}
@@ -267,17 +292,17 @@ export function AgentProject({ projectId, preview, onBack, openRequest }: { proj
             <div>
               <div className="mb-2 flex items-center gap-2 text-[13px] font-semibold text-ink-2">
                 <span className="h-2 w-2 rounded-full bg-warn" />
-                Being verified
+                Being read
               </div>
               <div className="space-y-2">
                 {data.pendingList.map((e) => (
                   <Card key={e.id} className="p-3.5">
                     <div className="flex flex-wrap items-center gap-2">
                       <span className="text-sm font-medium">{e.title}</span>
-                      <Badge tone="warn">Being verified</Badge>
+                      <Badge tone="warn">Being read</Badge>
                     </div>
                     <p className="mt-1 text-[13px] text-ink-3">
-                      {SOURCE_LABEL[e.source as keyof typeof SOURCE_LABEL] ?? "Conversation"}, {dateOnly(e.occurred_at, tz)}. {e.due_at ? (isPast(e.due_at) ? "Running late." : `Ready by ${dateTime(e.due_at, tz)}.`) : ""}
+                      {SOURCE_LABEL[e.source as keyof typeof SOURCE_LABEL] ?? "Conversation"}, {dateOnly(e.occurred_at, tz)}. The notes show here in a few minutes.
                     </p>
                   </Card>
                 ))}
@@ -286,7 +311,7 @@ export function AgentProject({ projectId, preview, onBack, openRequest }: { proj
           ) : null}
           {data.events.length === 0 && !data.pendingList?.length ? (
             <Card>
-              <Empty title="Nothing on the timeline yet" body="Each verified conversation appears here with its summary and facts." />
+              <Empty title="Nothing on the timeline yet" body="Each conversation appears here with its summary and notes." />
             </Card>
           ) : null}
           {Array.from(byDay.entries()).map(([day, events]) => (
@@ -309,7 +334,7 @@ export function AgentProject({ projectId, preview, onBack, openRequest }: { proj
                             {e.duration_sec ? `, ${Math.max(1, Math.round(e.duration_sec / 60))} min` : ""}
                           </div>
                         </div>
-                        <Badge tone="ok">Verified</Badge>
+                        {e.status === "submitted" ? <Badge tone="ok">Verified</Badge> : <Badge tone="warn">Unverified</Badge>}
                       </div>
                       {e.summary ? <p className="mt-2 text-sm text-ink-2">{e.summary}</p> : null}
                       {facts.length && !open ? (
@@ -354,6 +379,37 @@ export function AgentProject({ projectId, preview, onBack, openRequest }: { proj
             <Card>
               <Empty icon={<Sparkles className="h-5 w-5" />} title="No requests yet" body={`After each conversation, suggested follow-up work shows up here. You can also submit your own request to ${vaName}.`} />
             </Card>
+          ) : null}
+          {autoOpened.length ? (
+            <section data-tour="auto-opened">
+              <h2 className="text-xs font-semibold uppercase tracking-wide text-ink-3">Opened from your conversations ({autoOpened.length})</h2>
+              <p className="mb-2 mt-1 text-[13px] text-ink-2">
+                You promised these to your client, so {vaName} already has them. Cancel any you do not need.
+              </p>
+              <div className="space-y-2">
+                {autoOpened.map((t) => (
+                  <TaskRow key={t.id} task={t} tz={tz} onOpen={() => setTaskId(t.id)}>
+                    <p className="mt-1.5 line-clamp-2 text-[13px] text-ink-2">{t.description}</p>
+                    {!preview ? (
+                      <div className="mt-3 flex flex-wrap gap-2">
+                        <Button
+                          size="sm"
+                          onClick={() => {
+                            setEditFirst(true);
+                            setTaskId(t.id);
+                          }}
+                        >
+                          Edit
+                        </Button>
+                        <Button size="sm" variant="ghost" busy={busy === `c${t.id}`} onClick={() => act(`c${t.id}`, "cancelTask", { task_id: t.id }, "Request cancelled.")}>
+                          Cancel
+                        </Button>
+                      </div>
+                    ) : null}
+                  </TaskRow>
+                ))}
+              </div>
+            </section>
           ) : null}
           {suggested.length ? (
             <section>

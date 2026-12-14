@@ -231,7 +231,7 @@ export function Queue({ nav }: { nav: VaNav }) {
                   <span className="min-w-0 flex-1">
                     <span className="block truncate font-medium">{t.title}</span>
                     <span className="block truncate text-xs text-ink-3">
-                      {t.project_name}, {t.requested_via && t.requested_via !== "in_app" ? `requested by ${nav.agent.name.split(" ")[0]} by ${CHANNEL_LABEL[t.requested_via]?.toLowerCase() ?? t.requested_via}, logged by a VA` : `assigned by ${nav.agent.name.split(" ")[0]} in the app`}
+                      {t.project_name}, {t.requested_via === "auto" ? `opened automatically from what ${nav.agent.name.split(" ")[0]} promised in a conversation` : t.requested_via && t.requested_via !== "in_app" ? `requested by ${nav.agent.name.split(" ")[0]} by ${CHANNEL_LABEL[t.requested_via]?.toLowerCase() ?? t.requested_via}, logged by a VA` : `assigned by ${nav.agent.name.split(" ")[0]} in the app`}
                     </span>
                   </span>
                   <Badge tone={t.status === "waiting" ? "warn" : t.status === "received" ? "accent" : "neutral"}>{TASK_STATUS_LABEL[t.status]}</Badge>
