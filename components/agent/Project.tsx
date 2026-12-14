@@ -31,7 +31,7 @@ function TaskRow({ task, tz, onOpen, children }: { task: Task; tz: string; onOpe
                 : task.eta
                   ? `Expected ${dateTime(task.eta, tz)}`
                   : task.assigned_at
-                    ? `Sent ${dateTime(task.assigned_at, tz)}, waiting for a delivery time`
+                    ? `${task.requested_via === "auto" ? "Opened" : "Sent"} ${dateTime(task.assigned_at, tz)}, waiting for a delivery time`
                     : "Waiting for a delivery time"}
           </span>
         </span>
@@ -187,7 +187,7 @@ export function AgentProject({ projectId, preview, onBack, openRequest }: { proj
             const who = vaName === "your assistant" ? "your assistant" : vaName;
             const unchecked = data.events.filter((e) => e.status !== "submitted").length;
             const reading = data.pendingEvents - unchecked;
-            const due = isPast(data.pendingDue) ? `That was due ${dateTime(data.pendingDue, tz, true)} and is running late.` : data.pendingDue ? `Checked by ${dateTime(data.pendingDue, tz, true)}.` : "Checked by 9:00 AM the next business day.";
+            const due = isPast(data.pendingDue) ? `The check was due ${dateTime(data.pendingDue, tz, true)} and is running late.` : data.pendingDue ? `Check due: ${dateTime(data.pendingDue, tz, true)}.` : "Check due: 9:00 AM the next business day.";
             if (unchecked)
               return (
                 <div className="flex items-start gap-2 rounded-xl bg-warn-soft px-3.5 py-2.5 text-[13px] text-warn">

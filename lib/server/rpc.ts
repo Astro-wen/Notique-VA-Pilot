@@ -222,7 +222,8 @@ function stripEvent(e: any, forAgent = false, withUnverified = false): EventRow 
  */
 async function openItemsFor(event: any): Promise<NonNullable<EventDetail["openItems"]>> {
   const settles: string[] = Array.isArray(event.settles) ? event.settles : [];
-  const submitted = q(await db().from("events").select("id,title").eq("project_id", event.project_id).eq("status", "submitted").neq("id", event.id)) as { id: string; title: string }[];
+  // Earlier conversations count even before they are submitted, because the AI already read this one against them.
+  const submitted = q(await db().from("events").select("id,title").eq("project_id", event.project_id).in("status", ["submitted", "ready", "in_review"]).neq("id", event.id)) as { id: string; title: string }[];
   if (submitted.length === 0) return [];
   const titles = Object.fromEntries(submitted.map((e) => [e.id, e.title]));
   const rows = q(
@@ -231,9 +232,9 @@ async function openItemsFor(event: any): Promise<NonNullable<EventDetail["openIt
       .select("id,section,statement,event_id,resolved_at")
       .in("event_id", submitted.map((e) => e.id))
       .in("section", ["questions", "risks", "next_steps"])
-      .in("verdict", ["approved", "edited"])
+      .in("verdict", ["approved", "edited", "pending"])
       .order("created_at", { ascending: false })
-      .limit(80),
+      .limit(120),
   ) as { id: string; section: Section; statement: string; event_id: string; resolved_at: string | null }[];
   return rows.filter((r) => !r.resolved_at || settles.includes(r.id)).map((r) => ({ id: r.id, section: r.section, statement: r.statement, event_title: titles[r.event_id] ?? "" }));
 }
@@ -355,6 +356,12 @@ async function runExtraction(eventId: string) {
   ) as { id: string }[];
   // Action items open only once the notes are in place, so a ticket never points at a conversation that is not there.
   const work = ready.length ? await openActionItems(event, [...inserted].sort((a, b) => a.position - b.position)) : { opened: 0, suggested: 0 };
+  // Work already open on something this conversation changes gets a note at once, before anyone spends time on it.
+  const overtaken = Array.from(new Set([...result.facts.map((f) => f.supersedes_id).filter(Boolean), ...result.settles])) as string[];
+  if (ready.length && overtaken.length) {
+    const open = q(await db().from("tasks").select("id").in("origin_fact_id", overtaken).in("status", ["received", "in_progress", "waiting"])) as { id: string }[];
+    for (const t of open) await systemMessage(t.id, `A later conversation, "${event.title}", may make this unnecessary. Worth a check before more work goes in.`);
+  }
   await audit(null, "event.extract", "event", eventId, { model: lastModelUsed, facts: rows.length, tickets_opened: work.opened, suggested: work.suggested });
 }
 
@@ -1069,8 +1076,8 @@ async function buildProject(project: Project, forAgent: boolean, withUnverified 
       } as Fact;
     });
     // A new note that updates an older one takes its place, so the user never reads two versions side by side.
-    const replaced = new Set(drafts.map((f) => f.supersedes_id).filter(Boolean));
-    facts = [...drafts.sort((a, b) => (b.event_occurred_at ?? "").localeCompare(a.event_occurred_at ?? "")), ...facts.filter((f) => !replaced.has(f.id))];
+    const replaced = new Set<string>([...drafts.map((f) => f.supersedes_id).filter(Boolean), ...rawEvents.filter((e) => e.status === "ready" || e.status === "in_review").flatMap((e) => (Array.isArray(e.settles) ? e.settles : []))]);
+    facts = [...drafts.filter((f) => !replaced.has(f.id)).sort((a, b) => (b.event_occurred_at ?? "").localeCompare(a.event_occurred_at ?? "")), ...facts.filter((f) => !replaced.has(f.id))];
   }
 
   const hidden = forAgent ? ["dismissed", "cancelled"] : ["dismissed"];
@@ -1898,7 +1905,9 @@ export const handlers: Record<string, Handler> = {
       if (pending) throw new RpcError("An item changed while you were submitting. Check the list and submit again.", 409);
       const accepted = facts.filter((f) => f.verdict === "approved" || f.verdict === "edited");
 
-      const supersededIds = Array.from(new Set([...accepted.map((f) => f.supersedes_id).filter(Boolean), ...(Array.isArray(event.settles) ? event.settles : [])]));
+      // The AI's guesses at what this settles only count where the VA could see and untick them.
+      const offered = new Set((await openItemsFor(event)).map((i) => i.id));
+      const supersededIds = Array.from(new Set([...accepted.map((f) => f.supersedes_id).filter(Boolean), ...(Array.isArray(event.settles) ? event.settles : []).filter((id: string) => offered.has(id))]));
       if (supersededIds.length) {
         // Only the facts and suggestions this submit actually changes are recorded, so a reopen can put back exactly those.
         const r = q(await db().from("facts").update({ resolved_at: now }).in("id", supersededIds).is("resolved_at", null).select("id")) as { id: string }[];
@@ -1906,6 +1915,9 @@ export const handlers: Record<string, Handler> = {
         // A suggestion that came from a fact which is no longer true should not stay in the agent's list.
         const d = q(await db().from("tasks").update({ status: "dismissed" }).in("origin_fact_id", supersededIds).eq("status", "suggested").select("id")) as { id: string }[];
         dismissed.push(...d.map((x) => x.id));
+        // A ticket that opened on its own from a promise that no longer stands, and that nobody started, is called off too.
+        const stale = q(await db().from("tasks").update({ status: "cancelled" }).in("origin_fact_id", supersededIds).eq("status", "received").eq("requested_via", "auto").is("eta", null).select("id")) as { id: string }[];
+        for (const t of stale) await systemMessage(t.id, `Cancelled: the later conversation "${event.title}" made this unnecessary.`);
       }
 
       // Work the AI opened or suggested from a note the VA threw out, or took the task off, is withdrawn.
