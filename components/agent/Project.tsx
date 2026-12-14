@@ -257,7 +257,10 @@ export function AgentProject({ projectId, preview, onBack, openRequest }: { proj
             <>
               {(() => {
                 // A short top line for a long page: what happened last, and a jump to each section.
-                const latest = [...data.events].filter((e) => e.summary).sort((a, b) => b.occurred_at.localeCompare(a.occurred_at))[0];
+                // The headline is the latest conversation that added something to the profile, not a call where nothing came up.
+                const withNotes = new Set([...data.facts, ...(data.historyFacts ?? [])].map((f) => f.event_id));
+                const recent = [...data.events].filter((e) => e.summary).sort((a, b) => b.occurred_at.localeCompare(a.occurred_at));
+                const latest = recent.find((e) => withNotes.has(e.id)) ?? recent[0];
                 const counts = PROFILE_GROUPS.map((g) => ({ ...g, n: data.facts.filter((f) => g.sections.includes(f.section)).length })).filter((g) => g.n > 0);
                 return (
                   <Card className="mb-4 p-3.5">
