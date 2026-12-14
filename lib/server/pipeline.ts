@@ -198,7 +198,8 @@ async function chatJson(messages: { role: "system" | "user"; content: ChatConten
     let res: Response;
     try {
       res = await fetch("https://openrouter.ai/api/v1/chat/completions", {
-      signal: AbortSignal.timeout(110000),
+      // A long first meeting returns a long profile. The two tries together stay inside the 300 second function limit.
+      signal: AbortSignal.timeout(attempt === 0 ? 150000 : 120000),
       method: "POST",
       headers: {
         authorization: `Bearer ${key}`,
@@ -304,7 +305,7 @@ Sections and their tags:
 motivation: why the client is buying or selling, and why now. A job change, a school start, a lease ending, a household getting bigger or smaller, an investment goal. This sets urgency and is the best opening for a follow-up. No tag.
 needs: what the property must be. Area, property type, size, layout, features, condition. One requirement per fact. Tag "Must have", "Nice to have", or "Deal breaker", judged from how the client said it.
 budget: tag "Budget" for what they want to spend: price ceiling, monthly payment limit, an offer amount they are considering. Tag "Financing" for their ability to pay: pre-approval amount and lender, down payment and where it comes from, cash share, gift money, a rate quote, whether a current home has to sell first.
-people: every person who matters to the deal, exactly one fact per person, with their role. When a person has two roles, pick the tag that matters most and say both in the statement. Subject is the name, or a description such as "Jenny's mother" when no name was said. Tag "Decision maker", "Pays", "Can veto", "Influences", "Lender", "Attorney", "Other agent", or "Other". The statement says who they are and what part they play, for example "Jenny's mother: may move in next year and is giving part of the down payment".
+people: every person who matters to the deal, the clients themselves included, exactly one fact per person, with their role. Every people fact carries a tag. When a person has two roles, pick the tag that matters most and say both in the statement. Subject is the name, or a description such as "Jenny's mother" when no name was said. Tag "Decision maker", "Pays", "Can veto", "Influences", "Lender", "Attorney", "Other agent", or "Other". The statement says who they are and what part they play, for example "Jenny's mother: may move in next year and is giving part of the down payment".
 properties: each property that was seen or discussed and how the client reacted to it. Subject is the address or name as said. Tag "Liked", "Disliked", "Concern", "Ruled out", or "Detail" (a plain fact about the property such as its list price, HOA dues, or roof age). One fact per reaction, with the reason. What a client says about a real property is the truest sign of what they want, so capture every reaction.
 decisions: what was decided and why. Offer price and terms, strategy, a search area dropped or added, how they will proceed. Ruling out one property belongs in properties with tag "Ruled out".
 timeline: the client's own target dates and hard deadlines for the move or sale: when they want to be in, a lease end, a job or school start, a closing target. Tag "Target" or "Deadline". Put the date in the statement. When people gave different targets, write one fact with the range and who said what. An appointment such as a showing is a commitment, not timeline.
@@ -440,11 +441,26 @@ ${transcript}`;
   }
   const settles = Array.isArray(raw?.settles) ? Array.from(new Set((raw.settles as unknown[]).filter((x): x is string => typeof x === "string" && priorIds.has(x)))).slice(0, 30) : [];
   return {
-    facts: facts.slice(0, 55),
+    facts: trimFacts(facts),
     summary: typeof raw?.summary === "string" ? raw.summary.trim().slice(0, 600) : "",
     speakers,
     settles,
   };
+}
+
+/** The most one conversation may add to a profile. */
+const FACT_LIMIT = 60;
+
+/**
+ * When the model writes more than the limit, the least important notes go first: nice-to-haves and plain
+ * property details, lowest confidence first. Promises, risks, questions and decisions are never trimmed.
+ */
+function trimFacts(facts: ExtractedFact[]): ExtractedFact[] {
+  if (facts.length <= FACT_LIMIT) return facts;
+  const expendable = (f: ExtractedFact) => (f.section === "needs" && f.tag === "Nice to have" ? 0 : f.section === "properties" && f.tag === "Detail" ? 1 : f.section === "needs" && !f.tag ? 2 : f.section === "motivation" ? 3 : 9);
+  const ranked = facts.map((f, i) => ({ i, e: expendable(f), c: f.confidence })).filter((x) => x.e < 9).sort((a, b) => a.e - b.e || a.c - b.c);
+  const drop = new Set(ranked.slice(0, facts.length - FACT_LIMIT).map((x) => x.i));
+  return facts.filter((_, i) => !drop.has(i)).slice(0, FACT_LIMIT + 15);
 }
 
 /** Reads text message screenshots into "Sender: message" lines. */
