@@ -297,7 +297,7 @@ export const TOURS = {
     { target: "add-fact", title: "The AI missed something?", body: "Click the transcript lines that prove it (they turn blue), then click Add fact and write it yourself." },
     { target: "settles", title: "Did this settle anything from before?", body: "Below the drafts is the client's list of earlier open questions, concerns and next steps. Tick the ones this conversation answered. The AI pre-ticks its guesses. On submit they disappear from the user's deal profile." },
     { target: "checks", title: "Four checks before you submit", body: "Tick each one only after you have checked it yourself. No consent, the wrong client, or audio you cannot follow: use Escalate at the bottom instead of submitting." },
-    { target: "submit", title: "Submit", body: "Unlocks when every draft has a decision and all four checks are ticked. The user sees the approved facts and the summary right away. You can reopen for 24 hours." },
+    { target: "submit", title: "Submit", body: "Unlocks when every note has a decision and all four checks are ticked. What you approved turns to Verified for the user and what you declined disappears. You can reopen for 24 hours." },
   ],
   vaTicket: [
     { target: "ticket-eta", title: "Set an ETA first", body: "The user sees it immediately. Setting it moves the ticket to In progress." },

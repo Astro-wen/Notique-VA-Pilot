@@ -110,7 +110,7 @@ const STAGES: StageInfo[] = [
     name: "Ask",
     line: "Follow-up work starts on its own, or with one tap.",
     user: "Does nothing for what they promised the client: those tickets are already open and can be cancelled. Taps Send on other suggestions, or writes a new request. Or just texts the VA.",
-    ai: "Opens a ticket for each thing the user promised the client, and writes a first draft of the deliverable with a list of what still has to be looked up. Only the VA sees the draft.",
+    ai: "Opens a ticket for each thing the user promised the client. When the VA opens a ticket, writes a first draft of the deliverable with a list of what still has to be looked up. Only the VA sees the draft.",
     va: "Gets a ticket. If the user asked by text or email, the VA logs the ticket and attaches a screenshot as proof.",
     meet: "The request becomes a ticket. Same item, two names: Request for the user, Ticket for the VA.",
     clicks: [

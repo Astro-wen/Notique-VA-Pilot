@@ -402,7 +402,6 @@ async function openActionItems(event: any, facts: ActionSource[]): Promise<{ ope
     if (auto) {
       opened += 1;
       await systemMessage((ins.data as Task).id, `Opened automatically from "${event.title}", where this was promised to the client. It can be cancelled if it is not needed.`);
-      draftLater(ins.data as Task);
     } else suggested += 1;
   }
   return { opened, suggested };
@@ -1751,6 +1750,18 @@ export const handlers: Record<string, Handler> = {
     return { ok: true };
   },
 
+  /** Approves, in one step, every undecided AI note in a conversation that the AI rated high confidence. */
+  async approveConfident(ctx, args): Promise<{ approved: number }> {
+    const p = staff(ctx);
+    const event = await loadEvent(p, args.event_id);
+    if (!["ready", "in_review"].includes(event.status)) throw new RpcError("This conversation is not open for checking. The screen now shows the latest.", 409);
+    const rows = q(
+      await db().from("facts").update({ verdict: "approved", verified_by: p.id, verified_at: new Date().toISOString() }).eq("event_id", event.id).eq("verdict", "pending").eq("origin", "ai").gte("confidence", 0.8).select("id"),
+    ) as { id: string }[];
+    await audit(p, "event.approve_confident", "event", event.id, { count: rows.length });
+    return { approved: rows.length };
+  },
+
   async setVerdict(ctx, args): Promise<Fact> {
     const p = staff(ctx);
     const fact = q(await db().from("facts").select("*").eq("id", str(args.fact_id, "Fact")).maybeSingle()) as any;
@@ -2144,7 +2155,16 @@ export const handlers: Record<string, Handler> = {
     let files = q(await db().from("files").select("*").eq("task_id", task.id).order("created_at")) as any[];
     if (p.role === "agent") files = files.filter((f) => !(f.kind === "deliverable" && f.status === "draft"));
     const events = q(await db().from("events").select("id,title,occurred_at").eq("project_id", task.project_id).eq("status", "submitted").order("occurred_at", { ascending: false }).limit(6)) as any[];
-    const draft = isStaff(p) ? await loadDraft(task.id) : undefined;
+    let draft = isStaff(p) ? await loadDraft(task.id) : undefined;
+    // The AI writes the first draft when the VA first opens the ticket, not when the ticket is created,
+    // so no draft is paid for on a ticket that gets cancelled first. The insert is the claim: only one opener starts it.
+    if (draft === null && ["received", "in_progress", "waiting"].includes(task.status) && task.requested_via !== "watch") {
+      const claim = await db().from("task_drafts").insert({ task_id: task.id, status: "working", updated_at: new Date().toISOString() }).select("task_id");
+      if (!claim.error) {
+        draftLater(task);
+        draft = await loadDraft(task.id);
+      }
+    }
     return { task: (await decorateTasks([task]))[0], project, messages, files: await decorateFiles(files), contextEvents: events, ...(draft !== undefined ? { draft } : {}) };
   },
 
@@ -2175,7 +2195,6 @@ export const handlers: Record<string, Handler> = {
         .single(),
     ) as Task;
     await audit(p, "task.create", "task", row.id, { via });
-    draftLater(row);
     return (await decorateTasks([row]))[0];
   },
 
@@ -2202,7 +2221,6 @@ export const handlers: Record<string, Handler> = {
     if (rows.length === 0) throw new RpcError("This suggestion was already sent or dismissed.", 409);
     const row = rows[0];
     await audit(p, "task.assign", "task", task.id, { via });
-    draftLater(row);
     return (await decorateTasks([row]))[0];
   },
 

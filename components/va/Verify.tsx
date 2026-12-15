@@ -121,6 +121,8 @@ export function Verify({ nav, eventId }: { nav: VaNav; eventId: string }) {
   const [hot, setHot] = useState<string | null>(null);
   const [confirm, setConfirm] = useState(false);
   const [escalate, setEscalate] = useState<string | null>(null);
+  const [bulkAsk, setBulkAsk] = useState(false);
+  const [bulkBusy, setBulkBusy] = useState(false);
   const [busy, setBusy] = useState(false);
   const [renaming, setRenaming] = useState<string | null>(null);
   const [showKeys, setShowKeys] = useState(false);
@@ -232,6 +234,8 @@ export function Verify({ nav, eventId }: { nav: VaNav; eventId: string }) {
     return [...(detail?.facts ?? [])].sort((a, b) => order.indexOf(a.section) - order.indexOf(b.section) || a.position - b.position || a.created_at.localeCompare(b.created_at));
   }, [detail?.facts]);
   const pending = facts.filter((f) => f.verdict === "pending").length;
+  // Undecided notes the AI itself rated high confidence. They can be approved together.
+  const confident = facts.filter((f) => f.verdict === "pending" && f.origin === "ai" && f.confidence !== null && f.confidence >= 0.8).length;
   const checks = event?.checks ?? {};
   const checksDone = CHECKS.every((c) => checks[c.key]);
   const speakerMap = event?.speaker_map ?? {};
@@ -414,6 +418,21 @@ export function Verify({ nav, eventId }: { nav: VaNav; eventId: string }) {
       setConfirm(false);
     } finally {
       setBusy(false);
+    }
+  }
+
+  /** Approves every undecided note the AI was confident about, in one step. Each one can still be changed before submit. */
+  async function approveConfident() {
+    setBulkBusy(true);
+    try {
+      const res = await rpc<{ approved: number }>("approveConfident", { event_id: eventId });
+      await load();
+      setBulkAsk(false);
+      toast(res.approved ? `Approved ${res.approved} ${res.approved === 1 ? "note" : "notes"}. The rest need your decision.` : "Nothing left to approve this way.");
+    } catch (err) {
+      toast((err as Error).message, { tone: "error" });
+    } finally {
+      setBulkBusy(false);
     }
   }
 
@@ -967,6 +986,11 @@ export function Verify({ nav, eventId }: { nav: VaNav; eventId: string }) {
               <Button icon={<Flag className="h-4 w-4" />} onClick={() => setEscalate("")}>
                 Escalate
               </Button>
+              {confident > 0 ? (
+                <Button data-tour="approve-confident" onClick={() => setBulkAsk(true)}>
+                  Approve {confident} high confidence
+                </Button>
+              ) : null}
               <div className="min-w-0 flex-1 text-right text-[13px] text-ink-3">
                 {facts.length - pending} of {facts.length} decided<span className="hidden sm:inline">. Saved automatically.</span>
               </div>
@@ -1038,6 +1062,21 @@ export function Verify({ nav, eventId }: { nav: VaNav; eventId: string }) {
         <p className="mt-3 text-xs text-ink-3">You can reopen it for 24 hours if you spot a mistake.</p>
       </Modal>
 
+      <Modal
+        open={bulkAsk}
+        onClose={() => setBulkAsk(false)}
+        title={`Approve ${confident} high confidence ${confident === 1 ? "note" : "notes"}?`}
+        footer={
+          <>
+            <Button onClick={() => setBulkAsk(false)}>Cancel</Button>
+            <Button variant="primary" busy={bulkBusy} onClick={() => void approveConfident()}>
+              Approve them
+            </Button>
+          </>
+        }
+      >
+        <p className="text-sm text-ink-2">These are the notes the AI rated 80% or higher. Skim them first: an approved note shows to the user as Verified once you submit. You can still edit or decline any of them before you submit. Lower confidence notes stay for you to decide one by one.</p>
+      </Modal>
       <Modal
         open={escalate !== null}
         onClose={() => setEscalate(null)}
