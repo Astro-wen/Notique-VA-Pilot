@@ -263,18 +263,25 @@ export function Verify({ nav, eventId }: { nav: VaNav; eventId: string }) {
       toast("The AI is not sure about this one. Press E to check the quote and fix the wording, D to decline, or I to ask the user.", { tone: "error" });
       return false;
     }
+    // The same key pressed again on a note that already has this decision only moves on.
+    if (fact.verdict === verdict && Object.keys(extra).length === 0) {
+      if (verdict !== "pending") focusNextPending(fact.id);
+      return true;
+    }
     const before = fact;
     patchFact({ ...fact, verdict, ...(verdict === "edited" && typeof extra.statement === "string" ? { statement: extra.statement } : {}) });
+    // Move on right away, not when the save comes back, so quick key presses each land on a different note.
+    if (verdict !== "pending") focusNextPending(fact.id);
     // Saves for one fact go out one at a time, so a slow earlier save can never land on top of a later decision.
     const prior = saving.current[fact.id] ?? Promise.resolve();
     const mine = prior.then(async () => {
       try {
         const saved = await rpc<Fact>("setVerdict", { fact_id: fact.id, verdict, from: before.verdict, ...extra });
         patchFact(saved);
-        if (verdict !== "pending") focusNextPending(fact.id);
         return true;
       } catch (err) {
         patchFact(before);
+        setFocusId(fact.id);
         toast((err as Error).message, { tone: "error" });
         // Another window got there first, or the conversation was submitted: show what is true now.
         if ((err as { status?: number }).status === 409 || /already submitted/.test((err as Error).message)) load();

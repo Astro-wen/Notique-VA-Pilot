@@ -121,7 +121,7 @@ export function DraftPanel({ taskId, draft, open, onSaved, onChanged }: { taskId
         <h3 className={`${label} flex items-center gap-1.5`}>
           <Sparkles className="h-3.5 w-3.5" /> AI first draft
         </h3>
-        {draft?.status === "ready" ? <span className="text-xs text-ink-3">Written {ago(draft.updated_at).toLowerCase()} from the verified deal profile</span> : null}
+        {draft?.status === "ready" ? <span className="text-xs text-ink-3">Written {ago(draft.updated_at).toLowerCase()} from the deal profile</span> : null}
       </div>
 
       {!draft ? <p className="mt-2 text-[13px] text-ink-3">No draft yet. Ask for one below.</p> : null}

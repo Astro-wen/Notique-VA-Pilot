@@ -626,7 +626,7 @@ Rules:
 6. No pressure tactics and no promises about the market.
 Return only JSON: {"draft": "...", "gaps": ["..."]}`;
 
-/** Drafts a ticket's deliverable from the verified deal profile. */
+/** Drafts a ticket's deliverable from the deal profile. */
 export async function draftDeliverable(input: { title: string; description: string; category: string; clientName: string; dealType: string; area: string | null; budget: string | null; facts: string[]; thread: string[]; instructions?: string | null; agentName?: string | null }): Promise<DraftResult> {
   const raw = (await chatJson([
     { role: "system", content: DRAFT_PROMPT },
