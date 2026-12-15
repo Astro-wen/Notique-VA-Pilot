@@ -1,0 +1,258 @@
+"""
+Clicks through the user's screens in a real browser, against a stand-in backend.
+
+No account, password or live data is involved: the page runs locally, the browser is given a made-up
+session, and every /api/rpc call is answered from the small in-memory state below. The data shapes were
+copied from real responses. Each step checks two things: the page sent the right call, and the screen
+then shows the right thing.
+
+Run:  npx next build && npx next start -p 3111 &   then   python3 tests/user_screens_test.py
+"""
+import base64, copy, json, sys, time
+from playwright.sync_api import sync_playwright
+
+BASE = "http://localhost:3111"
+PID = "b608a951-0000-4000-8000-000000000001"
+UID = "a7082b6f-0000-4000-8000-000000000002"
+EV1, EV2 = "e0000001-0000-4000-8000-000000000001", "e0000002-0000-4000-8000-000000000002"
+NOW = "2026-12-14T17:10:28.245+00:00"
+
+
+def fact(i, section, tag, subject, statement, unverified=False, due=None, task=None):
+    return {
+        "id": f"f000000{i}-0000-4000-8000-00000000000{i}", "event_id": EV2 if unverified else EV1, "project_id": PID, "section": section,
+        "statement": statement, "ai_statement": None, "confidence": None, "verdict": "pending" if unverified else "approved",
+        "change_type": "new", "changed_from": None, "supersedes_id": None, "follow_up_date": due, "follow_up_condition": None,
+        "evidence": [{"idx": 1, "quote": "Sure. I'll send you the list.", "line_id": "l1", "speaker": "Jarvis", "start_ms": None}],
+        "suggested_task": task, "origin": "ai", "resolved_at": None, "verified_by": None if unverified else "va1", "verified_at": None if unverified else NOW,
+        "position": i, "created_at": NOW, "tag": tag, "subject": subject, "verified_by_name": None if unverified else "Aaron Wen",
+        "unverified": unverified, "unsure": False, "event_title": "Texts: add Irvine to the list" if unverified else "Office meeting", "event_occurred_at": NOW,
+    }
+
+
+def task(i, status, via, title):
+    return {
+        "id": f"t000000{i}-0000-4000-8000-00000000000{i}", "number": 100 + i, "project_id": PID, "agent_id": UID, "title": title,
+        "description": "Details for " + title, "category": "Research", "status": status, "origin_fact_id": None, "origin_event_id": EV2,
+        "requested_via": via, "eta": None, "est_minutes": 60, "logged_ms": 0, "timer_started_at": None, "assigned_at": NOW if status != "suggested" else None,
+        "delivered_at": None, "agent_feedback": None, "created_by": None, "created_at": NOW, "project_name": "Dana Whitfield (run test)",
+        "origin_event_title": "Texts: add Irvine to the list", "message_count": 0,
+    }
+
+
+def fresh_state():
+    return {
+        "facts": [
+            fact(1, "next_steps", "User", "Jarvis", "Jarvis will send Dana the Tustin and Irvine list on Thursday, December 17.", True, "2026-12-17"),
+            fact(2, "needs", "Must have", None, "Dana wants homes in Irvine as well as Tustin.", True),
+            fact(3, "next_steps", "User", "Jarvis", "Jarvis will draft a note to Linda Park about the settlement money."),
+            fact(4, "next_steps", "Client", "Dana", "Dana will send Jarvis her pre-approval letter tonight.", False, "2026-12-14"),
+            fact(5, "needs", "Must have", None, "The home needs three bedrooms."),
+            fact(6, "properties", "Ruled out", "55 Alder Court", "Dana ruled out 55 Alder Court because of the steps."),
+            fact(7, "people", "Influences", "Dana's mother", "Dana's mother: moving in with Dana's sister in February."),
+        ],
+        "confirm": [dict(fact(8, "questions", None, None, "Would Dana consider a condo instead of a single-family home?"), verdict="insufficient")],
+        "tasks": [
+            task(1, "received", "auto", "Look up property tax rates for each shortlisted home"),
+            task(2, "received", "auto", "Build the Tustin and Irvine shortlist for Thursday"),
+            task(3, "suggested", None, "Prepare a call sheet for the listing agent"),
+        ],
+        "calls": [],
+    }
+
+
+S = fresh_state()
+PROJECT = {"id": PID, "agent_id": UID, "client_name": "Dana Whitfield (run test)", "deal_type": "buyer", "area": None, "budget": None, "created_by": UID, "created_at": NOW, "archived_at": None}
+ME = {"profile": {"id": UID, "email": "jarvis@example.test", "name": "Jarvis Lin", "role": "agent", "company": None, "timezone": "America/Los_Angeles", "onboarded_at": NOW, "created_at": NOW}, "agents": [], "assistant": "VA1"}
+
+
+def event(eid, title, status):
+    return {"id": eid, "project_id": PID, "agent_id": UID, "title": title, "event_type": "text", "source": "text_upload", "occurred_at": NOW, "duration_sec": None, "status": status,
+            "status_changed_at": NOW, "error": None, "due_at": "2026-12-15T17:00:00+00:00", "audio_path": None, "source_name": None, "summary": "Dana asked Jarvis to add Irvine to the home search.",
+            "checks": {}, "speaker_map": {}, "review_ms": 0, "escalation_note": None, "submitted_at": NOW if status == "submitted" else None, "created_at": NOW, "settles": []}
+
+
+def visible_tasks():
+    return [t for t in S["tasks"] if t["status"] not in ("dismissed", "cancelled")]
+
+
+def handle(fn, a):
+    S["calls"].append((fn, a))
+    by = lambda rows, key: next(r for r in rows if r["id"] == a[key])
+    if fn == "me":
+        return ME
+    if fn == "listProjects":
+        ts = visible_tasks()
+        return [dict(PROJECT, event_count=2, pending_events=1, verify_due="2026-12-15T17:00:00+00:00", open_tasks=len(ts), to_review=0, needs_answer=0,
+                     suggested=sum(t["status"] == "suggested" for t in ts), in_progress=sum(t["status"] == "received" for t in ts),
+                     with_assistant=[{"id": t["id"], "title": t["title"], "eta": None, "status": t["status"], "sent_at": NOW} for t in ts if t["status"] == "received"],
+                     failed_events=0, to_confirm=len(S["confirm"]), last_activity=NOW)]
+    if fn == "getProject":
+        return {"project": PROJECT, "agent": {"id": UID, "name": "Jarvis Lin", "timezone": "America/Los_Angeles"}, "va": {"id": "va1", "name": "VA1"},
+                "events": [event(EV2, "Texts: add Irvine to the list", "ready"), event(EV1, "Office meeting", "submitted")], "processingEvents": 0,
+                "facts": [f for f in S["facts"] if not f["resolved_at"]], "historyFacts": [], "needsInput": S["confirm"], "userDeclined": [], "tasks": visible_tasks(), "files": [],
+                "shareLink": None, "pendingEvents": 1, "pendingDue": "2026-12-15T17:00:00+00:00", "pendingList": [], "lastVerified": {"at": NOW, "by": "Aaron Wen"}, "watches": [], "failedUploads": []}
+    if fn == "pollProject":
+        return {"working": 0, "changed": False}
+    if fn == "getTask":
+        return {"task": by(S["tasks"], "task_id"), "project": PROJECT, "messages": [], "files": [], "contextEvents": []}
+    if fn == "answerFact":
+        if a["answer"] == "undo":
+            f = S.pop("answered")
+            S["facts"] = [x for x in S["facts"] if x["id"] != f["id"]]
+            S["confirm"].append(f)
+            return {"ok": True}
+        f = by(S["confirm"], "fact_id")
+        S["confirm"].remove(f)
+        S["answered"] = copy.deepcopy(f)
+        if a["answer"] != "no":
+            S["facts"].append(dict(f, verdict="approved", statement=a.get("statement") or f["statement"], confirmed_by_user=True, verified_by_name="Jarvis Lin"))
+        return {"ok": True, "verdict": "declined" if a["answer"] == "no" else "approved", "suggested_tasks": 0}
+    if fn == "cancelTask":
+        by(S["tasks"], "task_id")["status"] = "cancelled"
+        return {"ok": True}
+    if fn == "assignTask":
+        t = by(S["tasks"], "task_id")
+        t.update(status="received", requested_via="in_app", assigned_at=NOW)
+        return t
+    if fn == "dismissTask":
+        by(S["tasks"], "task_id")["status"] = "suggested" if a.get("undo") else "dismissed"
+        return {"ok": True}
+    if fn == "resolveFact":
+        by(S["facts"], "fact_id")["resolved_at"] = None if a.get("undo") else NOW
+        return {"ok": True}
+    return {}
+
+
+def last_call(fn):
+    return next((a for f, a in reversed(S["calls"]) if f == fn), None)
+
+
+RESULTS = []
+
+
+def check(name, ok, detail=""):
+    RESULTS.append((name, bool(ok), detail))
+    print(("PASS " if ok else "FAIL ") + name + (f"  [{detail}]" if detail and not ok else ""))
+
+
+def main():
+    jwt = ".".join(base64.urlsafe_b64encode(json.dumps(p).encode()).decode().rstrip("=") for p in ({"alg": "HS256", "typ": "JWT"}, {"sub": UID, "exp": int(time.time()) + 31536000, "role": "authenticated"})) + ".sig"
+    session = {"access_token": jwt, "refresh_token": "made-up", "token_type": "bearer", "expires_in": 31536000, "expires_at": int(time.time()) + 31536000,
+               "user": {"id": UID, "aud": "authenticated", "role": "authenticated", "email": "jarvis@example.test", "app_metadata": {}, "user_metadata": {}, "created_at": NOW}}
+    with sync_playwright() as pw:
+        browser = pw.chromium.launch(executable_path="/usr/bin/google-chrome", args=["--no-sandbox"])
+        ctx = browser.new_context(viewport={"width": 1280, "height": 900}, timezone_id="America/Los_Angeles")
+        ctx.add_init_script(f"localStorage.setItem('sb-crrrdtqdkocgwrxvxqcd-auth-token', {json.dumps(json.dumps(session))});")
+        page = ctx.new_page()
+        errors = []
+        page.on("pageerror", lambda e: errors.append(str(e)))
+
+        def rpc_route(route):
+            body = json.loads(route.request.post_data or "{}")
+            route.fulfill(status=200, content_type="application/json", body=json.dumps({"data": handle(body.get("fn"), body.get("args") or {})}))
+
+        page.route("**/api/rpc", rpc_route)
+        page.route("**://*.supabase.co/**", lambda r: r.abort())
+        text = lambda: page.inner_text("body")
+        low = lambda: text().lower()
+        undo = lambda: page.locator("button:has-text('Undo')").last.click()
+
+        # 1. Home
+        page.goto(f"{BASE}/agent")
+        page.wait_for_selector("text=Dana Whitfield (run test)")
+        if page.locator("button:has-text('Skip tour')").count():
+            page.click("button:has-text('Skip tour')")
+        t = text()
+        check("Home lists what waits on the user: 1 item to confirm and 1 suggestion", "1 item to confirm" in t and "1 suggested follow-up" in t, t[:300])
+        check("Home shows the requests already with the assistant", "Build the Tustin and Irvine shortlist" in t)
+        page.locator("button:has-text('Open'), a:has-text('Open')").first.click()
+        page.wait_for_selector("text=Can you confirm?")
+        page.wait_for_timeout(600)
+        if page.locator("button:has-text('Skip tour')").count():
+            page.click("button:has-text('Skip tour')")
+
+        # 2. Deal status
+        t = text()
+        check("Banner says the newest notes are unverified and being checked", "marked Unverified" in t and "Check due" in t)
+        check("Top list says 2 requests were opened from what the user promised", "2 requests were opened for VA1 from what you promised" in t, t[:500])
+        check("Top list says 1 item is waiting to be confirmed", "1 item for you to confirm" in t)
+        check("Notes carry both marks: Unverified and Verified", t.count("Unverified") >= 3 and "Verified by Aaron" in t)
+        check("Labels show: Must have, Ruled out, You promised, Dana promised", all(x in t for x in ("Must have", "Ruled out", "You promised", "Dana promised")))
+        done_buttons = page.locator("button:has-text('Mark done')").count()
+        check("Mark done is offered on verified promises only (2 of 3)", done_buttons == 2, f"{done_buttons} buttons")
+
+        # 3. Can you confirm?
+        page.click("button:has-text('Yes, correct')")
+        page.wait_for_selector("text=Added to your deal status.")
+        check("Yes, correct sends the answer", (last_call("answerFact") or {}).get("answer") == "yes")
+        check("The confirmed item moves into the profile as Confirmed by you", "Confirmed by you" in text() and page.locator("#to-confirm").count() == 0)
+        undo()
+        page.wait_for_selector("#to-confirm")
+        check("Undo brings the item back", (last_call("answerFact") or {}).get("answer") == "undo")
+        page.click("button:has-text('Fix it')")
+        page.wait_for_selector("text=Fix this item")
+        page.fill("textarea", "Dana would consider a condo only in Irvine.")
+        page.click("button:has-text('Save')")
+        page.wait_for_selector("text=Added to your deal status.")
+        c = last_call("answerFact") or {}
+        check("Fix it sends the corrected wording", c.get("answer") == "fix" and c.get("statement") == "Dana would consider a condo only in Irvine.")
+        check("The corrected wording shows in the profile", "Dana would consider a condo only in Irvine." in text())
+        undo()
+        page.wait_for_selector("#to-confirm")
+        page.click("button:has-text('Not true')")
+        page.wait_for_selector("text=Removed.")
+        check("Not true removes the item and says the assistant will see it", (last_call("answerFact") or {}).get("answer") == "no" and "VA1 will see you said it is not true" in text())
+
+        # 4. Mark done
+        page.locator("button:has-text('Mark done')").first.click()
+        page.wait_for_selector("text=Marked resolved.")
+        check("Mark done closes a promise", last_call("resolveFact") is not None and page.locator("button:has-text('Mark done')").count() == 1)
+
+        # 5. Requests
+        page.click("button:has-text('Requests')")
+        page.wait_for_selector("text=Opened from your conversations (2)")
+        t = text()
+        check("Requests lists the 2 that opened on their own, with a line explaining why", "You promised these to your client, so VA1 already has them" in t)
+        auto = page.locator("[data-tour='auto-opened']")
+        auto.locator("button:has-text('Cancel')").first.click()
+        page.wait_for_selector("text=Request cancelled.")
+        check("Cancel on an automatic request cancels it", last_call("cancelTask") is not None and "opened from your conversations (1)" in low())
+        auto.locator("button:has-text('Edit')").first.click()
+        page.wait_for_timeout(600)
+        check("Edit opens the request editor", page.locator("[data-modal] input, [data-modal] textarea").count() >= 1)
+        page.keyboard.press("Escape")
+        page.wait_for_timeout(400)
+        if page.locator("button:has-text('Discard')").count():
+            page.click("button:has-text('Discard')")
+        if page.locator("[data-modal] button:has-text('Cancel')").count():
+            page.locator("[data-modal] button:has-text('Cancel')").first.click()
+        page.wait_for_timeout(300)
+        page.keyboard.press("Escape")
+        page.wait_for_timeout(300)
+        page.click("button:has-text('Dismiss')")
+        page.wait_for_selector("text=Suggestion dismissed.")
+        check("Dismiss removes a suggestion", last_call("dismissTask") is not None and "suggested for you" not in low())
+        undo()
+        page.wait_for_selector("text=Suggested for you (1)")
+        check("Undo brings the suggestion back", (last_call("dismissTask") or {}).get("undo") is True)
+        page.click("button:has-text('Send to VA1')")
+        page.wait_for_selector("text=Sent to VA1.")
+        check("Send turns a suggestion into a request", last_call("assignTask") is not None and "suggested for you" not in low())
+
+        # 6. Phone width
+        page.set_viewport_size({"width": 390, "height": 844})
+        page.click("button:has-text('Deal status')")
+        page.wait_for_timeout(500)
+        overflow = page.evaluate("document.documentElement.scrollWidth - document.documentElement.clientWidth")
+        check("Nothing spills off the side at phone width", overflow <= 1, f"overflow {overflow}px")
+        page.screenshot(path="/tmp/user_screens_phone.png")
+        check("No script errors on the page", not errors, "; ".join(errors)[:300])
+        browser.close()
+    failed = [r for r in RESULTS if not r[1]]
+    print(f"\n{len(RESULTS) - len(failed)} of {len(RESULTS)} passed")
+    sys.exit(1 if failed else 0)
+
+
+if __name__ == "__main__":
+    main()
