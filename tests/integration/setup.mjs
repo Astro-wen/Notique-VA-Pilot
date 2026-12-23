@@ -240,11 +240,14 @@ export async function removePeople(admin, people) {
   const ids = persons.map((person) => person.id);
   const userId = people?.user?.id;
   if (userId) {
-    const own = async (table, column = "id") => (await allRows(() => admin.from(table).select(column).eq("agent_id", userId).order(column))).map((row) => row[column]).filter(Boolean);
-    try {
-      ids.push(...(await own("projects")), ...(await own("events")), ...(await own("tasks")), ...(await own("mail_messages", "batch_id")));
-    } catch (err) {
-      console.error(`Could not list what the run wrote: ${err.message}`);
+    // The ledger keeps the id of a conversation that was deleted. Before the migration it does not exist, and that is fine.
+    for (const [table, column] of [["projects", "id"], ["events", "id"], ["tasks", "id"], ["mail_messages", "batch_id"]]) {
+      try {
+        const rows = await allRows(() => admin.from(table).select(column).eq("agent_id", userId).order(column));
+        ids.push(...rows.map((row) => row[column]).filter(Boolean));
+      } catch {
+        // Nothing to add from a table that cannot be read.
+      }
     }
   }
   for (const person of persons) {
