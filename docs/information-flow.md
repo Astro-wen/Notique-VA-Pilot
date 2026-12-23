@@ -1,0 +1,96 @@
+# Information flow
+
+Draft for review, 2026-12-23. "Today" was checked against the code. "Next" is the proposal.
+
+The User is the real estate agent. The VA does the work. The client only ever hears from the User.
+
+## The flow
+
+1. **Sources in.** A conversation, message or email arrives.
+2. **Client card.** It is filed under one client. The AI writes a summary, notes and action items.
+3. **User glance.** The User sees the notes at once and corrects numbers and dates.
+4. **VA.** The VA checks the notes, does the tickets and asks the User when something is missing.
+5. **User sends.** The finished work goes back to the User, who sends it to the client.
+6. The client's reply is a new source, back to step 1.
+
+## 1. Sources in
+
+| Source | Today | Next |
+| --- | --- | --- |
+| In person recording | Uploaded by hand | Same |
+| Phone call | Uploaded by hand | Recording card |
+| Texts | Screenshots or pasted text | Matched by phone number |
+| Email | Pasted as text | Collected automatically, first MCP source |
+| Calendar, CRM | CRM notes pasted by hand | After email, only for Users who have them |
+
+Today whoever uploads also picks the client.
+
+Rules for automatic sources:
+
+- Match on the exact email address or phone number first. A name alone is only a suggestion, and the VA confirms it.
+- No match means we do not keep the message body. A User's mailbox also holds private mail.
+- One message is filed once, even if it syncs twice.
+
+## 2. Client card
+
+This is the `projects` record today. One card holds:
+
+- **Who:** name, deal type, area, budget. Next: email addresses and phone numbers, several of each, because couples share a card.
+- **Timeline:** every conversation with its summary and action items.
+- **Profile:** motivation, criteria, budget, people, properties, decisions, timeline, risks, open questions, commitments. Each AI note points to the lines it came from.
+- **Work:** tickets, files and watched conditions.
+
+A newer conversation retires the older notes it replaces. The AI reads the new conversation plus the notes still open (up to 120), not the full history. Email should work the same way, which keeps cost down.
+
+## 3. What the User confirms
+
+| Item | Today | Next |
+| --- | --- | --- |
+| New notes | Visible at once, marked Unverified | Same |
+| Numbers and dates | No separate step | One short list per conversation: right, or fix |
+| Notes the VA could not settle | Yes, fix or no | Same |
+| Something the User promised a client | Ticket opens by itself, up to 6 per conversation. The User can cancel | See decision 1 |
+| Other ideas from the AI | The User or the VA turns them into a ticket | Same |
+| Finished work | The User reviews it and sends it | Same |
+
+Everything else is the VA's job. If the User ignores the list, the VA checks those items against the transcript, as today.
+
+## 4. What the VA sees
+
+**Today**
+
+- **Queue:** conversations to check, due 9:00 AM the next business day in the User's time zone.
+- **Verify:** each note beside its transcript lines. High confidence notes can be approved in one step.
+- **Tickets:** the request, the client's context and an AI first draft, written when the VA opens the ticket.
+- **Check-in:** what is waiting on the User, with a message ready to send.
+
+**Next:** one daily worklist across all of the VA's Users, in this order:
+
+1. Tickets due today or late
+2. Conversations to check
+3. Deadlines and promised dates coming up
+4. Clients gone quiet
+5. Messages that need a client picked
+
+The first four can be built from data we already store, with no new AI calls.
+
+## 5. How the VA and the User talk
+
+| What | Where |
+| --- | --- |
+| A question about one piece of work | In the ticket. It shows as waiting until the User answers |
+| Everything else still open | One check-in message a day |
+| The User answers by text, email or phone | The VA logs the answer on the ticket |
+| Finished work | Delivered in the ticket |
+
+Email and SMS notices are built but have no keys yet. Until then the VA copies the check-in message and sends it by hand.
+
+## Decisions for Aaron
+
+1. **Does a promised ticket wait for the User's glance?** The direction says the User looks before a ticket goes out. Today it opens immediately. Suggestion: keep opening it so the VA can start, but do not allow delivery until the numbers and dates it uses are confirmed by the User or checked by the VA.
+2. **Does every email go through the AI?** Each read is a paid call. Suggestion: file every matched email, and read each thread at most once a day, only when it has something new.
+3. **Whose mailbox, and how much of it?** Suggestion: the User connects their own, read only, and we look only at mail with addresses on their client cards.
+
+## Order of work
+
+Add email and phone to the client card first (handoff task 3), then connect email (task 2). Matching depends on those fields.
