@@ -45,6 +45,7 @@ const FAQ: Record<HelpRole, [string, string][]> = {
     ["Can I send the AI first draft as it is?", "No. It is a starting point. Fill in every [ADD: ...], check each fact against the deal profile, and save your version to Deliverables."],
     ["When is a conversation due?", "9:00 AM on the next business day in the user's time zone. The queue sorts by that deadline."],
     ["Can I contact the user's client or a lender?", "No. You research and draft. The user decides what goes out and sends it."],
+    ["Where does email come from?", "From the mailbox connected under Data sources, and only when an email involves an address saved on a client's project. A sender whose name matches a client but whose address is not saved waits under Senders that need a client. For those senders Notique keeps the name, the address, the number of emails and the date, never the subject or the text."],
   ],
   agent: [
     ["What can I add?", "A meeting or call recording, a transcript file, screenshots of a text thread, or a note you type after a meeting. You can also store reference files such as a showing schedule. Those are kept for your assistant and not turned into facts."],
@@ -55,6 +56,7 @@ const FAQ: Record<HelpRole, [string, string][]> = {
     ["Does my assistant contact my clients?", "Never. They only prepare research and drafts for you. Review every delivery before you send anything."],
     ["How do I change a request after sending it?", "You can edit it until work starts. After that, open the request and send a message."],
     ["What does Ask for changes do?", "It sends the delivery back to your assistant with your note."],
+    ["How does email reach my projects?", "Your assistant can connect a mailbox for you. Notique then files the email you exchange with a client on that client's project, using the email addresses saved there. Other email is not filed and its text is not kept."],
   ],
   admin: [
     ["A VA says they see No users assigned yet.", "Tick a box for them under Who serves whom."],

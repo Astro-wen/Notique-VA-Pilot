@@ -47,7 +47,7 @@ export function Console() {
   // A ticket opened from Tickets or Check-in keeps that section highlighted in the sidebar.
   const from = view === "project" && ["tasks", "checkin"].includes(params.get("from") ?? "") ? (params.get("from") as VaView) : null;
   const [agentId, setAgentId] = useState<string | null>(null);
-  const [counts, setCounts] = useState<{ queue: number; tasks: number; checkin?: number } | null>(null);
+  const [counts, setCounts] = useState<{ queue: number; tasks: number; checkin?: number; mail?: number } | null>(null);
 
   useEffect(() => {
     if (agents.length === 0) return;
@@ -66,7 +66,7 @@ export function Console() {
 
   const refreshCounts = useCallback(() => {
     if (!agentId) return;
-    rpc<{ queue: number; tasks: number; checkin?: number }>("vaCounts", { agent_id: agentId })
+    rpc<{ queue: number; tasks: number; checkin?: number; mail?: number }>("vaCounts", { agent_id: agentId })
       .then(setCounts)
       .catch(() => {});
   }, [agentId]);
@@ -133,7 +133,7 @@ export function Console() {
           <nav aria-label="Sections" className="sticky top-14 hidden h-[calc(100vh-3.5rem)] w-52 shrink-0 flex-col gap-1 border-r border-line bg-white p-3 md:flex">
             {NAV.map((n) => {
               const active = from ? n.key === from : n.key === view || n.also?.includes(view);
-              const count = n.key === "queue" ? counts?.queue : n.key === "tasks" ? counts?.tasks : n.key === "checkin" ? counts?.checkin : undefined;
+              const count = n.key === "queue" ? counts?.queue : n.key === "tasks" ? counts?.tasks : n.key === "checkin" ? counts?.checkin : n.key === "sources" ? counts?.mail : undefined;
               return (
                 <button key={n.key} data-tour={`nav-${n.key}`} onClick={() => go(n.key)} aria-current={active ? "page" : undefined} className={cx("flex h-9 items-center gap-2.5 rounded-md px-2.5 text-sm", active ? "bg-accent-soft font-semibold text-[#2f55cc]" : "text-ink-2 hover:bg-page")}>
                   {n.icon}

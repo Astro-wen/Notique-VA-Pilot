@@ -1,0 +1,161 @@
+/**
+ * Client contacts: the email addresses and phone numbers on a card. Email is matched to a client on these.
+ * They are saved one at a time, so a dialog that was opened a while ago can never overwrite a newer address.
+ */
+import { db } from "./supabase";
+import { normalizePhone } from "./notify";
+import { cleanPerson, normalizeEmail, oneLine } from "./mail/model";
+import type { KitHandler, ServerKit } from "./kit";
+import type { ClientContact, ContactKind, Profile, Project } from "@/lib/types";
+
+export const MAX_CONTACTS_PER_PROJECT = 12;
+
+// Only what a browser may see. The owner and who added a contact stay on the server.
+const COLUMNS = "id,project_id,kind,value,person,created_at";
+
+const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
+
+/** The 503 every new handler throws when the migration has not been applied. */
+export function notSetUp(kit: ServerKit): Error {
+  return new kit.RpcError("Email and client contacts are not set up yet. Ask your admin to run the client contacts and email migration in Supabase.", 503);
+}
+
+function notSaved(kit: ServerKit): Error {
+  return new kit.RpcError("The contact could not be saved. Try again.", 500);
+}
+
+function alreadyHere(kit: ServerKit, value: string): Error {
+  return new kit.RpcError(`${value} is already on this project.`, 400);
+}
+
+/** Null when the table is missing, so the card screens keep working before the migration is applied. */
+export async function projectContacts(projectId: string): Promise<ClientContact[] | null> {
+  const res = await db().from("client_contacts").select(COLUMNS).eq("project_id", projectId).order("created_at");
+  if (res.error) return null;
+  const rows = (res.data ?? []) as ClientContact[];
+  // Emails first, then phones, each in the order they were added.
+  return [...rows.filter((c) => c.kind === "email"), ...rows.filter((c) => c.kind === "phone")];
+}
+
+/**
+ * Adds one contact to a card after every rule below. Throws kit.RpcError with a sentence the person can act on.
+ * With allowExisting, a value that is already on this same card is returned instead of refused.
+ */
+export async function addContact(
+  kit: ServerKit,
+  actor: Profile,
+  project: Project,
+  input: { kind: unknown; value: unknown; person?: unknown },
+  options: { allowExisting?: boolean } = {},
+): Promise<ClientContact> {
+  const kind: ContactKind | null = input.kind === "email" || input.kind === "phone" ? input.kind : null;
+  if (!kind) throw new kit.RpcError("Choose email or phone.", 400);
+
+  const shown = oneLine(input.value, 80);
+  let value: string | null;
+  if (kind === "email") value = normalizeEmail(input.value);
+  else value = typeof input.value === "string" ? normalizePhone(input.value) : null;
+  if (!value) {
+    throw new kit.RpcError(kind === "email" ? `"${shown}" is not a full email address.` : `"${shown}" is not a full phone number. Include the area code.`, 400);
+  }
+  const person = cleanPerson(input.person);
+
+  // The first read of the new table. An error here means the migration has not been applied.
+  const onCard = await projectContacts(project.id);
+  if (!onCard) throw notSetUp(kit);
+  const same = onCard.find((c) => c.kind === kind && c.value === value);
+  if (same) {
+    if (options.allowExisting) return same;
+    throw alreadyHere(kit, value);
+  }
+  if (onCard.length >= MAX_CONTACTS_PER_PROJECT) throw new kit.RpcError(`A project can hold up to ${MAX_CONTACTS_PER_PROJECT} contacts.`, 400);
+
+  if (kind === "email") {
+    // The user's own address on a card would make every thread in the mailbox match that card.
+    const [owner, mailbox] = await Promise.all([
+      db().from("profiles").select("name,email").eq("id", project.agent_id).maybeSingle(),
+      db().from("mailboxes").select("address").eq("agent_id", project.agent_id).maybeSingle(),
+    ]);
+    if (owner.error) throw notSaved(kit);
+    const profile = owner.data as { name: string | null; email: string | null } | null;
+    // A failed read of the mailbox is ignored. The profile address is still checked.
+    const connected = mailbox.error ? null : (mailbox.data as { address: string | null } | null);
+    if (value === normalizeEmail(profile?.email) || value === (connected?.address ?? null)) {
+      if (actor.id === project.agent_id) throw new kit.RpcError("That is your own address. Add the client's address.", 400);
+      const firstName = oneLine(profile?.name, 60).split(" ")[0] || "this user";
+      throw new kit.RpcError(`That is ${firstName}'s own address. Add the client's address.`, 400);
+    }
+  }
+
+  const added = await db()
+    .from("client_contacts")
+    .insert({ project_id: project.id, agent_id: project.agent_id, kind, value, person, created_by: actor.id })
+    .select(COLUMNS)
+    .single();
+  let contact = added.error ? null : (added.data as ClientContact | null);
+  if (added.error) {
+    // 23505 is the unique key: one address or number belongs to one card per user. Anything else is a failed write.
+    if (added.error.code !== "23505") throw notSaved(kit);
+    const held = await db().from("client_contacts").select(COLUMNS).eq("agent_id", project.agent_id).eq("kind", kind).eq("value", value).maybeSingle();
+    const other = held.error ? null : (held.data as ClientContact | null);
+    if (!other) throw notSaved(kit);
+    if (other.project_id === project.id) {
+      // Someone added it to this card a moment ago.
+      if (options.allowExisting) return other;
+      throw alreadyHere(kit, value);
+    }
+    const card = await db().from("projects").select("client_name,archived_at").eq("id", other.project_id).maybeSingle();
+    const otherCard = card.error ? null : (card.data as { client_name: string; archived_at: string | null } | null);
+    if (!otherCard) throw notSaved(kit);
+    if (!otherCard.archived_at) {
+      const one = kind === "email" ? "An address" : "A number";
+      throw new kit.RpcError(`${value} is already on ${oneLine(otherCard.client_name, 120)}. ${one} can belong to one client.`, 400);
+    }
+    // An archived card gives the contact up. The row moves here instead of being refused.
+    const moved = await db()
+      .from("client_contacts")
+      .update({ project_id: project.id, person, created_by: actor.id })
+      .eq("id", other.id)
+      .eq("project_id", other.project_id)
+      .select(COLUMNS);
+    contact = moved.error ? null : (((moved.data ?? []) as ClientContact[])[0] ?? null);
+  }
+  if (!contact) throw notSaved(kit);
+
+  // The kind only. No address and no number goes into the audit log.
+  await kit.audit(actor, "project.contact.add", "project", project.id, { kind });
+  return contact;
+}
+
+/** addClientContact and removeClientContact. Both answer with the whole list of the card after the change. */
+export function contactHandlers(kit: ServerKit): Record<string, KitHandler> {
+  /** The list after a change. A list that cannot be read at this point is the missing migration. */
+  async function listAfter(projectId: string): Promise<ClientContact[]> {
+    const list = await projectContacts(projectId);
+    if (!list) throw notSetUp(kit);
+    return list;
+  }
+
+  return {
+    async addClientContact(ctx, args) {
+      const p = kit.me(ctx);
+      const project = await kit.loadProject(p, args.project_id);
+      await addContact(kit, p, project, { kind: args.kind, value: args.value, person: args.person });
+      return listAfter(project.id);
+    },
+
+    async removeClientContact(ctx, args) {
+      const p = kit.me(ctx);
+      const project = await kit.loadProject(p, args.project_id);
+      const contactId = typeof args.contact_id === "string" ? args.contact_id.trim() : "";
+      if (!UUID.test(contactId)) throw new kit.RpcError("Contact not found.", 400);
+      // Mail already filed stays where it is. Later mail from that address no longer matches.
+      const res = await db().from("client_contacts").delete().eq("id", contactId).eq("project_id", project.id).select("id,kind");
+      if (res.error) throw notSetUp(kit);
+      // A contact that is already gone is not an error: two people may press remove on the same row.
+      const gone = ((res.data ?? []) as { id: string; kind: ContactKind }[])[0];
+      if (gone) await kit.audit(p, "project.contact.remove", "project", project.id, { kind: gone.kind });
+      return listAfter(project.id);
+    },
+  };
+}

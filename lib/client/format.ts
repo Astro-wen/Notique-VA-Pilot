@@ -107,6 +107,12 @@ export function taskNo(n: number): string {
   return `NQ-${n}`;
 }
 
+/** "310 555 0123" for a stored +13105550123. Anything else is shown as stored. */
+export function phoneText(value: string): string {
+  const m = value.match(/^\+1(\d{3})(\d{3})(\d{4})$/);
+  return m ? `${m[1]} ${m[2]} ${m[3]}` : value;
+}
+
 export function toLocalInput(iso: string | null | undefined): string {
   const d = iso ? new Date(iso) : new Date();
   const pad = (n: number) => String(n).padStart(2, "0");
@@ -120,6 +126,7 @@ export const SOURCE_LABEL: Record<string, string> = {
   crm: "CRM note",
   voice_memo: "Voice memo",
   note: "Written note",
+  email: "Email",
 };
 
 export const CHANNEL_LABEL: Record<string, string> = { in_app: "In app", text: "Text", email: "Email", call: "Call", watch: "Watch", auto: "Automatic" };

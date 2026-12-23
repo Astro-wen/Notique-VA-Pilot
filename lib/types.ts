@@ -22,6 +22,20 @@ export interface Project {
   archived_at: string | null;
 }
 
+export type ContactKind = "email" | "phone";
+
+/** An email address or phone number on a client card. Couples share a card, so each can name one person. */
+export interface ClientContact {
+  id: string;
+  project_id: string;
+  kind: ContactKind;
+  /** Email in lower case, phone as +13105550123. */
+  value: string;
+  /** Whose it is, when the card holds more than one person. */
+  person: string | null;
+  created_at: string;
+}
+
 export type EventStatus =
   | "processing"
   | "extracting"
@@ -37,7 +51,8 @@ export type EventSource =
   | "text_upload"
   | "crm"
   | "voice_memo"
-  | "note";
+  | "note"
+  | "email";
 
 export interface EventChecks {
   consent?: boolean;
@@ -388,6 +403,8 @@ export interface ProjectDetail {
   watches: Watch[] | null;
   /** Uploads that could not be read. Shown so they do not silently disappear. */
   failedUploads?: { id: string; title: string }[];
+  /** Email addresses and phone numbers on this card. Null when the contacts table has not been created yet. */
+  contacts?: ClientContact[] | null;
 }
 
 export interface ProjectListItem extends Project {
@@ -468,4 +485,53 @@ export interface ShareView {
 export interface AdminUser extends Profile {
   assigned_agent_ids: string[];
   contact?: ContactPrefs | null;
+}
+
+export type MailProvider = "practice";
+
+/** A sender whose name matches a client while the address is on no card. */
+export interface MailSender {
+  email: string;
+  name: string;
+  message_count: number;
+  last_sent_at: string | null;
+  /** The client whose name matched, when exactly one did. */
+  suggested_project_id: string | null;
+}
+
+/** Counts from the last finished check. */
+export interface MailCheckResult {
+  /** Messages filed. */
+  filed: number;
+  conversations: number;
+  /** Senders newly waiting for a client. */
+  suggested: number;
+  /** False when the check had to leave mail for the next one. */
+  complete: boolean;
+}
+
+export interface MailboxInfo {
+  provider: MailProvider;
+  /** The user's own address in this mailbox. */
+  address: string;
+  status: "on" | "off";
+  connected_at: string;
+  last_sync_at: string | null;
+  /** True while a check is running. */
+  syncing: boolean;
+  last_error: string | null;
+  last_result: MailCheckResult | null;
+  /** Earliest time Check now is accepted again. Null when it can run now. */
+  check_again_at: string | null;
+}
+
+export interface MailStatus {
+  /** False when the mail tables have not been created yet. The Email card stays hidden. */
+  available: boolean;
+  mailbox: MailboxInfo | null;
+  /** Senders waiting for the VA to pick a client. */
+  senders: MailSender[];
+  /** How many unarchived cards hold at least one email address, and how many cards there are. */
+  projects_with_email: number;
+  projects_total: number;
 }

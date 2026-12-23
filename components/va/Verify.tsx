@@ -9,7 +9,7 @@ import type { VaNav } from "./Console";
 import { Coach, TOURS } from "../Coach";
 
 const CHECKS: { key: keyof EventChecks; label: string; help: string }[] = [
-  { key: "consent", label: "Consent heard", help: "Everyone was told they are being recorded. Notes and texts need no consent." },
+  { key: "consent", label: "Consent heard", help: "Everyone was told they are being recorded. Notes, texts and email need no consent." },
   { key: "pii", label: "Personal data masked", help: "No SSN, bank or card numbers in anything you approved." },
   { key: "fair_housing", label: "Said, not guessed", help: "Anything personal you approved (family, health, money, plans) was said in the conversation, not assumed." },
   { key: "type_match", label: "Matches the project", help: "This conversation is about this client." },
@@ -564,7 +564,8 @@ export function Verify({ nav, eventId }: { nav: VaNav; eventId: string }) {
                 {detail.project.client_name}
               </button>
               {", "}
-              {SOURCE_LABEL[event.source]}, {dateTime(event.occurred_at, tz)}
+              {SOURCE_LABEL[event.source]}
+              {event.source === "email" && event.source_name ? `, ${event.source_name.toLowerCase()}` : ""}, {dateTime(event.occurred_at, tz)}
               {!readOnly && detail.position.total > 0 ? `, ${detail.position.index} of ${detail.position.total} in queue` : ""}
             </div>
           </div>

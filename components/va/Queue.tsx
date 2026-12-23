@@ -7,6 +7,7 @@ import type { EventRow, QueueEvent, QueueResult } from "@/lib/types";
 import { AddEventDialog, type AddKind } from "../AddEventDialog";
 import { Badge, Button, Card, Empty, ErrorNote, IconButton, SectionTitle, Spinner, useLoad, useToast } from "../ui";
 import type { VaNav } from "./Console";
+import { MailCard, MailSenders, useMail } from "./MailSource";
 import { Coach, TOURS } from "../Coach";
 
 export function DueCell({ iso, tz }: { iso: string | null; tz: string }) {
@@ -100,7 +101,7 @@ function Processing({ rows, nav, reload }: { rows: QueueEvent[]; nav: VaNav; rel
               <IconButton
                 label="Delete this conversation"
                 onClick={() => {
-                  if (window.confirm(`Delete "${e.title}"? The upload and its draft facts are removed for good.`)) act("deleteEvent", e.id, "Event deleted.");
+                  if (window.confirm(e.source === "email" ? `Delete "${e.title}"? This email is not collected again.` : `Delete "${e.title}"? The upload and its draft facts are removed for good.`)) act("deleteEvent", e.id, "Event deleted.");
                 }}
               >
                 <Trash2 className="h-4 w-4" />
@@ -270,6 +271,10 @@ const SOURCE_CARDS: { kind: AddKind | null; keys: string[]; title: string; mode:
 export function Sources({ nav }: { nav: VaNav }) {
   const toast = useToast();
   const { data, error, loading, reload } = useQueue(nav);
+  const mail = useMail(nav, () => {
+    reload(true);
+    nav.refreshCounts();
+  });
   const [add, setAdd] = useState<AddKind | null>(null);
   if (error && !data) return <ErrorNote message={error} onRetry={() => reload()} />;
   if (loading && !data) return <Spinner />;
@@ -298,6 +303,7 @@ export function Sources({ nav }: { nav: VaNav }) {
             </Card>
           );
         })}
+        <MailCard mail={mail} nav={nav} week={data.sources.email} />
         <Card className="flex flex-col border-dashed p-4">
           <div className="flex items-center gap-3">
             <div className="flex h-10 w-10 items-center justify-center rounded-lg bg-page text-ink-3">
@@ -311,6 +317,7 @@ export function Sources({ nav }: { nav: VaNav }) {
           <p className="mt-3 text-[13px] text-ink-2">Until the sync is live, paste CRM notes with Written note, and use Copy profile note on a project to bring results back into the CRM.</p>
         </Card>
       </div>
+      <MailSenders mail={mail} nav={nav} projects={data.projects} />
       <Processing rows={data.processing} nav={nav} reload={() => reload(true)} />
       <AddEventDialog
         open={add !== null}

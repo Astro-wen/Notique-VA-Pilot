@@ -181,6 +181,9 @@ export async function getTranscription(id: string): Promise<SttResult> {
 // Chosen from a side by side run on real pilot transcripts (Nov 2026). Override with OPENROUTER_MODEL.
 const DEFAULT_MODELS = ["anthropic/claude-haiku-5.5", "google/gemini-2.5-flash"];
 
+// Read on every call, so a test can point extraction at a local stand in. Override with OPENROUTER_BASE_URL.
+const OPENROUTER = () => (process.env.OPENROUTER_BASE_URL || "https://openrouter.ai/api/v1").replace(/\/+$/, "");
+
 type ChatContent = string | ({ type: "text"; text: string } | { type: "image_url"; image_url: { url: string } })[];
 
 /** The model that answered the most recent chatJson call in this request. */
@@ -197,7 +200,7 @@ async function chatJson(messages: { role: "system" | "user"; content: ChatConten
   for (let attempt = 0; attempt < 2; attempt += 1) {
     let res: Response;
     try {
-      res = await fetch("https://openrouter.ai/api/v1/chat/completions", {
+      res = await fetch(`${OPENROUTER()}/chat/completions`, {
       // A long first meeting returns a long profile. The two tries together stay inside the 300 second function limit.
       signal: AbortSignal.timeout(attempt === 0 ? 150000 : 120000),
       method: "POST",
@@ -544,7 +547,7 @@ export async function checkCondition(condition: string): Promise<WatchResult> {
   for (const extra of variants) {
     let res: Response;
     try {
-      res = await fetch("https://openrouter.ai/api/v1/chat/completions", {
+      res = await fetch(`${OPENROUTER()}/chat/completions`, {
         signal: AbortSignal.timeout(90000),
         method: "POST",
         headers: { authorization: `Bearer ${key}`, "content-type": "application/json", "x-title": "Notique VA Console" },

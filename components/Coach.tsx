@@ -285,7 +285,7 @@ export const TOURS = {
     { target: "nav-projects", title: "Projects: one per client", body: "Each client has a deal profile with every verified fact, the tickets, the files, and anything you are watching in the market for them." },
     { target: "nav-tasks", title: "Tickets: work the user asked for", body: "The user calls these requests. Open one to set an ETA, finish the AI's first draft, and deliver. If the user asks for something by text, email or phone, use Log a request there so it is tracked." },
     { target: "nav-checkin", title: "Check-in: once a day", body: "A ready message asking the user what is still open and offering to take it over. Edit it, send it, mark it done." },
-    { target: "nav-sources", title: "Data sources", body: "Every way a conversation can come in, with an upload button for each." },
+    { target: "nav-sources", title: "Data sources", body: "Every way a conversation can come in." },
     { target: "nav-qc", title: "Quality review", body: "Your numbers: how many AI drafts you approved, edited, or declined, and what the user did with your deliverables." },
     { target: "nav-how", title: "How it works", body: "A one-page picture of the whole flow: who does what at each step, and where you and the user hand work to each other." },
     { target: "user-menu", title: "Help lives here", body: "Replay this tour, open Help, or sign out." },

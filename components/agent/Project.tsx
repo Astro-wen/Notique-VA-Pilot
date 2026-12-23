@@ -5,6 +5,7 @@ import { rpc } from "@/lib/client/api";
 import { SOURCE_LABEL, dateOnly, dateTime, isPast, projectLine } from "@/lib/client/format";
 import { PROFILE_GROUPS, type EventRow, type Fact, type ProjectDetail, type Task } from "@/lib/types";
 import { AddEventDialog } from "../AddEventDialog";
+import { ContactsDialog, ContactsLine } from "../ClientContacts";
 import { DealFacts, FactRow } from "../DealFacts";
 import { ConfirmItems } from "./ConfirmItems";
 import { AddFile, FileItem } from "../FileList";
@@ -54,6 +55,7 @@ export function AgentProject({ projectId, preview, onBack, openRequest }: { proj
   const [add, setAdd] = useState(false);
   const [busy, setBusy] = useState<string | null>(null);
   const [openEvent, setOpenEvent] = useState<string | null>(null);
+  const [contactsOpen, setContactsOpen] = useState(false);
 
   useEffect(() => {
     setTab("status");
@@ -137,9 +139,10 @@ export function AgentProject({ projectId, preview, onBack, openRequest }: { proj
         <span className="truncate text-ink">{data.project.client_name}</span>
       </nav>
       <div className="mt-2 flex flex-wrap items-start justify-between gap-x-3 gap-y-2">
-        <div className="min-w-0">
+        <div className="min-w-0 grow basis-64">
           <h1 className="text-xl font-semibold">{data.project.client_name}</h1>
           <p className="text-[13px] text-ink-3">{projectLine(data.facts.some((f) => f.section === "budget") ? { ...data.project, budget: null } : data.project)}</p>
+          <ContactsLine contacts={data.contacts} canEdit={!preview} onEdit={() => setContactsOpen(true)} />
         </div>
         {!preview ? (
           <div className="flex gap-2">
@@ -194,7 +197,7 @@ export function AgentProject({ projectId, preview, onBack, openRequest }: { proj
                   <Sparkles className="mt-0.5 h-4 w-4 shrink-0" />
                   <span>
                     The AI notes from {unchecked === 1 ? "your latest conversation are" : `${unchecked} conversations are`} below, marked Unverified. {who.charAt(0).toUpperCase() + who.slice(1)} is checking each one against what was said. {due}
-                    {reading > 0 ? ` ${reading} more ${reading === 1 ? "upload is" : "uploads are"} still being read.` : ""}
+                    {reading > 0 ? ` ${reading} more ${reading === 1 ? "conversation is" : "conversations are"} still being read.` : ""}
                   </span>
                 </div>
               );
@@ -203,7 +206,7 @@ export function AgentProject({ projectId, preview, onBack, openRequest }: { proj
                 <div className="flex items-start gap-2 rounded-xl bg-accent-soft px-3.5 py-2.5 text-[13px] text-[#2f55cc]">
                   <Clock className="mt-0.5 h-4 w-4 shrink-0" />
                   <span>
-                    {data.pendingEvents === 1 ? "Your upload is" : `${data.pendingEvents} uploads are`} being read. The notes and action items show here in a few minutes, and {who} checks them after that.
+                    {data.pendingEvents === 1 ? "A new conversation is" : `${data.pendingEvents} new conversations are`} being read. The notes and action items show here in a few minutes, and {who} checks them after that.
                   </span>
                 </div>
               );
@@ -333,7 +336,8 @@ export function AgentProject({ projectId, preview, onBack, openRequest }: { proj
                         <div className="min-w-0">
                           <div className="font-medium">{e.title}</div>
                           <div className="text-xs text-ink-3">
-                            {SOURCE_LABEL[e.source]}, {dateTime(e.occurred_at, tz)}
+                            {SOURCE_LABEL[e.source]}
+                            {e.source === "email" && e.source_name ? `, ${e.source_name.toLowerCase()}` : ""}, {dateTime(e.occurred_at, tz)}
                             {e.duration_sec ? `, ${Math.max(1, Math.round(e.duration_sec / 60))} min` : ""}
                           </div>
                         </div>
@@ -502,6 +506,7 @@ export function AgentProject({ projectId, preview, onBack, openRequest }: { proj
 
       {!preview ? <Coach name="agent-project" steps={TOURS.agentProject} /> : null}
       <TaskCard taskId={taskId} vaName={vaName} tz={tz} preview={preview} startEditing={editFirst} onClose={() => { setTaskId(null); setEditFirst(false); }} onChanged={() => reload(true)} />
+      {!preview && data.contacts ? <ContactsDialog open={contactsOpen} onClose={() => setContactsOpen(false)} projectId={projectId} contacts={data.contacts} onChanged={() => reload(true)} /> : null}
       <TaskFormDialog
         open={newTask}
         onClose={() => setNewTask(false)}

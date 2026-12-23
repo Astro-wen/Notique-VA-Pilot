@@ -18,6 +18,10 @@ import {
   transcribeScreenshots,
   type RawLine,
 } from "./pipeline";
+import type { ServerKit } from "./kit";
+import { contactHandlers, projectContacts } from "./contacts";
+import { mailHandlers } from "./mail/handlers";
+import { pendingSenderCount, syncAllMailboxes } from "./mail/sync";
 import type {
   AdminUser,
   AgentSummary,
@@ -574,7 +578,7 @@ async function projectList(agentId: string): Promise<ProjectListItem[]> {
   const projects = q(await db().from("projects").select("*").eq("agent_id", agentId).is("archived_at", null).order("created_at", { ascending: false })) as Project[];
   if (projects.length === 0) return [];
   const ids = projects.map((p) => p.id);
-  const events = q(await db().from("events").select("id,project_id,status,occurred_at,due_at").in("project_id", ids)) as any[];
+  const events = q(await db().from("events").select("id,project_id,status,source,occurred_at,due_at").in("project_id", ids)) as any[];
   const tasks = q(await db().from("tasks").select("id,project_id,status,agent_feedback,title,eta,assigned_at").in("project_id", ids)) as any[];
   const submittedIds = events.filter((e) => e.status === "submitted").map((e) => e.id);
   const toConfirm = submittedIds.length
@@ -596,7 +600,8 @@ async function projectList(agentId: string): Promise<ProjectListItem[]> {
       with_assistant: tasks
         .filter((t) => t.project_id === p.id && ["received", "in_progress"].includes(t.status))
         .map((t) => ({ id: t.id, title: t.title, eta: t.eta ?? null, status: t.status, sent_at: t.assigned_at ?? null })),
-      failed_events: ev.filter((e) => e.status === "failed").length,
+      // A failed email is left out: nobody uploaded it, and the VA still sees it in the queue.
+      failed_events: ev.filter((e) => e.status === "failed" && e.source !== "email").length,
       to_confirm: toConfirm.filter((f) => f.project_id === p.id).length,
       last_activity: last,
     };
@@ -1122,8 +1127,35 @@ async function buildProject(project: Project, forAgent: boolean, withUnverified 
       .map((e) => ({ id: e.id, title: e.title, occurred_at: e.occurred_at, source: e.source, due_at: e.due_at ?? null })),
     lastVerified,
     watches: await projectWatches(project.id, forAgent),
-    failedUploads: rawEvents.filter((e) => e.status === "failed").map((e) => ({ id: e.id as string, title: e.title as string })),
+    // A failed email is not shown to the user, who did not add it and can do nothing about it.
+    failedUploads: rawEvents.filter((e) => e.status === "failed" && !(forAgent && e.source === "email")).map((e) => ({ id: e.id as string, title: e.title as string })),
   };
+}
+
+/** Lent to the modules that live outside this file (client contacts, mail). */
+const kit: ServerKit = {
+  RpcError,
+  me,
+  staff,
+  assertAgentAccess,
+  loadProject,
+  audit,
+  insertLines,
+  runExtraction,
+  failEvent,
+  background(work) {
+    const run = () => work().catch((err) => console.error("background work failed", err));
+    try {
+      after(run);
+    } catch {
+      void run();
+    }
+  },
+};
+
+/** Daily job: collects new client email for every connected mailbox. No paid read starts after deadlineAt. */
+export function syncMail(deadlineAt: number) {
+  return syncAllMailboxes(kit, deadlineAt);
 }
 
 /* ------------------------------------------------------------------ */
@@ -1360,7 +1392,9 @@ export const handlers: Record<string, Handler> = {
     const p = me(ctx);
     const project = await loadProject(p, args.project_id);
     const asUser = p.role === "agent" || args.as_agent === true;
-    return buildProject(project, asUser, asUser);
+    const detail = await buildProject(project, asUser, asUser);
+    // Contacts are read here and not in buildProject, which the public share page also uses.
+    return { ...detail, contacts: await projectContacts(project.id) };
   },
 
   /* ---------- uploads and files ---------- */
@@ -1653,7 +1687,7 @@ export const handlers: Record<string, Handler> = {
     const weekAgo = new Date(now - 7 * 24 * 3600 * 1000).toISOString();
     const recent = q(await db().from("events").select("source,created_at").eq("agent_id", agentId).gte("created_at", weekAgo)) as any[];
     const sources = {} as QueueResult["sources"];
-    for (const key of ["recording", "transcript_upload", "text_upload", "crm", "voice_memo", "note"] as EventSource[]) {
+    for (const key of ["recording", "transcript_upload", "text_upload", "crm", "voice_memo", "note", "email"] as EventSource[]) {
       const mine = recent.filter((r) => r.source === key);
       sources[key] = { count_week: mine.length, last_at: mine.map((m) => m.created_at).sort().pop() ?? null };
     }
@@ -2374,7 +2408,7 @@ export const handlers: Record<string, Handler> = {
     const ev = await db().from("events").select("id", { count: "exact", head: true }).eq("agent_id", agentId).in("status", ["ready", "in_review"]);
     const tk = await db().from("tasks").select("id", { count: "exact", head: true }).eq("agent_id", agentId).in("status", ["received", "in_progress", "waiting"]);
     const checkin = await buildCheckin(p, agentId).catch(() => null);
-    return { queue: ev.count ?? 0, tasks: tk.count ?? 0, checkin: checkin && !checkin.doneToday ? checkin.items.length : 0 };
+    return { queue: ev.count ?? 0, tasks: tk.count ?? 0, checkin: checkin && !checkin.doneToday ? checkin.items.length : 0, mail: await pendingSenderCount(agentId) };
   },
 
   /* ---------- Daily check-in ---------- */
@@ -2609,4 +2643,9 @@ export const handlers: Record<string, Handler> = {
       expires_at: link.expires_at,
     };
   },
+
+  /* ---------- client contacts and email ---------- */
+
+  ...contactHandlers(kit),
+  ...mailHandlers(kit),
 };

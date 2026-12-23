@@ -5,6 +5,7 @@ import { rpc } from "@/lib/client/api";
 import { FEEDBACK_LABEL, SOURCE_LABEL, TASK_STATUS_LABEL, ago, dateOnly, dateTime, minutes, taskNo, projectLine } from "@/lib/client/format";
 import type { Fact, Project, ProjectDetail, ProjectListItem, ShareLink, Task, TaskStatus } from "@/lib/types";
 import { AddEventDialog } from "../AddEventDialog";
+import { ContactsDialog, ContactsLine } from "../ClientContacts";
 import { DealFacts, FactRow, profileNote } from "../DealFacts";
 import { AddFile, FileItem } from "../FileList";
 import { Badge, Button, Card, Empty, ErrorNote, Field, IconButton, Input, Modal, Select, Spinner, Tabs, cx, useLoad, useToast } from "../ui";
@@ -207,7 +208,7 @@ export function TicketRow({ task, active, onClick, tz, showProject }: { task: Ta
 export function ProjectView({ nav, projectId, tab, taskId }: { nav: VaNav; projectId: string; tab: string; taskId: string | null }) {
   const toast = useToast();
   const { data, error, loading, reload } = useLoad(() => rpc<ProjectDetail>("getProject", { project_id: projectId }), [projectId], { refreshMs: 30000 });
-  const [dialog, setDialog] = useState<"edit" | "share" | "add" | "ticket" | null>(null);
+  const [dialog, setDialog] = useState<"edit" | "share" | "add" | "ticket" | "contacts" | null>(null);
   const working = (data?.events ?? []).some((e) => e.status === "processing" || e.status === "extracting");
   useEffect(() => {
     if (!working) return;
@@ -271,7 +272,7 @@ export function ProjectView({ nav, projectId, tab, taskId }: { nav: VaNav; proje
         <IconButton label="All projects" onClick={() => nav.go("projects")}>
           <ArrowLeft className="h-4 w-4" />
         </IconButton>
-        <div className="min-w-0 flex-1">
+        <div className="min-w-0 grow basis-60">
           <div className="flex items-center gap-2">
             <h1 className="truncate text-xl font-semibold">{project.client_name}</h1>
             <IconButton label="Edit project" onClick={() => setDialog("edit")}>
@@ -279,6 +280,7 @@ export function ProjectView({ nav, projectId, tab, taskId }: { nav: VaNav; proje
             </IconButton>
           </div>
           <p className="text-[13px] text-ink-3">{projectLine(data.facts.some((f) => f.section === "budget") ? { ...project, budget: null } : project)}</p>
+          <ContactsLine contacts={data.contacts} canEdit onEdit={() => setDialog("contacts")} />
         </div>
         <div className="flex flex-wrap gap-2">
           <Button size="sm" icon={<Eye className="h-3.5 w-3.5" />} onClick={() => nav.go("preview", { id: projectId })}>
@@ -468,6 +470,7 @@ export function ProjectView({ nav, projectId, tab, taskId }: { nav: VaNav; proje
 
       <ProjectDialog open={dialog === "edit"} onClose={() => setDialog(null)} agentId={nav.agent.id} project={project} onSaved={() => reload(true)} />
       <ShareDialog open={dialog === "share"} onClose={() => setDialog(null)} projectId={projectId} link={data.shareLink} onChanged={() => reload(true)} />
+      {data.contacts ? <ContactsDialog open={dialog === "contacts"} onClose={() => setDialog(null)} projectId={projectId} contacts={data.contacts} onChanged={() => reload(true)} /> : null}
       <NewTicketDialog
         open={dialog === "ticket"}
         onClose={() => setDialog(null)}

@@ -145,6 +145,8 @@ def main():
         ctx = browser.new_context(viewport={"width": 1280, "height": 900}, timezone_id="America/Los_Angeles")
         ctx.add_init_script(f"localStorage.setItem('sb-crrrdtqdkocgwrxvxqcd-auth-token', {json.dumps(json.dumps(session))});")
         page = ctx.new_page()
+        # The stand-in data is written around NOW. Without this the "Check due" banner goes stale once that day has passed.
+        page.clock.set_fixed_time(NOW)
         errors = []
         page.on("pageerror", lambda e: errors.append(str(e)))
 
