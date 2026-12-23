@@ -1,9 +1,89 @@
 "use client";
-import { createContext, useCallback, useContext, useEffect, useId, useRef, useState } from "react";
+import { createContext, useCallback, useContext, useEffect, useId, useLayoutEffect, useRef, useState } from "react";
 import { AlertCircle, Loader2, X } from "lucide-react";
 
 export function cx(...parts: (string | false | null | undefined)[]): string {
   return parts.filter(Boolean).join(" ");
+}
+
+/* ---------- Motion ---------- */
+
+/** A time from the motion values in app/globals.css, in milliseconds, so a timer here keeps step with the styles. */
+export function motionMs(name: `--motion-${string}`): number {
+  if (typeof window === "undefined") return 0;
+  const raw = getComputedStyle(document.documentElement).getPropertyValue(name).trim();
+  const n = parseFloat(raw);
+  if (!Number.isFinite(n)) return 0;
+  return raw.endsWith("ms") ? n : n * 1000;
+}
+
+/**
+ * Keeps a thing on screen while it plays its exit. `mounted` stays true for `exitMs` after `open` turns
+ * false, and `closing` is true for that time. Opening again in between cancels the leaving.
+ * `exitMs` may be a function, read when the exit starts.
+ */
+export function usePresence(open: boolean, exitMs: number | (() => number)): { mounted: boolean; closing: boolean } {
+  const [present, setPresent] = useState(open);
+  if (open && !present) setPresent(true);
+  const exit = useRef(exitMs);
+  exit.current = exitMs;
+  useEffect(() => {
+    if (open || !present) return;
+    // One timer per exit. A parent that renders again in the meantime must not start the wait over.
+    const id = window.setTimeout(() => setPresent(false), typeof exit.current === "function" ? exit.current() : exit.current);
+    return () => window.clearTimeout(id);
+  }, [open, present]);
+  return { mounted: open || present, closing: !open && present };
+}
+
+/** What a thing showed while it was open, kept for its way out. Screens often clear the content the moment they close. */
+function useKept<T>(open: boolean, value: T): T {
+  const kept = useRef(value);
+  if (open) kept.current = value;
+  return open ? value : kept.current;
+}
+
+/**
+ * When to show a spinner for `busy`. Work that ends within the delay shows none at all.
+ * One that did show stays long enough to be seen, even when the work ends sooner.
+ */
+export function useDelayedBusy(busy: boolean): boolean {
+  const [shown, setShown] = useState(false);
+  const since = useRef(0);
+  useEffect(() => {
+    if (busy === shown) return;
+    const wait = busy ? motionMs("--motion-feedback-delay") : motionMs("--motion-feedback-min") - (Date.now() - since.current);
+    const id = window.setTimeout(() => {
+      since.current = Date.now();
+      setShown(busy);
+    }, Math.max(0, wait));
+    return () => window.clearTimeout(id);
+  }, [busy, shown]);
+  return shown;
+}
+
+type PressKeys = Pick<React.ButtonHTMLAttributes<HTMLButtonElement>, "onKeyDown" | "onKeyUp" | "onBlur">;
+
+/** Enter and Space press a button the way a finger does, so the keyboard gets the same answer. */
+function useKeyPress(own: PressKeys, idle: boolean) {
+  const [down, setDown] = useState(false);
+  // A button that stopped taking presses lets go, or it would come back still held.
+  if (down && idle) setDown(false);
+  const keys: PressKeys = {
+    onKeyDown: (e) => {
+      if ((e.key === "Enter" || e.key === " ") && !e.repeat) setDown(true);
+      own.onKeyDown?.(e);
+    },
+    onKeyUp: (e) => {
+      setDown(false);
+      own.onKeyUp?.(e);
+    },
+    onBlur: (e) => {
+      setDown(false);
+      own.onBlur?.(e);
+    },
+  };
+  return { pressed: down && !idle, keys };
 }
 
 /* ---------- Button ---------- */
@@ -16,7 +96,11 @@ type ButtonProps = React.ButtonHTMLAttributes<HTMLButtonElement> & {
 };
 
 export function Button({ variant = "outline", size = "md", busy, icon, className, children, disabled, type, ...rest }: ButtonProps) {
-  const base = "inline-flex items-center justify-center gap-1.5 whitespace-nowrap font-medium transition-colors disabled:opacity-50 select-none";
+  const spin = useDelayedBusy(!!busy);
+  // Busy takes no clicks from the first moment, and for as long as the spinner shows.
+  const working = !!busy || spin;
+  const { pressed, keys } = useKeyPress(rest, !!disabled || working);
+  const base = "btn inline-flex items-center justify-center gap-1.5 whitespace-nowrap font-medium select-none";
   const sizes = { sm: "h-8 px-3 text-[13px] rounded-md", md: "h-9 px-4 text-sm rounded-md", lg: "h-11 px-6 text-sm rounded-md" }[size];
   const variants = {
     primary: "bg-ink text-white hover:bg-[#2a2a2a]",
@@ -25,17 +109,52 @@ export function Button({ variant = "outline", size = "md", busy, icon, className
     danger: "bg-white text-bad border border-[#e2a9a3] hover:bg-bad-soft",
     link: "text-accent hover:underline !h-auto !px-0",
   }[variant];
+  // Grey means "you cannot". A button that is working keeps its colour.
+  const dim = disabled && !working && "opacity-50";
+  // The spinner never changes the width: it stands where the icon was, or over the label, which keeps its place unseen.
+  const mark = "absolute inset-0 m-auto animate-spin";
   return (
-    <button type={type ?? "button"} className={cx(base, sizes, variants, className)} disabled={disabled || busy} {...rest}>
-      {busy ? <Loader2 className="h-4 w-4 animate-spin" aria-hidden /> : icon}
-      {children}
+    <button
+      type={type ?? "button"}
+      className={cx(base, variant !== "link" && "btn-press", sizes, variants, dim, className)}
+      disabled={disabled || working}
+      aria-busy={working || undefined}
+      data-pressed={pressed || undefined}
+      {...rest}
+      {...keys}
+    >
+      {icon && spin ? (
+        <span className="relative inline-flex">
+          <span className="invisible inline-flex">{icon}</span>
+          <Loader2 className={cx(mark, "h-full w-full")} aria-hidden />
+        </span>
+      ) : (
+        icon
+      )}
+      {!icon && spin ? (
+        <span className="relative inline-flex items-center gap-[inherit]">
+          <span className="inline-flex items-center gap-[inherit] opacity-0">{children}</span>
+          <Loader2 className={cx(mark, "h-4 w-4")} aria-hidden />
+        </span>
+      ) : (
+        children
+      )}
     </button>
   );
 }
 
 export function IconButton({ label, className, children, ...rest }: React.ButtonHTMLAttributes<HTMLButtonElement> & { label: string }) {
+  const { pressed, keys } = useKeyPress(rest, !!rest.disabled);
   return (
-    <button type="button" aria-label={label} title={label} className={cx("inline-flex h-8 w-8 items-center justify-center rounded-md text-ink-3 hover:bg-black/5 hover:text-ink disabled:opacity-40", className)} {...rest}>
+    <button
+      type="button"
+      aria-label={label}
+      title={label}
+      className={cx("btn btn-press btn-press-icon inline-flex h-8 w-8 items-center justify-center rounded-md text-ink-3 hover:bg-black/5 hover:text-ink disabled:opacity-40", className)}
+      data-pressed={pressed || undefined}
+      {...rest}
+      {...keys}
+    >
       {children}
     </button>
   );
@@ -54,11 +173,11 @@ export function Badge({ tone = "neutral", children, className }: { tone?: Tone; 
     bad: "bg-bad-soft text-bad",
     dark: "bg-ink text-white",
   };
-  return <span className={cx("inline-flex min-h-[22px] max-w-full items-center gap-1 rounded-full px-2 py-0.5 text-xs font-medium whitespace-nowrap", tones[tone], className)}>{children}</span>;
+  return <span className={cx("inline-flex min-h-[22px] max-w-full items-center gap-1 rounded-full px-2 py-0.5 text-xs font-medium tabular-nums whitespace-nowrap", tones[tone], className)}>{children}</span>;
 }
 
 export function Kbd({ children }: { children: React.ReactNode }) {
-  return <kbd className="inline-flex h-5 min-w-5 items-center justify-center rounded border border-line bg-white px-1 font-mono text-[11px] text-ink-3">{children}</kbd>;
+  return <kbd className="inline-flex h-5 min-w-5 items-center justify-center rounded border border-line bg-white px-1 font-mono text-xs text-ink-3">{children}</kbd>;
 }
 
 /* ---------- Layout ---------- */
@@ -114,9 +233,95 @@ export function ErrorNote({ message, onRetry, className }: { message: string; on
   );
 }
 
+/* ---------- Fold ---------- */
+
+/** How long a row takes to leave or arrive: the fade and the fold, one after the other. */
+function foldMs(): number {
+  return motionMs("--motion-list-exit") + motionMs("--motion-list-collapse");
+}
+
+/**
+ * The margins that close a folded row's place for good, read once as the fold starts. Its own margins and
+ * divider line go. So does the list's gap, and what a neighbour only has because this row is there (the
+ * way space-y and divide-y work).
+ */
+function foldMargins(el: HTMLElement): [number, number] {
+  const px = (v: string) => parseFloat(v) || 0;
+  const edge = (s: CSSStyleDeclaration, side: "Top" | "Bottom") => px(s[`margin${side}`]) + px(s[`border${side}Width`]);
+  const own = getComputedStyle(el);
+  const list = el.parentElement ? getComputedStyle(el.parentElement) : null;
+  const stacked = !!list && list.display.includes("flex") && list.flexDirection.startsWith("column");
+  let before = 0;
+  let after = stacked ? -px(list.rowGap) : 0;
+  const prev = el.previousElementSibling;
+  const next = el.nextElementSibling;
+  if (!next && prev && !edge(own, "Bottom")) before -= edge(getComputedStyle(prev), "Bottom");
+  if (!prev && next && !edge(own, "Top")) after -= edge(getComputedStyle(next), "Top");
+  return [before, after];
+}
+
+function FoldBox({ as: Tag, closing, enter, className, children }: { as: "div" | "li"; closing: boolean; enter: boolean; className?: string; children: React.ReactNode }) {
+  const ref = useRef<HTMLDivElement & HTMLLIElement>(null);
+  const [phase, setPhase] = useState<"from" | "entering" | "rest">(enter ? "from" : "rest");
+  const folded = closing || phase === "from";
+  useLayoutEffect(() => {
+    const el = ref.current;
+    if (!el) return;
+    if (!folded) {
+      el.style.marginTop = el.style.marginBottom = el.style.borderTopWidth = el.style.borderBottomWidth = "";
+      return;
+    }
+    const [before, after] = foldMargins(el);
+    el.style.marginTop = `${before}px`;
+    el.style.marginBottom = `${after}px`;
+    el.style.borderTopWidth = el.style.borderBottomWidth = "0px";
+    if (phase !== "from") return;
+    // The browser has to see the row folded once before it can open it.
+    void el.offsetHeight;
+    setPhase("entering");
+  }, [folded, phase]);
+  useEffect(() => {
+    if (phase !== "entering") return;
+    const id = window.setTimeout(() => setPhase("rest"), foldMs());
+    return () => window.clearTimeout(id);
+  }, [phase]);
+  return (
+    <Tag ref={ref} className={cx("fold", className)} data-fold={closing ? "gone" : phase === "rest" ? undefined : phase} inert={closing}>
+      <div>{children}</div>
+    </Tag>
+  );
+}
+
+/**
+ * Wraps a row so the list is seen getting shorter. When `open` turns false the row fades, its place folds,
+ * then `onGone` runs and it is gone. Nothing moves on first render: `enter` is for a row added live, which
+ * plays the reverse. The row's padding goes inside, not in `className`, or that much height stays behind.
+ * Lists spaced with space-y, divide-y or a flex column gap close without a jump. A grid gap closes at the end.
+ */
+export function Fold({ open, onGone, enter, as = "div", className, children }: { open: boolean; onGone?: () => void; enter?: boolean; as?: "div" | "li"; className?: string; children: React.ReactNode }) {
+  const { mounted, closing } = usePresence(open, foldMs);
+  const shown = useKept(open, children);
+  const gone = useRef(onGone);
+  gone.current = onGone;
+  const was = useRef(mounted);
+  useEffect(() => {
+    if (was.current && !mounted) gone.current?.();
+    was.current = mounted;
+  }, [mounted]);
+  if (!mounted) return null;
+  return (
+    <FoldBox as={as} closing={closing} enter={!!enter} className={className}>
+      {shown}
+    </FoldBox>
+  );
+}
+
 /* ---------- Form ---------- */
 
-const inputBase = "w-full rounded-md border border-[#cfd3d8] bg-white px-3 text-sm placeholder:text-[#9aa0a6] focus:border-accent focus:outline-none focus:ring-2 focus:ring-accent/20 disabled:bg-page";
+// On a touch screen the text is 16px, because a phone zooms the page when a smaller field takes the focus.
+const inputBase = "w-full rounded-md border border-[#cfd3d8] bg-white px-3 text-sm pointer-coarse:text-base placeholder:text-[#9aa0a6] focus:border-accent focus:outline-none focus:ring-2 focus:ring-accent/20 disabled:bg-page";
+// One line fields are tall enough for a finger there.
+const inputLine = "h-9 pointer-coarse:h-11";
 
 export function Field({ label, hint, error, children, className }: { label: string; hint?: string; error?: string | null; children: React.ReactNode; className?: string }) {
   return (
@@ -129,7 +334,7 @@ export function Field({ label, hint, error, children, className }: { label: stri
 }
 
 export function Input({ className, ...rest }: React.ComponentProps<"input">) {
-  return <input className={cx(inputBase, "h-9", className)} {...rest} />;
+  return <input className={cx(inputBase, inputLine, className)} {...rest} />;
 }
 
 /** A field that opens already holding text puts the caret at the end, so new words do not land in front. */
@@ -159,7 +364,7 @@ export function Textarea({ className, onFocus, ...rest }: React.TextareaHTMLAttr
 
 export function Select({ className, children, ...rest }: React.SelectHTMLAttributes<HTMLSelectElement>) {
   return (
-    <select className={cx(inputBase, "h-9 pr-8", className)} {...rest}>
+    <select className={cx(inputBase, inputLine, "pr-8", className)} {...rest}>
       {children}
     </select>
   );
@@ -182,7 +387,7 @@ export function Tabs<T extends string>({ tabs, value, onChange, className }: { t
             className={cx("-mb-px flex h-10 shrink-0 items-center gap-1.5 border-b-2 text-sm", active ? "border-ink font-semibold text-ink" : "border-transparent text-ink-3 hover:text-ink")}
           >
             {t.label}
-            {typeof t.count === "number" && t.count > 0 ? <span className={cx("rounded-full px-1.5 text-xs", active ? "bg-ink text-white" : "bg-[#e7e9ec] text-ink-2")}>{t.count}</span> : null}
+            {typeof t.count === "number" && t.count > 0 ? <span className={cx("rounded-full px-1.5 text-xs tabular-nums", active ? "bg-ink text-white" : "bg-[#e7e9ec] text-ink-2")}>{t.count}</span> : null}
           </button>
         );
       })}
@@ -318,7 +523,22 @@ export function useBackGuard(active: boolean, onBlocked: () => void) {
   }, [active]);
 }
 
+/** How long the dialog takes to leave: it is a sheet below the sm width and a centred dialog from there up. */
+function dialogExitMs(): number {
+  return motionMs(window.matchMedia("(min-width: 40rem)").matches ? "--motion-overlay-exit" : "--motion-sheet-exit");
+}
+
 export function Modal({ open, onClose, title, children, footer, wide }: { open: boolean; onClose: () => void; title: string; children: React.ReactNode; footer?: React.ReactNode; wide?: boolean }) {
+  // The dialog stays on screen while it leaves. For everything else it is closed from the moment `open` turns false.
+  const { mounted, closing } = usePresence(open, dialogExitMs);
+  const shown = useKept(open, { title, children, footer, wide });
+  // Every opening starts with fresh content, also one that comes before the last has finished leaving.
+  const [opening, setOpening] = useState(0);
+  const [wasOpen, setWasOpen] = useState(open);
+  if (open !== wasOpen) {
+    setWasOpen(open);
+    if (open) setOpening((n) => n + 1);
+  }
   const titleId = useId();
   const ref = useRef<HTMLDivElement>(null);
   const closeRef = useRef(onClose);
@@ -391,13 +611,20 @@ export function Modal({ open, onClose, title, children, footer, wide }: { open: 
       }
     };
   }, [open]);
-  if (!open) return null;
+  if (!mounted) return null;
   return (
-    <div className="fixed inset-0 z-50 flex items-end justify-center bg-black/40 sm:items-center sm:p-4" data-modal onMouseDown={(e) => e.target === e.currentTarget && Date.now() - openedAt.current > 400 && (!dirty.current || !hasTypedText(ref.current)) && onClose()}>
-      <div ref={ref} tabIndex={-1} onInput={markDirty} role="dialog" aria-modal="true" aria-labelledby={titleId} className={cx("rise flex max-h-[92vh] w-full flex-col rounded-t-2xl bg-white shadow-xl outline-none sm:rounded-xl", wide ? "sm:max-w-2xl" : "sm:max-w-md")}>
+    // A dialog on its way out is not a dialog any more: no data-modal, no clicks, no focus.
+    <div
+      className="dialog fixed inset-0 z-50 flex items-end justify-center bg-black/40 sm:items-center sm:p-4"
+      data-modal={closing ? undefined : true}
+      data-closing={closing || undefined}
+      inert={closing}
+      onMouseDown={(e) => e.target === e.currentTarget && Date.now() - openedAt.current > 400 && (!dirty.current || !hasTypedText(ref.current)) && onClose()}
+    >
+      <div ref={ref} tabIndex={-1} onInput={markDirty} role="dialog" aria-modal="true" aria-labelledby={titleId} className={cx("dialog-panel flex max-h-[92vh] w-full flex-col rounded-t-2xl bg-white shadow-xl outline-none sm:rounded-xl", shown.wide ? "sm:max-w-2xl" : "sm:max-w-md")}>
         <div className="flex items-center justify-between border-b border-line px-5 py-3.5">
           <h2 id={titleId} className="text-base font-semibold">
-            {title}
+            {shown.title}
           </h2>
           <IconButton label="Close" onClick={onClose}>
             <X className="h-4 w-4" />
@@ -420,8 +647,14 @@ export function Modal({ open, onClose, title, children, footer, wide }: { open: 
             </button>
           </div>
         ) : null}
-        <div className="overflow-y-auto px-5 py-4">{children}</div>
-        {footer ? <div className="flex flex-wrap items-center justify-end gap-2 border-t border-line px-5 py-3">{footer}</div> : null}
+        <div key={`body${opening}`} className="overflow-y-auto px-5 py-4">
+          {shown.children}
+        </div>
+        {shown.footer ? (
+          <div key={`foot${opening}`} className="flex flex-wrap items-center justify-end gap-2 border-t border-line px-5 py-3">
+            {shown.footer}
+          </div>
+        ) : null}
       </div>
     </div>
   );
@@ -434,6 +667,8 @@ interface Toast {
   message: string;
   tone: "info" | "error";
   action?: { label: string; run: () => void };
+  /** On its way out: still on screen, already over. */
+  closing?: boolean;
 }
 
 const ToastContext = createContext<(message: string, options?: { tone?: "info" | "error"; action?: Toast["action"] }) => void>(() => {});
@@ -441,25 +676,34 @@ const ToastContext = createContext<(message: string, options?: { tone?: "info" |
 export function ToastProvider({ children }: { children: React.ReactNode }) {
   const [toasts, setToasts] = useState<Toast[]>([]);
   const counter = useRef(0);
-  const push = useCallback((message: string, options?: { tone?: "info" | "error"; action?: Toast["action"] }) => {
-    const id = ++counter.current;
-    // The same message twice in a row (a double tap) shows once.
-    setToasts((list) => (list.some((t) => t.message === message) ? list : [...list.slice(-2), { id, message, tone: options?.tone ?? "info", action: options?.action }]));
-    window.setTimeout(() => setToasts((list) => list.filter((t) => t.id !== id)), options?.action ? 8000 : options?.tone === "error" ? 7000 : 3500);
+  // A toast plays its exit, then goes.
+  const dismiss = useCallback((id: number) => {
+    setToasts((list) => list.map((t) => (t.id === id ? { ...t, closing: true } : t)));
+    window.setTimeout(() => setToasts((list) => list.filter((t) => t.id !== id)), motionMs("--motion-toast-exit"));
   }, []);
+  const push = useCallback(
+    (message: string, options?: { tone?: "info" | "error"; action?: Toast["action"] }) => {
+      const id = ++counter.current;
+      // The same message twice in a row (a double tap) shows once. One that is already leaving does not count.
+      setToasts((list) => (list.some((t) => t.message === message && !t.closing) ? list : [...list.slice(-2), { id, message, tone: options?.tone ?? "info", action: options?.action }]));
+      window.setTimeout(() => dismiss(id), options?.action ? 8000 : options?.tone === "error" ? 7000 : 3500);
+    },
+    [dismiss],
+  );
   return (
     <ToastContext.Provider value={push}>
       {children}
       <div className="pointer-events-none fixed inset-x-0 top-3 z-[60] flex flex-col items-center gap-2 px-4 sm:top-auto sm:bottom-4" aria-live="polite">
         {toasts.map((t) => (
-          <div key={t.id} className={cx("rise pointer-events-auto flex max-w-md items-center gap-3 rounded-lg px-4 py-2.5 text-[13px] text-white shadow-lg", t.tone === "error" ? "bg-bad" : "bg-ink")}>
+          <div key={t.id} data-closing={t.closing || undefined} inert={t.closing} className={cx("toast pointer-events-auto flex max-w-md items-center gap-3 rounded-lg px-4 py-2.5 text-[13px] text-white shadow-lg", t.tone === "error" ? "bg-bad" : "bg-ink")}>
             <span>{t.message}</span>
             {t.action ? (
               <button
                 className="font-semibold underline underline-offset-2"
                 onClick={() => {
+                  if (t.closing) return;
                   t.action?.run();
-                  setToasts((list) => list.filter((x) => x.id !== t.id));
+                  dismiss(t.id);
                 }}
               >
                 {t.action.label}

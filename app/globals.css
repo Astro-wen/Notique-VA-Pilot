@@ -55,10 +55,47 @@ button:disabled {
   background: #cfdcff;
 }
 
+/* Motion. Everything that moves reads these, so nothing has a timing of its own. */
+:root {
+  --motion-hover-in: 120ms;
+  --motion-hover-out: 200ms;
+  --motion-press: 80ms;
+  --motion-release: 150ms;
+  --motion-press-scale: 0.97;
+  --motion-press-scale-icon: 0.95;
+  --motion-overlay-enter: 250ms;
+  --motion-overlay-exit: 150ms;
+  --motion-sheet-enter: 400ms;
+  --motion-sheet-exit: 250ms;
+  --motion-toast-enter: 350ms;
+  --motion-toast-exit: 250ms;
+  --motion-list-exit: 150ms;
+  --motion-list-collapse: 200ms;
+  --motion-feedback-delay: 300ms;
+  --motion-feedback-min: 500ms;
+  --motion-ease: cubic-bezier(0.22, 1, 0.36, 1);
+  --motion-distance: 4px;
+  --motion-distance-toast: 8px;
+  --motion-scale-dialog: 0.96;
+  --motion-scale-menu: 0.97;
+}
+
+/* Fades and colour stay, so a change still shows. Movement goes. */
+@media (prefers-reduced-motion: reduce) {
+  :root {
+    --motion-press-scale: 1;
+    --motion-press-scale-icon: 1;
+    --motion-distance: 0px;
+    --motion-distance-toast: 0px;
+    --motion-scale-dialog: 1;
+    --motion-scale-menu: 1;
+  }
+}
+
 @keyframes rise {
   from {
     opacity: 0;
-    transform: translateY(6px);
+    transform: translateY(var(--motion-distance));
   }
   to {
     opacity: 1;
@@ -67,7 +104,7 @@ button:disabled {
 }
 
 .rise {
-  animation: rise 0.16s ease-out;
+  animation: rise var(--motion-overlay-enter) var(--motion-ease);
 }
 
 @keyframes flash {
@@ -90,6 +127,238 @@ button:disabled {
   .animate-pulse {
     animation: none !important;
   }
+}
+
+/* Buttons. Colour answers a hover, quick in and softer out. Size answers a press.
+   These sit under the utilities, so a class a screen passes in still wins. */
+@layer components {
+  .btn {
+    --btn-colour: var(--motion-hover-out);
+    --btn-move: var(--motion-release);
+    transition:
+      background-color var(--btn-colour) var(--motion-ease),
+      color var(--btn-colour) var(--motion-ease),
+      border-color var(--btn-colour) var(--motion-ease),
+      transform var(--btn-move) var(--motion-ease);
+  }
+
+  @media (hover: hover) {
+    .btn:hover {
+      --btn-colour: var(--motion-hover-in);
+    }
+  }
+
+  /* data-pressed is the same press from Enter or Space. A disabled or busy button does not move. */
+  .btn-press:enabled:active,
+  .btn-press[data-pressed] {
+    --btn-move: var(--motion-press);
+    transform: scale(var(--motion-press-scale));
+  }
+
+  .btn-press-icon:enabled:active,
+  .btn-press-icon[data-pressed] {
+    transform: scale(var(--motion-press-scale-icon));
+  }
+
+  /* A finger needs 44px. The button looks the same, only the area that takes the tap grows. */
+  @media (pointer: coarse) {
+    .btn {
+      position: relative;
+    }
+
+    .btn::after {
+      content: "";
+      position: absolute;
+      top: 50%;
+      left: 50%;
+      width: max(100%, 44px);
+      height: max(100%, 44px);
+      transform: translate(-50%, -50%);
+    }
+  }
+}
+
+/* Grey means "you cannot". A busy button is working, so it keeps its colour and a plain cursor. */
+button[aria-busy="true"]:disabled {
+  cursor: default;
+}
+
+/* Dialog. On a phone it is a sheet: up from the bottom edge, and back down. From sm up it opens from the
+   centre. The backdrop keeps the same time, and leaving is shorter than arriving. These are transitions,
+   so opening again while it leaves turns it around from where it is. */
+.dialog {
+  --dialog-time: var(--motion-sheet-enter);
+  transition: background-color var(--dialog-time) var(--motion-ease);
+}
+
+.dialog-panel {
+  transition:
+    opacity var(--dialog-time) var(--motion-ease),
+    transform var(--dialog-time) var(--motion-ease);
+}
+
+.dialog[data-closing] {
+  --dialog-time: var(--motion-sheet-exit);
+  background-color: transparent;
+  pointer-events: none;
+}
+
+.dialog[data-closing] > .dialog-panel {
+  transform: translateY(100%);
+}
+
+@starting-style {
+  .dialog {
+    background-color: transparent;
+  }
+
+  .dialog-panel {
+    transform: translateY(100%);
+  }
+}
+
+@media (width >= 40rem) {
+  .dialog {
+    --dialog-time: var(--motion-overlay-enter);
+  }
+
+  .dialog[data-closing] {
+    --dialog-time: var(--motion-overlay-exit);
+  }
+
+  .dialog[data-closing] > .dialog-panel {
+    opacity: 0;
+    transform: scale(var(--motion-scale-dialog));
+  }
+
+  @starting-style {
+    .dialog-panel {
+      opacity: 0;
+      transform: scale(var(--motion-scale-dialog));
+    }
+  }
+}
+
+/* The sheet's slide is movement too, so with reduced motion it fades instead. */
+@media (prefers-reduced-motion: reduce) and (width < 40rem) {
+  .dialog[data-closing] > .dialog-panel {
+    opacity: 0;
+    transform: none;
+  }
+
+  @starting-style {
+    .dialog-panel {
+      opacity: 0;
+      transform: none;
+    }
+  }
+}
+
+/* Toast. It comes from the edge it sits at: the top on a phone, the bottom from sm up. */
+.toast {
+  --toast-from: calc(-1 * var(--motion-distance-toast));
+  transition:
+    opacity var(--motion-toast-enter) var(--motion-ease),
+    transform var(--motion-toast-enter) var(--motion-ease);
+}
+
+@media (width >= 40rem) {
+  .toast {
+    --toast-from: var(--motion-distance-toast);
+  }
+}
+
+.toast[data-closing] {
+  opacity: 0;
+  transform: translateY(var(--toast-from));
+  transition-duration: var(--motion-toast-exit);
+  pointer-events: none;
+}
+
+@starting-style {
+  .toast {
+    opacity: 0;
+    transform: translateY(var(--toast-from));
+  }
+}
+
+/* Menus and popovers that open from their button. The screen sets transform-origin to the corner the
+   button is at, keeps the menu mounted with usePresence, and marks it data-closing while it leaves. */
+.pop {
+  transition:
+    opacity var(--motion-overlay-enter) var(--motion-ease),
+    transform var(--motion-overlay-enter) var(--motion-ease);
+}
+
+.pop[data-closing] {
+  opacity: 0;
+  transform: scale(var(--motion-scale-menu));
+  transition-duration: var(--motion-overlay-exit);
+  pointer-events: none;
+}
+
+@starting-style {
+  .pop {
+    opacity: 0;
+    transform: scale(var(--motion-scale-menu));
+  }
+}
+
+/* Fold. A row that leaves a list fades first, then its place closes, so the list is seen getting shorter.
+   A row added live does the reverse. The height is a grid row going between 1fr and 0fr. */
+.fold {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  grid-template-rows: 1fr;
+  transition: grid-template-rows var(--motion-list-collapse) var(--motion-ease);
+}
+
+.fold > * {
+  min-width: 0;
+  min-height: 0;
+  transition:
+    opacity var(--motion-list-exit) var(--motion-ease),
+    transform var(--motion-list-exit) var(--motion-ease);
+}
+
+/* While it folds, the row's own margin closes with it. Its divider line goes in one step as the fold
+   starts, because a line cannot be drawn thinner than it is. */
+.fold[data-fold] {
+  transition-property: grid-template-rows, margin-top, margin-bottom, border-top-width, border-bottom-width;
+  transition-timing-function: var(--motion-ease), var(--motion-ease), var(--motion-ease), step-start, step-start;
+}
+
+.fold[data-fold] > * {
+  overflow: hidden;
+}
+
+.fold[data-fold="gone"],
+.fold[data-fold="from"] {
+  grid-template-rows: 0fr;
+  pointer-events: none;
+}
+
+.fold[data-fold="gone"] > *,
+.fold[data-fold="from"] > * {
+  opacity: 0;
+}
+
+/* Leaving: the fade, then the fold. Arriving: the place opens, then the row shows. */
+.fold[data-fold="gone"] {
+  transition-delay: var(--motion-list-exit);
+}
+
+.fold[data-fold="entering"] > * {
+  transition-delay: var(--motion-list-collapse);
+}
+
+.fold[data-fold="from"] > * {
+  transform: translateY(calc(-1 * var(--motion-distance)));
+}
+
+.fold[data-fold="from"],
+.fold[data-fold="from"] > * {
+  transition: none;
 }
 
 /* Guided tour */
