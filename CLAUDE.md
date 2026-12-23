@@ -19,6 +19,37 @@ Aaron Wen leads Notique. Eric Tsai is the boss, Kevin is the engineering lead. A
 - Explanations are short and plain. Show evidence (screenshots, numbers) instead of long text.
 - Edits are surgical. Do not rewrite a file or a doc that only needs one change, and never overwrite edits Aaron made by hand.
 
+## Design rules Aaron has set (2026-12-23)
+
+An ugly screen is a bug. So is a clumsy animation or an interaction that feels unnatural.
+
+Visual
+- No decorative small text. No explanatory copy. No slogans on working screens.
+- Do not pack a page full. Do not wrap cards in cards.
+- Every color, shadow and gradient needs a reason to be there.
+- Dense is fine when the hierarchy is clear.
+
+Interaction
+- Keep the complexity underneath. The screen stays as simple as possible.
+- An animation shows where a thing comes from and where it goes.
+- Every action gets immediate feedback.
+- Secondary functions open on demand, not all at once.
+- Everyday actions stay quiet. A key moment may have some ceremony.
+
+Copy
+- Plain words. One sentence, one idea.
+- No spec voice, engineer voice or consulting voice.
+- Never explain internal architecture or how something is built to an ordinary user.
+- If 30% of the copy can go, keep cutting.
+- People want the result. Background processing should go unnoticed.
+
+Product
+- Working is the minimum.
+- Demos use the real product interaction wherever possible.
+- Even an onboarding seen once in a lifetime deserves four or five rounds of polish.
+- One design language across the whole product.
+- AI builds. Product judgment and taste are decided by a person.
+
 ## Things you must not do
 
 - Never write keys, passwords or tokens into the repo, a commit, a log or a reply. `.env.local` stays local. Ask Aaron for a value when you need one.
