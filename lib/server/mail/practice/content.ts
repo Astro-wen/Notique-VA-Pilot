@@ -350,7 +350,7 @@ export const PRACTICE_SCRIPT: ScriptMessage[] = [
       "",
       "A quick update on Evan and Natalie's file, with both of them copied.",
       "",
-      "The appraisal is ordered and the appraiser visits on {weekday:+4}. Please let the listing agent know so the lockbox is ready.",
+      "The appraisal is ordered and the appraiser visits on {workdayBy:+4}. Please let the listing agent know so the lockbox is ready.",
       "",
       "I need the signed repair addendum by {date:+5}. Underwriting does not sign off without it.",
       "",
@@ -500,7 +500,7 @@ export const PRACTICE_SCRIPT: ScriptMessage[] = [
       "",
       "Thank you for trusting me with this. A home you have lived in that long deserves a careful sale, and it will get one.",
       "",
-      "The best first step is to walk through it together, room by room, so my advice comes from what I see and not from guesses. Could we do a walkthrough on {weekday:+4} at 2 PM? An hour should be enough.",
+      "The best first step is to walk through it together, room by room, so my advice comes from what I see and not from guesses. Could we do a walkthrough on {workdayFrom:+4} at 2 PM? An hour should be enough.",
       "",
       "I will send you a prep checklist and three comparable sales before then. That way you and Claire can look at real numbers before we talk about what to fix.",
       "",
@@ -521,7 +521,7 @@ export const PRACTICE_SCRIPT: ScriptMessage[] = [
     body: text(
       "Dear {user},",
       "",
-      "{weekday:+4} at 2 PM works well, and Claire will join by phone. She asks that we ring her when we begin.",
+      "{workdayFrom:+4} at 2 PM works well, and Claire will join by phone. She asks that we ring her when we begin.",
       "",
       "A few facts that may save you time. The roof was replaced in 2019 and I have the paperwork. The furnace is original to the house. It has never failed me, but I expect a buyer will ask.",
       "",
@@ -959,11 +959,20 @@ export function practiceMailbox(identity: PracticeIdentity, now: Date): Practice
   const firstName = identity.name.trim().split(/\s+/)[0] || identity.name;
 
   const dayAt = (offset: number) => zonedInstant(start.year, start.month, start.day + offset, 12, 0, tz);
+  // An appointment is on a working day whatever day the mailbox was connected on: the last one up to the offset
+  // (workdayBy) or the first one from it (workdayFrom). Nobody walks through Margaret's house on her neighbors' quiet Sunday.
+  const workday = (offset: number, step: 1 | -1) => {
+    let day = offset;
+    while ([0, 6].includes(localParts(dayAt(day), tz).weekday)) day += step;
+    return dayAt(day);
+  };
   // Dates in a body are worked out from the connect day, so they always agree with the day the mail is sent on.
   const fill = (raw: string) =>
-    raw.replace(/\{(userFull|user|weekday|shortdate|date)(?::([+-]\d+))?\}/g, (_match, name: string, offset?: string) => {
+    raw.replace(/\{(userFull|user|weekday|workdayBy|workdayFrom|shortdate|date)(?::([+-]\d+))?\}/g, (_match, name: string, offset?: string) => {
       if (name === "user") return firstName;
       if (name === "userFull") return identity.name;
+      if (name === "workdayBy") return weekdayName(workday(Number(offset ?? 0), -1), tz);
+      if (name === "workdayFrom") return weekdayName(workday(Number(offset ?? 0), 1), tz);
       const at = dayAt(Number(offset ?? 0));
       if (name === "weekday") return weekdayName(at, tz);
       if (name === "shortdate") return shortDate(at, tz);
