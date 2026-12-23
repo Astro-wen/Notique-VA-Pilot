@@ -8,10 +8,10 @@ then shows the right thing.
 
 Run:  npx next build && npx next start -p 3111 &   then   python3 tests/user_screens_test.py
 """
-import base64, copy, json, sys, time
+import base64, copy, json, os, sys, time
 from playwright.sync_api import sync_playwright
 
-BASE = "http://localhost:3111"
+BASE = os.environ.get("BASE", "http://localhost:3111")
 PID = "b608a951-0000-4000-8000-000000000001"
 UID = "a7082b6f-0000-4000-8000-000000000002"
 EV1, EV2 = "e0000001-0000-4000-8000-000000000001", "e0000002-0000-4000-8000-000000000002"
