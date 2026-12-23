@@ -258,7 +258,8 @@ test("the same value twice on one card is refused, or handed back when the calle
   const first = await addContact(kit, VA, DANA, { kind: "email", value: DANA_EMAIL, person: "Dana Whitfield" });
   await addContact(kit, VA, DANA, { kind: "phone", value: "310 555 0123" });
   await refused(addContact(kit, VA, DANA, { kind: "email", value: "DANA.WHITFIELD@fernmail.example" }), 400, `${DANA_EMAIL} is already on this project.`);
-  await refused(addContact(kit, VA, DANA, { kind: "phone", value: "1 310 555 0123" }), 400, `${DANA_PHONE} is already on this project.`);
+  // A sentence shows a phone number the way the screens do, not the way it is stored.
+  await refused(addContact(kit, VA, DANA, { kind: "phone", value: "1 310 555 0123" }), 400, "310 555 0123 is already on this project.");
 
   const again = await addContact(kit, VA, DANA, { kind: "email", value: DANA_EMAIL, person: "Someone Else" }, { allowExisting: true });
   assert.deepEqual(again, first);
@@ -312,7 +313,7 @@ test("a value on another card of the same user is refused with that client's nam
   await refused(
     addContact(kit, VA, MERCER, { kind: "phone", value: "310 555 0123" }),
     400,
-    "+13105550123 is already on Dana Whitfield. A number can belong to one client.",
+    "310 555 0123 is already on Dana Whitfield. A number can belong to one client.",
   );
   // The same holds when the caller would accept a value that is already on its own card.
   await refused(
@@ -337,6 +338,20 @@ test("a value on an archived card moves to the card it is added to", async () =>
   assert.equal(rows[0].project_id, DANA.id);
   assert.equal(rows[0].created_by, VA.id);
   assert.deepEqual(audits, [{ actor: VA.id, action: "project.contact.add", type: "project", id: DANA.id, detail: { kind: "email" } }]);
+});
+
+test("a value moved from an archived card is listed after the contacts that were on the card before it", async () => {
+  const began = Date.now();
+  // The archived card got its contact long ago. Dana's own address was added later.
+  const old = seed(ELLIS, "email", "margaret.ellis@fernmail.example");
+  old.created_at = "2026-12-01T09:00:00.000Z";
+  seed(DANA, "email", DANA_EMAIL).created_at = "2026-12-10T09:00:00.000Z";
+
+  const moved = await addContact(kit, VA, DANA, { kind: "email", value: "margaret.ellis@fernmail.example" });
+  assert.equal(moved.id, old.id);
+  assert.ok(Date.parse(moved.created_at) >= began, "the moved contact carries the time of the move");
+  const list = (await projectContacts(DANA.id)) ?? [];
+  assert.deepEqual(list.map((c) => c.value), [DANA_EMAIL, "margaret.ellis@fernmail.example"]);
 });
 
 test("a value someone else put on this card a moment ago is not saved twice", async () => {

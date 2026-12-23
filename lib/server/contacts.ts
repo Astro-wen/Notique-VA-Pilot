@@ -5,6 +5,7 @@
 import { db } from "./supabase";
 import { normalizePhone } from "./notify";
 import { cleanPerson, normalizeEmail, oneLine } from "./mail/model";
+import { phoneText } from "@/lib/client/format";
 import type { KitHandler, ServerKit } from "./kit";
 import type { ClientContact, ContactKind, Profile, Project } from "@/lib/types";
 
@@ -24,8 +25,13 @@ function notSaved(kit: ServerKit): Error {
   return new kit.RpcError("The contact could not be saved. Try again.", 500);
 }
 
-function alreadyHere(kit: ServerKit, value: string): Error {
-  return new kit.RpcError(`${value} is already on this project.`, 400);
+/** A contact as a person reads it in a sentence: a phone number the way every screen writes it, an address as it is. */
+function spoken(kind: ContactKind, value: string): string {
+  return kind === "phone" ? phoneText(value) : value;
+}
+
+function alreadyHere(kit: ServerKit, kind: ContactKind, value: string): Error {
+  return new kit.RpcError(`${spoken(kind, value)} is already on this project.`, 400);
 }
 
 /** Null when the table is missing, so the card screens keep working before the migration is applied. */
@@ -66,7 +72,7 @@ export async function addContact(
   const same = onCard.find((c) => c.kind === kind && c.value === value);
   if (same) {
     if (options.allowExisting) return same;
-    throw alreadyHere(kit, value);
+    throw alreadyHere(kit, kind, value);
   }
   if (onCard.length >= MAX_CONTACTS_PER_PROJECT) throw new kit.RpcError(`A project can hold up to ${MAX_CONTACTS_PER_PROJECT} contacts.`, 400);
 
@@ -102,19 +108,20 @@ export async function addContact(
     if (other.project_id === project.id) {
       // Someone added it to this card a moment ago.
       if (options.allowExisting) return other;
-      throw alreadyHere(kit, value);
+      throw alreadyHere(kit, kind, value);
     }
     const card = await db().from("projects").select("client_name,archived_at").eq("id", other.project_id).maybeSingle();
     const otherCard = card.error ? null : (card.data as { client_name: string; archived_at: string | null } | null);
     if (!otherCard) throw notSaved(kit);
     if (!otherCard.archived_at) {
       const one = kind === "email" ? "An address" : "A number";
-      throw new kit.RpcError(`${value} is already on ${oneLine(otherCard.client_name, 120)}. ${one} can belong to one client.`, 400);
+      throw new kit.RpcError(`${spoken(kind, value)} is already on ${oneLine(otherCard.client_name, 120)}. ${one} can belong to one client.`, 400);
     }
     // An archived card gives the contact up. The row moves here instead of being refused.
+    // It is new on this card, so it takes its place after the contacts that were here before it.
     const moved = await db()
       .from("client_contacts")
-      .update({ project_id: project.id, person, created_by: actor.id })
+      .update({ project_id: project.id, person, created_by: actor.id, created_at: new Date().toISOString() })
       .eq("id", other.id)
       .eq("project_id", other.project_id)
       .select(COLUMNS);
