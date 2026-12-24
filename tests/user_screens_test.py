@@ -95,7 +95,7 @@ def handle(fn, a):
         ts = visible_tasks()
         return [dict(PROJECT, event_count=2, pending_events=1, verify_due="2026-12-15T17:00:00+00:00", open_tasks=len(ts), to_review=0, needs_answer=0,
                      suggested=sum(t["status"] == "suggested" for t in ts), in_progress=sum(t["status"] == "received" for t in ts),
-                     with_assistant=[{"id": t["id"], "title": t["title"], "eta": None, "status": t["status"], "sent_at": NOW, "promised": promised(t)} for t in ts if t["status"] == "received"],
+                     with_assistant=[{"id": t["id"], "title": t["title"], "eta": None, "status": t["status"], "sent_at": NOW, "promised": promised(t), "maybe_dropped": t.get("maybe_dropped")} for t in ts if t["status"] == "received"],
                      failed_events=0, to_confirm=len(S["confirm"]), last_activity=NOW)]
     if fn == "getProject":
         return {"project": PROJECT, "agent": {"id": UID, "name": "Jarvis Lin", "timezone": "America/Los_Angeles"}, "va": {"id": "va1", "name": "VA1"},
@@ -388,6 +388,7 @@ def main():
 
         # 7. An account on another clock than the phone
         ME.update(timezone_answered=False, profile=dict(ME["profile"], timezone="America/Chicago"))
+        S["tasks"].append(dict(task(5, "received", "auto", "Find two house cleaners"), maybe_dropped="Dana called"))
         page.goto(f"{BASE}/agent")
         page.click("button:has-text('Use Pacific time')")
         page.locator("button:has-text('Use Pacific time')").wait_for(state="detached")
@@ -395,6 +396,8 @@ def main():
         page.reload()
         page.wait_for_selector("text=Dana Whitfield (run test)")
         check("It is not asked again", "Keep Central time" not in text())
+        first = page.locator("[data-tour='home-with'] li").first.inner_text()
+        check("A request that may be off says so on home, at the top", "Find two house cleaners" in first and "may no longer be needed" in first and "not started" not in first, first)
         check("No script errors on the page", not errors, "; ".join(errors)[:300])
         browser.close()
     failed = [r for r in RESULTS if not r[1]]
