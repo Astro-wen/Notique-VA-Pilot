@@ -414,7 +414,8 @@ function EditDialog({ open, onClose, user, self, reach, onSaved }: { open: boole
 
 /* ---------- Reset password ---------- */
 
-function ResetDialog({ open, onClose, user }: { open: boolean; onClose: () => void; user: AdminUser }) {
+/** A password reset, as the three parts a dialog shows. Delete shows them too, when an account cannot be deleted. */
+function usePasswordReset(user: AdminUser, onClose: () => void) {
   const formId = useId();
   const [password, setPassword] = useState("");
   const [tried, setTried] = useState(false);
@@ -440,48 +441,54 @@ function ResetDialog({ open, onClose, user }: { open: boolean; onClose: () => vo
     }
   }
 
+  return {
+    title: done ? `Send ${first(user.name)} the new password` : `Reset password for ${user.name}`,
+    footer: done ? (
+      <Button onClick={onClose}>Done</Button>
+    ) : (
+      <>
+        <Button onClick={onClose}>Cancel</Button>
+        {/* Its own key: when Delete hands over to this form, the button that was pressed must not become this one and submit. */}
+        <Button key="change" type="submit" form={formId} variant="primary" busy={busy}>
+          Change password
+        </Button>
+      </>
+    ),
+    body: done ? (
+      <div className="space-y-3">
+        <p className="text-sm text-ink-2">The old password no longer works. Notique does not send the new one, so pass it on yourself.</p>
+        <SignInDetails email={user.email} password={password} passwordLabel="New password" />
+      </div>
+    ) : (
+      <form id={formId} onSubmit={submit} onKeyDown={enterGuard} noValidate className="space-y-4">
+        <Field label="New password" hint="At least 8 characters." error={tried && short ? "Use at least 8 characters." : null}>
+          <Input autoFocus className="font-mono" value={password} onChange={(e) => setPassword(e.target.value)} autoComplete="off" autoCapitalize="none" spellCheck={false} />
+        </Field>
+        {failed ? <ErrorNote message={failed} /> : null}
+      </form>
+    ),
+  };
+}
+
+function ResetDialog({ open, onClose, user }: { open: boolean; onClose: () => void; user: AdminUser }) {
+  const reset = usePasswordReset(user, onClose);
   return (
-    <Modal
-      open={open}
-      onClose={onClose}
-      title={done ? `Send ${first(user.name)} the new password` : `Reset password for ${user.name}`}
-      footer={
-        done ? (
-          <Button onClick={onClose}>Done</Button>
-        ) : (
-          <>
-            <Button onClick={onClose}>Cancel</Button>
-            <Button type="submit" form={formId} variant="primary" busy={busy}>
-              Change password
-            </Button>
-          </>
-        )
-      }
-    >
-      {done ? (
-        <div className="space-y-3">
-          <p className="text-sm text-ink-2">The old password no longer works. Notique does not send the new one, so pass it on yourself.</p>
-          <SignInDetails email={user.email} password={password} passwordLabel="New password" />
-        </div>
-      ) : (
-        <form id={formId} onSubmit={submit} onKeyDown={enterGuard} noValidate className="space-y-4">
-          <Field label="New password" hint="At least 8 characters." error={tried && short ? "Use at least 8 characters." : null}>
-            <Input className="font-mono" value={password} onChange={(e) => setPassword(e.target.value)} autoComplete="off" autoCapitalize="none" spellCheck={false} />
-          </Field>
-          {failed ? <ErrorNote message={failed} /> : null}
-        </form>
-      )}
+    <Modal open={open} onClose={onClose} title={reset.title} footer={reset.footer}>
+      {reset.body}
     </Modal>
   );
 }
 
 /* ---------- Delete ---------- */
 
-function DeleteDialog({ open, onClose, user, onDeleted, onReset }: { open: boolean; onClose: () => void; user: AdminUser; onDeleted: (id: string) => void; onReset: () => void }) {
+function DeleteDialog({ open, onClose, user, onDeleted }: { open: boolean; onClose: () => void; user: AdminUser; onDeleted: (id: string) => void }) {
   const [busy, setBusy] = useState(false);
   const [failed, setFailed] = useState<string | null>(null);
-  // An account that holds client data or work history is never deleted. Asking again cannot change that, so the dialog offers what does work.
-  const [blocked, setBlocked] = useState<string | null>(null);
+  // An account that holds client data or work history is never deleted. Asking again cannot change that,
+  // so the dialog offers what does work, and does it here: one dialog, not one fading into the next.
+  const [refused, setRefused] = useState<string | null>(null);
+  const [resetting, setResetting] = useState(false);
+  const reset = usePasswordReset(user, onClose);
   async function remove() {
     setBusy(true);
     setFailed(null);
@@ -490,21 +497,28 @@ function DeleteDialog({ open, onClose, user, onDeleted, onReset }: { open: boole
       onDeleted(user.id);
       onClose();
     } catch (err) {
-      if ((err as ApiError).status === 400) setBlocked((err as Error).message);
+      if ((err as ApiError).status === 400) setRefused((err as Error).message);
       else setFailed((err as Error).message);
       setBusy(false);
     }
+  }
+  if (resetting) {
+    return (
+      <Modal open={open} onClose={onClose} title={reset.title} footer={reset.footer}>
+        {reset.body}
+      </Modal>
+    );
   }
   return (
     <Modal
       open={open}
       onClose={onClose}
-      title={blocked ? `${user.name} cannot be deleted` : `Delete ${user.name}?`}
+      title={refused ? `${user.name} cannot be deleted` : `Delete ${user.name}?`}
       footer={
-        blocked ? (
+        refused ? (
           <>
             <Button onClick={onClose}>Close</Button>
-            <Button variant="primary" onClick={onReset}>
+            <Button key="offer" variant="primary" onClick={() => setResetting(true)}>
               Reset password
             </Button>
           </>
@@ -518,8 +532,8 @@ function DeleteDialog({ open, onClose, user, onDeleted, onReset }: { open: boole
         )
       }
     >
-      {blocked ? (
-        <p className="text-sm text-ink-2">{blocked}</p>
+      {refused ? (
+        <p className="text-sm text-ink-2">{refused}</p>
       ) : (
         <div className="space-y-3">
           <p className="text-sm text-ink-2">{user.email} will not be able to sign in again. This cannot be undone.</p>
@@ -795,20 +809,7 @@ function AdminPage() {
         />
       ) : null}
       {reset.value ? <ResetDialog key={`reset${reset.n}`} open={reset.open} onClose={reset.close} user={reset.value} /> : null}
-      {remove.value ? (
-        <DeleteDialog
-          key={`remove${remove.n}`}
-          open={remove.open}
-          onClose={remove.close}
-          user={remove.value}
-          onDeleted={(id) => setLeaving((l) => [...l, id])}
-          onReset={() => {
-            const who = remove.value;
-            remove.close();
-            if (who) reset.show(who);
-          }}
-        />
-      ) : null}
+      {remove.value ? <DeleteDialog key={`remove${remove.n}`} open={remove.open} onClose={remove.close} user={remove.value} onDeleted={(id) => setLeaving((l) => [...l, id])} /> : null}
     </div>
   );
 }
