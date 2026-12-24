@@ -493,7 +493,7 @@ export function Ticket({ nav, taskId, onChanged }: { nav: VaNav; taskId: string;
                 ))}
               </Select>
             </Field>
-            <div data-tour="ticket-eta">
+            <div data-tour={task.eta ? undefined : "ticket-eta"}>
               <label htmlFor={etaId} className="mb-1 block text-[13px] font-medium text-ink-2">
                 ETA in {first}&apos;s time ({tzAbbr(tz)})
               </label>
