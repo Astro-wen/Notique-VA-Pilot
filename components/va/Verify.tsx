@@ -626,7 +626,7 @@ export function Verify({ nav, eventId }: { nav: VaNav; eventId: string }) {
     patchFact({ ...fact, follow_up_date: value });
     // After a decision on the same note that is still on its way.
     const prior = saving.current[fact.id] ?? Promise.resolve();
-    const send = () => rpc<Fact>("setVerdict", { fact_id: fact.id, verdict: fact.verdict, from: fact.verdict, ...(seen.current[fact.id] ?? seenOf(fact)), ...(fact.verdict === "edited" ? { statement: fact.statement } : {}), follow_up_date: value });
+    const send = () => rpc<Fact>("setVerdict", { fact_id: fact.id, day_only: true, ...(seen.current[fact.id] ?? seenOf(fact)), follow_up_date: value });
     const mine: Promise<boolean> = prior.then(send).then(
       (saved) => {
         seen.current[saved.id] = seenOf(saved);
