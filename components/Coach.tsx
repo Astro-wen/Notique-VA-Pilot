@@ -69,7 +69,7 @@ interface Place {
 
 const RING = 4;
 const GAP = 12;
-const EDGE = 12;
+const EDGE = 16;
 
 /** The control, when it can be used. */
 function find(on: string): HTMLElement | null {
@@ -273,17 +273,37 @@ export function Coach({ name, steps, ready = true, primary }: { name: string; st
         role="status"
         data-closing={closing || undefined}
         inert={closing}
-        className="pop absolute z-[35] w-80 max-w-[calc(100vw-24px)] rounded-xl border border-line bg-white p-4 shadow-lg"
+        className={cx("pop absolute z-[35] rounded-xl border border-line bg-white shadow-lg", shown.person ? "w-[22.375rem] max-w-[calc(100vw-32px)] p-5" : "w-80 max-w-[calc(100vw-32px)] p-4")}
         style={{ top: at?.top ?? 0, left: at?.left ?? 0, transformOrigin: origin }}
       >
         {at ? <span aria-hidden className={cx("absolute h-3 w-3 rotate-45 border-line bg-white", { bottom: "border-l border-t", top: "border-b border-r", right: "border-b border-l", left: "border-r border-t" }[at.side])} style={notch} /> : null}
-        <h2 className="text-[15px] font-semibold">{shown.title}</h2>
-        <p className="mt-1 text-[13px] leading-relaxed text-ink-2">{shown.body}</p>
-        <div className="mt-3 flex justify-end">
-          <Button size="sm" variant="primary" onClick={close}>
-            Got it
-          </Button>
-        </div>
+        {shown.person ? (
+          <>
+            <div className="flex items-center gap-3">
+              <span aria-hidden className="flex h-11 w-11 shrink-0 items-center justify-center rounded-full bg-accent-soft text-[15px] font-semibold text-[#2f55cc]">
+                {initials(shown.person)}
+              </span>
+              <div>
+                <h2 className="text-[17px] font-semibold leading-snug">{shown.person}</h2>
+                <p className="text-[15px] text-ink-2">{shown.title}</p>
+              </div>
+            </div>
+            <p className="mt-3 text-base text-ink">{shown.body}</p>
+            <Button size="lg" className="mt-4 w-full !text-base" onClick={close}>
+              Got it
+            </Button>
+          </>
+        ) : (
+          <>
+            <h2 className="text-[15px] font-semibold">{shown.title}</h2>
+            <p className="mt-1 text-[13px] leading-relaxed text-ink-2">{shown.body}</p>
+            <div className="mt-3 flex justify-end">
+              <Button size="sm" onClick={close}>
+                Got it
+              </Button>
+            </div>
+          </>
+        )}
       </div>
     </div>,
     document.body,
@@ -293,6 +313,14 @@ export function Coach({ name, steps, ready = true, primary }: { name: string; st
 /* ---------- What it says ---------- */
 
 const first = (name: string) => name.trim().split(/\s+/)[0];
+const initials = (name: string) =>
+  name
+    .trim()
+    .split(/\s+/)
+    .map((w) => w[0])
+    .slice(0, 2)
+    .join("")
+    .toUpperCase();
 const listed = (names: string[]) => (names.length < 2 ? names.join("") : `${names.slice(0, -1).join(", ")} and ${names[names.length - 1]}`);
 
 /** The User's first visit: who their assistant is, what to hand over, and when it comes back. Nothing until they have an assistant. */
@@ -304,8 +332,8 @@ export function userWelcome(me: MeResult | null): CoachStep[] {
       id: "welcome",
       on: '[data-tour="add-conversation"]',
       person: me.assistant,
-      title: `${va} is your assistant`,
-      body: `After you talk with a client, add the recording or the texts here. ${va} has it ready for you by 9:00 AM the next business day.`,
+      title: "Your assistant",
+      body: `After you talk with a client, send ${va} the recording or the texts here. You get it back, ready to use, by 9:00 AM the next business day. Until then there is nothing to do.`,
     },
   ];
 }
