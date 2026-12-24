@@ -474,7 +474,7 @@ export function TaskCard({ taskId, row, vaName, tz, preview, startEditing, onClo
                         </Button>
                       ) : null}
                       {canCancel ? (
-                        <Button size="sm" variant="ghost" onClick={() => setConfirmCancel(true)}>
+                        <Button size="sm" variant="ghost" className={canEdit ? undefined : "-ml-3"} onClick={() => setConfirmCancel(true)}>
                           Cancel request
                         </Button>
                       ) : null}
