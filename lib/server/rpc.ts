@@ -912,6 +912,14 @@ async function newerThan(notes: { id: string; section: string }[]): Promise<Set<
   return new Set(notes.filter((n) => later.get(n.id)?.some((x) => x.section === n.section && x.verdict !== "declined")).map((n) => n.id));
 }
 
+/** Which of these notes a newer one that stands has replaced, for the lists. Also one that waits for its check or for the User's answer. */
+async function replacedNotes(ids: string[]): Promise<Set<string>> {
+  const found = new Set<string>();
+  // The ids travel in the address of the request, so a long list is read in parts.
+  for (let i = 0; i < ids.length; i += 100) for (const [id, later] of await laterNotes(ids.slice(i, i + 100))) if (later.some((x) => x.verdict !== "declined")) found.add(id);
+  return found;
+}
+
 /** The later notes of these promises that count already: accepted, in a conversation that was submitted. */
 async function newerAccepted(notes: { id: string }[]): Promise<LaterNote[]> {
   const later = [...(await laterNotes(notes.map((n) => n.id))).values()].flat().filter((x) => ["approved", "edited"].includes(x.verdict));
@@ -2500,7 +2508,7 @@ export const handlers: Record<string, Handler> = {
       const res = await db().from("transcript_lines").select("id", { count: "exact", head: true }).eq("event_id", id);
       lineCounts[id] = res.count ?? 0;
     }
-    const [dated, today] = [await datedWork([agentId]), new Date()];
+    const [dated, today] = [await datedWork([agentId], replacedNotes), new Date()];
     const verifyDay = (e: EventRow, now: Date) => {
       const early = earlyWork(e, dated.get(e.id) ?? [], now, agent.timezone);
       return { early, verify_by: checkBy({ due_at: e.due_at, early }, now, agent.timezone) };
@@ -2570,7 +2578,7 @@ export const handlers: Record<string, Handler> = {
         .in("status", ["ready", "in_review"]),
     ) as { id: string; due_at: string | null; created_at: string }[];
     const { timezone } = q(await db().from("profiles").select("timezone").eq("id", event.agent_id).single()) as { timezone: string };
-    const [dated, now] = [await datedWork([event.agent_id]), new Date()];
+    const [dated, now] = [await datedWork([event.agent_id], replacedNotes), new Date()];
     const queue = waiting.map((e) => ({ ...e, early: earlyWork(e, dated.get(e.id) ?? [], now, timezone) })).sort(byVerify(timezone, now));
     const index = queue.findIndex((e) => e.id === event.id);
     const verify_by = index === -1 ? null : checkBy(queue[index], now, timezone);
@@ -3775,5 +3783,5 @@ export const handlers: Record<string, Handler> = {
 
   ...contactHandlers(kit),
   ...mailHandlers(kit),
-  ...worklistHandlers(kit, changesOn),
+  ...worklistHandlers(kit, changesOn, replacedNotes),
 };

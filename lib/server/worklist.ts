@@ -639,26 +639,30 @@ export function monthsBetween(from: number, to: number): string[] {
   return [...names];
 }
 
+/** Which of these notes a newer note that stands has replaced, also one in a conversation that still waits for its check. */
+export type Replaced = (ids: string[]) => Promise<Set<string>>;
+
 /**
  * The dated promises and requests in the conversations these users have to verify, by conversation.
  * The day is the one its ticket shows, where there is an open one, so the queue says the same as Tickets (DATES-7 A5).
- * Work that is done or called off no longer counts, and neither does a promise that a newer one replaced.
+ * Work that is done or called off no longer counts, and neither does a promise that a newer one replaced, wherever that one is.
  * They only bring a conversation forward, so a read that fails leaves the list by due time.
  */
-export async function datedWork(agentIds: string[]): Promise<Map<string, DatedWork[]>> {
+export async function datedWork(agentIds: string[], replacedNotes: Replaced): Promise<Map<string, DatedWork[]>> {
   const res = await db()
     .from("facts")
-    .select("id,event_id,tag,follow_up_date,supersedes_id,events!inner(agent_id,status),tasks(id,status)")
+    .select("id,event_id,tag,follow_up_date,events!inner(agent_id,status),tasks(id,status)")
     .in("events.agent_id", agentIds)
     .in("events.status", TO_VERIFY)
     .eq("section", "next_steps")
     .in("tag", ["User", "Request"])
     .neq("verdict", "declined")
+    .is("resolved_at", null)
     .order("follow_up_date", { ascending: true, nullsFirst: false })
     .limit(ROWS);
   if (res.error) logDetail("dated work", res.error);
-  const read = (res.data ?? []) as { id: string; event_id: string; tag: string; follow_up_date: string | null; supersedes_id: string | null; tasks: { id: string; status: string }[] | null }[];
-  const replaced = new Set(read.map((f) => f.supersedes_id));
+  const read = (res.data ?? []) as { id: string; event_id: string; tag: string; follow_up_date: string | null; tasks: { id: string; status: string }[] | null }[];
+  const replaced = await replacedNotes(read.map((f) => f.id)).catch((error) => (logDetail("dated work", error), new Set<string>()));
   const ticketOf = (f: (typeof read)[number]) => f.tasks?.find((t) => !["delivered", "cancelled", "dismissed"].includes(t.status))?.id ?? "";
   const set = await daysSet(read.map(ticketOf).filter(Boolean), (error) => new Error(String((error as Error)?.message))).catch((error) => (logDetail("dated work", error), new Map<string, string | null>()));
   const found = new Map<string, DatedWork[]>();
@@ -672,7 +676,7 @@ export async function datedWork(agentIds: string[]): Promise<Map<string, DatedWo
 
 type Res = { data: unknown; error: { message: string } | null };
 
-export function worklistHandlers(kit: ServerKit, changesOn: (tasks: ChangeTask[]) => Promise<Map<string, unknown[]>>): Record<string, KitHandler> {
+export function worklistHandlers(kit: ServerKit, changesOn: (tasks: ChangeTask[]) => Promise<Map<string, unknown[]>>, replacedNotes: Replaced): Record<string, KitHandler> {
   function rows<T>(res: Res): T[] {
     if (res.error) {
       logDetail("worklist", res.error);
@@ -732,7 +736,7 @@ export function worklistHandlers(kit: ServerKit, changesOn: (tasks: ChangeTask[]
         db().from("task_messages").select("created_at,tasks!inner(project_id,agent_id)").in("tasks.agent_id", ids).gte("created_at", since).order("created_at", { ascending: false }).limit(ROWS),
         db()
           .from("facts")
-          .select("id,project_id,section,statement,follow_up_date,events!inner(agent_id,status,occurred_at),tasks(status)")
+          .select("id,project_id,section,statement,follow_up_date,events!inner(agent_id,status,occurred_at),tasks(id,status)")
           .in("events.agent_id", ids)
           .eq("events.status", "submitted")
           .in("verdict", ["approved", "edited"])
@@ -749,7 +753,7 @@ export function worklistHandlers(kit: ServerKit, changesOn: (tasks: ChangeTask[]
         }),
         // Every check-in is on record, newest first. One is all that counts, and a day's worth reaches every user.
         db().from("audit_log").select("object_id,at").eq("action", "checkin.sent").in("object_id", ids).order("at", { ascending: false }).limit(ROWS),
-        datedWork(ids),
+        datedWork(ids, replacedNotes),
         // Tickets their User has written on, also delivered ones. Which messages still wait is worked out below.
         db().from("task_messages").select("task_id,tasks!inner(id,number,project_id,agent_id,title,description,status,eta,created_at,assigned_at,delivered_at)").in("tasks.agent_id", ids).in("tasks.status", [...OPEN_TICKET, "delivered"]).eq("sender_role", "agent").not("sender_id", "is", null).order("created_at", { ascending: false }).limit(ROWS),
       ]);
@@ -776,9 +780,15 @@ export function worklistHandlers(kit: ServerKit, changesOn: (tasks: ChangeTask[]
       const zone = new Map(users.map((u) => [u.id, u.timezone]));
       const conversations = rows<ConversationIn>(conversationRes).map((e) => ({ ...e, early: earlyWork(e, dated.get(e.id) ?? [], now, zone.get(e.agent_id) ?? "America/Los_Angeles") }));
       type Heard = { agent_id: string; occurred_at: string };
-      const notes = rows<Omit<NoteIn, "agent_id" | "said_at" | "tickets"> & { events: Heard | Heard[]; tasks: { status: string }[] | null }>(noteRes).flatMap(({ events, tasks, ...n }): NoteIn[] => {
+      // A promise is read through its whole chain: the newest note that stands has the row or the ticket, and the day is the
+      // one of the ticket. An open ticket has its own row, so here that is the day of a suggestion.
+      const noteRows = rows<Omit<NoteIn, "agent_id" | "said_at" | "tickets"> & { events: Heard | Heard[]; tasks: { id: string; status: string }[] | null }>(noteRes);
+      const suggested = (tasks: { id: string; status: string }[] | null) => tasks?.find((t) => t.status === "suggested")?.id ?? "";
+      const [replaced, moved] = await Promise.all([replacedNotes(noteRows.map((n) => n.id)), daysSet(noteRows.map((n) => suggested(n.tasks)).filter(Boolean), failed)]);
+      const notes = noteRows.flatMap(({ events, tasks, ...n }): NoteIn[] => {
         const heard = Array.isArray(events) ? events[0] : events;
-        return heard ? [{ ...n, agent_id: heard.agent_id, said_at: heard.occurred_at, tickets: (tasks ?? []).map((t) => t.status) }] : [];
+        if (moved.has(suggested(tasks))) n.follow_up_date = moved.get(suggested(tasks)) ?? null;
+        return heard && !replaced.has(n.id) ? [{ ...n, agent_id: heard.agent_id, said_at: heard.occurred_at, tickets: (tasks ?? []).map((t) => t.status) }] : [];
       });
 
       // The last thing that happened on each client, from three bounded reads.
@@ -801,7 +811,7 @@ export function worklistHandlers(kit: ServerKit, changesOn: (tasks: ChangeTask[]
       for (const e of conversationActivity) seen(e.project_id, e.occurred_at);
       for (const m of messages) seen((Array.isArray(m.tasks) ? m.tasks[0] : m.tasks)?.project_id, m.created_at);
       // A read that came back full may have left out the activity that shows a client is not quiet.
-      const activityComplete = [clients, tickets, conversations, notes, ticketActivity, conversationActivity, messages].every((list) => list.length < ROWS);
+      const activityComplete = [clients, tickets, conversations, noteRows, ticketActivity, conversationActivity, messages].every((list) => list.length < ROWS);
 
       // The mail tables arrive with a later migration. Without them there are no senders.
       let senders = senderRes.error ? [] : ((senderRes.data ?? []) as SenderIn[]);

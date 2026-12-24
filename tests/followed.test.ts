@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import { randomUUID } from "node:crypto";
-import { beforeEach, test } from "node:test";
+import { beforeEach, mock, test } from "node:test";
 import type { Profile } from "@/lib/types";
 
 // What one conversation after another does to the work: a request in a note, a promise made anew, a promise dropped.
@@ -15,8 +15,17 @@ let clock = Date.now();
 
 const plain = (v: unknown) => (v === null || v === undefined ? null : String(v));
 
+/** The rows of another table that a query asks for beside its own. */
+const JOINS: Record<string, (row: Row) => Row> = {
+  facts: (r) => ({ events: tables.events.find((e) => e.id === r.event_id), tasks: tables.tasks.filter((t) => t.origin_fact_id === r.id) }),
+  tasks: (r) => ({ note: tables.facts.find((f) => f.id === r.origin_fact_id) ?? null }),
+  task_messages: (r) => ({ tasks: tables.tasks.find((t) => t.id === r.task_id) }),
+};
+
 function passes(row: Row, column: string, expr: string): boolean {
-  const value = plain(row[column]);
+  // The second half of "events.agent_id".
+  const [table, joined] = column.split(".");
+  const value = plain(row[column] ?? (joined ? row[table]?.[joined] : undefined));
   if (expr.startsWith("not.")) return !passes(row, column, expr.slice(4));
   if (expr === "is.null") return value === null;
   if (expr.startsWith("eq.")) return value === expr.slice(3);
@@ -33,8 +42,10 @@ function database(url: URL, init: RequestInit | undefined): Response {
   if (!tables[name]) throw new Error(`unexpected table ${name}`);
   const method = init?.method ?? "GET";
   const body = typeof init?.body === "string" ? JSON.parse(init.body) : null;
-  const filters = [...url.searchParams].filter(([k]) => !["select", "order", "columns", "limit", "offset"].includes(k));
-  let out = tables[name].filter((r) => filters.every(([k, v]) => passes(r, k, v)));
+  // An "or" only narrows what is read, and the rules judge every row again.
+  const filters = [...url.searchParams].filter(([k]) => !["select", "order", "columns", "limit", "offset", "or"].includes(k));
+  const join = method === "GET" && (url.searchParams.get("select") ?? "").includes("(") ? JOINS[name] : undefined;
+  let out = (join ? tables[name].map((r) => ({ ...join(r), ...r })) : tables[name]).filter((r) => filters.every(([k, v]) => passes(r, k, v)));
   if (method === "POST") {
     const defaults: Row = name === "facts" ? { verdict: "pending", resolved_at: null, verified_by: null } : name === "tasks" ? { eta: null, logged_ms: 0, requested_via: null, created_by: null } : {};
     out = (Array.isArray(body) ? body : [body]).map((r: Row) => {
@@ -106,7 +117,7 @@ beforeEach(() => {
     profiles: [USER, VA] as unknown as Row[],
     assignments: [{ agent_id: USER.id, va_id: VA.id }],
     projects: [{ id: PROJECT, agent_id: USER.id, client_name: "Connie Alvarado", deal_type: "seller", area: null, budget: null, archived_at: null, created_at: "2026-12-01T00:00:00Z" }],
-    events: [], transcript_lines: [], facts: [], tasks: [], task_messages: [], audit_log: [], share_links: [], task_drafts: [], files: [], watches: [], client_contacts: [],
+    events: [], transcript_lines: [], facts: [], tasks: [], task_messages: [], audit_log: [], share_links: [], task_drafts: [], files: [], watches: [], client_contacts: [], mail_senders: [],
   };
 });
 
@@ -569,12 +580,15 @@ test("D8: home carries the assistant's question and its request until she answer
 
 test("rule 5: the queue goes by the day of the ticket, not by the one its note arrived with", async () => {
   const { datedWork } = await import("@/lib/server/worklist");
+  const none = async () => new Set<string>();
   // The database joins the conversation and the tickets. Here the row has them written out.
   const note = (id: string, status: string) => ({ id, event_id: id, section: "next_steps", tag: "User", verdict: "pending", supersedes_id: null, follow_up_date: "2026-12-25", "events.agent_id": USER.id, "events.status": "ready", tasks: [{ id: `ticket-${id}`, status }] });
   tables.facts.push(note("moved", "received"), note("removed", "received"), note("kept", "in_progress"), note("done", "delivered"));
   const set = (id: string, needed_by: string | null) => ({ id: randomUUID(), action: "task.needed_by", object_id: `ticket-${id}`, at: "2026-12-24T10:00:00Z", detail: { needed_by } });
   tables.audit_log.push(set("moved", "2027-01-08"), set("removed", null));
-  assert.deepEqual([...(await datedWork([USER.id]))].map(([id, [w]]) => [id, w.day]), [["moved", "2027-01-08"], ["kept", "2026-12-25"]]);
+  // A newer note has replaced it, in whatever conversation that one is.
+  assert.deepEqual([...(await datedWork([USER.id], async () => new Set(["moved"]))).keys()], ["kept"]);
+  assert.deepEqual([...(await datedWork([USER.id], none))].map(([id, [w]]) => [id, w.day]), [["moved", "2027-01-08"], ["kept", "2026-12-25"]]);
 });
 
 /* ---------- Still needed ---------- */
@@ -731,6 +745,63 @@ test("A7: the first of three conversations is checked first, and no second sugge
     await submit(e);
     assert.deepEqual([tables.tasks.length, ticket.status, await days(ticket)], [1, "received", ["2027-01-04"]]);
   }
+});
+
+/** The rows of Today about promises, and what brings each waiting conversation forward. */
+async function today() {
+  const { groups } = await va("vaWorklist", {});
+  const dated = [];
+  for (const e of tables.events.filter((x) => ["ready", "in_review"].includes(x.status))) dated.push((await va("getEvent", { event_id: e.id })).verify_by?.reason ?? null);
+  return [groups.flatMap((g: Row) => g.items).filter((i: Row) => i.kind === "note").map((i: Row) => i.title), dated];
+}
+const onDay = async (iso: string, run: () => Promise<void>) => {
+  mock.timers.enable({ apis: ["Date"], now: Date.parse(iso) });
+  try {
+    await run();
+  } finally {
+    mock.timers.reset();
+  }
+};
+
+test("A7 and P3: once a newer conversation moves a promise, Today has no row for the old day", async () => {
+  const { events, ticket, notes } = await moves(2);
+  await submit(events[0]);
+  // The check of the second one is days away, so work before it would bring it forward.
+  for (const e of tables.events) e.due_at = "2027-01-06T17:00:00Z";
+  await onDay("2026-12-24T17:00:00Z", async () => {
+    assert.deepEqual(await today(), [[], ["Has a promise for Wed, Dec 30"]]);
+    // Delivered, or left for the User, it does not come back.
+    ticket.status = "delivered";
+    assert.deepEqual((await today())[0], []);
+    ticket.status = "received";
+    tables.facts.find((f) => f.id === notes[1].id)!.verdict = "insufficient";
+    assert.deepEqual((await today())[0], []);
+  });
+  // The newer note is thrown out: the ticket is back on the old one and has the row.
+  await va("setVerdict", { fact_id: notes[1].id, verdict: "declined" });
+  await onDay("2026-12-24T17:00:00Z", async () => assert.deepEqual((await today())[0], []));
+  assert.equal(ticket.origin_fact_id, notes[0].id);
+});
+
+test("A7: a suggestion that the User moved shows its own day, not the one of the note", async () => {
+  const { events, ticket } = await moves(1);
+  ticket.status = "suggested";
+  await submit(events[0]);
+  const row = async () => (await va("vaWorklist", {})).groups.flatMap((g: Row) => g.items).filter((i: Row) => i.kind === "note").map((i: Row) => i.when);
+  await onDay("2026-12-24T17:00:00Z", async () => assert.deepEqual(await row(), ["Fri, Dec 25"]));
+  await user("updateTask", { task_id: ticket.id, needed_by: "2026-12-30" });
+  await onDay("2026-12-24T17:00:00Z", async () => assert.deepEqual(await row(), ["Wed, Dec 30"]));
+});
+
+test("B10: the newer conversation is submitted first, and the older one is not hurried by the old day", async () => {
+  const { events } = await moves(2);
+  for (const e of tables.events) e.due_at = "2026-12-28T17:00:00Z";
+  await submit(events[1]);
+  await onDay("2026-12-24T17:00:00Z", async () => {
+    assert.deepEqual(await today(), [[], [null]]);
+    const [first] = (await va("vaQueue", { agent_id: USER.id })).events;
+    assert.deepEqual([first.id, first.early], [events[0], null]);
+  });
 });
 
 test("P6: between Decline and Submit the ticket is already as it was, and Undo of the decline takes it forward", async () => {
