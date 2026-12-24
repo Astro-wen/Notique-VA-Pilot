@@ -65,3 +65,14 @@ test("the pieces put back together are the note", () => {
   assert.equal(figureParts(note).map((p) => p.text).join(""), note);
   assert.deepEqual(found(note), ["Saturday, December 26", "$550"]);
 });
+
+test("K7: a promise, a request or a note with a day is never a repeat", () => {
+  const notes = [
+    { statement: "The inspection contingency ends December 30.", section: "timeline", follow_up_date: null },
+    { statement: "Morgan will send comparables by December 30.", section: "next_steps", follow_up_date: "2026-12-30" },
+    { statement: "Morgan asked for the tax record by December 30.", section: "next_steps", follow_up_date: null },
+    { statement: "Decide on the roof by December 30.", section: "questions", follow_up_date: "2026-12-30" },
+    { statement: "The contingency runs to December 30.", section: "timeline", follow_up_date: null },
+  ];
+  assert.deepEqual(withoutRepeats(notes, () => false), notes.slice(0, 4));
+});

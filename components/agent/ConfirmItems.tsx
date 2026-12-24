@@ -6,17 +6,15 @@ import type { Fact } from "@/lib/types";
 import { FactRow } from "../DealFacts";
 import { AnswerRow, useAnswered } from "../InPlace";
 import { Button, Fold } from "../ui";
-import { FixNote, useFixes, type Correction } from "./FixNote";
+import { FixNote, type Correction, type Fixes } from "./FixNote";
 
 /**
  * Notes the assistant could not settle from the conversation. The user confirms, fixes or rejects each one, where it stands.
  * With `lead` the first answer is the one dark button of the page. Without it something above comes first.
  */
-export function ConfirmItems({ items, tz, lead, preview, onChanged }: { items: Fact[]; tz: string; lead?: boolean; preview?: boolean; onChanged: () => Promise<unknown> | void }) {
+export function ConfirmItems({ items, tz, fixes, lead, preview, onChanged }: { items: Fact[]; tz: string; fixes: Fixes; lead?: boolean; preview?: boolean; onChanged: () => Promise<unknown> | void }) {
   const answered = useAnswered(items);
   const [busy, setBusy] = useState<string | null>(null);
-  const [fixing, setFixing] = useState<string | null>(null);
-  const fixes = useFixes(tz);
   const [errors, setErrors] = useState<Record<string, string>>({});
   const waiting = answered.open.length;
 
@@ -39,10 +37,7 @@ export function ConfirmItems({ items, tz, lead, preview, onChanged }: { items: F
       // A note of a checked conversation cannot always take another day. She has to know when it did not.
       const dayLost = !!fixed && saved.follow_up_date !== undefined && (saved.follow_up_date ?? null) !== fixed.follow_up_date;
       await onChanged();
-      if (kind === "fix") {
-        setFixing(null);
-        fixes.drop(fact.id);
-      }
+      if (kind === "fix") fixes.stop(fact.id);
       answered.settle(fact.id, kind === "no" ? "Removed." : dayLost ? `Added, but the day was not saved. ${fact.follow_up_date ? `It is still due ${dayName(fact.follow_up_date)}.` : "It has no due day."}` : "Added.", async () => {
         await rpc("answerFact", { fact_id: fact.id, answer: "undo" });
         await onChanged();
@@ -75,7 +70,7 @@ export function ConfirmItems({ items, tz, lead, preview, onChanged }: { items: F
             <AnswerRow key={f.id} answered={answered} row={f}>
               {(held) => (
                 <div className="pb-3">
-                  {fixing === f.id && !preview ? (
+                  {fixes.open === f.id && !preview ? (
                     <div className="pt-3">
                       <FixNote
                         fact={f}
@@ -86,8 +81,7 @@ export function ConfirmItems({ items, tz, lead, preview, onChanged }: { items: F
                         onTyped={() => fail(f.id, null)}
                         onSave={() => saveFix(f)}
                         onCancel={() => {
-                          setFixing(null);
-                          fixes.drop(f.id);
+                          fixes.stop(f.id);
                           fail(f.id, null);
                         }}
                       />
@@ -105,7 +99,7 @@ export function ConfirmItems({ items, tz, lead, preview, onChanged }: { items: F
                             onClick={() => {
                               if (held || busy) return;
                               fail(f.id, null);
-                              setFixing(f.id);
+                              fixes.start(f.id);
                             }}
                           >
                             Fix
