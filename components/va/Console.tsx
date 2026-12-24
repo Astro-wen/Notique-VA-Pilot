@@ -10,7 +10,7 @@ import { Coach, vaHelp } from "../Coach";
 import { useSession } from "../Session";
 import { UserMenu } from "../UserMenu";
 import { HowItWorks } from "../HowItWorks";
-import { Card, Empty, Logo, Select, cx } from "../ui";
+import { Card, Empty, Logo, PageHeader, Select, cx } from "../ui";
 import { Queue, Sources } from "./Queue";
 import { Verify } from "./Verify";
 import { ProjectList, ProjectView } from "./Projects";
@@ -231,7 +231,7 @@ export function Console() {
             <Qc nav={nav} />
           ) : view === "how" ? (
             <div className="mx-auto max-w-6xl">
-              <h1 className="text-xl font-semibold">How Notique works</h1>
+              <PageHeader title="How Notique works" />
               <div className="mt-4">
                 <HowItWorks role="va" />
               </div>

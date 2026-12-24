@@ -3,7 +3,7 @@ import { useCallback, useEffect, useLayoutEffect, useRef, useState } from "react
 import { Check } from "lucide-react";
 import { rpc } from "@/lib/client/api";
 import type { AgentSummary, WorkGroupKey, WorkItem, Worklist } from "@/lib/types";
-import { Card, Empty, ErrorNote, Fold, Spinner, cx, useDelayedBusy } from "../ui";
+import { Card, Empty, ErrorNote, Fold, PageHeader, SectionTitle, Spinner, cx } from "../ui";
 
 const HEADING: Record<WorkGroupKey, string> = {
   tickets: "Tickets due",
@@ -83,8 +83,6 @@ export function Today({ viewerId, users, onOpen }: { viewerId: string; users: Ag
   const [open, setOpen] = useState<WorkGroupKey[]>(() => mine?.open ?? []);
   const openNow = useRef(open);
   const seq = useRef(0);
-  // A list that arrives at once shows no spinner at all.
-  const slow = useDelayedBusy(!shown && !error);
 
   const load = useCallback(async () => {
     const turn = ++seq.current;
@@ -145,51 +143,50 @@ export function Today({ viewerId, users, onOpen }: { viewerId: string; users: Ag
   const nothingDue = shown !== null && !allDone && shown.every((g) => (g.key !== "tickets" && g.key !== "conversations") || left(g) === 0);
 
   return (
-    <div className="mx-auto max-w-4xl">
-      <h1 className="text-xl font-semibold">Today</h1>
-      {error && !shown ? <ErrorNote className="mt-4" message={error} onRetry={load} /> : null}
-      {slow && !shown && !error ? <Spinner /> : null}
-      <Fold open={nothingDue} enter={leaving}>
-        <p className="pt-4 text-sm text-ink-2">Nothing is due right now.</p>
-      </Fold>
-      {(shown ?? []).map((g) => {
-        const limit = open.includes(g.key) ? Infinity : FIRST;
-        const rows = onScreen(g.rows, limit);
-        const held = left(g) - rows.filter((r) => !r.gone).length;
-        // The server sends the first rows of a long group. The rest are counted, not listed.
-        const beyond = Math.max(0, g.total - left(g));
-        return (
-          <Fold key={g.key} open={left(g) > 0} enter={g.fresh}>
-            <section aria-labelledby={`today-${g.key}`} className="pt-5">
-              <h2 id={`today-${g.key}`} className="flex items-baseline gap-2 text-[15px] font-semibold">
-                {HEADING[g.key]}
-                <span className="text-[13px] font-normal tabular-nums text-ink-3">{g.total}</span>
-              </h2>
-              <Card data-tour={g === shown?.find((x) => left(x) > 0) ? "today" : undefined} className="mt-2 divide-y divide-line overflow-hidden">
-                {rows.map((r) => (
-                  <Fold key={r.item.key} open={!r.gone} enter={r.fresh} onGone={() => drop(g.key, r.item.key)}>
-                    <WorkRow item={r.item} who={label(r.item)} onOpen={openRow} />
-                  </Fold>
-                ))}
-                {held > 0 ? (
-                  <button type="button" className="btn w-full px-4 py-2.5 text-left text-[13px] font-medium text-accent !-outline-offset-2 hover:bg-[#fafafa]" onClick={() => showAll(g.key)}>
-                    Show {held} more
-                  </button>
-                ) : beyond > 0 ? (
-                  <p className="px-4 py-2.5 text-[13px] tabular-nums text-ink-3">{beyond} more</p>
-                ) : null}
-              </Card>
-            </section>
-          </Fold>
-        );
-      })}
-      <Fold open={allDone} enter={leaving}>
-        <div className="pt-4">
-          <Card data-tour="today-clear">
-            <Empty icon={<Check className="h-5 w-5" />} title="Nothing needs you right now" />
-          </Card>
-        </div>
-      </Fold>
+    <div className="mx-auto max-w-6xl">
+      <PageHeader title="Today" />
+      <div className="max-w-3xl">
+        {error && !shown ? <ErrorNote className="mt-4" message={error} onRetry={load} /> : null}
+        {!shown && !error ? <Spinner /> : null}
+        <Fold open={nothingDue} enter={leaving}>
+          <p className="pt-4 text-sm text-ink-2">Nothing is due right now.</p>
+        </Fold>
+        {(shown ?? []).map((g) => {
+          const limit = open.includes(g.key) ? Infinity : FIRST;
+          const rows = onScreen(g.rows, limit);
+          const held = left(g) - rows.filter((r) => !r.gone).length;
+          // The server sends the first rows of a long group. The rest are counted, not listed.
+          const beyond = Math.max(0, g.total - left(g));
+          return (
+            <Fold key={g.key} open={left(g) > 0} enter={g.fresh}>
+              <section aria-label={HEADING[g.key]} className="pt-5">
+                <SectionTitle count={g.total}>{HEADING[g.key]}</SectionTitle>
+                <Card data-tour={g === shown?.find((x) => left(x) > 0) ? "today" : undefined} className="mt-2 divide-y divide-line overflow-hidden">
+                  {rows.map((r) => (
+                    <Fold key={r.item.key} open={!r.gone} enter={r.fresh} onGone={() => drop(g.key, r.item.key)}>
+                      <WorkRow item={r.item} who={label(r.item)} onOpen={openRow} />
+                    </Fold>
+                  ))}
+                  {held > 0 ? (
+                    <button type="button" className="btn w-full px-4 py-2.5 text-left text-[13px] font-medium text-accent !-outline-offset-2 hover:bg-[#fafafa]" onClick={() => showAll(g.key)}>
+                      Show {held} more
+                    </button>
+                  ) : beyond > 0 ? (
+                    <p className="px-4 py-2.5 text-[13px] tabular-nums text-ink-3">{beyond} more</p>
+                  ) : null}
+                </Card>
+              </section>
+            </Fold>
+          );
+        })}
+        <Fold open={allDone} enter={leaving}>
+          <div className="pt-4">
+            <Card data-tour="today-clear">
+              <Empty icon={<Check className="h-5 w-5" />} title="Nothing needs you right now" />
+            </Card>
+          </div>
+        </Fold>
+      </div>
     </div>
   );
 }
