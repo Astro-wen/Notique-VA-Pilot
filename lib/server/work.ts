@@ -117,7 +117,7 @@ function sameButDay(before: string, after: string, from: string, to: string, sai
 
 /* ---------- A correction on a ticket ---------- */
 
-const CORRECTION = /^(?:Corrected by [^\n:]{1,60}: |[^\s:]{1,60} changed the day from )[^\n]*(?:\n+|$)/;
+const CORRECTION = /^(?:Corrected by [^\n:]{1,60}: |[^\s:]{1,60} changed the day from |After "[^"\n]{1,140}": )[^\n]*(?:\n+|$)/;
 
 const oneLine = (text: string) => text.replace(/\s+/g, " ").trim();
 const firstOf = (name: string | null | undefined) => oneLine((name ?? "").replace(/:/g, " ")).split(" ")[0];
@@ -175,9 +175,12 @@ export function corrected(note: { section: string; statement: string; follow_up_
 /**
  * The first line of a ticket after the VA changed the day of its note. "Carol changed the day from ... to ..." no longer
  * holds then, and neither does the due day at the end of a correction. What the User wrote themselves stays.
+ * A line about a later conversation says what the note says now.
  */
-export function lineAfterMove(line: string | null): string | null {
+export function lineAfterMove(line: string | null, now: { statement: string; due: string }): string | null {
   if (!line) return null;
+  const after = /^After "([^"]+)": /.exec(line);
+  if (after) return afterLine(after[1], now.statement, now.due);
   if (/^[^\s:]{1,60} changed the day from /.test(line)) return null;
   return line.replace(/ (?:Due [A-Z][a-z]+, [A-Z][a-z]+ \d{1,2}|No due date)\.$/, "");
 }
@@ -185,6 +188,17 @@ export function lineAfterMove(line: string | null): string | null {
 /** The first line of a ticket when it is a correction, or null. */
 export function correctionIn(description: string): string | null {
   return CORRECTION.exec(description)?.[0].trimEnd() || null;
+}
+
+/**
+ * The first line of a ticket whose promise was made anew in a later conversation:
+ * After "Connie called": Diane will send the comps by Tuesday, December 29.
+ * The day is said behind it when it moved and the sentence does not name it.
+ */
+export function afterLine(title: string, statement: string, due?: string | null): string {
+  const said = oneLine(statement);
+  const day = due && !namesDay(said, due) ? ` Due ${longDay(due)}.` : "";
+  return `After "${oneLine(title).replace(/["\u201c\u201d]/g, "'").slice(0, 140)}": ${day && !/[.!?]$/.test(said) ? `${said}.` : said}${day}`;
 }
 
 /** The ticket's own text, without the line of a correction. */

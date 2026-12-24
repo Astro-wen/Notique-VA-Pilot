@@ -140,14 +140,14 @@ export const PROFILE_GROUPS: { key: string; label: string; sections: Section[] }
   { key: "next_steps", label: "Promises", sections: ["next_steps"] },
 ];
 
-/** The short labels an item can carry inside its section. Commitments are tagged by who owes them. */
+/** The short labels an item can carry inside its section. Commitments are tagged by who owes them. Request: work the user asked the assistant for. */
 export const SECTION_TAGS: Partial<Record<Section, string[]>> = {
   needs: ["Must have", "Nice to have", "Deal breaker"],
   budget: ["Budget", "Financing"],
   people: ["Decision maker", "Pays", "Can veto", "Influences", "Lender", "Attorney", "Other agent", "Other"],
   properties: ["Liked", "Disliked", "Concern", "Ruled out", "Detail"],
   timeline: ["Target", "Deadline"],
-  next_steps: ["User", "Client", "Other"],
+  next_steps: ["User", "Request", "Client", "Other"],
 };
 
 /** Sections where an item can carry work for the assistant. */
@@ -260,6 +260,10 @@ export interface Task {
   project_name?: string;
   origin_event_title?: string | null;
   message_count?: number;
+  /** Opened from something the user asked the assistant for in a note, and not from a promise to a client. */
+  is_request?: boolean;
+  /** Open tickets only: the title of a later conversation after which this may no longer be needed. */
+  maybe_dropped?: string | null;
   /** The day the user promised the client, as YYYY-MM-DD. It is the due day while there is no ETA. */
   promised?: string | null;
 }
@@ -437,7 +441,7 @@ export interface ProjectListItem extends Project {
   /** Requests the VA is working on, not waiting on the user. */
   in_progress?: number;
   /** Requests the assistant has, for the list across clients on the home screen. */
-  with_assistant?: { id: string; title: string; eta: string | null; status: string; sent_at: string | null; /** The promised day, YYYY-MM-DD, which stands in for a missing eta. */ promised?: string | null }[];
+  with_assistant?: { id: string; title: string; eta: string | null; status: string; sent_at: string | null; /** The promised day, YYYY-MM-DD, which stands in for a missing eta. */ promised?: string | null; /** The title of a later conversation after which this may no longer be needed. */ maybe_dropped?: string | null }[];
   /** Uploads that could not be read. */
   failed_events?: number;
   to_confirm?: number;
