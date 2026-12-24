@@ -1,7 +1,7 @@
 "use client";
 import { useCallback, useEffect, useRef, useState } from "react";
 import { Check, ClipboardCopy } from "lucide-react";
-import { dateTime, inSentence, remaining, spanWords, toLocalInput } from "@/lib/client/format";
+import { dateTime, inSentence, remaining, spanWords } from "@/lib/client/format";
 import type { Task } from "@/lib/types";
 import { Button, Input, composing, cx } from "../ui";
 import { dayLine, missedDay } from "./words";
