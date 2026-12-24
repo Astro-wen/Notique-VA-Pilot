@@ -36,7 +36,7 @@ const NAV: { key: VaView; label: string; icon: React.ReactNode; also?: VaView[];
   { key: "tasks", label: "Tickets", icon: <ClipboardList className="h-4 w-4" /> },
   { key: "checkin", label: "Check-in", icon: <MessagesSquare className="h-4 w-4" /> },
   { key: "projects", label: "Projects", icon: <FolderKanban className="h-4 w-4" />, also: ["project", "preview"] },
-  { key: "sources", label: "Data sources", icon: <DatabaseZap className="h-4 w-4" />, apart: true },
+  { key: "sources", label: "Email and uploads", icon: <DatabaseZap className="h-4 w-4" />, apart: true },
   { key: "qc", label: "Quality review", icon: <BarChart3 className="h-4 w-4" /> },
   { key: "how", label: "How it works", icon: <Workflow className="h-4 w-4" /> },
 ];
@@ -54,9 +54,12 @@ export function Console() {
   const [agentId, setAgentId] = useState<string | null>(null);
   const [counts, setCounts] = useState<{ queue: number; tasks: number; checkin?: number; mail?: number } | null>(null);
 
+  // The address says whose work this is. It is read once each time it changes, so a choice made in the header stands.
+  const readParams = useRef<typeof params | null>(null);
   useEffect(() => {
     if (agents.length === 0) return;
-    const fromUrl = params.get("agent");
+    const fromUrl = readParams.current === params ? null : params.get("agent");
+    readParams.current = params;
     let stored: string | null = null;
     try {
       stored = window.localStorage.getItem(STORE_KEY);
@@ -87,10 +90,17 @@ export function Console() {
     (next: VaView, extra?: Record<string, string | undefined>) => {
       const qs = new URLSearchParams();
       qs.set("view", next);
+      // Every page that belongs to one User says so in its address, so Back also brings back the right User.
+      if (next !== "today" && agentId) qs.set("agent", agentId);
+      // A conversation opened from a ticket knows its way back to that ticket.
+      if (next === "event" && view === "project" && params.get("task")) {
+        for (const [k, v] of Object.entries({ from: "ticket", project: params.get("id"), tab: params.get("tab"), task: params.get("task"), via: params.get("from") })) if (v) qs.set(k, v);
+      }
       for (const [k, v] of Object.entries(extra ?? {})) if (v) qs.set(k, v);
-      router.push(`/va?${qs.toString()}`);
+      // Today puts itself back where it was left.
+      router.push(`/va?${qs.toString()}`, { scroll: next !== "today" || view === "today" });
     },
-    [router],
+    [router, agentId, view, params],
   );
 
   function serve(id: string) {
@@ -105,10 +115,10 @@ export function Console() {
   function chooseAgent(id: string) {
     serve(id);
     refresh();
-    go(["event", "project", "preview"].includes(view) ? "queue" : view);
+    go(["event", "project", "preview"].includes(view) ? "queue" : view, { agent: id });
   }
 
-  /** Opens the place where the work of a Today row is done, serving the user the row belongs to. */
+  /** Opens the place where the work of a Today row is done, serving the User the row belongs to. */
   function openWork(item: WorkItem) {
     if (item.user_id !== agentId) serve(item.user_id);
     const to = item.open;
@@ -116,13 +126,19 @@ export function Console() {
     if (to.to === "ticket") go("project", { id: to.project_id, tab: "tickets", task: to.task_id, from: "today", ...whose });
     else if (to.to === "client") go("project", { id: to.project_id, tab: "profile", from: "today", ...whose });
     else if (to.to === "conversation") go("event", { id: to.event_id, from: "today", ...whose });
-    else go(to.to === "queue" ? "queue" : "sources", whose);
+    else if (to.to === "sources") go("sources", { focus: "senders", ...whose });
+    else go("queue", whose);
   }
 
   const nav: VaNav | null = agent ? { agent, go, refreshCounts } : null;
   const focus = view === "event";
-  // A conversation opened from Today goes back to Today when it is done, not to the queue.
-  const verifyNav: VaNav | null = nav && params.get("from") === "today" ? { ...nav, go: (next, extra) => go(next === "queue" ? "today" : next, extra) } : nav;
+  // A conversation goes back to where it was opened: Today, a ticket, or else the queue.
+  const goBack = () => {
+    if (params.get("from") === "today") go("today");
+    else if (params.get("from") === "ticket" && params.get("project")) go("project", { id: params.get("project") ?? undefined, tab: params.get("tab") ?? "tickets", task: params.get("task") ?? undefined, from: params.get("via") ?? undefined });
+    else go("queue");
+  };
+  const verifyNav: VaNav | null = nav && { ...nav, go: (next, extra) => (next === "queue" ? goBack() : go(next, extra)) };
 
   // On a phone the sections are a strip that scrolls sideways. The one in use is brought into view.
   const strip = useRef<HTMLElement>(null);
@@ -142,8 +158,8 @@ export function Console() {
         <div className="ml-auto flex items-center gap-3">
           {agents.length > 0 && agent ? (
             <label data-tour="agent-select" className="flex items-center gap-2 text-[13px] text-ink-3">
-              <span className="hidden sm:inline">Serving user</span>
-              <Select aria-label="Serving user" className="!h-8 !w-auto max-w-56 font-medium text-ink sm:max-w-72" value={agent.id} onChange={(e) => chooseAgent(e.target.value)}>
+              <span className="hidden sm:inline">User</span>
+              <Select aria-label="User" className="!h-8 !w-auto max-w-56 font-medium text-ink sm:max-w-72" value={agent.id} onChange={(e) => chooseAgent(e.target.value)}>
                 {agents.map((a) => (
                   <option key={a.id} value={a.id}>
                     {a.name}
@@ -163,7 +179,8 @@ export function Console() {
           <nav aria-label="Sections" className="sticky top-14 hidden h-[calc(100vh-3.5rem)] w-52 shrink-0 flex-col gap-1 border-r border-line bg-white p-3 md:flex">
             {NAV.map((n) => {
               const active = from ? n.key === from : n.key === view || n.also?.includes(view);
-              const count = n.key === "queue" ? counts?.queue : n.key === "tasks" ? counts?.tasks : n.key === "checkin" ? counts?.checkin : n.key === "sources" ? counts?.mail : undefined;
+              // Today counts everyone's work and these count one User's, so they are never side by side.
+              const count = view === "today" ? undefined : n.key === "queue" ? counts?.queue : n.key === "tasks" ? counts?.tasks : n.key === "checkin" ? counts?.checkin : n.key === "sources" ? counts?.mail : undefined;
               return (
                 <button key={n.key} data-tour={`nav-${n.key}`} onClick={() => go(n.key)} aria-current={active ? "page" : undefined} className={cx("flex h-9 shrink-0 items-center gap-2.5 rounded-md px-2.5 text-sm", n.apart && "mt-4", active ? "bg-accent-soft font-semibold text-[#2f55cc]" : "text-ink-2 hover:bg-page")}>
                   {n.icon}
@@ -185,8 +202,8 @@ export function Console() {
             <Card className="mx-auto mt-10 max-w-md">
               <Empty
                 icon={<Inbox className="h-5 w-5" />}
-                title="No users assigned yet"
-                body={me?.profile.role === "admin" ? "Add a user account in Admin." : "Ask your admin to assign you to a user."}
+                title="No Users assigned yet"
+                body={me?.profile.role === "admin" ? "Add a User in Admin." : "Ask your admin to add a User for you."}
                 action={
                   me?.profile.role === "admin" ? (
                     <Link href="/admin" className="inline-flex h-9 items-center rounded-md bg-ink px-4 text-sm font-medium text-white">
@@ -213,7 +230,7 @@ export function Console() {
           ) : view === "qc" ? (
             <Qc nav={nav} />
           ) : view === "how" ? (
-            <div>
+            <div className="mx-auto max-w-6xl">
               <h1 className="text-xl font-semibold">How Notique works</h1>
               <div className="mt-4">
                 <HowItWorks role="va" />
