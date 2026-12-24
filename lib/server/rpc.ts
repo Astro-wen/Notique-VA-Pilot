@@ -1265,7 +1265,8 @@ async function questionsOn(tasks: { id: string; project_id: string }[], agentId:
   for (const t of tasks) {
     const asked = questionIn(messages.filter((m) => m.task_id === t.id));
     if (!asked || (found.get(t.project_id)?.at ?? "9") < asked.created_at) continue;
-    found.set(t.project_id, { task_id: t.id, text: firstWords(withoutGreeting(asked.body, names[agentId] ?? "")), at: asked.created_at });
+    const lines = withoutGreeting(asked.body, names[agentId] ?? "").split("\n");
+    found.set(t.project_id, { task_id: t.id, text: firstWords(lines.find((l) => l.includes("?")) ?? lines[0]), at: asked.created_at });
   }
   return found;
 }
