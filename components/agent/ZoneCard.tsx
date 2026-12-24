@@ -6,8 +6,11 @@ import type { MeResult } from "@/lib/types";
 import { useSession } from "../Session";
 import { Button, Card, Fold } from "../ui";
 
+/** Said by the server once it can keep an answer. Without it there is nothing to ask: the answer would be lost. */
+type Me = MeResult & { timezone_answered?: boolean };
+
 /** The zone of this phone, when the account shows other times and nobody has asked her yet. */
-export function zoneToAsk(me: MeResult | null): string | null {
+export function zoneToAsk(me: Me | null): string | null {
   if (!me || me.timezone_answered !== false) return null;
   return otherZone(me.profile.timezone, Intl.DateTimeFormat().resolvedOptions().timeZone);
 }
