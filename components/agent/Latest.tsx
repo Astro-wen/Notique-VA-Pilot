@@ -1,8 +1,8 @@
 "use client";
 import { useEffect, useRef, useState } from "react";
 import { BadgeCheck } from "lucide-react";
-import { byWhen, dateOnly, inSentence, isPast, plainDate } from "@/lib/client/format";
-import { figureParts, hasFigures, withoutRepeats } from "@/lib/client/figures";
+import { byWhen, dateOnly, inSentence, isPast, plainDate, toLocalInput } from "@/lib/client/format";
+import { dayAfterCorrection, figureParts, hasFigures, summaryAfterCorrection, withDay, withoutRepeats } from "@/lib/client/figures";
 import type { EventRow, Fact } from "@/lib/types";
 import { EditInPlace } from "../InPlace";
 import { Button, Card, Fold, Input } from "../ui";
@@ -17,6 +17,12 @@ export interface Correction {
   statement: string;
   /** Only when the day was changed. Null takes it off the note. */
   follow_up_date?: string | null;
+}
+
+/** The summary as it still holds. It was written before the User put a note right, and stays so until the assistant has checked it. */
+export function summaryOf(event: EventRow, notes: Fact[]): string {
+  if (!event.summary || event.status === "submitted") return event.summary ?? "";
+  return summaryAfterCorrection(event.summary, notes.map((f) => ({ statement: f.statement, corrected: !!f.confirmed_by_user })));
 }
 
 /**
@@ -51,6 +57,10 @@ export function Latest({
   const [drafts, setDrafts] = useState<Record<string, string>>({});
   // The same for the day on the note. Empty means it was cleared.
   const [days, setDays] = useState<Record<string, string>>({});
+  // Notes whose day was picked by hand. The others follow the date in the words.
+  const byHand = useRef(new Set<string>());
+  // The day the words name now, once they were changed.
+  const worded = useRef<Record<string, string>>({});
   // Notes whose correction also went to an open request.
   const [passedOn, setPassedOn] = useState<string[]>([]);
   const [busy, setBusy] = useState<string | null>(null);
@@ -72,8 +82,9 @@ export function Latest({
     stays,
   );
   const shown = all || rows.length <= SHOW + 2 ? rows : rows.slice(0, SHOW);
-  // The summary was written before the correction and still says the old thing.
-  const summary = notes.some((f) => f.confirmed_by_user) ? null : event.summary;
+  const summary = summaryOf(event, facts.filter((f) => f.event_id === event.id));
+  // The day the conversation took place, which "Friday" in a note is counted from.
+  const said = toLocalInput(event.occurred_at, tz).slice(0, 10);
 
   const fail = (id: string, message: string | null) =>
     setErrors((e) => {
@@ -96,7 +107,40 @@ export function Latest({
     setFixing(null);
     setDrafts((d) => without(d, id));
     setDays((d) => without(d, id));
+    byHand.current.delete(id);
+    delete worded.current[id];
   };
+
+  /** New words. When they name another day, the day on the note goes along. */
+  function type(f: Fact, text: string) {
+    setDrafts((d) => ({ ...d, [f.id]: text }));
+    fail(f.id, null);
+    // A note that never had a day only gets one when it is a promise.
+    const day = f.follow_up_date || f.section === "next_steps" ? dayAfterCorrection(f.statement, text, f.follow_up_date, said) : undefined;
+    if (day) {
+      byHand.current.delete(f.id);
+      worded.current[f.id] = day;
+      setDays((d) => ({ ...d, [f.id]: day }));
+    } else if (!byHand.current.has(f.id)) {
+      delete worded.current[f.id];
+      setDays((d) => without(d, f.id));
+    }
+  }
+
+  /** Another day, picked by hand. The words that name the old one go along. */
+  function pickDay(f: Fact, day: string) {
+    const from = worded.current[f.id] ?? f.follow_up_date;
+    byHand.current.add(f.id);
+    setDays((d) => ({ ...d, [f.id]: day }));
+    fail(f.id, null);
+    // While a year is being typed it reads as year 2 or 20.
+    if (day < "2000" || !from) return;
+    const text = drafts[f.id] ?? f.statement;
+    const moved = withDay(text, from, day, said);
+    if (moved === text) return;
+    worded.current[f.id] = day;
+    setDrafts((d) => ({ ...d, [f.id]: moved }));
+  }
 
   async function save(fact: Fact) {
     if (!onCorrect || busy) return;
@@ -144,7 +188,7 @@ export function Latest({
       <h2 className="mt-0.5 text-[15px] font-semibold leading-snug">{event.title}</h2>
       {event.summary ? (
         <Fold open={!!summary}>
-          <p className="pt-1.5 text-sm text-ink-2">{event.summary}</p>
+          <p className="pt-1.5 text-sm text-ink-2">{summary}</p>
         </Fold>
       ) : null}
       {rows.length ? (
@@ -161,10 +205,7 @@ export function Latest({
                     max={MAX}
                     busy={busy === f.id}
                     error={errors[f.id]}
-                    onChange={(text) => {
-                      setDrafts((d) => ({ ...d, [f.id]: text }));
-                      fail(f.id, null);
-                    }}
+                    onChange={(text) => type(f, text)}
                     onSave={() => void save(f)}
                     onCancel={() => {
                       stopFixing(f.id);
@@ -172,23 +213,19 @@ export function Latest({
                     }}
                     alsoChanged={(days[f.id] ?? f.follow_up_date ?? "") !== (f.follow_up_date ?? "")}
                   >
-                    {f.follow_up_date ? (
+                    {f.follow_up_date || days[f.id] ? (
                       <div className="mt-2 flex items-end gap-3">
                         <label className="block">
                           <span className="mb-1 block text-[13px] font-medium text-ink-2">Due</span>
                           <Input
                             type="date"
                             className="!w-44 tabular-nums"
-                            value={days[f.id] ?? f.follow_up_date}
-                            onChange={(e) => {
-                              const day = e.target.value;
-                              setDays((d) => ({ ...d, [f.id]: day }));
-                              fail(f.id, null);
-                            }}
+                            value={days[f.id] ?? f.follow_up_date ?? ""}
+                            onChange={(e) => pickDay(f, e.target.value)}
                           />
                         </label>
                         {(days[f.id] ?? f.follow_up_date) ? (
-                          <Button variant="ghost" onClick={() => setDays((d) => ({ ...d, [f.id]: "" }))}>
+                          <Button variant="ghost" onClick={() => pickDay(f, "")}>
                             Clear
                           </Button>
                         ) : null}
@@ -228,7 +265,7 @@ export function Latest({
                       ) : null}
                     </div>
                     {f.change_type === "changed" && f.changed_from ? <p className="mt-0.5 text-[13px] tabular-nums text-warn">Changed from {f.changed_from}</p> : null}
-                    {f.follow_up_date && (f.confirmed_by_user || !hasFigures(f.statement)) ?<p className="mt-0.5 text-[13px] tabular-nums text-ink-2">Due {plainDate(f.follow_up_date)}</p> : null}
+                    {f.follow_up_date && (f.confirmed_by_user || !hasFigures(f.statement)) ? <p className="mt-0.5 text-[13px] tabular-nums text-ink-2">Due {plainDate(f.follow_up_date)}</p> : null}
                     {/* Arrives softly when the correction was made just now. One that was already there is simply there. */}
                     <Fold open={!!f.confirmed_by_user} enter={recent.includes(f.id)}>
                       <p className="flex items-center gap-1.5 pt-1 text-[13px] text-ok" role={recent.includes(f.id) ? "status" : undefined}>

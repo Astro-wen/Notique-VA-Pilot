@@ -1,8 +1,8 @@
 "use client";
 import { useEffect, useId, useRef, useState } from "react";
-import { AlertCircle, Check, ChevronRight, FileAudio, FileText, MessageSquareText, NotebookPen, Paperclip, Upload, X } from "lucide-react";
+import { AlertCircle, Check, ChevronRight, FileAudio, FileText, MessageSquareText, NotebookPen, Paperclip, Trash2, Upload } from "lucide-react";
 import { ApiError, MAX_UPLOAD_MB, rpc, supabase, tooBig, uploadProblem, uploadRefused } from "@/lib/client/api";
-import { dateTime, fileSize, fromLocalInput, toLocalInput, tzAbbr } from "@/lib/client/format";
+import { byWhen, fileSize, fromLocalInput, toLocalInput, tzAbbr } from "@/lib/client/format";
 import { SUPABASE_PUBLISHABLE_KEY, SUPABASE_URL } from "@/lib/config";
 import type { EventRow, EventSource, Project } from "@/lib/types";
 import { Button, ErrorNote, Field, IconButton, Input, Modal, Select, Textarea, cx } from "./ui";
@@ -172,23 +172,6 @@ const DAY = 24 * 3600 * 1000;
 /** When the day of this moment began, on the clock of `tz`. */
 const dayStart = (at: number, tz?: string) => fromLocalInput(`${toLocalInput(new Date(at).toISOString(), tz).slice(0, 10)}T00:00`, tz)!.getTime();
 
-/** When the assistant will have checked it, as it reads inside a sentence: "9:00 AM tomorrow", "9:00 AM on Monday". */
-function dueText(iso: string | null | undefined, tz?: string | null): string {
-  if (!iso) return "9:00 AM the next business day";
-  try {
-    const at = new Date(iso);
-    const zone = tz || undefined;
-    const dayOf = (d: Date) => new Intl.DateTimeFormat("en-CA", { timeZone: zone }).format(d);
-    const time = new Intl.DateTimeFormat("en-US", { timeZone: zone, hour: "numeric", minute: "2-digit" }).format(at);
-    if (dayOf(at) === dayOf(new Date())) return `${time} today`;
-    if (dayOf(at) === dayOf(new Date(Date.now() + DAY))) return `${time} tomorrow`;
-    // The check is due the next business day, so the weekday alone says which day.
-    return at.getTime() - Date.now() < 6 * DAY ? `${time} on ${new Intl.DateTimeFormat("en-US", { timeZone: zone, weekday: "long" }).format(at)}` : dateTime(iso, tz);
-  } catch {
-    return dateTime(iso, tz);
-  }
-}
-
 /** A file name as a title: without the ending, with spaces. Empty when the phone made the name up. */
 function spokenName(file: File | undefined): string {
   const name = (file?.name ?? "").replace(/\.[^.]+$/, "").replace(/[_-]+/g, " ").replace(/\s+/g, " ").trim();
@@ -227,7 +210,8 @@ export function AddEventDialog({ open, onClose, projects, agentId, defaultProjec
   const assistant = me?.assistant?.split(" ")[0] || "your assistant";
   const Assistant = assistant === "your assistant" ? "Your assistant" : assistant;
   // The day and time are the User's, whatever clock the device keeps. The VA often sits on another side of the world.
-  const tz = user ? me?.profile.timezone : me?.agents.find((a) => a.id === agentId)?.timezone;
+  const theirs = me?.agents.find((a) => a.id === agentId);
+  const tz = user ? me?.profile.timezone : theirs?.timezone;
   const firstKind = user ? (defaultKind ?? null) : (defaultKind ?? "audio");
   const scope = [me?.profile.id ?? "", agentId ?? "", defaultProjectId ?? "", user ? "user" : "staff"].join(":");
 
@@ -269,8 +253,8 @@ export function AddEventDialog({ open, onClose, projects, agentId, defaultProjec
   function reset(keepClient: boolean) {
     setKind(firstKind);
     if (!keepClient) {
-      // Never the only client on the list: whose notes these are is for the person to say.
-      setProjectId(defaultProjectId ?? (projects.length === 0 ? "new" : ""));
+      // The User with one client means that client. The VA says whose notes these are.
+      setProjectId(defaultProjectId ?? (projects.length === 0 ? "new" : user && projects.length === 1 ? projects[0].id : ""));
       setMade(null);
     }
     setNewClient("");
@@ -656,7 +640,7 @@ export function AddEventDialog({ open, onClose, projects, agentId, defaultProjec
                 </div>
                 {many ? (
                   <IconButton label={`Remove ${f.name}`} onClick={() => setFiles((list) => list.filter((x) => x !== f))}>
-                    <X className="h-4 w-4" />
+                    <Trash2 className="h-4 w-4" />
                   </IconButton>
                 ) : (
                   <Button size="sm" onClick={browse}>
@@ -770,7 +754,7 @@ export function AddEventDialog({ open, onClose, projects, agentId, defaultProjec
             ? `${Assistant} will try again.`
             : outcome.files
               ? `${outcome.files.count === 1 ? "It is" : "They are"} in the files for ${outcome.client}.`
-              : `The notes show under ${outcome.client} in a few minutes. ${Assistant} checks them by ${dueText(outcome.event?.due_at, me?.profile.timezone)}.`}
+              : `The notes show under ${outcome.client} in a few minutes. ${Assistant} checks them by ${byWhen(outcome.event?.due_at, me?.profile.timezone)}.`}
         </p>
       </div>
     ) : phase === "sending" && progress ? (
@@ -846,7 +830,7 @@ export function AddEventDialog({ open, onClose, projects, agentId, defaultProjec
                 <Input value={title} onChange={(e) => setTitle(e.target.value)} placeholder={kind && ready ? titleFor(kind, clientName(), files, text, memo) : undefined} maxLength={120} />
               </Field>
               <div data-where="when">
-                <Field label={tz ? `When it happened (${tzAbbr(tz)})` : "When it happened"} error={fieldError("when")}>
+                <Field label={tz ? `When it happened (${(userName ?? theirs?.name ?? "User").split(" ")[0]}'s time, ${tzAbbr(tz)})` : "When it happened"} error={fieldError("when")}>
                   <Input type="datetime-local" value={when} max={toLocalInput(null, tz)} onChange={(e) => setWhen(e.target.value)} />
                 </Field>
               </div>

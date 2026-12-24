@@ -57,6 +57,29 @@ export function plainDate(ymd: string | null | undefined): string {
   return new Intl.DateTimeFormat("en-US", { month: "short", day: "numeric", year: "numeric", timeZone: "UTC" }).format(new Date(Date.UTC(y, m - 1, d)));
 }
 
+/** "Fri, Dec 25" for the day 2026-12-25. The year shows only when it is not this one or the next few months. */
+export function dayName(ymd: string): string {
+  const at = Date.parse(`${ymd}T00:00:00Z`);
+  if (Number.isNaN(at)) return "";
+  const far = Math.abs(at - Date.now()) > 182 * 86400000;
+  return new Intl.DateTimeFormat("en-US", { timeZone: "UTC", weekday: "short", month: "short", day: "numeric", ...(far ? { year: "numeric" } : {}) }).format(new Date(at));
+}
+
+/**
+ * When a request will be there, as the User reads it: the time the assistant gave, or else the day the User
+ * promised their client. Null when neither is known.
+ */
+export function expected(t: { eta: string | null; promised?: string | null }, tz?: string | null): { text: string; late: boolean } | null {
+  if (t.eta) return { text: `${isPast(t.eta) ? "Was expected" : "Expected"} ${inSentence(dateTime(t.eta, tz))}`, late: isPast(t.eta) };
+  if (!t.promised) return null;
+  return { text: `Promised for ${dayName(t.promised)}`, late: t.promised < dayKey(new Date(), safeTz(tz)) };
+}
+
+/** For a list sorted by when the work is due: the given time, then the promised day, which lasts until it ends. */
+export function dueOrder(t: { eta: string | null; promised?: string | null }, tz?: string | null): string {
+  return t.eta ? toLocalInput(t.eta, tz ?? DEFAULT_TZ) : t.promised ? `${t.promised}T24` : "9999";
+}
+
 const some = (n: number, unit: string) => `${n} ${unit}${n === 1 ? "" : "s"}`;
 
 /** How far apart two moments are, in one unit. From 24 hours on it counts calendar days in the given time zone. */

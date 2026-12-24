@@ -419,7 +419,7 @@ export function Tabs<T extends string>({ tabs, value, onChange, className }: { t
             className={cx("-mb-px flex h-10 pointer-coarse:h-11 shrink-0 items-center gap-1.5 border-b-2 text-sm", active ? "border-ink font-semibold text-ink" : "border-transparent text-ink-3 hover:text-ink")}
           >
             {t.label}
-            {typeof t.count === "number" && t.count > 0 ? <span className={cx("rounded-full px-1.5 text-xs tabular-nums", active ? "bg-ink text-white" : "bg-[#e7e9ec] text-ink-2")}>{t.count}</span> : null}
+            {typeof t.count === "number" && t.count > 0 ? <span className="rounded-full bg-[#e7e9ec] px-1.5 text-xs font-normal tabular-nums text-ink-2">{t.count}</span> : null}
           </button>
         );
       })}
@@ -776,6 +776,7 @@ export function useLoad<T>(loader: () => Promise<T>, deps: unknown[], options?: 
   loaderRef.current = loader;
   const seq = useRef(0);
   const newest = useRef<Promise<void>>(Promise.resolve());
+  const filled = useRef(false);
 
   const run = useCallback(async (quiet: boolean) => {
     const mine = ++seq.current;
@@ -784,13 +785,15 @@ export function useLoad<T>(loader: () => Promise<T>, deps: unknown[], options?: 
       const result = await loaderRef.current();
       // A newer load took over. Whoever waited for this one waits for what the page will show.
       if (mine !== seq.current) return void (await newest.current);
+      filled.current = true;
       setData(result);
       setError(null);
     } catch (err) {
       if (mine !== seq.current) return void (await newest.current);
       // Only the server's own answers are written for people. Anything else is a fault in the page.
       if (!(err instanceof ApiError)) console.error(err);
-      if (!quiet) setError(err instanceof ApiError ? err.message : "That did not work. Try again in a moment.");
+      // A quiet load says nothing while the page still has something to show. With an empty page it has to.
+      if (!quiet || !filled.current) setError(err instanceof ApiError ? err.message : "That did not work. Try again in a moment.");
     } finally {
       if (mine === seq.current) setLoading(false);
     }
@@ -800,6 +803,7 @@ export function useLoad<T>(loader: () => Promise<T>, deps: unknown[], options?: 
   const reload = useCallback((quiet = false) => (newest.current = run(quiet)), [run]);
 
   useEffect(() => {
+    filled.current = false;
     setData(null);
     reload();
     // eslint-disable-next-line react-hooks/exhaustive-deps

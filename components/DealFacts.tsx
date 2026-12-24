@@ -1,7 +1,7 @@
 "use client";
 import { useState } from "react";
 import { BadgeCheck, CalendarClock, ChevronDown, CircleDashed, Quote } from "lucide-react";
-import { clock, dateOnly, plainDate, followUpText } from "@/lib/client/format";
+import { clock, dateOnly, followUpText, inSentence, plainDate } from "@/lib/client/format";
 import { OPEN_SECTIONS, PROFILE_GROUPS, SECTION_TAGS, type Fact, type Section } from "@/lib/types";
 import { AnswerRow, useAnswered } from "./InPlace";
 import { Badge, Button, Fold, cx } from "./ui";
@@ -28,7 +28,11 @@ export function tagLabel(fact: Fact, asUser?: boolean): string | null {
   return fact.tag ?? null;
 }
 
-export function FactRow({ fact, tz, action, asUser }: { fact: Fact; tz?: string; action?: React.ReactNode; asUser?: boolean }) {
+/**
+ * `sourced` is for a note under a heading that already names its conversation: only the quote is left to open.
+ * The User reads "Unverified" on a note only with `mixed`, when others beside it are checked, and never "Verified".
+ */
+export function FactRow({ fact, tz, action, asUser, sourced, mixed = true }: { fact: Fact; tz?: string; action?: React.ReactNode; asUser?: boolean; sourced?: boolean; mixed?: boolean }) {
   const [open, setOpen] = useState(false);
   const label = tagLabel(fact, asUser);
   const user = fact.verified_by_name?.split(" ")[0] ?? "User";
@@ -59,11 +63,11 @@ export function FactRow({ fact, tz, action, asUser }: { fact: Fact; tz?: string;
             // One line, however long the conversation's name is. The name gives way, the date stays.
             <button onClick={() => setOpen((v) => !v)} aria-expanded={open} className="btn inline-flex h-7 min-w-0 max-w-full items-center gap-1.5 rounded-full border border-line px-2.5 text-xs text-accent hover:bg-accent-soft">
               <Quote className="h-3 w-3 shrink-0" />
-              <span className="truncate">{fact.event_title ?? "Source"}</span>
-              {when ? <span className="shrink-0 tabular-nums text-ink-3">{when}</span> : null}
+              <span className="truncate">{sourced ? "Quote" : (fact.event_title ?? "Source")}</span>
+              {when && !sourced ? <span className="shrink-0 tabular-nums text-ink-3">{when}</span> : null}
               <ChevronDown className={cx("h-3 w-3 shrink-0 transition-transform", open && "rotate-180")} />
             </button>
-          ) : fact.event_title ? (
+          ) : fact.event_title && !sourced ? (
             <span className="inline-flex h-7 min-w-0 max-w-full items-center gap-1.5 rounded-full border border-line px-2.5 text-xs text-ink-2">
               <span className="truncate">{fact.event_title}</span>
               {when ? <span className="shrink-0 tabular-nums text-ink-3">{when}</span> : null}
@@ -76,13 +80,13 @@ export function FactRow({ fact, tz, action, asUser }: { fact: Fact; tz?: string;
               {asUser ? "Corrected by you" : `Corrected by ${user}`}
             </span>
           ) : fact.unverified && asUser ? (
-            <span className="text-xs text-ink-3">Unverified</span>
+            mixed ? <span className="text-xs text-ink-3">Unverified</span> : null
           ) : fact.unverified ? (
             <span className="inline-flex items-center gap-1 text-xs font-medium text-warn">
               <CircleDashed className="h-3.5 w-3.5" />
               {fact.unsure ? "Unverified, less certain" : "Unverified"}
             </span>
-          ) : fact.verdict !== "insufficient" ? (
+          ) : fact.verdict !== "insufficient" && (!asUser || fact.confirmed_by_user) ? (
             <span className="inline-flex items-center gap-1 text-xs text-ok">
               <BadgeCheck className="h-3.5 w-3.5" />
               {fact.confirmed_by_user ? (asUser ? "Confirmed by you" : `Confirmed by ${user}`) : `Verified${fact.verified_by_name ? ` by ${fact.verified_by_name.split(" ")[0]}` : ""}`}
@@ -116,13 +120,11 @@ function ordered(rows: Fact[], sections: Section[]): Fact[] {
   return [...rows].sort((a, b) => rank(a) - rank(b));
 }
 
-/** A profile this long opens one section at a time. A shorter one shows everything. */
-const FOLD_FROM = 13;
-
 /**
  * The client profile grouped by section. Shared by the VA profile, the user view, and the share page.
  * With `resolveInPlace` an open item is closed where it stands: the row gives way to one line with Undo.
- * With `collapsible` the sections of a long profile open on demand.
+ * With `collapsible` the sections open on demand.
+ * `mixed` is false when the page already says, once, that nothing here is checked yet.
  */
 export function DealFacts({
   facts,
@@ -131,6 +133,7 @@ export function DealFacts({
   resolveInPlace,
   asUser,
   collapsible,
+  mixed,
 }: {
   facts: Fact[];
   tz?: string;
@@ -139,13 +142,12 @@ export function DealFacts({
   resolveInPlace?: (fact: Fact, undo: boolean) => Promise<unknown>;
   asUser?: boolean;
   collapsible?: boolean;
+  mixed?: boolean;
 }) {
   const answered = useAnswered(facts);
   const [busy, setBusy] = useState<string | null>(null);
   const [failed, setFailed] = useState<{ id: string; message: string } | null>(null);
-  // Null until a section is opened or closed by hand: until then a long profile is closed and a short one open.
   const [chosen, setChosen] = useState<Record<string, boolean>>({});
-  const [startOpen] = useState(() => !collapsible || facts.length < FOLD_FROM);
   const unanswered = new Set(answered.open.map((f) => f.id));
 
   async function close(fact: Fact) {
@@ -171,7 +173,7 @@ export function DealFacts({
         if (rows.length === 0) return null;
         const count = rows.filter((f) => unanswered.has(f.id)).length;
         const unchecked = rows.filter((f) => f.unverified && !f.confirmed_by_user).length;
-        const isOpen = chosen[g.key] ?? startOpen;
+        const isOpen = chosen[g.key] ?? !collapsible;
         // Properties read best one home at a time.
         const blocks: { title: string | null; rows: Fact[] }[] = [];
         if (g.key === "properties") {
@@ -183,8 +185,11 @@ export function DealFacts({
           }
         } else blocks.push({ title: null, rows });
         // The user reads it once, on the note itself.
-        const mark = unchecked && !asUser ?<span className="text-xs text-warn">{unchecked === rows.length ? "Unverified" : `${unchecked} unverified`}</span> : null;
-        const body = blocks.map((b, i) => (
+        const mark = unchecked && !asUser ? <span className="text-xs text-warn">{unchecked === rows.length ? "Unverified" : `${unchecked} unverified`}</span> : null;
+        // One conversation behind all of them is named once, above the notes.
+        const [first] = rows;
+        const source = asUser && rows.length > 1 && first.event_title && rows.every((f) => f.event_id === first.event_id) ? `From ${first.event_title}${first.event_occurred_at ? `, ${inSentence(dateOnly(first.event_occurred_at, tz))}` : ""}` : null;
+        const notes = blocks.map((b, i) => (
           <div key={b.title ?? i} className={cx(b.title && "pt-3")}>
             {b.title ? <div className="text-[13px] font-semibold text-ink">{b.title}</div> : null}
             <div className="divide-y divide-line">
@@ -198,6 +203,8 @@ export function DealFacts({
                       fact={f}
                       tz={tz}
                       asUser={asUser}
+                      sourced={!!source}
+                      mixed={mixed}
                       action={
                         onResolve && canClose ? (
                           <Button size="sm" variant="ghost" onClick={() => onResolve(f)}>
@@ -215,6 +222,8 @@ export function DealFacts({
                           fact={f}
                           tz={tz}
                           asUser={asUser}
+                          sourced={!!source}
+                          mixed={mixed}
                           action={
                             canClose ? (
                               <Button size="sm" busy={busy === f.id} disabled={held} onClick={() => void close(f)}>
@@ -236,6 +245,12 @@ export function DealFacts({
             </div>
           </div>
         ));
+        const body = (
+          <>
+            {source ? <p className="text-[13px] tabular-nums text-ink-3">{source}</p> : null}
+            {notes}
+          </>
+        );
         return (
           <section key={g.key} id={`section-${g.key}`} className="scroll-mt-20 rounded-xl border border-line bg-white">
             {collapsible ? (

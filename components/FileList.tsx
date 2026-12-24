@@ -22,6 +22,12 @@ export function fileTitle(file: FileRow): string {
 /** What `useHeld` keeps a waiting removal under. A ticket sends these ahead of a delivery with commitHeld("file:"). */
 const heldKey = (id: string) => `file:${id}`;
 
+/** The files that are still there: not the ones removed a moment ago, whose place shows a line with Undo. */
+export function useStanding(files: FileRow[]): FileRow[] {
+  const { hidden } = useHeld();
+  return files.filter((f) => !hidden.includes(heldKey(f.id)));
+}
+
 /** `plain` leaves the box out, for a row inside a card. `onUsed` runs once the file was opened or downloaded. */
 export function FileItem({ file, canDelete, onDeleted, tz, plain, onUsed }: { file: FileRow; canDelete?: boolean; onDeleted?: () => void; tz?: string | null; plain?: boolean; onUsed?: () => void }) {
   const toast = useToast();
@@ -104,7 +110,7 @@ export function FileItem({ file, canDelete, onDeleted, tz, plain, onUsed }: { fi
 const MOST = 10;
 
 /** Upload a file or attach a link. */
-export function AddFile({ projectId, taskId, kind, onAdded, allowLink, label }: { projectId: string; taskId?: string; kind: "project" | "attachment" | "deliverable"; onAdded: () => void; allowLink?: boolean; label?: string }) {
+export function AddFile({ projectId, taskId, kind, onAdded, allowLink, label, title }: { projectId: string; taskId?: string; kind: "project" | "attachment" | "deliverable"; onAdded: () => void; allowLink?: boolean; label?: string; /** The heading the buttons stand beside. A message then gets a line of its own under both. */ title?: React.ReactNode }) {
   const ref = useRef<HTMLInputElement>(null);
   const { me } = useSession();
   const [busy, setBusy] = useState<"file" | "link" | null>(null);
@@ -168,28 +174,39 @@ export function AddFile({ projectId, taskId, kind, onAdded, allowLink, label }: 
     void addLink();
   };
 
+  const buttons = (
+    <div className="flex flex-wrap gap-2">
+      <Button size="sm" icon={<Upload className="h-3.5 w-3.5" />} busy={busy === "file"} onClick={() => ref.current?.click()}>
+        {label ?? "Add file"}
+      </Button>
+      {allowLink ? (
+        <Button
+          size="sm"
+          icon={<Link2 className="h-3.5 w-3.5" />}
+          onClick={() => {
+            setUrl("");
+            setName("");
+            setLinkError(null);
+            setLinkOpen(true);
+          }}
+        >
+          Add link
+        </Button>
+      ) : null}
+    </div>
+  );
+
   return (
     <div>
       <input ref={ref} type="file" hidden multiple onChange={(e) => upload(e.target.files)} />
-      <div className="flex flex-wrap gap-2">
-        <Button size="sm" icon={<Upload className="h-3.5 w-3.5" />} busy={busy === "file"} onClick={() => ref.current?.click()}>
-          {label ?? "Add file"}
-        </Button>
-        {allowLink ? (
-          <Button
-            size="sm"
-            icon={<Link2 className="h-3.5 w-3.5" />}
-            onClick={() => {
-              setUrl("");
-              setName("");
-              setLinkError(null);
-              setLinkOpen(true);
-            }}
-          >
-            Add link
-          </Button>
-        ) : null}
-      </div>
+      {title ? (
+        <div className="flex items-center justify-between gap-3">
+          {title}
+          {buttons}
+        </div>
+      ) : (
+        buttons
+      )}
       {fileError ? (
         // As wide as the buttons above, so a long message never pushes the heading beside it onto two lines.
         <p role="alert" className="mt-1.5 w-0 min-w-full text-[13px] text-bad [overflow-wrap:anywhere]">
