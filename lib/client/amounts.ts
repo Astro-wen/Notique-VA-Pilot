@@ -108,7 +108,7 @@ function dayMarks(text: string, corrections: Correction[], today: string): Mark[
   return [...moves.values()].flatMap((move) => {
     if (!move) return [];
     // "From December 29 to December 30" is right as it stands.
-    const here = days.filter((d) => d.day === move.day && !days.some((x) => `${x.day} ${x.time}` === move.to && sentenceAt(text, x.start) === sentenceAt(text, d.start)));
+    const here = days.filter((d) => d.day === move.day && !days.some((x) => (x.day === move.day ? `${x.day} ${x.time}` === move.to : move.to.startsWith(x.day)) && sentenceAt(text, x.start) === sentenceAt(text, d.start)));
     const [d] = here;
     // Another time on that day may be another thing.
     if (here.length !== 1 || (d.time && d.time !== move.time) || (!d.time && move.to.startsWith(move.day))) return [];
