@@ -23,7 +23,7 @@ import {
 import type { ServerKit } from "./kit";
 import { ZONES } from "@/lib/client/zones";
 import { CHECK_FAILED, DRAFT_FAILED, FILE_MISSING, NOT_FINISHED, NOT_SET_UP, NO_SPEECH, NO_TEXT, UNAVAILABLE, conversationProblem, draftProblem, logDetail, watchProblem } from "./log";
-import { KNOWN, checkinItems, checkinRows, markAsked } from "./checkin";
+import { KNOWN, checkinItems, checkinRows, markAsked, withoutGreeting } from "./checkin";
 import { contactHandlers, projectContacts } from "./contacts";
 import { citesUser } from "./mail/clean";
 import { clockTime } from "./mail/dates";
@@ -568,9 +568,9 @@ export function conversationTitle(title: unknown, source: string, text: string, 
 
 const noteTitle = (client: string) => cutWords(`Note about ${client}`, 90);
 
-/** The name of an unnamed note beside others of its client: "Note about Harriet Boone, Dec 24", and with the time when that is taken too. */
+/** The name of a conversation beside others of its client: "Texts with Dan and Rosa Whitfield, Dec 24", and with the time when that is taken too. */
 async function titleWithDay(projectId: string, title: string, at: string, timezone: string): Promise<string> {
-  const have = new Set((q(await db().from("events").select("title").eq("project_id", projectId).eq("source", "note").limit(1000)) as { title: string }[]).map((e) => e.title));
+  const have = new Set((q(await db().from("events").select("title").eq("project_id", projectId).order("created_at", { ascending: false }).limit(1000)) as { title: string }[]).map((e) => e.title));
   const day = new Intl.DateTimeFormat("en-US", { timeZone: timezone, month: "short", day: "numeric" }).format(new Date(at));
   const time = clockTime(new Date(at), timezone);
   return [title, `${title}, ${day}`].find((t) => !have.has(t)) ?? `${title}, ${day}, ${time}`;
@@ -613,6 +613,7 @@ async function runExtraction(eventId: string) {
   // Earlier conversations count whether or not the VA has checked them yet, so a second upload does not repeat the first.
   const earlier = q(await db().from("events").select("id").eq("project_id", project.id).in("status", ["submitted", "ready", "in_review"]).neq("id", eventId)) as { id: string }[];
   let prior: { id: string; section: string; statement: string; supersedes_id?: string | null }[] = [];
+  let corrections: { now: string; before: string }[] = [];
   if (earlier.length) {
     prior = q(
       await db()
@@ -623,15 +624,20 @@ async function runExtraction(eventId: string) {
         .in("verdict", ["approved", "edited", "pending"])
         .is("resolved_at", null)
         .order("created_at", { ascending: false })
-        .limit(120),
+        .limit(1000),
     ) as any[];
     // Of a note and the one that replaced it, only the newer one still stands.
     const replaced = new Set(prior.map((f) => f.supersedes_id).filter(Boolean));
-    prior = prior.filter((f) => !replaced.has(f.id));
+    const standing = prior.filter((f) => !replaced.has(f.id));
+    corrections = await correctedNotes(standing);
+    prior = standing.slice(0, 120);
   }
 
   const agentRow = q(await db().from("profiles").select("name,timezone").eq("id", project.agent_id).maybeSingle()) as { name: string; timezone: string } | null;
-  const openWork = q(await db().from("tasks").select("title").eq("project_id", project.id).in("status", ["suggested", "received", "in_progress", "waiting"]).limit(30)) as { title: string }[];
+  const openWork = q(await db().from("tasks").select("id,title,status,origin_fact_id").eq("project_id", project.id).in("status", ["suggested", ...OPEN_WORK]).limit(30)) as { id: string; title: string; status: string; origin_fact_id: string | null }[];
+  // Only so the model knows a name it reads in the conversation. Nothing waits on it.
+  const helpers = ((await db().from("assignments").select("va_id").eq("agent_id", project.agent_id)).data ?? []) as { va_id: string }[];
+  const helperNames = await nameMap(helpers.map((h) => h.va_id));
   const result = await extractFacts({
     lines: lines.map((l) => ({ start_ms: l.start_ms, speaker: l.speaker, text: l.text })),
     eventTitle: event.title,
@@ -640,6 +646,11 @@ async function runExtraction(eventId: string) {
     timezone: agentRow?.timezone ?? "America/Los_Angeles",
     project,
     priorFacts: prior,
+    corrections,
+    looseRequests: openWork.filter((t) => !t.origin_fact_id && OPEN_WORK.includes(t.status)),
+    agentFullName: agentRow?.name ?? null,
+    assistants: Object.values(helperNames).map((name) => name.split(" ")[0]),
+    fromEmail: event.source === "email",
     agentName: agentRow?.name?.split(" ")[0] ?? null,
     openRequests: openWork.map((t) => t.title),
     writtenBy: await writerOf(event, agentRow?.name?.split(" ")[0] ?? null),
@@ -692,17 +703,37 @@ async function runExtraction(eventId: string) {
       .eq("status", "extracting")
       .select("id"),
   ) as { id: string }[];
+  // "Buyer or seller?" answers itself when the conversation leaves no doubt. An answer that is there stays.
+  if (ready.length && result.deal && project.deal_type === "other" && event.source !== "email") {
+    const { error } = await db().from("projects").update({ deal_type: result.deal }).eq("id", project.id).eq("deal_type", "other");
+    if (error) logDetail("buyer or seller not saved", error);
+  }
   // A promise made anew keeps the ticket it already has. Only then is it known which notes still need one.
   const followed = ready.length ? await followPromises(event, inserted, result.settles) : [];
   // Action items open only once the notes are in place, so a ticket never points at a conversation that is not there.
   const work = ready.length ? await openActionItems(event, inserted.filter((f) => !followed.some((x) => x.to === f.id)).sort((a, b) => a.position - b.position), agentRow?.name ?? null) : { opened: 0, suggested: 0 };
   // Work already open on something this conversation changes gets a note at once, before anyone spends time on it.
   const overtaken = (Array.from(new Set([...result.facts.map((f) => f.supersedes_id).filter(Boolean), ...result.settles])) as string[]).filter((id) => !followed.some((x) => x.from === id));
-  if (ready.length && overtaken.length) {
-    const open = q(await db().from("tasks").select("id").in("origin_fact_id", overtaken).in("status", ["received", "in_progress", "waiting"])) as { id: string }[];
-    for (const t of open) await systemMessage(t.id, doubtLine(event.title));
+  if (ready.length && (overtaken.length || result.dropped.length)) {
+    const open = overtaken.length ? (q(await db().from("tasks").select("id").in("origin_fact_id", overtaken).in("status", OPEN_WORK)) as { id: string }[]) : [];
+    // A request the User typed has no note, so the model names the request itself.
+    const loose = result.dropped.length ? (q(await db().from("tasks").select("id").in("id", result.dropped).in("status", OPEN_WORK)) as { id: string }[]) : [];
+    for (const t of [...open, ...loose]) await systemMessage(t.id, doubtLine(event.title));
   }
   await audit(null, "event.extract", "event", eventId, { model: lastModelUsed, facts: rows.length, tickets_opened: work.opened, suggested: work.suggested });
+}
+
+/** The newest ten of these notes that their User gave other words: what each says now and what it said before. */
+async function correctedNotes(notes: { id: string; statement: string }[]): Promise<{ now: string; before: string }[]> {
+  const fixes = await userCorrections(notes.map((n) => n.id));
+  return notes
+    .flatMap((n) => {
+      const c = fixes.get(n.id);
+      return c?.was && c.statement === n.statement && c.was.statement !== n.statement ? [{ now: n.statement, before: c.was.statement, at: c.at }] : [];
+    })
+    .sort((a, b) => Date.parse(b.at) - Date.parse(a.at))
+    .slice(0, 10)
+    .map(({ now, before }) => ({ now, before }));
 }
 
 type ActionSource = { id: string; section: string; tag: string | null; statement: string; suggested_task: SuggestedTask | null; position: number; evidence: Evidence[] | null; supersedes_id: string | null; follow_up_date: string | null };
@@ -1529,7 +1560,7 @@ async function buildCheckin(p: Profile, agentId: string): Promise<CheckinResult>
   const waitingIds = items.filter((it) => it.kind === "waiting").map((it) => it.id);
   if (waitingIds.length) {
     const asked = ((await db().from("task_messages").select("task_id,body").in("task_id", waitingIds).eq("sender_role", "va").order("created_at", { ascending: false }).limit(200)).data ?? []) as { task_id: string; body: string }[];
-    for (const it of items) if (it.kind === "waiting") it.question = asked.find((m) => m.task_id === it.id)?.body ?? null;
+    for (const it of items) if (it.kind === "waiting") it.question = withoutGreeting(asked.find((m) => m.task_id === it.id)?.body ?? "", agent.name) || null;
   }
   const logs = ((await db().from("audit_log").select("actor_id,detail,at").eq("action", "checkin.sent").eq("object_id", agentId).order("at", { ascending: false }).limit(60)).data ?? []) as { actor_id: string | null; detail: { channel?: string; count?: number; note?: string | null; asked?: { id: string; title: string }[] } | null; at: string }[];
   const shown = logs.slice(0, 8);
@@ -1552,7 +1583,7 @@ async function buildCheckin(p: Profile, agentId: string): Promise<CheckinResult>
     if (it.kind === "waiting") return `${i + 1}. I need your answer to finish: ${it.title}${who}.${stale}`;
     if (it.kind === "confirm") return `${i + 1}. ${it.ask}`;
     if (it.kind === "suggested") return `${i + 1}. Suggested follow-up: ${it.title}${who}.${stale}${it.days >= 1 ? " Want me to take it?" : ""}`;
-    if (it.kind === "unreviewed") return `${i + 1}. I delivered: ${it.title}${who}. Did you get to use it?`;
+    if (it.kind === "unreviewed") return `${i + 1}. ${it.ask}`;
     return `${i + 1}. ${it.ask}${it.days >= 2 && !it.ask?.endsWith(KNOWN) ? " Have you asked, or should I draft the message?" : ""}`;
   };
   const message = top.length
@@ -2132,7 +2163,6 @@ export const handlers: Record<string, Handler> = {
       throw new RpcError("Add a recording, a file, or at least a few sentences of text.");
     }
     let title = conversationTitle(args.title, source, text, project.client_name);
-    const unnamed = source === "note" && title === noteTitle(project.client_name);
     const occurred = optStr(args.occurred_at, 40);
     const occurredAt = occurred && !Number.isNaN(Date.parse(occurred)) ? new Date(occurred).toISOString() : new Date().toISOString();
     // The same upload sent twice returns the conversation the first request created.
@@ -2141,11 +2171,11 @@ export const handlers: Record<string, Handler> = {
       const dup = q(await db().from("events").select("*").eq("project_id", project.id).or(`audio_path.eq.${samePath},source_path.eq.${samePath}`).limit(1)) as any[];
       if (dup.length) return stripEvent(dup[0], p.role === "agent");
     } else {
-      // A note nobody named is called after its client, and the second one after its day too. Sent twice, it is still one.
-      const dupText = await recentTwin<any>("events", { project_id: project.id, ...(unnamed ? { source } : { title }), created_by: p.id });
-      if (dupText && (!unnamed || dupText.title.startsWith(title)) && !dupText.audio_path && !dupText.source_path && (dupText.raw_text ?? "") === text) return stripEvent(dupText, p.role === "agent");
+      // The second conversation with one title has its day behind it. Sent twice, it is still one.
+      const dupText = await recentTwin<any>("events", { project_id: project.id, source, created_by: p.id });
+      if (dupText && dupText.title.startsWith(title) && !dupText.audio_path && !dupText.source_path && (dupText.raw_text ?? "") === text) return stripEvent(dupText, p.role === "agent");
     }
-    if (unnamed) title = await titleWithDay(project.id, title, occurredAt, agent.timezone);
+    title = await titleWithDay(project.id, title, occurredAt, agent.timezone);
     const now = new Date();
     const event = wrote(
       await db()
@@ -2638,10 +2668,11 @@ export const handlers: Record<string, Handler> = {
         for (const t of stale) await systemMessage(t.id, `Cancelled. "${event.title}" made this unnecessary.`);
       }
 
-      // A ticket this conversation had put in doubt, and that the VA did not count as settled, is still needed.
+      // A ticket this conversation had put in doubt, and that the VA did not count as settled, is still needed. One that
+      // came from no note was never put to the VA, so the User is still asked.
       const inProject = q(await db().from("tasks").select("id,origin_fact_id").eq("project_id", event.project_id).in("status", OPEN_WORK)) as { id: string; origin_fact_id: string | null }[];
       const doubts = await doubtsOn(inProject.map((t) => t.id));
-      for (const t of inProject) if (doubts.get(t.id) === event.title && !supersededIds.includes(t.origin_fact_id)) await systemMessage(t.id, `${p.name.split(" ")[0]} checked "${event.title}". This is still needed.`);
+      for (const t of inProject) if (t.origin_fact_id && doubts.get(t.id) === event.title && !supersededIds.includes(t.origin_fact_id)) await systemMessage(t.id, `${p.name.split(" ")[0]} checked "${event.title}". This is still needed.`);
 
       // Work the AI opened or suggested from a note the VA threw out, or took the task off, is withdrawn.
       const who = p.name.split(" ")[0];
