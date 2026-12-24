@@ -51,13 +51,23 @@ function shortName(client: string): string {
 /** How a question starts. Anything else in front may be a name, which keeps its capital. */
 const ASKS = /^(would|will|is|are|was|were|can|could|do|does|did|has|have|had|should|may|might|if|whether|what|when|where|which|who|whose|why|how)\b/i;
 
+/** How a quoted question ends. It asks for the answer already. */
+export const KNOWN = "Do you know yet?";
+
 /**
  * Puts a note to the User. Something noted: I noted this about Caleb: "A fenced yard for a dog." Is that still right?
  * An open question is asked as one: A question about Grace: would she take a one bedroom with a den?
+ * One that talks about the User by name is quoted, because it was not written to them: An open question about Gil:
+ * "What list price will Diane recommend?" Do you know yet?
  */
-export function askAboutNote(client: string, note: string, question = false): string {
+export function askAboutNote(client: string, note: string, question = false, user = ""): string {
   const who = shortName(client) || "your client";
   const text = note.trim();
+  const first = user.trim().split(/\s+/)[0];
+  if (first && (question || text.endsWith("?")) && text.split(/[^\p{L}\p{N}]+/u).includes(first)) {
+    const said = text.replace(/"/g, "'").replace(/[.\s]+$/, "");
+    return `An open question about ${who}: "${/[!?]$/.test(said) ? said : `${said}${ASKS.test(said) ? "?" : "."}`}" ${KNOWN}`;
+  }
   if (text.endsWith("?") || (question && ASKS.test(text))) {
     const asked = text.replace(/[.?\s]+$/, "");
     return `A question about ${who}: ${ASKS.test(asked) ? asked[0].toLowerCase() + asked.slice(1) : asked}?`;
@@ -80,7 +90,7 @@ export function markAsked(items: CheckinItem[], checkins: { at: string; asked: s
  * confirm: a note the VA could not settle, which only the User can answer. question: one to put to the client.
  * The wait is counted in the User's calendar days, as on Today and Tickets: what they got last night waits since yesterday.
  */
-export function checkinItems(rows: CheckinRows, userId: string, now: Date, tz: string): CheckinItem[] {
+export function checkinItems(rows: CheckinRows, userId: string, now: Date, tz: string, user = ""): CheckinItem[] {
   const daysSince = (iso: string | null | undefined) => (iso ? Math.max(0, localDay(now, tz) - localDay(new Date(iso), tz)) : 0);
   const client = new Map(rows.projects.map((p) => [p.id, p.client_name]));
   const items: CheckinItem[] = [];
@@ -96,7 +106,7 @@ export function checkinItems(rows: CheckinRows, userId: string, now: Date, tz: s
     const confirm = n.verdict === "insufficient";
     // The wait for an answer began when the VA left the note for the User.
     const name = client.get(n.project_id) ?? "";
-    items.push({ kind: confirm ? "confirm" : "question", id: n.id, project_id: n.project_id, project_name: name, title: n.statement, ask: askAboutNote(name, n.statement, !confirm), days: daysSince(confirm ? n.verified_at ?? n.created_at : n.created_at), task_id: null, task_number: null });
+    items.push({ kind: confirm ? "confirm" : "question", id: n.id, project_id: n.project_id, project_name: name, title: n.statement, ask: askAboutNote(name, n.statement, !confirm, user), days: daysSince(confirm ? n.verified_at ?? n.created_at : n.created_at), task_id: null, task_number: null });
   }
   return items.sort((a, b) => ORDER[a.kind] - ORDER[b.kind] || b.days - a.days);
 }

@@ -332,10 +332,21 @@ test("a note with an open ticket is left to the ticket, and a delivered one is d
 test("a timeline note has no follow-up date, so the day is read from its words", () => {
   const timeline = (statement: string) => note({ section: "timeline", statement, said_at: la(9).toISOString() });
   assert.equal(noteDay(timeline("The inspection response is due December 28."), NOW, LA), TODAY + 5);
-  // The first day that is still ahead.
-  assert.equal(noteDay(timeline("Earnest money was due December 18. The appraisal is December 29 and closing is January 29."), NOW, LA), TODAY + 6);
+  // Three days in one note: which one it is about is not for us to guess.
+  assert.equal(noteDay(timeline("Earnest money was due December 18. The appraisal is December 29 and closing is January 29."), NOW, LA), null);
   assert.equal(noteDay(timeline("Identify replacement property by January 15, 2027."), NOW, LA), null);
   assert.equal(noteDay(timeline("Have the three buildings picked by the end of December."), NOW, LA), null);
+});
+
+test("words that name more than one day give none", () => {
+  const day = (statement: string) => noteDay(note({ section: "timeline", follow_up_date: null, statement }), NOW, LA);
+  for (const statement of [
+    "The closing moved from December 28 to January 15.",
+    "Owen's lease ends January 31, not December 31.",
+    "The inspection is December 28 or 29.",
+    "Closing moved from 12/28 to December 30.",
+  ]) assert.equal(day(statement), null, statement);
+  for (const statement of ["Closing is December 28 at 2 PM.", "The offer expires December 28. December 28 is firm."]) assert.notEqual(day(statement), null, statement);
 });
 
 test("words are only read for timeline notes", () => {
