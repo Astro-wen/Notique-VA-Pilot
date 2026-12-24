@@ -1,8 +1,9 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
-import { askAboutNote, checkinItems, type CheckinRows } from "@/lib/server/checkin";
+import { askAboutNote, checkinItems, markAsked, type CheckinRows } from "@/lib/server/checkin";
 import { conversationProblem, draftProblem, watchProblem } from "@/lib/server/log";
 import { dayFor, withoutSource } from "@/lib/server/pipeline";
+import { conversationTitle } from "@/lib/server/rpc";
 import { isHoliday, nextBusinessDayNine } from "@/lib/server/time";
 import { afterLine, changeLine, corrected, correctionIn, correctionLine, cutItems, cutTitle, cutWords, lineWithoutDay, sameWork, withCorrection } from "@/lib/server/work";
 
@@ -152,5 +153,33 @@ test("a wait is counted in the User's calendar days", () => {
 test("a note is put to the User as something noted", () => {
   assert.equal(askAboutNote("Caleb Ortiz", "A fenced yard for a dog."), 'I noted this about Caleb: "A fenced yard for a dog." Is that still right?');
   assert.equal(askAboutNote("Denise and Ray Kowalski", 'Ray said "no HOA"'), "I noted this about Denise and Ray Kowalski: \"Ray said 'no HOA'.\" Is that still right?");
-  assert.equal(askAboutNote("", "Cash?"), 'I noted this about your client: "Cash?" Is that still right?');
+});
+
+test("an open question is put to the User as a question", () => {
+  assert.equal(askAboutNote("Grace Lin", "Would she take a one bedroom with a den if the price is right?"), "A question about Grace: would she take a one bedroom with a den if the price is right?");
+  assert.equal(askAboutNote("Grace Lin", "Grace likes dens. Would one do?"), "A question about Grace: Grace likes dens. Would one do?");
+  assert.equal(askAboutNote("", "Cash?"), "A question about your client: Cash?");
+  assert.equal(askAboutNote("Grace Lin", "Whether she needs a loan.", true), "A question about Grace: whether she needs a loan?");
+  assert.equal(askAboutNote("Grace Lin", "The parking is not settled.", true), "Still open about Grace: The parking is not settled.");
+  // Without a question mark a note to confirm stays something noted.
+  assert.match(askAboutNote("Grace Lin", "May is when she moves."), /^I noted this about Grace: /);
+});
+
+test("an item says when a check-in last asked about it, by the User's day", () => {
+  const now = new Date("2026-12-24T20:00:00Z");
+  const items = ["today", "last night", "never"].map((id) => ({ id })) as Parameters<typeof markAsked>[0];
+  // 7:57 PM on the 23rd in Phoenix. In UTC that is already the 24th.
+  markAsked(items, [{ at: "2026-12-24T16:00:00Z", asked: ["today"] }, { at: "2026-12-24T02:57:00Z", asked: ["today", "last night"] }], now, "America/Phoenix");
+  assert.deepEqual(items.map((i) => [i.asked_at, i.asked_today]), [["2026-12-24T16:00:00Z", true], ["2026-12-24T02:57:00Z", false], [null, false]]);
+});
+
+test("a note nobody named is called after its client, never by its first sentence", () => {
+  const text = "Ama called about the dock. She wants it repaired before closing.\nMore tomorrow.";
+  const title = (given: unknown, source = "note", words = text) => conversationTitle(given, source, words, "Dennis and Ama Okoye");
+  for (const given of [undefined, null, "", "  ", "Ama called about the dock", "Ama called about the dock."]) assert.equal(title(given), "Note about Dennis and Ama Okoye");
+  assert.equal(title("Buy a sign for the yard", "note", "Buy a sign for the yard"), "Note about Dennis and Ama Okoye");
+  // A name somebody gave stays, also a word the note happens to start with.
+  assert.deepEqual([title("Dock repair"), title("Ama")], ["Dock repair", "Ama"]);
+  assert.equal(title("Ama called about the dock", "text_upload"), "Ama called about the dock");
+  assert.throws(() => title("", "text_upload"), { status: 400 });
 });

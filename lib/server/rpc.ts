@@ -23,7 +23,7 @@ import {
 import type { ServerKit } from "./kit";
 import { ZONES } from "@/lib/client/zones";
 import { CHECK_FAILED, DRAFT_FAILED, FILE_MISSING, NOT_FINISHED, NOT_SET_UP, NO_SPEECH, NO_TEXT, UNAVAILABLE, conversationProblem, draftProblem, logDetail, watchProblem } from "./log";
-import { checkinItems, checkinRows } from "./checkin";
+import { checkinItems, checkinRows, markAsked } from "./checkin";
 import { contactHandlers, projectContacts } from "./contacts";
 import { citesUser } from "./mail/clean";
 import { mailHandlers } from "./mail/handlers";
@@ -31,7 +31,7 @@ import { doubtLine, doubtsOn, keepLine } from "./doubt";
 import { changedSince, type ChangeNote } from "./changes";
 import { NEEDED_BY, daysSet, ticketDay, type TicketDay } from "./needed";
 import { afterLine, changeLine, corrected as correctedNote, correctionIn, cutTitle, cutWords, daySet, isDaySet, lineWithoutDay, longDay, sameWork, withCorrection, withoutCorrection, type Changed } from "./work";
-import { byVerify, datedWork, dayOf, dueCounts, earlyWork, localDay, worklistHandlers, type TicketNote } from "./worklist";
+import { byVerify, checkBy, datedWork, dayOf, dueCounts, earlyWork, localDay, worklistHandlers, type TicketNote } from "./worklist";
 import { pendingSenderCount, syncAllMailboxes } from "./mail/sync";
 import type {
   ChangedSince,
@@ -505,6 +505,19 @@ async function fetchLines(eventId: string): Promise<any[]> {
 /* ------------------------------------------------------------------ */
 /* Processing                                                          */
 /* ------------------------------------------------------------------ */
+
+/**
+ * The title of a new conversation. A note nobody named is called after its client. The app fills in the first sentence
+ * of the text when the title is left empty, and that says what one person wrote, not what the row is.
+ */
+export function conversationTitle(title: unknown, source: string, text: string, client: string): string {
+  const plain = (words: string) => words.replace(/[.!?\s]+$/, "").toLowerCase();
+  const line = text.trim().split("\n")[0].trim();
+  const given = typeof title === "string" ? title.trim() : "";
+  const sentence = /^(.{12,}?)[.!?](\s|$)/.exec(line)?.[1] ?? line;
+  if (source === "note" && (!given || plain(given) === plain(sentence) || plain(given) === plain(line))) return cutWords(`Note about ${client}`, 120);
+  return str(title, "Title", 120);
+}
 
 async function setEventStatus(id: string, status: string, extra: Record<string, unknown> = {}) {
   wrote(await db().from("events").update({ status, status_changed_at: new Date().toISOString(), ...extra }).eq("id", id).select("id"));
@@ -1380,6 +1393,12 @@ function daysSince(iso: string | null | undefined): number {
   return Math.max(0, Math.floor((Date.now() - new Date(iso).getTime()) / 86400000));
 }
 
+/** The items a check-in asked about, as the log keeps them. Only ids of this User's own open items count. */
+function askedIn(args: any, items: CheckinItem[]): { id: string; title: string }[] {
+  const ids: unknown[] = Array.isArray(args.asked) ? args.asked : [];
+  return items.filter((it) => ids.includes(it.id)).slice(0, 20).map((it) => ({ id: it.id, title: cutWords(it.title, 140) }));
+}
+
 async function buildCheckin(p: Profile, agentId: string): Promise<CheckinResult> {
   const agent = q(await db().from("profiles").select("name,timezone").eq("id", agentId).single()) as { name: string; timezone: string };
   const items = checkinItems(await checkinRows([agentId], (error) => {
@@ -1392,16 +1411,21 @@ async function buildCheckin(p: Profile, agentId: string): Promise<CheckinResult>
     const asked = ((await db().from("task_messages").select("task_id,body").in("task_id", waitingIds).eq("sender_role", "va").order("created_at", { ascending: false }).limit(200)).data ?? []) as { task_id: string; body: string }[];
     for (const it of items) if (it.kind === "waiting") it.question = asked.find((m) => m.task_id === it.id)?.body ?? null;
   }
-  const logs = ((await db().from("audit_log").select("actor_id,detail,at").eq("action", "checkin.sent").eq("object_id", agentId).order("at", { ascending: false }).limit(8)).data ?? []) as { actor_id: string | null; detail: { channel?: string; count?: number; note?: string | null } | null; at: string }[];
-  const names = await nameMap(logs.map((l) => l.actor_id));
-  const history = logs.map((l) => ({ at: l.at, by: (l.actor_id && names[l.actor_id]) || "VA", channel: l.detail?.channel ?? "text", count: l.detail?.count ?? 0, note: l.detail?.note ?? null }));
+  const logs = ((await db().from("audit_log").select("actor_id,detail,at").eq("action", "checkin.sent").eq("object_id", agentId).order("at", { ascending: false }).limit(60)).data ?? []) as { actor_id: string | null; detail: { channel?: string; count?: number; note?: string | null; asked?: { id: string; title: string }[] } | null; at: string }[];
+  const shown = logs.slice(0, 8);
+  const names = await nameMap(shown.map((l) => l.actor_id));
+  const history = shown.map((l) => ({ at: l.at, by: (l.actor_id && names[l.actor_id]) || "VA", channel: l.detail?.channel ?? "text", count: l.detail?.count ?? 0, note: l.detail?.note ?? null, asked: (l.detail?.asked ?? []).map((a) => a.title) }));
   const last = history[0] ?? null;
   // "Today" is the user's calendar day, not a rolling window.
   const doneToday = !!last && userDay(last.at, agent.timezone) === userDay(new Date(), agent.timezone);
 
+  // Each item knows when it was last asked about, so the message goes on to the next one.
+  markAsked(items, logs.map((l) => ({ at: l.at, asked: (l.detail?.asked ?? []).map((a) => a.id) })), new Date(), agent.timezone);
+
   const first = (agent.name || "there").split(" ")[0];
   const mine = (p.name || "your assistant").split(" ")[0];
-  const top = items.slice(0, 6);
+  const open = items.filter((it) => !it.asked_today);
+  const top = open.slice(0, 6);
   const line = (it: CheckinItem, i: number) => {
     const who = it.project_name ? ` (${it.project_name})` : "";
     const stale = it.days >= 2 ? ` Open ${it.days} days.` : "";
@@ -1409,10 +1433,10 @@ async function buildCheckin(p: Profile, agentId: string): Promise<CheckinResult>
     if (it.kind === "confirm") return `${i + 1}. ${it.ask}`;
     if (it.kind === "suggested") return `${i + 1}. Suggested follow-up: ${it.title}${who}.${stale}${it.days >= 1 ? " Want me to take it?" : ""}`;
     if (it.kind === "unreviewed") return `${i + 1}. I delivered: ${it.title}${who}. Did you get to use it?`;
-    return `${i + 1}. Still open with the client: ${it.title}${who}.${it.days >= 2 ? " Have you asked, or should I draft the message?" : ""}`;
+    return `${i + 1}. ${it.ask}${it.days >= 2 ? " Have you asked, or should I draft the message?" : ""}`;
   };
   const message = top.length
-    ? [`Hi ${first}, ${mine} here with today's check-in.`, ...top.map(line), items.length > top.length ? `Plus ${items.length - top.length} more in Notique.` : "", "Which should I do?"].filter(Boolean).join("\n")
+    ? [`Hi ${first}, ${mine} here with today's check-in.`, ...top.map(line), open.length > top.length ? `Plus ${open.length - top.length} more in Notique.` : "", "Which should I do?"].filter(Boolean).join("\n")
     : "";
   const reach = await reachFor(agentId).catch(() => null);
   return { items, message, last, history, doneToday, reach: { email: !!reach?.email, sms: !!reach?.sms, emailTo: reach?.emailTo ?? null, smsTo: reach?.smsTo ?? null } };
@@ -1511,6 +1535,10 @@ async function buildProject(project: Project, forAgent: boolean, withUnverified 
     (t) => !hidden.includes(t.status),
   );
   const tasks = await decorateTasks(taskRows);
+  // A promise or a request says whether its ticket was delivered. One sent back for changes is open again.
+  const delivered = new Map([...taskRows].filter((t) => t.status === "delivered" && t.origin_fact_id && t.delivered_at).sort((a, b) => (a.delivered_at as string).localeCompare(b.delivered_at as string)).map((t) => [t.origin_fact_id, t.delivered_at]));
+  const withDelivery = (f: Fact): Fact => (f.section === "next_steps" && isWork(f.tag ?? null) ? { ...f, work_delivered_at: delivered.get(f.id) ?? null } : f);
+  [facts, historyFacts, needsInput] = [facts, historyFacts, needsInput].map((list) => list.map(withDelivery));
 
   let fileRows = q(await db().from("files").select("*").eq("project_id", project.id).order("created_at", { ascending: false })) as any[];
   if (forAgent) fileRows = fileRows.filter((f) => !(f.kind === "deliverable" && f.status === "draft") && f.kind !== "source");
@@ -1983,13 +2011,14 @@ export const handlers: Record<string, Handler> = {
     if (!audioPath && !filePath && imagePaths.length === 0 && !enoughText(text)) {
       throw new RpcError("Add a recording, a file, or at least a few sentences of text.");
     }
+    const title = conversationTitle(args.title, source, text, project.client_name);
     // The same upload sent twice returns the conversation the first request created.
     const samePath = audioPath ?? filePath ?? imagePaths[0] ?? null;
     if (samePath) {
       const dup = q(await db().from("events").select("*").eq("project_id", project.id).or(`audio_path.eq.${samePath},source_path.eq.${samePath}`).limit(1)) as any[];
       if (dup.length) return stripEvent(dup[0], p.role === "agent");
     } else {
-      const dupText = await recentTwin<any>("events", { project_id: project.id, title: str(args.title, "Title", 120), created_by: p.id });
+      const dupText = await recentTwin<any>("events", { project_id: project.id, title, created_by: p.id });
       if (dupText && !dupText.audio_path && !dupText.source_path && (dupText.raw_text ?? "") === text) return stripEvent(dupText, p.role === "agent");
     }
     const occurred = optStr(args.occurred_at, 40);
@@ -2001,7 +2030,7 @@ export const handlers: Record<string, Handler> = {
         .insert({
           project_id: project.id,
           agent_id: project.agent_id,
-          title: str(args.title, "Title", 120),
+          title,
           event_type: optStr(args.event_type, 40) ?? "meeting",
           source,
           occurred_at: occurredAt,
@@ -2132,9 +2161,13 @@ export const handlers: Record<string, Handler> = {
       lineCounts[id] = res.count ?? 0;
     }
     const [dated, today] = [await datedWork([agentId]), new Date()];
+    const verifyDay = (e: EventRow, now: Date) => {
+      const early = earlyWork(e, dated.get(e.id) ?? [], now, agent.timezone);
+      return { early, verify_by: checkBy({ due_at: e.due_at, early }, now, agent.timezone) };
+    };
     const decorate = (e: EventRow): QueueEvent => ({
       ...e,
-      early: earlyWork(e, dated.get(e.id) ?? [], today, agent.timezone),
+      ...verifyDay(e, today),
       review_ms: Number(e.review_ms),
       project_name: projects.find((pr) => pr.id === e.project_id)?.client_name ?? "Archived project",
       fact_count: facts.filter((f) => f.event_id === e.id).length,
@@ -2198,6 +2231,7 @@ export const handlers: Record<string, Handler> = {
     const [dated, now] = [await datedWork([event.agent_id]), new Date()];
     const queue = waiting.map((e) => ({ ...e, early: earlyWork(e, dated.get(e.id) ?? [], now, timezone) })).sort(byVerify(timezone));
     const index = queue.findIndex((e) => e.id === event.id);
+    const verify_by = index === -1 ? null : checkBy(queue[index], now, timezone);
     let audioUrl: string | null = null;
     if (event.audio_path) {
       try {
@@ -2215,6 +2249,7 @@ export const handlers: Record<string, Handler> = {
       facts,
       audioUrl,
       position: { index: index === -1 ? 0 : index + 1, total: queue.length },
+      verify_by,
       canReopen,
       openItems,
     };
@@ -3108,7 +3143,7 @@ export const handlers: Record<string, Handler> = {
     return res.data as ContactPrefs;
   },
 
-  /** Sends the VA's check-in message for them and logs the check-in. The VA has read and edited the text. */
+  /** Sends the VA's check-in message for them and logs the check-in. The VA has read and edited the text. asked as in logCheckin. */
   async sendCheckin(ctx, args): Promise<CheckinResult & { delivery: { sent: string[]; failed: string[] } }> {
     const p = staff(ctx);
     const agentId = uid(args.agent_id, "User");
@@ -3119,7 +3154,7 @@ export const handlers: Record<string, Handler> = {
     const delivery = await reachUser(agentId, "checkin", channel, `Check-in from ${p.name.split(" ")[0]} at Notique`, body, p);
     if (delivery.sent.length === 0) throw new RpcError("The message was not sent. Copy it and send it yourself.", 502);
     const current = await buildCheckin(p, agentId);
-    await db().from("audit_log").insert({ actor_id: p.id, action: "checkin.sent", object_type: "agent", object_id: agentId, detail: { channel: delivery.sent.includes("sms") ? "text" : "email", count: current.items.length, note: "Sent from Notique" } });
+    await db().from("audit_log").insert({ actor_id: p.id, action: "checkin.sent", object_type: "agent", object_id: agentId, detail: { channel: delivery.sent.includes("sms") ? "text" : "email", count: current.items.length, note: "Sent from Notique", asked: askedIn(args, current.items) } });
     return { ...(await buildCheckin(p, agentId)), delivery };
   },
 
@@ -3189,14 +3224,14 @@ export const handlers: Record<string, Handler> = {
     return buildCheckin(p, agentId);
   },
 
-  /** Records that the VA checked in with the user today, and by which channel. */
+  /** Records that the VA checked in with the user today, by which channel, and what they asked about: asked is a list of item ids. */
   async logCheckin(ctx, args): Promise<CheckinResult> {
     const p = staff(ctx);
     const agentId = str(args.agent_id, "User");
     await assertAgentAccess(p, agentId);
     const channel = ["text", "email", "call"].includes(args.channel) ? args.channel : "text";
     const current = await buildCheckin(p, agentId);
-    const logged = await db().from("audit_log").insert({ actor_id: p.id, action: "checkin.sent", object_type: "agent", object_id: agentId, detail: { channel, count: current.items.length, note: optStr(args.note, 300) } });
+    const logged = await db().from("audit_log").insert({ actor_id: p.id, action: "checkin.sent", object_type: "agent", object_id: agentId, detail: { channel, count: current.items.length, note: optStr(args.note, 300), asked: askedIn(args, current.items) } });
     if (logged.error) throw new RpcError(NOT_SAVED, 500);
     return buildCheckin(p, agentId);
   },
