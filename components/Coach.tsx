@@ -64,10 +64,9 @@ interface Place {
   left: number;
   /** Where the pointer leaves the card, along the side that faces the control. */
   notch: number;
-  ring: { top: number; left: number; width: number; height: number; radius: string };
+  ring: { top: number; left: number; width: number; height: number; radius: number };
 }
 
-const RING = 4;
 const GAP = 12;
 const EDGE = 16;
 
@@ -92,7 +91,10 @@ function place(el: HTMLElement, card: HTMLElement, keep: Side | null): Place | n
   const h = card.offsetHeight;
   const vw = document.documentElement.clientWidth;
   const vh = window.innerHeight;
-  const off = RING + GAP;
+  // A block with no edge of its own gets a wider ring, so the line does not touch its words.
+  const corner = parseFloat(getComputedStyle(el).borderTopLeftRadius) || 0;
+  const pad = corner ? 4 : 8;
+  const off = pad + GAP;
   const room: Record<Side, boolean> = {
     bottom: r.bottom + off + h + EDGE <= vh,
     top: r.top - off - h - EDGE >= 0,
@@ -115,7 +117,7 @@ function place(el: HTMLElement, card: HTMLElement, keep: Side | null): Place | n
     top: top + sy,
     left: left + sx,
     notch,
-    ring: { top: r.top - RING + sy, left: r.left - RING + sx, width: r.width + RING * 2, height: r.height + RING * 2, radius: `${(parseFloat(getComputedStyle(el).borderTopLeftRadius) || 4) + RING}px` },
+    ring: { top: r.top - pad + sy, left: r.left - pad + sx, width: r.width + pad * 2, height: r.height + pad * 2, radius: corner + pad },
   };
 }
 
@@ -239,7 +241,14 @@ export function Coach({ name, steps, ready = true, primary }: { name: string; st
     const follow = () => measure();
     const turn = () => measure(true);
     const outside = (e: MouseEvent) => {
-      if (e.isTrusted && !card.current?.contains(e.target as Node)) close();
+      const on = e.target as Node;
+      if (!e.isTrusted || card.current?.contains(on)) return;
+      // With the page dimmed, a tap beside the lit control only closes. Otherwise the tap also does what it was for.
+      if (step.person && now.current.at && !control.current?.contains(on)) {
+        e.preventDefault();
+        e.stopPropagation();
+      }
+      close();
     };
     const onKey = (e: KeyboardEvent) => {
       if (e.key !== "Escape" || composing(e) || isTyping(e.target) || !now.current.at) return;
@@ -266,17 +275,17 @@ export function Coach({ name, steps, ready = true, primary }: { name: string; st
   const origin = at ? (flat ? `${at.notch}px ${at.side === "bottom" ? "top" : "bottom"}` : `${at.side === "right" ? "left" : "right"} ${at.notch}px`) : undefined;
   return createPortal(
     <div data-coach className={cx(hidden && "invisible")}>
-      {at ? <div key={`ring-${shown.id}`} aria-hidden data-closing={closing || undefined} className="pop pointer-events-none absolute z-[35] border-2 border-accent" style={{ top: at.ring.top, left: at.ring.left, width: at.ring.width, height: at.ring.height, borderRadius: at.ring.radius }} /> : null}
+      {at ? <div key={`ring-${shown.id}`} aria-hidden data-closing={closing || undefined} className={cx("pop pointer-events-none absolute z-[35]", shown.person ? "shadow-[0_0_0_200vmax_rgb(0_0_0/0.4)]" : "border-2 border-accent")} style={{ top: at.ring.top, left: at.ring.left, width: at.ring.width, height: at.ring.height, borderRadius: at.ring.radius }} /> : null}
       <div
         key={at ? shown.id : "measure"}
         ref={card}
         role="status"
         data-closing={closing || undefined}
         inert={closing}
-        className={cx("pop absolute z-[35] rounded-xl shadow-lg", shown.person ? "w-[22.375rem] max-w-[calc(100vw-32px)] border border-line bg-white p-5 [@media(max-height:600px)]:p-4" : "w-72 max-w-[calc(100vw-32px)] bg-ink p-4 text-white")}
+        className={cx("pop absolute z-[35] rounded-xl shadow-lg", shown.person ? "w-[22.375rem] max-w-[calc(100vw-32px)] bg-white p-5 [@media(max-height:600px)]:p-4" : "w-72 max-w-[calc(100vw-32px)] bg-ink p-4 text-white")}
         style={{ top: at?.top ?? 0, left: at?.left ?? 0, transformOrigin: origin }}
       >
-        {at ? <span aria-hidden className={cx("absolute h-3 w-3 rotate-45", shown.person ? cx("border-line bg-white", { bottom: "border-l border-t", top: "border-b border-r", right: "border-b border-l", left: "border-r border-t" }[at.side]) : "bg-ink")} style={notch} /> : null}
+        {at ? <span aria-hidden className={cx("absolute h-3 w-3 rotate-45", shown.person ? "bg-white" : "bg-ink")} style={notch} /> : null}
         {shown.person ? (
           <>
             <div className="flex items-center gap-3">
@@ -288,7 +297,7 @@ export function Coach({ name, steps, ready = true, primary }: { name: string; st
                 <p className="text-[15px] text-ink-2">{shown.title}</p>
               </div>
             </div>
-            <p className="mt-3 text-base text-ink [@media(max-height:600px)]:mt-2">{shown.body}</p>
+            <p className="mt-3 text-base text-ink [@media(max-height:600px)]:mt-2 [@media(max-height:600px)]:text-[15px] [@media(max-height:600px)]:leading-snug">{shown.body}</p>
             <Button size="lg" className="mt-4 w-full !text-base [@media(max-height:600px)]:mt-3 [@media(max-height:600px)]:!h-9" onClick={close}>
               Got it
             </Button>
@@ -333,7 +342,7 @@ export function userWelcome(me: MeResult | null): CoachStep[] {
       on: '[data-tour="add-conversation"]',
       person: me.assistant,
       title: "Your assistant",
-      body: `Next time you talk with a client, add the recording or the texts here. ${va} goes through it, and what you need is back by 9:00 AM the next business day.`,
+      body: `Next time you talk with a client, add the recording or the texts here. ${va} takes it from there and has it ready for you by 9:00 AM the next business day.`,
     },
   ];
 }
@@ -351,7 +360,7 @@ export function vaHelp(me: MeResult | null, user: string | null, view: string): 
     { id: "note", on: '[data-tour="fact"][data-pending-fact]', title: "Is this what was said?", body: `Check each note against the conversation. If you cannot tell, ask ${who}.` },
     { id: "eta", on: '[data-tour="ticket-eta"]', title: "Start with a time", body: `Set the time ${who} can expect this. Then finish the draft below and deliver it.` },
     { id: "deliver", on: '[data-tour="ticket-deliver"]', title: `This goes to ${who}`, body: `${who} reads it and sends it to the client. You never contact the client yourself.` },
-    { id: "checkin", on: '[data-tour="checkin"]', title: "Once a day", body: `Ask ${who} about what is waiting. The message is written for you, change what you like.` },
+    { id: "checkin", on: '[data-tour="checkin"]', title: `Check in with ${who} once a day`, body: "Ask about one thing that is waiting. The message is written for you, and you can change it." },
     ...(one || !["queue", "tasks", "checkin"].includes(view) ? [] : [{ id: "switch", on: '[data-tour="agent-select"]', title: `This is ${who}'s work`, body: "Queue, Tickets and Check-in show one person at a time. Switch here." }]),
   ];
 }
