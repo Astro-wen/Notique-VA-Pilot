@@ -563,7 +563,7 @@ export function AgentProject({ projectId, preview, onBack, openRequest, onReques
                         {e.status === "submitted" ? <Badge tone="ok">Verified</Badge> : null}
                       </div>
                       {/* After a correction the summary still says the old thing, until the assistant has checked it. */}
-                      {e.summary && (e.status === "submitted" || !facts.some((f) => f.confirmed_by_user)) ?<p className="mt-2 text-sm text-ink-2">{e.summary}</p> : null}
+                      {e.summary && (e.status === "submitted" || !facts.some((f) => f.confirmed_by_user)) ? <p className="mt-2 text-sm text-ink-2">{e.summary}</p> : null}
                       {facts.length && !open ? (
                         <ul className="mt-2 space-y-1">
                           {facts.slice(0, 3).map((f) => (
