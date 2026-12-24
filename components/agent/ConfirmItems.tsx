@@ -8,15 +8,17 @@ import { Button, Fold } from "../ui";
 
 const MAX = 400;
 
-/** Items the assistant could not settle from the conversation. The user confirms, fixes or rejects each one, where it stands. */
-export function ConfirmItems({ items, tz, vaName, preview, onChanged }: { items: Fact[]; tz: string; vaName: string; preview?: boolean; onChanged: () => Promise<unknown> | void }) {
+/**
+ * Notes the assistant could not settle from the conversation. The user confirms, fixes or rejects each one, where it stands.
+ * With `lead` the first answer is the one dark button of the page. Without it something above comes first.
+ */
+export function ConfirmItems({ items, tz, lead, preview, onChanged }: { items: Fact[]; tz: string; lead?: boolean; preview?: boolean; onChanged: () => Promise<unknown> | void }) {
   const answered = useAnswered(items);
   const [busy, setBusy] = useState<string | null>(null);
   // What is being typed, by item. It lives here, so a refresh of the page behind never wipes it.
   const [fixing, setFixing] = useState<string | null>(null);
   const [drafts, setDrafts] = useState<Record<string, string>>({});
   const [errors, setErrors] = useState<Record<string, string>>({});
-  const who = vaName === "your assistant" ? "Your assistant" : vaName;
   const waiting = answered.open.length;
 
   const fail = (id: string, message: string | null) =>
@@ -34,11 +36,10 @@ export function ConfirmItems({ items, tz, vaName, preview, onChanged }: { items:
     fail(fact.id, null);
     answered.hold(fact);
     try {
-      const res = await rpc<{ verdict: string; suggested_tasks: number }>("answerFact", { fact_id: fact.id, answer: kind, statement });
+      await rpc("answerFact", { fact_id: fact.id, answer: kind, statement });
       await onChanged();
       if (kind === "fix") setFixing(null);
-      const extra = res.suggested_tasks ? " A follow-up is suggested under Requests." : "";
-      answered.settle(fact.id, kind === "no" ? `Removed. ${who} will see you said it is not true.` : `Added to your deal status.${extra}`, async () => {
+      answered.settle(fact.id, kind === "no" ? "Removed." : "Added.", async () => {
         await rpc("answerFact", { fact_id: fact.id, answer: "undo" });
         await onChanged();
       });
@@ -54,7 +55,7 @@ export function ConfirmItems({ items, tz, vaName, preview, onChanged }: { items:
 
   function saveFix(fact: Fact) {
     const value = (drafts[fact.id] ?? fact.statement).trim();
-    if (!value) return fail(fact.id, "Write what is true, or cancel and choose Not true.");
+    if (!value) return fail(fact.id, "Write what is true.");
     void answer(fact, "fix", value);
   }
 
@@ -64,9 +65,6 @@ export function ConfirmItems({ items, tz, vaName, preview, onChanged }: { items:
       <div data-tour="to-confirm" id={waiting ? "to-confirm" : undefined} className="scroll-mt-20 rounded-xl border border-[#f0d9a8] bg-white px-4 pt-3">
         <Fold open={waiting > 0}>
           <h2 className="text-[15px] font-semibold">Can you confirm?</h2>
-          <p className="mt-0.5 text-[13px] text-ink-2">
-            {who} could not tell {waiting === 1 ? "this" : "these"} for sure from your conversations.
-          </p>
         </Fold>
         <div className="divide-y divide-line">
           {answered.list.map((f) => (
@@ -99,7 +97,7 @@ export function ConfirmItems({ items, tz, vaName, preview, onChanged }: { items:
                       <FactRow fact={f} tz={tz} asUser />
                       {preview ? null : (
                         <div className="flex flex-wrap gap-2">
-                          <Button size="sm" variant="primary" busy={busy === `${f.id}:yes`} onClick={() => void answer(f, "yes")}>
+                          <Button size="sm" variant={lead && answered.open[0]?.id === f.id ? "primary" : "outline"} busy={busy === `${f.id}:yes`} onClick={() => void answer(f, "yes")}>
                             Yes, correct
                           </Button>
                           <Button
@@ -110,7 +108,7 @@ export function ConfirmItems({ items, tz, vaName, preview, onChanged }: { items:
                               setFixing(f.id);
                             }}
                           >
-                            Fix it
+                            Fix
                           </Button>
                           <Button size="sm" variant="ghost" busy={busy === `${f.id}:no`} onClick={() => void answer(f, "no")}>
                             Not true

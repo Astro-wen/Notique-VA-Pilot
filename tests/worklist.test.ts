@@ -240,7 +240,10 @@ test("a ticket without an ETA is listed, and the promised day stands in for the 
   assert.deepEqual({ rank: today?.rank, reason: today?.reason, tone: today?.tone, when: today?.when }, { rank: 1, reason: "Due today", tone: "today", when: "Promised for today" });
 
   const ahead = placeTicket(ticket({ status: "received", promised: "2026-12-29" }), NOW, LA, "Jarvis");
-  assert.deepEqual({ group: ahead?.group, rank: ahead?.rank, tone: ahead?.tone, when: ahead?.when }, { group: "tickets", rank: 2, tone: "plain", when: "Promised for Tue, Dec 29" });
+  assert.deepEqual({ group: ahead?.group, reason: ahead?.reason, tone: ahead?.tone, when: ahead?.when }, { group: "dates", reason: "Due in 6 days", tone: "plain", when: "Promised for Tue, Dec 29" });
+  assert.equal(placeTicket(ticket({ status: "received", promised: "2026-12-24" }), NOW, LA, "Jarvis")?.reason, "Due tomorrow");
+  // Too far ahead for this list, as an ETA on that day would be.
+  assert.equal(placeTicket(ticket({ status: "received", promised: "2027-01-08" }), NOW, LA, "Jarvis"), null);
 
   const plain = placeTicket(ticket({ status: "received" }), NOW, LA, "Jarvis");
   assert.deepEqual({ rank: plain?.rank, reason: plain?.reason, tone: plain?.tone, when: plain?.when }, { rank: 2, reason: "No ETA yet", tone: "plain", when: "Opened Sun, Dec 20" });
@@ -255,7 +258,8 @@ test("a ticket waiting on the user is listed only once its ETA is today or past,
   assert.deepEqual({ group: stuck?.group, rank: stuck?.rank, reason: stuck?.reason, tone: stuck?.tone }, { group: "tickets", rank: 3, reason: "Overdue by 8 days, waiting on Jarvis", tone: "waiting" });
   assert.equal(placeTicket(ticket({ status: "waiting", eta: la(23, 17).toISOString() }), NOW, LA, "Jarvis")?.reason, "Due today, waiting on Jarvis");
   assert.equal(placeTicket(ticket({ status: "waiting" }), NOW, LA, "Jarvis"), null);
-  assert.equal(placeTicket(ticket({ status: "waiting", promised: "2026-12-20" }), NOW, LA, "Jarvis"), null);
+  const promised = placeTicket(ticket({ status: "waiting", promised: "2026-12-20" }), NOW, LA, "Jarvis");
+  assert.deepEqual([promised?.group, promised?.rank, promised?.reason, promised?.tone], ["tickets", 3, "Overdue by 3 days, waiting on Jarvis", "waiting"]);
   const ahead = placeTicket(ticket({ status: "waiting", eta: la(26, 17).toISOString() }), NOW, LA, "Jarvis");
   assert.deepEqual({ group: ahead?.group, reason: ahead?.reason, tone: ahead?.tone }, { group: "dates", reason: "Due in 3 days, waiting on Jarvis", tone: "waiting" });
 });

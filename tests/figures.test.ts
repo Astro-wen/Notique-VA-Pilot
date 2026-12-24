@@ -1,8 +1,38 @@
 import test from "node:test";
 import assert from "node:assert/strict";
-import { figureParts, hasFigures } from "@/lib/client/figures";
+import { figureParts, hasFigures, withoutRepeats } from "@/lib/client/figures";
 
 const found = (text: string) => figureParts(text).filter((p) => p.figure).map((p) => p.text);
+const left = (statements: string[], keep: string[] = []) => withoutRepeats(statements.map((statement) => ({ statement })), (n) => keep.includes(n.statement)).map((n) => n.statement);
+
+test("soft dates count as dates", () => {
+  assert.deepEqual(found("They want to be moved in by the end of June."), ["end of June"]);
+  assert.deepEqual(found("Carol hopes to be settled by spring."), ["by spring"]);
+  assert.deepEqual(found("The lease ends in early January, or mid March 2027 at the latest."), ["early January", "mid March 2027"]);
+  assert.deepEqual(found("Dana moves in with her sister in February."), ["in February"]);
+  assert.deepEqual(found("She decides at the end of the month."), ["end of the month"]);
+});
+
+test("a day behind the month stays with it, and a season alone is not a date", () => {
+  assert.deepEqual(found("Send it by June 12, or late June 20."), ["June 12", "June 20"]);
+  assert.equal(hasFigures("The garden is full of spring flowers."), false);
+});
+
+test("a note that repeats the figures above it is left out", () => {
+  assert.deepEqual(left(["List at $1,249,000.", "The price is $1,249,000 for now.", "$1,249,000 or $1.2 million?"]), ["List at $1,249,000.", "$1,249,000 or $1.2 million?"]);
+  assert.deepEqual(left(["Offer $758,000.", "Up to $758K."]), ["Offer $758,000."]);
+  assert.deepEqual(left(["Offers are due Monday, December 28 at noon.", "Decide by Dec 28.", "Be ready Monday."]), ["Offers are due Monday, December 28 at noon."]);
+});
+
+test("a note that adds something stays, and so does one without figures", () => {
+  assert.equal(left(["Offers are due December 28.", "Offers are due December 28 at noon."]).length, 2);
+  assert.equal(left(["Close by January 29.", "Close by January 29, 2027."]).length, 2);
+  assert.equal(left(["Send the list.", "Call the lender."]).length, 2);
+});
+
+test("a note the User corrected is never left out", () => {
+  assert.equal(left(["Offer $758,000.", "The cap is $758,000."], ["The cap is $758,000."]).length, 2);
+});
 
 test("money, with and without a word after it", () => {
   assert.deepEqual(found("The plan is to offer $758,000 with an escalation clause that beats other offers by $3,000 up to a cap, with $25,000 in earnest money."), ["$758,000", "$3,000", "$25,000"]);
