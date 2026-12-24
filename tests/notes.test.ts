@@ -469,3 +469,35 @@ test("the User and their VA see what a note said before the correction", async (
   await va("setVerdict", { fact_id: NOTE, verdict: "edited", statement: "Dana can pay $950,000." });
   assert.deepEqual(await seen(), [undefined, undefined]);
 });
+
+/* ---------- The time zone of the User ---------- */
+
+test("the User answers once whether the times follow her phone, and either answer is remembered", async () => {
+  const other = { ...person("agent", "Morgan Bailey") };
+  const admin = { ...person("admin", "Ada Lin") };
+  tables.profiles = [{ ...USER }, { ...VA }, other, admin] as unknown as Row[];
+  const as = (id: string) => (name: string, args: Row) => handlers[name]({ profile: { ...tables.profiles.find((p) => p.id === id) } as unknown as Profile }, args) as Promise<Row>;
+  const [her, them] = [as(USER.id), as(other.id)];
+  const zones = () => tables.profiles.map((p) => p.timezone);
+  const LA = "America/Los_Angeles";
+  assert.equal((await her("me", {})).timezone_answered, false);
+
+  // Refused: nothing is changed and nothing counts as an answer.
+  for (const id of [VA.id, admin.id]) await assert.rejects(as(id)("saveMyTimezone", { timezone: "America/Denver" }), { status: 403 });
+  for (const timezone of ["Mars/Olympus", "Europe/London", "", null, undefined]) await assert.rejects(her("saveMyTimezone", { timezone }), { status: 400 });
+  assert.deepEqual([zones(), tables.audit_log.length], [[LA, LA, LA, LA], 0]);
+
+  // Moves, on her own row only, whoever else is named.
+  await her("saveMyTimezone", { timezone: "America/Denver", user_id: other.id, id: other.id });
+  assert.deepEqual(zones(), ["America/Denver", LA, LA, LA]);
+  const answered = await her("me", {});
+  assert.deepEqual([answered.timezone_answered, answered.profile.timezone], [true, "America/Denver"]);
+  const { actor_id, action, object_type, object_id, detail } = tables.audit_log[0];
+  assert.deepEqual({ actor_id, action, object_type, object_id, detail }, { actor_id: USER.id, action: "profile.timezone", object_type: "profile", object_id: USER.id, detail: { timezone: "America/Denver", before: LA } });
+
+  // Keeps, also a zone that is not on the list.
+  assert.equal((await them("me", {})).timezone_answered, false);
+  tables.profiles[2].timezone = "America/Detroit";
+  await them("saveMyTimezone", { timezone: "America/Detroit" });
+  assert.deepEqual([(await them("me", {})).timezone_answered, zones()[2]], [true, "America/Detroit"]);
+});

@@ -320,6 +320,8 @@ export interface MeResult {
   agents: AgentSummary[];
   /** For users: the name of the VA assigned to them, if any. */
   assistant?: string | null;
+  /** For users: whether they have said which time zone their times are shown in. False for everyone else. */
+  timezone_answered: boolean;
 }
 
 export interface QueueEvent extends EventRow {

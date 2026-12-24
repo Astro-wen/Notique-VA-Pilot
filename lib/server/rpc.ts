@@ -21,6 +21,7 @@ import {
   type RawLine,
 } from "./pipeline";
 import type { ServerKit } from "./kit";
+import { ZONES } from "@/lib/client/zones";
 import { CHECK_FAILED, DRAFT_FAILED, FILE_MISSING, NOT_FINISHED, NOT_SET_UP, NO_SPEECH, NO_TEXT, UNAVAILABLE, conversationProblem, draftProblem, logDetail, watchProblem } from "./log";
 import { checkinItems, checkinRows } from "./checkin";
 import { contactHandlers, projectContacts } from "./contacts";
@@ -1560,11 +1561,26 @@ export const handlers: Record<string, Handler> = {
   async me(ctx): Promise<MeResult> {
     const p = me(ctx);
     let assistant: string | null = null;
+    let answered = false;
     if (p.role === "agent") {
+      answered = (q(await db().from("audit_log").select("at").eq("action", "profile.timezone").eq("object_id", p.id).eq("actor_id", p.id).limit(1)) as { at: string }[]).length > 0;
       const links = q(await db().from("assignments").select("va_id").eq("agent_id", p.id).limit(1)) as { va_id: string }[];
       if (links[0]) assistant = (await nameMap([links[0].va_id]))[links[0].va_id] ?? null;
     }
-    return { profile: p, agents: await agentSummaries(p), assistant };
+    return { profile: p, agents: await agentSummaries(p), assistant, timezone_answered: answered };
+  },
+
+  /** The User's answer to whether the times follow her phone. Keeping the zone is an answer too, and it is asked only once. */
+  async saveMyTimezone(ctx, args) {
+    const p = me(ctx);
+    if (p.role !== "agent") throw new RpcError("This action is only available to Users.", 403);
+    const next = timezone(args.timezone);
+    // The zone an account has can always be kept.
+    if (next !== p.timezone && !ZONES.some(([id]) => id === next)) throw new RpcError("Choose a time zone from the list.");
+    if (next !== p.timezone) wrote(await db().from("profiles").update({ timezone: next }).eq("id", p.id).select("id"));
+    // This row is the answer, so a failed write must not pass for one.
+    wrote(await db().from("audit_log").insert({ actor_id: p.id, action: "profile.timezone", object_type: "profile", object_id: p.id, detail: { timezone: next, before: p.timezone } }));
+    return { ok: true };
   },
 
   async completeOnboarding(ctx) {
