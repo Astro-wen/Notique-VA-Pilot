@@ -1,40 +1,62 @@
 "use client";
 import { useState } from "react";
 import { rpc } from "@/lib/client/api";
-import { FEEDBACK_LABEL } from "@/lib/client/format";
+import { FEEDBACK_LABEL, minutes } from "@/lib/client/format";
 import type { QcResult } from "@/lib/types";
-import { Card, ErrorNote, Spinner, Tabs, useLoad } from "../ui";
+import { Card, ErrorNote, Spinner, Tabs, cx, useLoad } from "../ui";
 import type { VaNav } from "./Console";
 
+type Range = "week" | "all";
+
+function Stat({ label, value }: { label: string; value: string | number | null }) {
+  return (
+    <Card className="px-4 py-3">
+      <div className={cx("text-2xl tabular-nums", value === null ? "text-ink-3" : "font-semibold")}>{value ?? "None yet"}</div>
+      <div className="text-[13px] text-ink-3">{label}</div>
+    </Card>
+  );
+}
+
+/** One line of a breakdown: the count and its share stand in their own columns, so a list reads down like a table. */
 function Bar({ label, value, total }: { label: string; value: number; total: number }) {
   const pct = total ? Math.round((value / total) * 100) : 0;
   return (
     <div>
-      <div className="flex justify-between text-[13px]">
-        <span className="text-ink-2">{label}</span>
-        <span className="font-medium">
-          {value} ({pct}%)
-        </span>
+      <div className="flex items-baseline gap-3 text-[13px] tabular-nums">
+        <span className="flex-1 text-ink-2">{label}</span>
+        <span className={cx("font-semibold", value === 0 && "text-ink-3")}>{value}</span>
+        <span className="w-10 text-right text-ink-3">{pct}%</span>
       </div>
-      <div className="mt-1 h-2 rounded-full bg-page">
-        <div className="h-2 rounded-full bg-ink" style={{ width: `${pct}%` }} />
+      <div className="mt-1 h-1.5 rounded-full bg-page">
+        <div className="h-1.5 rounded-full bg-ink" style={{ width: `${pct}%` }} />
       </div>
     </div>
   );
 }
 
+const span = (m: number | null) => (m === null ? null : minutes(m * 60000));
+
 export function Qc({ nav }: { nav: VaNav }) {
-  const [range, setRange] = useState<"week" | "all">("week");
-  const { data, error, loading, reload } = useLoad(() => rpc<QcResult>("vaQc", { agent_id: nav.agent.id, range }), [nav.agent.id, range]);
+  const [range, setRange] = useState<Range>("week");
+  // Both ranges come in together, so switching between them is instant.
+  const { data: both, error, loading, reload } = useLoad(
+    async () => {
+      const [week, all] = await Promise.all([rpc<QcResult>("vaQc", { agent_id: nav.agent.id, range: "week" }), rpc<QcResult>("vaQc", { agent_id: nav.agent.id, range: "all" })]);
+      return { week, all };
+    },
+    [nav.agent.id],
+  );
+  const data = both?.[range];
   const v = data?.verdicts;
   const aiTotal = v ? v.approved + v.edited + v.declined + v.insufficient : 0;
   const fbTotal = data ? Object.values(data.feedback).reduce((a, b) => a + b, 0) : 0;
+  const first = nav.agent.name.split(" ")[0];
+  const when = range === "week" ? "this week" : "yet";
   return (
     <div className="mx-auto max-w-6xl">
       <h1 className="text-xl font-semibold">Quality review</h1>
-      <p className="mt-0.5 text-[13px] text-ink-3">How the work for {nav.agent.name} is going. Counts cover submitted conversations and delivered tickets.</p>
       <Tabs
-        className="mt-4"
+        className="mt-3"
         value={range}
         onChange={setRange}
         tabs={[
@@ -42,49 +64,45 @@ export function Qc({ nav }: { nav: VaNav }) {
           { key: "all", label: "All time" },
         ]}
       />
-      {error && !data ? <ErrorNote className="mt-4" message={error} onRetry={() => reload()} /> : null}
-      {loading && !data ? <Spinner /> : null}
+      {error && !both ? <ErrorNote className="mt-4" message={error} onRetry={() => reload()} /> : null}
+      {loading && !both ? <Spinner /> : null}
       {data && v ? (
         <>
-          <div className="mt-4 grid grid-cols-2 gap-3 lg:grid-cols-4">
-            {[
-              ["Events verified", data.eventsVerified],
-              ["Average review time", data.avgReviewMinutes === null ? "No data" : `${data.avgReviewMinutes} min`],
-              ["Tickets delivered", data.tasksDelivered],
-              ["Delivered on time", data.onTimeRate === null ? "No data" : `${data.onTimeRate}%`],
-              ["Average ticket time", data.avgTaskMinutes === null ? "No data" : `${data.avgTaskMinutes} min`],
-              ["Total VA time", `${data.totalMinutes} min`],
-            ].map(([label, value]) => (
-              <Card key={label as string} className="px-4 py-3">
-                <div className="text-xl font-semibold">{value}</div>
-                <div className="text-xs text-ink-3">{label}</div>
-              </Card>
-            ))}
+          <div className="mt-4 grid grid-cols-2 gap-3 lg:grid-cols-3">
+            <Stat label="Conversations verified" value={data.eventsVerified} />
+            <Stat label="Average time to verify one" value={span(data.avgReviewMinutes)} />
+            <Stat label="Time worked" value={span(data.totalMinutes)} />
+            <Stat label="Tickets delivered" value={data.tasksDelivered} />
+            <Stat label="Delivered on time" value={data.onTimeRate === null ? null : `${data.onTimeRate}%`} />
+            <Stat label="Average time on a ticket" value={span(data.avgTaskMinutes)} />
           </div>
           <div className="mt-4 grid gap-4 lg:grid-cols-2">
             <Card className="space-y-3 p-4">
-              <h2 className="text-[15px] font-semibold">What happened to AI drafts</h2>
-              {aiTotal === 0 ? <p className="text-[13px] text-ink-3">No AI drafts were decided in this period.</p> : null}
-              {aiTotal > 0 ? (
+              <h2 className="text-[15px] font-semibold">What you decided on AI notes</h2>
+              {aiTotal === 0 ? (
+                <p className="text-[13px] text-ink-3">No notes decided {when}.</p>
+              ) : (
                 <>
                   <Bar label="Approved as written" value={v.approved} total={aiTotal} />
                   <Bar label="Edited" value={v.edited} total={aiTotal} />
                   <Bar label="Declined" value={v.declined} total={aiTotal} />
-                  <Bar label="Ask user" value={v.insufficient} total={aiTotal} />
+                  <Bar label="Asked user" value={v.insufficient} total={aiTotal} />
                 </>
-              ) : null}
+              )}
             </Card>
             <Card className="space-y-3 p-4">
-              <h2 className="text-[15px] font-semibold">User feedback on deliverables</h2>
-              {fbTotal === 0 ? <p className="text-[13px] text-ink-3">No delivered tickets in this period.</p> : null}
-              {fbTotal > 0 ? (
+              <h2 className="text-[15px] font-semibold">What {first} did with your deliveries</h2>
+              {fbTotal === 0 ? (
+                <p className="text-[13px] text-ink-3">No tickets delivered {when}.</p>
+              ) : (
                 <>
                   {(["used_as_is", "edited", "not_used"] as const).map((k) => (
                     <Bar key={k} label={FEEDBACK_LABEL[k]} value={data.feedback[k]} total={fbTotal} />
                   ))}
-                  <Bar label="No feedback yet" value={data.feedback.none} total={fbTotal} />
+                  {data.feedback.revision_requested ? <Bar label={FEEDBACK_LABEL.revision_requested} value={data.feedback.revision_requested} total={fbTotal} /> : null}
+                  <Bar label="No answer yet" value={data.feedback.none} total={fbTotal} />
                 </>
-              ) : null}
+              )}
             </Card>
           </div>
         </>
