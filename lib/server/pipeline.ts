@@ -1,6 +1,14 @@
+import { CHECK_FAILED, DRAFT_FAILED, NOT_FINISHED, NOT_SET_UP, logDetail } from "./log";
 import { SECTION_KEYS, SECTION_TAGS, TASK_SECTIONS, type Section, type SuggestedTask } from "@/lib/types";
 
+/** Work with a service that did not succeed. The message is one of the plain sentences in log.ts, so it may be stored and shown. */
 export class PipelineError extends Error {}
+
+/** Logs what went wrong and gives back what a person may read. */
+function failed(where: string, detail: unknown, shown: string = NOT_FINISHED): PipelineError {
+  logDetail(where, detail);
+  return new PipelineError(shown);
+}
 
 export interface RawLine {
   start_ms: number | null;
@@ -126,7 +134,7 @@ const AAI = "https://api.assemblyai.com/v2";
 
 function aaiKey(): string {
   const key = process.env.ASSEMBLYAI_API_KEY;
-  if (!key) throw new PipelineError("Audio transcription is not configured. Add ASSEMBLYAI_API_KEY in Vercel and redeploy.");
+  if (!key) throw failed("transcription", "ASSEMBLYAI_API_KEY is not set", NOT_SET_UP);
   return key;
 }
 
@@ -138,7 +146,7 @@ export async function startTranscription(audioUrl: string, webhookUrl?: string |
   });
   const body = await res.json().catch(() => ({}));
   if (!res.ok || !body.id) {
-    throw new PipelineError(`Transcription could not start: ${body.error ?? res.statusText}`);
+    throw failed("transcription did not start", `${res.status} ${body.error ?? res.statusText}`);
   }
   return body.id as string;
 }
@@ -191,7 +199,7 @@ export let lastModelUsed: string | null = null;
 
 async function chatJson(messages: { role: "system" | "user"; content: ChatContent }[], onlyModel?: string): Promise<unknown> {
   const key = process.env.OPENROUTER_API_KEY;
-  if (!key) throw new PipelineError("AI extraction is not configured. Add OPENROUTER_API_KEY in Vercel and redeploy.");
+  if (!key) throw failed("model", "OPENROUTER_API_KEY is not set", NOT_SET_UP);
   const configured = (process.env.OPENROUTER_MODEL ?? "").split(",").map((m) => m.trim()).filter(Boolean);
   const models = onlyModel ? [onlyModel] : configured.length ? configured : DEFAULT_MODELS;
   let lastError = "";
@@ -234,7 +242,7 @@ async function chatJson(messages: { role: "system" | "user"; content: ChatConten
     lastError = body?.error?.message ?? res.statusText ?? "Unknown error";
     if (res.status === 401 || res.status === 402) break;
   }
-  throw new PipelineError(`AI extraction failed: ${lastError}`);
+  throw failed("model", lastError);
 }
 
 function parseLooseJson(text: string): unknown {
@@ -297,7 +305,7 @@ Return one JSON object with this exact shape:
       "change_type": "new" | "changed",
       "changed_from": "<the earlier value only, at most five words, such as $900,000 or two bedrooms; omit when the change is not a value>",
       "supersedes_id": "<id of the earlier fact this replaces, answers, or settles; only when one is listed>",
-      "follow_up_date": "<YYYY-MM-DD, only when a date or weekday was named for a commitment or a follow-up; work it out from the event date>",
+      "follow_up_date": "<YYYY-MM-DD, only when the lines you cite themselves name the day; work it out from the event date. null when they name no day, even if one seems likely>",
       "follow_up_condition": "<the condition someone said they are waiting on, in a few words, if any>",
       "suggested_task": { "title": "...", "description": "...", "category": "Research" | "Listing shortlist" | "Comparison table" | "Follow-up draft" | "Meeting brief" | "Document prep" | "Other", "est_minutes": <integer> }
     }
@@ -326,9 +334,9 @@ Rules:
 7. Action items. suggested_task is work a remote assistant can do from documents and online research: pull comparable sales, read HOA documents, confirm a school assignment, look up a tax or fee, build a listing shortlist or a comparison table, draft a recap or follow-up message for the agent to send, prepare a call sheet or an offer terms sheet. The assistant never phones, texts, or emails the client or any third party.
    a. Put a suggested_task on every next_steps fact tagged "User" where the assistant can do the work or prepare it. These open as tickets for the assistant right away, so the title must name one concrete deliverable. When the promise needs the agent in person or on the phone (calling the listing agent, meeting an inspector), suggest only the preparation, such as a call sheet with the questions to ask, and only when it would save the agent real time.
    b. Put a suggested_task on a question or a risk when research would answer it or reduce it.
-   c. Never put a suggested_task on a promise the client made. Use follow_up_date there so the agent is reminded.
+   c. Never put a suggested_task on a promise the client made. When the cited lines name a day, use follow_up_date there so the agent is reminded.
    d. Do not suggest work that is already in the list of requested or suggested work above, and do not suggest the same work on two facts. One exception: when this conversation changes a promise the agent made earlier (a new scope, a new property, a new area), put a suggested_task for the updated work on the new fact even though the old work is in the list, so the new promise is never left without work.
-   e. Write title and description in the agent's own voice as an instruction to the assistant ("Pull three comparable sales near 14 Maple St from the last four months", "Find out whether..."), never "the agent" in the third person. The description says what to include and where the facts came from. Do not repeat a date that will already have passed.
+   e. Write title and description in the agent's own voice as an instruction to the assistant ("Pull three comparable sales near 14 Maple St from the last four months", "Find out whether..."), never "the agent" in the third person. The description says what to include. Never write a source line such as "Source: call with Dana". Do not repeat a date that will already have passed.
 8. If the event contains nothing relevant, return an empty facts array.
 9. Omit optional fields that do not apply. Do not add commentary outside the JSON.
 10. If something that matters for the deal came up but was left unsettled or never asked (which school, which lender, a deadline, who else decides), record it in "questions", citing the line where it came up.
@@ -364,7 +372,7 @@ export async function extractFacts(input: {
     ? input.priorFacts.map((f) => `${f.id} | ${f.section} | ${f.statement}`).join("\n")
     : "None yet.";
   const user = `Agent: ${input.agentName ?? "not known"}
-Client: ${input.project.client_name} (${input.project.deal_type})
+Client: ${input.project.client_name}${input.project.deal_type === "other" ? "" : ` (${input.project.deal_type})`}
 Area: ${input.project.area ?? "not set"}
 Budget on file: ${input.project.budget ?? "not set"}
 Event: ${input.eventTitle} (${input.eventType}), ${input.occurredAt.slice(0, 10)}
@@ -427,7 +435,7 @@ ${transcript}`;
         allowTask && st && typeof st.title === "string" && st.title.trim()
           ? {
               title: st.title.trim().slice(0, 140),
-              description: String(st.description ?? "").trim().slice(0, 600),
+              description: withoutSource(String(st.description ?? "").trim()).slice(0, 600),
               category: String(st.category ?? "Research").slice(0, 40),
               est_minutes: Number.isFinite(Number(st.est_minutes)) ? Math.max(5, Math.round(Number(st.est_minutes))) : null,
             }
@@ -449,6 +457,15 @@ ${transcript}`;
     speakers,
     settles,
   };
+}
+
+/** A task without the last sentence that says where it came from. The ticket names its conversation already. */
+export function withoutSource(text: string): string {
+  const m = /(?:^|[.!?]["')]?\s+|\n\s*)(Sources?:\s[^\n]*)$/i.exec(text);
+  if (!m) return text;
+  const start = text.length - m[1].length;
+  // Words after it are part of the task, so then nothing is cut.
+  return /[.!?]\s+[A-Z]\w+\s+\w+/.test(m[1]) ? text : text.slice(0, start).trim();
 }
 
 /** The most one conversation may add to a profile. */
@@ -534,7 +551,7 @@ function searchCount(usage: unknown, depth = 0): number {
 /** Asks a model with live web search whether the condition holds right now. */
 export async function checkCondition(condition: string): Promise<WatchResult> {
   const key = process.env.OPENROUTER_API_KEY;
-  if (!key) throw new PipelineError("AI is not configured. Add OPENROUTER_API_KEY in Vercel and redeploy.");
+  if (!key) throw failed("check of a watch", "OPENROUTER_API_KEY is not set", NOT_SET_UP);
   const configured = (process.env.OPENROUTER_WATCH_MODEL ?? process.env.OPENROUTER_MODEL ?? "").split(",").map((m) => m.trim()).filter(Boolean);
   const model = configured[0] ?? DEFAULT_MODELS[0];
   const messages = [
@@ -588,7 +605,7 @@ export async function checkCondition(condition: string): Promise<WatchResult> {
     if (!searched) return { met: false, summary: `Not confirmed by a live search. ${parsed.summary.trim()}`.slice(0, 600), sources: sources.slice(0, 5), model: typeof body?.model === "string" ? body.model : model };
     return { met: parsed.met === true, summary: parsed.summary.trim().slice(0, 600), sources: sources.slice(0, 5), model: typeof body?.model === "string" ? body.model : model };
   }
-  throw new PipelineError(`The check could not run: ${lastError}`);
+  throw failed("check of a watch", lastError, CHECK_FAILED);
 }
 
 /** Drafts the note a user could send their client once a watched condition is met. A VA reviews it before delivery. */
@@ -622,7 +639,9 @@ Rules:
 1. Use only the facts given about this client and deal. A fact marked (unverified) came from AI notes nobody has checked yet: you may use it, and list it in "gaps" as something to confirm. Never invent addresses, prices, listings, names, dates, or numbers.
 2. Where something is needed that you do not have, write a bracketed placeholder in the text, for example [ADD: three comparable sales near Maple St], and list it in "gaps".
 3. Write the deliverable itself, ready to edit: an email or message in the agent's voice, a checklist, a comparison outline, a call script, or a short research brief, whichever the request calls for. For research (sales, listings, rules, numbers), write the finished brief the assistant will hand to the agent: headings and rows for the findings, with [ADD: ...] where the assistant must fill in what they look up. Never write a message asking the agent, the client, or anyone else to gather the information.
-7. Sign messages with the agent's first name given as "agent". Never write [ADD: agent name].
+7. Sign messages with the agent's first name given as "agent". Never write [ADD: agent name]. Research carries no signature.
+9. Unless the draft is an email or a message, its first line is a short title that names the result, not the task, for example "Three recent sales near 1840 S Field Ct". No date, no "Deliver to" line.
+10. The draft holds only what the agent or their client will read. Anything meant for the assistant, such as what to check, how to search, or that something is unverified, goes in "gaps", never in "draft".
 8. "gaps" lists only what this request needs looked up or confirmed. Do not add items from other topics in the deal profile.
 4. Plain text. Short paragraphs. No markdown symbols. Under 350 words.
 5. You may use what the client said about their own household and plans when it explains a requirement, for example a downstairs bedroom for a parent. Never recommend, rank, or rule out a neighborhood, building, or school by who lives there, and never describe an area by race, color, religion, national origin, sex, disability, family status, or age.
@@ -630,7 +649,7 @@ Rules:
 Return only JSON: {"draft": "...", "gaps": ["..."]}`;
 
 /** Drafts a ticket's deliverable from the deal profile. */
-export async function draftDeliverable(input: { title: string; description: string; category: string; clientName: string; dealType: string; area: string | null; budget: string | null; facts: string[]; thread: string[]; instructions?: string | null; agentName?: string | null }): Promise<DraftResult> {
+export async function draftDeliverable(input: { title: string; description: string; category: string; clientName: string; dealType: string | null; area: string | null; budget: string | null; facts: string[]; thread: string[]; instructions?: string | null; agentName?: string | null }): Promise<DraftResult> {
   const raw = (await chatJson([
     { role: "system", content: DRAFT_PROMPT },
     {
@@ -638,7 +657,7 @@ export async function draftDeliverable(input: { title: string; description: stri
       content: JSON.stringify({
         request: { title: input.title, details: input.description, category: input.category },
         agent: input.agentName ?? null,
-        client: { name: input.clientName, deal: input.dealType, area: input.area, budget: input.budget },
+        client: { name: input.clientName, ...(input.dealType ? { deal: input.dealType } : {}), area: input.area, budget: input.budget },
         verified_facts: input.facts.slice(0, 40),
         messages_on_this_ticket: input.thread.slice(-8),
         extra_instructions_from_the_assistant: input.instructions ?? null,
@@ -646,7 +665,7 @@ export async function draftDeliverable(input: { title: string; description: stri
     },
   ])) as { draft?: unknown; gaps?: unknown } | null;
   const body = typeof raw?.draft === "string" ? raw.draft.trim().slice(0, 6000) : "";
-  if (!body) throw new PipelineError("The model did not return a draft.");
+  if (!body) throw failed("draft", "the model did not return a draft", DRAFT_FAILED);
   const gaps = Array.isArray(raw?.gaps) ? raw.gaps.filter((g): g is string => typeof g === "string" && !!g.trim()).map((g) => g.trim().slice(0, 200)).slice(0, 10) : [];
   return { body, gaps, sources: [], model: lastModelUsed };
 }

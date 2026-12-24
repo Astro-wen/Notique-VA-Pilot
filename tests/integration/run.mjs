@@ -14,10 +14,10 @@ import { startStandin } from "./standin.mjs";
 // What components/TaskThread.tsx (Linked) turns into a link.
 const LINKED = /((?:https?:\/\/|www\.)[^\s<>()]+[^\s<>().,;:!?'"])/;
 const NEW_TABLES = ["client_contacts", "mailboxes", "mail_messages", "mail_senders"];
-const NOT_ASSIGNED = "This user is not assigned to you.";
+const NOT_ASSIGNED = "This User is not assigned to you.";
 const STAFF_ONLY = "This action is only available to the VA team.";
-const CHECKED_A_MOMENT_AGO = "Email was checked a moment ago. Try again in a minute.";
-const BEING_CHECKED = "Email is being checked right now.";
+const CHECKED_A_MOMENT_AGO = "Try again in a minute.";
+const BEING_CHECKED = "Email is already being checked.";
 const PRIYA = "Priya Nair (first-harbor-lending.example)";
 const PRIYA_FOOTER_WORDS = "NMLS ID 2209417";
 
