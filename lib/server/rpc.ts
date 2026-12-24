@@ -24,7 +24,7 @@ import { checkinItems, checkinRows } from "./checkin";
 import { contactHandlers, projectContacts } from "./contacts";
 import { citesUser } from "./mail/clean";
 import { mailHandlers } from "./mail/handlers";
-import { correctionIn, correctionLine, sameWork, withCorrection } from "./work";
+import { changeLine, corrected as correctedNote, correctionIn, correctionLine, dayNamed, moveDay, sameWork, withCorrection, withoutCorrection, type Changed } from "./work";
 import { dayOf, localDay, promisedDay, worklistHandlers, type PromiseNote } from "./worklist";
 import { pendingSenderCount, syncAllMailboxes } from "./mail/sync";
 import type {
@@ -292,12 +292,13 @@ function pauseTimerPatch(task: Task): Record<string, unknown> {
 }
 
 /** A User's own wording for a note, while it still stands. due is there only when the User changed the day. */
-interface Correction {
-  statement: string;
-  due?: string | null;
+interface Correction extends Changed {
   by: string;
   at: string;
 }
+
+/** What an audit row keeps of a correction. */
+const kept = (d: any): Changed => ({ statement: d.statement, ...("due" in d ? { due: d.due } : {}), ...(d.day_from ? { day_from: d.day_from } : {}) });
 
 /** The corrections of these notes by their User that still stand, by note. Read from the audit log, which outlives a VA's decision. */
 async function userCorrections(factIds: string[]): Promise<Map<string, Correction>> {
@@ -312,26 +313,57 @@ async function userCorrections(factIds: string[]): Promise<Map<string, Correctio
     seen.add(r.object_id);
     // Taking back a second correction leaves the first one standing.
     const d = r.action === "fact.correct" || (r.action === "fact.answer" && r.detail?.answer === "fix") ? r.detail : r.detail?.standing;
-    if (typeof d?.statement === "string") found.set(r.object_id, { statement: d.statement, ...("due" in d ? { due: d.due } : {}), by: r.actor_id, at: r.at });
+    if (typeof d?.statement === "string") found.set(r.object_id, { ...kept(d), by: r.actor_id, at: r.at });
   }
   return found;
 }
 
+/** The day of an instant on a User's calendar, as YYYY-MM-DD: the day their screens show for it. */
+const userDay = (iso: string, tz: string) => new Date(localDay(new Date(iso), tz) * 86400000).toISOString().slice(0, 10);
+
+type TicketText = { title: string; description: string };
+/** What a correction does to one ticket, kept in the audit log so Undo can put back exactly what was there. */
+interface Carried {
+  id: string;
+  status: string;
+  before: TicketText;
+  after: TicketText;
+}
+
+/** The day a correction moves: from what the note said before to what it says now. Null when it names no two different days. */
+function movedDay(before: { statement: string; follow_up_date: string | null }, now: { statement: string; follow_up_date: string | null }, said: string): { from: string; to: string; said: string } | null {
+  const from = before.follow_up_date ?? dayNamed(before.statement, said);
+  const to = now.follow_up_date === before.follow_up_date && !before.follow_up_date ? dayNamed(now.statement, said) : now.follow_up_date;
+  return from && to && from !== to ? { from, to, said } : null;
+}
+
+/** The task a note asks for, with the new day in place of the old one. */
+function movedTask(task: SuggestedTask | null, day: { from: string; to: string; said: string } | null): SuggestedTask | null {
+  return task && day ? { ...task, title: moveDay(task.title, day.from, day.to, day.said).slice(0, 140), description: moveDay(task.description, day.from, day.to, day.said).slice(0, 600) } : task;
+}
+
 /**
- * Brings a User's correction to every ticket and suggestion opened from the note: as the first line of its text and
- * in its thread. Without a line the correction is taken away again. Answers how many the assistant already has.
+ * What a User's correction does to every open ticket and suggestion made from the note: it becomes the first line of
+ * the text, and the day it moved is changed wherever the ticket names it. Without a line the correction is taken away.
+ * earlier is what the correction being undone had done: a ticket nobody has touched since gets its old text back.
  */
-async function carryCorrection(factId: string, line: string | null, said: string): Promise<number> {
-  const open = q(await db().from("tasks").select("id,status,description").eq("origin_fact_id", factId).in("status", ["received", "in_progress", "waiting", "suggested"])) as { id: string; status: string; description: string }[];
-  let withAssistant = 0;
-  for (const t of open) {
-    const description = withCorrection(t.description, line);
-    if (description === t.description) continue;
-    wrote(await db().from("tasks").update({ description }).eq("id", t.id).select("id"));
+async function planCorrection(factId: string, line: string | null, day: { from: string; to: string; said: string } | null, earlier: Carried[] = []): Promise<Carried[]> {
+  const open = q(await db().from("tasks").select("id,status,title,description").eq("origin_fact_id", factId).in("status", ["received", "in_progress", "waiting", "suggested"])) as (TicketText & { id: string; status: string })[];
+  return open.flatMap(({ id, status, title, description }) => {
+    const was = earlier.find((c) => c.id === id);
+    const move = (text: string) => (day ? moveDay(text, day.from, day.to, day.said) : text);
+    const after = was && was.after.title === title && was.after.description === description ? was.before : { title: move(title).slice(0, 140), description: withCorrection(move(withoutCorrection(description)), line) };
+    return after.title === title && after.description === description ? [] : [{ id, status, before: { title, description }, after }];
+  });
+}
+
+/** Writes that to the tickets and says it in their threads. Answers how many the assistant already has. */
+async function carryCorrection(plan: Carried[], said: string): Promise<number> {
+  for (const t of plan) {
+    wrote(await db().from("tasks").update(t.after.title === t.before.title ? { description: t.after.description } : t.after).eq("id", t.id).select("id"));
     await systemMessage(t.id, said);
-    if (t.status !== "suggested") withAssistant += 1;
   }
-  return withAssistant;
+  return plan.filter((t) => t.status !== "suggested").length;
 }
 
 async function systemMessage(taskId: string, body: string) {
@@ -2200,7 +2232,7 @@ export const handlers: Record<string, Handler> = {
         const userName = corrections.size ? (await nameMap([event.agent_id]))[event.agent_id] : null;
         for (const f of fresh) {
           const c = corrections.get(f.id);
-          const line = c && c.statement === f.statement ? correctionLine(userName, c.statement, c.due) : null;
+          const line = c && c.statement === f.statement ? changeLine(userName, c) : null;
           const ins = await db()
             .from("tasks")
             .insert({
@@ -2307,7 +2339,7 @@ export const handlers: Record<string, Handler> = {
     const fact = q(await db().from("facts").select("*").eq("id", uid(args.fact_id, "Note", NOTE_GONE)).maybeSingle()) as any;
     if (!fact) throw new RpcError(NOTE_GONE, 404);
     await loadProject(p, fact.project_id);
-    const event = q(await db().from("events").select("id,status").eq("id", fact.event_id).maybeSingle()) as { id: string; status: string } | null;
+    const event = q(await db().from("events").select("id,status,occurred_at").eq("id", fact.event_id).maybeSingle()) as { id: string; status: string; occurred_at: string } | null;
     if (event?.status !== "submitted") throw new RpcError(`${await assistantOf(fact, "Your assistant")} is checking this conversation again. Try again later.`, 409);
     const answer = optStr(args.answer, 10) ?? "";
     const now = new Date().toISOString();
@@ -2332,8 +2364,8 @@ export const handlers: Record<string, Handler> = {
       if (Array.isArray(d.dismissed) && d.dismissed.length) await db().from("tasks").update({ status: "suggested" }).in("id", d.dismissed).eq("status", "dismissed");
       if (Array.isArray(d.resolved) && d.resolved.length) await db().from("facts").update({ resolved_at: null }).in("id", d.resolved);
       const standing = d.standing ?? null;
-      const line = standing ? correctionLine(p.name, standing.statement, standing.due) : null;
-      if (d.answer === "fix") await carryCorrection(fact.id, line, line ?? `${p.name.split(" ")[0]} took the correction back.`);
+      const line = standing ? changeLine(p.name, standing) : null;
+      if (d.answer === "fix") await carryCorrection(await planCorrection(fact.id, line, null, d.tickets), line ?? `${p.name.split(" ")[0]} took the correction back.`);
       await audit(p, "fact.answer_undo", "fact", fact.id, { standing });
       return { ok: true };
     }
@@ -2353,8 +2385,11 @@ export const handlers: Record<string, Handler> = {
     const dismissed: string[] = [];
     const created: string[] = [];
     const line = verdict === "edited" ? correctionLine(p.name, statement) : null;
+    const said = userDay(event.occurred_at, p.timezone);
+    const day = line ? movedDay({ statement: fact.statement, follow_up_date: null }, { statement, follow_up_date: null }, said) : null;
+    const tickets = line ? await planCorrection(fact.id, line, day) : [];
     if (verdict !== "declined") {
-      if (line) await carryCorrection(fact.id, line, line);
+      if (line) await carryCorrection(tickets, line);
       if (fact.supersedes_id) {
         const r = wrote(await db().from("facts").update({ resolved_at: now }).eq("id", fact.supersedes_id).is("resolved_at", null).select("id")) as { id: string }[];
         resolved.push(...r.map((x) => x.id));
@@ -2366,15 +2401,16 @@ export const handlers: Record<string, Handler> = {
       if (fact.suggested_task && TASK_SECTIONS.includes(fact.section)) {
         const have = q(await db().from("tasks").select("id").eq("origin_fact_id", fact.id).limit(1)) as any[];
         if (have.length === 0) {
+          const task = movedTask(fact.suggested_task, day) as SuggestedTask;
           const ins = await db()
             .from("tasks")
             .insert({
               project_id: fact.project_id,
               agent_id: p.id,
-              title: fact.suggested_task.title,
-              description: withCorrection(fact.suggested_task.description || (line ? "" : statement), line),
-              category: fact.suggested_task.category || "Research",
-              est_minutes: fact.suggested_task.est_minutes ?? null,
+              title: task.title,
+              description: withCorrection(task.description || (line ? "" : statement), line),
+              category: task.category || "Research",
+              est_minutes: task.est_minutes ?? null,
               status: "suggested",
               origin_fact_id: fact.id,
               origin_event_id: fact.event_id,
@@ -2397,6 +2433,7 @@ export const handlers: Record<string, Handler> = {
       resolved,
       dismissed,
       created,
+      tickets,
     });
     return { ok: true, verdict, suggested_tasks: created.length };
   },
@@ -2404,7 +2441,8 @@ export const handlers: Record<string, Handler> = {
   /**
    * The user corrects a note from a conversation the assistant has not checked yet, mainly a number or a date.
    * The new wording counts as decided by the user. The assistant sees it while checking and can still change it.
-   * follow_up_date (a day, or null for none) can be corrected with it or on its own.
+   * follow_up_date (a day, or null for none) can be corrected with it or on its own. The sentence and the day always
+   * agree afterwards, see corrected() in work.ts, and so do the tickets opened from the note.
    * requests: how many tickets the assistant already has that now carry the correction.
    */
   async correctFact(ctx, args) {
@@ -2413,7 +2451,7 @@ export const handlers: Record<string, Handler> = {
     const fact = q(await db().from("facts").select("*").eq("id", uid(args.fact_id, "Note", NOTE_GONE)).maybeSingle()) as any;
     if (!fact) throw new RpcError(NOTE_GONE, 404);
     await loadProject(p, fact.project_id);
-    const event = q(await db().from("events").select("status").eq("id", fact.event_id).maybeSingle()) as { status: string } | null;
+    const event = q(await db().from("events").select("status,occurred_at").eq("id", fact.event_id).maybeSingle()) as { status: string; occurred_at: string } | null;
     if (!event || !["ready", "in_review"].includes(event.status) || !["pending", "approved", "edited"].includes(fact.verdict) || fact.resolved_at) throw new RpcError(NOTE_CHANGED, 409);
 
     if (args.undo) {
@@ -2424,7 +2462,7 @@ export const handlers: Record<string, Handler> = {
       const back = wrote(
         await db()
           .from("facts")
-          .update({ statement: d.before_statement, verdict: d.before_verdict, verified_by: d.before_verified_by ?? null, verified_at: d.before_verified_at ?? null, ...("before_follow_up_date" in d ? { follow_up_date: d.before_follow_up_date } : {}) })
+          .update({ statement: d.before_statement, verdict: d.before_verdict, verified_by: d.before_verified_by ?? null, verified_at: d.before_verified_at ?? null, ...("before_follow_up_date" in d ? { follow_up_date: d.before_follow_up_date } : {}), ...("before_suggested_task" in d ? { suggested_task: d.before_suggested_task } : {}) })
           .eq("id", fact.id)
           .eq("statement", fact.statement)
           .eq("verified_by", p.id)
@@ -2432,24 +2470,25 @@ export const handlers: Record<string, Handler> = {
       ) as any[];
       if (back.length === 0) throw new RpcError(NOTE_CHANGED, 409);
       const standing = d.standing ?? null;
-      const line = standing ? correctionLine(p.name, standing.statement, standing.due) : null;
-      const requests = await carryCorrection(fact.id, line, line ?? `${p.name.split(" ")[0]} took the correction back.`);
+      const line = standing ? changeLine(p.name, standing) : null;
+      const day = movedDay(fact, { statement: d.before_statement, follow_up_date: "before_follow_up_date" in d ? d.before_follow_up_date : fact.follow_up_date }, userDay(event.occurred_at, p.timezone));
+      const requests = await carryCorrection(await planCorrection(fact.id, line, day, d.tickets), line ?? `${p.name.split(" ")[0]} took the correction back.`);
       await audit(p, "fact.correct_undo", "fact", fact.id, { standing });
       return { ok: true, requests };
     }
 
-    const hasDue = "follow_up_date" in args;
-    // The day can be corrected on its own.
-    const statement = hasDue && args.statement === undefined ? (fact.statement as string) : str(args.statement, "The wording", 400);
-    const due = hasDue ? args.follow_up_date || null : fact.follow_up_date;
-    if (hasDue && due !== null && (typeof due !== "string" || !/^\d{4}-\d{2}-\d{2}$/.test(due) || dayOf(due) === null)) throw new RpcError("Choose a date.");
-    const moved = due !== fact.follow_up_date;
-    if (statement === fact.statement && !moved) return { ok: true, changed: false, requests: 0 };
+    const sent = "follow_up_date" in args ? args.follow_up_date || null : undefined;
+    if (sent && (typeof sent !== "string" || !/^\d{4}-\d{2}-\d{2}$/.test(sent) || dayOf(sent) === null)) throw new RpcError("Choose a date.");
     const earlier = (await userCorrections([fact.id])).get(fact.id);
-    const standing = earlier && earlier.statement === fact.statement ? { statement: fact.statement, ...("due" in earlier ? { due: earlier.due } : {}) } : null;
+    const standing = earlier && earlier.statement === fact.statement ? kept(earlier) : null;
+    const said = userDay(event.occurred_at, p.timezone);
+    // The day can be corrected on its own.
+    const now = correctedNote(fact, { statement: sent !== undefined && args.statement === undefined ? fact.statement : str(args.statement, "The wording", 400), due: sent }, said, standing);
+    if (!now) return { ok: true, changed: false, requests: 0 };
+    const day = movedDay(fact, now, said);
     const saved = await db()
       .from("facts")
-      .update({ statement, follow_up_date: due, verdict: "edited", verified_by: p.id, verified_at: new Date().toISOString() })
+      .update({ statement: now.statement, follow_up_date: now.follow_up_date, ...(day && fact.suggested_task ? { suggested_task: movedTask(fact.suggested_task, day) } : {}), verdict: "edited", verified_by: p.id, verified_at: new Date().toISOString() })
       .eq("id", fact.id)
       .eq("statement", fact.statement)
       .eq("verdict", fact.verdict)
@@ -2457,20 +2496,20 @@ export const handlers: Record<string, Handler> = {
     // Submitted while this was on its way. Reopening is not the User's to do.
     if (saved.error?.message.includes("EVENT_LOCKED")) throw new RpcError(NOTE_CHANGED, 409);
     if ((wrote(saved) as any[]).length === 0) throw new RpcError(NOTE_CHANGED, 409);
-    // Once the User has set the day, every later correction names it too.
-    const day = moved || (standing && "due" in standing) ? { due } : {};
+    const line = changeLine(p.name, now);
+    const tickets = await planCorrection(fact.id, line, day);
     await audit(p, "fact.correct", "fact", fact.id, {
-      statement,
-      ...day,
+      ...kept(now),
       standing,
+      tickets,
+      ...(day && fact.suggested_task ? { before_suggested_task: fact.suggested_task } : {}),
       before_statement: fact.statement,
       before_follow_up_date: fact.follow_up_date ?? null,
       before_verdict: fact.verdict,
       before_verified_by: fact.verified_by ?? null,
       before_verified_at: fact.verified_at ?? null,
     });
-    const line = correctionLine(p.name, statement, "due" in day ? day.due : undefined);
-    return { ok: true, changed: true, requests: await carryCorrection(fact.id, line, line) };
+    return { ok: true, changed: true, requests: await carryCorrection(tickets, line) };
   },
 
   /* ---------- tasks ---------- */
