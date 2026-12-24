@@ -46,6 +46,8 @@ export function TasksView({ nav }: { nav: VaNav }) {
         open={logging}
         onClose={() => setLogging(false)}
         projectId=""
+        agentId={nav.agent.id}
+        tz={tz}
         projects={(projects.data ?? []).filter((p) => !p.archived_at)}
         userName={nav.agent.name}
         onCreated={(t) => {

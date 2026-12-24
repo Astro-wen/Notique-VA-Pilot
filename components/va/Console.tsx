@@ -27,6 +27,8 @@ export interface VaNav {
   agent: AgentSummary;
   go: (view: VaView, params?: Record<string, string | undefined>) => void;
   refreshCounts: () => void;
+  /** Something of another User was opened: the console goes on with that User. */
+  serve: (userId: string) => void;
 }
 
 // In the order of the VA's day: the list, then the three kinds of work, then the places to look things up.
@@ -133,7 +135,12 @@ export function Console() {
     else go("queue", whose);
   }
 
-  const nav: VaNav | null = agent ? { agent, go, refreshCounts } : null;
+  /** What is on screen belongs to this User. Nothing happens when it is the one served already, or not one of this VA's. */
+  function serveOwner(id: string) {
+    if (id !== agentId && agents.some((a) => a.id === id)) serve(id);
+  }
+
+  const nav: VaNav | null = agent ? { agent, go, refreshCounts, serve: serveOwner } : null;
   /** Opens the full list of one User, from a long group on Today. */
   function openList(to: "tasks" | "queue" | "sources", userId: string) {
     if (userId !== agentId) serve(userId);

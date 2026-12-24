@@ -1,8 +1,6 @@
-/* What the VA's screens read out of a text: the sentences behind a note, the day a promise names,
+/* What the VA's screens read out of a text: the sentences behind a note,
    the title for a ticket, and which lines of a first draft are still to fill in. Pure functions. */
 
-const DAY_MS = 86400000;
-const MONTHS = ["jan", "feb", "mar", "apr", "may", "jun", "jul", "aug", "sep", "oct", "nov", "dec"];
 const COMMON = new Set("the and for are was has had his her him she its you our not but can who how why any all may did per about after also been before being both could does each from have here into just more need needs once only other over said some such than that their them then there these they this those want wants were what when where whether which while will with would your".split(" "));
 
 /** The words that carry a text, each cut to its stem, so "listing" and "listings" are one. Numbers count as they are. */
@@ -27,43 +25,38 @@ function sentences(text: string): string[] {
 const SHORT = 160;
 
 /**
- * The sentence or two of a long quote that carry the note: the ones that share the most words with it. A word that
- * is said all over the quote counts for little. Null when the quote is short enough to stand whole.
+ * The sentence of a long quote that carries the note: the one that shares the most words with it. A word that is said
+ * all over the quote counts for little. A second sentence comes along only when the first leaves out much of what the
+ * note says. Null when the quote is short enough to stand whole.
  */
 export function proofOf(quote: string, note: string): string | null {
   const all = sentences(quote);
   if (quote.length <= SHORT || all.length < 3) return null;
   const said = all.map((s) => new Set(stems(s)));
-  const worth = new Map(stems(note).map((w) => [w, 1 / Math.max(1, said.filter((s) => s.has(w)).length)]));
-  const score = (at: number, told: Set<string>) => [...said[at]].reduce((sum, w) => sum + (told.has(w) ? 0 : (worth.get(w) ?? 0)), 0);
-  const best = (told: Set<string>, not: number) => all.reduce<{ at: number; score: number }>((top, _, at) => (at !== not && score(at, told) > top.score ? { at, score: score(at, told) } : top), { at: -1, score: 0 });
-  const one = best(new Set(), -1);
+  // Only words the quote has can be covered by it. How often it has them says how much they tell.
+  const told = stems(note).flatMap((w) => {
+    const times = said.filter((s) => s.has(w)).length;
+    return times ? [{ w, worth: 1 / times }] : [];
+  });
+  const best = (words: typeof told) =>
+    said.reduce(
+      (top, has, at) => {
+        const score = words.reduce((sum, t) => sum + (has.has(t.w) ? t.worth : 0), 0);
+        return score > top.score ? { at, score } : top;
+      },
+      { at: -1, score: 0 },
+    );
+  const one = best(told);
   if (one.at < 0) return null;
-  const two = best(said[one.at], one.at);
-  const picked = (two.at >= 0 && two.score >= 1 ? [one.at, two.at] : [one.at]).sort((a, b) => a - b);
+  const left = told.filter((t) => !said[one.at].has(t.w));
+  const covered = left.length * 3 < told.length;
+  const two = covered ? null : best(left);
+  // A client, a street or a number in common is no proof: every sentence may name them. It takes two other words.
+  const names = new Set(stems((note.trim().replace(/^\S+/, "").match(/\b(?:\p{Lu}[\p{L}'’]*|\d[\d,]*)/gu) ?? []).join(" ")));
+  const second = two && left.filter((t) => !names.has(t.w) && said[two.at]?.has(t.w)).length >= 2 ? two.at : -1;
+  const picked = (second >= 0 ? [one.at, second] : [one.at]).sort((x, y) => x - y);
   const words = picked.map((at) => all[at]).join(picked.length === 2 && picked[1] - picked[0] > 1 ? " ... " : " ");
   return `${picked[0] > 0 ? "... " : ""}${words}${picked[picked.length - 1] < all.length - 1 ? " ..." : ""}`;
-}
-
-/**
- * The day a promise names in full behind "by", "before" or "on", as YYYY-MM-DD: "by tomorrow, Thursday, December 24,
- * at 5 PM". `said` is the day of the conversation and gives the year. Null when it names none, or more than one.
- */
-export function promisedIn(statement: string, said: string): string | null {
-  const names = /\b(?:by|before|on)\s+(?:(?:today|tonight|tomorrow),?\s+)?(?:(?:Mon|Tues|Wednes|Thurs|Fri|Satur|Sun)day,?\s+)?(Jan(?:uary)?|Feb(?:ruary)?|Mar(?:ch)?|Apr(?:il)?|May|June?|July?|Aug(?:ust)?|Sept?(?:ember)?|Oct(?:ober)?|Nov(?:ember)?|Dec(?:ember)?)\.?\s+(\d{1,2})(?:st|nd|rd|th)?\b(?!\s+(?:shoot|closing|showing|tour|inspection|open house|deadline|meeting|appointment))(?:,?\s+(20\d{2})\b)?/g;
-  const from = Date.parse(`${said}T00:00:00Z`);
-  const days = new Set<string>();
-  for (const m of statement.matchAll(names)) {
-    const month = MONTHS.indexOf(m[1].slice(0, 3).toLowerCase());
-    const on = (year: number) => new Date(Date.UTC(year, month, Number(m[2])));
-    let at = on(m[3] ? Number(m[3]) : Number(said.slice(0, 4)));
-    if (!m[3] && at.getTime() < from) at = on(Number(said.slice(0, 4)) + 1);
-    if (at.getUTCMonth() !== month) continue;
-    // Most of a year away it was a day already past, not a promise.
-    if (!m[3] && at.getTime() - from > 300 * DAY_MS) continue;
-    days.add(at.toISOString().slice(0, 10));
-  }
-  return days.size === 1 ? [...days][0] : null;
 }
 
 /** A first title for a ticket from a note: "Morgan will send Ruth a pricing summary by Friday." becomes "Send Ruth a pricing summary". */

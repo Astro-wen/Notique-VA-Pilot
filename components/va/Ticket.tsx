@@ -10,7 +10,7 @@ import { Badge, Button, ErrorNote, Field, Fold, IconButton, Input, Modal, Select
 import type { VaNav } from "./Console";
 import { DraftPanel, type DraftFile } from "./DraftPanel";
 import { commitHeld, useHeld } from "./live";
-import { MinutesField, Swap, byDay, heading, openDue, promisedDay, promisedFor, rowH, rowHSmall, useFlash } from "./ticketBits";
+import { MinutesField, Swap, afterPromise, byDay, heading, openDue, promisedDay, rowH, rowHSmall, useFlash } from "./ticketBits";
 
 /** A timer that has run longer than this was most likely forgotten, so the VA says how long the work took. */
 const LONG_RUN_MS = 4 * 3600 * 1000;
@@ -28,7 +28,35 @@ function etaPresets(tz: string): { label: string; value: string }[] {
   return list.filter((p) => (fromLocalInput(p.value, tz)?.getTime() ?? 0) > Date.now() + 30 * 60 * 1000);
 }
 
-export function NewTicketDialog({ open, onClose, projectId, onCreated, projects, userName }: { open: boolean; onClose: () => void; projectId: string; onCreated: (task: Task) => void; projects?: { id: string; client_name: string }[]; userName?: string }) {
+/* What is typed into a request is kept for this visit until it is sent or cancelled. A chosen screenshot stays only while the page is open. */
+interface KeptRequest {
+  pid: string;
+  title: string;
+  description: string;
+  category: string;
+  via: string;
+  day: string;
+}
+const requestKey = (scope: string) => `notique.request.${scope}`;
+function readRequest(scope: string): KeptRequest | null {
+  try {
+    const kept = JSON.parse(window.sessionStorage.getItem(requestKey(scope)) ?? "null") as Partial<KeptRequest> | null;
+    const of = (key: keyof KeptRequest) => (typeof kept?.[key] === "string" ? (kept[key] as string) : "");
+    return kept ? { pid: of("pid"), title: of("title"), description: of("description"), category: of("category") || "Research", via: of("via"), day: of("day") } : null;
+  } catch {
+    return null;
+  }
+}
+function keepRequest(scope: string, value: KeptRequest | null) {
+  try {
+    if (value) window.sessionStorage.setItem(requestKey(scope), JSON.stringify(value));
+    else window.sessionStorage.removeItem(requestKey(scope));
+  } catch {
+    /* Storage is off. The form works without it. */
+  }
+}
+
+export function NewTicketDialog({ open, onClose, projectId, agentId, tz, onCreated, projects, userName }: { open: boolean; onClose: () => void; projectId: string; agentId: string; tz: string; onCreated: (task: Task) => void; projects?: { id: string; client_name: string }[]; userName?: string }) {
   const toast = useToast();
   const first = userName?.split(" ")[0] ?? "User";
   // Opened from Tickets there is no project yet: the VA picks the client.
@@ -37,31 +65,64 @@ export function NewTicketDialog({ open, onClose, projectId, onCreated, projects,
   const [description, setDescription] = useState("");
   const [category, setCategory] = useState("Research");
   const [via, setVia] = useState("");
+  const [day, setDay] = useState("");
+  const [restored, setRestored] = useState(false);
   const [busy, setBusy] = useState(false);
   const [proof, setProof] = useState<File[]>([]);
   // What is missing shows on the field itself, once Create was pressed.
   const [checked, setChecked] = useState(false);
   const [failed, setFailed] = useState<string | null>(null);
   const proofRef = useRef<HTMLInputElement>(null);
+  const scope = `${agentId}.${projectId}`;
   useEffect(() => {
-    if (open) {
-      setPid(projectId);
-      setProof([]);
-      setTitle("");
-      setDescription("");
-      setCategory("Research");
-      setVia("");
-      setChecked(false);
-      setFailed(null);
-    }
-  }, [open, projectId]);
+    if (!open) return;
+    // Closed by accident: what was typed is there again.
+    const kept = readRequest(scope);
+    setPid(projectId || kept?.pid || "");
+    if (!kept) setProof([]);
+    setTitle(kept?.title ?? "");
+    setDescription(kept?.description ?? "");
+    setCategory(kept?.category ?? "Research");
+    setVia(kept?.via ?? "");
+    setDay(kept?.day ?? "");
+    setRestored(!!kept);
+    setChecked(false);
+    setFailed(null);
+  }, [open, projectId, scope]);
+  // Screenshots belong to the client they were chosen for.
+  useEffect(() => setProof([]), [scope]);
+
+  /** One field changed. The whole form is kept, or forgotten once nothing is typed in it. */
+  function change(part: Partial<KeptRequest>) {
+    const next = { pid, title, description, category, via, day, ...part };
+    setPid(next.pid);
+    setTitle(next.title);
+    setDescription(next.description);
+    setCategory(next.category);
+    setVia(next.via);
+    setDay(next.day);
+    keepRequest(scope, next.title.trim() || next.description.trim() || next.day ? next : null);
+  }
+
+  function clear() {
+    change({ pid: projectId, title: "", description: "", category: "Research", via: "", day: "" });
+    setProof([]);
+    setRestored(false);
+  }
+
+  function cancel() {
+    keepRequest(scope, null);
+    setProof([]);
+    onClose();
+  }
   async function save() {
     setChecked(true);
     if (!pid || !title.trim() || !description.trim() || !via) return;
     setBusy(true);
     setFailed(null);
     try {
-      const task = await rpc<Task>("createTask", { project_id: pid, title, description, category, requested_via: via });
+      const task = await rpc<Task>("createTask", { project_id: pid, title, description, category, requested_via: via, needed_by: day || null });
+      keepRequest(scope, null);
       let lost = 0;
       for (const file of proof) {
         try {
@@ -88,7 +149,7 @@ export function NewTicketDialog({ open, onClose, projectId, onCreated, projects,
       title={`Log a request from ${first}`}
       footer={
         <>
-          <Button onClick={onClose} disabled={busy}>
+          <Button onClick={cancel} disabled={busy}>
             Cancel
           </Button>
           <Button variant="primary" busy={busy} onClick={save}>
@@ -98,9 +159,17 @@ export function NewTicketDialog({ open, onClose, projectId, onCreated, projects,
       }
     >
       <div className="space-y-4">
+        {restored ? (
+          <p className="flex flex-wrap items-baseline gap-x-3 text-[13px] text-ink-2">
+            Restored from earlier.
+            <Button size="sm" variant="link" onClick={clear}>
+              Start over
+            </Button>
+          </p>
+        ) : null}
         {projects ? (
           <Field label="Client" error={checked && !pid ? "Choose the client." : null}>
-            <Select value={pid} onChange={(e) => setPid(e.target.value)}>
+            <Select value={pid} onChange={(e) => change({ pid: e.target.value })}>
               <option value="">Choose a client</option>
               {projects.map((p) => (
                 <option key={p.id} value={p.id}>
@@ -111,21 +180,21 @@ export function NewTicketDialog({ open, onClose, projectId, onCreated, projects,
           </Field>
         ) : null}
         <Field label="Title" error={checked && !title.trim() ? "Add a short title." : null}>
-          <Input value={title} onChange={(e) => setTitle(e.target.value)} maxLength={140} placeholder="Shortlist 3 bed homes near Lincoln Elementary" />
+          <Input value={title} onChange={(e) => change({ title: e.target.value })} maxLength={140} placeholder="Shortlist 3 bed homes near Lincoln Elementary" />
         </Field>
         <Field label={`What ${first} asked for`} error={checked && !description.trim() ? `Write what ${first} asked for.` : null}>
-          <Textarea rows={3} maxLength={2000} value={description} onChange={(e) => setDescription(e.target.value)} />
+          <Textarea rows={3} maxLength={2000} value={description} onChange={(e) => change({ description: e.target.value })} />
         </Field>
         <div className="grid grid-cols-2 gap-3">
           <Field label="Category">
-            <Select value={category} onChange={(e) => setCategory(e.target.value)}>
+            <Select value={category} onChange={(e) => change({ category: e.target.value })}>
               {TASK_CATEGORIES.map((c) => (
                 <option key={c}>{c}</option>
               ))}
             </Select>
           </Field>
           <Field label={`How ${first} asked`} error={checked && !via ? "Choose one." : null}>
-            <Select value={via} onChange={(e) => setVia(e.target.value)}>
+            <Select value={via} onChange={(e) => change({ via: e.target.value })}>
               <option value="" disabled>
                 Choose
               </option>
@@ -135,6 +204,9 @@ export function NewTicketDialog({ open, onClose, projectId, onCreated, projects,
             </Select>
           </Field>
         </div>
+        <Field label="Needed by (optional)">
+          <Input type="date" className="!w-auto tabular-nums" min={toLocalInput(null, tz).slice(0, 10)} max="2099-12-31" value={day} onChange={(e) => change({ day: e.target.value })} />
+        </Field>
         <div>
           <span className="mb-1 block text-[13px] font-medium text-ink-2">Screenshot of the request (optional)</span>
           <input ref={proofRef} type="file" hidden multiple accept="image/*,.pdf" onChange={(e) => setProof([...proof, ...Array.from(e.target.files ?? [])].slice(0, 4))} />
@@ -272,10 +344,12 @@ export function Ticket({ nav, taskId, onChanged }: { nav: VaNav; taskId: string;
   const picked = eta && !(task.eta && toLocalInput(task.eta, tz) === eta) ? fromLocalInput(eta, tz)?.toISOString() ?? null : null;
   const promised = promisedDay(task, tz);
   // The time in the field or the one that is saved, when it is after the day the User promised the client.
-  const shownEta = picked ?? task.eta;
-  const tooLate = shownEta && task.promised && toLocalInput(shownEta, tz).slice(0, 10) > task.promised ? promisedFor(task, tz) : null;
+  const tooLate = afterPromise(task, tz, picked ?? task.eta);
   const state = taskState(task.status, "va", first);
   const client = data.project.client_name;
+  // What the first line of the ticket says is not said again in the history under it.
+  const firstLine = task.description.split("\n")[0].trim();
+  const history = data.messages.filter((m) => m.sender_role !== "system" || m.body.trim() !== firstLine);
   const things = deliverables.some((f) => f.url) ? "items" : "files";
   const origin = task.origin_event_id && task.origin_event_title ? { id: task.origin_event_id, title: task.origin_event_title } : null;
   const asked = task.requested_via && ["text", "email", "call"].includes(task.requested_via) ? `${first} asked ${task.requested_via === "call" ? "on a call" : `by ${CHANNEL_LABEL[task.requested_via].toLowerCase()}`}` : null;
@@ -463,7 +537,7 @@ export function Ticket({ nav, taskId, onChanged }: { nav: VaNav; taskId: string;
                 ) : (
                   "Set this first."
                 )}
-                {tooLate ? <span className="font-medium text-warn">{`. ${byDay(task)} ${tooLate.day}`}</span> : null}
+                {tooLate ? <span className="font-medium text-warn">{`. ${tooLate}`}</span> : null}
               </p>
             </div>
             <div>
@@ -594,7 +668,7 @@ export function Ticket({ nav, taskId, onChanged }: { nav: VaNav; taskId: string;
         <div className="mt-2">
           <TaskThread
             taskId={task.id}
-            messages={data.messages}
+            messages={history}
             viewer="va"
             otherName={first}
             tz={tz}
