@@ -4,6 +4,7 @@ import { Loader2, RefreshCw } from "lucide-react";
 import { rpc } from "@/lib/client/api";
 import type { FileRow, TaskDraft } from "@/lib/types";
 import { Button, Input, Textarea, composing, cx } from "../ui";
+import { commitHeld } from "./live";
 import { Swap, heading, rowH, useFlash } from "./ticketBits";
 
 /* What the VA typed is also kept in this browser until the server has it, so a dropped connection,
@@ -43,11 +44,24 @@ function nameFrom(text: string, ticket: string): string {
   return isTitle ? line : ticket;
 }
 
+/** The same name as the server gives the file. */
+const asFileName = (name: string) => name.replace(/[\\/:*?"<>|]+/g, " ").trim().slice(0, 100);
+
+/** What the ticket can do with the draft from outside this panel. */
+export interface DraftFile {
+  /** The file that holds older words than the draft, by id. Null when the file and the draft agree, or there is no file. */
+  stale: string | null;
+  /** Why the draft could not be saved just now, until the VA types again. */
+  problem: string | null;
+  /** Puts the words of the draft in the file. */
+  update: () => Promise<void>;
+}
+
 /**
  * First draft of the deliverable, written for the VA. The VA edits it here and saves it as a deliverable.
  * The user never sees this panel or its text until the VA delivers.
  */
-export function DraftPanel({ taskId, title, deliverables, next, draft, open, userFirst, onSaved, onChanged }: { taskId: string; title: string; /** The files on the ticket now, by id. */ deliverables: string[]; /** Saving the draft is the next thing to do on this ticket. */ next: boolean; draft: TaskDraft | null; open: boolean; userFirst: string; onSaved: () => void; onChanged: () => void | Promise<void> }) {
+export function DraftPanel({ taskId, title, deliverables, next, draft, open, userFirst, onFile, onSaved, onChanged }: { taskId: string; title: string; /** The files on the ticket now. */ deliverables: { id: string; title: string }[]; /** Saving the draft is the next thing to do on this ticket. */ next: boolean; draft: TaskDraft | null; open: boolean; userFirst: string; /** Told each time the draft and its file part or meet again. */ onFile: (file: DraftFile) => void; onSaved: () => void | Promise<void>; onChanged: () => void | Promise<void> }) {
   const [text, setText] = useState("");
   const textRef = useRef(text);
   textRef.current = text;
@@ -63,8 +77,8 @@ export function DraftPanel({ taskId, title, deliverables, next, draft, open, use
   const [replaced, setReplaced] = useState<string | null>(null);
   // Writing again did not work just now. Said once, under the button, not on every later visit.
   const [rewriteFailed, setRewriteFailed] = useState(false);
-  // The text as it was last saved to Deliverables. Saving the same words twice would make two files.
-  const [delivered, setDelivered] = useState<{ id: string; text: string; seen: boolean } | null>(null);
+  // The file made from this draft that is not sent yet, and the words in it. Null words: not known here, only that the draft has changed since.
+  const [file, setFile] = useState<{ id: string; text: string | null; seen: boolean } | null>(null);
   // Null until the VA names the file. Until then the name follows the draft.
   const [fileName, setFileName] = useState<string | null>(null);
   const pending = useRef<{ taskId: string; body: string } | null>(null);
@@ -106,7 +120,8 @@ export function DraftPanel({ taskId, title, deliverables, next, draft, open, use
       saving.current = true;
       setSaveState("saving");
       try {
-        await rpc("saveDraftText", { task_id: job.taskId, body: job.body });
+        const { saved_file: now } = await rpc<{ saved_file?: TaskDraft["saved_file"] }>("saveDraftText", { task_id: job.taskId, body: job.body });
+        if (now && !now.newer_draft && job.body.trim()) setFile((f) => (f?.id === now.id && f.text === null ? { ...f, text: job.body } : f));
         if (readKept(job.taskId)?.body === job.body) keep(job.taskId, null);
         if (!pending.current) setSaveState("saved");
       } catch {
@@ -159,6 +174,13 @@ export function DraftPanel({ taskId, title, deliverables, next, draft, open, use
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [taskId, stamp]);
 
+  // The server knows which file was made from this draft, also after a reload or in another browser.
+  const savedId = draft?.saved_file?.id;
+  const savedText = draft?.saved_file && !draft.saved_file.newer_draft && draft.body?.trim() ? draft.body : null;
+  useEffect(() => {
+    if (savedId) setFile((f) => ({ id: savedId, text: savedText ?? (f?.id === savedId ? f.text : null), seen: true }));
+  }, [savedId, savedText]);
+
   // While the draft is being written, look again every few seconds.
   const working = draft?.status === "working";
   const changed = useRef(onChanged);
@@ -170,6 +192,20 @@ export function DraftPanel({ taskId, title, deliverables, next, draft, open, use
     const id = window.setInterval(() => changed.current(), 4000);
     return () => window.clearInterval(id);
   }, [working]);
+
+  const onTicket = file ? deliverables.find((d) => d.id === file.id) : undefined;
+  const sameAsSaved = !!file && file.text?.trim() === text.trim() && (!file.seen || !!onTicket);
+  const stale = open && onTicket && text.trim() && !sameAsSaved ? onTicket.id : null;
+  const notSaved = problem?.at === "save" ? problem.message : null;
+  const saveRef = useRef<(quiet: boolean) => Promise<void>>(async () => {});
+  const tell = useRef(onFile);
+  useEffect(() => {
+    tell.current = onFile;
+  });
+  useEffect(() => {
+    tell.current({ stale, problem: notSaved, update: () => saveRef.current(true) });
+  }, [stale, notSaved]);
+  useEffect(() => () => tell.current({ stale: null, problem: null, update: async () => {} }), []);
 
   if (!open) return null;
   const writing = working || busy === "redraft";
@@ -224,36 +260,45 @@ export function DraftPanel({ taskId, title, deliverables, next, draft, open, use
     void flush.current();
   }
 
-  const name = (fileName ?? nameFrom(text, title)).trim() || title;
+  // A file the VA named keeps its name. One that was named after the draft goes on following it.
+  const follows = !onTicket || (!!file?.text && asFileName(nameFrom(file.text, title)) === onTicket.title);
+  const shownName = fileName ?? (onTicket && !follows ? onTicket.title : nameFrom(text, title));
+  const name = shownName.trim() || title;
 
-  async function save() {
+  /** Saves the draft to its file. `quiet` leaves the hand where it is, for a button outside this panel. */
+  async function save(quiet = false): Promise<void> {
+    const fail = (message: string) => setProblem({ at: "save", message });
     setProblem(null);
-    if (!text.trim()) return setProblem({ at: "save", message: "The draft is empty." });
+    if (!text.trim()) return fail("The draft is empty.");
     const notes = openNotes(text);
     if (notes.length) {
       // Take the VA to the first thing still to fill in.
       const area = box.current?.querySelector("textarea");
-      area?.focus();
-      area?.setSelectionRange(notes[0][0], notes[0][1]);
-      return setProblem({ at: "save", message: notes.length === 1 ? "Fill in the [ADD: ...] note first." : `Fill in the ${notes.length} [ADD: ...] notes first.` });
+      if (!quiet) {
+        area?.focus();
+        area?.setSelectionRange(notes[0][0], notes[0][1]);
+      }
+      return fail(notes.length === 1 ? "Fill in the [ADD: ...] note first." : `Fill in the ${notes.length} [ADD: ...] notes first.`);
     }
     setBusy("save");
     try {
       await flush.current();
-      const file = await rpc<FileRow>("saveTextDeliverable", { task_id: taskId, text, name });
-      setDelivered({ id: file.id, text, seen: false });
+      // The file made from this draft was removed a moment ago. It goes first, or the removal would take the new words with it.
+      await commitHeld("file:");
+      const saved = await rpc<FileRow>("saveTextDeliverable", { task_id: taskId, text, name });
+      setFile({ id: saved.id, text, seen: false });
       flash("save");
-      onSaved();
+      await onSaved();
     } catch (err) {
-      setProblem({ at: "save", message: (err as Error).message });
+      fail((err as Error).message);
     } finally {
       setBusy(null);
     }
   }
 
+  saveRef.current = save;
   // Once the saved file is gone from the ticket, the same words can be saved again.
-  if (delivered && !delivered.seen && deliverables.includes(delivered.id)) setDelivered({ ...delivered, seen: true });
-  const sameAsSaved = delivered !== null && delivered.text === text && (!delivered.seen || deliverables.includes(delivered.id));
+  if (file && !file.seen && onTicket) setFile({ ...file, seen: true });
 
   return (
     <div>
@@ -359,10 +404,10 @@ export function DraftPanel({ taskId, title, deliverables, next, draft, open, use
                 <label htmlFor={`file-name-${taskId}`} className="shrink-0 text-[13px] text-ink-2">
                   File name
                 </label>
-                <Input id={`file-name-${taskId}`} className={cx(rowH, "min-w-0 flex-1 xl:max-w-80")} maxLength={100} value={fileName ?? nameFrom(text, title)} disabled={sameAsSaved} onChange={(e) => setFileName(e.target.value)} />
+                <Input id={`file-name-${taskId}`} className={cx(rowH, "min-w-0 flex-1 xl:max-w-80")} maxLength={100} value={shownName} disabled={sameAsSaved} onChange={(e) => setFileName(e.target.value)} />
               </div>
-              <Button className={cx(rowH, "shrink-0")} variant={next ? "primary" : "outline"} busy={busy === "save"} disabled={sameAsSaved} onClick={save}>
-                <Swap a="Save to deliverables" b="Saved to deliverables" second={flashed === "save" || sameAsSaved} />
+              <Button className={cx(rowH, "shrink-0")} variant={next ? "primary" : "outline"} busy={busy === "save"} disabled={sameAsSaved} onClick={() => void save()}>
+                <Swap a={stale ? "Update file" : "Save to deliverables"} b="Saved to deliverables" second={(flashed === "save" && !stale) || sameAsSaved} />
               </Button>
             </div>
           ) : null}

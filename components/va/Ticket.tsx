@@ -8,7 +8,7 @@ import { AddFile, FileItem, fileTitle } from "../FileList";
 import { TaskThread, Linked } from "../TaskThread";
 import { Badge, Button, ErrorNote, Field, Fold, IconButton, Input, Modal, Select, Spinner, Textarea, cx, useLoad, useNow, useToast } from "../ui";
 import type { VaNav } from "./Console";
-import { DraftPanel } from "./DraftPanel";
+import { DraftPanel, type DraftFile } from "./DraftPanel";
 import { commitHeld, useHeld } from "./live";
 import { MinutesField, Swap, heading, openDue, promisedDay, rowH, rowHSmall, useFlash } from "./ticketBits";
 
@@ -189,6 +189,8 @@ export function Ticket({ nav, taskId, onChanged }: { nav: VaNav; taskId: string;
   const [typedMinutes, setTypedMinutes] = useState<string | null>(null);
   // The question about a timer left running, or the correction on a closed ticket.
   const [askTime, setAskTime] = useState(false);
+  // The file that holds older words than the draft it was made from, and the way to bring it up to date.
+  const [draftFile, setDraftFile] = useState<DraftFile | null>(null);
   const { hidden } = useHeld();
   const toast = useToast();
   const [assignVia, setAssignVia] = useState("text");
@@ -260,6 +262,7 @@ export function Ticket({ nav, taskId, onChanged }: { nav: VaNav; taskId: string;
   const listed = data.files.filter((f) => f.kind === "deliverable");
   // A file that was removed is not part of the delivery, also while its Undo is still on offer.
   const deliverables = listed.filter((f) => !hidden.includes(`file:${f.id}`));
+  const stale = deliverables.find((f) => f.id === draftFile?.stale) ?? null;
   // Files that were there when the ticket opened do not move. One saved or uploaded since then folds in.
   if (!known.current) known.current = new Set(listed.map((f) => f.id));
   // The badge beside it already says whom a waiting ticket waits on.
@@ -286,6 +289,14 @@ export function Ticket({ nav, taskId, onChanged }: { nav: VaNav; taskId: string;
     if (!longRun) return void run("timer", "taskTimer", { action: "pause" });
     setTypedMinutes(null);
     setAskTime(true);
+  }
+
+  async function updateFile() {
+    if (busy !== null) return;
+    setBusy("file");
+    setFail(null);
+    await draftFile?.update();
+    setBusy(null);
   }
 
   async function deliver() {
@@ -542,7 +553,7 @@ export function Ticket({ nav, taskId, onChanged }: { nav: VaNav; taskId: string;
 
       {data.draft !== undefined ? (
         <div data-tour="ticket-draft">
-          <DraftPanel key={task.id} taskId={task.id} title={task.title} deliverables={deliverables.map((f) => f.id)} next={task.status !== "received" && deliverables.length === 0} draft={data.draft ?? null} open={open} userFirst={first} onSaved={() => reload(true)} onChanged={() => reload(true)} />
+          <DraftPanel key={task.id} taskId={task.id} title={task.title} deliverables={deliverables.map((f) => ({ id: f.id, title: fileTitle(f) }))} next={task.status !== "received" && deliverables.length === 0} draft={data.draft ?? null} open={open} userFirst={first} onFile={setDraftFile} onSaved={() => reload(true)} onChanged={() => reload(true)} />
         </div>
       ) : null}
 
@@ -594,11 +605,16 @@ export function Ticket({ nav, taskId, onChanged }: { nav: VaNav; taskId: string;
       </div>
 
       {open ? (
-        <div className="sticky bottom-0 -mx-4 flex items-center justify-between gap-3 border-t border-line bg-white px-4 py-3">
-          <span className="min-w-0 truncate text-[13px] tabular-nums text-ink-3">
-            {task.status === "received" ? "Set an ETA to start." : deliverables.length === 0 ? (task.status === "waiting" ? `Waiting on ${first}'s answer.` : "Nothing to deliver yet.") : deliverables.length === 1 ? `Ready for ${first}: ${fileTitle(deliverables[0])}` : `${deliverables.length} ${things} ready for ${first}.`}
+        <div className="sticky bottom-0 -mx-4 flex flex-wrap items-center justify-end gap-3 border-t border-line bg-white px-4 py-3">
+          <span className={cx("min-w-0 flex-1 basis-40 text-[13px] tabular-nums", stale ? "text-warn" : "truncate text-ink-3")} aria-live="polite">
+            {stale && draftFile?.problem ? <span className="text-bad">{draftFile.problem}</span> : stale ? (deliverables.length === 1 ? "The draft is newer than the file." : `The draft is newer than ${fileTitle(stale)}.`) : task.status === "received" ? "Set an ETA to start." : deliverables.length === 0 ? (task.status === "waiting" ? `Waiting on ${first}'s answer.` : "Nothing to deliver yet.") : deliverables.length === 1 ? `Ready for ${first}: ${fileTitle(deliverables[0])}` : `${deliverables.length} ${things} ready for ${first}.`}
           </span>
-          <Button data-tour="ticket-deliver" variant={deliverables.length ? "primary" : "outline"} icon={<Send className="h-4 w-4" />} disabled={task.status === "received" || deliverables.length === 0} onClick={() => {
+          {stale ? (
+            <Button variant="primary" busy={busy === "file"} onClick={() => void updateFile()}>
+              Update file
+            </Button>
+          ) : null}
+          <Button data-tour="ticket-deliver" variant={deliverables.length && !stale ? "primary" : "outline"} icon={<Send className="h-4 w-4" />} disabled={task.status === "received" || deliverables.length === 0} onClick={() => {
               setTypedMinutes(null);
               setAskTime(false);
               setFail(null);
@@ -612,7 +628,7 @@ export function Ticket({ nav, taskId, onChanged }: { nav: VaNav; taskId: string;
       <Modal
         open={confirm !== null}
         onClose={() => {
-          if (busy !== "deliver" && busy !== "cancel") setConfirm(null);
+          if (busy !== "deliver" && busy !== "cancel" && busy !== "file") setConfirm(null);
         }}
         title={confirm === "deliver" ? `Deliver to ${nav.agent.name}` : confirm === "delivered" ? `Delivered to ${nav.agent.name}` : "Cancel this ticket?"}
         footer={
@@ -622,12 +638,12 @@ export function Ticket({ nav, taskId, onChanged }: { nav: VaNav; taskId: string;
                 Not yet
               </Button>
               <Button
-                variant="primary"
+                variant={stale ? "outline" : "primary"}
                 icon={<Send className="h-4 w-4" />}
                 busy={busy === "deliver"}
                 onClick={() => void deliver()}
               >
-                Deliver {deliverables.length === 1 ? "" : `${deliverables.length} ${things} `}to {first}
+                {stale ? "Deliver the older text" : `Deliver ${deliverables.length === 1 ? "" : `${deliverables.length} ${things} `}to ${first}`}
               </Button>
             </>
           ) : confirm === "delivered" ? (
@@ -677,12 +693,27 @@ export function Ticket({ nav, taskId, onChanged }: { nav: VaNav; taskId: string;
                 <FileLine key={f.id} file={f} />
               ))}
             </ul>
+            {stale ? (
+              <div className="flex flex-wrap items-center justify-between gap-x-3 gap-y-2 rounded-lg bg-warn-soft px-3 py-2">
+                <span className="min-w-0 flex-1 basis-48 text-ink">
+                  {deliverables.length === 1 ? "The draft is newer than this file." : `The draft is newer than ${fileTitle(stale)}.`}
+                </span>
+                <Button size="sm" variant="primary" busy={busy === "file"} onClick={() => void updateFile()}>
+                  Update file
+                </Button>
+                {draftFile?.problem ? (
+                  <p role="alert" className="w-full text-[13px] text-bad">
+                    {draftFile.problem}
+                  </p>
+                ) : null}
+              </div>
+            ) : null}
             <div>
               {/* Time is how the pilot measures the work, so a forgotten timer is worth one question. */}
               <label htmlFor={`${etaId}-min`} className="mb-1 block text-[13px] font-medium text-ink">
                 {longRun || (logged < 60 * 1000 && !minutesChanged) ? timeQuestion : "Time logged"}
               </label>
-              <MinutesField id={`${etaId}-min`} value={typedMinutes === null && minutesText === "0" ? "" : minutesText} onChange={setTypedMinutes} onEnter={() => busy === null && void deliver()} />
+              <MinutesField id={`${etaId}-min`} value={typedMinutes === null && minutesText === "0" ? "" : minutesText} onChange={setTypedMinutes} onEnter={() => busy === null && !stale && void deliver()} />
             </div>
             <Failed fail={fail} keys={["deliver"]} />
           </div>
