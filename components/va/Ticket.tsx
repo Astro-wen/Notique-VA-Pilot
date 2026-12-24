@@ -5,6 +5,7 @@ import { rpc, uploadFile } from "@/lib/client/api";
 import { CHANNEL_LABEL, FEEDBACK_LABEL, clock, dateOnly, dateTime, fromLocalInput, inSentence, minutes, remaining, taskNo, taskState, toLocalInput, tzAbbr } from "@/lib/client/format";
 import { TASK_CATEGORIES, type FileRow, type Task, type TaskDetail } from "@/lib/types";
 import { AddFile, FileItem, fileTitle } from "../FileList";
+import { Amounts } from "../Amounts";
 import { TaskThread, Linked } from "../TaskThread";
 import { Badge, Button, ErrorNote, Field, Fold, IconButton, Input, Modal, Select, Spinner, Textarea, cx, useLoad, useNow, useToast } from "../ui";
 import type { VaNav } from "./Console";
@@ -273,6 +274,34 @@ export function Ticket({ nav, taskId, onChanged }: { nav: VaNav; taskId: string;
   const tz = nav.agent.timezone;
   const first = nav.agent.name.split(" ")[0];
 
+  // What the User wrote that nobody had seen when this ticket was opened, or since. It stays on top until it is answered or the ticket is left.
+  const [unread, setUnread] = useState<string[]>([]);
+  const arrived = useRef(false);
+  const messages = data?.messages;
+  const changedRef = useRef(onChanged);
+  useEffect(() => {
+    changedRef.current = onChanged;
+  });
+  useEffect(() => {
+    const fresh = messages?.filter((m) => m.is_new).map((m) => m.id) ?? [];
+    if (messages && !arrived.current) window.setTimeout(() => (arrived.current = true), 0);
+    if (!messages || !fresh.length || document.visibilityState !== "visible") return;
+    setUnread((now) => (fresh.every((id) => now.includes(id)) ? now : [...now, ...fresh.filter((id) => !now.includes(id))]));
+    // It is on the screen now, so the lists need not say it any more. When this fails they go on saying it, and the next look tries again.
+    rpc("sawMessages", { task_id: taskId, message_id: messages[messages.length - 1].id }).then(
+      () => changedRef.current(),
+      () => {},
+    );
+  }, [messages, taskId]);
+  // Opened from a message on Today: the thread comes into view.
+  const toThread = useRef(typeof window !== "undefined" && new URLSearchParams(window.location.search).get("at") === "thread");
+  const loaded = !!task;
+  useEffect(() => {
+    if (!loaded || !toThread.current) return;
+    toThread.current = false;
+    document.querySelector('[data-tour="ticket-thread"]')?.scrollIntoView({ block: "center", behavior: "auto" });
+  }, [loaded]);
+
   const etaDirty = useRef(false);
   useEffect(() => {
     etaDirty.current = false;
@@ -351,9 +380,18 @@ export function Ticket({ nav, taskId, onChanged }: { nav: VaNav; taskId: string;
   const firstLine = task.description.split("\n")[0].trim();
   const history = data.messages.filter((m) => m.sender_role !== "system" || m.body.trim() !== firstLine);
   const changed = task.changed_since ?? [];
+  const answeredAt = Math.max(0, ...data.messages.filter((m) => m.sender_role === "va").map((m) => Date.parse(m.created_at)));
+  const wrote = data.messages.filter((m) => (m.is_new || unread.includes(m.id)) && Date.parse(m.created_at) > answeredAt);
   const things = deliverables.some((f) => f.url) ? "items" : "files";
   const origin = task.origin_event_id && task.origin_event_title ? { id: task.origin_event_id, title: task.origin_event_title } : null;
   const asked = task.requested_via && ["text", "email", "call"].includes(task.requested_via) ? `${first} asked ${task.requested_via === "call" ? "on a call" : `by ${CHANNEL_LABEL[task.requested_via].toLowerCase()}`}` : null;
+
+  /** The hand goes to the message box, with the thread in view. */
+  function reply() {
+    const box = document.querySelector<HTMLTextAreaElement>('[data-tour="ticket-thread"] textarea');
+    box?.focus({ preventScroll: true });
+    box?.scrollIntoView({ block: "center", behavior: window.matchMedia("(prefers-reduced-motion: reduce)").matches ? "auto" : "smooth" });
+  }
 
   async function saveMinutes() {
     if (minutesText === "" || busy !== null) return;
@@ -426,16 +464,18 @@ export function Ticket({ nav, taskId, onChanged }: { nav: VaNav; taskId: string;
           <span className="font-mono text-xs tabular-nums text-ink-3">{taskNo(task.number)}</span>
           <Badge tone={state.tone}>{state.label}</Badge>
           {/* A promised day with no ETA is said beside Set ETA instead. */}
-          {task.eta && (due.group === "overdue" || due.group === "today") ? <Badge tone={due.tone === "bad" && task.status !== "waiting" ? "bad" : "warn"}>{due.group === "today" && etaLeft ? `${due.text}, ${etaLeft.text}` : due.text}</Badge> : null}
+          {task.eta && (due.group === "overdue" || due.group === "today") ? <Badge tone={due.tone === "bad" && task.status !== "waiting" ? "bad" : "warn"}>{afterPromise(task, tz) && due.tone !== "bad" ? afterPromise(task, tz) : due.group === "today" && etaLeft ? `${due.text}, ${etaLeft.text}` : due.text}</Badge> : null}
           {open || task.status === "suggested" ? (
             <Button size="sm" variant="ghost" className="ml-auto" onClick={() => setConfirm("cancel")}>
               Cancel ticket
             </Button>
           ) : null}
         </div>
-        <h2 className="mt-2 break-words text-lg font-semibold [overflow-wrap:anywhere]">{task.title}</h2>
+        <h2 className="mt-2 break-words text-lg font-semibold [overflow-wrap:anywhere]">
+          <Amounts text={task.title} changes={changed} />
+        </h2>
         <p className="mt-1 whitespace-pre-wrap break-words text-sm text-ink-2 [overflow-wrap:anywhere]">
-          <Linked text={task.description} />
+          <Amounts text={task.description} changes={changed} />
         </p>
         {origin || asked || task.requested_via === "watch" ? (
           <p className="mt-1.5 text-[13px] text-ink-3">
@@ -463,6 +503,28 @@ export function Ticket({ nav, taskId, onChanged }: { nav: VaNav; taskId: string;
         ) : null}
         <Failed fail={fail} keys={["ticket"]} className="mt-2" />
       </div>
+
+      <Fold open={wrote.length > 0} enter={arrived.current}>
+        <div className="flex flex-wrap items-center justify-between gap-x-4 gap-y-2 rounded-lg bg-warn-soft px-3 py-2.5">
+          <div className="min-w-0 flex-1 basis-60 space-y-2">
+            {wrote.map((m) => (
+              <div key={m.id}>
+                <h3 className="text-[13px] font-semibold text-ink">
+                  {first} wrote <span className="font-normal tabular-nums text-ink-2">{inSentence(dateTime(m.created_at, tz))}</span>
+                </h3>
+                <p className="whitespace-pre-wrap text-sm text-ink [overflow-wrap:anywhere]">
+                  <Linked text={m.body} />
+                </p>
+              </div>
+            ))}
+          </div>
+          {task.status !== "cancelled" ? (
+            <Button size="sm" onClick={reply}>
+              Reply
+            </Button>
+          ) : null}
+        </div>
+      </Fold>
 
       {task.status === "suggested" ? (
         <div className="border-y border-line py-4">

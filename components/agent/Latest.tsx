@@ -1,8 +1,8 @@
 "use client";
 import { useEffect, useRef, useState } from "react";
 import { BadgeCheck } from "lucide-react";
-import { byWhen, dateOnly, inSentence, isPast, plainDate, toLocalInput } from "@/lib/client/format";
-import { figureParts, hasFigures, namesDay, rewordedSince, withoutRepeats } from "@/lib/client/figures";
+import { byWhen, dateOnly, dayName, inSentence, isPast, oldDay, plainDate, toLocalInput } from "@/lib/client/format";
+import { hasFigures, namesDay, partsWithOld, rewordedSince, saysAgain, withoutRepeats } from "@/lib/client/figures";
 import type { EventRow, Fact } from "@/lib/types";
 import { Button, Card, Fold } from "../ui";
 import { FixNote, type Correction, type Fixes } from "./FixNote";
@@ -37,6 +37,7 @@ export function Latest({
   verifiedBy,
   tz,
   fixes,
+  changes,
   onCorrect,
 }: {
   event: EventRow;
@@ -46,6 +47,8 @@ export function Latest({
   verifiedBy?: string | null;
   tz: string;
   fixes: Fixes;
+  /** The line of the request of a promise that says what changed, by note. */
+  changes?: Map<string, string | null>;
   /**
    * Saves the correction, or with null takes the last one back, and resolves once the page shows it.
    * `requests` is how many open requests carry the correction too. Throws with a sentence for the person.
@@ -136,7 +139,9 @@ export function Latest({
         <div>
           <h3 className="mt-4 text-[13px] font-semibold">Numbers and dates</h3>
           <ul className="mt-0.5 divide-y divide-line">
-            {shown.map((f) => (
+            {shown.map((f) => {
+              const old = oldDay(f, changes?.get(f.id), tz);
+              return (
               <li key={f.id} className="py-2.5">
                 {fixes.open === f.id && onCorrect ? (
                   <FixNote
@@ -156,8 +161,12 @@ export function Latest({
                   <>
                     <div className="flex items-start gap-3">
                       <p className="min-w-0 flex-1 text-sm text-ink-2">
-                        {figureParts(f.statement).map((part, i) =>
-                          part.figure ? (
+                        {partsWithOld(f.statement, old).map((part, i) =>
+                          part.old ? (
+                            <s key={i} className="text-ink-3">
+                              {part.text}
+                            </s>
+                          ) : part.figure ? (
                             <strong key={i} className="font-semibold tabular-nums text-ink">
                               {part.text}
                             </strong>
@@ -184,8 +193,10 @@ export function Latest({
                         </Button>
                       ) : null}
                     </div>
-                    {f.change_type === "changed" && f.changed_from ? <p className="mt-0.5 text-[13px] tabular-nums text-warn">Changed from {f.changed_from}</p> : null}
-                    {f.follow_up_date && (f.confirmed_by_user || !namesDay(f.statement, f.follow_up_date, said)) ? <p className="mt-0.5 text-[13px] tabular-nums text-ink-2">Due {plainDate(f.follow_up_date)}</p> : null}
+                    {f.change_type === "changed" && f.changed_from && !saysAgain(f) ? <p className="mt-0.5 text-[13px] tabular-nums text-warn">Changed from {f.changed_from}</p> : null}
+                    {old ? (
+                      <p className="mt-0.5 text-[13px] tabular-nums text-ink">Now due {dayName(f.follow_up_date!)}</p>
+                    ) : f.follow_up_date && (f.confirmed_by_user || !namesDay(f.statement, f.follow_up_date, said)) ? <p className="mt-0.5 text-[13px] tabular-nums text-ink-2">Due {plainDate(f.follow_up_date)}</p> : null}
                     {/* Arrives softly when the correction was made just now. One that was already there is simply there. */}
                     <Fold open={!!f.confirmed_by_user} enter={recent.includes(f.id)}>
                       <p className="flex items-center gap-1.5 pt-1 text-[13px] text-ok" role={recent.includes(f.id) ? "status" : undefined}>
@@ -206,7 +217,8 @@ export function Latest({
                   </>
                 )}
               </li>
-            ))}
+              );
+            })}
           </ul>
           {shown.length < rows.length ? (
             <Button variant="link" size="sm" className="mt-1" onClick={() => setAll(true)}>

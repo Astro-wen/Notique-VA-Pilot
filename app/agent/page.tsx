@@ -4,7 +4,7 @@ import Link from "next/link";
 import { useRouter, useSearchParams } from "next/navigation";
 import { ChevronRight, Plus } from "lucide-react";
 import { rpc } from "@/lib/client/api";
-import { agoWords, byWhen, dueOrder, expected, isPast } from "@/lib/client/format";
+import { agoWords, byWhen, changedSinceWords, dueOrder, expected, isPast } from "@/lib/client/format";
 import type { Project, ProjectListItem, TaskDetail } from "@/lib/types";
 import { AddEventDialog } from "@/components/AddEventDialog";
 import { Authed, useSession } from "@/components/Session";
@@ -179,8 +179,10 @@ function AgentApp() {
       <main className="mx-auto max-w-2xl px-4 py-5 pb-16">
         {projectId ? (
           <AgentProject
+            key={projectId}
             projectId={projectId}
             openRequest={params.get("request")}
+            suggestions={params.get("show") === "suggestions"}
             onBack={() => {
               router.push("/agent");
               reload(true);
@@ -206,9 +208,13 @@ function AgentApp() {
                 <Fold as="div" open={!!waiting.length || doubts.live} onGone={doubts.sweep}>
                   <Card className="mt-3 overflow-hidden" data-tour="home-waiting">
                     <ul className="divide-y divide-line">
-                      {waiting.map((p) => (
+                      {waiting.map((p) => {
+                        const ideas = p.suggested ? count(p.suggested, "suggested follow-up", "suggested follow-ups") : "";
+                        const others = !!(p.needs_answer || p.to_confirm || p.to_review);
+                        const toIdeas = () => router.push(`/agent?project=${p.id}&show=suggestions`);
+                        return (
                         <li key={p.id}>
-                          <button className={row} onClick={() => router.push(`/agent?project=${p.id}`)}>
+                          <button className={cx(row, others && ideas && "!pb-1.5")} onClick={() => (others ? router.push(`/agent?project=${p.id}`) : toIdeas())}>
                             <span className="min-w-0 flex-1">
                               <span className="block truncate text-[15px] font-semibold">{p.client_name}</span>
                               {/* The question is what the assistant is held up by, so it reads a step stronger than the rest. */}
@@ -216,7 +222,7 @@ function AgentApp() {
                               {[
                                 p.to_confirm ? `${count(p.to_confirm, "note", "notes")} to confirm` : "",
                                 p.to_review ? `${count(p.to_review, "finished request", "finished requests")} to review` : "",
-                                p.suggested ? count(p.suggested, "suggested follow-up", "suggested follow-ups") : "",
+                                others ? "" : ideas,
                               ]
                                 .filter(Boolean)
                                 .map((line) => (
@@ -227,8 +233,16 @@ function AgentApp() {
                             </span>
                             <ChevronRight className="h-4 w-4 shrink-0 text-ink-3" aria-hidden />
                           </button>
+                          {/* Suggestions stand in another place than the rest, so beside other things they have a tap of their own. */}
+                          {others && ideas ? (
+                            <button className={cx(row, "min-h-11 !pb-3 !pt-1.5 text-sm tabular-nums text-ink-2")} onClick={toIdeas}>
+                              <span className="min-w-0 flex-1">{ideas}</span>
+                              <ChevronRight className="h-4 w-4 shrink-0 text-ink-3" aria-hidden />
+                            </button>
+                          ) : null}
                         </li>
-                      ))}
+                        );
+                      })}
                       <StillNeeded answered={doubts} vaName={whom} className="px-4" onOpen={(d) => router.push(`/agent?project=${d.project_id}&request=${d.id}`)} onChanged={() => reload(true)} />
                     </ul>
                   </Card>
@@ -268,6 +282,7 @@ function AgentApp() {
                                     "not started yet"
                                   )}
                                 </span>
+                                {t.changed_count ? <span className="mt-0.5 block text-[13px] text-ink-2">{changedSinceWords(t)}</span> : null}
                               </span>
                               <ChevronRight className="h-4 w-4 shrink-0 text-ink-3" aria-hidden />
                             </button>

@@ -1,6 +1,6 @@
 import test from "node:test";
 import assert from "node:assert/strict";
-import { afterSwitch, dayLine, notesIn, openGaps, openListLabel, proofOf, quotesFor, summaryIsOlder, tickedRows, titleFrom } from "@/components/va/words";
+import { afterSwitch, dayLine, isCarried, missedDay, notesIn, openGaps, openListLabel, proofOf, quotesFor, relativeDay, settlesAfter, summaryIsOlder, tickedRows, titleFrom, workName } from "@/components/va/words";
 
 const PRUITT =
   "Linda called me last night after dinner. She has a new client, Joan Pruitt, who wants a condo in Edmonds, two bedrooms and no stairs, up to $520,000. Joan can go out on Saturday, January 2. Linda wants me to make a list of four condos and send it to her by Monday. She also asked me to find out if the Harbor Pointe building allows small dogs.";
@@ -104,4 +104,102 @@ test("N6, N7: another User keeps the place, and a link that leaves Today says wh
   assert.equal(afterSwitch("event", false), "queue");
   assert.equal(afterSwitch("checkin", false), "checkin");
   assert.equal(openListLabel("tasks", "Morgan"), "Open Morgan's tickets");
+});
+
+/* The conversation of Bettina Rowe, as Ivy checked it. */
+const KIDS = { speaker: "Bettina", quote: "It is, I just got the kids down. So we talked it over and we do want to sell the house on Teller Street before we buy." };
+const DOG = { speaker: "Bettina", quote: "Biscuit can go to my sister's, but she needs a day's notice. So no same day showings please." };
+const PRICE = { speaker: "Bettina", quote: "Tom says five sixty. I'd be happy at five forty five if it goes fast. We wouldn't go under five thirty." };
+const WRITING = { speaker: "Bettina", quote: "Yes please, Tom needs it in writing. Oh, and don't mention the sale to my neighbor Carla, she's a talker." };
+const ROWE = { own: ["Morgan Bailey", "Bettina Rowe (ivy)"], lines: [KIDS, PRICE, DOG, WRITING].map((q) => ({ speaker: q.speaker, text: q.quote })) };
+
+test("I7: the person note about a dog is clear only with the line that names the dog", () => {
+  const statement = "Bettina Rowe: seller of 6420 Teller Street; has young kids and a dog named Biscuit.";
+  assert.equal(isCarried({ statement, evidence: [KIDS] }, ROWE), false);
+  // The line was there and the screen left it out.
+  assert.deepEqual(quotesFor([KIDS, DOG], statement), [KIDS, DOG]);
+  assert.equal(isCarried({ statement, evidence: [KIDS, DOG] }, ROWE), true);
+  // As it was written, the note also names Tom, and no line under it does.
+  assert.equal(isCarried({ statement: statement.replace(";", " with Tom;"), evidence: [KIDS, DOG] }, ROWE), false);
+});
+
+test("I7: the line that says Tom needs it in writing stands under the note about Tom", () => {
+  const statement = "Tom: co-seller who sets the asking price with Bettina and needs the prep checklist in writing.";
+  assert.deepEqual(quotesFor([PRICE, WRITING], statement), [PRICE, WRITING]);
+  assert.equal(isCarried({ statement, evidence: [PRICE, WRITING] }, ROWE), true);
+  assert.equal(isCarried({ statement, evidence: [KIDS] }, ROWE), false);
+  // "five sixty" is not $560,000 on the page, so the VA decides.
+  assert.equal(isCarried({ statement: "Tom says the list price should be $560,000.", evidence: [PRICE] }, ROWE), false);
+});
+
+test("I7: a tour at 10 AM is clear only with the lines that say 10", () => {
+  const statement = "Morgan will tour homes with Marcus on Saturday, January 9 at 10 AM.";
+  const day = { speaker: "Morgan", quote: "Ok. Let's do a tour the Saturday after you're back. I'll have four or five homes picked for you a couple days before" };
+  const ask = { speaker: "Marcus", quote: "Works. 10ish?" };
+  const yes = { speaker: "Morgan", quote: "10 it is" };
+  const context = { own: ["Morgan Bailey", "Marcus Tran (ivy)"], lines: [day, ask, yes].map((q) => ({ speaker: q.speaker, text: q.quote })) };
+  assert.equal(isCarried({ statement, evidence: [day] }, context), false);
+  assert.deepEqual(quotesFor([day, ask, yes], statement), [day, ask, yes]);
+  assert.equal(isCarried({ statement, evidence: [day, ask, yes] }, context), true);
+  assert.equal(isCarried({ statement, evidence: [{ speaker: "Marcus", quote: "Saturday, January 10. Works at 10 pm" }] }, context), false);
+});
+
+test("I7: amounts, times, names and places against a quote", () => {
+  const context = { own: ["Morgan Bailey", "Hollis Grant"], lines: [{ speaker: "Hollis", text: "My sister Elena saw the Zuni house." }] };
+  const clear = (statement: string, quote: string, speaker = "Hollis") => isCarried({ statement, evidence: [{ speaker, quote }] }, context);
+  assert.equal(clear("The budget is $560,000.", "we can do 560k"), true);
+  assert.equal(clear("The budget is $560,000.", "up to 560,000 dollars."), true);
+  assert.equal(clear("The budget is $1,200,000.", "about 1.2 million"), true);
+  assert.equal(clear("The budget is $560,000.", "we can do 540k"), false);
+  assert.equal(clear("The inspection is at 4 PM.", "come after four"), true);
+  assert.equal(clear("The inspection is at 4 PM.", "there are 4 windows to look at"), false);
+  assert.equal(clear("The open house starts at noon.", "at 12 pm then"), true);
+  assert.equal(clear("Elena will see the condo.", "she will see the condo"), false);
+  assert.equal(clear("Elena will see the condo.", "I will see the condo", "Elena"), true);
+  // A place and the first word of a sentence are no names. The client needs no quote.
+  assert.equal(clear("Hollis wants the Zuni house on Quitman Street in Denver.", "I want that house"), true);
+  assert.equal(clear("Parking for two cars is a must.", "we need two spots for the cars"), true);
+});
+
+test("I3: a note that still says tomorrow is not clear", () => {
+  const quote = "I'll email her this morning. Her name is Paulette";
+  const context = { own: ["Morgan Bailey", "Marcus Tran"], lines: [{ speaker: "Morgan", text: quote }] };
+  assert.equal(isCarried({ statement: "Morgan will email Paulette, the listing agent, this morning.", evidence: [{ speaker: "Morgan", quote }] }, context), false);
+  assert.equal(isCarried({ statement: "Morgan will email Paulette, the listing agent.", evidence: [{ speaker: "Morgan", quote }] }, context), true);
+  assert.equal(relativeDay("Morgan will send recent sales by Monday, December 28 and a prep text tomorrow."), "tomorrow");
+  for (const words of ["tonight", "Today", "this afternoon", "this evening", "yesterday", "next week", "this weekend", "next weekend"]) assert.equal(relativeDay(`She calls ${words}.`), words);
+  assert.equal(relativeDay("She calls on Monday, December 28."), null);
+});
+
+test("I9: the finished work is named for what it is", () => {
+  const names: [string, string][] = [
+    ["Draft the pre-photo prep checklist text for Bettina", "Pre-photo prep checklist text for Bettina"],
+    ["Prepare the listing agreement review sheet for 6420 Teller Street", "Listing agreement review sheet for 6420 Teller Street"],
+    ["Look up the HOA fee", "HOA fee"],
+    ["Send Caleb four homes in Arvada", "Four homes in Arvada"],
+    ["Photo captions", "Photo captions"],
+    // Without the verb these would say something else.
+    ["Find out whether the garage needs a permit", "Find out whether the garage needs a permit"],
+    ["Compare the investor offer with a market listing", "Compare the investor offer with a market listing"],
+    ["Check the seller disclosure is complete", "Check the seller disclosure is complete"],
+    ["Ask the lender for the closing disclosure", "Ask the lender for the closing disclosure"],
+  ];
+  for (const [title, name] of names) assert.equal(workName(title), name);
+});
+
+test("I5: a ticket promised for today with an ETA of tomorrow goes by today", () => {
+  const net = { status: "in_progress" as const, promised: "2026-12-24", eta: "2026-12-26T00:00:00Z" };
+  assert.equal(missedDay(net, "America/Denver"), "2026-12-24");
+  // 5 PM today in Denver is after midnight in UTC, and in time.
+  assert.equal(missedDay({ ...net, eta: "2026-12-25T00:00:00Z" }, "America/Denver"), null);
+  assert.equal(missedDay({ ...net, status: "delivered" }, "America/Denver"), null);
+  assert.equal(missedDay({ ...net, eta: null }, "America/Denver"), null);
+});
+
+test("P5: declining the newer promise unticks the earlier one, and what the VA ticks stands", () => {
+  assert.deepEqual(settlesAfter(["comps", "roof"], ["comps", "roof"], ["roof"]), ["roof"]);
+  // Taken back: ticked again.
+  assert.deepEqual(settlesAfter(["roof"], ["roof"], ["roof", "comps"]), ["roof", "comps"]);
+  // Ticked by hand while the answer was on its way.
+  assert.deepEqual(settlesAfter(["comps", "dogs"], ["comps"], []), ["dogs"]);
 });

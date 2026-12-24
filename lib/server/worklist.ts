@@ -1,10 +1,12 @@
-import type { EarlyWork, Profile, WorkGroup, WorkGroupKey, WorkItem, WorkTone, Worklist, VerifyBy } from "@/lib/types";
+import type { EarlyWork, NewMessage, Profile, WorkGroup, WorkGroupKey, WorkItem, WorkTone, Worklist, VerifyBy } from "@/lib/types";
 import type { KitHandler, ServerKit } from "./kit";
 import { checkinItems, checkinRows } from "./checkin";
 import { clockTime, localParts, zonedInstant } from "./mail/dates";
 import { doubtsOn } from "./doubt";
 import { daysSet, ticketDay } from "./needed";
 import { logDetail } from "./log";
+import type { ChangeTask } from "./changes";
+import { asNew, newMessagesOn } from "./unread";
 import { db } from "./supabase";
 import { spanWords } from "@/lib/client/format";
 
@@ -21,7 +23,7 @@ export const DORMANT_DAYS = 60;
 export const GROUP_CAP = 30;
 /** That screen. The other groups are listed nowhere else, so they are sent whole. */
 const FULL_LIST: Partial<Record<WorkGroupKey, "tasks" | "queue" | "sources">> = { tickets: "tasks", conversations: "queue", failed: "queue", escalated: "queue", senders: "sources" };
-const GROUPS: WorkGroupKey[] = ["tickets", "conversations", "failed", "checkins", "dates", "quiet", "senders", "escalated"];
+const GROUPS: WorkGroupKey[] = ["messages", "tickets", "conversations", "failed", "checkins", "dates", "quiet", "senders", "escalated"];
 
 const DAY_MS = 86400000;
 const OPEN_TICKET = ["received", "in_progress", "waiting"];
@@ -56,6 +58,10 @@ export interface TicketIn {
   is_request?: boolean;
   /** The later conversation after which it may no longer be needed. */
   maybe_dropped?: string | null;
+  /** What the User wrote on it that no VA has seen yet. A delivered ticket is given only when it has this. */
+  new_message?: NewMessage | null;
+  /** How many changes the ticket lists. */
+  changed_count?: number;
 }
 
 export interface ConversationIn {
@@ -277,8 +283,8 @@ export interface Placed {
  * and after that day the ticket is overdue by whole days. With neither it still needs an ETA, so it is listed however new it is.
  * Waiting on the user: listed only once its due day is today or past, after the tickets the VA can work on.
  * An ETA after today and within SOON_DAYS is coming up. A later one is not on the list.
- * An ETA after the promised day misses the promise. The row stays where the ETA puts it and names the promised day, and
- * a later ETA is on the list too, as long as that day has gone by or is near.
+ * An ETA after the promised day misses the promise. The row goes by the promised day then, which comes first: it is due
+ * on that day and overdue after it, whatever the ETA says. It names both.
  * Wherever a waiting ticket is listed, the row says who it waits on.
  */
 export function placeTicket(t: TicketIn, now: Date, tz: string, userFirst: string): Placed | null {
@@ -291,13 +297,15 @@ export function placeTicket(t: TicketIn, now: Date, tz: string, userFirst: strin
     const day = localDay(eta, tz);
     const due = dueText(eta, now, tz);
     const wanted = dayOf(t.promised);
-    const missed = wanted !== null && day > wanted ? { tone: "late" as const, when: `${t.is_request ? "Needed by" : "Promised for"} ${dayWords(wanted, today)}` } : {};
+    const first = wanted !== null && wanted < day ? wanted : null;
+    const missed = first !== null ? { tone: "late" as const, when: `${t.is_request ? "Needed by" : "Promised for"} ${dayWords(first, today)}` } : {};
     const row = { at: eta.getTime(), ...due, ...(waiting ? { reason: `${due.reason}, waiting on ${userFirst}`, tone: "waiting" as const } : {}), ...missed };
-    if (day > today) {
-      const shown = wanted !== null && day > wanted ? wanted : day;
-      return shown - today <= SOON_DAYS ? { group: "dates", rank: 0, day: shown, ...row } : null;
-    }
+    const shown = first ?? day;
+    if (shown > today) return shown - today <= SOON_DAYS ? { group: "dates", rank: 0, day: shown, ...row } : null;
+    // The promised day runs to its end, as below.
+    if (first !== null) row.at = startOf(first + 1, tz);
     if (waiting) return { group: "tickets", rank: 3, ...row };
+    if (first !== null) return first < today ? { group: "tickets", rank: 0, late: today - first, ...row } : { group: "tickets", rank: 1, ...row };
     return due.tone === "late" ? { group: "tickets", rank: 0, late: daysLate(eta, now, tz), ...row } : { group: "tickets", rank: 1, ...row };
   }
 
@@ -327,6 +335,14 @@ export function placeTicket(t: TicketIn, now: Date, tz: string, userFirst: strin
   };
 }
 
+/** A ticket the User wrote on, until a VA has seen it. The newest message first. The ticket keeps its own row as well. */
+export function placeMessage(m: NewMessage, now: Date, tz: string): Placed {
+  const at = new Date(m.at);
+  const [day, today] = [localDay(at, tz), localDay(now, tz)];
+  const words = dayWords(day, today);
+  return { group: "messages", rank: 0, at: -at.getTime(), reason: m.count > 1 ? `${m.count} new messages` : "New message", tone: "today", when: `${words[0].toUpperCase()}${words.slice(1)}, ${timeText(at, tz)}` };
+}
+
 /**
  * The first work in a conversation that is due before the day the conversation has to be verified by, or null.
  * A day from before the conversation was added is an old story and not work.
@@ -341,6 +357,11 @@ export function earlyWork(e: Pick<ConversationIn, "due_at" | "created_at">, work
   return { ...first, text: `Has a ${first.what} for ${day === today + 1 ? "tomorrow" : dayWords(day, today)}` };
 }
 
+/** Whether the check itself is due within two hours, or late. These come before everything that is only due some time today. */
+export function pressing(e: Pick<ConversationIn, "due_at">, now: Date): boolean {
+  return !!e.due_at && new Date(e.due_at).getTime() - now.getTime() < 2 * 3600 * 1000;
+}
+
 /** Where a conversation to verify stands in its list: by its due time, or by the start of the day of the work inside it when that comes first. */
 export function verifyBy(e: Pick<ConversationIn, "due_at" | "early">, tz: string): number {
   const due = e.due_at ? new Date(e.due_at).getTime() : NaN;
@@ -351,14 +372,14 @@ export function verifyBy(e: Pick<ConversationIn, "due_at" | "early">, tz: string
 
 /**
  * The one day a conversation has to be verified by, for the Queue, Today and the top of the conversation. The day of
- * the work inside it when that comes before its own check, with the reason beside it. A check that is late already
- * says so itself. Null when nothing gives a day.
+ * the work inside it when that comes before its own check, with the reason beside it. A check that is late already, or
+ * due within two hours, says so itself. Null when nothing gives a day.
  */
 export function checkBy(e: Pick<ConversationIn, "due_at" | "early">, now: Date, tz: string): VerifyBy | null {
   const due = e.due_at ? new Date(e.due_at) : null;
   const known = due && !Number.isNaN(due.getTime()) ? due : null;
   const today = localDay(now, tz);
-  if (e.early && !(known && known.getTime() <= now.getTime())) {
+  if (e.early && !pressing(e, now)) {
     const day = dayOf(e.early.day) as number;
     return { day: e.early.day, at: null, text: day === today ? "Verify today" : `Verify by ${dayText(day, today)}`, reason: e.early.text, tone: day < today ? "late" : day === today ? "today" : "plain" };
   }
@@ -373,10 +394,12 @@ function startOf(day: number, tz: string): number {
   return zonedInstant(at.getUTCFullYear(), at.getUTCMonth() + 1, at.getUTCDate(), 0, 0, tz).getTime();
 }
 
-/** The order of the conversations to verify, on Today, in the Queue and in "4 of 5" alike. */
-export function byVerify(tz: string) {
+/** The order of the conversations to verify, on Today, in the Queue and in "4 of 5" alike: due within two hours first, by that time. */
+export function byVerify(tz: string, now: Date) {
   return (a: Pick<ConversationIn, "id" | "due_at" | "early" | "created_at">, b: typeof a) => {
-    const [x, y] = [verifyBy(a, tz), verifyBy(b, tz)];
+    const [one, two] = [pressing(a, now), pressing(b, now)];
+    if (one !== two) return one ? -1 : 1;
+    const [x, y] = one ? [a, b].map((e) => new Date(e.due_at as string).getTime()) : [verifyBy(a, tz), verifyBy(b, tz)];
     return (x === y ? 0 : x - y) || a.created_at.localeCompare(b.created_at) || a.id.localeCompare(b.id);
   };
 }
@@ -390,12 +413,12 @@ export function dueCounts(events: Pick<ConversationIn, "due_at" | "early">[], no
   const at = now.getTime();
   const due = (e: (typeof events)[number]) => (e.due_at ? new Date(e.due_at).getTime() : Infinity);
   const ahead = events.filter((e) => !(due(e) < at));
-  return { overdue: events.length - ahead.length, dueSoon: ahead.filter((e) => due(e) - at < 2 * 3600 * 1000).length, dueToday: ahead.filter((e) => verifyBy(e, tz) < at + DAY_MS).length };
+  return { overdue: events.length - ahead.length, dueSoon: ahead.filter((e) => pressing(e, now)).length, dueToday: ahead.filter((e) => verifyBy(e, tz) < at + DAY_MS).length };
 }
 
 /**
  * Where a conversation goes. It is to verify while it is ready or in review. Every one of those is listed,
- * by due time, overdue first. One that holds work due before that comes up on the day of that work and says so.
+ * by due time, overdue first and then what is due within two hours. One that holds work due before that comes up on the day of that work and says so.
  * One that could not be prepared has a group of its own. It opens the queue, where it can be tried again.
  * An escalated one is not the VA's move, so it has the last group and says who it waits on.
  * One that is still being prepared is left out.
@@ -406,7 +429,7 @@ export function placeConversation(e: ConversationIn, now: Date, tz: string): Pla
     const known = due && !Number.isNaN(due.getTime()) ? due : null;
     const by = checkBy(e, now, tz);
     if (by?.reason) return { group: "conversations", rank: 0, at: verifyBy(e, tz), reason: by.reason, tone: by.tone, when: by.text };
-    if (known) return { group: "conversations", rank: 0, at: verifyBy(e, tz), ...dueText(known, now, tz) };
+    if (known) return { group: "conversations", rank: pressing(e, now) ? -1 : 0, at: pressing(e, now) ? known.getTime() : verifyBy(e, tz), ...dueText(known, now, tz) };
     return { group: "conversations", rank: 1, at: new Date(e.created_at).getTime(), reason: "Ready to verify", tone: "plain", when: null };
   }
   if (e.status === "failed") {
@@ -515,7 +538,7 @@ export function buildWorklist(input: WorklistInput, now: Date): Worklist {
   const users = new Map(input.users.map((u) => [u.id, u]));
   const clients = new Map(input.clients.map((c) => [c.id, c]));
   const tzOf = (userId: string) => users.get(userId)?.timezone ?? "America/Los_Angeles";
-  const rows: Record<WorkGroupKey, Ranked[]> = { tickets: [], conversations: [], failed: [], checkins: [], dates: [], quiet: [], senders: [], escalated: [] };
+  const rows: Record<WorkGroupKey, Ranked[]> = { messages: [], tickets: [], conversations: [], failed: [], checkins: [], dates: [], quiet: [], senders: [], escalated: [] };
   const whose = (userId: string, projectId: string | null) => ({
     user_id: userId,
     user_name: users.get(userId)?.name ?? "",
@@ -528,7 +551,9 @@ export function buildWorklist(input: WorklistInput, now: Date): Worklist {
     const user = users.get(t.agent_id);
     if (!user) continue;
     const placed = placeTicket(t, now, user.timezone, user.name.split(" ")[0] || "the User");
-    if (placed) add(placed, { key: `ticket:${t.id}`, kind: "ticket", ...whose(t.agent_id, t.project_id), title: t.title, maybe_dropped: t.maybe_dropped ?? null, open: { to: "ticket", project_id: t.project_id, task_id: t.id } }, { number: t.number });
+    const row = { kind: "ticket" as const, ...whose(t.agent_id, t.project_id), title: t.title, maybe_dropped: t.maybe_dropped ?? null, new_message: t.new_message ?? null, changed_count: t.changed_count ?? 0, open: { to: "ticket" as const, project_id: t.project_id, task_id: t.id } };
+    if (placed) add(placed, { key: `ticket:${t.id}`, ...row }, { number: t.number });
+    if (t.new_message) add(placeMessage(t.new_message, now, user.timezone), { key: `message:${t.id}`, ...row }, { number: t.number });
   }
 
   for (const e of input.conversations) {
@@ -643,7 +668,7 @@ export async function datedWork(agentIds: string[]): Promise<Map<string, DatedWo
 
 type Res = { data: unknown; error: { message: string } | null };
 
-export function worklistHandlers(kit: ServerKit): Record<string, KitHandler> {
+export function worklistHandlers(kit: ServerKit, changesOn: (tasks: ChangeTask[]) => Promise<Map<string, unknown[]>>): Record<string, KitHandler> {
   function rows<T>(res: Res): T[] {
     if (res.error) {
       logDetail("worklist", res.error);
@@ -682,9 +707,9 @@ export function worklistHandlers(kit: ServerKit): Record<string, KitHandler> {
       const ymd = (day: number) => new Date(day * DAY_MS).toISOString().slice(0, 10);
       const monthFilter = monthsBetween(firstDay, lastDay).map((m) => `statement.ilike.*${m}*`).join(",");
 
-      const [clientRes, ticketRes, ticketActivityRes, conversationRes, conversationActivityRes, messageRes, noteRes, watchRes, senderRes, asked, checkedRes, dated] = await Promise.all([
+      const [clientRes, ticketRes, ticketActivityRes, conversationRes, conversationActivityRes, messageRes, noteRes, watchRes, senderRes, asked, checkedRes, dated, writtenRes] = await Promise.all([
         db().from("projects").select("id,agent_id,client_name,created_at,archived_at").in("agent_id", ids).order("created_at", { ascending: false }).limit(ROWS),
-        db().from("tasks").select("id,number,project_id,agent_id,title,status,eta,created_at,assigned_at,note:facts(section,tag,verdict,follow_up_date)").in("agent_id", ids).in("status", OPEN_TICKET).order("created_at", { ascending: true }).limit(ROWS),
+        db().from("tasks").select("id,number,project_id,agent_id,title,description,status,eta,created_at,assigned_at,delivered_at,note:facts(section,tag,verdict,follow_up_date)").in("agent_id", ids).in("status", OPEN_TICKET).order("created_at", { ascending: true }).limit(ROWS),
         db().from("tasks").select("project_id,created_at,assigned_at,delivered_at").in("agent_id", ids).or(`created_at.gte.${since},assigned_at.gte.${since},delivered_at.gte.${since}`).order("created_at", { ascending: false }).limit(ROWS),
         db().from("events").select("id,project_id,agent_id,title,status,due_at,created_at").in("agent_id", ids).in("status", UNFINISHED).order("due_at", { ascending: true }).limit(ROWS),
         db().from("events").select("project_id,occurred_at").in("agent_id", ids).gte("occurred_at", since).order("occurred_at", { ascending: false }).limit(ROWS),
@@ -709,18 +734,27 @@ export function worklistHandlers(kit: ServerKit): Record<string, KitHandler> {
         // Every check-in is on record, newest first. One is all that counts, and a day's worth reaches every user.
         db().from("audit_log").select("object_id,at").eq("action", "checkin.sent").in("object_id", ids).order("at", { ascending: false }).limit(ROWS),
         datedWork(ids),
+        // Tickets their User has written on, also delivered ones. Which messages are new is worked out below.
+        db().from("task_messages").select("task_id,tasks!inner(id,number,project_id,agent_id,title,description,status,eta,created_at,assigned_at,delivered_at)").in("tasks.agent_id", ids).in("tasks.status", [...OPEN_TICKET, "delivered"]).eq("sender_role", "agent").not("sender_id", "is", null).order("created_at", { ascending: false }).limit(ROWS),
       ]);
 
       const clients = rows<ClientIn>(clientRes);
-      const ticketRows = rows<Omit<TicketIn, "promised" | "is_request"> & { note: TicketNote | TicketNote[] | null }>(ticketRes);
-      const set = await daysSet(ticketRows.map((t) => t.id), (error) => {
-        logDetail("worklist days", error);
+      const ticketRows = rows<Omit<TicketIn, "promised" | "is_request"> & { description: string; delivered_at: string | null; note: TicketNote | TicketNote[] | null }>(ticketRes);
+      const failed = (error: unknown) => {
+        logDetail("worklist tickets", error);
         return new kit.RpcError("The list did not load. Try again.", 500);
-      });
+      };
+      type Written = Omit<TicketIn, "promised"> & { description: string; delivered_at: string | null };
+      const written = new Map(rows<{ task_id: string; tasks: Written | Written[] }>(writtenRes).map((m) => [m.task_id, Array.isArray(m.tasks) ? m.tasks[0] : m.tasks]));
+      const [set, unread] = await Promise.all([daysSet(ticketRows.map((t) => t.id), failed), newMessagesOn([...written.keys()], p.id, failed)]);
+      // A delivered ticket is on the list only for a message the User wrote since.
+      const answered = [...written.values()].filter((t) => t.status === "delivered" && unread.has(t.id));
+      const changes = await changesOn([...ticketRows, ...answered]);
       const tickets = ticketRows.map(({ note, ...t }): TicketIn => {
         const { day, request } = ticketDay(Array.isArray(note) ? note[0] : note, set.get(t.id));
-        return { ...t, promised: day, is_request: request };
+        return { ...t, promised: day, is_request: request, new_message: asNew(unread.get(t.id)), changed_count: changes.get(t.id)?.length ?? 0 };
       });
+      const delivered = answered.map((t): TicketIn => ({ ...t, promised: null, new_message: asNew(unread.get(t.id)), changed_count: changes.get(t.id)?.length ?? 0 }));
       const doubts = await doubtsOn(tickets.map((t) => t.id));
       for (const t of tickets) t.maybe_dropped = doubts.get(t.id) ?? null;
       const zone = new Map(users.map((u) => [u.id, u.timezone]));
@@ -767,7 +801,7 @@ export function worklistHandlers(kit: ServerKit): Record<string, KitHandler> {
       const checked = rows<{ object_id: string; at: string }>(checkedRes);
       const checkins = users.map((u) => ({ user_id: u.id, count: checkinItems(asked, u.id, now, u.timezone).length, last_at: checked.find((c) => c.object_id === u.id)?.at ?? null }));
 
-      return buildWorklist({ users, clients, tickets, conversations, notes, watched: rows<{ project_id: string }>(watchRes).map((w) => w.project_id), lastActivity, activityComplete, senders, checkins }, now);
+      return buildWorklist({ users, clients, tickets: [...tickets, ...delivered], conversations, notes, watched: rows<{ project_id: string }>(watchRes).map((w) => w.project_id), lastActivity, activityComplete, senders, checkins }, now);
     },
   };
 }

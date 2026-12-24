@@ -481,6 +481,49 @@ test("a ticket says what changed for the client since it was opened, and its wor
   assert.deepEqual((await user("getTask", { task_id: cleaners.id })).task.changed_since, []);
 });
 
+test("CS: every list says how many changes a request has, the same as the request lists", async () => {
+  const first = await add(user, "First meeting", "text_upload", [{ section: "budget", statement: "The list price is $489,000." }, COMPS, CLEANERS]);
+  const [comps, cleaners] = tables.tasks;
+  const counts = async () => {
+    const lists = [(await user("listProjects", {}) as unknown as Row[])[0].with_assistant, (await user("getProject", { project_id: PROJECT })).tasks, (await va("getProject", { project_id: PROJECT })).tasks, await va("vaTasks", { agent_id: USER.id })] as Row[][];
+    return lists.map((list) => [comps, cleaners].map((t) => list.find((x) => x.id === t.id)?.changed_count));
+  };
+  assert.deepEqual(await counts(), Array(4).fill([0, 0]));
+  await user("correctFact", { fact_id: factOf(first).id, statement: "The list price is $479,000." });
+  assert.deepEqual(await counts(), Array(4).fill([1, 0]));
+  const [change] = (await user("getTask", { task_id: comps.id })).task.changed_since;
+  assert.deepEqual([change.checked, change.by_user], [false, true]);
+});
+
+test("I1: a message of the User is new in every list of the VA until the ticket is opened, and the User never sees that", async () => {
+  await add(user, "First meeting", "text_upload", [COMPS, CLEANERS]);
+  const [comps, cleaners] = tables.tasks;
+  const words = "I need this today by 3 please.";
+  const lists = async () => {
+    const all = [await va("vaTasks", { agent_id: USER.id }), (await va("getProject", { project_id: PROJECT })).tasks] as Row[][];
+    return all.map((list) => [comps, cleaners].map((t) => list.find((x) => x.id === t.id)?.new_message?.text ?? null));
+  };
+  assert.deepEqual(await lists(), Array(2).fill([null, null]));
+  const { id } = await user("sendTaskMessage", { task_id: comps.id, body: words });
+  assert.deepEqual(await lists(), Array(2).fill([words, null]));
+  const open = async () => (await va("getTask", { task_id: comps.id })).messages.filter((m: Row) => m.is_new).map((m: Row) => m.body);
+  // Reading the ticket alone changes nothing. The screen says when it was shown.
+  assert.deepEqual([await open(), await open()], [[words], [words]]);
+  const hers = await user("getTask", { task_id: comps.id });
+  assert.ok(!("new_message" in hers.task) && hers.messages.every((m: Row) => !("is_new" in m)));
+  assert.ok((await user("getProject", { project_id: PROJECT })).tasks.every((t: Row) => !("new_message" in t)));
+  await assert.rejects(user("sawMessages", { task_id: comps.id, message_id: id }), { status: 403 });
+  // A second message arrives while the first is on the screen.
+  await user("sendTaskMessage", { task_id: comps.id, body: "Or 4 at the latest." });
+  await va("sawMessages", { task_id: comps.id, message_id: id });
+  assert.deepEqual(await open(), ["Or 4 at the latest."]);
+  // Writing on it counts as well, and seen twice is written once.
+  await va("sendTaskMessage", { task_id: comps.id, body: "You will have it by 3." });
+  assert.deepEqual([await open(), await lists()], [[], Array(2).fill([null, null])]);
+  await va("sawMessages", { task_id: comps.id, message_id: id });
+  assert.equal(tables.audit_log.filter((a) => a.action === "task.seen").length, 1);
+});
+
 /* ---------- Still needed ---------- */
 
 test("the User says that she still needs it, once, and every list drops the doubt", async () => {
