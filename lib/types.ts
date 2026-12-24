@@ -284,7 +284,7 @@ export interface Task {
   day_kind?: DayWord | null;
   /** For "for" only: the time as the sentence writes it, "10 AM". */
   day_time?: string | null;
-  /** VA lists and getTask: what the User wrote on it that no VA has seen yet. Null when there is nothing new. Never sent to the User. */
+  /** VA lists and getTask: what the User wrote on it that still waits for a VA. Null when nothing does. Never sent to the User. */
   new_message?: NewMessage | null;
   /** getTask only: what changed for the client since this was opened and before it was delivered, newest first, five at most. */
   changed_since?: ChangedSince[];
@@ -305,7 +305,7 @@ export interface ChangedSince {
   by_user: boolean;
 }
 
-/** Messages by a User that are new for the VA, until a VA opens the ticket (sawMessages) or writes on it. */
+/** Messages by a User that wait until a VA replies, changes the ETA or the day, delivers, or says that no reply is needed (noReplyNeeded). */
 export interface NewMessage {
   /** When the first of them was written. */
   since: string;
@@ -325,7 +325,7 @@ export interface TaskMessage {
   channel: "in_app" | "text" | "email" | "call";
   body: string;
   created_at: string;
-  /** getTask for the VA only: no VA has seen this message of the User yet. */
+  /** getTask for the VA only: this message of the User still waits for a VA. Opening the ticket does not change it. */
   is_new?: boolean;
 }
 
@@ -524,6 +524,8 @@ export interface ProjectListItem extends Project {
   verify_due?: string | null;
   /** Requests where the VA is waiting on the user. */
   needs_answer?: number;
+  /** The first line of what the VA asked, on the request that has waited longest, or null. */
+  question?: { task_id: string; text: string; at: string } | null;
   /** Suggested follow-ups the user has not sent or dismissed. */
   suggested?: number;
   /** Requests the VA is working on, not waiting on the user. */
@@ -591,7 +593,7 @@ export interface WorkItem {
   /** The date behind the reason, in words, in the user's time zone. */
   when: string | null;
   open: WorkTarget;
-  /** Tickets only: what the User wrote on it that no VA has seen yet. The rows of the group messages always have it. */
+  /** Tickets only: what the User wrote on it that still waits for a VA. The rows of the group messages always have it. */
   new_message?: NewMessage | null;
   /** Tickets only: how many changes "Changed since ..." lists for it. */
   changed_count?: number;
