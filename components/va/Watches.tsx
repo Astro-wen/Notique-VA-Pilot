@@ -4,57 +4,74 @@ import { ExternalLink, Radar, RefreshCw } from "lucide-react";
 import { rpc } from "@/lib/client/api";
 import { ago, dateTime } from "@/lib/client/format";
 import type { Watch } from "@/lib/types";
-import { Badge, Button, Card, Empty, Field, Input, Textarea, useToast } from "../ui";
+import { Badge, Button, Card, Empty, Field, Fold, Input, Textarea, useToast } from "../ui";
+import { CopyButton, Swap, heading, useFlash } from "./ticketBits";
 
 const EXAMPLES = ["The average 30 year fixed mortgage rate is at or below 6.25%", "A 4 bedroom home is listed under $950,000 in Irvine 92620", "The Federal Reserve has announced a rate cut"];
 
-/** Conditions Notique checks once a day for this client. A hit opens a ticket with a drafted follow-up. */
-export function Watches({ projectId, watches, tz, onChanged, onOpenTicket }: { projectId: string; watches: Watch[] | null; tz: string; onChanged: () => void; onOpenTicket: (taskId: string) => void }) {
+/** Things outside that a client is waiting on. Each is checked once a day. When one happens, a ticket opens with a drafted follow-up. */
+export function Watches({ projectId, watches, tz, userFirst, onChanged, onOpenTicket }: { projectId: string; watches: Watch[] | null; tz: string; userFirst: string; onChanged: () => void | Promise<void>; onOpenTicket: (taskId: string) => void }) {
   const toast = useToast();
   const [condition, setCondition] = useState("");
   const [note, setNote] = useState("");
   const [busy, setBusy] = useState<string | null>(null);
   const [adding, setAdding] = useState(false);
+  const [short, setShort] = useState(false);
+  const [fail, setFail] = useState<{ id: string; message: string } | null>(null);
+  const [flashed, flash] = useFlash();
+  // A watch started just now folds in. One that was removed folds out before the list is read again.
+  const [added, setAdded] = useState<string[]>([]);
+  const [leaving, setLeaving] = useState<string[]>([]);
 
   if (watches == null) {
     return (
       <Card className="mt-4">
-        <Empty icon={<Radar className="h-5 w-5" />} title="Watches are not set up yet" body="Ask your admin to turn them on. Everything else works without them." />
+        <Empty icon={<Radar className="h-5 w-5" />} title="Watches are not set up yet" body="Ask your admin to turn them on." />
       </Card>
     );
   }
 
   async function add() {
-    if (condition.trim().length < 8) return toast("Describe what to watch for, with a number or a place.", { tone: "error" });
+    if (condition.trim().length < 8) return setShort(true);
     if (adding) return;
     setAdding(true);
+    setFail(null);
     try {
-      await rpc("createWatch", { project_id: projectId, condition, note });
+      const made = await rpc<Watch>("createWatch", { project_id: projectId, condition, note });
+      setAdded((ids) => [...ids, made.id]);
       setCondition("");
       setNote("");
-      onChanged();
-      toast("Watching. It is checked once a day. Press Check now to run it right away.");
+      setShort(false);
+      await onChanged();
     } catch (err) {
-      toast((err as Error).message, { tone: "error" });
+      setFail({ id: "new", message: (err as Error).message });
     } finally {
       setAdding(false);
     }
   }
 
-  async function run(w: Watch, fn: "checkWatch" | "updateWatch", args: Record<string, unknown> = {}) {
-    setBusy(w.id + fn);
+  /** The card itself shows the result: its status, when it was checked and what was found. */
+  async function run(w: Watch, fn: "checkWatch" | "updateWatch", args: Record<string, unknown> = {}): Promise<boolean> {
+    setBusy(w.id + fn + String(args.status ?? ""));
+    setFail(null);
     try {
       const next = await rpc<Watch>(fn, { watch_id: w.id, ...args });
-      onChanged();
-      if (fn === "checkWatch") {
-        if (next.last_result?.error) toast(next.last_result.error, { tone: "error" });
-        else toast(next.status === "met" ? "It is true now. A ticket was opened with a drafted follow-up." : "Checked. Not true yet.");
-      }
+      if (args.status !== "closed") await onChanged();
+      if (fn === "checkWatch" && !next.last_result?.error) flash(w.id);
+      return true;
     } catch (err) {
-      toast((err as Error).message, { tone: "error" });
+      setFail({ id: w.id, message: (err as Error).message });
+      return false;
     } finally {
       setBusy(null);
     }
+  }
+
+  async function remove(w: Watch) {
+    const before = w.status;
+    if (!(await run(w, "updateWatch", { status: "closed" }))) return;
+    setLeaving((ids) => [...ids, w.id]);
+    toast("Watch removed.", { action: { label: "Undo", run: () => void rpc("updateWatch", { watch_id: w.id, status: before }).then(onChanged).catch(() => {}) } });
   }
 
   return (
@@ -62,109 +79,111 @@ export function Watches({ projectId, watches, tz, onChanged, onOpenTicket }: { p
       <div className="space-y-2">
         {watches.length === 0 ? (
           <Card>
-            <Empty icon={<Radar className="h-5 w-5" />} title="Nothing is being watched" body="When a client is waiting on something in the market, such as a lower rate or a new listing, add it here. Notique checks once a day and opens a ticket when it happens." />
+            <Empty icon={<Radar className="h-5 w-5" />} title="Nothing is being watched" body="When a client is waiting on a rate or a listing, add it here. A ticket opens when it happens." />
           </Card>
         ) : null}
         {watches.map((w) => (
-          <Card key={w.id} className="p-4">
-            <div className="flex flex-wrap items-center gap-2">
-              <Badge tone={w.status === "met" ? "ok" : w.status === "paused" ? "neutral" : "accent"}>{w.status === "met" ? "Condition met" : w.status === "paused" ? "Paused" : "Watching"}</Badge>
-              <span className="text-xs text-ink-3">{w.last_checked_at ? `Checked ${ago(w.last_checked_at)}` : "Not checked yet"}</span>
-              {w.met_at ? <span className="text-xs text-ink-3">Met {dateTime(w.met_at, tz)}</span> : null}
-            </div>
-            <p className="mt-1.5 font-medium">{w.condition}</p>
-            {w.note ? <p className="mt-0.5 text-[13px] text-ink-3">{w.note}</p> : null}
-            {w.last_result?.error ? <p className="mt-2 text-[13px] text-bad">Last check failed: {w.last_result.error}</p> : null}
-            {w.last_result?.summary ? <p className="mt-2 rounded-lg bg-page px-3 py-2 text-[13px] text-ink-2">{w.last_result.summary}</p> : null}
-            {w.last_result?.sources?.length ? (
-              <ul className="mt-2 space-y-1">
-                {w.last_result.sources.map((s) => (
-                  <li key={s.url}>
-                    <a href={s.url} target="_blank" rel="noreferrer noopener" className="inline-flex max-w-full items-center gap-1 text-[13px] text-accent hover:underline">
-                      <ExternalLink className="h-3 w-3 shrink-0" />
-                      <span className="truncate">{s.title}</span>
-                    </a>
-                  </li>
-                ))}
-              </ul>
-            ) : null}
-            {w.status === "met" && w.last_result?.draft ? (
-              <div className="mt-3 rounded-lg border border-line px-3 py-2">
-                <div className="flex items-center justify-between gap-2">
-                  <span className="text-xs font-semibold uppercase tracking-wide text-ink-3">Draft for the user to send to their client</span>
-                  <Button
-                    size="sm"
-                    variant="ghost"
-                    onClick={() =>
-                      navigator.clipboard.writeText(w.last_result?.draft ?? "").then(
-                        () => toast("Copied."),
-                        () => toast("Could not copy. Select the text and copy it by hand.", { tone: "error" }),
-                      )
-                    }
-                  >
-                    Copy
-                  </Button>
-                </div>
-                <p className="mt-1 whitespace-pre-wrap text-[13px] text-ink-2">{w.last_result.draft}</p>
-                <p className="mt-1.5 text-xs text-ink-3">Written by AI and not reviewed. The user cannot see it. Check it against the sources, then deliver your version on the ticket.</p>
+          <Fold
+            key={w.id}
+            open={!leaving.includes(w.id)}
+            enter={added.includes(w.id)}
+            onGone={() => {
+              void Promise.resolve(onChanged()).then(() => setLeaving((ids) => ids.filter((x) => x !== w.id)));
+            }}
+          >
+            <Card className="p-4">
+              <div className="flex flex-wrap items-center gap-2">
+                <Badge tone={w.status === "met" ? "ok" : w.status === "paused" ? "neutral" : "accent"}>{w.status === "met" ? `Happened ${dateTime(w.met_at, tz)}` : w.status === "paused" ? "Paused" : "Watching"}</Badge>
+                <span className="text-xs tabular-nums text-ink-3">{w.last_checked_at ? `Checked ${ago(w.last_checked_at).toLowerCase()}` : "Not checked yet"}</span>
               </div>
-            ) : null}
-            <div className="mt-3 flex flex-wrap items-center gap-2">
-              {w.status === "active" ? (
-                <Button size="sm" icon={<RefreshCw className="h-3.5 w-3.5" />} busy={busy === w.id + "checkWatch"} onClick={() => run(w, "checkWatch")}>
-                  Check now
-                </Button>
+              <p className="mt-2 text-[15px] font-semibold">{w.condition}</p>
+              {w.note ? <p className="mt-0.5 text-[13px] text-ink-3">{w.note}</p> : null}
+              {w.last_result?.error ? (
+                <p role="alert" className="mt-2 text-[13px] text-bad">
+                  The last check did not work. {w.last_result.error}
+                </p>
               ) : null}
-              {w.status === "met" && w.task_id ? (
-                <Button size="sm" variant="primary" onClick={() => onOpenTicket(w.task_id as string)}>
-                  Open the follow-up ticket
-                </Button>
+              {w.last_result?.summary ? <p className="mt-2 text-sm text-ink-2">{w.last_result.summary}</p> : null}
+              {w.last_result?.sources?.length ? (
+                <ul className="mt-1.5 space-y-1">
+                  {w.last_result.sources.map((s) => (
+                    <li key={s.url}>
+                      <a href={s.url} target="_blank" rel="noreferrer noopener" className="inline-flex max-w-full items-center gap-1 text-[13px] text-accent hover:underline">
+                        <ExternalLink className="h-3 w-3 shrink-0" aria-hidden />
+                        <span className="truncate">{s.title}</span>
+                      </a>
+                    </li>
+                  ))}
+                </ul>
               ) : null}
-              {w.status === "active" ? (
-                <Button size="sm" variant="ghost" onClick={() => run(w, "updateWatch", { status: "paused" })}>
-                  Pause
+              {w.status === "met" && w.last_result?.draft ? (
+                <div className="mt-3 border-t border-line pt-3">
+                  <div className="flex flex-wrap items-center justify-between gap-x-3 gap-y-1">
+                    <span className={heading}>Message for {userFirst} to send to the client</span>
+                    <CopyButton variant="ghost" label="Copy" text={() => w.last_result?.draft ?? ""} />
+                  </div>
+                  <p className="mt-1 whitespace-pre-wrap text-sm text-ink-2">{w.last_result.draft}</p>
+                  <p className="mt-1.5 text-xs text-ink-3">{userFirst} cannot see this. Check it, then deliver your version on the ticket.</p>
+                </div>
+              ) : null}
+              <div className="mt-3 flex flex-wrap items-center gap-2">
+                {w.status === "active" ? (
+                  <Button size="sm" icon={<RefreshCw className="h-3.5 w-3.5" />} busy={busy === w.id + "checkWatch"} onClick={() => run(w, "checkWatch")}>
+                    <Swap a="Check now" b="Checked" second={flashed === w.id} />
+                  </Button>
+                ) : null}
+                {w.status === "met" && w.task_id ? (
+                  <Button size="sm" variant="primary" onClick={() => onOpenTicket(w.task_id as string)}>
+                    Open the follow-up ticket
+                  </Button>
+                ) : null}
+                {w.status === "active" ? (
+                  <Button size="sm" variant="ghost" busy={busy === w.id + "updateWatchpaused"} onClick={() => run(w, "updateWatch", { status: "paused" })}>
+                    Pause
+                  </Button>
+                ) : (
+                  <Button size="sm" variant="ghost" busy={busy === w.id + "updateWatchactive"} onClick={() => run(w, "updateWatch", { status: "active" })}>
+                    {w.status === "met" ? "Watch again" : "Resume"}
+                  </Button>
+                )}
+                <Button size="sm" variant="ghost" busy={busy === w.id + "updateWatchclosed"} onClick={() => remove(w)}>
+                  Remove
                 </Button>
-              ) : (
-                <Button size="sm" variant="ghost" onClick={() => run(w, "updateWatch", { status: "active" })}>
-                  {w.status === "met" ? "Watch again" : "Resume"}
-                </Button>
-              )}
-              <Button
-                size="sm"
-                variant="ghost"
-                onClick={async () => {
-                  const before = w.status;
-                  await run(w, "updateWatch", { status: "closed" });
-                  toast("Watch removed.", { action: { label: "Undo", run: () => void rpc("updateWatch", { watch_id: w.id, status: before }).then(onChanged).catch(() => {}) } });
-                }}
-              >
-                Remove
-              </Button>
-            </div>
-          </Card>
+              </div>
+              {fail?.id === w.id ? (
+                <p role="alert" className="mt-2 text-[13px] text-bad">
+                  {fail.message}
+                </p>
+              ) : null}
+            </Card>
+          </Fold>
         ))}
       </div>
 
       <Card className="h-fit p-4">
-        <div className="text-[15px] font-semibold">Watch for something</div>
-        <p className="mt-0.5 text-[13px] text-ink-3">Write it as a statement that is either true or not, with the number or place. Leave the client&apos;s name out.</p>
+        <h2 className="text-[15px] font-semibold">New watch</h2>
         <div className="mt-3 space-y-3">
-          <Field label="What to watch for">
+          <Field label="What to watch for" hint="Something that is true or not, with a number or a place. Leave the client's name out." error={short && condition.trim().length < 8 ? "Say what to watch for, with a number or a place." : null}>
             <Textarea rows={2} value={condition} onChange={(e) => setCondition(e.target.value)} maxLength={300} placeholder={EXAMPLES[0]} />
           </Field>
           <div className="flex flex-wrap gap-1.5">
             {EXAMPLES.map((x) => (
-              <button key={x} className="rounded-full border border-line px-2.5 py-1 text-left text-xs text-ink-2 hover:bg-page" onClick={() => setCondition(x)}>
+              <button key={x} className="btn rounded-full border border-line px-2.5 py-1 text-left text-xs tabular-nums text-ink-2 hover:bg-page" onClick={() => setCondition(x)}>
                 {x}
               </button>
             ))}
           </div>
-          <Field label="Why it matters for this client" hint="Optional. Used when the follow-up is drafted.">
+          <Field label="Why it matters for this client (optional)">
             <Input value={note} onChange={(e) => setNote(e.target.value)} maxLength={500} placeholder="They paused the search until rates drop" />
           </Field>
           <Button variant="primary" busy={adding} onClick={add}>
             Start watching
           </Button>
+          {fail?.id === "new" ? (
+            <p role="alert" className="text-[13px] text-bad">
+              {fail.message}
+            </p>
+          ) : null}
         </div>
       </Card>
     </div>

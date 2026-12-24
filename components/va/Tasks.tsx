@@ -3,10 +3,11 @@ import { useState } from "react";
 import { ClipboardList, Plus } from "lucide-react";
 import { rpc } from "@/lib/client/api";
 import type { ProjectListItem, Task } from "@/lib/types";
-import { Button, Card, Empty, ErrorNote, Spinner, Tabs, useLoad } from "../ui";
+import { Button, Card, Empty, ErrorNote, Spinner, Tabs, cx, useLoad } from "../ui";
 import { NewTicketDialog } from "./Ticket";
 import type { VaNav } from "./Console";
-import { TicketRow } from "./Projects";
+import { TicketList, TicketRow } from "./Projects";
+import { DUE_ORDER, byDue, heading, ticketDue, type DueGroup } from "./ticketBits";
 
 type Filter = "open" | "suggested" | "delivered" | "all";
 
@@ -18,22 +19,26 @@ export function TasksView({ nav }: { nav: VaNav }) {
   if (error && !data) return <ErrorNote message={error} onRetry={() => reload()} />;
   if (loading && !data) return <Spinner />;
   const all = data ?? [];
+  const tz = nav.agent.timezone;
+  const first = nav.agent.name.split(" ")[0];
   const sets: Record<Filter, Task[]> = {
-    open: all.filter((t) => ["received", "in_progress", "waiting"].includes(t.status)).sort((a, b) => (a.eta ?? "").localeCompare(b.eta ?? "")),
+    open: all.filter((t) => ["received", "in_progress", "waiting"].includes(t.status)).sort(byDue(tz, first)),
     suggested: all.filter((t) => t.status === "suggested"),
     delivered: all.filter((t) => t.status === "delivered"),
     all,
   };
   const rows = sets[filter];
+  const open = (t: Task) => nav.go("project", { id: t.project_id, tab: "tickets", from: "tasks", task: t.id });
+  const row = (t: Task) => <TicketRow key={t.id} task={t} tz={tz} userFirst={first} showProject onClick={() => open(t)} />;
+  // Open tickets are grouped by what to do first.
+  const labels: Record<DueGroup, string> = { overdue: "Overdue", today: "Due today", new: "New, no ETA yet", later: "Later", waiting: `Waiting on ${first}` };
+  const groups = DUE_ORDER.map((key) => ({ key, rows: sets.open.filter((t) => ticketDue(t, tz, first).group === key) })).filter((g) => g.rows.length);
   return (
     <div className="mx-auto max-w-6xl">
-      <div className="flex flex-wrap items-end justify-between gap-3">
-        <div>
-          <h1 className="text-xl font-semibold">Tickets</h1>
-          <p className="mt-0.5 text-[13px] text-ink-3">Every ticket for {nav.agent.name}, across all projects. Tickets without an ETA come first.</p>
-        </div>
+      <div className="flex flex-wrap items-center justify-between gap-3">
+        <h1 className="text-xl font-semibold">Tickets</h1>
         <Button icon={<Plus className="h-4 w-4" />} onClick={() => setLogging(true)}>
-          Log a request from {nav.agent.name.split(" ")[0]}
+          Log a request from {first}
         </Button>
       </div>
       <NewTicketDialog
@@ -45,7 +50,7 @@ export function TasksView({ nav }: { nav: VaNav }) {
         onCreated={(t) => {
           reload(true);
           nav.refreshCounts();
-          nav.go("project", { id: t.project_id, tab: "tickets", from: "tasks", task: t.id });
+          open(t);
         }}
       />
       <Tabs
@@ -59,15 +64,27 @@ export function TasksView({ nav }: { nav: VaNav }) {
           { key: "all", label: "All" },
         ]}
       />
-      <div className="mt-4 space-y-1.5">
-        {rows.length === 0 ? (
-          <Card>
-            <Empty icon={<ClipboardList className="h-5 w-5" />} title={filter === "open" ? "No open tickets" : "Nothing here"} body={filter === "open" ? "When the user sends a request it appears here as a ticket." : undefined} />
-          </Card>
-        ) : (
-          rows.map((t) => <TicketRow key={t.id} task={t} tz={nav.agent.timezone} showProject onClick={() => nav.go("project", { id: t.project_id, tab: "tickets", from: "tasks", task: t.id })} />)
-        )}
-      </div>
+      {rows.length === 0 ? (
+        <Card className="mt-4">
+          <Empty icon={<ClipboardList className="h-5 w-5" />} title={filter === "open" ? "No open tickets" : filter === "suggested" ? "Nothing suggested" : filter === "delivered" ? "Nothing delivered yet" : "No tickets yet"} />
+        </Card>
+      ) : filter === "open" ? (
+        <div className="mt-4 space-y-5">
+          {groups.map((g) => (
+            <section key={g.key}>
+              <h2 className={cx(heading, "mb-1.5", g.key === "overdue" && "!text-bad")}>
+                {labels[g.key]}
+                <span className="ml-1.5 font-normal tabular-nums text-ink-3">{g.rows.length}</span>
+              </h2>
+              <TicketList>{g.rows.map(row)}</TicketList>
+            </section>
+          ))}
+        </div>
+      ) : (
+        <div className="mt-4">
+          <TicketList>{rows.map(row)}</TicketList>
+        </div>
+      )}
     </div>
   );
 }
