@@ -1,7 +1,7 @@
 "use client";
 import { useEffect, useRef, useState } from "react";
 import { BadgeCheck } from "lucide-react";
-import { dateOnly, dateTime, inSentence, isPast, plainDate } from "@/lib/client/format";
+import { byWhen, dateOnly, inSentence, isPast, plainDate } from "@/lib/client/format";
 import { figureParts, hasFigures, withoutRepeats } from "@/lib/client/figures";
 import type { EventRow, Fact } from "@/lib/types";
 import { EditInPlace } from "../InPlace";
@@ -12,16 +12,6 @@ const SHOW = 6;
 /** How long Undo stays next to a correction, the same as the line under an answered item. */
 const UNDO_MS = 8000;
 const MAX = 400;
-
-/** When the assistant is done with the notes, as it reads after "by": "9:00 AM today", "9:00 AM on Dec 28". */
-export function byWhen(iso: string | null | undefined, tz?: string | null): string {
-  if (!iso) return "9:00 AM the next business day";
-  const when = dateTime(iso, tz);
-  const near = when.match(/^(Today|Tomorrow|Yesterday) (.+)$/);
-  if (near) return `${near[2]} ${near[1].toLowerCase()}`;
-  const at = when.lastIndexOf(", ");
-  return at < 0 ? when : `${when.slice(at + 2)} on ${when.slice(0, at)}`;
-}
 
 export interface Correction {
   statement: string;

@@ -2,7 +2,7 @@
 import { useEffect, useLayoutEffect, useRef, useState } from "react";
 import { Send } from "lucide-react";
 import { rpc } from "@/lib/client/api";
-import { CHANNEL_LABEL, dateTime, inSentence } from "@/lib/client/format";
+import { CHANNEL_LABEL, correctionForUser, dateTime, inSentence } from "@/lib/client/format";
 import type { TaskMessage } from "@/lib/types";
 import { Button, Select, Textarea, composing, cx, useDelayedBusy, useToast } from "./ui";
 import { useZone } from "./FileList";
@@ -80,7 +80,7 @@ function forUser(body: string, assistant: string): string {
   if (m) return `Cancelled. After "${m[1]}" this was no longer needed.`;
   m = /^(.+) cancelled this(?: while checking the conversation: it was not actually promised|\. It was not promised)\.$/.exec(body);
   if (m) return `${m[1].split(" ")[0]} cancelled this. It was not promised.`;
-  return body;
+  return correctionForUser(body);
 }
 
 function Bubble({ mine, children, meta }: { mine: boolean; children: React.ReactNode; meta: React.ReactNode }) {
@@ -261,7 +261,7 @@ export function TaskThread({ taskId, messages, viewer, otherName, disabled, canA
             <div className="mb-2 flex flex-wrap items-center gap-2 text-[13px]">
               <div className="inline-flex rounded-md border border-line p-0.5">
                 {(["send", "log"] as const).map((key) => (
-                  <button key={key} onClick={() => setMode(key)} aria-pressed={mode === key} className={cx("btn h-7 rounded px-2.5", mode === key ? "bg-ink text-white" : "text-ink-2 hover:bg-black/5")}>
+                  <button key={key} onClick={() => setMode(key)} aria-pressed={mode === key} className={cx("btn h-7 rounded px-2.5", mode === key ? "bg-accent-soft text-[#2f55cc]" : "text-ink-2 hover:bg-black/5")}>
                     {key === "send" ? `Message ${otherName}` : `Log what ${otherName} said`}
                   </button>
                 ))}

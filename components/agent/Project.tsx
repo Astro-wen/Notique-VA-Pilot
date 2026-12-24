@@ -2,7 +2,7 @@
 import { useEffect, useRef, useState } from "react";
 import { ChevronDown, ChevronLeft, ChevronRight, Clock, FileText, Plus } from "lucide-react";
 import { ApiError, rpc } from "@/lib/client/api";
-import { SOURCE_LABEL, dateOnly, dateTime, inSentence, isPast, projectLine, taskState } from "@/lib/client/format";
+import { SOURCE_LABEL, correctionForUser, dateOnly, dateTime, inSentence, isPast, projectLine, taskState } from "@/lib/client/format";
 import type { EventRow, Fact, FileRow, Project, ProjectDetail, Task } from "@/lib/types";
 import { AddEventDialog } from "../AddEventDialog";
 import { ContactsDialog, ContactsLine } from "../ClientContacts";
@@ -243,7 +243,7 @@ function Requests({
               <AnswerRow key={t.id} answered={auto} row={t} receiptClassName={receipt}>
                 {() => (
                   <TaskRow task={t} tz={tz} onOpen={() => onOpen(t.id)}>
-                    <p className="mt-1.5 line-clamp-2 text-[13px] text-ink-2">{t.description}</p>
+                    <p className="mt-1.5 line-clamp-2 text-[13px] text-ink-2">{preview ? t.description : correctionForUser(t.description)}</p>
                     {!preview ? (
                       <div className="mt-3 flex flex-wrap gap-2">
                         <Button size="sm" onClick={() => onEdit(t.id)}>
@@ -280,7 +280,7 @@ function Requests({
               <AnswerRow key={t.id} answered={ideas} row={t} receiptClassName={receipt}>
                 {() => (
                   <TaskRow task={t} tz={tz} onOpen={() => onOpen(t.id)}>
-                    <p className="mt-1.5 line-clamp-2 text-[13px] text-ink-2">{t.description}</p>
+                    <p className="mt-1.5 line-clamp-2 text-[13px] text-ink-2">{preview ? t.description : correctionForUser(t.description)}</p>
                     {!preview ? (
                       <div className="mt-3 flex flex-wrap gap-2">
                         {/* Outlined: several of these stand on one screen, and none of them is the one next thing. */}

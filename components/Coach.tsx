@@ -373,6 +373,3 @@ export function vaHelp(me: MeResult | null, user: string | null, view: string): 
     ...(one || !["queue", "tasks", "checkin"].includes(view) ? [] : [{ id: "switch", on: '[data-tour="agent-select"]', title: `This is ${who}'s work`, body: "Queue, Tickets and Check-in show one person at a time. Switch here." }]),
   ];
 }
-
-/** The mounts still in Today, Queue, Verify, Ticket and the User's project page. They show nothing: `vaHelp` covers those screens from the console. */
-export const TOURS: Record<"vaHome" | "vaVerify" | "vaTicket" | "agentProject", CoachStep[]> = { vaHome: [], vaVerify: [], vaTicket: [], agentProject: [] };

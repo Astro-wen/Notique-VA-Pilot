@@ -133,7 +133,7 @@ export function AddFile({ projectId, taskId, kind, onAdded, allowLink, label }: 
     } catch (err) {
       const status = (err as { status?: number }).status;
       // The user reads who can help, not how to convert a recording.
-      setFileError(me?.profile.role === "agent" && status === 413 && at ? `"${at.name}" is too large. Ask ${me.assistant?.split(" ")[0] || "your assistant"} how to send it.` : (err as Error).message);
+      setFileError(me?.profile.role === "agent" && status === 413 && at ? `"${at.name}" is too big. Ask ${me.assistant?.split(" ")[0] || "your assistant"} how to send it.` : (err as Error).message);
       // The ones before it went in.
       if (added || status === 409) onAdded();
     } finally {

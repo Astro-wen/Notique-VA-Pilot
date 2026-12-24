@@ -1,6 +1,6 @@
 import test, { mock } from "node:test";
 import assert from "node:assert/strict";
-import { FEEDBACK_LABEL, SOURCE_LABEL, TASK_STATUS_LABEL, ago, agoWords, dateTime, followUpText, inSentence, projectLine, remaining, spanWords, taskState } from "@/lib/client/format";
+import { FEEDBACK_LABEL, SOURCE_LABEL, TASK_STATUS_LABEL, ago, agoWords, byWhen, correctionForTicket, correctionForUser, dateTime, followUpText, fromLocalInput, inSentence, projectLine, remaining, spanWords, taskState, toLocalInput } from "@/lib/client/format";
 
 const LA = "America/Los_Angeles";
 // Wednesday, December 23, 2026, 10:00 AM in Los Angeles.
@@ -99,4 +99,37 @@ test("a condition that is a sentence of its own does not follow when", () => {
   assert.equal(followUpText("Nov 20, 2026", "once: the HOA documents arrive"), "Follow up on Nov 20, 2026, or sooner when the HOA documents arrive");
   assert.equal(followUpText(null, "after the inspection"), "Follow up after the inspection");
   assert.equal(followUpText("Dec 28", null), "Follow up on Dec 28");
+});
+
+test("a date and time field reads and writes the User's clock, on any device", () => {
+  assert.equal(toLocalInput("2026-12-23T10:41:00Z", "America/Denver"), "2026-12-23T03:41");
+  assert.equal(toLocalInput("2026-12-23T07:05:00Z", "America/Denver"), "2026-12-23T00:05");
+  assert.equal(toLocalInput(null, LA), "2026-12-23T10:00");
+  assert.equal(fromLocalInput("2026-12-23T03:41", "America/Denver")?.toISOString(), "2026-12-23T10:41:00.000Z");
+  assert.equal(fromLocalInput("2026-12-24T00:30", "Asia/Manila")?.toISOString(), "2026-12-23T16:30:00.000Z");
+  // The clocks go forward on March 8 and back on November 1.
+  assert.equal(fromLocalInput("2026-03-08T00:30", LA)?.toISOString(), "2026-03-08T08:30:00.000Z");
+  assert.equal(fromLocalInput("2026-03-08T03:30", LA)?.toISOString(), "2026-03-08T10:30:00.000Z");
+  assert.equal(fromLocalInput("2026-11-01T00:00", LA)?.toISOString(), "2026-11-01T07:00:00.000Z");
+  assert.equal(fromLocalInput("2026-11-01T12:00", LA)?.toISOString(), "2026-11-01T20:00:00.000Z");
+  const here = "2026-07-04T09:15";
+  assert.equal(fromLocalInput(here)?.getTime(), new Date(here).getTime());
+  assert.equal(fromLocalInput(""), null);
+});
+
+test("when the notes will be checked, as it reads after by", () => {
+  assert.equal(byWhen("2026-12-24T17:00:00Z", LA), "9:00 AM tomorrow");
+  assert.equal(byWhen("2026-12-28T17:00:00Z", LA), "9:00 AM on Dec 28");
+  assert.equal(byWhen(null, LA), "9:00 AM the next business day");
+});
+
+test("a User reads their own correction as theirs, and an edit keeps it as the ticket has it", () => {
+  const kept = "Corrected by Jarvis: It costs $950,000.\n\nThree homes.";
+  const read = "You corrected this: It costs $950,000.\n\nThree homes.";
+  assert.equal(correctionForUser(kept), read);
+  assert.equal(correctionForUser("Three homes."), "Three homes.");
+  assert.equal(correctionForTicket(read, kept), kept);
+  assert.equal(correctionForTicket(`${read} In Ballard.`, kept), `${kept} In Ballard.`);
+  assert.equal(correctionForTicket("Three homes.", kept), "Three homes.");
+  assert.equal(correctionForTicket(read, "Three homes."), read);
 });
