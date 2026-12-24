@@ -40,6 +40,8 @@ export interface TicketIn {
   status: string;
   eta: string | null;
   created_at: string;
+  /** When it became work for the VA: at once for most tickets, later for a suggestion the user sent on. */
+  assigned_at: string | null;
   /** The day the user promised the client, as YYYY-MM-DD, when the ticket was opened from such a note. */
   promised: string | null;
 }
@@ -246,7 +248,7 @@ export function placeTicket(t: TicketIn, now: Date, tz: string, userFirst: strin
     if (late === 0) return { group: "tickets", rank: 1, at, reason: "Due today", tone: "today", when: "Promised for today" };
     return { group: "tickets", rank: 0, at, reason: `Overdue by ${late === 1 ? "1 day" : `${late} days`}`, tone: "late", when: `Promised for ${dayText(promised, today)}` };
   }
-  const opened = new Date(t.created_at);
+  const opened = new Date(t.assigned_at ?? t.created_at);
   const openedDay = localDay(opened, tz);
   return {
     group: "tickets",
@@ -301,8 +303,8 @@ export function noteDay(n: NoteIn, now: Date, tz: string): number | null {
 
 /**
  * How many days a client has been quiet, or null when it is not quiet.
- * Quiet means nothing has happened on the card for QUIET_DAYS: no conversation, no ticket opened or delivered,
- * no message on a ticket. The count runs from the last of those, or from the day the card was made.
+ * Quiet means nothing has happened on the card for QUIET_DAYS: no conversation, no ticket suggested, opened or
+ * delivered, no message on a ticket. The count runs from the last of those, or from the day the card was made.
  * After DORMANT_DAYS the client is no longer brought up.
  * Whether something is already in hand for the client is decided in buildWorklist.
  */
@@ -472,8 +474,8 @@ export function worklistHandlers(kit: ServerKit): Record<string, KitHandler> {
 
       const [clientRes, ticketRes, ticketActivityRes, conversationRes, conversationActivityRes, messageRes, noteRes, watchRes, senderRes] = await Promise.all([
         db().from("projects").select("id,agent_id,client_name,created_at,archived_at").in("agent_id", ids).order("created_at", { ascending: false }).limit(ROWS),
-        db().from("tasks").select("id,number,project_id,agent_id,title,status,eta,created_at,note:facts(section,verdict,follow_up_date)").in("agent_id", ids).in("status", OPEN_TICKET).order("created_at", { ascending: true }).limit(ROWS),
-        db().from("tasks").select("project_id,created_at,delivered_at").in("agent_id", ids).or(`created_at.gte.${since},delivered_at.gte.${since}`).order("created_at", { ascending: false }).limit(ROWS),
+        db().from("tasks").select("id,number,project_id,agent_id,title,status,eta,created_at,assigned_at,note:facts(section,verdict,follow_up_date)").in("agent_id", ids).in("status", OPEN_TICKET).order("created_at", { ascending: true }).limit(ROWS),
+        db().from("tasks").select("project_id,created_at,assigned_at,delivered_at").in("agent_id", ids).or(`created_at.gte.${since},assigned_at.gte.${since},delivered_at.gte.${since}`).order("created_at", { ascending: false }).limit(ROWS),
         db().from("events").select("id,project_id,agent_id,title,status,due_at,created_at").in("agent_id", ids).in("status", UNFINISHED).order("due_at", { ascending: true }).limit(ROWS),
         db().from("events").select("project_id,occurred_at").in("agent_id", ids).gte("occurred_at", since).order("occurred_at", { ascending: false }).limit(ROWS),
         db().from("task_messages").select("created_at,tasks!inner(project_id,agent_id)").in("tasks.agent_id", ids).gte("created_at", since).order("created_at", { ascending: false }).limit(ROWS),
@@ -507,7 +509,7 @@ export function worklistHandlers(kit: ServerKit): Record<string, KitHandler> {
       });
 
       // The last thing that happened on each client, from three bounded reads.
-      const ticketActivity = rows<{ project_id: string; created_at: string; delivered_at: string | null }>(ticketActivityRes);
+      const ticketActivity = rows<{ project_id: string; created_at: string; assigned_at: string | null; delivered_at: string | null }>(ticketActivityRes);
       const conversationActivity = rows<{ project_id: string | null; occurred_at: string }>(conversationActivityRes);
       type OnTicket = { project_id: string };
       const messages = rows<{ created_at: string; tasks: OnTicket | OnTicket[] }>(messageRes);
@@ -520,6 +522,7 @@ export function worklistHandlers(kit: ServerKit): Record<string, KitHandler> {
       };
       for (const t of ticketActivity) {
         seen(t.project_id, t.created_at);
+        seen(t.project_id, t.assigned_at);
         seen(t.project_id, t.delivered_at);
       }
       for (const e of conversationActivity) seen(e.project_id, e.occurred_at);

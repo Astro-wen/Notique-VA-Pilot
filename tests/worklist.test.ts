@@ -36,7 +36,7 @@ const NOW = la(23, 13, 40);
 const TODAY = dayOf("2026-12-23") as number;
 
 function ticket(over: Partial<TicketIn>): TicketIn {
-  return { id: "t1", number: 1, project_id: "card-dana", agent_id: JARVIS.id, title: "Send Dana the Kirkland shortlist", status: "in_progress", eta: null, created_at: la(20).toISOString(), promised: null, ...over };
+  return { id: "t1", number: 1, project_id: "card-dana", agent_id: JARVIS.id, title: "Send Dana the Kirkland shortlist", status: "in_progress", eta: null, created_at: la(20).toISOString(), assigned_at: null, promised: null, ...over };
 }
 
 function conversation(over: Partial<ConversationIn>): ConversationIn {
@@ -197,6 +197,10 @@ test("a ticket without an ETA is listed, and the promised day stands in for the 
 
   const plain = placeTicket(ticket({ status: "received" }), NOW, LA, "Jarvis");
   assert.deepEqual({ rank: plain?.rank, reason: plain?.reason, tone: plain?.tone, when: plain?.when }, { rank: 2, reason: "No ETA yet", tone: "plain", when: "Opened Sun, Dec 20" });
+
+  // A suggestion the user sent on two days later was opened when it was sent, not when it was suggested.
+  const sent = placeTicket(ticket({ status: "received", assigned_at: la(22, 9).toISOString() }), NOW, LA, "Jarvis");
+  assert.deepEqual({ at: sent?.at, when: sent?.when }, { at: la(22, 9).getTime(), when: "Opened Tue, Dec 22" });
 });
 
 test("a ticket waiting on the user is listed only once its ETA is today or past, after the others", () => {
