@@ -3,11 +3,11 @@ import { useState } from "react";
 import { ClipboardList, Plus } from "lucide-react";
 import { rpc } from "@/lib/client/api";
 import type { ProjectListItem, Task } from "@/lib/types";
-import { Button, Card, Empty, ErrorNote, Spinner, Tabs, cx, useLoad } from "../ui";
+import { Button, Card, Empty, ErrorNote, PageHeader, SectionTitle, Spinner, Tabs, cx, useLoad } from "../ui";
 import { NewTicketDialog } from "./Ticket";
 import type { VaNav } from "./Console";
 import { TicketList, TicketRow } from "./Projects";
-import { DUE_ORDER, byDue, heading, ticketDue, type DueGroup } from "./ticketBits";
+import { DUE_ORDER, byDue, ticketDue, type DueGroup } from "./ticketBits";
 
 type Filter = "open" | "suggested" | "delivered" | "all";
 
@@ -16,8 +16,6 @@ export function TasksView({ nav }: { nav: VaNav }) {
   const [filter, setFilter] = useState<Filter>("open");
   const [logging, setLogging] = useState(false);
   const projects = useLoad(() => rpc<ProjectListItem[]>("listProjects", { agent_id: nav.agent.id }), [nav.agent.id]);
-  if (error && !data) return <ErrorNote message={error} onRetry={() => reload()} />;
-  if (loading && !data) return <Spinner />;
   const all = data ?? [];
   const tz = nav.agent.timezone;
   const first = nav.agent.name.split(" ")[0];
@@ -36,12 +34,14 @@ export function TasksView({ nav }: { nav: VaNav }) {
   const groups = DUE_ORDER.map((key) => ({ key, rows: sets.open.filter((t) => ticketDue(t, tz, first).group === key) })).filter((g) => g.rows.length);
   return (
     <div className="mx-auto max-w-6xl">
-      <div className="flex flex-wrap items-center justify-between gap-3">
-        <h1 className="text-xl font-semibold">Tickets</h1>
-        <Button icon={<Plus className="h-4 w-4" />} onClick={() => setLogging(true)}>
-          Log a request from {first}
-        </Button>
-      </div>
+      <PageHeader
+        title="Tickets"
+        right={
+          <Button icon={<Plus className="h-4 w-4" />} onClick={() => setLogging(true)}>
+            Log a request from {first}
+          </Button>
+        }
+      />
       <NewTicketDialog
         open={logging}
         onClose={() => setLogging(false)}
@@ -65,18 +65,21 @@ export function TasksView({ nav }: { nav: VaNav }) {
           { key: "all", label: "All" },
         ]}
       />
-      {rows.length === 0 ? (
+      {error && !data ? (
+        <ErrorNote className="mt-4" message={error} onRetry={() => reload()} />
+      ) : loading && !data ? (
+        <Spinner />
+      ) : rows.length === 0 ? (
         <Card className="mt-4">
-          <Empty icon={<ClipboardList className="h-5 w-5" />} title={filter === "open" ? "No open tickets" : filter === "suggested" ? "Nothing suggested" : filter === "delivered" ? "Nothing delivered yet" : "No tickets yet"} />
+          <Empty icon={<ClipboardList className="h-5 w-5" />} title={filter === "open" ? "No open tickets" : filter === "suggested" ? "No suggested follow-ups" : filter === "delivered" ? "Nothing delivered yet" : "No tickets yet"} />
         </Card>
       ) : filter === "open" ? (
         <div className="mt-4 space-y-5">
           {groups.map((g) => (
             <section key={g.key}>
-              <h2 className={cx(heading, "mb-1.5", g.key === "overdue" && "!text-bad")}>
+              <SectionTitle className={cx("mb-1.5", g.key === "overdue" && "text-bad")} count={g.rows.length}>
                 {labels[g.key]}
-                <span className="ml-1.5 font-normal tabular-nums text-ink-3">{g.rows.length}</span>
-              </h2>
+              </SectionTitle>
               <TicketList>{g.rows.map((t) => row(t, g.key === "new" || g.key === "waiting"))}</TicketList>
             </section>
           ))}
