@@ -433,7 +433,7 @@ export function worklistHandlers(kit: ServerKit): Record<string, KitHandler> {
   function rows<T>(res: Res): T[] {
     if (res.error) {
       console.error("worklist:", res.error.message);
-      throw new kit.RpcError("The list could not be loaded. Try again.", 500);
+      throw new kit.RpcError("The list could not be loaded.", 500);
     }
     return (res.data ?? []) as T[];
   }

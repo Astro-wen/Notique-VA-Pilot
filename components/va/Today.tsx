@@ -4,7 +4,7 @@ import { Check } from "lucide-react";
 import { rpc } from "@/lib/client/api";
 import type { AgentSummary, WorkGroupKey, WorkItem, Worklist } from "@/lib/types";
 import { Coach, TOURS } from "../Coach";
-import { Card, Empty, ErrorNote, Fold, Spinner, cx } from "../ui";
+import { Card, Empty, ErrorNote, Fold, Spinner, cx, useDelayedBusy } from "../ui";
 
 const HEADING: Record<WorkGroupKey, string> = {
   tickets: "Tickets due",
@@ -21,8 +21,9 @@ const FIRST = 5;
 type Row = { item: WorkItem; gone?: boolean; fresh?: boolean };
 type Shown = { key: WorkGroupKey; rows: Row[]; total: number; fresh?: boolean }[];
 
-// The last list this person saw. Coming back to Today shows it at once, and whatever was handled since is seen leaving.
-let kept: { who: string; list: Worklist } | null = null;
+// The last list this person saw, and the groups they had opened in full. Coming back to Today shows it at once,
+// as they left it, and whatever was handled since is seen leaving.
+let kept: { who: string; list: Worklist; open: WorkGroupKey[] } | null = null;
 
 /** The rows of a group that are on screen: the first `limit` that are still open, and the handled ones leaving among them. */
 function onScreen(rows: Row[], limit: number): Row[] {
@@ -56,7 +57,7 @@ function merge(before: Shown | null, list: Worklist, limit: (key: WorkGroupKey) 
 function WorkRow({ item, who, onOpen }: { item: WorkItem; who: string | null; onOpen: (item: WorkItem) => void }) {
   const client = item.client && item.client !== item.title ? item.client : null;
   return (
-    <button type="button" onClick={() => onOpen(item)} className="btn flex w-full flex-col gap-x-4 gap-y-1 px-4 py-3 text-left -outline-offset-2 hover:bg-[#fafafa] sm:flex-row sm:items-baseline">
+    <button type="button" onClick={() => onOpen(item)} className="btn flex w-full flex-col gap-x-4 gap-y-1 px-4 py-3 text-left !-outline-offset-2 hover:bg-[#fafafa] sm:flex-row sm:items-baseline">
       {who ? <span className="hidden w-20 shrink-0 truncate text-[13px] text-ink-2 sm:block">{who}</span> : null}
       <span className="min-w-0 flex-1">
         <span className="block text-sm font-medium text-ink">{item.title}</span>
@@ -77,22 +78,25 @@ function WorkRow({ item, who, onOpen }: { item: WorkItem; who: string | null; on
 
 /** The VA's list for the day, across every user they serve. */
 export function Today({ viewerId, users, onOpen }: { viewerId: string; users: AgentSummary[]; onOpen: (item: WorkItem) => void }) {
-  const [shown, setShown] = useState<Shown | null>(() => (kept?.who === viewerId ? merge(null, kept.list, () => FIRST) : null));
+  const mine = kept?.who === viewerId ? kept : null;
+  const [shown, setShown] = useState<Shown | null>(() => (mine ? merge(null, mine.list, (key) => (mine.open.includes(key) ? Infinity : FIRST)) : null));
   const [error, setError] = useState<string | null>(null);
-  const [open, setOpen] = useState<WorkGroupKey[]>([]);
+  const [open, setOpen] = useState<WorkGroupKey[]>(() => mine?.open ?? []);
   const openNow = useRef(open);
   const seq = useRef(0);
+  // A list that arrives at once shows no spinner at all.
+  const slow = useDelayedBusy(!shown && !error);
 
   const load = useCallback(async () => {
-    const mine = ++seq.current;
+    const turn = ++seq.current;
     try {
       const list = await rpc<Worklist>("vaWorklist");
-      if (mine !== seq.current) return;
-      kept = { who: viewerId, list };
+      if (turn !== seq.current) return;
+      kept = { who: viewerId, list, open: openNow.current };
       setShown((before) => merge(before, list, (key) => (openNow.current.includes(key) ? Infinity : FIRST)));
       setError(null);
     } catch (err) {
-      if (mine === seq.current) setError((err as Error).message);
+      if (turn === seq.current) setError((err as Error).message);
     }
   }, [viewerId]);
 
@@ -106,6 +110,11 @@ export function Today({ viewerId, users, onOpen }: { viewerId: string; users: Ag
       document.removeEventListener("visibilitychange", again);
     };
   }, [load]);
+
+  // The groups opened in full are kept with the list.
+  useEffect(() => {
+    if (kept?.who === viewerId) kept = { ...kept, open };
+  }, [open, viewerId]);
 
   const drop = (group: WorkGroupKey, key: string) => setShown((now) => now?.map((g) => (g.key === group ? { ...g, rows: g.rows.filter((r) => !(r.gone && r.item.key === key)) } : g)) ?? null);
 
@@ -130,7 +139,7 @@ export function Today({ viewerId, users, onOpen }: { viewerId: string; users: Ag
       <Coach name="va-home" steps={TOURS.vaHome} primary />
       <h1 className="text-xl font-semibold">Today</h1>
       {error && !shown ? <ErrorNote className="mt-4" message={error} onRetry={load} /> : null}
-      {!shown && !error ? <Spinner /> : null}
+      {slow && !shown && !error ? <Spinner /> : null}
       <Fold open={nothingDue} enter={leaving}>
         <p className="pt-4 text-sm text-ink-2">Nothing is due right now.</p>
       </Fold>
@@ -154,7 +163,7 @@ export function Today({ viewerId, users, onOpen }: { viewerId: string; users: Ag
                   </Fold>
                 ))}
                 {held > 0 ? (
-                  <button type="button" className="btn w-full px-4 py-2.5 text-left text-[13px] font-medium text-accent -outline-offset-2 hover:bg-[#fafafa]" onClick={() => showAll(g.key)}>
+                  <button type="button" className="btn w-full px-4 py-2.5 text-left text-[13px] font-medium text-accent !-outline-offset-2 hover:bg-[#fafafa]" onClick={() => showAll(g.key)}>
                     Show {held} more
                   </button>
                 ) : beyond > 0 ? (
