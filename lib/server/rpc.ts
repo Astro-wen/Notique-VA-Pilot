@@ -28,7 +28,7 @@ import { contactHandlers, projectContacts } from "./contacts";
 import { citesUser } from "./mail/clean";
 import { mailHandlers } from "./mail/handlers";
 import { doubtLine, doubtsOn } from "./doubt";
-import { afterLine, changeLine, corrected as correctedNote, correctionIn, correctionLine, cutTitle, cutWords, daySet, isDaySet, lineWithoutDay, sameWork, withCorrection, withoutCorrection, type Changed } from "./work";
+import { afterLine, changeLine, corrected as correctedNote, correctionIn, cutTitle, cutWords, daySet, isDaySet, lineWithoutDay, sameWork, withCorrection, withoutCorrection, type Changed } from "./work";
 import { byVerify, datedWork, dayOf, dueCounts, earlyWork, isRequest, localDay, promisedDay, worklistHandlers, type TicketNote } from "./worklist";
 import { pendingSenderCount, syncAllMailboxes } from "./mail/sync";
 import type {
@@ -372,6 +372,28 @@ async function dayBefore(factId: string, corrected: Correction | null): Promise<
   if (alone) return alone.detail.day;
   if (corrected && "due" in corrected) return corrected.due ?? null;
   return rows.at(-1)?.detail.before;
+}
+
+/**
+ * Saves a User's answer, or takes it back, on a submitted conversation. Its notes are locked, and a database without
+ * migration 20261224000000 refuses the day there. Then the rest is saved without it. Null when somebody else was first.
+ */
+async function saveAnswer(fact: { id: string; verdict: string }, patch: Record<string, unknown>, withDay: Record<string, unknown> | null): Promise<{ follow_up_date: string | null; dayKept: boolean } | null> {
+  const save = (values: Record<string, unknown>) => {
+    const write = db().from("facts").update(values).eq("id", fact.id).eq("verdict", fact.verdict);
+    return (fact.verdict === "insufficient" ? write.is("resolved_at", null) : write).select("id,follow_up_date");
+  };
+  const all = withDay ? await save({ ...patch, ...withDay }) : null;
+  const refused = !!all?.error?.message.includes("EVENT_LOCKED");
+  const rows = wrote(all && !refused ? all : await save(patch)) as { follow_up_date: string | null }[];
+  return rows.length ? { follow_up_date: rows[0].follow_up_date ?? null, dayKept: !refused } : null;
+}
+
+/** The day a screen sent with a correction: a day, null for none, or undefined when it sent nothing. */
+function sentDay(args: any): string | null | undefined {
+  const sent = "follow_up_date" in args ? args.follow_up_date || null : undefined;
+  if (sent && (typeof sent !== "string" || !/^\d{4}-\d{2}-\d{2}$/.test(sent) || dayOf(sent) === null)) throw new RpcError("Choose a date.");
+  return sent;
 }
 
 type TicketText = { title: string; description: string };
@@ -2573,7 +2595,10 @@ export const handlers: Record<string, Handler> = {
     return { ok: true };
   },
 
-  /** The user confirms, corrects or rejects an item the VA could not settle from the conversation. */
+  /**
+   * The user confirms, corrects or rejects an item the VA could not settle from the conversation.
+   * follow_up_date (a day, or null for none) goes with the answer as in correctFact. The day the note has now is sent back.
+   */
   async answerFact(ctx, args) {
     const p = me(ctx);
     if (p.role !== "agent") throw new RpcError("Only the User can answer this. Reopen the conversation to change it yourself.", 403);
@@ -2592,15 +2617,8 @@ export const handlers: Record<string, Handler> = {
       const log = ((await db().from("audit_log").select("detail").eq("action", "fact.answer").eq("object_id", fact.id).order("at", { ascending: false }).limit(1)).data ?? []) as { detail: any }[];
       const d = log[0]?.detail;
       if (!d) throw new RpcError("This answer can no longer be undone.", 409);
-      const back = wrote(
-        await db()
-          .from("facts")
-          .update({ verdict: "insufficient", statement: d.before_statement ?? fact.statement, verified_by: d.before_verified_by ?? null, verified_at: d.before_verified_at ?? null })
-          .eq("id", fact.id)
-          .eq("verdict", fact.verdict)
-          .select("id"),
-      ) as any[];
-      if (back.length === 0) throw new RpcError(gone, 409);
+      const back = await saveAnswer(fact, { verdict: "insufficient", statement: d.before_statement ?? fact.statement, verified_by: d.before_verified_by ?? null, verified_at: d.before_verified_at ?? null }, "before_follow_up_date" in d ? { follow_up_date: d.before_follow_up_date } : null);
+      if (!back) throw new RpcError(gone, 409);
       if (Array.isArray(d.created) && d.created.length) await db().from("tasks").delete().in("id", d.created).eq("status", "suggested");
       if (Array.isArray(d.dismissed) && d.dismissed.length) await db().from("tasks").update({ status: "suggested" }).in("id", d.dismissed).eq("status", "dismissed");
       if (Array.isArray(d.resolved) && d.resolved.length) await db().from("facts").update({ resolved_at: null }).in("id", d.resolved);
@@ -2613,19 +2631,25 @@ export const handlers: Record<string, Handler> = {
 
     if (!["yes", "fix", "no"].includes(answer)) throw new RpcError(DID_NOT_WORK);
     if (fact.verdict !== "insufficient" || fact.resolved_at) throw new RpcError(gone, 409);
-    const statement = answer === "fix" ? str(args.statement, "The wording", 400) : (fact.statement as string);
+    const due = answer === "no" ? undefined : sentDay(args);
+    const statement = answer === "fix" && !(due !== undefined && args.statement === undefined) ? str(args.statement, "The wording", 400) : (fact.statement as string);
     const standing = (await userCorrections([fact.id])).get(fact.id) ?? null;
-    const verdict = answer === "no" ? "declined" : statement !== fact.statement ? "edited" : "approved";
-    const rows = wrote(
-      await db().from("facts").update({ verdict, statement, verified_by: p.id, verified_at: now }).eq("id", fact.id).eq("verdict", "insufficient").is("resolved_at", null).select("id"),
-    ) as any[];
-    if (rows.length === 0) throw new RpcError(gone, 409);
+    const before = standing && standing.statement === fact.statement ? kept(standing) : null;
+    let fix = answer === "no" ? null : correctedNote(fact, { statement, due }, before);
+    const day = fix && fix.follow_up_date !== (fact.follow_up_date ?? null) ? fix.follow_up_date : undefined;
+    let verdict = answer === "no" ? "declined" : fix ? "edited" : "approved";
+    const patch = { verdict, statement, verified_by: p.id, verified_at: now };
+    // Where the day cannot be saved yet, the answer is its words alone.
+    const words = day === undefined ? fix : correctedNote(fact, { statement }, before);
+    const saved = await saveAnswer(fact, day === undefined ? patch : { ...patch, verdict: words ? "edited" : "approved" }, day === undefined ? null : { verdict, follow_up_date: day });
+    if (!saved) throw new RpcError(gone, 409);
+    if (!saved.dayKept) [fix, verdict] = [words, words ? "edited" : "approved"];
 
     // A confirmed item counts like one the VA approved: it replaces the earlier item it updates, and its follow-up is suggested.
     const resolved: string[] = [];
     const dismissed: string[] = [];
     const created: string[] = [];
-    const line = verdict === "edited" ? correctionLine(p.name, statement) : null;
+    const line = fix ? changeLine(p.name, fix) : null;
     const tickets = line ? await planCorrection(fact.id, () => line) : [];
     if (verdict !== "declined") {
       if (line) await carryCorrection(tickets, line);
@@ -2662,11 +2686,13 @@ export const handlers: Record<string, Handler> = {
       }
     }
     await audit(p, "fact.answer", "fact", fact.id, {
-      answer,
+      // Confirming it with another day is a correction too.
+      answer: fix ? "fix" : answer,
       verdict,
-      statement,
+      ...(fix ? kept(fix) : { statement }),
       standing,
       before_statement: fact.statement,
+      ...(saved.dayKept ? { before_follow_up_date: fact.follow_up_date ?? null } : {}),
       before_verified_by: fact.verified_by ?? null,
       before_verified_at: fact.verified_at ?? null,
       resolved,
@@ -2674,7 +2700,7 @@ export const handlers: Record<string, Handler> = {
       created,
       tickets,
     });
-    return { ok: true, verdict, suggested_tasks: created.length };
+    return { ok: true, verdict, statement, follow_up_date: saved.follow_up_date, suggested_tasks: created.length };
   },
 
   /**
@@ -2718,8 +2744,7 @@ export const handlers: Record<string, Handler> = {
       return { ok: true, requests };
     }
 
-    const sent = "follow_up_date" in args ? args.follow_up_date || null : undefined;
-    if (sent && (typeof sent !== "string" || !/^\d{4}-\d{2}-\d{2}$/.test(sent) || dayOf(sent) === null)) throw new RpcError("Choose a date.");
+    const sent = sentDay(args);
     const earlier = (await userCorrections([fact.id])).get(fact.id);
     const standing = earlier && earlier.statement === fact.statement ? kept(earlier) : null;
     // The day can be corrected on its own.
