@@ -270,6 +270,8 @@ export function MailSenders({ mail, nav, projects }: { mail: MailState; nav: VaN
       return;
     }
     handOffFrom(s);
+    // A busy button cannot hold the focus. Someone working by keyboard gets it back on this row if the call fails.
+    const byKey = !!document.activeElement?.matches("button:focus-visible");
     setWorking((w) => ({ ...w, [s.email]: true }));
     const ok = await mail.run(`add:${s.email}`, "resolveMailSender", { email: s.email, action: "add", project_id: project.id }, `Added to ${project.client_name}.`);
     if (!ok && handOff.current?.gone === s.email) handOff.current = null;
@@ -278,9 +280,14 @@ export function MailSenders({ mail, nav, projects }: { mail: MailState; nav: VaN
       delete rest[s.email];
       return rest;
     });
+    if (!ok && byKey)
+      window.setTimeout(() => {
+        if (document.activeElement === document.body) selectOf(list.current, s.email)?.focus();
+      }, 0);
   }
 
   function dismiss(s: MailSender) {
+    setUnpicked((email) => (email === s.email ? null : email));
     handOffFrom(s);
     hold(`sender:${agentId}:${s.email}`, `${s.name || s.email} is not a client. Their email is not kept.`, async () => {
       const ok = await mail.run(`dismiss:${s.email}`, "resolveMailSender", { email: s.email, action: "dismiss" });
