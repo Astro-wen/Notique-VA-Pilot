@@ -1,8 +1,9 @@
-import type { EarlyWork, Profile, WorkGroup, WorkGroupKey, WorkItem, WorkTone, Worklist } from "@/lib/types";
+import type { EarlyWork, Profile, WorkGroup, WorkGroupKey, WorkItem, WorkTone, Worklist, VerifyBy } from "@/lib/types";
 import type { KitHandler, ServerKit } from "./kit";
 import { checkinItems, checkinRows } from "./checkin";
 import { clockTime, localParts, zonedInstant } from "./mail/dates";
 import { doubtsOn } from "./doubt";
+import { daysSet, ticketDay } from "./needed";
 import { logDetail } from "./log";
 import { db } from "./supabase";
 import { spanWords } from "@/lib/client/format";
@@ -252,6 +253,8 @@ export interface Placed {
   /** Days late, for tickets that are. The most come first. */
   late?: number;
   at: number;
+  /** Coming up only: the day the row shows, as a day count. The group is sorted by it. */
+  day?: number;
   reason: string;
   tone: WorkTone;
   when: string | null;
@@ -264,6 +267,8 @@ export interface Placed {
  * and after that day the ticket is overdue by whole days. With neither it still needs an ETA, so it is listed however new it is.
  * Waiting on the user: listed only once its due day is today or past, after the tickets the VA can work on.
  * An ETA after today and within SOON_DAYS is coming up. A later one is not on the list.
+ * An ETA after the promised day misses the promise. The row stays where the ETA puts it and names the promised day, and
+ * a later ETA is on the list too, as long as that day has gone by or is near.
  * Wherever a waiting ticket is listed, the row says who it waits on.
  */
 export function placeTicket(t: TicketIn, now: Date, tz: string, userFirst: string): Placed | null {
@@ -275,10 +280,15 @@ export function placeTicket(t: TicketIn, now: Date, tz: string, userFirst: strin
   if (eta && !Number.isNaN(eta.getTime())) {
     const day = localDay(eta, tz);
     const due = dueText(eta, now, tz);
-    const held = { reason: `${due.reason}, waiting on ${userFirst}`, tone: "waiting" as const, when: due.when };
-    if (day > today) return day - today <= SOON_DAYS ? { group: "dates", rank: 0, at: eta.getTime(), ...(waiting ? held : due) } : null;
-    if (waiting) return { group: "tickets", rank: 3, at: eta.getTime(), ...held };
-    return due.tone === "late" ? { group: "tickets", rank: 0, late: daysLate(eta, now, tz), at: eta.getTime(), ...due } : { group: "tickets", rank: 1, at: eta.getTime(), ...due };
+    const wanted = dayOf(t.promised);
+    const missed = wanted !== null && day > wanted ? { tone: "late" as const, when: `${t.is_request ? "Needed by" : "Promised for"} ${dayWords(wanted, today)}` } : {};
+    const row = { at: eta.getTime(), ...due, ...(waiting ? { reason: `${due.reason}, waiting on ${userFirst}`, tone: "waiting" as const } : {}), ...missed };
+    if (day > today) {
+      const shown = wanted !== null && day > wanted ? wanted : day;
+      return shown - today <= SOON_DAYS ? { group: "dates", rank: 0, day: shown, ...row } : null;
+    }
+    if (waiting) return { group: "tickets", rank: 3, ...row };
+    return due.tone === "late" ? { group: "tickets", rank: 0, late: daysLate(eta, now, tz), ...row } : { group: "tickets", rank: 1, ...row };
   }
 
   const promised = dayOf(t.promised);
@@ -290,7 +300,7 @@ export function placeTicket(t: TicketIn, now: Date, tz: string, userFirst: strin
     if (-late > SOON_DAYS) return null;
     const due: Pick<Placed, "reason" | "tone"> = late > 0 ? { reason: `Overdue by ${late === 1 ? "1 day" : `${late} days`}`, tone: "late" } : late === 0 ? { reason: "Due today", tone: "today" } : { reason: `Due ${dayReason(promised, today).reason.toLowerCase()}`, tone: "plain" };
     const row = { at, ...due, ...(waiting ? { reason: `${due.reason}, waiting on ${userFirst}`, tone: "waiting" as const } : {}), when: `${t.is_request ? "Needed by" : "Promised for"} ${late === 0 ? "today" : dayText(promised, today)}` };
-    if (late < 0) return { group: "dates", rank: 0, ...row };
+    if (late < 0) return { group: "dates", rank: 0, day: promised, ...row };
     if (waiting) return { group: "tickets", rank: 3, ...row };
     return late > 0 ? { group: "tickets", rank: 0, late, ...row } : { group: "tickets", rank: 1, ...row };
   }
@@ -327,6 +337,24 @@ export function verifyBy(e: Pick<ConversationIn, "due_at" | "early">, tz: string
   const day = dayOf(e.early?.day);
   const start = day === null ? Infinity : startOf(day, tz);
   return Math.min(Number.isNaN(due) ? Infinity : due, start);
+}
+
+/**
+ * The one day a conversation has to be verified by, for the Queue, Today and the top of the conversation. The day of
+ * the work inside it when that comes before its own check, with the reason beside it. A check that is late already
+ * says so itself. Null when nothing gives a day.
+ */
+export function checkBy(e: Pick<ConversationIn, "due_at" | "early">, now: Date, tz: string): VerifyBy | null {
+  const due = e.due_at ? new Date(e.due_at) : null;
+  const known = due && !Number.isNaN(due.getTime()) ? due : null;
+  const today = localDay(now, tz);
+  if (e.early && !(known && known.getTime() <= now.getTime())) {
+    const day = dayOf(e.early.day) as number;
+    return { day: e.early.day, at: null, text: day === today ? "Verify today" : `Verify by ${dayText(day, today)}`, reason: e.early.text, tone: day < today ? "late" : day === today ? "today" : "plain" };
+  }
+  if (!known) return null;
+  const { when, tone } = dueText(known, now, tz);
+  return { day: new Date(localDay(known, tz) * DAY_MS).toISOString().slice(0, 10), at: known.toISOString(), text: `Verify by ${when.replace(/^Today, /, "today, ")}`, reason: null, tone };
 }
 
 /** The first moment of a calendar day in a time zone. */
@@ -366,11 +394,8 @@ export function placeConversation(e: ConversationIn, now: Date, tz: string): Pla
   if (TO_VERIFY.includes(e.status)) {
     const due = e.due_at ? new Date(e.due_at) : null;
     const known = due && !Number.isNaN(due.getTime()) ? due : null;
-    // The check itself is late already: that says more than the work inside it.
-    if (e.early && !(known && known.getTime() <= now.getTime())) {
-      const [day, today] = [dayOf(e.early.day) as number, localDay(now, tz)];
-      return { group: "conversations", rank: 0, at: verifyBy(e, tz), reason: e.early.text, tone: day < today ? "late" : day === today ? "today" : "plain", when: known ? `Verify by ${dueText(known, now, tz).when}` : null };
-    }
+    const by = checkBy(e, now, tz);
+    if (by?.reason) return { group: "conversations", rank: 0, at: verifyBy(e, tz), reason: by.reason, tone: by.tone, when: by.text };
     if (known) return { group: "conversations", rank: 0, at: verifyBy(e, tz), ...dueText(known, now, tz) };
     return { group: "conversations", rank: 1, at: new Date(e.created_at).getTime(), reason: "Ready to verify", tone: "plain", when: null };
   }
@@ -450,6 +475,7 @@ interface Ranked {
   item: WorkItem;
   rank: number;
   late: number;
+  day: number;
   at: number;
   tie: Tie;
 }
@@ -461,7 +487,7 @@ interface Tie {
 }
 
 function cut(key: WorkGroupKey, rows: Ranked[]): WorkGroup {
-  const sorted = [...rows].sort((a, b) => a.rank - b.rank || b.late - a.late || a.at - b.at || (a.tie.number ?? 0) - (b.tie.number ?? 0) || (a.tie.created_at ?? "").localeCompare(b.tie.created_at ?? "") || a.item.key.localeCompare(b.item.key));
+  const sorted = [...rows].sort((a, b) => a.rank - b.rank || b.late - a.late || a.day - b.day || a.at - b.at || (a.tie.number ?? 0) - (b.tie.number ?? 0) || (a.tie.created_at ?? "").localeCompare(b.tie.created_at ?? "") || a.item.key.localeCompare(b.item.key));
   const view = FULL_LIST[key];
   const items = sorted.slice(0, view ? GROUP_CAP : undefined).map((r) => r.item);
   const users = new Map<string, { user_id: string; user_name: string; total: number; hidden: number }>();
@@ -484,7 +510,7 @@ export function buildWorklist(input: WorklistInput, now: Date): Worklist {
     project_id: projectId,
     client: (projectId && clients.get(projectId)?.client_name) || null,
   });
-  const add = (placed: Placed, item: Omit<WorkItem, "reason" | "tone" | "when">, tie: Tie = {}) => rows[placed.group].push({ rank: placed.rank, late: placed.late ?? 0, at: placed.at, tie, item: { ...item, reason: placed.reason, tone: placed.tone, when: placed.when } });
+  const add = (placed: Placed, item: Omit<WorkItem, "reason" | "tone" | "when">, tie: Tie = {}) => rows[placed.group].push({ rank: placed.rank, late: placed.late ?? 0, day: placed.day ?? 0, at: placed.at, tie, item: { ...item, reason: placed.reason, tone: placed.tone, when: placed.when } });
 
   for (const t of input.tickets) {
     const user = users.get(t.agent_id);
@@ -514,7 +540,7 @@ export function buildWorklist(input: WorklistInput, now: Date): Worklist {
     const today = localDay(now, user.timezone);
     const start = new Date(day * DAY_MS);
     add(
-      { group: "dates", rank: 0, at: zonedInstant(start.getUTCFullYear(), start.getUTCMonth() + 1, start.getUTCDate(), 0, 0, user.timezone).getTime(), ...dayReason(day, today), when: dayText(day, today) },
+      { group: "dates", rank: 0, day, at: zonedInstant(start.getUTCFullYear(), start.getUTCMonth() + 1, start.getUTCDate(), 0, 0, user.timezone).getTime(), ...dayReason(day, today), when: dayText(day, today) },
       { key: `note:${n.id}`, kind: "note", ...whose(n.agent_id, n.project_id), title: n.statement, open: { to: "client", project_id: n.project_id } },
     );
   }
@@ -674,9 +700,14 @@ export function worklistHandlers(kit: ServerKit): Record<string, KitHandler> {
       ]);
 
       const clients = rows<ClientIn>(clientRes);
-      const tickets = rows<Omit<TicketIn, "promised" | "is_request"> & { note: TicketNote | TicketNote[] | null }>(ticketRes).map(({ note, ...t }): TicketIn => {
-        const from = Array.isArray(note) ? note[0] : note;
-        return { ...t, promised: promisedDay(from), is_request: isRequest(from) };
+      const ticketRows = rows<Omit<TicketIn, "promised" | "is_request"> & { note: TicketNote | TicketNote[] | null }>(ticketRes);
+      const set = await daysSet(ticketRows.map((t) => t.id), (error) => {
+        logDetail("worklist days", error);
+        return new kit.RpcError("The list did not load. Try again.", 500);
+      });
+      const tickets = ticketRows.map(({ note, ...t }): TicketIn => {
+        const { day, request } = ticketDay(Array.isArray(note) ? note[0] : note, set.get(t.id));
+        return { ...t, promised: day, is_request: request };
       });
       const doubts = await doubtsOn(tickets.map((t) => t.id));
       for (const t of tickets) t.maybe_dropped = doubts.get(t.id) ?? null;
