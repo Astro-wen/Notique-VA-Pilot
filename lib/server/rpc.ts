@@ -30,7 +30,7 @@ import { clockTime } from "./mail/dates";
 import { mailHandlers } from "./mail/handlers";
 import { doubtLine, doubtsOn, keepLine } from "./doubt";
 import { changedSince, type ChangeNote, type ChangeTask } from "./changes";
-import { BY_HAND, NEEDED_BY, actsIn, daysSet, hangsOn, ticketDay, type Act, type LogRow, type TicketDay } from "./needed";
+import { BY_HAND, NEEDED_BY, actsIn, chainOf, dayKinds, daysSet, hangsOn, logRows, noteKinds, ticketDay, type Act, type LogRow, type TicketDay } from "./needed";
 import { afterLine, changeLine, corrected as correctedNote, correctionIn, cutTitle, cutWords, dayChanged, dayRemoved, daySet, kept, sameWork, withCorrection, withoutCorrection, type Changed } from "./work";
 import { byVerify, checkBy, datedWork, dayOf, dueCounts, earlyWork, localDay, promisedDay, worklistHandlers, type TicketNote } from "./worklist";
 import { SEEN, asNew, newMessagesOn } from "./unread";
@@ -479,12 +479,7 @@ interface Held {
 }
 
 /** The rows of these kinds in the audit log about these notes or tickets, oldest first. */
-async function logOf(actions: string[], ids: string[]): Promise<LogRow[]> {
-  const found: LogRow[] = [];
-  // The ids travel in the address of the request, so a long list is read in parts.
-  for (let i = 0; i < ids.length; i += 100) found.push(...(q(await db().from("audit_log").select("object_id,actor_id,action,detail,at").in("action", actions).in("object_id", ids.slice(i, i + 100)).order("at", { ascending: false }).limit(1000)) as LogRow[]));
-  return found.sort((a, b) => (a.at < b.at ? -1 : a.at > b.at ? 1 : 0));
-}
+const logOf = (actions: string[], ids: string[]): Promise<LogRow[]> => logRows(actions, ids, unread);
 
 /** These tickets with the notes of their promises. The log knows them also after a conversation was deleted. */
 async function heldBy(tasks: Task[]): Promise<Held[]> {
@@ -511,6 +506,16 @@ async function dayHeld(fact: { id: string; project_id: string; verdict?: string;
   return withTicketDay([fact], tasks.map((t) => ({ ...t, promised: days.get(t.id)?.day ?? null })), held)[0].follow_up_date ?? null;
 }
 
+/** The same with what kind of day it is, as the screens show both. */
+async function dayShown(fact: Pick<Fact, "id" | "project_id" | "verdict" | "section" | "tag" | "statement" | "follow_up_date">): Promise<Pick<Fact, "follow_up_date" | "day_kind" | "day_time">> {
+  const held = await ticketsOf(fact.project_id, [fact.id]);
+  const tasks = held.map((h) => h.task);
+  const days = await ticketDays(tasks);
+  const kinds = await dayKinds(tasks, days, unread);
+  const [{ follow_up_date, day_kind, day_time }] = withTicketDay(await withDayKind([fact as Fact]), tasks.map((t) => ({ ...t, promised: days.get(t.id)?.day ?? null, ...kinds.get(t.id) })), held);
+  return { follow_up_date, day_kind, day_time };
+}
+
 /**
  * Puts tickets where hangsOn says they belong: on their note, with its day and its first line, and back in the words
  * they had there unless a person has written others since. Every change of a promise ends here, and so does its Undo.
@@ -527,16 +532,7 @@ async function settleTickets(held: Held[], { said, gone = [] }: { said?: string;
   const [writers, set] = [await writersOf(tasks), await daysSet(tasks.map((t) => t.id), unread)];
   const note = (id: string | null) => facts.find((f) => f.id === id);
   for (const { task: t, first, notes, moves } of held) {
-    const chain = facts.filter((f) => notes.has(f.id)).sort((a, b) => (a.id === first ? -1 : b.id === first ? 1 : (a.created_at ?? "").localeCompare(b.created_at ?? ""))).map((f) => ({
-      id: f.id,
-      at: f.created_at ?? "",
-      day: f.section === "next_steps" ? (arrived.has(f.id) ? (arrived.get(f.id) ?? null) : (f.follow_up_date ?? null)) : null,
-      statement: f.statement,
-      title: events.find((e) => e.id === f.event_id)?.title ?? "",
-      fallen: f.verdict === "declined" || gone.includes(f.id),
-    }));
-    // Its first conversation was deleted. What came after it is still the promise made anew.
-    if (first && !note(first)) chain.unshift({ id: first, at: "", day: null, statement: "", title: "", fallen: true });
+    const chain = chainOf(first, notes, facts, arrived, (id) => events.find((e) => e.id === note(id)?.event_id)?.title ?? "", gone);
     // A ticket that opened after a correction tells it only while the note still says what the User wrote.
     const told = (a: Act) => !a.changed || !t.created_at || a.at > t.created_at || a.changed.statement === note(a.note)?.statement;
     const now = hangsOn(chain, acts.filter((a) => (a.note ? notes.has(a.note) : a.ticket === t.id)).map((a) => (told(a) ? a : { ...a, changed: undefined })));
@@ -1221,6 +1217,7 @@ async function projectList(agentId: string): Promise<ProjectListItem[]> {
   const events = q(await db().from("events").select("id,project_id,status,source,occurred_at,due_at").in("project_id", ids)) as any[];
   const tasks = q(await db().from("tasks").select("id,project_id,agent_id,status,agent_feedback,title,description,eta,created_at,assigned_at,delivered_at,origin_fact_id").in("project_id", ids)) as any[];
   const promised = await ticketDays(tasks.filter((t) => ["received", "in_progress"].includes(t.status)));
+  const kinds = await dayKinds(tasks, promised, unread);
   const doubts = await doubtsOn(tasks.filter((t) => ["received", "in_progress"].includes(t.status)).map((t) => t.id));
   const changes = await changesOn(tasks.filter((t) => ["received", "in_progress"].includes(t.status)));
   const submittedIds = events.filter((e) => e.status === "submitted").map((e) => e.id);
@@ -1242,7 +1239,7 @@ async function projectList(agentId: string): Promise<ProjectListItem[]> {
       in_progress: tasks.filter((t) => t.project_id === p.id && ["received", "in_progress"].includes(t.status)).length,
       with_assistant: tasks
         .filter((t) => t.project_id === p.id && ["received", "in_progress"].includes(t.status))
-        .map((t) => ({ id: t.id, title: t.title, eta: t.eta ?? null, status: t.status, sent_at: t.assigned_at ?? null, promised: promised.get(t.id)?.day ?? null, is_request: promised.get(t.id)?.request ?? false, description: String(t.description ?? "").split("\n")[0], maybe_dropped: doubts.get(t.id) ?? null, changed_count: changes.get(t.id)?.length ?? 0 })),
+        .map((t) => ({ id: t.id, title: t.title, eta: t.eta ?? null, status: t.status, sent_at: t.assigned_at ?? null, promised: promised.get(t.id)?.day ?? null, day_kind: kinds.get(t.id)?.day_kind ?? null, day_time: kinds.get(t.id)?.day_time ?? null, is_request: promised.get(t.id)?.request ?? false, description: String(t.description ?? "").split("\n")[0], maybe_dropped: doubts.get(t.id) ?? null, changed_count: changes.get(t.id)?.length ?? 0 })),
       // A failed email is left out: nobody uploaded it, and the VA still sees it in the queue.
       failed_events: ev.filter((e) => e.status === "failed" && e.source !== "email").length,
       to_confirm: toConfirm.filter((f) => f.project_id === p.id).length,
@@ -1290,11 +1287,17 @@ async function dayToNote(p: Profile, task: Task, day: string | null): Promise<Ta
   return q(await db().from("tasks").select("*").eq("origin_fact_id", note.id).in("status", [...OPEN_WORK, "suggested"])) as Task[];
 }
 
+/** Notes with what kind of day the one they have themselves is. */
+async function withDayKind<T extends Fact>(notes: T[]): Promise<T[]> {
+  const kinds = await noteKinds(notes, unread);
+  return notes.map((f) => ({ ...f, day_kind: kinds.get(f.id)?.day_kind ?? null, day_time: kinds.get(f.id)?.day_time ?? null }));
+}
+
 /** Notes with the day their ticket shows. A promise has one day, in every conversation that made it. One that was thrown out keeps its own. */
 function withTicketDay<T extends { id: string; section: string; tag?: string | null; verdict?: string; follow_up_date?: string | null }>(notes: T[], tasks: Task[], held: Held[]): T[] {
   const rank = (t: Task) => (t.status === "delivered" ? 1 : 0);
-  const days = new Map([...tasks].filter((t) => t.status !== "cancelled" && t.status !== "dismissed").sort((a, b) => rank(b) - rank(a)).flatMap((t) => [...(held.find((h) => h.task.id === t.id)?.notes ?? [])].map((id) => [id, t.promised ?? null] as const)));
-  return notes.map((f) => (f.section === "next_steps" && isWork(f.tag) && f.verdict !== "declined" && days.has(f.id) ? { ...f, follow_up_date: days.get(f.id) ?? null } : f));
+  const days = new Map([...tasks].filter((t) => t.status !== "cancelled" && t.status !== "dismissed").sort((a, b) => rank(b) - rank(a)).flatMap((t) => [...(held.find((h) => h.task.id === t.id)?.notes ?? [])].map((id) => [id, { follow_up_date: t.promised ?? null, day_kind: t.day_kind ?? null, day_time: t.day_time ?? null }] as const)));
+  return notes.map((f) => (f.section === "next_steps" && isWork(f.tag) && f.verdict !== "declined" ? { ...f, ...days.get(f.id) } : f));
 }
 
 async function decorateTasks(tasks: Task[]): Promise<Task[]> {
@@ -1306,10 +1309,13 @@ async function decorateTasks(tasks: Task[]): Promise<Task[]> {
   const eventIds = Array.from(new Set(tasks.map((t) => t.origin_event_id).filter(Boolean))) as string[];
   const events = eventIds.length ? (q(await db().from("events").select("id,title").in("id", eventIds)) as any[]) : [];
   const promised = await ticketDays(tasks);
+  const kinds = await dayKinds(tasks, promised, unread);
   const doubts = await doubtsOn(tasks.filter((t) => OPEN_WORK.includes(t.status)).map((t) => t.id));
   return tasks.map((t) => ({
     ...t,
     promised: promised.get(t.id)?.day ?? null,
+    day_kind: kinds.get(t.id)?.day_kind ?? null,
+    day_time: kinds.get(t.id)?.day_time ?? null,
     is_request: promised.get(t.id)?.request ?? false,
     maybe_dropped: doubts.get(t.id) ?? null,
     logged_ms: Number(t.logged_ms),
@@ -1840,7 +1846,7 @@ async function buildProject(project: Project, forAgent: boolean, withUnverified 
   const now = new Set(tasks.map((t) => t.origin_fact_id));
   const over = new Set(held.filter((h) => facts.some((f) => f.id === h.task.origin_fact_id)).flatMap((h) => [...h.notes].filter((id) => !now.has(id))));
   facts = facts.filter((f) => !over.has(f.id));
-  [facts, historyFacts, needsInput] = [facts, historyFacts, needsInput].map((list) => withTicketDay(list, tasks, held).map(withDelivery));
+  [facts, historyFacts, needsInput] = (await Promise.all([facts, historyFacts, needsInput].map(withDayKind))).map((list) => withTicketDay(list, tasks, held).map(withDelivery));
 
   let fileRows = q(await db().from("files").select("*").eq("project_id", project.id).order("created_at", { ascending: false })) as any[];
   if (forAgent) fileRows = fileRows.filter((f) => !(f.kind === "deliverable" && f.status === "draft") && f.kind !== "source");
@@ -2527,7 +2533,7 @@ export const handlers: Record<string, Handler> = {
     const names = await nameMap([...factRows.map((f) => f.verified_by), ...Object.values(event.checks?.by ?? {})]);
     let facts = await withCorrectedFrom(factRows.map((f) => withDecider(f, names, event.agent_id)));
     const held = await ticketsOf(event.project_id, facts.map((f) => f.id));
-    facts = withTicketDay(facts, await decorateTasks(held.map((h) => h.task)), held);
+    facts = withTicketDay(await withDayKind(facts), await decorateTasks(held.map((h) => h.task)), held);
     const tickedBy = Object.fromEntries(Object.entries(event.checks?.by ?? {}).flatMap(([key, id]) => (names[id] ? [[key, names[id].split(" ")[0]]] : [])));
     // Same order as the queue list. "4 of 5" must be the row's place in that list.
     const waiting = q(
@@ -2716,9 +2722,9 @@ export const handlers: Record<string, Handler> = {
     const settles = turned ? await untickReplaced(p, event, fact, fell) : ((event.settles ?? []) as string[]);
     if (turned || verdict === "pending" || (byHand !== undefined && byHand !== held)) {
       const on = await settleNotes(event.project_id, [fact.id], fell ? { said: standsAsItWas(p, event.title) } : {});
-      row.follow_up_date = await dayHeld(row);
+      Object.assign(row, await dayShown(row));
       if (!turned && row.follow_up_date !== held) await sayOn(on.filter((t) => t.status !== "suggested"), row.follow_up_date ? daySet(p.name, row.follow_up_date) : dayRemoved(p.name));
-    } else row.follow_up_date = await dayHeld(row);
+    } else Object.assign(row, await dayShown(row));
     return { ...withDecider(row, await nameMap([row.verified_by]), event.agent_id), settles };
   },
 
@@ -3720,6 +3726,8 @@ export const handlers: Record<string, Handler> = {
             change_type: f.change_type,
             changed_from: f.changed_from,
             follow_up_date: f.follow_up_date,
+            day_kind: f.day_kind,
+            day_time: f.day_time,
             follow_up_condition: f.follow_up_condition,
             // The public page shows the verified statement and where it came from, never the raw transcript wording.
             evidence: [] as Fact["evidence"],

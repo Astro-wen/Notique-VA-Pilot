@@ -75,6 +75,20 @@ test("A3: when the day is taken away no line names one", () => {
   assert.deepEqual(hangs([one(), two()], fix, off), ["two", null, "Corrected by Diane: Diane will send five comps."]);
 });
 
+test("DATES-8 A: the note that decided the day says what the day is, and a day set by hand is a deadline", () => {
+  const shoot = (h: number, day: string, words: string, fallen = false) => ({ ...link("shoot", h, "Connie called", day, "", fallen), statement: `Diane will book the photographer for ${words}.` });
+  const jan7 = shoot(2, "2027-01-07", "Thursday, January 7 at 10 AM");
+  const kind = (chain: ChainNote[], ...acts: Act[]) => hangsOn(chain, acts).kind;
+  const by = { day_kind: "by", day_time: null };
+  assert.deepEqual(kind([one(), jan7]), { day_kind: "for", day_time: "10 AM" });
+  assert.deepEqual(kind([one(), { ...jan7, fallen: true }]), by);
+  assert.deepEqual(kind([jan7], edit(3, "2027-01-08", "2027-01-07")), by);
+  assert.equal(kind([jan7], edit(3, null, "2027-01-07")), null);
+  // Her new words with the same day: the note still decides.
+  const words: Act = { at: hour(3), by: "Diane Cole", note: "shoot", changed: { statement: "Diane will book the photographer for Thursday, January 7 at 1 PM." } };
+  assert.deepEqual(kind([{ ...jan7, statement: words.changed?.statement ?? "" }], words), { day_kind: "for", day_time: "1 PM" });
+});
+
 test("the log gives the acts that count: what was taken back is gone, and an older format still reads", () => {
   const row = (h: number, action: string, detail: LogRow["detail"], object_id = "one", actor_id: string | null = "d"): LogRow => ({ object_id, actor_id, action, detail, at: hour(h) });
   const read = (...rows: LogRow[]) => { const { acts, arrived } = actsIn(rows, { d: "Diane Cole", p: "Patrick Hale" }); return [acts.filter((a) => a.day !== undefined).map((a) => a.day), arrived.get("one")]; };
