@@ -4,6 +4,7 @@ import Link from "next/link";
 import { Check, Copy, Plus, Trash2 } from "lucide-react";
 import { rpc, type ApiError } from "@/lib/client/api";
 import { phoneText } from "@/lib/client/format";
+import { ZONES, zoneName } from "@/lib/client/zones";
 import type { AdminUser, Profile, ReachChannel, Role } from "@/lib/types";
 import { Authed, useSession } from "@/components/Session";
 import { UserMenu } from "@/components/UserMenu";
@@ -12,23 +13,6 @@ import { Badge, Button, Card, composing, cx, ErrorNote, Field, Fold, IconButton,
 /* ---------- Words ---------- */
 
 const ROLE_LABEL: Record<Role, string> = { agent: "User", va: "VA", admin: "Admin" };
-
-const ZONES: [string, string][] = [
-  ["America/Los_Angeles", "Pacific time"],
-  ["America/Denver", "Mountain time"],
-  ["America/Phoenix", "Arizona time"],
-  ["America/Chicago", "Central time"],
-  ["America/New_York", "Eastern time"],
-  ["Pacific/Honolulu", "Hawaii time"],
-  ["America/Anchorage", "Alaska time"],
-  ["Asia/Taipei", "Taipei time"],
-  ["Asia/Manila", "Manila time"],
-];
-
-/** "Pacific time" for America/Los_Angeles. A zone that is not on the list is named after its city. */
-function zoneName(tz: string): string {
-  return ZONES.find(([id]) => id === tz)?.[1] ?? `${(tz.split("/").pop() ?? tz).replace(/_/g, " ")} time`;
-}
 
 const CHANNEL: Record<ReachChannel, string> = { off: "Off", email: "Email", sms: "Text", both: "Email and text" };
 const uses = (c: ReachChannel | undefined, kind: "email" | "sms") => c === kind || c === "both";

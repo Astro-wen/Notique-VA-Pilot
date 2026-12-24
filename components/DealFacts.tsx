@@ -17,10 +17,11 @@ const TAG_TONE: Record<string, "neutral" | "ok" | "accent" | "bad" | "warn"> = {
   Deadline: "warn",
 };
 
-/** The short label on an item. Commitments say who made the promise. */
-export function tagLabel(fact: Fact, asUser?: boolean): string | null {
+/** The short label on an item. Commitments say who made the promise, and work asked of the assistant who asked. `user` is the User's name, for the VA. */
+export function tagLabel(fact: Fact, asUser?: boolean, user?: string | null): string | null {
   if (fact.section === "next_steps") {
     if (fact.tag === "User") return asUser ? "You promised" : `${fact.subject || "User"} promised`;
+    if (fact.tag === "Request") return asUser ? "You asked" : `${user?.split(" ")[0] || "User"} asked`;
     if (fact.tag === "Client") return `${fact.subject || "Client"} promised`;
     return fact.subject ? `${fact.subject} promised` : null;
   }
@@ -44,7 +45,7 @@ export function FactRow({ fact, tz, action, asUser, sourced, mixed = true }: { f
         <p className="text-[15px] font-medium leading-snug">{fact.statement}</p>
         {label || fact.change_type === "changed" ? (
           <div className="mt-1.5 flex flex-wrap gap-1.5">
-            {label ? <Badge tone={TAG_TONE[fact.tag ?? ""] ?? (fact.section === "next_steps" && fact.tag === "User" ? "accent" : "neutral")}>{label}</Badge> : null}
+            {label ? <Badge tone={TAG_TONE[fact.tag ?? ""] ?? (fact.section === "next_steps" && (fact.tag === "User" || fact.tag === "Request") ? "accent" : "neutral")}>{label}</Badge> : null}
             {fact.change_type === "changed" ? (
               <Badge tone="warn" className="!whitespace-normal">
                 {fact.changed_from ? `Changed from ${fact.changed_from}` : "Updated"}

@@ -88,6 +88,9 @@ def handle(fn, a):
     by = lambda rows, key: next(r for r in rows if r["id"] == a[key])
     if fn == "me":
         return ME
+    if fn == "saveMyTimezone":
+        ME.update(timezone_answered=True, profile=dict(ME["profile"], timezone=a["timezone"]))
+        return ME["profile"]
     if fn == "listProjects":
         ts = visible_tasks()
         return [dict(PROJECT, event_count=2, pending_events=1, verify_due="2026-12-15T17:00:00+00:00", open_tasks=len(ts), to_review=0, needs_answer=0,
@@ -122,7 +125,9 @@ def handle(fn, a):
         if a.get("undo"):
             f.update(S.pop("corrected"))
         elif "statement" in a or "follow_up_date" in a:
-            S["corrected"] = {k: f.get(k) for k in ("statement", "follow_up_date", "confirmed_by_user")}
+            S["corrected"] = {k: f.get(k) for k in ("statement", "follow_up_date", "confirmed_by_user", "corrected_from", "corrected_from_day")}
+            if not f.get("confirmed_by_user"):
+                f.update(corrected_from=f["statement"], corrected_from_day=f["follow_up_date"])
             f.update(statement=a.get("statement", f["statement"]), confirmed_by_user=True)
             if "follow_up_date" in a:
                 f["follow_up_date"] = a["follow_up_date"]
@@ -290,9 +295,26 @@ def main():
         check("The correction says the assistant has it, for the request made from the note", "Corrected by you. VA1 has the change." in text())
         check("The new day stands under the note and in the promises", text().count("Due Dec 18, 2026") == 2 and "Dec 17" not in text(), str(text().count("Due Dec 18, 2026")))
         page.locator("p", has_text=SUMMARY).wait_for(state="detached")
-        check("The summary stays, without the sentence that says the old day", before and HOLDS in text() and "December 17" not in text())
+        check("The summary takes the new day", before and HOLDS + " He will send the list on Friday, December 18." in text() and "December 17" not in text())
         undo("Corrected by you")
         check("Undo brings the old day and the summary back", (last_call("correctFact") or {}).get("undo") is True and "Thursday, December 17" in text() and SUMMARY in text())
+
+        # Words for a day that count from today, and words that name none
+        page.click("button[aria-label^='Fix: Jarvis will send Dana']")
+        page.fill("textarea", "Jarvis will send Dana the list tomorrow.")
+        check("Tomorrow moves the day", page.input_value("input[type=date]") == "2026-12-15", page.input_value("input[type=date]"))
+        page.fill("textarea", "Jarvis will send Dana the list by December 18, not Thursday, December 17.")
+        check("The day behind by counts, with the old one still named", page.input_value("input[type=date]") == "2026-12-18", page.input_value("input[type=date]"))
+        page.fill("textarea", "Jarvis will send Dana the list.")
+        calls = len(S["calls"])
+        page.click("button:has-text('Save')")
+        check("Words that name no day ask for it and save nothing", "When is it due?" in text() and page.input_value("input[type=date]") == "" and not any(f == "correctFact" for f, _ in S["calls"][calls:]))
+        page.fill("textarea", "Jarvis will send Dana the list tomorrow.")
+        page.click("button:has-text('Save')")
+        receipt("Corrected by you").wait_for()
+        c = last_call("correctFact") or {}
+        check("Tomorrow is saved as the real date", c.get("statement") == "Jarvis will send Dana the list Tuesday, December 15." and c.get("follow_up_date") == "2026-12-15", str(c))
+        undo("Corrected by you")
 
         # The same correction once more, seen from the request that came from the note
         page.click("button[aria-label^='Fix: Jarvis will send Dana']")
@@ -363,6 +385,16 @@ def main():
         overflow = page.evaluate("document.documentElement.scrollWidth - document.documentElement.clientWidth")
         check("Nothing spills off the side at phone width", overflow <= 1, f"overflow {overflow}px")
         page.screenshot(path="/tmp/user_screens_phone.png")
+
+        # 7. An account on another clock than the phone
+        ME.update(timezone_answered=False, profile=dict(ME["profile"], timezone="America/Chicago"))
+        page.goto(f"{BASE}/agent")
+        page.click("button:has-text('Use Pacific time')")
+        page.locator("button:has-text('Use Pacific time')").wait_for(state="detached")
+        check("A phone on another clock is asked about once, and the answer is saved", (last_call("saveMyTimezone") or {}).get("timezone") == "America/Los_Angeles")
+        page.reload()
+        page.wait_for_selector("text=Dana Whitfield (run test)")
+        check("It is not asked again", "Keep Central time" not in text())
         check("No script errors on the page", not errors, "; ".join(errors)[:300])
         browser.close()
     failed = [r for r in RESULTS if not r[1]]
