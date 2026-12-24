@@ -32,7 +32,7 @@ function compose(item: CheckinItem, userFirst: string, mine: string): string {
   }
   if (item.kind === "suggested") return `${hello} Should I do this for ${client}? ${ended(item.title)}`;
   if (item.kind === "unreviewed") return `${hello} Did this work for ${client}? ${ended(item.title)}`;
-  if (item.kind === "confirm") return `${hello} Is this right about ${client}? ${ended(item.title)}`;
+  if (item.kind === "confirm") return item.ask ? `${hello} ${item.ask}` : `${hello} Is this right about ${client}? ${ended(item.title)}`;
   return `${hello} Have you asked ${client} yet? ${ended(item.title)}`;
 }
 

@@ -128,9 +128,10 @@ function place(el: HTMLElement, card: HTMLElement, keep: Side | null): Place | n
 /**
  * Shows the steps one at a time, each when its control is first on screen. The page stays in use the whole time:
  * using the control, a tap elsewhere, Escape and the button all close it.
+ * `about` is whose work it speaks of: when that changes, help that named the other person closes.
  * `primary` marks the first step as this account's first visit, so another browser does not repeat it.
  */
-export function Coach({ name, steps, ready = true, primary }: { name: string; steps: CoachStep[]; ready?: boolean; primary?: boolean }) {
+export function Coach({ name, steps, about, ready = true, primary }: { name: string; steps: CoachStep[]; about?: string | null; ready?: boolean; primary?: boolean }) {
   const { me, refresh } = useSession();
   const userId = me?.profile.id ?? "";
   const welcomed = me?.profile.onboarded_at ?? null;
@@ -176,6 +177,13 @@ export function Coach({ name, steps, ready = true, primary }: { name: string; st
         });
     }
   }, [userId, name, primary, unread, refresh]);
+
+  const whose = useRef(about);
+  useEffect(() => {
+    if (whose.current === about) return;
+    whose.current = about;
+    close();
+  }, [about, close]);
 
   const measure = useCallback((fresh?: boolean) => {
     const el = control.current;
