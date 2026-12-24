@@ -447,7 +447,7 @@ export interface CheckinItem {
   task_number: number | null;
   /** Waiting items only: the VA's latest message on the ticket, which is the question the user has not answered yet. */
   question?: string | null;
-  /** Notes only (confirm and question): what to put to the user, in a sentence that can be sent as it is. */
+  /** Notes (confirm and question) and finished work (unreviewed): what to put to the user, in a sentence that can be sent as it is. */
   ask?: string | null;
   /** When a logged check-in last asked about this. */
   asked_at?: string | null;

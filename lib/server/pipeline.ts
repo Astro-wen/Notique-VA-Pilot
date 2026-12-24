@@ -1,7 +1,8 @@
 import { CHECK_FAILED, DRAFT_FAILED, NOT_FINISHED, NOT_SET_UP, logDetail } from "./log";
 import { SECTION_KEYS, SECTION_TAGS, TASK_SECTIONS, type Section, type SuggestedTask } from "@/lib/types";
+import { citesUser } from "./mail/clean";
 import { localParts } from "./mail/dates";
-import { cutItems, cutTitle, cutWords, longDay } from "./work";
+import { cutItems, cutTitle, cutWords, dayForm, longDay } from "./work";
 
 /** Work with a service that did not succeed. The message is one of the plain sentences in log.ts, so it may be stored and shown. */
 export class PipelineError extends Error {}
@@ -63,6 +64,23 @@ function parseVtt(raw: string): RawLine[] {
   return lines;
 }
 
+/** Short forms whose full stop ends no sentence: "88 Juniper Ct. by Tuesday". */
+const SHORT_FORM = /(?:^|[\s(])(?:St|Ct|Dr|Ave|Blvd|Rd|Ln|Pl|Pkwy|Hwy|Cir|Ter|Apt|No|Mr|Mrs|Ms|[A-Z])\.$/i;
+
+/** The sentences of a text, each with the space behind it. A short form, or a small letter behind the stop, ends none. */
+export function sentencesOf(text: string): string[] {
+  const out: string[] = [];
+  let from = 0;
+  for (const m of text.matchAll(/[.?!]+["'”’)\]]*\s+|[。？！]+\s*/g)) {
+    const end = m.index + m[0].length;
+    if (/^\p{Ll}/u.test(text.slice(end)) || SHORT_FORM.test(text.slice(from, end).trimEnd())) continue;
+    out.push(text.slice(from, end));
+    from = end;
+  }
+  if (from < text.length) out.push(text.slice(from));
+  return out;
+}
+
 function parsePlain(raw: string): RawLine[] {
   const lines: RawLine[] = [];
   const rows = raw.replace(/\r/g, "").split("\n").map((r) => r.trim());
@@ -95,10 +113,9 @@ function parsePlain(raw: string): RawLine[] {
   }
   if (lines.length === 1 && lines[0].text.length > 400) {
     const only = lines[0];
-    const sentences = only.text.match(/[^.?!。？！]+[.?!。？！]+|\S[^.?!。？！]*$/g) ?? [only.text];
     const out: RawLine[] = [];
     let buf = "";
-    for (const s of sentences) {
+    for (const s of sentencesOf(only.text)) {
       if ((buf + s).length > 260 && buf) {
         out.push({ start_ms: null, speaker: only.speaker, text: buf.trim() });
         buf = "";
@@ -286,6 +303,10 @@ export interface Extraction {
   speakers: Record<string, string>;
   /** Earlier open items this conversation answers or makes no longer true. */
   settles: string[];
+  /** Open requests that came from no note and that this conversation makes unnecessary. The User is asked about them. */
+  dropped: string[];
+  /** Whether the client is buying or selling, only when the conversation leaves no doubt. */
+  deal: "buyer" | "seller" | null;
 }
 
 const SYSTEM_PROMPT = `You build the client profile and the action items for a US real estate agent from one conversation or message thread between the agent and their client.
@@ -293,8 +314,9 @@ The agent sees your notes within minutes, marked as unverified, and a human assi
 
 Return one JSON object with this exact shape:
 {
-  "summary": "two or three plain sentences on what happened in this event",
-  "settles": ["<id of every earlier open question, risk, or commitment that this conversation answers, completes, or makes no longer true>"],
+  "summary": "two or three plain sentences: what the client wants or what happened",
+  "deal": "<seller or buyer: what the agent helps this client with, only when the transcript makes it certain. A client who sells here to buy in another city is a seller. Omit when the agent helps them with both or when it is unclear>",
+  "settles": ["<id of every earlier open question, risk, or commitment that this conversation answers, completes, or makes no longer true, and of every open request it makes unnecessary>"],
   "speakers": { "<generic label such as Speaker A>": "<the person's real name, only when the transcript makes it clear; omit labels that are already names>" },
   "facts": [
     {
@@ -307,7 +329,7 @@ Return one JSON object with this exact shape:
       "change_type": "new" | "changed",
       "changed_from": "<the earlier value only, at most five words, such as $900,000 or two bedrooms; omit when the change is not a value>",
       "supersedes_id": "<id of the earlier fact this replaces, answers, or settles; only when one is listed>",
-      "follow_up_date": "<YYYY-MM-DD, only when the lines you cite themselves name the day. Words such as tomorrow, Friday, next Tuesday, and the 29th name the day; work it out from the event date. null when they name no day, even if one seems likely. When a promise is made anew for another day, give the new day, never the one it was moved from: for 'Saturday is off, the showing moved to Sunday' it is that Sunday>",
+      "follow_up_date": "<YYYY-MM-DD, only when the lines you cite themselves name the day. Words such as tomorrow, Friday, next Tuesday, and the 29th name the day; work it out from the event date. null when they name no day, even if one seems likely. When a promise is made anew for another day, give the new day, never the one it was moved from: for 'Saturday is off, the showing moved to Sunday' it is that Sunday. For a promise it is the day by which the agent must have done their part. When the work is to book, schedule, reschedule, arrange, order, or reserve something, the day that thing happens is not that day: give null, and keep the day in the statement. For 'I'll have the photographer booked for Thursday the 7th' it is null>",
       "follow_up_condition": "<the condition someone said they are waiting on, in a few words, if any>",
       "suggested_task": { "title": "...", "description": "...", "category": "Research" | "Listing shortlist" | "Comparison table" | "Follow-up draft" | "Meeting brief" | "Document prep" | "Other", "est_minutes": <integer> }
     }
@@ -328,7 +350,7 @@ next_steps: a promise someone made to do something. One fact per promise. Tag "U
 
 Rules:
 1. Every fact must cite at least one line number that exists in the transcript. Cite the fewest lines that prove it, usually one and at most three. Never cite a line that does not support the statement on its own, such as a transition or an acknowledgement.
-2. Keep amounts, dates, addresses, and conditions exactly as said. Keep qualifiers such as "if", "unless", "about". In a statement or the summary write a date the way people say it (Friday, December 18), never as 2026-12-18. When someone says tomorrow, Friday, or next Tuesday, work out the real date from the event date and write it with the time that was said ("Tuesday, December 29 at 2 PM"), never only "next Tuesday". The summary follows this too.
+2. Keep amounts, dates, addresses, and conditions exactly as said. Keep qualifiers such as "if", "unless", "about". In a statement or the summary write a date the way people say it (Friday, December 18), never as 2026-12-18. When someone says tomorrow, Friday, or next Tuesday, work out the real date from the event date and write it with the time that was said ("Tuesday, December 29 at 2 PM"), never only "next Tuesday". The words tomorrow, tonight, today, this morning, this afternoon, this evening, this weekend, next weekend, and next week never stand in a statement, in the summary, or in a suggested_task, because they are wrong when somebody reads them a day later. Write the day instead: "tomorrow night" is "Thursday, December 24 in the evening", "this morning" is "Wednesday, December 23 in the morning", "next weekend" is "the weekend of January 2". The summary follows every part of this rule too.
 3. Write down what the client said about their household, family, work, health, and plans when it bears on the deal: why they are moving, who decides, who pays, what the home has to do for them, when. Record only what was said. Never guess at or infer a personal characteristic, financial ability, or intent that nobody stated.
 4. Use change_type "changed" only when the transcript itself or the earlier facts show a different earlier value. The statement gives only what is true now ("The list price is $479,000."), never what it was or that it changed. The old value goes in changed_from ("$489,000") and nowhere else.
 5. Calibrate confidence honestly. Use 0.9 or above only when a speaker states the fact directly and unambiguously. Use 0.7 to 0.85 when you combined two lines, paraphrased loosely, or resolved a pronoun or a spoken number. Use 0.4 to 0.6 when the wording is hedged ("might", "maybe", "not decided"), the speaker is unclear, or a number might belong to another topic. Do not give every fact the same score.
@@ -339,8 +361,10 @@ Rules:
    b. Put a suggested_task on a question or a risk when research would answer it or reduce it.
    c. Never put a suggested_task on a promise the client made. When the cited lines name a day, use follow_up_date there so the agent is reminded.
    d. Do not suggest work that is already in the list of requested or suggested work above, and do not suggest the same work on two facts. One exception: when this conversation changes a promise the agent made earlier (another day or time, a new scope, a new property, a new area), put a suggested_task for the updated work on the new fact even though the old work is in the list, so the new promise is never left without work.
-   e. The title names the work and never a day or a time, because the day is stored and shown beside it: "Draft the showing request for the Wolcott bungalow", not "Draft the showing request for the Wolcott bungalow on Saturday, December 26 at 11 AM".
+   e. The title names the work and never a day or a time, because the day is stored and shown beside it: "Draft the showing request for the Wolcott bungalow", not "Draft the showing request for the Wolcott bungalow on Saturday, December 26 at 11 AM". It never names an amount of money either, because a price changes while the work is open: "Estimate net proceeds from selling the Cholla St house", not "Estimate net proceeds from selling the Cholla St house at $615,000".
    f. Write title and description in the agent's own voice as an instruction to the assistant ("Pull three comparable sales near 14 Maple St from the last four months", "Find out whether..."), never "the agent" in the third person. The description says what to include. Never write a source line such as "Source: call with Dana". Do not repeat a date that will already have passed.
+   g. Always write the whole job, as if nothing had been asked before, also when it changes earlier work: "Draft the photographer booking request for the Cholla St house", with everything that holds now in the description. Never "Update the booking request", "Revise", or "instead of the earlier Tuesday slot": the assistant may not have started the earlier work. When the work is to book or arrange something, the description names the day and time it is for.
+   h. The assistant does the task, so a task never names the assistant and never says that the result goes to the assistant. When an "Assistant" line above gives a name, that person is the assistant who does every suggested_task: "I'll have Patrick book the photographer" is a promise the agent made, and its task is "Draft the photographer booking request", to be sent to the photographer, never to Patrick.
 8. If the event contains nothing relevant, return an empty facts array.
 9. Omit optional fields that do not apply. Do not add commentary outside the JSON.
 10. If something that matters for the deal came up but was left unsettled or never asked (which school, which lender, a deadline, who else decides), record it in "questions", citing the line where it came up.
@@ -348,8 +372,11 @@ Rules:
 12. When this conversation settles, answers, or replaces an earlier fact, set supersedes_id on the new fact to that earlier fact's id, so the old line is retired and the agent never sees two versions side by side. This covers: an offer amount or plan that changed; a decision that was reversed; an open question that now has an answer; a risk that turned out not to be one; a requirement that changed. An answer is never itself an open question: file it where it belongs and point supersedes_id at the question it answers. Example: earlier question "Are the solar panels owned or leased?"; the client now says they are owned, so write a properties fact "The solar panels at 14 Maple St are owned and come with the house" with supersedes_id set to that question. When a price or a date changes, do the same for every other earlier fact that repeats the old figure in passing, such as a fact about a person that also names the old list price: write that fact again with the new figure and its own supersedes_id. Use each earlier id at most once as supersedes_id. A promise that moves to another day, or changes its price, number or scope, is still a promise: write it again in full as a next_steps fact with everything that holds now, supersedes_id set to the earlier promise, and follow_up_date set to the new day, even when only the day changed. When the new promise names no day, leave follow_up_date out: never carry the old day over.
 13. Do not restate an earlier fact. If this conversation only repeats or confirms something already listed above, leave it out. Write a fact only when it is new or changes an earlier one (then use supersedes_id).
 14. Also list in "settles" every earlier open question, risk, or commitment (by id) that this conversation answers, completes, or shows is no longer a concern, including the ones you already used as supersedes_id. Good news is not a risk: write it where it belongs ("Confirmed: no special assessment is planned") and settle the old risk. A promise is listed here without a new fact only when it was kept or called off, never when it only moved or changed. Leave "settles" empty when nothing earlier is settled.
+    "settles" also takes the ids of the open requests listed above when this conversation makes one of them pointless, because the thing it is for was called off: "Write a flyer for the open house" when there will be no open house. Leave a request out when it is still useful or when you are not sure.
 15. Transcripts of recordings contain mishearings. When a word is clearly a mishearing of a real estate term or a name used elsewhere in the conversation, write the correct term.
-16. Notes. A "Written by" line above the transcript means that one person wrote this down for themselves or for the assistant; it is not a conversation. In a note by the assistant, "I" and "me" are the assistant, and whoever asked, wants or needs something from "me" is the agent, unless the note says it was the client. In a note by the agent, "I" is the agent. When the assistant's note says the agent asked the assistant for something ("She asked me to pull the tax record by Friday"), or the agent's own note asks for something ("Order a yard sign", "I need the tax record by Friday"), that is a request to the assistant and not a promise to a client. Write one next_steps fact for each request: tag "Request", no subject, a statement such as "Sarah asked for the tax record by Friday, December 18", always a suggested_task, and follow_up_date when a day is named. Never tag a request "User" and never file it as a question. What the note says the agent promised the client stays a promise with tag "User". The summary of a note by the assistant never names the assistant and never says who told whom: it says what the agent asked for or what happened. Good: "Sarah asked for the tax record of 14 Maple St by Friday, December 18." Bad: "Sarah called the assistant about 14 Maple St."`;
+16. Notes. A "Written by" line above the transcript means that one person wrote this down for themselves or for the assistant; it is not a conversation. In a note by the assistant, "I" and "me" are the assistant, and whoever asked, wants or needs something from "me" is the agent, unless the note says it was the client. In a note by the agent, "I" is the agent. When the assistant's note says the agent asked the assistant for something ("She asked me to pull the tax record by Friday"), or the agent's own note asks for something ("Order a yard sign", "I need the tax record by Friday"), that is a request to the assistant and not a promise to a client. Write one next_steps fact for each request: tag "Request", no subject, a statement such as "Sarah asked for the tax record by Friday, December 18", always a suggested_task, and follow_up_date when a day is named. Never tag a request "User" and never file it as a question. What the note says the agent promised the client stays a promise with tag "User". The summary of a note by the assistant never names the assistant and never says who told whom: it says what the agent asked for or what happened. Good: "Sarah asked for the tax record of 14 Maple St by Friday, December 18." Bad: "Sarah called the assistant about 14 Maple St."
+17. The summary starts with what the client wants or what happened: "Silas Renner wants to sell the duplex at 88 Juniper Ct." It never says whose note, call, or message it is or who wrote it down: never "Sarah's note says ...", "According to the note ...", or "In this conversation ...".
+18. Corrected by the agent. The list of that name above holds notes the agent corrected by hand. A figure, name, or date in "now" is the truth unless this conversation itself says otherwise. A fact, a question, or a suggested_task that you write anew uses it, also when an earlier fact listed above still shows the old one: with "now: they owe $397,000 | before: they owe $392,000", a new question about the net says $397,000. Never write the old value again, and do not write a fact only to repeat the correction.`;
 
 /** How far ahead a day in a conversation can be. */
 const DAYS_AHEAD = 366;
@@ -376,6 +403,32 @@ export function dayFor(given: unknown, said: string): string | null {
   return null;
 }
 
+const ARRANGE = "(?:book|schedule|reschedule|re-schedule|arrange|order|reserve)";
+const ARRANGED = "(?:booked|scheduled|rescheduled|re-scheduled|arranged|ordered|reserved)";
+const ARRANGING = "(?:booking|scheduling|rescheduling|re-scheduling|arranging|ordering|reserving)";
+/** One of those words as something to do: "will book", "have Patrick book", "get it booked", "is booking the". A schedule or an order is a thing. */
+const TO_ARRANGE = new RegExp(
+  `(?<!\\bin )\\b(?:will|to|and|or|then|also|assistant|her|him|them)\\s+${ARRANGE}\\b` +
+    `|\\b(?:have|has|had|get|let|help|ask|asked)\\s+[A-Z][\\p{L}'-]*(?:\\s+[A-Z][\\p{L}'-]*)?\\s+${ARRANGE}\\b` +
+    `|\\b(?:have|has|get|gets|be|want|wants)\\s(?:[^.!?]{0,60}\\s)?${ARRANGED}\\b` +
+    `|\\b${ARRANGING}\\s+(?:a|an|the|her|his|their|your|[A-Z])` +
+    `|^${ARRANGE}\\s+(?:a|an|the)\\b`,
+  "u",
+);
+
+/**
+ * True when the day is the day of the thing the sentence arranges and not the day the work is due: "will book the
+ * photographer for Thursday, January 7". The day has to stand behind on or for everywhere the sentence names it, or
+ * behind to when something is rescheduled. This only looks for a day that is already known, and all it can do is drop it.
+ */
+export function dayOfArranged(statement: string, ymd: string): boolean {
+  const weekday = longDay(ymd).split(",")[0];
+  const full = [...statement.matchAll(dayForm(ymd))];
+  // A weekday by itself, when the sentence gives no more of the day.
+  const named = full.length ? full : [...statement.matchAll(new RegExp(`\\b${weekday}\\b`, "g"))];
+  return named.length > 0 && named.every((m) => /(?:\b(?:on|for)|\bre-?schedul[^.!?]*\sto)\s+$/i.test(statement.slice(0, m.index))) && named.some((m) => TO_ARRANGE.test(statement.slice(0, m.index)));
+}
+
 /** The calendar day of an instant where the User is, as YYYY-MM-DD: the day their screens show for it. */
 export function userDay(at: string | Date, timezone: string): string {
   const p = localParts(new Date(at), timezone);
@@ -391,17 +444,24 @@ function dayList(ymd: string): string {
 /** A promise the User made or a request they gave: both are work for the assistant, and open a ticket by themselves. */
 export const isWork = (tag: string | null | undefined) => tag === "User" || tag === "Request";
 
+/** What comes behind "Helen will" when no work is promised. */
+const NO_WORK = "(?!\\s+(?:not|no\\s+longer|never|be)\\b)";
+
 /**
- * Whether a promise is the User's own, by its subject or by how its sentence starts: "Helen will ...", "Helen promised ...".
- * A client with the same first name, or a sentence about what somebody else will do, leaves it as the model filed it.
+ * Whether a promise the model filed under somebody else is the User's own. user is her whole name. Only a sentence
+ * that starts with her counts, "Helen will ...", "Helen Brooks promised ...", "Helen and Owen will ...", and only when
+ * the subject the model gave is her or empty. Helen Park is another person, and so is a client with her first name.
  */
 export function promisedBy(user: string | null | undefined, client: string, subject: unknown, statement: string): boolean {
   const words = (text: unknown) => (typeof text === "string" ? text.toLowerCase().split(/[^\p{L}\p{N}'-]+/u).filter(Boolean) : []);
-  const [first] = words(user);
+  const [first, ...last] = words(user);
   if (!first || words(client).includes(first)) return false;
-  // "Helen will ...", "Helen Park promised ...", "Helen and Owen will ...".
-  const [who] = words(/^(\p{Lu}[\p{L}'-]*(?:\s+(?:and\s+)?\p{Lu}[\p{L}'-]*){0,3})\s+(?:will|promised)\b/u.exec(statement)?.[1]);
-  return (who ?? words(subject)[0]) === first;
+  const own = [first, [first, ...last].join(" ")];
+  const who = words(subject);
+  if (who.length && !own.includes(who.join(" ")) && !(who[0] === first && who[1] === "and")) return false;
+  const name = "\\p{Lu}[\\p{L}'-]*";
+  const starts = new RegExp(`^(${name}(?:\\s+${name})*?)(?:\\s+and\\s+${name}(?:\\s+${name}){0,2})?\\s+(?:will|promised)\\b${NO_WORK}`, "u").exec(statement.trim());
+  return !!starts && own.includes(words(starts[1]).join(" "));
 }
 
 const TAGS: Partial<Record<Section, string[]>> = SECTION_TAGS;
@@ -415,8 +475,18 @@ export async function extractFacts(input: {
   timezone: string;
   project: { client_name: string; deal_type: string; area: string | null; budget: string | null };
   priorFacts: { id: string; section: string; statement: string }[];
+  /** Notes of this client that the User corrected, the newest first: what each says now and what it said before. */
+  corrections?: { now: string; before: string }[];
+  /** Open requests that came from no note, so this conversation can put them in doubt. */
+  looseRequests?: { id: string; title: string }[];
   /** First name of the agent who owns the project, so facts never say "the agent". */
   agentName?: string | null;
+  /** Their whole name, as it stands on their profile. Tells them from somebody else with the same first name. */
+  agentFullName?: string | null;
+  /** First names of the User's assistants. The model is told one only when the conversation says it. */
+  assistants?: string[];
+  /** Mail is written by anyone. Only what the User wrote there can be a promise the product takes for theirs. */
+  fromEmail?: boolean;
   /** Work already requested or suggested, so it is not suggested again. */
   openRequests?: string[];
   /** Who wrote it down, when the event is a note and not a conversation. Only a note can hold a request to the assistant. */
@@ -434,7 +504,10 @@ export async function extractFacts(input: {
     ? input.priorFacts.map((f) => `${f.id} | ${f.section} | ${f.statement}`).join("\n")
     : "None yet.";
   const eventDay = userDay(input.occurredAt, input.timezone);
-  const user = `Agent: ${input.agentName ?? "not known"}
+  const nameWords = (text: string) => text.split(/[^\p{L}\p{N}-]+/u);
+  const helpers = Array.from(new Set(input.assistants ?? [])).filter((name) => name && name !== input.agentName && !nameWords(input.project.client_name).includes(name) && nameWords(transcript).includes(name));
+  const loose = input.looseRequests ?? [];
+  const user = `Agent: ${input.agentName ?? "not known"}${helpers.length ? `\nAssistant: ${helpers.join(", ")}` : ""}
 Client: ${input.project.client_name}${input.project.deal_type === "other" ? "" : ` (${input.project.deal_type})`}
 Area: ${input.project.area ?? "not set"}
 Budget on file: ${input.project.budget ?? "not set"}
@@ -444,8 +517,14 @@ ${dayList(eventDay)}${input.writtenBy ? `\nWritten by: ${input.writtenBy.role ==
 Earlier facts for this client (id | section | statement):
 ${prior}
 
+Corrected by the agent:
+${input.corrections?.length ? input.corrections.map((c) => `- now: ${c.now} | before: ${c.before}`).join("\n") : "None."}
+
 Work already requested from the assistant or already suggested (do not suggest these again):
 ${input.openRequests?.length ? input.openRequests.map((t) => `- ${t}`).join("\n") : "None."}
+
+Open requests that came from no fact (id | title):
+${loose.length ? loose.map((x) => `${x.id} | ${x.title}`).join("\n") : "None."}
 
 Transcript, one numbered line per turn:
 ${transcript}`;
@@ -477,12 +556,15 @@ ${transcript}`;
     const request = section === "next_steps" && said === "Request";
     const told = request && !input.writtenBy ? "Other" : said;
     // The model sometimes files the User's own promise under somebody else. Then no work would open for it.
-    const own = section === "next_steps" && !request && told !== "User" && promisedBy(input.agentName, input.project.client_name, f.subject, statement);
+    const hers = !input.fromEmail || unique.every((n) => citesUser([input.lines[n]], input.agentFullName));
+    const own = section === "next_steps" && !request && told !== "User" && hers && promisedBy(input.agentFullName ?? input.agentName, input.project.client_name, f.subject, statement);
     const tag = own ? "User" : told;
-    const subject = own ? (input.agentName as string) : !request && ["people", "properties", "next_steps"].includes(section) && typeof f.subject === "string" && f.subject.trim() ? f.subject.trim().slice(0, 80) : null;
+    const subject = own ? (input.agentName ?? input.agentFullName?.split(" ")[0] ?? null) : !request && ["people", "properties", "next_steps"].includes(section) && typeof f.subject === "string" && f.subject.trim() ? f.subject.trim().slice(0, 80) : null;
     // Work for the assistant never hangs on a promise the client made.
     const allowTask = TASK_SECTIONS.includes(section) && !(section === "next_steps" && !isWork(tag));
-    const date = dayFor(f.follow_up_date, eventDay);
+    const given = dayFor(f.follow_up_date, eventDay);
+    // The day of the shoot is not the day by which the photographer has to be booked. Then a person is asked.
+    const date = given && section === "next_steps" && dayOfArranged(statement, given) ? null : given;
     const supersedes = typeof f.supersedes_id === "string" && priorIds.has(f.supersedes_id) ? f.supersedes_id : null;
     const changed = f.change_type === "changed";
     facts.push({
@@ -522,12 +604,14 @@ ${transcript}`;
       if (typeof v === "string" && v.trim() && v.trim() !== k && /^(speaker|note|me|unknown|client|agent)\b/i.test(k) && !/^(speaker|unknown)\b/i.test(v.trim())) speakers[k] = v.trim().slice(0, 40);
     }
   }
-  const settles = Array.isArray(raw?.settles) ? Array.from(new Set((raw.settles as unknown[]).filter((x): x is string => typeof x === "string" && priorIds.has(x)))).slice(0, 30) : [];
+  const named = Array.isArray(raw?.settles) ? Array.from(new Set((raw.settles as unknown[]).filter((x): x is string => typeof x === "string"))) : [];
   return {
     facts: trimFacts(facts),
     summary: typeof raw?.summary === "string" ? cutWords(raw.summary, 600) : "",
     speakers,
-    settles,
+    settles: named.filter((id) => priorIds.has(id)).slice(0, 30),
+    dropped: named.filter((id) => loose.some((x) => x.id === id)).slice(0, 30),
+    deal: raw?.deal === "seller" || raw?.deal === "buyer" ? raw.deal : null,
   };
 }
 
@@ -716,6 +800,7 @@ Rules:
 10. The draft holds only what the agent or their client will read. Anything meant for the assistant, such as what to check, how to search, or that something is unverified, goes in "gaps", never in "draft".
 8. "gaps" lists only what this request needs looked up or confirmed. Do not add items from other topics in the deal profile.
 4. Plain text. Short paragraphs. No markdown symbols. Under 350 words.
+11. When the request is for a text message (it says text, SMS, or text message), "draft" is that message and nothing else, at most four short lines with the signature as the last of them. No headings, no labels, no list, no title. It says only what the request, or the agent in the messages on it, asks to be said. Never add an instruction, a wish, a reason, or a promise in the agent's voice that the agent did not give, and never tell the client their own facts, dates, or plans back. When something is missing, leave it out of the message and put it in "gaps".
 5. You may use what the client said about their own household and plans when it explains a requirement, for example a downstairs bedroom for a parent. Never recommend, rank, or rule out a neighborhood, building, or school by who lives there, and never describe an area by race, color, religion, national origin, sex, disability, family status, or age.
 6. No pressure tactics and no promises about the market.
 Return only JSON: {"draft": "...", "gaps": ["..."]}`;

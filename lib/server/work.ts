@@ -24,7 +24,7 @@ const WEEKDAYS = "(?:Mon|Tues|Wednes|Thurs|Fri|Satur|Sun)day|Mon|Tues?|Wed|Thu(?
  * This one day as a full date: "Friday, December 25", "Dec 25th, 2026", "12/25", "Friday 12/25/26".
  * It only looks for a day that is already known. No day is ever taken out of a sentence, and none is written into one.
  */
-function dayForm(ymd: string): RegExp {
+export function dayForm(ymd: string): RegExp {
   const { month, date, year } = dayParts(ymd);
   const short = month === "September" ? "Sept?" : month.slice(0, 3);
   const n = (part: string) => (part[0] === "0" ? `0?${part[1]}` : part);
