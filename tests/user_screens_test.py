@@ -139,6 +139,9 @@ def handle(fn, a):
     if fn == "cancelTask":
         by(S["tasks"], "task_id")["status"] = "cancelled"
         return {"ok": True}
+    if fn == "keepTask":
+        by(S["tasks"], "task_id")["maybe_dropped"] = None if not a.get("undo") else "Dana called"
+        return {"ok": True}
     if fn == "assignTask":
         t = by(S["tasks"], "task_id")
         t.update(status="received", requested_via="in_app", assigned_at=NOW)
@@ -426,10 +429,10 @@ def main():
         check("A request that may be off is a question under Waiting on you", "Find two house cleaners" not in page.locator("[data-tour='home-with']").inner_text() and "Nothing is waiting on you" not in text())
         page.click("button:has-text('Still need it')")
         receipt("Still with VA1.").wait_for()
-        check("Still need it is sent, and the request is with the assistant again", last_call("KEEP") is not None and "Find two house cleaners" in page.locator("[data-tour='home-with']").inner_text())
+        check("Still need it is sent, and the request is with the assistant again", last_call("keepTask") is not None and "Find two house cleaners" in page.locator("[data-tour='home-with']").inner_text())
         undo("Still with VA1.")
         asks.first.wait_for()
-        check("Undo asks again", (last_call("KEEP") or {}).get("undo") is True)
+        check("Undo asks again", (last_call("keepTask") or {}).get("undo") is True)
         asks.first.locator("button:has-text('Cancel request')").click()
         page.click("[data-modal] button:has-text('Cancel request')")
         receipt("Request cancelled.").wait_for()

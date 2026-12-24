@@ -13,7 +13,7 @@ const SHOW = 6;
 const UNDO_MS = 8000;
 /** The summary of a conversation, as it was written. A note put right after that does not change it, so one line says so. */
 export function Summary({ text, notes, className }: { text: string; notes: Fact[]; className?: string }) {
-  const corrected = notes.some((f) => f.corrected_from !== undefined);
+  const corrected = notes.some((f) => !!f.corrected_from);
   return (
     <div className={className}>
       <p className="text-sm text-ink-2">{text}</p>

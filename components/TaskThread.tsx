@@ -117,6 +117,7 @@ function forUser(body: string, assistant: string): string {
   if (m) return `Cancelled. After "${m[1]}" this was no longer needed.`;
   m = /^(.+) cancelled this(?: while checking the conversation: it was not actually promised|\. It was not (?:promised|asked for))\.$/.exec(body);
   if (m) return `${m[1].split(" ")[0]} cancelled this. ${/not asked for\.$/.test(body) ? "You did not ask for it." : "It was not promised."}`;
+  if (/^\S+ still needs this\.$/.test(body)) return "You still need this.";
   return correctionForUser(body);
 }
 

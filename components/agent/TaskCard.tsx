@@ -355,6 +355,20 @@ export function TaskCard({ taskId, row, vaName, tz, preview, startEditing, onClo
     </p>
   ) : null;
 
+  // The words of the request stay as they were. What the client's notes say now stands under them.
+  const changed = task?.changed_since?.length ? (
+    <div className="mt-3">
+      <h4 className={label}>{task.requested_via === "auto" && !task.is_request ? "Changed since you promised this" : "Changed since you asked"}</h4>
+      <ul className="mt-1 list-disc space-y-1 pl-4 text-sm text-ink marker:text-ink-3">
+        {task.changed_since.map((c) => (
+          <li key={`${c.at}${c.statement}`} className="[overflow-wrap:anywhere]">
+            {c.statement}
+          </li>
+        ))}
+      </ul>
+    </div>
+  ) : null;
+
   const thread =
     task && data && !suggested ? (
       <TaskThread
@@ -389,6 +403,20 @@ export function TaskCard({ taskId, row, vaName, tz, preview, startEditing, onClo
             </div>
             <h3 className="mt-2 text-[17px] font-semibold leading-snug [overflow-wrap:anywhere]">{task.title}</h3>
             {requestBelow || !request ? null : <div className="mt-1">{request}</div>}
+            {requestBelow ? null : changed}
+            {task.maybe_dropped && canCancel ? (
+              <div className="mt-3">
+                <div className="flex flex-wrap gap-2">
+                  <Button size="sm" className="pointer-coarse:!h-11" busy={busy === "keep"} onClick={() => run("keep", "keepTask", {})}>
+                    Still need it
+                  </Button>
+                  <Button size="sm" variant="ghost" className="pointer-coarse:!h-11" onClick={() => setConfirmCancel(true)}>
+                    Cancel request
+                  </Button>
+                </div>
+                {trouble("keep")}
+              </div>
+            ) : null}
           </div>
 
           {suggested && !preview ? (
@@ -484,12 +512,13 @@ export function TaskCard({ taskId, row, vaName, tz, preview, startEditing, onClo
 
           {thread ? <div className={answerFirst ? "order-1" : "order-3 border-t border-line pt-4"}>{thread}</div> : null}
 
-          {data && ((requestBelow && request) || attachments.length || canAttach || canCancel || (canEdit && !suggested)) ? (
+          {data && ((requestBelow && (request || changed)) || attachments.length || canAttach || canCancel || (canEdit && !suggested)) ? (
             <div className="order-4 space-y-3 border-t border-line pt-4">
-              {requestBelow && request ? (
+              {requestBelow && (request || changed) ? (
                 <div>
                   <h4 className={label}>The request</h4>
                   <div className="mt-1">{request}</div>
+                  {changed}
                 </div>
               ) : null}
               {attachments.length ? (
@@ -512,7 +541,7 @@ export function TaskCard({ taskId, row, vaName, tz, preview, startEditing, onClo
                           Edit request
                         </Button>
                       ) : null}
-                      {canCancel ? (
+                      {canCancel && !task.maybe_dropped ? (
                         <Button size="sm" variant="ghost" className={canEdit ? undefined : "-ml-3"} onClick={() => setConfirmCancel(true)}>
                           Cancel request
                         </Button>
