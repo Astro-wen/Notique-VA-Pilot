@@ -236,7 +236,7 @@ function NotReady({ group, rows, nav, reload, deletes, className }: { group: Gro
 /* ---------- The list to verify ---------- */
 
 // Conversation, received, due, notes, and the button. The two narrow widths drop what matters least.
-const ROW = "grid grid-cols-[minmax(0,1fr)_auto] items-center gap-x-4 gap-y-1 px-4 md:grid-cols-[minmax(0,1fr)_9.5rem_7.25rem_5.5rem] xl:grid-cols-[minmax(0,1fr)_5.5rem_9.5rem_7.25rem_5.5rem]";
+const ROW = "grid grid-cols-[minmax(0,1fr)_auto] items-center gap-x-4 gap-y-1 px-4 md:grid-cols-[minmax(0,1fr)_12.25rem_7.25rem_5.5rem] xl:grid-cols-[minmax(0,1fr)_5.5rem_12.25rem_7.25rem_5.5rem]";
 
 const time = (iso: string | null) => (iso ? Date.parse(iso) || 0 : Number.MAX_SAFE_INTEGER);
 

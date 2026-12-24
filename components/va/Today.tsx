@@ -179,7 +179,7 @@ export function Today({ viewerId, users, onOpen, onList }: { viewerId: string; u
                 <Card data-tour={g === shown?.find((x) => left(x) > 0) ? "today" : undefined} className="mt-2 divide-y divide-line overflow-hidden">
                   {rows.map((r) => (
                     <Fold key={r.item.key} open={!r.gone} enter={r.fresh} onGone={() => drop(g.key, r.item.key)}>
-                      <WorkRow item={r.item} who={label(r.item)} onOpen={openRow} />
+                      <WorkRow item={g.key === "failed" && r.item.when ? { ...r.item, reason: r.item.when, when: null } : r.item} who={label(r.item)} onOpen={openRow} />
                     </Fold>
                   ))}
                   {held > 0 ? (
