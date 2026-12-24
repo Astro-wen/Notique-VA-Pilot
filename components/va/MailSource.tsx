@@ -2,11 +2,12 @@
 import { useCallback, useEffect, useRef, useState } from "react";
 import { Mail, RefreshCw } from "lucide-react";
 import { rpc } from "@/lib/client/api";
-import { ago, dateTime, isPast } from "@/lib/client/format";
+import { agoWords, dateTime, inSentence, isPast } from "@/lib/client/format";
 import type { MailCheckResult, MailSender, MailStatus, MailboxInfo, Project } from "@/lib/types";
-import { Badge, Button, Card, Fold, SectionTitle, Select, cx, useLoad, useToast } from "../ui";
+import { Badge, Button, Card, SectionTitle, Select, cx, motionMs, useLoad, useToast } from "../ui";
 import type { VaNav } from "./Console";
-import { useHeld, useLiveRows } from "./live";
+import { HeldRow } from "./HeldRow";
+import { useHeld, useLiveRows, type SendOptions } from "./live";
 
 export interface MailState {
   status: MailStatus | null;
@@ -15,16 +16,16 @@ export interface MailState {
   busy: string | null;
   /** What went wrong with the last call, by its key. Shown next to the button that made the call. */
   problem: { key: string; message: string } | null;
-  run: (key: string, fn: string, args: Record<string, unknown>, done?: string) => Promise<boolean>;
+  run: (key: string, fn: string, args: Record<string, unknown>, how?: SendOptions) => Promise<boolean>;
 }
 
-const MORE_WAITING = "More email is waiting for the next check.";
+const MORE_WAITING = "There is more email. Check again.";
 
-/** What the last check brought in: "2 conversations filed. 1 sender needs a client." */
+/** What the last check brought in: "2 new conversations. 1 sender needs a client." */
 function checkSummary(result: MailCheckResult | null): string {
   if (!result) return "";
   const parts: string[] = [];
-  if (result.conversations) parts.push(result.conversations === 1 ? "1 conversation filed." : `${result.conversations} conversations filed.`);
+  if (result.conversations) parts.push(result.conversations === 1 ? "1 new conversation." : `${result.conversations} new conversations.`);
   if (result.suggested) parts.push(result.suggested === 1 ? "1 sender needs a client." : `${result.suggested} senders need a client.`);
   if (parts.length) return parts.join(" ");
   // A check that had to stop early cannot say there is nothing new.
@@ -33,7 +34,6 @@ function checkSummary(result: MailCheckResult | null): string {
 
 /** The mailbox of the user being served: its status, and the calls that change it. */
 export function useMail(nav: VaNav, onFiled: () => void): MailState {
-  const toast = useToast();
   const agentId = nav.agent.id;
   const { refreshCounts } = nav;
   // The status on screen, with the user it belongs to. A refresh that fails keeps it there.
@@ -88,17 +88,16 @@ export function useMail(nav: VaNav, onFiled: () => void): MailState {
   }, [syncing, reload]);
 
   const run = useCallback(
-    async (key: string, fn: string, args: Record<string, unknown>, done?: string) => {
+    async (key: string, fn: string, args: Record<string, unknown>, how?: SendOptions) => {
       setBusy(key);
       setProblem((p) => (p?.key === key ? null : p));
       try {
-        const next = await rpc<MailStatus>(fn, { agent_id: agentId, ...args });
+        const next = await rpc<MailStatus>(fn, { agent_id: agentId, ...args }, how);
         // The answer is for the user who was being served when the button was pressed.
         if (serving.current === agentId) {
           setData({ agentId, status: next });
           if (next.mailbox?.syncing && check.current.agentId === agentId) check.current.running = true;
         }
-        if (done) toast(done);
         refreshCounts();
         return true;
       } catch (err) {
@@ -111,7 +110,7 @@ export function useMail(nav: VaNav, onFiled: () => void): MailState {
         if (serving.current === agentId) void reload(true);
       }
     },
-    [agentId, refreshCounts, reload, setData, toast],
+    [agentId, refreshCounts, reload, setData],
   );
 
   return { status, ready: settled === agentId, busy, problem: problem?.agentId === agentId ? problem : null, run };
@@ -122,10 +121,10 @@ function statusLine(status: MailStatus, box: MailboxInfo, checking: boolean): { 
   if (box.last_error) return { text: box.last_error, bad: true };
   if (status.projects_with_email === 0 && status.senders.length === 0) return { text: "No client has an email address yet." };
   if (!box.last_sync_at) return { text: "Not checked yet" };
-  return { text: `Checked ${ago(box.last_sync_at).toLowerCase()}. ${checkSummary(box.last_result)}`.trim() };
+  return { text: `Checked ${agoWords(box.last_sync_at)}. ${checkSummary(box.last_result)}`.trim() };
 }
 
-/** The Email card on Data sources. Not drawn when the server has no mail set up. */
+/** The Email card on Email and uploads. Not drawn when the server has no mail set up. */
 export function MailCard({ mail, nav, week }: { mail: MailState; nav: VaNav; week: { count_week: number; last_at: string | null } | undefined }) {
   const status = mail.status;
   const box = status?.mailbox?.status === "on" ? status.mailbox : null;
@@ -177,7 +176,7 @@ export function MailCard({ mail, nav, week }: { mail: MailState; nav: VaNav; wee
             <span className="font-semibold">Email</span>
             <Badge>Practice mailbox</Badge>
           </div>
-          <div className="text-xs tabular-nums text-ink-3">{box ? weekLine(week?.count_week ?? 0, week?.last_at) : "Not connected"}</div>
+          <div className="text-xs tabular-nums text-ink-3">{box ? weekLine(week?.count_week ?? 0, week?.last_at, nav.agent.timezone) : "Not connected"}</div>
         </div>
       </div>
       <p role="status" className={cx("mt-3 flex-1 text-[13px] tabular-nums", problem || line?.bad ? "text-bad" : "text-ink-2")}>
@@ -203,9 +202,9 @@ export function MailCard({ mail, nav, week }: { mail: MailState; nav: VaNav; wee
   );
 }
 
-/** "3 this week, last 4h ago" */
-export function weekLine(count: number, last: string | null | undefined): string {
-  return count ? `${count} this week, last ${ago(last).toLowerCase()}` : "None this week";
+/** "3 this week, last one 4 hours ago" */
+export function weekLine(count: number, last: string | null | undefined, tz: string): string {
+  return count ? `${count} this week${count > 1 ? ", last one" : ","} ${agoWords(last, tz)}` : "None this week";
 }
 
 /** The client picker of one sender's row. */
@@ -214,29 +213,48 @@ function selectOf(list: HTMLElement | null, email: string): HTMLSelectElement | 
 }
 
 function countLine(s: MailSender, tz: string): string {
-  const when = dateTime(s.last_sent_at, tz);
+  const when = inSentence(dateTime(s.last_sent_at, tz));
   if (s.message_count === 1) return when ? `1 email, ${when}` : "1 email";
-  return when ? `${s.message_count} emails, last ${when}` : `${s.message_count} emails`;
+  return when ? `${s.message_count} emails, last one ${when}` : `${s.message_count} emails`;
 }
 
 const NO_SENDERS: MailSender[] = [];
 const senderEmail = (s: MailSender) => s.email;
 
+/** What the line of an answered sender says. Kept with the held call, outside the screen, so it is still there after a look at another page. */
+const said = new Map<string, string>();
+
+/** A click that lands on a row while it slides up, or right after, was meant for the row that stood there. */
+const SETTLE_MS = 400;
+
 /** Senders whose name matches a client while their address is on no client's card. The VA says whose they are. */
-export function MailSenders({ mail, nav, projects }: { mail: MailState; nav: VaNav; projects: Project[] }) {
+export function MailSenders({ mail, nav, projects, inView }: { mail: MailState; nav: VaNav; projects: Project[]; /** Opened to work on these: the list comes into view. */ inView?: boolean }) {
   const agentId = nav.agent.id;
-  // "Not a client" cannot be taken back on the server, so it waits while Undo is on offer.
-  const { hidden, hold } = useHeld();
-  const waiting = mail.status?.available ? mail.status.senders : NO_SENDERS;
-  const held = (s: MailSender) => hidden.includes(`sender:${agentId}:${s.email}`);
-  const senders = waiting.some(held) ? waiting.filter((s) => !held(s)) : waiting;
-  const { list: rows, gone } = useLiveRows(senders, senderEmail);
+  const toast = useToast();
+  // Neither answer can be taken back on the server, so both wait while Undo is on offer.
+  const { hidden, hold, undo, waiting: canUndo, forget } = useHeld();
+  const all = mail.status?.available ? mail.status.senders : NO_SENDERS;
+  const keyOf = (email: string) => `sender:${agentId}:${email}`;
+  const held = (s: MailSender) => canUndo(keyOf(s.email));
+  const answered = (s: MailSender) => hidden.includes(keyOf(s.email));
+  // The senders still to answer, and those with the answered ones that still show their line.
+  const senders = all.some(answered) ? all.filter((s) => !answered(s)) : all;
+  const { list: rows, gone } = useLiveRows(
+    all.filter((s) => !answered(s) || held(s)),
+    senderEmail,
+  );
   const [picked, setPicked] = useState<Record<string, string>>({});
-  // Several rows can be on their way at once when the VA clicks down the list.
-  const [working, setWorking] = useState<Record<string, boolean>>({});
   // A row whose Add was pressed with no client chosen says so itself.
   const [unpicked, setUnpicked] = useState<string | null>(null);
   const list = useRef<HTMLUListElement>(null);
+  const card = useRef<HTMLDivElement>(null);
+
+  // An answer that went through needs no hiding any more. The same address may come up again one day.
+  useEffect(() => {
+    const here = new Set(all.map((s) => keyOf(s.email)));
+    for (const key of hidden) if (key.startsWith(`sender:${agentId}:`) && !here.has(key)) forget(key);
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [all, hidden, agentId]);
 
   // When a row leaves, the focus moves to the row that takes its place, so the list can be worked through without a mouse.
   const handOff = useRef<{ gone: string; to: string } | null>(null);
@@ -248,7 +266,46 @@ export function MailSenders({ mail, nav, projects }: { mail: MailState; nav: VaN
     if (!at || at === document.body || at.closest("[inert]")) selectOf(list.current, move.to)?.focus({ preventScroll: true });
   }, [senders]);
 
-  if (rows.length === 0) return null;
+  // Rows move up when one above them turns into a line, and again when that line goes.
+  const shape = rows.map((r) => `${r.row.email}${r.leaving ? " leaving" : held(r.row) ? " held" : ""}`);
+  const settling = useRef<{ shape: string[]; from: number; until: number }>({ shape, from: 0, until: 0 });
+  useEffect(() => {
+    const was = settling.current.shape;
+    const from = shape.findIndex((line, at) => line !== was[at]);
+    if (from === -1 && shape.length === was.length) return;
+    settling.current = { shape, from: from === -1 ? shape.length : from, until: Date.now() + motionMs("--motion-list-exit") + motionMs("--motion-list-collapse") + SETTLE_MS };
+  });
+  /** Only for the mouse, and only below the row that changed. The keyboard stays on its row wherever that row goes. */
+  const moving = (e: React.MouseEvent, at: number) => e.detail > 0 && at >= settling.current.from && Date.now() < settling.current.until;
+
+  // An email between a client and someone with the same name is filed with the client, so that someone no longer waits.
+  // Seen when an address was added here and the check that followed took another sender off the list.
+  const adding = useRef(false);
+  const before = useRef<{ agentId: string; list: MailSender[] }>({ agentId, list: all });
+  const alongside = useRef<string[]>([]);
+  const checking = !!mail.status?.mailbox?.syncing;
+  const filed = mail.status?.mailbox?.status === "on" ? (mail.status.mailbox.last_result?.filed ?? 0) : 0;
+  useEffect(() => {
+    if (before.current.agentId !== agentId) {
+      adding.current = false;
+      alongside.current = [];
+    } else if (adding.current) {
+      for (const s of before.current.list) if (!hidden.includes(keyOf(s.email)) && !all.some((x) => x.email === s.email)) alongside.current.push(s.name || s.email);
+    }
+    before.current = { agentId, list: all };
+    if (checking || !adding.current) return;
+    if (alongside.current.length && filed) for (const name of alongside.current) toast(`${name}'s email was filed too.`);
+    if (alongside.current.length || filed) adding.current = false;
+    alongside.current = [];
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [all, agentId, checking, filed]);
+
+  const shown = rows.length > 0;
+  useEffect(() => {
+    if (inView && shown) card.current?.scrollIntoView({ block: "start" });
+  }, [inView, shown]);
+
+  if (!shown) return null;
   const tz = nav.agent.timezone;
 
   function chosen(s: MailSender): string {
@@ -256,100 +313,94 @@ export function MailSenders({ mail, nav, projects }: { mail: MailState; nav: VaN
     return projects.some((p) => p.id === id) ? id : "";
   }
 
-  function handOffFrom(s: MailSender) {
+  /** Takes the sender off the list with one line in its place. The call goes out when Undo is no longer on offer. */
+  function answer(s: MailSender, text: string, failed: string, call: (how?: SendOptions) => Promise<boolean>) {
+    setUnpicked((email) => (email === s.email ? null : email));
+    said.set(keyOf(s.email), text);
     const at = senders.findIndex((x) => x.email === s.email);
     const neighbour = senders[at + 1] ?? senders[at - 1];
     handOff.current = neighbour ? { gone: s.email, to: neighbour.email } : null;
+    hold(keyOf(s.email), null, async (how) => {
+      if (await call(how)) return;
+      // The row is back and says why. The VA may be further down the list by now.
+      toast(failed, { tone: "error" });
+      throw new Error(failed);
+    });
   }
 
-  async function add(s: MailSender) {
+  function add(s: MailSender) {
     const project = projects.find((p) => p.id === chosen(s));
     if (!project) {
       setUnpicked(s.email);
       selectOf(list.current, s.email)?.focus();
       return;
     }
-    handOffFrom(s);
-    // A busy button cannot hold the focus. Someone working by keyboard gets it back on this row if the call fails.
-    const byKey = !!document.activeElement?.matches("button:focus-visible");
-    setWorking((w) => ({ ...w, [s.email]: true }));
-    const ok = await mail.run(`add:${s.email}`, "resolveMailSender", { email: s.email, action: "add", project_id: project.id }, `Added to ${project.client_name}.`);
-    if (!ok && handOff.current?.gone === s.email) handOff.current = null;
-    setWorking((w) => {
-      const rest = { ...w };
-      delete rest[s.email];
-      return rest;
+    answer(s, `Added to ${project.client_name}.`, `${s.name || s.email} was not added. Try again.`, async (how) => {
+      const ok = await mail.run(`add:${s.email}`, "resolveMailSender", { email: s.email, action: "add", project_id: project.id }, how);
+      if (ok) adding.current = true;
+      return ok;
     });
-    if (!ok && byKey)
-      window.setTimeout(() => {
-        if (document.activeElement === document.body) selectOf(list.current, s.email)?.focus();
-      }, 0);
   }
 
   function dismiss(s: MailSender) {
-    setUnpicked((email) => (email === s.email ? null : email));
-    handOffFrom(s);
-    hold(`sender:${agentId}:${s.email}`, `${s.name || s.email} is not a client. Their email is not kept.`, async () => {
-      const ok = await mail.run(`dismiss:${s.email}`, "resolveMailSender", { email: s.email, action: "dismiss" });
-      if (!ok) throw new Error(`${s.name || s.email} could not be removed. Try again.`);
-    });
+    answer(s, `Removed ${s.name || s.email}.`, `${s.name || s.email} was not removed. Try again.`, (how) => mail.run(`dismiss:${s.email}`, "resolveMailSender", { email: s.email, action: "dismiss" }, how));
   }
 
   return (
-    <Card className="mt-5">
-      <SectionTitle className="border-b border-line px-4 py-3">
-        Senders that need a client
-        {senders.length > 1 ? <span className="ml-1.5 font-normal tabular-nums text-ink-3">{senders.length}</span> : null}
-      </SectionTitle>
-      <ul ref={list} className="divide-y divide-line">
-        {rows.map(({ row: s, leaving, entering }) => {
-          // One dark button: the sender on top. When that row leaves, the next one takes it. Both kinds have one width, so the column stays straight.
-          const next = senders[0]?.email === s.email;
-          const problem = mail.problem?.key === `add:${s.email}` ? mail.problem.message : unpicked === s.email && !chosen(s) ? "Choose a client first." : null;
-          return (
-            <Fold as="li" key={s.email} open={!leaving} enter={entering} onGone={() => gone(s.email)}>
-              <div className="flex flex-wrap items-center gap-x-3 gap-y-2 px-4 py-3">
-                {/* Below the widest layout the text takes its own line, so the address is never squeezed by the controls. */}
-                <div className="w-full min-w-0 xl:w-auto xl:flex-1">
-                  <div className="truncate font-medium">{s.name}</div>
-                  <div className="break-all text-xs text-ink-3">{s.email}</div>
-                  <div className="text-xs tabular-nums text-ink-3">{countLine(s, tz)}</div>
-                </div>
-                <Select
-                  data-sender={s.email}
-                  className={cx("!h-8 min-w-0 sm:max-w-72 sm:grow sm:basis-40", problem && "!border-bad")}
-                  aria-label={`Client for ${s.name || s.email}`}
-                  aria-invalid={problem ? true : undefined}
-                  value={chosen(s)}
-                  disabled={!!working[s.email]}
-                  onChange={(e) => setPicked((p) => ({ ...p, [s.email]: e.target.value }))}
-                >
-                  <option value="">Choose a client</option>
-                  {projects.map((p) => (
-                    <option key={p.id} value={p.id}>
-                      {p.client_name}
-                    </option>
-                  ))}
-                </Select>
-                {/* The two answers stay side by side at every width. */}
-                <div className="flex items-center gap-3">
-                  <Button size="sm" variant={next ? "primary" : "outline"} className={next ? "border border-transparent" : undefined} busy={!!working[s.email]} onClick={() => void add(s)}>
-                    Add to client
-                  </Button>
-                  <Button size="sm" variant="ghost" disabled={!!working[s.email]} onClick={() => dismiss(s)}>
-                    Not a client
-                  </Button>
-                </div>
-                {problem ? (
-                  <div role="alert" className="w-full text-[13px] text-bad xl:text-right">
-                    {problem}
+    <div ref={card} className="mt-5 scroll-mt-20">
+      <Card>
+        <SectionTitle className="border-b border-line px-4 py-3" count={senders.length}>
+          Who are these senders?
+        </SectionTitle>
+        <ul ref={list} className="divide-y divide-line">
+          {rows.map(({ row: s, leaving, entering }, at) => {
+            // One dark button: the sender on top. When that row leaves, the next one takes it. Both kinds have one width, so the column stays straight.
+            const next = senders[0]?.email === s.email;
+            const problem = mail.problem?.key === `add:${s.email}` || mail.problem?.key === `dismiss:${s.email}` ? mail.problem.message : unpicked === s.email && !chosen(s) ? "Choose a client first." : null;
+            return (
+              <HeldRow key={s.email} open={!leaving} held={held(s)} text={said.get(keyOf(s.email)) ?? ""} onUndo={() => undo(keyOf(s.email))} enter={entering} onGone={() => gone(s.email)}>
+                <div className="flex flex-wrap items-center gap-x-3 gap-y-2 px-4 py-3">
+                  {/* Below the widest layout the text takes its own line, so the address is never squeezed by the controls. */}
+                  <div className="w-full min-w-0 xl:w-auto xl:flex-1">
+                    <div className="truncate font-medium">{s.name}</div>
+                    <div className="break-all text-xs text-ink-3">{s.email}</div>
+                    <div className="text-xs tabular-nums text-ink-3">{countLine(s, tz)}</div>
                   </div>
-                ) : null}
-              </div>
-            </Fold>
-          );
-        })}
-      </ul>
-    </Card>
+                  <Select
+                    data-sender={s.email}
+                    className={cx("!h-8 min-w-0 pointer-coarse:!h-11 sm:max-w-72 sm:grow sm:basis-40", problem && "!border-bad")}
+                    aria-label={`Client for ${s.name || s.email}`}
+                    aria-invalid={problem ? true : undefined}
+                    value={chosen(s)}
+                    onChange={(e) => setPicked((p) => ({ ...p, [s.email]: e.target.value }))}
+                  >
+                    <option value="">Choose a client</option>
+                    {projects.map((p) => (
+                      <option key={p.id} value={p.id}>
+                        {p.client_name}
+                      </option>
+                    ))}
+                  </Select>
+                  {/* The two answers stay side by side at every width. */}
+                  <div className="flex items-center gap-3">
+                    <Button size="sm" variant={next ? "primary" : "outline"} className={next ? "border border-transparent" : undefined} onClick={(e) => !moving(e, at) && add(s)}>
+                      Add to client
+                    </Button>
+                    <Button size="sm" variant="ghost" onClick={(e) => !moving(e, at) && dismiss(s)}>
+                      Not a client
+                    </Button>
+                  </div>
+                  {problem ? (
+                    <div role="alert" className="w-full text-[13px] text-bad xl:text-right">
+                      {problem}
+                    </div>
+                  ) : null}
+                </div>
+              </HeldRow>
+            );
+          })}
+        </ul>
+      </Card>
+    </div>
   );
 }

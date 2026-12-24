@@ -1,29 +1,38 @@
 "use client";
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
+import { useSearchParams } from "next/navigation";
 import { ArrowLeft, Check, CircleHelp, Flag, Pencil, Plus, Quote, RotateCcw, Search, Timer, Trash2, X } from "lucide-react";
 import { rpc } from "@/lib/client/api";
-import { SOURCE_LABEL, clock, dateTime, plainDate, remaining, followUpText } from "@/lib/client/format";
-import { SECTIONS, SECTION_TAGS, TASK_SECTIONS, TASK_CATEGORIES, type EventChecks, type EventDetail, type Fact, type Section, type SuggestedTask, type Verdict } from "@/lib/types";
-import { Badge, Button, ErrorNote, Field, IconButton, Input, Kbd, Modal, Select, Spinner, Textarea, composing, cx, isTyping, useBackGuard } from "../ui";
+import { SOURCE_LABEL, clock, dateTime, followUpText, inSentence, plainDate, remaining } from "@/lib/client/format";
+import { SECTIONS, SECTION_TAGS, TASK_SECTIONS, TASK_CATEGORIES, type EventChecks, type EventDetail, type EventSource, type Fact as Note, type Section, type SuggestedTask, type Verdict } from "@/lib/types";
+import { Badge, Button, ErrorNote, Field, IconButton, Input, Kbd, Modal, Select, Spinner, Textarea, composing, cx, isTyping, useBackGuard, useToast } from "../ui";
+import { useSession } from "../Session";
 import type { VaNav } from "./Console";
 import { commitHeld, useHeld } from "./live";
 import { conversationHandled } from "./Queue";
-import { Coach, TOURS } from "../Coach";
 
-const CHECKS: { key: keyof EventChecks; label: string; help: string }[] = [
-  { key: "consent", label: "Consent heard", help: "Everyone was told they are being recorded. Notes, texts and email need no consent." },
-  { key: "pii", label: "Personal data masked", help: "No SSN, bank or card numbers in anything you approved." },
-  { key: "fair_housing", label: "Said, not guessed", help: "Anything personal you approved (family, health, money, plans) was said in the conversation, not assumed." },
-  { key: "type_match", label: "Matches the project", help: "This conversation is about this client." },
+type Fact = Note & { /** Who decided it last. */ verified_by?: string | null };
+type CheckKey = "consent" | "pii" | "fair_housing" | "type_match";
+
+const CHECKS: { key: CheckKey; label: string }[] = [
+  { key: "consent", label: "Everyone agreed to be recorded" },
+  { key: "pii", label: "No bank, card or SSN numbers" },
+  { key: "fair_housing", label: "Everything here was said" },
+  { key: "type_match", label: "This is the right client" },
 ];
 
+/** Only a recording needs everyone's consent. */
+const isRecorded = (source: EventSource) => source === "recording" || source === "voice_memo";
+
+const firstName = (name: string) => name.split(" ")[0];
+
 /** What a decided note says in the place where its buttons were. */
-function Decided({ verdict, first }: { verdict: Verdict; first: string }) {
+function Decided({ verdict, children }: { verdict: Verdict; children: React.ReactNode }) {
   const Icon = verdict === "declined" ? X : verdict === "insufficient" ? CircleHelp : Check;
   return (
-    <span role="status" className={cx("mr-1 inline-flex h-8 items-center gap-1.5 text-[13px] font-semibold", verdict === "declined" ? "text-bad" : verdict === "insufficient" ? "text-warn" : "text-ok")}>
-      <Icon className="h-4 w-4" aria-hidden />
-      {verdict === "approved" ? "Approved" : verdict === "edited" ? "Approved with your edit" : verdict === "declined" ? "Declined" : `Waiting for ${first}`}
+    <span role="status" className={cx("mr-1 inline-flex min-h-8 items-center gap-1.5 text-[13px] font-semibold", verdict === "declined" ? "text-bad" : verdict === "insufficient" ? "text-warn" : "text-ok")}>
+      <Icon className="h-4 w-4 shrink-0" aria-hidden />
+      {children}
     </span>
   );
 }
@@ -37,16 +46,14 @@ function Key({ children }: { children: string }) {
   );
 }
 
-function confidenceLabel(c: number | null): { text: string; pct: string; tone: "ok" | "warn" | "bad" } | null {
-  if (c === null) return null;
-  const pct = `${Math.round(c * 100)}%`;
-  if (c >= 0.8) return { text: "High confidence", pct, tone: "ok" };
-  if (c >= 0.6) return { text: "Medium confidence", pct, tone: "warn" };
-  return { text: "Low confidence", pct, tone: "bad" };
-}
-
-/** The notes one press of the bulk button approves: undecided, written by the AI, rated high confidence. */
+/** The notes one press of the bulk button approves: undecided, prepared from the transcript, and clear. */
 const isConfident = (f: Fact) => f.verdict === "pending" && f.origin === "ai" && f.confidence !== null && f.confidence >= 0.8;
+
+/** The wording may be wrong, so it is fixed before it is approved. */
+const isUnsure = (f: Fact) => f.origin === "ai" && f.confidence !== null && f.confidence < 0.6;
+
+/** The words on screen are not the ones first prepared: the User or a VA has changed them. */
+const isReworded = (f: Fact) => f.origin === "ai" && !!f.ai_statement && f.ai_statement !== f.statement;
 
 const plural = (n: number, one: string, many = `${one}s`) => `${n} ${n === 1 ? one : many}`;
 
@@ -82,7 +89,7 @@ function toDraft(f: Fact): Draft {
   };
 }
 
-const OPEN_LABEL: Record<string, string> = { questions: "Open question", risks: "Risk", next_steps: "Commitment" };
+const OPEN_LABEL: Record<string, string> = { questions: "Open question", risks: "Risk", next_steps: "Promise" };
 const SUBJECT_LABEL: Partial<Record<Section, string>> = { people: "Person", properties: "Property", next_steps: "Who promised" };
 
 /**
@@ -102,13 +109,11 @@ function SettlesPanel({ items, settles, readOnly, problem, onChange }: { items: 
   return (
     <section data-tour="settles" className="mt-5 rounded-xl border border-line bg-white">
       <button className="flex w-full items-center gap-2 px-4 py-3 text-left" onClick={() => setOpen((o) => !o)} aria-expanded={open}>
-        <span className="flex-1">
-          <span className="block text-[13px] font-semibold">Does this conversation settle anything from before?</span>
-          <span className="block text-xs text-ink-3">
-            {picked.size ? `${picked.size} earlier ${picked.size === 1 ? "item" : "items"} ${readOnly ? (picked.size === 1 ? "was" : "were") + " marked answered" : "will be marked answered when you submit"}.` : `${items.length} earlier open ${items.length === 1 ? "item" : "items"} for this client. Tick the ones this conversation answers.`}
-          </span>
+        <span className="flex-1 text-[13px] font-semibold">
+          Did this answer any earlier questions?
+          {picked.size ? <span className="ml-1.5 font-normal tabular-nums text-ink-3">{picked.size} ticked</span> : null}
         </span>
-        <span className="text-xs text-accent">{open ? "Hide" : "Show"}</span>
+        <span className="text-[13px] text-accent">{open ? "Hide" : "Show"}</span>
       </button>
       {problem ? (
         <p role="alert" className="border-t border-line px-4 py-2 text-[13px] text-bad">
@@ -146,6 +151,11 @@ function SettlesPanel({ items, settles, readOnly, problem, onChange }: { items: 
 export function Verify({ nav, eventId }: { nav: VaNav; eventId: string }) {
   // A note the VA removed leaves one line with Undo in its place. It is deleted when the offer ends.
   const { hidden, hold, undo, waiting } = useHeld();
+  const toast = useToast();
+  const myId = useSession().me?.profile.id;
+  // Where the conversation was opened, and so where it goes back to. Console reads the same address.
+  const params = useSearchParams();
+  const from = params.get("from") === "today" ? "today" : params.get("from") === "ticket" ? "ticket" : null;
   const [detail, setDetail] = useState<EventDetail | null>(null);
   const [error, setError] = useState<string | null>(null);
   const [focusId, setFocusId] = useState<string | null>(null);
@@ -164,12 +174,13 @@ export function Verify({ nav, eventId }: { nav: VaNav; eventId: string }) {
   const [renaming, setRenaming] = useState<string | null>(null);
   const [showKeys, setShowKeys] = useState(false);
   const [nudge, setNudge] = useState(false);
-  const [checksHelp, setChecksHelp] = useState(false);
   // The edit form opens on the wording. Section, follow up and request wait behind one button.
   const [more, setMore] = useState(false);
   const moreByHand = useRef(false);
   // A note that was just added, to bring into view once it is on the page.
   const reveal = useRef<string | null>(null);
+  // What the User corrected a note to, by note. An Undo here goes back to these words, never past them.
+  const corrected = useRef<Record<string, string>>({});
   // What went wrong, said where the hand was: on a note (by its id), or in the place named here.
   const [problems, setProblems] = useState<Record<string, string>>({});
   const say = useCallback((where: string, message: string | null) => {
@@ -221,6 +232,7 @@ export function Verify({ nav, eventId }: { nav: VaNav; eventId: string }) {
     try {
       const data = await rpc<EventDetail>("getEvent", { event_id: eventId });
       checksRef.current = data.event.checks ?? {};
+      for (const f of data.facts as Fact[]) if (f.verified_by === data.event.agent_id && isReworded(f)) corrected.current[f.id] = f.statement;
       setDetail(data);
       setError(null);
       setFocusId((cur) => cur ?? data.facts.find((f) => f.verdict === "pending")?.id ?? data.facts[0]?.id ?? null);
@@ -325,9 +337,12 @@ export function Verify({ nav, eventId }: { nav: VaNav; eventId: string }) {
   // Undecided notes the AI itself rated high confidence. They can be approved together.
   const confident = facts.filter(isConfident).length;
   const checks = event?.checks ?? {};
-  const checksLeft = CHECKS.filter((c) => !checks[c.key]).length;
+  const shownChecks = CHECKS.filter((c) => c.key !== "consent" || (event && isRecorded(event.source)));
+  const checksLeft = shownChecks.filter((c) => !checks[c.key]).length;
   const checksDone = checksLeft === 0;
-  const first = nav.agent.name.split(" ")[0];
+  const first = firstName(nav.agent.name);
+  /** The User changed the wording, and no VA has decided on it since. */
+  const byUser = (f: Fact) => isReworded(f) && corrected.current[f.id] === f.statement && (f.verified_by === event?.agent_id || f.verdict === "edited");
 
   /* The transcript follows the note in hand: its lines are marked there and brought into view,
      so the note and what was said can be read side by side without a click. */
@@ -372,10 +387,25 @@ export function Verify({ nav, eventId }: { nav: VaNav; eventId: string }) {
     }
   }
 
+  /** Approves the words on screen, whoever wrote them. */
+  function approve(fact: Fact) {
+    // An edited note is approved already. Approving it as first prepared would bring the old wording back.
+    if (fact.verdict === "edited" && !byUser(fact)) return focusNextPending(fact.id);
+    if (isReworded(fact)) return void decide(fact, "edited", { statement: fact.statement });
+    void decide(fact, "approved");
+  }
+
+  /** Takes the VA's own decision back. What the User corrected stays corrected. */
+  function takeBack(fact: Fact) {
+    const words = corrected.current[fact.id];
+    if (!words) return void decide(fact, "pending");
+    if (!byUser(fact)) void decide(fact, "edited", { statement: words });
+  }
+
   async function decide(fact: Fact, verdict: Verdict, extra: Record<string, unknown> = {}): Promise<boolean> {
     if (readOnly) return false;
-    if (verdict === "approved" && fact.origin === "ai" && fact.confidence !== null && fact.confidence < 0.6) {
-      say(fact.id, `The AI was not sure about this one. Edit it, decline it or ask ${first}.`);
+    if (verdict === "approved" && isUnsure(fact)) {
+      say(fact.id, "Fix the wording before you approve.");
       return false;
     }
     say(fact.id, null);
