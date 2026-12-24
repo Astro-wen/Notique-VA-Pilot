@@ -229,6 +229,3 @@ function inForm(match: RegExpMatchArray, day: string): string {
   const nth = !g.nth ? "" : d % 10 === 1 && d !== 11 ? "st" : d % 10 === 2 && d !== 12 ? "nd" : d % 10 === 3 && d !== 13 ? "rd" : "th";
   return `${dow}${short ? month.slice(0, 3) + g.dot : month} ${d}${nth}${g.year ? `${g.year.replace(/\d+/, "")}${y}` : ""}`;
 }
-
-/** Until components/va/Verify.tsx no longer asks for it: the summary as it was written. */
-export const summaryAfterCorrection = (summary: string, ...rest: unknown[]) => (void rest, summary);
