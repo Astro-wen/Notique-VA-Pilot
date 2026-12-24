@@ -1,21 +1,23 @@
 "use client";
 import { useEffect, useState } from "react";
-import { ArrowLeft, ClipboardCopy, Eye, FolderKanban, Link2, Pencil, Plus } from "lucide-react";
+import { ArrowLeft, ChevronRight, Eye, FolderKanban, Link2, Pencil, Plus } from "lucide-react";
 import { rpc } from "@/lib/client/api";
-import { FEEDBACK_LABEL, SOURCE_LABEL, TASK_STATUS_LABEL, ago, dateOnly, dateTime, minutes, taskNo, projectLine } from "@/lib/client/format";
-import type { Fact, Project, ProjectDetail, ProjectListItem, ShareLink, Task, TaskStatus } from "@/lib/types";
+import { FEEDBACK_LABEL, SOURCE_LABEL, ago, dateOnly, dateTime, minutes, taskNo, projectLine } from "@/lib/client/format";
+import type { Fact, Project, ProjectDetail, ProjectListItem, ShareLink, Task } from "@/lib/types";
 import { AddEventDialog } from "../AddEventDialog";
 import { ContactsDialog, ContactsLine } from "../ClientContacts";
 import { DealFacts, FactRow, profileNote } from "../DealFacts";
 import { AddFile, FileItem } from "../FileList";
-import { Badge, Button, Card, Empty, ErrorNote, Field, IconButton, Input, Modal, Select, Spinner, Tabs, cx, useLoad, useToast } from "../ui";
+import { Badge, Button, Card, Empty, ErrorNote, Field, Fold, IconButton, Input, Modal, Select, Spinner, Tabs, composing, cx, useLoad, useToast } from "../ui";
 import type { VaNav } from "./Console";
-import { NewTicketDialog, STATUS_TONE, Ticket } from "./Ticket";
+import { NewTicketDialog, Ticket } from "./Ticket";
+import { CopyButton, byDue, heading, inline, rowH, ticketDue } from "./ticketBits";
 import { Watches } from "./Watches";
 
 function ProjectDialog({ open, onClose, agentId, project, onSaved }: { open: boolean; onClose: () => void; agentId: string; project?: Project; onSaved: (p: Project) => void }) {
-  const toast = useToast();
   const [name, setName] = useState("");
+  const [missing, setMissing] = useState(false);
+  const [failed, setFailed] = useState<string | null>(null);
   const [deal, setDeal] = useState("buyer");
   const [area, setArea] = useState("");
   const [budget, setBudget] = useState("");
@@ -26,19 +28,23 @@ function ProjectDialog({ open, onClose, agentId, project, onSaved }: { open: boo
     setDeal(project?.deal_type ?? "buyer");
     setArea(project?.area ?? "");
     setBudget(project?.budget ?? "");
+    setMissing(false);
+    setFailed(null);
     // Not on every background refresh of the project, which would wipe what is being typed.
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [open, project?.id]);
   async function save() {
-    if (!name.trim()) return toast("Enter the client name.", { tone: "error" });
+    if (!name.trim()) return setMissing(true);
+    if (busy) return;
     setBusy(true);
+    setFailed(null);
     try {
       const args = { client_name: name, deal_type: deal, area, budget };
       const saved = project ? await rpc<Project>("updateProject", { project_id: project.id, ...args }) : await rpc<Project>("createProject", { agent_id: agentId, ...args });
       onSaved(saved);
       onClose();
     } catch (err) {
-      toast((err as Error).message, { tone: "error" });
+      setFailed((err as Error).message);
     } finally {
       setBusy(false);
     }
@@ -57,8 +63,13 @@ function ProjectDialog({ open, onClose, agentId, project, onSaved }: { open: boo
         </>
       }
     >
-      <div className="space-y-4">
-        <Field label="Client name" hint="One project per client or household.">
+      <div
+        className="space-y-4"
+        onKeyDown={(e) => {
+          if (e.key === "Enter" && !composing(e) && (e.target as HTMLElement).tagName === "INPUT") void save();
+        }}
+      >
+        <Field label="Client name" hint="One project per client or household." error={missing && !name.trim() ? "Enter the client name." : null}>
           <Input value={name} onChange={(e) => setName(e.target.value)} placeholder="Michael and Jenny Chen" maxLength={80} />
         </Field>
         <div className="grid grid-cols-2 gap-3">
@@ -76,6 +87,7 @@ function ProjectDialog({ open, onClose, agentId, project, onSaved }: { open: boo
         <Field label="Area">
           <Input value={area} onChange={(e) => setArea(e.target.value)} placeholder="Irvine, Tustin" />
         </Field>
+        {failed ? <ErrorNote message={failed} /> : null}
       </div>
     </Modal>
   );
@@ -86,39 +98,38 @@ export function ProjectList({ nav }: { nav: VaNav }) {
   const [create, setCreate] = useState(false);
   if (error && !data) return <ErrorNote message={error} onRetry={() => reload()} />;
   if (loading && !data) return <Spinner />;
+  const first = nav.agent.name.split(" ")[0];
   return (
     <div className="mx-auto max-w-6xl">
-      <div className="flex items-end justify-between gap-3">
-        <div>
-          <h1 className="text-xl font-semibold">Projects</h1>
-          <p className="mt-0.5 text-[13px] text-ink-3">{nav.agent.name}&apos;s clients. One project per client.</p>
-        </div>
+      <div className="flex items-center justify-between gap-3">
+        <h1 className="text-xl font-semibold">Projects</h1>
         <Button variant="primary" icon={<Plus className="h-4 w-4" />} onClick={() => setCreate(true)}>
           New project
         </Button>
       </div>
       {data && data.length === 0 ? (
         <Card className="mt-5">
-          <Empty icon={<FolderKanban className="h-5 w-5" />} title="No projects yet" body="Create a project for each client, then add their conversations to it." action={<Button onClick={() => setCreate(true)}>New project</Button>} />
+          <Empty icon={<FolderKanban className="h-5 w-5" />} title="No projects yet" body={`Create one for each of ${first}'s clients.`} action={<Button onClick={() => setCreate(true)}>New project</Button>} />
         </Card>
       ) : (
-        <div className="mt-5 grid gap-3 sm:grid-cols-2 lg:grid-cols-3">
-          {(data ?? []).map((p) => (
-            <button key={p.id} onClick={() => nav.go("project", { id: p.id })} className="rounded-xl border border-line bg-white p-4 text-left hover:border-line-strong">
-              <div className="flex items-start justify-between gap-2">
-                <div className="min-w-0">
-                  <div className="truncate font-semibold">{p.client_name}</div>
-                  <div className="truncate text-xs text-ink-3">{projectLine(p)}</div>
+        <div className="mt-5 grid grid-cols-1 gap-3 sm:grid-cols-2 xl:grid-cols-3">
+          {(data ?? []).map((p) => {
+            const talks = p.event_count + p.pending_events;
+            return (
+              <button key={p.id} onClick={() => nav.go("project", { id: p.id })} className="btn rounded-xl border border-line bg-white p-4 text-left hover:bg-[#fafafa]">
+                <div className="flex items-center justify-between gap-2">
+                  <div className="min-w-0 truncate text-[15px] font-semibold">{p.client_name}</div>
+                  {p.pending_events ? <Badge tone="warn">{p.pending_events} to verify</Badge> : null}
                 </div>
-                {p.pending_events ? <Badge tone="warn">{p.pending_events} to verify</Badge> : null}
-              </div>
-              <div className="mt-4 flex gap-4 text-[13px] text-ink-2">
-                <span>{p.event_count} verified</span>
-                <span>{p.open_tasks} open {p.open_tasks === 1 ? "ticket" : "tickets"}</span>
-              </div>
-              <div className="mt-1 text-xs text-ink-3">{p.last_activity ? `Last conversation ${ago(p.last_activity).toLowerCase()}` : "No conversations yet"}</div>
-            </button>
-          ))}
+                <div className="truncate text-[13px] text-ink-3">{projectLine(p)}</div>
+                <div className="mt-3 text-[13px] tabular-nums text-ink-2">
+                  {p.open_tasks ? `${p.open_tasks} open ${p.open_tasks === 1 ? "ticket" : "tickets"}` : "No open tickets"}
+                  {p.needs_answer ? <span className="text-warn">{`, ${p.needs_answer} waiting on ${first}`}</span> : null}
+                </div>
+                <div className="mt-0.5 text-xs tabular-nums text-ink-3">{talks ? `${talks} ${talks === 1 ? "conversation" : "conversations"}, last ${ago(p.last_activity).toLowerCase()}` : "No conversations yet"}</div>
+              </button>
+            );
+          })}
         </div>
       )}
       <ProjectDialog open={create} onClose={() => setCreate(false)} agentId={nav.agent.id} onSaved={(p) => nav.go("project", { id: p.id })} />
@@ -126,89 +137,89 @@ export function ProjectList({ nav }: { nav: VaNav }) {
   );
 }
 
-function ShareDialog({ open, onClose, projectId, link, onChanged }: { open: boolean; onClose: () => void; projectId: string; link: ShareLink | null; onChanged: () => void }) {
-  const toast = useToast();
+function ShareDialog({ open, onClose, projectId, link, userFirst, clientName, tz, onChanged }: { open: boolean; onClose: () => void; projectId: string; link: ShareLink | null; userFirst: string; clientName: string; tz: string; onChanged: () => void | Promise<void> }) {
   const [busy, setBusy] = useState(false);
+  const [failed, setFailed] = useState<string | null>(null);
   const url = link && typeof window !== "undefined" ? `${window.location.origin}/p?t=${link.token}` : "";
-  async function run(fn: string, done: string) {
+  // The dialog itself shows the result: the link appears, or it is gone.
+  async function run(fn: string) {
     setBusy(true);
+    setFailed(null);
     try {
       await rpc(fn, { project_id: projectId });
-      toast(done);
-      onChanged();
+      await onChanged();
     } catch (err) {
-      toast((err as Error).message, { tone: "error" });
+      setFailed((err as Error).message);
     } finally {
       setBusy(false);
     }
   }
   return (
     <Modal open={open} onClose={onClose} title="Read-only link">
-      <p className="text-sm text-ink-2">Anyone with this link can read the verified deal profile without signing in. Tickets, files, and messages are not included. Share it with the user only.</p>
+      <p className="text-sm text-ink-2">
+        Anyone with this link can read {clientName}&apos;s verified deal profile without signing in. Share it with {userFirst} only.
+      </p>
       {link ? (
         <div className="mt-4 space-y-3">
           <div className="flex gap-2">
             <Input readOnly value={url} onFocus={(e) => e.target.select()} aria-label="Share link" />
-            <Button
-              variant="primary"
-              className="!h-9"
-              onClick={async () => {
-                try {
-                  await navigator.clipboard.writeText(url);
-                  toast("Link copied.");
-                } catch {
-                  toast("Copy failed. Select the link and copy it by hand.", { tone: "error" });
-                }
-              }}
-            >
-              Copy
-            </Button>
+            <CopyButton size="md" variant="primary" className={cx(rowH, "shrink-0")} label="Copy" text={() => url} />
           </div>
-          <div className="flex items-center justify-between text-[13px] text-ink-3">
-            <span>Expires {dateTime(link.expires_at)}</span>
-            <Button size="sm" variant="danger" busy={busy} onClick={() => run("revokeShareLink", "Link turned off.")}>
+          <div className="flex items-center justify-between gap-3 text-[13px] tabular-nums text-ink-3">
+            <span>Works until {inline(dateTime(link.expires_at, tz, true))}</span>
+            <Button size="sm" variant="danger" busy={busy} onClick={() => run("revokeShareLink")}>
               Turn off link
             </Button>
           </div>
         </div>
       ) : (
-        <Button className="mt-4" variant="primary" busy={busy} onClick={() => run("createShareLink", "Link created. It works for 14 days.")}>
+        <Button className="mt-4" variant="primary" busy={busy} onClick={() => run("createShareLink")}>
           Create link
         </Button>
       )}
+      {failed ? <ErrorNote className="mt-3" message={failed} /> : null}
     </Modal>
   );
 }
 
-const GROUPS: { key: TaskStatus; label: string }[] = [
-  { key: "received", label: "Received" },
-  { key: "in_progress", label: "In progress" },
-  { key: "waiting", label: "Waiting on user" },
-  { key: "suggested", label: "Suggested, not assigned yet" },
-  { key: "delivered", label: "Delivered" },
-  { key: "cancelled", label: "Cancelled" },
-];
-
-export function TicketRow({ task, active, onClick, tz, showProject }: { task: Task; active?: boolean; onClick: () => void; tz: string; showProject?: boolean }) {
+/** One ticket in a list. The second line says where it stands: overdue, due today, waiting on the user. */
+export function TicketRow({ task, active, onClick, tz, userFirst, showProject, plain }: { task: Task; active?: boolean; onClick: () => void; tz: string; userFirst: string; showProject?: boolean; plain?: boolean }) {
+  const due = ticketDue(task, tz, userFirst);
+  const tone = due.tone === "bad" ? "font-medium text-bad" : due.tone === "warn" ? "font-medium text-warn" : "text-ink-3";
+  // `plain` is for a row under a heading that already says where it stands ("New, no ETA yet").
   return (
-    <button onClick={onClick} className={cx("flex w-full items-start gap-2.5 rounded-lg border px-3 py-2.5 text-left", active ? "border-accent bg-accent-soft" : "border-line bg-white hover:border-line-strong")}>
-      <span className="mt-0.5 w-12 shrink-0 font-mono text-xs text-ink-3">{taskNo(task.number)}</span>
+    <button onClick={onClick} aria-current={active ? "true" : undefined} className={cx("btn flex w-full items-start gap-2.5 px-3 py-2.5 text-left", active ? "bg-accent-soft" : "hover:bg-[#fafafa]")}>
+      <span className="mt-0.5 w-12 shrink-0 font-mono text-xs tabular-nums text-ink-3">{taskNo(task.number)}</span>
       <span className="min-w-0 flex-1">
-        <span className="block truncate text-sm font-medium">{task.title}</span>
-        <span className="block truncate text-xs text-ink-3">
-          {showProject ? `${task.project_name}, ` : ""}
-          {task.status === "delivered" ? `Delivered ${dateTime(task.delivered_at, tz)}` : task.status === "cancelled" ? "Cancelled" : task.status === "dismissed" ? "Dismissed by the user" : task.eta ? `ETA ${dateTime(task.eta, tz)}` : task.status === "suggested" ? "Suggested, the user has not sent it yet" : "ETA not set"}
+        <span className={cx("text-sm font-medium", showProject ? "block sm:truncate" : "line-clamp-3")}>{task.title}</span>
+        <span className="block truncate text-xs tabular-nums text-ink-3">
+          {showProject ? task.project_name : null}
+          {plain ? null : (
+            <span className={cx(tone, showProject && "sm:hidden")}>
+              {showProject ? ", " : ""}
+              {due.text}
+            </span>
+          )}
         </span>
       </span>
-      {showProject ? <Badge tone={STATUS_TONE[task.status]}>{TASK_STATUS_LABEL[task.status]}</Badge> : null}
+      {showProject && !plain ? <span className={cx("mt-0.5 hidden shrink-0 text-[13px] tabular-nums sm:block", tone)}>{due.text}</span> : null}
     </button>
   );
+}
+
+/** Ticket rows on one white surface, divided by lines. */
+export function TicketList({ children }: { children: React.ReactNode }) {
+  return <Card className="divide-y divide-line overflow-hidden">{children}</Card>;
 }
 
 export function ProjectView({ nav, projectId, tab, taskId }: { nav: VaNav; projectId: string; tab: string; taskId: string | null }) {
   const toast = useToast();
   const { data, error, loading, reload } = useLoad(() => rpc<ProjectDetail>("getProject", { project_id: projectId }), [projectId], { refreshMs: 30000 });
   const [dialog, setDialog] = useState<"edit" | "share" | "add" | "ticket" | "contacts" | null>(null);
+  // Delivered and cancelled tickets stay folded until asked for.
+  const [shown, setShown] = useState<Record<string, boolean>>({});
+  // Rows on their way out: a note that was resolved, a document that was removed.
+  const [leaving, setLeaving] = useState<string[]>([]);
   const working = (data?.events ?? []).some((e) => e.status === "processing" || e.status === "extracting");
   useEffect(() => {
     if (!working) return;
@@ -230,28 +241,33 @@ export function ProjectView({ nav, projectId, tab, taskId }: { nav: VaNav; proje
   if (!data) return null;
   const { project } = data;
   const tz = data.agent.timezone;
+  const first = data.agent.name.split(" ")[0];
   // Keep where the VA came from (Tickets, Check-in), so the sidebar does not jump to Projects.
   const from = typeof window !== "undefined" ? new URLSearchParams(window.location.search).get("from") ?? undefined : undefined;
   const setTab = (key: string, extra?: Record<string, string | undefined>) => nav.go("project", { id: projectId, tab: key, from, ...extra });
   const current = ["tickets", "profile", "documents", "watches", "completed"].includes(tab) ? tab : "tickets";
-  const openTasks = data.tasks.filter((t) => ["received", "in_progress", "waiting"].includes(t.status));
+  const openTasks = data.tasks.filter((t) => ["received", "in_progress", "waiting"].includes(t.status)).sort(byDue(tz, first));
   const delivered = data.tasks.filter((t) => t.status === "delivered");
   const selected = taskId ? data.tasks.find((t) => t.id === taskId) ?? null : null;
   const documents = data.files.filter((f) => f.kind === "project" || f.kind === "attachment");
+  const groups: { key: string; label: string; rows: Task[]; folded?: boolean }[] = [
+    { key: "open", label: "Open", rows: openTasks },
+    { key: "suggested", label: "Suggested", rows: data.tasks.filter((t) => t.status === "suggested") },
+    { key: "delivered", label: "Delivered", rows: delivered, folded: true },
+    { key: "cancelled", label: "Cancelled", rows: data.tasks.filter((t) => t.status === "cancelled"), folded: true },
+  ];
 
-  async function copyNote() {
-    try {
-      await navigator.clipboard.writeText(profileNote(project.client_name, data!.facts, data!.lastVerified, tz));
-      toast("Profile note copied. Paste it into the client's CRM record.");
-    } catch {
-      toast("Copy failed. Your browser blocked clipboard access.", { tone: "error" });
-    }
-  }
+  /** Takes a row out with the fold. The list is read again once it has gone. */
+  const leave = (id: string) => setLeaving((ids) => (ids.includes(id) ? ids : [...ids, id]));
+  const left = (id: string) => {
+    void Promise.resolve(reload(true)).then(() => setLeaving((ids) => ids.filter((x) => x !== id)));
+  };
 
-  async function resolve(fact: Fact) {
+  async function resolve(fact: Fact, folds = false) {
     try {
       await rpc("resolveFact", { fact_id: fact.id });
-      reload(true);
+      if (folds) leave(fact.id);
+      else reload(true);
       toast("Marked resolved.", {
         action: {
           label: "Undo",
@@ -286,12 +302,6 @@ export function ProjectView({ nav, projectId, tab, taskId }: { nav: VaNav; proje
           <Button size="sm" icon={<Eye className="h-3.5 w-3.5" />} onClick={() => nav.go("preview", { id: projectId })}>
             User view
           </Button>
-          <Button size="sm" icon={<Link2 className="h-3.5 w-3.5" />} onClick={() => setDialog("share")}>
-            {data.shareLink ? "Link is on" : "Share link"}
-          </Button>
-          <Button size="sm" icon={<ClipboardCopy className="h-3.5 w-3.5" />} onClick={copyNote} disabled={data.facts.length === 0}>
-            Copy profile note
-          </Button>
           <Button size="sm" variant="primary" icon={<Plus className="h-3.5 w-3.5" />} onClick={() => setDialog("add")}>
             Add conversation
           </Button>
@@ -305,54 +315,82 @@ export function ProjectView({ nav, projectId, tab, taskId }: { nav: VaNav; proje
         tabs={[
           { key: "tickets", label: "Tickets", count: openTasks.length },
           { key: "profile", label: "Deal profile", count: data.needsInput.length },
-          { key: "documents", label: "Documents", count: documents.length },
+          { key: "documents", label: "Documents" },
           { key: "watches", label: "Watches", count: (data.watches ?? []).filter((w) => w.status === "active").length },
-          { key: "completed", label: "Completed", count: delivered.length },
+          { key: "completed", label: "Completed" },
         ]}
       />
 
-      {current === "watches" ? <Watches projectId={projectId} watches={data.watches} tz={tz} onChanged={() => reload(true)} onOpenTicket={(id) => setTab("tickets", { task: id })} /> : null}
+      {current === "watches" ? <Watches projectId={projectId} watches={data.watches} tz={tz} userFirst={first} onChanged={() => reload(true)} onOpenTicket={(id) => setTab("tickets", { task: id })} /> : null}
 
-      {current === "tickets" ? (
-        <div className="mt-4 grid gap-4 lg:grid-cols-[320px_minmax(0,1fr)]">
-          <div className={cx("space-y-4", selected && "hidden lg:block")}>
+      {current === "tickets" && data.tasks.length === 0 ? (
+        <Card className="mt-4">
+          <Empty
+            title="No tickets yet"
+            body={`When ${first} asks for something by text, email or phone, log it here.`}
+            action={
+              <Button icon={<Plus className="h-4 w-4" />} onClick={() => setDialog("ticket")}>
+                Log a request from {first}
+              </Button>
+            }
+          />
+        </Card>
+      ) : null}
+      {current === "tickets" && data.tasks.length > 0 ? (
+        <div className="mt-4 grid grid-cols-1 gap-4 lg:grid-cols-[320px_minmax(0,1fr)]">
+          <div className={cx("min-w-0 space-y-4", selected && "hidden lg:block")}>
             <Button size="sm" icon={<Plus className="h-3.5 w-3.5" />} onClick={() => setDialog("ticket")}>
-              Log a request from {nav.agent.name.split(" ")[0]}
+              Log a request from {first}
             </Button>
-            {data.tasks.length === 0 ? (
-              <Card>
-                <Empty title="No tickets yet" body="Tickets appear when the user sends a suggested request or writes a new one. The user calls them requests. If the user asks by text or email, create the ticket here." />
-              </Card>
-            ) : null}
-            {GROUPS.map((g) => {
-              const rows = data.tasks.filter((t) => t.status === g.key);
-              if (rows.length === 0) return null;
+            {groups.map((g) => {
+              if (g.rows.length === 0) return null;
+              const list = (
+                <TicketList>
+                  {g.rows.map((t) => (
+                    <TicketRow key={t.id} task={t} tz={tz} userFirst={first} active={t.id === taskId} onClick={() => setTab("tickets", { task: t.id })} />
+                  ))}
+                </TicketList>
+              );
+              const count = <span className="ml-1.5 font-normal tabular-nums text-ink-3">{g.rows.length}</span>;
+              if (!g.folded) {
+                return (
+                  <div key={g.key}>
+                    <h3 className={cx(heading, "mb-1.5")}>
+                      {g.label}
+                      {count}
+                    </h3>
+                    {list}
+                  </div>
+                );
+              }
+              // A folded group opens by itself for the ticket that is on screen.
+              const isOpen = shown[g.key] ?? g.rows.some((t) => t.id === taskId);
               return (
                 <div key={g.key}>
-                  <h3 className="mb-1.5 text-xs font-semibold uppercase tracking-wide text-ink-3">
-                    {g.label} ({rows.length})
-                  </h3>
-                  <div className="space-y-1.5">
-                    {rows.map((t) => (
-                      <TicketRow key={t.id} task={t} tz={tz} active={t.id === taskId} onClick={() => setTab("tickets", { task: t.id })} />
-                    ))}
-                  </div>
+                  <button className={cx(heading, "flex items-center gap-1 rounded py-0.5 hover:text-accent")} aria-expanded={isOpen} onClick={() => setShown((v) => ({ ...v, [g.key]: !isOpen }))}>
+                    <ChevronRight className={cx("h-3.5 w-3.5 text-ink-3", isOpen && "rotate-90")} aria-hidden />
+                    <span>
+                      {g.label}
+                      {count}
+                    </span>
+                  </button>
+                  {isOpen ? <div className="mt-1.5">{list}</div> : null}
                 </div>
               );
             })}
           </div>
-          <div className={cx(!selected && "hidden lg:block")}>
+          <div className={cx("min-w-0", !selected && "hidden lg:block")}>
             {selected ? (
               <Card className="px-4 pt-4">
                 <button className="mb-3 text-[13px] text-accent lg:hidden" onClick={() => setTab("tickets")}>
                   Back to all tickets
                 </button>
-                <Ticket nav={nav} taskId={selected.id} onChanged={() => reload(true)} />
+                <Ticket key={selected.id} nav={nav} taskId={selected.id} onChanged={() => reload(true)} />
                 <div className="h-4" />
               </Card>
             ) : (
               <Card>
-                <Empty title={taskId ? "This ticket no longer exists" : "Select a ticket"} body="Pick a ticket on the left to see the request, set an ETA, and deliver." />
+                <Empty title={taskId ? "This ticket no longer exists" : "Select a ticket"} />
               </Card>
             )}
           </div>
@@ -360,32 +398,45 @@ export function ProjectView({ nav, projectId, tab, taskId }: { nav: VaNav; proje
       ) : null}
 
       {current === "profile" ? (
-        <div className="mt-4 grid gap-4 lg:grid-cols-[minmax(0,1fr)_320px]">
+        <div className="mt-4 grid grid-cols-1 gap-4 lg:grid-cols-[minmax(0,1fr)_320px]">
           <div className="space-y-4">
-            {data.lastVerified ? <p className="text-[13px] text-ink-3">Last verified {dateTime(data.lastVerified.at, tz)} by {data.lastVerified.by}. This is what the user sees.</p> : null}
+            <div className="flex flex-wrap items-center gap-x-2 gap-y-1">
+              <p className="mr-auto text-[13px] tabular-nums text-ink-3">{data.lastVerified ? `Last verified ${inline(dateTime(data.lastVerified.at, tz))} by ${data.lastVerified.by}` : null}</p>
+              <CopyButton variant="ghost" label="Copy profile note" disabled={data.facts.length === 0} text={() => profileNote(project.client_name, data.facts, data.lastVerified, tz)} />
+              <Button size="sm" variant="ghost" icon={<Link2 className="h-3.5 w-3.5" />} onClick={() => setDialog("share")}>
+                Share link
+                {data.shareLink ? <Badge tone="ok">On</Badge> : null}
+              </Button>
+            </div>
             {data.needsInput.length ? (
               <section className="rounded-xl border border-[#edd9a8] bg-warn-soft px-4 pt-3">
-                <h3 className="text-xs font-semibold uppercase tracking-wide text-warn">Waiting for the user to confirm ({data.needsInput.length})</h3>
-                <p className="mt-1 text-[13px] text-ink-2">{data.agent.name.split(" ")[0]} sees these in Notique and can confirm, fix, or reject each one. If you find out the answer first, mark it resolved.</p>
+                <h3 className={heading}>
+                  Waiting for {first} to confirm
+                  <span className="ml-1.5 font-normal tabular-nums text-ink-3">{data.needsInput.length}</span>
+                </h3>
                 <div className="divide-y divide-[#edd9a8]">
                   {data.needsInput.map((f) => (
-                    <FactRow
-                      key={f.id}
-                      fact={f}
-                      tz={tz}
-                      action={
-                        <Button size="sm" onClick={() => resolve(f)}>
-                          Mark resolved
-                        </Button>
-                      }
-                    />
+                    <Fold key={f.id} open={!leaving.includes(f.id)} onGone={() => left(f.id)}>
+                      <FactRow
+                        fact={f}
+                        tz={tz}
+                        action={
+                          <Button size="sm" onClick={() => resolve(f, true)}>
+                            Mark resolved
+                          </Button>
+                        }
+                      />
+                    </Fold>
                   ))}
                 </div>
               </section>
             ) : null}
             {data.userDeclined?.length ? (
               <section className="rounded-xl border border-line bg-white px-4 pt-3">
-                <h3 className="text-xs font-semibold uppercase tracking-wide text-bad">{data.agent.name.split(" ")[0]} said these are not true ({data.userDeclined.length})</h3>
+                <h3 className={heading}>
+                  {first} said these are not true
+                  <span className="ml-1.5 font-normal tabular-nums text-ink-3">{data.userDeclined.length}</span>
+                </h3>
                 <div className="divide-y divide-line">
                   {data.userDeclined.slice(0, 10).map((f) => (
                     <FactRow key={f.id} fact={f} tz={tz} />
@@ -395,10 +446,10 @@ export function ProjectView({ nav, projectId, tab, taskId }: { nav: VaNav; proje
             ) : null}
             {data.facts.length === 0 ? (
               <Card>
-                <Empty title="No verified facts yet" body={data.pendingEvents ? "A conversation is waiting in the queue. Verify it and the facts land here." : "Add a conversation to this project to get started."} action={data.pendingEvents ? <Button onClick={() => nav.go("queue")}>Open queue</Button> : <Button onClick={() => setDialog("add")}>Add conversation</Button>} />
+                <Empty title="Nothing verified yet" body={data.pendingEvents ? "A conversation is waiting in the queue." : undefined} action={data.pendingEvents ? <Button onClick={() => nav.go("queue")}>Open queue</Button> : <Button onClick={() => setDialog("add")}>Add conversation</Button>} />
               </Card>
             ) : (
-              <DealFacts facts={data.facts} tz={tz} onResolve={resolve} />
+              <DealFacts facts={data.facts} tz={tz} onResolve={(f) => resolve(f)} />
             )}
           </div>
           <Card className="self-start">
@@ -407,10 +458,10 @@ export function ProjectView({ nav, projectId, tab, taskId }: { nav: VaNav; proje
             <ul className="divide-y divide-line">
               {data.events.map((e) => (
                 <li key={e.id}>
-                  <button className="flex w-full items-center gap-2 px-4 py-2.5 text-left hover:bg-[#fafafa]" onClick={() => (["processing", "extracting", "failed"].includes(e.status) ? nav.go("queue") : nav.go("event", { id: e.id }))}>
+                  <button className="btn flex w-full items-center gap-2 px-4 py-2.5 text-left hover:bg-[#fafafa]" onClick={() => (["processing", "extracting", "failed"].includes(e.status) ? nav.go("queue") : nav.go("event", { id: e.id }))}>
                     <span className="min-w-0 flex-1">
                       <span className="block truncate text-sm font-medium">{e.title}</span>
-                      <span className="block truncate text-xs text-ink-3">
+                      <span className="block truncate text-xs tabular-nums text-ink-3">
                         {SOURCE_LABEL[e.source]}, {dateOnly(e.occurred_at, tz)}
                       </span>
                     </span>
@@ -427,34 +478,36 @@ export function ProjectView({ nav, projectId, tab, taskId }: { nav: VaNav; proje
 
       {current === "documents" ? (
         <Card className="mt-4 p-4">
-          <div className="flex items-center justify-between gap-3">
-            <p className="text-[13px] text-ink-3">Files the user or you added for this client, such as disclosures or a buyer questionnaire.</p>
-            <AddFile projectId={projectId} kind="project" allowLink onAdded={() => reload(true)} />
-          </div>
-          <div className="mt-3 space-y-2">
-            {documents.length === 0 ? <Empty title="No documents yet" body="Upload a file or add a link." /> : documents.map((f) => <FileItem key={f.id} file={f} canDelete onDeleted={() => reload(true)} />)}
-          </div>
+          <AddFile projectId={projectId} kind="project" allowLink onAdded={() => reload(true)} />
+          {documents.length === 0 ? (
+            <Empty title="No documents yet" />
+          ) : (
+            <div className="mt-3 space-y-2">
+              {documents.map((f) => (
+                <Fold key={f.id} open={!leaving.includes(f.id)} onGone={() => left(f.id)}>
+                  <FileItem file={f} canDelete onDeleted={() => leave(f.id)} />
+                </Fold>
+              ))}
+            </div>
+          )}
         </Card>
       ) : null}
 
       {current === "completed" ? (
-        <div className="mt-4 space-y-3">
-          {delivered.length === 0 ? (
-            <Card>
-              <Empty title="Nothing delivered yet" body="Delivered tickets and their files are listed here with the user's feedback." />
-            </Card>
-          ) : null}
+        <Card className="mt-4 divide-y divide-line">
+          {delivered.length === 0 ? <Empty title="Nothing delivered yet" /> : null}
           {delivered.map((t) => (
-            <Card key={t.id} className="p-4">
+            <div key={t.id} className="p-4">
               <div className="flex flex-wrap items-center gap-2">
-                <span className="font-mono text-xs text-ink-3">{taskNo(t.number)}</span>
-                <button className="font-medium hover:text-accent" onClick={() => setTab("tickets", { task: t.id })}>
+                <span className="font-mono text-xs tabular-nums text-ink-3">{taskNo(t.number)}</span>
+                <button className="text-left font-medium hover:text-accent" onClick={() => setTab("tickets", { task: t.id })}>
                   {t.title}
                 </button>
                 <Badge tone={t.agent_feedback === "used_as_is" ? "ok" : t.agent_feedback === "not_used" ? "bad" : t.agent_feedback ? "accent" : "neutral"}>{t.agent_feedback ? FEEDBACK_LABEL[t.agent_feedback] : "No feedback yet"}</Badge>
               </div>
-              <p className="mt-1 text-xs text-ink-3">
-                Delivered {dateTime(t.delivered_at, tz)}, {minutes(Number(t.logged_ms))} logged
+              <p className="mt-1 text-xs tabular-nums text-ink-3">
+                Delivered {inline(dateTime(t.delivered_at, tz))}
+                {Number(t.logged_ms) >= 30 * 1000 ? `, ${minutes(Number(t.logged_ms))} logged` : ""}
               </p>
               <div className="mt-2 space-y-2">
                 {data.files
@@ -463,13 +516,13 @@ export function ProjectView({ nav, projectId, tab, taskId }: { nav: VaNav; proje
                     <FileItem key={f.id} file={f} />
                   ))}
               </div>
-            </Card>
+            </div>
           ))}
-        </div>
+        </Card>
       ) : null}
 
       <ProjectDialog open={dialog === "edit"} onClose={() => setDialog(null)} agentId={nav.agent.id} project={project} onSaved={() => reload(true)} />
-      <ShareDialog open={dialog === "share"} onClose={() => setDialog(null)} projectId={projectId} link={data.shareLink} onChanged={() => reload(true)} />
+      <ShareDialog open={dialog === "share"} onClose={() => setDialog(null)} projectId={projectId} link={data.shareLink} userFirst={first} clientName={project.client_name} tz={tz} onChanged={() => reload(true)} />
       {data.contacts ? <ContactsDialog open={dialog === "contacts"} onClose={() => setDialog(null)} projectId={projectId} contacts={data.contacts} onChanged={() => reload(true)} /> : null}
       <NewTicketDialog
         open={dialog === "ticket"}

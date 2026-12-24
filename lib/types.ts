@@ -362,6 +362,8 @@ export interface CheckinItem {
   days: number;
   task_id: string | null;
   task_number: number | null;
+  /** Waiting items only: the VA's latest message on the ticket, which is the question the user has not answered yet. */
+  question?: string | null;
 }
 
 export interface CheckinResult {

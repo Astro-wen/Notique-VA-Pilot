@@ -1,56 +1,133 @@
 "use client";
 import { useEffect, useRef, useState } from "react";
-import { Check, ClipboardCopy, MessagesSquare, Send } from "lucide-react";
+import { Check, MessagesSquare, Send } from "lucide-react";
 import { rpc } from "@/lib/client/api";
-import { CHANNEL_LABEL, dateTime, taskNo } from "@/lib/client/format";
+import { CHANNEL_LABEL, dateTime, phoneText, taskNo } from "@/lib/client/format";
 import type { CheckinItem, CheckinResult } from "@/lib/types";
-import { Badge, Button, Card, Empty, ErrorNote, Select, Spinner, Textarea, useLoad, useToast, type Tone } from "../ui";
+import { useSession } from "../Session";
+import { Badge, Button, Card, Empty, ErrorNote, Fold, Select, Spinner, Textarea, cx, useLoad, useToast } from "../ui";
 import type { VaNav } from "./Console";
+import { CopyButton, Swap, heading, rowHSmall, useFlash } from "./ticketBits";
 
-const KIND: Record<CheckinItem["kind"], { label: string; tone: Tone }> = {
-  waiting: { label: "Needs their answer", tone: "warn" },
-  suggested: { label: "Suggested, user has not decided", tone: "accent" },
-  unreviewed: { label: "Delivered, no feedback", tone: "neutral" },
-  question: { label: "User still has to ask the client. Remind them in your message.", tone: "neutral" },
-};
+const KINDS: CheckinItem["kind"][] = ["waiting", "suggested", "unreviewed", "question"];
+const keyOf = (item: CheckinItem) => `${item.kind}-${item.id}`;
+const ended = (text: string) => (/[.?!]$/.test(text.trim()) ? text.trim() : `${text.trim()}.`);
 
-/** Once a day the VA asks the user what is still open, and offers to take it over. */
+/**
+ * The message to the user: short, in the VA's own voice, and about one thing only.
+ * It is read on a phone between two showings, so it asks one question that a short reply can answer.
+ */
+function compose(item: CheckinItem, userFirst: string, mine: string): string {
+  const hello = `Hi ${userFirst}, it's ${mine}.`;
+  const client = item.project_name || "your client";
+  if (item.kind === "waiting") {
+    // The question itself goes in the message, so a reply from the phone is enough. A very long one stays in Notique.
+    const asked = item.question?.trim();
+    if (asked && asked.length <= 400) return `${hello} I have one question about ${client} so I can keep going. ${ended(asked)}`;
+    return `${hello} I need your answer to keep going for ${client}: ${ended(item.title)} My question is in Notique.`;
+  }
+  if (item.kind === "suggested") return `${hello} Want me to do this for ${client}? ${ended(item.title)} Reply yes and I will start.`;
+  if (item.kind === "unreviewed") return `${hello} I delivered this for ${client}: ${ended(item.title)} Did it work for you, or should I change something?`;
+  return `${hello} This is still open with ${client}: ${ended(item.title)} Have you asked yet, or should I draft the message for you?`;
+}
+
+/* The message being written survives a look at a ticket and back. It is kept per user, for the day. */
+const draftKey = (agentId: string) => `notique.checkin.${agentId}`;
+const today = () => new Date().toDateString();
+function readDraft(agentId: string): { text: string; ask: string | null } | null {
+  try {
+    const raw = window.sessionStorage.getItem(draftKey(agentId));
+    const kept = raw ? (JSON.parse(raw) as { day?: string; text?: unknown; ask?: unknown }) : null;
+    return kept && kept.day === today() && typeof kept.text === "string" ? { text: kept.text, ask: typeof kept.ask === "string" ? kept.ask : null } : null;
+  } catch {
+    return null;
+  }
+}
+function keepDraft(agentId: string, value: { text: string; ask: string | null } | null) {
+  try {
+    if (value) window.sessionStorage.setItem(draftKey(agentId), JSON.stringify({ day: today(), ...value }));
+    else window.sessionStorage.removeItem(draftKey(agentId));
+  } catch {
+    /* Storage is off. The message still lives on this screen. */
+  }
+}
+
+/** Once a day the VA asks the user about what is waiting on them. */
 export function Checkin({ nav }: { nav: VaNav }) {
   const toast = useToast();
+  const { me } = useSession();
   const { data, setData, error, loading, reload } = useLoad(() => rpc<CheckinResult>("vaCheckin", { agent_id: nav.agent.id }), [nav.agent.id]);
-  const [message, setMessage] = useState("");
+  // What the VA wrote. Once they have changed the words, nothing rewrites them without a way back.
+  const [typed, setTyped] = useState("");
   const [touched, setTouched] = useState(false);
+  const [ask, setAsk] = useState<string | null>(null);
+  const [undo, setUndo] = useState<{ text: string; ask: string | null } | null>(null);
   const [channel, setChannel] = useState("text");
   const [busy, setBusy] = useState<string | null>(null);
+  const [fail, setFail] = useState<{ at: string; message: string } | null>(null);
+  const [sent, setSent] = useState<string | null>(null);
+  const [copyFailed, setCopyFailed] = useState(false);
+  const [leaving, setLeaving] = useState<string[]>([]);
+  const [flashed, flash] = useFlash();
+  const area = useRef<HTMLDivElement>(null);
   const tz = nav.agent.timezone;
   const first = nav.agent.name.split(" ")[0];
+  const mine = (me?.profile.name ?? "").split(" ")[0] || "your assistant";
   const current = useRef(nav.agent.id);
   current.current = nav.agent.id;
 
-  // Fill the draft once per user. Later reloads must not overwrite what the VA has edited.
-  const suggested = data?.message ?? "";
+  const items = data?.items ?? [];
+  const picked = items.find((it) => keyOf(it) === ask) ?? items.find((it) => !leaving.includes(keyOf(it))) ?? null;
+  const pickedKey = picked ? keyOf(picked) : null;
+  // Until the VA edits it, the message follows the item it asks about.
+  const message = touched ? typed : picked ? compose(picked, first, mine) : "";
+
+  // A new user starts clean, or with what was being written for them earlier today.
   useEffect(() => {
-    setTouched(false);
+    const kept = readDraft(nav.agent.id);
+    setTouched(!!kept);
+    setTyped(kept?.text ?? "");
+    setAsk(kept?.ask ?? null);
+    setUndo(null);
+    setFail(null);
+    setSent(null);
+    setLeaving([]);
   }, [nav.agent.id]);
-  useEffect(() => {
-    if (!touched) setMessage(suggested);
-  }, [suggested, touched]);
 
   if (error && !data) return <ErrorNote message={error} onRetry={() => reload()} />;
   if (loading && !data) return <Spinner />;
   if (!data) return null;
 
-  async function copy() {
-    try {
-      await navigator.clipboard.writeText(message);
-      toast("Copied. Paste it into your text or email to the user.");
-    } catch {
-      toast("Could not copy. Select the text and copy it by hand.", { tone: "error" });
-    }
+  function edit(next: string) {
+    setTouched(true);
+    setTyped(next);
+    setUndo(null);
+    setSent(null);
+    keepDraft(nav.agent.id, { text: next, ask: pickedKey });
   }
 
-  async function markDone() {
-    setBusy("done");
+  /** Makes this item the one thing the message asks about. Words the VA wrote can be brought back. */
+  function askAbout(item: CheckinItem) {
+    if (touched && message.trim()) setUndo({ text: message, ask: pickedKey });
+    else setUndo(null);
+    setTouched(false);
+    setAsk(keyOf(item));
+    setSent(null);
+    keepDraft(nav.agent.id, null);
+  }
+
+  function bringBack() {
+    if (!undo) return;
+    setAsk(undo.ask);
+    setTouched(true);
+    setTyped(undo.text);
+    keepDraft(nav.agent.id, { text: undo.text, ask: undo.ask });
+    setUndo(null);
+  }
+
+  async function log() {
+    setBusy("log");
+    setFail(null);
     try {
       const forUser = nav.agent.id;
       const next = await rpc<CheckinResult>("logCheckin", { agent_id: forUser, channel });
@@ -58,170 +135,254 @@ export function Checkin({ nav }: { nav: VaNav }) {
       if (current.current !== forUser) return;
       setData(next);
       nav.refreshCounts();
-      toast("Check-in logged for today.");
+      flash("log");
+      keepDraft(forUser, null);
     } catch (err) {
-      toast((err as Error).message, { tone: "error" });
+      setFail({ at: "log", message: (err as Error).message });
     } finally {
       setBusy(null);
     }
   }
 
-  async function send(via: "email" | "sms" | "both") {
+  async function send(via: "email" | "sms") {
     if (!message.trim()) return;
-    setBusy("send");
+    const to = via === "sms" ? phoneText(data?.reach.smsTo ?? "") : data?.reach.emailTo ?? "";
+    setBusy(via);
+    setFail(null);
+    setSent(null);
     try {
       const forUser = nav.agent.id;
       const next = await rpc<CheckinResult & { delivery: { sent: string[]; failed: string[] } }>("sendCheckin", { agent_id: forUser, message, channel: via });
       if (current.current !== forUser) return;
       setData(next);
       nav.refreshCounts();
-      toast(next.delivery.failed.length ? `Sent by ${next.delivery.sent.join(" and ")}. The ${next.delivery.failed.join(" and ")} did not go through.` : "Sent, and logged for today.", next.delivery.failed.length ? { tone: "error" } : undefined);
+      setSent(`Sent to ${first} by ${via === "sms" ? "text" : "email"}, ${to}. Logged for today.`);
+      keepDraft(forUser, null);
     } catch (err) {
-      toast((err as Error).message, { tone: "error" });
+      // Nothing went out. The words stay in the box, ready to copy.
+      const known = (err as { status?: number }).status === 502;
+      setFail({ at: "send", message: known ? `The ${via === "sms" ? "text" : "email"} to ${to} did not go out. Your message is still here. Copy it, send it to ${first} yourself, then log it below.` : (err as Error).message });
     } finally {
       setBusy(null);
     }
   }
 
   async function act(item: CheckinItem, fn: "assignTask" | "dismissTask") {
-    setBusy(item.id);
+    const key = keyOf(item);
+    setBusy(key + fn);
+    setFail(null);
     try {
       await rpc(fn, { task_id: item.task_id, requested_via: channel });
-      toast(fn === "assignTask" ? "Ticket opened. It is in your Tickets now." : "Removed from the list.");
-      await reload(true);
+      setLeaving((keys) => [...keys, key]);
       nav.refreshCounts();
+      if (fn === "assignTask") toast("Ticket opened.", { action: { label: "Open it", run: () => nav.go("project", { id: item.project_id, tab: "tickets", from: "checkin", task: item.task_id ?? undefined }) } });
+      else
+        toast(`Left with ${first}.`, {
+          action: {
+            label: "Undo",
+            run: () =>
+              void rpc("dismissTask", { task_id: item.task_id, undo: true })
+                .then(() => reload(true))
+                .catch(() => {}),
+          },
+        });
     } catch (err) {
-      toast((err as Error).message, { tone: "error" });
+      setFail({ at: key, message: (err as Error).message });
+      if ((err as { status?: number }).status === 409) void reload(true);
     } finally {
       setBusy(null);
     }
   }
 
-  const historyCard = data.history.length ? (
-      <Card className="p-4">
-        <div className="text-xs font-semibold uppercase tracking-wide text-ink-3">Recent check-ins</div>
-        <ul className="mt-2 space-y-1.5 text-[13px] text-ink-2">
-          {data.history.map((h) => (
-            <li key={h.at} className="flex justify-between gap-3">
-              <span>
-                {dateTime(h.at, tz)}, {h.by.split(" ")[0]}, {(CHANNEL_LABEL[h.channel] ?? h.channel).toLowerCase()}
-              </span>
-              <span className="text-ink-3">{h.count} open</span>
-            </li>
-          ))}
-        </ul>
-      </Card>
+  const gone = (key: string) => {
+    void Promise.resolve(reload(true)).then(() => setLeaving((keys) => keys.filter((k) => k !== key)));
+  };
+
+  const titles: Record<CheckinItem["kind"], string> = {
+    waiting: `Needs ${first}'s answer`,
+    suggested: `Follow-ups ${first} has not decided on`,
+    unreviewed: "Delivered, no feedback yet",
+    question: `${first} still has to ask the client`,
+  };
+  const canSend = data.reach.email || data.reach.sms;
+
+  const history = data.history.length ? (
+    <div>
+      <h2 className={heading}>Recent check-ins</h2>
+      <ul className="mt-2 space-y-1.5 text-[13px] tabular-nums text-ink-2">
+        {data.history.map((h) => (
+          <li key={h.at} className="flex justify-between gap-3">
+            <span>
+              {dateTime(h.at, tz)}, {h.by.split(" ")[0]}, by {(CHANNEL_LABEL[h.channel] ?? h.channel).toLowerCase()}
+            </span>
+            <span className="text-ink-3">{h.count} open</span>
+          </li>
+        ))}
+      </ul>
+    </div>
   ) : null;
 
   return (
     <div className="mx-auto max-w-6xl">
       <div className="flex flex-wrap items-center gap-2">
         <h1 className="text-xl font-semibold">Daily check-in</h1>
-        {data.doneToday ? <Badge tone="ok">Done today</Badge> : data.items.length ? <Badge tone="warn">Not done today</Badge> : null}
+        {data.doneToday ? <Badge tone="ok">Done today</Badge> : items.length ? <Badge tone="warn">Not done today</Badge> : null}
       </div>
-      <p className="mt-0.5 max-w-3xl text-[13px] text-ink-3">
-        Once a day, ask {first} what is still open and offer to take it over. Three steps: edit the message, send it, mark it done. When {first} says yes to something, press the button on that item so it becomes a ticket.
-      </p>
 
-      {data.items.length === 0 ? (
+      {items.length === 0 ? (
         <>
           <Card className="mt-4">
-            <Empty icon={<MessagesSquare className="h-5 w-5" />} title={`Nothing is waiting on ${first}`} body="Suggested follow-ups, unanswered questions, and deliveries without feedback show up here." />
+            <Empty icon={<MessagesSquare className="h-5 w-5" />} title={`Nothing is waiting on ${first}`} />
           </Card>
-          <div className="mt-4 max-w-md">{historyCard}</div>
+          {history ? <Card className="mt-4 max-w-md p-4">{history}</Card> : null}
         </>
       ) : (
-        <div className="mt-4 grid gap-4 lg:grid-cols-[minmax(0,1fr)_380px]">
-          <div className="space-y-1.5">
-            {data.items.map((item, i) => {
-              const kind = KIND[item.kind];
+        <div className="mt-4 grid grid-cols-1 items-start gap-4 lg:grid-cols-[minmax(0,1fr)_380px]">
+          <div className="space-y-5">
+            {KINDS.map((kind) => {
+              const rows = items.filter((it) => it.kind === kind);
+              if (rows.length === 0) return null;
               return (
-                <Card key={`${item.kind}-${item.id}`} className="p-3.5">
-                  <div className="flex flex-wrap items-center gap-2">
-                    <span className="font-mono text-xs text-ink-3">{i + 1}</span>
-                    <Badge tone={kind.tone}>{kind.label}</Badge>
-                    {item.days >= 2 ? <Badge tone="bad">Open {item.days} days</Badge> : item.days === 1 ? <span className="text-xs text-ink-3">Since yesterday</span> : <span className="text-xs text-ink-3">Today</span>}
-                    {item.task_number ? <span className="font-mono text-xs text-ink-3">{taskNo(item.task_number)}</span> : null}
-                  </div>
-                  <p className="mt-1.5 text-sm">{item.title}</p>
-                  <div className="mt-2 flex flex-wrap items-center gap-2">
-                    <button className="text-[13px] text-accent hover:underline" onClick={() => nav.go("project", { id: item.project_id, tab: item.kind === "question" ? "profile" : "tickets", task: item.kind === "question" || item.kind === "suggested" ? undefined : item.task_id ?? undefined })}>
-                      {item.project_name}
-                    </button>
-                    <span className="flex-1" />
-                    {item.kind === "suggested" ? (
-                      <>
-                        <Button size="sm" busy={busy === item.id} onClick={() => act(item, "dismissTask")}>
-                          {first} will do it
-                        </Button>
-                        <Button size="sm" busy={busy === item.id} onClick={() => act(item, "assignTask")}>
-                          {first} wants me to do it
-                        </Button>
-                      </>
-                    ) : item.task_id ? (
-                      <Button size="sm" onClick={() => nav.go("project", { id: item.project_id, tab: "tickets", from: "checkin", task: item.task_id ?? undefined })}>
-                        Open ticket
-                      </Button>
-                    ) : (
-                      <Button size="sm" onClick={() => nav.go("project", { id: item.project_id, tab: "profile" })}>
-                        Open deal profile
-                      </Button>
-                    )}
-                  </div>
-                </Card>
+                <section key={kind}>
+                  <h2 className={cx(heading, "mb-1.5")}>
+                    {titles[kind]}
+                    <span className="ml-1.5 font-normal tabular-nums text-ink-3">{rows.length}</span>
+                  </h2>
+                  <Card className="divide-y divide-line overflow-hidden">
+                    {rows.map((item) => {
+                      const key = keyOf(item);
+                      const inMessage = key === pickedKey;
+                      return (
+                        <Fold key={key} open={!leaving.includes(key)} onGone={() => gone(key)}>
+                          <div className={cx("px-4 py-3", inMessage && "bg-accent-soft")}>
+                            <div className="flex flex-wrap items-start gap-x-4 gap-y-2">
+                              <div className="min-w-0 flex-1 basis-64">
+                                <p className="text-sm font-medium">{item.title}</p>
+                                <p className="mt-0.5 flex flex-wrap items-center gap-x-2 text-[13px] tabular-nums text-ink-3">
+                                  <button className="text-accent hover:underline" onClick={() => nav.go("project", { id: item.project_id, tab: item.kind === "question" ? "profile" : "tickets", from: "checkin", task: item.kind === "question" || item.kind === "suggested" ? undefined : item.task_id ?? undefined })}>
+                                    {item.project_name}
+                                  </button>
+                                  {item.task_number ? <span className="font-mono text-xs">{taskNo(item.task_number)}</span> : null}
+                                  <span>{item.days >= 2 ? `${item.days} days` : item.days === 1 ? "Since yesterday" : "Today"}</span>
+                                </p>
+                              </div>
+                              <div className="flex flex-wrap items-center gap-2">
+                                {item.kind === "suggested" ? (
+                                  <>
+                                    <Button size="sm" busy={busy === key + "dismissTask"} disabled={busy === key + "assignTask"} onClick={() => act(item, "dismissTask")}>
+                                      {first} will do it
+                                    </Button>
+                                    <Button size="sm" busy={busy === key + "assignTask"} disabled={busy === key + "dismissTask"} onClick={() => act(item, "assignTask")}>
+                                      {first} wants me to do it
+                                    </Button>
+                                  </>
+                                ) : item.task_id ? (
+                                  <Button size="sm" onClick={() => nav.go("project", { id: item.project_id, tab: "tickets", from: "checkin", task: item.task_id ?? undefined })}>
+                                    Open ticket
+                                  </Button>
+                                ) : null}
+                              </div>
+                            </div>
+                            <div className="mt-1.5 text-[13px]">
+                              {inMessage ? (
+                                <span className="inline-flex items-center gap-1 font-medium text-[#2f55cc]">
+                                  <Check className="h-3.5 w-3.5" aria-hidden /> In your message
+                                </span>
+                              ) : (
+                                <button className="text-accent hover:underline" onClick={() => askAbout(item)}>
+                                  Ask about this
+                                </button>
+                              )}
+                            </div>
+                            {fail?.at === key ? (
+                              <p role="alert" className="mt-1.5 text-[13px] text-bad">
+                                {fail.message}
+                              </p>
+                            ) : null}
+                          </div>
+                        </Fold>
+                      );
+                    })}
+                  </Card>
+                </section>
               );
             })}
           </div>
 
-          <div className="space-y-4">
-            <Card className="p-4">
-              <div className="text-xs font-semibold uppercase tracking-wide text-ink-3">Message to {first}</div>
-              <Textarea
-                className="mt-2"
-                rows={11}
-                aria-label="Check-in message"
-                value={message}
-                onChange={(e) => {
-                  setTouched(true);
-                  setMessage(e.target.value);
-                }}
-              />
-              <p className="mt-1.5 text-xs text-ink-3">
-                {data.reach.email || data.reach.sms ? `Edit it to sound like you, then send it from here${data.reach.email && data.reach.sms ? "" : data.reach.email ? " by email" : " by text"}, or copy it and send it yourself.` : `Edit it to sound like you. Copy it and send it to ${first} from your own phone or email (only to ${first}, never to a client), then mark it done.`}
-              </p>
-              {data.reach.email || data.reach.sms ? (
-                <div className="mt-3 flex flex-wrap items-center gap-2">
-                  {data.reach.email ? (
-                    <Button size="sm" icon={<Send className="h-3.5 w-3.5" />} busy={busy === "send"} disabled={!message.trim()} onClick={() => send("email")}>
-                      Email {first}
-                    </Button>
-                  ) : null}
+          <Card className="space-y-4 p-4 lg:sticky lg:top-[4.5rem]">
+            <div ref={area}>
+              <h2 className={heading}>Message to {first}</h2>
+              <Textarea className="mt-2" rows={6} aria-label={`Message to ${first}`} value={message} onChange={(e) => edit(e.target.value)} />
+              {undo ? (
+                <p className="mt-1 text-xs text-ink-3" aria-live="polite">
+                  Your wording was replaced.{" "}
+                  <button className="font-medium text-accent hover:underline" onClick={bringBack}>
+                    Bring it back
+                  </button>
+                </p>
+              ) : null}
+            </div>
+
+            {canSend ? (
+              <div>
+                <div className="flex flex-wrap items-center gap-2">
                   {data.reach.sms ? (
-                    <Button size="sm" icon={<Send className="h-3.5 w-3.5" />} busy={busy === "send"} disabled={!message.trim()} onClick={() => send("sms")}>
+                    <Button size="sm" variant="primary" icon={<Send className="h-3.5 w-3.5" />} busy={busy === "sms"} disabled={!message.trim() || busy === "email" || !!sent} onClick={() => send("sms")}>
                       Text {first}
                     </Button>
                   ) : null}
-                  <span className="text-xs text-ink-3">{[data.reach.email ? data.reach.emailTo : null, data.reach.sms ? data.reach.smsTo : null].filter(Boolean).join(", ")}</span>
+                  {data.reach.email ? (
+                    <Button size="sm" variant={data.reach.sms ? "outline" : "primary"} icon={<Send className="h-3.5 w-3.5" />} busy={busy === "email"} disabled={!message.trim() || busy === "sms" || !!sent} onClick={() => send("email")}>
+                      Email {first}
+                    </Button>
+                  ) : null}
                 </div>
+                <p className="mt-1.5 break-words text-xs tabular-nums text-ink-3">Goes to {[data.reach.sms ? phoneText(data.reach.smsTo ?? "") : null, data.reach.email ? data.reach.emailTo : null].filter(Boolean).join(" or ")}</p>
+                {sent ? (
+                  <p className="mt-2 flex items-start gap-1.5 text-[13px] font-medium text-ok" role="status">
+                    <Check className="mt-0.5 h-3.5 w-3.5 shrink-0" aria-hidden /> {sent}
+                  </p>
+                ) : null}
+                {fail?.at === "send" ? <ErrorNote className="mt-2" message={fail.message} /> : null}
+              </div>
+            ) : null}
+
+            <div className={cx(canSend && "border-t border-line pt-4")}>
+              {canSend ? <p className="mb-2 text-[13px] text-ink-2">Or send it yourself, then log it.</p> : <p className="mb-2 text-[13px] text-ink-2">Send it to {first} from your own phone or email, then log it.</p>}
+              <CopyButton
+                label="Copy message"
+                disabled={!message.trim()}
+                text={() => message}
+                onResult={(ok) => {
+                  setCopyFailed(!ok);
+                  // The browser would not copy: the words are selected, ready for the keyboard.
+                  if (!ok) area.current?.querySelector("textarea")?.select();
+                }}
+              />
+              {copyFailed ? (
+                <p role="alert" className="mt-1.5 text-xs text-bad">
+                  The message is selected. Copy it with your keyboard.
+                </p>
               ) : null}
               <div className="mt-3 flex flex-wrap items-center gap-2">
-                <Button size="sm" icon={<ClipboardCopy className="h-3.5 w-3.5" />} onClick={copy} disabled={!message.trim()}>
-                  Copy message
-                </Button>
-                <span className="flex-1" />
-                <Select aria-label="How did you send it?" className="!h-8 !w-auto" value={channel} onChange={(e) => setChannel(e.target.value)}>
+                <Select aria-label="How you sent it" className={cx(rowHSmall, "!w-auto")} value={channel} onChange={(e) => setChannel(e.target.value)}>
                   <option value="text">I sent it by text</option>
                   <option value="email">I sent it by email</option>
                   <option value="call">I called instead</option>
                 </Select>
-                <Button size="sm" variant={data.doneToday ? "outline" : "primary"} icon={<Check className="h-3.5 w-3.5" />} busy={busy === "done"} onClick={markDone}>
-                  {data.doneToday ? "Log another check-in today" : "Mark done for today"}
+                <Button size="sm" className="pointer-coarse:!h-11" variant={data.doneToday || canSend ? "outline" : "primary"} busy={busy === "log"} onClick={log}>
+                  <Swap a={data.doneToday ? "Log another check-in" : "Log check-in"} b="Logged" second={flashed === "log"} />
                 </Button>
               </div>
-            </Card>
+              {fail?.at === "log" ? (
+                <p role="alert" className="mt-2 text-[13px] text-bad">
+                  {fail.message}
+                </p>
+              ) : null}
+            </div>
 
-            {historyCard}
-          </div>
+            {history ? <div className="border-t border-line pt-4">{history}</div> : null}
+          </Card>
         </div>
       )}
     </div>

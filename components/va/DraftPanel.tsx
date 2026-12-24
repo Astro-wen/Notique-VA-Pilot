@@ -1,43 +1,113 @@
 "use client";
 import { useEffect, useRef, useState } from "react";
-import { RefreshCw, Sparkles } from "lucide-react";
+import { Loader2, RefreshCw } from "lucide-react";
 import { rpc } from "@/lib/client/api";
-import { ago } from "@/lib/client/format";
 import type { TaskDraft } from "@/lib/types";
-import { Button, Input, Spinner, Textarea, useToast } from "../ui";
+import { Button, Input, Textarea, composing, cx } from "../ui";
+import { Swap, heading, rowH, useFlash } from "./ticketBits";
+
+/* What the VA typed is also kept in this browser until the server has it, so a dropped connection,
+   a reload or a closed tab loses nothing. `stamp` names the written draft the edits belong to. */
+const keepKey = (taskId: string) => `notique.draft.${taskId}`;
+function readKept(taskId: string): { stamp: string; body: string } | null {
+  try {
+    const raw = window.localStorage.getItem(keepKey(taskId));
+    const kept = raw ? (JSON.parse(raw) as { stamp?: unknown; body?: unknown }) : null;
+    return kept && typeof kept.stamp === "string" && typeof kept.body === "string" ? { stamp: kept.stamp, body: kept.body } : null;
+  } catch {
+    return null;
+  }
+}
+function keep(taskId: string, value: { stamp: string; body: string } | null) {
+  try {
+    if (value) window.localStorage.setItem(keepKey(taskId), JSON.stringify(value));
+    else window.localStorage.removeItem(keepKey(taskId));
+  } catch {
+    /* Storage is off. The server copy and the leave warning still protect the text. */
+  }
+}
+
+/** Where the bracketed notes the draft leaves for the VA are, such as [ADD: price], as start and end positions. */
+function openNotes(text: string): [number, number][] {
+  return Array.from(text.matchAll(/\[(ADD|NEEDS?)[:\]]/gi)).map((m) => {
+    const close = text.indexOf("]", m.index);
+    return [m.index, close >= 0 && close - m.index < 300 ? close + 1 : m.index + m[0].length];
+  });
+}
 
 /**
- * AI first draft of the deliverable. The VA edits it here and saves it as a deliverable.
+ * First draft of the deliverable, written for the VA. The VA edits it here and saves it as a deliverable.
  * The user never sees this panel or its text until the VA delivers.
  */
-export function DraftPanel({ taskId, draft, open, onSaved, onChanged }: { taskId: string; draft: TaskDraft | null; open: boolean; onSaved: () => void; onChanged: () => void }) {
-  const toast = useToast();
+export function DraftPanel({ taskId, draft, open, userFirst, onSaved, onChanged }: { taskId: string; draft: TaskDraft | null; open: boolean; userFirst: string; onSaved: () => void; onChanged: () => void | Promise<void> }) {
   const [text, setText] = useState("");
+  const textRef = useRef(text);
+  textRef.current = text;
   const [instructions, setInstructions] = useState("");
   const [busy, setBusy] = useState<string | null>(null);
+  const [flashed, flash] = useFlash();
   const dirty = useRef(false);
-  const [replace, setReplace] = useState(false);
-  const [saveState, setSaveState] = useState<"idle" | "saving" | "saved" | "failed">("idle");
-  // A checklist for this visit only, to keep track while looking things up.
-  const [doneGaps, setDoneGaps] = useState<Record<string, boolean>>({});
+  // Writing again is asked for in two steps: open the row, then confirm on a button that says what it replaces.
+  const [rewrite, setRewrite] = useState(false);
+  const [saveState, setSaveState] = useState<"idle" | "saving" | "saved" | "failed" | "local">("idle");
+  const [problem, setProblem] = useState<{ at: "save" | "redraft"; message: string } | null>(null);
+  // The text that Write again replaced, so it can be brought back.
+  const [replaced, setReplaced] = useState<string | null>(null);
+  // Writing again did not work just now. Said once, under the button, not on every later visit.
+  const [rewriteFailed, setRewriteFailed] = useState(false);
+  // The text as it was last saved to Deliverables. Saving the same words twice would make two files.
+  const [delivered, setDelivered] = useState<string | null>(null);
   const pending = useRef<{ taskId: string; body: string } | null>(null);
   const timer = useRef<number | null>(null);
-  const stamp = draft?.status === "ready" ? draft.updated_at : null;
+  const saving = useRef(false);
+  const box = useRef<HTMLDivElement>(null);
+  const hasBody = !!draft?.body;
+  // No draft could be written and the box started empty. This holds while the VA writes it by hand,
+  // so the note above the box and the size of the box do not change under the typing.
+  const startedEmpty = useRef(false);
+  if (draft?.status === "failed" && !hasBody) startedEmpty.current = true;
+  else if (draft?.status !== "failed") startedEmpty.current = false;
+  const byHand = draft?.status === "failed" && startedEmpty.current;
+  // A draft that could not be written again still holds the earlier text, and that text stays on screen.
+  // When no draft could be written at all, the VA can still write the text by hand.
+  const editable = draft?.status === "ready" || draft?.status === "failed";
+  const stamp = editable ? draft.updated_at : null;
+  const stampRef = useRef(stamp);
+  stampRef.current = stamp;
+  // The server keeps the text whenever there is a draft to keep it on, written or not.
+  const serverSaves = editable;
+  const serverSavesRef = useRef(serverSaves);
+  serverSavesRef.current = serverSaves;
 
-  // Edits are kept on the server about a second after typing stops, and right away when leaving.
+  // Edits go to the server about a second after typing stops, and right away when leaving.
+  // One save runs at a time, so an older one can never land on top of a newer one.
   const flush = useRef(async () => {});
   flush.current = async () => {
     if (timer.current) window.clearTimeout(timer.current);
     timer.current = null;
-    const job = pending.current;
-    if (!job) return;
-    pending.current = null;
-    setSaveState("saving");
-    try {
-      await rpc("saveDraftText", { task_id: job.taskId, body: job.body });
-      setSaveState("saved");
-    } catch {
-      setSaveState("failed");
+    if (saving.current) return;
+    while (pending.current) {
+      const job = pending.current;
+      if (!serverSavesRef.current) {
+        setSaveState("local");
+        return;
+      }
+      pending.current = null;
+      saving.current = true;
+      setSaveState("saving");
+      try {
+        await rpc("saveDraftText", { task_id: job.taskId, body: job.body });
+        if (readKept(job.taskId)?.body === job.body) keep(job.taskId, null);
+        if (!pending.current) setSaveState("saved");
+      } catch {
+        // Nothing is dropped: the text stays in the box and in this browser, and the save is tried again.
+        if (!pending.current) pending.current = job;
+        setSaveState("failed");
+        timer.current = window.setTimeout(() => void flush.current(), 8000);
+        return;
+      } finally {
+        saving.current = false;
+      }
     }
   };
   useEffect(() => {
@@ -55,15 +125,27 @@ export function DraftPanel({ taskId, draft, open, onSaved, onChanged }: { taskId
 
   // Load a new draft into the editor, but never over text the VA is changing.
   useEffect(() => {
-    dirty.current = false;
-    setSaveState("idle");
-  }, [taskId]);
-  useEffect(() => {
-    if (!dirty.current && draft?.status === "ready") {
-      setText(draft.body ?? "");
-      // Edits saved earlier, even in another visit, count as the VA's work: writing again must ask first.
-      if (draft.edited_at) dirty.current = true;
+    if (!editable || !draft) return;
+    if (dirty.current) {
+      // The draft changed under text that is still the VA's own (writing again failed). The kept copy follows it.
+      if (readKept(taskId)) keep(taskId, { stamp: draft.updated_at, body: textRef.current });
+      return;
     }
+    const kept = readKept(taskId);
+    if (kept && kept.stamp === draft.updated_at && kept.body !== (draft.body ?? "")) {
+      // Typed earlier and never reached the server. It comes back as it was left, and is saved now.
+      setText(kept.body);
+      dirty.current = true;
+      pending.current = { taskId, body: kept.body };
+      void flush.current();
+      return;
+    }
+    // Typed against an earlier draft and never saved, and the draft was written again since. It is offered back, not dropped.
+    if (kept && kept.stamp !== draft.updated_at && kept.body.trim() && kept.body !== (draft.body ?? "")) setReplaced(kept.body);
+    else if (kept) keep(taskId, null);
+    setText(draft.body ?? "");
+    // Edits saved earlier, even in another visit, count as the VA's work: writing again must say so first.
+    if (draft.edited_at) dirty.current = true;
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [taskId, stamp]);
 
@@ -80,111 +162,202 @@ export function DraftPanel({ taskId, draft, open, onSaved, onChanged }: { taskId
   }, [working]);
 
   if (!open) return null;
-  const label = "text-xs font-semibold uppercase tracking-wide text-ink-3";
+  const writing = working || busy === "redraft";
+
+  function edit(next: string) {
+    dirty.current = true;
+    setText(next);
+    setProblem(null);
+    pending.current = { taskId, body: next };
+    if (stampRef.current) keep(taskId, { stamp: stampRef.current, body: next });
+    setSaveState("idle");
+    if (timer.current) window.clearTimeout(timer.current);
+    timer.current = window.setTimeout(() => void flush.current(), 1200);
+  }
 
   async function redraft() {
-    // Edits in the box are only replaced after a second, deliberate click.
-    if (dirty.current && !replace) return setReplace(true);
-    setReplace(false);
+    setProblem(null);
+    const mine = dirty.current && text.trim() ? text : null;
     setBusy("redraft");
     try {
-      dirty.current = false;
-      await rpc("redraftTask", { task_id: taskId, instructions });
-      setInstructions("");
-      onChanged();
+      // What was typed reaches the server first, so the server never holds the older of two copies.
+      await flush.current();
+      const next = await rpc<TaskDraft | null>("redraftTask", { task_id: taskId, instructions });
+      setRewriteFailed(next?.status === "failed");
+      if (next?.status === "ready") {
+        // The new draft takes the place of what was in the box. The earlier words can be brought back.
+        if (timer.current) window.clearTimeout(timer.current);
+        timer.current = null;
+        pending.current = null;
+        dirty.current = false;
+        keep(taskId, null);
+        setText(next.body ?? "");
+        setReplaced(mine);
+        setInstructions("");
+        setRewrite(false);
+        setSaveState("idle");
+      }
+      // When it could not be written, the box still holds the VA's own text and the reason shows above it.
+      await onChanged();
     } catch (err) {
-      toast((err as Error).message, { tone: "error" });
+      setProblem({ at: "redraft", message: (err as Error).message });
     } finally {
       setBusy(null);
     }
+  }
+
+  function bringBack() {
+    if (replaced === null) return;
+    const back = replaced;
+    setReplaced(null);
+    edit(back);
+    void flush.current();
   }
 
   async function save() {
-    if (!text.trim()) return toast("The draft is empty.", { tone: "error" });
-    if (/\[(ADD|NEEDS?)[:\]]/i.test(text)) return toast("There are still bracketed placeholders in the text. Fill them in or remove them first.", { tone: "error" });
+    setProblem(null);
+    if (!text.trim()) return setProblem({ at: "save", message: "The draft is empty." });
+    const notes = openNotes(text);
+    if (notes.length) {
+      // Take the VA to the first thing still to fill in.
+      const area = box.current?.querySelector("textarea");
+      area?.focus();
+      area?.setSelectionRange(notes[0][0], notes[0][1]);
+      return setProblem({ at: "save", message: notes.length === 1 ? "One bracketed note is still in the text. Fill it in or remove it first." : `${notes.length} bracketed notes are still in the text. Fill them in or remove them first.` });
+    }
     setBusy("save");
     try {
+      await flush.current();
       await rpc("saveTextDeliverable", { task_id: taskId, text });
-      dirty.current = false;
-      toast("Saved under Deliverables. Nothing is sent yet. The user sees it once you mark the ticket delivered.");
+      setDelivered(text);
+      flash("save");
       onSaved();
     } catch (err) {
-      toast((err as Error).message, { tone: "error" });
+      setProblem({ at: "save", message: (err as Error).message });
     } finally {
       setBusy(null);
     }
   }
 
+  const sameAsSaved = delivered !== null && delivered === text;
+
   return (
-    <div className="rounded-xl border border-line p-4">
-      <div className="flex flex-wrap items-center justify-between gap-2">
-        <h3 className={`${label} flex items-center gap-1.5`}>
-          <Sparkles className="h-3.5 w-3.5" /> AI first draft
-        </h3>
-        {draft?.status === "ready" ? <span className="text-xs text-ink-3">Written {ago(draft.updated_at).toLowerCase()} from the deal profile</span> : null}
+    <div>
+      <div className="flex flex-wrap items-baseline justify-between gap-x-3">
+        <h3 className={heading}>First draft</h3>
+        {editable || writing ? <span className="text-xs text-ink-3">{userFirst} cannot see this.</span> : null}
       </div>
 
-      {!draft ? <p className="mt-2 text-[13px] text-ink-3">No draft yet. Ask for one below.</p> : null}
-      {working ? (
+      {writing && !text.trim() ? (
         // Same height as the finished draft, so nothing below it jumps when it arrives.
-        <div className="mt-2 flex min-h-[290px] items-start gap-2 rounded-md border border-dashed border-line-strong px-3 py-2.5 text-[13px] text-ink-3">
-          <Spinner /> Writing a first draft from what has been verified for this client. This takes about 10 seconds.
+        <div className="mt-2 flex min-h-[290px] items-start gap-2 rounded-md border border-dashed border-line-strong px-3 py-2.5 text-[13px] text-ink-3" role="status">
+          <Loader2 className="mt-0.5 h-4 w-4 shrink-0 animate-spin" aria-hidden />
+          Writing the draft. This takes about 10 seconds.
         </div>
       ) : null}
-      {draft?.status === "failed" ? <p className="mt-2 text-[13px] text-bad">The draft could not be written: {draft.error}</p> : null}
+      {!writing && byHand ? (
+        // The stored reason is technical, so it stays out of the sentence and in the tooltip for support.
+        <p role="alert" className="mt-2 text-[13px] text-bad" title={draft.error ?? undefined}>
+          The draft could not be written. You can write it yourself below.
+        </p>
+      ) : null}
 
-      {draft?.status === "ready" ? (
-        <>
-          <Textarea
-            className="mt-2 font-[450]"
-            rows={12}
-            aria-label="Draft deliverable"
-            value={text}
-            onChange={(e) => {
-              dirty.current = true;
-              setText(e.target.value);
-              pending.current = { taskId, body: e.target.value };
-              setSaveState("idle");
-              if (timer.current) window.clearTimeout(timer.current);
-              timer.current = window.setTimeout(() => void flush.current(), 1200);
-            }}
-            onBlur={() => void flush.current()}
-          />
-          <div className="mt-1 h-4 text-xs text-ink-3" aria-live="polite">
-            {saveState === "saving" ? "Saving your edits" : saveState === "saved" ? "Your edits are saved" : saveState === "failed" ? <span className="text-bad">Your edits could not be saved. Copy them somewhere safe and reload.</span> : null}
+      {editable || (writing && text.trim()) ? (
+        <div ref={box}>
+          {/* While a new draft is being written the current text stays in view, and cannot be typed into. */}
+          <Textarea className={cx("mt-2 font-[450]", writing && "opacity-60")} rows={byHand ? 6 : 12} aria-label="First draft" readOnly={writing} value={text} onChange={(e) => edit(e.target.value)} onBlur={() => void flush.current()} />
+          <div className="mt-1 flex min-h-5 flex-wrap items-center gap-x-3 text-xs text-ink-3" aria-live="polite">
+            {writing ? (
+              <span className="flex items-center gap-1.5" role="status">
+                <Loader2 className="h-3.5 w-3.5 animate-spin" aria-hidden />
+                Writing a new draft. This takes about 10 seconds.
+              </span>
+            ) : null}
+            {!writing && saveState === "saving" ? <span>Saving</span> : null}
+            {!writing && saveState === "saved" ? <span>Saved</span> : null}
+            {!writing && saveState === "local" ? <span>Kept in this browser only</span> : null}
+            {!writing && saveState === "failed" ? (
+              <span className="text-bad">
+                Not saved yet. Your text is kept in this browser.{" "}
+                <button className="font-medium underline" onClick={() => void flush.current()}>
+                  Try again
+                </button>
+              </span>
+            ) : null}
+            {!writing && replaced !== null ? (
+              <span>
+                Your earlier text was replaced.{" "}
+                <button className="font-medium text-accent hover:underline" onClick={bringBack}>
+                  Bring it back
+                </button>
+              </span>
+            ) : null}
           </div>
-          <p className="mt-1.5 text-xs text-ink-3">
-            {draft.edited_at || dirty.current ? "You have edited this draft." : "Written by AI and not reviewed yet."} The user cannot see it. Check every fact, finish it, then save it to Deliverables below.
-          </p>
-          {draft.gaps.length ? (
+          {!writing && draft?.status === "ready" && draft.gaps?.length ? (
             <div className="mt-2 rounded-lg bg-warn-soft px-3 py-2 text-[13px] text-ink-2">
-              <div className="font-medium text-ink">Before you deliver, look up or confirm</div>
-              <ul className="mt-1 space-y-1">
+              <div className="font-medium text-ink">Look up or confirm before you deliver</div>
+              <ul className="mt-1 list-disc space-y-0.5 pl-5">
                 {draft.gaps.map((g) => (
-                  <li key={g}>
-                    <label className="flex cursor-pointer items-start gap-2">
-                      <input type="checkbox" className="mt-0.5 h-4 w-4 shrink-0 accent-[#177245]" checked={!!doneGaps[g]} onChange={(e) => setDoneGaps((d) => ({ ...d, [g]: e.target.checked }))} />
-                      <span className={doneGaps[g] ? "text-ink-3 line-through" : ""}>{g}</span>
-                    </label>
-                  </li>
+                  <li key={g}>{g}</li>
                 ))}
               </ul>
             </div>
           ) : null}
-        </>
+        </div>
       ) : null}
 
-      <div className="mt-3 flex flex-wrap items-center gap-2">
-        <Input className="!h-9 min-w-0 flex-1" aria-label="Instruction for a new draft" placeholder="Optional: shorter, as a text message, lead with the price drop" value={instructions} maxLength={400} onChange={(e) => setInstructions(e.target.value)} />
-        <Button size="sm" icon={<RefreshCw className="h-3.5 w-3.5" />} busy={busy === "redraft"} disabled={working} onClick={redraft}>
-          {replace ? "Replace my edits" : draft ? "Write again" : "Write a draft"}
-        </Button>
-        {draft?.status === "ready" ? (
-          <Button size="sm" variant="primary" busy={busy === "save"} onClick={save}>
-            Save to deliverables
-          </Button>
-        ) : null}
-      </div>
+      {!writing ? (
+        <div className="mt-3 flex flex-wrap items-center gap-2">
+          {rewrite || !draft ? (
+            <>
+              <Input
+                className={cx(rowH, "min-w-0 flex-1 basis-56")}
+                aria-label="What should change"
+                placeholder={draft ? "What should change? For example: shorter" : "Anything to keep in mind? For example: as a text message"}
+                value={instructions}
+                maxLength={400}
+                autoFocus={rewrite}
+                onChange={(e) => setInstructions(e.target.value)}
+                onKeyDown={(e) => {
+                  if (e.key === "Enter" && !composing(e)) void redraft();
+                  if (e.key === "Escape" && !composing(e) && draft) {
+                    e.stopPropagation();
+                    setRewrite(false);
+                  }
+                }}
+              />
+              <Button className={rowH} icon={<RefreshCw className="h-3.5 w-3.5" />} onClick={redraft}>
+                {!draft ? "Write a draft" : dirty.current && text.trim() ? "Replace my text" : "Write again"}
+              </Button>
+              {draft ? (
+                <Button className={rowH} variant="ghost" onClick={() => setRewrite(false)}>
+                  Cancel
+                </Button>
+              ) : null}
+            </>
+          ) : (
+            <Button className={rowH} icon={<RefreshCw className="h-3.5 w-3.5" />} onClick={() => setRewrite(true)}>
+              Write again
+            </Button>
+          )}
+          {editable && !rewrite ? (
+            <Button className={cx(rowH, "ml-auto")} variant="primary" busy={busy === "save"} disabled={sameAsSaved} onClick={save}>
+              <Swap a="Save to deliverables" b="Saved to deliverables" second={flashed === "save" || sameAsSaved} />
+            </Button>
+          ) : null}
+        </div>
+      ) : null}
+      {/* Under the button that was pressed: writing again did not work, and nothing was replaced. */}
+      {!writing && !problem && rewriteFailed && draft?.status === "failed" ? (
+        <p role="alert" className="mt-2 text-[13px] text-bad" title={draft.error ?? undefined}>
+          {byHand ? "It could not be written this time either." : "A new draft could not be written. Your text is still here."}
+        </p>
+      ) : null}
+      {problem ? (
+        <p role="alert" className="mt-2 text-[13px] text-bad">
+          {problem.message}
+        </p>
+      ) : null}
     </div>
   );
 }
