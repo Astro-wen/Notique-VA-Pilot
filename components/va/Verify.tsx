@@ -1,7 +1,7 @@
 "use client";
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { useSearchParams } from "next/navigation";
-import { ArrowLeft, Check, CircleHelp, Flag, Loader2, Pencil, Plus, Quote, RotateCcw, Search, Timer, Trash2, X } from "lucide-react";
+import { ArrowLeft, Check, CircleHelp, Flag, Loader2, MessageSquare, Pencil, Plus, Quote, RotateCcw, Search, Timer, Trash2, X } from "lucide-react";
 import { rpc } from "@/lib/client/api";
 import { SOURCE_LABEL, clock, dateTime, followUpText, inSentence, plainDate, remaining } from "@/lib/client/format";
 import { SECTIONS, SECTION_TAGS, TASK_SECTIONS, TASK_CATEGORIES, type CheckKey, type EventChecks, type EventDetail, type EventSource, type Evidence, type Fact, type Section, type SuggestedTask, type Verdict } from "@/lib/types";
@@ -1089,6 +1089,19 @@ export function Verify({ nav, eventId }: { nav: VaNav; eventId: string }) {
               {!readOnly && detail.position.total > 0 ? `, ${detail.position.index} of ${detail.position.total} in queue` : ""}
             </div>
           </div>
+          {nav.waiting ? (
+            <Button
+              size="sm"
+              className="rise tabular-nums"
+              icon={<MessageSquare className="h-3.5 w-3.5" />}
+              onClick={() => {
+                if (!quiet) return openEdit();
+                nav.go("today");
+              }}
+            >
+              {plural(nav.waiting, "new message")}
+            </Button>
+          ) : null}
           {!readOnly && by?.reason ? (
             <>
               <span className="text-[13px] tabular-nums text-ink-2">{by.reason}</span>

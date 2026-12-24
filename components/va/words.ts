@@ -324,6 +324,9 @@ export function dayLine(ymd: string, today: string): string {
 export const missedDay = (task: Pick<Task, "eta" | "promised" | "status">, tz: string, eta = task.eta): string | null =>
   eta && task.promised && ["received", "in_progress", "waiting"].includes(task.status) && toLocalInput(eta, tz).slice(0, 10) > task.promised ? task.promised : null;
 
+/** The name of the browser tab, with the messages that wait in front of it. */
+export const tabTitle = (waiting: number): string => (waiting ? `(${waiting}) Notique` : "Notique");
+
 /** Where the console goes when another User is chosen. What is open belongs to one User, so it gives way to the list it came from. */
 export function afterSwitch<V extends string>(view: V, ticketOpen: boolean): V | "queue" | "tasks" | "projects" {
   if (view === "event") return "queue";
