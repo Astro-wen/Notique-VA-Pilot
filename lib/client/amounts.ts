@@ -98,7 +98,7 @@ export interface Correction {
 }
 
 /** At the head of a request: "You changed the day from Saturday, January 2 to Sunday, January 3." The second one is the day it has now. */
-const BY_HAND = /^[^\s:]{1,60} changed the day from [^\n]+? to ([^\n]+?)\.(?=\n|$)/;
+const BY_HAND = /^[^\s:]{1,60} changed the day from ([^\n]+?) to ([^\n]+?)\.(?=\n|$)/;
 
 const EVENT = "(?:showings?|open\\s+houses?|inspections?|appointments?|closings?|tours?|meetings?|shoots?|walk-?throughs?|appraisals?|signings?)";
 const NOT_OF = "(?:(?!(?:for|of|to|before|after|at|about|with)\\b)[\\w'\u2019-]+\\s+){0,2}";
@@ -149,7 +149,9 @@ function dayMarks(text: string, corrections: Correction[], today: string, hand: 
   // A day moved by hand, once or more: the instruction still names the first day. It strikes the day of the thing being arranged, or a day directly
   // behind "by". The date of an open house the work is for stays. Her own sentence, when it moved that day, said more.
   const line = hand?.day_first && hand.promised && hand.day_first !== hand.promised && (hand.day_kind === "for" || hand.day_kind === "by") ? BY_HAND.exec(text) : null;
-  if (line && hand?.day_first && !moves.has(hand.day_first)) moves.set(hand.day_first, { day: hand.day_first, time: "", to: `${hand.promised} `, now: line[1], whole: true });
+  // The instruction was written with the first day, or, when a later conversation gave the request new words, with the day before this move.
+  for (const day of line ? new Set([hand?.day_first, saidDays(line[1], today)?.[0]?.day]) : [])
+    if (day && day !== hand?.promised && !moves.has(day)) moves.set(day, { day, time: "", to: `${hand?.promised} `, now: line![2], whole: true });
   const days = moves.size ? saidDays(text, today) ?? [] : [];
   return [...moves.values()].flatMap((move) => {
     if (!move) return [];

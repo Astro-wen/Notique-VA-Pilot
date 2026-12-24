@@ -147,6 +147,12 @@ test("a day moved by hand strikes the first day in the instruction, when that da
   // Moved a second time: the line names the day in between, the instruction still the first one.
   const twice = "Morgan changed the day from Sunday, January 3 to Monday, January 4.";
   assert.equal(mark(`${twice}\n\n${showing}`, { day_kind: "for", day_first: "2027-01-02", promised: "2027-01-04" }), `${twice}\n\n${showing.replace("Saturday, January 2 at 11 AM", "~Saturday, January 2 at 11 AM~Monday, January 4")}`);
+  // A later conversation gave the request new words with its own day, and then she moved it: the day before the move is the one in the instruction.
+  const after = "You changed the day from Saturday, January 2 to Sunday, January 3.";
+  assert.equal(mark(`${after}\n\n${showing}`, { day_kind: "for", day_first: "2026-12-30", promised: "2027-01-03" }), `${after}\n\n${showing.replace("Saturday, January 2 at 11 AM", "~Saturday, January 2 at 11 AM~Sunday, January 3")}`);
+  // Moved once more, and back to the day of the instruction: neither day of the line is in it, and the day it names is the day it has.
+  assert.equal(mark(`You changed the day from Sunday, January 3 to Monday, January 4.\n\n${showing}`, { day_kind: "for", day_first: "2026-12-30", promised: "2027-01-04" }), `You changed the day from Sunday, January 3 to Monday, January 4.\n\n${showing}`);
+  assert.equal(mark(`You changed the day from Monday, January 4 to Saturday, January 2.\n\n${showing}`, { day_kind: "for", day_first: "2026-12-30", promised: "2027-01-02" }), `You changed the day from Monday, January 4 to Saturday, January 2.\n\n${showing}`);
   // A deadline, directly behind "by".
   assert.equal(mark(`${once}\n\nSend the list by January 2.`, { day_kind: "by", day_first: "2027-01-02", promised: "2027-01-03" }), `${once}\n\nSend the list by ~January 2~Sunday, January 3.`);
   // N2: the date of the open house or the appointment the work is for stays.
