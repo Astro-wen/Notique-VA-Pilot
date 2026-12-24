@@ -178,12 +178,12 @@ const KIND = "Street|St|Avenue|Ave|Court|Ct|Road|Rd|Drive|Dr|Lane|Ln|Place|Pl|Bo
 /** "1840 S Field Ct", "55 Alder", "Alder Court". A number alone, such as "3 recent sales", is not an address. */
 const ADDRESS = new RegExp(`\\b(?:(\\d{1,6})\\s+)?((?:(?:[NSEW]{1,2}|North|South|East|West)\\.?\\s+)?(?:(?:[A-Z][A-Za-z']+|\\d+(?:st|nd|rd|th))\\s+){1,3}(?:${KIND})\\b|(?:[A-Z][a-z']+))`, "g");
 
-interface Address {
+export interface Address {
   number: string | null;
   street: string;
 }
 
-function addresses(text: string): Address[] {
+export function addresses(text: string): Address[] {
   const found: Address[] = [];
   for (const m of text.matchAll(ADDRESS)) {
     const words = m[2].toLowerCase().replace(/\./g, "").split(/\s+/);
@@ -198,7 +198,7 @@ function addresses(text: string): Address[] {
   return found;
 }
 
-const samePlace = (a: Address, b: Address) => a.street === b.street && (!a.number || !b.number || a.number === b.number);
+export const samePlace = (a: Address, b: Address) => a.street === b.street && (!a.number || !b.number || a.number === b.number);
 
 export interface Work {
   title: string;

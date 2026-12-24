@@ -359,11 +359,13 @@ async function userCorrections(factIds: string[]): Promise<Map<string, Correctio
 }
 
 /** What changed for the client of a ticket while it was open, from the conversations that have been read. */
-async function changesFor(task: Task): Promise<ChangedSince[]> {
-  const events = q(await db().from("events").select("id").eq("project_id", task.project_id).in("status", ["submitted", "ready", "in_review"])) as { id: string }[];
+async function changesFor(task: Task, client: string): Promise<ChangedSince[]> {
+  const events = q(await db().from("events").select("id,status").eq("project_id", task.project_id).in("status", ["submitted", "ready", "in_review"])) as { id: string; status: string }[];
   if (events.length === 0) return [];
-  const notes = (q(await db().from("facts").select("id,event_id,section,tag,statement,verdict,change_type,changed_from,supersedes_id,resolved_at,created_at").eq("project_id", task.project_id).order("created_at", { ascending: false }).limit(1000)) as (ChangeNote & { event_id: string })[]).filter((n) => events.some((e) => e.id === n.event_id));
-  return changedSince(task, notes, await userCorrections(notes.map((n) => n.id)));
+  const checked = new Map(events.map((e) => [e.id, e.status === "submitted"]));
+  const notes = (q(await db().from("facts").select("id,event_id,section,tag,subject,statement,verdict,change_type,changed_from,supersedes_id,resolved_at,created_at").eq("project_id", task.project_id).order("created_at", { ascending: false }).limit(1000)) as (Omit<ChangeNote, "checked"> & { event_id: string })[]).flatMap((n) => (checked.has(n.event_id) ? [{ ...n, checked: checked.get(n.event_id) === true }] : []));
+  const user = (await nameMap([task.agent_id]))[task.agent_id] ?? "";
+  return changedSince(task, notes, await userCorrections(notes.map((n) => n.id)), [client, user]);
 }
 
 /** The notes with what each of them said before its User corrected it, while the User's own wording is what it says now. */
@@ -2887,7 +2889,7 @@ export const handlers: Record<string, Handler> = {
         draft = await loadDraft(task.id);
       }
     }
-    return { task: { ...(await decorateTasks([task]))[0], changed_since: await changesFor(task) }, project, messages, files: await decorateFiles(files), contextEvents: events, ...(draft !== undefined ? { draft } : {}) };
+    return { task: { ...(await decorateTasks([task]))[0], changed_since: await changesFor(task, project.client_name) }, project, messages, files: await decorateFiles(files), contextEvents: events, ...(draft !== undefined ? { draft } : {}) };
   },
 
   /** needed_by (a day, or null) is when the User needs it. Every list sends it as `promised`, with is_request true. */
