@@ -43,6 +43,19 @@ export async function projectContacts(projectId: string): Promise<ClientContact[
   return [...rows.filter((c) => c.kind === "email"), ...rows.filter((c) => c.kind === "phone")];
 }
 
+function cardFull(kit: ServerKit): Error {
+  return new kit.RpcError(`A project can hold up to ${MAX_CONTACTS_PER_PROJECT} contacts.`, 400);
+}
+
+/**
+ * True when the card holds more than it may. Read after a write, because two adds at the same moment both pass the
+ * check before it. A count that fails reads as false: a contact that was saved stays saved.
+ */
+async function overFull(projectId: string): Promise<boolean> {
+  const res = await db().from("client_contacts").select("id").eq("project_id", projectId);
+  return !res.error && (res.data ?? []).length > MAX_CONTACTS_PER_PROJECT;
+}
+
 /**
  * Adds one contact to a card after every rule below. Throws kit.RpcError with a sentence the person can act on.
  * With allowExisting, a value that is already on this same card is returned instead of refused.
@@ -74,7 +87,7 @@ export async function addContact(
     if (options.allowExisting) return same;
     throw alreadyHere(kit, kind, value);
   }
-  if (onCard.length >= MAX_CONTACTS_PER_PROJECT) throw new kit.RpcError(`A project can hold up to ${MAX_CONTACTS_PER_PROJECT} contacts.`, 400);
+  if (onCard.length >= MAX_CONTACTS_PER_PROJECT) throw cardFull(kit);
 
   if (kind === "email") {
     // The user's own address on a card would make every thread in the mailbox match that card.
@@ -99,12 +112,20 @@ export async function addContact(
     .select(COLUMNS)
     .single();
   let contact = added.error ? null : (added.data as ClientContact | null);
+  // How to take the write back when another add filled the card at the same moment.
+  let takeBack: (() => PromiseLike<{ error: unknown }>) | null = null;
+  if (contact) {
+    const written = contact.id;
+    takeBack = () => db().from("client_contacts").delete().eq("id", written).eq("project_id", project.id);
+  }
   if (added.error) {
     // 23505 is the unique key: one address or number belongs to one card per user. Anything else is a failed write.
     if (added.error.code !== "23505") throw notSaved(kit);
-    const held = await db().from("client_contacts").select(COLUMNS).eq("agent_id", project.agent_id).eq("kind", kind).eq("value", value).maybeSingle();
-    const other = held.error ? null : (held.data as ClientContact | null);
-    if (!other) throw notSaved(kit);
+    // Who added it is read only to put the row back as it was. It never leaves the server.
+    const held = await db().from("client_contacts").select(`${COLUMNS},created_by`).eq("agent_id", project.agent_id).eq("kind", kind).eq("value", value).maybeSingle();
+    const found = held.error ? null : (held.data as (ClientContact & { created_by: string | null }) | null);
+    if (!found) throw notSaved(kit);
+    const { created_by: addedBy, ...other } = found;
     if (other.project_id === project.id) {
       // Someone added it to this card a moment ago.
       if (options.allowExisting) return other;
@@ -126,8 +147,22 @@ export async function addContact(
       .eq("project_id", other.project_id)
       .select(COLUMNS);
     contact = moved.error ? null : (((moved.data ?? []) as ClientContact[])[0] ?? null);
+    takeBack = () =>
+      db()
+        .from("client_contacts")
+        .update({ project_id: other.project_id, person: other.person, created_by: addedBy, created_at: other.created_at })
+        .eq("id", other.id)
+        .eq("project_id", project.id);
   }
   if (!contact) throw notSaved(kit);
+
+  // Two adds at the same moment both read a card with room. The one that finds it too full afterwards takes its own
+  // write back, so a card never rests above the limit. Both may be refused, and the next try goes through.
+  if (takeBack && (await overFull(project.id))) {
+    const undone = await takeBack();
+    // A write that could not be taken back is a contact that is on the card, so it is answered as one.
+    if (!undone.error) throw cardFull(kit);
+  }
 
   // The kind only. No address and no number goes into the audit log.
   await kit.audit(actor, "project.contact.add", "project", project.id, { kind });

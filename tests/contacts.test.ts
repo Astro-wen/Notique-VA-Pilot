@@ -454,3 +454,93 @@ test("removeClientContact takes one contact off the card and answers with the re
   assert.deepEqual(contactRows().map((r) => r.id).sort(), [phone.id, elsewhere.id].sort());
   assert.equal(audits.length, 1);
 });
+
+test("two adds at the same moment cannot leave a card with more than 12 contacts", async () => {
+  for (let i = 0; i < MAX_CONTACTS_PER_PROJECT - 1; i++) seed(DANA, "email", `person${i}@fernmail.example`);
+  // Somebody else's add lands after this request read the card and before it writes: both saw eleven.
+  beforeInsert = () => void seed(DANA, "phone", "+14155550199");
+  await refused(addContact(kit, VA, DANA, { kind: "email", value: DANA_EMAIL, person: "Dana Whitfield" }), 400, "A project can hold up to 12 contacts.");
+
+  // The card rests at twelve. The row this request wrote is taken back, the other person's stays.
+  const onDana = contactRows().filter((c) => c.project_id === DANA.id);
+  assert.equal(onDana.length, MAX_CONTACTS_PER_PROJECT);
+  assert.ok(onDana.some((c) => c.value === "+14155550199"));
+  assert.ok(!contactRows().some((c) => c.value === DANA_EMAIL));
+  // An add that did not stay is not in the audit log.
+  assert.deepEqual(audits, []);
+  // The address is free again, so it can go on another card, or on this one once there is room.
+  assert.equal((await addContact(kit, VA, MERCER, { kind: "email", value: DANA_EMAIL })).project_id, MERCER.id);
+});
+
+test("the twelfth contact is kept, also when it was the other add that came first", async () => {
+  for (let i = 0; i < MAX_CONTACTS_PER_PROJECT - 2; i++) seed(DANA, "email", `person${i}@fernmail.example`);
+  // Two adds meet on a card with ten contacts. There is room for both.
+  beforeInsert = () => void seed(DANA, "phone", "+14155550199");
+  const kept = await addContact(kit, VA, DANA, { kind: "email", value: DANA_EMAIL });
+  assert.equal(kept.value, DANA_EMAIL);
+  assert.equal(contactRows().filter((c) => c.project_id === DANA.id).length, MAX_CONTACTS_PER_PROJECT);
+  assert.deepEqual(audits.map((a) => a.action), ["project.contact.add"]);
+  assert.deepEqual(Object.keys(kept).sort(), ["created_at", "id", "kind", "person", "project_id", "value"]);
+});
+
+test("a value moved from an archived card goes back there when the card filled up at the same moment", async () => {
+  for (let i = 0; i < MAX_CONTACTS_PER_PROJECT - 1; i++) seed(DANA, "email", `person${i}@fernmail.example`);
+  const old = seed(ELLIS, "email", "margaret.ellis@fernmail.example", "M. Ellis");
+  old.created_at = "2026-12-01T09:00:00.000Z";
+  beforeInsert = () => void seed(DANA, "phone", "+14155550199");
+  await refused(addContact(kit, VA, DANA, { kind: "email", value: "margaret.ellis@fernmail.example", person: "Margaret Ellis" }), 400, "A project can hold up to 12 contacts.");
+
+  assert.equal(contactRows().filter((c) => c.project_id === DANA.id).length, MAX_CONTACTS_PER_PROJECT);
+  // The archived card has its contact back exactly as it was.
+  const back = contactRows().find((c) => c.id === old.id);
+  assert.deepEqual([back?.project_id, back?.person, back?.created_by, back?.created_at], [ELLIS.id, "M. Ellis", USER.id, "2026-12-01T09:00:00.000Z"]);
+  assert.deepEqual(audits, []);
+});
+
+test("a value that is handed back or moved never shows who added it", async () => {
+  // Read from the table with more than a browser may see, the row must still leave the server without it.
+  seed(DANA, "email", DANA_EMAIL, "Dana Whitfield");
+  beforeInsert = null;
+  const same = await addContact(kit, VA, DANA, { kind: "email", value: DANA_EMAIL }, { allowExisting: true });
+  assert.deepEqual(Object.keys(same).sort(), ["created_at", "id", "kind", "person", "project_id", "value"]);
+  tables.set("client_contacts", []);
+  beforeInsert = () => void seed(DANA, "email", DANA_EMAIL, "Dana Whitfield");
+  const raced = await addContact(kit, VA, DANA, { kind: "email", value: DANA_EMAIL }, { allowExisting: true });
+  assert.deepEqual(Object.keys(raced).sort(), ["created_at", "id", "kind", "person", "project_id", "value"]);
+  seed(ELLIS, "email", "margaret.ellis@fernmail.example", "M. Ellis");
+  const moved = await addContact(kit, VA, DANA, { kind: "email", value: "margaret.ellis@fernmail.example" });
+  assert.deepEqual(Object.keys(moved).sort(), ["created_at", "id", "kind", "person", "project_id", "value"]);
+});
+
+test("when the card cannot be counted after a write, the contact that was saved stays saved", async () => {
+  let reads = 0;
+  const real = globalThis.fetch;
+  globalThis.fetch = async (input, init) => {
+    const url = new URL(input instanceof Request ? input.url : String(input));
+    // The first read of the card is the one before the write. The second, after it, fails.
+    if ((init?.method ?? "GET") === "GET" && url.pathname.endsWith("/client_contacts") && url.searchParams.has("project_id") && ++reads === 2) {
+      return answer(400, { code: "57014", details: null, hint: null, message: "canceling statement due to statement timeout" });
+    }
+    return real(input, init);
+  };
+  try {
+    const kept = await addContact(kit, VA, DANA, { kind: "email", value: DANA_EMAIL });
+    assert.equal(kept.value, DANA_EMAIL);
+    assert.equal(reads, 2);
+    assert.equal(contactRows().length, 1);
+    assert.deepEqual(audits.map((a) => a.action), ["project.contact.add"]);
+  } finally {
+    globalThis.fetch = real;
+  }
+});
+
+test("an add that cannot be taken back is answered as the contact it is", async () => {
+  for (let i = 0; i < MAX_CONTACTS_PER_PROJECT - 1; i++) seed(DANA, "email", `person${i}@fernmail.example`);
+  beforeInsert = () => void seed(DANA, "phone", "+14155550199");
+  broken.add("DELETE client_contacts");
+  // The row is on the card and could not be removed, so saying it was refused would be untrue.
+  const kept = await addContact(kit, VA, DANA, { kind: "email", value: DANA_EMAIL });
+  assert.equal(kept.value, DANA_EMAIL);
+  assert.ok(contactRows().some((c) => c.value === DANA_EMAIL));
+  assert.deepEqual(audits.map((a) => a.action), ["project.contact.add"]);
+});
