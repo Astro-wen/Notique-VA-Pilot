@@ -115,7 +115,7 @@ export function Console() {
   function chooseAgent(id: string) {
     serve(id);
     refresh();
-    go(["event", "project", "preview"].includes(view) ? "queue" : view, { agent: id });
+    go(view === "event" ? "queue" : view === "project" || view === "preview" ? "projects" : view, { agent: id });
   }
 
   /** Opens the place where the work of a Today row is done, serving the User the row belongs to. */
@@ -150,7 +150,7 @@ export function Console() {
 
   return (
     <div className="flex min-h-screen flex-col">
-      <Coach name="va" steps={vaHelp(me, agent?.name ?? null, view)} ready={!!agent} primary />
+      <Coach name="va" steps={vaHelp(me, agent?.name ?? null, view)} about={agentId} ready={!!agent} primary />
       <header className="sticky top-0 z-30 flex h-14 items-center gap-3 border-b border-line bg-white px-4">
         <Link href="/va" aria-label="Today">
           <Logo />
@@ -225,7 +225,7 @@ export function Console() {
           ) : view === "tasks" ? (
             <TasksView nav={nav} />
           ) : view === "checkin" ? (
-            <Checkin nav={nav} />
+            <Checkin key={nav.agent.id} nav={nav} />
           ) : view === "sources" ? (
             <Sources nav={nav} />
           ) : view === "qc" ? (

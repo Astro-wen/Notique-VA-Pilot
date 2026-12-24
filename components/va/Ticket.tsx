@@ -1,8 +1,8 @@
 "use client";
 import { useEffect, useId, useRef, useState } from "react";
-import { Check, FileText, ImagePlus, Link2, Pause, Pencil, Play, Send, X } from "lucide-react";
+import { Check, FileText, ImagePlus, Link2, Pause, Pencil, Play, Send, Trash2 } from "lucide-react";
 import { rpc, uploadFile } from "@/lib/client/api";
-import { CHANNEL_LABEL, FEEDBACK_LABEL, clock, dateOnly, dateTime, inSentence, minutes, remaining, taskNo, taskState, toLocalInput, tzAbbr } from "@/lib/client/format";
+import { CHANNEL_LABEL, FEEDBACK_LABEL, clock, dateOnly, dateTime, fromLocalInput, inSentence, minutes, remaining, taskNo, taskState, toLocalInput, tzAbbr } from "@/lib/client/format";
 import { TASK_CATEGORIES, type FileRow, type Task, type TaskDetail } from "@/lib/types";
 import { AddFile, FileItem, fileTitle } from "../FileList";
 import { TaskThread, Linked } from "../TaskThread";
@@ -15,22 +15,17 @@ import { MinutesField, Swap, heading, openDue, promisedDay, rowH, rowHSmall, use
 /** A timer that has run longer than this was most likely forgotten, so the VA says how long the work took. */
 const LONG_RUN_MS = 4 * 3600 * 1000;
 
-/** Common delivery times in the VA's own clock, so nobody has to fight the date picker. */
-function etaPresets(): { label: string; at: Date }[] {
-  const at = (days: number, hour: number) => {
-    const d = new Date();
-    d.setDate(d.getDate() + days);
-    d.setHours(hour, 0, 0, 0);
-    return d;
-  };
-  const now = new Date();
+/** Common delivery times in the User's day, so nobody has to fight the date picker. `value` is what the field holds. */
+function etaPresets(tz: string): { label: string; value: string }[] {
+  const today = Date.parse(toLocalInput(null, tz).slice(0, 10));
+  const at = (days: number, hour: number) => `${new Date(today + days * 86400000).toISOString().slice(0, 10)}T${String(hour).padStart(2, "0")}:00`;
   const list = [
-    { label: "Today 5 PM", at: at(0, 17) },
-    { label: "Tomorrow 9 AM", at: at(1, 9) },
-    { label: "Tomorrow 5 PM", at: at(1, 17) },
-    { label: "In 2 days, 5 PM", at: at(2, 17) },
+    { label: "Today 5 PM", value: at(0, 17) },
+    { label: "Tomorrow 9 AM", value: at(1, 9) },
+    { label: "Tomorrow 5 PM", value: at(1, 17) },
+    { label: "In 2 days, 5 PM", value: at(2, 17) },
   ];
-  return list.filter((p) => p.at.getTime() > now.getTime() + 30 * 60 * 1000);
+  return list.filter((p) => (fromLocalInput(p.value, tz)?.getTime() ?? 0) > Date.now() + 30 * 60 * 1000);
 }
 
 export function NewTicketDialog({ open, onClose, projectId, onCreated, projects, userName }: { open: boolean; onClose: () => void; projectId: string; onCreated: (task: Task) => void; projects?: { id: string; client_name: string }[]; userName?: string }) {
@@ -151,7 +146,7 @@ export function NewTicketDialog({ open, onClose, projectId, onCreated, projects,
               <span key={`${f.name}-${i}`} className="inline-flex h-7 max-w-[220px] items-center gap-1 rounded-full bg-page pl-2.5 pr-1 text-xs text-ink-2">
                 <span className="truncate">{f.name}</span>
                 <button aria-label={`Remove ${f.name}`} className="rounded-full p-0.5 hover:bg-line" onClick={() => setProof(proof.filter((_, j) => j !== i))}>
-                  <X className="h-3 w-3" />
+                  <Trash2 className="h-3.5 w-3.5" />
                 </button>
               </span>
             ))}
@@ -213,8 +208,8 @@ export function Ticket({ nav, taskId, onChanged }: { nav: VaNav; taskId: string;
   }, [task?.id]);
   useEffect(() => {
     // A background refresh must not replace a time the VA is in the middle of entering.
-    if (task?.eta && toLocalInput(task.eta) === eta) etaDirty.current = false;
-    if (!etaDirty.current) setEta(task?.eta ? toLocalInput(task.eta) : "");
+    if (task?.eta && toLocalInput(task.eta, tz) === eta) etaDirty.current = false;
+    if (!etaDirty.current) setEta(task?.eta ? toLocalInput(task.eta, tz) : "");
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [task?.id, task?.eta]);
 
@@ -270,6 +265,8 @@ export function Ticket({ nav, taskId, onChanged }: { nav: VaNav; taskId: string;
   // The badge beside it already says whom a waiting ticket waits on.
   const due = openDue(task, tz, first);
   const etaLeft = remaining(task.eta, tz);
+  // The time in the field, while it is not the one that is saved.
+  const picked = eta && !(task.eta && toLocalInput(task.eta, tz) === eta) ? fromLocalInput(eta, tz)?.toISOString() ?? null : null;
   const promised = promisedDay(task, tz);
   const state = taskState(task.status, "va", first);
   const client = data.project.client_name;
@@ -408,7 +405,7 @@ export function Ticket({ nav, taskId, onChanged }: { nav: VaNav; taskId: string;
             </Field>
             <div data-tour="ticket-eta">
               <label htmlFor={etaId} className="mb-1 block text-[13px] font-medium text-ink-2">
-                ETA in your time ({tzAbbr(Intl.DateTimeFormat().resolvedOptions().timeZone)})
+                ETA in {first}&apos;s time ({tzAbbr(tz)})
               </label>
               <div className="flex gap-2">
                 <Input
@@ -416,26 +413,26 @@ export function Ticket({ nav, taskId, onChanged }: { nav: VaNav; taskId: string;
                   className="min-w-0 tabular-nums"
                   type="datetime-local"
                   value={eta}
-                  min={toLocalInput(null)}
+                  min={toLocalInput(null, tz)}
                   max="2099-12-31T23:59"
                   onChange={(e) => {
                     etaDirty.current = true;
                     setEta(e.target.value);
                   }}
                 />
-                <Button className={cx(rowH, "shrink-0")} variant={task.eta ? "outline" : "primary"} disabled={!eta || (!!task.eta && toLocalInput(task.eta) === eta)} busy={busy === "eta"} onClick={() => run("eta", "setTaskEta", { eta: new Date(eta).toISOString() })}>
+                <Button className={cx(rowH, "shrink-0")} variant={task.eta ? "outline" : "primary"} disabled={!picked && !(eta && busy === "eta")} busy={busy === "eta"} onClick={() => run("eta", "setTaskEta", { eta: picked })}>
                   <Swap a={task.eta ? "Update" : "Set ETA"} b="Saved" second={flashed === "eta"} />
                 </Button>
               </div>
               <div className="mt-1.5 flex flex-wrap gap-1.5">
-                {etaPresets().map((p) => (
+                {etaPresets(tz).map((p) => (
                   <button
                     key={p.label}
                     type="button"
                     className="btn rounded-full border border-line px-2.5 py-0.5 text-xs tabular-nums text-ink-2 hover:bg-page pointer-coarse:py-2"
                     onClick={() => {
                       etaDirty.current = true;
-                      setEta(toLocalInput(p.at.toISOString()));
+                      setEta(p.value);
                     }}
                   >
                     {p.label}
@@ -443,7 +440,9 @@ export function Ticket({ nav, taskId, onChanged }: { nav: VaNav; taskId: string;
                 ))}
               </div>
               <p className="mt-1.5 text-xs tabular-nums text-ink-3" aria-live="polite">
-                {task.eta ? (
+                {picked ? (
+                  `${first} will see ${inSentence(dateTime(picked, tz, true))}`
+                ) : task.eta ? (
                   `${first} sees ${inSentence(dateTime(task.eta, tz, true))}`
                 ) : promised ? (
                   <span className={cx(promised.group === "overdue" && "font-medium text-bad", promised.group === "today" && "font-medium text-warn")}>{`Promised for ${promised.day}${promised.late ? `, overdue by ${promised.late}` : ""}`}</span>

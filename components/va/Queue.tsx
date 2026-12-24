@@ -75,6 +75,8 @@ const rowId = (id: string) => `conversation-${id}`;
 /* ---------- Loading ---------- */
 
 const PREPARING = ["processing", "extracting"];
+/** How long a conversation that has just been prepared stays under "Being prepared" as well, with the way to open it. */
+const READY_SECONDS = 12;
 
 function useQueue(nav: VaNav) {
   const state = useLoad(() => rpc<QueueResult>("vaQueue", { agent_id: nav.agent.id }), [nav.agent.id], { refreshMs: 30000 });
@@ -82,6 +84,24 @@ function useQueue(nav: VaNav) {
   const ids = working.map((e) => e.id).join(",");
   const { reload } = state;
   const { refreshCounts } = nav;
+  // The row the VA was watching says that it is ready before it goes. It is in the list to verify by then.
+  const [watched, setWatched] = useState<{ ids: string; ready: string[] }>({ ids: "", ready: [] });
+  const toVerify = state.data?.events;
+  if (watched.ids !== ids) {
+    const done = watched.ids.split(",").filter((id) => id && !ids.split(",").includes(id) && toVerify?.some((e) => e.id === id));
+    setWatched({ ids, ready: [...watched.ready, ...done] });
+  }
+  const readyIds = watched.ready.join(",");
+  useEffect(() => {
+    if (!readyIds) return;
+    let left = READY_SECONDS;
+    // Only time the VA can see it counts.
+    const id = window.setInterval(() => {
+      if (document.visibilityState === "visible" && --left <= 0) setWatched((w) => ({ ...w, ready: w.ready.filter((r) => !readyIds.split(",").includes(r)) }));
+    }, 1000);
+    return () => window.clearInterval(id);
+  }, [readyIds]);
+  const ready = (toVerify ?? []).filter((e) => watched.ready.includes(e.id));
   useEffect(() => {
     if (!ids) return;
     const id = window.setInterval(async () => {
@@ -97,7 +117,7 @@ function useQueue(nav: VaNav) {
     }, 6000);
     return () => window.clearInterval(id);
   }, [ids, reload, refreshCounts]);
-  return state;
+  return { ...state, ready };
 }
 
 /* ---------- Conversations that are not in the list to verify ---------- */
@@ -115,6 +135,9 @@ const GROUP_TITLE: Record<Group, string> = { failed: "Could not be prepared", pr
 function groupOf(e: QueueEvent): Group {
   return e.status === "failed" ? "failed" : e.status === "escalated" ? "escalated" : "preparing";
 }
+
+/** Prepared a moment ago. It is in the list to verify too. */
+const isReady = (e: QueueEvent) => e.status === "ready" || e.status === "in_review";
 
 /** One kind of conversation that is not ready to verify: failed, still being prepared, or escalated. */
 function NotReady({ group, rows, nav, reload, deletes, className }: { group: Group; rows: QueueEvent[]; nav: VaNav; reload: () => Promise<void>; deletes: Deletes; className?: string }) {
@@ -145,13 +168,13 @@ function NotReady({ group, rows, nav, reload, deletes, className }: { group: Gro
 
   return (
     <Card className={className}>
-      <SectionTitle className="border-b border-line px-4 py-3" count={mine.filter((e) => !deletes.held(e)).length}>
+      <SectionTitle className="border-b border-line px-4 py-3" count={mine.filter((e) => !deletes.held(e) && !isReady(e)).length || undefined}>
         {GROUP_TITLE[group]}
       </SectionTitle>
       <ul className="divide-y divide-line">
         {list.map(({ row: e, leaving, entering }) => (
           <HeldRow key={e.id} open={!leaving} held={deletes.held(e)} text={`Deleted "${e.title}".`} onUndo={() => deletes.putBack(e)} enter={entering} onGone={() => gone(e.id)} takeFocus>
-            <div id={rowId(e.id)} className="flex scroll-mb-20 scroll-mt-20 flex-wrap items-center gap-3 px-4 py-3">
+            <div id={isReady(e) ? undefined : rowId(e.id)} className="flex scroll-mb-20 scroll-mt-20 flex-wrap items-center gap-3 px-4 py-3">
               <div className="min-w-0 flex-1 basis-64">
                 <div className="truncate font-medium">{e.title}</div>
                 <div className="truncate text-xs text-ink-3">
@@ -170,7 +193,14 @@ function NotReady({ group, rows, nav, reload, deletes, className }: { group: Gro
                   </div>
                 ) : null}
               </div>
-              {group === "preparing" ? (
+              {isReady(e) ? (
+                <div role="status" className="flex items-center gap-3">
+                  <Badge tone="ok">Ready</Badge>
+                  <Button size="sm" onClick={() => nav.go("event", { id: e.id })}>
+                    Verify
+                  </Button>
+                </div>
+              ) : group === "preparing" ? (
                 <Badge tone="accent">
                   <Loader2 className="h-3 w-3 animate-spin" aria-hidden />
                   {e.status === "processing" ? "Transcribing" : "Writing notes"}
@@ -345,7 +375,7 @@ function useAdded(nav: VaNav, reload: () => Promise<void>, data: QueueResult | n
 const MOST_TICKETS = 12;
 
 export function Queue({ nav }: { nav: VaNav }) {
-  const { data, error, reload } = useQueue(nav);
+  const { data, error, reload, ready } = useQueue(nav);
   const quietReload = useCallback(() => reload(true), [reload]);
   const deletes = useDeletes(nav, quietReload);
   const added = useAdded(nav, quietReload, data);
@@ -353,7 +383,7 @@ export function Queue({ nav }: { nav: VaNav }) {
   const tz = nav.agent.timezone;
   const first = nav.agent.name.split(" ")[0];
   const rows = data?.processing ?? [];
-  const notReady = { rows, nav, reload: quietReload, deletes };
+  const notReady = { rows: [...rows, ...ready], nav, reload: quietReload, deletes };
 
   return (
     <div className="mx-auto max-w-6xl">
@@ -422,7 +452,7 @@ const SOURCE_CARDS: { kind: AddKind; keys: SourceKey[]; title: string; action: s
 ];
 
 export function Sources({ nav }: { nav: VaNav }) {
-  const { data, error, reload } = useQueue(nav);
+  const { data, error, reload, ready } = useQueue(nav);
   const quietReload = useCallback(() => reload(true), [reload]);
   const deletes = useDeletes(nav, quietReload);
   const added = useAdded(nav, quietReload, data);
@@ -432,7 +462,7 @@ export function Sources({ nav }: { nav: VaNav }) {
   });
   const [add, setAdd] = useState<AddKind | null>(null);
   const toSenders = useSearchParams().get("focus") === "senders";
-  const notReady = { rows: data?.processing ?? [], nav, reload: quietReload, deletes };
+  const notReady = { rows: [...(data?.processing ?? []), ...ready], nav, reload: quietReload, deletes };
   return (
     <div className="mx-auto max-w-6xl">
       <PageHeader title="Email and uploads" />

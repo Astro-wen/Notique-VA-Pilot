@@ -155,6 +155,11 @@ export function ProjectList({ nav }: { nav: VaNav }) {
 function ShareDialog({ open, onClose, projectId, link, userFirst, tz, onChanged }: { open: boolean; onClose: () => void; projectId: string; link: ShareLink | null; userFirst: string; tz: string; onChanged: () => void | Promise<void> }) {
   const [busy, setBusy] = useState(false);
   const [failed, setFailed] = useState<string | null>(null);
+  // The same link cannot be brought back, so turning it off asks first.
+  const [asking, setAsking] = useState(false);
+  useEffect(() => {
+    if (open) setAsking(false);
+  }, [open]);
   const url = link && typeof window !== "undefined" ? `${window.location.origin}/p?t=${link.token}` : "";
   // The dialog itself shows the result: the link appears, or it is gone.
   async function run(fn: string) {
@@ -167,6 +172,7 @@ function ShareDialog({ open, onClose, projectId, link, userFirst, tz, onChanged 
       setFailed((err as Error).message);
     } finally {
       setBusy(false);
+      setAsking(false);
     }
   }
   return (
@@ -178,12 +184,24 @@ function ShareDialog({ open, onClose, projectId, link, userFirst, tz, onChanged 
             <Input readOnly value={url} onFocus={(e) => e.target.select()} aria-label="Share link" />
             <CopyButton size="md" variant="primary" className={cx(rowH, "shrink-0")} label="Copy" text={() => url} />
           </div>
-          <div className="flex items-center justify-between gap-3 text-[13px] tabular-nums text-ink-3">
-            <span>Works until {inSentence(dateTime(link.expires_at, tz, true))}</span>
-            <Button size="sm" variant="danger" busy={busy} onClick={() => run("revokeShareLink")}>
-              Turn off link
-            </Button>
-          </div>
+          {asking ? (
+            <div className="flex flex-wrap items-center gap-2 text-[13px]">
+              <span className="mr-auto text-ink">Turn off this link? It stops working for good.</span>
+              <Button size="sm" autoFocus disabled={busy} onClick={() => setAsking(false)}>
+                Keep link
+              </Button>
+              <Button size="sm" variant="danger" busy={busy} onClick={() => run("revokeShareLink")}>
+                Turn off link
+              </Button>
+            </div>
+          ) : (
+            <div className="flex items-center justify-between gap-3 text-[13px] tabular-nums text-ink-3">
+              <span>Works until {inSentence(dateTime(link.expires_at, tz, true))}</span>
+              <Button size="sm" onClick={() => setAsking(true)}>
+                Turn off link
+              </Button>
+            </div>
+          )}
         </div>
       ) : (
         <Button className="mt-4" variant="primary" busy={busy} onClick={() => run("createShareLink")}>

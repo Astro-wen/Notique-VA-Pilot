@@ -52,6 +52,12 @@ const isUnsure = (f: Fact) => f.origin === "ai" && f.confidence !== null && f.co
 /** The words on screen are not the ones first prepared: the User or a VA has changed them. */
 const isReworded = (f: Fact) => f.origin === "ai" && !!f.ai_statement && f.ai_statement !== f.statement;
 
+/** The User corrected the note, its wording or only its day, and no VA has decided on it since. A plain yes from the User is no correction. */
+const isCorrectedBy = (f: Fact, userId: string) => f.verified_by === userId && (isReworded(f) || f.verdict === "edited" || f.verdict === "pending");
+
+/** The User promised something and the note names no day for it, so its ticket would have none either. */
+const lacksDay = (f: Fact) => f.section === "next_steps" && f.tag === "User" && !f.follow_up_date && !f.follow_up_condition && ["pending", "approved", "edited"].includes(f.verdict);
+
 /** What a decision was made on: the server refuses it when the User has corrected the note since. */
 interface Seen {
   from_statement: string;
@@ -177,7 +183,7 @@ export function Verify({ nav, eventId }: { nav: VaNav; eventId: string }) {
   const [renaming, setRenaming] = useState<string | null>(null);
   const [showKeys, setShowKeys] = useState(false);
   const [nudge, setNudge] = useState(false);
-  // The edit form opens on the wording. Section, follow up and request wait behind one button.
+  // The edit form opens on the wording. Section, follow up and ticket wait behind one button.
   const [more, setMore] = useState(false);
   const moreByHand = useRef(false);
   // A note that was just added, to bring into view once it is on the page.
@@ -196,11 +202,13 @@ export function Verify({ nav, eventId }: { nav: VaNav; eventId: string }) {
     });
   }, []);
   const [summaryDraft, setSummaryDraft] = useState<string | null>(null);
+  // The day being set on a promise that names none.
+  const [day, setDay] = useState<{ id: string; value: string } | null>(null);
   const [elapsed, setElapsed] = useState(0);
   const unsent = useRef(0);
   const checksRef = useRef<EventChecks | null>(null);
   // The browser's own Back or a trackpad swipe must not drop an open edit either.
-  useBackGuard(!!editId || summaryDraft !== null || !!adding, () => openEdit());
+  useBackGuard(!!editId || summaryDraft !== null || !!adding || !!day?.value, () => openEdit());
   const checkQueue = useRef<Promise<unknown>>(Promise.resolve());
   const settleQueue = useRef<Promise<unknown>>(Promise.resolve());
   const settleFailed = useRef(false);
@@ -229,9 +237,9 @@ export function Verify({ nav, eventId }: { nav: VaNav; eventId: string }) {
 
   /** Something is being typed and the VA tried to leave or submit: the open form says so itself. */
   function openEdit() {
-    const form = document.querySelector<HTMLElement>("[data-editing]");
+    const form = document.querySelector<HTMLElement>("[data-editing]") ?? document.querySelector<HTMLElement>("[data-day]");
     if (!form) return;
-    say(form.dataset.editing ?? "", "Save or cancel this first.");
+    say(form.dataset.editing ?? form.dataset.day ?? "", "Save or cancel this first.");
     form.scrollIntoView({ block: "nearest" });
     form.querySelector<HTMLElement>("textarea, input")?.focus();
   }
@@ -240,7 +248,7 @@ export function Verify({ nav, eventId }: { nav: VaNav; eventId: string }) {
     try {
       const data = await rpc<EventDetail>("getEvent", { event_id: eventId });
       checksRef.current = data.event.checks ?? {};
-      for (const f of data.facts) if (f.verified_by === data.event.agent_id && isReworded(f)) corrected.current[f.id] = f.statement;
+      for (const f of data.facts) if (isCorrectedBy(f, data.event.agent_id)) corrected.current[f.id] = f.statement;
       for (const f of data.facts) seen.current[f.id] = seenOf(f);
       setDetail(data);
       setError(null);
@@ -254,6 +262,7 @@ export function Verify({ nav, eventId }: { nav: VaNav; eventId: string }) {
     setDetail(null);
     setFocusId(null);
     setEditId(null);
+    setDay(null);
     setSelected([]);
     setElapsed(0);
     setBulk(null);
@@ -263,7 +272,7 @@ export function Verify({ nav, eventId }: { nav: VaNav; eventId: string }) {
   }, [load]);
 
   // Coming back to this tab shows what changed elsewhere (another window, a submit), unless an edit is open.
-  const quiet = !editId && summaryDraft === null && !adding;
+  const quiet = !editId && summaryDraft === null && !adding && !day?.value;
   const quietRef = useRef(quiet);
   useEffect(() => {
     quietRef.current = quiet;
@@ -292,6 +301,7 @@ export function Verify({ nav, eventId }: { nav: VaNav; eventId: string }) {
     setDraft(null);
     setSummaryDraft(null);
     setAdding(null);
+    setDay(null);
   }, [readOnly, event]);
   const tz = nav.agent.timezone;
 
@@ -334,6 +344,14 @@ export function Verify({ nav, eventId }: { nav: VaNav; eventId: string }) {
     el.scrollIntoView({ block: "nearest", behavior: calm() ? "auto" : "smooth" });
   }, [facts]);
 
+  // The edit form is taller than the note was. All of it comes into view, its buttons too.
+  useEffect(() => {
+    const card = editId ? document.getElementById(`fact-${editId}`) : null;
+    // On a small laptop it can be taller than the list. Then the wording is on top, and the buttons stay at the edge.
+    const tall = !!card && card.offsetHeight > (card.closest<HTMLElement>("[data-notes]")?.clientHeight ?? 0) - 24;
+    card?.scrollIntoView({ block: tall ? "start" : "nearest", behavior: calm() ? "auto" : "smooth" });
+  }, [editId]);
+
   // The rest of the edit form was asked for: the hand moves into it, and Save stays in view.
   useEffect(() => {
     if (!more || !moreByHand.current) return;
@@ -350,8 +368,7 @@ export function Verify({ nav, eventId }: { nav: VaNav; eventId: string }) {
   const checksLeft = shownChecks.filter((c) => !checks[c.key]).length;
   const checksDone = checksLeft === 0;
   const first = firstName(nav.agent.name);
-  /** The User changed the wording, and no VA has decided on it since. */
-  const byUser = (f: Fact) => isReworded(f) && !!event && f.verified_by === event.agent_id;
+  const byUser = (f: Fact) => !!event && isCorrectedBy(f, event.agent_id);
 
   /* The transcript follows the note in hand: its lines are marked there and brought into view,
      so the note and what was said can be read side by side without a click. */
@@ -416,7 +433,7 @@ export function Verify({ nav, eventId }: { nav: VaNav; eventId: string }) {
 
   async function decide(fact: Fact, verdict: Verdict, extra: Record<string, unknown> = {}): Promise<boolean> {
     if (readOnly) return false;
-    if (verdict === "approved" && isUnsure(fact) && !isReworded(fact)) {
+    if (verdict === "approved" && isUnsure(fact) && !isReworded(fact) && !byUser(fact)) {
       say(fact.id, "Fix the wording before you approve.");
       return false;
     }
@@ -439,7 +456,7 @@ export function Verify({ nav, eventId }: { nav: VaNav; eventId: string }) {
     const mine = prior.then(async () => {
       try {
         const saved = await rpc<Fact>("setVerdict", { fact_id: fact.id, verdict, from: before.verdict, ...(seen.current[fact.id] ?? seenOf(before)), ...extra });
-        if (saved.verified_by === event?.agent_id && isReworded(saved)) corrected.current[saved.id] = saved.statement;
+        if (event && isCorrectedBy(saved, event.agent_id)) corrected.current[saved.id] = saved.statement;
         seen.current[saved.id] = seenOf(saved);
         // This VA's own save changed the note under an edit that was already open.
         if (editing.current?.id === saved.id) editing.current = { id: saved.id, ...seenOf(saved) };
@@ -495,7 +512,7 @@ export function Verify({ nav, eventId }: { nav: VaNav; eventId: string }) {
     const canTask = TASK_SECTIONS.includes(draft.section);
     if (canTask && draft.withTask && !draft.task.title.trim()) {
       setMore(true);
-      return say(fact.id, "Give the request a title, or untick it.");
+      return say(fact.id, "Give the ticket a title, or untick it.");
     }
     const text = draft.statement.trim();
     // Nothing changed in the wording: the note is approved as it was prepared, or as the User corrected it.
@@ -521,6 +538,38 @@ export function Verify({ nav, eventId }: { nav: VaNav; eventId: string }) {
       setEditId(fact.id);
       setDraft(kept);
     }
+  }
+
+  /** Sets the day of a promise and leaves the decision on the note as it is. */
+  function saveDay(fact: Fact) {
+    if (!day || day.id !== fact.id) return;
+    if (!day.value) return say(fact.id, "Choose a day.");
+    const value = day.value;
+    say(fact.id, null);
+    setDay(null);
+    patchFact({ ...fact, follow_up_date: value });
+    // After a decision on the same note that is still on its way.
+    const prior = saving.current[fact.id] ?? Promise.resolve();
+    const send = () => rpc<Fact>("setVerdict", { fact_id: fact.id, verdict: fact.verdict, from: fact.verdict, ...(seen.current[fact.id] ?? seenOf(fact)), ...(fact.verdict === "edited" ? { statement: fact.statement } : {}), follow_up_date: value });
+    const mine: Promise<boolean> = prior.then(send).then(
+      (saved) => {
+        seen.current[saved.id] = seenOf(saved);
+        // A decision made meanwhile stands. Only the day is taken from this answer.
+        setDetail((d) => (d ? { ...d, facts: d.facts.map((f) => (f.id !== saved.id ? f : f.verdict === saved.verdict ? { ...f, ...saved } : { ...f, follow_up_date: saved.follow_up_date })) } : d));
+        return true;
+      },
+      async (err: Error & { status?: number }) => {
+        patchFact(fact);
+        if (err.status === 409) await load();
+        setDay({ id: fact.id, value });
+        say(fact.id, err.message);
+        return false;
+      },
+    );
+    saving.current[fact.id] = mine;
+    void mine.then(() => {
+      if (saving.current[fact.id] === mine) delete saving.current[fact.id];
+    });
   }
 
   function jump(lineId: string, startMs: number | null) {
@@ -782,7 +831,7 @@ export function Verify({ nav, eventId }: { nav: VaNav; eventId: string }) {
       document.getElementById(`fact-${open.id}`)?.scrollIntoView({ block: "nearest", behavior: calm() ? "auto" : "smooth" });
       return;
     }
-    if (editId || summaryDraft !== null || adding) return openEdit();
+    if (!quiet) return openEdit();
     if (!checksDone) {
       setNudge(true);
       window.setTimeout(() => setNudge(false), 2200);
@@ -893,7 +942,7 @@ export function Verify({ nav, eventId }: { nav: VaNav; eventId: string }) {
     if (f.verified_by === myId) return "Approved with your edit";
     return f.verified_by_name ? `Approved with ${firstName(f.verified_by_name)}'s edit` : "Approved with an edit";
   };
-  const addedBy = (f: Fact) => (f.verified_by === myId || !f.verified_by_name ? "Added by you" : `Added by ${firstName(f.verified_by_name)}`);
+  const addedBy = (f: Fact) => (byUser(f) ? "Added by hand" : f.verified_by === myId || !f.verified_by_name ? "Added by you" : `Added by ${firstName(f.verified_by_name)}`);
 
   return (
     <div className="flex min-h-[calc(100dvh-3.5rem)] flex-col lg:h-[calc(100dvh-3.5rem)]">
@@ -903,7 +952,7 @@ export function Verify({ nav, eventId }: { nav: VaNav; eventId: string }) {
           <IconButton
             label={backLabel}
             onClick={() => {
-              if (editId || summaryDraft !== null) return openEdit();
+              if (!quiet) return openEdit();
               nav.go("queue");
             }}
           >
@@ -962,8 +1011,12 @@ export function Verify({ nav, eventId }: { nav: VaNav; eventId: string }) {
               </span>
             ) : null}
           </div>
-        ) : event.status === "failed" || event.status === "processing" || event.status === "extracting" ? (
-          <ErrorNote className="mt-3" message={event.status === "failed" ? "This could not be prepared. Try again from the queue." : "This conversation is still being prepared."} />
+        ) : event.status === "failed" ? (
+          <ErrorNote className="mt-3" message="This could not be prepared. Try again from the queue." />
+        ) : event.status === "processing" || event.status === "extracting" ? (
+          <p role="status" className="mt-3 text-[13px] text-ink-2">
+            This conversation is still being prepared.
+          </p>
         ) : (
           <div data-tour="checks" id="verify-checks" className={cx("-mx-2 mt-2 rounded-lg px-2 py-1", nudge && !checksDone && "flash ring-2 ring-warn")}>
             <div className="flex flex-wrap items-center gap-x-5 gap-y-1.5 text-[13px]">
@@ -1156,7 +1209,7 @@ export function Verify({ nav, eventId }: { nav: VaNav; eventId: string }) {
 
         {/* Notes */}
         <section aria-label="Notes" className="flex min-h-0 flex-col">
-          <div className="min-h-0 flex-1 overflow-y-auto px-4 py-3">
+          <div data-notes className="min-h-0 flex-1 overflow-y-auto px-4 py-3">
             <div className="mb-4 rounded-lg bg-white px-3 py-2 ring-1 ring-line">
               <div className="flex min-h-8 items-center justify-between gap-2">
                 <h2 className="text-[13px] font-semibold text-ink">Summary</h2>
@@ -1258,7 +1311,7 @@ export function Verify({ nav, eventId }: { nav: VaNav; eventId: string }) {
                           onClick={() => {
                             if (!movedOn.current) setFocusId(f.id);
                           }}
-                          className={cx("rounded-xl border bg-white p-3.5 transition-shadow", focused ? "border-accent shadow-[0_0_0_3px_rgba(75,117,242,0.15)]" : "border-line", done && !editing && f.verdict === "declined" && "opacity-60")}
+                          className={cx("scroll-mb-20 scroll-mt-3 rounded-xl border bg-white p-3.5 transition-shadow lg:scroll-mb-3", focused ? "border-accent shadow-[0_0_0_3px_rgba(75,117,242,0.15)]" : "border-line", done && !editing && f.verdict === "declined" && "opacity-60")}
                         >
                           <div className="mb-2 flex flex-wrap items-center gap-1.5 empty:hidden">
                             {f.origin === "va" ? <Badge>{addedBy(f)}</Badge> : f.change_type === "changed" ? <Badge tone="warn" className="!whitespace-normal">Changed{f.changed_from ? ` from ${f.changed_from}` : ""}</Badge> : null}
@@ -1324,12 +1377,12 @@ export function Verify({ nav, eventId }: { nav: VaNav; eventId: string }) {
                                     <div className="space-y-2">
                                       <label className="flex items-center gap-2 text-[13px] font-medium">
                                         <input type="checkbox" className="h-4 w-4 accent-[#0d0d0d]" checked={draft.withTask} onChange={(e) => setDraft({ ...draft, withTask: e.target.checked })} />
-                                        Add a request from this note
+                                        Add a ticket from this note
                                       </label>
                                       {draft.withTask ? (
                                         <>
                                           <Input
-                                            aria-label="Request title"
+                                            aria-label="Ticket title"
                                             placeholder="Compare HOA fees for the three shortlisted condos"
                                             value={draft.task.title}
                                             onChange={(e) => {
@@ -1337,7 +1390,7 @@ export function Verify({ nav, eventId }: { nav: VaNav; eventId: string }) {
                                               setDraft({ ...draft, task: { ...draft.task, title: e.target.value } });
                                             }}
                                           />
-                                          <Textarea rows={2} aria-label="Request details" placeholder="What it should contain" value={draft.task.description} onChange={(e) => setDraft({ ...draft, task: { ...draft.task, description: e.target.value } })} />
+                                          <Textarea rows={2} aria-label="Ticket details" placeholder="What it should contain" value={draft.task.description} onChange={(e) => setDraft({ ...draft, task: { ...draft.task, description: e.target.value } })} />
                                           <Select aria-label="Category" value={draft.task.category} onChange={(e) => setDraft({ ...draft, task: { ...draft.task, category: e.target.value } })}>
                                             {TASK_CATEGORIES.map((c) => (
                                               <option key={c}>{c}</option>
@@ -1350,7 +1403,7 @@ export function Verify({ nav, eventId }: { nav: VaNav; eventId: string }) {
                                 </>
                               ) : null}
                               {problem}
-                              <div className="flex flex-wrap items-center gap-2">
+                              <div className="flex flex-wrap items-center gap-2 bg-white lg:sticky lg:-bottom-3 lg:-mb-3.5 lg:pb-3.5 lg:pt-2">
                                 {more ? null : (
                                   <Button
                                     size="sm"
@@ -1361,7 +1414,7 @@ export function Verify({ nav, eventId }: { nav: VaNav; eventId: string }) {
                                       setMore(true);
                                     }}
                                   >
-                                    {canTask ? "Change section, follow up or request" : "Change section or follow up"}
+                                    {canTask ? "Change section, follow up or ticket" : "Change section or follow up"}
                                   </Button>
                                 )}
                                 <span className="flex-1" />
@@ -1376,16 +1429,62 @@ export function Verify({ nav, eventId }: { nav: VaNav; eventId: string }) {
                           ) : (
                             <>
                               <p className={cx("text-[15px] font-medium leading-snug", f.verdict === "declined" && "line-through")}>{f.statement}</p>
+                              {byUser(f) && !done && !isReworded(f) ? <p className="mt-1 text-[13px] text-ink-3">Corrected by {first}.</p> : null}
                               {isReworded(f) && f.verdict !== "declined" ? <p className="mt-1 text-[13px] text-ink-3">{byUser(f) && !done ? `Corrected by ${first}. ` : ""}Before: {f.ai_statement}</p> : null}
                               {f.follow_up_date || f.follow_up_condition ? (
                                 <p className="mt-1.5 text-[13px] tabular-nums text-ink-2">
                                   {followUpText(f.follow_up_date ? plainDate(f.follow_up_date) : null, f.follow_up_condition)}
                                 </p>
                               ) : null}
+                              {!readOnly && lacksDay(f) ? (
+                                day?.id === f.id ? (
+                                  <div data-day={f.id} className="mt-2 flex flex-wrap items-center gap-2">
+                                    <Input
+                                      autoFocus
+                                      type="date"
+                                      aria-label="Day promised"
+                                      className="!h-8 !w-auto tabular-nums pointer-coarse:!h-11"
+                                      max="2099-12-31"
+                                      value={day.value}
+                                      onChange={(e) => {
+                                        say(f.id, null);
+                                        setDay({ id: f.id, value: e.target.value });
+                                      }}
+                                      onKeyDown={(e) => {
+                                        if (e.key === "Enter") saveDay(f);
+                                        if (e.key === "Escape") {
+                                          e.stopPropagation();
+                                          setDay(null);
+                                        }
+                                      }}
+                                    />
+                                    <Button size="sm" variant={day.value ? "primary" : "outline"} onClick={() => saveDay(f)}>
+                                      Save day
+                                    </Button>
+                                    <Button
+                                      size="sm"
+                                      variant="ghost"
+                                      onClick={() => {
+                                        say(f.id, null);
+                                        setDay(null);
+                                      }}
+                                    >
+                                      Cancel
+                                    </Button>
+                                  </div>
+                                ) : (
+                                  <p className="mt-1.5 text-[13px] text-warn">
+                                    No day yet
+                                    <button className="ml-2 font-medium text-accent hover:underline pointer-coarse:min-h-11" onClick={() => setDay({ id: f.id, value: "" })}>
+                                      Set the day
+                                    </button>
+                                  </p>
+                                )
+                              ) : null}
                               {quotes ? <div className="mt-2.5">{quotes}</div> : null}
                               {canTask && f.suggested_task && f.verdict !== "declined" ? (
                                 <p className="mt-2 text-[13px] text-ink-2">
-                                  <span className="font-medium text-ink">Request:</span> {f.suggested_task.title}
+                                  <span className="font-medium text-ink">Ticket:</span> {f.suggested_task.title}
                                 </p>
                               ) : null}
 
@@ -1435,12 +1534,12 @@ export function Verify({ nav, eventId }: { nav: VaNav; eventId: string }) {
                                   <div className="mt-3 flex flex-wrap gap-2">
                                     {/* One dark button in the list: the next step on the note in hand. */}
                                     {unsure ? (
-                                      <Button size="sm" variant={focused ? "primary" : "outline"} icon={<Pencil className="h-3.5 w-3.5" />} onClick={() => startEdit(f)} title="Fix the wording before you approve.">
+                                      <Button size="sm" variant={focused && quiet ? "primary" : "outline"} icon={<Pencil className="h-3.5 w-3.5" />} onClick={() => startEdit(f)} title="Fix the wording before you approve.">
                                         Edit and approve {focused ? <Key>E</Key> : null}
                                       </Button>
                                     ) : (
                                       <>
-                                        <Button size="sm" variant={focused ? "primary" : "outline"} icon={<Check className="h-3.5 w-3.5" />} onClick={() => approve(f)}>
+                                        <Button size="sm" variant={focused && quiet ? "primary" : "outline"} icon={<Check className="h-3.5 w-3.5" />} onClick={() => approve(f)}>
                                           Approve {focused ? <Key>A</Key> : null}
                                         </Button>
                                         <Button size="sm" icon={<Pencil className="h-3.5 w-3.5" />} onClick={() => startEdit(f)}>
@@ -1529,7 +1628,7 @@ export function Verify({ nav, eventId }: { nav: VaNav; eventId: string }) {
                 <span className={cx("whitespace-nowrap text-[13px] tabular-nums", pending === 0 && !checksDone ? "font-medium text-warn" : "text-ink-3")}>
                   {pending > 0 ? `${facts.length - pending} of ${facts.length} decided` : !checksDone ? `${plural(checksLeft, "check")} left to confirm` : facts.length ? `All ${facts.length} decided` : ""}
                 </span>
-                <Button data-tour="submit" variant="primary" disabled={pending > 0} className={!checksDone && pending === 0 ? "opacity-60" : undefined} onClick={askSubmit}>
+                <Button data-tour="submit" variant={pending === 0 && quiet ? "primary" : "outline"} disabled={pending > 0} onClick={askSubmit}>
                   Submit
                 </Button>
               </div>
