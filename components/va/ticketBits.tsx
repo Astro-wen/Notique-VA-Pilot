@@ -4,7 +4,7 @@ import { Check, ClipboardCopy } from "lucide-react";
 import { dateTime, inSentence, remaining, spanWords } from "@/lib/client/format";
 import type { Task } from "@/lib/types";
 import { Button, Input, composing, cx } from "../ui";
-import { dayLine, missedDay } from "./words";
+import { dayLine, missedDay, wantedText } from "./words";
 
 /** A label inside a card. A section of the page itself is a SectionTitle. */
 export const heading = "text-[13px] font-semibold text-ink";
@@ -82,25 +82,21 @@ const ymd = (tz: string) => {
   }
 };
 
-/** What the User asked for is no promise to the client. */
-export const byDay = (task: Task) => (task.is_request ? "Needed by" : "Promised for");
-
 /** The day the User promised the client, for a ticket with no ETA yet. */
 export const promisedDay = (task: Task, tz: string) => (task.eta ? null : promisedFor(task, tz));
 
-/** The same whether or not there is an ETA. `late` is how long ago that day was, in words. */
-export function promisedFor(task: Task, tz: string): { group: "overdue" | "today" | "later"; day: string; late: string | null } | null {
+/** The same whether or not there is an ETA. `text` says what that day is, `late` is how long ago it was, in words. */
+export function promisedFor(task: Task, tz: string): { group: "overdue" | "today" | "later"; text: string; late: string | null } | null {
   if (!task.promised) return null;
   const at = Date.parse(task.promised);
   const today = Date.parse(ymd(tz));
-  const day = dayLine(task.promised, ymd(tz));
-  return { group: at < today ? "overdue" : at === today ? "today" : "later", day, late: at < today ? spanWords(at, today, "UTC") : null };
+  const text = wantedText(task, dayLine(task.promised, ymd(tz)), at < today);
+  return { group: at < today ? "overdue" : at === today ? "today" : "later", text, late: at < today ? spanWords(at, today, "UTC") : null };
 }
 
 /** "Promised for today", on an open ticket whose ETA comes after the day the User gave. Null when it is in time. */
 export function afterPromise(task: Task, tz: string, eta = task.eta): string | null {
-  if (!missedDay(task, tz, eta)) return null;
-  return `${byDay(task)} ${promisedFor(task, tz)?.day}`;
+  return missedDay(task, tz, eta) ? promisedFor(task, tz)?.text ?? null : null;
 }
 
 /** Where an open ticket stands against its ETA, or without one against the promised day, in the User's own time. Closed tickets get a plain line. */
@@ -122,7 +118,7 @@ export function openDue(task: Task, tz: string, userFirst: string): { group: Due
     const promised = promisedDay(task, tz);
     if (!promised) return { group: "new", text: "No ETA yet", tone: "plain" };
     if (promised.late) return { group: "overdue", text: `Overdue by ${promised.late}`, tone: "bad" };
-    return promised.group === "today" ? { group: "today", text: "Due today", tone: "warn" } : { group: "later", text: `${byDay(task)} ${promised.day}`, tone: "plain" };
+    return promised.group === "today" ? { group: "today", text: "Due today", tone: "warn" } : { group: "later", text: promised.text, tone: "plain" };
   }
   const when = dateTime(task.eta, tz);
   if (new Date(task.eta).getTime() < Date.now()) return { group: "overdue", text: remaining(task.eta, tz)?.text ?? "Overdue", tone: "bad" };
