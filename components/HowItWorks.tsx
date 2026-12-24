@@ -58,7 +58,7 @@ function staffParts(you: boolean): { flow: Part[]; daily: Step[] } {
       {
         who: you ? "Then you" : "Then the VA",
         steps: [
-          { title: you ? "Check every note" : "Checks every note", body: "Next to what was said. Approve it, fix it, decline it, or ask the User. Due 9:00 AM the next business day in the User's time zone.", href: "/va", open: "Open Queue" },
+          { title: you ? "Check every note" : "Checks every note", body: "Next to what was said. Approve it, fix it, decline it, or ask the User. Due 9:00 AM the next business day in the User's time zone.", href: "/va?view=queue", open: "Open Queue" },
           { title: you ? "Do the follow-up work" : "Does the follow-up work", body: "What the User promised their client opens as a ticket on its own, with a first draft to start from. Set the ETA, finish it, deliver it.", href: "/va?view=tasks", open: "Open Tickets" },
           { title: you ? "Ask when something is missing" : "Asks when something is missing", body: "The ticket waits until the User answers." },
         ],

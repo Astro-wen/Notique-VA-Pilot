@@ -2,7 +2,7 @@
 import { useId, useState } from "react";
 import Link from "next/link";
 import { Check, Copy, Plus, Trash2 } from "lucide-react";
-import { rpc } from "@/lib/client/api";
+import { rpc, type ApiError } from "@/lib/client/api";
 import { phoneText } from "@/lib/client/format";
 import type { AdminUser, Profile, ReachChannel, Role } from "@/lib/types";
 import { Authed, useSession } from "@/components/Session";
@@ -58,7 +58,11 @@ function notConnected(reach: Reach | null, want: { email: boolean; sms: boolean 
 
 /* ---------- Small pieces ---------- */
 
-/** One dialog at a time per kind. `n` changes with every opening, so each one starts clean. */
+/**
+ * One dialog at a time per kind. `n` changes with every opening, so each one starts clean.
+ * The dialogs sit side by side on the page, so each key also names its kind. With the same key on two of them,
+ * one could stay on screen and never close.
+ */
 function useDialog<T>() {
   const [state, setState] = useState<{ value: T; open: boolean; n: number } | null>(null);
   return {
@@ -473,9 +477,11 @@ function ResetDialog({ open, onClose, user }: { open: boolean; onClose: () => vo
 
 /* ---------- Delete ---------- */
 
-function DeleteDialog({ open, onClose, user, onDeleted }: { open: boolean; onClose: () => void; user: AdminUser; onDeleted: (id: string) => void }) {
+function DeleteDialog({ open, onClose, user, onDeleted, onReset }: { open: boolean; onClose: () => void; user: AdminUser; onDeleted: (id: string) => void; onReset: () => void }) {
   const [busy, setBusy] = useState(false);
   const [failed, setFailed] = useState<string | null>(null);
+  // An account that holds client data or work history is never deleted. Asking again cannot change that, so the dialog offers what does work.
+  const [blocked, setBlocked] = useState<string | null>(null);
   async function remove() {
     setBusy(true);
     setFailed(null);
@@ -484,7 +490,8 @@ function DeleteDialog({ open, onClose, user, onDeleted }: { open: boolean; onClo
       onDeleted(user.id);
       onClose();
     } catch (err) {
-      setFailed((err as Error).message);
+      if ((err as ApiError).status === 400) setBlocked((err as Error).message);
+      else setFailed((err as Error).message);
       setBusy(false);
     }
   }
@@ -492,20 +499,33 @@ function DeleteDialog({ open, onClose, user, onDeleted }: { open: boolean; onClo
     <Modal
       open={open}
       onClose={onClose}
-      title={`Delete ${user.name}?`}
+      title={blocked ? `${user.name} cannot be deleted` : `Delete ${user.name}?`}
       footer={
-        <>
-          <Button onClick={onClose}>Keep account</Button>
-          <Button variant="danger" busy={busy} onClick={remove}>
-            Delete account for good
-          </Button>
-        </>
+        blocked ? (
+          <>
+            <Button onClick={onClose}>Close</Button>
+            <Button variant="primary" onClick={onReset}>
+              Reset password
+            </Button>
+          </>
+        ) : (
+          <>
+            <Button onClick={onClose}>Keep account</Button>
+            <Button variant="danger" busy={busy} onClick={remove}>
+              Delete account for good
+            </Button>
+          </>
+        )
       }
     >
-      <div className="space-y-3">
-        <p className="text-sm text-ink-2">{user.email} will not be able to sign in again. This cannot be undone.</p>
-        {failed ? <ErrorNote message={failed} /> : null}
-      </div>
+      {blocked ? (
+        <p className="text-sm text-ink-2">{blocked}</p>
+      ) : (
+        <div className="space-y-3">
+          <p className="text-sm text-ink-2">{user.email} will not be able to sign in again. This cannot be undone.</p>
+          {failed ? <ErrorNote message={failed} /> : null}
+        </div>
+      )}
     </Modal>
   );
 }
@@ -749,7 +769,7 @@ function AdminPage() {
 
       {add.n ? (
         <AddDialog
-          key={add.n}
+          key={`add${add.n}`}
           open={add.open}
           onClose={add.close}
           people={users}
@@ -761,7 +781,7 @@ function AdminPage() {
       ) : null}
       {edit.value ? (
         <EditDialog
-          key={edit.n}
+          key={`edit${edit.n}`}
           open={edit.open}
           onClose={edit.close}
           user={edit.value}
@@ -774,8 +794,21 @@ function AdminPage() {
           }}
         />
       ) : null}
-      {reset.value ? <ResetDialog key={reset.n} open={reset.open} onClose={reset.close} user={reset.value} /> : null}
-      {remove.value ? <DeleteDialog key={remove.n} open={remove.open} onClose={remove.close} user={remove.value} onDeleted={(id) => setLeaving((l) => [...l, id])} /> : null}
+      {reset.value ? <ResetDialog key={`reset${reset.n}`} open={reset.open} onClose={reset.close} user={reset.value} /> : null}
+      {remove.value ? (
+        <DeleteDialog
+          key={`remove${remove.n}`}
+          open={remove.open}
+          onClose={remove.close}
+          user={remove.value}
+          onDeleted={(id) => setLeaving((l) => [...l, id])}
+          onReset={() => {
+            const who = remove.value;
+            remove.close();
+            if (who) reset.show(who);
+          }}
+        />
+      ) : null}
     </div>
   );
 }

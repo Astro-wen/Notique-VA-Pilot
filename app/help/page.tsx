@@ -69,6 +69,7 @@ const FOR_ADMIN: Topic[] = [
       ["Add the VA", "On Admin, choose Add person, then VA."],
       ["Add each User", "Choose Add person, then User. Pick their time zone with care, because their 9:00 AM deadlines follow it. Choose their assistant in the same step."],
       ["Send the sign-in details", "Copy them when the account is created and send them yourself. Notique does not send them."],
+      ["Set how each User is reached", "Choose Edit on their row. Add their mobile number and choose what they get by email or text. Do this only once they have agreed."],
       ["Check it worked", "Each User's row names their assistant. A User without one is marked No assistant yet."],
     ],
   },
@@ -77,7 +78,6 @@ const FOR_ADMIN: Topic[] = [
     questions: [
       ["Someone forgot their password.", "Choose Reset password on their row, set a new one, and send it to them yourself."],
       ["A VA sees no Users.", "Under Who serves whom, tick the box where the VA's row meets the User's column."],
-      ["How do I turn on emails or texts to a User?", "Choose Edit on their row. Add their mobile number and choose what they get. Do this only once they have agreed."],
       ["How do I change someone's role?", "Choose Edit on their row and pick the role at the bottom. They are taken off Who serves whom."],
       ["Why can I not delete an account?", "A User with projects cannot be deleted, because that would delete their client data. Neither can anyone with work history. Reset the password to cut off access."],
     ],
