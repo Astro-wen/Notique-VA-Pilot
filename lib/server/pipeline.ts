@@ -1,7 +1,7 @@
 import { CHECK_FAILED, DRAFT_FAILED, NOT_FINISHED, NOT_SET_UP, logDetail } from "./log";
 import { SECTION_KEYS, SECTION_TAGS, TASK_SECTIONS, type Section, type SuggestedTask } from "@/lib/types";
 import { localParts } from "./mail/dates";
-import { cutTitle, cutWords, longDay } from "./work";
+import { cutItems, cutTitle, cutWords, longDay } from "./work";
 
 /** Work with a service that did not succeed. The message is one of the plain sentences in log.ts, so it may be stored and shown. */
 export class PipelineError extends Error {}
@@ -348,7 +348,7 @@ Rules:
 13. Do not restate an earlier fact. If this conversation only repeats or confirms something already listed above, leave it out. Write a fact only when it is new or changes an earlier one (then use supersedes_id).
 14. Also list in "settles" every earlier open question, risk, or commitment (by id) that this conversation answers, completes, or shows is no longer a concern, including the ones you already used as supersedes_id. Good news is not a risk: write it where it belongs ("Confirmed: no special assessment is planned") and settle the old risk. A promise is listed here without a new fact only when it was kept or called off, never when it only moved or changed. Leave "settles" empty when nothing earlier is settled.
 15. Transcripts of recordings contain mishearings. When a word is clearly a mishearing of a real estate term or a name used elsewhere in the conversation, write the correct term.
-16. Notes. A "Written by" line above the transcript means that one person wrote this down for themselves or for the assistant; it is not a conversation. In a note by the assistant, "I" and "me" are the assistant, and whoever asked, wants or needs something from "me" is the agent, unless the note says it was the client. In a note by the agent, "I" is the agent. When the assistant's note says the agent asked the assistant for something ("She asked me to pull the tax record by Friday"), or the agent's own note asks for something ("Order a yard sign", "I need the tax record by Friday"), that is a request to the assistant and not a promise to a client. Write one next_steps fact for each request: tag "Request", no subject, a statement such as "Sarah asked for the tax record by Friday, December 18", always a suggested_task, and follow_up_date when a day is named. Never tag a request "User" and never file it as a question. What the note says the agent promised the client stays a promise with tag "User".`;
+16. Notes. A "Written by" line above the transcript means that one person wrote this down for themselves or for the assistant; it is not a conversation. In a note by the assistant, "I" and "me" are the assistant, and whoever asked, wants or needs something from "me" is the agent, unless the note says it was the client. In a note by the agent, "I" is the agent. When the assistant's note says the agent asked the assistant for something ("She asked me to pull the tax record by Friday"), or the agent's own note asks for something ("Order a yard sign", "I need the tax record by Friday"), that is a request to the assistant and not a promise to a client. Write one next_steps fact for each request: tag "Request", no subject, a statement such as "Sarah asked for the tax record by Friday, December 18", always a suggested_task, and follow_up_date when a day is named. Never tag a request "User" and never file it as a question. What the note says the agent promised the client stays a promise with tag "User". The summary of a note by the assistant never names the assistant: it says what the agent asked for or what happened.`;
 
 /** How far ahead a day in a conversation can be. */
 const DAYS_AHEAD = 366;
@@ -505,7 +505,7 @@ ${transcript}`;
   const settles = Array.isArray(raw?.settles) ? Array.from(new Set((raw.settles as unknown[]).filter((x): x is string => typeof x === "string" && priorIds.has(x)))).slice(0, 30) : [];
   return {
     facts: trimFacts(facts),
-    summary: typeof raw?.summary === "string" ? raw.summary.trim().slice(0, 600) : "",
+    summary: typeof raw?.summary === "string" ? cutWords(raw.summary, 600) : "",
     speakers,
     settles,
   };
@@ -718,6 +718,6 @@ export async function draftDeliverable(input: { title: string; description: stri
   ])) as { draft?: unknown; gaps?: unknown } | null;
   const body = typeof raw?.draft === "string" ? raw.draft.trim().slice(0, 6000) : "";
   if (!body) throw failed("draft", "the model did not return a draft", DRAFT_FAILED);
-  const gaps = Array.isArray(raw?.gaps) ? raw.gaps.filter((g): g is string => typeof g === "string" && !!g.trim()).map((g) => g.trim().slice(0, 200)).slice(0, 10) : [];
+  const gaps = Array.isArray(raw?.gaps) ? raw.gaps.filter((g): g is string => typeof g === "string" && !!g.trim()).map((g) => cutItems(g, 400)).slice(0, 10) : [];
   return { body, gaps, sources: [], model: lastModelUsed };
 }

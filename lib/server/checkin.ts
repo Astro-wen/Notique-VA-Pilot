@@ -48,10 +48,31 @@ function shortName(client: string): string {
   return words.length > 3 || /[&,+/]|\band\b|^(the|mr|mrs|ms|dr)\b/i.test(client) ? client.trim() : words[0];
 }
 
-/** Puts a note to the User as something noted: I noted this about Caleb: "A fenced yard for a dog." Is that still right? */
-export function askAboutNote(client: string, note: string): string {
-  const said = note.trim().replace(/"/g, "'");
-  return `I noted this about ${shortName(client) || "your client"}: "${/[.!?]$/.test(said) ? said : `${said}.`}" Is that still right?`;
+/** How a question starts. Anything else in front may be a name, which keeps its capital. */
+const ASKS = /^(would|will|is|are|was|were|can|could|do|does|did|has|have|had|should|may|might|if|whether|what|when|where|which|who|whose|why|how)\b/i;
+
+/**
+ * Puts a note to the User. Something noted: I noted this about Caleb: "A fenced yard for a dog." Is that still right?
+ * An open question is asked as one: A question about Grace: would she take a one bedroom with a den?
+ */
+export function askAboutNote(client: string, note: string, question = false): string {
+  const who = shortName(client) || "your client";
+  const text = note.trim();
+  if (text.endsWith("?") || (question && ASKS.test(text))) {
+    const asked = text.replace(/[.?\s]+$/, "");
+    return `A question about ${who}: ${ASKS.test(asked) ? asked[0].toLowerCase() + asked.slice(1) : asked}?`;
+  }
+  if (question) return `Still open about ${who}: ${/[.!]$/.test(text) ? text : `${text}.`}`;
+  const said = text.replace(/"/g, "'");
+  return `I noted this about ${who}: "${/[.!?]$/.test(said) ? said : `${said}.`}" Is that still right?`;
+}
+
+/** Writes on each item when a check-in last asked about it. The check-ins come newest first. "Today" is the User's day. */
+export function markAsked(items: CheckinItem[], checkins: { at: string; asked: string[] }[], now: Date, tz: string): void {
+  for (const it of items) {
+    it.asked_at = checkins.find((c) => c.asked.includes(it.id))?.at ?? null;
+    it.asked_today = !!it.asked_at && localDay(new Date(it.asked_at), tz) === localDay(now, tz);
+  }
 }
 
 /**
@@ -75,7 +96,7 @@ export function checkinItems(rows: CheckinRows, userId: string, now: Date, tz: s
     const confirm = n.verdict === "insufficient";
     // The wait for an answer began when the VA left the note for the User.
     const name = client.get(n.project_id) ?? "";
-    items.push({ kind: confirm ? "confirm" : "question", id: n.id, project_id: n.project_id, project_name: name, title: n.statement, ...(confirm ? { ask: askAboutNote(name, n.statement) } : {}), days: daysSince(confirm ? n.verified_at ?? n.created_at : n.created_at), task_id: null, task_number: null });
+    items.push({ kind: confirm ? "confirm" : "question", id: n.id, project_id: n.project_id, project_name: name, title: n.statement, ask: askAboutNote(name, n.statement, !confirm), days: daysSince(confirm ? n.verified_at ?? n.created_at : n.created_at), task_id: null, task_number: null });
   }
   return items.sort((a, b) => ORDER[a.kind] - ORDER[b.kind] || b.days - a.days);
 }

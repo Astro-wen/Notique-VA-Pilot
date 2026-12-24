@@ -213,6 +213,8 @@ export interface Fact {
   corrected_from?: string;
   /** The day it had then, YYYY-MM-DD or null. */
   corrected_from_day?: string | null;
+  /** Client page, promises and requests only: when its ticket was delivered. Null while it is not. */
+  work_delivered_at?: string | null;
 }
 
 export type TaskStatus =
@@ -342,6 +344,24 @@ export interface QueueEvent extends EventRow {
   line_count: number;
   /** Work in this conversation that is due before the day it has to be verified by. The list is sorted by this day then. */
   early?: EarlyWork | null;
+  /** The one day it has to be verified by. */
+  verify_by?: VerifyBy | null;
+}
+
+/**
+ * The one day a conversation has to be verified by: its own check time, or the day of the first promise or request
+ * inside it when that comes first. Queue, Today and the top of the conversation all say this and nothing else.
+ */
+export interface VerifyBy {
+  /** YYYY-MM-DD in the user's time zone. */
+  day: string;
+  /** The exact time, when the check itself decides. Null when a promise or request does. */
+  at: string | null;
+  /** "Verify today", "Verify by Sat, Dec 26" */
+  text: string;
+  /** Why it is that early: "Has a promise for today". Null when the check itself decides. */
+  reason: string | null;
+  tone: WorkTone;
 }
 
 /** A promise to a client, or a request to the assistant, that is due before the conversation it is in has to be verified. */
@@ -372,6 +392,8 @@ export interface EventDetail {
   audioUrl: string | null;
   position: { index: number; total: number };
   canReopen: boolean;
+  /** Null once it is submitted. */
+  verify_by?: VerifyBy | null;
   /** The client's earlier open questions, risks and next steps, so the VA can mark the ones this conversation settles. */
   openItems?: { id: string; section: Section; statement: string; event_title: string }[];
 }
@@ -406,8 +428,12 @@ export interface CheckinItem {
   task_number: number | null;
   /** Waiting items only: the VA's latest message on the ticket, which is the question the user has not answered yet. */
   question?: string | null;
-  /** Notes to confirm only: the question to put to the user, in a sentence that can be sent as it is. */
+  /** Notes only (confirm and question): what to put to the user, in a sentence that can be sent as it is. */
   ask?: string | null;
+  /** When a logged check-in last asked about this. */
+  asked_at?: string | null;
+  /** That was today, on the user's calendar. The ready message goes on to the next item. */
+  asked_today?: boolean;
 }
 
 export interface CheckinResult {
@@ -415,7 +441,7 @@ export interface CheckinResult {
   /** Ready to paste into a text or email to the user. */
   message: string;
   last: { at: string; by: string; channel: string; count: number } | null;
-  history: { at: string; by: string; channel: string; count: number; note: string | null }[];
+  history: { at: string; by: string; channel: string; count: number; note: string | null; /** The titles of what was asked. */ asked?: string[] }[];
   doneToday: boolean;
   /** Which channels the system can send on, and whether this user agreed to them. */
   reach: { email: boolean; sms: boolean; emailTo: string | null; smsTo: string | null };

@@ -377,3 +377,24 @@ test("the User says that she still needs it, once, and every list drops the doub
   await user("cancelTask", { task_id: cleaners.id });
   await assert.rejects(user("keepTask", { task_id: cleaners.id }), { status: 409 });
 });
+
+/* ---------- The check-in, and what became of a promise ---------- */
+
+test("a promise or a request on the client page says when its work was delivered", async () => {
+  const event = await add(user, "First meeting", "text_upload", [COMPS, { section: "budget", statement: "The list price is $489,000." }]);
+  const facts = async () => Object.fromEntries((await user("getProject", { project_id: PROJECT })).facts.map((f: Row) => [f.section, f.work_delivered_at]));
+  assert.deepEqual(await facts(), { next_steps: null, budget: undefined });
+  Object.assign(tables.tasks[0], { status: "delivered", delivered_at: "2026-12-28T17:00:00.000Z" });
+  assert.equal((await facts()).next_steps, "2026-12-28T17:00:00.000Z");
+  await submit(event);
+  assert.equal((await facts()).next_steps, "2026-12-28T17:00:00.000Z");
+  // Sent back for changes it is open again.
+  tables.tasks[0].status = "in_progress";
+  assert.equal((await facts()).next_steps, null);
+});
+
+test("a note added without a title is not called by its first sentence", async () => {
+  await add(user, "Diane: some words that are long enough to be read", "note", []);
+  assert.equal(tables.events[0].title, "Note about Connie Alvarado");
+  assert.match(asked.system, /The summary of a note by the assistant never names the assistant/);
+});
