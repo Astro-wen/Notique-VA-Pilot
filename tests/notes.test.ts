@@ -9,6 +9,8 @@ const BASE = "http://database.invalid";
 // eslint-disable-next-line @typescript-eslint/no-explicit-any
 type Row = Record<string, any>;
 let tables: Record<string, Row[]> = {};
+/** True while the database refuses a new day on a submitted note, as it did before migration 20261224000000. */
+let lockedDay = false;
 
 const plain = (v: unknown) => (v === null || v === undefined ? null : String(v));
 
@@ -36,6 +38,7 @@ function database(url: URL, init: RequestInit | undefined): Response {
     out = (Array.isArray(body) ? body : [body]).map((r: Row) => ({ id: randomUUID(), at: new Date(Date.now() + rows.length).toISOString(), created_at: new Date().toISOString(), ...r }));
     rows.push(...out);
   }
+  if (method === "PATCH" && lockedDay && name === "facts" && out.some((r) => "follow_up_date" in body && body.follow_up_date !== r.follow_up_date)) return Response.json({ message: "EVENT_LOCKED" }, { status: 400 });
   if (method === "PATCH") for (const r of out) Object.assign(r, body);
   if (method === "DELETE") tables[name] = rows.filter((r) => !out.includes(r));
   const [column, direction] = (url.searchParams.get("order") ?? "").split(".");
@@ -74,6 +77,7 @@ const note = () => tables.facts[0];
 const ticket = (status: string, extra: Row = {}): Row => ({ id: randomUUID(), number: 1, project_id: PROJECT, agent_id: USER.id, title: "Send homes", description: "Three homes in Ballard.", status, category: "Research", origin_fact_id: NOTE, logged_ms: 600000, timer_started_at: null, eta: null, ...extra });
 
 beforeEach(() => {
+  lockedDay = false;
   tables = {
     profiles: [USER, VA] as unknown as Row[],
     assignments: [{ agent_id: USER.id, va_id: VA.id }],
@@ -314,6 +318,52 @@ test("an answer that fixes a note carries the fix, and Undo takes it back", asyn
   assert.equal(tables.tasks[0].description, `Corrected by Jarvis: ${RIGHT}\n\nThree homes in Ballard.`);
   await user("answerFact", { fact_id: NOTE, answer: "undo" });
   assert.deepEqual([tables.tasks[0].description, note().statement, note().verdict], ["Three homes in Ballard.", WRONG, "insufficient"]);
+});
+
+/** A promise the VA could not settle, in a submitted conversation. locked plays a database without the newest migration. */
+function unsettled(locked = false) {
+  const open = promise();
+  Object.assign(note(), { verdict: "insufficient", verified_by: VA.id, verified_at: "2026-12-24T09:00:00Z" });
+  tables.events[0].status = "submitted";
+  lockedDay = locked;
+  return open;
+}
+
+test("an answer stores the day she gives with it, and Undo brings back the earlier one", async () => {
+  // A7: she fixes the sentence and the day.
+  const open = unsettled();
+  const answered = await user("answerFact", { fact_id: NOTE, answer: "fix", statement: MOVED, follow_up_date: "2026-12-30" });
+  assert.deepEqual([answered.verdict, answered.follow_up_date], ["edited", "2026-12-30"]);
+  assert.deepEqual([note().statement, note().follow_up_date, open.description], [MOVED, "2026-12-30", `${CHANGED}\n\n${TEXT}`]);
+  assert.equal((await user("listProjects", {}) as unknown as Row[])[0].with_assistant[0].promised, "2026-12-30");
+  await user("answerFact", { fact_id: NOTE, answer: "undo" });
+  assert.deepEqual([note().verdict, note().statement, note().follow_up_date, open.description], ["insufficient", PROMISE, "2026-12-25", TEXT]);
+  // The day alone, or none any more.
+  await user("answerFact", { fact_id: NOTE, answer: "fix", follow_up_date: "2026-12-30" });
+  assert.deepEqual([note().verdict, note().statement, note().follow_up_date, open.description], ["edited", PROMISE, "2026-12-30", `${CHANGED}\n\n${TEXT}`]);
+  await user("answerFact", { fact_id: NOTE, answer: "undo" });
+  await user("answerFact", { fact_id: NOTE, answer: "fix", statement: PROMISE, follow_up_date: null });
+  assert.equal(note().follow_up_date, null);
+  await user("answerFact", { fact_id: NOTE, answer: "undo" });
+  await assert.rejects(user("answerFact", { fact_id: NOTE, answer: "fix", statement: MOVED, follow_up_date: "2026-02-31" }), { message: "Choose a date." });
+  // Nothing is read out of the sentence, and a plain yes changes nothing.
+  assert.equal((await user("answerFact", { fact_id: NOTE, answer: "fix", statement: MOVED })).follow_up_date, "2026-12-25");
+  await user("answerFact", { fact_id: NOTE, answer: "undo" });
+  assert.equal((await user("answerFact", { fact_id: NOTE, answer: "yes", follow_up_date: "2026-12-25" })).verdict, "approved");
+});
+
+test("where the database still refuses the day, her words are saved and the day stays", async () => {
+  const open = unsettled(true);
+  const answered = await user("answerFact", { fact_id: NOTE, answer: "fix", statement: MOVED, follow_up_date: "2026-12-30" });
+  assert.deepEqual([answered.verdict, answered.follow_up_date], ["edited", "2026-12-25"]);
+  assert.deepEqual([note().statement, note().follow_up_date, open.description], [MOVED, "2026-12-25", `Corrected by Jarvis: ${MOVED}\n\n${TEXT}`]);
+  await user("answerFact", { fact_id: NOTE, answer: "undo" });
+  assert.deepEqual([note().verdict, note().statement, open.description], ["insufficient", PROMISE, TEXT]);
+  // The day alone cannot be saved there, so the answer reads as a yes and says which day the note has.
+  const alone = await user("answerFact", { fact_id: NOTE, answer: "fix", statement: PROMISE, follow_up_date: "2026-12-30" });
+  assert.deepEqual([alone.verdict, alone.follow_up_date, note().verdict, open.description], ["approved", "2026-12-25", "approved", TEXT]);
+  await user("answerFact", { fact_id: NOTE, answer: "undo" });
+  assert.equal(note().verdict, "insufficient");
 });
 
 test("only a recording asks for consent, and a check remembers who ticked it", async () => {

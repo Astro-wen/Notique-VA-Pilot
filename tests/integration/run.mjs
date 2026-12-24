@@ -8,7 +8,7 @@
 import assert from "node:assert/strict";
 import { spawnSync } from "node:child_process";
 import { randomUUID } from "node:crypto";
-import { APP, Refusal, allRows, call, createRunner, cronHeaders, ensureBuild, localSettings, mailTablesExist, makePeople, migrationCommands, removePeople, rpc, serviceClient, signIn, sleep, startApp, zoneAtTen } from "./setup.mjs";
+import { APP, Refusal, applyAnswerDay, allRows, call, createRunner, cronHeaders, ensureBuild, localSettings, mailTablesExist, makePeople, migrationCommands, removePeople, rpc, serviceClient, signIn, sleep, startApp, zoneAtTen } from "./setup.mjs";
 import { startStandin } from "./standin.mjs";
 
 // What components/TaskThread.tsx (Linked) turns into a link.
@@ -27,6 +27,7 @@ async function main() {
   if (!(await mailTablesExist(admin))) {
     throw new Refusal(["Refusing to run: the client contacts and email tables are missing in the local database. Apply the migration first:", ...migrationCommands().map((c) => `  ${c}`)].join("\n"));
   }
+  applyAnswerDay();
 
   // The app's own modules are loaded only now, after the guard: lib/config.ts reads the database address when it is loaded.
   const { PRACTICE_SCRIPT, practiceId, practiceMailbox } = await import("@/lib/server/mail/practice/content");

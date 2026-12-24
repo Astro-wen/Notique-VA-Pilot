@@ -58,6 +58,18 @@ export async function mailTablesExist(admin) {
   return !res.error;
 }
 
+/**
+ * Brings the local database up to the newest version of the check on submitted notes. Only with LOCAL_DB_URL, and only
+ * on this machine. The migration replaces one function, so it can run any number of times.
+ */
+export function applyAnswerDay() {
+  const url = process.env.LOCAL_DB_URL;
+  if (!url) return;
+  if (new URL(url).hostname !== "127.0.0.1") throw new Refusal("Refusing to run: LOCAL_DB_URL does not name this machine.");
+  const done = spawnSync("psql", [url, "-v", "ON_ERROR_STOP=1", "-q", "-f", path.join(ROOT, "supabase/migrations/20261224000000_user_answer_day.sql"), "-c", "notify pgrst, 'reload schema'"], { encoding: "utf8" });
+  if (done.status !== 0) throw new Refusal(`The migration 20261224000000_user_answer_day.sql could not be applied. ${(done.stderr || done.error?.message || "").trim()}`);
+}
+
 export function migrationCommands() {
   return [`psql "$LOCAL_DB_URL" -v ON_ERROR_STOP=1 -f ${MIGRATION}`, `psql "$LOCAL_DB_URL" -c "notify pgrst, 'reload schema'"`];
 }
