@@ -112,14 +112,14 @@ export function ticketDue(task: Task, tz: string, userFirst: string): { group: D
 /** Open tickets in the order to work them: what is overdue, what is due today, new ones, the rest, then what waits on the User. */
 export const DUE_ORDER: DueGroup[] = ["overdue", "today", "new", "later", "waiting"];
 
-/** A promise runs to the end of its day, so it sorts after an ETA on the same day. */
-const dueAt = (task: Task) => (task.eta ? new Date(task.eta).getTime() : task.promised ? Date.parse(task.promised) + 36 * 3600 * 1000 : 0);
+/** A promise runs to the end of its day, so it sorts after an ETA on the same day. Once missed it is late by the whole day, so it sorts before. */
+const dueAt = (task: Task, late: boolean) => (task.eta ? new Date(task.eta).getTime() : task.promised ? Date.parse(task.promised) + (late ? 8 : 36) * 3600 * 1000 : 0);
 
 export function byDue(tz: string, userFirst: string) {
   return (a: Task, b: Task) => {
     const ga = DUE_ORDER.indexOf(ticketDue(a, tz, userFirst).group as DueGroup);
     const gb = DUE_ORDER.indexOf(ticketDue(b, tz, userFirst).group as DueGroup);
-    return ga - gb || dueAt(a) - dueAt(b) || a.number - b.number;
+    return ga - gb || dueAt(a, ga === 0) - dueAt(b, gb === 0) || a.number - b.number;
   };
 }
 
