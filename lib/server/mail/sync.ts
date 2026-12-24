@@ -782,11 +782,12 @@ async function runPass(kit: ServerKit, check: Check): Promise<{ stopped: boolean
   };
   for (const thread of addressThreads.threads) {
     for (const message of thread.messages) {
-      // A row in any state means the message was dealt with, or is being dealt with right now.
-      if (known.has(message.id)) continue;
       const projectId = matchByAddress(message, index);
-      if (projectId) candidates.push({ threadId: thread.id, projectId, messageId: message.id, sentAt: message.sentAt, header: message });
-      else count(message);
+      // A second person on a client's thread is filed with that client, and is still asked about until somebody answers:
+      // only a person puts an address on a card, and without it her next mail alone would not be found.
+      if (projectId || !known.has(message.id)) count(message);
+      // A row in any state means the message was dealt with, or is being dealt with right now.
+      if (projectId && !known.has(message.id)) candidates.push({ threadId: thread.id, projectId, messageId: message.id, sentAt: message.sentAt, header: message });
     }
   }
   for (const thread of nameThreads.threads) {

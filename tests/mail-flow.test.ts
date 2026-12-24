@@ -897,6 +897,29 @@ test("a check never files more than twelve conversations, and the next one takes
   assert.ok(!everythingStored().includes("wire details"));
 });
 
+test("a second person on a client's thread is filed with it and still waits until somebody answers", async () => {
+  connect();
+  onCard(MERCER, "evan");
+  const natalie = () => rowsOf("mail_senders").filter((s) => s.email === PEOPLE.natalie.email).map((s) => [s.state, s.message_count, s.suggested_project_id]);
+  await check();
+  const inspection = conversation("Inspection report for 2207 Wren Hollow");
+  const filed = rowsOf("mail_messages").filter((m) => m.event_id === inspection.id).length;
+  assert.equal(filed, 4);
+  assert.deepEqual(natalie(), [["suggested", 1, MERCER.id]]);
+  // Her address is on no card: only a person puts it there.
+  assert.ok(!rowsOf("client_contacts").some((c) => c.value === PEOPLE.natalie.email));
+
+  // Her mail is in the ledger now. The next full look still asks, and files nothing twice.
+  const again = await check();
+  assert.deepEqual([again.filed, natalie()], [0, [["suggested", 1, MERCER.id]]]);
+
+  // The answer ends the question.
+  await handlers.resolveMailSender(by(VA), { agent_id: USER.id, email: PEOPLE.natalie.email, action: "add", project_id: MERCER.id });
+  await settle();
+  assert.deepEqual(natalie(), []);
+  assert.ok(rowsOf("client_contacts").some((c) => c.value === PEOPLE.natalie.email && c.project_id === MERCER.id));
+});
+
 test("a sender added while a check runs is picked up by that same check", async () => {
   connect();
   onCard(DANA, "dana");

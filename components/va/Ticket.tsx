@@ -10,7 +10,7 @@ import { Badge, Button, ErrorNote, Field, Fold, IconButton, Input, Modal, Select
 import type { VaNav } from "./Console";
 import { DraftPanel } from "./DraftPanel";
 import { commitHeld, useHeld } from "./live";
-import { MinutesField, Swap, heading, promisedDay, rowH, rowHSmall, ticketDue, useFlash } from "./ticketBits";
+import { MinutesField, Swap, heading, openDue, promisedDay, rowH, rowHSmall, useFlash } from "./ticketBits";
 
 /** A timer that has run longer than this was most likely forgotten, so the VA says how long the work took. */
 const LONG_RUN_MS = 4 * 3600 * 1000;
@@ -267,7 +267,8 @@ export function Ticket({ nav, taskId, onChanged }: { nav: VaNav; taskId: string;
   const deliverables = listed.filter((f) => !hidden.includes(`file:${f.id}`));
   // Files that were there when the ticket opened do not move. One saved or uploaded since then folds in.
   if (!known.current) known.current = new Set(listed.map((f) => f.id));
-  const due = ticketDue(task, tz, first);
+  // The badge beside it already says whom a waiting ticket waits on.
+  const due = openDue(task, tz, first);
   const etaLeft = remaining(task.eta, tz);
   const promised = promisedDay(task, tz);
   const state = taskState(task.status, "va", first);

@@ -91,6 +91,28 @@ test("a VA who approves or undoes a corrected note keeps the User's wording", as
   assert.equal((await va("setVerdict", { fact_id: NOTE, verdict: "pending" })).statement, RIGHT);
 });
 
+test("an old page cannot save over a newer correction by the User", async () => {
+  await user("correctFact", { fact_id: NOTE, statement: RIGHT });
+  // The page as the VA has it open now: the first correction.
+  const page = { fact_id: NOTE, from: "edited", from_statement: RIGHT, from_follow_up_date: "2026-12-24" };
+  const newer = "Dana's budget is $960,000.";
+  await user("correctFact", { fact_id: NOTE, statement: newer });
+  const late = { status: 409, message: "Someone just changed this note. Check it again." };
+  for (const verdict of ["approved", "edited", "declined", "pending"]) await assert.rejects(va("setVerdict", { ...page, verdict, statement: "The VA's words." }), late);
+  assert.deepEqual([note().statement, note().verdict, note().verified_by], [newer, "edited", USER.id]);
+
+  // The day alone counts as a correction too.
+  await user("correctFact", { fact_id: NOTE, follow_up_date: "2026-12-28" });
+  await assert.rejects(va("setVerdict", { ...page, from_statement: newer, verdict: "approved" }), late);
+  assert.equal(note().follow_up_date, "2026-12-28");
+  await user("correctFact", { fact_id: NOTE, follow_up_date: null });
+  await assert.rejects(va("setVerdict", { ...page, from_statement: newer, from_follow_up_date: "2026-12-28", verdict: "approved" }), late);
+
+  // Once the page shows what the note says now, the decision goes through.
+  const saved = await va("setVerdict", { ...page, from_statement: newer, from_follow_up_date: null, verdict: "edited", statement: "Dana's budget is $960,000 in cash." });
+  assert.deepEqual([saved.statement, saved.verified_by], ["Dana's budget is $960,000 in cash.", VA.id]);
+});
+
 test("a note nobody corrected goes back to its first reading, and an unsure one is not approved as it is", async () => {
   await va("setVerdict", { fact_id: NOTE, verdict: "edited", statement: RIGHT });
   const undone = await va("setVerdict", { fact_id: NOTE, verdict: "pending" });
