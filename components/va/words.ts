@@ -97,17 +97,22 @@ const share = (a: string, b: string) => {
 };
 const bare = (note: string) => note.replace(/^\[(?:ADD|NEEDS?):?/i, "").replace(/\]$/, "");
 
+/** The bracketed notes a draft was written with. `all` is false when some may have been filled in before they were seen. */
+export interface FirstNotes {
+  notes: string[];
+  all: boolean;
+}
+
 /**
  * The lines under "Check before you deliver" that still stand for this text. A line goes once every bracketed note it
- * speaks of is gone from the text. `first` holds the notes of the draft as it was written, or null when they are not
- * known any more. A line that had no note of its own goes with the last one, unless it asks to confirm something.
+ * speaks of is gone from the text. A line that had no note of its own goes with the last one, unless it asks to confirm something.
  */
-export function openGaps(gaps: string[], text: string, first: string[] | null): string[] {
+export function openGaps(gaps: string[], text: string, first: FirstNotes): string[] {
   const now = notesIn(text);
   return gaps.filter((gap) => {
-    const own = (first ?? []).filter((n) => share(gap, bare(n)));
+    const own = first.notes.filter((n) => share(gap, bare(n)));
     if (own.length) return own.some((n) => now.includes(n));
-    if (first && !first.length) return true;
+    if (first.all && !first.notes.length) return true;
     return now.length > 0 || /\b(?:confirm|verify|unverified)/i.test(gap);
   });
 }

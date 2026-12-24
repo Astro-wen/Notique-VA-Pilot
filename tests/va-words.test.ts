@@ -36,11 +36,11 @@ test("a line to check goes once its gap is filled", () => {
   const draft = "Hi [ADD: listing agent's name], the dues are [ADD: monthly HOA dues].";
   const gaps = ["The listing agent's name", "Monthly dues from the HOA", "Confirm the closing date (unverified)"];
   const other = "Find [ADD: prices of the four condos]. Ask [ADD: listing agent's name].";
-  assert.deepEqual(openGaps(["The listing agent's name", "The four condos"], other.replace(/\[ADD: l[^\]]*\]/, "Pat"), notesIn(other)), ["The four condos"]);
-  const first = notesIn(draft);
+  assert.deepEqual(openGaps(["The listing agent's name", "The four condos"], other.replace(/\[ADD: l[^\]]*\]/, "Pat"), { notes: notesIn(other), all: true }), ["The four condos"]);
+  const first = { notes: notesIn(draft), all: true };
   assert.deepEqual(openGaps(gaps, draft, first), gaps);
   assert.deepEqual(openGaps(gaps, draft.replace(/\[ADD: l[^\]]*\]/, "Pat"), first), gaps.slice(1));
   assert.deepEqual(openGaps(gaps, "Hi Pat, the dues are $310.", first), gaps.slice(2));
-  assert.deepEqual(openGaps(gaps, "Hi Pat, the dues are $310.", null), gaps.slice(2));
-  assert.deepEqual(openGaps(["Roof age"], "A draft with no notes.", []), ["Roof age"]);
+  assert.deepEqual(openGaps(gaps, "Hi Pat, the dues are $310.", { notes: [], all: false }), gaps.slice(2));
+  assert.deepEqual(openGaps(["Roof age"], "A draft with no notes.", { notes: [], all: true }), ["Roof age"]);
 });

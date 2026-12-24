@@ -6,7 +6,7 @@ import type { FileRow, TaskDraft } from "@/lib/types";
 import { Button, Fold, Input, Textarea, composing, cx } from "../ui";
 import { commitHeld } from "./live";
 import { Swap, heading, rowH, useFlash } from "./ticketBits";
-import { notesIn, openGaps, openNotes } from "./words";
+import { notesIn, openGaps, openNotes, type FirstNotes } from "./words";
 
 /* What the VA typed is also kept in this browser until the server has it, so a dropped connection,
    a reload or a closed tab loses nothing. `stamp` names the written draft the edits belong to. */
@@ -32,18 +32,19 @@ function keep(taskId: string, value: { stamp: string; body: string } | null) {
 /* The bracketed notes a draft was written with, kept in this browser. Once the VA has filled one in,
    the text no longer says that it was there. */
 const notesKey = (taskId: string) => `notique.notes.${taskId}`;
-function firstNotes(taskId: string, draft: TaskDraft): string[] | null {
+/** The notes of the draft as it was written. In a browser that has not seen it then, the ones it still has. */
+function firstNotes(taskId: string, draft: TaskDraft): FirstNotes {
+  const here = notesIn(draft.body ?? "");
   try {
-    if (!draft.edited_at) {
-      const notes = notesIn(draft.body ?? "");
-      window.localStorage.setItem(notesKey(taskId), JSON.stringify({ stamp: draft.updated_at, notes }));
-      return notes;
+    if (!draft.edited_at) window.localStorage.setItem(notesKey(taskId), JSON.stringify({ stamp: draft.updated_at, notes: here }));
+    else {
+      const kept = JSON.parse(window.localStorage.getItem(notesKey(taskId)) ?? "null") as { stamp?: unknown; notes?: unknown } | null;
+      if (kept?.stamp === draft.updated_at && Array.isArray(kept.notes)) return { notes: kept.notes.filter((n): n is string => typeof n === "string"), all: true };
     }
-    const kept = JSON.parse(window.localStorage.getItem(notesKey(taskId)) ?? "null") as { stamp?: unknown; notes?: unknown } | null;
-    return kept?.stamp === draft.updated_at && Array.isArray(kept.notes) ? kept.notes.filter((n): n is string => typeof n === "string") : null;
   } catch {
-    return draft.edited_at ? null : notesIn(draft.body ?? "");
+    /* Storage is off. */
   }
+  return { notes: here, all: !draft.edited_at };
 }
 
 /** The name of the file: the first line of the draft when that is a title, else the name of the ticket. */
@@ -184,13 +185,13 @@ export function DraftPanel({ taskId, title, deliverables, next, draft, open, use
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [taskId, stamp]);
 
-  const [began, setBegan] = useState<string[] | null>(null);
+  const [began, setBegan] = useState<FirstNotes>({ notes: [], all: false });
   const editedAt = draft?.edited_at ?? null;
   useEffect(() => {
     if (!draft || draft.status !== "ready") return;
     const known = firstNotes(taskId, draft);
-    // What is known from this visit outlives a browser that keeps nothing.
-    setBegan((b) => known ?? b);
+    // What this visit saw first outlives a browser that keeps nothing.
+    setBegan((b) => (known.all || !b.all ? known : b));
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [taskId, stamp, editedAt]);
 
