@@ -632,7 +632,8 @@ export function Verify({ nav, eventId }: { nav: VaNav; eventId: string }) {
       });
       const res = await rpc<{ suggested_tasks: number; accepted: number }>("submitEvent", { event_id: eventId, checks: checksRef.current ?? undefined });
       const asked = facts.filter((f) => f.verdict === "insufficient").length;
-      leave(`Submitted. ${plural(res.accepted, "note")} verified${asked ? `, ${asked} for ${first} to confirm` : ""}.`, { message: `Sent to ${first}. ${detail.project.client_name} is up to date.`, reopen: true });
+      const verified = res.accepted ? `${plural(res.accepted, "note")} verified` : "No notes verified";
+      leave(`Submitted. ${verified}${asked ? `, ${asked} for ${first} to confirm` : ""}.`, { message: `Sent to ${first}. ${verified} for ${detail.project.client_name}.`, reopen: true });
     } catch (err) {
       say("submit", (err as Error).message);
     } finally {
@@ -852,6 +853,8 @@ export function Verify({ nav, eventId }: { nav: VaNav; eventId: string }) {
   const verified = count("approved", "edited");
   const declined = count("declined");
   const toConfirm = count("insufficient");
+  // The summary was written before these words were corrected.
+  const changed = facts.some((f) => isReworded(f) && (f.verdict === "approved" || f.verdict === "edited"));
 
   /** What a decided note says: what was decided, and by whom when it was not this VA. */
   const outcome = (f: Fact): string => {
@@ -887,7 +890,7 @@ export function Verify({ nav, eventId }: { nav: VaNav; eventId: string }) {
               </button>
               {", "}
               {SOURCE_LABEL[event.source]}
-              {event.source === "email" && event.source_name ? `, ${event.source_name.toLowerCase()}` : ""}, {dateTime(event.occurred_at, tz)}
+              {event.source === "email" && event.source_name ? `, ${event.source_name.toLowerCase()}` : ""}, {inSentence(dateTime(event.occurred_at, tz))}
               {!readOnly && detail.position.total > 0 ? `, ${detail.position.index} of ${detail.position.total} in queue` : ""}
             </div>
           </div>
@@ -1524,9 +1527,9 @@ export function Verify({ nav, eventId }: { nav: VaNav; eventId: string }) {
           <p>{verified ? `${first} will see ${plural(verified, "verified note")}.` : `${first} will see no verified notes.`}</p>
           {toConfirm ? <p>{`${plural(toConfirm, "note goes", "notes go")} to ${first} to confirm.`}</p> : null}
         </div>
-        {declined && event.summary ? (
+        {event.summary && (declined || changed) ? (
           <div className="mt-4 text-sm">
-            <p className="text-ink">Check that the summary does not mention what you declined.</p>
+            <p className="text-ink">{declined ? "Check that the summary does not mention what you declined." : "Check that the summary still matches the notes."}</p>
             <p className="mt-1.5 text-[13px] text-ink-2">{event.summary}</p>
           </div>
         ) : null}

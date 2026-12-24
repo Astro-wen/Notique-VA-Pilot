@@ -196,7 +196,7 @@ function NotReady({ group, rows, nav, reload, deletes, className }: { group: Gro
 /* ---------- The list to verify ---------- */
 
 // Conversation, received, due, notes, and the button. The two narrow widths drop what matters least.
-const ROW = "grid grid-cols-[minmax(0,1fr)_auto] items-center gap-x-4 gap-y-1 px-4 md:grid-cols-[minmax(0,1fr)_9.5rem_6.5rem_5.5rem] xl:grid-cols-[minmax(0,1fr)_5.5rem_9.5rem_6.5rem_5.5rem]";
+const ROW = "grid grid-cols-[minmax(0,1fr)_auto] items-center gap-x-4 gap-y-1 px-4 md:grid-cols-[minmax(0,1fr)_9.5rem_7.25rem_5.5rem] xl:grid-cols-[minmax(0,1fr)_5.5rem_9.5rem_7.25rem_5.5rem]";
 
 const time = (iso: string | null) => (iso ? Date.parse(iso) || 0 : Number.MAX_SAFE_INTEGER);
 
@@ -245,7 +245,7 @@ function ToVerify({ rows: unsorted, nav, tz, preparing }: { rows: QueueEvent[]; 
           <div className="col-start-1 row-start-2 md:col-start-auto md:row-start-auto">
             <DueCell iso={e.due_at} tz={tz} />
           </div>
-          <div className="hidden text-ink-2 tabular-nums md:block">{e.fact_count === 0 ? "None" : started ? `${e.resolved_count} of ${e.fact_count} decided` : e.fact_count}</div>
+          <div className="hidden whitespace-nowrap text-ink-2 tabular-nums md:block">{e.fact_count === 0 ? "None" : started ? `${e.resolved_count} of ${e.fact_count} decided` : e.fact_count}</div>
           <div className="col-start-2 row-span-2 row-start-1 text-right md:col-start-auto md:row-span-1 md:row-start-auto">
             <Button size="sm" variant={e.id === first ? "primary" : "outline"} className={e.id === first ? "border border-transparent" : undefined} onClick={() => nav.go("event", { id: e.id })}>
               {started ? "Continue" : "Verify"}
