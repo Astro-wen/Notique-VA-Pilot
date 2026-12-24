@@ -226,9 +226,9 @@ function AgentApp() {
                                   {", "}
                                   {t.eta ? (
                                     isPast(t.eta) ? (
-                                      <span className="text-warn">was expected {inSentence(dateTime(t.eta, tz))}</span>
+                                      <span className="inline-block text-warn">was expected {inSentence(dateTime(t.eta, tz))}</span>
                                     ) : (
-                                      `expected ${inSentence(dateTime(t.eta, tz))}`
+                                      <span className="inline-block">expected {inSentence(dateTime(t.eta, tz))}</span>
                                     )
                                   ) : t.status === "in_progress" ? (
                                     "in progress"

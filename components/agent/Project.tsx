@@ -633,9 +633,10 @@ export function AgentProject({ projectId, preview, onBack, openRequest, onReques
                 </SectionTitle>
                 <div className="space-y-2">
                   {group.rows.length === 0 ? <p className="rounded-xl border border-dashed border-line-strong bg-white px-4 py-5 text-center text-[13px] text-ink-3">No files yet</p> : null}
-                  {group.rows.map((f) => (
+                  {group.rows.map((f, i) => (
                     <div key={f.id}>
-                    {f.task_id && data.tasks.find((t) => t.id === f.task_id) ? <p className="mb-1 text-[13px] text-ink-2">{data.tasks.find((t) => t.id === f.task_id)?.title}</p> : null}
+                    {/* The request a file belongs to, once above the files that share it. */}
+                    {f.task_id && group.rows[i - 1]?.task_id !== f.task_id && data.tasks.find((t) => t.id === f.task_id) ? <p className="mb-1 text-[13px] text-ink-2">{data.tasks.find((t) => t.id === f.task_id)?.title}</p> : null}
                     {/* How the assistant filed it is not for the user. */}
                     <FileItem file={FILING_NOTE.test(f.note ?? "") ? { ...f, note: null } : f} canDelete={!preview && f.kind !== "deliverable" && f.uploaded_role === "agent"} onDeleted={() => reload(true)} />
                     </div>
