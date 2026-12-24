@@ -1,15 +1,16 @@
 "use client";
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { useSearchParams } from "next/navigation";
-import { ArrowLeft, Check, CircleHelp, Flag, Pencil, Plus, Quote, RotateCcw, Search, Timer, Trash2, X } from "lucide-react";
+import { ArrowLeft, Check, CircleHelp, Flag, Loader2, Pencil, Plus, Quote, RotateCcw, Search, Timer, Trash2, X } from "lucide-react";
 import { rpc } from "@/lib/client/api";
-import { SOURCE_LABEL, clock, dateTime, followUpText, inSentence, plainDate, remaining } from "@/lib/client/format";
-import { SECTIONS, SECTION_TAGS, TASK_SECTIONS, TASK_CATEGORIES, type CheckKey, type EventChecks, type EventDetail, type EventSource, type Fact, type Section, type SuggestedTask, type Verdict } from "@/lib/types";
+import { SOURCE_LABEL, clock, dateTime, followUpText, inSentence, plainDate, remaining, toLocalInput } from "@/lib/client/format";
+import { SECTIONS, SECTION_TAGS, TASK_SECTIONS, TASK_CATEGORIES, type CheckKey, type EventChecks, type EventDetail, type EventSource, type Evidence, type Fact, type Section, type SuggestedTask, type Verdict } from "@/lib/types";
 import { Badge, Button, ErrorNote, Field, IconButton, Input, Kbd, Modal, Select, Spinner, Textarea, composing, cx, isTyping, useBackGuard, useToast } from "../ui";
 import { useSession } from "../Session";
 import type { VaNav } from "./Console";
-import { commitHeld, useHeld } from "./live";
+import { commitHeld, guardLeaving, useHeld } from "./live";
 import { conversationHandled } from "./Queue";
+import { promisedIn, proofOf, titleFrom } from "./words";
 
 const CHECKS: { key: CheckKey; label: string }[] = [
   { key: "consent", label: "Everyone agreed to be recorded" },
@@ -43,9 +44,6 @@ function Key({ children }: { children: string }) {
   );
 }
 
-/** The notes one press of the bulk button approves: undecided, prepared from the transcript, and clear. */
-const isConfident = (f: Fact) => f.verdict === "pending" && f.origin === "ai" && f.confidence !== null && f.confidence >= 0.8;
-
 /** The wording may be wrong, so it is fixed before it is approved. */
 const isUnsure = (f: Fact) => f.origin === "ai" && f.confidence !== null && f.confidence < 0.6;
 
@@ -57,6 +55,12 @@ const isCorrectedBy = (f: Fact, userId: string) => f.verified_by === userId && (
 
 /** The User promised something and the note names no day for it, so its ticket would have none either. */
 const lacksDay = (f: Fact) => f.section === "next_steps" && f.tag === "User" && !f.follow_up_date && !f.follow_up_condition && ["pending", "approved", "edited"].includes(f.verdict);
+
+/** The notes one press of the bulk button approves: undecided, prepared from the transcript, and clear. A promise with no day is no part of it, or nobody would set the day. */
+const isConfident = (f: Fact) => f.verdict === "pending" && f.origin === "ai" && f.confidence !== null && f.confidence >= 0.8 && !lacksDay(f);
+
+/** The User promised or asked for something by a day, and no ticket comes from it. What a client promised is not the VA's work. */
+const lacksTicket = (f: Fact, userFirst: string) => f.section === "next_steps" && !!f.follow_up_date && !f.suggested_task && (f.tag === "User" || (!!f.subject && firstName(f.subject) === userFirst)) && ["pending", "approved", "edited"].includes(f.verdict);
 
 /** What a decision was made on: the server refuses it when the User has corrected the note since. */
 interface Seen {
@@ -94,6 +98,29 @@ function toDraft(f: Fact): Draft {
     withTask: !!f.suggested_task,
     task: f.suggested_task ?? { title: "", description: "", category: "Research", est_minutes: null },
   };
+}
+
+/** One quote under a note: the sentence or two that carry the note, with the rest of a long one a press away. */
+function QuoteLine({ ev, note, speaker, onJump }: { ev: Evidence; note: string; speaker: string; onJump: () => void }) {
+  const [whole, setWhole] = useState(false);
+  const proof = useMemo(() => proofOf(ev.quote, note), [ev.quote, note]);
+  return (
+    <div className="rounded-lg bg-page text-[13px] text-ink-2">
+      <button onClick={onJump} className="flex w-full gap-2 rounded-lg px-2.5 py-2 text-left hover:bg-accent-soft" title="Show in transcript">
+        <Quote className="mt-0.5 h-3.5 w-3.5 shrink-0 text-ink-3" />
+        <span className="min-w-0">
+          <span className="font-medium text-ink">{speaker}</span>
+          {ev.start_ms !== null ? <span className="ml-1.5 font-mono text-xs text-ink-3">{clock(ev.start_ms)}</span> : null}
+          <span className="block">{whole || !proof ? ev.quote : proof}</span>
+        </span>
+      </button>
+      {proof ? (
+        <button className="mb-1.5 ml-[1.875rem] rounded font-medium text-accent hover:underline pointer-coarse:min-h-11" aria-expanded={whole} onClick={() => setWhole((w) => !w)}>
+          {whole ? "Show less" : "Show all"}
+        </button>
+      ) : null}
+    </div>
+  );
 }
 
 const OPEN_LABEL: Record<string, string> = { questions: "Open question", risks: "Risk", next_steps: "Promise" };
@@ -186,6 +213,8 @@ export function Verify({ nav, eventId }: { nav: VaNav; eventId: string }) {
   // The edit form opens on the wording. Section, follow up and ticket wait behind one button.
   const [more, setMore] = useState(false);
   const moreByHand = useRef(false);
+  // The edit form was opened to add a ticket, so the hand goes to its title.
+  const toTicket = useRef(false);
   // A note that was just added, to bring into view once it is on the page.
   const reveal = useRef<string | null>(null);
   // What the User corrected a note to, by note. The server never goes back past these words, so neither does the screen.
@@ -235,6 +264,8 @@ export function Verify({ nav, eventId }: { nav: VaNav; eventId: string }) {
   const transcriptRef = useRef<HTMLDivElement>(null);
   const jumpedAt = useRef(0);
 
+  const quiet = !editId && summaryDraft === null && !adding && !day?.value;
+
   /** Something is being typed and the VA tried to leave or submit: the open form says so itself. */
   function openEdit() {
     const form = document.querySelector<HTMLElement>("[data-editing]") ?? document.querySelector<HTMLElement>("[data-day]");
@@ -243,6 +274,16 @@ export function Verify({ nav, eventId }: { nav: VaNav; eventId: string }) {
     form.scrollIntoView({ block: "nearest" });
     form.querySelector<HTMLElement>("textarea, input")?.focus();
   }
+
+  // The header around this page asks before it leads away.
+  const askOpen = useRef<() => boolean>(() => false);
+  useEffect(() => {
+    askOpen.current = () => {
+      if (!quiet) openEdit();
+      return !quiet;
+    };
+  });
+  useEffect(() => guardLeaving(() => askOpen.current()), []);
 
   const load = useCallback(async () => {
     try {
@@ -272,7 +313,6 @@ export function Verify({ nav, eventId }: { nav: VaNav; eventId: string }) {
   }, [load]);
 
   // Coming back to this tab shows what changed elsewhere (another window, a submit), unless an edit is open.
-  const quiet = !editId && summaryDraft === null && !adding && !day?.value;
   const quietRef = useRef(quiet);
   useEffect(() => {
     quietRef.current = quiet;
@@ -293,6 +333,17 @@ export function Verify({ nav, eventId }: { nav: VaNav; eventId: string }) {
   }, [loadedId]);
 
   const event = detail?.event;
+  // Still being prepared: look again every few seconds until the notes are there.
+  const preparing = event?.status === "processing" || event?.status === "extracting";
+  const { refreshCounts } = nav;
+  useEffect(() => {
+    if (!preparing) return;
+    const id = window.setInterval(() => document.visibilityState === "visible" && void load(), 4000);
+    return () => {
+      window.clearInterval(id);
+      refreshCounts();
+    };
+  }, [preparing, load, refreshCounts]);
   const readOnly = !event || !["ready", "in_review"].includes(event.status);
   // Submitted from another window: close any open edit so nothing looks editable that is not.
   useEffect(() => {
@@ -350,6 +401,9 @@ export function Verify({ nav, eventId }: { nav: VaNav; eventId: string }) {
     // On a small laptop it can be taller than the list. Then the wording is on top, and the buttons stay at the edge.
     const tall = !!card && card.offsetHeight > (card.closest<HTMLElement>("[data-notes]")?.clientHeight ?? 0) - 24;
     card?.scrollIntoView({ block: tall ? "start" : "nearest", behavior: calm() ? "auto" : "smooth" });
+    if (!toTicket.current) return;
+    toTicket.current = false;
+    card?.querySelector<HTMLInputElement>("[data-ticket-title]")?.focus();
   }, [editId]);
 
   // The rest of the edit form was asked for: the hand moves into it, and Save stays in view.
@@ -498,6 +552,14 @@ export function Verify({ nav, eventId }: { nav: VaNav; eventId: string }) {
     // What the note already carries is shown. The rest opens on demand.
     setMore(!!fact.follow_up_date || !!fact.follow_up_condition || (!!fact.suggested_task && TASK_SECTIONS.includes(fact.section)));
     say(fact.id, null);
+  }
+
+  /** Opens the note with a ticket already filled in from its words. */
+  function addTicket(fact: Fact) {
+    startEdit(fact);
+    toTicket.current = true;
+    setMore(true);
+    setDraft({ ...toDraft(fact), withTask: true, task: { title: titleFrom(fact.statement, first), description: fact.statement, category: "Research", est_minutes: null } });
   }
 
   function cancelEdit() {
@@ -961,7 +1023,13 @@ export function Verify({ nav, eventId }: { nav: VaNav; eventId: string }) {
           <div className="min-w-[60%] flex-1 sm:min-w-0">
             <h1 className="truncate text-base font-semibold">{event.title}</h1>
             <div className="truncate text-xs tabular-nums text-ink-3">
-              <button className="text-accent hover:underline" onClick={() => nav.go("project", { id: detail.project.id, tab: "profile" })}>
+              <button
+                className="text-accent hover:underline"
+                onClick={() => {
+                  if (!quiet) return openEdit();
+                  nav.go("project", { id: detail.project.id, tab: "profile" });
+                }}
+              >
                 {detail.project.client_name}
               </button>
               {", "}
@@ -1013,9 +1081,10 @@ export function Verify({ nav, eventId }: { nav: VaNav; eventId: string }) {
           </div>
         ) : event.status === "failed" ? (
           <ErrorNote className="mt-3" message="This could not be prepared. Try again from the queue." />
-        ) : event.status === "processing" || event.status === "extracting" ? (
-          <p role="status" className="mt-3 text-[13px] text-ink-2">
-            This conversation is still being prepared.
+        ) : preparing ? (
+          <p role="status" className="mt-3 flex items-center gap-2 text-[13px] text-ink-2">
+            <Loader2 className="h-4 w-4 animate-spin text-ink-3" aria-hidden />
+            Being prepared. The notes show here when they are ready.
           </p>
         ) : (
           <div data-tour="checks" id="verify-checks" className={cx("-mx-2 mt-2 rounded-lg px-2 py-1", nudge && !checksDone && "flash ring-2 ring-warn")}>
@@ -1090,7 +1159,7 @@ export function Verify({ nav, eventId }: { nav: VaNav; eventId: string }) {
             {detail.audioUrl ? <audio ref={audioRef} controls preload="metadata" src={detail.audioUrl} className="h-9 w-full" /> : null}
           </div>
           <div ref={transcriptRef} data-tour="transcript" className="min-h-0 flex-1 overflow-y-auto px-2 py-2">
-            {detail.lines.length === 0 ? <p className="p-4 text-[13px] text-ink-3">This conversation has no transcript.</p> : null}
+            {detail.lines.length === 0 && !preparing ? <p className="p-4 text-[13px] text-ink-3">This conversation has no transcript.</p> : null}
             {detail.lines.map((l) => {
               const isSelected = selected.includes(l.id);
               const dim = needle && !l.text.toLowerCase().includes(needle);
@@ -1210,7 +1279,7 @@ export function Verify({ nav, eventId }: { nav: VaNav; eventId: string }) {
         {/* Notes */}
         <section aria-label="Notes" className="flex min-h-0 flex-col">
           <div data-notes className="min-h-0 flex-1 overflow-y-auto px-4 py-3">
-            <div className="mb-4 rounded-lg bg-white px-3 py-2 ring-1 ring-line">
+            <div className={cx("mb-4 rounded-lg bg-white px-3 py-2 ring-1 ring-line", preparing && "hidden")}>
               <div className="flex min-h-8 items-center justify-between gap-2">
                 <h2 className="text-[13px] font-semibold text-ink">Summary</h2>
                 {!readOnly && summaryDraft === null ? (
@@ -1250,7 +1319,7 @@ export function Verify({ nav, eventId }: { nav: VaNav; eventId: string }) {
                 <p className={cx("pb-1 text-[13px]", event.summary ? "text-ink-2" : "text-ink-3")}>{event.summary || "No summary yet."}</p>
               )}
             </div>
-            {facts.length === 0 ? (
+            {facts.length === 0 && !preparing && event.status !== "failed" ? (
               <div className="rounded-xl border border-dashed border-line-strong bg-white p-6 text-center">
                 <div className="font-semibold">No notes from this conversation</div>
               </div>
@@ -1286,14 +1355,7 @@ export function Verify({ nav, eventId }: { nav: VaNav; eventId: string }) {
                       const quotes = f.evidence.length ? (
                         <div className="space-y-1.5">
                           {f.evidence.map((ev) => (
-                            <button key={ev.line_id} onClick={() => jump(ev.line_id, ev.start_ms)} className="flex w-full gap-2 rounded-lg bg-page px-2.5 py-2 text-left text-[13px] text-ink-2 hover:bg-accent-soft" title="Show in transcript">
-                              <Quote className="mt-0.5 h-3.5 w-3.5 shrink-0 text-ink-3" />
-                              <span>
-                                <span className="font-medium text-ink">{nameOf(ev.speaker)}</span>
-                                {ev.start_ms !== null ? <span className="ml-1.5 font-mono text-xs text-ink-3">{clock(ev.start_ms)}</span> : null}
-                                <span className="block">{ev.quote.length > 260 ? `${ev.quote.slice(0, 260)}...` : ev.quote}</span>
-                              </span>
-                            </button>
+                            <QuoteLine key={ev.line_id} ev={ev} note={f.statement} speaker={nameOf(ev.speaker)} onJump={() => jump(ev.line_id, ev.start_ms)} />
                           ))}
                         </div>
                       ) : null;
@@ -1382,6 +1444,7 @@ export function Verify({ nav, eventId }: { nav: VaNav; eventId: string }) {
                                       {draft.withTask ? (
                                         <>
                                           <Input
+                                            data-ticket-title
                                             aria-label="Ticket title"
                                             placeholder="Compare HOA fees for the three shortlisted condos"
                                             value={draft.task.title}
@@ -1475,7 +1538,7 @@ export function Verify({ nav, eventId }: { nav: VaNav; eventId: string }) {
                                 ) : (
                                   <p className="mt-1.5 text-[13px] text-warn">
                                     No day yet
-                                    <button className="ml-2 font-medium text-accent hover:underline pointer-coarse:min-h-11" onClick={() => setDay({ id: f.id, value: "" })}>
+                                    <button className="ml-2 font-medium text-accent hover:underline pointer-coarse:min-h-11" onClick={() => setDay({ id: f.id, value: promisedIn(f.statement, toLocalInput(event.occurred_at, tz).slice(0, 10)) ?? "" })}>
                                       Set the day
                                     </button>
                                   </p>
@@ -1485,6 +1548,13 @@ export function Verify({ nav, eventId }: { nav: VaNav; eventId: string }) {
                               {canTask && f.suggested_task && f.verdict !== "declined" ? (
                                 <p className="mt-2 text-[13px] text-ink-2">
                                   <span className="font-medium text-ink">Ticket:</span> {f.suggested_task.title}
+                                </p>
+                              ) : !readOnly && lacksTicket(f, first) ? (
+                                <p className="mt-2 text-[13px] text-ink-3">
+                                  No ticket
+                                  <button className="ml-2 font-medium text-accent hover:underline pointer-coarse:min-h-11" onClick={() => addTicket(f)}>
+                                    Add ticket
+                                  </button>
                                 </p>
                               ) : null}
 

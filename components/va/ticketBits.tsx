@@ -81,9 +81,12 @@ const ymd = (tz: string) => {
   }
 };
 
-/** The day the User promised the client, for a ticket with no ETA yet. `late` is how long ago that day was, in words. */
-export function promisedDay(task: Task, tz: string): { group: "overdue" | "today" | "later"; day: string; late: string | null } | null {
-  if (task.eta || !task.promised) return null;
+/** The day the User promised the client, for a ticket with no ETA yet. */
+export const promisedDay = (task: Task, tz: string) => (task.eta ? null : promisedFor(task, tz));
+
+/** The same whether or not there is an ETA. `late` is how long ago that day was, in words. */
+export function promisedFor(task: Task, tz: string): { group: "overdue" | "today" | "later"; day: string; late: string | null } | null {
+  if (!task.promised) return null;
   const at = Date.parse(task.promised);
   const today = Date.parse(ymd(tz));
   const sameYear = task.promised.slice(0, 4) === ymd(tz).slice(0, 4);

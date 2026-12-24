@@ -13,6 +13,7 @@ import { HowItWorks } from "../HowItWorks";
 import { Card, Empty, Logo, PageHeader, Select, cx } from "../ui";
 import { Queue, Sources } from "./Queue";
 import { Verify } from "./Verify";
+import { mustStay } from "./live";
 import { ProjectList, ProjectView } from "./Projects";
 import { TasksView } from "./Tasks";
 import { Qc } from "./Qc";
@@ -113,6 +114,7 @@ export function Console() {
   }
 
   function chooseAgent(id: string) {
+    if (mustStay()) return;
     serve(id);
     refresh();
     go(view === "event" ? "queue" : view === "project" || view === "preview" ? "projects" : view, { agent: id });
@@ -152,7 +154,7 @@ export function Console() {
     <div className="flex min-h-screen flex-col">
       <Coach name="va" steps={vaHelp(me, agent?.name ?? null, view)} about={agentId} ready={!!agent} primary />
       <header className="sticky top-0 z-30 flex h-14 items-center gap-3 border-b border-line bg-white px-4">
-        <Link href="/va" aria-label="Today">
+        <Link href="/va" aria-label="Today" onClick={(e) => mustStay() && e.preventDefault()}>
           <Logo />
         </Link>
         <span className="hidden rounded-md bg-page px-2 py-0.5 text-xs font-medium text-ink-2 sm:inline">VA Console</span>
