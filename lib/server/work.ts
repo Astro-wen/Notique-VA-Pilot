@@ -100,6 +100,9 @@ export interface Changed {
   day_from?: string;
 }
 
+/** What the log keeps of a correction. */
+export const kept = (d: Changed): Changed => ({ statement: d.statement, ...("due" in d ? { due: d.due } : {}), ...(d.day_from ? { day_from: d.day_from } : {}) });
+
 /** "Carol changed the day from Friday, December 25 to Wednesday, December 30." */
 export const dayChanged = (name: string | null | undefined, from: string, to: string) => `${firstOf(name) || "User"} changed the day from ${longDay(from)} to ${longDay(to)}.`;
 
@@ -133,12 +136,18 @@ export function corrected(note: { statement: string; follow_up_date: string | nu
 /** What the thread and the first line of a ticket say when the VA sets its day. */
 export const daySet = (name: string, day: string) => `${firstOf(name) || "Your assistant"} set the day to ${longDay(day)}.`;
 
-/** True for a first line that tells a change of the day and nothing else. */
-export const isDayLine = (line: string | null) => !!line && DAY_LINE.test(line);
+/** Any way a sentence names a day. Only to leave a sentence out, never to read a day from it. */
+const MONTHS = "Jan(?:uary)?|Feb(?:ruary)?|Mar(?:ch)?|Apr(?:il)?|May|June?|July?|Aug(?:ust)?|Sept?(?:ember)?|Oct(?:ober)?|Nov(?:ember)?|Dec(?:ember)?";
+const ANY_DAY = new RegExp(`\\b(?:(?:${MONTHS})\\.?\\s+\\d{1,2}(?:st|nd|rd|th)?|\\d{1,2}/\\d{1,2}|the\\s+\\d{1,2}(?:st|nd|rd|th)|today|tonight|tomorrow|(?:mon|tues|wednes|thurs|fri|satur|sun)day)\\b`, "i");
 
-/** The first line of a ticket once its note has no day any more: a line about a day goes, and so does a due day behind another line. */
+/**
+ * The first line of a ticket once its day is taken away: a line about a day goes, and so does one about a later
+ * conversation whose sentence names a day. Behind any other line only the due day goes.
+ */
 export function lineWithoutDay(line: string | null): string | null {
-  return !line || DAY_LINE.test(line) ? null : line.replace(/ (?:Due [A-Z][a-z]+, [A-Z][a-z]+ \d{1,2}|No due date)\.$/, "");
+  if (!line || DAY_LINE.test(line)) return null;
+  const bare = line.replace(/ (?:Due [A-Z][a-z]+, [A-Z][a-z]+ \d{1,2}|No due date)\.$/, "");
+  return bare.startsWith('After "') && ANY_DAY.test(bare.slice(bare.indexOf('": '))) ? null : bare;
 }
 
 /** The first line of a ticket when it is a correction, or null. */
