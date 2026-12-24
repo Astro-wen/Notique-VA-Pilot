@@ -2,27 +2,32 @@
 import { Suspense, useState, useEffect } from "react";
 import Link from "next/link";
 import { useRouter, useSearchParams } from "next/navigation";
-import { FolderKanban, Plus } from "lucide-react";
+import { ChevronRight, FolderKanban, Plus } from "lucide-react";
 import { rpc } from "@/lib/client/api";
-import { ago, dateTime, isPast } from "@/lib/client/format";
+import { dateOnly, dateTime, isPast } from "@/lib/client/format";
 import type { Project, ProjectListItem } from "@/lib/types";
 import { AddEventDialog } from "@/components/AddEventDialog";
 import { Authed, useSession } from "@/components/Session";
 import { UserMenu } from "@/components/UserMenu";
+import { inSentence } from "@/components/agent/Latest";
 import { AgentProject } from "@/components/agent/Project";
 import { TaskFormDialog } from "@/components/agent/TaskCard";
 import { Coach, TOURS } from "@/components/Coach";
-import { Badge, Button, Card, Empty, ErrorNote, Field, Input, Logo, Modal, Select, Spinner, useLoad, useToast } from "@/components/ui";
+import { Button, Card, Empty, ErrorNote, Field, Input, Logo, Modal, Select, Spinner, composing, useLoad, useToast } from "@/components/ui";
 
 function NewProject({ open, onClose, onSaved }: { open: boolean; onClose: () => void; onSaved: (p: Project) => void }) {
-  const toast = useToast();
   const [name, setName] = useState("");
   const [deal, setDeal] = useState("buyer");
   const [area, setArea] = useState("");
   const [busy, setBusy] = useState(false);
+  // Said next to the field it is about, and next to the button when the save itself failed.
+  const [missing, setMissing] = useState(false);
+  const [failed, setFailed] = useState<string | null>(null);
   async function save() {
-    if (!name.trim()) return toast("Enter the client name.", { tone: "error" });
+    if (busy) return;
+    if (!name.trim()) return setMissing(true);
     setBusy(true);
+    setFailed(null);
     try {
       const p = await rpc<Project>("createProject", { client_name: name, deal_type: deal, area });
       setName("");
@@ -30,11 +35,16 @@ function NewProject({ open, onClose, onSaved }: { open: boolean; onClose: () => 
       onSaved(p);
       onClose();
     } catch (err) {
-      toast((err as Error).message, { tone: "error" });
+      setFailed((err as Error).message);
     } finally {
       setBusy(false);
     }
   }
+  const onEnter = (e: React.KeyboardEvent<HTMLInputElement>) => {
+    if (e.key !== "Enter" || composing(e)) return;
+    e.preventDefault();
+    void save();
+  };
   return (
     <Modal
       open={open}
@@ -50,8 +60,18 @@ function NewProject({ open, onClose, onSaved }: { open: boolean; onClose: () => 
       }
     >
       <div className="space-y-4">
-        <Field label="Client name" hint="One project per client or household.">
-          <Input value={name} onChange={(e) => setName(e.target.value)} placeholder="Michael and Jenny Chen" maxLength={80} />
+        <Field label="Client name" error={missing ? "Enter the client name." : null}>
+          <Input
+            value={name}
+            onChange={(e) => {
+              setName(e.target.value);
+              setMissing(false);
+            }}
+            onKeyDown={onEnter}
+            placeholder="Michael and Jenny Chen"
+            maxLength={80}
+            aria-invalid={missing ? true : undefined}
+          />
         </Field>
         <div className="grid grid-cols-2 gap-3">
           <Field label="Deal type">
@@ -62,13 +82,32 @@ function NewProject({ open, onClose, onSaved }: { open: boolean; onClose: () => 
             </Select>
           </Field>
           <Field label="Area">
-            <Input value={area} onChange={(e) => setArea(e.target.value)} placeholder="Irvine" />
+            <Input value={area} onChange={(e) => setArea(e.target.value)} onKeyDown={onEnter} placeholder="Irvine" />
           </Field>
         </div>
+        {failed ? <ErrorNote message={failed} /> : null}
       </div>
     </Modal>
   );
 }
+
+/** "4 days ago", the way it is said. */
+function agoWords(iso: string): string {
+  const mins = Math.round((Date.now() - new Date(iso).getTime()) / 60000);
+  const some = (n: number, unit: string) => `${n} ${unit}${n === 1 ? "" : "s"} ago`;
+  if (mins < 1) return "just now";
+  if (mins < 60) return some(mins, "minute");
+  if (mins < 60 * 24) return some(Math.floor(mins / 60), "hour");
+  const days = Math.floor(mins / (60 * 24));
+  return days === 1 ? "yesterday" : days < 30 ? some(days, "day") : dateOnly(iso);
+}
+
+const count = (n: number, one: string, many: string) => (n === 1 ? `1 ${one}` : `${n} ${many}`);
+
+/** Requests shown before "Show all". */
+const WITH_SHOWN = 3;
+
+const row = "btn flex w-full items-center gap-3 px-4 py-3 text-left hover:bg-page";
 
 function AgentApp() {
   const router = useRouter();
@@ -85,6 +124,15 @@ function AgentApp() {
   const [create, setCreate] = useState(false);
   const [add, setAdd] = useState(false);
   const [task, setTask] = useState(false);
+  const [allWith, setAllWith] = useState(false);
+
+  const tz = me?.profile.timezone;
+  const va = me?.assistant?.split(" ")[0] ?? null;
+  const who = va ?? "Your assistant";
+  const whom = va ?? "your assistant";
+  const waiting = (data ?? []).filter((p) => p.to_confirm || p.needs_answer || p.to_review || p.suggested);
+  const withVa = (data ?? []).flatMap((p) => (p.with_assistant ?? []).map((t) => ({ ...t, project_id: p.id, client: p.client_name }))).sort((a, b) => (a.eta ?? "9999").localeCompare(b.eta ?? "9999"));
+  const withShown = allWith || withVa.length <= WITH_SHOWN + 1 ? withVa : withVa.slice(0, WITH_SHOWN);
 
   return (
     <div className="min-h-screen">
@@ -111,114 +159,147 @@ function AgentApp() {
           />
         ) : (
           <>
-            <div className="flex flex-wrap items-end justify-between gap-3">
-              <div>
-                <h1 className="text-xl font-semibold">All Projects</h1>
-                <p className="mt-0.5 text-[13px] text-ink-3">
-                  Hi {me?.profile.name.split(" ")[0]}.{" "}
-                  {me?.assistant
-                    ? `${me.assistant.split(" ")[0]} is your assistant, a real person who checks your client conversations and does your follow-up work.`
-                    : "An assistant will be assigned to you shortly."}
-                </p>
-              </div>
-              <div className="flex flex-wrap gap-2">
-                <Button onClick={() => setCreate(true)}>New project</Button>
-                {data && data.length > 0 ? (
-                  <Button data-tour="new-task" onClick={() => setTask(true)}>
-                    Submit a request
-                  </Button>
-                ) : null}
-                <Button data-tour="add-conversation" variant="primary" icon={<Plus className="h-4 w-4" />} onClick={() => setAdd(true)}>
-                  Add conversation
-                </Button>
-              </div>
-            </div>
-            {error && !data ? <ErrorNote className="mt-4" message={error} onRetry={() => reload()} /> : null}
+            {error && !data ? <ErrorNote message={error} onRetry={() => reload()} /> : null}
             {loading && !data ? <Spinner /> : null}
-            {data && data.some((p) => p.to_confirm || p.needs_answer || p.to_review || p.suggested) ? (
-              // One place that answers "what is waiting on me", across every client.
-              <Card className="mt-5 p-3.5" data-tour="home-waiting">
-                <div className="text-xs font-semibold uppercase tracking-wide text-ink-3">Waiting on you</div>
-                <ul className="mt-1.5 divide-y divide-line">
-                  {data
-                    .filter((p) => p.to_confirm || p.needs_answer || p.to_review || p.suggested)
-                    .map((p) => (
-                      <li key={p.id}>
-                        <button className="flex w-full items-center gap-3 py-2.5 text-left" onClick={() => router.push(`/agent?project=${p.id}`)}>
-                          <span className="min-w-0 flex-1">
-                            <span className="block truncate text-sm font-medium">{p.client_name}</span>
-                            <span className="block text-[13px] text-ink-2">
-                              {[
-                                p.to_confirm ? `${p.to_confirm === 1 ? "1 item" : `${p.to_confirm} items`} to confirm` : "",
-                                p.needs_answer ? `${p.needs_answer === 1 ? "a question" : `${p.needs_answer} questions`} from ${me?.assistant?.split(" ")[0] ?? "your assistant"}` : "",
-                                p.to_review ? `${p.to_review} ${p.to_review === 1 ? "delivery" : "deliveries"} to review` : "",
-                                p.suggested ? `${p.suggested} suggested follow-up${p.suggested === 1 ? "" : "s"} to send or skip` : "",
-                              ]
-                                .filter(Boolean)
-                                .join(", ")}
-                            </span>
-                          </span>
-                          <span className="text-[13px] font-medium text-accent">Open</span>
-                        </button>
-                      </li>
-                    ))}
-                </ul>
-              </Card>
-            ) : null}
-            {data && data.some((p) => p.with_assistant?.length) ? (
-              // Everything the assistant is working on, across clients, with when to expect it.
-              <Card className="mt-4 p-3.5" data-tour="home-with">
-                <div className="text-xs font-semibold uppercase tracking-wide text-ink-3">With {me?.assistant?.split(" ")[0] ?? "your assistant"}</div>
-                <ul className="mt-1.5 divide-y divide-line">
-                  {data
-                    .flatMap((p) => (p.with_assistant ?? []).map((t) => ({ ...t, project_id: p.id, client: p.client_name })))
-                    .sort((a, b) => (a.eta ?? "9999").localeCompare(b.eta ?? "9999"))
-                    .map((t) => (
-                      <li key={t.id}>
-                        <button className="flex w-full items-center gap-3 py-2.5 text-left" onClick={() => router.push(`/agent?project=${t.project_id}&request=${t.id}`)}>
-                          <span className="min-w-0 flex-1">
-                            <span className="block truncate text-sm font-medium">{t.title}</span>
-                            <span className="block truncate text-[13px] text-ink-2">
-                              {t.client}, {t.eta ? (isPast(t.eta) ? `was expected ${dateTime(t.eta, me?.profile.timezone)}` : `expected ${dateTime(t.eta, me?.profile.timezone)}`) : t.sent_at ? `sent ${dateTime(t.sent_at, me?.profile.timezone)}, not started yet` : "not started yet"}
-                            </span>
-                          </span>
-                        </button>
-                      </li>
-                    ))}
-                </ul>
-              </Card>
-            ) : null}
             {data && data.length === 0 ? (
-              <Card className="mt-5">
+              <Card>
                 <Empty
                   icon={<FolderKanban className="h-5 w-5" />}
                   title="Start with your first client"
-                  body="Upload a recording, transcript, or text thread. Your assistant verifies the facts and suggests follow-up work by 9:00 AM the next business day."
+                  body={va ? "Add a recording, a transcript or a text thread." : "Add a recording, a transcript or a text thread. An assistant will be assigned to you shortly."}
                   action={
-                    <Button variant="primary" onClick={() => setAdd(true)}>
-                      Add conversation
-                    </Button>
+                    <div className="flex flex-wrap justify-center gap-2">
+                      <Button data-tour="add-conversation" variant="primary" icon={<Plus className="h-4 w-4" />} onClick={() => setAdd(true)}>
+                        Add conversation
+                      </Button>
+                      <Button onClick={() => setCreate(true)}>New project</Button>
+                    </div>
                   }
                 />
               </Card>
             ) : null}
-            <div className="mt-5 space-y-2" data-tour={data && data.length ? "project-list" : undefined}>
-              {(data ?? []).map((p) => (
-                <button key={p.id} onClick={() => router.push(`/agent?project=${p.id}`)} className="flex w-full flex-wrap items-center gap-x-3 gap-y-2 rounded-xl border border-line bg-white p-4 text-left hover:border-line-strong">
-                  <span className="min-w-[55%] flex-1">
-                    <span className="block truncate font-semibold">{p.client_name}</span>
-                    <span className="block truncate text-xs text-ink-3">{p.last_activity ? `Last conversation ${ago(p.last_activity).toLowerCase()}` : "No conversations yet"}</span>
-                  </span>
-                  {p.to_confirm ? <Badge tone="warn">{p.to_confirm} to confirm</Badge> : null}
-                  {p.needs_answer ? <Badge tone="warn">{p.needs_answer === 1 ? "A question for you" : `${p.needs_answer} questions for you`}</Badge> : null}
-                  {p.to_review ? <Badge tone="ok">{p.to_review} ready to review</Badge> : null}
-                  {p.suggested ? <Badge tone="accent">{p.suggested} {p.suggested === 1 ? "suggestion" : "suggestions"}</Badge> : null}
-                  {p.failed_events ? <Badge tone="bad">Could not read {p.failed_events === 1 ? "an upload" : `${p.failed_events} uploads`}</Badge> : null}
-                  {p.pending_events ? <Badge tone={isPast(p.verify_due) ? "warn" : "neutral"}>{isPast(p.verify_due) ? "Check running late" : `Being checked${p.verify_due ? `, by ${dateTime(p.verify_due, me?.profile.timezone)}` : ""}`}</Badge> : null}
-                  {p.in_progress ? <Badge>{p.in_progress} with {me?.assistant?.split(" ")[0] ?? "your assistant"}</Badge> : null}
-                </button>
-              ))}
-            </div>
+            {data && data.length ? (
+              <>
+                {/* The page is about one thing: what waits on the user, and for which client. */}
+                <div className="flex flex-wrap items-center justify-between gap-x-3 gap-y-2">
+                  <h1 className="text-xl font-semibold">{waiting.length ? "Waiting on you" : "Nothing is waiting on you"}</h1>
+                  <Button data-tour="add-conversation" size="sm" icon={<Plus className="h-3.5 w-3.5" />} onClick={() => setAdd(true)}>
+                    Add conversation
+                  </Button>
+                </div>
+                {waiting.length ? (
+                  <Card className="mt-3 overflow-hidden" data-tour="home-waiting">
+                    <ul className="divide-y divide-line">
+                      {waiting.map((p) => (
+                        <li key={p.id}>
+                          <button className={row} onClick={() => router.push(`/agent?project=${p.id}`)}>
+                            <span className="min-w-0 flex-1">
+                              <span className="block truncate text-[15px] font-semibold">{p.client_name}</span>
+                              {[
+                                p.needs_answer ? `${who} has ${p.needs_answer === 1 ? "a question" : `${p.needs_answer} questions`}` : "",
+                                p.to_confirm ? `${count(p.to_confirm, "item", "items")} to confirm` : "",
+                                p.to_review ? `${count(p.to_review, "finished request", "finished requests")} to review` : "",
+                                p.suggested ? count(p.suggested, "suggested follow-up", "suggested follow-ups") : "",
+                              ]
+                                .filter(Boolean)
+                                .map((line) => (
+                                  <span key={line} className="mt-0.5 block text-sm tabular-nums text-ink-2">
+                                    {line}
+                                  </span>
+                                ))}
+                            </span>
+                            <ChevronRight className="h-4 w-4 shrink-0 text-ink-3" aria-hidden />
+                          </button>
+                        </li>
+                      ))}
+                    </ul>
+                  </Card>
+                ) : null}
+
+                {/* Everything the assistant has, across clients, soonest first. */}
+                <section className="mt-7" data-tour="home-with">
+                  <div className="flex items-center justify-between gap-3">
+                    <h2 className="text-[15px] font-semibold">With {whom}</h2>
+                    <Button data-tour="new-task" size="sm" onClick={() => setTask(true)}>
+                      Submit a request
+                    </Button>
+                  </div>
+                  {!va ? <p className="mt-1 text-[13px] text-ink-2">An assistant will be assigned to you shortly.</p> : null}
+                  {withVa.length ? (
+                    <Card className="mt-2 overflow-hidden">
+                      <ul className="divide-y divide-line">
+                        {withShown.map((t) => (
+                          <li key={t.id}>
+                            <button className={row} onClick={() => router.push(`/agent?project=${t.project_id}&request=${t.id}`)}>
+                              <span className="min-w-0 flex-1">
+                                <span className="block text-sm font-medium">{t.title}</span>
+                                <span className="mt-0.5 block text-[13px] tabular-nums text-ink-2">
+                                  {t.client}
+                                  {", "}
+                                  {t.eta ? (
+                                    isPast(t.eta) ? (
+                                      <span className="text-warn">was expected {inSentence(dateTime(t.eta, tz))}</span>
+                                    ) : (
+                                      `expected ${inSentence(dateTime(t.eta, tz))}`
+                                    )
+                                  ) : (
+                                    "not started yet"
+                                  )}
+                                </span>
+                              </span>
+                              <ChevronRight className="h-4 w-4 shrink-0 text-ink-3" aria-hidden />
+                            </button>
+                          </li>
+                        ))}
+                      </ul>
+                      {withShown.length < withVa.length ? (
+                        <div className="border-t border-line px-4 py-1.5">
+                          <Button variant="link" size="sm" onClick={() => setAllWith(true)}>
+                            Show all {withVa.length}
+                          </Button>
+                        </div>
+                      ) : null}
+                    </Card>
+                  ) : va ? (
+                    <p className="mt-1 text-[13px] text-ink-3">Nothing right now.</p>
+                  ) : null}
+                </section>
+
+                <section className="mt-7">
+                  <div className="flex items-center justify-between gap-3">
+                    <h2 className="text-[15px] font-semibold">All Projects</h2>
+                    <Button size="sm" onClick={() => setCreate(true)}>
+                      New project
+                    </Button>
+                  </div>
+                  <Card className="mt-2 overflow-hidden" data-tour="project-list">
+                    <ul className="divide-y divide-line">
+                      {data.map((p) => (
+                        <li key={p.id}>
+                          <button className={row} onClick={() => router.push(`/agent?project=${p.id}`)}>
+                            <span className="min-w-0 flex-1">
+                              <span className="block truncate text-sm font-medium">{p.client_name}</span>
+                              <span className="mt-0.5 block text-[13px] tabular-nums text-ink-3">{p.last_activity ? `Last conversation ${agoWords(p.last_activity)}` : "No conversations yet"}</span>
+                              {p.failed_events ? <span className="mt-0.5 block text-[13px] text-bad">Could not read {p.failed_events === 1 ? "an upload" : `${p.failed_events} uploads`}</span> : null}
+                              {p.pending_events ? (
+                                isPast(p.verify_due) ? (
+                                  <span className="mt-0.5 block text-[13px] text-warn">{who} is late checking the notes</span>
+                                ) : (
+                                  <span className="mt-0.5 block text-[13px] tabular-nums text-ink-3">
+                                    {who} checks the notes{p.verify_due ? ` by ${inSentence(dateTime(p.verify_due, tz))}` : ""}
+                                  </span>
+                                )
+                              ) : null}
+                            </span>
+                            <ChevronRight className="h-4 w-4 shrink-0 text-ink-3" aria-hidden />
+                          </button>
+                        </li>
+                      ))}
+                    </ul>
+                  </Card>
+                </section>
+              </>
+            ) : null}
             <Coach name="agent-home" steps={TOURS.agentHome} ready={!!data} primary />
           </>
         )}
@@ -230,7 +311,7 @@ function AgentApp() {
         projects={data ?? []}
         onSaved={(t) => {
           reload(true);
-          toast("Sent to your assistant. You will see a delivery time once they start.");
+          toast(`Sent to ${whom}.`);
           router.push(`/agent?project=${t.project_id}&request=${t.id}`);
         }}
       />
@@ -250,12 +331,12 @@ function AgentApp() {
         onProjectCreated={() => reload(true)}
         onFilesAdded={(pid, n) => {
           reload(true);
-          toast(n === 1 ? "File added to the project. Your assistant can see it." : `${n} files added to the project. Your assistant can see them.`);
+          toast(n === 1 ? "File added." : `${n} files added.`);
           router.push(`/agent?project=${pid}`);
         }}
         onCreated={(e) => {
           reload(true);
-          toast(e.status === "failed" ? `We could not process it: ${e.error}` : "Received. The notes and action items show here in a few minutes, and your assistant checks them by 9:00 AM the next business day.", e.status === "failed" ? { tone: "error" } : undefined);
+          toast(e.status === "failed" ? `We could not read it: ${e.error}` : "Received. The notes show here in a few minutes.", e.status === "failed" ? { tone: "error" } : undefined);
           router.push(`/agent?project=${e.project_id}`);
         }}
       />

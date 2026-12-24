@@ -4,7 +4,7 @@ import { Mail, Pencil, Phone, X } from "lucide-react";
 import { rpc } from "@/lib/client/api";
 import { phoneText } from "@/lib/client/format";
 import type { ClientContact, ContactKind } from "@/lib/types";
-import { Button, IconButton, Input, Modal, composing, useToast } from "./ui";
+import { Button, IconButton, Input, Modal, composing } from "./ui";
 
 const KINDS: { kind: ContactKind; label: string; field: string; placeholder: string; inputMode: "email" | "tel" }[] = [
   { kind: "email", label: "Email", field: "Email address", placeholder: "name@example.com", inputMode: "email" },
@@ -13,6 +13,11 @@ const KINDS: { kind: ContactKind; label: string; field: string; placeholder: str
 
 type Draft = Record<ContactKind, { value: string; person: string }>;
 const EMPTY: Draft = { email: { value: "", person: "" }, phone: { value: "", person: "" } };
+const NO_ERROR: Record<ContactKind, string | null> = { email: null, phone: null };
+
+// Which field the dialog should open on, set by the link that was pressed. Every screen that shows the
+// line also shows the dialog, so the two agree without each screen passing it along.
+let wanted: ContactKind | null = null;
 
 /** The address as saved, the number the way people read it. */
 function shown(c: ClientContact): string {
@@ -42,6 +47,25 @@ export function ContactsLine({ contacts, canEdit, onEdit }: { contacts: ClientCo
   if (!contacts) return null;
   const last = contacts.at(-1);
   if (!last && !canEdit) return null;
+  if (!last)
+    // One press picks the kind, so the dialog opens on the right field with the right keyboard.
+    return (
+      <div className="mt-0.5 flex flex-wrap gap-x-4 text-[13px]">
+        {KINDS.map((k) => (
+          <Button
+            key={k.kind}
+            variant="link"
+            size="sm"
+            onClick={() => {
+              wanted = k.kind;
+              onEdit();
+            }}
+          >
+            Add {k.label.toLowerCase()}
+          </Button>
+        ))}
+      </div>
+    );
   const item = "flex min-w-0 items-start gap-1";
   const content = (c: ClientContact) => (
     <>
@@ -63,20 +87,11 @@ export function ContactsLine({ contacts, canEdit, onEdit }: { contacts: ClientCo
       ))}
       {/* The button shares a box with the last contact, so it never wraps onto a line by itself. */}
       <span className={item}>
-        {last ? content(last) : null}
+        {content(last)}
         {canEdit ? (
-          // One button for the link and for the pencil. It stays the same element when the first contact arrives,
-          // so the focus finds its way back to it when the dialog closes. As a pencil it looks like an IconButton,
-          // pulled in so the line stays as tall as its text.
-          <Button
-            variant={last ? "ghost" : "link"}
-            size="sm"
-            aria-label={last ? "Edit contacts" : undefined}
-            title={last ? "Edit contacts" : undefined}
-            className={last ? "-my-1.5 w-8 shrink-0 !px-0 !text-ink-3 hover:!text-ink" : undefined}
-            onClick={onEdit}
-          >
-            {last ? <Pencil className="h-3.5 w-3.5" /> : "Add email or phone"}
+          // It looks like an IconButton, pulled in so the line stays as tall as its text.
+          <Button variant="ghost" size="sm" aria-label="Edit contacts" title="Edit contacts" className="-my-1.5 w-8 shrink-0 !px-0 !text-ink-3 hover:!text-ink" onClick={onEdit}>
+            <Pencil className="h-3.5 w-3.5" />
           </Button>
         ) : null}
       </span>
@@ -84,15 +99,19 @@ export function ContactsLine({ contacts, canEdit, onEdit }: { contacts: ClientCo
   );
 }
 
-/** Add and remove contacts one at a time. Every change is saved the moment it is made. */
+/**
+ * Add and remove contacts one at a time. Every change is saved the moment it is made. What is typed stays
+ * in the field until it is saved: closing the dialog keeps it, and so does a save that fails.
+ */
 export function ContactsDialog({ open, onClose, projectId, contacts, onChanged }: { open: boolean; onClose: () => void; projectId: string; contacts: ClientContact[]; onChanged: () => void }) {
-  const toast = useToast();
   const labelId = useId();
   const [list, setList] = useState<ClientContact[]>(contacts);
   // Rows that were removed here. A row leaves at once and comes back only when its call fails.
   const [gone, setGone] = useState<string[]>([]);
   const [draft, setDraft] = useState<Draft>(EMPTY);
   const [adding, setAdding] = useState<Record<ContactKind, boolean>>({ email: false, phone: false });
+  // What went wrong, shown under the field it belongs to.
+  const [problem, setProblem] = useState(NO_ERROR);
   const [closing, setClosing] = useState(false);
   const emailInput = useRef<HTMLInputElement>(null);
   const phoneInput = useRef<HTMLInputElement>(null);
@@ -109,10 +128,16 @@ export function ContactsDialog({ open, onClose, projectId, contacts, onChanged }
     if (!open) return;
     // Opened again before the page behind has reloaded: what the last call returned is the newer list.
     setList(latest.current?.over === contacts ? latest.current.list : contacts);
-    setDraft(EMPTY);
+    setProblem(NO_ERROR);
+    // The dialog itself puts the focus in its first field. The link that opened it may have asked for the other one.
+    if (wanted) valueInput[wanted].current?.focus();
+    wanted = null;
     // Not on every background refresh of the project, which would wipe what is being typed.
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [open, projectId]);
+
+  // What was typed belongs to one client. It is cleared for another, never by closing the dialog.
+  useEffect(() => setDraft(EMPTY), [projectId]);
 
   function inOrder<T>(call: () => Promise<T>): Promise<T> {
     const result = queue.current.then(call, call);
@@ -140,12 +165,13 @@ export function ContactsDialog({ open, onClose, projectId, contacts, onChanged }
       return false;
     }
     setAdding((a) => ({ ...a, [kind]: true }));
+    setProblem((e) => ({ ...e, [kind]: null }));
     try {
       took(await inOrder(() => rpc<ClientContact[]>("addClientContact", { project_id: projectId, kind, value, person: draft[kind].person.trim() || null })));
       setDraft((d) => ({ ...d, [kind]: EMPTY[kind] }));
       return true;
     } catch (err) {
-      toast((err as Error).message, { tone: "error" });
+      setProblem((e) => ({ ...e, [kind]: (err as Error).message }));
       return false;
     } finally {
       setAdding((a) => ({ ...a, [kind]: false }));
@@ -166,7 +192,7 @@ export function ContactsDialog({ open, onClose, projectId, contacts, onChanged }
       took(await inOrder(() => rpc<ClientContact[]>("removeClientContact", { project_id: projectId, contact_id: c.id })));
     } catch (err) {
       setGone((ids) => ids.filter((id) => id !== c.id));
-      toast((err as Error).message, { tone: "error" });
+      setProblem((e) => ({ ...e, [c.kind]: (err as Error).message }));
     }
   }
 
@@ -187,15 +213,19 @@ export function ContactsDialog({ open, onClose, projectId, contacts, onChanged }
       onClose={onClose}
       title="Client contacts"
       footer={
+        // With something typed, the one button saves it and closes. That is the whole of adding a contact.
         <Button variant="primary" busy={closing} onClick={done}>
-          Done
+          {KINDS.some((k) => draft[k.kind].value.trim()) ? "Save" : "Done"}
         </Button>
       }
     >
       <div className="space-y-5">
         {KINDS.map((k) => {
           const rows = list.filter((c) => c.kind === k.kind && !gone.includes(c.id));
-          const set = (part: Partial<Draft[ContactKind]>) => setDraft((d) => ({ ...d, [k.kind]: { ...d[k.kind], ...part } }));
+          const set = (part: Partial<Draft[ContactKind]>) => {
+            setDraft((d) => ({ ...d, [k.kind]: { ...d[k.kind], ...part } }));
+            setProblem((e) => (e[k.kind] ? { ...e, [k.kind]: null } : e));
+          };
           const onEnter = (e: React.KeyboardEvent<HTMLInputElement>) => {
             if (e.key !== "Enter" || composing(e)) return;
             e.preventDefault();
@@ -236,15 +266,22 @@ export function ContactsDialog({ open, onClose, projectId, contacts, onChanged }
                   autoCapitalize="none"
                   autoCorrect="off"
                   spellCheck={false}
+                  enterKeyHint="done"
+                  aria-invalid={problem[k.kind] ? true : undefined}
                   value={draft[k.kind].value}
                   onChange={(e) => set({ value: e.target.value })}
                   onKeyDown={onEnter}
                 />
                 <Input className="min-w-0 flex-1 sm:flex-[2]" aria-label="Name" placeholder="Name (optional)" maxLength={80} autoComplete="off" value={draft[k.kind].person} onChange={(e) => set({ person: e.target.value })} onKeyDown={onEnter} />
-                <Button size="sm" className="!h-9" busy={adding[k.kind]} onClick={() => add(k.kind)}>
+                <Button size="sm" className="!h-9 pointer-coarse:!h-11" busy={adding[k.kind]} onClick={() => add(k.kind)}>
                   Add
                 </Button>
               </div>
+              {problem[k.kind] ? (
+                <p role="alert" className="mt-1.5 text-[13px] text-bad">
+                  {problem[k.kind]}
+                </p>
+              ) : null}
             </div>
           );
         })}
