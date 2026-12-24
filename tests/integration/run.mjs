@@ -1,0 +1,1007 @@
+// The integration test of client contacts and the email source: real Postgres, real sign in, real PostgREST,
+// real HTTP between the app and its own practice mailbox. Only the AI is a stand in.
+//
+//   set -a && . <local.env> && set +a && npm run test:int            add -- --build to build first
+//
+// It refuses to run unless NEXT_PUBLIC_SUPABASE_URL starts with http://127.0.0.1. It makes its own three people
+// and removes them at the end, so a shared local database needs no reset.
+import assert from "node:assert/strict";
+import { spawnSync } from "node:child_process";
+import { randomUUID } from "node:crypto";
+import { APP, Refusal, allRows, call, createRunner, cronHeaders, ensureBuild, localSettings, mailTablesExist, makePeople, migrationCommands, removePeople, rpc, serviceClient, signIn, sleep, startApp, zoneAtTen } from "./setup.mjs";
+import { startStandin } from "./standin.mjs";
+
+// What components/TaskThread.tsx (Linked) turns into a link.
+const LINKED = /((?:https?:\/\/|www\.)[^\s<>()]+[^\s<>().,;:!?'"])/;
+const NEW_TABLES = ["client_contacts", "mailboxes", "mail_messages", "mail_senders"];
+const NOT_ASSIGNED = "This user is not assigned to you.";
+const STAFF_ONLY = "This action is only available to the VA team.";
+const CHECKED_A_MOMENT_AGO = "Email was checked a moment ago. Try again in a minute.";
+const BEING_CHECKED = "Email is being checked right now.";
+const PRIYA = "Priya Nair (first-harbor-lending.example)";
+const PRIYA_FOOTER_WORDS = "NMLS ID 2209417";
+
+async function main() {
+  const settings = localSettings();
+  const admin = serviceClient(settings);
+  if (!(await mailTablesExist(admin))) {
+    throw new Refusal(["Refusing to run: the client contacts and email tables are missing in the local database. Apply the migration first:", ...migrationCommands().map((c) => `  ${c}`)].join("\n"));
+  }
+
+  // The app's own modules are loaded only now, after the guard: lib/config.ts reads the database address when it is loaded.
+  const { PRACTICE_SCRIPT, practiceId, practiceMailbox } = await import("@/lib/server/mail/practice/content");
+  const { PRACTICE_PEOPLE } = await import("@/lib/server/mail/practice/people");
+  const { senderKey } = await import("@/lib/server/mail/model");
+  const { mintPracticeToken } = await import("@/lib/server/mail/token");
+  const { createMcpClient } = await import("@/lib/server/mail/mcp");
+  const { addressQuery, getThread, searchThreadIds } = await import("@/lib/server/mail/gmail");
+
+  ensureBuild(settings, process.argv.includes("--build"));
+  const standin = await startStandin(0);
+  let app = null;
+  let people = null;
+  const runner = createRunner();
+  const { step } = runner;
+
+  try {
+    app = await startApp(settings, standin.url);
+    const tz = zoneAtTen();
+    people = await makePeople(admin, tz);
+    const { va, user, other } = people;
+    for (const person of [va, user, other]) await signIn(settings, person);
+    console.log(`App on ${APP} (pid ${app.pid}), stand in on ${standin.url}, run ${people.run}, the user's time zone is ${tz}.`);
+
+    const address = (key) => PRACTICE_PEOPLE[key].email;
+    const idOf = (key) => practiceId(user.id, key);
+    const keyOf = new Map(PRACTICE_SCRIPT.map((entry) => [practiceId(user.id, entry.key), entry.key]));
+    const cards = {};
+
+    /* ---------- what a step reads ---------- */
+
+    const mailStatus = () => call(va, "mailStatus", { agent_id: user.id });
+
+    /** "Wait": until no check is running. Throws when one ends with an error sentence nobody expected. */
+    async function settle() {
+      const end = Date.now() + 150000;
+      for (;;) {
+        const status = await mailStatus();
+        if (!status.mailbox?.syncing) return status;
+        if (Date.now() > end) throw new Error("The check did not end within 150 seconds.");
+        await sleep(250);
+      }
+    }
+
+    async function mailboxRow() {
+      const res = await admin.from("mailboxes").select("*").eq("agent_id", user.id).maybeSingle();
+      if (res.error) throw new Error(res.error.message);
+      return res.data;
+    }
+
+    /** Moves the last check ten minutes into the past, so Check now is accepted again. */
+    async function rewind() {
+      const res = await admin.from("mailboxes").update({ last_sync_at: new Date(Date.now() - 600000).toISOString() }).eq("agent_id", user.id);
+      if (res.error) throw new Error(res.error.message);
+    }
+
+    /** "Travel N days": the connect date moves back, so N more story days are out. */
+    async function travel(days) {
+      const box = await mailboxRow();
+      const res = await admin
+        .from("mailboxes")
+        .update({ connected_at: new Date(Date.parse(box.connected_at) - days * 86400000).toISOString(), last_sync_at: new Date(Date.now() - 600000).toISOString() })
+        .eq("agent_id", user.id);
+      if (res.error) throw new Error(res.error.message);
+    }
+
+    /** Check now, then wait. */
+    async function checkNow() {
+      await rewind();
+      const started = await call(va, "checkMail", { agent_id: user.id });
+      assert.equal(started.mailbox.syncing, true, "checkMail answers with syncing true");
+      return settle();
+    }
+
+    /** The story messages that are out right now, by the same rule the practice mailbox uses. */
+    async function released() {
+      const box = await mailboxRow();
+      const now = new Date();
+      const iat = Math.floor(now.getTime() / 1000);
+      const identity = { sub: user.id, email: box.address, name: user.name, tz, t0: box.connected_at, iat, exp: iat + 600 };
+      return practiceMailbox(identity, now).flatMap((thread) => thread.messages);
+    }
+
+    /** The keys of the released messages that involve one of these addresses. This is the mail that must be on a card. */
+    async function clientKeys(addresses) {
+      const wanted = new Set(addresses);
+      return (await released())
+        .filter((m) => [m.from, ...m.to, ...m.cc].some((party) => wanted.has(party.email)))
+        .map((m) => m.key)
+        .sort();
+    }
+
+    /** Everything the checks look at, read with the service key. */
+    async function snapshot() {
+      const events = await allRows(() => admin.from("events").select("*").eq("agent_id", user.id).eq("source", "email").order("created_at").order("id"));
+      const ledger = await allRows(() => admin.from("mail_messages").select("*").eq("agent_id", user.id).order("created_at").order("id"));
+      const senders = await allRows(() => admin.from("mail_senders").select("*").eq("agent_id", user.id).order("sender_key"));
+      const everyEvent = await allRows(() => admin.from("events").select("id").eq("agent_id", user.id).order("id"));
+      const ids = everyEvent.map((e) => e.id);
+      const lines = ids.length ? await allRows(() => admin.from("transcript_lines").select("*").in("event_id", ids).order("event_id").order("idx")) : [];
+      const tasks = await allRows(() => admin.from("tasks").select("*").eq("agent_id", user.id).order("created_at").order("id"));
+      const calls = await standin.calls();
+      const snap = {
+        events,
+        ledger,
+        senders,
+        lines,
+        tasks,
+        calls,
+        waiting: senders.filter((s) => s.state === "suggested"),
+        autoTasks: tasks.filter((t) => t.requested_via === "auto"),
+        row: (key) => ledger.find((r) => r.message_id === idOf(key)) ?? null,
+        ledgerKeys: () => ledger.map((r) => keyOf.get(r.message_id) ?? `unknown:${r.message_id}`).sort(),
+        linesOf: (eventId) => lines.filter((l) => l.event_id === eventId),
+        textOf: (eventId) => lines.filter((l) => l.event_id === eventId).map((l) => l.text).join("\n"),
+        /** The conversation that holds exactly these messages, or a reason why there is none. */
+        conversation(keys) {
+          const rows = keys.map((key) => snap.row(key));
+          if (rows.some((r) => !r)) return { event: null, why: `no ledger row for ${keys.filter((_, i) => !rows[i]).join(", ")}` };
+          const eventIds = [...new Set(rows.map((r) => r.event_id))];
+          if (eventIds.length !== 1 || !eventIds[0]) return { event: null, why: `the messages are in ${eventIds.length} conversations (${eventIds.join(", ")})` };
+          const inside = ledger.filter((r) => r.event_id === eventIds[0]).map((r) => keyOf.get(r.message_id)).sort();
+          if (inside.join() !== [...keys].sort().join()) return { event: null, why: `the conversation holds ${inside.join(", ")}` };
+          const event = events.find((e) => e.id === eventIds[0]) ?? null;
+          return { event, why: event ? "" : "the conversation row is gone" };
+        },
+        counts: () => ({ conversations: events.length, ledger: ledger.length, lines: lines.length, calls: calls.length }),
+      };
+      return snap;
+    }
+
+    /** Every row of every table that belongs to this run, as text, for "this word is stored nowhere". */
+    async function everything(only = null) {
+      const described = await fetch(`${settings.url}/rest/v1/`, { headers: { apikey: settings.secretKey, authorization: `Bearer ${settings.secretKey}` } });
+      const tables = Object.keys((await described.json()).definitions ?? {}).sort();
+      assert.ok(tables.length >= 19, `the database describes ${tables.length} tables`);
+      const projects = (await allRows(() => admin.from("projects").select("id").eq("agent_id", user.id).order("id"))).map((r) => r.id);
+      const ledger = await allRows(() => admin.from("mail_messages").select("batch_id").eq("agent_id", user.id).order("id"));
+      const events = (await allRows(() => admin.from("events").select("id").eq("agent_id", user.id).order("id"))).map((r) => r.id);
+      // A deleted conversation is gone, but its id lives on in the ledger and in the audit log.
+      const everyEvent = [...new Set([...events, ...ledger.map((r) => r.batch_id).filter(Boolean)])];
+      const tasks = (await allRows(() => admin.from("tasks").select("id").eq("agent_id", user.id).order("id"))).map((r) => r.id);
+      const persons = [va.id, user.id, other.id];
+      const none = "00000000-0000-0000-0000-000000000000";
+      const list = (ids) => (ids.length ? ids : [none]);
+      const byAgent = (table, order) => () => admin.from(table).select("*").eq("agent_id", user.id).order(order);
+      const scope = {
+        profiles: () => admin.from("profiles").select("*").in("id", persons).order("id"),
+        assignments: byAgent("assignments", "va_id"),
+        projects: byAgent("projects", "id"),
+        client_contacts: byAgent("client_contacts", "id"),
+        contact_prefs: byAgent("contact_prefs", "agent_id"),
+        mailboxes: byAgent("mailboxes", "agent_id"),
+        mail_messages: byAgent("mail_messages", "id"),
+        mail_senders: byAgent("mail_senders", "sender_key"),
+        events: byAgent("events", "id"),
+        tasks: byAgent("tasks", "id"),
+        notifications: byAgent("notifications", "id"),
+        watches: byAgent("watches", "id"),
+        transcript_lines: () => admin.from("transcript_lines").select("*").in("event_id", list(events)).order("id"),
+        facts: () => admin.from("facts").select("*").in("project_id", list(projects)).order("id"),
+        files: () => admin.from("files").select("*").in("project_id", list(projects)).order("id"),
+        share_links: () => admin.from("share_links").select("*").in("project_id", list(projects)).order("id"),
+        task_messages: () => admin.from("task_messages").select("*").in("task_id", list(tasks)).order("id"),
+        task_drafts: () => admin.from("task_drafts").select("*").in("task_id", list(tasks)).order("task_id"),
+        audit_log: () =>
+          admin
+            .from("audit_log")
+            .select("*")
+            .or(`actor_id.in.(${persons.join(",")}),object_id.in.(${[...persons, ...projects, ...everyEvent, ...tasks].join(",")})`)
+            .order("id"),
+      };
+      const out = {};
+      for (const table of only ?? tables) {
+        // A table added later must get a rule here, or its rows would be skipped without anyone noticing.
+        assert.ok(scope[table], `the table ${table} has no rule in this test`);
+        out[table] = JSON.stringify(await allRows(scope[table]));
+      }
+      return out;
+    }
+
+    /** The tables in which one of these words is stored, upper or lower case. */
+    function holding(texts, words) {
+      const found = [];
+      for (const [table, text] of Object.entries(texts)) {
+        const lower = text.toLowerCase();
+        for (const word of words) if (lower.includes(word.toLowerCase())) found.push(`${table}: ${word}`);
+      }
+      return found;
+    }
+
+    const add = (key, card) => rpc(va, "resolveMailSender", { agent_id: user.id, email: address(key), action: "add", project_id: card.id });
+    const refusal = (res) => `${res.status} ${res.error}`;
+
+    /* ---------- the 28 steps of spec 9.4 ---------- */
+
+    await step(1, "The VA creates four cards", async (check) => {
+      for (const [key, client_name, deal_type] of [
+        ["dana", "Dana Whitfield", "buyer"],
+        ["mercer", "Evan and Natalie Mercer", "buyer"],
+        ["margaret", "Margaret Ellis", "seller"],
+        ["victor", "Victor Han", "buyer"],
+      ]) {
+        cards[key] = await call(va, "createProject", { agent_id: user.id, client_name, deal_type });
+      }
+      check("four cards with four ids", () => assert.equal(new Set(Object.values(cards).map((c) => c.id)).size, 4));
+    });
+
+    await step(2, "A new card has an empty contact list for both roles", async (check) => {
+      const asVa = await call(va, "getProject", { project_id: cards.dana.id });
+      const asUser = await call(user, "getProject", { project_id: cards.dana.id });
+      check("contacts is [] for the VA", () => assert.deepEqual(asVa.contacts, []));
+      check("contacts is [] for the user", () => assert.deepEqual(asUser.contacts, []));
+    });
+
+    await step(3, "The user adds a phone. Bad input is refused in plain sentences. A share link shows no contact", async (check) => {
+      const project_id = cards.dana.id;
+      const added = await rpc(user, "addClientContact", { project_id, kind: "phone", value: "(310) 555-0123" });
+      check("the phone is saved as +13105550123", () => {
+        assert.equal(added.status, 200, added.error ?? "");
+        assert.deepEqual(added.data.map((c) => [c.kind, c.value, c.person]), [["phone", "+13105550123", null]]);
+      });
+      const asVa = await call(va, "getProject", { project_id });
+      const asUser = await call(user, "getProject", { project_id });
+      check("both roles get it back from getProject", () => {
+        assert.deepEqual(asVa.contacts.map((c) => c.value), ["+13105550123"]);
+        assert.deepEqual(asUser.contacts.map((c) => c.value), ["+13105550123"]);
+      });
+      check("a contact carries nothing but what a screen shows", () => assert.deepEqual(Object.keys(asUser.contacts[0]).sort(), ["created_at", "id", "kind", "person", "project_id", "value"]));
+
+      const badAddress = await rpc(user, "addClientContact", { project_id, kind: "email", value: "dana@fernmail" });
+      check("a bad address", () => assert.equal(refusal(badAddress), '400 "dana@fernmail" is not a full email address.'));
+      const badPhone = await rpc(user, "addClientContact", { project_id, kind: "phone", value: "555-0123" });
+      check("a bad phone", () => assert.equal(refusal(badPhone), '400 "555-0123" is not a full phone number. Include the area code.'));
+      const badKind = await rpc(user, "addClientContact", { project_id, kind: "fax", value: "310 555 0123" });
+      check("a kind that does not exist", () => assert.equal(refusal(badKind), "400 Choose email or phone."));
+      const twice = await rpc(va, "addClientContact", { project_id, kind: "phone", value: "+1 310 555 0123" });
+      // The spec wrote this sentence with the stored form (+13105550123). Every screen shows 310 555 0123, so the sentence does too.
+      check("a phone added twice, written the way the screens write it", () => assert.equal(refusal(twice), "400 310 555 0123 is already on this project."));
+      const ownAsUser = await rpc(user, "addClientContact", { project_id, kind: "email", value: user.email.toUpperCase() });
+      check("the user's own address, said to the user", () => assert.equal(refusal(ownAsUser), "400 That is your own address. Add the client's address."));
+      const ownAsVa = await rpc(va, "addClientContact", { project_id, kind: "email", value: `Jarvis Cole <${user.email}>` });
+      check("the user's own address, said to the VA", () => assert.equal(refusal(ownAsVa), "400 That is Jarvis's own address. Add the client's address."));
+
+      // Beyond the spec's list: an address that is added, added again and removed, through the real database.
+      const sister = "renee.whitfield@fernmail.example";
+      const withEmail = await rpc(va, "addClientContact", { project_id, kind: "email", value: ` ${sister.toUpperCase()} `, person: "Renee Whitfield" });
+      check("an address is saved in lower case with its person, emails before phones", () => {
+        assert.equal(withEmail.status, 200, withEmail.error ?? "");
+        assert.deepEqual(withEmail.data.map((c) => [c.kind, c.value, c.person]), [["email", sister, "Renee Whitfield"], ["phone", "+13105550123", null]]);
+      });
+      const emailTwice = await rpc(user, "addClientContact", { project_id, kind: "email", value: sister });
+      check("an address added twice", () => assert.equal(refusal(emailTwice), `400 ${sister} is already on this project.`));
+      const contactId = withEmail.data?.find((c) => c.kind === "email")?.id;
+      const removed = await rpc(user, "removeClientContact", { project_id, contact_id: contactId });
+      check("removing it gives the list without it", () => {
+        assert.equal(removed.status, 200, removed.error ?? "");
+        assert.deepEqual(removed.data.map((c) => c.value), ["+13105550123"]);
+      });
+      const removedAgain = await rpc(va, "removeClientContact", { project_id, contact_id: contactId });
+      check("removing a contact that is already gone is not an error", () => assert.deepEqual([removedAgain.status, removedAgain.data?.length], [200, 1]));
+      const notAnId = await rpc(va, "removeClientContact", { project_id, contact_id: "first" });
+      check("a contact id that is no id", () => assert.equal(refusal(notAnId), "400 Contact not found."));
+
+      const link = await call(va, "createShareLink", { project_id });
+      const shared = await rpc(null, "shareView", { token: link.token });
+      check("the share link payload has no contacts key and no phone", () => {
+        assert.equal(shared.status, 200, shared.error ?? "");
+        const text = JSON.stringify(shared.data);
+        assert.equal(text.includes('"contacts"'), false, "a contacts key");
+        for (const form of ["3105550123", "310 555 0123", "555-0123", "555 0123"]) assert.equal(text.includes(form), false, form);
+      });
+      const audit = await everything(["audit_log"]);
+      check("the audit log holds the kind of a contact, never its value", () => {
+        assert.ok(audit.audit_log.includes("project.contact.add") && audit.audit_log.includes("project.contact.remove"));
+        assert.deepEqual(holding(audit, ["3105550123", sister, "Renee"]), []);
+      });
+    });
+
+    await step(4, "Somebody else's VA and the user are kept out", async (check) => {
+      const contact = await rpc(other, "addClientContact", { project_id: cards.dana.id, kind: "phone", value: "415 555 0199" });
+      const status = await rpc(other, "mailStatus", { agent_id: user.id });
+      const connect = await rpc(user, "connectMailbox", { agent_id: user.id });
+      check("addClientContact by a VA who does not serve this user", () => assert.equal(refusal(contact), `403 ${NOT_ASSIGNED}`));
+      check("mailStatus by a VA who does not serve this user", () => assert.equal(refusal(status), `403 ${NOT_ASSIGNED}`));
+      check("connectMailbox by the user", () => assert.equal(refusal(connect), `403 ${STAFF_ONLY}`));
+      const box = await mailboxRow();
+      check("nothing was connected", () => assert.equal(box, null));
+    });
+
+    await step(5, "Before the mailbox is connected", async (check) => {
+      const status = await mailStatus();
+      check("available with no mailbox", () => assert.deepEqual([status.available, status.mailbox, status.senders], [true, null, []]));
+      check("four cards, none with an address", () => assert.deepEqual([status.projects_total, status.projects_with_email], [4, 0]));
+    });
+
+    await step(6, "Day one on empty cards: five senders wait and nothing is filed", async (check) => {
+      const started = await rpc(va, "connectMailbox", { agent_id: user.id });
+      check("connectMailbox answers with a check running", () => {
+        assert.equal(started.status, 200, started.error ?? "");
+        // The lock is taken with .or("sync_started_at.is.null,sync_started_at.lt.<timestamp>"). A check that runs is a real PostgREST accepting it.
+        assert.deepEqual([started.data.mailbox.status, started.data.mailbox.syncing, started.data.mailbox.provider], ["on", true, "practice"]);
+        assert.equal(started.data.mailbox.address, user.email);
+      });
+      const status = await settle();
+      check("the check ended well", () => {
+        assert.deepEqual([status.mailbox.status, status.mailbox.last_error], ["on", null]);
+        assert.deepEqual(status.mailbox.last_result, { filed: 0, conversations: 0, suggested: 5, complete: true });
+      });
+      const expected = [
+        [address("dana"), "Dana Whitfield", 2, cards.dana.id],
+        [address("evan"), "Evan Mercer", 2, cards.mercer.id],
+        [address("margaret"), "Margaret Ellis", 1, cards.margaret.id],
+        [address("natalie"), "Natalie Mercer", 1, cards.mercer.id],
+        [address("victor"), "Victor Han", 1, cards.victor.id],
+      ];
+      check("exactly five senders, each with its count and its client", () => {
+        const got = status.senders.map((s) => [s.email, s.name, s.message_count, s.suggested_project_id]).sort((a, b) => a[0].localeCompare(b[0]));
+        assert.deepEqual(got, expected);
+      });
+      const out = await released();
+      check("12 emails in 7 threads are out by 22:00 on the connect day", () => assert.deepEqual([out.length, new Set(out.map((m) => m.threadId)).size], [12, 7]));
+      const snap = await snapshot();
+      const anyEvent = await allRows(() => admin.from("events").select("id").eq("agent_id", user.id).order("id"));
+      check("no conversation, no ledger row, no line", () => assert.deepEqual([anyEvent.length, snap.ledger.length, snap.lines.length], [0, 0, 0]));
+      check("the stand in received 0 requests", () => assert.equal(snap.calls.length, 0));
+      const counts = await call(va, "vaCounts", { agent_id: user.id });
+      check("vaCounts.mail is 5", () => assert.equal(counts.mail, 5));
+    });
+
+    await step(7, "Nothing of unmatched mail is kept but a name, an address, a count and a date", async (check) => {
+      const subjects = PRACTICE_SCRIPT.map((entry) => entry.subject).filter(Boolean);
+      check("the script has 22 subjects", () => assert.equal(subjects.length, 22));
+      const texts = await everything(["mail_senders", "mailboxes", "audit_log"]);
+      check("no subject and no word of a body in mail_senders, mailboxes or the audit log", () => {
+        assert.deepEqual(holding(texts, [...subjects, "Moose", "Wren Hollow", "Lakemont", "Market Minute", "Snack", "Dinner Friday"]), []);
+      });
+      let columns = [];
+      let source = "information_schema";
+      const psql = process.env.LOCAL_DB_URL
+        ? spawnSync("psql", [process.env.LOCAL_DB_URL, "-Atc", `select table_name || '.' || column_name from information_schema.columns where table_schema = 'public' and table_name in (${NEW_TABLES.map((t) => `'${t}'`).join(",")})`], { encoding: "utf8" })
+        : null;
+      if (psql && psql.status === 0) {
+        columns = psql.stdout.split("\n").filter(Boolean);
+      } else {
+        // Without a direct database address the column names come from what PostgREST says about the same tables.
+        source = "the PostgREST description";
+        const described = await (await fetch(`${settings.url}/rest/v1/`, { headers: { apikey: settings.secretKey, authorization: `Bearer ${settings.secretKey}` } })).json();
+        columns = NEW_TABLES.flatMap((table) => Object.keys(described.definitions?.[table]?.properties ?? {}).map((column) => `${table}.${column}`));
+      }
+      check(`the four new tables have no column for a subject or a text (read from ${source})`, () => {
+        assert.deepEqual([...new Set(columns.map((c) => c.split(".")[0]))].sort(), [...NEW_TABLES].sort());
+        assert.deepEqual(columns.filter((c) => ["subject", "body", "snippet", "text"].includes(c.split(".")[1])), []);
+      });
+    });
+
+    await step(8, "Check now straight after a check", async (check) => {
+      const res = await rpc(va, "checkMail", { agent_id: user.id });
+      check("429 with the sentence", () => assert.equal(refusal(res), `429 ${CHECKED_A_MOMENT_AGO}`));
+      const status = await mailStatus();
+      check("the card knows when Check now works again", () => assert.ok(status.mailbox.check_again_at && Date.parse(status.mailbox.check_again_at) > Date.now()));
+    });
+
+    await step(9, "Add Dana while the AI is slow", async (check) => {
+      await standin.delay(4000);
+      const res = await add("dana", cards.dana);
+      check("the answer no longer holds Dana and a check is running", () => {
+        assert.equal(res.status, 200, res.error ?? "");
+        assert.equal(res.data.senders.some((s) => s.email === address("dana")), false);
+        assert.equal(res.data.senders.length, 4);
+        assert.equal(res.data.mailbox.syncing, true);
+      });
+      for (let i = 0; i < 240 && (await standin.calls()).length < 1; i += 1) await sleep(125);
+      const calls = await standin.calls();
+      check("the stand in has 1 request", () => assert.equal(calls.length, 1));
+      const project = await call(va, "getProject", { project_id: cards.dana.id });
+      check("Dana's address is on her card with her name", () => {
+        assert.deepEqual(project.contacts.filter((c) => c.kind === "email").map((c) => [c.value, c.person]), [[address("dana"), "Dana Whitfield"]]);
+      });
+      const snap = await snapshot();
+      check("the sender row is gone", () => assert.equal(snap.senders.some((s) => s.sender_key === senderKey(user.id, address("dana"))), false));
+    });
+
+    await step(10, "Add Margaret while that read runs: the same check files both", async (check) => {
+      const res = await add("margaret", cards.margaret);
+      check("the check is still running", () => {
+        assert.equal(res.status, 200, res.error ?? "");
+        assert.equal(res.data.mailbox.syncing, true);
+      });
+      const during = await standin.calls();
+      check("the first read had not been answered when Margaret was added", () => assert.equal(during.length, 1));
+      // No checkMail from here on. The running check has to notice the new address by itself.
+      const status = await settle();
+      const snap = await snapshot();
+      const dana = snap.conversation(["dana-showings-1", "dana-showings-2", "dana-showings-3"]);
+      const margaret = snap.conversation(["ellis-listing-1"]);
+      check("one conversation on Dana's card", () => assert.equal(dana.event?.project_id, cards.dana.id, dana.why));
+      check("one conversation on Margaret's card", () => assert.equal(margaret.event?.project_id, cards.margaret.id, margaret.why));
+      check("two conversations in all, from two reads", () => assert.deepEqual([snap.events.length, snap.calls.length], [2, 2]));
+      check("both were filed in the same sitting", () => {
+        assert.equal(status.mailbox.last_error, null);
+        assert.deepEqual(status.mailbox.last_result, { filed: 4, conversations: 2, suggested: 0, complete: true });
+      });
+    });
+
+    await step(11, "Add Evan, Natalie and Victor: four conversations, nine emails, four reads", async (check) => {
+      await standin.delay(0);
+      for (const [key, card] of [["evan", cards.mercer], ["natalie", cards.mercer], ["victor", cards.victor]]) {
+        const res = await add(key, card);
+        check(`${key} is added`, () => assert.equal(res.status, 200, res.error ?? ""));
+      }
+      const status = await settle();
+      const snap = await snapshot();
+      const expected = [
+        ["Seeing the two townhomes", ["dana-showings-1", "dana-showings-2", "dana-showings-3"], cards.dana.id],
+        ["Inspection report for 2207 Wren Hollow", ["mercer-inspection-1", "mercer-inspection-2", "mercer-inspection-3", "mercer-inspection-4"], cards.mercer.id],
+        ["Getting the house ready to list", ["ellis-listing-1"], cards.margaret.id],
+        ["Duplex on Calloway St", ["han-calloway-1"], cards.victor.id],
+      ];
+      check("four conversations in all", () => assert.equal(snap.events.length, 4));
+      for (const [title, keys, projectId] of expected) {
+        const found = snap.conversation(keys);
+        check(`"${title}" is one conversation of ${keys.length} ${keys.length === 1 ? "email" : "emails"} on the right card`, () => {
+          assert.ok(found.event, found.why);
+          assert.deepEqual([found.event.title, found.event.project_id], [title, projectId]);
+        });
+        check(`"${title}" is filed as practice email, ready, with nobody as its author`, () => {
+          const e = found.event ?? {};
+          assert.deepEqual(
+            { source: e.source, status: e.status, raw_text: e.raw_text, created_by: e.created_by, source_name: e.source_name, event_type: e.event_type, error: e.error },
+            { source: "email", status: "ready", raw_text: null, created_by: null, source_name: "Practice mailbox", event_type: "email", error: null },
+          );
+          assert.ok(e.due_at && Date.parse(e.due_at) > Date.now(), "due_at is set");
+          const newest = Math.max(...keys.map((key) => Date.parse(snap.row(key).sent_at)));
+          assert.equal(Date.parse(e.occurred_at), newest, "occurred_at is the newest email");
+        });
+      }
+      const nine = await clientKeys(["dana", "evan", "natalie", "margaret", "victor"].map(address));
+      check("the ledger holds exactly the 9 client emails that are out", () => {
+        assert.equal(nine.length, 9);
+        assert.deepEqual(snap.ledgerKeys(), nine);
+      });
+      check("every ledger row is filed and points at its conversation and its card", () => {
+        for (const row of snap.ledger) {
+          const event = snap.events.find((e) => e.id === row.event_id);
+          assert.ok(event, `${keyOf.get(row.message_id)} has a conversation`);
+          assert.deepEqual([row.state, row.batch_id, row.project_id], ["filed", row.event_id, event.project_id], keyOf.get(row.message_id));
+        }
+      });
+      check("the stand in received exactly 4 requests", () => assert.equal(snap.calls.length, 4));
+      check("the three adds became one check", () => assert.deepEqual(status.mailbox.last_result, { filed: 5, conversations: 2, suggested: 0, complete: true }));
+      check("nobody waits any more, and all four cards have an address", () => assert.deepEqual([status.senders.length, status.projects_with_email, status.projects_total], [0, 4, 4]));
+    });
+
+    await step(12, "The lines of those four conversations", async (check) => {
+      const snap = await snapshot();
+      check("speakers are the system, the user and the five clients", () => {
+        assert.deepEqual([...new Set(snap.lines.map((l) => l.speaker))].sort(), ["Dana Whitfield", "Email", "Evan Mercer", "Jarvis Cole", "Margaret Ellis", "Natalie Mercer", "Victor Han"]);
+      });
+      check("each email has exactly one header line", () => {
+        for (const event of snap.events) {
+          const system = snap.linesOf(event.id).filter((l) => l.speaker === "Email");
+          const messages = snap.ledger.filter((r) => r.event_id === event.id).length;
+          assert.equal(system.length, messages, event.title);
+          for (const line of system) assert.match(line.text, /^From .+\. Sent .+ at .+ Subject: /, event.title);
+          assert.equal(snap.linesOf(event.id)[0].speaker, "Email", `${event.title} opens with a header line`);
+        }
+      });
+      check("no line breaks, quote marks, quote headers or links", () => {
+        for (const line of snap.lines) {
+          assert.equal(/[\r\n]/.test(line.text), false, `a line break in: ${line.text.slice(0, 60)}`);
+          assert.equal(line.text.startsWith(">"), false, `starts with >: ${line.text.slice(0, 60)}`);
+          assert.equal(/wrote:$/.test(line.text), false, `ends with wrote: ${line.text.slice(-60)}`);
+          assert.doesNotMatch(line.text, LINKED);
+          assert.equal(line.start_ms, null);
+        }
+      });
+      check("a list row stays inside a line of its sender", () => {
+        const roof = snap.lines.filter((l) => l.text.includes("Roof: loose flashing at the chimney"));
+        const showing = snap.lines.filter((l) => l.text.includes("10:30 AM at 31 Alder Court"));
+        assert.deepEqual(roof.map((l) => l.speaker), ["Evan Mercer"]);
+        assert.deepEqual(showing.map((l) => l.speaker), ["Jarvis Cole"]);
+      });
+      check("a reply holds its own text only", () => {
+        const text = snap.lines.map((l) => l.text).join("\n");
+        // Dana's first email is quoted in the user's reply, and that reply in her answer. Each sentence is stored once.
+        assert.equal(text.split("He is 55 pounds of Labrador").length - 1, 1);
+        assert.equal(text.split("Park on the street at Alder Court").length - 1, 1);
+        assert.equal(text.includes("Sent from my iPhone"), false);
+        assert.equal(text.includes("58 Tamarack Lane\nHome telephone"), false);
+      });
+      check("each header line appears in exactly one stand in request", () => {
+        for (const line of snap.lines.filter((l) => l.speaker === "Email")) {
+          const seen = snap.calls.filter((c) => c.rows.some((row) => row.speaker === "Email" && row.text === line.text)).length;
+          assert.equal(seen, 1, line.text.slice(0, 80));
+        }
+      });
+      check("the stand in saw the same numbered lines the database holds", () => {
+        for (const event of snap.events) {
+          const mine = snap.linesOf(event.id);
+          const request = snap.calls.find((c) => c.rows.length === mine.length && c.rows.every((row, i) => row.speaker === mine[i].speaker && row.text === mine[i].text));
+          assert.ok(request, event.title);
+          assert.ok(request.event.startsWith(`${event.title} (email), `), request.event);
+        }
+      });
+    });
+
+    await step(13, "The user's own promises in sent mail open requests", async (check) => {
+      const snap = await snapshot();
+      const dana = snap.conversation(["dana-showings-1", "dana-showings-2", "dana-showings-3"]).event;
+      const mercer = snap.conversation(["mercer-inspection-1", "mercer-inspection-2", "mercer-inspection-3", "mercer-inspection-4"]).event;
+      check("two requests were opened by the system", () => assert.equal(snap.autoTasks.length, 2));
+      check("one comes from Dana's conversation and one from the Mercers'", () => {
+        assert.deepEqual(snap.autoTasks.map((t) => t.origin_event_id).sort(), [dana?.id, mercer?.id].sort());
+        for (const task of snap.autoTasks) assert.deepEqual([task.status, task.created_by], ["received", null]);
+      });
+      check("a client's own 'I will' opens nothing", () => assert.equal(snap.tasks.length, 2));
+    });
+
+    await step(14, "Checking again costs nothing: twice by hand, once by the daily job", async (check) => {
+      const before = (await snapshot()).counts();
+      for (const round of [1, 2]) {
+        const status = await checkNow();
+        check(`check ${round} ended well and filed nothing`, () => {
+          assert.equal(status.mailbox.last_error, null);
+          assert.deepEqual(status.mailbox.last_result, { filed: 0, conversations: 0, suggested: 0, complete: true });
+        });
+      }
+      // Closed first, then opened: a refused request must not have checked the mailbox.
+      const checkedBefore = (await mailboxRow()).last_sync_at;
+      const stranger = await fetch(`${APP}/api/cron/daily`);
+      check("the daily job is closed to anyone else", () => assert.equal(stranger.status, 401));
+      const named = await fetch(`${APP}/api/cron/daily`, { headers: { "user-agent": "vercel-cron/1.0" } });
+      const wrong = await fetch(`${APP}/api/cron/daily`, { headers: { ...cronHeaders(), authorization: "Bearer wrong" } });
+      check("the name Vercel Cron gives itself opens nothing without the secret, and neither does a wrong secret", () => {
+        assert.deepEqual([named.status, wrong.status], [401, 401]);
+      });
+      const untouched = (await mailboxRow()).last_sync_at;
+      check("a refused request did not check the mailbox", () => assert.equal(untouched, checkedBefore));
+      const cron = await fetch(`${APP}/api/cron/daily`, { headers: cronHeaders() });
+      const body = await cron.json().catch(() => null);
+      check("the daily job answers 200 with one mailbox and no conversation", () => {
+        assert.equal(cron.status, 200);
+        assert.equal(body?.ok, true);
+        assert.deepEqual(body?.mail, { mailboxes: 1, filed: 0, conversations: 0, suggested: 0, skipped: 0 });
+      });
+      const checkedByJob = (await mailboxRow()).last_sync_at;
+      check("with the secret it checked the mailbox", () => assert.ok(Date.parse(checkedByJob) > Date.parse(checkedBefore)));
+      const after = (await snapshot()).counts();
+      check("no new conversation, ledger row, line or read", () => assert.deepEqual(after, before));
+      check("the stand in count is still 4", () => assert.equal(after.calls, 4));
+    });
+
+    await step(15, "Two presses of Check now at the same moment start one check", async (check) => {
+      const before = (await snapshot()).counts();
+      await rewind();
+      const both = await Promise.all([rpc(va, "checkMail", { agent_id: user.id }), rpc(va, "checkMail", { agent_id: user.id })]);
+      const started = both.filter((res) => res.status === 200);
+      const refused = both.filter((res) => res.status !== 200);
+      check("one answers with a check running", () => {
+        assert.equal(started.length, 1, both.map(refusal).join(" | "));
+        assert.equal(started[0].data.mailbox.syncing, true);
+      });
+      check("the other is refused with 409 or 429", () => {
+        assert.equal(refused.length, 1);
+        assert.ok([`409 ${BEING_CHECKED}`, `429 ${CHECKED_A_MOMENT_AGO}`].includes(refusal(refused[0])), refusal(refused[0]));
+      });
+      await settle();
+      const after = (await snapshot()).counts();
+      check("no new conversation, ledger row, line or read", () => assert.deepEqual(after, before));
+      // The lock filter exactly as lib/server/mail/sync.ts writes it, sent to the real PostgREST for a mailbox that does not exist.
+      const dead = new Date(Date.now() - 360000).toISOString();
+      const probe = await admin.from("mailboxes").update({ sync_started_at: new Date().toISOString() }).eq("agent_id", randomUUID()).eq("status", "on").or(`sync_started_at.is.null,sync_started_at.lt.${dead}`).select("agent_id");
+      check("PostgREST accepts the lock filter with an unquoted timestamp", () => assert.deepEqual([probe.error, probe.data], [null, []]));
+    });
+
+    await step(16, "The ledger key holds through PostgREST", async (check) => {
+      const before = await snapshot();
+      const taken = before.ledger[0];
+      const res = await admin.from("mail_messages").insert({ agent_id: user.id, message_id: taken.message_id, thread_id: taken.thread_id, state: "filing", project_id: taken.project_id, batch_id: randomUUID(), sent_at: taken.sent_at, claimed_at: new Date().toISOString() });
+      check("a second row for the same email is refused with 23505 and no data", () => assert.deepEqual([res.error?.code, res.data], ["23505", null]));
+      const after = await snapshot();
+      check("the ledger is unchanged", () => assert.equal(after.ledger.length, before.ledger.length));
+    });
+
+    await step(17, "Story day 1: the lender with the Mercers copied, and the user's reply to Margaret", async (check) => {
+      await travel(1);
+      const status = await checkNow();
+      const snap = await snapshot();
+      check("two new conversations from two new reads", () => {
+        assert.equal(status.mailbox.last_error, null);
+        assert.deepEqual(status.mailbox.last_result, { filed: 2, conversations: 2, suggested: 0, complete: true });
+        assert.deepEqual([snap.events.length, snap.calls.length], [6, 6]);
+      });
+      const loan = snap.conversation(["mercer-loan-1"]);
+      check("the lender's email is on the Mercer card under its subject", () => {
+        assert.ok(loan.event, loan.why);
+        assert.deepEqual([loan.event.title, loan.event.project_id, loan.event.status], ["Mercer loan: appraisal ordered", cards.mercer.id, "ready"]);
+      });
+      check("the lender speaks under her own name and her firm's domain", () => {
+        const speakers = [...new Set(snap.linesOf(loan.event?.id).map((l) => l.speaker))].sort();
+        assert.deepEqual(speakers, ["Email", PRIYA]);
+        assert.match(snap.linesOf(loan.event?.id)[0].text, /^From Priya Nair \(first-harbor-lending\.example\) to Jarvis Cole, copied to Evan Mercer and Natalie Mercer\. /);
+      });
+      const reply = snap.conversation(["ellis-listing-2"]);
+      check("the user's reply to Margaret is a second conversation on her card, holding only that reply", () => {
+        assert.ok(reply.event, reply.why);
+        assert.equal(reply.event.project_id, cards.margaret.id);
+        assert.notEqual(reply.event.id, snap.conversation(["ellis-listing-1"]).event?.id);
+        assert.equal(snap.row("ellis-listing-2").thread_id, snap.row("ellis-listing-1").thread_id);
+        assert.deepEqual([...new Set(snap.linesOf(reply.event.id).map((l) => l.speaker))].sort(), ["Email", "Jarvis Cole"]);
+      });
+      check("its lines hold the new text and nothing of the email it answers", () => {
+        const text = snap.textOf(reply.event?.id);
+        assert.ok(text.includes("prep checklist"));
+        assert.equal(text.includes("$15,000"), false);
+        assert.equal(text.includes("$1,200,000"), false);
+      });
+      check("a third request was opened by the system, from that reply", () => {
+        assert.equal(snap.autoTasks.length, 3);
+        assert.ok(snap.autoTasks.some((t) => t.origin_event_id === reply.event?.id));
+      });
+      // The lender writes "Please let the listing agent know", and the stand in answers as a careless model would:
+      // with a promise tagged as the user's own. Somebody else's words never open a request by themselves.
+      const asked = snap.tasks.filter((t) => t.origin_event_id === loan.event?.id);
+      const notes = await allRows(() => admin.from("facts").select("id,section,tag,evidence").eq("event_id", loan.event?.id ?? randomUUID()).order("id"));
+      check("the AI took the lender's ask for a promise of the user's", () => {
+        const promise = notes.filter((n) => n.section === "next_steps" && n.tag === "User");
+        assert.equal(promise.length, 1);
+        assert.deepEqual(promise[0].evidence.map((e) => e.speaker), [PRIYA]);
+        assert.ok(promise[0].evidence[0].quote.includes("Please let the listing agent know"));
+        assert.deepEqual(asked.map((t) => t.origin_fact_id), [promise[0].id]);
+      });
+      check("it waits as a suggestion and was not opened by the system", () => {
+        assert.deepEqual(asked.map((t) => [t.status, t.requested_via, t.assigned_at, t.created_by]), [["suggested", null, null, null]]);
+      });
+    });
+
+    await step(18, "Story day 5: only new mail is filed, and two look alike senders wait", async (check) => {
+      await travel(4);
+      const status = await checkNow();
+      const snap = await snapshot();
+      check("four new conversations of six emails, and two new senders", () => {
+        assert.equal(status.mailbox.last_error, null);
+        assert.deepEqual(status.mailbox.last_result, { filed: 6, conversations: 4, suggested: 2, complete: true });
+        assert.equal(snap.events.length, 10);
+      });
+      const after = snap.conversation(["dana-after-1", "dana-after-2"]);
+      const ellis = snap.conversation(["ellis-listing-3"]);
+      const han = snap.conversation(["han-calloway-2", "han-calloway-3"]);
+      const loan = snap.conversation(["mercer-loan-2"]);
+      check("Dana's two emails after the showings are one conversation", () => assert.deepEqual([after.event?.title, after.event?.project_id], ["After the showings", cards.dana.id], after.why));
+      check("Margaret's answer is alone in a third conversation on her thread", () => assert.deepEqual([ellis.event?.title, ellis.event?.project_id], ["Getting the house ready to list", cards.margaret.id], ellis.why));
+      check("Victor's email and the user's reply are one conversation", () => assert.deepEqual([han.event?.title, han.event?.project_id], ["Duplex on Calloway St", cards.victor.id], han.why));
+      check("the lender's second email is alone in a conversation", () => assert.deepEqual([loan.event?.title, loan.event?.project_id], ["Mercer loan: appraisal ordered", cards.mercer.id], loan.why));
+      check("the Outlook quote is gone from the lender's second email, and her footer is not read twice", () => {
+        const first = snap.textOf(snap.conversation(["mercer-loan-1"]).event?.id);
+        const second = snap.textOf(loan.event?.id);
+        assert.ok(first.includes("6.375%") && first.includes(PRIYA_FOOTER_WORDS), "the first email carries both");
+        assert.ok(second.includes("$890,000"), "the second email carries its own text");
+        assert.equal(second.includes("6.375%"), false);
+        assert.equal(second.includes(PRIYA_FOOTER_WORDS), false);
+        assert.equal(/^(From|Sent|To|Subject): /m.test(second), false, "an Outlook header row");
+      });
+      check("two senders wait: Dana's work address and another Victor Han", () => {
+        const got = status.senders.map((s) => [s.email, s.name, s.message_count, s.suggested_project_id]).sort((a, b) => a[0].localeCompare(b[0]));
+        assert.deepEqual(got, [
+          [address("dana_work"), "Dana Whitfield", 1, cards.dana.id],
+          [address("victor_other"), "Victor Han", 1, cards.victor.id],
+        ]);
+      });
+      const clients = await clientKeys(["dana", "evan", "natalie", "margaret", "victor"].map(address));
+      check("the ledger holds every client email that is out, each once", () => {
+        assert.equal(new Set(snap.ledger.map((r) => r.message_id)).size, snap.ledger.length);
+        assert.equal(clients.length, 17);
+        assert.deepEqual(snap.ledgerKeys(), clients);
+        assert.ok(snap.ledger.every((r) => r.state === "filed" && r.event_id === r.batch_id));
+      });
+      check("stand in requests equal email conversations", () => assert.deepEqual([snap.calls.length, snap.events.length], [10, 10]));
+      check("five requests were opened by the system, one for each of the user's promises", () => assert.equal(snap.autoTasks.length, 5));
+      const origins = snap.autoTasks.map((t) => t.origin_fact_id);
+      const cited = await allRows(() => admin.from("facts").select("id,evidence").in("id", origins).order("id"));
+      check("every one of them cites a line the user wrote in sent mail", () => {
+        assert.equal(cited.length, 5);
+        for (const note of cited) assert.ok(note.evidence.some((e) => e.speaker === user.name), JSON.stringify(note.evidence.map((e) => e.speaker)));
+      });
+    });
+
+    await step(19, "Dana's work address is added, the other Victor Han is dismissed and stays away", async (check) => {
+      const added = await add("dana_work", cards.dana);
+      const dismissed = await rpc(va, "resolveMailSender", { agent_id: user.id, email: address("victor_other"), action: "dismiss" });
+      check("both answers are 200 and nobody waits", () => {
+        assert.deepEqual([added.status, dismissed.status], [200, 200], `${added.error} ${dismissed.error}`);
+        assert.deepEqual(dismissed.data.senders, []);
+      });
+      const again = await rpc(va, "resolveMailSender", { agent_id: user.id, email: address("victor_other"), action: "dismiss" });
+      check("a sender that was decided cannot be decided twice", () => assert.equal(refusal(again), "404 This sender is no longer waiting."));
+      await settle();
+      const status = await checkNow();
+      const snap = await snapshot();
+      const work = snap.conversation(["dana-work-1"]);
+      check('"Quick one from work" is on Dana\'s card and she speaks under her name', () => {
+        assert.ok(work.event, work.why);
+        assert.deepEqual([work.event.title, work.event.project_id, work.event.status], ["Quick one from work", cards.dana.id, "ready"]);
+        assert.deepEqual([...new Set(snap.linesOf(work.event.id).map((l) => l.speaker))].sort(), ["Dana Whitfield", "Email"]);
+      });
+      check("the dismissed sender keeps a fingerprint and nothing else", () => {
+        const row = snap.senders.find((s) => s.sender_key === senderKey(user.id, address("victor_other")));
+        assert.ok(row, "the fingerprint row exists");
+        assert.deepEqual([row.state, row.email, row.name, row.suggested_project_id, row.last_sent_at, row.message_count, row.decided_by], ["dismissed", null, null, null, null, 0, va.id]);
+      });
+      check("it does not come back at the next check", () => {
+        assert.deepEqual(status.senders, []);
+        assert.equal(snap.waiting.length, 0);
+        assert.deepEqual(status.mailbox.last_result, { filed: 0, conversations: 0, suggested: 0, complete: true });
+      });
+      const texts = await everything();
+      check("the word greenline is stored in no table for this user", () => assert.deepEqual(holding(texts, ["greenline"]), []));
+      check("11 conversations from 11 reads", () => assert.deepEqual([snap.events.length, snap.calls.length], [11, 11]));
+    });
+
+    await step(20, "Private mail and newsletters leave no trace", async (check) => {
+      const out = await released();
+      const noise = out.filter((m) => ["newsletter", "coach", "tom"].some((key) => [m.from, ...m.to].some((p) => p.email === address(key))));
+      check("the newsletter twice, the coach and the dinner mail are in the mailbox", () => assert.deepEqual(noise.map((m) => m.key).sort(), ["coach-1", "dinner-1", "news-1", "news-2"]));
+      const snap = await snapshot();
+      const ids = new Set(noise.flatMap((m) => [m.id, m.threadId]));
+      check("no ledger row for any of them", () => assert.deepEqual(snap.ledger.filter((r) => ids.has(r.message_id) || ids.has(r.thread_id)), []));
+      check("no sender row for any of them", () => {
+        const keys = new Set(["newsletter", "coach", "tom"].map((key) => senderKey(user.id, address(key))));
+        assert.deepEqual(snap.senders.filter((s) => keys.has(s.sender_key)), []);
+      });
+      check("no conversation carries one of their subjects", () => {
+        const subjects = new Set(noise.map((m) => m.subject));
+        assert.deepEqual(snap.events.filter((e) => subjects.has(e.title)).map((e) => e.title), []);
+      });
+      check("no line contains Market Minute, Snack or Dinner Friday", () => {
+        for (const word of ["Market Minute", "Snack", "Dinner Friday"]) assert.deepEqual(snap.lines.filter((l) => l.text.includes(word)).map((l) => l.text.slice(0, 60)), [], word);
+      });
+      const texts = await everything();
+      check("their ids, their addresses and their words are stored in no table", () => {
+        const words = [...ids, address("newsletter"), address("coach"), address("tom"), "Market Minute", "Snack schedule", "Dinner Friday", "Paloma", "Falcons"];
+        assert.deepEqual(holding(texts, words), []);
+      });
+    });
+
+    await step(21, "An address belongs to one client", async (check) => {
+      const res = await rpc(va, "addClientContact", { project_id: cards.mercer.id, kind: "email", value: address("dana") });
+      check("400 with the sentence that names the other client", () => assert.equal(refusal(res), `400 ${address("dana")} is already on Dana Whitfield. An address can belong to one client.`));
+      const phone = await rpc(va, "addClientContact", { project_id: cards.mercer.id, kind: "phone", value: "310-555-0123" });
+      check("the same for a phone number, written the way the screens write it", () => assert.equal(refusal(phone), "400 310 555 0123 is already on Dana Whitfield. A number can belong to one client."));
+
+      // Beyond the spec's list: an archived card gives its address up, through the real unique key.
+      const past = await call(va, "createProject", { agent_id: user.id, client_name: "Lena Ortiz", deal_type: "buyer" });
+      const lena = "lena.ortiz@fernmail.example";
+      await call(va, "addClientContact", { project_id: past.id, kind: "email", value: lena, person: "Lena Ortiz" });
+      const held = await rpc(va, "addClientContact", { project_id: cards.dana.id, kind: "email", value: lena });
+      check("while that card is open the address stays there", () => assert.equal(refusal(held), `400 ${lena} is already on Lena Ortiz. An address can belong to one client.`));
+      await call(va, "updateProject", { project_id: past.id, archive: true });
+      const moved = await rpc(va, "addClientContact", { project_id: cards.dana.id, kind: "email", value: lena, person: "Lena O." });
+      check("once it is archived the address moves, and is listed as the newest address of its new card", () => {
+        assert.equal(moved.status, 200, moved.error ?? "");
+        const emails = moved.data.filter((c) => c.kind === "email");
+        assert.deepEqual(emails.map((c) => [c.value, c.person]), [[address("dana"), "Dana Whitfield"], [address("dana_work"), "Dana Whitfield"], [lena, "Lena O."]]);
+        assert.ok(Date.parse(emails[2].created_at) > Date.parse(emails[1].created_at), "it carries the time of the move");
+      });
+      const left = await call(va, "getProject", { project_id: past.id });
+      check("the archived card no longer holds it", () => assert.deepEqual(left.contacts, []));
+      const tidy = await rpc(va, "removeClientContact", { project_id: cards.dana.id, contact_id: moved.data?.find((c) => c.value === lena)?.id });
+      check("and it can be taken off again", () => assert.deepEqual([tidy.status, tidy.data?.some((c) => c.value === lena)], [200, false]));
+    });
+
+    await step(22, "A deleted email conversation is final", async (check) => {
+      const before = await snapshot();
+      const work = before.conversation(["dana-work-1"]).event;
+      const gone = await rpc(va, "deleteEvent", { event_id: work?.id });
+      check("the VA deletes an unsubmitted email conversation", () => assert.equal(gone.status, 200, gone.error ?? ""));
+      const status = await checkNow();
+      const snap = await snapshot();
+      check("its ledger row is still filed, with no conversation", () => {
+        const row = snap.row("dana-work-1");
+        assert.deepEqual([row?.state, row?.event_id, row?.batch_id, row?.project_id], ["filed", null, work?.id, cards.dana.id]);
+      });
+      check("it is not filed again and nothing is read", () => {
+        assert.deepEqual(status.mailbox.last_result, { filed: 0, conversations: 0, suggested: 0, complete: true });
+        assert.deepEqual([snap.events.length, snap.ledger.length, snap.calls.length], [before.events.length - 1, before.ledger.length, before.calls.length]);
+      });
+    });
+
+    await step(23, "Story day 6: a failed read is the VA's to retry, and a fake Dana waits", async (check) => {
+      await standin.fail("Closing date");
+      await travel(1);
+      const before = await snapshot();
+      const status = await checkNow();
+      const snap = await snapshot();
+      const closing = snap.conversation(["mercer-closing-1"]);
+      check('"Closing date" is filed, failed, and has its lines', () => {
+        assert.ok(closing.event, closing.why);
+        assert.deepEqual([closing.event.title, closing.event.status, closing.event.project_id], ["Closing date", "failed", cards.mercer.id]);
+        assert.ok(snap.linesOf(closing.event.id).length > 3, "lines are stored");
+        assert.ok(closing.event.error, "the reason is stored for the VA");
+        assert.equal(snap.row("mercer-closing-1").state, "filed");
+      });
+      check("the model was asked twice for it, as for any upload", () => assert.equal(snap.calls.length, before.calls.length + 2));
+      check("one failed read does not end the check with an error", () => {
+        assert.equal(status.mailbox.last_error, null);
+        assert.deepEqual(status.mailbox.last_result, { filed: 1, conversations: 1, suggested: 1, complete: true });
+      });
+      const asUser = await call(user, "getProject", { project_id: cards.mercer.id });
+      const userList = await call(user, "listProjects", {});
+      check("the user is not told about it", () => {
+        assert.deepEqual(asUser.failedUploads, []);
+        assert.equal(userList.find((p) => p.id === cards.mercer.id)?.failed_events, 0);
+        assert.equal(JSON.stringify(asUser).includes(closing.event?.id), false, "the failed conversation is nowhere in what the user gets");
+      });
+      const queue = await call(va, "vaQueue", { agent_id: user.id });
+      check("the VA sees it under what is not ready", () => {
+        assert.deepEqual(queue.processing.filter((e) => e.id === closing.event?.id).map((e) => [e.status, e.source, e.source_name]), [["failed", "email", "Practice mailbox"]]);
+      });
+      await standin.fail("");
+      const retried = await rpc(va, "retryEvent", { event_id: closing.event?.id });
+      check("Retry reads the stored lines and makes it ready", () => {
+        assert.equal(retried.status, 200, retried.error ?? "");
+        assert.deepEqual([retried.data.status, retried.data.error], ["ready", null]);
+      });
+      const after = await snapshot();
+      check("the retry was one more read and filed nothing new", () => assert.deepEqual([after.calls.length, after.events.length, after.ledger.length], [snap.calls.length + 1, snap.events.length, snap.ledger.length]));
+      check("one sender waits: the fake Dana", () => {
+        assert.deepEqual(status.senders.map((s) => [s.email, s.name, s.message_count, s.suggested_project_id]), [[address("dana_fake"), "Dana Whitfield", 1, cards.dana.id]]);
+      });
+      const texts = await everything();
+      check("no table holds the words wire details, or anything else of that email", () => assert.deepEqual(holding(texts, ["wire details", "earnest money must be sent", idOf("wire-1")]), []));
+    });
+
+    await step(24, "A check that died is tidied up, and its lock is taken over", async (check) => {
+      const made = `made-up-${people.run}`;
+      const stale = await admin.from("mail_messages").insert({ agent_id: user.id, message_id: made, thread_id: made, state: "filing", project_id: cards.dana.id, batch_id: randomUUID(), sent_at: new Date().toISOString(), claimed_at: new Date(Date.now() - 1200000).toISOString() });
+      check("a stale claim is in place", () => assert.equal(stale.error, null));
+      // The same process also left its lock behind, seven minutes ago. That is older than the six minutes a lock lasts.
+      const lock = await admin.from("mailboxes").update({ sync_started_at: new Date(Date.now() - 420000).toISOString() }).eq("agent_id", user.id);
+      check("a dead lock is in place", () => assert.equal(lock.error, null));
+      const during = await mailStatus();
+      check("a lock that old does not count as a running check", () => assert.equal(during.mailbox.syncing, false));
+      const before = await snapshot();
+      const status = await checkNow();
+      const snap = await snapshot();
+      check("the check ran and the claim is gone", () => {
+        assert.equal(status.mailbox.last_error, null);
+        assert.equal(snap.ledger.some((r) => r.message_id === made), false);
+        assert.equal(snap.ledger.length, before.ledger.length - 1);
+      });
+      check("nothing else changed", () => assert.deepEqual([snap.events.length, snap.calls.length], [before.events.length, before.calls.length]));
+      const young = await admin.from("mail_messages").insert({ agent_id: user.id, message_id: `${made}-young`, thread_id: made, state: "filing", project_id: cards.dana.id, batch_id: randomUUID(), sent_at: new Date().toISOString(), claimed_at: new Date(Date.now() - 300000).toISOString() });
+      await checkNow();
+      const later = await snapshot();
+      check("a claim younger than ten minutes is left alone", () => {
+        assert.equal(young.error, null);
+        assert.equal(later.ledger.some((r) => r.message_id === `${made}-young`), true);
+      });
+      await admin.from("mail_messages").delete().eq("agent_id", user.id).eq("message_id", `${made}-young`);
+    });
+
+    await step(25, "The queue and the sidebar count email", async (check) => {
+      const snap = await snapshot();
+      const queue = await call(va, "vaQueue", { agent_id: user.id });
+      const counts = await call(va, "vaCounts", { agent_id: user.id });
+      check("sources.email.count_week equals the number of email conversations", () => {
+        assert.equal(snap.events.length, 11);
+        assert.equal(queue.sources.email.count_week, snap.events.length);
+        assert.ok(queue.sources.email.last_at);
+      });
+      check("mail equals the number of waiting senders", () => assert.deepEqual([counts.mail, snap.waiting.length], [1, 1]));
+      check("every email conversation is in the queue, marked as practice email", () => {
+        const listed = [...queue.events, ...queue.processing].filter((e) => e.source === "email");
+        assert.equal(listed.length, snap.events.length);
+        assert.ok(listed.every((e) => e.source_name === "Practice mailbox" && e.line_count > 0));
+      });
+    });
+
+    const mailUrl = `${APP}/api/mcp/practice-mail`;
+    const goodToken = async () => {
+      const box = await mailboxRow();
+      return mintPracticeToken({ sub: user.id, email: box.address, name: user.name, tz, t0: box.connected_at });
+    };
+
+    await step(26, "The practice mailbox is closed without a token, to a foreign page, and to GET", async (check) => {
+      const body = JSON.stringify({ jsonrpc: "2.0", id: 1, method: "tools/list", params: {} });
+      const headers = { "content-type": "application/json", accept: "application/json, text/event-stream" };
+      const noToken = await fetch(mailUrl, { method: "POST", headers, body });
+      const foreign = await fetch(mailUrl, { method: "POST", headers: { ...headers, authorization: `Bearer ${await goodToken()}`, origin: "http://evil.example" }, body });
+      const get = await fetch(mailUrl);
+      check("no token: 401", () => assert.equal(noToken.status, 401));
+      check("a good token from another origin: 403", () => assert.equal(foreign.status, 403));
+      check("GET: 405", () => assert.equal(get.status, 405));
+      const tampered = (await goodToken()).replace(/.$/, (c) => (c === "A" ? "B" : "A"));
+      const bad = await fetch(mailUrl, { method: "POST", headers: { ...headers, authorization: `Bearer ${tampered}` }, body });
+      check("a token with a changed signature: 401", () => assert.equal(bad.status, 401));
+    });
+
+    await step(27, "The older protocol works over real HTTP", async (check) => {
+      const client = createMcpClient({ url: mailUrl, token: await goodToken(), era: "legacy" });
+      const tools = await client.listTools();
+      const found = await searchThreadIds(client, addressQuery([address("dana")], new Date(Date.now() - 21 * 86400000)));
+      const thread = await getThread(client, idOf("dana-showings-1"), "PLAIN_TEXT");
+      check("the client spoke the older protocol", () => assert.equal(client.era(), "legacy"));
+      check("the route lists its two tools", () => assert.deepEqual(tools.map((t) => t.name).sort(), ["get_thread", "search_threads"]));
+      check("a search by Dana's address finds her threads and nothing else", () => {
+        assert.equal(found.cut, false);
+        assert.deepEqual([...found.ids].sort(), [idOf("dana-showings-1"), idOf("dana-after-1")].sort());
+      });
+      check("a thread comes back whole, with its text and the SENT label on the user's reply", () => {
+        assert.deepEqual(thread.map((m) => m.id), ["dana-showings-1", "dana-showings-2", "dana-showings-3"].map(idOf));
+        assert.ok(thread[0].body.includes("Moose"));
+        assert.deepEqual([thread[1].from.email, thread[1].labelIds.includes("SENT")], [user.email, true]);
+      });
+      const modern = createMcpClient({ url: `${mailUrl}?era=modern`, token: await goodToken(), era: "modern" });
+      const same = await getThread(modern, idOf("dana-showings-1"), "METADATA_ONLY");
+      check("the current protocol answers the same thread, without text when none is asked for", () => {
+        assert.equal(modern.era(), "modern");
+        assert.deepEqual(same.map((m) => [m.id, m.body, m.subject]), ["dana-showings-1", "dana-showings-2", "dana-showings-3"].map((key) => [idOf(key), "", ""]));
+      });
+    });
+
+    await step(28, "Disconnect and connect again: the story goes on and nothing is filed twice", async (check) => {
+      const before = await snapshot();
+      const connectedAt = (await mailboxRow()).connected_at;
+      const off = await rpc(va, "disconnectMailbox", { agent_id: user.id });
+      const afterOff = await snapshot();
+      check("status off, and no waiting sender is kept", () => {
+        assert.equal(off.status, 200, off.error ?? "");
+        assert.deepEqual([off.data.mailbox.status, off.data.senders], ["off", []]);
+        assert.equal(afterOff.waiting.length, 0);
+        assert.equal(afterOff.senders.filter((s) => s.state === "dismissed").length, 1, "the fingerprint of the dismissed sender stays");
+      });
+      const texts = await everything(["mail_senders"]);
+      check("no name or address of somebody who is not a client stays behind", () => assert.deepEqual(holding(texts, ["quickmail", "Dana", "@"]), []));
+      const refused = await rpc(va, "checkMail", { agent_id: user.id });
+      check("Check now on a disconnected mailbox", () => assert.equal(refusal(refused), "400 Connect a mailbox first."));
+      const on = await rpc(va, "connectMailbox", { agent_id: user.id });
+      check("connecting again starts a check", () => {
+        assert.equal(on.status, 200, on.error ?? "");
+        assert.deepEqual([on.data.mailbox.status, on.data.mailbox.syncing], ["on", true]);
+      });
+      const status = await settle();
+      const snap = await snapshot();
+      check("the connect date is unchanged", () => assert.equal((status.mailbox.connected_at ?? "").slice(0, 23), connectedAt.slice(0, 23)));
+      check("the fake Dana waits again", () => {
+        assert.equal(status.mailbox.last_error, null);
+        assert.deepEqual(status.senders.map((s) => [s.email, s.message_count]), [[address("dana_fake"), 1]]);
+      });
+      check("no new conversation, no new ledger row and no new read", () => assert.deepEqual(snap.counts(), before.counts()));
+      const clients = await clientKeys(["dana", "dana_work", "evan", "natalie", "margaret", "victor"].map(address));
+      check("at the end the ledger holds every client email that is out, each once, all filed", () => {
+        assert.equal(clients.length, 19);
+        assert.deepEqual(snap.ledgerKeys(), clients);
+        assert.ok(snap.ledger.every((r) => r.state === "filed"));
+      });
+    });
+  } finally {
+    if (app) await app.stop();
+    await standin.close();
+    // --keep leaves the people and their mail in the database, for a look at what a run wrote.
+    if (people && !process.argv.includes("--keep")) await removePeople(admin, people);
+  }
+  return runner.summary();
+}
+
+main().then(
+  (ok) => process.exit(ok ? 0 : 1),
+  (err) => {
+    if (err instanceof Refusal) {
+      console.error(err.message);
+      process.exit(2);
+    }
+    console.error(err);
+    process.exit(1);
+  },
+);

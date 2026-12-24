@@ -261,6 +261,42 @@ test("every date in a body agrees with the day the message is sent on", () => {
   assert.ok(byKey("dana-showings-1", theirs).fresh.includes("My lease ends Saturday, May 1 and"));
 });
 
+test("the appraiser and the walkthrough come on a working day, whichever day the mailbox is connected on", () => {
+  const WEEKEND = ["Saturday", "Sunday"];
+  const seen = new Set<string>();
+  // Two weeks of connect days, across the turn of the year.
+  for (let shift = 0; shift < 14; shift += 1) {
+    const connected = zonedInstant(2026, 12, 23 + shift, 10, 0, TZ);
+    const who = { ...WHO, t0: connected.toISOString() };
+    const mail = practiceMailbox(who, zonedInstant(2026, 12, 23 + shift + 14, 22, 0, TZ)).flatMap((t) => t.messages);
+    const label = `connected on a ${weekdayName(connected, TZ)}`;
+    seen.add(weekdayName(connected, TZ));
+    /** The story days in a range that carry this weekday name. */
+    const daysNamed = (name: string, from: number, to: number) => {
+      const days: number[] = [];
+      for (let day = from; day <= to; day += 1) if (weekdayName(zonedInstant(2026, 12, 23 + shift + day, 12, 0, TZ), TZ) === name) days.push(day);
+      return days;
+    };
+
+    // The lender writes on day 1 and has the result on day 5, so the visit is on day 2, 3 or 4.
+    const visit = /the appraiser visits on (\w+)\./.exec(byKey("mercer-loan-1", mail).fresh)?.[1] ?? "";
+    assert.ok(visit && !WEEKEND.includes(visit), `${label} the appraiser visits on ${visit}`);
+    assert.equal(daysNamed(visit, 2, 4).length, 1, `${label} the appraiser's ${visit} is not between the two emails`);
+
+    // The user asks on day 1, Margaret agrees late on day 2 and writes about staging on day 8.
+    const asked = /a walkthrough on (\w+) at 2 PM/.exec(byKey("ellis-listing-2", mail).fresh)?.[1] ?? "";
+    const agreed = /(\w+) at 2 PM works well/.exec(byKey("ellis-listing-3", mail).fresh)?.[1] ?? "";
+    assert.ok(asked && !WEEKEND.includes(asked), `${label} the walkthrough is on ${asked}`);
+    assert.equal(agreed, asked, `${label} Margaret agrees to another day than she was asked`);
+    assert.equal(daysNamed(asked, 3, 7).length, 1, `${label} the walkthrough's ${asked} is not after Margaret's answer`);
+    assert.ok(byKey("ellis-listing-3", mail).fresh.includes("I do not want open houses on Sundays"));
+  }
+  assert.equal(seen.size, 7);
+  // Connected on a Wednesday, four days on is a Sunday: the appraiser comes the Friday before, the walkthrough is the Monday after.
+  assert.ok(byKey("mercer-loan-1").fresh.includes("the appraiser visits on Friday."));
+  assert.ok(byKey("ellis-listing-2").fresh.includes("a walkthrough on Monday at 2 PM"));
+});
+
 /** What each message has to say in plain words. Amounts and dates exactly as the story gives them. */
 const MUST_SAY: Record<string, string[]> = {
   "dana-showings-1": ["31 Alder Court and 9 Birchfield Row", `on ${weekday(-2)}`, "two bedrooms, a garage and a small yard for Moose", "pre-approved with Lakemont Credit Union up to $640,000", `lease ends ${date(52)}`, "moved in by then"],
@@ -276,14 +312,14 @@ const MUST_SAY: Record<string, string[]> = {
   "mercer-inspection-2": ["I would rather the seller repair the roof before closing than give us a credit for it, because of the rain", "A credit is fine for the water heater"],
   "mercer-inspection-3": ["I will draft the repair request and send it to you both by noon tomorrow.", "repair or credit for the roof?"],
   "mercer-inspection-4": ["We agree", "the seller repairs the roof flashing with a licensed roofer and gives us a receipt", "Water heater: a $2,500 credit"],
-  "mercer-loan-1": [`the appraiser visits on ${weekday(4)}`, `I need the signed repair addendum by ${date(5)}`, `The rate lock at 6.375% expires ${date(26)}`],
+  "mercer-loan-1": ["the appraiser visits on Friday.", `I need the signed repair addendum by ${date(5)}`, `The rate lock at 6.375% expires ${date(26)}`],
   "mercer-loan-2": ["The appraisal came in at $890,000, at value", `I need the homeowners insurance binder by ${date(9)}`, `Clear to close is expected ${date(19)}`],
   "mercer-closing-1": [`move closing from ${date(24)} to ${date(20)}`, `The movers are only free ${date(21)}`, "Who pays the $450 HOA transfer fee"],
   "mercer-closing-2": [`The seller agreed to ${date(20)} if the lender is ready`, "I will confirm the new date with Priya today.", "The transfer fee is the buyer's under the contract"],
   "mercer-loan-3": [`I can close on ${date(20)} if the insurance binder arrives by ${date(12)}`, "Wire instructions will come only from the title company", "confirm them by phone"],
   "ellis-listing-1": ["After 31 years", `list 58 Tamarack Lane around ${date(30)}`, "a price near $1,200,000", "I will spend at most $15,000 getting it ready", "what is worth fixing", "My daughter Claire helps me decide", "\n-- \nMargaret Ellis\n"],
-  "ellis-listing-2": [`a walkthrough on ${weekday(4)} at 2 PM`, "I will send you a prep checklist and three comparable sales before then."],
-  "ellis-listing-3": [`${weekday(4)} at 2 PM works well, and Claire will join by phone`, "The roof was replaced in 2019", "The furnace is original", "I do not want open houses on Sundays"],
+  "ellis-listing-2": ["a walkthrough on Monday at 2 PM", "I will send you a prep checklist and three comparable sales before then."],
+  "ellis-listing-3": ["Monday at 2 PM works well, and Claire will join by phone", "The roof was replaced in 2019", "The furnace is original", "I do not want open houses on Sundays"],
   "ellis-staging-1": ["Brightside Staging: $3,200", "Marlowe Home: $4,100, including the patio", "Which would you take?", `The painter can start ${date(14)}`, `I now want to list on ${date(28)}`],
   "ellis-claire-1": ["I think $1,200,000 is too high", "sold at $1,120,000", "I want an inspection before listing", "weekday calls go through me", "Mom does not hear the phone well"],
   "han-calloway-1": ["412 Calloway Street", "Listed at $1,125,000", "the rent roll and 12 months of utility bills", "I will put 40 percent down", "a cap rate above 5.5 percent", `My identification deadline is ${date(10)}`],

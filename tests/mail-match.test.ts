@@ -336,3 +336,30 @@ test("refuse works without a user name", () => {
   assert.equal(book.refuse("Dana Whitfield"), true);
   assert.equal(book.refuse("Agent"), true);
 });
+
+test("refuse turns down the user's or a client's name written as one word", () => {
+  const book = buildLabelBook(index, "Jarvis Cole", MAILBOX);
+  const joined = [
+    // The whole name with nothing between its words, in either order and any case.
+    "JarvisCole", "jarviscole", "JARVISCOLE", "ColeJarvis", "colejarvis", "Mr JarvisCole", "jarviscole.realty",
+    "DanaWhitfield", "danawhitfield", "WhitfieldDana", "DANAWHITFIELD", "EvanMercer", "mercernatalie", "VictorHan", "xdanawhitfieldx",
+    // A capital in the middle of a word starts a new word.
+    "JarvisRealty", "TeamJarvis", "JarvisC", "DanaWhitfieldHome", "DanaM Whitfield",
+  ];
+  for (const name of joined) assert.equal(book.refuse(name), true, name);
+});
+
+test("refuse does not take part of an ordinary name for the user's first name", () => {
+  // A short first name sits inside many other names. Those people keep their names.
+  const ed = buildLabelBook(index, "Ed Cole", MAILBOX);
+  for (const name of ["Meredith Jones", "Fred Stone", "Edward Park", "Reed Lending", "Cole Harper", "Coleman Title", "Mcdonald Roofing", "Leann Price"]) {
+    assert.equal(ed.refuse(name), false, name);
+  }
+  for (const name of ["Ed", "Ed Stone", "Cole, Ed", "EdCole", "edcole", "ColeEd", "EdStone"]) assert.equal(ed.refuse(name), true, name);
+  const dan = buildLabelBook(index, "Dan Wu", MAILBOX);
+  for (const name of ["Jordan Lee", "Daniel Smith", "Brendan Wu", "Danwu Imports"]) assert.equal(dan.refuse(name), false, name);
+  for (const name of ["Dan Lee", "DanWu", "WuDan"]) assert.equal(dan.refuse(name), true, name);
+  // A client is still recognised by every word of the name, however the words are cased.
+  const book = buildLabelBook(buildCardIndex([{ id: "card-ron", client_name: "Ronald Mcdonald" }], [], [MAILBOX]), "Jarvis Cole", MAILBOX);
+  for (const name of ["Ronald McDonald", "RONALD MCDONALD", "McDonald, Ronald", "RonaldMcdonald"]) assert.equal(book.refuse(name), true, name);
+});

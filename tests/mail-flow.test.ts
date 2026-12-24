@@ -1506,3 +1506,248 @@ test("an address that is on another client's card is refused with the sentence o
   assert.equal(jobs.length, 0);
   assert.equal(mailbox().recheck_token, null);
 });
+
+/* ------------------------------------------------------------------ */
+/* Contacts that change while a check runs                             */
+/* ------------------------------------------------------------------ */
+
+/** The contact row of a practice person, as the contacts dialog left it. */
+function contactOf(key: string): Row {
+  const row = rowsOf("client_contacts").find((c) => c.value === PEOPLE[key].email);
+  assert.ok(row, `${key} has an address on a card`);
+  return row;
+}
+
+test("mail of an address that moved to another card while a check runs goes to the card that holds it now", async () => {
+  connect();
+  allOnCards();
+  // While the first conversation is read, the VA takes Victor's address off his card and puts it on Dana's.
+  duringRead = (_eventId, title) => {
+    if (title === "Seeing the two townhomes") contactOf("victor").project_id = DANA.id;
+  };
+  const result = await check();
+
+  const duplex = conversation("Duplex on Calloway St");
+  assert.equal(duplex.project_id, DANA.id);
+  assert.deepEqual(rowsOf("events").filter((e) => e.project_id === HAN.id), []);
+  assert.deepEqual(rowsOf("mail_messages").filter((m) => m.project_id === HAN.id), []);
+  const row = rowsOf("mail_messages").find((m) => m.message_id === id("han-calloway-1"));
+  assert.deepEqual([row?.state, row?.project_id, row?.event_id], ["filed", DANA.id, duplex.id]);
+  // The same check went round once more, so nothing is left for later and the result says so.
+  assert.deepEqual(result, { ok: true, busy: false, filed: 9, conversations: 4, suggested: 0, complete: true });
+  assert.equal(requests.filter((r) => r.method === "GET" && r.table === "projects" && r.query.includes("client_name")).length, 2);
+  assert.deepEqual(reads.map((r) => r.title), ["Seeing the two townhomes", "Inspection report for 2207 Wren Hollow", "Getting the house ready to list", "Duplex on Calloway St"]);
+  // Its text was downloaded once, by the pass that filed it.
+  assert.equal(textReads().filter((thread) => thread === id("han-calloway-1")).length, 1);
+  assert.deepEqual([mailbox().sync_started_at, mailbox().last_error], [null, null]);
+
+  // Nothing is filed twice afterwards.
+  duringRead = null;
+  assert.deepEqual(await check(), { ok: true, busy: false, filed: 0, conversations: 0, suggested: 0, complete: true });
+});
+
+test("mail of an address that was taken off its card while a check runs is not filed, and its text is never downloaded", async () => {
+  connect();
+  allOnCards();
+  // While the first conversation is read, the VA removes Victor's address in the contacts dialog.
+  duringRead = (_eventId, title) => {
+    if (title !== "Seeing the two townhomes") return;
+    tables.set("client_contacts", rowsOf("client_contacts").filter((c) => c.value !== PEOPLE.victor.email));
+  };
+  const result = await check();
+
+  assert.deepEqual(reads.map((r) => r.title), ["Seeing the two townhomes", "Inspection report for 2207 Wren Hollow", "Getting the house ready to list"]);
+  assert.deepEqual(rowsOf("events").filter((e) => e.project_id === HAN.id), []);
+  assert.ok(!rowsOf("mail_messages").some((m) => m.message_id === id("han-calloway-1")));
+  assert.ok(!textReads().includes(id("han-calloway-1")));
+  assert.ok(!everythingStored().includes("Calloway"));
+  // One more pass saw him as what he is now: a sender whose name matches a client and whose address is on no card.
+  assert.deepEqual(rowsOf("mail_senders").map((s) => [s.email, s.state, s.suggested_project_id]), [[PEOPLE.victor.email, "suggested", HAN.id]]);
+  assert.deepEqual(result, { ok: true, busy: false, filed: 8, conversations: 3, suggested: 1, complete: true });
+});
+
+test("when an address changes cards and no pass is left, the result says mail is waiting and the next check files it", async () => {
+  connect();
+  allOnCards();
+  duringRead = (_eventId, title) => {
+    if (title === "Seeing the two townhomes") contactOf("victor").project_id = DANA.id;
+  };
+  // Less time than a further pass needs.
+  const result = await check(MAIL.MIN_PASS_MS - 1000);
+  assert.deepEqual(result, { ok: true, busy: false, filed: 8, conversations: 3, suggested: 0, complete: false });
+  assert.deepEqual(rowsOf("events").filter((e) => e.title === "Duplex on Calloway St"), []);
+  assert.ok(!rowsOf("mail_messages").some((m) => m.message_id === id("han-calloway-1")));
+  assert.deepEqual([mailbox().sync_started_at, mailbox().last_error], [null, null]);
+  assert.deepEqual(mailbox().last_result, { filed: 8, conversations: 3, suggested: 0, complete: false });
+
+  duringRead = null;
+  const next = await check();
+  assert.deepEqual(next, { ok: true, busy: false, filed: 1, conversations: 1, suggested: 0, complete: true });
+  assert.equal(conversation("Duplex on Calloway St").project_id, DANA.id);
+});
+
+test("an address that left its card during a check is no longer named from the card in mail filed after that", async () => {
+  connect();
+  allOnCards();
+  // Evan's address leaves the Mercer card while Dana's conversation is read. Natalie's stays.
+  duringRead = (_eventId, title) => {
+    if (title !== "Seeing the two townhomes") return;
+    tables.set("client_contacts", rowsOf("client_contacts").filter((c) => c.value !== PEOPLE.evan.email));
+  };
+  const result = await check();
+  const inspection = conversation("Inspection report for 2207 Wren Hollow");
+  assert.equal(inspection.project_id, MERCER.id);
+  // Every message of that thread still involves Natalie, whose address is on the card, so all four are filed there.
+  const filed = rowsOf("mail_messages").filter((m) => m.event_id === inspection.id).map((m) => m.message_id).sort();
+  assert.deepEqual(filed, ["mercer-inspection-1", "mercer-inspection-2", "mercer-inspection-3", "mercer-inspection-4"].map(id).sort());
+  // Evan is no longer named from the card. He is shown as an outsider, with the domain his mail came from.
+  assert.deepEqual([...new Set(linesOf(inspection.id).map((l) => l.speaker))].sort(), ["Email", "Jarvis Cole", "Natalie Mercer", "Outside sender (mercer-home.example)"]);
+  // Nothing was left behind, so the check did not need another pass for this.
+  assert.deepEqual([result.filed, result.conversations, result.complete], [9, 4, true]);
+  // His filed mail is in the ledger, so he is not listed as a sender who waits for a client either.
+  assert.deepEqual(rowsOf("mail_senders"), []);
+});
+
+/* ------------------------------------------------------------------ */
+/* Disconnect while a check runs                                       */
+/* ------------------------------------------------------------------ */
+
+test("a check that is still looking when the mailbox is disconnected leaves no waiting sender behind", async () => {
+  connect();
+  // Nobody is on a card, so this check has nothing to file. Its last read before it writes the waiting list is the ledger.
+  // Disconnect lands right there: the mailbox goes off and the waiting list is cleared, as disconnectMailbox does it.
+  let played = 0;
+  beforeRequest = (method, table) => {
+    if (method !== "GET" || table !== "mail_messages" || played > 0) return;
+    played += 1;
+    mailbox().status = "off";
+    tables.set("mail_senders", rowsOf("mail_senders").filter((s) => s.state !== "suggested"));
+  };
+  const result = await check();
+  beforeRequest = null;
+  assert.equal(played, 1);
+
+  // Without the second look at the mailbox, the five day one senders would be written back here and stay.
+  assert.deepEqual(rowsOf("mail_senders"), []);
+  assert.deepEqual(result, { ok: true, busy: false, filed: 0, conversations: 0, suggested: 0, complete: false });
+  assert.deepEqual([mailbox().status, mailbox().sync_started_at, mailbox().last_error], ["off", null, null]);
+  assert.deepEqual(mailbox().last_result, { filed: 0, conversations: 0, suggested: 0, complete: false });
+  const status = (await handlers.mailStatus(by(VA), { agent_id: USER.id })) as MailStatus;
+  assert.deepEqual([status.mailbox?.status, status.senders], ["off", []]);
+  assert.equal(await pendingSenderCount(USER.id), 0);
+  for (const key of ["dana", "evan", "natalie", "margaret", "victor"]) assert.ok(!everythingStored().includes(PEOPLE[key].email), key);
+});
+
+test("a fingerprint of a sender who is not a client survives a disconnect during a check, and nothing else of anyone does", async () => {
+  connect();
+  put("mail_senders", { agent_id: USER.id, sender_key: senderKey(USER.id, PEOPLE.victor.email), state: "dismissed", decided_by: VA.id, decided_at: T0 });
+  beforeRequest = (method, table) => {
+    if (method !== "GET" || table !== "mail_messages" || mailbox().status === "off") return;
+    mailbox().status = "off";
+    tables.set("mail_senders", rowsOf("mail_senders").filter((s) => s.state !== "suggested"));
+  };
+  await check();
+  beforeRequest = null;
+  assert.deepEqual(rowsOf("mail_senders").map((s) => [s.state, s.email, s.name]), [["dismissed", null, null]]);
+});
+
+test("Disconnect pressed while a conversation is being read leaves no waiting sender, and the result counts none", async () => {
+  connect();
+  onCard(DANA, "dana");
+  let off: MailStatus | null = null;
+  duringRead = async () => {
+    // The waiting list was written before this read began. The real handler clears it.
+    assert.equal(rowsOf("mail_senders").filter((s) => s.state === "suggested").length, 4);
+    off = (await handlers.disconnectMailbox(by(VA), { agent_id: USER.id })) as MailStatus;
+  };
+  const result = await check();
+  assert.deepEqual([off!.mailbox?.status, off!.senders], ["off", []]);
+  assert.deepEqual(rowsOf("mail_senders"), []);
+  // The conversation that was being read stays. The senders the check had listed are gone, so it reports none.
+  assert.deepEqual(result, { ok: true, busy: false, filed: 3, conversations: 1, suggested: 0, complete: true });
+  assert.deepEqual(mailbox().last_result, { filed: 3, conversations: 1, suggested: 0, complete: true });
+  assert.equal(mailbox().sync_started_at, null);
+});
+
+test("when the waiting list cannot be cleared after a disconnect, the check ends with its fixed sentence", async () => {
+  const logged = quietLog();
+  connect();
+  beforeRequest = (method, table) => {
+    if (method !== "GET" || table !== "mail_messages" || mailbox().status === "off") return;
+    mailbox().status = "off";
+    broken.set("DELETE mail_senders", "57014");
+  };
+  const result = await check();
+  beforeRequest = null;
+  assert.deepEqual([result.ok, result.complete], [false, false]);
+  assert.equal(mailbox().last_error, "The check stopped early.");
+  assert.deepEqual(logged(), [["mail check failed", { error: "StepError", step: "clear the waiting senders", code: "57014" }]]);
+});
+
+/* ------------------------------------------------------------------ */
+/* The sidebar count                                                   */
+/* ------------------------------------------------------------------ */
+
+/** What the page lists and what the sidebar counts, read the way the screens read them. */
+async function listedAndCounted(): Promise<[number, number]> {
+  const status = (await handlers.mailStatus(by(VA), { agent_id: USER.id })) as MailStatus;
+  return [status.senders.length, await pendingSenderCount(USER.id)];
+}
+
+test("the sidebar counts exactly the senders the list shows", async () => {
+  connect();
+  await check();
+  assert.deepEqual(await listedAndCounted(), [5, 5]);
+
+  // Dana's address is typed on her card in the contacts dialog. No check runs, so her row stays until the next one.
+  onCard(DANA, "dana");
+  assert.equal(rowsOf("mail_senders").filter((s) => s.state === "suggested").length, 5);
+  assert.deepEqual(await listedAndCounted(), [4, 4]);
+
+  // An address on an archived card is on no card. Its sender still waits and still counts.
+  onCard(OLD_CARD, "evan");
+  assert.deepEqual(await listedAndCounted(), [4, 4]);
+  // Another user's card with the same address changes nothing for this user.
+  put("client_contacts", { project_id: RILEYS_CARD.id, agent_id: OTHER_USER.id, kind: "email", value: PEOPLE.natalie.email, person: null });
+  assert.deepEqual(await listedAndCounted(), [4, 4]);
+  // A phone number that reads like nothing here changes nothing either.
+  put("client_contacts", { project_id: ELLIS.id, agent_id: USER.id, kind: "phone", value: "+13105550123", person: null });
+  assert.deepEqual(await listedAndCounted(), [4, 4]);
+
+  // A sender marked as not a client is counted by neither.
+  await handlers.resolveMailSender(by(VA), { agent_id: USER.id, email: PEOPLE.victor.email, action: "dismiss" });
+  assert.deepEqual(await listedAndCounted(), [3, 3]);
+
+  // The next check tidies Dana's row away, and the two still agree.
+  mailbox().last_sync_at = null;
+  await check();
+  assert.equal(rowsOf("mail_senders").filter((s) => s.state === "suggested").length, 3);
+  assert.deepEqual(await listedAndCounted(), [3, 3]);
+});
+
+test("the sidebar count never passes what the list can show", async () => {
+  connect();
+  for (let n = 0; n < 60; n += 1) {
+    const email = `dana.whitfield.${n}@quickmail-online.example`;
+    put("mail_senders", { agent_id: USER.id, sender_key: senderKey(USER.id, email), email, name: "Dana Whitfield", suggested_project_id: DANA.id, message_count: 1, last_sent_at: T0 });
+  }
+  assert.deepEqual(await listedAndCounted(), [50, 50]);
+});
+
+test("counting senders costs one read while nobody waits", async () => {
+  connect();
+  allOnCards();
+  requests = [];
+  assert.equal(await pendingSenderCount(USER.id), 0);
+  assert.deepEqual(requests.map((r) => `${r.method} ${r.table}`), ["GET mail_senders"]);
+
+  // With somebody waiting, the cards and their addresses are read as well, as the list does.
+  put("mail_senders", { agent_id: USER.id, sender_key: senderKey(USER.id, PEOPLE.dana_work.email), email: PEOPLE.dana_work.email, name: "Dana Whitfield", suggested_project_id: DANA.id, message_count: 1, last_sent_at: T0 });
+  requests = [];
+  assert.equal(await pendingSenderCount(USER.id), 1);
+  assert.deepEqual(requests.map((r) => `${r.method} ${r.table}`).sort(), ["GET client_contacts", "GET mail_senders", "GET projects"]);
+
+  // When the cards cannot be read the list is empty, and so is the count.
+  broken.set("GET projects", "57014");
+  assert.deepEqual(await listedAndCounted(), [0, 0]);
+});

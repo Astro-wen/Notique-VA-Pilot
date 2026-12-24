@@ -205,13 +205,44 @@ function outsiderLabel(name: string, domain: string): string {
   return `${who} (${where})`;
 }
 
+/** The speaker of every line this module writes itself. The extraction step never renames it. */
+const SYSTEM_SPEAKER = "Email";
+
+// A letter of an alphabet that has look alikes of Latin letters, such as Cyrillic or Greek. The alphabets listed here
+// have none, so a name may be written in one of them next to its Latin form.
+const LOOK_ALIKE_LETTER = /[^\P{L}\p{scx=Latin}\p{scx=Han}\p{scx=Hiragana}\p{scx=Katakana}\p{scx=Hangul}\p{scx=Arabic}\p{scx=Hebrew}\p{scx=Devanagari}\p{scx=Thai}]/u;
+
+/** True when a name is written the way a look alike is: a digit inside a word, or a Latin name with a letter of a similar alphabet in it. */
+function disguised(name: string): boolean {
+  if (/\p{L}\p{N}|\p{N}\p{L}/u.test(name)) return true;
+  return /\p{scx=Latin}/u.test(name) && LOOK_ALIKE_LETTER.test(name);
+}
+
+/** The label of the user as a speaker. Among the lines of an email, only mail the mail server filed as sent carries it. */
+export function userSpeaker(userName: unknown): string {
+  return oneLine(userName, LABEL_MAX);
+}
+
+/**
+ * True when one of the lines a note cites was written by the user. `evidence` is what a note stores about its
+ * lines, `userName` the name on the user's profile. Anyone can write an email, and a model may take what a
+ * stranger wrote for a promise of the user's. So a promise read from email opens a ticket by itself only on this.
+ */
+export function citesUser(evidence: unknown, userName: unknown): boolean {
+  const user = userSpeaker(userName);
+  // A profile named like a label this module writes for others proves nothing.
+  if (!user || user === SYSTEM_SPEAKER || user === OUTSIDE || !Array.isArray(evidence)) return false;
+  return evidence.some((cited) => typeof cited === "object" && cited !== null && (cited as { speaker?: unknown }).speaker === user);
+}
+
 /** Who a party is, from trusted data only. */
 export function partyLabel(party: MailParty, message: MailMessage, book: LabelBook): string {
   const email = typeof party.email === "string" ? party.email.trim().toLowerCase() : "";
   const recipient = message.to.includes(party) || message.cc.includes(party) || message.bcc.includes(party);
   const sender = party === message.from || (!recipient && email === message.from.email);
-  const user = oneLine(book.userName, LABEL_MAX);
-  const domain = domainOf(email);
+  const user = userSpeaker(book.userName);
+  // Made plain like every other piece of mail, so no screen can turn the host of an address into a link.
+  const domain = plainLine(domainOf(email), 253);
 
   if (email && email === book.mailboxAddress) {
     // Mail addressed to the mailbox is addressed to the user.
@@ -220,18 +251,18 @@ export function partyLabel(party: MailParty, message: MailMessage, book: LabelBo
     return (isFromUser(message, book.mailboxAddress) && user) || outsiderLabel(OUTSIDE, domain);
   }
 
-  const known = oneLine(book.known.get(email), LABEL_MAX);
-  if (known) return known;
+  const known = plainLine(book.known.get(email), LABEL_MAX);
+  // A card may name a contact exactly as the user is named. The user's label stays with the user's own sent mail,
+  // so that contact is shown with the domain the mail came from.
+  if (known) return known === user ? outsiderLabel(known, domain) : known;
 
   // A display name is whatever the sender typed. It is shown only when it cannot pass for somebody we trust.
   const typed = oneLine(party.name, 80);
-  const name = typed.includes("@") ? "" : oneLine(oneLine(typed, 40).replace(/[^\p{L}\p{N} .'-]/gu, ""), 40);
-  const usable = /\p{L}/u.test(name) && !book.refuse(name) && !book.refuse(typed);
+  // A web address is made plain before the name is judged, so a name that is nothing else is no name.
+  const name = typed.includes("@") ? "" : plainLine(oneLine(typed, 40).replace(/[^\p{L}\p{N} .'-]/gu, ""), 40);
+  const usable = /\p{L}/u.test(name) && !disguised(name) && !book.refuse(name) && !book.refuse(typed);
   return outsiderLabel(usable ? name : OUTSIDE, domain);
 }
-
-/** The speaker of every line this module writes itself. The extraction step never renames it. */
-const SYSTEM_SPEAKER = "Email";
 
 function line(speaker: string, text: string): RawLine {
   return { start_ms: null, speaker, text };
