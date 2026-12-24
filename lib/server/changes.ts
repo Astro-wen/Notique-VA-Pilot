@@ -34,8 +34,8 @@ const plain = (text: string) => text.replace(/\s+/g, " ").replace(/[.\s]+$/, "")
 
 /* ---------- Which notes can matter to a request ---------- */
 
-/** What the client page shows as price and budget, criteria, properties and dates. */
-const MATTERS = ["budget", "needs", "properties", "timeline"];
+/** Price and budget, criteria, properties and dates. A list price or an offer that was agreed is filed as a decision. */
+const MATTERS = ["budget", "decisions", "needs", "properties", "timeline"];
 
 /** Work that rests on the price, the criteria and the homes of a deal, by its title. */
 const DEAL_WORK = /\b(?:comps?|comparables?|comparisons?|sales?|sold|cma|valuation|pric(?:e|ing)|list(?:ing)?|brochure|flyer|net sheet|offers?|counter|shortlist|homes|budget|mortgage|loan|lender|pre-?approval|financing|terms|contract|closing|market)\b/i;
