@@ -494,3 +494,55 @@ test("a note added without a title is not called by its first sentence", async (
   assert.deepEqual([await more("A second note about the yard."), await more("A second note about the yard."), await more("A third note about the roof.")], ["Note about Connie Alvarado, Dec 24", "Note about Connie Alvarado, Dec 24", "Note about Connie Alvarado, Dec 24, 6:46 AM"]);
   assert.equal(tables.events.length, 3);
 });
+
+test("G2: a later conversation is told what the User corrected, the newest wording only", async () => {
+  const first = await add(user, "Texts", "text_upload", [{ section: "budget", tag: "Financing", statement: "They still owe about $392,000." }, { section: "motivation", statement: "They want a condo in Tucson." }]);
+  const loan = tables.facts.find((f) => f.event_id === first && f.section === "budget")?.id;
+  await user("correctFact", { fact_id: loan, statement: "They still owe about $397,000." });
+  await add(user, "More texts", "text_upload", []);
+  assert.match(asked.user, /Corrected by the agent:\n- now: They still owe about \$397,000\. \| before: They still owe about \$392,000\.\n\n/);
+  // Once a later conversation replaced it, the correction is history.
+  await add(user, "Bank called", "text_upload", [{ section: "budget", tag: "Financing", statement: "They still owe about $395,000.", supersedes_id: loan }]);
+  await add(user, "Even more texts", "text_upload", []);
+  assert.match(asked.user, /Corrected by the agent:\nNone\.\n/);
+});
+
+test("G4: a request the User typed can be put in doubt, and stays so until she answers", async () => {
+  const flyer = await user("createTask", { project_id: PROJECT, title: "Write a one page flyer for the open house" });
+  const sales = await user("createTask", { project_id: PROJECT, title: "Pull three recent sales" });
+  const doubt = async (id: string) => ((await user("getProject", { project_id: PROJECT })).tasks as Row[]).find((t) => t.id === id)?.maybe_dropped ?? null;
+  const event = await add(user, "Rosa texted", "text_upload", [{ section: "decisions", statement: "There will be no open house." }], [flyer.id, "made up"]);
+  assert.match(asked.user, new RegExp(`^${flyer.id} \\| Write a one page flyer for the open house$`, "m"));
+  assert.deepEqual([await doubt(flyer.id), await doubt(sales.id)], ["Rosa texted", null]);
+  // The conversation keeps ids of notes only, and the VA is not asked about a request in Verify.
+  assert.ok(!(tables.events.find((e) => e.id === event)?.settles ?? []).includes(flyer.id));
+  await submit(event);
+  assert.equal(await doubt(flyer.id), "Rosa texted");
+  await user("keepTask", { task_id: flyer.id });
+  assert.equal(await doubt(flyer.id), null);
+});
+
+test("G9: buyer or seller is filled in once, and never over an answer", async () => {
+  const deal = () => tables.projects[0].deal_type;
+  tables.projects[0].deal_type = "other";
+  const say = async (title: string, value: unknown) => {
+    const add2 = add(user, title, "text_upload", []);
+    answer = { ...answer, deal: value };
+    await add2;
+  };
+  await say("One", "landlord");
+  assert.equal(deal(), "other");
+  await say("Two", "seller");
+  assert.equal(deal(), "seller");
+  await say("Three", "buyer");
+  assert.equal(deal(), "seller");
+});
+
+test("G10: the second conversation with one title has its day behind it, and sent twice it is one", async () => {
+  const title = "Texts with Dan and Rosa Whitfield";
+  const send = (text: string) => user("createEvent", { project_id: PROJECT, title, source: "text_upload", event_type: "messages", text, occurred_at: "2026-12-24T14:36:00Z" });
+  const [one, two] = [await send("Dan: we are ready to list the house"), await send("Rosa: we would rather list at $599,000")];
+  assert.deepEqual([one.title, two.title], [title, `${title}, Dec 24`]);
+  assert.equal((await send("Rosa: we would rather list at $599,000")).id, two.id);
+  assert.equal((await send("Rosa: one more thing, the painters are late")).title, `${title}, Dec 24, 7:36 AM`);
+});
