@@ -12,7 +12,7 @@ import { UserMenu } from "@/components/UserMenu";
 import { inSentence } from "@/components/agent/Latest";
 import { AgentProject } from "@/components/agent/Project";
 import { TaskFormDialog } from "@/components/agent/TaskCard";
-import { Coach, TOURS } from "@/components/Coach";
+import { Coach, userWelcome } from "@/components/Coach";
 import { Button, Card, Empty, ErrorNote, Field, Input, Logo, Modal, Select, Spinner, composing, useLoad, useToast } from "@/components/ui";
 
 function NewProject({ open, onClose, onSaved }: { open: boolean; onClose: () => void; onSaved: (p: Project) => void }) {
@@ -303,7 +303,7 @@ function AgentApp() {
                 </section>
               </>
             ) : null}
-            <Coach name="agent-home" steps={TOURS.agentHome} ready={!!data} primary />
+            <Coach name="agent-home" steps={userWelcome(me)} ready={!!data} primary />
           </>
         )}
       </main>

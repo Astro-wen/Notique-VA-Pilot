@@ -6,6 +6,7 @@ import { BarChart3, ClipboardList, DatabaseZap, FolderKanban, Inbox, ListChecks,
 import { rpc } from "@/lib/client/api";
 import { tzAbbr } from "@/lib/client/format";
 import type { AgentSummary, WorkItem } from "@/lib/types";
+import { Coach, vaHelp } from "../Coach";
 import { useSession } from "../Session";
 import { UserMenu } from "../UserMenu";
 import { HowItWorks } from "../HowItWorks";
@@ -132,6 +133,7 @@ export function Console() {
 
   return (
     <div className="flex min-h-screen flex-col">
+      <Coach name="va" steps={vaHelp(me, agent?.name ?? null, view)} ready={!!agent} primary />
       <header className="sticky top-0 z-30 flex h-14 items-center gap-3 border-b border-line bg-white px-4">
         <Link href="/va" aria-label="Today">
           <Logo />
