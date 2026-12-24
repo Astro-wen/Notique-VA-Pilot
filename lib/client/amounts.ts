@@ -107,24 +107,43 @@ const W = `(?!${FUNC}\\b)[\\p{L}\\d'\u2019.#-]+`;
 const NAME = "\\p{Lu}[\\p{L}'\u2019.-]*";
 /** What is asked of somebody else for a day. An open house, a closing or a party is not asked for: work is done for it. */
 const THING = "(?:showings?|tours?|(?:home\\s+|pre-?listing\\s+)?inspections?|appraisals?|walk-?throughs?|(?:photo\\s+)?shoots?|photographers?|stagers?|appointments?)";
-const ADDR = `\\d[\\p{L}\\d]*(?:\\s+${W}){1,5}?`;
+const STREET = "(?:Street|St|Avenue|Ave|Court|Ct|Road|Rd|Drive|Dr|Lane|Ln|Place|Pl|Boulevard|Blvd|Way|Terrace|Ter|Circle|Cir|Parkway|Pkwy|Highway|Hwy)";
+/** An address ends at its street word: "905 Glenmoor Ct number 12". What follows, "Ct. Open house on", is no part of it. */
+const ADDR = `\\d[\\p{L}\\d]*\\s+(?:${W}\\s+){0,3}?${STREET}\\b\\.?(?:\\s+(?:number|unit|apt\\.?|suite|#)\\s*[\\p{L}\\d-]+)?`;
 const HOME = `the\\s+(?:(?![Oo]pen\\b)${W}\\s+){0,4}?(?:house|home|condo|unit|property|townhome|townhouse|ranch|bungalow|duplex)`;
 const PLACE = `(?:${ADDR}|${HOME}(?:\\s+at\\s+${ADDR})?)`;
-const WHO = `(?:(?:the|a|an)\\s+(?:${W}\\s+){0,3}?(?:agent|inspector|photographer|stager|appraiser|office)|${NAME}(?:\\s+${NAME}){0,2})`;
-// "For Bettina Kroll" is left out on purpose: "for Open House" is written the same way.
-const TAIL = `(?:\\s+(?:of|at|for)\\s+${PLACE}|\\s+with\\s+${NAME}(?:\\s+(?:and\\s+)?${NAME}){0,3}|\\s+to\\s+${WHO})`;
-const LEAD =
-  `(?:(?:${cap("ask|call|email|text|contact|message")})\\s+${WHO}\\s+(?:for|to|and|about)\\s+` +
-  `|(?:${cap("draft|write|send|prepare")})\\s+(?:a|an|the)\\s+(?:(?:short|brief|quick)\\s+)?(?:message|text|email|note|(?:booking\\s+)?request)\\s+(?:to\\s+${WHO}\\s+)?(?:asking\\s+(?:him|her|them)\\s+to|to|confirming|requesting|for|about)\\s+` +
-  `|(?:${cap("draft|write|send|prepare")})\\s+)?`;
-const CORE = `(?:(?:${cap("book|schedule|re-?schedule|request|arrange|set\\s+up|confirm|move|push")})\\s+)?(?:(?:a|an|the|A|An|The)\\s+)?(?:${W}\\s+){0,2}?${THING}(?:\\s+(?:booking\\s+)?requests?)?`;
+const ROLE = `(?:the|a|an)\\s+(?:${W}\\s+){0,3}?(?:agent|inspector|photographer|stager|appraiser|office)`;
+const WHO = `(?:${ROLE}|${NAME}(?:\\s+${NAME}){0,2})`;
+// "For Bettina Kroll" and "with Dr. Lee" are left out on purpose: "for Open House" and "with Photo Day" are written the same way.
+const TAIL = `(?:\\s+(?:of|at|for)\\s+${PLACE}|\\s+to\\s+${ROLE})`;
+const ASK = `(?:${cap("ask|call|email|text|contact|message")})\\s+${WHO}`;
+const MSG = `(?:${cap("draft|write|send|prepare")})\\s+(?:a|an|the)\\s+(?:(?:short|brief|quick)\\s+)?(?:message|text|email|note|(?:booking\\s+)?request)`;
+/** Behind somebody who is asked "for" or "about" a thing, only what is asked of the other side of a home: a vendor is booked for a photo shoot that is not his to move. */
+const THING_OF_A_HOME = "(?:showings?|(?:home\\s+|pre-?listing\\s+)?inspections?|appraisals?)";
+/** The thing, with the verb that asks for it when the sentence has no other word of asking. */
+const core = (thing: string, verb: boolean) => `${verb ? `(?:${cap("book|schedule|re-?schedule|request|arrange|set\\s+up|confirm|move|push")})\\s+` : ""}(?:(?:a|an|the|A|An|The)\\s+)?(?:${W}\\s+){0,2}?${thing}`;
 /**
  * The words in front of a date that make it the day of the very thing asked for, from the start of the sentence:
  * "Ask the listing agent for a showing of 4127 Vallejo St on", "Book the photographer for 57 Marlow Ct for",
  * "Draft a message to Carl Jensen asking him to move the inspection of 1650 Xavier St to".
- * Anything else in between, "for the open house on", "before the closing on", is not known and does not match.
+ * A sentence without a word of asking, "Final walkthrough on", and anything else in between, "for the open house on",
+ * "before the closing on", is not known and does not match.
  */
-const ASKED_FOR = new RegExp(`^(?:Please\\s+)?${LEAD}${CORE}${TAIL}{0,3}\\s+(?:on|for|to)\\s+$`, "u");
+const ASKED_FOR = new RegExp(
+  `^(?:Please\\s+)?(?:` +
+    [
+      core(THING, true),
+      `${ASK}\\s+(?:to|and)\\s+${core(THING, true)}`,
+      `${ASK}\\s+(?:for|about)\\s+${core(THING_OF_A_HOME, false)}`,
+      `${MSG}\\s+to\\s+${WHO}\\s+(?:asking\\s+(?:him|her|them)\\s+to|to)\\s+${core(THING, true)}`,
+      `${MSG}\\s+to\\s+${WHO}\\s+(?:confirming|requesting)\\s+${core(THING, false)}`,
+      `${MSG}\\s+to\\s+${WHO}\\s+(?:for|about)\\s+${core(THING_OF_A_HOME, false)}`,
+      `${MSG}\\s+(?:for|confirming|requesting)\\s+${core(THING, false)}`,
+      `(?:${cap("draft|write|send|prepare")})\\s+${core(THING, false)}\\s+(?:booking\\s+)?requests?`,
+    ].join("|") +
+    `)${TAIL}{0,3}\\s+(?:on|for|to)\\s+$`,
+  "u",
+);
 
 /** A piece of work, at the start of its sentence. */
 const DO = new RegExp(
@@ -137,6 +156,20 @@ const BY_WORD = /(?:^|\s)(?:by|due|no later than)\s+(?:on\s+)?(?:(?:this|next)\s
 const HER_OWN = /(?:\bso\s+(?:that\s+)?(?:I|we)\s+can\s+send|\bfor\s+(?:me|us)\s+to\s+(?:review\s+and\s+)?send)(?:\s+(?!(?:before|after|when|once|if|that|which|who|so|because|until|while|and|or|but)\b)[\p{L}\d'\u2019.$-]+){0,7}$/u;
 /** "The papers the seller promised by": what somebody else did by a day. */
 const DONE_BY = /(?:\p{L}+ed|sold|sent|paid|made|done|given|taken|written|built|bought|left|met|held|set|put|drawn|shown)$/iu;
+const NO_OBJ = "(?:with|for|about|of|from|on|in|at|that|which|who|available|before|after|until|if|when|while|because|so|but|to|by|due)";
+const OBJ = `(?!${NO_OBJ}\\b)[\\p{L}\\d'\u2019.$#-]+`;
+const WHOM = `(?:me|us|him|her|them|${NAME}(?:\\s+(?:and\\s+)?${NAME}){0,3}|(?:the|her|his|their)\\s+(?:${OBJ}\\s+){0,2}?${OBJ})`;
+/**
+ * The end of a sentence that sends this very work: "Send the list to Connie", "and send them to Connie", "Deliver",
+ * "Send Connie the HOA documents". A thing with a deadline of its own in front of "by" is none: "a plan for listing",
+ * "the offer with a closing", "three rentals available".
+ */
+const SENT = new RegExp(
+  `(?:^|\\b(?:and|then)\\s+)(?:Please\\s+)?(?:${cap("send|email|e-mail|text|mail|deliver|forward|share|return|submit|upload|post|finish|complete|print")})` +
+    `(?:\\s+(?:it|them|this|these|that|everything|all|both)(?:\\s+(?:back|over))?|(?:\\s+${NAME}(?:\\s+and\\s+${NAME})?)?\\s+(?:the|a|an|her|his|their|my|our|\\d+|two|three|four|five)\\s+(?:${OBJ}\\s+){0,4}?${OBJ})?` +
+    `(?:\\s+to\\s+${WHOM})?\\s*$`,
+  "u",
+);
 /**
  * Whether the words in front of a date, from the start of its sentence, make it the deadline of this very work:
  * "Send the list to Connie by", "Deliver by", "Due". Somebody else's deadline is not: "The lender needs the form by",
@@ -152,7 +185,7 @@ function itsDeadline(before: string): boolean {
     if (!clause) return /^\s*due\b/i.test(word[0]);
     if (HER_OWN.test(clause)) return DO.test(clause);
     const last = clause.split(/[,;:]/).at(-1) ?? "";
-    return DO.test(clause) && !NOT_ITS_OWN.test(clause) && !DONE_BY.test(clause) && (last === clause || /^\s*(?:and|then|or)\s/.test(last));
+    return DO.test(clause) && SENT.test(clause) && !NOT_ITS_OWN.test(clause) && !DONE_BY.test(clause) && (last === clause || /^\s*(?:and|then|or)\s/.test(last));
   });
 }
 /** The sentence a date stands in begins at the last point with a capital behind it, also behind "Ct." or "St.": "near 88 Dahlia Ct. Deliver by". */
@@ -160,15 +193,22 @@ const lastSentence = (before: string) => {
   const at = [...before.matchAll(/[.!?]\s+(?=["\u201c]?\p{Lu})/gu)].at(-1);
   return at ? before.slice(at.index + at[0].length) : before;
 };
-/** Behind a struck day nothing may stand that the day describes: "the January 2 open house". */
-const BEHIND = /^(?:\s*$|\s*[.,;:!?)\n]|\s+(?:at|for|so|and|to|with|if|unless|or|in|via|because|then|instead|rather|but|when|after|before)\b)/;
+/**
+ * Behind a struck day only the end of its sentence may stand, or who it is for and what else to do: ", for Morgan to
+ * send", "for Nadine and Owen Farrell", "and report back", ", with the access details". Not what the day describes
+ * ("the January 2 open house", ", the day of the open house") and not a looser time ("after 1 PM", "in the morning").
+ */
+const BEHIND = new RegExp(`^(?:\\s*$|\\s*[.!?)](?:\\s|$)|\\s*\\n|,?\\s+(?:for\\s+(?:me|us|${NAME})(?![\\p{L}'\u2019-])|and\\s+(?!(?:before|after|when)\\b)\\p{Ll}|then\\s+\\p{Ll}|with\\s+(?:the|a|an|her|his|their)\\b|so\\s+(?:that\\s+)?(?:I|we|${NAME})(?![\\p{L}'\u2019-])))`, "u");
+/** A time or a part of the day still standing behind the date, in its sentence: the old hour would stay beside the new day. */
+const TIME_LEFT = /\b(?:\d{1,2}(?::\d\d)?\s*[ap]\.?m\b|noon|midnight|morning|afternoon|evening|tonight|any\s+time|anytime|between|o['\u2019]clock|at\s+\d{1,2}\b)/i;
+const restOfSentence = (text: string, at: number) => text.slice(at).split(/[.!?](?:\s|$)|\n/)[0];
 /** Any deadline, whoever it belongs to. A change of another note strikes none. */
 const ANY_DEADLINE = /\b(?:by|due|until|no later than)\s+(?:on\s+)?(?:(?:this|next)\s+)?$/i;
-const PLAIN = new Set("this that with from have will they them their there been were when what which would could should about into than then also only each more some your house home before after ready still please send make sure january february march april june july august september october november december monday tuesday wednesday thursday friday saturday sunday".split(" "));
+const PLAIN = new Set("this that with from have will they them their there been were when what which would could should about into than then also only each more some your house home before after ready still please send make sure want wants planned place takes held happens starts begins going moved january february march april june july august september october november december monday tuesday wednesday thursday friday saturday sunday".split(" "));
 /** The words of a sentence that say what it is about. Names and dates say nothing. */
-const matter = (text: string) => (text.match(/(?<![\p{L}'\u2019-])\p{Ll}{4,}(?![\p{L}'\u2019-])/gu) ?? []).filter((w) => !PLAIN.has(w));
-/** Whether two texts speak of the same thing: a word one of them writes small stands in the other. A name is written large in both. */
-const sameMatter = (a: string, b: string) => [[a, b], [b, a]].some(([x, y]) => matter(x).some((w) => new RegExp(`(?<![\\p{L}'\u2019-])${w}(?![\\p{L}'\u2019-])`, "iu").test(y)));
+/** The word that carries a date: the last one in front of it that says something. "The open house is on" and "flyer for the open house on" have the same one, "the final walkthrough on" has another. */
+const carrier = (before: string) => (before.match(/\p{L}{4,}/gu) ?? []).map((w) => w.toLowerCase()).filter((w) => !PLAIN.has(w)).at(-1);
+const houseNumbers = (text: string) => new Set(text.match(/\b\d{1,6}(?=\s+\p{Lu})/gu) ?? []);
 
 /** Where the sentence in front of a date begins. The point behind "St." ends none. */
 function sentenceStart(prior: string): number {
@@ -233,9 +273,16 @@ function dayMarks(text: string, facts: Correction[], own: Correction[], today: s
     if (move.fact) {
       // The day of the request, or a deadline, did not move because something else did.
       if (d.day === hand?.promised || d.day === hand?.day_first || ANY_DEADLINE.test(before)) return [];
-      return sameMatter(sentenceAt(text, d.start), `${move.fact.before ?? ""} ${move.fact.statement}`) ? [{ start: d.start, end: d.end, now: move.now }] : [];
+      // The same thing: the same word carries the date in both, and they do not name two addresses.
+      const was = move.fact.before ?? "";
+      const at = (saidDays(was, today) ?? []).find((x) => x.day === move.day);
+      const word = carrier(before);
+      if (!at || !word || word !== carrier(was.slice(0, at.start))) return [];
+      const [mine, theirs] = [houseNumbers(sentenceAt(text, d.start)), houseNumbers(`${was} ${move.fact.statement}`)];
+      if (mine.size && theirs.size && ![...mine].some((n) => theirs.has(n))) return [];
+      return TIME_LEFT.test(restOfSentence(text, d.end)) ? [] : [{ start: d.start, end: d.end, now: move.now }];
     }
-    if (!BEHIND.test(text.slice(d.end))) return [];
+    if (!BEHIND.test(text.slice(d.end)) || TIME_LEFT.test(restOfSentence(text, d.end))) return [];
     if (hand?.day_kind === "by" ? !itsDeadline(before) : hand?.day_kind !== "for" || !(ASKED_FOR.test(before) || ASKED_FOR.test(lastSentence(before)))) return [];
     // By hand, a thing asked for is struck only when the instruction names one day in all.
     if (move.whole && hand?.day_kind === "for" && new Set(days.filter((x) => x.start > text.indexOf("\n")).map((x) => x.day)).size !== 1) return [];

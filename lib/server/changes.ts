@@ -110,6 +110,8 @@ const words = (text: string) => new Set((text.replace(/\bopen house\b/gi, "openh
 const TO_THE_OTHER_SIDE = /\b(?:showings?|tours?|hoa|disclosures?)\b/i;
 /** The address of an office is no home: "at the title office, 400 Main St". */
 const OFFICE = /\b(?:office|company|escrow|bank|attorney|courthouse|city hall|notary|title|lender|branch)s?,?\s+(?:at\s+|on\s+)?\d{1,6}\s+[^,.;]+/gi;
+/** A house number, a street name and a street word: "88 Dahlia Court". */
+const FULL = /\b(\d{1,6})\s+(?:[NSEW]\.?\s+)?(?:[A-Z][A-Za-z']+\s+|\d+(?:st|nd|rd|th)\s+){1,3}(?:Street|St|Avenue|Ave|Court|Ct|Road|Rd|Drive|Dr|Lane|Ln|Place|Pl|Boulevard|Blvd|Way|Terrace|Ter|Circle|Cir|Parkway|Pkwy|Highway|Hwy)\b/g;
 /** A search among homes to buy. "Similar homes that sold nearby" is none. */
 const SEARCH = /\b(?:shortlist|for\s+sale|to\s+tour|to\s+see)\b/i;
 /** A step in the sale of one home. A search among other homes does not rest on it. */
@@ -125,8 +127,9 @@ function shares(request: { title: string; text: string; words: string }, note: C
   const same = here.some((x) => there.some((y) => samePlace(x, y)));
   // The request names its home, and the change is filed under another house number: comps for 88 Dahlia Ct and the roof, filed under 2417 Newton St.
   // An address in the sentence itself may be a buyer's, a place or a comparison, and a home called by a name may be this one: those are listed.
-  const [numbers, filed] = [here, addresses((note.subject ?? "").replace(OFFICE, " "))].map((list) => list.flatMap((x) => (x.number ? [x.number] : [])));
-  if (numbers.length > 0 && filed.length > 0 && !filed.some((n) => numbers.includes(n))) return false;
+  // Only the title says which home the request is for: an address in its text may be a comp or a print shop.
+  const [home, filed] = [request.title, (note.subject ?? "").replace(OFFICE, " ")].map((text) => [...new Set([...text.matchAll(FULL)].map((m) => m[1]))]);
+  if (home.length === 1 && filed.length > 0 && !filed.includes(home[0]) && !same) return false;
   // A search names no home, and the change is a step in the sale of a named one.
   if (!here.length && there.length > 0 && topic === "home" && SEARCH.test(request.title) && STEP.test(change) && !STEP.test(request.title)) return false;
   if (rests.has(topic)) return true;

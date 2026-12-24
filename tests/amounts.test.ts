@@ -101,7 +101,9 @@ test("several dates in a sentence move the day only when the old one is gone and
   assert.equal(mark("Send the list by Monday, December 28.", "Diane will send the list by Monday, December 28.", two), "Send the list by Monday, December 28.");
   assert.equal(mark("Send the list by Monday, December 28.", "Diane will send the list by Monday, December 28.", two, "2026-12-30"), "Send the list by ~Monday, December 28~Wednesday, December 30.");
   // Two dates each, and the deadline moved.
-  assert.equal(mark("Send the list by December 28 for the tour on January 9.", "Diane will send the list by December 28 for the tour on January 9.", "Diane will send the list by December 30 for the tour on January 9.", "2026-12-30"), "Send the list by ~December 28~December 30 for the tour on January 9.");
+  assert.equal(mark("Send the list by December 28. It is for the tour on January 9.", "Diane will send the list by December 28 for the tour on January 9.", "Diane will send the list by December 30 for the tour on January 9.", "2026-12-30"), "Send the list by ~December 28~December 30. It is for the tour on January 9.");
+  // With the tour behind the date in the same sentence, the words behind it may describe the old day: as it stands.
+  assert.equal(mark("Send the list by December 28 for the tour on January 9.", "Diane will send the list by December 28 for the tour on January 9.", "Diane will send the list by December 30 for the tour on January 9.", "2026-12-30"), "Send the list by December 28 for the tour on January 9.");
   // What Harold met: the newer sentence still names the old day, in its reason. Nothing is certain, so nothing is struck.
   const harold = ["Harold will have Paolo book the inspection for Tuesday, January 5 at 10 AM.", "Harold will have Paolo move the inspection to Thursday, January 7 at 2 PM because the couple has a doctor's appointment on January 5."] as const;
   assert.equal(mark("Book the inspection for Tuesday, January 5 at 10 AM.", ...harold, "2027-01-07", "for"), "Book the inspection for Tuesday, January 5 at 10 AM.");
@@ -159,6 +161,43 @@ test("M1 to M3 and the fourth check: only the deadline of this work, or the day 
     "Send Connie the HOA documents the seller promised by Saturday, January 2.",
     "Pull the comps, so I can send them to Rosalie before she signs by Saturday, January 2.",
     "Send the inspection report on Saturday, January 2.",
+    // The fifth check, P1: a thing with a deadline of its own in front of "by".
+    "Write a week by week plan for listing 88 Dahlia Ct by Saturday, January 2.",
+    "Write a plan for getting 88 Dahlia Ct on the market by Saturday, January 2.",
+    "Draft the offer for 14 Elm St with a closing by Saturday, January 2.",
+    "Find three rentals in Lakewood available by Saturday, January 2.",
+    "Find three condos for a move by Saturday, January 2.",
+    "Get quotes from stagers for an install by Saturday, January 2.",
+    "Post the listing with offers due Saturday, January 2.",
+    "Create a flyer saying offers by Saturday, January 2.",
+    "Pull the disclosures Connie owes the buyers by Saturday, January 2.",
+    "Pull comps before Connie lists by Saturday, January 2.",
+    "Get the keys to 14 Elm St. Connie moves in by Saturday, January 2.",
+    "Draft a short text to Connie about the inspection objection due Saturday, January 2.",
+    "Summarize the offers with responses by Saturday, January 2.",
+    // P2 and P6: a looser time, or words about the old day, behind the date.
+    "Book the photographer for 88 Dahlia Ct for Saturday, January 2 at 10 and send me his name.",
+    "Ask the listing agent for a showing of 14 Elm St on Saturday, January 2 after 1 PM.",
+    "Ask the listing agent for a showing of 14 Elm St on Saturday, January 2 in the morning.",
+    "Ask the listing agent for a showing of 14 Elm St on Saturday, January 2, any time after 3 PM.",
+    "Send it by Saturday, January 2 in the morning.",
+    "Deliver by Saturday, January 2, the day of the open house.",
+    "Send it by Saturday, January 2 before the 4 PM listing appointment.",
+    "Ask the listing agent for a showing of 14 Elm St on Saturday, January 2 before the open house at noon.",
+    "Deliver by Saturday, January 2, when the open house starts.",
+    "Send it by Saturday, January 2 for the tour that afternoon.",
+    // P3: a vendor booked for somebody else's event, an address that swallows the next sentence, no word of asking.
+    "Draft a booking request to the stager for the photo shoot on Saturday, January 2.",
+    "Draft a message to the stager about the photo shoot at 88 Dahlia Ct on Saturday, January 2.",
+    "Book the photographer for 88 Dahlia Ct. Open house on Saturday, January 2.",
+    "Book the photographer for 88 Dahlia Ct open house on Saturday, January 2.",
+    "Book the photographer for 88 Dahlia Ct launch on Saturday, January 2.",
+    "Schedule the cleaners. Final walkthrough on Saturday, January 2.",
+    "Book a handyman. The home inspection on Saturday, January 2.",
+    "Order the sign. Photo shoot on Saturday, January 2.",
+    "Book the photographer for 14 Elm St. Listing appointment on Saturday, January 2.",
+    "Book the photographer with Open House on Saturday, January 2.",
+    "Book the stager with Photo Day on Saturday, January 2.",
     "Ask the listing agent for feedback after the showing on Saturday, January 2.",
     "Draft the request for the Saturday, January 2 showing.",
   ])
@@ -191,7 +230,7 @@ test("M1 to M3 and the fourth check: only the deadline of this work, or the day 
   }
   // The deadline of this very work.
   const late = ["Diane will send the list by Monday, December 28.", "Diane will send the list by Wednesday, December 30.", "2026-12-30"] as const;
-  for (const ask of ["Send the list to Connie by", "Three sales near 88 Dahlia Ct. Deliver by", "Pull three comps and send them to Connie by", "Pull three comps, so I can send them to Connie by", "Draft the email, for me to send by", "Due"]) {
+  for (const ask of ["Send the list to Connie by", "Three sales near 88 Dahlia Ct. Deliver by", "Pull three comps and send them to Connie by", "Pull three comps, so I can send them to Connie by", "Draft the email, for me to send by", "Due", "Send it by", "Send Connie the HOA documents by", "Email the signed disclosure packet to the title company by", "Pull the comps, then send them by"]) {
     assert.equal(read(`${ask} Monday, December 28.`, ...late, "by"), `${ask} ~Monday, December 28~Wednesday, December 30.`, ask);
     assert.equal(read(`${ask} Monday, December 28.`, ...late, "for"), `${ask} Monday, December 28.`, ask);
   }
@@ -213,7 +252,18 @@ test("N2 of the fourth check: a day she corrected in another note strikes the sa
   assert.equal(read("Find cleaners for the open house on Saturday, January 2.", open, { day_kind: "for", promised: "2026-12-30", day_first: "2027-01-02" }), "Find cleaners for the open house on Saturday, January 2.");
   // The same thing, on another day than the request.
   assert.equal(read("Flyer for the open house on Saturday, January 2 at 1 PM.", open, { day_kind: "by", promised: "2026-12-30" }), "Flyer for the open house on ~Saturday, January 2 at 1 PM~Saturday, January 9 at 1 PM.");
-  assert.equal(read("Make flyers for the January 2 open house", open, { day_kind: "by", promised: "2026-12-30" }), "Make flyers for the ~January 2~Saturday, January 9 at 1 PM open house");
+  // The date in front of the event: nothing in front of it carries it. As it stands.
+  assert.equal(read("Make flyers for the January 2 open house", open, { day_kind: "by", promised: "2026-12-30" }), "Make flyers for the January 2 open house");
+  // The fifth check, P4: another home, another thing with one word in common, and an hour written twice.
+  const elm = [fact("The open house at 14 Elm St is on Saturday, January 2.", "The open house at 14 Elm St is on Saturday, January 9.")];
+  assert.equal(read("Create a flyer for the open house at 88 Dahlia Ct on Saturday, January 2.", elm, { day_kind: "by", promised: "2026-12-30" }), "Create a flyer for the open house at 88 Dahlia Ct on Saturday, January 2.");
+  assert.equal(read("Create a flyer for the open house at 14 Elm St on Saturday, January 2.", elm, { day_kind: "by", promised: "2026-12-30" }), "Create a flyer for the open house at 14 Elm St on ~Saturday, January 2~Saturday, January 9.");
+  const close = [fact("The buyers want to close on Friday, January 15.", "The buyers want to close on Wednesday, January 20.")];
+  assert.equal(read("The buyers do the final walkthrough on Friday, January 15.", close), "The buyers do the final walkthrough on Friday, January 15.");
+  const loan = [fact("The loan closing is on Friday, January 15.", "The loan closing is on Friday, January 22.")];
+  assert.equal(read("The loan rate lock ends on Friday, January 15.", loan), "The loan rate lock ends on Friday, January 15.");
+  const hours = [fact("The open house is on Saturday, January 2 at 1 PM.", "The open house is on Saturday, January 9 at 11 AM.")];
+  assert.equal(read("Flyer for the open house on Saturday, January 2, 1 to 3 PM.", hours), "Flyer for the open house on Saturday, January 2, 1 to 3 PM.");
   // Another thing on the same day.
   assert.equal(read("Remind Connie. The appraisal is on Saturday, January 2.", open, { day_kind: "by", promised: "2026-12-30" }), "Remind Connie. The appraisal is on Saturday, January 2.");
 });

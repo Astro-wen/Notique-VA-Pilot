@@ -243,6 +243,13 @@ test("the fourth check: an hour only for a deadline of this work, and the plain 
     ["Diane will ask for an extension until Monday, December 28 at 5 PM.", "by"],
     ["Diane will review the offer that is good until Monday, December 28 at 5 PM.", "by"],
     ["Diane will drop by 14 Elm St after the inspection at 3 PM on Monday, December 28.", "by"],
+    // The fifth check, P9: what she passes on is somebody else's hour.
+    ["Diane will tell Connie the offer expires by 5 PM on Monday, December 28.", "by"],
+    ["Diane will let Connie know the lender decides by Monday, December 28 at 5 PM.", "by"],
+    ["Diane will tell Connie Tom will answer by 5 PM on Monday, December 28.", "by"],
+    ["Diane will wait for the seller's answer by 5 PM on Monday, December 28.", "by"],
+    ["Diane will expect the counter by 5 PM on Monday, December 28.", "by"],
+    ["Diane will present the offer Connie signed by Monday, December 28 at 5 PM.", "by"],
     // The deadline of this work keeps its hour.
     ["Diane will send the list to Connie by 5 PM on Monday, December 28.", "by 5 PM"],
     ["Diane will send the list to the lender by Monday, December 28 at 5 PM.", "by 5 PM"],

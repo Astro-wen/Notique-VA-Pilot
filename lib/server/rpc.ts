@@ -2783,6 +2783,12 @@ export const handlers: Record<string, Handler> = {
             }
           : null;
     }
+    // The model filed her promise under somebody else, so it has no ticket. Once the VA says it is hers, it keeps the open ticket of the promise it replaces.
+    if ("tag" in args && !args.suggested_task && !fact.suggested_task && fact.supersedes_id && (patch.section ?? fact.section) === "next_steps" && isWork(patch.tag as string | null) && !isWork(fact.tag)) {
+      const [open] = q(await db().from("tasks").select("title,description,category,est_minutes").eq("origin_fact_id", fact.supersedes_id).in("status", OPEN_WORK).limit(1)) as Task[];
+      const [old] = q(await db().from("facts").select("suggested_task").eq("id", fact.supersedes_id)) as { suggested_task: SuggestedTask | null }[];
+      if (open) patch.suggested_task = old?.suggested_task ?? { title: open.title, description: withoutCorrection(open.description), category: open.category, est_minutes: open.est_minutes };
+    }
     // The day the screen shows is the one of the ticket. A day that is sent is compared with that one.
     const held = await dayHeld(fact);
     const byHand = "follow_up_date" in args ? (patch.follow_up_date as string | null) : undefined;

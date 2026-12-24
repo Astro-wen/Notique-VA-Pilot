@@ -93,12 +93,14 @@ function kindAt(statement: string, from: number, to: number): DayKind | null {
   return { day_kind: "for", day_time: time };
 }
 
+/** What she passes on or waits for carries somebody else's hour: "tell Connie the offer expires by 5 PM", "wait for the seller's answer by". */
+const PASSED_ON = /\b(?:tell|let|remind|wait|expect|present|inform|notify|warn)\b/i;
 /** The hour of a deadline, as the sentence writes it: "by noon Thursday", "by Thursday, December 24 at 3 PM". */
 function hourAt(statement: string, from: number, to: number): string | null {
   const before = statement.slice(sentenceStart(statement.slice(0, from)), from);
   // Only the hour of a deadline. The hour beside a tour or a call may be somebody else's, and no sentence tells that for certain.
   const work = before.slice(before.toLowerCase().lastIndexOf(" will ") + 1);
-  if (NOT_HERS.test(work.replace(/\bwill\b/i, " "))) return null;
+  if (NOT_HERS.test(work.replace(/\bwill\b/i, " ")) || PASSED_ON.test(before)) return null;
   const first = HOUR_FIRST.exec(before)?.[1];
   if (first) return first;
   return BY_DAY.test(before) ? timeBehind(statement.slice(to)) : null;

@@ -385,6 +385,11 @@ test("A2: a change on the home of the request is listed, whatever the change cal
   // The same home written another way, filed under its own number.
   for (const [mine, theirs] of [["88 Cherry Creek", "88 Cherry Creek Dr"], ["210 Park Hill", "210 Park Hill Ave"], ["4127 McKinley", "4127 McKinley St"], ["55 Seventh St", "55 7th St"]])
     assert.equal(listedOn(changed([`${theirs} has 4 bedrooms.`, `${theirs} has 3 bedrooms.`, { ...home, subject: theirs }]), `Write the listing brochure for ${mine}`).length, 1, mine);
+  // The fifth check, P8: only the title says which home the request is for, and a sentence that names it is about it.
+  const dahlia = { ...home, subject: "88 Dahlia Ct" };
+  for (const [t, text] of [["Pull comps for the house", "Include 14 Elm St, which sold in October."], ["Write the listing brochure", "Print it at FedEx, 400 Main St."], ["Draft the net sheet for the house", "Connie is moving to 22 Oak St."], ["Pull comps for the house", "Find 3 Berkeley homes sold since October."]])
+    assert.equal(since(changed(["88 Dahlia Ct has 2,140 square feet.", "88 Dahlia Ct has 1,900 square feet.", dahlia]), [], { title: t, description: text }).length, 1, text);
+  assert.equal(listedOn(changed(["88 Dahlia Ct is smaller than 90 Dahlia Ct, 1,900 square feet.", "88 Dahlia Ct is smaller than 90 Dahlia Ct, 1,700 square feet.", { ...home, subject: "90 Dahlia Ct" }]), "Pull comps for 88 Dahlia Ct").length, 1);
   // "Homes" in a title is no search to buy.
   for (const t of ["Pull sales of similar homes nearby", "Find three homes that sold nearby", "Compare our home to similar homes"]) assert.equal(listedOn(appraisal, t).length, 1, t);
   assert.equal(listedOn(changed(["The inspection of 88 Dahlia Court is moved to January 12.", "The inspection of 88 Dahlia Court is on January 8.", home]), "Plan two open houses").length, 1);

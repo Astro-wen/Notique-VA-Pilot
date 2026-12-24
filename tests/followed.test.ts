@@ -329,6 +329,38 @@ test("a new promise without a task keeps the one of the old promise, and has no 
   assert.equal(comps.status, "received");
 });
 
+test("her newer promise that the model filed under somebody else is hers, and stays on its ticket", async () => {
+  // What a checker met: "I will have the flyers ready by Tuesday" came back as another person's promise, and the ticket kept the old day in doubt.
+  const statement = "Diane will have the comps ready by Tuesday, December 29.";
+  const { second, comps, old } = await connie({ tag: "Other", subject: "Diane", statement });
+  const note = factOf(second);
+  assert.deepEqual([note.tag, note.supersedes_id, tables.tasks.length], ["User", old.id, 2]);
+  assert.ok(comps.description.startsWith(`After "Connie called": ${statement}`), comps.description);
+  assert.ok(!threadOf(comps).some((line) => line.includes("may have changed this")));
+  await submit(second);
+  assert.deepEqual([comps.status, comps.origin_fact_id], ["received", note.id]);
+});
+
+test("a note the VA marks as the User's promise keeps the ticket of the promise it replaces", async () => {
+  // Words the product does not read as hers. The VA does, with the form as Verify sends it: no task ticked.
+  const statement = "The comps are with Diane until Tuesday, December 29.";
+  const { second, comps } = await connie({ tag: "Other", subject: "Diane", statement, follow_up_date: "2026-12-29" });
+  const note = factOf(second);
+  assert.deepEqual([note.tag, note.suggested_task], ["Other", null]);
+  const saved = await va("setVerdict", { fact_id: note.id, verdict: "edited", statement, tag: "User", subject: "Diane", follow_up_date: "2026-12-29", follow_up_condition: null, suggested_task: null });
+  assert.equal(saved.suggested_task.title, COMPS.suggested_task.title);
+  await va("submitEvent", { event_id: second, checks: CHECKS });
+  assert.deepEqual([comps.status, comps.origin_fact_id], ["received", note.id]);
+  assert.ok(comps.description.startsWith(`After "Connie called": ${statement}`), comps.description);
+  // Unticked afterwards, the task is off: the VA decided that.
+  const third = await add(user, "Connie wrote", "text_upload", [{ section: "next_steps", tag: "Other", subject: "Diane", statement: "The comps stay with Diane until Wednesday, December 30.", supersedes_id: note.id }]);
+  const last = factOf(third);
+  await va("setVerdict", { fact_id: last.id, verdict: "edited", statement: last.statement, tag: "User", subject: "Diane", suggested_task: null });
+  assert.ok(factOf(third).suggested_task);
+  await va("setVerdict", { fact_id: last.id, verdict: "edited", statement: last.statement, tag: "User", subject: "Diane", suggested_task: null });
+  assert.equal(factOf(third).suggested_task, null);
+});
+
 test("a new promise the model did not tie to the old one still finds its ticket", async () => {
   const { comps, second } = await connie({ supersedes_id: undefined, suggested_task: { ...COMPS.suggested_task, title: "Update the comps for the Ivanhoe house" } });
   assert.equal(tables.tasks.length, 2);

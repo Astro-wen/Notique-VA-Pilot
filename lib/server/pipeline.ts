@@ -438,14 +438,20 @@ const A_MONTH = "(?:April|May|June)\\s+(?:and|or|as|mostly|through|until|free|of
 const SOMEBODY = `(?!${NO_NAME}\\b|${A_MONTH})\\p{Lu}(?:['\\u2019]\\p{Lu})?\\p{Ll}\\p{L}*(?:-\\p{Lu}\\p{L}+)?(?!['\\u2019\\p{L}-])`;
 /** Who she gives the work to: one or two people, or her assistant. */
 const HELPER = `(?:${SOMEBODY}(?:\\s+(?:(?:de|del|la|van|von|da|dos)\\s+){0,2}${SOMEBODY})?(?:\\s+and\\s+${SOMEBODY})?|(?:her|his|the|their|my)\\s+(?:assistant|VA)(?:\\s+${SOMEBODY})?(?!['\\u2019\\p{L}]))`;
+/** Words that are also a thing or a state. */
+const AMBIG = "(?:answer|book|call|change|check|clean|contact|copy|design|double-?\\s?check|drive|drop|email|file|fill|finalize|finish|follow|forward|go|help|host|line|list|look|mail|measure|message|move|open|order|pay|pick|post|push|put|reach|register|reply|request|review|run|scan|search|set|share|show|sign|stage|start|talk|text|track|type|update|upload|walk)";
 /** What she has somebody do. "Will have Christmas off" and "will have Zoom access" give no work out. */
 const GIVEN =
   // Words that are only ever work.
-  "(?:open\\s+escrow\\b|(?:add|arrange|ask|attend|bring|cancel|collect|compare|compile|complete|confirm|coordinate|create|deliver|do|find|gather|get|give|handle|install|introduce|make|meet|negotiate|organize|prepare|present|proofread|publish|read|remind|renew|reserve|send|submit|take|tell|translate|verify|write)\\b" +
+  "(?:open\\s+escrow\\b|(?:add|arrange|ask|attend|bring|cancel|collect|compare|compile|complete|confirm|coordinate|create|deliver|do|draft|find|gather|get|give|handle|install|introduce|make|meet|negotiate|organize|prepare|present|print|proofread|publish|pull|read|remind|renew|research|re-?schedule|reserve|schedule|send|submit|take|tell|translate|verify|write)\\b" +
   // Words that are also a thing or a state, "Zoom set up", "Redfin search results": work only with what it is done to behind them.
-  "|(?:answer|book|call|change|check|clean|contact|copy|design|double-?\\s?check|draft|drive|drop|email|file|fill|finalize|finish|follow|forward|go|help|host|line|list|look|mail|measure|message|move|open|order|pay|pick|post|print|pull|push|put|reach|register|reply|request|re-?schedule|research|review|run|scan|schedule|search|set|share|show|sign|stage|start|talk|text|track|type|update|upload|walk)\\s+(?:(?:up|out|over|in|off|back|down|by)\\s+)?(?:(?:with|to|on)\\s+)?(?:(?:the|a|an|her|his|their|my|our|its|it|them|him|us|me|this|that|these|those|all|both|some|any|every|each)\\b|\\d|\\p{Lu}))";
+  `|${AMBIG}` +
+  "\\s+(?:(?:up|out|over|in|off|back|down|by)\\s+)?(?:(?:with|to|on)\\s+)?(?:(?:the|a|an|her|his|their|my|our|its|it|them|him|us|me|this|that|these|those|all|both|some|any|every|each|two|three|four|five|six)\\b|\\d|\\p{Lu}))";
+/** A thing she will have made ready: "will have the flyers ready by", "will have the brochure printed". "Will have the keys" and "will have Zoom set up" are none. */
+const MADE_READY =
+  "(?:the|a|an|her|his|their|my|our|it|them|this|that|these|those|all|both|\\d+|two|three|four|five|six)\\s+(?:(?!(?:off|free|access|by|on|until)\\b)[^\\s.,;!?]+\\s+){0,6}?(?:ready|done|finished|printed|drafted|prepared|completed|sent|delivered|signed|posted|uploaded|scheduled|booked|ordered|written|pulled|updated|listed|cleaned|staged|photographed|installed|mailed|filed|submitted|set\\s+up|lined\\s+up|put\\s+together)\\b";
 const NO_WORK =
-  `(?!\\s+(?:not|no\\s+longer|never|be|nothing|(?:likely|probably)\\s+(?:not|never)|need|receive|hear|get(?!\\s+${HELPER}\\s+to\\s)|have(?!\\s+${HELPER}\\s+${GIVEN})|(?:to\\s+)?(?:wait|hold\\s+off|stop|skip|miss))\\b)`;
+  `(?!\\s+(?:not|no\\s+longer|never|be|nothing|(?:likely|probably)\\s+(?:not|never)|need|receive|hear|get(?!\\s+${HELPER}\\s+to\\s)|have(?!\\s+${HELPER}\\s+${GIVEN}|\\s+(?:her|his|the|their|my)\\s+(?:assistant|VA)\\s+${AMBIG}\\s+(?:(?:two|three|four|five|six|new|more)\\s+)?\\p{Ll}{3,}s\\b|\\s+${MADE_READY})|(?:to\\s+)?(?:wait|hold\\s+off|stop|skip|miss))\\b)`;
 
 /**
  * Whether a promise the model filed under somebody else is the User's own. user is her whole name. Only a sentence
