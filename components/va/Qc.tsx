@@ -3,7 +3,7 @@ import { useState } from "react";
 import { rpc } from "@/lib/client/api";
 import { FEEDBACK_LABEL, minutes } from "@/lib/client/format";
 import type { QcResult } from "@/lib/types";
-import { Card, ErrorNote, Spinner, Tabs, cx, useLoad } from "../ui";
+import { Card, ErrorNote, PageHeader, SectionTitle, Spinner, Tabs, cx, useLoad } from "../ui";
 import type { VaNav } from "./Console";
 
 type Range = "week" | "all";
@@ -55,7 +55,7 @@ export function Qc({ nav }: { nav: VaNav }) {
   const when = range === "week" ? "this week" : "yet";
   return (
     <div className="mx-auto max-w-6xl">
-      <h1 className="text-xl font-semibold">Quality review</h1>
+      <PageHeader title="Quality review" />
       <Tabs
         className="mt-3"
         value={range}
@@ -71,7 +71,7 @@ export function Qc({ nav }: { nav: VaNav }) {
         <>
           <div className="mt-4 grid grid-cols-2 gap-3 lg:grid-cols-3">
             <Stat label="Conversations verified" value={data.eventsVerified} />
-            <Stat label="Average time to verify one" value={span(data.avgReviewMinutes)} />
+            <Stat label="Average time per conversation" value={span(data.avgReviewMinutes)} />
             <Stat label="Time worked" value={data.totalMinutes === 0 && !data.eventsVerified && !data.tasksDelivered ? null : span(data.totalMinutes)} />
             <Stat label="Tickets delivered" value={data.tasksDelivered} />
             <Stat label="Delivered on time" value={data.onTimeRate === null ? null : `${data.onTimeRate}%`} />
@@ -79,9 +79,9 @@ export function Qc({ nav }: { nav: VaNav }) {
           </div>
           <div className="mt-4 grid gap-4 lg:grid-cols-2">
             <Card className="space-y-3 p-4">
-              <h2 className="text-[15px] font-semibold">What you decided on AI notes</h2>
+              <SectionTitle count={aiTotal}>Notes checked</SectionTitle>
               {aiTotal === 0 ? (
-                <p className="text-[13px] text-ink-3">No notes decided {when}.</p>
+                <p className="text-[13px] text-ink-3">No notes checked {when}.</p>
               ) : (
                 <>
                   <Bar label="Approved as written" value={v.approved} total={aiTotal} />
@@ -92,7 +92,7 @@ export function Qc({ nav }: { nav: VaNav }) {
               )}
             </Card>
             <Card className="space-y-3 p-4">
-              <h2 className="text-[15px] font-semibold">What {first} did with your deliveries</h2>
+              <SectionTitle count={fbTotal}>What {first} did with the work</SectionTitle>
               {fbTotal === 0 ? (
                 <p className="text-[13px] text-ink-3">No tickets delivered {when}.</p>
               ) : (

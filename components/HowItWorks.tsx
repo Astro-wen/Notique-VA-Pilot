@@ -10,67 +10,28 @@ interface Step {
   href?: string;
   open?: string;
 }
-interface Part {
-  who: string;
-  steps: Step[];
-}
 
-/** What the User does and what their assistant does, in the order it happens. */
-function userParts(assistant: string | null): Part[] {
-  const name = assistant ?? "your assistant";
-  const Name = assistant ?? "Your assistant";
+/** What the User does, and what comes back. */
+function userSteps(assistant: string | null): Step[] {
   return [
-    {
-      who: "You",
-      steps: [
-        { title: "Add a conversation", body: "After you meet a client, add the recording, a text thread, or a note." },
-        { title: "Glance at the notes", body: "They are ready in a few minutes. Check the numbers and the dates." },
-      ],
-    },
-    {
-      who: `Then ${name}`,
-      steps: [
-        { title: "Checks every note", body: "Against what was actually said, by 9:00 AM the next business day." },
-        { title: "Does the follow-up work", body: "What you promised your client starts on its own. Ask for anything else you need." },
-      ],
-    },
-    {
-      who: "Back to you",
-      steps: [
-        { title: "Answer a question", body: `${Name} asks only when something is missing.` },
-        { title: "Send it to your client", body: `Read the finished work and send it yourself. ${Name} never contacts your clients.` },
-      ],
-    },
+    { title: "Add a conversation", body: "A recording, a text thread or a note." },
+    { title: "Check the numbers and dates", body: "They are ready in a few minutes." },
+    { title: `${assistant ?? "Your assistant"} does the rest`, body: "You send the finished work to your client." },
   ];
 }
 
-/** The same six steps for the people who do the work. A VA reads "you", an admin reads "the VA". */
-function staffParts(you: boolean): { flow: Part[]; daily: Step[] } {
+/** The same flow for the people who do the work. A VA reads "you", an admin reads "the VA". */
+function staffSteps(you: boolean): { flow: Step[]; daily: Step[] } {
   return {
     flow: [
-      {
-        who: "The User",
-        steps: [
-          { title: "Adds a conversation", body: `A recording, a text thread, or a note. ${you ? "You" : "The VA"} can add one they send by text or email.` },
-          { title: "Sees the notes in minutes", body: `Marked Unverified until ${you ? "you have" : "the VA has"} checked them.` },
-        ],
-      },
-      {
-        who: you ? "Then you" : "Then the VA",
-        steps: [
-          { title: you ? "Check every note" : "Checks every note", body: "Next to what was said. Approve it, fix it, decline it, or ask the User. Due 9:00 AM the next business day in the User's time zone.", href: "/va?view=queue", open: "Open Queue" },
-          { title: you ? "Do the follow-up work" : "Does the follow-up work", body: "What the User promised their client opens as a ticket on its own, with a first draft to start from. Set the ETA, finish it, deliver it.", href: "/va?view=tasks", open: "Open Tickets" },
-          { title: you ? "Ask when something is missing" : "Asks when something is missing", body: "The ticket waits until the User answers." },
-        ],
-      },
-      {
-        who: "Back to the User",
-        steps: [{ title: "Sends it to the client", body: `They read it, send it themselves, and say whether they used it. ${you ? "You never contact" : "The VA never contacts"} a client.` }],
-      },
+      { title: "The User adds a conversation", body: "A recording, a text thread or a note." },
+      { title: you ? "You check every note" : "The VA checks every note", body: "Approve it, fix it, decline it or ask the User.", href: "/va?view=queue", open: "Open Queue" },
+      { title: you ? "You work the tickets" : "The VA works the tickets", body: "Set the ETA, finish it, deliver it.", href: "/va?view=tasks", open: "Open Tickets" },
+      { title: "The User sends it to the client", body: you ? "You never contact a client." : "The VA never contacts a client." },
     ],
     daily: [
-      { title: you ? "Check in" : "Checks in", body: "Send the User the note on what is still open, and offer to take it on.", href: "/va?view=checkin", open: "Open Check-in" },
-      { title: you ? "Watch the market" : "Watches the market", body: "On a project, set a condition such as a mortgage rate. A ticket opens when it happens.", href: "/va?view=projects", open: "Open Projects" },
+      { title: "Check in", body: "Ask the User about what is still open.", href: "/va?view=checkin", open: "Open Check-in" },
+      { title: "Watch the market", body: "Add a rate or a listing to watch.", href: "/va?view=projects", open: "Open Projects" },
     ],
   };
 }
@@ -96,26 +57,16 @@ function Row({ n, step }: { n?: number; step: Step }) {
 export function HowItWorks({ role }: { role: "agent" | "va" | "admin" }) {
   const { me } = useSession();
   const assistant = me?.assistant?.trim().split(/\s+/)[0] || null;
-  const { flow, daily } = role === "agent" ? { flow: userParts(assistant), daily: [] } : staffParts(role === "va");
-  // The steps count on from one part to the next.
-  const starts = flow.map((_, i) => 1 + flow.slice(0, i).reduce((sum, part) => sum + part.steps.length, 0));
+  const { flow, daily } = role === "agent" ? { flow: userSteps(assistant), daily: [] } : staffSteps(role === "va");
   return (
     <div className="max-w-2xl">
-      {flow.map((part, i) => {
-        const start = starts[i];
-        return (
-          <section key={i} className="mt-6 first:mt-0">
-            <h2 className="text-[15px] font-semibold">{part.who}</h2>
-            <Card className="mt-2">
-              <ol start={start} className="divide-y divide-line">
-                {part.steps.map((step, k) => (
-                  <Row key={step.title} n={start + k} step={step} />
-                ))}
-              </ol>
-            </Card>
-          </section>
-        );
-      })}
+      <Card>
+        <ol className="divide-y divide-line">
+          {flow.map((step, i) => (
+            <Row key={step.title} n={i + 1} step={step} />
+          ))}
+        </ol>
+      </Card>
       {daily.length ? (
         <section className="mt-6">
           <h2 className="text-[15px] font-semibold">Every day</h2>
