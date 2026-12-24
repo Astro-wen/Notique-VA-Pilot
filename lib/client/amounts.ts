@@ -234,7 +234,7 @@ function sameThing(note: string, instruction: string): boolean {
   if (!at) return false;
   const front: string[] = [];
   for (const w of (instruction.slice(0, at.index).match(/[\p{L}'\u2019-]+/gu) ?? []).reverse()) {
-    if (LITTLE.has(w.toLowerCase()) || /^\p{Lu}/u.test(w)) break;
+    if (LITTLE.has(w.toLowerCase())) break;
     front.push(w);
   }
   const behind = (instruction.slice(at.index + at[0].length).match(/[\p{L}'\u2019-]{3,}/gu) ?? []).filter((w) => !LITTLE.has(w.toLowerCase()) && !/^(?:is|are|was|now|set)$/i.test(w));

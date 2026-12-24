@@ -32,7 +32,7 @@ import { doubtLine, doubtsOn, keepLine } from "./doubt";
 import { changedSince, type ChangeNote, type ChangeTask } from "./changes";
 import { namesDay } from "./daykind";
 import { BY_HAND, NEEDED_BY, actsIn, chainOf, dayKinds, daysSet, hangsOn, logRows, noteKinds, ticketDay, type Act, type LogRow, type PromiseRow, type TicketDay } from "./needed";
-import { afterLine, changeLine, corrected as correctedNote, correctionIn, cutTitle, cutWords, dayChanged, dayRemoved, daySet, kept, sameWork, withCorrection, withoutCorrection, type Changed } from "./work";
+import { afterLine, changeLine, corrected as correctedNote, correctionIn, cutTitle, cutWords, dayChanged, dayRemoved, daySet, kept, sameWork, titleFrom, withCorrection, withoutCorrection, type Changed } from "./work";
 import { byVerify, checkBy, datedWork, dayOf, dueCounts, earlyWork, localDay, promisedDay, worklistHandlers, type TicketNote } from "./worklist";
 import { ANSWERED, asNew, firstWords, newMessagesOn, questionIn, type Said } from "./unread";
 import { pendingSenderCount, syncAllMailboxes } from "./mail/sync";
@@ -2785,23 +2785,24 @@ export const handlers: Record<string, Handler> = {
     }
     // A note of her work that replaces an older promise keeps that promise's open ticket, in the ticket's own words: when the
     // VA gives it her label (the model had filed it under somebody else, with no task), and when the VA adds a ticket: what
-    // the editor filled in (the note's sentence, a title cut from it, its first category) gives way to the ticket's, and
+    // the editor filled in (the note's sentence, the title cut from it, its first category) gives way to the ticket's, and
     // every field the VA wrote stays.
+    let copied = false;
     {
       const tie = ("supersedes_id" in patch ? patch.supersedes_id : fact.supersedes_id) as string | null;
       const sent = patch.suggested_task as SuggestedTask | null | undefined;
-      const said = [fact.statement, patch.statement].filter((x): x is string => typeof x === "string").map((x) => x.trim());
-      const filled = sent
-        ? { text: said.includes(sent.description.trim()), title: sent.title.trim().split(/\s+/).length > 2 && said.some((x) => x.toLowerCase().includes(sent.title.replace(/[.\u2026\s]+$/u, "").toLowerCase())) }
-        : null;
-      const wanted = filled ? filled.text || filled.title : "tag" in args && !isWork(fact.tag);
+      const wanted = sent ? true : "tag" in args && !isWork(fact.tag);
       if (tie && wanted && !fact.suggested_task && (patch.section ?? fact.section) === "next_steps" && isWork(("tag" in patch ? patch.tag : fact.tag) as string | null)) {
-        const [old] = q(await db().from("facts").select("section,tag").eq("id", tie)) as { section: string; tag: string | null }[];
+        const first = sent ? ((await nameMap([event.agent_id]))[event.agent_id] ?? "").split(" ")[0] : "";
+        const filled = sent ? { text: sent.description.trim() === String(fact.statement).trim(), title: sent.title.trim() === titleFrom(String(fact.statement), first) } : null;
+        const [old] = !filled || filled.text || filled.title ? (q(await db().from("facts").select("section,tag,suggested_task").eq("id", tie)) as { section: string; tag: string | null; suggested_task: SuggestedTask | null }[]) : [];
         const [open] = old?.section === "next_steps" && isWork(old.tag) ? (q(await db().from("tasks").select("title,description,category,est_minutes").in("origin_fact_id", [tie, fact.id]).in("status", OPEN_WORK).limit(1)) as Task[]) : [];
-        // Two notes of one conversation that replace the same promise: one of them has the ticket. A declined note holds nothing.
-        const beside = open ? (q(await db().from("facts").select("id,verdict,suggested_task").eq("event_id", fact.event_id).eq("supersedes_id", tie)) as { id: string; verdict: string; suggested_task: unknown }[]) : [];
-        if (open && !beside.some((o) => o.id !== fact.id && o.verdict !== "declined" && o.suggested_task)) {
-          const own = { title: open.title, description: withoutCorrection(open.description), category: open.category, est_minutes: open.est_minutes };
+        // Two notes of one conversation that replace the same promise: one of them has the ticket. Only a note that can carry it at submit counts.
+        const beside = open ? (q(await db().from("facts").select("id,section,tag,verdict,suggested_task").eq("event_id", fact.event_id).eq("supersedes_id", tie)) as { id: string; section: string; tag: string | null; verdict: string; suggested_task: unknown }[]) : [];
+        if (open && !beside.some((o) => o.id !== fact.id && !!o.suggested_task && o.section === "next_steps" && isWork(o.tag) && !["declined", "insufficient"].includes(o.verdict))) {
+          // Words the VA gave the older note in this same check are not on the ticket yet.
+          const own = (await rewrittenTasks([tie])).has(tie) && old?.suggested_task ? old.suggested_task : { title: open.title, description: withoutCorrection(open.description), category: open.category, est_minutes: open.est_minutes };
+          copied = !sent || (!!filled && filled.text && filled.title && sent.category === "Research");
           patch.suggested_task = sent && filled ? { title: filled.title ? own.title : sent.title, description: filled.text ? own.description : sent.description, category: sent.category === "Research" ? own.category : sent.category, est_minutes: sent.est_minutes ?? own.est_minutes } : own;
         }
       }
@@ -2828,7 +2829,7 @@ export const handlers: Record<string, Handler> = {
     const before = fact.follow_up_date ?? null;
     if (!dayOnly && verdict === "pending") await audit(p, "fact.day", "fact", fact.id, { undo: true, before });
     if (byHand !== undefined && (byHand !== held || dayOnly)) await audit(p, "fact.day", "fact", fact.id, { day: byHand, before, only: dayOnly, same: byHand === held, off: row.verdict === "declined" });
-    if ("suggested_task" in args && JSON.stringify(TASK_WORDS.map((k) => row.suggested_task?.[k])) !== JSON.stringify(TASK_WORDS.map((k) => fact.suggested_task?.[k]))) await audit(p, "fact.task", "fact", fact.id);
+    if ("suggested_task" in args && !copied && JSON.stringify(TASK_WORDS.map((k) => row.suggested_task?.[k])) !== JSON.stringify(TASK_WORDS.map((k) => fact.suggested_task?.[k]))) await audit(p, "fact.task", "fact", fact.id);
     const fell = row.verdict === "declined";
     const turned = fell !== (fact.verdict === "declined");
     const settles = turned ? await untickReplaced(p, event, fact, fell) : ((event.settles ?? []) as string[]);
@@ -2948,7 +2949,12 @@ export const handlers: Record<string, Handler> = {
         const d = wrote(await db().from("tasks").update({ status: "dismissed" }).in("origin_fact_id", supersededIds).eq("status", "suggested").select("id")) as { id: string }[];
         dismissed.push(...d.map((x) => x.id));
         // A ticket that opened on its own from a promise that no longer stands, and that nobody started, is called off too.
-        const stale = wrote(await db().from("tasks").update({ status: "cancelled" }).in("origin_fact_id", supersededIds).eq("status", "received").eq("requested_via", "auto").is("eta", null).select("id")) as { id: string }[];
+        // Not when the note that replaces the promise speaks of the User herself under another label: it may be her own
+        // promise in other words. That ticket stays in doubt, and she says whether she still needs it.
+        const about = ((await nameMap([event.agent_id]))[event.agent_id] ?? "").split(" ")[0].toLowerCase();
+        const spared = new Set(accepted.filter((f) => about && f.supersedes_id && f.section === "next_steps" && !isWork(f.tag) && !f.suggested_task && String(f.subject ?? "").trim().split(/\s+/)[0].toLowerCase() === about).map((f) => f.supersedes_id as string));
+        const off = supersededIds.filter((id) => !spared.has(id));
+        const stale = off.length ? (wrote(await db().from("tasks").update({ status: "cancelled" }).in("origin_fact_id", off).eq("status", "received").eq("requested_via", "auto").is("eta", null).select("id")) as { id: string }[]) : [];
         cancelled.push(...stale.map((x) => x.id));
         for (const t of stale) await systemMessage(t.id, `Cancelled. "${event.title}" made this unnecessary.`);
       }

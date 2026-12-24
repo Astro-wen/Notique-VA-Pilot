@@ -239,3 +239,15 @@ export function sameWork(a: Work, b: Work): boolean {
   const [here, there] = [a, b].map((w) => addresses(`${w.title}. ${w.description ?? ""}`));
   return here.length === 0 || there.length === 0 || here.some((x) => there.some((y) => samePlace(x, y)));
 }
+
+/** A first title for a ticket from a note: "Morgan will send Ruth a pricing summary by Friday." becomes "Send Ruth a pricing summary". */
+export function titleFrom(statement: string, first: string): string {
+  const name = first.replace(/[^\p{L}\p{N}]/gu, ".");
+  const rest = statement
+    .trim()
+    .replace(new RegExp(`^${name}(?:'s assistant)?\\s+(?:will(?:\\s+also)?|needs?(?:\\s+to)?|wants?(?:\\s+to)?|asked\\s+for|has\\s+to|promised\\s+to|is\\s+going\\s+to)\\s+`, "iu"), "")
+    .replace(/[.\s]+$/, "")
+    .replace(/,?\s+(?:by|before|on)\s+(?:(?:today|tonight|tomorrow|this|next|(?:Mon|Tues|Wednes|Thurs|Fri|Satur|Sun)day)\b|(?:Jan|Feb|Mar|Apr|May|Jun|Jul|Aug|Sep|Oct|Nov|Dec)[a-z]*\.?\s+\d)[^]*$/, "")
+    .trim();
+  return cutTitle(rest.charAt(0).toUpperCase() + rest.slice(1));
+}

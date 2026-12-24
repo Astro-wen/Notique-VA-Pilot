@@ -2,6 +2,7 @@ import assert from "node:assert/strict";
 import { randomUUID } from "node:crypto";
 import { beforeEach, mock, test } from "node:test";
 import type { Profile } from "@/lib/types";
+import { titleFrom } from "@/lib/server/work";
 
 // What one conversation after another does to the work: a request in a note, a promise made anew, a promise dropped.
 // The real handlers run from createEvent to submitEvent, against a database held in memory and a model whose answer
@@ -392,7 +393,7 @@ test("words the VA wrote for the ticket stay, field by field, and a tick the VA 
   assert.deepEqual((await va("setVerdict", { ...form, tag: "Client", suggested_task: given })).suggested_task, given);
   // Add ticket with only an instruction typed: the title and the category the editor filled in give way to the ticket's.
   await va("setVerdict", { ...form, tag: "User", suggested_task: null });
-  const typed = (await va("setVerdict", { ...form, tag: "User", suggested_task: { title: "The comps are with Diane", description: "Use the Newton St sale.", category: "Research", est_minutes: null } })).suggested_task;
+  const typed = (await va("setVerdict", { ...form, tag: "User", suggested_task: { title: titleFrom(statement, "Diane"), description: "Use the Newton St sale.", category: "Research", est_minutes: null } })).suggested_task;
   assert.deepEqual([typed.title, typed.description], [COMPS.suggested_task.title, "Use the Newton St sale."]);
   // Only a title typed, and the sentence corrected in the same save: the title stays and the instruction is the ticket's.
   await va("setVerdict", { ...form, tag: "User", suggested_task: null });
@@ -1273,4 +1274,89 @@ test("a request whose day was moved by hand says which day it had first, however
   // Back on the first day: nothing to strike.
   await user("updateTask", { task_id: ticket.id, needed_by: "2026-12-28" });
   assert.deepEqual((await days()).slice(0, 2), ["2026-12-28", null]);
+});
+
+/** One promise with its ticket, and a conversation in which the model filed two notes that replace it under somebody else. */
+async function twoNotes() {
+  const first = await add(user, "First meeting", "text_upload", [COMPS]);
+  const [comps] = tables.tasks;
+  const other = { section: "next_steps", tag: "Other", subject: "Diane", supersedes_id: factOf(first).id };
+  const second = await add(user, "Connie called", "text_upload", ["The comps are with Diane until Tuesday, December 29.", "The comps need the Newton St sale by Tuesday, December 29."].map((statement) => ({ ...other, statement })));
+  const label = (f: Row, tag = "User", suggested_task: unknown = null) => va("setVerdict", { fact_id: f.id, verdict: "edited", statement: f.statement, tag, subject: "Diane", suggested_task });
+  return { comps, second, one: factOf(second), two: factOf(second, 1), label };
+}
+
+test("a note set back to somebody else with its tick on holds no ticket against a second note of the promise", async () => {
+  // U1 of the eighth check.
+  const { comps, second, one, two, label } = await twoNotes();
+  const copy = (await label(one)).suggested_task;
+  assert.equal(copy.title, COMPS.suggested_task.title);
+  await label(one, "Other", copy);
+  assert.equal((await label(two)).suggested_task.title, COMPS.suggested_task.title);
+  await va("submitEvent", { event_id: second, checks: CHECKS });
+  assert.deepEqual([comps.status, comps.origin_fact_id], ["received", two.id]);
+});
+
+test("a note left for the User holds no ticket against a second note of the promise", async () => {
+  // U5 of the eighth check.
+  const { comps, second, one, two, label } = await twoNotes();
+  assert.ok((await label(one)).suggested_task);
+  await va("setVerdict", { fact_id: one.id, verdict: "insufficient" });
+  assert.ok((await label(two)).suggested_task);
+  await va("submitEvent", { event_id: second, checks: CHECKS });
+  assert.deepEqual([comps.status, comps.origin_fact_id], ["received", two.id]);
+});
+
+test("Add ticket: a title is the editor's own only when it is the one cut from the sentence", async () => {
+  // U2 and U3 of the eighth check.
+  const statement = "Diane needs new comps by Tuesday, December 29.";
+  const { second } = await connie({ tag: "Other", subject: "Diane", statement });
+  const form = { fact_id: factOf(second).id, verdict: "edited", statement, tag: "User", subject: "Diane" };
+  const filled = { title: titleFrom(statement, "Diane"), description: statement, category: "Research", est_minutes: null };
+  assert.equal(filled.title, "New comps");
+  // Add ticket is offered on a note without a ticket, and the save carries her label.
+  const save = async (task: Row) => { await va("setVerdict", { ...form, tag: "Other", suggested_task: null }); const t = (await va("setVerdict", { ...form, suggested_task: task })).suggested_task; return [t.title, t.description]; };
+  // Nothing typed: two words the editor cut are nobody's title.
+  assert.deepEqual(await save(filled), [COMPS.suggested_task.title, COMPS.suggested_task.description]);
+  // A title the VA typed stays, also when its words stand in the sentence, with the instruction typed or left.
+  assert.deepEqual(await save({ ...filled, title: "New comps by Tuesday", description: "Ranch homes only." }), ["New comps by Tuesday", "Ranch homes only."]);
+  assert.deepEqual(await save({ ...filled, title: "New comps by Tuesday" }), ["New comps by Tuesday", COMPS.suggested_task.description]);
+  // The sentence corrected in the same save, with a title that stands in the new sentence.
+  const t = (await va("setVerdict", { ...form, tag: "Other", suggested_task: null }), await va("setVerdict", { ...form, statement: "Diane will send comps for a $479,000 list price by Tuesday, December 29.", suggested_task: { ...filled, title: "Send comps for a $479,000 list price", description: "Ranch homes only, with photos." } })).suggested_task;
+  assert.deepEqual([t.title, t.description], ["Send comps for a $479,000 list price", "Ranch homes only, with photos."]);
+});
+
+test("words the VA gave the older note in the same check are the ones Add ticket starts from, and they stay", async () => {
+  // U6 of the eighth check: both conversations are still unchecked.
+  for (const early of [true, false]) {
+    tables.tasks.length = 0;
+    const statement = "The comps are with Diane until Tuesday, December 29.";
+    const first = await add(user, `First meeting ${early}`, "text_upload", [COMPS]);
+    const comps = tables.tasks.at(-1) as Row;
+    const old = factOf(first);
+    const second = await add(user, `Connie called ${early}`, "text_upload", [{ section: "next_steps", tag: "Other", subject: "Diane", statement, supersedes_id: old.id }]);
+    const rewrite = () => va("setVerdict", { fact_id: old.id, verdict: "edited", statement: old.statement, tag: "User", subject: "Diane", suggested_task: { ...COMPS.suggested_task, description: "Skip Ballard. Fremont only.", est_minutes: null } });
+    const press = () => va("setVerdict", { fact_id: factOf(second).id, verdict: "edited", statement, tag: "User", subject: "Diane", suggested_task: { title: titleFrom(statement, "Diane"), description: statement, category: "Research", est_minutes: null } });
+    if (early) { await rewrite(); await press(); } else { await press(); await rewrite(); }
+    await va("submitEvent", { event_id: first, checks: CHECKS });
+    assert.ok(comps.description.endsWith("Skip Ballard. Fremont only."), `${early}: ${comps.description}`);
+    await va("submitEvent", { event_id: second, checks: CHECKS });
+    assert.deepEqual([comps.status, comps.title], ["received", COMPS.suggested_task.title]);
+    assert.ok(comps.description.endsWith("Skip Ballard. Fremont only."), `${early}: ${comps.description}`);
+  }
+});
+
+test("a newer note about the User under somebody else's label calls no ticket off: it stays in doubt", async () => {
+  // V2 of the eighth check: the VA approves the note as the model filed it.
+  const first = await add(user, "First meeting", "text_upload", [COMPS, CLEANERS]);
+  const [comps, cleaners] = tables.tasks;
+  for (const f of [factOf(first), factOf(first, 1)]) await va("setVerdict", { fact_id: f.id, verdict: "approved" });
+  await va("submitEvent", { event_id: first, checks: CHECKS });
+  const tie = (at: number) => ({ section: "next_steps", tag: "Other", supersedes_id: factOf(first, at).id });
+  const second = await add(user, "Second call", "text_upload", [{ ...tie(0), subject: "Diane", statement: "Diane will know by Wednesday, December 30 whether the comps hold." }, { ...tie(1), subject: "Connie", statement: "Connie will find the cleaners herself." }]);
+  for (const f of [factOf(second), factOf(second, 1)]) await va("setVerdict", { fact_id: f.id, verdict: "approved", suggested_task: null });
+  await va("submitEvent", { event_id: second, checks: CHECKS });
+  assert.deepEqual([comps.status, cleaners.status], ["received", "cancelled"]);
+  const list = await va("vaTasks", { agent_id: USER.id }) as unknown as Row[];
+  assert.equal(list.find((t) => t.id === comps.id)?.maybe_dropped, "Second call");
 });

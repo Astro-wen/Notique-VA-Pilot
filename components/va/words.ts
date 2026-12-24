@@ -1,6 +1,6 @@
 /* What the VA's screens read out of a text: the sentence behind a note,
    the title for a ticket, and which lines of a first draft are still to fill in. Pure functions. */
-import { cutTitle } from "@/lib/server/work";
+export { titleFrom } from "@/lib/server/work";
 import { saidDays } from "@/lib/client/figures";
 import { toLocalInput } from "@/lib/client/format";
 import type { Fact, Task } from "@/lib/types";
@@ -218,18 +218,6 @@ export function isCarried(note: Pick<Fact, "statement"> & { evidence: { speaker:
   if (noteTimes(note.statement).some((t) => !times.some((q) => sameTime(t, q)))) return false;
   const found = `${text}\n${quotes.map((q) => q.speaker).join("\n")}\n${context.own.join("\n")}`;
   return peopleIn(note.statement, namesOf(context)).every((words) => words.some((w) => holdsWord(found, w)));
-}
-
-/** A first title for a ticket from a note: "Morgan will send Ruth a pricing summary by Friday." becomes "Send Ruth a pricing summary". */
-export function titleFrom(statement: string, first: string): string {
-  const name = first.replace(/[^\p{L}\p{N}]/gu, ".");
-  const rest = statement
-    .trim()
-    .replace(new RegExp(`^${name}(?:'s assistant)?\\s+(?:will(?:\\s+also)?|needs?(?:\\s+to)?|wants?(?:\\s+to)?|asked\\s+for|has\\s+to|promised\\s+to|is\\s+going\\s+to)\\s+`, "iu"), "")
-    .replace(/[.\s]+$/, "")
-    .replace(/,?\s+(?:by|before|on)\s+(?:(?:today|tonight|tomorrow|this|next|(?:Mon|Tues|Wednes|Thurs|Fri|Satur|Sun)day)\b|(?:Jan|Feb|Mar|Apr|May|Jun|Jul|Aug|Sep|Oct|Nov|Dec)[a-z]*\.?\s+\d)[^]*$/, "")
-    .trim();
-  return cutTitle(rest.charAt(0).toUpperCase() + rest.slice(1));
 }
 
 /* ---------- What a first draft still needs ---------- */

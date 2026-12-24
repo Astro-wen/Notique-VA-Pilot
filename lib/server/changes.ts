@@ -131,7 +131,7 @@ function shares(request: { title: string; text: string; words: string }, note: C
   // And only at its start or behind "for" and "of": "comps near 90 Dahlia Ct" and "print it at 400 Main St" name another place.
   const numbers = (text: string, title: boolean) => [...new Set([...text.matchAll(FULL)].filter((m) => !title || /(?:^|\b(?:for|of)\s+)$/i.test(text.slice(0, m.index))).map((m) => m[1]))];
   // A title that also speaks of "the house" names its address as a comparison, and so does "the sale of".
-  const compared = /\bthe\s+(?:house|home)\b|\b(?:sale|price)\s+of\s+\d/i.test(request.title);
+  const compared = /\bthe\s+(?:house|home)\b/i.test(request.title) || (/\b(?:sale|price)\s+of\s+\d/i.test(request.title) && /\bcomp(?:s|arables?|ar(?:e|ing|isons?))\b/i.test(request.title));
   const [home, filed] = [compared ? [] : numbers(request.title, true), numbers((note.subject ?? "").replace(OFFICE, " "), false)];
   if (home.length === 1 && filed.length > 0 && !filed.includes(home[0]) && !same) return false;
   // A search names no home, and the change is a step in the sale of a named one.

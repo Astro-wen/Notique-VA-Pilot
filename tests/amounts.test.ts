@@ -304,6 +304,14 @@ test("N2 of the fourth check: a day she corrected in another note strikes the sa
   still("Remind Connie of the counter offer deadline on Monday, January 4.", "The offer deadline is on Monday, January 4.", "The offer deadline is on Tuesday, January 5.");
   still("Meet the appraiser for the appraisal on Thursday, January 7 at 9 AM, arrive 1:30.", "The appraisal is on Thursday, January 7 at 9 AM.", "The appraisal is on Monday, January 11 at 9 AM.");
   assert.equal(read("Checklist for the sale closing on Friday, January 15.", [fact("The sale closing is on Friday, January 15.", "The sale closing is on Wednesday, January 20.")]), "Checklist for the sale closing on ~Friday, January 15~Wednesday, January 20.");
+  // V1 of the eighth check: a word with a capital letter in front of the carrying word is compared like any other.
+  still("One page checklist for the Dahlia closing on Friday, January 15. Include the wire details.", "The Newton closing is on Friday, January 15.", "The Newton closing is on Wednesday, January 20.");
+  still("One page checklist for the Dahlia closing on Friday, January 15.", "The closing is on Friday, January 15.", "The closing is on Wednesday, January 20.");
+  still("Purchase closing on Friday, January 15. One page checklist for Connie.", "The closing is on Friday, January 15.", "The closing is on Wednesday, January 20.");
+  still("One page on what to expect. Sewer inspection on Thursday, January 7.", "The home inspection is on Thursday, January 7.", "The home inspection is on Monday, January 11.");
+  still("One page on what to expect at the FHA inspection on Thursday, January 7.", "The home inspection is on Thursday, January 7.", "The home inspection is on Monday, January 11.");
+  still("Checklist and flyer for the Dahlia open house on Saturday, January 2.", "The Newton open house is on Saturday, January 2.", "The Newton open house is on Saturday, January 9.");
+  still("Agenda for the HOA meeting on Monday, January 4.", "The meeting is on Monday, January 4.", "The meeting is on Tuesday, January 5.");
   const hours = [fact("The open house is on Saturday, January 2 at 1 PM.", "The open house is on Saturday, January 9 at 11 AM.")];
   assert.equal(read("Flyer for the open house on Saturday, January 2, 1 to 3 PM.", hours), "Flyer for the open house on Saturday, January 2, 1 to 3 PM.");
   // Another thing on the same day.
