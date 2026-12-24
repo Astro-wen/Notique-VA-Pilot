@@ -344,6 +344,18 @@ export function byVerify(tz: string) {
 }
 
 /**
+ * The counts above the Queue. Overdue and due within 2 hours go by the time of the check itself. Due in the next
+ * 24 hours goes by the day the list is sorted by, so it also counts a conversation brought forward by the work inside
+ * it, for today, tomorrow or a day already past. It includes those due within 2 hours, and never an overdue one.
+ */
+export function dueCounts(events: Pick<ConversationIn, "due_at" | "early">[], now: Date, tz: string): { overdue: number; dueSoon: number; dueToday: number } {
+  const at = now.getTime();
+  const due = (e: (typeof events)[number]) => (e.due_at ? new Date(e.due_at).getTime() : Infinity);
+  const ahead = events.filter((e) => !(due(e) < at));
+  return { overdue: events.length - ahead.length, dueSoon: ahead.filter((e) => due(e) - at < 2 * 3600 * 1000).length, dueToday: ahead.filter((e) => verifyBy(e, tz) < at + DAY_MS).length };
+}
+
+/**
  * Where a conversation goes. It is to verify while it is ready or in review. Every one of those is listed,
  * by due time, overdue first. One that holds work due before that comes up on the day of that work and says so.
  * One that could not be prepared has a group of its own. It opens the queue, where it can be tried again.

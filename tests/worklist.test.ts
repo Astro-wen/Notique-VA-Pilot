@@ -8,6 +8,7 @@ import {
   SOON_DAYS,
   buildWorklist,
   byVerify,
+  dueCounts,
   earlyWork,
   clientsInHand,
   datesInText,
@@ -604,4 +605,21 @@ test("rows due at the same moment stand on Today as they do in Queue and Tickets
   assert.deepEqual(ids("dates"), ["e", "d"]);
   assert.deepEqual(ids("conversations"), ["b", "d", "c", "a"]);
   assert.deepEqual(ids("conversations"), [...conversations].sort(byVerify(LA)).map((e) => e.id));
+});
+
+test("the count above the Queue goes by the day the Queue is sorted by", () => {
+  const far = la(28, 9).toISOString();
+  const early = (day: string) => ({ due_at: far, early: { day, what: "promise" as const, text: "" } });
+  const count = (...list: Partial<ConversationIn>[]) => dueCounts(list.map((e) => conversation(e)), NOW, LA);
+  // Its check is due on Monday, the work inside it today, tomorrow, yesterday or on Saturday.
+  assert.deepEqual(count({ due_at: far }), { overdue: 0, dueSoon: 0, dueToday: 0 });
+  assert.deepEqual(count(early("2026-12-23")), { overdue: 0, dueSoon: 0, dueToday: 1 });
+  assert.deepEqual(count(early("2026-12-24")), { overdue: 0, dueSoon: 0, dueToday: 1 });
+  assert.deepEqual(count(early("2026-12-22")), { overdue: 0, dueSoon: 0, dueToday: 1 });
+  assert.deepEqual(count(early("2026-12-26")), { overdue: 0, dueSoon: 0, dueToday: 0 });
+  // By its own time, as before. One that is overdue counts once, whatever is inside it.
+  const late = { due_at: la(23, 9).toISOString() };
+  assert.deepEqual(count(late, { ...early("2026-12-22"), ...late }, { due_at: la(23, 15).toISOString() }, { due_at: la(24, 9).toISOString() }, { due_at: null }), { overdue: 2, dueSoon: 1, dueToday: 2 });
+  // Without a day of its own, the work inside it still brings it forward.
+  assert.equal(count({ ...early("2026-12-24"), due_at: null }).dueToday, 1);
 });

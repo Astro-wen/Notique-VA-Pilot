@@ -29,7 +29,7 @@ import { citesUser } from "./mail/clean";
 import { mailHandlers } from "./mail/handlers";
 import { doubtLine, doubtsOn } from "./doubt";
 import { afterLine, changeLine, corrected as correctedNote, correctionIn, correctionLine, dayNamed, lineAfterCorrection, lineAfterMove, longDay, moveDay, sameWork, withCorrection, withoutCorrection, type Changed } from "./work";
-import { byVerify, datedWork, dayOf, earlyWork, isRequest, localDay, promisedDay, worklistHandlers, type TicketNote } from "./worklist";
+import { byVerify, datedWork, dayOf, dueCounts, earlyWork, isRequest, localDay, promisedDay, worklistHandlers, type TicketNote } from "./worklist";
 import { pendingSenderCount, syncAllMailboxes } from "./mail/sync";
 import type {
   AdminUser,
@@ -2088,7 +2088,6 @@ export const handlers: Record<string, Handler> = {
     ) as Task[];
 
     const now = Date.now();
-    const endOfDay = now + 24 * 3600 * 1000;
     const weekStart = startOfWeekIn(new Date(), agent.timezone).toISOString();
     const verified = await db().from("events").select("id", { count: "exact", head: true }).eq("agent_id", agentId).eq("status", "submitted").gte("submitted_at", weekStart);
     const weekAgo = new Date(now - 7 * 24 * 3600 * 1000).toISOString();
@@ -2105,9 +2104,7 @@ export const handlers: Record<string, Handler> = {
       processing,
       ticketsDue: await decorateTasks(openTasks.slice(0, 12)),
       stats: {
-        overdue: events.filter((e) => e.due_at && new Date(e.due_at).getTime() < now).length,
-        dueSoon: events.filter((e) => e.due_at && new Date(e.due_at).getTime() >= now && new Date(e.due_at).getTime() - now < 2 * 3600 * 1000).length,
-        dueToday: events.filter((e) => e.due_at && new Date(e.due_at).getTime() >= now && new Date(e.due_at).getTime() < endOfDay).length,
+        ...dueCounts(events, today, agent.timezone),
         verifiedThisWeek: verified.count ?? 0,
       },
       sources,
