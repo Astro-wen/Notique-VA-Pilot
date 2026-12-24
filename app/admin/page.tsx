@@ -7,7 +7,7 @@ import { phoneText } from "@/lib/client/format";
 import type { AdminUser, Profile, ReachChannel, Role } from "@/lib/types";
 import { Authed, useSession } from "@/components/Session";
 import { UserMenu } from "@/components/UserMenu";
-import { Badge, Button, Card, composing, cx, ErrorNote, Field, Fold, IconButton, Input, Logo, Modal, Select, Spinner, useLoad } from "@/components/ui";
+import { Badge, Button, Card, composing, cx, ErrorNote, Field, Fold, IconButton, Input, Logo, Modal, PageHeader, SectionTitle, Select, Spinner, useDelayedBusy, useLoad } from "@/components/ui";
 
 /* ---------- Words ---------- */
 
@@ -565,6 +565,7 @@ const HEAD = "hidden border-b border-line px-4 py-2 text-xs font-medium text-ink
 function AdminPage() {
   const { me } = useSession();
   const { data, setData, error, loading, reload } = useLoad(() => rpc<AdminUser[]>("adminListUsers"), []);
+  const slow = useDelayedBusy(loading && !data);
   const reach = useLoad(() => rpc<Reach>("reachStatus"), []);
   const add = useDialog<true>();
   const edit = useDialog<AdminUser>();
@@ -655,19 +656,23 @@ function AdminPage() {
         <UserMenu />
       </header>
       <main className="mx-auto max-w-5xl px-4 py-6 pb-16">
-        <div className="flex items-center justify-between gap-3">
-          <h1 className="text-xl font-semibold">People</h1>
-          <Button data-tour="admin-add" variant="primary" icon={<Plus className="h-4 w-4" />} onClick={() => add.show(true)}>
-            Add person
-          </Button>
-        </div>
+        <PageHeader
+          title="People"
+          right={
+            <Button data-tour="admin-add" variant="primary" icon={<Plus className="h-4 w-4" />} onClick={() => add.show(true)}>
+              Add person
+            </Button>
+          }
+        />
         {error && !data ? <ErrorNote className="mt-4" message={error} onRetry={() => reload()} /> : null}
-        {loading && !data ? <Spinner /> : null}
+        {slow ? <Spinner /> : null}
 
         {data ? (
           <>
             <div>
-              <h2 className="mt-6 text-[15px] font-semibold">Users</h2>
+              <SectionTitle className="mt-6" count={agents.length}>
+                Users
+              </SectionTitle>
               {off ? <p className="mt-2 rounded-lg bg-warn-soft px-3 py-2.5 text-[13px] text-warn">{off}</p> : null}
               <Card data-tour="admin-edit" className="mt-2 overflow-hidden">
                 {agents.length === 0 ? (
@@ -705,7 +710,9 @@ function AdminPage() {
                 )}
               </Card>
 
-              <h2 className="mt-8 text-[15px] font-semibold">VAs</h2>
+              <SectionTitle className="mt-8" count={vas.length}>
+                VAs
+              </SectionTitle>
               <Card className="mt-2 overflow-hidden">
                 {vas.length === 0 ? (
                   <p className="px-4 py-3 text-[13px] text-ink-3">No VAs yet.</p>
@@ -731,9 +738,9 @@ function AdminPage() {
               </Card>
             </div>
 
-            <h2 data-tour="admin-matrix" className="mt-8 w-fit text-[15px] font-semibold">
-              Who serves whom
-            </h2>
+            <div data-tour="admin-matrix" className="mt-8 w-fit">
+              <SectionTitle>Who serves whom</SectionTitle>
+            </div>
             {vas.length === 0 || agents.length === 0 ? (
               <Card className="mt-2">
                 <p className="px-4 py-3 text-[13px] text-ink-3">Add a VA and a User to match them here.</p>
@@ -770,7 +777,9 @@ function AdminPage() {
             )}
             {matchError ? <ErrorNote className="mt-2" message={matchError} /> : null}
 
-            <h2 className="mt-8 text-[15px] font-semibold">Admins</h2>
+            <SectionTitle className="mt-8" count={admins.length}>
+              Admins
+            </SectionTitle>
             <Card className="mt-2 overflow-hidden">
               <ul className="divide-y divide-line">{admins.map((u) => row(u, ADMIN_COLS, null))}</ul>
             </Card>
