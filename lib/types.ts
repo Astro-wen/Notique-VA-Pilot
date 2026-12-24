@@ -373,6 +373,8 @@ export interface CheckinItem {
   task_number: number | null;
   /** Waiting items only: the VA's latest message on the ticket, which is the question the user has not answered yet. */
   question?: string | null;
+  /** Notes to confirm only: the question to put to the user, in a sentence that can be sent as it is. */
+  ask?: string | null;
 }
 
 export interface CheckinResult {
@@ -450,6 +452,8 @@ export interface TaskDraft {
   updated_at: string;
   /** Set once the VA has changed the text. */
   edited_at?: string | null;
+  /** The file made from this draft that is not sent yet. newer_draft: the draft has changed since it was saved to that file. */
+  saved_file?: { id: string; newer_draft: boolean } | null;
 }
 
 /* ---------- The VA's daily worklist ---------- */

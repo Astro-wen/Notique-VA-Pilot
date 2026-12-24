@@ -1,10 +1,10 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
-import { checkinItems, type CheckinRows } from "@/lib/server/checkin";
+import { askAboutNote, checkinItems, type CheckinRows } from "@/lib/server/checkin";
 import { conversationProblem, draftProblem, watchProblem } from "@/lib/server/log";
 import { withoutSource } from "@/lib/server/pipeline";
 import { isHoliday, nextBusinessDayNine } from "@/lib/server/time";
-import { correctionLine, sameWork, withCorrection } from "@/lib/server/work";
+import { correctionLine, dayNamed, moveDay, sameWork, withCorrection } from "@/lib/server/work";
 
 const work = (title: string, description = "", category = "Research") => ({ title, description, category });
 
@@ -30,6 +30,22 @@ test("a correction line replaces the one before it and nothing else", () => {
   assert.equal(correctionLine("Jarvis", "Send it by Tuesday, December 29", "2026-12-29"), "Corrected by Jarvis: Send it by Tuesday, December 29");
   assert.equal(correctionLine("Jarvis", "Send it by December 2", "2026-12-29"), "Corrected by Jarvis: Send it by December 2. Due Tuesday, December 29.");
   assert.equal(withCorrection("", correctionLine("Jarvis", "Yes.")), "Corrected by Jarvis: Yes.");
+});
+
+test("a sentence names one day, or none", () => {
+  const named = (t: string) => dayNamed(t, "2026-12-23");
+  assert.equal(named("Morgan will send Priya four homes by tomorrow, Thursday, December 24, at 5 PM."), "2026-12-24");
+  assert.equal(named("Morgan will call on Jan 4."), "2027-01-04");
+  assert.equal(named("Send comps by Friday, December 25 for the signing on January 3."), "2026-12-25");
+  for (const t of ["Send four homes by tomorrow at 5.", "Send it by Friday.", "Tour between December 28 and December 30.", "Pull the sales since December 2."]) assert.equal(named(t), null, t);
+});
+
+test("a day is changed the way the text writes it, and other days stay", () => {
+  const moved = (t: string) => moveDay(t, "2026-12-25", "2026-12-30", "2026-12-24");
+  assert.equal(moved("By Fri, Dec 25 at 5 PM, or December 25th, 2026."), "By Wed, Dec 30 at 5 PM, or December 30, 2026.");
+  assert.equal(moved("Send by Friday. Send it on Friday at 5."), "Send by Wednesday, December 30. Send it on Wednesday, December 30 at 5.");
+  assert.equal(moved("Ready by tomorrow at noon, the 25th."), "Ready by Wednesday, December 30 at noon, the 30th.");
+  for (const t of ["The Friday visit", "Tour on Friday, January 8", "Closed December 2", "Built December 25, 1998", "Call next Friday"]) assert.equal(moved(t), t);
 });
 
 test("a task loses the sentence that says where it came from, and only that", () => {
@@ -69,4 +85,10 @@ test("the check-in asks for open answers first, then follow-ups", () => {
     notes: [note("question", "approved", 9), note("unsure", "insufficient", 3), note("theirs", "insufficient", 3, "someone else")],
   };
   assert.deepEqual(checkinItems(rows, "u", now).map((i) => [i.kind, i.id]), [["confirm", "unsure"], ["waiting", "asked"], ["suggested", "idea"], ["unreviewed", "done"], ["question", "question"]]);
+});
+
+test("a note is put to the User as something noted", () => {
+  assert.equal(askAboutNote("Caleb Ortiz", "A fenced yard for a dog."), 'I noted this about Caleb: "A fenced yard for a dog." Is that still right?');
+  assert.equal(askAboutNote("Denise and Ray Kowalski", 'Ray said "no HOA"'), "I noted this about Denise and Ray Kowalski: \"Ray said 'no HOA'.\" Is that still right?");
+  assert.equal(askAboutNote("", "Cash?"), 'I noted this about your client: "Cash?" Is that still right?');
 });
