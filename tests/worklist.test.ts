@@ -8,6 +8,7 @@ import {
   SOON_DAYS,
   buildWorklist,
   byVerify,
+  dueCounts,
   earlyWork,
   clientsInHand,
   datesInText,
@@ -253,6 +254,13 @@ test("a ticket without an ETA is listed, and the promised day stands in for the 
   // A suggestion the user sent on two days later was opened when it was sent, not when it was suggested.
   const sent = placeTicket(ticket({ status: "received", assigned_at: la(22, 9).toISOString() }), NOW, LA, "Jarvis");
   assert.deepEqual({ at: sent?.at, when: sent?.when }, { at: la(22, 9).getTime(), when: "Opened yesterday" });
+});
+
+test("work the user asked for is needed by its day, and only a promise is promised for it", () => {
+  const when = (promised: string, over: Partial<TicketIn> = {}) => placeTicket(ticket({ status: "received", promised, is_request: true, ...over }), NOW, LA, "Jarvis")?.when;
+  assert.deepEqual(["2026-12-21", "2026-12-23", "2026-12-29"].map((day) => when(day)), ["Needed by Mon, Dec 21", "Needed by today", "Needed by Tue, Dec 29"]);
+  assert.equal(when("2026-12-23", { status: "waiting" }), "Needed by today");
+  assert.equal(when("2026-12-23", { is_request: false }), "Promised for today");
 });
 
 test("a ticket waiting on the user is listed only once its ETA is today or past, after the others", () => {
@@ -583,4 +591,35 @@ test("a group that is cut short says whose rest is where", () => {
 test("a ticket that may no longer be needed says so on Today", () => {
   const list = buildWorklist(input({ tickets: [ticket({ id: "a", eta: la(23, 15).toISOString(), maybe_dropped: "Connie called" }), ticket({ id: "b", eta: la(23, 16).toISOString() })] }), NOW);
   assert.deepEqual(group(list, "tickets").items.map((i) => i.maybe_dropped), ["Connie called", null]);
+});
+
+test("rows due at the same moment stand on Today as they do in Queue and Tickets", () => {
+  // The ids run the other way than the numbers and the times they came in.
+  const due = la(23, 15).toISOString();
+  const tickets = [ticket({ id: "a", number: 30, eta: due }), ticket({ id: "b", number: 4, eta: due }), ticket({ id: "c", number: 12, eta: due })];
+  const promised = [ticket({ id: "d", number: 9, promised: "2026-12-26" }), ticket({ id: "e", number: 8, promised: "2026-12-26" })];
+  const conversations = [conversation({ id: "a", created_at: la(23, 11).toISOString() }), conversation({ id: "b", created_at: la(23, 8).toISOString() }), conversation({ id: "c", created_at: la(23, 10).toISOString() }), conversation({ id: "d", created_at: la(23, 8).toISOString() })];
+  const today = buildWorklist(input({ tickets: [...tickets, ...promised], conversations }), NOW);
+  const ids = (key: string) => group(today, key).items.map((i) => i.key.split(":")[1]);
+  assert.deepEqual(ids("tickets"), ["b", "c", "a"]);
+  assert.deepEqual(ids("dates"), ["e", "d"]);
+  assert.deepEqual(ids("conversations"), ["b", "d", "c", "a"]);
+  assert.deepEqual(ids("conversations"), [...conversations].sort(byVerify(LA)).map((e) => e.id));
+});
+
+test("the count above the Queue goes by the day the Queue is sorted by", () => {
+  const far = la(28, 9).toISOString();
+  const early = (day: string) => ({ due_at: far, early: { day, what: "promise" as const, text: "" } });
+  const count = (...list: Partial<ConversationIn>[]) => dueCounts(list.map((e) => conversation(e)), NOW, LA);
+  // Its check is due on Monday, the work inside it today, tomorrow, yesterday or on Saturday.
+  assert.deepEqual(count({ due_at: far }), { overdue: 0, dueSoon: 0, dueToday: 0 });
+  assert.deepEqual(count(early("2026-12-23")), { overdue: 0, dueSoon: 0, dueToday: 1 });
+  assert.deepEqual(count(early("2026-12-24")), { overdue: 0, dueSoon: 0, dueToday: 1 });
+  assert.deepEqual(count(early("2026-12-22")), { overdue: 0, dueSoon: 0, dueToday: 1 });
+  assert.deepEqual(count(early("2026-12-26")), { overdue: 0, dueSoon: 0, dueToday: 0 });
+  // By its own time, as before. One that is overdue counts once, whatever is inside it.
+  const late = { due_at: la(23, 9).toISOString() };
+  assert.deepEqual(count(late, { ...early("2026-12-22"), ...late }, { due_at: la(23, 15).toISOString() }, { due_at: la(24, 9).toISOString() }, { due_at: null }), { overdue: 2, dueSoon: 1, dueToday: 2 });
+  // Without a day of its own, the work inside it still brings it forward.
+  assert.equal(count({ ...early("2026-12-24"), due_at: null }).dueToday, 1);
 });

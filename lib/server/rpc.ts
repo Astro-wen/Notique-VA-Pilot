@@ -21,6 +21,7 @@ import {
   type RawLine,
 } from "./pipeline";
 import type { ServerKit } from "./kit";
+import { ZONES } from "@/lib/client/zones";
 import { CHECK_FAILED, DRAFT_FAILED, FILE_MISSING, NOT_FINISHED, NOT_SET_UP, NO_SPEECH, NO_TEXT, UNAVAILABLE, conversationProblem, draftProblem, logDetail, watchProblem } from "./log";
 import { checkinItems, checkinRows } from "./checkin";
 import { contactHandlers, projectContacts } from "./contacts";
@@ -28,7 +29,7 @@ import { citesUser } from "./mail/clean";
 import { mailHandlers } from "./mail/handlers";
 import { doubtLine, doubtsOn } from "./doubt";
 import { afterLine, changeLine, corrected as correctedNote, correctionIn, correctionLine, dayNamed, lineAfterCorrection, lineAfterMove, longDay, moveDay, sameWork, withCorrection, withoutCorrection, type Changed } from "./work";
-import { byVerify, datedWork, dayOf, earlyWork, localDay, promisedDay, worklistHandlers, type PromiseNote } from "./worklist";
+import { byVerify, datedWork, dayOf, dueCounts, earlyWork, isRequest, localDay, promisedDay, worklistHandlers, type TicketNote } from "./worklist";
 import { pendingSenderCount, syncAllMailboxes } from "./mail/sync";
 import type {
   AdminUser,
@@ -901,7 +902,7 @@ async function projectList(agentId: string): Promise<ProjectListItem[]> {
   const ids = projects.map((p) => p.id);
   const events = q(await db().from("events").select("id,project_id,status,source,occurred_at,due_at").in("project_id", ids)) as any[];
   const tasks = q(await db().from("tasks").select("id,project_id,status,agent_feedback,title,eta,assigned_at,origin_fact_id").in("project_id", ids)) as any[];
-  const promised = await promisedDays(tasks.filter((t) => ["received", "in_progress"].includes(t.status) && !t.eta));
+  const promised = await promisedDays(tasks.filter((t) => ["received", "in_progress"].includes(t.status)));
   const doubts = await doubtsOn(tasks.filter((t) => ["received", "in_progress"].includes(t.status)).map((t) => t.id));
   const submittedIds = events.filter((e) => e.status === "submitted").map((e) => e.id);
   const toConfirm = submittedIds.length
@@ -922,7 +923,7 @@ async function projectList(agentId: string): Promise<ProjectListItem[]> {
       in_progress: tasks.filter((t) => t.project_id === p.id && ["received", "in_progress"].includes(t.status)).length,
       with_assistant: tasks
         .filter((t) => t.project_id === p.id && ["received", "in_progress"].includes(t.status))
-        .map((t) => ({ id: t.id, title: t.title, eta: t.eta ?? null, status: t.status, sent_at: t.assigned_at ?? null, promised: promised.get(t.origin_fact_id ?? "")?.day ?? null, maybe_dropped: doubts.get(t.id) ?? null })),
+        .map((t) => ({ id: t.id, title: t.title, eta: t.eta ?? null, status: t.status, sent_at: t.assigned_at ?? null, promised: promised.get(t.origin_fact_id ?? "")?.day ?? null, is_request: promised.get(t.origin_fact_id ?? "")?.request ?? false, maybe_dropped: doubts.get(t.id) ?? null })),
       // A failed email is left out: nobody uploaded it, and the VA still sees it in the queue.
       failed_events: ev.filter((e) => e.status === "failed" && e.source !== "email").length,
       to_confirm: toConfirm.filter((f) => f.project_id === p.id).length,
@@ -937,8 +938,8 @@ async function promisedDays(tasks: { origin_fact_id: string | null }[]): Promise
   const found = new Map<string, { day: string | null; request: boolean }>();
   // The ids travel in the address of the request, so a long list is read in parts.
   for (let i = 0; i < ids.length; i += 150) {
-    const rows = q(await db().from("facts").select("id,section,tag,verdict,follow_up_date").in("id", ids.slice(i, i + 150))) as (PromiseNote & { id: string; tag: string | null })[];
-    for (const f of rows) found.set(f.id, { day: promisedDay(f), request: f.section === "next_steps" && f.tag === "Request" });
+    const rows = q(await db().from("facts").select("id,section,tag,verdict,follow_up_date").in("id", ids.slice(i, i + 150))) as (TicketNote & { id: string })[];
+    for (const f of rows) found.set(f.id, { day: promisedDay(f), request: isRequest(f) });
   }
   return found;
 }
@@ -1560,11 +1561,26 @@ export const handlers: Record<string, Handler> = {
   async me(ctx): Promise<MeResult> {
     const p = me(ctx);
     let assistant: string | null = null;
+    let answered = false;
     if (p.role === "agent") {
+      answered = (q(await db().from("audit_log").select("at").eq("action", "profile.timezone").eq("object_id", p.id).eq("actor_id", p.id).limit(1)) as { at: string }[]).length > 0;
       const links = q(await db().from("assignments").select("va_id").eq("agent_id", p.id).limit(1)) as { va_id: string }[];
       if (links[0]) assistant = (await nameMap([links[0].va_id]))[links[0].va_id] ?? null;
     }
-    return { profile: p, agents: await agentSummaries(p), assistant };
+    return { profile: p, agents: await agentSummaries(p), assistant, timezone_answered: answered };
+  },
+
+  /** The User's answer to whether the times follow her phone. Keeping the zone is an answer too, and it is asked only once. */
+  async saveMyTimezone(ctx, args) {
+    const p = me(ctx);
+    if (p.role !== "agent") throw new RpcError("This action is only available to Users.", 403);
+    const next = timezone(args.timezone);
+    // The zone an account has can always be kept.
+    if (next !== p.timezone && !ZONES.some(([id]) => id === next)) throw new RpcError("Choose a time zone from the list.");
+    if (next !== p.timezone) wrote(await db().from("profiles").update({ timezone: next }).eq("id", p.id).select("id"));
+    // This row is the answer, so a failed write must not pass for one.
+    wrote(await db().from("audit_log").insert({ actor_id: p.id, action: "profile.timezone", object_type: "profile", object_id: p.id, detail: { timezone: next, before: p.timezone } }));
+    return { ok: true };
   },
 
   async completeOnboarding(ctx) {
@@ -2072,7 +2088,6 @@ export const handlers: Record<string, Handler> = {
     ) as Task[];
 
     const now = Date.now();
-    const endOfDay = now + 24 * 3600 * 1000;
     const weekStart = startOfWeekIn(new Date(), agent.timezone).toISOString();
     const verified = await db().from("events").select("id", { count: "exact", head: true }).eq("agent_id", agentId).eq("status", "submitted").gte("submitted_at", weekStart);
     const weekAgo = new Date(now - 7 * 24 * 3600 * 1000).toISOString();
@@ -2089,9 +2104,7 @@ export const handlers: Record<string, Handler> = {
       processing,
       ticketsDue: await decorateTasks(openTasks.slice(0, 12)),
       stats: {
-        overdue: events.filter((e) => e.due_at && new Date(e.due_at).getTime() < now).length,
-        dueSoon: events.filter((e) => e.due_at && new Date(e.due_at).getTime() >= now && new Date(e.due_at).getTime() - now < 2 * 3600 * 1000).length,
-        dueToday: events.filter((e) => e.due_at && new Date(e.due_at).getTime() >= now && new Date(e.due_at).getTime() < endOfDay).length,
+        ...dueCounts(events, today, agent.timezone),
         verifiedThisWeek: verified.count ?? 0,
       },
       sources,
@@ -2181,13 +2194,20 @@ export const handlers: Record<string, Handler> = {
     return { ok: true };
   },
 
-  /** Approves, in one step, every undecided AI note in a conversation that the AI rated high confidence. */
+  /**
+   * Approves, in one step, every undecided AI note in a conversation that the AI rated high confidence.
+   * A promise or a request by the User without a day is left for the VA, unless it waits on a condition.
+   * No screen calls this any more. It stays for pages that were opened before.
+   */
   async approveConfident(ctx, args): Promise<{ approved: number }> {
     const p = staff(ctx);
     const event = await loadEvent(p, args.event_id);
     if (!["ready", "in_review"].includes(event.status)) throw new RpcError("This conversation is not open for checking.", 409);
+    const clear = q(await db().from("facts").select("id,section,tag,follow_up_date,follow_up_condition").eq("event_id", event.id).eq("verdict", "pending").eq("origin", "ai").gte("confidence", 0.8)) as Pick<Fact, "id" | "section" | "tag" | "follow_up_date" | "follow_up_condition">[];
+    const ids = clear.filter((f) => !(f.section === "next_steps" && (f.tag === "User" || f.tag === "Request") && !f.follow_up_date && !f.follow_up_condition)).map((f) => f.id);
+    if (ids.length === 0) return { approved: 0 };
     const rows = wrote(
-      await db().from("facts").update({ verdict: "approved", verified_by: p.id, verified_at: new Date().toISOString() }).eq("event_id", event.id).eq("verdict", "pending").eq("origin", "ai").gte("confidence", 0.8).select("id"),
+      await db().from("facts").update({ verdict: "approved", verified_by: p.id, verified_at: new Date().toISOString() }).in("id", ids).eq("verdict", "pending").select("id"),
     ) as { id: string }[];
     await audit(p, "event.approve_confident", "event", event.id, { count: rows.length });
     return { approved: rows.length };
