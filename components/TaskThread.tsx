@@ -2,7 +2,7 @@
 import { useEffect, useLayoutEffect, useRef, useState } from "react";
 import { Send } from "lucide-react";
 import { rpc } from "@/lib/client/api";
-import { CHANNEL_LABEL, correctionForUser, dateTime, inSentence } from "@/lib/client/format";
+import { CHANNEL_LABEL, correctionForUser, dateTime, inSentence, saidAbove } from "@/lib/client/format";
 import type { TaskMessage } from "@/lib/types";
 import { Button, Select, Textarea, composing, cx, useDelayedBusy, useToast } from "./ui";
 import { useZone } from "./FileList";
@@ -37,8 +37,8 @@ interface Props {
   tz?: string | null;
   /** What the empty field says, for the user. */
   placeholder?: string;
-  /** The line that already stands above the request, as the ticket keeps it. The thread does not say it again. */
-  above?: string | null;
+  /** What already stands above, as the ticket keeps it: the line that says what changed, and for the user every change listed under the request. The thread does not say it again. */
+  above?: string | string[] | null;
 }
 
 /** What is typed and not sent yet: a message, and as the VA also what the user said elsewhere. */
@@ -162,8 +162,9 @@ function Thread({ unsentKey, taskId, messages, viewer, otherName, disabled, canA
   };
   // The user's card shows the time and the delivered work itself. The lines that only repeat them stay out,
   // except a delivery that something was said about since.
-  const repeat = above ? [...messages].reverse().find((m) => m.sender_role === "system" && m.body.trim() === above) : undefined;
-  let shown = messages.filter((m) => m !== repeat && !(flow && m.sender_role === "system" && ETA_LINE.test(m.body)));
+  const told = Array.isArray(above) ? above : [];
+  const repeat = typeof above === "string" ? [...messages].reverse().find((m) => m.sender_role === "system" && m.body.trim() === above) : undefined;
+  let shown = messages.filter((m) => m !== repeat && !(m.sender_role === "system" && saidAbove(m.body, told)) && !(flow && m.sender_role === "system" && ETA_LINE.test(m.body)));
   const end = shown[shown.length - 1];
   if (flow && end?.sender_role === "system" && DELIVERED_LINE.test(end.body)) shown = shown.slice(0, -1);
   // Each mode keeps its own text, so words typed as the VA never get filed as the user's reply, or the reverse.

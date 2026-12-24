@@ -111,7 +111,7 @@ export function FixNote({ fact, fixes, label, busy, error, onSave, onCancel, onT
               <Button
                 variant="link"
                 size="sm"
-                className="pointer-coarse:py-2"
+                className="pointer-coarse:-my-2 pointer-coarse:py-2"
                 onClick={() => {
                   fixes.keep(fact);
                   touched();
