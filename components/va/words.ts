@@ -109,3 +109,12 @@ export function openGaps(gaps: string[], text: string, first: FirstNotes): strin
     return now.length > 0 || /\b(?:confirm|verify|unverified)/i.test(gap);
   });
 }
+
+/**
+ * What changed for the client since a ticket was opened, without the change its first line already tells: "Carol changed
+ * the day from Friday, December 25 to Wednesday, December 30." A sentence that differs by more than that day stays.
+ */
+export function changesUnder<T extends { statement: string; before: string | null }>(description: string, changes: T[]): T[] {
+  const day = description.split("\n")[0].match(/ changed the day from (.+) to (.+)\.\s*$/);
+  return day ? changes.filter((c) => !c.before?.includes(day[1]) || c.statement !== c.before.replace(day[1], day[2])) : changes;
+}

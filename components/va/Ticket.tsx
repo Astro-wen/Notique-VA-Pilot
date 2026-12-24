@@ -11,6 +11,7 @@ import type { VaNav } from "./Console";
 import { DraftPanel, type DraftFile } from "./DraftPanel";
 import { commitHeld, useHeld } from "./live";
 import { MinutesField, Swap, afterPromise, byDay, heading, openDue, promisedDay, rowH, rowHSmall, useFlash } from "./ticketBits";
+import { changesUnder } from "./words";
 
 /** A timer that has run longer than this was most likely forgotten, so the VA says how long the work took. */
 const LONG_RUN_MS = 4 * 3600 * 1000;
@@ -350,6 +351,7 @@ export function Ticket({ nav, taskId, onChanged }: { nav: VaNav; taskId: string;
   // What the first line of the ticket says is not said again in the history under it.
   const firstLine = task.description.split("\n")[0].trim();
   const history = data.messages.filter((m) => m.sender_role !== "system" || m.body.trim() !== firstLine);
+  const changed = changesUnder(task.description, task.changed_since ?? []);
   const things = deliverables.some((f) => f.url) ? "items" : "files";
   const origin = task.origin_event_id && task.origin_event_title ? { id: task.origin_event_id, title: task.origin_event_title } : null;
   const asked = task.requested_via && ["text", "email", "call"].includes(task.requested_via) ? `${first} asked ${task.requested_via === "call" ? "on a call" : `by ${CHANNEL_LABEL[task.requested_via].toLowerCase()}`}` : null;
@@ -629,14 +631,13 @@ export function Ticket({ nav, taskId, onChanged }: { nav: VaNav; taskId: string;
         </div>
       ) : null}
 
-      {open && task.changed_since?.length ? (
+      {open && changed.length > 0 ? (
         <div className="rounded-lg bg-warn-soft px-3 py-2.5 text-[13px]">
           <h3 className="font-semibold text-ink">Changed since this ticket was opened</h3>
-          <ul className="mt-1 space-y-1.5">
-            {task.changed_since.map((c, i) => (
-              <li key={i} className="break-words [overflow-wrap:anywhere]">
-                <span className="block text-ink">{c.statement}</span>
-                {c.before ? <span className="block text-ink-2">Before: {c.before}</span> : null}
+          <ul className="mt-1 list-disc space-y-1 pl-4 marker:text-ink-3">
+            {changed.map((c, i) => (
+              <li key={i} className="text-ink [overflow-wrap:anywhere]">
+                {c.statement}
               </li>
             ))}
           </ul>
