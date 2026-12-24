@@ -186,7 +186,7 @@ function ShareDialog({ open, onClose, projectId, link, userFirst, tz, onChanged 
           </div>
           {asking ? (
             <div className="flex flex-wrap items-center gap-2 text-[13px]">
-              <span className="mr-auto text-ink">Turn off this link? It stops working for good.</span>
+              <span className="mr-auto text-ink">Turn off this link?</span>
               <Button size="sm" autoFocus disabled={busy} onClick={() => setAsking(false)}>
                 Keep link
               </Button>
