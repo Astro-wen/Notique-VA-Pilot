@@ -3,8 +3,8 @@ import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { useSearchParams } from "next/navigation";
 import { Check, Clock, FileAudio, FileText, Loader2, MessageSquareText, NotebookPen, Plus, Trash2 } from "lucide-react";
 import { rpc } from "@/lib/client/api";
-import { SOURCE_LABEL, ago, agoWords, dateTime, remaining } from "@/lib/client/format";
-import type { EventRow, QueueEvent, QueueResult } from "@/lib/types";
+import { SOURCE_LABEL, ago, agoWords, dateTime, fromLocalInput, remaining, toLocalInput } from "@/lib/client/format";
+import type { EarlyWork, EventRow, QueueEvent, QueueResult, Task } from "@/lib/types";
 import { AddEventDialog, type AddKind } from "../AddEventDialog";
 import { Badge, Button, Card, Empty, ErrorNote, Fold, IconButton, PageHeader, SectionTitle, Spinner, cx, useLoad, useToast } from "../ui";
 import type { VaNav } from "./Console";
@@ -14,8 +14,18 @@ import { MailCard, MailSenders, useMail, weekLine } from "./MailSource";
 import { TicketList, TicketRow } from "./Projects";
 import { byDue } from "./ticketBits";
 
-function DueCell({ iso, tz }: { iso: string | null; tz: string }) {
+function DueCell({ iso, tz, early }: { iso: string | null; tz: string; early?: EarlyWork | null }) {
   const left = remaining(iso, tz);
+  // Work inside it comes before the check, unless the check itself is late already.
+  if (early && left?.tone !== "late") {
+    const today = toLocalInput(null, tz).slice(0, 10);
+    return (
+      <div className="tabular-nums">
+        <div className={early.day < today ? "font-semibold text-bad" : early.day === today ? "font-semibold text-warn" : "text-ink"}>{early.text}</div>
+        {iso ? <div className="text-xs text-ink-3">Verify by {dateTime(iso, tz, true)}</div> : null}
+      </div>
+    );
+  }
   if (!iso || !left) return <span className="text-ink-3">No deadline</span>;
   return (
     <div className="tabular-nums">
@@ -226,17 +236,18 @@ function NotReady({ group, rows, nav, reload, deletes, className }: { group: Gro
 /* ---------- The list to verify ---------- */
 
 // Conversation, received, due, notes, and the button. The two narrow widths drop what matters least.
-const ROW = "grid grid-cols-[minmax(0,1fr)_auto] items-center gap-x-4 gap-y-1 px-4 md:grid-cols-[minmax(0,1fr)_9.5rem_7.25rem_5.5rem] xl:grid-cols-[minmax(0,1fr)_5.5rem_9.5rem_7.25rem_5.5rem]";
+const ROW = "grid grid-cols-[minmax(0,1fr)_auto] items-center gap-x-4 gap-y-1 px-4 md:grid-cols-[minmax(0,1fr)_12.25rem_7.25rem_5.5rem] xl:grid-cols-[minmax(0,1fr)_5.5rem_12.25rem_7.25rem_5.5rem]";
 
 const time = (iso: string | null) => (iso ? Date.parse(iso) || 0 : Number.MAX_SAFE_INTEGER);
 
-/** Earliest deadline first. Conversations due at the same time keep one order, the one that came in first on top, so no row changes place between two refreshes. */
-function byDeadline(a: QueueEvent, b: QueueEvent): number {
-  return time(a.due_at) - time(b.due_at) || time(a.created_at) - time(b.created_at) || a.id.localeCompare(b.id);
-}
+/** When a conversation is due: by its own time, or from the morning of the day of the work inside it when that comes first. */
+const dueFrom = (e: QueueEvent, tz: string) => Math.min(time(e.due_at), e.early ? time(fromLocalInput(`${e.early.day}T00:00`, tz)?.toISOString() ?? null) : Number.MAX_SAFE_INTEGER);
+
+/** Earliest first, the same order as on Today. Conversations due at the same time keep one order, the one that came in first on top, so no row changes place between two refreshes. */
+const byDeadline = (tz: string) => (a: QueueEvent, b: QueueEvent) => dueFrom(a, tz) - dueFrom(b, tz) || time(a.created_at) - time(b.created_at) || a.id.localeCompare(b.id);
 
 function ToVerify({ rows: unsorted, nav, tz, preparing }: { rows: QueueEvent[]; nav: VaNav; tz: string; preparing: number }) {
-  const rows = useMemo(() => [...unsorted].sort(byDeadline), [unsorted]);
+  const rows = useMemo(() => [...unsorted].sort(byDeadline(tz)), [unsorted, tz]);
   const { list, gone } = useLiveRows(rows, eventId);
   // The conversation the VA has just dealt with shows its result for a moment, then leaves.
   const [done, setDone] = useState<HandledConversation | null>(() => (handled && Date.now() - handled.at < HANDLED_MS && handled.row.agent_id === nav.agent.id && !rows.some((r) => r.id === handled?.row.id) ? handled : null));
@@ -273,7 +284,7 @@ function ToVerify({ rows: unsorted, nav, tz, preparing }: { rows: QueueEvent[]; 
           </div>
           <div className="hidden text-ink-2 tabular-nums xl:block">{ago(e.created_at, { short: true, timeZone: tz })}</div>
           <div className="col-start-1 row-start-2 md:col-start-auto md:row-start-auto">
-            <DueCell iso={e.due_at} tz={tz} />
+            <DueCell iso={e.due_at} tz={tz} early={e.early} />
           </div>
           <div className="hidden whitespace-nowrap text-ink-2 tabular-nums md:block">{e.fact_count === 0 ? "None" : started ? `${e.resolved_count} of ${e.fact_count} decided` : e.fact_count}</div>
           <div className="col-start-2 row-span-2 row-start-1 text-right md:col-start-auto md:row-span-1 md:row-start-auto">
@@ -288,7 +299,7 @@ function ToVerify({ rows: unsorted, nav, tz, preparing }: { rows: QueueEvent[]; 
   if (done) {
     const e = done.row;
     // It stands where it stood.
-    const at = list.filter((l) => byDeadline(l.row, e) < 0).length;
+    const at = list.filter((l) => byDeadline(tz)(l.row, e) < 0).length;
     items.splice(
       at,
       0,
@@ -371,7 +382,7 @@ function useAdded(nav: VaNav, reload: () => Promise<void>, data: QueueResult | n
   };
 }
 
-/** The server sends this many open tickets at most. */
+/** The queue shows this many open tickets, the most pressing ones. Tickets has them all. */
 const MOST_TICKETS = 12;
 
 export function Queue({ nav }: { nav: VaNav }) {
@@ -383,6 +394,9 @@ export function Queue({ nav }: { nav: VaNav }) {
   const tz = nav.agent.timezone;
   const first = nav.agent.name.split(" ")[0];
   const rows = data?.processing ?? [];
+  // The same list as Tickets, so both have the same tickets in the same order.
+  const tasks = useLoad(() => rpc<Task[]>("vaTasks", { agent_id: nav.agent.id }), [nav.agent.id], { refreshMs: 30000 });
+  const tickets = (tasks.data ?? []).filter((t) => ["received", "in_progress", "waiting"].includes(t.status)).sort(byDue(tz, first));
   const notReady = { rows: [...rows, ...ready], nav, reload: quietReload, deletes };
 
   return (
@@ -411,23 +425,30 @@ export function Queue({ nav }: { nav: VaNav }) {
           <NotReady className="mt-5" group="preparing" {...notReady} />
           <NotReady className="mt-5" group="escalated" {...notReady} />
 
-          {data.ticketsDue.length ? (
+          {tickets.length ? (
             <section className="mt-6">
               <SectionTitle
                 className="mb-2"
-                count={data.ticketsDue.length < MOST_TICKETS ? data.ticketsDue.length : undefined}
+                count={tickets.length}
                 right={
-                  <Button variant="link" size="sm" onClick={() => nav.go("tasks")}>
-                    All tickets
-                  </Button>
+                  tickets.length > MOST_TICKETS ? undefined : (
+                    <Button variant="link" size="sm" onClick={() => nav.go("tasks")}>
+                      All tickets
+                    </Button>
+                  )
                 }
               >
                 Open tickets
               </SectionTitle>
               <TicketList>
-                {[...data.ticketsDue].sort(byDue(tz, first)).map((t) => (
+                {tickets.slice(0, MOST_TICKETS).map((t) => (
                   <TicketRow key={t.id} task={t} tz={tz} userFirst={first} showProject onClick={() => nav.go("project", { id: t.project_id, tab: "tickets", task: t.id })} />
                 ))}
+                {tickets.length > MOST_TICKETS ? (
+                  <button type="button" className="btn w-full px-3 py-2.5 text-left text-[13px] font-medium tabular-nums text-accent !-outline-offset-2 hover:bg-[#fafafa]" onClick={() => nav.go("tasks")}>
+                    Show all {tickets.length}
+                  </button>
+                ) : null}
               </TicketList>
             </section>
           ) : null}

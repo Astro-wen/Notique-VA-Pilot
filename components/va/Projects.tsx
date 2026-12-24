@@ -2,7 +2,7 @@
 import { useEffect, useState } from "react";
 import { ArrowLeft, ChevronRight, Eye, FolderKanban, Link2, Pencil, Plus } from "lucide-react";
 import { rpc } from "@/lib/client/api";
-import { FEEDBACK_LABEL, SOURCE_LABEL, agoWords, dateOnly, dateTime, inSentence, minutes, taskNo, projectLine } from "@/lib/client/format";
+import { MAYBE_DROPPED, FEEDBACK_LABEL, SOURCE_LABEL, agoWords, dateOnly, dateTime, inSentence, minutes, taskNo, projectLine } from "@/lib/client/format";
 import type { EventRow, Fact, Project, ProjectDetail, ProjectListItem, ShareLink, Task } from "@/lib/types";
 import { AddEventDialog } from "../AddEventDialog";
 import { ContactsDialog, ContactsLine } from "../ClientContacts";
@@ -232,6 +232,7 @@ export function TicketRow({ task, active, onClick, tz, userFirst, showProject, p
             </span>
           )}
         </span>
+        {task.maybe_dropped ? <span className="block text-xs text-warn">{MAYBE_DROPPED}</span> : null}
       </span>
       {showProject && !plain ? <span className={cx("mt-0.5 hidden shrink-0 text-[13px] tabular-nums sm:block", tone)}>{due.text}</span> : null}
     </button>

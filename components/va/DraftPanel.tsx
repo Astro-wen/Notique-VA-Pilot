@@ -3,9 +3,10 @@ import { useEffect, useRef, useState } from "react";
 import { Loader2, RefreshCw } from "lucide-react";
 import { rpc } from "@/lib/client/api";
 import type { FileRow, TaskDraft } from "@/lib/types";
-import { Button, Input, Textarea, composing, cx } from "../ui";
+import { Button, Fold, Input, Textarea, composing, cx } from "../ui";
 import { commitHeld } from "./live";
 import { Swap, heading, rowH, useFlash } from "./ticketBits";
+import { notesIn, openGaps, openNotes, type FirstNotes } from "./words";
 
 /* What the VA typed is also kept in this browser until the server has it, so a dropped connection,
    a reload or a closed tab loses nothing. `stamp` names the written draft the edits belong to. */
@@ -28,12 +29,20 @@ function keep(taskId: string, value: { stamp: string; body: string } | null) {
   }
 }
 
-/** Where the bracketed notes the draft leaves for the VA are, such as [ADD: price], as start and end positions. */
-function openNotes(text: string): [number, number][] {
-  return Array.from(text.matchAll(/\[(ADD|NEEDS?)[:\]]/gi)).map((m) => {
-    const close = text.indexOf("]", m.index);
-    return [m.index, close >= 0 && close - m.index < 300 ? close + 1 : m.index + m[0].length];
-  });
+/* The bracketed notes a draft was written with, kept in this browser. Once the VA has filled one in,
+   the text no longer says that it was there. */
+const notesKey = (taskId: string) => `notique.notes.${taskId}`;
+/** The notes of the draft as this browser first saw it, kept through every edit until it is written again. */
+function firstNotes(taskId: string, draft: TaskDraft): FirstNotes {
+  const seen: FirstNotes = { notes: notesIn(draft.body ?? ""), all: !draft.edited_at };
+  try {
+    const kept = JSON.parse(window.localStorage.getItem(notesKey(taskId)) ?? "null") as { stamp?: unknown; notes?: unknown; all?: unknown } | null;
+    if (draft.edited_at && kept?.stamp === draft.updated_at && Array.isArray(kept.notes)) return { notes: kept.notes.filter((n): n is string => typeof n === "string"), all: kept.all !== false };
+    window.localStorage.setItem(notesKey(taskId), JSON.stringify({ stamp: draft.updated_at, ...seen }));
+  } catch {
+    /* Storage is off. */
+  }
+  return seen;
 }
 
 /** The name of the file: the first line of the draft when that is a title, else the name of the ticket. */
@@ -174,6 +183,17 @@ export function DraftPanel({ taskId, title, deliverables, next, draft, open, use
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [taskId, stamp]);
 
+  const [began, setBegan] = useState<FirstNotes & { of: string }>({ notes: [], all: false, of: "" });
+  const editedAt = draft?.edited_at ?? null;
+  useEffect(() => {
+    if (!draft || draft.status !== "ready") return;
+    const known = firstNotes(taskId, draft);
+    const of = `${taskId} ${stamp}`;
+    // What this visit saw first stands, also in a browser that keeps nothing.
+    setBegan((b) => (b.of === of ? b : { ...known, of }));
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [taskId, stamp, editedAt]);
+
   // The server knows which file was made from this draft, also after a reload or in another browser.
   const savedId = draft?.saved_file?.id;
   const savedText = draft?.saved_file && !draft.saved_file.newer_draft && draft.body?.trim() ? draft.body : null;
@@ -209,6 +229,9 @@ export function DraftPanel({ taskId, title, deliverables, next, draft, open, use
 
   if (!open) return null;
   const writing = working || busy === "redraft";
+  // Each line leaves once the VA has filled in what it speaks of.
+  const gaps = draft?.gaps ?? [];
+  const toCheck = openGaps(gaps, text, began);
 
   function edit(next: string) {
     dirty.current = true;
@@ -351,15 +374,21 @@ export function DraftPanel({ taskId, title, deliverables, next, draft, open, use
               </span>
             ) : null}
           </div>
-          {!writing && draft?.status === "ready" && draft.gaps?.length ? (
-            <div className="mt-2 rounded-lg bg-warn-soft px-3 py-2 text-[13px] text-ink-2">
-              <div className="font-medium text-ink">Check before you deliver</div>
-              <ul className="mt-1 list-disc space-y-0.5 pl-5">
-                {draft.gaps.map((g) => (
-                  <li key={g}>{g}</li>
-                ))}
-              </ul>
-            </div>
+          {!writing && draft?.status === "ready" ? (
+            <Fold open={toCheck.length > 0}>
+              <div className="pt-2">
+                <div className="rounded-lg bg-warn-soft px-3 py-2 text-[13px] text-ink-2">
+                  <div className="mb-1 font-medium text-ink">Check before you deliver</div>
+                  <ul>
+                    {gaps.map((g) => (
+                      <Fold as="li" key={g} open={toCheck.includes(g)}>
+                        <div className="relative pb-0.5 pl-5 before:absolute before:left-1.5 before:top-2 before:h-1 before:w-1 before:rounded-full before:bg-current">{g}</div>
+                      </Fold>
+                    ))}
+                  </ul>
+                </div>
+              </div>
+            </Fold>
           ) : null}
         </div>
       ) : null}

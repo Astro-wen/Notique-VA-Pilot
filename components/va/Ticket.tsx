@@ -10,7 +10,7 @@ import { Badge, Button, ErrorNote, Field, Fold, IconButton, Input, Modal, Select
 import type { VaNav } from "./Console";
 import { DraftPanel, type DraftFile } from "./DraftPanel";
 import { commitHeld, useHeld } from "./live";
-import { MinutesField, Swap, heading, openDue, promisedDay, rowH, rowHSmall, useFlash } from "./ticketBits";
+import { MinutesField, Swap, byDay, heading, openDue, promisedDay, promisedFor, rowH, rowHSmall, useFlash } from "./ticketBits";
 
 /** A timer that has run longer than this was most likely forgotten, so the VA says how long the work took. */
 const LONG_RUN_MS = 4 * 3600 * 1000;
@@ -271,6 +271,9 @@ export function Ticket({ nav, taskId, onChanged }: { nav: VaNav; taskId: string;
   // The time in the field, while it is not the one that is saved.
   const picked = eta && !(task.eta && toLocalInput(task.eta, tz) === eta) ? fromLocalInput(eta, tz)?.toISOString() ?? null : null;
   const promised = promisedDay(task, tz);
+  // The time in the field or the one that is saved, when it is after the day the User promised the client.
+  const shownEta = picked ?? task.eta;
+  const tooLate = shownEta && task.promised && toLocalInput(shownEta, tz).slice(0, 10) > task.promised ? promisedFor(task, tz) : null;
   const state = taskState(task.status, "va", first);
   const client = data.project.client_name;
   const things = deliverables.some((f) => f.url) ? "items" : "files";
@@ -370,7 +373,7 @@ export function Ticket({ nav, taskId, onChanged }: { nav: VaNav; taskId: string;
               </>
             ) : (
               <>
-                {asked ?? (task.requested_via === "auto" ? `${first} promised this in` : "From")}
+                {asked ?? (task.requested_via === "auto" ? `${first} ${task.is_request ? "asked for" : "promised"} this in` : "From")}
                 {origin ? (
                   <>
                     {asked ? ", after " : " "}
@@ -456,10 +459,11 @@ export function Ticket({ nav, taskId, onChanged }: { nav: VaNav; taskId: string;
                 ) : task.eta ? (
                   `${first} sees ${inSentence(dateTime(task.eta, tz, true))}`
                 ) : promised ? (
-                  <span className={cx(promised.group === "overdue" && "font-medium text-bad", promised.group === "today" && "font-medium text-warn")}>{`Promised for ${promised.day}${promised.late ? `, overdue by ${promised.late}` : ""}`}</span>
+                  <span className={cx(promised.group === "overdue" && "font-medium text-bad", promised.group === "today" && "font-medium text-warn")}>{`${byDay(task)} ${promised.day}${promised.late ? `, overdue by ${promised.late}` : ""}`}</span>
                 ) : (
                   "Set this first."
                 )}
+                {tooLate ? <span className="font-medium text-warn">{`. ${byDay(task)} ${tooLate.day}`}</span> : null}
               </p>
             </div>
             <div>

@@ -168,3 +168,18 @@ export function useHeld(): {
 
   return { hidden, hold, undo, waiting, forget };
 }
+
+/* ---------- Something typed that is not saved ---------- */
+
+let guard: (() => boolean) | null = null;
+
+/** A page with something half typed says so here. `ask` answers true when the page stays, and shows what is still open. */
+export function guardLeaving(ask: () => boolean): () => void {
+  guard = ask;
+  return () => {
+    if (guard === ask) guard = null;
+  };
+}
+
+/** For the controls around a page: true when the page has to stay for now. */
+export const mustStay = () => !!guard?.();
