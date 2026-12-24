@@ -88,6 +88,15 @@ test("any other change of the dates asks her", () => {
   assert.equal(day(comps("by December 28, for the tour on December 28."), TOUR), "2026-12-28");
 });
 
+test("no later than names the due day, and a date that only stays behind is not taken", () => {
+  assert.equal(day(comps("no later than Wednesday, December 30.")), "2026-12-30");
+  assert.equal(day(comps("later than Wednesday, December 30.")), null);
+  // She deletes the deadline and the tour date is all that is left: Due is asked, the tour is not due.
+  const tour = "Diane will send the brochure by Friday, December 25, for the tour on December 28.";
+  assert.equal(day("Diane will send the brochure for the tour on December 28.", tour), null);
+  assert.equal(day("Diane will send the brochure by Wednesday, December 30, for the tour on December 28.", tour), null);
+});
+
 test("Q3: a day that was only denied can become the due day again", () => {
   assert.equal(day(comps("by Friday, December 25."), comps("by Wednesday, December 30, not Friday, December 25."), "2026-12-30"), FRI);
   assert.equal(day(comps("by Monday, January 4."), comps("by Wednesday, December 30, not Friday, December 25."), "2026-12-30"), "2027-01-04");

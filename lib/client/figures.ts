@@ -128,7 +128,7 @@ const NAMED = new RegExp(
 /** A slash date without a year counts only behind one of these. "The 3/2 in Oak Park" and "a 2/1 buydown" are no dates. */
 const DATE_NEXT = /\b(?:by|on|before|until|due|no\s+later\s+than)\s+$/i;
 /** A date behind one of these is not the day the work is due. */
-const NOT_DUE = /\b(?:not|after|instead\s+of|from|than)\s+(?:(?:by|on|before|until|the)\s+)?$/i;
+const NOT_DUE = /\b(?:not|after|instead\s+of|from|(?<!\bno\s+later\s+)than)\s+(?:(?:by|on|before|until|the)\s+)?$/i;
 /** A date without a year further ahead than this is more likely one that has just passed. */
 const FAR_DAYS = 300;
 /** "by 1/2 mile" is no date. */
@@ -212,7 +212,8 @@ export interface Base {
 export function dayAfterCorrection(base: Base, after: string, said: string, today: string): string | null | undefined {
   const due = base.day || null;
   // An old "tomorrow", or a date saved with the wrong weekday, stands for the due day as long as it is there.
-  const before = new Map(mentions(base.text, today, due).map((m) => [m.key, due && named(m, due, said, today) ? due : (m.day ?? m.key)]));
+  const was = mentions(base.text, today, due);
+  const before = new Map(was.map((m) => [m.key, due && named(m, due, said, today) ? due : (m.day ?? m.key)]));
   const now = mentions(after, today, due).map((m) => ({ ...m, is: before.get(m.key) ?? m.day ?? m.key }));
   const old = new Set(before.values());
   const names = new Set(now.map((m) => m.is));
@@ -221,7 +222,11 @@ export function dayAfterCorrection(base: Base, after: string, said: string, toda
   if (!due || !old.has(due)) return null;
   if (names.has(due)) return names.size === old.size ? undefined : null;
   const can = new Set(now.filter((m) => m.due).map((m) => m.is));
-  return can.size === 1 ? [...can][0] : null;
+  if (can.size !== 1) return null;
+  const [one] = [...can];
+  const times = (list: { due: boolean; is: string }[]) => list.filter((m) => m.due && m.is === one).length;
+  // A date that only stays behind is another day's, a tour or a closing. It is the due day when she wrote it anew.
+  return times(now) > times(was.map((m) => ({ due: m.due, is: before.get(m.key) ?? "" }))) ? one : null;
 }
 
 /** What people said, word for word. */
