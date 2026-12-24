@@ -507,6 +507,9 @@ test("CS: every list says how many changes a request has, the same as the reques
   assert.deepEqual(await counts(), Array(4).fill([1, 0]));
   const [change] = (await user("getTask", { task_id: comps.id })).task.changed_since;
   assert.deepEqual([change.checked, change.by_user], [false, true]);
+  // G3: a suggestion says it like a request.
+  comps.status = "suggested";
+  assert.deepEqual((await counts()).slice(1), Array(3).fill([1, 0]));
 });
 
 test("M1: a message of the User waits in every list of the VA until it is answered, and the User never sees that", async () => {
@@ -802,6 +805,14 @@ test("B10: the newer conversation is submitted first, and the older one is not h
     const [first] = (await va("vaQueue", { agent_id: USER.id })).events;
     assert.deepEqual([first.id, first.early], [events[0], null]);
   });
+  clean();
+  // The same when the newer note is left for the User, so nothing has closed the old one.
+  const left = await moves(2);
+  for (const e of tables.events) e.due_at = "2026-12-28T17:00:00Z";
+  await va("setVerdict", { fact_id: left.notes[1].id, verdict: "insufficient" });
+  await va("submitEvent", { event_id: left.events[1], checks: CHECKS });
+  assert.equal(left.notes[0].resolved_at, null);
+  await onDay("2026-12-24T17:00:00Z", async () => assert.deepEqual(await today(), [[], [null]]));
 });
 
 test("P6: between Decline and Submit the ticket is already as it was, and Undo of the decline takes it forward", async () => {
