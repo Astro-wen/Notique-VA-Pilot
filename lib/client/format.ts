@@ -272,6 +272,27 @@ export function correctionForTicket(text: string, was: string): string {
   return text;
 }
 
+/** The first line of a ticket when something changed after it was opened: a correction, another day, a newer conversation. */
+const CHANGE_LINES = [...CORRECTIONS.map(([ticket]) => ticket), /^[^\s:]{1,60} set the day to /, /^After ".+?": /];
+
+/** A ticket's text in two: the line that says what changed, as the ticket keeps it, and the request itself. */
+export function requestParts(text: string): { change: string | null; request: string } {
+  const end = text.indexOf("\n");
+  const first = end < 0 ? text : text.slice(0, end);
+  if (!CHANGE_LINES.some((line) => line.test(first))) return { change: null, request: text };
+  return { change: first.trim(), request: end < 0 ? "" : text.slice(end + 1).trim() };
+}
+
+/** Requests that begin with getting something: "Pull comps" asks for comps. */
+const GET = /^(?:get|find|pull|order|request|collect|look up|find out|gather)\s+(?!(?:out|up|whether|if|how|what|which|who|when|where|why|that)\b)(?=\S)/i;
+
+/** The question about a request that may be off: "Still need the HOA fee for Clairmont Rd?" */
+export function stillNeed(title: string): string {
+  const name = title.trim().replace(/[.?!]+$/, "");
+  // Two things to do in one name do not go after "need".
+  return GET.test(name) && !/\band\b|;|\. /i.test(name) ? `Still need ${name.replace(GET, "")}?` : `Still need this? ${name}`;
+}
+
 /** True once the given time has passed. Re-evaluated whenever the screen re-renders after a refresh. */
 export function isPast(iso: string | null | undefined): boolean {
   return !!iso && new Date(iso).getTime() < Date.now();

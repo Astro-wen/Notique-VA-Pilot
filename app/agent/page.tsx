@@ -4,12 +4,14 @@ import Link from "next/link";
 import { useRouter, useSearchParams } from "next/navigation";
 import { ChevronRight, Plus } from "lucide-react";
 import { rpc } from "@/lib/client/api";
-import { MAYBE_DROPPED, agoWords, byWhen, dueOrder, expected, isPast } from "@/lib/client/format";
+import { agoWords, byWhen, dueOrder, expected, isPast } from "@/lib/client/format";
 import type { Project, ProjectListItem } from "@/lib/types";
 import { AddEventDialog } from "@/components/AddEventDialog";
 import { Authed, useSession } from "@/components/Session";
+import { useAnswered } from "@/components/InPlace";
 import { UserMenu } from "@/components/UserMenu";
 import { AgentProject } from "@/components/agent/Project";
+import { StillNeeded, type Doubt } from "@/components/agent/StillNeeded";
 import { TaskFormDialog } from "@/components/agent/TaskCard";
 import { ZoneCard, zoneToAsk } from "@/components/agent/ZoneCard";
 import { Coach, userWelcome } from "@/components/Coach";
@@ -134,9 +136,11 @@ function AgentApp() {
   const urgency = (p: ProjectListItem) => (p.needs_answer ? 0 : p.to_confirm ? 1 : p.to_review ? 2 : 3);
   const waiting = (data ?? []).filter((p) => p.to_confirm || p.needs_answer || p.to_review || p.suggested).sort((a, b) => urgency(a) - urgency(b));
   const place = (id: string) => (sent.includes(id) ? sent.indexOf(id) : sent.length);
-  // One that may be off stands above the rest: only she can say so, and further down she would not see it.
-  const doubt = (t: { maybe_dropped?: string | null }) => (t.maybe_dropped ? 0 : 1);
-  const withVa = (data ?? []).flatMap((p) => (p.with_assistant ?? []).map((t) => ({ ...t, project_id: p.id, client: p.client_name }))).sort((a, b) => place(a.id) - place(b.id) || doubt(a) - doubt(b) || dueOrder(a, tz).localeCompare(dueOrder(b, tz)));
+  const requests = (data ?? []).flatMap((p) => (p.with_assistant ?? []).map((t) => ({ ...t, project_id: p.id, client: p.client_name }))).sort((a, b) => place(a.id) - place(b.id) || dueOrder(a, tz).localeCompare(dueOrder(b, tz)));
+  // One that may be off is a question to her, so it is asked above and joins the others once she keeps it.
+  const doubts = useAnswered<Doubt>(requests.filter((t) => t.maybe_dropped).map(({ id, title, client, project_id }) => ({ id, title, client, project_id })));
+  const asked = new Set(doubts.open.map((d) => d.id));
+  const withVa = requests.filter((t) => !t.maybe_dropped && !asked.has(t.id));
   const withShown = allWith || withVa.length <= WITH_SHOWN + 1 ? withVa : withVa.slice(0, WITH_SHOWN);
 
   return (
@@ -166,7 +170,7 @@ function AgentApp() {
               <>
                 <ZoneCard />
                 {/* The one thing the user comes to do has one place: right under the title, on the first day and on a busy one. */}
-                <h1 className="text-xl font-semibold">{data.length === 0 ? (va ? `Tell ${va} about a client` : "Start with your first client") : waiting.length ? "Waiting on you" : "Nothing is waiting on you"}</h1>
+                <h1 className="text-xl font-semibold">{data.length === 0 ? (va ? `Tell ${va} about a client` : "Start with your first client") : waiting.length || doubts.open.length ? "Waiting on you" : "Nothing is waiting on you"}</h1>
                 <Button data-tour="add-conversation" variant="primary" size="lg" className="mt-3 w-full sm:w-auto" icon={<Plus className="h-4 w-4" />} onClick={() => setAdd(true)}>
                   Add conversation
                 </Button>
@@ -174,7 +178,7 @@ function AgentApp() {
             ) : null}
             {data && data.length ? (
               <>
-                {waiting.length ? (
+                <Fold as="div" open={!!waiting.length || doubts.live} onGone={doubts.sweep}>
                   <Card className="mt-3 overflow-hidden" data-tour="home-waiting">
                     <ul className="divide-y divide-line">
                       {waiting.map((p) => (
@@ -200,9 +204,10 @@ function AgentApp() {
                           </button>
                         </li>
                       ))}
+                      <StillNeeded answered={doubts} vaName={whom} className="px-4" onOpen={(d) => router.push(`/agent?project=${d.project_id}&request=${d.id}`)} onChanged={() => reload(true)} />
                     </ul>
                   </Card>
-                ) : null}
+                </Fold>
 
                 {/* Everything the assistant has, across clients, soonest first. */}
                 <section className="mt-7" data-tour="home-with">
@@ -232,15 +237,12 @@ function AgentApp() {
                                   {", "}
                                   {when ? (
                                     <span className={cx("inline-block", when.late && "text-warn")}>{when.text[0].toLowerCase() + when.text.slice(1)}</span>
-                                  ) : t.maybe_dropped ? (
-                                    <span className="inline-block text-warn">{MAYBE_DROPPED[0].toLowerCase() + MAYBE_DROPPED.slice(1)}</span>
                                   ) : t.status === "in_progress" ? (
                                     "in progress"
                                   ) : (
                                     "not started yet"
                                   )}
                                 </span>
-                                {when && t.maybe_dropped ? <span className="mt-0.5 block text-[13px] text-warn">{MAYBE_DROPPED}</span> : null}
                               </span>
                               <ChevronRight className="h-4 w-4 shrink-0 text-ink-3" aria-hidden />
                             </button>

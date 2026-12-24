@@ -2,16 +2,18 @@
 import { useEffect, useRef, useState } from "react";
 import { ChevronDown, ChevronLeft, ChevronRight, Clock, FileText, Plus } from "lucide-react";
 import { ApiError, rpc } from "@/lib/client/api";
-import { MAYBE_DROPPED, SOURCE_LABEL, correctionForUser, dateOnly, dateTime, dueOrder, expected, inSentence, projectLine, taskState } from "@/lib/client/format";
+import { MAYBE_DROPPED, SOURCE_LABEL, dateOnly, dateTime, dueOrder, expected, inSentence, projectLine, requestParts, taskState } from "@/lib/client/format";
 import type { EventRow, Fact, FileRow, Project, ProjectDetail, Task } from "@/lib/types";
 import { AddEventDialog } from "../AddEventDialog";
 import { ContactsDialog, ContactsLine } from "../ClientContacts";
 import { DealFacts, FactRow } from "../DealFacts";
 import { ConfirmItems } from "./ConfirmItems";
 import { AnswerRow, useAnswered, type Answered } from "../InPlace";
-import { Latest, summaryOf, type Correction } from "./Latest";
+import type { Correction } from "./FixNote";
+import { Latest, Summary } from "./Latest";
 import { AddFile, FileItem, useStanding } from "../FileList";
-import { Badge, Button, Card, Empty, ErrorNote, Fold, SectionTitle, Spinner, Tabs, cx, useLoad, useToast } from "../ui";
+import { Badge, Button, Card, Empty, ErrorNote, Fold, SectionTitle, Spinner, Tabs, cx, useBackCloses, useLoad, useToast } from "../ui";
+import { StillNeeded, type Doubt } from "./StillNeeded";
 import { CancelRequestDialog, TaskCard, TaskFormDialog } from "./TaskCard";
 
 type Tab = "status" | "timeline" | "tasks" | "files";
@@ -250,7 +252,7 @@ function Requests({
               <AnswerRow key={t.id} answered={auto} row={t} receiptClassName={receipt}>
                 {() => (
                   <TaskRow task={t} tz={tz} onOpen={() => onOpen(t.id)}>
-                    <p className="mt-1.5 line-clamp-2 text-[13px] text-ink-2">{preview ? t.description : correctionForUser(t.description)}</p>
+                    <p className="mt-1.5 line-clamp-2 text-[13px] text-ink-2">{requestParts(t.description).request}</p>
                     {!preview ? (
                       <div className="mt-3 flex flex-wrap gap-2">
                         <Button size="sm" onClick={() => onEdit(t.id)}>
@@ -287,7 +289,7 @@ function Requests({
               <AnswerRow key={t.id} answered={ideas} row={t} receiptClassName={receipt}>
                 {() => (
                   <TaskRow task={t} tz={tz} onOpen={() => onOpen(t.id)}>
-                    <p className="mt-1.5 line-clamp-2 text-[13px] text-ink-2">{preview ? t.description : correctionForUser(t.description)}</p>
+                    <p className="mt-1.5 line-clamp-2 text-[13px] text-ink-2">{requestParts(t.description).request}</p>
                     {!preview ? (
                       <div className="mt-3 flex flex-wrap gap-2">
                         {/* Outlined: several of these stand on one screen, and none of them is the one next thing. */}
@@ -345,6 +347,14 @@ export function AgentProject({ projectId, preview, onBack, openRequest, onReques
     }
   }, [projectId, openRequest]);
 
+  const closeTask = () => {
+    setTaskId(null);
+    setEditFirst(false);
+    if (openRequest) onRequestClosed?.();
+  };
+  // Opened from this page: Back closes it and stays here. One that home opened goes back to home.
+  useBackCloses(!!taskId && taskId !== openRequest, closeTask);
+
   const pendingCount = data?.processingEvents ?? 0;
   useEffect(() => {
     if (!pendingCount || preview) return;
@@ -358,6 +368,9 @@ export function AgentProject({ projectId, preview, onBack, openRequest, onReques
     }, 10000);
     return () => window.clearInterval(id);
   }, [pendingCount, preview, projectId, reload]);
+
+  // Requests that a later conversation may have made unnecessary. Only the user can say.
+  const doubts = useAnswered<Doubt>((data?.tasks ?? []).filter((t) => t.maybe_dropped).map(({ id, title }) => ({ id, title })));
 
   if (error && !data) return <ErrorNote message={error} onRetry={() => reload()} />;
   if (loading && !data) return <Spinner />;
@@ -457,7 +470,8 @@ export function AgentProject({ projectId, preview, onBack, openRequest, onReques
         ]}
       />
 
-      {!preview && tab === "status" && attention.length ? (
+      {!preview && tab === "status" ? (
+        <Fold open={attention.length > 0 || doubts.live} onGone={doubts.sweep}>
         <Card data-tour="waiting" className="mt-4 px-4 pb-1 pt-3">
           <h2 className="text-[15px] font-semibold">Waiting on you</h2>
           <ul className="mt-1 divide-y divide-line">
@@ -469,8 +483,10 @@ export function AgentProject({ projectId, preview, onBack, openRequest, onReques
                 </Button>
               </li>
             ))}
+            <StillNeeded answered={doubts} vaName={vaName} onOpen={(d) => setTaskId(d.id)} onChanged={() => reload(true)} />
           </ul>
         </Card>
+        </Fold>
       ) : null}
 
       {tab === "status" ? (
@@ -556,7 +572,6 @@ export function AgentProject({ projectId, preview, onBack, openRequest, onReques
                 {events.map((e) => {
                   const facts = [...data.facts, ...(data.historyFacts ?? [])].filter((f) => f.event_id === e.id);
                   const open = openEvent === e.id;
-                  const summary = summaryOf(e, facts, tz);
                   return (
                     <Card key={e.id} className="p-3.5">
                       <div className="flex items-start justify-between gap-2">
@@ -571,7 +586,7 @@ export function AgentProject({ projectId, preview, onBack, openRequest, onReques
                         </div>
                         {e.status === "submitted" ? <Badge tone="ok">Verified</Badge> : null}
                       </div>
-                      {summary ? <p className="mt-2 text-sm text-ink-2">{summary}</p> : null}
+                      {e.summary ? <Summary className="mt-2" text={e.summary} notes={facts} /> : null}
                       {facts.length && !open ? (
                         <ul className="mt-2 space-y-1">
                           {facts.slice(0, 3).map((f) => (
@@ -663,11 +678,7 @@ export function AgentProject({ projectId, preview, onBack, openRequest, onReques
         tz={tz}
         preview={preview}
         startEditing={editFirst}
-        onClose={() => {
-          setTaskId(null);
-          setEditFirst(false);
-          if (openRequest) onRequestClosed?.();
-        }}
+        onClose={closeTask}
         onChanged={() => reload(true)}
         onSettled={(id, text, undo) => setSettled({ id, text, undo })}
       />

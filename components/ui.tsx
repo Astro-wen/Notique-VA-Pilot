@@ -451,6 +451,8 @@ const backGuards: { id: number; onBack: () => void; hasText: () => boolean }[] =
 function hasTypedText(root: HTMLElement | null): boolean {
   if (!root) return false;
   return Array.from(root.querySelectorAll<HTMLInputElement | HTMLTextAreaElement>("textarea, input")).some((el) => {
+    // A field that keeps its words on the device says so. Nothing in it is lost.
+    if (el.dataset.kept !== undefined) return false;
     if (el instanceof HTMLInputElement && !["text", "search", "email", "url", "tel", "number", ""].includes(el.type)) return false;
     return !el.disabled && !el.readOnly && el.value.trim() !== "";
   });
@@ -546,6 +548,31 @@ export function useBackGuard(active: boolean, onBlocked: () => void) {
         blocked.current();
       },
     });
+    return () => {
+      const at = backGuards.findIndex((g) => g.id === id);
+      if (at >= 0) backGuards.splice(at, 1);
+      if (backGuards.length === 0) window.removeEventListener("beforeunload", handleBeforeUnload);
+      retireEntry(id);
+    };
+  }, [active]);
+}
+
+/**
+ * While `active`, the browser's Back (or a swipe) calls `onBack` once instead of leaving the page, for a sheet that was
+ * opened on top of it. Words typed inside are the dialog's own to guard.
+ */
+export function useBackCloses(active: boolean, onBack: () => void) {
+  const close = useRef(onBack);
+  useEffect(() => {
+    close.current = onBack;
+  });
+  useEffect(() => {
+    if (!active || typeof window === "undefined") return;
+    installTracker();
+    const id = ++guardSeq;
+    window.history.pushState({ ...(window.history.state ?? {}), notiqueModal: id, notiqueDead: undefined }, "", window.location.href);
+    if (backGuards.length === 0) window.addEventListener("beforeunload", handleBeforeUnload);
+    backGuards.push({ id, hasText: () => false, onBack: () => close.current() });
     return () => {
       const at = backGuards.findIndex((g) => g.id === id);
       if (at >= 0) backGuards.splice(at, 1);
