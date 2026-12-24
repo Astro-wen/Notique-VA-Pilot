@@ -57,6 +57,29 @@ export function plainDate(ymd: string | null | undefined): string {
   return new Intl.DateTimeFormat("en-US", { month: "short", day: "numeric", year: "numeric", timeZone: "UTC" }).format(new Date(Date.UTC(y, m - 1, d)));
 }
 
+/** "Fri, Dec 25" for the day 2026-12-25. The year shows only when it is not this one or the next few months. */
+export function dayName(ymd: string): string {
+  const at = Date.parse(`${ymd}T00:00:00Z`);
+  if (Number.isNaN(at)) return "";
+  const far = Math.abs(at - Date.now()) > 182 * 86400000;
+  return new Intl.DateTimeFormat("en-US", { timeZone: "UTC", weekday: "short", month: "short", day: "numeric", ...(far ? { year: "numeric" } : {}) }).format(new Date(at));
+}
+
+/**
+ * When a request will be there, as the User reads it: the time the assistant gave, or else the day the User
+ * promised their client. Null when neither is known.
+ */
+export function expected(t: { eta: string | null; promised?: string | null }, tz?: string | null): { text: string; late: boolean } | null {
+  if (t.eta) return { text: `${isPast(t.eta) ? "Was expected" : "Expected"} ${inSentence(dateTime(t.eta, tz))}`, late: isPast(t.eta) };
+  if (!t.promised) return null;
+  return { text: `Promised for ${dayName(t.promised)}`, late: t.promised < dayKey(new Date(), safeTz(tz)) };
+}
+
+/** For a list sorted by when the work is due: the given time, then the promised day, which lasts until it ends. */
+export function dueOrder(t: { eta: string | null; promised?: string | null }, tz?: string | null): string {
+  return t.eta ? toLocalInput(t.eta, tz ?? DEFAULT_TZ) : t.promised ? `${t.promised}T24` : "9999";
+}
+
 const some = (n: number, unit: string) => `${n} ${unit}${n === 1 ? "" : "s"}`;
 
 /** How far apart two moments are, in one unit. From 24 hours on it counts calendar days in the given time zone. */
@@ -225,19 +248,25 @@ export function projectLine(p: { deal_type: string; area: string | null; budget:
   return [DEAL_LABEL[p.deal_type] ?? p.deal_type, p.area, p.budget].filter(Boolean).join(", ")
 }
 
-/** How a User's correction starts on a ticket. The server writes it for the VA, by name. */
-const CORRECTED_BY = /^Corrected by [^\n:]{1,60}: /;
-const YOU_CORRECTED = "You corrected this: ";
+/** How a User's correction starts on a ticket. The server writes it for the VA, by name. Each has its words for the User who made it. */
+const CORRECTIONS: [ticket: RegExp, user: string][] = [
+  [/^Corrected by [^\n:]{1,60}: /, "You corrected this: "],
+  [/^[^\s:]{1,60} changed the day from /, "You changed the day from "],
+];
 
 /** The same text for the User who made the correction: "You corrected this: Dana's budget is $950,000." */
 export function correctionForUser(text: string): string {
-  return text.replace(CORRECTED_BY, () => YOU_CORRECTED);
+  for (const [ticket, user] of CORRECTIONS) if (ticket.test(text)) return text.replace(ticket, () => user);
+  return text;
 }
 
 /** Puts the User's edit of that text back the way the ticket keeps it, where `was` is the ticket's own text. */
 export function correctionForTicket(text: string, was: string): string {
-  const start = CORRECTED_BY.exec(was)?.[0];
-  return start && text.startsWith(YOU_CORRECTED) ? start + text.slice(YOU_CORRECTED.length) : text;
+  for (const [ticket, user] of CORRECTIONS) {
+    const start = ticket.exec(was)?.[0];
+    if (start && text.startsWith(user)) return start + text.slice(user.length);
+  }
+  return text;
 }
 
 /** True once the given time has passed. Re-evaluated whenever the screen re-renders after a refresh. */

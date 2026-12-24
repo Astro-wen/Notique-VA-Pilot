@@ -28,6 +28,11 @@ function shown(c: ClientContact): string {
   return c.kind === "phone" ? phoneText(c.value) : c.value;
 }
 
+/** What a tap on it opens: the phone's own dialer, or a new email. */
+function href(c: ClientContact): string {
+  return c.kind === "phone" ? `tel:${c.value.replace(/[^\d+*#]/g, "")}` : `mailto:${encodeURIComponent(c.value).replace(/%40/g, "@")}`;
+}
+
 function KindIcon({ kind }: { kind: ContactKind }) {
   const Icon = kind === "email" ? Mail : Phone;
   return <Icon className="h-3.5 w-3.5" aria-hidden />;
@@ -46,7 +51,7 @@ function ContactText({ contact, dimPerson }: { contact: ClientContact; dimPerson
 }
 
 /** The email addresses and phone numbers of a client, on one line under the project name. */
-export function ContactsLine({ contacts, canEdit, onEdit }: { contacts: ClientContact[] | null | undefined; canEdit: boolean; onEdit: () => void }) {
+export function ContactsLine({ contacts, canEdit, onEdit, reach }: { contacts: ClientContact[] | null | undefined; canEdit: boolean; onEdit: () => void; /** A number calls and an address writes. */ reach?: boolean }) {
   // Null before the contacts table exists, and missing in an older payload.
   if (!contacts) return null;
   const last = contacts.at(-1);
@@ -54,12 +59,14 @@ export function ContactsLine({ contacts, canEdit, onEdit }: { contacts: ClientCo
   if (!last)
     // One press picks the kind, so the dialog opens on the right field with the right keyboard.
     return (
-      <div className="mt-0.5 flex flex-wrap gap-x-4 text-[13px]">
+      // On a phone the line is as tall as a finger needs, so no tap here lands on the line above.
+      <div className="mt-0.5 flex flex-wrap gap-x-4 text-[13px] pointer-coarse:mt-0 pointer-coarse:min-h-11">
         {KINDS.map((k) => (
           <Button
             key={k.kind}
             variant="link"
             size="sm"
+            className="pointer-coarse:!h-11"
             onClick={() => {
               wanted = k.kind;
               onEdit();
@@ -70,10 +77,11 @@ export function ContactsLine({ contacts, canEdit, onEdit }: { contacts: ClientCo
         ))}
       </div>
     );
-  const item = "flex min-w-0 items-start gap-1";
-  const content = (c: ClientContact) => (
+  const item = "flex min-w-0 items-start gap-1 pointer-coarse:min-h-11 pointer-coarse:items-center";
+  const content = (c: ClientContact) => (reach ? <a href={href(c)} className="btn flex min-w-0 items-start gap-1 text-accent hover:underline pointer-coarse:min-h-11 pointer-coarse:items-center">{inside(c)}</a> : inside(c));
+  const inside = (c: ClientContact) => (
     <>
-      <span className="mt-[3px] shrink-0">
+      <span className="mt-[3px] shrink-0 pointer-coarse:mt-0">
         <KindIcon kind={c.kind} />
       </span>
       {/* A long address breaks inside the line instead of pushing a phone screen sideways. */}
@@ -83,7 +91,7 @@ export function ContactsLine({ contacts, canEdit, onEdit }: { contacts: ClientCo
     </>
   );
   return (
-    <div className="mt-0.5 flex flex-wrap items-center gap-x-3 gap-y-0.5 text-[13px] text-ink-3">
+    <div className="mt-0.5 flex flex-wrap items-center gap-x-3 gap-y-0.5 text-[13px] text-ink-3 pointer-coarse:mt-0 pointer-coarse:gap-y-0">
       {contacts.slice(0, -1).map((c) => (
         <span key={c.id} className={item}>
           {content(c)}
@@ -94,7 +102,7 @@ export function ContactsLine({ contacts, canEdit, onEdit }: { contacts: ClientCo
         {content(last)}
         {canEdit ? (
           // It looks like an IconButton, pulled in so the line stays as tall as its text.
-          <Button variant="ghost" size="sm" aria-label="Edit contacts" title="Edit contacts" className="-my-1.5 w-8 shrink-0 !px-0 !text-ink-3 hover:!text-ink" onClick={onEdit}>
+          <Button variant="ghost" size="sm" aria-label="Edit contacts" title="Edit contacts" className="-my-1.5 w-8 shrink-0 pointer-coarse:my-0 pointer-coarse:w-11 !px-0 !text-ink-3 hover:!text-ink" onClick={onEdit}>
             <Pencil className="h-3.5 w-3.5" />
           </Button>
         ) : null}

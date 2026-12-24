@@ -1,7 +1,7 @@
 "use client";
 import { useEffect, useRef, useState } from "react";
 import { rpc } from "@/lib/client/api";
-import { FEEDBACK_LABEL, correctionForTicket, correctionForUser, dateTime, inSentence, isPast, taskState } from "@/lib/client/format";
+import { FEEDBACK_LABEL, correctionForTicket, correctionForUser, dateTime, expected, taskState } from "@/lib/client/format";
 import type { FileRow, Task, TaskDetail } from "@/lib/types";
 import { AddFile, FileItem, TextPreview, isShortText } from "../FileList";
 import { TaskThread, Linked, useGrow } from "../TaskThread";
@@ -25,7 +25,8 @@ export function TaskFormDialog({ open, onClose, projectId, task, onSaved, projec
   const [failed, setFailed] = useState<string | null>(null);
   useEffect(() => {
     if (!open) return;
-    setPid(projectId);
+    // With one client there is nothing to choose.
+    setPid(projectId || (projects?.length === 1 ? projects[0].id : ""));
     setTitle(task?.title ?? "");
     setDescription(correctionForUser(task?.description ?? ""));
     setLocked(null);
@@ -301,13 +302,13 @@ export function TaskCard({ taskId, row, vaName, tz, preview, startEditing, onClo
   const client = clientFirst(data?.project.client_name ?? "");
   const rounds = data && deliverables.length ? (delivered ? deliveryRounds(data, deliverables) : { latest: [], earlier: [...deliverables].reverse() }) : null;
 
-  const late = task?.status === "in_progress" && isPast(task.eta);
+  const due = task && ["received", "in_progress"].includes(task.status) ? expected(task, tz) : null;
   const when = !task
     ? ""
     : delivered
       ? dateTime(task.delivered_at, tz)
-      : task.status === "in_progress" && task.eta
-        ? `${late ? "Was expected" : "Expected"} ${inSentence(dateTime(task.eta, tz))}`
+      : due
+        ? due.text
         : task.status === "received"
           ? "Not started yet"
           : suggested && task.origin_event_title
@@ -348,7 +349,7 @@ export function TaskCard({ taskId, row, vaName, tz, preview, startEditing, onClo
           <div>
             <div className="flex flex-wrap items-center gap-x-2 gap-y-1">
               {suggested ? null : <Badge tone={status.tone}>{status.label}</Badge>}
-              {when ? <span className={cx("text-[13px] tabular-nums", late ? "text-warn" : "text-ink-2")}>{when}</span> : null}
+              {when ? <span className={cx("text-[13px] tabular-nums", due?.late ? "text-warn" : "text-ink-2")}>{when}</span> : null}
             </div>
             <h3 className="mt-2 text-[17px] font-semibold leading-snug [overflow-wrap:anywhere]">{task.title}</h3>
             {requestBelow || !request ? null : <div className="mt-1">{request}</div>}

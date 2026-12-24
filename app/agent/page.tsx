@@ -1,10 +1,10 @@
 "use client";
-import { Suspense, useState, useEffect } from "react";
+import { Suspense, useState, useEffect, useRef } from "react";
 import Link from "next/link";
 import { useRouter, useSearchParams } from "next/navigation";
 import { ChevronRight, Plus } from "lucide-react";
 import { rpc } from "@/lib/client/api";
-import { agoWords, byWhen, dateTime, inSentence, isPast } from "@/lib/client/format";
+import { agoWords, byWhen, dueOrder, expected, isPast } from "@/lib/client/format";
 import type { Project, ProjectListItem } from "@/lib/types";
 import { AddEventDialog } from "@/components/AddEventDialog";
 import { Authed, useSession } from "@/components/Session";
@@ -12,7 +12,7 @@ import { UserMenu } from "@/components/UserMenu";
 import { AgentProject } from "@/components/agent/Project";
 import { TaskFormDialog } from "@/components/agent/TaskCard";
 import { Coach, userWelcome } from "@/components/Coach";
-import { Button, Card, ErrorNote, Field, Fold, Input, Logo, Modal, SectionTitle, Select, Spinner, composing, useLoad, useToast } from "@/components/ui";
+import { Button, Card, ErrorNote, Field, Fold, Input, Logo, Modal, SectionTitle, Select, Spinner, composing, cx, useLoad, useToast } from "@/components/ui";
 
 function NewProject({ open, onClose, onSaved }: { open: boolean; onClose: () => void; onSaved: (p: Project) => void }) {
   const [name, setName] = useState("");
@@ -109,7 +109,13 @@ function AgentApp() {
   // Requests sent from here on this visit, newest first. They stand at the top, so it is clear where they went.
   const [sent, setSent] = useState<string[]>([]);
   // Coming back to the list (Back, or All projects) shows today's counts, not the ones from before.
+  // On arrival the list is already on its way.
+  const arrived = useRef(false);
   useEffect(() => {
+    if (!arrived.current) {
+      arrived.current = true;
+      return;
+    }
     if (!projectId) reload(true);
     else setSent([]);
     // eslint-disable-next-line react-hooks/exhaustive-deps
@@ -127,7 +133,7 @@ function AgentApp() {
   const urgency = (p: ProjectListItem) => (p.needs_answer ? 0 : p.to_confirm ? 1 : p.to_review ? 2 : 3);
   const waiting = (data ?? []).filter((p) => p.to_confirm || p.needs_answer || p.to_review || p.suggested).sort((a, b) => urgency(a) - urgency(b));
   const place = (id: string) => (sent.includes(id) ? sent.indexOf(id) : sent.length);
-  const withVa = (data ?? []).flatMap((p) => (p.with_assistant ?? []).map((t) => ({ ...t, project_id: p.id, client: p.client_name }))).sort((a, b) => place(a.id) - place(b.id) || (a.eta ?? "9999").localeCompare(b.eta ?? "9999"));
+  const withVa = (data ?? []).flatMap((p) => (p.with_assistant ?? []).map((t) => ({ ...t, project_id: p.id, client: p.client_name }))).sort((a, b) => place(a.id) - place(b.id) || dueOrder(a, tz).localeCompare(dueOrder(b, tz)));
   const withShown = allWith || withVa.length <= WITH_SHOWN + 1 ? withVa : withVa.slice(0, WITH_SHOWN);
 
   return (
@@ -210,7 +216,9 @@ function AgentApp() {
                   {withVa.length ? (
                     <Card className="mt-2 overflow-hidden">
                       <ul className="divide-y divide-line">
-                        {withShown.map((t) => (
+                        {withShown.map((t) => {
+                          const when = expected(t, tz);
+                          return (
                           <Fold as="li" key={t.id} open enter={sent.includes(t.id)}>
                             <button className={row} onClick={() => router.push(`/agent?project=${t.project_id}&request=${t.id}`)}>
                               <span className="min-w-0 flex-1">
@@ -218,12 +226,8 @@ function AgentApp() {
                                 <span className="mt-0.5 block text-[13px] tabular-nums text-ink-2">
                                   {t.client}
                                   {", "}
-                                  {t.eta ? (
-                                    isPast(t.eta) ? (
-                                      <span className="inline-block text-warn">was expected {inSentence(dateTime(t.eta, tz))}</span>
-                                    ) : (
-                                      <span className="inline-block">expected {inSentence(dateTime(t.eta, tz))}</span>
-                                    )
+                                  {when ? (
+                                    <span className={cx("inline-block", when.late && "text-warn")}>{when.text[0].toLowerCase() + when.text.slice(1)}</span>
                                   ) : t.status === "in_progress" ? (
                                     "in progress"
                                   ) : (
@@ -234,7 +238,8 @@ function AgentApp() {
                               <ChevronRight className="h-4 w-4 shrink-0 text-ink-3" aria-hidden />
                             </button>
                           </Fold>
-                        ))}
+                          );
+                        })}
                       </ul>
                       {withShown.length < withVa.length ? (
                         <div className="border-t border-line px-4 py-1.5">

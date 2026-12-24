@@ -2,15 +2,15 @@
 import { useEffect, useRef, useState } from "react";
 import { ChevronDown, ChevronLeft, ChevronRight, Clock, FileText, Plus } from "lucide-react";
 import { ApiError, rpc } from "@/lib/client/api";
-import { SOURCE_LABEL, correctionForUser, dateOnly, dateTime, inSentence, isPast, projectLine, taskState } from "@/lib/client/format";
+import { SOURCE_LABEL, correctionForUser, dateOnly, dateTime, dueOrder, expected, inSentence, projectLine, taskState } from "@/lib/client/format";
 import type { EventRow, Fact, FileRow, Project, ProjectDetail, Task } from "@/lib/types";
 import { AddEventDialog } from "../AddEventDialog";
 import { ContactsDialog, ContactsLine } from "../ClientContacts";
 import { DealFacts, FactRow } from "../DealFacts";
 import { ConfirmItems } from "./ConfirmItems";
 import { AnswerRow, useAnswered, type Answered } from "../InPlace";
-import { Latest, type Correction } from "./Latest";
-import { AddFile, FileItem } from "../FileList";
+import { Latest, summaryOf, type Correction } from "./Latest";
+import { AddFile, FileItem, useStanding } from "../FileList";
 import { Badge, Button, Card, Empty, ErrorNote, Fold, SectionTitle, Spinner, Tabs, cx, useLoad, useToast } from "../ui";
 import { CancelRequestDialog, TaskCard, TaskFormDialog } from "./TaskCard";
 
@@ -23,8 +23,8 @@ const FILING_NOTE = /^(Proof of request|Screenshot of the request)$/i;
 function taskTime(task: Task, tz: string): { text: string; late?: boolean } | null {
   if (task.status === "suggested") return task.origin_event_title ? { text: `From "${task.origin_event_title}"` } : null;
   if (task.status === "delivered") return { text: `Delivered ${inSentence(dateTime(task.delivered_at, tz))}` };
-  if (task.eta && isPast(task.eta)) return task.status === "waiting" ? null : { text: `Was expected ${inSentence(dateTime(task.eta, tz))}`, late: true };
-  if (task.eta) return { text: `Expected ${inSentence(dateTime(task.eta, tz))}` };
+  const due = expected(task, tz);
+  if (due) return due.late && task.status === "waiting" ? null : due;
   return task.status === "received" ? { text: "Not started yet" } : null;
 }
 
@@ -45,6 +45,11 @@ function TaskRow({ task, tz, onOpen, children }: { task: Task; tz: string; onOpe
       {children}
     </div>
   );
+}
+
+/** The heading of a group of files. A file removed a moment ago is out of the count. */
+function FilesTitle({ files, children }: { files: FileRow[]; children: React.ReactNode }) {
+  return <SectionTitle count={useStanding(files).length}>{children}</SectionTitle>;
 }
 
 const receipt = "rounded-xl border border-line bg-white px-3.5";
@@ -85,7 +90,7 @@ function KindLine({ project, line, onSaved }: { project: Project; line: string; 
   }
   return (
     <div className="text-[13px]">
-      <button className={cx("btn inline-flex items-center gap-1 text-left", picked ? "text-ink-3" : "font-medium text-accent")} aria-expanded={open} onClick={() => setOpen((v) => !v)}>
+      <button className={cx("btn inline-flex items-center gap-1 text-left pointer-coarse:min-h-11", picked ? "text-ink-3" : "font-medium text-accent pointer-coarse:text-[15px]")} aria-expanded={open} onClick={() => setOpen((v) => !v)}>
         {known ? line : other ? "Other" : "Buyer or seller?"}
         <ChevronDown className={cx("h-3.5 w-3.5 shrink-0 transition-transform", open && "rotate-180")} aria-hidden />
       </button>
@@ -137,10 +142,11 @@ function Requests({
   settled: Settled | null;
 }) {
   const suggested = tasks.filter((t) => t.status === "suggested");
+  const soonest = (a: Task, b: Task) => dueOrder(a, tz).localeCompare(dueOrder(b, tz));
   // Opened from what the user promised in a conversation, and not started yet: the user can still call it off.
-  const autoOpened = tasks.filter((t) => t.status === "received" && t.requested_via === "auto");
-  const asking = tasks.filter((t) => t.status === "waiting");
-  const active = tasks.filter((t) => ["received", "in_progress"].includes(t.status) && !autoOpened.includes(t));
+  const autoOpened = tasks.filter((t) => t.status === "received" && t.requested_via === "auto").sort(soonest);
+  const asking = tasks.filter((t) => t.status === "waiting").sort(soonest);
+  const active = tasks.filter((t) => ["received", "in_progress"].includes(t.status) && !autoOpened.includes(t)).sort(soonest);
   const toReview = tasks.filter((t) => t.status === "delivered" && !t.agent_feedback);
   const delivered = tasks.filter((t) => t.status === "delivered" && t.agent_feedback);
   const auto = useAnswered(autoOpened);
@@ -398,6 +404,13 @@ export function AgentProject({ projectId, preview, onBack, openRequest, onReques
   const openTask = taskId ? data.tasks.find((t) => t.id === taskId) ?? null : null;
   const line = projectLine(data.facts.some((f) => f.section === "budget") ? { ...data.project, budget: null } : data.project);
 
+  // The newest conversation that added something to the profile, not a call where nothing came up.
+  const withNotes = new Set([...data.facts, ...(data.historyFacts ?? [])].map((f) => f.event_id));
+  const recent = data.events.filter((e) => e.summary).sort((a, b) => b.occurred_at.localeCompare(a.occurred_at));
+  const latest = recent.find((e) => withNotes.has(e.id)) ?? recent[0];
+  // Nothing is checked yet, and the newest conversation says when it will be. Then the single notes need not say it.
+  const mixed = !latest || latest.status === "submitted" || data.facts.some((f) => !f.unverified);
+
   const byDay = new Map<string, EventRow[]>();
   for (const e of data.events) {
     const key = dateOnly(e.occurred_at, tz);
@@ -416,7 +429,7 @@ export function AgentProject({ projectId, preview, onBack, openRequest, onReques
         <div className="min-w-0 grow basis-64">
           <h1 className="text-xl font-semibold">{data.project.client_name}</h1>
           {preview ? line ? <p className="text-[13px] text-ink-3">{line}</p> : null : <KindLine key={projectId} project={data.project} line={line} onSaved={() => reload(true)} />}
-          <ContactsLine contacts={data.contacts} canEdit={!preview} onEdit={() => setContactsOpen(true)} />
+          <ContactsLine contacts={data.contacts} canEdit={!preview} onEdit={() => setContactsOpen(true)} reach={!preview} />
         </div>
         {!preview ? (
           // Quiet on purpose. The one dark button on this page belongs to what waits on the user.
@@ -474,14 +487,7 @@ export function AgentProject({ projectId, preview, onBack, openRequest, onReques
               We could not read {data.failedUploads.length === 1 ? `"${data.failedUploads[0].title}"` : `${data.failedUploads.length} files`}. {who} will try again.
             </p>
           ) : null}
-          {(() => {
-            // The newest conversation that added something to the profile, not a call where nothing came up.
-            const withNotes = new Set([...data.facts, ...(data.historyFacts ?? [])].map((f) => f.event_id));
-            const recent = [...data.events].filter((e) => e.summary).sort((a, b) => b.occurred_at.localeCompare(a.occurred_at));
-            const latest = recent.find((e) => withNotes.has(e.id)) ?? recent[0];
-            if (!latest) return null;
-            return <Latest event={latest} facts={data.facts} due={latest.due_at ?? data.pendingDue} who={who} verifiedBy={data.lastVerified?.by.split(" ")[0]} tz={tz} onCorrect={preview ? undefined : correct} />;
-          })()}
+          {latest ? <Latest event={latest} facts={data.facts} due={latest.due_at ?? data.pendingDue} who={who} verifiedBy={data.lastVerified?.by.split(" ")[0]} tz={tz} onCorrect={preview ? undefined : correct} /> : null}
           {data.watches?.length ? (
             <Card className="px-4 pb-1 pt-3">
               <h2 className="text-[15px] font-semibold">{who} is watching for</h2>
@@ -509,7 +515,7 @@ export function AgentProject({ projectId, preview, onBack, openRequest, onReques
               </Card>
             )
           ) : (
-            <DealFacts facts={data.facts} tz={tz} resolveInPlace={preview ? undefined : resolve} asUser collapsible />
+            <DealFacts facts={data.facts} tz={tz} resolveInPlace={preview ? undefined : resolve} asUser collapsible mixed={mixed} />
           )}
         </div>
       ) : null}
@@ -549,6 +555,7 @@ export function AgentProject({ projectId, preview, onBack, openRequest, onReques
                 {events.map((e) => {
                   const facts = [...data.facts, ...(data.historyFacts ?? [])].filter((f) => f.event_id === e.id);
                   const open = openEvent === e.id;
+                  const summary = summaryOf(e, facts);
                   return (
                     <Card key={e.id} className="p-3.5">
                       <div className="flex items-start justify-between gap-2">
@@ -556,14 +563,14 @@ export function AgentProject({ projectId, preview, onBack, openRequest, onReques
                           <div className="font-medium">{e.title}</div>
                           <div className="text-xs tabular-nums text-ink-3">
                             {SOURCE_LABEL[e.source]}
-                            {e.source === "email" && e.source_name ? `, ${e.source_name.toLowerCase()}` : ""}, {inSentence(dateTime(e.occurred_at, tz))}
+                            {", "}
+                            {inSentence(dateTime(e.occurred_at, tz))}
                             {e.duration_sec ? `, ${Math.max(1, Math.round(e.duration_sec / 60))} min` : ""}
                           </div>
                         </div>
                         {e.status === "submitted" ? <Badge tone="ok">Verified</Badge> : null}
                       </div>
-                      {/* After a correction the summary still says the old thing, until the assistant has checked it. */}
-                      {e.summary && (e.status === "submitted" || !facts.some((f) => f.confirmed_by_user)) ? <p className="mt-2 text-sm text-ink-2">{e.summary}</p> : null}
+                      {summary ? <p className="mt-2 text-sm text-ink-2">{summary}</p> : null}
                       {facts.length && !open ? (
                         <ul className="mt-2 space-y-1">
                           {facts.slice(0, 3).map((f) => (
@@ -587,7 +594,7 @@ export function AgentProject({ projectId, preview, onBack, openRequest, onReques
                       {open ? (
                         <div className="mt-1 divide-y divide-line">
                           {facts.map((f) => (
-                            <FactRow key={f.id} fact={f} tz={tz} asUser />
+                            <FactRow key={f.id} fact={f} tz={tz} asUser sourced mixed={mixed} />
                           ))}
                         </div>
                       ) : null}
@@ -628,9 +635,9 @@ export function AgentProject({ projectId, preview, onBack, openRequest, onReques
           ).map((group) =>
             group.rows.length === 0 && !group.upload ? null : (
               <section key={group.title}>
-                <SectionTitle count={group.rows.length} className="mb-2" right={group.upload && !preview ? <AddFile projectId={projectId} kind="project" allowLink onAdded={() => reload(true)} /> : null}>
-                  {group.title}
-                </SectionTitle>
+                <div className="mb-2">
+                  {group.upload && !preview ? <AddFile projectId={projectId} kind="project" allowLink onAdded={() => reload(true)} title={<FilesTitle files={group.rows}>{group.title}</FilesTitle>} /> : <FilesTitle files={group.rows}>{group.title}</FilesTitle>}
+                </div>
                 <div className="space-y-2">
                   {group.rows.length === 0 ? <p className="rounded-xl border border-dashed border-line-strong bg-white px-4 py-5 text-center text-[13px] text-ink-3">No files yet</p> : null}
                   {group.rows.map((f, i) => (
