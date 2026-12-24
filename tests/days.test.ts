@@ -37,5 +37,7 @@ test("a promise without a day takes it from its own sentence", async () => {
   // The day the model gave stands, a sentence without a full date gives none, and only a promise is read this way.
   assert.equal(await day({ statement: "Morgan will send four homes by Thursday, December 24.", follow_up_date: "2026-12-23" }), "2026-12-23");
   assert.equal(await day({ statement: "Morgan will send Priya some homes." }), null);
+  assert.equal(await day({ statement: "Morgan will book a photographer for the January 12 shoot.", follow_up_date: null }), null);
+  assert.equal(await day({ statement: "Morgan will confirm the closing moved to February 3.", follow_up_date: null }), null);
   assert.equal(await day({ section: "timeline", tag: "Deadline", statement: "The lease ends January 31." }), null);
 });

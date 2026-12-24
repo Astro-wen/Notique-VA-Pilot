@@ -25,56 +25,94 @@ export function longDay(ymd: string): string {
 const WEEKDAYS = "(?:Mon|Tues|Wednes|Thurs|Fri|Satur|Sun)day|Mon|Tues?|Wed|Thu(?:rs?)?|Fri|Sat|Sun";
 
 /** "Friday, December 25", "Dec 25th", "December 25, 2026": this one day, with the weekday and the year when they are there. */
-function written(ymd: string): RegExp {
+function written(ymd: string): string {
   const { month, date, year } = dayParts(ymd);
   const short = month === "September" ? "Sept?" : month.slice(0, 3);
-  return new RegExp(`\\b(?:(${WEEKDAYS})\\.?(,?\\s+))?(${month}|${short})\\.?\\s+${date}(?:st|nd|rd|th)?(?!\\d)(,?\\s+${year}(?!\\d))?(?!,?\\s+\\d{4}(?!\\d))`, "gi");
+  return `\\b(?:(?<dow>${WEEKDAYS})\\.?(?<gap>,?\\s+))?(?<month>${month}|${short})(?<dot>\\.?)\\s+${date}(?:st|nd|rd|th)?(?!\\d)(?<year>,?\\s+${year}(?!\\d))?(?!,?\\s+\\d{4}(?!\\d))`;
+}
+
+/** "12/25", "12/25/26" and "12/25/2026" for this one day. */
+function slashed(ymd: string): string {
+  const [year, month, date] = ymd.split("-");
+  const n = (part: string) => (part[0] === "0" ? `0?${part[1]}` : part);
+  return `\\b${n(month)}/${n(date)}(?<slash>/${year}|/${year.slice(2)})?(?![\\d/])`;
 }
 
 /** True for "by Tuesday, December 29" or "on Dec 29" and 2026-12-29. */
 function namesDay(text: string, ymd: string): boolean {
-  return written(ymd).test(text);
+  return new RegExp(written(ymd), "i").test(text);
 }
 
+/* A date is the deadline only where the sentence says so. "By January 12" is one, "by the January 12 shoot",
+   "by January 12 to 14" and "not until January 12" are not. */
+const NOT_AHEAD = "(?<!\\b(?:not|never|instead of|rather than)\\s+(?:due\\s+)?)";
+/** "by tomorrow, Thursday, December 24" and "by next Tuesday, December 29" say the day twice. */
+const ASIDE = `(?:(?:today|tonight|tomorrow),?\\s+|(?:this|next)\\s+(?=(?:${WEEKDAYS})\\b))?`;
+const GOES_ON = "at|by|and|or|so|for|to|if|when|with|without|in|on|from|morning|afternoon|evening|night|noon|midnight|end|then|but|because|since|via|before|after|as|unless|while|that|which|please|plus|too|also|instead|latest|using";
+const ENDS = `(?!\\s*(?:,|and|or|to|through|[-\\u2013\\u2014])\\s*\\d{1,2}(?!\\d|:|\\s*[ap]\\.?m))(?=\\s*(?:$|[.,;:!?)\\]\\n])|\\s+[-\\u2013\\u2014]\\s|\\s+(?:${GOES_ON})\\b)`;
+
+/** Somebody's own words between quotation marks. One that is never closed runs to the end. */
+const QUOTED = /"[^"]*(?:"|$)|\u201c[^\u201d]*(?:\u201d|$)|\u00ab[^\u00bb]*(?:\u00bb|$)|(?<![\w'\u2019])['\u2018](?=[A-Za-z])(?:[^'\u2019]|['\u2019](?=\w))*(?:['\u2019]|$)/g;
+
 /**
- * The one day a sentence names as a month and a day, as YYYY-MM-DD: "by Thursday, December 24, at 5 PM".
- * said is the User's calendar day on which the words were said, and gives the year. With several days in it the
- * one behind "by" counts. When that does not settle it either, the sentence names no day.
+ * The day a sentence promises something for, as YYYY-MM-DD: a month and a day that stand directly behind by, before,
+ * on or no later than. said is the User's calendar day on which the words were said, and gives the year.
+ * The day of an event ("for the January 12 shoot", "moved to February 3") is not one, and neither is what somebody
+ * is quoted with. Null when no day or more than one is left: then a person is asked for it.
  */
 export function dayNamed(text: string, said: string): string | null {
   const [year, month, day] = said.split("-").map(Number);
-  const read = (t: string) => Array.from(new Set(datesInText(t, { year, month, day })));
-  const all = read(text);
-  if (all.length === 1) return ymdOf(all[0]);
-  const promised = Array.from(text.matchAll(new RegExp(`\\b(?:by|before)\\s+(?:(?:${WEEKDAYS})\\.?,?\\s+)?((?:[A-Z][a-z]{2,8})\\.?\\s+\\d{1,2}(?:st|nd|rd|th)?(?:,?\\s+\\d{4})?)(?!\\d)`, "g"))).flatMap((m) => read(m[1]));
-  return new Set(promised).size === 1 ? ymdOf(promised[0]) : null;
+  const own = text.replace(QUOTED, "\u0000");
+  const behind = (word: string) => Array.from(new Set(Array.from(own.matchAll(new RegExp(`${NOT_AHEAD}\\b(?:${word})\\s+${ASIDE}(?:(?:${WEEKDAYS})\\.?,?\\s+)?((?:${MONTH})\\.?\\s+\\d{1,2}(?:st|nd|rd|th)?(?!\\d)(?:,?\\s+\\d{4}(?!\\d))?)${ENDS}`, "gi")), (m) => (word === "on" && EVENT.test(own.slice(0, m.index)) ? [] : datesInText(m[1][0].toUpperCase() + m[1].slice(1), { year, month, day }))).flat()));
+  const due = behind("by|before|no\\s+later\\s+than");
+  const days = due.length ? due : behind("on");
+  return days.length === 1 ? ymdOf(days[0]) : null;
 }
+
+const MONTH = "January|February|March|April|May|June|July|August|September|October|November|December|Jan|Feb|Mar|Apr|Jun|Jul|Aug|Sept|Sep|Oct|Nov|Dec";
+/** "Book a photographer for the shoot on January 12": the day belongs to the shoot. */
+const EVENT = /\b(?:for|before|after|about|at|to|of|until|than)\s+(?:the|a|an|her|his|their|our|\w+'s)\s[^,.;:]*$/i;
 
 /**
- * The text with one day in place of another, wherever it names the old one, in the way the text writes it.
- * A weekday alone counts only where it says when something is due ("by Friday"), and "tomorrow" only when it was
- * said the day before. Both become the full new day, since a weekday alone could be read as an earlier week.
+ * The text with its deadline moved from one day to another, in the way the text writes it. Only a full written date
+ * that stands directly behind by, before, due, until or no later than is the deadline. Every other mention stays:
+ * the day of a tour, a weekday alone, "the 2nd", and whatever stands between quotation marks. A deadline left
+ * unchanged does little harm, since the stored day and the first line of the ticket say which day counts.
  */
-export function moveDay(text: string, from: string, to: string, said?: string | null): string {
-  if (from === to) return text;
-  const [old, now] = [dayParts(from), dayParts(to)];
-  const nth = (n: number) => `${n}${n % 10 === 1 && n !== 11 ? "st" : n % 10 === 2 && n !== 12 ? "nd" : n % 10 === 3 && n !== 13 ? "rd" : "th"}`;
-  let out = text.replace(written(from), (_all, weekday?: string, gap?: string, month?: string, year?: string) => {
-    const short = (word: string, full: string) => (word.length < 5 && word.toLowerCase() !== full.toLowerCase() ? full.slice(0, 3) : full);
-    const day = `${short(month ?? "", old.month) === old.month ? now.month : now.month.slice(0, 3)} ${now.date}`;
-    return `${weekday ? `${short(weekday, old.weekday).length === 3 ? now.weekday.slice(0, 3) : now.weekday}${gap}` : ""}${day}${year ? `, ${now.year}` : ""}`;
-  });
-  out = out.replaceAll(from, to);
-  out = out.replace(new RegExp(`\\bthe ${nth(old.date)}\\b(?! (?:of|floor|street|avenue))`, "gi"), old.month === now.month ? `the ${nth(now.date)}` : longDay(to));
-  out = out.replace(new RegExp(`\\b(by|before|due|until|on|for) (?:this )?${old.weekday}\\b(?=$|[.;!?)\\n]|,(?! ?[A-Z][a-z]+ \\d)| (?:at|and|or|so|with|morning|afternoon|evening|night|noon)\\b)`, "gi"), (_all, word: string) => `${word} ${longDay(to)}`);
-  if (said && Date.parse(from) - Date.parse(said) === DAY_MS) out = out.replace(/\b(?:(on|by|for|before|until) )?tomorrow\b(?!'s)/gi, (_all, word?: string) => `${word ?? "on"} ${longDay(to)}`);
-  return out;
+export function moveDay(text: string, from: string | string[], to: string): string {
+  const now = dayParts(to);
+  const quoted = Array.from(text.matchAll(QUOTED), (m) => [m.index, m.index + m[0].length]);
+  const short = (word: string, full: string) => word.length < 5 && word.toLowerCase() !== full.toLowerCase();
+  const [year, month, date] = to.split("-").map(Number);
+  const forms = [from].flat().filter((day) => day !== to).flatMap((day) => [{ day, form: written(day) }, { day, form: slashed(day) }, { day, form: `\\b${day}\\b` }]);
+  // Every place is found in the text as it was, so a day moved once is never moved again.
+  const changes = forms.flatMap(({ day, form }) =>
+    Array.from(text.matchAll(new RegExp(`${NOT_AHEAD}\\b(?<word>(?:by|before|due|until|no\\s+later\\s+than)\\s+)${ASIDE}(?:${form})${ENDS}`, "gi")), (m) => {
+      const g = m.groups ?? {};
+      const old = dayParts(day);
+      const words = g.month
+        ? `${g.dow ? `${short(g.dow, old.weekday) ? now.weekday.slice(0, 3) : now.weekday}${g.gap}` : ""}${short(g.month, old.month) ? `${now.month.slice(0, 3)}${g.dot}` : now.month} ${now.date}${g.year ? `, ${now.year}` : ""}`
+        : m[0].endsWith(day) ? to : `${month}/${date}${g.slash ? `/${String(year).slice(1 - g.slash.length)}` : ""}`;
+      return { start: m.index, end: m.index + m[0].length, words: `${g.word}${words}`, sure: /^(?:by|due|no)/i.test(g.word) };
+    }),
+  );
+  const own = changes.filter((c) => !quoted.some(([start, end]) => c.start < end && c.end > start));
+  // "Dana is away until December 25. Pull comps by December 25." Next to a plain deadline, until and before say something else.
+  const sure = own.filter((c) => c.sure);
+  return (sure.length ? sure : own)
+    .sort((a, b) => b.start - a.start)
+    .reduce((out, c) => out.slice(0, c.start) + c.words + out.slice(c.end), text);
 }
 
-/** True when two sentences say the same apart from the day: one names the old day where the other names the new one. */
-function sameButDay(before: string, after: string, from: string, to: string, said?: string | null): boolean {
-  const bare = (t: string) => moveDay(oneLine(t), from, to, said).replace(written(to), "#").replace(/[.\s]+$/, "").toLowerCase();
-  return bare(before) === bare(after);
+/** True when two sentences say the same apart from the day: the one day each of them names. This only compares, so it reads a weekday too. */
+function sameButDay(before: string, after: string, from: string, to: string, said: string): boolean {
+  const bare = (text: string, day: string) => {
+    const alone = `\\b(?:this |next )?${dayParts(day).weekday}\\b(?!,? [A-Z][a-z]+ \\d)`;
+    const tomorrow = Date.parse(day) - Date.parse(said) === DAY_MS ? "|\\btomorrow\\b" : "";
+    return oneLine(text).replace(new RegExp(`${written(day).replace(/\?<\w+>/g, "")}|${slashed(day).replace(/\?<\w+>/g, "")}|${alone}${tomorrow}`, "gi"), "#").replace(/[.\s]+$/, "").toLowerCase();
+  };
+  const [one, two] = [bare(before, from), bare(after, to)];
+  return oneLine(before) === oneLine(after) || moveDay(before, from, to) === after || (one === two && one.split("#").length === 2);
 }
 
 /* ---------- A correction on a ticket ---------- */
@@ -112,8 +150,8 @@ export function changeLine(name: string | null | undefined, c: Changed): string 
 /**
  * What a note says after its User corrected it. sent holds what the screen sent: a sentence, a day, or both.
  * The sentence and the day always agree afterwards:
- * a day sent without a new sentence replaces the old day in the sentence, and a sentence that names another day
- * than before moves the day with it. Null when nothing changes.
+ * a day sent without a new sentence replaces the old deadline in the sentence, and a sentence that promises another
+ * day than before moves the day with it. Null when nothing changes.
  */
 export function corrected(note: { section: string; statement: string; follow_up_date: string | null }, sent: { statement: string; due?: string | null }, said: string, standing: Changed | null): Changed & { follow_up_date: string | null } | null {
   const old = note.follow_up_date;
@@ -123,7 +161,7 @@ export function corrected(note: { section: string; statement: string; follow_up_
     const named = dayNamed(statement, said);
     // A date the note already had is not news. A note with no day gets one only when it is a promise.
     if (named && named !== old && named !== dayNamed(note.statement, said) && (old || note.section === "next_steps")) due = named;
-  } else if (old && due && due !== old && !namesDay(statement, due)) statement = moveDay(statement, old, due, said).slice(0, 400);
+  } else if (old && due && due !== old && dayNamed(statement, said) !== due) statement = moveDay(statement, old, due).slice(0, 400);
   const moved = due !== old;
   if (statement === note.statement && !moved) return null;
   // Once the User has set the day, every later correction names it too.
@@ -132,6 +170,16 @@ export function corrected(note: { section: string; statement: string; follow_up_
   const onlyDay = moved && old && due && (!standing || standing.day_from) && sameButDay(note.statement, statement, old, due, said);
   const from = standing?.day_from ?? old;
   return { statement, follow_up_date: due, ...day, ...(onlyDay && from && from !== due ? { day_from: from } : {}) };
+}
+
+/**
+ * The first line of a ticket after the VA changed the day of its note. "Carol changed the day from ... to ..." no longer
+ * holds then, and neither does the due day at the end of a correction. What the User wrote themselves stays.
+ */
+export function lineAfterMove(line: string | null): string | null {
+  if (!line) return null;
+  if (/^[^\s:]{1,60} changed the day from /.test(line)) return null;
+  return line.replace(/ (?:Due [A-Z][a-z]+, [A-Z][a-z]+ \d{1,2}|No due date)\.$/, "");
 }
 
 /** The first line of a ticket when it is a correction, or null. */
