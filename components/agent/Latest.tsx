@@ -236,11 +236,11 @@ export function Latest({
                             Clear
                           </Button>
                         ) : undated.includes(f.id) && f.follow_up_date ? (
-                          <span className="flex gap-1">
-                            <Button variant="ghost" onClick={() => pickDay(f, f.follow_up_date ?? "")}>
+                          <span className="flex gap-2 py-1">
+                            <Button size="sm" className="pointer-coarse:!h-11" onClick={() => pickDay(f, f.follow_up_date ?? "")}>
                               Keep {dayName(f.follow_up_date)}
                             </Button>
-                            <Button variant="ghost" onClick={() => pickDay(f, "")}>
+                            <Button size="sm" className="pointer-coarse:!h-11" onClick={() => pickDay(f, "")}>
                               No due day
                             </Button>
                           </span>

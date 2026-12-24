@@ -11,6 +11,7 @@ import { Authed, useSession } from "@/components/Session";
 import { UserMenu } from "@/components/UserMenu";
 import { AgentProject } from "@/components/agent/Project";
 import { TaskFormDialog } from "@/components/agent/TaskCard";
+import { ZoneCard, zoneToAsk } from "@/components/agent/ZoneCard";
 import { Coach, userWelcome } from "@/components/Coach";
 import { Button, Card, ErrorNote, Field, Fold, Input, Logo, Modal, SectionTitle, Select, Spinner, composing, cx, useLoad, useToast } from "@/components/ui";
 
@@ -161,6 +162,7 @@ function AgentApp() {
             {loading && !data ? <Spinner /> : null}
             {data ? (
               <>
+                <ZoneCard />
                 {/* The one thing the user comes to do has one place: right under the title, on the first day and on a busy one. */}
                 <h1 className="text-xl font-semibold">{data.length === 0 ? (va ? `Tell ${va} about a client` : "Start with your first client") : waiting.length ? "Waiting on you" : "Nothing is waiting on you"}</h1>
                 <Button data-tour="add-conversation" variant="primary" size="lg" className="mt-3 w-full sm:w-auto" icon={<Plus className="h-4 w-4" />} onClick={() => setAdd(true)}>
@@ -292,7 +294,7 @@ function AgentApp() {
                 </section>
               </>
             ) : null}
-            <Coach name="agent-home" steps={userWelcome(me)} ready={!!data} primary />
+            <Coach name="agent-home" steps={userWelcome(me)} ready={!!data && !zoneToAsk(me)} primary />
           </>
         )}
       </main>
