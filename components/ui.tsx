@@ -190,10 +190,27 @@ export function Card({ className, children, ...rest }: React.HTMLAttributes<HTML
   );
 }
 
-export function SectionTitle({ children, right, className }: { children: React.ReactNode; right?: React.ReactNode; className?: string }) {
+/**
+ * The title of a page. It sits in a row as tall as a button, so it is at the same height on every page, with or
+ * without buttons in `right`. Keep it outside the part that loads.
+ */
+export function PageHeader({ title, right, className }: { title: React.ReactNode; right?: React.ReactNode; className?: string }) {
+  return (
+    <div className={cx("flex min-h-9 items-center justify-between gap-3 pointer-coarse:min-h-11", className)}>
+      <h1 className="min-w-0 text-xl font-semibold [overflow-wrap:anywhere]">{title}</h1>
+      {right ? <div className="flex shrink-0 items-center gap-2">{right}</div> : null}
+    </div>
+  );
+}
+
+/** The title of a section of a page. `count` stands beside it. Like in Tabs, a zero is not shown. */
+export function SectionTitle({ children, count, right, className }: { children: React.ReactNode; count?: number; right?: React.ReactNode; className?: string }) {
   return (
     <div className={cx("flex items-center justify-between gap-3", className)}>
-      <h2 className="text-[15px] font-semibold">{children}</h2>
+      <h2 className="text-[15px] font-semibold">
+        {children}
+        {count ? <span className="ml-1.5 font-normal tabular-nums text-ink-3">{count}</span> : null}
+      </h2>
       {right}
     </div>
   );
