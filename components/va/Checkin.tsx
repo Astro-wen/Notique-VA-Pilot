@@ -4,12 +4,16 @@ import { Check, MessagesSquare, Send } from "lucide-react";
 import { rpc } from "@/lib/client/api";
 import { CHANNEL_LABEL, dateTime, phoneText, taskNo } from "@/lib/client/format";
 import type { CheckinItem, CheckinResult } from "@/lib/types";
+import { AnswerRow, useAnswered } from "../InPlace";
 import { useSession } from "../Session";
-import { Badge, Button, Card, Empty, ErrorNote, Fold, Select, Spinner, Textarea, cx, useLoad, useToast } from "../ui";
+import { useGrow } from "../TaskThread";
+import { Badge, Button, Card, Empty, ErrorNote, Fold, PageHeader, SectionTitle, Select, Spinner, Textarea, cx, useLoad, useToast } from "../ui";
 import type { VaNav } from "./Console";
 import { CopyButton, Swap, heading, rowHSmall, useFlash } from "./ticketBits";
 
-const KINDS: CheckinItem["kind"][] = ["waiting", "suggested", "unreviewed", "question"];
+const GROUPS: CheckinItem["kind"][][] = [["waiting", "confirm"], ["suggested"], ["unreviewed"], ["question"]];
+/** How many rows of a group show before the rest is asked for. */
+const FIRST = 5;
 const keyOf = (item: CheckinItem) => `${item.kind}-${item.id}`;
 const ended = (text: string) => (/[.?!]$/.test(text.trim()) ? text.trim() : `${text.trim()}.`);
 
@@ -23,12 +27,13 @@ function compose(item: CheckinItem, userFirst: string, mine: string): string {
   if (item.kind === "waiting") {
     // The question itself goes in the message, so a reply from the phone is enough. A very long one stays in Notique.
     const asked = item.question?.trim();
-    if (asked && asked.length <= 400) return `${hello} I have one question about ${client} so I can keep going. ${ended(asked)}`;
-    return `${hello} I need your answer to keep going for ${client}: ${ended(item.title)} My question is in Notique.`;
+    if (asked && asked.length <= 400) return `${hello} A question about ${client}: ${ended(asked)}`;
+    return `${hello} I need your answer on ${client}: ${ended(item.title)}`;
   }
-  if (item.kind === "suggested") return `${hello} Want me to do this for ${client}? ${ended(item.title)} Reply yes and I will start.`;
-  if (item.kind === "unreviewed") return `${hello} I delivered this for ${client}: ${ended(item.title)} Did it work for you, or should I change something?`;
-  return `${hello} This is still open with ${client}: ${ended(item.title)} Have you asked yet, or should I draft the message for you?`;
+  if (item.kind === "suggested") return `${hello} Should I do this for ${client}? ${ended(item.title)}`;
+  if (item.kind === "unreviewed") return `${hello} Did this work for ${client}? ${ended(item.title)}`;
+  if (item.kind === "confirm") return `${hello} Is this right about ${client}? ${ended(item.title)}`;
+  return `${hello} Have you asked ${client} yet? ${ended(item.title)}`;
 }
 
 /* The message being written survives a look at a ticket and back. It is kept per user, for the day. */
@@ -68,6 +73,7 @@ export function Checkin({ nav }: { nav: VaNav }) {
   const [sent, setSent] = useState<string | null>(null);
   const [copyFailed, setCopyFailed] = useState(false);
   const [leaving, setLeaving] = useState<string[]>([]);
+  const [whole, setWhole] = useState<string[]>([]);
   const [flashed, flash] = useFlash();
   const area = useRef<HTMLDivElement>(null);
   const tz = nav.agent.timezone;
@@ -76,13 +82,18 @@ export function Checkin({ nav }: { nav: VaNav }) {
   const current = useRef(nav.agent.id);
   current.current = nav.agent.id;
 
-  const items = data?.items ?? [];
-  const picked = items.find((it) => keyOf(it) === ask) ?? items.find((it) => !leaving.includes(keyOf(it))) ?? null;
+  // Groups in the order they stand on the page, so the message starts with the first row.
+  const items = GROUPS.flatMap((kinds) => (data?.items ?? []).filter((it) => kinds.includes(it.kind)));
+  const answered = useAnswered(items);
+  const live = answered.open.filter((it) => !leaving.includes(keyOf(it)));
+  const picked = live.find((it) => keyOf(it) === ask) ?? live[0] ?? null;
   const pickedKey = picked ? keyOf(picked) : null;
   // Until the VA edits it, the message follows the item it asks about.
   const message = touched ? typed : picked ? compose(picked, first, mine) : "";
 
-  // A new user starts clean, or with what was being written for them earlier today.
+  useGrow(area, data ? message : "", 420);
+
+  // A new User starts clean, or with what was being written for them earlier today.
   useEffect(() => {
     const kept = readDraft(nav.agent.id);
     setTouched(!!kept);
@@ -94,9 +105,13 @@ export function Checkin({ nav }: { nav: VaNav }) {
     setLeaving([]);
   }, [nav.agent.id]);
 
-  if (error && !data) return <ErrorNote message={error} onRetry={() => reload()} />;
-  if (loading && !data) return <Spinner />;
-  if (!data) return null;
+  if (!data)
+    return (
+      <div className="mx-auto max-w-6xl">
+        <PageHeader title="Daily check-in" />
+        {error ? <ErrorNote className="mt-4" message={error} onRetry={() => reload()} /> : loading ? <Spinner /> : null}
+      </div>
+    );
 
   function edit(next: string) {
     setTouched(true);
@@ -161,7 +176,7 @@ export function Checkin({ nav }: { nav: VaNav }) {
     } catch (err) {
       // Nothing went out. The words stay in the box, ready to copy.
       const known = (err as { status?: number }).status === 502;
-      setFail({ at: "send", message: known ? `The ${via === "sms" ? "text" : "email"} to ${to} did not go out. Your message is still here. Copy it, send it to ${first} yourself, then log it below.` : (err as Error).message });
+      setFail({ at: "send", message: known ? `The ${via === "sms" ? "text" : "email"} did not go out. Send it yourself, then log it.` : (err as Error).message });
     } finally {
       setBusy(null);
     }
@@ -171,22 +186,23 @@ export function Checkin({ nav }: { nav: VaNav }) {
     const key = keyOf(item);
     setBusy(key + fn);
     setFail(null);
+    const left = fn === "dismissTask";
+    if (left) answered.hold(item);
     try {
       await rpc(fn, { task_id: item.task_id, requested_via: channel });
-      setLeaving((keys) => [...keys, key]);
+      if (!left) setLeaving((keys) => [...keys, key]);
       nav.refreshCounts();
       if (fn === "assignTask") toast("Ticket opened.", { action: { label: "Open it", run: () => nav.go("project", { id: item.project_id, tab: "tickets", from: "checkin", task: item.task_id ?? undefined }) } });
-      else
-        toast(`Left with ${first}.`, {
-          action: {
-            label: "Undo",
-            run: () =>
-              void rpc("dismissTask", { task_id: item.task_id, undo: true })
-                .then(() => reload(true))
-                .catch(() => {}),
-          },
+      else {
+        answered.settle(item.id, `Left with ${first}.`, async () => {
+          await rpc("dismissTask", { task_id: item.task_id, undo: true });
+          await reload(true);
+          nav.refreshCounts();
         });
+        void reload(true);
+      }
     } catch (err) {
+      if (left) answered.release(item.id);
       setFail({ at: key, message: (err as Error).message });
       if ((err as { status?: number }).status === 409) void reload(true);
     } finally {
@@ -198,22 +214,17 @@ export function Checkin({ nav }: { nav: VaNav }) {
     void Promise.resolve(reload(true)).then(() => setLeaving((keys) => keys.filter((k) => k !== key)));
   };
 
-  const titles: Record<CheckinItem["kind"], string> = {
-    waiting: `Needs ${first}'s answer`,
-    suggested: `Follow-ups ${first} has not decided on`,
-    unreviewed: "Delivered, no feedback yet",
-    question: `${first} still has to ask the client`,
-  };
+  const titles = [`Needs ${first}'s answer`, `Waiting for ${first} to decide`, "Delivered, no answer yet", `${first} still has to ask the client`];
   const canSend = data.reach.email || data.reach.sms;
 
   const history = data.history.length ? (
     <div>
-      <h2 className={heading}>Recent check-ins</h2>
+      <h3 className={heading}>Recent check-ins</h3>
       <ul className="mt-2 space-y-1.5 text-[13px] tabular-nums text-ink-2">
         {data.history.map((h) => (
           <li key={h.at} className="flex justify-between gap-3">
             <span>
-              {dateTime(h.at, tz)}, {h.by.split(" ")[0]}, by {(CHANNEL_LABEL[h.channel] ?? h.channel).toLowerCase()}
+              {dateTime(h.at, tz)}, {h.by.split(" ")[0]}, by {h.channel === "call" ? "phone" : (CHANNEL_LABEL[h.channel] ?? h.channel).toLowerCase()}
             </span>
             <span className="text-ink-3">{h.count} open</span>
           </li>
@@ -224,12 +235,9 @@ export function Checkin({ nav }: { nav: VaNav }) {
 
   return (
     <div className="mx-auto max-w-6xl">
-      <div className="flex flex-wrap items-center gap-2">
-        <h1 className="text-xl font-semibold">Daily check-in</h1>
-        {data.doneToday ? <Badge tone="ok">Done today</Badge> : items.length ? <Badge tone="warn">Not done today</Badge> : null}
-      </div>
+      <PageHeader title="Daily check-in" right={data.doneToday ? <Badge tone="ok">Done today</Badge> : items.length ? <Badge tone="warn">Not done today</Badge> : null} />
 
-      {items.length === 0 ? (
+      {answered.list.length === 0 ? (
         <>
           <Card className="mt-4">
             <Empty icon={<MessagesSquare className="h-5 w-5" />} title={`Nothing is waiting on ${first}`} />
@@ -239,70 +247,79 @@ export function Checkin({ nav }: { nav: VaNav }) {
       ) : (
         <div className="mt-4 grid grid-cols-1 items-start gap-4 lg:grid-cols-[minmax(0,1fr)_380px]">
           <div className="space-y-5">
-            {KINDS.map((kind) => {
-              const rows = items.filter((it) => it.kind === kind);
+            {GROUPS.map((kinds, at) => {
+              const rows = answered.list.filter((it) => kinds.includes(it.kind));
               if (rows.length === 0) return null;
+              const id = kinds[0];
+              // The row the message is about is never behind "Show more".
+              const all = whole.includes(id) || rows.length <= FIRST || rows.findIndex((it) => keyOf(it) === pickedKey) >= FIRST;
               return (
-                <section key={kind}>
-                  <h2 className={cx(heading, "mb-1.5")}>
-                    {titles[kind]}
-                    <span className="ml-1.5 font-normal tabular-nums text-ink-3">{rows.length}</span>
-                  </h2>
+                <section key={id}>
+                  <SectionTitle className="mb-1.5" count={live.filter((it) => kinds.includes(it.kind)).length}>
+                    {titles[at]}
+                  </SectionTitle>
                   <Card className="divide-y divide-line overflow-hidden">
-                    {rows.map((item) => {
+                    {(all ? rows : rows.slice(0, FIRST)).map((item) => {
                       const key = keyOf(item);
                       const inMessage = key === pickedKey;
                       return (
-                        <Fold key={key} open={!leaving.includes(key)} onGone={() => gone(key)}>
-                          <div className={cx("px-4 py-3", inMessage && "bg-accent-soft")}>
-                            <div className="flex flex-wrap items-start gap-x-4 gap-y-2">
-                              <div className="min-w-0 flex-1 basis-64">
-                                <p className="text-sm font-medium">{item.title}</p>
-                                <p className="mt-0.5 flex flex-wrap items-center gap-x-2 text-[13px] tabular-nums text-ink-3">
-                                  <button className="text-accent hover:underline" onClick={() => nav.go("project", { id: item.project_id, tab: item.kind === "question" ? "profile" : "tickets", from: "checkin", task: item.kind === "question" || item.kind === "suggested" ? undefined : item.task_id ?? undefined })}>
-                                    {item.project_name}
-                                  </button>
-                                  {item.task_number ? <span className="font-mono text-xs">{taskNo(item.task_number)}</span> : null}
-                                  <span>{item.days >= 2 ? `${item.days} days` : item.days === 1 ? "Since yesterday" : "Today"}</span>
-                                </p>
-                              </div>
-                              <div className="flex flex-wrap items-center gap-2">
-                                {item.kind === "suggested" ? (
-                                  <>
-                                    <Button size="sm" busy={busy === key + "dismissTask"} disabled={busy === key + "assignTask"} onClick={() => act(item, "dismissTask")}>
-                                      {first} will do it
-                                    </Button>
-                                    <Button size="sm" busy={busy === key + "assignTask"} disabled={busy === key + "dismissTask"} onClick={() => act(item, "assignTask")}>
-                                      {first} wants me to do it
-                                    </Button>
-                                  </>
-                                ) : item.task_id ? (
-                                  <Button size="sm" onClick={() => nav.go("project", { id: item.project_id, tab: "tickets", from: "checkin", task: item.task_id ?? undefined })}>
-                                    Open ticket
-                                  </Button>
+                        <AnswerRow key={key} answered={answered} row={item} receiptClassName="px-4">
+                          {() => (
+                            <Fold open={!leaving.includes(key)} onGone={() => gone(key)}>
+                              <div className={cx("px-4 py-3", inMessage && "bg-accent-soft")}>
+                                <div className="flex flex-wrap items-start gap-x-4 gap-y-2">
+                                  <div className="min-w-0 flex-1 basis-64">
+                                    <p className="text-sm font-medium">{item.title}</p>
+                                    <p className="mt-0.5 flex flex-wrap items-center gap-x-3 text-[13px] tabular-nums text-ink-3">
+                                      <button className="btn hover:text-ink hover:underline" onClick={() => nav.go("project", { id: item.project_id, tab: item.task_id ? "tickets" : "profile", from: "checkin", task: item.task_id ?? undefined })}>
+                                        {item.project_name}
+                                      </button>
+                                      {item.task_number ? <span className="font-mono text-xs">{taskNo(item.task_number)}</span> : null}
+                                      <span>{item.days >= 2 ? `${item.days} days` : item.days === 1 ? "Since yesterday" : "Today"}</span>
+                                      {inMessage ? (
+                                        <span className="inline-flex items-center gap-1 font-medium text-[#2f55cc]">
+                                          <Check className="h-3.5 w-3.5" aria-hidden /> In your message
+                                        </span>
+                                      ) : (
+                                        <button className="btn text-accent hover:underline" onClick={() => askAbout(item)}>
+                                          Ask about this
+                                        </button>
+                                      )}
+                                    </p>
+                                  </div>
+                                  <div className="flex flex-wrap items-center gap-2">
+                                    {item.kind === "suggested" ? (
+                                      <>
+                                        <Button size="sm" busy={busy === key + "dismissTask"} disabled={busy === key + "assignTask"} onClick={() => act(item, "dismissTask")}>
+                                          {first} will do it
+                                        </Button>
+                                        <Button size="sm" busy={busy === key + "assignTask"} disabled={busy === key + "dismissTask"} onClick={() => act(item, "assignTask")}>
+                                          {first} wants me to do it
+                                        </Button>
+                                      </>
+                                    ) : item.task_id ? (
+                                      <Button size="sm" onClick={() => nav.go("project", { id: item.project_id, tab: "tickets", from: "checkin", task: item.task_id ?? undefined })}>
+                                        Open ticket
+                                      </Button>
+                                    ) : null}
+                                  </div>
+                                </div>
+                                {fail?.at === key ? (
+                                  <p role="alert" className="mt-1.5 text-[13px] text-bad">
+                                    {fail.message}
+                                  </p>
                                 ) : null}
                               </div>
-                            </div>
-                            <div className="mt-1.5 text-[13px]">
-                              {inMessage ? (
-                                <span className="inline-flex items-center gap-1 font-medium text-[#2f55cc]">
-                                  <Check className="h-3.5 w-3.5" aria-hidden /> In your message
-                                </span>
-                              ) : (
-                                <button className="text-accent hover:underline" onClick={() => askAbout(item)}>
-                                  Ask about this
-                                </button>
-                              )}
-                            </div>
-                            {fail?.at === key ? (
-                              <p role="alert" className="mt-1.5 text-[13px] text-bad">
-                                {fail.message}
-                              </p>
-                            ) : null}
-                          </div>
-                        </Fold>
+                            </Fold>
+                            )}
+                        </AnswerRow>
                       );
                     })}
+                    {all ? null : (
+                      <button className="btn w-full px-4 py-2.5 text-left text-[13px] font-medium text-ink-2 hover:bg-[#fafafa] pointer-coarse:min-h-11" onClick={() => setWhole((ids) => [...ids, id])}>
+                        Show {rows.length - FIRST} more
+                      </button>
+                    )}
                   </Card>
                 </section>
               );
@@ -311,13 +328,13 @@ export function Checkin({ nav }: { nav: VaNav }) {
 
           <Card data-tour="checkin" className="space-y-4 p-4 lg:sticky lg:top-[4.5rem]">
             <div ref={area}>
-              <h2 className={heading}>Message to {first}</h2>
-              <Textarea className="mt-2" rows={6} aria-label={`Message to ${first}`} value={message} onChange={(e) => edit(e.target.value)} />
+              <SectionTitle>Message to {first}</SectionTitle>
+              <Textarea className="mt-2" rows={4} aria-label={`Message to ${first}`} value={message} onChange={(e) => edit(e.target.value)} />
               {undo ? (
                 <p className="mt-1 text-xs text-ink-3" aria-live="polite">
-                  Your wording was replaced.{" "}
+                  Your text was replaced.{" "}
                   <button className="font-medium text-accent hover:underline" onClick={bringBack}>
-                    Bring it back
+                    Restore my text
                   </button>
                 </p>
               ) : null}
@@ -348,17 +365,30 @@ export function Checkin({ nav }: { nav: VaNav }) {
             ) : null}
 
             <div className={cx(canSend && "border-t border-line pt-4")}>
-              {canSend ? <p className="mb-2 text-[13px] text-ink-2">Or send it yourself, then log it.</p> : <p className="mb-2 text-[13px] text-ink-2">Send it to {first} from your own phone or email, then log it.</p>}
-              <CopyButton
-                label="Copy message"
-                disabled={!message.trim()}
-                text={() => message}
-                onResult={(ok) => {
-                  setCopyFailed(!ok);
-                  // The browser would not copy: the words are selected, ready for the keyboard.
-                  if (!ok) area.current?.querySelector("textarea")?.select();
-                }}
-              />
+              <p className="mb-2 text-[13px] text-ink-2">Send it yourself, then log it.</p>
+              <div className="flex flex-wrap items-center gap-x-3 gap-y-1.5">
+                <CopyButton
+                  label="Copy message"
+                  disabled={!message.trim()}
+                  text={() => message}
+                  onResult={(ok) => {
+                    setCopyFailed(!ok);
+                    // The browser would not copy: the words are selected, ready for the keyboard.
+                    if (!ok) area.current?.querySelector("textarea")?.select();
+                  }}
+                />
+                {/* What the send buttons above already name is not repeated. */}
+                {data.reach.smsTo && !data.reach.sms ? (
+                  <a className="text-[13px] tabular-nums text-accent hover:underline" href={`tel:${data.reach.smsTo}`}>
+                    {phoneText(data.reach.smsTo)}
+                  </a>
+                ) : null}
+                {data.reach.emailTo && !data.reach.email ? (
+                  <a className="min-w-0 break-all text-[13px] text-accent hover:underline" href={`mailto:${data.reach.emailTo}`}>
+                    {data.reach.emailTo}
+                  </a>
+                ) : null}
+              </div>
               {copyFailed ? (
                 <p role="alert" className="mt-1.5 text-xs text-bad">
                   The message is selected. Copy it with your keyboard.
