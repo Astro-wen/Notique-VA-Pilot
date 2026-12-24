@@ -34,7 +34,7 @@ export function TaskFormDialog({ open, onClose, projectId, task, onSaved, projec
     // With one client there is nothing to choose.
     setPid(projectId || (projects?.length === 1 ? projects[0].id : ""));
     setTitle(task?.title ?? "");
-    setDescription(correctionForUser(task?.description ?? ""));
+    setDescription(correctionForUser(task?.description ?? "", me?.profile.name));
     setNeeded(was);
     setDated(!!was);
     setByHand(false);
@@ -244,6 +244,7 @@ function wasTaken(task: Task): boolean {
  */
 export function TaskCard({ taskId, row, vaName, tz, preview, startEditing, onClose, onChanged, onSettled }: { taskId: string | null; row?: Task | null; vaName: string; tz: string; preview?: boolean; startEditing?: boolean; onClose: () => void; onChanged: () => void; onSettled?: (id: string, text: string, undo?: () => Promise<unknown>) => void }) {
   const toast = useToast();
+  const { me } = useSession();
   const { data: loaded, error, loading, reload } = useLoad(() => (taskId ? rpc<TaskDetail>("getTask", { task_id: taskId }) : Promise.resolve(null)), [taskId], { refreshMs: taskId ? 15000 : undefined });
   const [edit, setEdit] = useState(false);
   useEffect(() => {
@@ -351,7 +352,7 @@ export function TaskCard({ taskId, row, vaName, tz, preview, startEditing, onClo
 
   const request = task?.description.trim() ? (
     <p className="whitespace-pre-wrap break-words text-sm text-ink-2 [overflow-wrap:anywhere]">
-      <Linked text={preview ? task.description : correctionForUser(task.description)} />
+      <Linked text={preview ? task.description : correctionForUser(task.description, me?.profile.name)} />
     </p>
   ) : null;
 
@@ -362,8 +363,8 @@ export function TaskCard({ taskId, row, vaName, tz, preview, startEditing, onClo
       <ul className="mt-1 list-disc space-y-1 pl-4 text-sm text-ink marker:text-ink-3">
         {task.changed_since.map((c) => (
           <li key={`${c.at}${c.statement}`} className="[overflow-wrap:anywhere]">
-            {c.statement}
-            {c.checked === false ? <span className="ml-1.5 whitespace-nowrap text-[13px] text-ink-3">Not checked yet</span> : null}
+            {c.statement}{" "}
+            {c.checked ? null : <span className="ml-1 whitespace-nowrap text-[13px] text-ink-3">Not checked yet</span>}
           </li>
         ))}
       </ul>

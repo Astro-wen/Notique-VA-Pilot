@@ -261,8 +261,14 @@ const CORRECTIONS: [ticket: RegExp, user: string][] = [
   [/^[^\s:]{1,60} changed the day from /, "You changed the day from "],
 ];
 
-/** The same text for the User who made the correction: "You corrected this: Dana's budget is $950,000." */
-export function correctionForUser(text: string): string {
+/** A day set where there was none. The User and the assistant can both do that, so only the name says who did. */
+const DAY_SET = / set the day to /;
+const YOU_SET = "You set the day to ";
+
+/** The same text for the User who made the correction: "You corrected this: Dana's budget is $950,000." `me` is the User's name. */
+export function correctionForUser(text: string, me?: string | null): string {
+  const mine = me ? `${me.split(" ")[0]} set the day to ` : null;
+  if (mine && text.startsWith(mine)) return YOU_SET + text.slice(mine.length);
   for (const [ticket, user] of CORRECTIONS) if (ticket.test(text)) return text.replace(ticket, () => user);
   return text;
 }
@@ -273,6 +279,8 @@ export function correctionForTicket(text: string, was: string): string {
     const start = ticket.exec(was)?.[0];
     if (start && text.startsWith(user)) return start + text.slice(user.length);
   }
+  const by = was.split(DAY_SET)[0];
+  if (/^[^\s:]{1,60}$/.test(by) && by !== was && text.startsWith(YOU_SET)) return `${by} set the day to ${text.slice(YOU_SET.length)}`;
   return text;
 }
 
