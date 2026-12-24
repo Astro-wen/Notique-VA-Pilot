@@ -2,9 +2,10 @@
 import { useEffect, useState } from "react";
 import Link from "next/link";
 import { useRouter } from "next/navigation";
-import { rpc, supabase } from "@/lib/client/api";
-import { useSession } from "@/components/Session";
-import { Button, Card, ErrorNote, Field, Input, Logo, Spinner } from "@/components/ui";
+import { rpc, supabase, ApiError } from "@/lib/client/api";
+import { neverArrived, OFFLINE, useSession } from "@/components/Session";
+import { PasswordInput } from "@/components/PasswordInput";
+import { Button, Card, composing, ErrorNote, Field, Input, Logo } from "@/components/ui";
 
 export default function SetupPage() {
   const router = useRouter();
@@ -15,68 +16,75 @@ export default function SetupPage() {
   const [password, setPassword] = useState("");
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
+  const [checks, setChecks] = useState(0);
 
   useEffect(() => {
+    let stale = false;
     rpc<{ needsSetup: boolean; problem: string | null }>("setupStatus")
-      .then(setState)
-      .catch((err) => setState({ needsSetup: false, problem: (err as Error).message }));
-  }, []);
+      .then((s) => !stale && setState(s))
+      .catch((err) => !stale && setState({ needsSetup: false, problem: (err as Error).message }));
+    return () => {
+      stale = true;
+    };
+  }, [checks]);
 
   async function submit(e: React.FormEvent) {
     e.preventDefault();
+    if (busy) return;
     setBusy(true);
     setError(null);
     try {
       await rpc("setupAdmin", { name, email, password, timezone: Intl.DateTimeFormat().resolvedOptions().timeZone });
       const res = await supabase().auth.signInWithPassword({ email: email.trim(), password });
-      if (res.error) throw new Error(res.error.message);
+      if (res.error) throw new Error(neverArrived(res.error) ? OFFLINE : "The account was created. Sign in with it to continue.");
       await refresh();
       router.replace("/admin");
     } catch (err) {
-      setError((err as Error).message);
+      setError(err instanceof ApiError && err.status === 0 ? OFFLINE : (err as Error).message);
       setBusy(false);
     }
   }
 
   return (
-    <main className="flex min-h-screen items-center justify-center px-4 py-10">
-      <div className="w-full max-w-sm">
-        <Logo className="mb-6 text-lg" />
-        <Card className="p-6">
-          <h1 className="text-lg font-semibold">Set up this workspace</h1>
-          {!state ? (
-            <Spinner />
-          ) : state.problem ? (
-            <ErrorNote className="mt-4" message={state.problem} />
-          ) : !state.needsSetup ? (
-            <div className="mt-3 text-[13px] text-ink-2">
-              Setup is already complete.{" "}
-              <Link href="/login" className="font-medium text-accent underline">
-                Sign in
-              </Link>
-            </div>
-          ) : (
-            <>
-              <p className="mt-1 text-[13px] text-ink-3">Create the first admin account. You will add VAs and users on the next screen.</p>
-              <form onSubmit={submit} className="mt-5 space-y-4">
-                <Field label="Your name">
-                  <Input required value={name} onChange={(e) => setName(e.target.value)} autoComplete="name" />
-                </Field>
-                <Field label="Email">
-                  <Input type="email" required value={email} onChange={(e) => setEmail(e.target.value)} autoComplete="username" />
-                </Field>
-                <Field label="Password" hint="At least 8 characters.">
-                  <Input type="password" required minLength={8} value={password} onChange={(e) => setPassword(e.target.value)} autoComplete="new-password" />
-                </Field>
-                {error ? <ErrorNote message={error} /> : null}
-                <Button type="submit" variant="primary" size="lg" className="w-full" busy={busy}>
-                  Create admin account
-                </Button>
-              </form>
-            </>
-          )}
-        </Card>
-      </div>
+    <main className="mx-auto min-h-screen w-full max-w-sm px-4 pb-10 pt-[14vh]">
+      <Logo className="mb-6 text-lg" />
+      <Card className="p-5 sm:p-6">
+        <h1 className="text-lg font-semibold">Create the first admin</h1>
+        {!state ? (
+          <div className="mt-4 h-11" aria-busy="true" />
+        ) : state.problem ? (
+          <ErrorNote className="mt-4" message={state.problem} onRetry={() => setChecks((n) => n + 1)} />
+        ) : !state.needsSetup ? (
+          <p className="mt-2 text-sm text-ink-2">
+            This is already done.{" "}
+            <Link href="/login" className="font-medium text-accent underline">
+              Sign in
+            </Link>
+          </p>
+        ) : (
+          <form
+            onSubmit={submit}
+            onKeyDown={(e) => {
+              if (e.key === "Enter" && composing(e)) e.preventDefault();
+            }}
+            className="mt-4 space-y-4"
+          >
+            <Field label="Your name">
+              <Input required value={name} onChange={(e) => setName(e.target.value)} autoComplete="name" />
+            </Field>
+            <Field label="Email">
+              <Input type="email" inputMode="email" autoCapitalize="none" autoCorrect="off" spellCheck={false} required value={email} onChange={(e) => setEmail(e.target.value)} autoComplete="username" />
+            </Field>
+            <Field label="Password" hint="At least 8 characters.">
+              <PasswordInput required minLength={8} value={password} onChange={(e) => setPassword(e.target.value)} autoComplete="new-password" />
+            </Field>
+            {error ? <ErrorNote message={error} /> : null}
+            <Button type="submit" variant="primary" size="lg" className="w-full" busy={busy}>
+              Create admin account
+            </Button>
+          </form>
+        )}
+      </Card>
     </main>
   );
 }
