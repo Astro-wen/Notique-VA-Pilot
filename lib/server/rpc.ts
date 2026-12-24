@@ -29,7 +29,7 @@ import { citesUser } from "./mail/clean";
 import { clockTime } from "./mail/dates";
 import { mailHandlers } from "./mail/handlers";
 import { doubtLine, doubtsOn, keepLine } from "./doubt";
-import { changedSince, type ChangeNote } from "./changes";
+import { changedSince, type ChangeNote, type ChangeTask } from "./changes";
 import { NEEDED_BY, daysSet, daysSetAt, ticketDay, type TicketDay } from "./needed";
 import { afterLine, changeLine, corrected as correctedNote, correctionIn, cutTitle, cutWords, dayChanged, dayRemoved, daySet, isDayLine, lineWithoutDay, sameWork, withCorrection, withoutCorrection, type Changed } from "./work";
 import { byVerify, checkBy, datedWork, dayOf, dueCounts, earlyWork, localDay, worklistHandlers, type TicketNote } from "./worklist";
@@ -360,14 +360,47 @@ async function userCorrections(factIds: string[]): Promise<Map<string, Correctio
   return found;
 }
 
-/** What changed for the client of a ticket while it was open, from the conversations that have been read. */
-async function changesFor(task: Task, client: string): Promise<ChangedSince[]> {
-  const events = q(await db().from("events").select("id,status").eq("project_id", task.project_id).in("status", ["submitted", "ready", "in_review"])) as { id: string; status: string }[];
-  if (events.length === 0) return [];
-  const checked = new Map(events.map((e) => [e.id, e.status === "submitted"]));
-  const notes = (q(await db().from("facts").select("id,event_id,section,tag,subject,statement,verdict,change_type,changed_from,supersedes_id,resolved_at,created_at").eq("project_id", task.project_id).order("created_at", { ascending: false }).limit(1000)) as (Omit<ChangeNote, "checked"> & { event_id: string })[]).flatMap((n) => (checked.has(n.event_id) ? [{ ...n, checked: checked.get(n.event_id) === true }] : []));
-  const user = (await nameMap([task.agent_id]))[task.agent_id] ?? "";
-  return changedSince(task, notes, await userCorrections(notes.map((n) => n.id)), [client, user]);
+/**
+ * What changed for the client of each ticket while it was open, by ticket, from the conversations that have been read.
+ * The lists count what the ticket shows, so both come from here. Only notes that replaced another one or that the User
+ * corrected can be a change, and only those are read.
+ */
+async function changesOn(tasks: ChangeTask[]): Promise<Map<string, ChangedSince[]>> {
+  if (tasks.length === 0) return new Map();
+  const [projectIds, agentIds] = [Array.from(new Set(tasks.map((t) => t.project_id))), Array.from(new Set(tasks.map((t) => t.agent_id)))];
+  type Row = Omit<ChangeNote, "checked"> & { project_id: string; event_id: string };
+  const read = () => db().from("facts").select("id,project_id,event_id,section,tag,subject,statement,verdict,change_type,changed_from,supersedes_id,resolved_at,created_at");
+  // The ids travel in the address of the request, so a long list is read in parts.
+  const parts = (ids: string[]) => Array.from({ length: Math.ceil(ids.length / 100) }, (_, i) => ids.slice(i * 100, i * 100 + 100));
+  const [names, clients, corrected, replacing] = await Promise.all([
+    nameMap(agentIds),
+    Promise.all(parts(projectIds).map(async (ids) => q(await db().from("projects").select("id,client_name").in("id", ids)) as { id: string; client_name: string }[])),
+    // A note is corrected by its User only.
+    db().from("audit_log").select("object_id").in("actor_id", agentIds).in("action", ["fact.correct", "fact.answer"]).order("at", { ascending: false }).limit(1000),
+    Promise.all(parts(projectIds).map(async (ids) => q(await read().in("project_id", ids).not("supersedes_id", "is", null).order("created_at", { ascending: false }).limit(1000)) as unknown as Row[])),
+  ]);
+  const fixed = Array.from(new Set((q(corrected) as { object_id: string }[]).map((r) => r.object_id)));
+  const known = new Map(replacing.flat().map((n) => [n.id, n]));
+  const missing = Array.from(new Set([...fixed, ...[...known.values()].map((n) => n.supersedes_id as string)])).filter((id) => !known.has(id));
+  for (const rows of await Promise.all(parts(missing).map(async (ids) => q(await read().in("id", ids)) as unknown as Row[]))) for (const n of rows) known.set(n.id, n);
+  const eventIds = Array.from(new Set([...known.values()].map((n) => n.event_id)));
+  const [corrections, events] = await Promise.all([
+    userCorrections(fixed.filter((id) => known.has(id))),
+    Promise.all(parts(eventIds).map(async (ids) => q(await db().from("events").select("id,status").in("id", ids).in("status", ["submitted", "ready", "in_review"])) as { id: string; status: string }[])),
+  ]);
+  const status = new Map(events.flat().map((e) => [e.id, e.status]));
+  const client = new Map(clients.flat().map((c) => [c.id, c.client_name]));
+  const notes = new Map<string, ChangeNote[]>();
+  for (const n of [...known.values()].sort((x, y) => Date.parse(y.created_at) - Date.parse(x.created_at) || x.id.localeCompare(y.id))) {
+    if (status.has(n.event_id)) notes.set(n.project_id, [...(notes.get(n.project_id) ?? []), { ...n, checked: status.get(n.event_id) === "submitted" }]);
+  }
+  return new Map(tasks.map((t) => [t.id, changedSince(t, notes.get(t.project_id) ?? [], corrections, [client.get(t.project_id) ?? "", names[t.agent_id] ?? ""])]));
+}
+
+/** Tickets with how many changes "Changed since ..." lists for each of them. For lists. */
+async function withChangedCount(tasks: Task[]): Promise<Task[]> {
+  const found = await changesOn(tasks.filter((t) => !["cancelled", "dismissed"].includes(t.status)));
+  return tasks.map((t) => ({ ...t, changed_count: found.get(t.id)?.length ?? 0 }));
 }
 
 /** The notes with what each of them said before its User corrected it, while the User's own wording is what it says now. */
@@ -1109,9 +1142,10 @@ async function projectList(agentId: string): Promise<ProjectListItem[]> {
   if (projects.length === 0) return [];
   const ids = projects.map((p) => p.id);
   const events = q(await db().from("events").select("id,project_id,status,source,occurred_at,due_at").in("project_id", ids)) as any[];
-  const tasks = q(await db().from("tasks").select("id,project_id,status,agent_feedback,title,description,eta,assigned_at,origin_fact_id").in("project_id", ids)) as any[];
+  const tasks = q(await db().from("tasks").select("id,project_id,agent_id,status,agent_feedback,title,description,eta,created_at,assigned_at,delivered_at,origin_fact_id").in("project_id", ids)) as any[];
   const promised = await ticketDays(tasks.filter((t) => ["received", "in_progress"].includes(t.status)));
   const doubts = await doubtsOn(tasks.filter((t) => ["received", "in_progress"].includes(t.status)).map((t) => t.id));
+  const changes = await changesOn(tasks.filter((t) => ["received", "in_progress"].includes(t.status)));
   const submittedIds = events.filter((e) => e.status === "submitted").map((e) => e.id);
   const toConfirm = submittedIds.length
     ? (q(await db().from("facts").select("project_id").in("event_id", submittedIds).eq("verdict", "insufficient").is("resolved_at", null)) as { project_id: string }[])
@@ -1131,7 +1165,7 @@ async function projectList(agentId: string): Promise<ProjectListItem[]> {
       in_progress: tasks.filter((t) => t.project_id === p.id && ["received", "in_progress"].includes(t.status)).length,
       with_assistant: tasks
         .filter((t) => t.project_id === p.id && ["received", "in_progress"].includes(t.status))
-        .map((t) => ({ id: t.id, title: t.title, eta: t.eta ?? null, status: t.status, sent_at: t.assigned_at ?? null, promised: promised.get(t.id)?.day ?? null, is_request: promised.get(t.id)?.request ?? false, description: String(t.description ?? "").split("\n")[0], maybe_dropped: doubts.get(t.id) ?? null })),
+        .map((t) => ({ id: t.id, title: t.title, eta: t.eta ?? null, status: t.status, sent_at: t.assigned_at ?? null, promised: promised.get(t.id)?.day ?? null, is_request: promised.get(t.id)?.request ?? false, description: String(t.description ?? "").split("\n")[0], maybe_dropped: doubts.get(t.id) ?? null, changed_count: changes.get(t.id)?.length ?? 0 })),
       // A failed email is left out: nobody uploaded it, and the VA still sees it in the queue.
       failed_events: ev.filter((e) => e.status === "failed" && e.source !== "email").length,
       to_confirm: toConfirm.filter((f) => f.project_id === p.id).length,
@@ -2078,7 +2112,8 @@ export const handlers: Record<string, Handler> = {
     const asUser = p.role === "agent" || args.as_agent === true;
     const detail = await buildProject(project, asUser, asUser);
     // Contacts and what a note said before a correction are read here and not in buildProject, which the public share page also uses.
-    return { ...detail, tasks: asUser ? detail.tasks : await withNewMessages(detail.tasks, p), facts: await withCorrectedFrom(detail.facts), contacts: await projectContacts(project.id) };
+    const tasks = await withChangedCount(detail.tasks);
+    return { ...detail, tasks: asUser ? tasks : await withNewMessages(tasks, p), facts: await withCorrectedFrom(detail.facts), contacts: await projectContacts(project.id) };
   },
 
   /* ---------- uploads and files ---------- */
@@ -2394,7 +2429,7 @@ export const handlers: Record<string, Handler> = {
       agent,
       events,
       processing,
-      ticketsDue: await withNewMessages(await decorateTasks(openTasks.slice(0, 12)), p),
+      ticketsDue: await withNewMessages(await withChangedCount(await decorateTasks(openTasks.slice(0, 12))), p),
       stats: {
         ...dueCounts(events, today, agent.timezone),
         verifiedThisWeek: verified.count ?? 0,
@@ -3086,7 +3121,7 @@ export const handlers: Record<string, Handler> = {
         draft = await loadDraft(task.id);
       }
     }
-    return { task: { ...(await decorateTasks([task]))[0], ...(isStaff(p) ? { new_message: asNew(fresh) } : {}), changed_since: await changesFor(task, project.client_name) }, project, messages, files: await decorateFiles(files), contextEvents: events, ...(draft !== undefined ? { draft } : {}) };
+    return { task: { ...(await decorateTasks([task]))[0], ...(isStaff(p) ? { new_message: asNew(fresh) } : {}), changed_since: (await changesOn([task])).get(task.id) ?? [] }, project, messages, files: await decorateFiles(files), contextEvents: events, ...(draft !== undefined ? { draft } : {}) };
   },
 
   /**
@@ -3341,7 +3376,7 @@ export const handlers: Record<string, Handler> = {
     const agentId = str(args.agent_id, "User");
     await assertAgentAccess(p, agentId);
     const rows = q(await db().from("tasks").select("*").eq("agent_id", agentId).neq("status", "dismissed").order("created_at", { ascending: false }).limit(200)) as Task[];
-    return withNewMessages(await decorateTasks(rows), p);
+    return withNewMessages(await withChangedCount(await decorateTasks(rows)), p);
   },
 
   async vaCounts(ctx, args) {
@@ -3620,5 +3655,5 @@ export const handlers: Record<string, Handler> = {
 
   ...contactHandlers(kit),
   ...mailHandlers(kit),
-  ...worklistHandlers(kit),
+  ...worklistHandlers(kit, changesOn),
 };

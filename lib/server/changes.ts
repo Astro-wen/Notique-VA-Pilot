@@ -8,6 +8,18 @@ import { addresses, samePlace, withoutCorrection } from "./work";
 /** The most that is sent with a ticket. */
 const MOST = 5;
 
+/** The ticket whose changes are looked for. */
+export interface ChangeTask {
+  id: string;
+  project_id: string;
+  agent_id: string;
+  title: string;
+  description: string;
+  status: string;
+  created_at: string;
+  delivered_at: string | null;
+}
+
 export interface ChangeNote {
   id: string;
   section: string;
@@ -167,7 +179,7 @@ const sameChange = (a: ChangeNote, b: ChangeNote) => plain(a.statement) === plai
  * before is what was said until then, where a note carries that. names are the people whose names say nothing about the work.
  */
 export function changedSince(
-  task: { created_at: string; status: string; delivered_at: string | null; title: string; description: string },
+  task: Omit<ChangeTask, "id" | "project_id" | "agent_id">,
   notes: ChangeNote[],
   fixes: Map<string, NoteFix>,
   names: string[] = [],

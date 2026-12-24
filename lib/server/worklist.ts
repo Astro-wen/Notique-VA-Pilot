@@ -5,6 +5,7 @@ import { clockTime, localParts, zonedInstant } from "./mail/dates";
 import { doubtsOn } from "./doubt";
 import { daysSet, ticketDay } from "./needed";
 import { logDetail } from "./log";
+import type { ChangeTask } from "./changes";
 import { asNew, newMessagesOn } from "./unread";
 import { db } from "./supabase";
 import { spanWords } from "@/lib/client/format";
@@ -59,6 +60,8 @@ export interface TicketIn {
   maybe_dropped?: string | null;
   /** What the User wrote on it that no VA has seen yet. A delivered ticket is given only when it has this. */
   new_message?: NewMessage | null;
+  /** How many changes the ticket lists. */
+  changed_count?: number;
 }
 
 export interface ConversationIn {
@@ -548,7 +551,7 @@ export function buildWorklist(input: WorklistInput, now: Date): Worklist {
     const user = users.get(t.agent_id);
     if (!user) continue;
     const placed = placeTicket(t, now, user.timezone, user.name.split(" ")[0] || "the User");
-    const row = { kind: "ticket" as const, ...whose(t.agent_id, t.project_id), title: t.title, maybe_dropped: t.maybe_dropped ?? null, new_message: t.new_message ?? null, open: { to: "ticket" as const, project_id: t.project_id, task_id: t.id } };
+    const row = { kind: "ticket" as const, ...whose(t.agent_id, t.project_id), title: t.title, maybe_dropped: t.maybe_dropped ?? null, new_message: t.new_message ?? null, changed_count: t.changed_count ?? 0, open: { to: "ticket" as const, project_id: t.project_id, task_id: t.id } };
     if (placed) add(placed, { key: `ticket:${t.id}`, ...row }, { number: t.number });
     if (t.new_message) add(placeMessage(t.new_message, now, user.timezone), { key: `message:${t.id}`, ...row }, { number: t.number });
   }
@@ -665,7 +668,7 @@ export async function datedWork(agentIds: string[]): Promise<Map<string, DatedWo
 
 type Res = { data: unknown; error: { message: string } | null };
 
-export function worklistHandlers(kit: ServerKit): Record<string, KitHandler> {
+export function worklistHandlers(kit: ServerKit, changesOn: (tasks: ChangeTask[]) => Promise<Map<string, unknown[]>>): Record<string, KitHandler> {
   function rows<T>(res: Res): T[] {
     if (res.error) {
       logDetail("worklist", res.error);
@@ -706,7 +709,7 @@ export function worklistHandlers(kit: ServerKit): Record<string, KitHandler> {
 
       const [clientRes, ticketRes, ticketActivityRes, conversationRes, conversationActivityRes, messageRes, noteRes, watchRes, senderRes, asked, checkedRes, dated, writtenRes] = await Promise.all([
         db().from("projects").select("id,agent_id,client_name,created_at,archived_at").in("agent_id", ids).order("created_at", { ascending: false }).limit(ROWS),
-        db().from("tasks").select("id,number,project_id,agent_id,title,status,eta,created_at,assigned_at,note:facts(section,tag,verdict,follow_up_date)").in("agent_id", ids).in("status", OPEN_TICKET).order("created_at", { ascending: true }).limit(ROWS),
+        db().from("tasks").select("id,number,project_id,agent_id,title,description,status,eta,created_at,assigned_at,delivered_at,note:facts(section,tag,verdict,follow_up_date)").in("agent_id", ids).in("status", OPEN_TICKET).order("created_at", { ascending: true }).limit(ROWS),
         db().from("tasks").select("project_id,created_at,assigned_at,delivered_at").in("agent_id", ids).or(`created_at.gte.${since},assigned_at.gte.${since},delivered_at.gte.${since}`).order("created_at", { ascending: false }).limit(ROWS),
         db().from("events").select("id,project_id,agent_id,title,status,due_at,created_at").in("agent_id", ids).in("status", UNFINISHED).order("due_at", { ascending: true }).limit(ROWS),
         db().from("events").select("project_id,occurred_at").in("agent_id", ids).gte("occurred_at", since).order("occurred_at", { ascending: false }).limit(ROWS),
@@ -732,23 +735,26 @@ export function worklistHandlers(kit: ServerKit): Record<string, KitHandler> {
         db().from("audit_log").select("object_id,at").eq("action", "checkin.sent").in("object_id", ids).order("at", { ascending: false }).limit(ROWS),
         datedWork(ids),
         // Tickets their User has written on, also delivered ones. Which messages are new is worked out below.
-        db().from("task_messages").select("task_id,tasks!inner(id,number,project_id,agent_id,title,status,eta,created_at,assigned_at)").in("tasks.agent_id", ids).in("tasks.status", [...OPEN_TICKET, "delivered"]).eq("sender_role", "agent").not("sender_id", "is", null).order("created_at", { ascending: false }).limit(ROWS),
+        db().from("task_messages").select("task_id,tasks!inner(id,number,project_id,agent_id,title,description,status,eta,created_at,assigned_at,delivered_at)").in("tasks.agent_id", ids).in("tasks.status", [...OPEN_TICKET, "delivered"]).eq("sender_role", "agent").not("sender_id", "is", null).order("created_at", { ascending: false }).limit(ROWS),
       ]);
 
       const clients = rows<ClientIn>(clientRes);
-      const ticketRows = rows<Omit<TicketIn, "promised" | "is_request"> & { note: TicketNote | TicketNote[] | null }>(ticketRes);
+      const ticketRows = rows<Omit<TicketIn, "promised" | "is_request"> & { description: string; delivered_at: string | null; note: TicketNote | TicketNote[] | null }>(ticketRes);
       const failed = (error: unknown) => {
         logDetail("worklist tickets", error);
         return new kit.RpcError("The list did not load. Try again.", 500);
       };
-      type Written = Omit<TicketIn, "promised">;
+      type Written = Omit<TicketIn, "promised"> & { description: string; delivered_at: string | null };
       const written = new Map(rows<{ task_id: string; tasks: Written | Written[] }>(writtenRes).map((m) => [m.task_id, Array.isArray(m.tasks) ? m.tasks[0] : m.tasks]));
       const [set, unread] = await Promise.all([daysSet(ticketRows.map((t) => t.id), failed), newMessagesOn([...written.keys()], p.id, failed)]);
+      // A delivered ticket is on the list only for a message the User wrote since.
+      const answered = [...written.values()].filter((t) => t.status === "delivered" && unread.has(t.id));
+      const changes = await changesOn([...ticketRows, ...answered]);
       const tickets = ticketRows.map(({ note, ...t }): TicketIn => {
         const { day, request } = ticketDay(Array.isArray(note) ? note[0] : note, set.get(t.id));
-        return { ...t, promised: day, is_request: request, new_message: asNew(unread.get(t.id)) };
+        return { ...t, promised: day, is_request: request, new_message: asNew(unread.get(t.id)), changed_count: changes.get(t.id)?.length ?? 0 };
       });
-      const delivered = [...written.values()].filter((t) => t.status === "delivered" && unread.has(t.id)).map((t): TicketIn => ({ ...t, promised: null, new_message: asNew(unread.get(t.id)) }));
+      const delivered = answered.map((t): TicketIn => ({ ...t, promised: null, new_message: asNew(unread.get(t.id)), changed_count: changes.get(t.id)?.length ?? 0 }));
       const doubts = await doubtsOn(tickets.map((t) => t.id));
       for (const t of tickets) t.maybe_dropped = doubts.get(t.id) ?? null;
       const zone = new Map(users.map((u) => [u.id, u.timezone]));

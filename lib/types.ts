@@ -274,6 +274,8 @@ export interface Task {
   new_message?: NewMessage | null;
   /** getTask only: what changed for the client since this was opened and before it was delivered, newest first, five at most. */
   changed_since?: ChangedSince[];
+  /** Lists (getProject, vaTasks, vaQueue): how many changes changed_since would hold. */
+  changed_count?: number;
 }
 
 /** A note of the client that replaced or corrected an older one. The ticket's own words are not changed by it. */
@@ -513,7 +515,7 @@ export interface ProjectListItem extends Project {
   /** Requests the VA is working on, not waiting on the user. */
   in_progress?: number;
   /** Requests the assistant has, for the list across clients on the home screen. */
-  with_assistant?: { id: string; title: string; eta: string | null; status: string; sent_at: string | null; /** The promised day, YYYY-MM-DD, which stands in for a missing eta. */ promised?: string | null; /** Something the user asked the assistant for, and not a promise to a client. */ is_request?: boolean; /** The line of its text that says what changed, or nothing. */ description?: string; /** The title of a later conversation after which this may no longer be needed. */ maybe_dropped?: string | null }[];
+  with_assistant?: { id: string; title: string; eta: string | null; status: string; sent_at: string | null; /** The promised day, YYYY-MM-DD, which stands in for a missing eta. */ promised?: string | null; /** Something the user asked the assistant for, and not a promise to a client. */ is_request?: boolean; /** The line of its text that says what changed, or nothing. */ description?: string; /** The title of a later conversation after which this may no longer be needed. */ maybe_dropped?: string | null; /** How many changes "Changed since ..." lists for it. */ changed_count?: number }[];
   /** Uploads that could not be read. */
   failed_events?: number;
   to_confirm?: number;
@@ -577,6 +579,8 @@ export interface WorkItem {
   open: WorkTarget;
   /** Tickets only: what the User wrote on it that no VA has seen yet. The rows of the group messages always have it. */
   new_message?: NewMessage | null;
+  /** Tickets only: how many changes "Changed since ..." lists for it. */
+  changed_count?: number;
   /** Tickets only: the title of a later conversation after which this may no longer be needed. */
   maybe_dropped?: string | null;
 }
