@@ -1,6 +1,7 @@
 "use client";
 import { useState } from "react";
 import { ApiError, rpc } from "@/lib/client/api";
+import { dayName } from "@/lib/client/format";
 import type { Fact } from "@/lib/types";
 import { FactRow } from "../DealFacts";
 import { AnswerRow, useAnswered } from "../InPlace";
@@ -34,13 +35,15 @@ export function ConfirmItems({ items, tz, lead, preview, onChanged }: { items: F
     fail(fact.id, null);
     answered.hold(fact);
     try {
-      await rpc("answerFact", { fact_id: fact.id, answer: kind, ...fixed });
+      const saved = await rpc<{ follow_up_date?: string | null }>("answerFact", { fact_id: fact.id, answer: kind, ...fixed });
+      // A note of a checked conversation cannot always take another day. She has to know when it did not.
+      const dayLost = !!fixed && saved.follow_up_date !== undefined && (saved.follow_up_date ?? null) !== fixed.follow_up_date;
       await onChanged();
       if (kind === "fix") {
         setFixing(null);
         fixes.drop(fact.id);
       }
-      answered.settle(fact.id, kind === "no" ? "Removed." : "Added.", async () => {
+      answered.settle(fact.id, kind === "no" ? "Removed." : dayLost ? `Added, but the day was not saved. ${fact.follow_up_date ? `It is still due ${dayName(fact.follow_up_date)}.` : "It has no due day."}` : "Added.", async () => {
         await rpc("answerFact", { fact_id: fact.id, answer: "undo" });
         await onChanged();
       });
