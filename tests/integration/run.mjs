@@ -638,6 +638,20 @@ async function main() {
         assert.equal(snap.autoTasks.length, 3);
         assert.ok(snap.autoTasks.some((t) => t.origin_event_id === reply.event?.id));
       });
+      // The lender writes "Please let the listing agent know", and the stand in answers as a careless model would:
+      // with a promise tagged as the user's own. Somebody else's words never open a request by themselves.
+      const asked = snap.tasks.filter((t) => t.origin_event_id === loan.event?.id);
+      const notes = await allRows(() => admin.from("facts").select("id,section,tag,evidence").eq("event_id", loan.event?.id ?? randomUUID()).order("id"));
+      check("the AI took the lender's ask for a promise of the user's", () => {
+        const promise = notes.filter((n) => n.section === "next_steps" && n.tag === "User");
+        assert.equal(promise.length, 1);
+        assert.deepEqual(promise[0].evidence.map((e) => e.speaker), [PRIYA]);
+        assert.ok(promise[0].evidence[0].quote.includes("Please let the listing agent know"));
+        assert.deepEqual(asked.map((t) => t.origin_fact_id), [promise[0].id]);
+      });
+      check("it waits as a suggestion and was not opened by the system", () => {
+        assert.deepEqual(asked.map((t) => [t.status, t.requested_via, t.assigned_at, t.created_by]), [["suggested", null, null, null]]);
+      });
     });
 
     await step(18, "Story day 5: only new mail is filed, and two look alike senders wait", async (check) => {
@@ -682,6 +696,12 @@ async function main() {
       });
       check("stand in requests equal email conversations", () => assert.deepEqual([snap.calls.length, snap.events.length], [10, 10]));
       check("five requests were opened by the system, one for each of the user's promises", () => assert.equal(snap.autoTasks.length, 5));
+      const origins = snap.autoTasks.map((t) => t.origin_fact_id);
+      const cited = await allRows(() => admin.from("facts").select("id,evidence").in("id", origins).order("id"));
+      check("every one of them cites a line the user wrote in sent mail", () => {
+        assert.equal(cited.length, 5);
+        for (const note of cited) assert.ok(note.evidence.some((e) => e.speaker === user.name), JSON.stringify(note.evidence.map((e) => e.speaker)));
+      });
     });
 
     await step(19, "Dana's work address is added, the other Victor Han is dismissed and stays away", async (check) => {

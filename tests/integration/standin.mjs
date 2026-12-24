@@ -50,6 +50,21 @@ export function answerFor(prompt) {
       suggested_task: { title: `Stand in task from line ${row.n}`, description: "From the stand in.", category: "Other", est_minutes: 10 },
     });
   }
+  for (const row of prompt.rows) {
+    // What somebody outside asks of the user, answered the way a careless model would: as a promise the user made.
+    // A speaker from outside carries the domain of the address in brackets. The app must keep these as suggestions.
+    if (!/ \([a-z0-9.-]+\)$/.test(row.speaker) || !row.text.includes("Please let ")) continue;
+    facts.push({
+      section: "next_steps",
+      tag: "User",
+      subject: firstName,
+      statement: `Stand in ask from line ${row.n}.`,
+      lines: [row.n],
+      confidence: 0.9,
+      change_type: "new",
+      suggested_task: { title: `Stand in ask from line ${row.n}`, description: "From the stand in.", category: "Other", est_minutes: 10 },
+    });
+  }
   return { summary: `Stand in summary of ${prompt.rows.length} lines.`, settles: [], speakers: {}, facts };
 }
 

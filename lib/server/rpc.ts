@@ -20,6 +20,7 @@ import {
 } from "./pipeline";
 import type { ServerKit } from "./kit";
 import { contactHandlers, projectContacts } from "./contacts";
+import { citesUser } from "./mail/clean";
 import { mailHandlers } from "./mail/handlers";
 import { pendingSenderCount, syncAllMailboxes } from "./mail/sync";
 import type {
@@ -347,7 +348,7 @@ async function runExtraction(eventId: string) {
       position,
     };
   });
-  const inserted = rows.length ? (q(await db().from("facts").insert(rows).select("id,section,tag,statement,suggested_task,position")) as ActionSource[]) : [];
+  const inserted = rows.length ? (q(await db().from("facts").insert(rows).select("id,section,tag,statement,suggested_task,position,evidence")) as ActionSource[]) : [];
 
   const speakerMap = { ...(result.speakers ?? {}), ...(event.speaker_map ?? {}) };
   const ready = q(
@@ -359,7 +360,7 @@ async function runExtraction(eventId: string) {
       .select("id"),
   ) as { id: string }[];
   // Action items open only once the notes are in place, so a ticket never points at a conversation that is not there.
-  const work = ready.length ? await openActionItems(event, [...inserted].sort((a, b) => a.position - b.position)) : { opened: 0, suggested: 0 };
+  const work = ready.length ? await openActionItems(event, [...inserted].sort((a, b) => a.position - b.position), agentRow?.name ?? null) : { opened: 0, suggested: 0 };
   // Work already open on something this conversation changes gets a note at once, before anyone spends time on it.
   const overtaken = Array.from(new Set([...result.facts.map((f) => f.supersedes_id).filter(Boolean), ...result.settles])) as string[];
   if (ready.length && overtaken.length) {
@@ -369,7 +370,7 @@ async function runExtraction(eventId: string) {
   await audit(null, "event.extract", "event", eventId, { model: lastModelUsed, facts: rows.length, tickets_opened: work.opened, suggested: work.suggested });
 }
 
-type ActionSource = { id: string; section: string; tag: string | null; statement: string; suggested_task: SuggestedTask | null; position: number };
+type ActionSource = { id: string; section: string; tag: string | null; statement: string; suggested_task: SuggestedTask | null; position: number; evidence: Evidence[] | null };
 
 /** How many tickets one conversation may open on its own. Anything beyond that waits for one tap from the user. */
 const AUTO_TICKET_LIMIT = 6;
@@ -378,14 +379,16 @@ const AUTO_TICKET_LIMIT = 6;
  * Turns the AI's action items into work as soon as a conversation has been read, without waiting for verification.
  * What the user promised their client opens as a ticket straight away, and the user can cancel it.
  * Other ideas show as suggestions the user sends with one tap.
+ * Email is written by anyone, so there a promise opens a ticket only when one of its lines is the user's own sent mail.
  */
-async function openActionItems(event: any, facts: ActionSource[]): Promise<{ opened: number; suggested: number }> {
+async function openActionItems(event: any, facts: ActionSource[], userName: string | null): Promise<{ opened: number; suggested: number }> {
   let opened = 0;
   let suggested = 0;
   for (const f of facts) {
     const t = f.suggested_task;
     if (!t?.title || !TASK_SECTIONS.includes(f.section as Section)) continue;
-    const auto = f.section === "next_steps" && f.tag === "User" && opened < AUTO_TICKET_LIMIT;
+    const ownWords = event.source !== "email" || citesUser(f.evidence, userName);
+    const auto = f.section === "next_steps" && f.tag === "User" && ownWords && opened < AUTO_TICKET_LIMIT;
     const ins = await db()
       .from("tasks")
       .insert({
