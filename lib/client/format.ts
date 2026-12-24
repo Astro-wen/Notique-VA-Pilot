@@ -198,7 +198,7 @@ export const FEEDBACK_LABEL: Record<string, string> = {
   revision_requested: "Asked for changes",
 };
 
-const DEAL_LABEL: Record<string, string> = { buyer: "Buyer", seller: "Seller", other: "Other" };
+const DEAL_LABEL: Record<string, string> = { buyer: "Buyer", seller: "Seller", other: "" };
 
 export function projectLine(p: { deal_type: string; area: string | null; budget: string | null }): string {
   return [DEAL_LABEL[p.deal_type] ?? p.deal_type, p.area, p.budget].filter(Boolean).join(", ")
@@ -212,6 +212,11 @@ export function isPast(iso: string | null | undefined): boolean {
 /** "Follow up on Nov 20, or sooner after the HOA documents arrive" in plain words. */
 export function followUpText(dateText: string | null, condition: string | null): string {
   const cond = (condition ?? "").replace(/^once:?\s*/i, "").trim();
+  // "depends on the condo in Edmonds" does not go after "when". It is a sentence of its own.
+  if (/^(depends|depending|waiting|needs)\b/i.test(cond)) {
+    const own = cond[0].toUpperCase() + cond.slice(1);
+    return dateText ? `Follow up on ${dateText}. ${own}` : own;
+  }
   const when = cond ? (/^(when|after|if|once|before|as soon as)\b/i.test(cond) ? cond : `when ${cond}`) : "";
   if (dateText && when) return `Follow up on ${dateText}, or sooner ${when}`;
   if (dateText) return `Follow up on ${dateText}`;
