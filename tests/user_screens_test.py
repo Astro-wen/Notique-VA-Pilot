@@ -246,6 +246,7 @@ def main():
         page.wait_for_selector("#to-confirm")
         page.click("button:has-text('Not true')")
         receipt("Removed.").wait_for()
+        page.locator("#to-confirm, p", has_text="Would Dana consider a condo").last.wait_for(state="detached")
         check("Not true removes the item and says so", (last_call("answerFact") or {}).get("answer") == "no" and "Would Dana consider a condo" not in text())
 
         # A date put right in the newest conversation
