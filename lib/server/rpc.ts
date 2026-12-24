@@ -2689,6 +2689,9 @@ export const handlers: Record<string, Handler> = {
             id: f.id,
             event_id: f.event_id,
             section: f.section,
+            // Which home a note is about, and whether a criterion is a must have or a deal breaker. Without them the page cannot be read.
+            tag: f.tag,
+            subject: f.subject,
             statement: f.statement,
             verdict: f.verdict,
             change_type: f.change_type,

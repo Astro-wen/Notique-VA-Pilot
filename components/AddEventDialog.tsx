@@ -1,20 +1,25 @@
 "use client";
-import { useEffect, useRef, useState } from "react";
-import { FileAudio, FileText, MessageSquareText, NotebookPen, Paperclip, Upload } from "lucide-react";
-import { MAX_UPLOAD_MB, rpc, uploadFile, uploadProblem } from "@/lib/client/api";
-import { toLocalInput } from "@/lib/client/format";
+import { useEffect, useId, useRef, useState } from "react";
+import { AlertCircle, Check, ChevronRight, FileAudio, FileText, MessageSquareText, NotebookPen, Paperclip, Upload, X } from "lucide-react";
+import { ApiError, MAX_UPLOAD_MB, rpc, supabase, uploadProblem } from "@/lib/client/api";
+import { dateTime, fileSize, toLocalInput } from "@/lib/client/format";
+import { SUPABASE_PUBLISHABLE_KEY, SUPABASE_URL } from "@/lib/config";
 import type { EventRow, EventSource, Project } from "@/lib/types";
-import { Button, ErrorNote, Field, Input, Modal, Select, Textarea, cx } from "./ui";
+import { Button, ErrorNote, Field, IconButton, Input, Modal, Select, Textarea, cx } from "./ui";
+import { useSession } from "./Session";
 
 export type AddKind = "audio" | "transcript" | "texts" | "note" | "files";
 
-const KINDS: { key: AddKind; label: string; hint: string; icon: React.ReactNode }[] = [
-  { key: "audio", label: "Recording", hint: "Audio or video of a meeting, call, or voice memo", icon: <FileAudio className="h-4 w-4" /> },
-  { key: "transcript", label: "Transcript", hint: "A .vtt, .txt, or .docx file, or pasted text", icon: <FileText className="h-4 w-4" /> },
-  { key: "texts", label: "Text messages", hint: "Screenshots or a pasted thread", icon: <MessageSquareText className="h-4 w-4" /> },
-  { key: "note", label: "Written note", hint: "A debrief or CRM note typed after the fact", icon: <NotebookPen className="h-4 w-4" /> },
-  { key: "files", label: "Reference files", hint: "Showing schedules, listing sheets, flyers, anything kept for reference. Stored on the project as is. Not turned into facts.", icon: <Paperclip className="h-4 w-4" /> },
+/** `label` is what staff read. `name` and `plain` are what the user reads. */
+const KINDS: { key: AddKind; label: string; name: string; plain: string; icon: React.ReactNode }[] = [
+  { key: "audio", label: "Recording", name: "Recording", plain: "A meeting, a call or a voice memo", icon: <FileAudio className="h-4 w-4" /> },
+  { key: "transcript", label: "Transcript", name: "Email or transcript", plain: "Pasted in, or as a file", icon: <FileText className="h-4 w-4" /> },
+  { key: "texts", label: "Text messages", name: "Text messages", plain: "Screenshots, or the messages pasted in", icon: <MessageSquareText className="h-4 w-4" /> },
+  { key: "note", label: "Written note", name: "Note", plain: "What was said, in your own words", icon: <NotebookPen className="h-4 w-4" /> },
+  { key: "files", label: "Reference files", name: "Document or photo", plain: "A listing sheet, a schedule, a flyer", icon: <Paperclip className="h-4 w-4" /> },
 ];
+/** The user's list starts with what they add most. */
+const USER_ORDER: AddKind[] = ["audio", "texts", "note", "transcript", "files"];
 
 const ACCEPT: Record<AddKind, string> = {
   audio: "audio/*,video/*,.mp3,.m4a,.wav,.mp4,.mov,.aac,.ogg,.webm,.flac",
@@ -23,6 +28,7 @@ const ACCEPT: Record<AddKind, string> = {
   note: "",
   files: "",
 };
+const MOST: Record<AddKind, number> = { audio: 1, transcript: 1, texts: 8, note: 0, files: 10 };
 
 interface Props {
   open: boolean;
@@ -39,264 +45,858 @@ interface Props {
   onFilesAdded?: (projectId: string, count: number) => void;
 }
 
+interface Uploaded {
+  path: string;
+  name: string;
+  size: number;
+  mime: string;
+}
+
+/** The connection gave out before storage answered. Worth another try. */
+class Dropped extends Error {}
+const stopped = () => new DOMException("Stopped", "AbortError");
+
+/**
+ * Uploads one file straight to storage: the same request the storage client makes for a signed upload,
+ * sent in a way that reports how much has gone and can be stopped.
+ */
+async function sendFile(projectId: string, file: File, onSent: (bytes: number) => void, signal: AbortSignal): Promise<Uploaded> {
+  const problem = uploadProblem(file);
+  if (problem) throw new ApiError(problem, file.size === 0 ? 400 : 413);
+  const done: Uploaded = { path: "", name: file.name, size: file.size, mime: file.type };
+  let token = "";
+  try {
+    const made = await rpc<{ path: string; token: string }>("createUpload", { project_id: projectId, name: file.name });
+    done.path = made.path;
+    token = made.token;
+  } catch (err) {
+    throw (err as ApiError).status === 0 ? new Dropped() : err;
+  }
+  if (signal.aborted) throw stopped();
+  const session = (await supabase().auth.getSession()).data.session;
+  const url = new URL(`${SUPABASE_URL.replace(/\/$/, "")}/storage/v1/object/upload/sign/files/${done.path}`);
+  url.searchParams.set("token", token);
+  const body = new FormData();
+  body.append("cacheControl", "3600");
+  body.append("", file);
+  const answer = await new Promise<{ status: number; text: string }>((resolve, reject) => {
+    const xhr = new XMLHttpRequest();
+    xhr.open("PUT", url.toString());
+    xhr.setRequestHeader("apikey", SUPABASE_PUBLISHABLE_KEY);
+    xhr.setRequestHeader("authorization", `Bearer ${session?.access_token ?? SUPABASE_PUBLISHABLE_KEY}`);
+    xhr.setRequestHeader("x-upsert", "false");
+    xhr.upload.onprogress = (e) => {
+      if (e.lengthComputable && e.total > 0) onSent(Math.round((e.loaded / e.total) * file.size));
+    };
+    xhr.onload = () => resolve({ status: xhr.status, text: xhr.responseText });
+    xhr.onerror = () => reject(new Dropped());
+    xhr.ontimeout = () => reject(new Dropped());
+    xhr.onabort = () => reject(stopped());
+    signal.addEventListener("abort", () => xhr.abort(), { once: true });
+    xhr.send(body);
+  });
+  if (answer.status >= 200 && answer.status < 300) return done;
+  if (answer.status === 413 || /exceed|too large|maximum allowed size/i.test(answer.text)) throw new ApiError(`"${file.name}" is larger than storage allows. Export it as M4A or MP3 and try again.`, 413);
+  if (answer.status >= 500 || answer.status === 429) throw new Dropped();
+  // Refused for another reason: let the storage client send it its own way before giving up.
+  const res = await supabase().storage.from("files").uploadToSignedUrl(done.path, token, file, { contentType: file.type || undefined });
+  if (res.error) throw new ApiError(`The upload did not finish (${res.error.message}). Check your connection and try again.`, 500);
+  return done;
+}
+
+/** Waits until the phone is online and this page is on screen again, then a moment more. */
+function whenBack(signal: AbortSignal, ms: number): Promise<void> {
+  return new Promise((resolve, reject) => {
+    let timer = 0;
+    const clear = () => {
+      window.clearTimeout(timer);
+      window.removeEventListener("online", check);
+      document.removeEventListener("visibilitychange", check);
+      signal.removeEventListener("abort", stop);
+    };
+    const stop = () => {
+      clear();
+      reject(stopped());
+    };
+    function check() {
+      window.clearTimeout(timer);
+      if (navigator.onLine === false || document.visibilityState !== "visible") return;
+      timer = window.setTimeout(() => {
+        clear();
+        resolve();
+      }, ms);
+    }
+    window.addEventListener("online", check);
+    document.addEventListener("visibilitychange", check);
+    signal.addEventListener("abort", stop);
+    check();
+  });
+}
+
+/* Words typed into this dialog are kept on the device until they are sent, so a reload or a phone that
+   drops the page does not lose them. A chosen file cannot be kept that way. */
+const DRAFT_KEY = "notique.add.draft";
+const DRAFT_MS = 3 * 24 * 3600 * 1000;
+interface Draft {
+  scope: string;
+  kind: AddKind;
+  projectId: string;
+  newClient: string;
+  title: string;
+  text: string;
+  at: number;
+}
+function readDraft(scope: string): Draft | null {
+  try {
+    const draft = JSON.parse(window.localStorage.getItem(DRAFT_KEY) ?? "null") as Draft | null;
+    if (!draft) return null;
+    if (Date.now() - draft.at > DRAFT_MS) {
+      window.localStorage.removeItem(DRAFT_KEY);
+      return null;
+    }
+    return draft.scope === scope && typeof draft.text === "string" && draft.text.trim() ? draft : null;
+  } catch {
+    return null;
+  }
+}
+function writeDraft(draft: Draft | null) {
+  try {
+    if (draft) window.localStorage.setItem(DRAFT_KEY, JSON.stringify(draft));
+    else window.localStorage.removeItem(DRAFT_KEY);
+  } catch {
+    /* Storage can be full or switched off. The dialog works without it. */
+  }
+}
+
+const startOfToday = () => {
+  const now = new Date();
+  return new Date(now.getFullYear(), now.getMonth(), now.getDate()).getTime();
+};
+const DAY = 24 * 3600 * 1000;
+
+/** When the assistant will have checked it, as it reads inside a sentence: "9:00 AM tomorrow", "9:00 AM on Monday". */
+function dueText(iso: string | null | undefined, tz?: string | null): string {
+  if (!iso) return "9:00 AM the next business day";
+  try {
+    const at = new Date(iso);
+    const zone = tz || undefined;
+    const dayOf = (d: Date) => new Intl.DateTimeFormat("en-CA", { timeZone: zone }).format(d);
+    const time = new Intl.DateTimeFormat("en-US", { timeZone: zone, hour: "numeric", minute: "2-digit" }).format(at);
+    if (dayOf(at) === dayOf(new Date())) return `${time} today`;
+    if (dayOf(at) === dayOf(new Date(Date.now() + DAY))) return `${time} tomorrow`;
+    // The check is due the next business day, so the weekday alone says which day.
+    return at.getTime() - Date.now() < 6 * DAY ? `${time} on ${new Intl.DateTimeFormat("en-US", { timeZone: zone, weekday: "long" }).format(at)}` : dateTime(iso, tz);
+  } catch {
+    return dateTime(iso, tz);
+  }
+}
+
+/** A file name as a title: without the ending, with spaces. Empty when the phone made the name up. */
+function spokenName(file: File | undefined): string {
+  const name = (file?.name ?? "").replace(/\.[^.]+$/, "").replace(/[_-]+/g, " ").replace(/\s+/g, " ").trim();
+  const madeUp = /^(new recording|recording|voice|audio|aud|rec|img|image|photo|screen ?shot|vid|video|memo|untitled|scan|document|doc|file|pxl|signal|whatsapp)\b/i.test(name) || !/[a-z]{3}/i.test(name);
+  return name.length >= 6 && !madeUp ? name.slice(0, 80) : "";
+}
+
+/** The user is never asked for a title. The assistant can rename it while checking. */
+function titleFor(kind: AddKind, client: string, files: File[], text: string, memo: boolean): string {
+  const named = kind === "audio" || kind === "transcript" ? spokenName(files[0]) : "";
+  if (named) return named;
+  if (kind === "audio") return (memo ? `Voice memo about ${client}` : `Recording with ${client}`).slice(0, 120);
+  if (kind === "texts") return `Texts with ${client}`.slice(0, 120);
+  if (kind === "note") {
+    const line = text.trim().split("\n")[0].trim();
+    const sentence = /^(.{12,70}?)[.!?](\s|$)/.exec(line)?.[1] ?? (line.length >= 12 && line.length <= 70 ? line : "");
+    return sentence || `Note about ${client}`.slice(0, 120);
+  }
+  return `Conversation with ${client}`.slice(0, 120);
+}
+
+interface Problem {
+  where: "client" | "name" | "title" | "when" | "file" | "text" | "send";
+  message: string;
+}
+interface Outcome {
+  event?: EventRow;
+  files?: { pid: string; count: number };
+  client: string;
+}
+
 export function AddEventDialog({ open, onClose, projects, agentId, defaultProjectId, defaultKind, onCreated, onProjectCreated, heading, onFilesAdded }: Props) {
-  const [kind, setKind] = useState<AddKind>(defaultKind ?? "audio");
+  const { me } = useSession();
+  // With a heading this is the user's own dialog: one thing at a time, plain words, and an ending that says who has it.
+  const user = !!heading;
+  const assistant = me?.assistant?.split(" ")[0] || "your assistant";
+  const Assistant = assistant === "your assistant" ? "Your assistant" : assistant;
+  const firstKind = user ? (defaultKind ?? null) : (defaultKind ?? "audio");
+  const scope = [me?.profile.id ?? "", agentId ?? "", defaultProjectId ?? "", user ? "user" : "staff"].join(":");
+
+  const [kind, setKind] = useState<AddKind | null>(firstKind);
   const [projectId, setProjectId] = useState(defaultProjectId ?? "");
   const [newClient, setNewClient] = useState("");
+  const [made, setMade] = useState<Project | null>(null);
   const [title, setTitle] = useState("");
   const [when, setWhen] = useState(toLocalInput(null));
+  const [day, setDay] = useState<"today" | "yesterday" | "other">("today");
+  // When the chosen recording was made, if the file says.
+  const [stamp, setStamp] = useState<number | null>(null);
   const [memo, setMemo] = useState(false);
   const [files, setFiles] = useState<File[]>([]);
   const [text, setText] = useState("");
-  const [busy, setBusy] = useState<string | null>(null);
-  const [error, setError] = useState<string | null>(null);
-  const errorRef = useRef<HTMLDivElement>(null);
-  // Bring a new error into view once, so on a phone the button never looks like it did nothing.
-  useEffect(() => {
-    if (error) errorRef.current?.scrollIntoView({ block: "nearest", behavior: "smooth" });
-  }, [error]);
+  const [help, setHelp] = useState(false);
+  const [restored, setRestored] = useState(false);
+  const [phase, setPhase] = useState<"form" | "sending" | "done">("form");
+  const [busy, setBusy] = useState(false);
+  const [progress, setProgress] = useState<{ sent: number; total: number; at: number; of: number; waiting: boolean; finishing: boolean } | null>(null);
+  const [problem, setProblem] = useState<Problem | null>(null);
+  const [outcome, setOutcome] = useState<Outcome | null>(null);
   const fileRef = useRef<HTMLInputElement>(null);
+  const formRef = useRef<HTMLDivElement>(null);
+  const stopRef = useRef<AbortController | null>(null);
+  // What already reached storage, so another try never sends it twice.
+  const sent = useRef<{ pid: string; up: Map<File, Uploaded>; filed: Set<File> }>({ pid: "", up: new Map(), filed: new Set() });
+  const hasDraft = useRef(false);
+  const whenId = useId();
 
+  // Bring a new problem into view once, so on a phone the button never looks like it did nothing.
   useEffect(() => {
-    if (!open) return;
-    setKind(defaultKind ?? "audio");
-    setProjectId(defaultProjectId ?? (projects.length === 1 ? projects[0].id : projects.length === 0 ? "new" : ""));
+    if (problem) formRef.current?.querySelector(`[data-where="${problem.where}"]`)?.scrollIntoView({ block: "nearest", behavior: "smooth" });
+  }, [problem]);
+
+  function reset(keepClient: boolean) {
+    setKind(firstKind);
+    if (!keepClient) {
+      setProjectId(defaultProjectId ?? (projects.length === 1 ? projects[0].id : projects.length === 0 ? "new" : ""));
+      setMade(null);
+    }
     setNewClient("");
     setTitle("");
     setWhen(toLocalInput(null));
+    setDay("today");
+    setStamp(null);
     setMemo(false);
     setFiles([]);
     setText("");
-    setBusy(null);
-    setError(null);
+    setHelp(false);
+    setRestored(false);
+    setPhase("form");
+    setBusy(false);
+    setProgress(null);
+    setProblem(null);
+    sent.current = { pid: "", up: new Map(), filed: new Set() };
+  }
+
+  useEffect(() => {
+    if (!open) return;
+    reset(false);
+    setOutcome(null);
+    // Words left unsent when the page went away come back.
+    const draft = readDraft(scope);
+    hasDraft.current = !!draft;
+    if (draft) {
+      setKind(draft.kind);
+      if (draft.projectId === "new" || projects.some((p) => p.id === draft.projectId)) setProjectId(draft.projectId);
+      setNewClient(draft.newClient ?? "");
+      setTitle(draft.title ?? "");
+      setText(draft.text);
+      setRestored(true);
+    }
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [open]);
 
+  useEffect(() => {
+    if (!open || phase !== "form" || !kind) return;
+    if (text.trim()) {
+      writeDraft({ scope, kind, projectId, newClient, title, text, at: Date.now() });
+      hasDraft.current = true;
+    } else if (hasDraft.current) {
+      writeDraft(null);
+      hasDraft.current = false;
+    }
+  }, [open, phase, kind, projectId, newClient, title, text, scope]);
+
+  // While a file is on its way the screen stays on, and closing the page asks first.
+  useEffect(() => {
+    if (phase !== "sending") return;
+    let live = true;
+    let lock: WakeLockSentinel | null = null;
+    const hold = async () => {
+      if (document.visibilityState !== "visible") return;
+      try {
+        const next = await navigator.wakeLock?.request("screen");
+        if (!next) return;
+        if (live) lock = next;
+        else next.release().catch(() => {});
+      } catch {
+        /* The phone may refuse, for example on low battery. The upload goes on either way. */
+      }
+    };
+    hold();
+    document.addEventListener("visibilitychange", hold);
+    const warn = (e: BeforeUnloadEvent) => e.preventDefault();
+    window.addEventListener("beforeunload", warn);
+    return () => {
+      live = false;
+      document.removeEventListener("visibilitychange", hold);
+      window.removeEventListener("beforeunload", warn);
+      lock?.release().catch(() => {});
+    };
+  }, [phase]);
+
+  useEffect(() => {
+    // The keyboard and screen readers land on the way out.
+    if (phase === "done") document.querySelector<HTMLButtonElement>("[data-add-done]")?.focus();
+  }, [phase]);
+
+  function choose(next: AddKind | null) {
+    if (next === kind) return;
+    setKind(next);
+    setFiles([]);
+    setStamp(null);
+    setHelp(false);
+    if (fileRef.current) fileRef.current.value = "";
+    setProblem(null);
+    setRestored(false);
+  }
+
   function pick(list: FileList | null) {
-    if (!list) return;
+    if (!list || !kind) return;
     const all = Array.from(list);
+    if (fileRef.current) fileRef.current.value = "";
     // Say right away when a file cannot go through, instead of after a long upload.
-    const bad = all.map(uploadProblem).find(Boolean);
-    const next = all.filter((f) => !uploadProblem(f));
-    setError(bad ?? null);
-    if (next.length === 0) return;
-    setFiles(kind === "texts" ? next.slice(0, 8) : kind === "files" ? next.slice(0, 10) : next.slice(0, 1));
-    if (kind !== "files" && !title && next[0]) setTitle(next[0].name.replace(/\.[^.]+$/, "").replace(/[_-]+/g, " ").slice(0, 80));
+    const bad = all.map(fileTrouble).find(Boolean);
+    const good = all.filter((f) => !uploadProblem(f));
+    setProblem(bad ? { where: "file", message: bad } : null);
+    if (good.length === 0) return;
+    const most = MOST[kind];
+    // One at a time replaces the choice. Several at a time adds to it.
+    const next = most === 1 ? good.slice(0, 1) : [...files, ...good.filter((f) => !files.some((x) => x.name === f.name && x.size === f.size && x.lastModified === f.lastModified))].slice(0, most);
+    setFiles(next);
+    if (!user && kind !== "files" && !title && next[0]) setTitle(next[0].name.replace(/\.[^.]+$/, "").replace(/[_-]+/g, " ").slice(0, 80));
+    // A recording carries the time it was made. Start from that, where the user can see and change it.
+    const at = next[0].lastModified;
+    if (user && kind === "audio" && at && at <= Date.now() && at > Date.now() - 90 * DAY) {
+      const start = startOfToday();
+      setStamp(at);
+      setDay(at >= start ? "today" : at >= start - DAY ? "yesterday" : "other");
+      setWhen(toLocalInput(new Date(at).toISOString()));
+    }
+  }
+
+  /** When the conversation happened, or null when the field does not hold a time. */
+  function occurred(): Date | null {
+    if (!user || day === "other") {
+      const typed = new Date(when);
+      return when && !Number.isNaN(typed.getTime()) ? typed : null;
+    }
+    const start = startOfToday();
+    if (day === "today") return stamp && stamp >= start && stamp <= Date.now() ? new Date(stamp) : new Date();
+    return stamp && stamp >= start - DAY && stamp < start ? new Date(stamp) : new Date(start - DAY / 2);
+  }
+
+  const clientName = () => (projectId === "new" ? newClient.trim() : (projects.find((p) => p.id === projectId)?.client_name ?? made?.client_name ?? "your client"));
+
+  /** The user reads plain words about a file that cannot go, never formats or limits to work out. */
+  function fileTrouble(file: File): string | null {
+    const said = uploadProblem(file);
+    if (!said || !user) return said;
+    if (file.size === 0) return `"${file.name}" is empty. Choose another one.`;
+    return `"${file.name}" is too large to send here: ${Math.round(file.size / 1024 / 1024)} MB, and the most is ${MAX_UPLOAD_MB} MB. Ask ${assistant} for another way to get it in.`;
+  }
+
+  /** What is missing, in the order of the screen, so the first thing to fix is the first thing said. */
+  function missing(): { problem: Problem | null; at: Date | null } {
+    if (!kind) return { problem: null, at: null };
+    const say = (where: Problem["where"], message: string): Problem => ({ where, message });
+    const who = !projectId
+      ? say("client", user ? "Choose a client." : "Choose which client this is about.")
+      : projectId === "new" && !newClient.trim()
+        ? say("name", user ? "Enter the client's name." : "Enter the client name for the new project.")
+        : null;
+    const empty = files.find((f) => f.size === 0);
+    const enough = text.trim().length >= 20 || (/[\u3040-\u30ff\u3400-\u9fff\uac00-\ud7af]/.test(text) && text.trim().length >= 6);
+    const what = empty
+      ? say("file", `"${empty.name}" is empty. Remove it and try again.`)
+      : kind === "files"
+        ? files.length === 0
+          ? say("file", "Choose at least one photo or file.")
+          : null
+        : kind === "audio"
+          ? files.length === 0
+            ? say("file", user ? "Choose the recording." : "Choose a recording to upload.")
+            : null
+          : files.length || enough
+            ? null
+            : text.trim()
+              ? say("text", user ? "Add a little more: a few sentences about what was said." : "This is too short to verify. Write a few sentences about what was said (at least 20 characters).")
+              : kind === "note"
+                ? say("text", "Write the note first.")
+                : say("file", kind === "texts" ? (user ? "Add screenshots or paste the messages." : "Add screenshots or paste the thread.") : user ? "Choose the file or paste the text." : "Add a file or paste the text.");
+    if (kind === "files") return { problem: user ? (what ?? who) : (who ?? what), at: null };
+    const named = !user && !title.trim() ? say("title", "Give this a short title, for example Second showing recap.") : null;
+    const at = occurred();
+    const time = !at
+      ? say("when", user ? "Enter the day and time." : "Enter when the conversation happened.")
+      : at.getTime() > Date.now() + 5 * 60000
+        ? say("when", user ? "That time has not happened yet." : "The conversation time cannot be in the future.")
+        : null;
+    return { problem: user ? (what ?? who ?? time) : (who ?? named ?? time ?? what), at };
   }
 
   async function submit() {
-    setError(null);
-    if (!projectId) return setError("Choose which client this is about.");
-    if (projectId === "new" && !newClient.trim()) return setError("Enter the client name for the new project.");
-    if (kind === "files") {
-      if (files.length === 0) return setError("Choose at least one photo or file.");
-      try {
-        let pid = projectId;
-        if (pid === "new") {
-          setBusy("Creating the project");
-          const project = await rpc<Project>("createProject", { agent_id: agentId, client_name: newClient.trim() });
-          onProjectCreated?.(project);
-          pid = project.id;
-          setProjectId(pid);
-        }
-        const empty = files.find((f) => f.size === 0);
-        if (empty) {
-          setBusy(null);
-          return setError(`"${empty.name}" is empty. Remove it and try again.`);
-        }
-        const total = files.length;
-        let left = files.slice();
-        for (let i = 0; i < total; i += 1) {
-          setBusy(`Uploading ${i + 1} of ${total}`);
-          const up = await uploadFile(pid, files[i]);
-          await rpc("addFile", { project_id: pid, kind: "project", name: up.name, path: up.path, size: up.size, mime: up.mime, note: title.trim() || undefined });
-          // Drop each saved file from the selection, so a retry after a failure never uploads it twice.
-          left = left.slice(1);
-          setFiles(left);
-        }
-        onFilesAdded?.(pid, total);
-        onClose();
-      } catch (err) {
-        setError((err as Error).message);
-      } finally {
-        setBusy(null);
-      }
-      return;
+    if (!kind || busy || phase !== "form") return;
+    const fail = (where: Problem["where"], message: string) => setProblem({ where, message });
+    const check = missing();
+    setProblem(check.problem);
+    if (check.problem) return;
+    const at = check.at;
+
+    const stop = new AbortController();
+    stopRef.current = stop;
+    const client = clientName();
+    const total = files.reduce((sum, f) => sum + f.size, 0);
+    setBusy(true);
+    if (files.length) {
+      setProgress({ sent: 0, total, at: 1, of: files.length, waiting: false, finishing: false });
+      setPhase("sending");
     }
-    if (!title.trim()) return setError("Give this a short title, for example Second showing recap.");
-    if (!when || Number.isNaN(new Date(when).getTime())) return setError("Enter when the conversation happened.");
-    if (new Date(when).getTime() > Date.now() + 5 * 60000) return setError("The conversation time cannot be in the future.");
-    if (kind === "audio" && files.length === 0) return setError("Choose a recording to upload.");
-    if (kind !== "audio" && files.length === 0 && !(text.trim().length >= 20 || (/[\u3040-\u30ff\u3400-\u9fff\uac00-\ud7af]/.test(text) && text.trim().length >= 6))) return setError(
-        text.trim()
-          ? "This is too short to verify. Write a few sentences about what was said (at least 20 characters)."
-          : kind === "texts"
-            ? "Add screenshots or paste the thread."
-            : kind === "note"
-              ? "Write the note first."
-              : "Add a file or paste the text.",
-      );
+    // With a file on its way, a call that never reached us waits for the connection and goes again, like the upload itself.
+    const steady = async <T,>(call: () => Promise<T>): Promise<T> => {
+      for (let tries = 0; ; tries += 1) {
+        try {
+          return await call();
+        } catch (err) {
+          if (!files.length || (err as ApiError).status !== 0 || tries >= 3 || stop.signal.aborted) throw err;
+          setProgress((p) => (p ? { ...p, waiting: true } : p));
+          await whenBack(stop.signal, 1500 * (tries + 1));
+          setProgress((p) => (p ? { ...p, waiting: false } : p));
+        }
+      }
+    };
     try {
       let pid = projectId;
       if (pid === "new") {
-        setBusy("Creating the project");
-        const project = await rpc<Project>("createProject", { agent_id: agentId, client_name: newClient.trim() });
+        const project = await steady(() => rpc<Project>("createProject", { agent_id: agentId, client_name: newClient.trim() }));
         onProjectCreated?.(project);
         pid = project.id;
+        setMade(project);
         setProjectId(pid);
       }
-      const source: EventSource = kind === "audio" ? (memo ? "voice_memo" : "recording") : kind === "transcript" ? "transcript_upload" : kind === "texts" ? "text_upload" : "note";
-      const args: Record<string, unknown> = {
-        project_id: pid,
-        title: title.trim(),
-        source,
-        event_type: kind === "audio" ? (memo ? "debrief" : "meeting") : kind === "texts" ? "messages" : kind === "note" ? "note" : "meeting",
-        occurred_at: new Date(when).toISOString(),
-      };
-      if (files.length) {
-        const uploaded = [];
-        for (let i = 0; i < files.length; i += 1) {
-          setBusy(files.length > 1 ? `Uploading ${i + 1} of ${files.length}` : "Uploading");
-          uploaded.push(await uploadFile(pid, files[i]));
+      if (sent.current.pid !== pid) sent.current = { pid, up: new Map(), filed: new Set() };
+      const uploaded: Uploaded[] = [];
+      let before = 0;
+      for (let i = 0; i < files.length; i += 1) {
+        const file = files[i];
+        const base = before;
+        const show = (bytes: number, waiting = false) => setProgress({ sent: base + bytes, total, at: i + 1, of: files.length, waiting, finishing: false });
+        let up = sent.current.up.get(file);
+        for (let tries = 0; !up; tries += 1) {
+          show(0);
+          try {
+            up = await sendFile(pid, file, show, stop.signal);
+            sent.current.up.set(file, up);
+          } catch (err) {
+            // A dropped connection gets three more tries, each once the phone is back online and on this screen.
+            if (!(err instanceof Dropped) || tries >= 3 || stop.signal.aborted) throw err;
+            show(0, true);
+            await whenBack(stop.signal, 1500 * (tries + 1));
+          }
         }
-        if (kind === "audio") args.audio_path = uploaded[0].path;
-        else if (kind === "texts") args.image_paths = uploaded.map((u) => u.path);
-        else args.file_path = uploaded[0].path;
-        args.file_name = uploaded[0].name;
-      } else {
-        args.text = text;
+        before += file.size;
+        show(file.size);
+        uploaded.push(up);
+        if (kind === "files" && !sent.current.filed.has(file)) {
+          await steady(() => rpc("addFile", { project_id: pid, kind: "project", name: up.name, path: up.path, size: up.size, mime: up.mime, note: title.trim() || undefined }));
+          sent.current.filed.add(file);
+        }
       }
-      setBusy(kind === "audio" ? "Starting transcription" : "Reading the text and drafting facts. This can take a minute");
-      const event = await rpc<EventRow>("createEvent", args);
-      onCreated(event);
-      onClose();
+      if (stop.signal.aborted) throw stopped();
+      let event: EventRow | undefined;
+      if (kind !== "files") {
+        const source: EventSource = kind === "audio" ? (memo ? "voice_memo" : "recording") : kind === "transcript" ? "transcript_upload" : kind === "texts" ? "text_upload" : "note";
+        const args: Record<string, unknown> = {
+          project_id: pid,
+          title: user ? titleFor(kind, client, files, text, memo) : title.trim(),
+          source,
+          event_type: kind === "audio" ? (memo ? "debrief" : "meeting") : kind === "texts" ? "messages" : kind === "note" ? "note" : "meeting",
+          occurred_at: at!.toISOString(),
+        };
+        if (uploaded.length) {
+          if (kind === "audio") args.audio_path = uploaded[0].path;
+          else if (kind === "texts") args.image_paths = uploaded.map((u) => u.path);
+          else args.file_path = uploaded[0].path;
+          args.file_name = uploaded[0].name;
+        } else {
+          args.text = text;
+        }
+        // From here it cannot be stopped half way.
+        setProgress((p) => (p ? { ...p, sent: p.total, finishing: true } : p));
+        event = await steady(() => rpc<EventRow>("createEvent", args));
+      }
+      writeDraft(null);
+      hasDraft.current = false;
+      const result: Outcome = { event, files: kind === "files" ? { pid, count: files.length } : undefined, client };
+      if (!user) {
+        // Staff go straight back to their list.
+        tell(result);
+        onClose();
+        return;
+      }
+      setOutcome(result);
+      setPhase("done");
     } catch (err) {
-      setError((err as Error).message);
+      // Whatever was already saved leaves the selection. The rest stays for another try.
+      if (sent.current.filed.size) setFiles((list) => list.filter((f) => !sent.current.filed.has(f)));
+      setPhase("form");
+      // Stopped by hand: back to the form with everything in place, and nothing to explain.
+      if (!stop.signal.aborted) {
+        const big = user && (err as ApiError).status === 413 ? files.find((f) => !sent.current.up.has(f)) : undefined;
+        fail("send", big ? `"${big.name}" is too large to send here. Ask ${assistant} for another way to get it in.` : err instanceof Dropped ? "It did not go through. Check your connection and try again." : (err as Error).message);
+      }
     } finally {
-      setBusy(null);
+      setBusy(false);
+      setProgress(null);
+      stopRef.current = null;
     }
   }
 
-  const current = KINDS.find((k) => k.key === kind)!;
-  return (
-    <Modal
-      open={open}
-      onClose={busy ? () => {} : onClose}
-      title={heading ?? "Add a conversation"}
-      wide
-      footer={
-        <>
-          {busy ? <span className="mr-auto w-full text-[13px] text-ink-3 sm:w-auto sm:flex-1">{busy}</span> : null}
-          <Button onClick={onClose} disabled={!!busy}>
-            Cancel
-          </Button>
-          <Button variant="primary" onClick={submit} busy={!!busy}>
-            {kind === "files" ? "Add to project" : heading ? "Send for verification" : "Add to queue"}
-          </Button>
-        </>
-      }
-    >
-      <div className="space-y-4">
-        <div className="grid grid-cols-2 gap-2 sm:grid-cols-5" role="radiogroup" aria-label="Source type">
+  function tell(result: Outcome | null) {
+    if (result?.event) onCreated(result.event);
+    else if (result?.files) onFilesAdded?.(result.files.pid, result.files.count);
+  }
+  /** Leaving with Cancel: what is typed here is not kept. Anything sent earlier in this sitting still counts. */
+  function leave() {
+    if (hasDraft.current) writeDraft(null);
+    hasDraft.current = false;
+    tell(outcome);
+    onClose();
+  }
+  /** Closed with the X, Escape or a tap outside, which can be a slip: a note of some length waits on the device for next time. */
+  function dismiss() {
+    if (text.trim().length >= 20) {
+      tell(outcome);
+      onClose();
+    } else leave();
+  }
+  /** Leaving after it went through: the page behind learns about it now. */
+  function finish() {
+    tell(outcome);
+    onClose();
+  }
+
+  const current = KINDS.find((k) => k.key === kind) ?? null;
+  const pct = progress ? (progress.total ? Math.min(100, Math.round((progress.sent / progress.total) * 100)) : 0) : 0;
+  const failedRead = outcome?.event?.status === "failed";
+  const note = (where: Problem["where"]) =>
+    problem?.where === where ? (
+      <p role="alert" className="mt-1.5 text-xs text-bad">
+        {problem.message}
+      </p>
+    ) : null;
+  const fieldError = (where: Problem["where"]) => (problem?.where === where ? problem.message : null);
+
+  const clientFields = (
+    <>
+      <div data-where="client">
+        <Field label="Client" error={fieldError("client")}>
+          <Select value={projectId} onChange={(e) => setProjectId(e.target.value)}>
+            <option value="" disabled>
+              Choose a client
+            </option>
+            {projects.map((p) => (
+              <option key={p.id} value={p.id}>
+                {p.client_name}
+              </option>
+            ))}
+            {made && !projects.some((p) => p.id === made.id) ? <option value={made.id}>{made.client_name}</option> : null}
+            <option value="new">New client</option>
+          </Select>
+        </Field>
+      </div>
+      {projectId === "new" ? (
+        <div data-where="name">
+          <Field label="Client name" error={fieldError("name")}>
+            <Input value={newClient} onChange={(e) => setNewClient(e.target.value)} placeholder="Michael and Jenny Chen" maxLength={120} />
+          </Field>
+        </div>
+      ) : null}
+    </>
+  );
+
+  const many = kind ? MOST[kind] > 1 : false;
+  const browse = () => fileRef.current?.click();
+  const drop = {
+    onDragOver: (e: React.DragEvent) => e.preventDefault(),
+    onDrop: (e: React.DragEvent) => {
+      e.preventDefault();
+      pick(e.dataTransfer.files);
+    },
+  };
+  const picker =
+    kind && kind !== "note" ? (
+      <div data-where="file">
+        <input ref={fileRef} type="file" hidden accept={ACCEPT[kind]} multiple={many} onChange={(e) => pick(e.target.files)} />
+        {user && files.length ? (
+          <ul className="space-y-2" {...drop}>
+            {files.map((f) => (
+              <li key={`${f.name}:${f.size}:${f.lastModified}`} className="flex items-center gap-3 rounded-lg border border-line bg-white py-2 pl-3 pr-2">
+                <div className="min-w-0 flex-1">
+                  <div className="line-clamp-2 text-sm font-medium text-ink [overflow-wrap:anywhere]">{f.name}</div>
+                  <div className="text-xs tabular-nums text-ink-3">{fileSize(f.size)}</div>
+                </div>
+                {many ? (
+                  <IconButton label={`Remove ${f.name}`} onClick={() => setFiles((list) => list.filter((x) => x !== f))}>
+                    <X className="h-4 w-4" />
+                  </IconButton>
+                ) : (
+                  <Button size="sm" onClick={browse}>
+                    Change
+                  </Button>
+                )}
+              </li>
+            ))}
+          </ul>
+        ) : null}
+        {user ? (
+          files.length && (!many || files.length >= MOST[kind]) ? null : (
+            <button type="button" onClick={browse} {...drop} className={cx("btn btn-press flex w-full items-center justify-center gap-2 rounded-lg border border-dashed border-line-strong px-4 text-sm font-medium text-ink hover:bg-[#eceef1]", files.length ? "mt-2 h-11" : "h-20 bg-page")}>
+              <Upload className="h-4 w-4 text-ink-3" />
+              {files.length ? "Add more" : kind === "audio" ? "Choose the recording" : kind === "texts" ? "Choose screenshots" : kind === "files" ? "Choose photos or files" : "Choose the file"}
+            </button>
+          )
+        ) : (
+          <button type="button" onClick={browse} {...drop} className="flex w-full flex-col items-center gap-1 rounded-lg border border-dashed border-line-strong bg-page px-4 py-6 text-[13px] text-ink-2 hover:bg-[#eceef1]">
+            <Upload className="h-5 w-5 text-ink-3" />
+            {files.length ? (
+              <span className="font-medium text-ink [overflow-wrap:anywhere]">{files.map((f) => f.name).join(", ")}</span>
+            ) : (
+              <span>
+                <span className="font-medium text-ink">Choose {kind === "texts" ? "screenshots" : kind === "files" ? "photos or files" : "a file"}</span> or drop here
+              </span>
+            )}
+            <span className="text-xs tabular-nums text-ink-3">{kind === "audio" ? `M4A, MP3, WAV or MP4, up to ${MAX_UPLOAD_MB} MB` : kind === "transcript" ? "VTT, TXT, or DOCX" : kind === "files" ? "Up to 10 at a time. Kept as they are. No notes are made from them." : "Up to 8 images of a text thread"}</span>
+          </button>
+        )}
+        {note("file")}
+        {kind === "audio" && user && !files.length ? (
+          <div className="mt-1">
+            <Button size="sm" variant="link" aria-expanded={help} onClick={() => setHelp((v) => !v)}>
+              Recorded with Voice Memos on your iPhone?
+            </Button>
+            {help ? <p className="mt-1 text-[13px] text-ink-2">Open the recording in Voice Memos, tap Share, then Save to Files. Come back here and choose it.</p> : null}
+          </div>
+        ) : null}
+      </div>
+    ) : null;
+
+  const memoBox =
+    kind === "audio" ? (
+      <label className="flex min-h-9 items-center gap-2.5 text-sm text-ink-2 pointer-coarse:min-h-11">
+        <input type="checkbox" className="h-4 w-4 shrink-0 accent-[#0d0d0d] pointer-coarse:h-5 pointer-coarse:w-5" checked={memo} onChange={(e) => setMemo(e.target.checked)} />
+        {user ? "Just me talking after the meeting" : "The user talking alone after the meeting"}
+      </label>
+    ) : null;
+
+  const wordsBox = (label?: string) => (
+    <Textarea
+      aria-label={label}
+      rows={user && kind !== "note" ? 4 : 6}
+      value={text}
+      onChange={(e) => {
+        setText(e.target.value);
+        setRestored(false);
+      }}
+      placeholder={kind === "texts" ? "Michael: Can we see the Maple St house again Saturday?" : kind === "note" ? "What was said, what was decided, and what happens next" : "Paste the full text here"}
+    />
+  );
+  const words =
+    kind && kind !== "audio" && kind !== "files" && files.length === 0 ? (
+      <div data-where="text">
+        {user && kind === "note" ? (
+          // The heading already says Note.
+          <>
+            {wordsBox("Note")}
+            {note("text")}
+          </>
+        ) : (
+          <Field label={kind === "note" ? "Note" : kind === "texts" && user ? "Or paste the messages" : "Or paste the text"} error={fieldError("text")}>
+            {wordsBox()}
+          </Field>
+        )}
+      </div>
+    ) : null;
+
+  const kept = restored ? (
+    <p className="flex flex-wrap items-baseline gap-x-3 text-[13px] text-ink-2">
+      What you wrote earlier is still here.
+      <Button
+        size="sm"
+        variant="link"
+        onClick={() => {
+          setText("");
+          setRestored(false);
+        }}
+      >
+        Clear it
+      </Button>
+    </p>
+  ) : null;
+  const sendTrouble =
+    problem?.where === "send" ? (
+      <div data-where="send">
+        <ErrorNote message={problem.message} />
+      </div>
+    ) : null;
+
+  const body =
+    phase === "done" && outcome ? (
+      <div className="py-6 text-center" role="status">
+        <div className={cx("mx-auto flex h-12 w-12 items-center justify-center rounded-full", failedRead ? "bg-warn-soft text-warn" : "bg-ok-soft text-ok")}>{failedRead ? <AlertCircle className="h-6 w-6" aria-hidden /> : <Check className="h-6 w-6" aria-hidden />}</div>
+        <h3 className="mt-4 text-[19px] font-semibold">{failedRead ? "We could not read it" : `${Assistant} has it`}</h3>
+        <p className="mx-auto mt-1.5 max-w-xs text-sm tabular-nums text-ink-2 [overflow-wrap:anywhere]">
+          {failedRead
+            ? `${Assistant} sees it and will try again. If it was the wrong file, add the right one.`
+            : outcome.files
+              ? `${outcome.files.count === 1 ? "It is" : "They are"} in the files for ${outcome.client}.`
+              : `The notes show under ${outcome.client} in a few minutes. ${Assistant} checks them by ${dueText(outcome.event?.due_at, me?.profile.timezone)}.`}
+        </p>
+      </div>
+    ) : phase === "sending" && progress ? (
+      <div className="py-8 text-center" role="status" aria-live="polite">
+        <h3 className="text-[17px] font-semibold">{user ? `Sending to ${assistant}` : "Uploading"}</h3>
+        <div className="mx-auto mt-5 h-1.5 max-w-xs overflow-hidden rounded-full bg-line" role="progressbar" aria-valuemin={0} aria-valuemax={100} aria-valuenow={pct}>
+          <div className="h-full rounded-full bg-ink transition-[width] duration-300 ease-out" style={{ width: `${pct}%` }} />
+        </div>
+        <p className="mt-3 text-sm tabular-nums text-ink-2">{progress.waiting ? "The connection dropped. Trying again." : progress.finishing ? "Almost done" : `${pct}%${progress.of > 1 ? `, ${progress.at} of ${progress.of}` : ""}`}</p>
+        {progress.finishing && !progress.waiting ? null : <p className="mt-1 text-[13px] text-ink-3">Keep this screen open until it finishes.</p>}
+      </div>
+    ) : user && !kind ? (
+      <ul className="-mx-2 -my-1">
+        {USER_ORDER.map((key) => {
+          const k = KINDS.find((x) => x.key === key)!;
+          return (
+            <li key={key}>
+              <button type="button" onClick={() => choose(key)} className="btn flex w-full items-center gap-3 rounded-lg px-2 py-2.5 text-left hover:bg-page active:bg-page">
+                <span className="flex h-10 w-10 shrink-0 items-center justify-center rounded-full bg-page text-ink-2">{k.icon}</span>
+                <span className="min-w-0 flex-1">
+                  <span className="block text-[15px] font-medium text-ink">{k.name}</span>
+                  <span className="block text-[13px] text-ink-3">{k.plain}</span>
+                </span>
+                <ChevronRight className="h-4 w-4 shrink-0 text-ink-3" aria-hidden />
+              </button>
+            </li>
+          );
+        })}
+      </ul>
+    ) : user && kind ? (
+      <div ref={formRef} className="space-y-4">
+        {kept}
+        {kind === "note" ? words : picker}
+        {memoBox}
+        {kind === "note" ? null : words}
+        {clientFields}
+        {kind === "files" ? (
+          <Field label="Note (optional)">
+            <Input value={title} onChange={(e) => setTitle(e.target.value)} maxLength={120} placeholder="Saturday showing schedule" />
+          </Field>
+        ) : (
+          <div data-where="when">
+            <div id={whenId} className="mb-1 text-[13px] font-medium text-ink-2">
+              When was it?
+            </div>
+            <div role="radiogroup" aria-labelledby={whenId} className="inline-flex rounded-md border border-line-strong p-0.5">
+              {(["today", "yesterday", "other"] as const).map((d) => (
+                <button key={d} type="button" role="radio" aria-checked={day === d} onClick={() => setDay(d)} className={cx("btn h-8 rounded px-3.5 text-sm pointer-coarse:h-10", day === d ? "bg-ink text-white" : "text-ink-2 hover:bg-black/5")}>
+                  {d === "today" ? "Today" : d === "yesterday" ? "Yesterday" : "Earlier"}
+                </button>
+              ))}
+            </div>
+            {day === "other" ? <Input type="datetime-local" aria-label="Day and time" className="mt-2" value={when} max={toLocalInput(null)} onChange={(e) => setWhen(e.target.value)} /> : null}
+            {note("when")}
+          </div>
+        )}
+        {sendTrouble}
+      </div>
+    ) : current ? (
+      <div ref={formRef} className="space-y-4">
+        <div className="flex flex-wrap gap-2" role="radiogroup" aria-label="Source type">
           {KINDS.map((k) => (
-            <button
-              key={k.key}
-              role="radio"
-              aria-checked={kind === k.key}
-              onClick={() => {
-                if (k.key === kind) return;
-                setKind(k.key);
-                setFiles([]);
-                if (fileRef.current) fileRef.current.value = "";
-                setError(null);
-              }}
-              className={cx("flex h-11 items-center justify-center gap-1.5 rounded-lg border px-1 text-[13px] font-medium leading-tight", kind === k.key ? "border-accent bg-accent-soft text-[#2f55cc]" : "border-line text-ink-2 hover:bg-page")}
-            >
-              {k.icon}
+            <button key={k.key} type="button" role="radio" aria-checked={kind === k.key} onClick={() => choose(k.key)} className={cx("btn h-9 rounded-md border px-3 text-[13px] font-medium", kind === k.key ? "border-accent bg-accent-soft text-[#2f55cc]" : "border-line text-ink-2 hover:bg-page")}>
               {k.label}
             </button>
           ))}
         </div>
-        <p className="text-[13px] text-ink-3">{current.hint}</p>
+        {kept}
 
         <div className="grid gap-4 sm:grid-cols-2">
-          <Field label="Client">
-            <Select value={projectId} onChange={(e) => setProjectId(e.target.value)}>
-              <option value="" disabled>
-                Choose a client
-              </option>
-              {projects.map((p) => (
-                <option key={p.id} value={p.id}>
-                  {p.client_name}
-                </option>
-              ))}
-              <option value="new">New client</option>
-            </Select>
-          </Field>
-          {projectId === "new" ? (
-            <Field label="Client name">
-              <Input value={newClient} onChange={(e) => setNewClient(e.target.value)} placeholder="Michael and Jenny Chen" />
-            </Field>
-          ) : null}
+          {clientFields}
           {kind === "files" ? (
-            <Field label="Note" hint="Optional, for example Saturday showing schedule.">
-              <Input value={title} onChange={(e) => setTitle(e.target.value)} maxLength={120} />
+            <Field label="Note (optional)">
+              <Input value={title} onChange={(e) => setTitle(e.target.value)} maxLength={120} placeholder="Saturday showing schedule" />
             </Field>
           ) : (
             <>
-              <Field label="Title">
-                <Input value={title} onChange={(e) => setTitle(e.target.value)} placeholder="Second showing recap" maxLength={120} />
-              </Field>
-              <Field label="When it happened">
-                <Input type="datetime-local" value={when} max={toLocalInput(null)} onChange={(e) => setWhen(e.target.value)} />
-              </Field>
+              <div data-where="title">
+                <Field label="Title" error={fieldError("title")}>
+                  <Input value={title} onChange={(e) => setTitle(e.target.value)} placeholder="Second showing recap" maxLength={120} />
+                </Field>
+              </div>
+              <div data-where="when">
+                <Field label="When it happened" error={fieldError("when")}>
+                  <Input type="datetime-local" value={when} max={toLocalInput(null)} onChange={(e) => setWhen(e.target.value)} />
+                </Field>
+              </div>
             </>
           )}
         </div>
 
-        {kind !== "note" ? (
-          <div>
-            <input ref={fileRef} type="file" hidden accept={ACCEPT[kind]} multiple={kind === "texts" || kind === "files"} onChange={(e) => pick(e.target.files)} />
-            <button
-              onClick={() => fileRef.current?.click()}
-              onDragOver={(e) => e.preventDefault()}
-              onDrop={(e) => {
-                e.preventDefault();
-                pick(e.dataTransfer.files);
-              }}
-              className="flex w-full flex-col items-center gap-1 rounded-lg border border-dashed border-line-strong bg-page px-4 py-6 text-[13px] text-ink-2 hover:bg-[#eceef1]"
-            >
-              <Upload className="h-5 w-5 text-ink-3" />
-              {files.length ? (
-                <span className="font-medium text-ink">{files.map((f) => f.name).join(", ")}</span>
-              ) : (
-                <span>
-                  <span className="font-medium text-ink">Choose {kind === "texts" ? "screenshots" : kind === "files" ? "photos or files" : "a file"}</span> or drop here
-                </span>
-              )}
-              <span className="text-xs text-ink-3">{kind === "audio" ? `M4A, MP3, WAV or MP4, up to ${MAX_UPLOAD_MB} MB` : kind === "transcript" ? "VTT, TXT, or DOCX" : kind === "files" ? "Up to 10 at a time. Your assistant sees them on the project" : "Up to 8 images of a text thread"}</span>
-            </button>
-          </div>
-        ) : null}
-        {kind === "audio" ? <p className="mt-1.5 text-xs text-ink-3">From iPhone Voice Memos: tap Share on the memo, choose Save to Files, then pick it here.</p> : null}
-
-        {kind === "audio" ? (
-          <label className="flex items-center gap-2 text-[13px] text-ink-2">
-            <input type="checkbox" className="h-4 w-4 accent-[#0d0d0d]" checked={memo} onChange={(e) => setMemo(e.target.checked)} />
-            {heading ? "Just me talking after the meeting (voice memo)" : "This is the user talking alone after the meeting (voice memo)"}
-          </label>
-        ) : kind === "files" ? null : files.length === 0 ? (
-          <Field label={kind === "note" ? "Note" : "Or paste the text"}>
-            <Textarea rows={6} value={text} onChange={(e) => setText(e.target.value)} placeholder={kind === "texts" ? "Michael: Can we see the Maple St house again Saturday?" : kind === "note" ? "What was said, what was decided, and what happens next" : "Paste the full text here"} />
-          </Field>
-        ) : null}
-
-        {error ? (
-          <div ref={errorRef}>
-            <ErrorNote message={error} />
-          </div>
-        ) : null}
+        {picker}
+        {memoBox}
+        {words}
+        {sendTrouble}
       </div>
+    ) : null;
+
+  const footer =
+    phase === "done" ? (
+      <>
+        <Button
+          onClick={() => {
+            // The page behind hears about everything when the dialog closes; here the form only starts again.
+            reset(true);
+          }}
+        >
+          Add another
+        </Button>
+        <Button data-add-done variant="primary" onClick={finish}>
+          Done
+        </Button>
+      </>
+    ) : phase === "sending" ? (
+      // The last step cannot be stopped half way, unless it is only waiting for the connection.
+      <Button disabled={!!progress?.finishing && !progress.waiting} onClick={() => stopRef.current?.abort()}>
+        Cancel
+      </Button>
+    ) : user && !kind ? undefined : (
+      <>
+        {user && !defaultKind ? (
+          <Button onClick={() => choose(null)} disabled={busy}>
+            Back
+          </Button>
+        ) : (
+          <Button onClick={leave} disabled={busy}>
+            Cancel
+          </Button>
+        )}
+        <Button variant="primary" onClick={submit} busy={busy}>
+          {user ? (problem?.where === "send" ? "Try again" : `Send to ${assistant}`) : kind === "files" ? "Add to project" : "Add to queue"}
+        </Button>
+      </>
+    );
+
+  return (
+    <Modal open={open} onClose={phase === "done" ? finish : busy ? () => {} : dismiss} title={user && kind && phase === "form" ? (current?.name ?? heading!) : (heading ?? "Add conversation")} wide={!user} footer={footer}>
+      {body}
     </Modal>
   );
 }
