@@ -193,21 +193,37 @@ export function changedSince(
   const replaced = new Set(notes.filter(counts).map((n) => n.supersedes_id));
   const firstLine = plain(task.description.split("\n")[0]);
   const found: { note: ChangeNote; before: string | null; at: string; fixed: boolean; byUser: boolean }[] = [];
+  /**
+   * What the chain of a note said when the ticket was opened, for a note that came later: a price that changed twice is
+   * compared with the price the ticket names, not with the one in between. Null when no older note counts.
+   */
+  const atOpening = (n: ChangeNote): string | null => {
+    let said: string | null = null;
+    const seen = new Set<string>();
+    for (let at: ChangeNote | undefined = n; at && at.supersedes_id && during(at.created_at) && !seen.has(at.id); ) {
+      seen.add(at.id);
+      const old = known.get(at.supersedes_id);
+      // What the assistant threw out was never said.
+      if (old && !counts(old)) return null;
+      const fixed = old ? fixes.get(old.id) : undefined;
+      said = fixed?.was && during(fixed.at) ? fixed.was.statement : at.changed_from ?? old?.statement ?? null;
+      at = old;
+    }
+    return said;
+  };
   for (const n of notes) {
     // Of a chain only the newest still stands.
     if (!counts(n) || n.resolved_at || replaced.has(n.id) || n.section === "people") continue;
     if (firstLine.includes(plain(n.statement))) continue;
     const fix = fixes.get(n.id);
     if (fix?.was && during(fix.at) && plain(fix.was.statement) !== plain(n.statement)) {
-      if (MATTERS.includes(n.section)) found.push({ note: n, before: fix.was.statement, at: fix.at, fixed: true, byUser: fix.statement === undefined || plain(fix.statement) === plain(n.statement) });
+      if (MATTERS.includes(n.section)) found.push({ note: n, before: atOpening(n) ?? fix.was.statement, at: fix.at, fixed: true, byUser: fix.statement === undefined || plain(fix.statement) === plain(n.statement) });
       continue;
     }
     if (!n.supersedes_id || !during(n.created_at)) continue;
     const old = known.get(n.supersedes_id);
     if (!MATTERS.includes((old ?? n).section)) continue;
-    // What the assistant threw out was never said.
-    const said = old && !counts(old) ? null : n.changed_from ?? old?.statement ?? null;
-    found.push({ note: n, before: said, at: n.created_at, fixed: false, byUser: false });
+    found.push({ note: n, before: atOpening(n), at: n.created_at, fixed: false, byUser: false });
   }
   const newest = (a: { at: string }, b: { at: string }) => Date.parse(b.at) - Date.parse(a.at);
   const kept: typeof found = [];

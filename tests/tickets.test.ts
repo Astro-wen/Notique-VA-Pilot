@@ -134,7 +134,8 @@ test("the newest five, only what stands now, and not what the ticket already say
   const old = note({ statement: "The budget is $800,000." });
   const second = note({ statement: "The budget is $850,000.", supersedes_id: old.id, change_type: "changed", changed_from: "$800,000", created_at: at(21) });
   const third = note({ statement: "The budget is $900,000.", supersedes_id: second.id, change_type: "changed", changed_from: "$850,000", created_at: at(22) });
-  assert.deepEqual(since([old, second, third]), [[third.statement, "$850,000"]]);
+  // Compared with what stood when the ticket was opened, not with what was said in between.
+  assert.deepEqual(since([old, second, third]), [[third.statement, "$800,000"]]);
   assert.deepEqual(since([old, second, third], [], { description: `After "Connie called": ${third.statement}\n\nHomes.` }), []);
   // The answer to a question changes nothing that stood, and a promise stands in the first line of its own ticket.
   const asked = note({ section: "questions", statement: "Do they need a loan?" });
@@ -154,7 +155,8 @@ test("K3: one list price is listed, the one the User corrected, and nothing abou
   const spoken = note({ section: "properties", subject: "214 Larkspur Ln", statement: "The asking price is $612,000." });
   const again = note({ section: "properties", subject: "214 Larkspur Ln", statement: "The asking price is $589,000.", supersedes_id: spoken.id, created_at: at(23) });
   const all = [first, price, role, people, spoken, again];
-  assert.deepEqual(since(all, [fix]), [[price.statement, fix[1].was?.statement]]);
+  // The ticket was opened on $612,000. What her note said before she corrected it came later.
+  assert.deepEqual(since(all, [fix]), [[price.statement, "$612,000"]]);
   // Without a correction the newest counts.
   assert.deepEqual(since(all).map(([s]) => s), [again.statement]);
   // Two homes have two prices.
@@ -177,6 +179,21 @@ test("K3 and R7: a change that shares nothing with the request is left out", () 
   assert.deepEqual(on("Write two lines for Harriet Boone", "She asked about parking."), []);
   // It names the old price, so the new one matters.
   assert.deepEqual(on("Write two lines for Harriet Boone", "Say that we start at $612,000."), [price.statement]);
+});
+
+test("a price that changed twice is compared with what the ticket was opened on", () => {
+  const first = note({ section: "properties", statement: "The list price is $615,000." });
+  const second = note({ section: "properties", statement: "The list price is $599,000.", supersedes_id: first.id, changed_from: "$615,000", created_at: at(21) });
+  // A second conversation moved it again.
+  const third = note({ section: "properties", statement: "The list price is $589,000.", supersedes_id: second.id, changed_from: "$599,000", created_at: at(22) });
+  const sheet = { title: "Estimate net proceeds", description: "Subtract the payoff from $615,000." };
+  assert.deepEqual(since([first, second, third], [], sheet), [[third.statement, "$615,000"]]);
+  // Or she corrected the newer price herself. What her note said in between is not what the ticket names.
+  const hers = { ...second, statement: "The list price is $597,000." };
+  assert.deepEqual(since([first, hers], [[hers.id, { at: at(22), was: { statement: "The list price is $599,000." } }]], sheet), [[hers.statement, "$615,000"]]);
+  // A note that was there when the ticket was opened is compared with what it said first, as before.
+  const stood = { ...first, statement: "The list price is $610,000." };
+  assert.deepEqual(since([stood], [[stood.id, { at: at(21), was: { statement: "The list price is $615,000." } }]], sheet), [[stood.statement, "The list price is $615,000."]]);
 });
 
 test("D11 and D12: a change says whether it was checked, and never what the assistant threw out", () => {

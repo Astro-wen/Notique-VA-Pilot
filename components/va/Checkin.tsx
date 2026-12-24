@@ -10,6 +10,7 @@ import { useGrow } from "../TaskThread";
 import { Badge, Button, Card, Empty, ErrorNote, Fold, PageHeader, SectionTitle, Select, Spinner, Textarea, cx, useLoad, useToast } from "../ui";
 import type { VaNav } from "./Console";
 import { CopyButton, Swap, heading, rowHSmall, useFlash } from "./ticketBits";
+import { toDo } from "./words";
 
 const GROUPS: CheckinItem["kind"][][] = [["waiting", "confirm"], ["suggested"], ["unreviewed"], ["question"]];
 /** How many rows of a group show before the rest is asked for. */
@@ -30,7 +31,11 @@ function compose(item: CheckinItem, userFirst: string, mine: string): string {
     if (asked && asked.length <= 400) return `${hello} A question about ${client}: ${ended(asked)}`;
     return `${hello} I need your answer on ${client}: ${ended(item.title)}`;
   }
-  if (item.kind === "suggested") return `${hello} Should I do this for ${client}? ${ended(item.title)}`;
+  if (item.kind === "suggested") {
+    // "For Nora Blake, should I request two years of HOA minutes?" reads as one question. A title that names no work stays behind it.
+    const work = toDo(item.title);
+    return work ? `${hello} For ${client}, should I ${work}?` : `${hello} Should I do this for ${client}? ${ended(item.title)}`;
+  }
   if (item.kind === "unreviewed") return item.ask ? `${hello} ${item.ask}` : `${hello} Did this work for ${client}? ${ended(item.title)}`;
   if (item.kind === "confirm") return item.ask ? `${hello} ${item.ask}` : `${hello} Is this right about ${client}? ${ended(item.title)}`;
   return item.ask ? `${hello} ${item.ask}` : `${hello} Have you asked ${client} yet? ${ended(item.title)}`;

@@ -1,6 +1,6 @@
 import test from "node:test";
 import assert from "node:assert/strict";
-import { afterSwitch, dayLine, isCarried, missedDay, notesIn, openGaps, openListLabel, proofOf, quotesFor, relativeDay, settlesAfter, summaryIsOlder, tickedRows, titleFrom, workName } from "@/components/va/words";
+import { afterSwitch, dayLine, isCarried, missedDay, notesIn, openGaps, openListLabel, proofOf, quotesFor, relativeDay, settlesAfter, summaryIsOlder, tickedRows, titleFrom, toDo, workName } from "@/components/va/words";
 
 const PRUITT =
   "Linda called me last night after dinner. She has a new client, Joan Pruitt, who wants a condo in Edmonds, two bedrooms and no stairs, up to $520,000. Joan can go out on Saturday, January 2. Linda wants me to make a list of four condos and send it to her by Monday. She also asked me to find out if the Harbor Pointe building allows small dogs.";
@@ -177,6 +177,9 @@ test("I9: the finished work is named for what it is", () => {
     ["Prepare the listing agreement review sheet for 6420 Teller Street", "Listing agreement review sheet for 6420 Teller Street"],
     ["Look up the HOA fee", "HOA fee"],
     ["Send Caleb four homes in Arvada", "Four homes in Arvada"],
+    ["Send the Mercers the list of three homes", "List of three homes"],
+    ["Send the Mercers three homes near the park", "Three homes near the park"],
+    ["Send the Zillow link to Dana", "Zillow link to Dana"],
     ["Photo captions", "Photo captions"],
     // Without the verb these would say something else.
     ["Find out whether the garage needs a permit", "Find out whether the garage needs a permit"],
@@ -202,4 +205,12 @@ test("P5: declining the newer promise unticks the earlier one, and what the VA t
   assert.deepEqual(settlesAfter(["roof"], ["roof"], ["roof", "comps"]), ["roof", "comps"]);
   // Ticked by hand while the answer was on its way.
   assert.deepEqual(settlesAfter(["comps", "dogs"], ["comps"], []), ["dogs"]);
+});
+
+test("a suggested task is asked as one question in a check-in", () => {
+  assert.equal(toDo("Request two years of HOA minutes from the management company."), "request two years of HOA minutes from the management company");
+  assert.equal(toDo("Draft the offer terms sheet for 13207 NE 129th Pl"), "draft the offer terms sheet for 13207 NE 129th Pl");
+  // A title that names no work is not bent into a question.
+  assert.equal(toDo("HOA minutes"), null);
+  assert.equal(toDo("Ask the lender for the closing disclosure"), null);
 });

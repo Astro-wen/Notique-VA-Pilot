@@ -233,7 +233,13 @@ export function openGaps(gaps: string[], text: string, first: FirstNotes): strin
 
 /** What a request tells the assistant to do, and for whom. The work itself is what follows. */
 const MAKE = /^(?:draft|write|prepare|create|make|build|compile|find|get|pull|gather|collect|look up|research|request|order|book|schedule|check|confirm|compare|estimate|calculate|update|revise|rewrite|review|summarize|list|shortlist|send|share)\s+/i;
-const FOR_WHOM = /^(?:me|(?:\p{Lu}\p{Ll}+\s+){0,1}\p{Lu}\p{Ll}+)\s+(?=(?:a|an|the|some|\p{Ll}+)\s)/u;
+const FOR_WHOM = /^(?:(?:me|(?:\p{Lu}\p{Ll}+\s+){0,1}\p{Lu}\p{Ll}+)\s+(?=(?:a|an|the|some|\p{Ll}+)\s)|the\s+\p{Lu}\p{Ll}+\s+(?=(?:a|an|the|some|two|three|four|five|six|\d+)\s))/u;
+
+/** The title of a task as the end of a question: "Request two years of HOA minutes." gives "request two years of HOA minutes". Null when it does not start with something to do. */
+export function toDo(ticket: string): string | null {
+  const title = ticket.trim().replace(/[.\s]+$/, "");
+  return MAKE.test(title) ? title.charAt(0).toLowerCase() + title.slice(1) : null;
+}
 
 /** A name for the file from the title of its ticket: "Draft the prep checklist text for Bettina" gives "Prep checklist text for Bettina". */
 export function workName(ticket: string): string {
