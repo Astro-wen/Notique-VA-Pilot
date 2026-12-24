@@ -1,7 +1,7 @@
 "use client";
 import { useEffect, useState } from "react";
 import { ChevronLeft, ChevronRight, Clock, FileText, Plus } from "lucide-react";
-import { rpc } from "@/lib/client/api";
+import { ApiError, rpc } from "@/lib/client/api";
 import { SOURCE_LABEL, dateOnly, dateTime, projectLine } from "@/lib/client/format";
 import type { EventRow, Fact, ProjectDetail, Task } from "@/lib/types";
 import { AddEventDialog } from "../AddEventDialog";
@@ -109,6 +109,17 @@ export function AgentProject({ projectId, preview, onBack, openRequest }: { proj
     await rpc("resolveFact", { fact_id: fact.id, undo: undo || undefined });
     await reload(true);
   };
+  // A number or a date the user puts right before the assistant has checked the conversation. Null takes it back.
+  const correct = async (fact: Fact, statement: string | null) => {
+    try {
+      await rpc("correctFact", statement === null ? { fact_id: fact.id, undo: true } : { fact_id: fact.id, statement });
+    } catch (err) {
+      // The assistant got to the note first. Show what is true now.
+      if (err instanceof ApiError && err.status === 409) await reload(true);
+      throw err;
+    }
+    await reload(true);
+  };
 
   const firstOf = (list: Task[]) => () => {
     setTab("tasks");
@@ -210,8 +221,7 @@ export function AgentProject({ projectId, preview, onBack, openRequest }: { proj
             const recent = [...data.events].filter((e) => e.summary).sort((a, b) => b.occurred_at.localeCompare(a.occurred_at));
             const latest = recent.find((e) => withNotes.has(e.id)) ?? recent[0];
             if (!latest) return null;
-            const unchecked = data.events.filter((e) => e.status !== "submitted" && e.id !== latest.id).length;
-            return <Latest event={latest} facts={data.facts} due={data.pendingDue} alsoChecking={latest.status === "submitted" ? 0 : unchecked} who={who} verifiedBy={data.lastVerified?.by.split(" ")[0]} tz={tz} />;
+            return <Latest event={latest} facts={data.facts} due={latest.due_at ?? data.pendingDue} who={who} verifiedBy={data.lastVerified?.by.split(" ")[0]} tz={tz} onCorrect={preview ? undefined : correct} />;
           })()}
           {data.watches?.length ? (
             <Card className="px-4 pb-1 pt-3">

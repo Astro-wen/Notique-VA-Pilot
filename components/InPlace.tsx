@@ -200,7 +200,8 @@ export function EditInPlace({ label, value, original, onChange, onSave, onCancel
         <Button size="sm" variant="primary" busy={busy} onClick={onSave}>
           Save
         </Button>
-        <Button size="sm" variant="ghost" disabled={busy} onClick={onCancel}>
+        {/* Not greyed for the moment a save takes: it would only flicker. */}
+        <Button size="sm" variant="ghost" onClick={() => !busy && onCancel()}>
           Cancel
         </Button>
       </div>

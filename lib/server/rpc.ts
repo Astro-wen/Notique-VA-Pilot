@@ -1075,6 +1075,8 @@ async function buildProject(project: Project, forAgent: boolean, withUnverified 
         ai_statement: null,
         unverified: true,
         unsure: r.confidence !== null && Number(r.confidence) < 0.6,
+        // The user's own correction is theirs to see. See correctFact.
+        confirmed_by_user: !!r.verified_by && r.verified_by === project.agent_id,
         event_title: ev?.title,
         event_occurred_at: ev?.occurred_at,
       } as Fact;
@@ -2174,6 +2176,47 @@ export const handlers: Record<string, Handler> = {
       created,
     });
     return { ok: true, verdict, suggested_tasks: created.length };
+  },
+
+  /**
+   * The user corrects a note from a conversation the assistant has not checked yet, mainly a number or a date.
+   * The new wording counts as decided by the user. The assistant sees it while checking and can still change it.
+   */
+  async correctFact(ctx, args) {
+    const p = me(ctx);
+    if (p.role !== "agent") throw new RpcError("Only the user can correct a note here.", 403);
+    const fact = q(await db().from("facts").select("*").eq("id", uid(args.fact_id, "Note")).maybeSingle()) as any;
+    if (!fact) throw new RpcError("This note no longer exists.", 404);
+    await loadProject(p, fact.project_id);
+    const event = q(await db().from("events").select("status").eq("id", fact.event_id).maybeSingle()) as { status: string } | null;
+    const moved = "This note was just checked or changed. The screen now shows the latest.";
+    if (!event || !["ready", "in_review"].includes(event.status) || !["pending", "approved", "edited"].includes(fact.verdict) || fact.resolved_at) throw new RpcError(moved, 409);
+
+    if (args.undo) {
+      const log = ((await db().from("audit_log").select("detail").eq("action", "fact.correct").eq("object_id", fact.id).order("at", { ascending: false }).limit(1)).data ?? []) as { detail: any }[];
+      const d = log[0]?.detail;
+      // Only the user's own correction, and only while nobody has changed the note since.
+      if (!d || fact.verified_by !== p.id || fact.statement !== d.statement) throw new RpcError("This correction can no longer be undone.", 409);
+      const back = q(
+        await db()
+          .from("facts")
+          .update({ statement: d.before_statement, verdict: d.before_verdict, verified_by: d.before_verified_by ?? null, verified_at: d.before_verified_at ?? null })
+          .eq("id", fact.id)
+          .eq("statement", fact.statement)
+          .eq("verified_by", p.id)
+          .select("id"),
+      ) as any[];
+      if (back.length === 0) throw new RpcError(moved, 409);
+      await audit(p, "fact.correct_undo", "fact", fact.id);
+      return { ok: true };
+    }
+
+    const statement = str(args.statement, "Wording", 400);
+    if (statement === fact.statement) return { ok: true, changed: false };
+    const rows = q(await db().from("facts").update({ statement, verdict: "edited", verified_by: p.id, verified_at: new Date().toISOString() }).eq("id", fact.id).eq("statement", fact.statement).select("id")) as any[];
+    if (rows.length === 0) throw new RpcError(moved, 409);
+    await audit(p, "fact.correct", "fact", fact.id, { statement, before_statement: fact.statement, before_verdict: fact.verdict, before_verified_by: fact.verified_by ?? null, before_verified_at: fact.verified_at ?? null });
+    return { ok: true, changed: true };
   },
 
   /* ---------- tasks ---------- */

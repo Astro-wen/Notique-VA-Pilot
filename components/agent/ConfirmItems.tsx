@@ -28,6 +28,8 @@ export function ConfirmItems({ items, tz, vaName, preview, onChanged }: { items:
     });
 
   async function answer(fact: Fact, kind: "yes" | "fix" | "no", statement?: string) {
+    // One answer at a time. The other buttons are not greyed for the moment it takes: that would only flicker.
+    if (busy) return;
     setBusy(`${fact.id}:${kind}`);
     fail(fact.id, null);
     answered.hold(fact);
@@ -59,7 +61,7 @@ export function ConfirmItems({ items, tz, vaName, preview, onChanged }: { items:
   return (
     <Fold open={answered.live} onGone={answered.sweep}>
       <div data-tour="to-confirm" className="rounded-xl border border-[#f0d9a8] bg-white px-4 pt-3">
-        {/* There only while something is still open. The line at the top of the page scrolls to it. */}
+        {/* There only while something is still open. */}
         {waiting ? <span id="to-confirm" className="block scroll-mt-20" /> : null}
         <Fold open={waiting > 0}>
           <h2 className="text-[15px] font-semibold">Can you confirm?</h2>
@@ -98,20 +100,20 @@ export function ConfirmItems({ items, tz, vaName, preview, onChanged }: { items:
                       <FactRow fact={f} tz={tz} asUser />
                       {preview ? null : (
                         <div className="flex flex-wrap gap-2">
-                          <Button size="sm" variant="primary" busy={busy === `${f.id}:yes`} disabled={held || !!busy} onClick={() => void answer(f, "yes")}>
+                          <Button size="sm" variant="primary" busy={busy === `${f.id}:yes`} onClick={() => void answer(f, "yes")}>
                             Yes, correct
                           </Button>
                           <Button
                             size="sm"
-                            disabled={held || !!busy}
                             onClick={() => {
+                              if (held || busy) return;
                               fail(f.id, null);
                               setFixing(f.id);
                             }}
                           >
                             Fix it
                           </Button>
-                          <Button size="sm" variant="ghost" busy={busy === `${f.id}:no`} disabled={held || !!busy} onClick={() => void answer(f, "no")}>
+                          <Button size="sm" variant="ghost" busy={busy === `${f.id}:no`} onClick={() => void answer(f, "no")}>
                             Not true
                           </Button>
                         </div>

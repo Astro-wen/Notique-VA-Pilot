@@ -70,7 +70,13 @@ export function FactRow({ fact, tz, action, asUser }: { fact: Fact; tz?: string;
               {when ? <span className="shrink-0 tabular-nums text-ink-3">{when}</span> : null}
             </span>
           ) : null}
-          {fact.unverified ? (
+          {fact.unverified && fact.confirmed_by_user ? (
+            // The user put this one right before the assistant checked the conversation.
+            <span className="inline-flex items-center gap-1 text-xs text-ok">
+              <BadgeCheck className="h-3.5 w-3.5" />
+              {asUser ? "Corrected by you" : "Corrected by the user"}
+            </span>
+          ) : fact.unverified ? (
             <span className="inline-flex items-center gap-1 text-xs font-medium text-warn">
               <CircleDashed className="h-3.5 w-3.5" />
               {fact.unsure ? "Unverified, less certain" : "Unverified"}
@@ -163,7 +169,7 @@ export function DealFacts({
         const rows = ordered(answered.list.filter((f) => g.sections.includes(f.section)), g.sections);
         if (rows.length === 0) return null;
         const count = rows.filter((f) => unanswered.has(f.id)).length;
-        const unchecked = rows.filter((f) => f.unverified).length;
+        const unchecked = rows.filter((f) => f.unverified && !f.confirmed_by_user).length;
         const isOpen = chosen[g.key] ?? startOpen;
         // Properties read best one home at a time.
         const blocks: { title: string | null; rows: Fact[] }[] = [];
