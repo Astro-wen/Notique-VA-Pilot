@@ -1,10 +1,11 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
-import { askAboutNote, checkinItems, type CheckinRows } from "@/lib/server/checkin";
+import { askAboutNote, checkinItems, markAsked, type CheckinRows } from "@/lib/server/checkin";
 import { conversationProblem, draftProblem, watchProblem } from "@/lib/server/log";
-import { withoutSource } from "@/lib/server/pipeline";
+import { dayFor, withoutSource } from "@/lib/server/pipeline";
+import { conversationTitle } from "@/lib/server/rpc";
 import { isHoliday, nextBusinessDayNine } from "@/lib/server/time";
-import { corrected, correctionLine, dayNamed, moveDay, sameWork, withCorrection } from "@/lib/server/work";
+import { afterLine, changeLine, corrected, correctionIn, correctionLine, cutItems, cutTitle, cutWords, lineWithoutDay, sameWork, withCorrection } from "@/lib/server/work";
 
 const work = (title: string, description = "", category = "Research") => ({ title, description, category });
 
@@ -32,62 +33,74 @@ test("a correction line replaces the one before it and nothing else", () => {
   assert.equal(withCorrection("", correctionLine("Jarvis", "Yes.")), "Corrected by Jarvis: Yes.");
 });
 
-test("a sentence names one day, or none", () => {
-  const named = (t: string) => dayNamed(t, "2026-12-23");
-  assert.equal(named("Morgan will send Priya four homes by tomorrow, Thursday, December 24, at 5 PM."), "2026-12-24");
-  assert.equal(named("Morgan will call on Jan 4."), "2027-01-04");
-  assert.equal(named("Send comps by Friday, December 25 for the signing on January 3."), "2026-12-25");
-  for (const t of ["Send four homes by tomorrow at 5.", "Send it by Friday.", "Tour between December 28 and December 30.", "Pull the sales since December 2."]) assert.equal(named(t), null, t);
+test("the day the model gives is kept only when it can be true", () => {
+  const said = "2026-12-24";
+  const same = (day: string) => assert.equal(dayFor(day, said), day);
+  // The day of the conversation itself, tomorrow, and up to 366 days ahead.
+  for (const day of ["2026-12-24", "2026-12-25", "2027-01-02", "2027-12-25"]) same(day);
+  assert.equal(dayFor("2027-12-26", said), null);
+  assert.equal(dayFor("2029-01-04", said), null);
+  // "Saturday, January 2" with the year that is about to end.
+  assert.equal(dayFor("2026-01-02", said), "2027-01-02");
+  assert.equal(dayFor("2025-01-02", said), null);
+  assert.equal(dayFor("2027-02-28", "2027-03-01"), "2028-02-28");
+  for (const day of ["2026-02-31", "soon", "", null, undefined, 7, "2027-02-29"]) assert.equal(dayFor(day, said), null);
 });
 
-const SAID = "2026-12-24";
-/** Friday, December 25 to Wednesday, December 30. */
-const moved = (t: string) => moveDay(t, "2026-12-25", "2026-12-30");
-
-test("a deadline is changed the way the text writes it", () => {
-  assert.equal(moved("By Fri, Dec. 25 at 5 PM, or before December 25th, 2026."), "By Wed, Dec. 30 at 5 PM, or before December 25th, 2026.");
-  assert.equal(moved("Due December 25th, 2026."), "Due December 30, 2026.");
-  assert.equal(moved("No later than Friday, December 25. Due 12/25/26 or by 12/25/2026."), "No later than Wednesday, December 30. Due 12/30/26 or by 12/30/2026.");
-  assert.equal(moved("Send by 12/25."), "Send by 12/30.");
-  assert.equal(moved("Wait until December 25."), "Wait until December 30.");
-  assert.equal(moved("Send by tomorrow, Friday, December 25, at 5."), "Send by Wednesday, December 30, at 5.");
-  assert.equal(moveDay("Send by Friday, January 1.", "2027-01-01", "2027-01-05"), "Send by Tuesday, January 5.");
-  assert.equal(moveDay("Send by 1/2 or by 01/02.", "2027-01-02", "2027-01-05"), "Send by 1/5 or by 1/5.");
+test("text that is too long ends at a whole word, and a title never in half a day", () => {
+  const asked = "Diane asked for the property tax record, the HOA rules and the last three sales near 22140 Ivanhoe St for the Alvarado listing by December 28";
+  assert.equal(asked.slice(0, 140).endsWith("December 2"), true);
+  assert.equal(cutTitle(asked), "Diane asked for the property tax record, the HOA rules and the last three sales near 22140 Ivanhoe St for the Alvarado listing");
+  assert.equal(cutTitle(" Pull comps by December 28 "), "Pull comps by December 28");
+  assert.equal(cutTitle("Pull comps near the park and the school by Friday", 40), "Pull comps near the park and the school");
+  assert.equal(cutWords("one two three", 9), "one two");
+  assert.equal(cutWords("one two three", 7), "one two");
+  assert.equal(cutWords("a".repeat(12), 5), "aaaaa");
+  assert.equal(cutItems("square feet, days on market, original price", 36), "square feet, days on market");
+  assert.equal(cutItems("the original list price and nothing else", 30), "the original list price and");
 });
 
-test("only the deadline moves, never another day in the text", () => {
-  // What the reviewer ran, a to e.
-  assert.equal(moved("Pull comps by Friday, December 25. Dana tours 55 Alder on Friday, December 25 at noon."), "Pull comps by Wednesday, December 30. Dana tours 55 Alder on Friday, December 25 at noon.");
-  assert.equal(moved("Pull comps by Friday, December 25. The open house is on Friday."), "Pull comps by Wednesday, December 30. The open house is on Friday.");
-  assert.equal(moveDay("The inspection is on Friday. Send comps by Friday, January 1.", "2027-01-01", "2027-01-05"), "The inspection is on Friday. Send comps by Tuesday, January 5.");
-  const same = (t: string, from = "2026-12-25") => assert.equal(moveDay(t, from, "2026-12-30"), t);
-  same("Compare the 2nd bedroom sizes.", "2027-01-02");
-  same('Denise wrote: "we need it by Friday, December 25".');
-  // A client's words in every kind of quotation mark, and in one that is never closed.
-  same("Denise wrote \u201cby December 25, please\u201d.");
-  same("Denise said 'we'd need it by December 25' on the phone.");
-  same('She wrote: "by December 25 at noon');
-  assert.equal(moved(`Denise wrote "by December 25". Dana's comps by December 25, and Ray's too.`), `Denise wrote "by December 25". Dana's comps by December 30, and Ray's too.`);
-  // Two deadlines in one ticket, and the same day twice with only one of them behind by.
-  assert.equal(moved("Pull comps by December 25. Book the stager by December 28."), "Pull comps by December 30. Book the stager by December 28.");
-  assert.equal(moved("Dana is away until December 25. Pull comps by December 25. Closing is December 25."), "Dana is away until December 25. Pull comps by December 30. Closing is December 25.");
-  // Weekdays alone, spans, events and other years.
-  for (const t of ["Send by Friday to Denise.", "Send comps Friday.", "Ready by tomorrow, the 25th.", "By December 25 to 28.", "Send by December 25 or 26.", "Before the December 25 shoot.", "Before December 25 closing.", "Not due until December 25.", "Built by December 25, 1998.", "December 25 works."]) same(t);
+const DATED = { statement: "Diane will send comps by Friday, December 25.", follow_up_date: "2026-12-25" };
+
+test("a correction stores the sentence and the day as they were sent", () => {
+  const fix = (note: typeof DATED | { statement: string; follow_up_date: null }, statement: string, due?: string | null) => {
+    const now = corrected(note, { statement, due }, null);
+    return now && [now.statement, now.follow_up_date];
+  };
+  assert.deepEqual(fix(DATED, "Diane will send comps by Monday 1/4.", "2027-01-04"), ["Diane will send comps by Monday 1/4.", "2027-01-04"]);
+  assert.deepEqual(fix(DATED, "Diane will send comps by tomorrow.", "2026-12-25"), ["Diane will send comps by tomorrow.", "2026-12-25"]);
+  // Without a day the one that is stored stays, whatever the sentence says.
+  assert.deepEqual(fix(DATED, "Diane will send comps by Wednesday, December 30."), ["Diane will send comps by Wednesday, December 30.", "2026-12-25"]);
+  for (const words of ["Diane will send comps so Owen can close by February 5.", "Carol will book two photographers for January 14.", "Carol will book two photographers by January 5."]) assert.deepEqual(fix({ statement: "x", follow_up_date: null }, words), [words, null]);
+  assert.deepEqual(fix(DATED, DATED.statement, null), [DATED.statement, null]);
+  assert.equal(fix(DATED, DATED.statement, "2026-12-25"), null);
 });
 
-test("the first day a note had is looked for as well as the last", () => {
-  assert.equal(moveDay("Send by Friday, December 25.", ["2026-12-28", "2026-12-25"], "2026-12-30"), "Send by Wednesday, December 30.");
-  // A day that was already moved is not moved twice.
-  assert.equal(moveDay("Comps by December 28, photos by December 25.", ["2026-12-25", "2026-12-28"], "2026-12-28"), "Comps by December 28, photos by December 28.");
+test("a correction of the day alone reads as one, however the sentence writes it", () => {
+  const line = (before: string, after: string) => changeLine("Diane Cole", corrected({ statement: before, follow_up_date: "2026-12-25" }, { statement: after, due: "2026-12-30" }, null)!);
+  const moved = "Diane changed the day from Friday, December 25 to Wednesday, December 30.";
+  assert.equal(line(DATED.statement, DATED.statement), moved);
+  assert.equal(line(DATED.statement, "Diane will send comps by Wednesday, December 30."), moved);
+  assert.equal(line("Send comps by Fri 12/25.", "Send comps by Wed 12/30."), moved);
+  // More than the day changed: her sentence is the news, and the day behind it when it does not name it.
+  assert.equal(line(DATED.statement, "Diane will send five comps by Wednesday, December 30."), "Corrected by Diane: Diane will send five comps by Wednesday, December 30.");
+  assert.equal(line(DATED.statement, "Diane will send five comps by 12/30."), "Corrected by Diane: Diane will send five comps by 12/30.");
+  assert.equal(line(DATED.statement, "Diane will send five comps."), "Corrected by Diane: Diane will send five comps. Due Wednesday, December 30.");
 });
 
-test("the day of an event is not the day of a promise", () => {
-  for (const t of ["Carol will book a photographer for the January 12 shoot.", "Carol will confirm the closing moved to February 3.", "Carol will book a photographer for the shoot on January 12.", "Carol will send photos before the January 12 shoot.", 'Carol will answer Dana, who wrote "by January 12".', "Two photographers for January 14.", "Not before January 12."]) assert.equal(dayNamed(t, SAID), null, t);
-  assert.equal(dayNamed("Carol will send it no later than January 12.", SAID), "2027-01-12");
-  assert.equal(dayNamed("Carol will book a photographer by January 5 for the January 12 shoot.", SAID), "2027-01-05");
-  const note = { section: "next_steps", statement: "Carol will book a photographer for January 12.", follow_up_date: null };
-  assert.equal(corrected(note, { statement: "Carol will book two photographers for January 14." }, SAID, null)?.follow_up_date, null);
-  assert.equal(corrected(note, { statement: "Carol will book two photographers by January 5." }, SAID, null)?.follow_up_date, "2027-01-05");
+test("a ticket has one first line of ours at most, and an empty day takes the day out of it", () => {
+  const text = "The inspection contingency is due December 25. Send the repair list by December 25.";
+  const lines = ["Diane changed the day from Friday, December 25 to Wednesday, December 30.", "Patrick set the day to Wednesday, December 30.", afterLine("Connie called", "Diane will send it.", "2026-12-30"), correctionLine("Diane", "She will send it.", "2026-12-30")];
+  let now = text;
+  for (const line of lines) {
+    now = withCorrection(now, line);
+    assert.equal(now, `${line}\n\n${text}`);
+    assert.equal(correctionIn(now), line);
+  }
+  assert.deepEqual(lines.map(lineWithoutDay), [null, null, 'After "Connie called": Diane will send it.', "Corrected by Diane: She will send it."]);
+  assert.equal(lineWithoutDay(null), null);
+  // Words a person wrote that only look like one.
+  for (const own of ["Patrick set the day to whatever suits Dana.", "The seller changed the day from Friday to Monday."]) assert.equal(correctionIn(own), null);
 });
 
 test("a task loses the sentence that says where it came from, and only that", () => {
@@ -140,5 +153,33 @@ test("a wait is counted in the User's calendar days", () => {
 test("a note is put to the User as something noted", () => {
   assert.equal(askAboutNote("Caleb Ortiz", "A fenced yard for a dog."), 'I noted this about Caleb: "A fenced yard for a dog." Is that still right?');
   assert.equal(askAboutNote("Denise and Ray Kowalski", 'Ray said "no HOA"'), "I noted this about Denise and Ray Kowalski: \"Ray said 'no HOA'.\" Is that still right?");
-  assert.equal(askAboutNote("", "Cash?"), 'I noted this about your client: "Cash?" Is that still right?');
+});
+
+test("an open question is put to the User as a question", () => {
+  assert.equal(askAboutNote("Grace Lin", "Would she take a one bedroom with a den if the price is right?"), "A question about Grace: would she take a one bedroom with a den if the price is right?");
+  assert.equal(askAboutNote("Grace Lin", "Grace likes dens. Would one do?"), "A question about Grace: Grace likes dens. Would one do?");
+  assert.equal(askAboutNote("", "Cash?"), "A question about your client: Cash?");
+  assert.equal(askAboutNote("Grace Lin", "Whether she needs a loan.", true), "A question about Grace: whether she needs a loan?");
+  assert.equal(askAboutNote("Grace Lin", "The parking is not settled.", true), "Still open about Grace: The parking is not settled.");
+  // Without a question mark a note to confirm stays something noted.
+  assert.match(askAboutNote("Grace Lin", "May is when she moves."), /^I noted this about Grace: /);
+});
+
+test("an item says when a check-in last asked about it, by the User's day", () => {
+  const now = new Date("2026-12-24T20:00:00Z");
+  const items = ["today", "last night", "never"].map((id) => ({ id })) as Parameters<typeof markAsked>[0];
+  // 7:57 PM on the 23rd in Phoenix. In UTC that is already the 24th.
+  markAsked(items, [{ at: "2026-12-24T16:00:00Z", asked: ["today"] }, { at: "2026-12-24T02:57:00Z", asked: ["today", "last night"] }], now, "America/Phoenix");
+  assert.deepEqual(items.map((i) => [i.asked_at, i.asked_today]), [["2026-12-24T16:00:00Z", true], ["2026-12-24T02:57:00Z", false], [null, false]]);
+});
+
+test("a note nobody named is called after its client, never by its first sentence", () => {
+  const text = "Ama called about the dock. She wants it repaired before closing.\nMore tomorrow.";
+  const title = (given: unknown, source = "note", words = text) => conversationTitle(given, source, words, "Dennis and Ama Okoye");
+  for (const given of [undefined, null, "", "  ", "Ama called about the dock", "Ama called about the dock."]) assert.equal(title(given), "Note about Dennis and Ama Okoye");
+  assert.equal(title("Buy a sign for the yard", "note", "Buy a sign for the yard"), "Note about Dennis and Ama Okoye");
+  // A name somebody gave stays, also a word the note happens to start with.
+  assert.deepEqual([title("Dock repair"), title("Ama")], ["Dock repair", "Ama"]);
+  assert.equal(title("Ama called about the dock", "text_upload"), "Ama called about the dock");
+  assert.throws(() => title("", "text_upload"), { status: 400 });
 });

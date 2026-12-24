@@ -1,7 +1,7 @@
 import { CHECK_FAILED, DRAFT_FAILED, NOT_FINISHED, NOT_SET_UP, logDetail } from "./log";
 import { SECTION_KEYS, SECTION_TAGS, TASK_SECTIONS, type Section, type SuggestedTask } from "@/lib/types";
 import { localParts } from "./mail/dates";
-import { dayNamed, longDay } from "./work";
+import { cutItems, cutTitle, cutWords, longDay } from "./work";
 
 /** Work with a service that did not succeed. The message is one of the plain sentences in log.ts, so it may be stored and shown. */
 export class PipelineError extends Error {}
@@ -348,7 +348,29 @@ Rules:
 13. Do not restate an earlier fact. If this conversation only repeats or confirms something already listed above, leave it out. Write a fact only when it is new or changes an earlier one (then use supersedes_id).
 14. Also list in "settles" every earlier open question, risk, or commitment (by id) that this conversation answers, completes, or shows is no longer a concern, including the ones you already used as supersedes_id. Good news is not a risk: write it where it belongs ("Confirmed: no special assessment is planned") and settle the old risk. A promise is listed here without a new fact only when it was kept or called off, never when it only moved or changed. Leave "settles" empty when nothing earlier is settled.
 15. Transcripts of recordings contain mishearings. When a word is clearly a mishearing of a real estate term or a name used elsewhere in the conversation, write the correct term.
-16. Notes. A "Written by" line above the transcript means that one person wrote this down for themselves or for the assistant; it is not a conversation. In a note by the assistant, "I" and "me" are the assistant, and whoever asked, wants or needs something from "me" is the agent, unless the note says it was the client. In a note by the agent, "I" is the agent. When the assistant's note says the agent asked the assistant for something ("She asked me to pull the tax record by Friday"), or the agent's own note asks for something ("Order a yard sign", "I need the tax record by Friday"), that is a request to the assistant and not a promise to a client. Write one next_steps fact for each request: tag "Request", no subject, a statement such as "Sarah asked for the tax record by Friday, December 18", always a suggested_task, and follow_up_date when a day is named. Never tag a request "User" and never file it as a question. What the note says the agent promised the client stays a promise with tag "User".`;
+16. Notes. A "Written by" line above the transcript means that one person wrote this down for themselves or for the assistant; it is not a conversation. In a note by the assistant, "I" and "me" are the assistant, and whoever asked, wants or needs something from "me" is the agent, unless the note says it was the client. In a note by the agent, "I" is the agent. When the assistant's note says the agent asked the assistant for something ("She asked me to pull the tax record by Friday"), or the agent's own note asks for something ("Order a yard sign", "I need the tax record by Friday"), that is a request to the assistant and not a promise to a client. Write one next_steps fact for each request: tag "Request", no subject, a statement such as "Sarah asked for the tax record by Friday, December 18", always a suggested_task, and follow_up_date when a day is named. Never tag a request "User" and never file it as a question. What the note says the agent promised the client stays a promise with tag "User". The summary of a note by the assistant never names the assistant: it says what the agent asked for or what happened.`;
+
+/** How far ahead a day in a conversation can be. */
+const DAYS_AHEAD = 366;
+
+/**
+ * The day the model gave for a note, when it can be true: from the day of the conversation (both as YYYY-MM-DD) up to
+ * a year ahead. A day before the conversation is next year's: January 2, said on December 24. Null means nobody named
+ * one, and then a person is asked. The note's own words are never read for a day.
+ */
+export function dayFor(given: unknown, said: string): string | null {
+  const m = typeof given === "string" ? /^(\d{4})-(\d{2})-(\d{2})$/.exec(given) : null;
+  if (!m) return null;
+  const from = Date.parse(`${said}T00:00:00Z`);
+  for (const year of [Number(m[1]), Number(m[1]) + 1]) {
+    const day = `${String(year).padStart(4, "0")}-${m[2]}-${m[3]}`;
+    const at = Date.parse(`${day}T00:00:00Z`);
+    // February 30 is no day, and neither is February 29 in most years.
+    if (!Number.isFinite(at) || new Date(at).toISOString().slice(0, 10) !== day) continue;
+    if (at >= from) return at - from <= DAYS_AHEAD * 86400000 ? day : null;
+  }
+  return null;
+}
 
 /** The calendar day of an instant where the User is, as YYYY-MM-DD: the day their screens show for it. */
 export function userDay(at: string | Date, timezone: string): string {
@@ -440,12 +462,12 @@ ${transcript}`;
     const subject = !request && ["people", "properties", "next_steps"].includes(section) && typeof f.subject === "string" && f.subject.trim() ? f.subject.trim().slice(0, 80) : null;
     // Work for the assistant never hangs on a promise the client made.
     const allowTask = TASK_SECTIONS.includes(section) && !(section === "next_steps" && !isWork(tag));
-    const date = typeof f.follow_up_date === "string" && /^\d{4}-\d{2}-\d{2}$/.test(f.follow_up_date) ? f.follow_up_date : section === "next_steps" ? dayNamed(statement, eventDay) : null;
+    const date = dayFor(f.follow_up_date, eventDay);
     const supersedes = typeof f.supersedes_id === "string" && priorIds.has(f.supersedes_id) ? f.supersedes_id : null;
     const changed = f.change_type === "changed";
     facts.push({
       section,
-      statement: statement.slice(0, 400),
+      statement: cutWords(statement, 400),
       lineIdx: unique,
       confidence: Number.isFinite(conf) ? Math.min(1, Math.max(0, conf)) : 0.5,
       change_type: changed ? "changed" : "new",
@@ -462,13 +484,13 @@ ${transcript}`;
       suggested_task:
         allowTask && st && typeof st.title === "string" && st.title.trim()
           ? {
-              title: st.title.trim().slice(0, 140),
-              description: withoutSource(String(st.description ?? "").trim()).slice(0, 600),
+              title: cutTitle(st.title),
+              description: cutWords(withoutSource(String(st.description ?? "").trim()), 600),
               category: String(st.category ?? "Research").slice(0, 40),
               est_minutes: Number.isFinite(Number(st.est_minutes)) ? Math.max(5, Math.round(Number(st.est_minutes))) : null,
             }
           : tag === "Request"
-            ? { title: statement.replace(/[.\s]+$/, "").slice(0, 140), description: statement.slice(0, 600), category: "Other", est_minutes: null }
+            ? { title: cutTitle(statement.replace(/[.\s]+$/, "")), description: cutWords(statement, 600), category: "Other", est_minutes: null }
             : null,
     });
   }
@@ -483,7 +505,7 @@ ${transcript}`;
   const settles = Array.isArray(raw?.settles) ? Array.from(new Set((raw.settles as unknown[]).filter((x): x is string => typeof x === "string" && priorIds.has(x)))).slice(0, 30) : [];
   return {
     facts: trimFacts(facts),
-    summary: typeof raw?.summary === "string" ? raw.summary.trim().slice(0, 600) : "",
+    summary: typeof raw?.summary === "string" ? cutWords(raw.summary, 600) : "",
     speakers,
     settles,
   };
@@ -696,6 +718,6 @@ export async function draftDeliverable(input: { title: string; description: stri
   ])) as { draft?: unknown; gaps?: unknown } | null;
   const body = typeof raw?.draft === "string" ? raw.draft.trim().slice(0, 6000) : "";
   if (!body) throw failed("draft", "the model did not return a draft", DRAFT_FAILED);
-  const gaps = Array.isArray(raw?.gaps) ? raw.gaps.filter((g): g is string => typeof g === "string" && !!g.trim()).map((g) => g.trim().slice(0, 200)).slice(0, 10) : [];
+  const gaps = Array.isArray(raw?.gaps) ? raw.gaps.filter((g): g is string => typeof g === "string" && !!g.trim()).map((g) => cutItems(g, 400)).slice(0, 10) : [];
   return { body, gaps, sources: [], model: lastModelUsed };
 }
