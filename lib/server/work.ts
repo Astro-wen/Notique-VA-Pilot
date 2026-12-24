@@ -9,6 +9,12 @@ const CORRECTION = /^Corrected by [^\n:]{1,60}: [^\n]*(?:\n+|$)/;
 
 const oneLine = (text: string) => text.replace(/\s+/g, " ").trim();
 
+/** True for "by Tuesday, December 29" or "on Dec 29" and 2026-12-29. */
+function namesDay(text: string, ymd: string): boolean {
+  const [month, date] = longDay(ymd).split(", ")[1].split(" ");
+  return new RegExp(`\\b(${month}|${month.slice(0, 3)}\\.?) ${date}(?!\\d)`, "i").test(text);
+}
+
 /** "Monday, December 28" for 2026-12-28. */
 function longDay(ymd: string): string {
   const [y, m, d] = ymd.split("-").map(Number);
@@ -18,11 +24,12 @@ function longDay(ymd: string): string {
 /**
  * "Corrected by Jarvis: Dana's budget is $950,000."
  * With a due day that the User changed: "... Due Monday, December 28." or "... No due date."
+ * A sentence that names the day itself is not told it twice.
  */
 export function correctionLine(name: string | null | undefined, statement: string, due?: string | null): string {
   const first = oneLine((name ?? "").replace(/:/g, " ")).split(" ")[0] || "the User";
   const said = oneLine(statement);
-  if (due === undefined) return `Corrected by ${first}: ${said}`;
+  if (due === undefined || (due && namesDay(said, due))) return `Corrected by ${first}: ${said}`;
   return `Corrected by ${first}: ${/[.!?]$/.test(said) ? said : `${said}.`} ${due ? `Due ${longDay(due)}.` : "No due date."}`;
 }
 

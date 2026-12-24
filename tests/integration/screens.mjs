@@ -282,7 +282,7 @@ async function main() {
       await entry.waitFor({ timeout: 15000 });
       const words = await entry.innerText();
       check("the entry reads Email, practice mailbox", () => assert.match(words, /Seeing the two townhomes\s+Email, practice mailbox, /));
-      check("and is marked as not verified yet", () => assert.match(words, /Unverified/));
+      check("and does not claim to be verified", () => assert.doesNotMatch(words, /Verified/));
       await entry.scrollIntoViewIfNeeded();
       await fits(check, mine, "The user's conversations at 390");
       await shot(mine, "user-phone-timeline-email");

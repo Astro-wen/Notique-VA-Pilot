@@ -27,6 +27,8 @@ test("a correction line replaces the one before it and nothing else", () => {
   assert.equal(first, "Corrected by Jarvis: It is $950,000\n\nTwo lines.\nOf work.");
   assert.equal(withCorrection(first, correctionLine("Jarvis Reed", "It is $960,000", null)), "Corrected by Jarvis: It is $960,000. No due date.\n\nTwo lines.\nOf work.");
   assert.equal(withCorrection(first, null), "Two lines.\nOf work.");
+  assert.equal(correctionLine("Jarvis", "Send it by Tuesday, December 29", "2026-12-29"), "Corrected by Jarvis: Send it by Tuesday, December 29");
+  assert.equal(correctionLine("Jarvis", "Send it by December 2", "2026-12-29"), "Corrected by Jarvis: Send it by December 2. Due Tuesday, December 29.");
   assert.equal(withCorrection("", correctionLine("Jarvis", "Yes.")), "Corrected by Jarvis: Yes.");
 });
 
