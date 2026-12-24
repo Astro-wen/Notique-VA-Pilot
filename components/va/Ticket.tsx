@@ -699,7 +699,7 @@ export function Ticket({ nav, taskId, onChanged }: { nav: VaNav; taskId: string;
             {changed.map((c, i) => (
               <li key={i} className="text-ink [overflow-wrap:anywhere]">
                 {c.statement}
-                {c.checked ? null : <span className="ml-1.5 whitespace-nowrap text-xs text-ink-3">Not checked yet</span>}
+                {c.by_user || !c.checked ? <span className="ml-1.5 whitespace-nowrap text-xs text-ink-3">{c.by_user ? `Corrected by ${first}` : "Not checked yet"}</span> : null}
               </li>
             ))}
           </ul>
