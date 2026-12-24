@@ -273,10 +273,13 @@ export function MailSenders({ mail, nav, projects, inView }: { mail: MailState; 
     const was = settling.current.shape;
     const from = shape.findIndex((line, at) => line !== was[at]);
     if (from === -1 && shape.length === was.length) return;
-    settling.current = { shape, from: from === -1 ? shape.length : from, until: Date.now() + motionMs("--motion-list-exit") + motionMs("--motion-list-collapse") + SETTLE_MS };
+    settling.current = { shape, from: from === -1 ? shape.length : from, until: performance.now() + motionMs("--motion-list-exit") + motionMs("--motion-list-collapse") + SETTLE_MS };
   });
-  /** Only for the mouse, and only below the row that changed. The keyboard stays on its row wherever that row goes. */
-  const moving = (e: React.MouseEvent, at: number) => e.detail > 0 && at >= settling.current.from && Date.now() < settling.current.until;
+  /** Runs an answer, unless the row was still moving. Only for the mouse, and only below the row that changed: the keyboard stays on its row. */
+  function onRow(e: React.MouseEvent, at: number, run: () => void) {
+    const { from, until } = settling.current;
+    if (e.detail === 0 || at < from || e.timeStamp >= until) run();
+  }
 
   // An email between a client and someone with the same name is filed with the client, so that someone no longer waits.
   // Seen when an address was added here and the check that followed took another sender off the list.
@@ -383,10 +386,10 @@ export function MailSenders({ mail, nav, projects, inView }: { mail: MailState; 
                   </Select>
                   {/* The two answers stay side by side at every width. */}
                   <div className="flex items-center gap-3">
-                    <Button size="sm" variant={next ? "primary" : "outline"} className={next ? "border border-transparent" : undefined} onClick={(e) => !moving(e, at) && add(s)}>
+                    <Button size="sm" variant={next ? "primary" : "outline"} className={next ? "border border-transparent" : undefined} onClick={(e) => onRow(e, at, () => add(s))}>
                       Add to client
                     </Button>
-                    <Button size="sm" variant="ghost" onClick={(e) => !moving(e, at) && dismiss(s)}>
+                    <Button size="sm" variant="ghost" onClick={(e) => onRow(e, at, () => dismiss(s))}>
                       Not a client
                     </Button>
                   </div>
