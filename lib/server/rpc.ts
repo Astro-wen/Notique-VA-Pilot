@@ -29,7 +29,7 @@ import { citesUser } from "./mail/clean";
 import { mailHandlers } from "./mail/handlers";
 import { doubtLine, doubtsOn } from "./doubt";
 import { afterLine, changeLine, corrected as correctedNote, correctionIn, correctionLine, dayNamed, lineAfterCorrection, lineAfterMove, longDay, moveDay, sameWork, withCorrection, withoutCorrection, type Changed } from "./work";
-import { byVerify, datedWork, dayOf, earlyWork, localDay, promisedDay, worklistHandlers, type PromiseNote } from "./worklist";
+import { byVerify, datedWork, dayOf, earlyWork, isRequest, localDay, promisedDay, worklistHandlers, type TicketNote } from "./worklist";
 import { pendingSenderCount, syncAllMailboxes } from "./mail/sync";
 import type {
   AdminUser,
@@ -938,8 +938,8 @@ async function promisedDays(tasks: { origin_fact_id: string | null }[]): Promise
   const found = new Map<string, { day: string | null; request: boolean }>();
   // The ids travel in the address of the request, so a long list is read in parts.
   for (let i = 0; i < ids.length; i += 150) {
-    const rows = q(await db().from("facts").select("id,section,tag,verdict,follow_up_date").in("id", ids.slice(i, i + 150))) as (PromiseNote & { id: string; tag: string | null })[];
-    for (const f of rows) found.set(f.id, { day: promisedDay(f), request: f.section === "next_steps" && f.tag === "Request" });
+    const rows = q(await db().from("facts").select("id,section,tag,verdict,follow_up_date").in("id", ids.slice(i, i + 150))) as (TicketNote & { id: string })[];
+    for (const f of rows) found.set(f.id, { day: promisedDay(f), request: isRequest(f) });
   }
   return found;
 }

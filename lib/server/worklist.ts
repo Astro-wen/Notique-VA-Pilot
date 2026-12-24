@@ -51,6 +51,8 @@ export interface TicketIn {
   assigned_at: string | null;
   /** The day the user promised the client, as YYYY-MM-DD, when the ticket was opened from such a note. */
   promised: string | null;
+  /** Opened from something the user asked the VA for. Then that day is when they need it, and nobody was promised anything. */
+  is_request?: boolean;
   /** The later conversation after which it may no longer be needed. */
   maybe_dropped?: string | null;
 }
@@ -183,6 +185,14 @@ export function promisedDay(note: PromiseNote | null | undefined): string | null
   return note && note.section === "next_steps" && note.verdict !== "declined" ? note.follow_up_date : null;
 }
 
+/** A note with its tag, as a ticket opened from it reads it. */
+export type TicketNote = PromiseNote & { tag: string | null };
+
+/** Whether the note a ticket was opened from is something the user asked the VA for, and not a promise to a client. */
+export function isRequest(note: TicketNote | null | undefined): boolean {
+  return note?.section === "next_steps" && note.tag === "Request";
+}
+
 /** Why now, for work due at an exact time. Days are the user's calendar days. */
 export function dueText(at: Date, now: Date, tz: string): { reason: string; tone: WorkTone; when: string } {
   const today = localDay(now, tz);
@@ -279,7 +289,7 @@ export function placeTicket(t: TicketIn, now: Date, tz: string, userFirst: strin
     const late = today - promised;
     if (-late > SOON_DAYS) return null;
     const due: Pick<Placed, "reason" | "tone"> = late > 0 ? { reason: `Overdue by ${late === 1 ? "1 day" : `${late} days`}`, tone: "late" } : late === 0 ? { reason: "Due today", tone: "today" } : { reason: `Due ${dayReason(promised, today).reason.toLowerCase()}`, tone: "plain" };
-    const row = { at, ...due, ...(waiting ? { reason: `${due.reason}, waiting on ${userFirst}`, tone: "waiting" as const } : {}), when: late === 0 ? "Promised for today" : `Promised for ${dayText(promised, today)}` };
+    const row = { at, ...due, ...(waiting ? { reason: `${due.reason}, waiting on ${userFirst}`, tone: "waiting" as const } : {}), when: `${t.is_request ? "Needed by" : "Promised for"} ${late === 0 ? "today" : dayText(promised, today)}` };
     if (late < 0) return { group: "dates", rank: 0, ...row };
     if (waiting) return { group: "tickets", rank: 3, ...row };
     return late > 0 ? { group: "tickets", rank: 0, late, ...row } : { group: "tickets", rank: 1, ...row };
@@ -617,7 +627,7 @@ export function worklistHandlers(kit: ServerKit): Record<string, KitHandler> {
 
       const [clientRes, ticketRes, ticketActivityRes, conversationRes, conversationActivityRes, messageRes, noteRes, watchRes, senderRes, asked, checkedRes, dated] = await Promise.all([
         db().from("projects").select("id,agent_id,client_name,created_at,archived_at").in("agent_id", ids).order("created_at", { ascending: false }).limit(ROWS),
-        db().from("tasks").select("id,number,project_id,agent_id,title,status,eta,created_at,assigned_at,note:facts(section,verdict,follow_up_date)").in("agent_id", ids).in("status", OPEN_TICKET).order("created_at", { ascending: true }).limit(ROWS),
+        db().from("tasks").select("id,number,project_id,agent_id,title,status,eta,created_at,assigned_at,note:facts(section,tag,verdict,follow_up_date)").in("agent_id", ids).in("status", OPEN_TICKET).order("created_at", { ascending: true }).limit(ROWS),
         db().from("tasks").select("project_id,created_at,assigned_at,delivered_at").in("agent_id", ids).or(`created_at.gte.${since},assigned_at.gte.${since},delivered_at.gte.${since}`).order("created_at", { ascending: false }).limit(ROWS),
         db().from("events").select("id,project_id,agent_id,title,status,due_at,created_at").in("agent_id", ids).in("status", UNFINISHED).order("due_at", { ascending: true }).limit(ROWS),
         db().from("events").select("project_id,occurred_at").in("agent_id", ids).gte("occurred_at", since).order("occurred_at", { ascending: false }).limit(ROWS),
@@ -645,9 +655,9 @@ export function worklistHandlers(kit: ServerKit): Record<string, KitHandler> {
       ]);
 
       const clients = rows<ClientIn>(clientRes);
-      const tickets = rows<Omit<TicketIn, "promised"> & { note: PromiseNote | PromiseNote[] | null }>(ticketRes).map(({ note, ...t }): TicketIn => {
+      const tickets = rows<Omit<TicketIn, "promised" | "is_request"> & { note: TicketNote | TicketNote[] | null }>(ticketRes).map(({ note, ...t }): TicketIn => {
         const from = Array.isArray(note) ? note[0] : note;
-        return { ...t, promised: promisedDay(from) };
+        return { ...t, promised: promisedDay(from), is_request: isRequest(from) };
       });
       const doubts = await doubtsOn(tickets.map((t) => t.id));
       for (const t of tickets) t.maybe_dropped = doubts.get(t.id) ?? null;

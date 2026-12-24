@@ -255,6 +255,13 @@ test("a ticket without an ETA is listed, and the promised day stands in for the 
   assert.deepEqual({ at: sent?.at, when: sent?.when }, { at: la(22, 9).getTime(), when: "Opened yesterday" });
 });
 
+test("work the user asked for is needed by its day, and only a promise is promised for it", () => {
+  const when = (promised: string, over: Partial<TicketIn> = {}) => placeTicket(ticket({ status: "received", promised, is_request: true, ...over }), NOW, LA, "Jarvis")?.when;
+  assert.deepEqual(["2026-12-21", "2026-12-23", "2026-12-29"].map((day) => when(day)), ["Needed by Mon, Dec 21", "Needed by today", "Needed by Tue, Dec 29"]);
+  assert.equal(when("2026-12-23", { status: "waiting" }), "Needed by today");
+  assert.equal(when("2026-12-23", { is_request: false }), "Promised for today");
+});
+
 test("a ticket waiting on the user is listed only once its ETA is today or past, after the others", () => {
   const stuck = placeTicket(ticket({ status: "waiting", eta: la(15, 17).toISOString() }), NOW, LA, "Jarvis");
   assert.deepEqual({ group: stuck?.group, rank: stuck?.rank, reason: stuck?.reason, tone: stuck?.tone }, { group: "tickets", rank: 3, reason: "Overdue by 8 days, waiting on Jarvis", tone: "waiting" });
