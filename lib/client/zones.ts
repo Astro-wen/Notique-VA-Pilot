@@ -24,15 +24,16 @@ function clockIn(tz: string, year: number): string {
 }
 
 /**
- * The zone of this device when its clock differs from the one of the account, by the id on the list when one keeps the
- * same time: Detroit is Eastern time. Null when both show the same time, or when the device does not say.
+ * The zone of this device when its clock differs from the one of the account, by the id on the list that keeps the
+ * same time: Detroit is Eastern time. Null when both show the same time, when the device does not say, or when no zone
+ * on the list keeps the device's time (someone travelling is not asked).
  */
 export function otherZone(account: string, device: string | undefined, year = new Date().getFullYear()): string | null {
   if (!device || device === account) return null;
   try {
     const here = clockIn(device, year);
     if (here === clockIn(account, year)) return null;
-    return ZONES.find(([id]) => clockIn(id, year) === here)?.[0] ?? device;
+    return ZONES.find(([id]) => clockIn(id, year) === here)?.[0] ?? null;
   } catch {
     return null;
   }

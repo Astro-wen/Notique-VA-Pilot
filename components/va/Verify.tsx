@@ -61,7 +61,7 @@ const isRequest = (f: Fact) => f.section === "next_steps" && f.tag === "Request"
 const lacksDay = (f: Fact) => f.section === "next_steps" && (f.tag === "User" || isRequest(f)) && !f.follow_up_date && !f.follow_up_condition && ["pending", "approved", "edited"].includes(f.verdict);
 
 /** The notes one press of the bulk button approves: undecided, prepared from the transcript, and clear. A promise with no day is no part of it, or nobody would set the day. */
-const isConfident = (f: Fact) => f.verdict === "pending" && f.origin === "ai" && f.confidence !== null && f.confidence >= 0.8 && (isRequest(f) || !lacksDay(f));
+const isConfident = (f: Fact) => f.verdict === "pending" && f.origin === "ai" && f.confidence !== null && f.confidence >= 0.8 && !lacksDay(f);
 
 /** The User promised or asked for something by a day, and no ticket comes from it. What a client promised is not the VA's work. */
 const lacksTicket = (f: Fact, userFirst: string) => f.section === "next_steps" && !f.suggested_task && (isRequest(f) || (!!f.follow_up_date && (f.tag === "User" || (!!f.subject && firstName(f.subject) === userFirst)))) && ["pending", "approved", "edited"].includes(f.verdict);
