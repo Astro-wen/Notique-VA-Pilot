@@ -106,7 +106,10 @@ export function TaskFormDialog({ open, onClose, projectId, task, onSaved, projec
         {locked ? <p className="rounded-lg bg-warn-soft px-3 py-2 text-[13px] text-warn">{locked}</p> : null}
         {projects && !task ? (
           <Field label="Client" error={missing.client}>
-            <Select value={pid} onChange={(e) => setPid(e.target.value)}>
+            <Select value={pid} onChange={(e) => {
+                setPid(e.target.value);
+                setMissing((m) => ({ ...m, client: undefined }));
+              }}>
               <option value="" disabled>
                 Choose a client
               </option>
@@ -125,7 +128,10 @@ export function TaskFormDialog({ open, onClose, projectId, task, onSaved, projec
               rows={2}
               className="resize-none"
               value={title}
-              onChange={(e) => setTitle(e.target.value.replace(/\s*\n\s*/g, " "))}
+              onChange={(e) => {
+                setTitle(e.target.value.replace(/\s*\n\s*/g, " "));
+                setMissing((m) => ({ ...m, title: undefined }));
+              }}
               onKeyDown={(e) => {
                 if (e.key === "Enter" && !composing(e)) e.preventDefault();
               }}
