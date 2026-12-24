@@ -40,7 +40,7 @@ function TaskRow({ task, tz, onOpen, children }: { task: Task; tz: string; onOpe
         <span className="min-w-0 flex-1">
           <span className="block text-[15px] font-medium leading-snug">{task.title}</span>
           {time ? <span className={cx("mt-0.5 block text-[13px] tabular-nums", time.late ? "text-warn" : "text-ink-3")}>{time.text}</span> : null}
-          {task.changed_count && task.status !== "suggested" && !task.agent_feedback ? <span className="mt-0.5 block text-[13px] text-ink-3">{changedSinceWords(task)}</span> : null}
+          {task.changed_count && !task.agent_feedback ? <span className="mt-0.5 block text-[13px] text-ink-3">{changedSinceWords(task)}</span> : null}
           {task.maybe_dropped ? <span className="mt-0.5 block text-[13px] text-warn">{MAYBE_DROPPED}</span> : null}
         </span>
         {state ? <Badge tone={state.tone}>{state.label}</Badge> : null}
@@ -385,7 +385,7 @@ export function AgentProject({ projectId, preview, onBack, openRequest, suggesti
   }, [pendingCount, preview, projectId, reload]);
 
   // Requests that a later conversation may have made unnecessary. Only the user can say.
-  const doubts = useAnswered<Doubt>((data?.tasks ?? []).filter((t) => t.maybe_dropped).map(({ id, title }) => ({ id, title })));
+  const doubts = useAnswered<Doubt>((data?.tasks ?? []).filter((t) => t.maybe_dropped).map(({ id, title, maybe_dropped }) => ({ id, title, after: maybe_dropped })));
 
   if (error && !data) return <ErrorNote message={error} onRetry={() => reload()} />;
   if (loading && !data) return <Spinner />;
@@ -440,6 +440,9 @@ export function AgentProject({ projectId, preview, onBack, openRequest, suggesti
 
   // What the first line of its request says about a promise.
   const changes = new Map(data.tasks.filter((t) => t.origin_fact_id).map((t) => [t.origin_fact_id as string, requestParts(t.description).change]));
+  // The note a request came from, as she corrected it.
+  const correctedNote = (task: Task | null) =>
+    [...data.facts, ...(data.historyFacts ?? [])].filter((f) => f.id === task?.origin_fact_id && f.corrected_from).map((f) => ({ before: f.corrected_from, statement: f.statement }));
   const openTask = taskId ? data.tasks.find((t) => t.id === taskId) ?? null : null;
   const line = projectLine(data.facts.some((f) => f.section === "budget") ? { ...data.project, budget: null } : data.project);
 
@@ -705,6 +708,7 @@ export function AgentProject({ projectId, preview, onBack, openRequest, suggesti
       <TaskCard
         taskId={taskId}
         row={openTask}
+        corrected={correctedNote(openTask)}
         vaName={vaName}
         tz={tz}
         preview={preview}

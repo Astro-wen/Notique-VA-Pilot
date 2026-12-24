@@ -1,7 +1,7 @@
 "use client";
 import { useEffect, useRef, useState } from "react";
 import { BadgeCheck } from "lucide-react";
-import { byWhen, dateOnly, dayName, inSentence, isPast, oldDay, plainDate, toLocalInput } from "@/lib/client/format";
+import { byWhen, dateOnly, inSentence, isPast, noteDay, oldDay, toLocalInput } from "@/lib/client/format";
 import { hasFigures, namesDay, partsWithOld, rewordedSince, saysAgain, withoutRepeats } from "@/lib/client/figures";
 import type { EventRow, Fact } from "@/lib/types";
 import { Button, Card, Fold } from "../ui";
@@ -195,8 +195,8 @@ export function Latest({
                     </div>
                     {f.change_type === "changed" && f.changed_from && !saysAgain(f) ? <p className="mt-0.5 text-[13px] tabular-nums text-warn">Changed from {f.changed_from}</p> : null}
                     {old ? (
-                      <p className="mt-0.5 text-[13px] tabular-nums text-ink">Now due {dayName(f.follow_up_date!)}</p>
-                    ) : f.follow_up_date && (f.confirmed_by_user || !namesDay(f.statement, f.follow_up_date, said)) ? <p className="mt-0.5 text-[13px] tabular-nums text-ink-2">Due {plainDate(f.follow_up_date)}</p> : null}
+                      <p className="mt-0.5 text-[13px] tabular-nums text-ink">{noteDay(f, true)}</p>
+                    ) : f.follow_up_date && (f.confirmed_by_user || !namesDay(f.statement, f.follow_up_date, said)) ? <p className="mt-0.5 text-[13px] tabular-nums text-ink-2">{noteDay(f)}</p> : null}
                     {/* Arrives softly when the correction was made just now. One that was already there is simply there. */}
                     <Fold open={!!f.confirmed_by_user} enter={recent.includes(f.id)}>
                       <p className="flex items-center gap-1.5 pt-1 text-[13px] text-ok" role={recent.includes(f.id) ? "status" : undefined}>
