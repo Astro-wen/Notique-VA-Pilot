@@ -1,7 +1,8 @@
 "use client";
 import { useState } from "react";
 import { BadgeCheck, CalendarClock, Check, ChevronDown, CircleDashed, Quote } from "lucide-react";
-import { clock, dateOnly, followUpText, inSentence, plainDate } from "@/lib/client/format";
+import { saysAgain } from "@/lib/client/figures";
+import { clock, dateOnly, dayName, followUpText, inSentence, oldDay, plainDate } from "@/lib/client/format";
 import { OPEN_SECTIONS, PROFILE_GROUPS, SECTION_TAGS, type Fact, type Section } from "@/lib/types";
 import { AnswerRow, useAnswered } from "./InPlace";
 import { Badge, Button, Fold, cx } from "./ui";
@@ -33,20 +34,32 @@ export function tagLabel(fact: Fact, asUser?: boolean, user?: string | null): st
  * `sourced` is for a note under a heading that already names its conversation: only the quote is left to open.
  * The User reads "Unverified" on a note only with `mixed`, when others beside it are checked, and never "Verified".
  */
-export function FactRow({ fact, tz, action, asUser, userName, sourced, mixed = true }: { fact: Fact; tz?: string; action?: React.ReactNode; asUser?: boolean; userName?: string; sourced?: boolean; mixed?: boolean }) {
+export function FactRow({ fact, tz, action, asUser, userName, sourced, mixed = true, change }: { fact: Fact; tz?: string; action?: React.ReactNode; asUser?: boolean; userName?: string; sourced?: boolean; mixed?: boolean; /** The line of its request that says what changed, for the User. */ change?: string | null }) {
   const [open, setOpen] = useState(false);
   const label = tagLabel(fact, asUser, userName);
   const user = fact.verified_by_name?.split(" ")[0] ?? "User";
   const when = fact.event_occurred_at ? dateOnly(fact.event_occurred_at, tz) : "";
+  const old = asUser && !fact.follow_up_condition ? oldDay(fact, change, tz) : null;
+  const changed = fact.change_type === "changed" && !saysAgain(fact);
   return (
     // On a phone the action sits under the note, so the note keeps the full width.
     <div className="py-3 sm:flex sm:items-start sm:gap-3">
       <div className="min-w-0 flex-1">
-        <p className="text-[15px] font-medium leading-snug">{fact.statement}</p>
-        {label || fact.change_type === "changed" ? (
+        <p className="text-[15px] font-medium leading-snug">
+          {old ? (
+            <>
+              {fact.statement.slice(0, old.start)}
+              <s className="text-ink-3">{fact.statement.slice(old.start, old.end)}</s>
+              {fact.statement.slice(old.end)}
+            </>
+          ) : (
+            fact.statement
+          )}
+        </p>
+        {label || changed ? (
           <div className="mt-1.5 flex flex-wrap gap-1.5">
             {label ? <Badge tone={TAG_TONE[fact.tag ?? ""] ?? (fact.section === "next_steps" && (fact.tag === "User" || fact.tag === "Request") ? "accent" : "neutral")}>{label}</Badge> : null}
-            {fact.change_type === "changed" ? (
+            {changed ? (
               <Badge tone="warn" className="!whitespace-normal">
                 {fact.changed_from ? `Changed from ${fact.changed_from}` : "Updated"}
               </Badge>
@@ -56,7 +69,7 @@ export function FactRow({ fact, tz, action, asUser, userName, sourced, mixed = t
         {fact.follow_up_date || fact.follow_up_condition ? (
           <p className="mt-1.5 flex items-center gap-1.5 text-[13px] tabular-nums text-ink-2">
             <CalendarClock className="h-3.5 w-3.5 shrink-0 text-ink-3" />
-            {fact.section === "next_steps" && fact.follow_up_date && !fact.follow_up_condition ? `Due ${plainDate(fact.follow_up_date)}` : followUpText(fact.follow_up_date ? plainDate(fact.follow_up_date) : null, fact.follow_up_condition)}
+            {old && fact.follow_up_date ? `Now due ${dayName(fact.follow_up_date)}` : fact.section === "next_steps" && fact.follow_up_date && !fact.follow_up_condition ? `Due ${plainDate(fact.follow_up_date)}` : followUpText(fact.follow_up_date ? plainDate(fact.follow_up_date) : null, fact.follow_up_condition)}
           </p>
         ) : null}
         <div className="mt-2 flex flex-wrap items-center gap-x-3 gap-y-1.5">
@@ -139,6 +152,7 @@ export function DealFacts({
   userName,
   collapsible,
   mixed,
+  changes,
 }: {
   facts: Fact[];
   tz?: string;
@@ -150,6 +164,8 @@ export function DealFacts({
   userName?: string;
   collapsible?: boolean;
   mixed?: boolean;
+  /** For the User: the line of the request of a promise that says what changed, by note. */
+  changes?: Map<string, string | null>;
 }) {
   const answered = useAnswered(facts);
   const [busy, setBusy] = useState<string | null>(null);
@@ -212,6 +228,7 @@ export function DealFacts({
                       asUser={asUser}
                       sourced={!!source}
                       mixed={mixed}
+                      change={changes?.get(f.id)}
                       action={
                         onResolve && canClose ? (
                           <Button size="sm" variant="ghost" onClick={() => onResolve(f)}>
@@ -232,6 +249,7 @@ export function DealFacts({
                           userName={userName}
                           sourced={!!source}
                           mixed={mixed}
+                          change={changes?.get(f.id)}
                           action={
                             !asUser && isDelivered(f) ? (
                               <span className="inline-flex min-h-8 items-center gap-1.5 text-[13px] tabular-nums text-ok">

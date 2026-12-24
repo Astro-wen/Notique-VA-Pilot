@@ -1,6 +1,6 @@
 import test from "node:test";
 import assert from "node:assert/strict";
-import { dayAfterCorrection, deadlineMoved, keepWords, missingInFix, namesDay, openFix, pickFix, rewordedSince, typeFix, type Fix } from "@/lib/client/figures";
+import { dayAfterCorrection, deadlineMoved, keepWords, missingInFix, namesDay, openFix, pickFix, rewordedSince, saysAgain, typeFix, type Fix } from "@/lib/client/figures";
 
 /* What the reviewers typed into the Fix box, each with its safe result. The box never writes a date nobody typed or
    tapped, and it never takes a day it is not sure of: undefined leaves Due alone, null asks her. */
@@ -304,4 +304,19 @@ test("a note that names its own day needs no second line for it", () => {
   assert.equal(namesDay(comps("by tomorrow."), "2026-12-26", TODAY), false);
   assert.equal(namesDay(comps("by Saturday, January 2."), "2026-01-02", TODAY), false);
   assert.equal(namesDay(comps("by Friday."), FRI, TODAY), false);
+});
+
+test("P4: Changed from is left out when she says that value again", () => {
+  const note = (statement: string, changed_from: string, follow_up_date: string | null = null, corrected_from: string | undefined = "Before.") => saysAgain({ statement, changed_from, follow_up_date, corrected_from });
+  const WED = "Wednesday, December 30";
+  assert.equal(note(comps("by Wednesday, December 30."), WED, "2026-12-30"), true);
+  // Only the day went back, and only the day did not.
+  assert.equal(note(comps("soon."), WED, "2026-12-30"), true);
+  assert.equal(note(comps("by January 4, not December 30."), WED, "2027-01-04"), false);
+  assert.equal(note("List at $519,000.", "$519K"), true);
+  assert.equal(note("List at $515,000.", "$519,000"), false);
+  assert.equal(note("Dana wants three bedrooms.", "Three bedrooms"), true);
+  // Nobody corrected it.
+  assert.equal(saysAgain({ statement: "From $519,000 to $515,000.", changed_from: "$519,000" }), false);
+  assert.equal(note("List at $515,000.", ""), false);
 });

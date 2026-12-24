@@ -1,5 +1,5 @@
 "use client";
-import { useEffect, useRef, useState } from "react";
+import { useEffect, useLayoutEffect, useRef, useState } from "react";
 import { ChevronDown, ChevronLeft, ChevronRight, Clock, FileText, Plus } from "lucide-react";
 import { ApiError, rpc } from "@/lib/client/api";
 import { MAYBE_DROPPED, SOURCE_LABEL, dateOnly, dateTime, dueOrder, expected, inSentence, projectLine, requestParts, taskState } from "@/lib/client/format";
@@ -132,6 +132,7 @@ function Requests({
   onNew,
   onChanged,
   settled,
+  ideasFirst,
 }: {
   tasks: Task[];
   vaName: string;
@@ -143,6 +144,8 @@ function Requests({
   onChanged: () => Promise<unknown>;
   /** A suggestion that was sent or dismissed from inside the open request. */
   settled: Settled | null;
+  /** She came for the suggestions, so the list opens at them. */
+  ideasFirst?: boolean;
 }) {
   const suggested = tasks.filter((t) => t.status === "suggested");
   const soonest = (a: Task, b: Task) => dueOrder(a, tz).localeCompare(dueOrder(b, tz));
@@ -157,6 +160,12 @@ function Requests({
   const [busy, setBusy] = useState<string | null>(null);
   const [failed, setFailed] = useState<{ id: string; message: string } | null>(null);
   const [cancelling, setCancelling] = useState<Task | null>(null);
+  const suggestions = useRef<HTMLElement>(null);
+  useLayoutEffect(() => {
+    if (ideasFirst) suggestions.current?.scrollIntoView({ block: "start" });
+    // Where the list opens. After that the page is hers to scroll.
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, []);
 
   // The row gives way to its line before the list behind drops it, so the line stands where the row was.
   const told = useRef<Settled | null>(settled);
@@ -278,7 +287,8 @@ function Requests({
         </section>
       </Fold>
       <Fold as="div" open={ideas.live} onGone={ideas.sweep}>
-        <section>
+        {/* Clear of the bar that stays at the top of the page. */}
+        <section ref={suggestions} className="scroll-mt-[4.5rem]">
           {ideas.open.length ? (
             <SectionTitle count={ideas.open.length} className="mb-2">
               Suggested follow-ups
@@ -319,11 +329,11 @@ function Requests({
   );
 }
 
-export function AgentProject({ projectId, preview, onBack, openRequest, onRequestClosed }: { projectId: string; preview?: boolean; onBack?: () => void; /** The request named in the address. */ openRequest?: string | null; /** That request was closed, so the address should drop it. */ onRequestClosed?: () => void }) {
+export function AgentProject({ projectId, preview, onBack, openRequest, suggestions, onRequestClosed }: { projectId: string; preview?: boolean; onBack?: () => void; /** The request named in the address. */ openRequest?: string | null; /** Opens the requests at the suggested ones. */ suggestions?: boolean; /** That request was closed, so the address should drop it. */ onRequestClosed?: () => void }) {
   const toast = useToast();
   const { data, error, loading, reload } = useLoad(() => rpc<ProjectDetail>("getProject", { project_id: projectId, as_agent: true }), [projectId], { refreshMs: 30000 });
   // A request tapped on home opens right away.
-  const [tab, setTab] = useState<Tab>(openRequest ? "tasks" : "status");
+  const [tab, setTab] = useState<Tab>(openRequest || suggestions ? "tasks" : "status");
   const [taskId, setTaskId] = useState<string | null>(openRequest ?? null);
   const [editFirst, setEditFirst] = useState(false);
   const [newTask, setNewTask] = useState(false);
@@ -331,10 +341,11 @@ export function AgentProject({ projectId, preview, onBack, openRequest, onReques
   const [openEvent, setOpenEvent] = useState<string | null>(null);
   const [contactsOpen, setContactsOpen] = useState(false);
 
+  const [ideasFirst, setIdeasFirst] = useState(!!suggestions && !openRequest);
   const [settled, setSettled] = useState<Settled | null>(null);
-  // What she is typing into a Fix box stays while she looks at another tab.
-  const fixes = useFixes(data?.agent.timezone);
-  const answers = useFixes(data?.agent.timezone);
+  // What she is typing into a Fix box stays while she looks at another tab or another client.
+  const fixes = useFixes(`${projectId}.notes`, data?.agent.timezone);
+  const answers = useFixes(`${projectId}.confirm`, data?.agent.timezone);
 
   // Closing the request takes it out of the address. The person stays on Requests, where it was.
   const shownProject = useRef(projectId);
@@ -416,8 +427,18 @@ export function AgentProject({ projectId, preview, onBack, openRequest, onReques
   const toConfirm = data.needsInput ?? [];
   if (waiting.length) attention.push({ text: `${who} has ${waiting.length === 1 ? "a question" : `${waiting.length} questions`} for you`, action: "Answer", go: firstOf(waiting), primary: true });
   if (toReview.length) attention.push({ text: `${toReview.length} finished ${toReview.length === 1 ? "request is" : "requests are"} ready to review`, action: "Review", go: firstOf(toReview), primary: !waiting.length });
-  if (suggested.length) attention.push({ text: `${suggested.length} suggested ${suggested.length === 1 ? "follow-up" : "follow-ups"} from your conversations`, action: "See suggestions", go: () => setTab("tasks") });
+  if (suggested.length)
+    attention.push({
+      text: `${suggested.length} suggested ${suggested.length === 1 ? "follow-up" : "follow-ups"} from your conversations`,
+      action: "See suggestions",
+      go: () => {
+        setIdeasFirst(true);
+        setTab("tasks");
+      },
+    });
 
+  // What the first line of its request says about a promise.
+  const changes = new Map(data.tasks.filter((t) => t.origin_fact_id).map((t) => [t.origin_fact_id as string, requestParts(t.description).change]));
   const openTask = taskId ? data.tasks.find((t) => t.id === taskId) ?? null : null;
   const line = projectLine(data.facts.some((f) => f.section === "budget") ? { ...data.project, budget: null } : data.project);
 
@@ -467,6 +488,7 @@ export function AgentProject({ projectId, preview, onBack, openRequest, onReques
         onChange={(to) => {
           fixes.tidy();
           answers.tidy();
+          setIdeasFirst(false);
           setTab(to);
         }}
         tabs={[
@@ -511,7 +533,7 @@ export function AgentProject({ projectId, preview, onBack, openRequest, onReques
               We could not read {data.failedUploads.length === 1 ? `"${data.failedUploads[0].title}"` : `${data.failedUploads.length} files`}. {who} will try again.
             </p>
           ) : null}
-          {latest ? <Latest event={latest} facts={data.facts} due={latest.due_at ?? data.pendingDue} who={who} verifiedBy={data.lastVerified?.by.split(" ")[0]} tz={tz} fixes={fixes} onCorrect={preview ? undefined : correct} /> : null}
+          {latest ? <Latest event={latest} facts={data.facts} due={latest.due_at ?? data.pendingDue} who={who} verifiedBy={data.lastVerified?.by.split(" ")[0]} tz={tz} fixes={fixes} changes={changes} onCorrect={preview ? undefined : correct} /> : null}
           {data.watches?.length ? (
             <Card className="px-4 pb-1 pt-3">
               <h2 className="text-[15px] font-semibold">{who} is watching for</h2>
@@ -539,7 +561,7 @@ export function AgentProject({ projectId, preview, onBack, openRequest, onReques
               </Card>
             )
           ) : (
-            <DealFacts facts={data.facts} tz={tz} resolveInPlace={preview ? undefined : resolve} asUser collapsible mixed={mixed} />
+            <DealFacts facts={data.facts} tz={tz} resolveInPlace={preview ? undefined : resolve} asUser collapsible mixed={mixed} changes={changes} />
           )}
         </div>
       ) : null}
@@ -617,7 +639,7 @@ export function AgentProject({ projectId, preview, onBack, openRequest, onReques
                       {open ? (
                         <div className="mt-1 divide-y divide-line">
                           {facts.map((f) => (
-                            <FactRow key={f.id} fact={f} tz={tz} asUser sourced mixed={mixed} />
+                            <FactRow key={f.id} fact={f} tz={tz} asUser sourced mixed={mixed} change={changes.get(f.id)} />
                           ))}
                         </div>
                       ) : null}
@@ -644,6 +666,7 @@ export function AgentProject({ projectId, preview, onBack, openRequest, onReques
           onNew={() => setNewTask(true)}
           onChanged={() => reload(true)}
           settled={settled}
+          ideasFirst={ideasFirst}
         />
       ) : null}
 

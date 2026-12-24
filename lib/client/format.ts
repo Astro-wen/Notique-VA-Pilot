@@ -1,4 +1,5 @@
-import { namesDay } from "./figures";
+import type { Fact } from "@/lib/types";
+import { namesDay, oldDayIn } from "./figures";
 
 const DEFAULT_TZ = "America/Los_Angeles";
 
@@ -76,7 +77,10 @@ export function expected(t: { eta: string | null; promised?: string | null; is_r
   if (t.eta) return { text: `${isPast(t.eta) ? "Was expected" : "Expected"} ${inSentence(dateTime(t.eta, tz))}`, late: isPast(t.eta) };
   if (!t.promised) return null;
   const what = t.is_request ? "Needed by" : "Promised for";
-  return { text: `${dayMoved(t.description ?? "", t.promised) ? `Now ${what.toLowerCase()}` : what} ${dayName(t.promised)}`, late: t.promised < dayKey(new Date(), safeTz(tz)) };
+  const late = t.promised < dayKey(new Date(), safeTz(tz));
+  // A day that has passed says so in words, like the time above.
+  const start = late ? `Was ${what.toLowerCase()}` : dayMoved(t.description ?? "", t.promised) ? `Now ${what.toLowerCase()}` : what;
+  return { text: `${start} ${dayName(t.promised)}`, late };
 }
 
 /** On a request that a later conversation may have made unnecessary. */
@@ -300,6 +304,15 @@ function dayMoved(text: string, day: string): boolean {
   const { change } = requestParts(text);
   // Read from the day itself, a date without a year is that day.
   return !!change && (/^[^\s:]{1,60} (?:changed the day from|set the day to) /.test(change) || namesDay(change, day, day));
+}
+
+/** Where a promise still names the day it had before its day was moved. `change` is the first line of its request, which tells the day it was moved from. */
+export function oldDay(note: Fact, change?: string | null, tz?: string | null): { start: number; end: number } | null {
+  const due = note.follow_up_date;
+  if (note.section !== "next_steps" || !due || !note.event_occurred_at) return null;
+  const from = /^[^\s:]{1,60} changed the day from (.+?) to /.exec(change ?? "")?.[1];
+  const was = (day: string) => day === note.corrected_from_day || (!!from && namesDay(from, day, day));
+  return oldDayIn(note.statement, due, was, toLocalInput(note.event_occurred_at, tz).slice(0, 10), !!note.corrected_from && note.corrected_from !== note.statement);
 }
 
 /** Whether a line of the history says again what already stands above it: the first line of the request, or a change listed under it. */

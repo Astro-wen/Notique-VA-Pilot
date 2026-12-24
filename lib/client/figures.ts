@@ -206,6 +206,39 @@ export function namesDay(text: string, day: string, today: string): boolean {
   return mentions(text, today).some((m) => m.day === day);
 }
 
+/** Cuts a text into figures like figureParts, with the part from `old` marked as no longer true. */
+export function partsWithOld(text: string, old: { start: number; end: number } | null): (FigurePart & { old?: boolean })[] {
+  if (!old) return figureParts(text);
+  return [...figureParts(text.slice(0, old.start)), { text: text.slice(old.start, old.end), figure: false, old: true }, ...figureParts(text.slice(old.end))];
+}
+
+/**
+ * Where a promise still names the day it was due before, while `due` is its day now. Null unless exactly one date in it
+ * can be a due day, and that one is certainly the old one: a day `was` knows, or a deadline that comes before `due`.
+ * A tour or a closing the work is for comes after it. `read` is the day the words were written on, and `reworded` tells
+ * that they were changed later, so "tomorrow" is no longer counted from it.
+ */
+export function oldDayIn(text: string, due: string, was: (day: string) => boolean, read: string, reworded: boolean): { start: number; end: number } | null {
+  const [m, second] = mentions(text, read).filter((x) => x.due);
+  if (!m || second || !m.day || m.day === due) return null;
+  if (m.match.groups?.rel && reworded) return null;
+  if (!was(m.day) && !(m.day < due && /\b(?:by|no\s+later\s+than)\s+$/i.test(text.slice(0, m.start)))) return null;
+  return { start: m.start, end: m.start + m.match[0].length };
+}
+
+/** Whether a note the User put right says its older value again, so "Changed from" is no longer true. */
+export function saysAgain(note: { statement: string; changed_from: string | null; follow_up_date?: string | null; corrected_from?: string }): boolean {
+  const was = note.changed_from?.trim();
+  if (!was || note.corrected_from === undefined) return false;
+  const due = note.follow_up_date;
+  // An older day is back when it is the day now, whichever other dates the sentence names.
+  if (due && mentions(was, due).length) return namesDay(was, due, due);
+  const old = figureParts(was).filter((p) => p.figure).flatMap((p) => meaning(p.text).needs);
+  if (!old.length) return note.statement.toLowerCase().includes(was.toLowerCase().replace(/[.\s]+$/, ""));
+  const said = new Set(figureParts(note.statement).filter((p) => p.figure).flatMap((p) => meaning(p.text).tells));
+  return old.every((x) => said.has(x));
+}
+
 /** Whether a sentence saved earlier named `due`. Its weekday may be wrong, and "tomorrow" was written on `said` or later. */
 function named(m: Mention, due: string, said: string, today: string): boolean {
   if (m.day === due) return true;
