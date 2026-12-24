@@ -103,25 +103,24 @@ const WITH_SHOWN = 3;
 type HomeRow = NonNullable<ProjectListItem["with_assistant"]>[number];
 
 /**
- * The text of the shown requests with a promised day: its first line tells whether that day was changed. The list does
- * not carry it, so each request is read once for each day it has. Without an answer the row says the day as before.
+ * How the shown requests came to be, where a row has to say "you promised" or "you asked" and its day does not tell.
+ * The list does not carry it, so each of these few is read once.
  */
-function useFirstLines(rows: HomeRow[]): (row: HomeRow) => string | undefined {
-  const [texts, setTexts] = useState<Record<string, string>>({});
+function useOrigins(rows: HomeRow[]): (row: HomeRow) => HomeRow & { requested_via?: string | null } {
+  const [origins, setOrigins] = useState<Record<string, string | null>>({});
   const asked = useRef(new Set<string>());
-  const key = (t: HomeRow) => `${t.id} ${t.promised}`;
-  const unread = rows.filter((t) => t.promised && !t.eta && t.description === undefined).map(key).join(",");
+  const unknown = rows.filter((t) => t.changed_count && !t.promised && !t.is_request).map((t) => t.id).join(",");
   useEffect(() => {
-    for (const one of unread ? unread.split(",") : []) {
-      if (asked.current.has(one)) continue;
-      asked.current.add(one);
-      rpc<TaskDetail>("getTask", { task_id: one.split(" ")[0] }).then(
-        ({ task }) => setTexts((all) => ({ ...all, [one]: task.description })),
-        () => asked.current.delete(one),
+    for (const id of unknown ? unknown.split(",") : []) {
+      if (asked.current.has(id)) continue;
+      asked.current.add(id);
+      rpc<TaskDetail>("getTask", { task_id: id }).then(
+        ({ task }) => setOrigins((all) => ({ ...all, [id]: task.requested_via })),
+        () => asked.current.delete(id),
       );
     }
-  }, [unread]);
-  return (t) => t.description ?? texts[key(t)];
+  }, [unknown]);
+  return (t) => ({ ...t, requested_via: origins[t.id] });
 }
 
 const row = "btn flex w-full items-center gap-3 px-4 py-3 text-left hover:bg-page";
@@ -166,7 +165,7 @@ function AgentApp() {
   const asked = new Set(doubts.open.map((d) => d.id));
   const withVa = requests.filter((t) => !asked.has(t.id));
   const withShown = allWith || withVa.length <= WITH_SHOWN + 1 ? withVa : withVa.slice(0, WITH_SHOWN);
-  const firstLine = useFirstLines(projectId ? [] : withShown);
+  const withOrigin = useOrigins(projectId ? [] : withShown);
 
   return (
     <div className="min-h-screen">
@@ -265,7 +264,8 @@ function AgentApp() {
                     <Card className="mt-2 overflow-hidden">
                       <ul className="divide-y divide-line">
                         {withShown.map((t) => {
-                          const when = expected({ ...t, description: firstLine(t) }, tz);
+                          const when = expected(t, tz);
+                          const changed = t.changed_count ? changedSinceWords(withOrigin(t)) : null;
                           return (
                           <Fold as="li" key={t.id} open enter={sent.includes(t.id)}>
                             <button className={row} onClick={() => router.push(`/agent?project=${t.project_id}&request=${t.id}`)}>
@@ -282,7 +282,7 @@ function AgentApp() {
                                     "not started yet"
                                   )}
                                 </span>
-                                {t.changed_count ? <span className="mt-0.5 block text-[13px] text-ink-2">{changedSinceWords(t)}</span> : null}
+                                {changed ? <span className="mt-0.5 block text-[13px] text-ink-2">{changed}</span> : null}
                               </span>
                               <ChevronRight className="h-4 w-4 shrink-0 text-ink-3" aria-hidden />
                             </button>

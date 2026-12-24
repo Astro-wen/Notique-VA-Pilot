@@ -95,12 +95,12 @@ def handle(fn, a):
         ts = visible_tasks()
         return [dict(PROJECT, event_count=2, pending_events=1, verify_due="2026-12-15T17:00:00+00:00", open_tasks=len(ts), to_review=0, needs_answer=0,
                      suggested=sum(t["status"] == "suggested" for t in ts), in_progress=sum(t["status"] == "received" for t in ts),
-                     with_assistant=[{"id": t["id"], "title": t["title"], "eta": None, "status": t["status"], "sent_at": NOW, "promised": promised(t), "is_request": bool(t.get("is_request")), "maybe_dropped": t.get("maybe_dropped")} for t in ts if t["status"] == "received"],
+                     with_assistant=[{"id": t["id"], "title": t["title"], "eta": None, "status": t["status"], "sent_at": NOW, "promised": promised(t), "is_request": bool(t.get("is_request")), "description": t["description"].split("\n")[0], "changed_count": len(t.get("changed_since") or []), "maybe_dropped": t.get("maybe_dropped")} for t in ts if t["status"] == "received"],
                      failed_events=0, to_confirm=len(S["confirm"]), last_activity=NOW)]
     if fn == "getProject":
         return {"project": PROJECT, "agent": {"id": UID, "name": "Jarvis Lin", "timezone": "America/Los_Angeles"}, "va": {"id": "va1", "name": "VA1"},
                 "events": [event(EV2, "Texts: add Irvine to the list", "ready"), event(EV1, "Office meeting", "submitted")], "processingEvents": 0,
-                "facts": [f for f in S["facts"] if not f["resolved_at"]], "historyFacts": [], "needsInput": S["confirm"], "userDeclined": [], "tasks": [dict(t, promised=promised(t)) for t in visible_tasks()], "files": [],
+                "facts": [f for f in S["facts"] if not f["resolved_at"]], "historyFacts": [], "needsInput": S["confirm"], "userDeclined": [], "tasks": [dict(t, promised=promised(t), changed_count=len(t.get("changed_since") or [])) for t in visible_tasks()], "files": [],
                 "shareLink": None, "pendingEvents": 1, "pendingDue": "2026-12-15T17:00:00+00:00", "pendingList": [], "lastVerified": {"at": NOW, "by": "Aaron Wen"}, "watches": [], "failedUploads": []}
     if fn == "pollProject":
         return {"working": 0, "changed": False}
@@ -224,15 +224,19 @@ def main():
         check("The request with a promised day comes first and names the day", "Build the Tustin" in first and "promised for Thu, Dec 17" in first, first)
         moved = next(t for t in S["tasks"] if t["title"].startswith("Build the Tustin"))
         words = moved["description"]
-        moved.update(description=f"Jarvis changed the day from Wednesday, December 16 to Thursday, December 17.\n\n{words}", changed_since=[{"statement": "Dana can pay $815,000.", "before": None, "at": NOW, "checked": False}, {"statement": "Dana wants a yard.", "before": None, "at": NOW, "checked": True}])
+        moved.update(description=f"Jarvis changed the day from Wednesday, December 16 to Thursday, December 17.\n\n{words} up to $790,000", changed_since=[{"statement": "Dana can pay $815,000.", "before": "Dana can pay $790,000.", "at": NOW, "checked": False, "by_user": False}, {"statement": "Dana wants a yard.", "before": None, "at": NOW, "checked": False, "by_user": True}])
         page.goto(f"{BASE}/agent")
         page.locator("[data-tour='home-with'] li", has_text="now promised for Thu, Dec 17").wait_for()
         check("A request whose day was changed says so on home", "Build the Tustin" in page.locator("[data-tour='home-with'] li", has_text="now promised for Thu, Dec 17").inner_text())
         row = page.locator("[data-tour='home-with'] button", has_text="Build the Tustin and Irvine shortlist")
+        check("A request with changes says so on home, and the others do not", "Changed since you promised this" in row.inner_text() and page.inner_text("[data-tour='home-with']").count("Changed since") == 1, row.inner_text())
         row.click()
-        page.wait_for_selector("text=Changed since you promised this")
+        page.wait_for_selector("[data-modal] >> text=Changed since you promised this")
         sheet = page.inner_text("[data-modal]")
         check("The request tells the change once, and marks what nobody checked", sheet.count("changed the day") == 1 and "You changed the day from" in sheet and sheet.count("Not checked yet") == 1, sheet)
+        check("A change she corrected herself says so", sheet.count("Corrected by you") == 1, sheet)
+        check("An amount that changed since is struck through, with the new one behind it", page.locator("[data-modal] s").all_inner_texts() == ["$790,000"] and "up to $790,000 $815,000" in sheet, sheet)
+        check("Its card in Requests says so too", "Changed since you promised this" in page.locator("[data-tour='auto-opened'] button", has_text="Build the Tustin").inner_text())
         moved.update(description=words, changed_since=[])
         page.wait_for_selector("[data-modal] >> text=Build the Tustin and Irvine shortlist")
         check("A request on home opens that request", "request=t0000002" in page.url)
@@ -322,6 +326,8 @@ def main():
         page.fill("textarea", "Jarvis will send Dana the list tomorrow.")
         check("Tomorrow moves the day", page.input_value("input[type=date]") == "2026-12-15", page.input_value("input[type=date]"))
         page.fill("textarea", "Jarvis will send Dana the list by December 18, not Thursday, December 17.")
+        check("The deadline counts and not the day it no longer is", page.input_value("input[type=date]") == "2026-12-18" and "When is it due?" not in text(), page.input_value("input[type=date]"))
+        page.fill("textarea", "Jarvis will send Dana the list by December 18 or 19.")
         check("Two days in the sentence ask which one it is", "When is it due?" in text() and page.locator("button:has-text('Keep Thu, Dec 17')").count() == 1 and page.input_value("input[type=date]") == "", page.input_value("input[type=date]"))
         for words in ("by next Tuesday", "after Monday", "by Friday"):
             page.fill("textarea", f"Jarvis will send Dana the list {words}.")
@@ -350,6 +356,10 @@ def main():
         page.click("button:has-text('Requests')")
         page.click("button:has-text('Deal status')")
         check("A look at another tab keeps what is being typed", page.input_value("textarea") == "Jarvis will send Dana the list by Saturday, December 19." and page.input_value("input[type=date]") == "2026-12-19")
+        page.click("button:has-text('All projects')")
+        page.locator("[data-tour='project-list'] button").first.click()
+        page.wait_for_selector("textarea")
+        check("A look at another client keeps it too", page.input_value("textarea") == "Jarvis will send Dana the list by Saturday, December 19." and page.input_value("input[type=date]") == "2026-12-19", page.input_value("textarea"))
         page.click("button:has-text('Save')")
         receipt("Corrected by you").wait_for()
         c = last_call("correctFact") or {}
@@ -364,6 +374,7 @@ def main():
         receipt("Corrected by you").wait_for()
         c = last_call("correctFact") or {}
         check("Her words and the picked day are saved as they stand", c.get("statement", "").endswith("by Thursday, December 17.") and c.get("follow_up_date") == "2026-12-21", str(c))
+        check("The old day in her words is struck through, and the new one stands under it", "Thursday, December 17" in page.locator("s").all_inner_texts() and "Now due Mon, Dec 21" in text(), str(page.locator("s").all_inner_texts()))
         undo("Corrected by you")
 
         # The same correction once more, seen from the request that came from the note
@@ -430,6 +441,19 @@ def main():
 
         # 6. Phone width
         page.set_viewport_size({"width": 390, "height": 844})
+        S["tasks"] += [task(6, "suggested", None, "List three title companies"), dict(task(7, "received", "auto", "Order the sign"), needed_by="2026-12-11")]
+        page.goto(f"{BASE}/agent")
+        late = page.locator("[data-tour='home-with'] li", has_text="Order the sign")
+        late.wait_for()
+        check("A day that has passed says so in words", "was promised for Fri, Dec 11" in late.inner_text(), late.inner_text())
+        page.click("[data-tour='home-waiting'] button:has-text('1 suggested follow-up')")
+        idea = page.locator("button:has-text('List three title companies')")
+        idea.wait_for()
+        box = idea.bounding_box()
+        check("The suggestions on home open the requests at the suggestions", page.locator("[role=tab][aria-selected=true]").inner_text().startswith("Requests") and 56 <= box["y"] < 700, str(box))
+        S["tasks"] = [t for t in S["tasks"] if t["title"] not in ("List three title companies", "Order the sign")]
+        page.reload()
+        page.wait_for_selector("text=All projects")
         page.click("button:has-text('Deal status')")
         page.wait_for_timeout(500)
         overflow = page.evaluate("document.documentElement.scrollWidth - document.documentElement.clientWidth")

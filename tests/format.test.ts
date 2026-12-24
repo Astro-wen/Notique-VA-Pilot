@@ -1,7 +1,7 @@
 import test, { mock } from "node:test";
 import assert from "node:assert/strict";
 import type { Fact } from "@/lib/types";
-import { FEEDBACK_LABEL, SOURCE_LABEL, TASK_STATUS_LABEL, ago, agoWords, byWhen, correctionForTicket, correctionForUser, dateTime, expected, followUpText, oldDay, fromLocalInput, inSentence, projectLine, remaining, saidAbove, spanWords, taskState, toLocalInput } from "@/lib/client/format";
+import { FEEDBACK_LABEL, SOURCE_LABEL, TASK_STATUS_LABEL, ago, agoWords, byWhen, changedSinceWords, correctionForTicket, correctionForUser, dateTime, expected, followUpText, oldDay, fromLocalInput, inSentence, projectLine, remaining, saidAbove, spanWords, taskState, toLocalInput } from "@/lib/client/format";
 
 const LA = "America/Los_Angeles";
 // Wednesday, December 23, 2026, 10:00 AM in Los Angeles.
@@ -153,6 +153,14 @@ test("R2: a request whose day was changed says so in its day line", () => {
   // Something else was corrected, or there is no day any more.
   assert.equal(day(`Corrected by Ruth: They can pay $485,000.\n\n${REQUEST}`), "Promised for Sun, Dec 27");
   assert.equal(day(`Ruth changed the day from Saturday, December 26 to Sunday, December 27.\n\n${REQUEST}`, null), undefined);
+});
+
+test("CS: a request with changes says whether she promised it or asked for it", () => {
+  assert.equal(changedSinceWords({ promised: "2027-01-04", is_request: false }), "Changed since you promised this");
+  assert.equal(changedSinceWords({ promised: null, is_request: false, requested_via: "auto" }), "Changed since you promised this");
+  assert.equal(changedSinceWords({ promised: "2027-01-04", is_request: true }), "Changed since you asked");
+  assert.equal(changedSinceWords({ promised: null, is_request: false, requested_via: "in_app" }), "Changed since you asked");
+  assert.equal(changedSinceWords({ promised: null, is_request: false }), null);
 });
 
 test("G11: a day that has passed says so", () => {
