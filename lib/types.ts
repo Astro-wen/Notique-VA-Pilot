@@ -266,6 +266,17 @@ export interface Task {
   maybe_dropped?: string | null;
   /** The day the user promised the client, or needs it by, as YYYY-MM-DD. It is the due day while there is no ETA. */
   promised?: string | null;
+  /** getTask only: what changed for the client since this was opened and before it was delivered, newest first, five at most. */
+  changed_since?: ChangedSince[];
+}
+
+/** A note of the client that replaced or corrected an older one. The ticket's own words are not changed by it. */
+export interface ChangedSince {
+  /** What stands now. */
+  statement: string;
+  /** What was said before: a whole sentence, or a short value such as "$900,000". Null when the note does not carry it. */
+  before: string | null;
+  at: string;
 }
 
 export interface TaskMessage {
