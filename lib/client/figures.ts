@@ -473,7 +473,8 @@ function sentenceAfter(sentence: string, note: CorrectedNote, others: string[], 
   for (const p of gone) {
     const group = (list: Piece[]) => list.filter((x) => x.kind === p.kind && (p.kind !== "count" || x.key.split(" ")[1] === p.key.split(" ")[1]));
     const [was, is] = [group(gone), group(come)];
-    const next = was.length === is.length ? is[was.indexOf(p)] : undefined;
+    // The day can also have moved to the Due line alone.
+    const next = was.length === is.length ? is[was.indexOf(p)] : p.key === note.day_before && !is.length && note.day && note.day !== p.key ? { ...p, key: note.day } : undefined;
     const here = pieces(text, said).filter((x) => x.kind === p.kind && x.key === p.key);
     if (!here.length) continue;
     // Another note says the same figure of something else, and this sentence is closer to that one.

@@ -145,7 +145,7 @@ function Requests({
   const suggested = tasks.filter((t) => t.status === "suggested");
   const soonest = (a: Task, b: Task) => dueOrder(a, tz).localeCompare(dueOrder(b, tz));
   // Opened from what the user promised in a conversation, and not started yet: the user can still call it off.
-  const autoOpened = tasks.filter((t) => t.status === "received" && t.requested_via === "auto").sort(soonest);
+  const autoOpened = tasks.filter((t) => t.status === "received" && t.requested_via === "auto" && !t.is_request).sort(soonest);
   const asking = tasks.filter((t) => t.status === "waiting").sort(soonest);
   const active = tasks.filter((t) => ["received", "in_progress"].includes(t.status) && !autoOpened.includes(t)).sort(soonest);
   const toReview = tasks.filter((t) => t.status === "delivered" && !t.agent_feedback);

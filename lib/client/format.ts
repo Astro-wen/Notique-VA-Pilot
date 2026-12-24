@@ -67,12 +67,12 @@ export function dayName(ymd: string): string {
 
 /**
  * When a request will be there, as the User reads it: the time the assistant gave, or else the day the User
- * promised their client. Null when neither is known.
+ * promised their client, or named when they asked for the work in a note. Null when neither is known.
  */
-export function expected(t: { eta: string | null; promised?: string | null }, tz?: string | null): { text: string; late: boolean } | null {
+export function expected(t: { eta: string | null; promised?: string | null; is_request?: boolean }, tz?: string | null): { text: string; late: boolean } | null {
   if (t.eta) return { text: `${isPast(t.eta) ? "Was expected" : "Expected"} ${inSentence(dateTime(t.eta, tz))}`, late: isPast(t.eta) };
   if (!t.promised) return null;
-  return { text: `Promised for ${dayName(t.promised)}`, late: t.promised < dayKey(new Date(), safeTz(tz)) };
+  return { text: `${t.is_request ? "Needed by" : "Promised for"} ${dayName(t.promised)}`, late: t.promised < dayKey(new Date(), safeTz(tz)) };
 }
 
 /** On a request that a later conversation may have made unnecessary. */
