@@ -7,7 +7,6 @@ import { phoneText } from "@/lib/client/format";
 import type { AdminUser, Profile, ReachChannel, Role } from "@/lib/types";
 import { Authed, useSession } from "@/components/Session";
 import { UserMenu } from "@/components/UserMenu";
-import { ADMIN_HELP, Coach } from "@/components/Coach";
 import { Badge, Button, Card, composing, cx, ErrorNote, Field, Fold, IconButton, Input, Logo, Modal, Select, Spinner, useLoad } from "@/components/ui";
 
 /* ---------- Words ---------- */
@@ -50,9 +49,9 @@ function notConnected(reach: Reach | null, want: { email: boolean; sms: boolean 
   if (!reach) return null;
   const email = want.email && !reach.email;
   const sms = want.sms && !reach.sms;
-  if (email && sms) return "Email and text sending are not connected yet. Nothing goes out until they are.";
-  if (email) return "Email sending is not connected yet. No emails go out until it is.";
-  if (sms) return "Text sending is not connected yet. No texts go out until it is.";
+  if (email && sms) return "Email and texts are not connected yet.";
+  if (email) return "Email is not connected yet.";
+  if (sms) return "Texts are not connected yet.";
   return null;
 }
 
@@ -227,7 +226,7 @@ function AddDialog({ open, onClose, people, onCreated }: { open: boolean; onClos
     >
       {done ? (
         <div className="space-y-3">
-          <p className="text-sm text-ink-2">The account is ready. Notique does not send this, so pass it on yourself.</p>
+          <p className="text-sm text-ink-2">Send this to {first(done.name)} yourself.</p>
           <SignInDetails email={done.email} password={done.password} passwordLabel="Temporary password" />
           {done.unmatched ? <ErrorNote message="The account was created, but who they work with was not saved. Tick it under Who serves whom." /> : null}
         </div>
@@ -248,7 +247,7 @@ function AddDialog({ open, onClose, people, onCreated }: { open: boolean; onClos
           </Field>
           {role === "agent" ? (
             <div className="grid gap-4 sm:grid-cols-2 sm:gap-3">
-              <Field label="Company" hint="Optional">
+              <Field label="Company (optional)">
                 <Input value={company} onChange={(e) => setCompany(e.target.value)} autoComplete="off" />
               </Field>
               <Field label="Time zone" hint="Their 9:00 AM deadlines follow it.">
@@ -358,7 +357,7 @@ function EditDialog({ open, onClose, user, self, reach, onSaved }: { open: boole
         </Field>
         {userFields ? (
           <div className="grid gap-4 sm:grid-cols-2 sm:gap-3">
-            <Field label="Company" hint="Optional">
+            <Field label="Company (optional)">
               <Input value={company} onChange={(e) => setCompany(e.target.value)} autoComplete="off" />
             </Field>
             <Field label="Time zone" hint="Their 9:00 AM deadlines follow it.">
@@ -369,19 +368,19 @@ function EditDialog({ open, onClose, user, self, reach, onSaved }: { open: boole
         {isUser && !newRole ? (
           <div className="space-y-4 border-t border-line pt-4">
             <div>
-              <h3 className="text-sm font-semibold">Reaching {first(user.name)}</h3>
+              <h3 className="text-sm font-semibold">Notices for {first(user.name)}</h3>
               <p className="mt-0.5 text-[13px] text-ink-2">
-                Turn these on only once {first(user.name)} has agreed to them. Emails go to {user.email}.
+                Turn on only what {first(user.name)} agreed to. Emails go to {user.email}.
               </p>
             </div>
             <Field label="Mobile number" error={phoneRefused ?? (tried ? missing.phone : null)}>
               <Input value={phone} onChange={(e) => setPhone(e.target.value)} placeholder="310 555 0123" inputMode="tel" autoComplete="off" />
             </Field>
             <div className="grid gap-4 sm:grid-cols-2 sm:gap-3">
-              <Field label="Work ready, or a question" hint="Sent as it happens.">
+              <Field label="Finished work and questions">
                 <ChannelSelect value={notify} onChange={setNotify} />
               </Field>
-              <Field label="Morning brief" hint="Once a day, when something is waiting.">
+              <Field label="Morning brief">
                 <ChannelSelect value={brief} onChange={setBrief} />
               </Field>
             </div>
@@ -399,9 +398,9 @@ function EditDialog({ open, onClose, user, self, reach, onSaved }: { open: boole
                 ))}
               </Select>
             </Field>
-            {newRole ? (
+            {newRole && user.role !== "admin" ? (
               <p className="rounded-lg bg-warn-soft px-3 py-2.5 text-[13px] text-warn">
-                {first(user.name)} gets the {role === "agent" ? "User" : role === "va" ? "VA" : "admin"} screens the next time they open Notique{user.role === "admin" ? "." : ", and is taken off Who serves whom."}
+                {first(user.name)} will be taken off Who serves whom.
               </p>
             ) : null}
           </div>
@@ -456,7 +455,7 @@ function usePasswordReset(user: AdminUser, onClose: () => void) {
     ),
     body: done ? (
       <div className="space-y-3">
-        <p className="text-sm text-ink-2">The old password no longer works. Notique does not send the new one, so pass it on yourself.</p>
+        <p className="text-sm text-ink-2">Send the new password to {first(user.name)} yourself.</p>
         <SignInDetails email={user.email} password={password} passwordLabel="New password" />
       </div>
     ) : (
@@ -536,7 +535,7 @@ function DeleteDialog({ open, onClose, user, onDeleted }: { open: boolean; onClo
         <p className="text-sm text-ink-2">{refused}</p>
       ) : (
         <div className="space-y-3">
-          <p className="text-sm text-ink-2">{user.email} will not be able to sign in again. This cannot be undone.</p>
+          <p className="text-sm text-ink-2">{user.email} cannot sign in again. This cannot be undone.</p>
           {failed ? <ErrorNote message={failed} /> : null}
         </div>
       )}
@@ -778,8 +777,6 @@ function AdminPage() {
           </>
         ) : null}
       </main>
-
-      <Coach name="admin" steps={ADMIN_HELP} ready={!!data} />
 
       {add.n ? (
         <AddDialog

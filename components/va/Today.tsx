@@ -1,17 +1,17 @@
 "use client";
-import { useCallback, useEffect, useRef, useState } from "react";
+import { useCallback, useEffect, useLayoutEffect, useRef, useState } from "react";
 import { Check } from "lucide-react";
 import { rpc } from "@/lib/client/api";
 import type { AgentSummary, WorkGroupKey, WorkItem, Worklist } from "@/lib/types";
-import { Coach, TOURS } from "../Coach";
-import { Card, Empty, ErrorNote, Fold, Spinner, cx, useDelayedBusy } from "../ui";
+import { Card, Empty, ErrorNote, Fold, PageHeader, SectionTitle, Spinner, cx } from "../ui";
 
 const HEADING: Record<WorkGroupKey, string> = {
   tickets: "Tickets due",
   conversations: "Conversations to verify",
+  checkins: "Check in with",
   dates: "Coming up",
   quiet: "Gone quiet",
-  senders: "Senders that need a client",
+  senders: "Who are these senders?",
 };
 
 /** Rows of a group shown before "Show more". */
@@ -22,8 +22,8 @@ type Row = { item: WorkItem; gone?: boolean; fresh?: boolean };
 type Shown = { key: WorkGroupKey; rows: Row[]; total: number; fresh?: boolean }[];
 
 // The last list this person saw, and the groups they had opened in full. Coming back to Today shows it at once,
-// as they left it, and whatever was handled since is seen leaving.
-let kept: { who: string; list: Worklist; open: WorkGroupKey[] } | null = null;
+// as they left it, and whatever was handled since is seen leaving. `scroll` is how far down they were.
+let kept: { who: string; list: Worklist; open: WorkGroupKey[]; scroll?: number } | null = null;
 
 /** The rows of a group that are on screen: the first `limit` that are still open, and the handled ones leaving among them. */
 function onScreen(rows: Row[], limit: number): Row[] {
@@ -76,7 +76,7 @@ function WorkRow({ item, who, onOpen }: { item: WorkItem; who: string | null; on
   );
 }
 
-/** The VA's list for the day, across every user they serve. */
+/** The VA's list for the day, across every User they serve. */
 export function Today({ viewerId, users, onOpen }: { viewerId: string; users: AgentSummary[]; onOpen: (item: WorkItem) => void }) {
   const mine = kept?.who === viewerId ? kept : null;
   const [shown, setShown] = useState<Shown | null>(() => (mine ? merge(null, mine.list, (key) => (mine.open.includes(key) ? Infinity : FIRST)) : null));
@@ -84,15 +84,13 @@ export function Today({ viewerId, users, onOpen }: { viewerId: string; users: Ag
   const [open, setOpen] = useState<WorkGroupKey[]>(() => mine?.open ?? []);
   const openNow = useRef(open);
   const seq = useRef(0);
-  // A list that arrives at once shows no spinner at all.
-  const slow = useDelayedBusy(!shown && !error);
 
   const load = useCallback(async () => {
     const turn = ++seq.current;
     try {
       const list = await rpc<Worklist>("vaWorklist");
       if (turn !== seq.current) return;
-      kept = { who: viewerId, list, open: openNow.current };
+      kept = { who: viewerId, list, open: openNow.current, scroll: kept?.who === viewerId ? kept.scroll : undefined };
       setShown((before) => merge(before, list, (key) => (openNow.current.includes(key) ? Infinity : FIRST)));
       setError(null);
     } catch (err) {
@@ -116,6 +114,17 @@ export function Today({ viewerId, users, onOpen }: { viewerId: string; users: Ag
     if (kept?.who === viewerId) kept = { ...kept, open };
   }, [open, viewerId]);
 
+  // Back at the row that was opened, before the new list arrives and a handled row folds.
+  useLayoutEffect(() => {
+    window.scrollTo({ top: kept?.who === viewerId ? (kept.scroll ?? 0) : 0, behavior: "instant" });
+    if (kept) kept = { ...kept, scroll: undefined };
+  }, [viewerId]);
+
+  function openRow(item: WorkItem) {
+    if (kept) kept = { ...kept, scroll: window.scrollY };
+    onOpen(item);
+  }
+
   const drop = (group: WorkGroupKey, key: string) => setShown((now) => now?.map((g) => (g.key === group ? { ...g, rows: g.rows.filter((r) => !(r.gone && r.item.key === key)) } : g)) ?? null);
 
   function showAll(group: WorkGroupKey) {
@@ -127,60 +136,58 @@ export function Today({ viewerId, users, onOpen }: { viewerId: string; users: Ag
 
   // A first name is enough to tell the users apart, unless two of them share it.
   const first = (name: string) => name.split(" ")[0];
-  const label = (item: WorkItem) => (users.length < 2 ? null : users.filter((u) => first(u.name) === first(item.user_name)).length > 1 ? item.user_name : first(item.user_name));
+  const label = (item: WorkItem) => (item.kind === "checkin" || users.length < 2 ? null : users.filter((u) => first(u.name) === first(item.user_name)).length > 1 ? item.user_name : first(item.user_name));
 
   const left = (g: Shown[number]) => g.rows.filter((r) => !r.gone).length;
   const leaving = (shown ?? []).some((g) => g.rows.some((r) => r.gone));
   const allDone = shown !== null && shown.every((g) => left(g) === 0);
-  const nothingDue = shown !== null && !allDone && shown.every((g) => (g.key !== "tickets" && g.key !== "conversations") || left(g) === 0);
+  const nothingDue = shown !== null && !allDone && shown.every((g) => !["tickets", "conversations", "checkins"].includes(g.key) || left(g) === 0);
 
   return (
-    <div className="mx-auto max-w-4xl">
-      <Coach name="va-home" steps={TOURS.vaHome} primary />
-      <h1 className="text-xl font-semibold">Today</h1>
-      {error && !shown ? <ErrorNote className="mt-4" message={error} onRetry={load} /> : null}
-      {slow && !shown && !error ? <Spinner /> : null}
-      <Fold open={nothingDue} enter={leaving}>
-        <p className="pt-4 text-sm text-ink-2">Nothing is due right now.</p>
-      </Fold>
-      {(shown ?? []).map((g) => {
-        const limit = open.includes(g.key) ? Infinity : FIRST;
-        const rows = onScreen(g.rows, limit);
-        const held = left(g) - rows.filter((r) => !r.gone).length;
-        // The server sends the first rows of a long group. The rest are counted, not listed.
-        const beyond = Math.max(0, g.total - left(g));
-        return (
-          <Fold key={g.key} open={left(g) > 0} enter={g.fresh}>
-            <section aria-labelledby={`today-${g.key}`} className="pt-5">
-              <h2 id={`today-${g.key}`} className="flex items-baseline gap-2 text-[15px] font-semibold">
-                {HEADING[g.key]}
-                <span className="text-[13px] font-normal tabular-nums text-ink-3">{g.total}</span>
-              </h2>
-              <Card data-tour={g === shown?.find((x) => left(x) > 0) ? "today" : undefined} className="mt-2 divide-y divide-line overflow-hidden">
-                {rows.map((r) => (
-                  <Fold key={r.item.key} open={!r.gone} enter={r.fresh} onGone={() => drop(g.key, r.item.key)}>
-                    <WorkRow item={r.item} who={label(r.item)} onOpen={onOpen} />
-                  </Fold>
-                ))}
-                {held > 0 ? (
-                  <button type="button" className="btn w-full px-4 py-2.5 text-left text-[13px] font-medium text-accent !-outline-offset-2 hover:bg-[#fafafa]" onClick={() => showAll(g.key)}>
-                    Show {held} more
-                  </button>
-                ) : beyond > 0 ? (
-                  <p className="px-4 py-2.5 text-[13px] tabular-nums text-ink-3">{beyond} more after these</p>
-                ) : null}
-              </Card>
-            </section>
-          </Fold>
-        );
-      })}
-      <Fold open={allDone} enter={leaving}>
-        <div className="pt-4">
-          <Card data-tour="today-clear">
-            <Empty icon={<Check className="h-5 w-5" />} title="Nothing needs you right now" />
-          </Card>
-        </div>
-      </Fold>
+    <div className="mx-auto max-w-6xl">
+      <PageHeader title="Today" />
+      <div className="max-w-3xl">
+        {error && !shown ? <ErrorNote className="mt-4" message={error} onRetry={load} /> : null}
+        {!shown && !error ? <Spinner /> : null}
+        <Fold open={nothingDue} enter={leaving}>
+          <p className="pt-4 text-sm text-ink-2">Nothing is due right now.</p>
+        </Fold>
+        {(shown ?? []).map((g) => {
+          const limit = open.includes(g.key) ? Infinity : FIRST;
+          const rows = onScreen(g.rows, limit);
+          const held = left(g) - rows.filter((r) => !r.gone).length;
+          // The server sends the first rows of a long group. The rest are counted, not listed.
+          const beyond = Math.max(0, g.total - left(g));
+          return (
+            <Fold key={g.key} open={left(g) > 0} enter={g.fresh}>
+              <section aria-label={HEADING[g.key]} className="pt-5">
+                <SectionTitle count={g.total}>{HEADING[g.key]}</SectionTitle>
+                <Card data-tour={g === shown?.find((x) => left(x) > 0) ? "today" : undefined} className="mt-2 divide-y divide-line overflow-hidden">
+                  {rows.map((r) => (
+                    <Fold key={r.item.key} open={!r.gone} enter={r.fresh} onGone={() => drop(g.key, r.item.key)}>
+                      <WorkRow item={r.item} who={label(r.item)} onOpen={openRow} />
+                    </Fold>
+                  ))}
+                  {held > 0 ? (
+                    <button type="button" className="btn w-full px-4 py-2.5 text-left text-[13px] font-medium text-accent !-outline-offset-2 hover:bg-[#fafafa]" onClick={() => showAll(g.key)}>
+                      Show {held} more
+                    </button>
+                  ) : beyond > 0 ? (
+                    <p className="px-4 py-2.5 text-[13px] tabular-nums text-ink-3">{beyond} more</p>
+                  ) : null}
+                </Card>
+              </section>
+            </Fold>
+          );
+        })}
+        <Fold open={allDone} enter={leaving}>
+          <div className="pt-4">
+            <Card data-tour="today-clear">
+              <Empty icon={<Check className="h-5 w-5" />} title="Nothing needs you right now" />
+            </Card>
+          </div>
+        </Fold>
+      </div>
     </div>
   );
 }
