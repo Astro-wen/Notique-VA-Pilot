@@ -1,11 +1,11 @@
 "use client";
 import { useEffect, useRef, useState } from "react";
 import { BadgeCheck } from "lucide-react";
-import { dateOnly, dateTime, isPast, plainDate } from "@/lib/client/format";
-import { figureParts, hasFigures } from "@/lib/client/figures";
+import { dateOnly, dateTime, inSentence, isPast, plainDate } from "@/lib/client/format";
+import { figureParts, hasFigures, withoutRepeats } from "@/lib/client/figures";
 import type { EventRow, Fact } from "@/lib/types";
 import { EditInPlace } from "../InPlace";
-import { Button, Card, Fold } from "../ui";
+import { Button, Card, Fold, Input } from "../ui";
 
 /** A list longer than this starts with its first rows and opens the rest on demand. */
 const SHOW = 6;
@@ -13,9 +13,20 @@ const SHOW = 6;
 const UNDO_MS = 8000;
 const MAX = 400;
 
-/** "Tomorrow 9:00 AM" as it reads inside a sentence. */
-export function inSentence(when: string): string {
-  return when.replace(/^(Today|Tomorrow|Yesterday)\b/, (word) => word.toLowerCase());
+/** When the assistant is done with the notes, as it reads after "by": "9:00 AM today", "9:00 AM on Dec 28". */
+export function byWhen(iso: string | null | undefined, tz?: string | null): string {
+  if (!iso) return "9:00 AM the next business day";
+  const when = dateTime(iso, tz);
+  const near = when.match(/^(Today|Tomorrow|Yesterday) (.+)$/);
+  if (near) return `${near[2]} ${near[1].toLowerCase()}`;
+  const at = when.lastIndexOf(", ");
+  return at < 0 ? when : `${when.slice(at + 2)} on ${when.slice(0, at)}`;
+}
+
+export interface Correction {
+  statement: string;
+  /** Only when the day was changed. Null takes it off the note. */
+  follow_up_date?: string | null;
 }
 
 /**
@@ -38,13 +49,20 @@ export function Latest({
   who: string;
   verifiedBy?: string | null;
   tz: string;
-  /** Saves the new wording, or with null takes the last correction back, and resolves once the page shows it. Throws with a sentence for the person. */
-  onCorrect?: (fact: Fact, statement: string | null) => Promise<unknown>;
+  /**
+   * Saves the correction, or with null takes the last one back, and resolves once the page shows it.
+   * `requests` is how many open requests carry the correction too. Throws with a sentence for the person.
+   */
+  onCorrect?: (fact: Fact, to: Correction | null) => Promise<{ requests?: number }>;
 }) {
   const [all, setAll] = useState(false);
   const [fixing, setFixing] = useState<string | null>(null);
   // What is being typed, by note. It lives here, so a refresh of the page behind never wipes it.
   const [drafts, setDrafts] = useState<Record<string, string>>({});
+  // The same for the day on the note. Empty means it was cleared.
+  const [days, setDays] = useState<Record<string, string>>({});
+  // Notes whose correction also went to an open request.
+  const [passedOn, setPassedOn] = useState<string[]>([]);
   const [busy, setBusy] = useState<string | null>(null);
   const [errors, setErrors] = useState<Record<string, string>>({});
   // Notes corrected just now: Undo shows next to them for a while.
@@ -56,9 +74,16 @@ export function Latest({
   }, []);
 
   const fresh = event.status !== "submitted";
-  const rows = fresh ? facts.filter((f) => f.event_id === event.id && f.unverified && (hasFigures(f.statement) || !!f.follow_up_date || f.confirmed_by_user || fixing === f.id)) : [];
+  const notes = fresh ? facts.filter((f) => f.event_id === event.id && f.unverified) : [];
+  // A note the User corrected, or is correcting, never leaves the list.
+  const stays = (f: Fact) => !!f.confirmed_by_user || fixing === f.id;
+  const rows = withoutRepeats(
+    notes.filter((f) => stays(f) || (f.section !== "questions" && f.section !== "people" && (hasFigures(f.statement) || !!f.follow_up_date))),
+    stays,
+  );
   const shown = all || rows.length <= SHOW + 2 ? rows : rows.slice(0, SHOW);
-  const by = due ? inSentence(dateTime(due, tz)) : "9:00 AM the next business day";
+  // The summary was written before the correction and still says the old thing.
+  const summary = notes.some((f) => f.confirmed_by_user) ? null : event.summary;
 
   const fail = (id: string, message: string | null) =>
     setErrors((e) => {
@@ -72,21 +97,30 @@ export function Latest({
     setRecent((ids) => ids.filter((x) => x !== id));
   };
 
+  const without = (kept: Record<string, string>, id: string) => {
+    const rest = { ...kept };
+    delete rest[id];
+    return rest;
+  };
+  const stopFixing = (id: string) => {
+    setFixing(null);
+    setDrafts((d) => without(d, id));
+    setDays((d) => without(d, id));
+  };
+
   async function save(fact: Fact) {
     if (!onCorrect || busy) return;
     const text = (drafts[fact.id] ?? fact.statement).trim();
-    if (!text) return fail(fact.id, "Write what is right, or cancel.");
-    if (text === fact.statement.trim()) return setFixing(null);
+    const day = days[fact.id] ?? fact.follow_up_date ?? "";
+    const newDay = day !== (fact.follow_up_date ?? "");
+    if (!text) return fail(fact.id, "Write what is right.");
+    if (text === fact.statement.trim() && !newDay) return stopFixing(fact.id);
     setBusy(fact.id);
     fail(fact.id, null);
     try {
-      await onCorrect(fact, text);
-      setFixing(null);
-      setDrafts((d) => {
-        const rest = { ...d };
-        delete rest[fact.id];
-        return rest;
-      });
+      const { requests } = await onCorrect(fact, { statement: text, ...(newDay ? { follow_up_date: day || null } : {}) });
+      setPassedOn((ids) => (requests ? [...ids.filter((x) => x !== fact.id), fact.id] : ids.filter((x) => x !== fact.id)));
+      stopFixing(fact.id);
       setRecent((ids) => [...ids.filter((x) => x !== fact.id), fact.id]);
       window.clearTimeout(timers.current[fact.id]);
       timers.current[fact.id] = window.setTimeout(() => forget(fact.id), UNDO_MS);
@@ -104,6 +138,7 @@ export function Latest({
     fail(fact.id, null);
     try {
       await onCorrect(fact, null);
+      setPassedOn((ids) => ids.filter((x) => x !== fact.id));
       forget(fact.id);
     } catch (err) {
       fail(fact.id, (err as Error).message);
@@ -117,7 +152,11 @@ export function Latest({
     <Card className="p-4">
       <p className="text-[13px] tabular-nums text-ink-3">Latest conversation, {inSentence(dateOnly(event.occurred_at, tz))}</p>
       <h2 className="mt-0.5 text-[15px] font-semibold leading-snug">{event.title}</h2>
-      {event.summary ? <p className="mt-1.5 text-sm text-ink-2">{event.summary}</p> : null}
+      {event.summary ? (
+        <Fold open={!!summary}>
+          <p className="pt-1.5 text-sm text-ink-2">{event.summary}</p>
+        </Fold>
+      ) : null}
       {rows.length ? (
         <div>
           <h3 className="mt-4 text-[13px] font-semibold">Numbers and dates</h3>
@@ -138,11 +177,34 @@ export function Latest({
                     }}
                     onSave={() => void save(f)}
                     onCancel={() => {
-                      setFixing(null);
-                      setDrafts((d) => ({ ...d, [f.id]: f.statement }));
+                      stopFixing(f.id);
                       fail(f.id, null);
                     }}
-                  />
+                    alsoChanged={(days[f.id] ?? f.follow_up_date ?? "") !== (f.follow_up_date ?? "")}
+                  >
+                    {f.follow_up_date ? (
+                      <div className="mt-2 flex items-end gap-3">
+                        <label className="block">
+                          <span className="mb-1 block text-[13px] font-medium text-ink-2">Due</span>
+                          <Input
+                            type="date"
+                            className="!w-44 tabular-nums"
+                            value={days[f.id] ?? f.follow_up_date}
+                            onChange={(e) => {
+                              const day = e.target.value;
+                              setDays((d) => ({ ...d, [f.id]: day }));
+                              fail(f.id, null);
+                            }}
+                          />
+                        </label>
+                        {(days[f.id] ?? f.follow_up_date) ? (
+                          <Button variant="ghost" onClick={() => setDays((d) => ({ ...d, [f.id]: "" }))}>
+                            Clear
+                          </Button>
+                        ) : null}
+                      </div>
+                    ) : null}
+                  </EditInPlace>
                 ) : (
                   <>
                     <div className="flex items-start gap-3">
@@ -176,12 +238,12 @@ export function Latest({
                       ) : null}
                     </div>
                     {f.change_type === "changed" && f.changed_from ? <p className="mt-0.5 text-[13px] tabular-nums text-warn">Changed from {f.changed_from}</p> : null}
-                    {f.follow_up_date && !hasFigures(f.statement) ? <p className="mt-0.5 text-[13px] tabular-nums text-ink-2">Due {plainDate(f.follow_up_date)}</p> : null}
+                    {f.follow_up_date && (f.confirmed_by_user || !hasFigures(f.statement)) ?<p className="mt-0.5 text-[13px] tabular-nums text-ink-2">Due {plainDate(f.follow_up_date)}</p> : null}
                     {/* Arrives softly when the correction was made just now. One that was already there is simply there. */}
                     <Fold open={!!f.confirmed_by_user} enter={recent.includes(f.id)}>
                       <p className="flex items-center gap-1.5 pt-1 text-[13px] text-ok" role={recent.includes(f.id) ? "status" : undefined}>
                         <BadgeCheck className="h-4 w-4 shrink-0" aria-hidden />
-                        <span>Corrected by you</span>
+                        <span>{passedOn.includes(f.id) ? `Corrected by you. ${who} has the change.` : "Corrected by you"}</span>
                         {onCorrect && recent.includes(f.id) ? (
                           <Button variant="link" size="sm" className="ml-1.5" busy={busy === f.id} onClick={() => void undo(f)}>
                             Undo
@@ -207,7 +269,13 @@ export function Latest({
         </div>
       ) : null}
       {fresh ? (
-        <p className="mt-3 text-[13px] tabular-nums text-ink-3">{isPast(due) ? `${who} is late checking these notes. They were due ${by}.` : `${who} checks these notes by ${by}.`}</p>
+        isPast(due) ? (
+          <p className="mt-3 text-[13px] text-warn">{who} is late checking the notes.</p>
+        ) : (
+          <p className="mt-3 text-[13px] tabular-nums text-ink-2">
+            {who} will check the notes by {byWhen(due, tz)}.
+          </p>
+        )
       ) : verifiedBy ? (
         <p className="mt-3 flex items-center gap-1.5 text-[13px] text-ok">
           <BadgeCheck className="h-4 w-4 shrink-0" aria-hidden />
