@@ -4,12 +4,11 @@ import Link from "next/link";
 import { useRouter, useSearchParams } from "next/navigation";
 import { ChevronRight, Plus } from "lucide-react";
 import { rpc } from "@/lib/client/api";
-import { agoWords, dateTime, inSentence, isPast } from "@/lib/client/format";
+import { agoWords, byWhen, dateTime, inSentence, isPast } from "@/lib/client/format";
 import type { Project, ProjectListItem } from "@/lib/types";
 import { AddEventDialog } from "@/components/AddEventDialog";
 import { Authed, useSession } from "@/components/Session";
 import { UserMenu } from "@/components/UserMenu";
-import { byWhen } from "@/components/agent/Latest";
 import { AgentProject } from "@/components/agent/Project";
 import { TaskFormDialog } from "@/components/agent/TaskCard";
 import { Coach, userWelcome } from "@/components/Coach";
@@ -137,12 +136,7 @@ function AgentApp() {
         <Link href="/agent" aria-label="All projects" className="btn">
           <Logo />
         </Link>
-        <div className="flex items-center gap-3">
-          <Link href="/how" className="btn text-[13px] font-medium text-ink-2 hover:text-ink">
-            How it works
-          </Link>
-          <UserMenu />
-        </div>
+        <UserMenu />
       </header>
       <main className="mx-auto max-w-2xl px-4 py-5 pb-16">
         {projectId ? (

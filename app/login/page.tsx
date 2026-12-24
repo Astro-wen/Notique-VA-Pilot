@@ -2,8 +2,8 @@
 import { useEffect, useState } from "react";
 import Link from "next/link";
 import { useRouter } from "next/navigation";
-import { rpc, supabase, ApiError } from "@/lib/client/api";
-import { afterSignIn, neverArrived, OFFLINE, useSession } from "@/components/Session";
+import { rpc, supabase, ApiError, OFFLINE } from "@/lib/client/api";
+import { afterSignIn, neverArrived, useSession } from "@/components/Session";
 import { PasswordInput } from "@/components/PasswordInput";
 import { Button, Card, composing, ErrorNote, Field, Input, Logo } from "@/components/ui";
 

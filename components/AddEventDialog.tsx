@@ -1,8 +1,8 @@
 "use client";
 import { useEffect, useId, useRef, useState } from "react";
 import { AlertCircle, Check, ChevronRight, FileAudio, FileText, MessageSquareText, NotebookPen, Paperclip, Upload, X } from "lucide-react";
-import { ApiError, MAX_UPLOAD_MB, rpc, supabase, uploadProblem } from "@/lib/client/api";
-import { dateTime, fileSize, toLocalInput } from "@/lib/client/format";
+import { ApiError, MAX_UPLOAD_MB, rpc, supabase, tooBig, uploadProblem, uploadRefused } from "@/lib/client/api";
+import { dateTime, fileSize, fromLocalInput, toLocalInput, tzAbbr } from "@/lib/client/format";
 import { SUPABASE_PUBLISHABLE_KEY, SUPABASE_URL } from "@/lib/config";
 import type { EventRow, EventSource, Project } from "@/lib/types";
 import { Button, ErrorNote, Field, IconButton, Input, Modal, Select, Textarea, cx } from "./ui";
@@ -96,11 +96,11 @@ async function sendFile(projectId: string, file: File, onSent: (bytes: number) =
     xhr.send(body);
   });
   if (answer.status >= 200 && answer.status < 300) return done;
-  if (answer.status === 413 || /exceed|too large|maximum allowed size/i.test(answer.text)) throw new ApiError(uploadProblem(file) ?? `"${file.name}" is too large. Save a smaller copy and try again.`, 413);
+  if (answer.status === 413 || /exceed|too large|maximum allowed size/i.test(answer.text)) throw new ApiError(tooBig(file), 413);
   if (answer.status >= 500 || answer.status === 429) throw new Dropped();
   // Refused for another reason: let the storage client send it its own way before giving up.
   const res = await supabase().storage.from("files").uploadToSignedUrl(done.path, token, file, { contentType: file.type || undefined });
-  if (res.error) throw new ApiError("The upload did not finish. Check your connection and try again.", 500);
+  if (res.error) throw uploadRefused(file, res.error);
   return done;
 }
 
@@ -168,11 +168,9 @@ function writeDraft(draft: Draft | null) {
   }
 }
 
-const startOfToday = () => {
-  const now = new Date();
-  return new Date(now.getFullYear(), now.getMonth(), now.getDate()).getTime();
-};
 const DAY = 24 * 3600 * 1000;
+/** When the day of this moment began, on the clock of `tz`. */
+const dayStart = (at: number, tz?: string) => fromLocalInput(`${toLocalInput(new Date(at).toISOString(), tz).slice(0, 10)}T00:00`, tz)!.getTime();
 
 /** When the assistant will have checked it, as it reads inside a sentence: "9:00 AM tomorrow", "9:00 AM on Monday". */
 function dueText(iso: string | null | undefined, tz?: string | null): string {
@@ -228,6 +226,8 @@ export function AddEventDialog({ open, onClose, projects, agentId, defaultProjec
   const user = !!heading;
   const assistant = me?.assistant?.split(" ")[0] || "your assistant";
   const Assistant = assistant === "your assistant" ? "Your assistant" : assistant;
+  // The day and time are the User's, whatever clock the device keeps. The VA often sits on another side of the world.
+  const tz = user ? me?.profile.timezone : me?.agents.find((a) => a.id === agentId)?.timezone;
   const firstKind = user ? (defaultKind ?? null) : (defaultKind ?? "audio");
   const scope = [me?.profile.id ?? "", agentId ?? "", defaultProjectId ?? "", user ? "user" : "staff"].join(":");
 
@@ -275,7 +275,7 @@ export function AddEventDialog({ open, onClose, projects, agentId, defaultProjec
     }
     setNewClient("");
     setTitle("");
-    setWhen(toLocalInput(null));
+    setWhen(toLocalInput(null, tz));
     setDay("today");
     setStamp(null);
     setMemo(false);
@@ -381,27 +381,24 @@ export function AddEventDialog({ open, onClose, projects, agentId, defaultProjec
     // A recording carries the time it was made. Start from that, where the user can see and change it.
     const at = next[0].lastModified;
     if (user && kind === "audio" && at && at <= Date.now() && at > Date.now() - 90 * DAY) {
-      const start = startOfToday();
+      const start = dayStart(Date.now(), tz);
       setStamp(at);
-      setDay(at >= start ? "today" : at >= start - DAY ? "yesterday" : "other");
-      setWhen(toLocalInput(new Date(at).toISOString()));
+      setDay(at >= start ? "today" : at >= dayStart(start - DAY / 2, tz) ? "yesterday" : "other");
+      setWhen(toLocalInput(new Date(at).toISOString(), tz));
     }
   }
 
   /** When the conversation happened, or null when the field does not hold a time. */
   function occurred(): Date | null {
-    if (!user || day === "other") {
-      const typed = new Date(when);
-      return when && !Number.isNaN(typed.getTime()) ? typed : null;
-    }
-    const start = startOfToday();
+    if (!user || day === "other") return fromLocalInput(when, tz);
+    const start = dayStart(Date.now(), tz);
     if (day === "today") return stamp && stamp >= start && stamp <= Date.now() ? new Date(stamp) : new Date();
-    return stamp && stamp >= start - DAY && stamp < start ? new Date(stamp) : new Date(start - DAY / 2);
+    return stamp && stamp >= dayStart(start - DAY / 2, tz) && stamp < start ? new Date(stamp) : new Date(start - DAY / 2);
   }
 
   const clientName = () => (projectId === "new" ? newClient.trim() : (projects.find((p) => p.id === projectId)?.client_name ?? made?.client_name ?? "your client"));
 
-  const tooLarge = (file: File) => `"${file.name}" is too large. Ask ${assistant} how to send it.`;
+  const tooLarge = (file: File) => `"${file.name}" is too big. Ask ${assistant} how to send it.`;
   /** The user reads who can help with a file that cannot go, never formats or limits to work out. */
   function fileTrouble(file: File): string | null {
     const said = uploadProblem(file);
@@ -815,12 +812,12 @@ export function AddEventDialog({ open, onClose, projects, agentId, defaultProjec
             </div>
             <div role="radiogroup" aria-labelledby={whenId} className="inline-flex rounded-md border border-line-strong p-0.5">
               {(["today", "yesterday", "other"] as const).map((d) => (
-                <button key={d} type="button" role="radio" aria-checked={day === d} onClick={() => setDay(d)} className={cx("btn h-8 rounded px-3.5 text-sm pointer-coarse:h-10", day === d ? "bg-ink text-white" : "text-ink-2 hover:bg-black/5")}>
+                <button key={d} type="button" role="radio" aria-checked={day === d} onClick={() => setDay(d)} className={cx("btn h-8 rounded px-3.5 text-sm pointer-coarse:h-10", day === d ? "bg-accent-soft text-[#2f55cc]" : "text-ink-2 hover:bg-black/5")}>
                   {d === "today" ? "Today" : d === "yesterday" ? "Yesterday" : "Earlier"}
                 </button>
               ))}
             </div>
-            {day === "other" ? <Input type="datetime-local" aria-label="Day and time" className="mt-2" value={when} max={toLocalInput(null)} onChange={(e) => setWhen(e.target.value)} /> : null}
+            {day === "other" ? <Input type="datetime-local" aria-label="Day and time" className="mt-2" value={when} max={toLocalInput(null, tz)} onChange={(e) => setWhen(e.target.value)} /> : null}
             {note("when")}
           </div>
         )}
@@ -849,8 +846,8 @@ export function AddEventDialog({ open, onClose, projects, agentId, defaultProjec
                 <Input value={title} onChange={(e) => setTitle(e.target.value)} placeholder={kind && ready ? titleFor(kind, clientName(), files, text, memo) : undefined} maxLength={120} />
               </Field>
               <div data-where="when">
-                <Field label="When it happened" error={fieldError("when")}>
-                  <Input type="datetime-local" value={when} max={toLocalInput(null)} onChange={(e) => setWhen(e.target.value)} />
+                <Field label={tz ? `When it happened (${tzAbbr(tz)})` : "When it happened"} error={fieldError("when")}>
+                  <Input type="datetime-local" value={when} max={toLocalInput(null, tz)} onChange={(e) => setWhen(e.target.value)} />
                 </Field>
               </div>
             </>

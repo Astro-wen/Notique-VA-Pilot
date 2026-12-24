@@ -1,12 +1,12 @@
 "use client";
 import { useEffect, useRef, useState } from "react";
 import { rpc } from "@/lib/client/api";
-import { FEEDBACK_LABEL, dateTime, inSentence, isPast, taskState } from "@/lib/client/format";
+import { FEEDBACK_LABEL, correctionForTicket, correctionForUser, dateTime, inSentence, isPast, taskState } from "@/lib/client/format";
 import type { FileRow, Task, TaskDetail } from "@/lib/types";
 import { AddFile, FileItem, TextPreview, isShortText } from "../FileList";
 import { TaskThread, Linked, useGrow } from "../TaskThread";
 import { useSession } from "../Session";
-import { Badge, Button, ErrorNote, Field, Modal, Select, Spinner, Textarea, composing, cx, useDelayedBusy, useLoad, useToast } from "../ui";
+import { Badge, Button, ErrorNote, Field, Modal, Select, Spinner, Textarea, composing, cx, useLoad, useToast } from "../ui";
 
 /** A heading inside the card: plain words, one size down from the title. */
 const label = "text-[13px] font-semibold text-ink-2";
@@ -27,7 +27,7 @@ export function TaskFormDialog({ open, onClose, projectId, task, onSaved, projec
     if (!open) return;
     setPid(projectId);
     setTitle(task?.title ?? "");
-    setDescription(task?.description ?? "");
+    setDescription(correctionForUser(task?.description ?? ""));
     setLocked(null);
     setMissing({});
     setFailed(null);
@@ -37,6 +37,8 @@ export function TaskFormDialog({ open, onClose, projectId, task, onSaved, projec
   }, [open, task?.id]);
   const titleBox = useRef<HTMLDivElement>(null);
   useGrow(titleBox, title, 168, open);
+  // What the ticket keeps, whichever words its first line uses here.
+  const details = () => correctionForTicket(description, task?.description ?? "");
   async function save() {
     const gaps = {
       client: !task && !pid ? "Choose a client." : undefined,
@@ -47,7 +49,7 @@ export function TaskFormDialog({ open, onClose, projectId, task, onSaved, projec
     setFailed(null);
     setBusy(true);
     try {
-      const saved = task ? await rpc<Task>("updateTask", { task_id: task.id, title, description }) : await rpc<Task>("createTask", { project_id: pid, title, description });
+      const saved = task ? await rpc<Task>("updateTask", { task_id: task.id, title, description: details() }) : await rpc<Task>("createTask", { project_id: pid, title, description });
       onSaved(saved);
       onClose();
     } catch (err) {
@@ -61,7 +63,7 @@ export function TaskFormDialog({ open, onClose, projectId, task, onSaved, projec
   const canMessage = !!task && !!locked && !/delivered|cancelled|dismissed/.test(locked);
   async function sendAsMessage() {
     if (!task) return;
-    const parts = [title.trim() !== task.title ? `New title: ${title.trim()}` : "", description.trim() !== task.description ? description.trim() || "Leave out the details." : ""].filter(Boolean);
+    const parts = [title.trim() !== task.title ? `New title: ${title.trim()}` : "", details().trim() !== task.description.trim() ? details().trim() || "Leave out the details." : ""].filter(Boolean);
     if (!parts.length) {
       onClose();
       return;
@@ -227,7 +229,6 @@ export function TaskCard({ taskId, row, vaName, tz, preview, startEditing, onClo
   // For a moment after the switch to another request, the last one is still loaded.
   const data = loaded && loaded.task.id === taskId ? loaded : null;
   const task = data?.task ?? (row && row.id === taskId ? row : undefined);
-  const slow = useDelayedBusy(loading && !data);
   const [taken, setTaken] = useState<string | null>(null);
   const used = !!task && (!!task.agent_feedback || taken === takenKey(task) || (!!data && wasTaken(task)));
   function markTaken() {
@@ -315,7 +316,7 @@ export function TaskCard({ taskId, row, vaName, tz, preview, startEditing, onClo
 
   const request = task?.description.trim() ? (
     <p className="whitespace-pre-wrap break-words text-sm text-ink-2 [overflow-wrap:anywhere]">
-      <Linked text={task.description} />
+      <Linked text={preview ? task.description : correctionForUser(task.description)} />
     </p>
   ) : null;
 
@@ -339,7 +340,7 @@ export function TaskCard({ taskId, row, vaName, tz, preview, startEditing, onClo
   return (
     <Modal open={!!taskId} onClose={onClose} title={suggested ? "Suggested follow-up" : "Your request"} wide>
       {error && !data ? <ErrorNote message={error} onRetry={() => reload()} /> : null}
-      {slow && !task ? <Spinner /> : null}
+      {loading && !task ? <Spinner /> : null}
       {task && status ? (
         // The thread keeps one place in here whatever the state, so words being typed survive a change of state. Only its order moves.
         // While the rest loads the sheet already has about the height it will need.
@@ -375,7 +376,8 @@ export function TaskCard({ taskId, row, vaName, tz, preview, startEditing, onClo
             </div>
           ) : null}
 
-          {slow && !data ? <Spinner /> : null}
+          {/* A suggestion is whole from its row, so nothing seems to be missing while the rest loads. */}
+          {loading && !data && !suggested ? <Spinner /> : null}
 
           {rounds && delivered ? (
             <div>

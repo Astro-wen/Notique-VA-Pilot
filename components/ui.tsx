@@ -177,7 +177,7 @@ export function IconButton({ label, className, children, ...rest }: React.Button
 
 /* ---------- Badge ---------- */
 
-export type Tone = "neutral" | "accent" | "ok" | "warn" | "bad" | "dark";
+export type Tone = "neutral" | "accent" | "ok" | "warn" | "bad";
 
 export function Badge({ tone = "neutral", children, className }: { tone?: Tone; children: React.ReactNode; className?: string }) {
   const tones: Record<Tone, string> = {
@@ -186,8 +186,6 @@ export function Badge({ tone = "neutral", children, className }: { tone?: Tone; 
     ok: "bg-ok-soft text-ok",
     warn: "bg-warn-soft text-warn",
     bad: "bg-bad-soft text-bad",
-    // No black chips. The name goes once no screen passes it.
-    dark: "bg-[#eef0f2] text-ink-2",
   };
   return <span className={cx("inline-flex min-h-[22px] max-w-full items-center gap-1 rounded-full px-2 py-0.5 text-xs font-medium tabular-nums whitespace-nowrap", tones[tone], className)}>{children}</span>;
 }
@@ -777,17 +775,19 @@ export function useLoad<T>(loader: () => Promise<T>, deps: unknown[], options?: 
   const loaderRef = useRef(loader);
   loaderRef.current = loader;
   const seq = useRef(0);
+  const newest = useRef<Promise<void>>(Promise.resolve());
 
-  const reload = useCallback(async (quiet = false) => {
+  const run = useCallback(async (quiet: boolean) => {
     const mine = ++seq.current;
     if (!quiet) setLoading(true);
     try {
       const result = await loaderRef.current();
-      if (mine !== seq.current) return;
+      // A newer load took over. Whoever waited for this one waits for what the page will show.
+      if (mine !== seq.current) return void (await newest.current);
       setData(result);
       setError(null);
     } catch (err) {
-      if (mine !== seq.current) return;
+      if (mine !== seq.current) return void (await newest.current);
       // Only the server's own answers are written for people. Anything else is a fault in the page.
       if (!(err instanceof ApiError)) console.error(err);
       if (!quiet) setError(err instanceof ApiError ? err.message : "That did not work. Try again in a moment.");
@@ -795,6 +795,9 @@ export function useLoad<T>(loader: () => Promise<T>, deps: unknown[], options?: 
       if (mine === seq.current) setLoading(false);
     }
   }, []);
+
+  /** Resolves once the page has the data, also when a later load overtakes this one. */
+  const reload = useCallback((quiet = false) => (newest.current = run(quiet)), [run]);
 
   useEffect(() => {
     setData(null);

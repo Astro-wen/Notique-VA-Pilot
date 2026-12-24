@@ -103,6 +103,16 @@ export function agoWords(iso: string | null | undefined, timeZone?: string | nul
   return text === "1 day ago" ? "yesterday" : inSentence(text);
 }
 
+/** When the assistant is done with the notes, as it reads after "by": "9:00 AM today", "9:00 AM on Dec 28". */
+export function byWhen(iso: string | null | undefined, tz?: string | null): string {
+  if (!iso) return "9:00 AM the next business day";
+  const when = dateTime(iso, tz);
+  const near = when.match(/^(Today|Tomorrow|Yesterday) (.+)$/);
+  if (near) return `${near[2]} ${near[1].toLowerCase()}`;
+  const at = when.lastIndexOf(", ");
+  return at < 0 ? when : `${when.slice(at + 2)} on ${when.slice(0, at)}`;
+}
+
 /** A day or a time that sits inside a sentence: "today", "yesterday at 3:00 PM", "just now". Dates stay as they are. */
 export function inSentence(text: string): string {
   return text.replace(/^(Today|Tomorrow|Yesterday)\b( (?=\d))?/, (_, day: string, time?: string) => day.toLowerCase() + (time ? " at " : "")).replace(/^Just now\b/, "just now");
@@ -140,10 +150,21 @@ export function phoneText(value: string): string {
   return m ? `${m[1]} ${m[2]} ${m[3]}` : value;
 }
 
-export function toLocalInput(iso: string | null | undefined): string {
-  const d = iso ? new Date(iso) : new Date();
-  const pad = (n: number) => String(n).padStart(2, "0");
-  return `${d.getFullYear()}-${pad(d.getMonth() + 1)}-${pad(d.getDate())}T${pad(d.getHours())}:${pad(d.getMinutes())}`;
+/** A moment as a date and time field holds it, "2026-12-23T10:00". Now when there is none. On the clock of `tz`, or of this device when left out. */
+export function toLocalInput(iso: string | null | undefined, tz?: string | null): string {
+  const parts = new Intl.DateTimeFormat("en-US", { timeZone: tz ? safeTz(tz) : undefined, hourCycle: "h23", year: "numeric", month: "2-digit", day: "2-digit", hour: "2-digit", minute: "2-digit" }).formatToParts(iso ? new Date(iso) : new Date());
+  const of = (type: string) => parts.find((p) => p.type === type)?.value ?? "";
+  return `${of("year")}-${of("month")}-${of("day")}T${of("hour")}:${of("minute")}`;
+}
+
+/** The moment a date and time field names on the clock of `tz`, or of this device when left out. Null when it holds none. */
+export function fromLocalInput(value: string, tz?: string | null): Date | null {
+  const wall = Date.parse(`${value}Z`);
+  if (Number.isNaN(wall)) return null;
+  // The clock's distance from UTC depends on the moment itself, so the second look settles days when it changes.
+  let at = wall;
+  for (let i = 0; i < 2; i += 1) at = wall - (Date.parse(`${toLocalInput(new Date(at).toISOString(), tz)}Z`) - Math.floor(at / 60000) * 60000);
+  return new Date(at);
 }
 
 export const SOURCE_LABEL: Record<string, string> = {
@@ -202,6 +223,21 @@ const DEAL_LABEL: Record<string, string> = { buyer: "Buyer", seller: "Seller", o
 
 export function projectLine(p: { deal_type: string; area: string | null; budget: string | null }): string {
   return [DEAL_LABEL[p.deal_type] ?? p.deal_type, p.area, p.budget].filter(Boolean).join(", ")
+}
+
+/** How a User's correction starts on a ticket. The server writes it for the VA, by name. */
+const CORRECTED_BY = /^Corrected by [^\n:]{1,60}: /;
+const YOU_CORRECTED = "You corrected this: ";
+
+/** The same text for the User who made the correction: "You corrected this: Dana's budget is $950,000." */
+export function correctionForUser(text: string): string {
+  return text.replace(CORRECTED_BY, () => YOU_CORRECTED);
+}
+
+/** Puts the User's edit of that text back the way the ticket keeps it, where `was` is the ticket's own text. */
+export function correctionForTicket(text: string, was: string): string {
+  const start = CORRECTED_BY.exec(was)?.[0];
+  return start && text.startsWith(YOU_CORRECTED) ? start + text.slice(YOU_CORRECTED.length) : text;
 }
 
 /** True once the given time has passed. Re-evaluated whenever the screen re-renders after a refresh. */

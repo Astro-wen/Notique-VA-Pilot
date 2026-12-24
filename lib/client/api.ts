@@ -81,17 +81,22 @@ export function uploadProblem(file: File): string | null {
   return audio ? `${said} Save it as an M4A.` : said;
 }
 
+/** Storage would not take a file for its size, though it passed the check here. */
+export const tooBig = (file: File) => `"${file.name}" is too big. The most is ${MAX_UPLOAD_MB} MB.`;
+
+/** What a person reads when storage turned an upload down. Its own text goes to the console. */
+export function uploadRefused(file: File, error: { message: string }): ApiError {
+  console.error(error);
+  return /exceed|too large|maximum allowed size|413/i.test(error.message) ? new ApiError(tooBig(file), 413) : new ApiError("The upload did not finish. Check your connection and try again.", 500);
+}
+
 /** Uploads straight to storage with a signed URL, so large recordings never pass through the app server. */
 export async function uploadFile(projectId: string, file: File): Promise<{ path: string; name: string; size: number; mime: string }> {
   const problem = uploadProblem(file);
   if (problem) throw new ApiError(problem, file.size === 0 ? 400 : 413);
   const { path, token } = await rpc<{ path: string; token: string }>("createUpload", { project_id: projectId, name: file.name });
   const res = await supabase().storage.from("files").uploadToSignedUrl(path, token, file, { contentType: file.type || undefined });
-  if (res.error) {
-    console.error(res.error);
-    const big = /exceed|too large|maximum allowed size|413/i.test(res.error.message);
-    throw new ApiError(big ? `"${file.name}" is too big. The most is ${MAX_UPLOAD_MB} MB.` : "The upload did not finish. Check your connection and try again.", big ? 413 : 500);
-  }
+  if (res.error) throw uploadRefused(file, res.error);
   return { path, name: file.name, size: file.size, mime: file.type };
 }
 

@@ -1,10 +1,10 @@
 "use client";
 import { createContext, useCallback, useContext, useEffect, useRef, useState } from "react";
 import { useRouter } from "next/navigation";
-import { rpc, supabase, ApiError, SESSION_REFUSED } from "@/lib/client/api";
+import { rpc, supabase, ApiError, OFFLINE, SESSION_REFUSED } from "@/lib/client/api";
 import type { MeResult, Role } from "@/lib/types";
 import { commitHeld } from "./va/live";
-import { Button, Logo, Spinner, useDelayedBusy } from "./ui";
+import { Button, Logo, Spinner } from "./ui";
 
 interface SessionState {
   status: "loading" | "anon" | "ready" | "error";
@@ -26,9 +26,6 @@ export function neverArrived(err: { name?: string; status?: number; message?: st
   if (typeof navigator !== "undefined" && navigator.onLine === false) return true;
   return err.name === "AuthRetryableFetchError" || err.status === 0 || /failed to fetch|network|load failed/i.test(err.message ?? "");
 }
-
-/** The same words the rest of the product uses when a request cannot leave the device. */
-export const OFFLINE = "You are offline. Check your connection.";
 
 export function SessionProvider({ children }: { children: React.ReactNode }) {
   const [status, setStatus] = useState<SessionState["status"]>("loading");
@@ -194,8 +191,11 @@ export function useLeave(): () => void {
 
 /** The wait before a screen shows. A quick check shows nothing at all. */
 export function SessionLoading() {
-  const slow = useDelayedBusy(true);
-  return <div className="flex min-h-screen items-center justify-center">{slow ? <Spinner /> : null}</div>;
+  return (
+    <div className="flex min-h-screen items-center justify-center">
+      <Spinner />
+    </div>
+  );
 }
 
 /** Shown in place of a screen when the account could not be loaded. Says what happened and what to do. */
