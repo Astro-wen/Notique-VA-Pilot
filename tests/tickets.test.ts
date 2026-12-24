@@ -1,6 +1,7 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
 import { changedSince, type ChangeNote, type NoteFix } from "@/lib/server/changes";
+import { doubtLine, doubtsIn, keepLine } from "@/lib/server/doubt";
 import { ticketDay } from "@/lib/server/needed";
 
 /* ---------- The day a ticket is wanted by ---------- */
@@ -67,4 +68,17 @@ test("the newest five, only what stands now, and not what the ticket already say
   assert.deepEqual(since([mine], [], { description: `After "Connie called": ${mine.statement}\n\nForms.` }), []);
   const many = Array.from({ length: 7 }, (_, i) => note({ statement: `Change ${i}.`, change_type: "changed", created_at: `2026-12-22T1${i}:00:00Z` }));
   assert.deepEqual(since(many).map(([s]) => s), ["Change 6.", "Change 5.", "Change 4.", "Change 3.", "Change 2."]);
+});
+
+/* ---------- Still needed ---------- */
+
+test("the User's answer clears a doubt, and a later conversation can raise it again", () => {
+  const line = (body: string, sender_role = "system") => ({ task_id: "t", sender_role, body });
+  const raised = line(doubtLine("Connie called"));
+  assert.equal(keepLine("Helen Park"), "Helen still needs this.");
+  assert.equal(doubtsIn([raised]).get("t"), "Connie called");
+  assert.equal(doubtsIn([raised, line(keepLine("Helen Park"))]).size, 0);
+  assert.equal(doubtsIn([raised, line(keepLine("Helen Park")), line(doubtLine("Ray called"))]).get("t"), "Ray called");
+  // Said by the VA in the thread, it is not the User's answer.
+  assert.equal(doubtsIn([raised, line(keepLine("Helen Park"), "va")]).size, 1);
 });

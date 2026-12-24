@@ -12,10 +12,12 @@ export interface ThreadLine {
 }
 
 const RAISED = [/^"(.+)" may have changed this\./, /^A later conversation, "(.+)", may make this unnecessary\./];
-/** The ticket followed a new promise, or the VA found that it still stands. */
-const SETTLED = [/^After ".+": /, /^\S+ checked ".+"\. This (?:is still needed|stands as it was)\.$/];
+/** The ticket followed a new promise, the VA found that it still stands, or the User said so. */
+const SETTLED = [/^\S+ still needs this\.$/, /^After ".+": /, /^\S+ checked ".+"\. This (?:is still needed|stands as it was)\.$/];
 
 export const doubtLine = (title: string) => `"${title}" may have changed this. Check it first.`;
+
+export const keepLine = (name: string) => `${name.trim().split(/\s+/)[0] || "User"} still needs this.`;
 
 /** The conversation that put each ticket in doubt, by ticket. The lines come oldest first. */
 export function doubtsIn(lines: ThreadLine[]): Map<string, string> {

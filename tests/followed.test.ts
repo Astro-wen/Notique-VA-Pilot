@@ -363,3 +363,17 @@ test("a ticket says what changed for the client since it was opened, and its wor
   for (const who of [user, va]) assert.deepEqual(await changes(who), [["Connie ruled out 55 Alder.", null], ["The list price is $479,000.", "The list price is $489,000."]]);
   assert.equal(ticket.description, CLEANERS.suggested_task.description);
 });
+
+/* ---------- Still needed ---------- */
+
+test("the User says that she still needs it, once, and every list drops the doubt", async () => {
+  const { cleaners } = await connie();
+  assert.equal(cleaners.status, "received");
+  await assert.rejects(va("keepTask", { task_id: cleaners.id }), { status: 403 });
+  assert.equal((await user("keepTask", { task_id: cleaners.id })).maybe_dropped, null);
+  await user("keepTask", { task_id: cleaners.id });
+  assert.deepEqual(threadOf(cleaners).slice(-2), ['"Connie called" may have changed this. Check it first.', "Diane still needs this."]);
+  assert.equal((await va("vaTasks", { agent_id: USER.id }) as unknown as Row[]).find((t) => t.id === cleaners.id)?.maybe_dropped, null);
+  await user("cancelTask", { task_id: cleaners.id });
+  await assert.rejects(user("keepTask", { task_id: cleaners.id }), { status: 409 });
+});

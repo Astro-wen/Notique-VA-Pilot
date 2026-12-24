@@ -27,7 +27,7 @@ import { checkinItems, checkinRows } from "./checkin";
 import { contactHandlers, projectContacts } from "./contacts";
 import { citesUser } from "./mail/clean";
 import { mailHandlers } from "./mail/handlers";
-import { doubtLine, doubtsOn } from "./doubt";
+import { doubtLine, doubtsOn, keepLine } from "./doubt";
 import { changedSince, type ChangeNote } from "./changes";
 import { NEEDED_BY, daysSet, ticketDay, type TicketDay } from "./needed";
 import { afterLine, changeLine, corrected as correctedNote, correctionIn, cutTitle, cutWords, daySet, isDaySet, lineWithoutDay, longDay, sameWork, withCorrection, withoutCorrection, type Changed } from "./work";
@@ -2905,6 +2905,17 @@ export const handlers: Record<string, Handler> = {
     const row = rows[0];
     await audit(p, "task.assign", "task", task.id, { via });
     return (await decorateTasks([row]))[0];
+  },
+
+  /** The User says that a ticket a later conversation put in doubt is still wanted. The doubt goes, on every list. */
+  async keepTask(ctx, args): Promise<Task> {
+    const p = me(ctx);
+    if (p.role !== "agent") throw new RpcError("Only the User can answer this.", 403);
+    const task = await loadTask(p, args.task_id);
+    if (!OPEN_WORK.includes(task.status)) throw new RpcError(alreadyClosed(p, task), 409);
+    // Tapped twice it is said once.
+    if ((await doubtsOn([task.id])).has(task.id)) wrote(await db().from("task_messages").insert({ task_id: task.id, sender_role: "system", channel: "in_app", body: keepLine(p.name) }).select("id"));
+    return (await decorateTasks([task]))[0];
   },
 
   async dismissTask(ctx, args) {
