@@ -1,6 +1,7 @@
 "use client";
 import { useEffect, useId, useRef, useState } from "react";
 import { Check, FileText, ImagePlus, Link2, Pause, Pencil, Play, Send, Trash2 } from "lucide-react";
+import { amountParts } from "@/lib/client/amounts";
 import { rpc, uploadFile } from "@/lib/client/api";
 import { CHANNEL_LABEL, FEEDBACK_LABEL, clock, dateOnly, dateTime, fromLocalInput, inSentence, minutes, remaining, taskNo, taskState, toLocalInput, tzAbbr } from "@/lib/client/format";
 import { TASK_CATEGORIES, type FileRow, type Task, type TaskDetail } from "@/lib/types";
@@ -708,7 +709,7 @@ export function Ticket({ nav, taskId, onChanged }: { nav: VaNav; taskId: string;
 
       {data.draft !== undefined ? (
         <div data-tour="ticket-draft">
-          <DraftPanel key={task.id} taskId={task.id} title={task.title} deliverables={deliverables.map((f) => ({ id: f.id, title: fileTitle(f) }))} next={task.status !== "received" && deliverables.length === 0} draft={data.draft ?? null} open={open} userFirst={first} onFile={setDraftFile} onSaved={() => reload(true)} onChanged={() => reload(true)} />
+          <DraftPanel key={task.id} taskId={task.id} title={amountParts(task.title, changed).map((p) => p.now ?? p.text).join("")} deliverables={deliverables.map((f) => ({ id: f.id, title: fileTitle(f) }))} next={task.status !== "received" && deliverables.length === 0} draft={data.draft ?? null} open={open} userFirst={first} onFile={setDraftFile} onSaved={() => reload(true)} onChanged={() => reload(true)} />
         </div>
       ) : null}
 

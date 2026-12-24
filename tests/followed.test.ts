@@ -22,6 +22,7 @@ function passes(row: Row, column: string, expr: string): boolean {
   if (expr.startsWith("eq.")) return value === expr.slice(3);
   if (expr.startsWith("neq.")) return value !== null && value !== expr.slice(4);
   if (expr.startsWith("gte.")) return value !== null && value >= expr.slice(4);
+  if (expr.startsWith("lte.")) return value !== null && value <= expr.slice(4);
   if (expr.startsWith("gt.")) return value !== null && value > expr.slice(3);
   if (expr.startsWith("in.(")) return value !== null && expr.slice(4, -1).split(",").map((v) => v.replace(/^"|"$/g, "")).includes(value);
   throw new Error(`unknown filter ${column}=${expr}`);
@@ -44,7 +45,9 @@ function database(url: URL, init: RequestInit | undefined): Response {
   }
   if (method === "PATCH") {
     // As the trigger does: the notes of a submitted conversation are locked, apart from the mark that closes them.
-    if (name === "facts" && out.some((r) => tables.events.find((e) => e.id === r.event_id)?.status === "submitted") && Object.keys(body).some((k) => k !== "resolved_at")) return Response.json({ message: "EVENT_LOCKED" }, { status: 400 });
+    // The User's answer to one that was left for them may change it, and be taken back.
+    const answers = (r: Row) => !!body.verdict && (r.verdict === "insufficient") !== (body.verdict === "insufficient") && Object.keys(body).every((k) => ["verdict", "statement", "verified_by", "verified_at", "follow_up_date"].includes(k));
+    if (name === "facts" && out.some((r) => tables.events.find((e) => e.id === r.event_id)?.status === "submitted" && !answers(r)) && Object.keys(body).some((k) => k !== "resolved_at")) return Response.json({ message: "EVENT_LOCKED" }, { status: 400 });
     for (const r of out) Object.assign(r, body);
   }
   if (method === "DELETE") {
@@ -613,4 +616,235 @@ test("G10: the second conversation with one title has its day behind it, and sen
   assert.deepEqual([one.title, two.title], [title, `${title}, Dec 24`]);
   assert.equal((await send("Rosa: we would rather list at $599,000")).id, two.id);
   assert.equal((await send("Rosa: one more thing, the painters are late")).title, `${title}, Dec 24, 7:36 AM`);
+});
+
+/* ---------- DATES-7 A: one function decides what a ticket hangs on ---------- */
+
+const promised = (words: string, day: string | null, over: Row = {}) => ({ ...COMPS, statement: `Diane will send the comps ${words}.`, follow_up_date: day, ...over });
+const says = (title: string, words: string) => `After "${title}": Diane will send the comps ${words}.`;
+const [DEC25, DEC30, JAN4] = [["by Friday, December 25", "2026-12-25"], ["by Wednesday, December 30", "2026-12-30"], ["by Monday, January 4", "2027-01-04"]] as [string, string][];
+const top = (ticket: Row) => ticket.description.split("\n")[0];
+const TASK_TEXT = COMPS.suggested_task.description;
+/** One promise, moved from one conversation to the next. */
+async function moves(count: number, over: Row = {}) {
+  const events = [await add(user, "First meeting", "text_upload", [promised(...DEC25)])];
+  const ticket = tables.tasks[0];
+  for (const [title, moved] of ([["Connie called", DEC30], ["Ray called", JAN4]] as [string, [string, string]][]).slice(0, count - 1)) events.push(await add(user, title, "text_upload", [promised(...moved, { supersedes_id: factOf(events.at(-1) as string).id, suggested_task: undefined, ...over })]));
+  assert.equal(tables.tasks.length, 1);
+  return { events, ticket, notes: events.map((e) => factOf(e)) };
+}
+/** The day on the four lists, and what the client page and Verify of these conversations say. */
+async function days(ticket: Row, ...events: string[]) {
+  const page = await user("getProject", { project_id: PROJECT });
+  const shown = [...page.facts, ...page.needsInput].filter((f: Row) => f.section === "next_steps").map((f: Row) => f.follow_up_date);
+  const verify = [];
+  for (const e of events) verify.push((await va("getEvent", { event_id: e })).facts[0].follow_up_date);
+  return Array.from(new Set([...(await lists(ticket.id)).map((x) => x[0]), ...shown, ...verify]));
+}
+const state = (ticket: Row) => [ticket.origin_fact_id, ticket.title, ticket.description, ticket.status];
+
+test("A1: the User says that the newer promise is not true, and Undo brings it back", async () => {
+  const { events: [first, second], ticket, notes: [old, note] } = await moves(2);
+  await submit(first);
+  await va("setVerdict", { fact_id: note.id, verdict: "insufficient" });
+  // The AI had ticked the old promise. A note nobody has confirmed closes nothing yet.
+  tables.events[1].settles = [old.id];
+  await va("submitEvent", { event_id: second, checks: CHECKS });
+  assert.equal(old.resolved_at, null);
+  const before = state(ticket);
+  await user("answerFact", { fact_id: note.id, answer: "no" });
+  assert.deepEqual([state(ticket), await days(ticket, first)], [[old.id, COMPS.suggested_task.title, TASK_TEXT, "received"], ["2026-12-25"]]);
+  assert.equal(threadOf(ticket).at(-1), 'Diane said that "Connie called" is not right about this. This stands as it was.');
+  await user("answerFact", { fact_id: note.id, answer: "undo" });
+  assert.deepEqual([state(ticket), top(ticket), await days(ticket, first, second)], [before, says("Connie called", DEC30[0]), ["2026-12-30"]]);
+  // Yes closes the old one.
+  await user("answerFact", { fact_id: note.id, answer: "yes" });
+  assert.ok(old.resolved_at);
+});
+
+test("A1 and rule 6: a promise that replaced nothing is withdrawn however it falls, and Undo opens it again", async () => {
+  const one = await moves(1);
+  await va("setVerdict", { fact_id: one.notes[0].id, verdict: "insufficient" });
+  await va("submitEvent", { event_id: one.events[0], checks: CHECKS });
+  const before = state(one.ticket);
+  await user("answerFact", { fact_id: one.notes[0].id, answer: "no" });
+  assert.deepEqual([one.ticket.status, threadOf(one.ticket).at(-1)], ["cancelled", "Diane cancelled this. It was not promised."]);
+  await user("answerFact", { fact_id: one.notes[0].id, answer: "undo" });
+  assert.deepEqual([state(one.ticket), await days(one.ticket)], [before, ["2026-12-25"]]);
+  for (const way of ["submit", "delete"]) {
+    clean();
+    const { events: [event], ticket, notes: [note] } = await moves(1);
+    if (way === "submit") await submit(event, [note.id]);
+    else await va("deleteEvent", { event_id: event });
+    assert.deepEqual([ticket.status, threadOf(ticket).at(-1)], ["cancelled", "Patrick cancelled this. It was not promised."], way);
+    if (way === "delete") continue;
+    // The submit is taken back, and so is what it called off.
+    await va("reopenEvent", { event_id: event });
+    assert.equal(ticket.status, "received");
+    await va("setVerdict", { fact_id: note.id, verdict: "pending" });
+    assert.deepEqual(await days(ticket, event), ["2026-12-25"]);
+  }
+});
+
+test("A2: whichever of three falls, and in any order, the ticket is on the newest that stands", async () => {
+  // a: the second is declined and submitted, then the third.
+  const a = await moves(3);
+  await submit(a.events[1], [a.notes[1].id]);
+  assert.deepEqual([a.ticket.origin_fact_id, top(a.ticket), await days(a.ticket, a.events[0], a.events[2])], [a.notes[2].id, says("Ray called", JAN4[0]), ["2027-01-04"]]);
+  await submit(a.events[2], [a.notes[2].id]);
+  assert.deepEqual([state(a.ticket), await days(a.ticket, a.events[0])], [[a.notes[0].id, COMPS.suggested_task.title, TASK_TEXT, "received"], ["2026-12-25"]]);
+  // b: the second conversation is deleted, then the third is declined.
+  clean();
+  const b = await moves(3);
+  await va("deleteEvent", { event_id: b.events[1] });
+  assert.deepEqual([top(b.ticket), b.notes[2].supersedes_id], [says("Ray called", JAN4[0]), b.notes[0].id]);
+  await submit(b.events[2], [b.notes[2].id]);
+  assert.deepEqual([state(b.ticket), await days(b.ticket, b.events[0])], [[b.notes[0].id, COMPS.suggested_task.title, TASK_TEXT, "received"], ["2026-12-25"]]);
+  // The last one first, and each decline taken back.
+  clean();
+  const c = await moves(3);
+  for (const n of [2, 1]) await va("setVerdict", { fact_id: c.notes[n].id, verdict: "declined" });
+  assert.deepEqual(await days(c.ticket, c.events[0]), ["2026-12-25"]);
+  await va("setVerdict", { fact_id: c.notes[1].id, verdict: "pending" });
+  assert.deepEqual([top(c.ticket), await days(c.ticket, c.events[0], c.events[1])], [says("Connie called", DEC30[0]), ["2026-12-30"]]);
+  await va("setVerdict", { fact_id: c.notes[2].id, verdict: "pending" });
+  assert.deepEqual([top(c.ticket), await days(c.ticket, ...c.events)], [says("Ray called", JAN4[0]), ["2027-01-04"]]);
+});
+
+test("a middle note that fell leaves one promise on the client page, and the last one closes the first", async () => {
+  for (const order of [[0, 1, 2], [2, 1, 0]]) {
+    clean();
+    const { events, notes, ticket } = await moves(3);
+    for (const n of order) await submit(events[n], [notes[1].id]);
+    assert.deepEqual([(await user("getProject", { project_id: PROJECT })).facts.map((f: Row) => f.id), !!notes[0].resolved_at, ticket.status, tables.tasks.length], [[notes[2].id], true, "received", 1], order.join());
+  }
+});
+
+test("A7: the first of three conversations is checked first, and no second suggestion opens", async () => {
+  const { events, ticket } = await moves(3);
+  for (const e of events) {
+    await submit(e);
+    assert.deepEqual([tables.tasks.length, ticket.status, await days(ticket)], [1, "received", ["2027-01-04"]]);
+  }
+});
+
+test("P6: between Decline and Submit the ticket is already as it was, and Undo of the decline takes it forward", async () => {
+  const { events: [first, second], ticket, notes: [old, note] } = await moves(2, { suggested_task: { ...COMPS.suggested_task, title: "Pull comps near $479,000" } });
+  await user("updateTask", { task_id: ticket.id, needed_by: "2027-01-12" });
+  await user("correctFact", { fact_id: note.id, statement: "Diane will send five comps by Tuesday, January 12." });
+  const before = state(ticket);
+  await va("setVerdict", { fact_id: note.id, verdict: "declined" });
+  // The day she set by hand stays, and says so itself. The words are the old ones.
+  assert.deepEqual([state(ticket), await days(ticket, first)], [[old.id, COMPS.suggested_task.title, `Diane changed the day from Wednesday, December 30 to Tuesday, January 12.\n\n${TASK_TEXT}`, "received"], ["2027-01-12"]]);
+  await va("setVerdict", { fact_id: note.id, verdict: "pending" });
+  assert.deepEqual([state(ticket), await days(ticket, first, second)], [before, ["2027-01-12"]]);
+  clean();
+  const plain = await moves(2);
+  await va("setVerdict", { fact_id: plain.notes[1].id, verdict: "declined" });
+  assert.deepEqual([plain.ticket.description, await days(plain.ticket, plain.events[0])], [TASK_TEXT, ["2026-12-25"]]);
+});
+
+test("A3: the day is taken away three ways, and no first line names December 30", async () => {
+  const ways: [string, (ticket: Row, note: Row) => unknown][] = [
+    ["Diane", (t) => user("updateTask", { task_id: t.id, needed_by: null })],
+    ["Diane", (_, n) => user("correctFact", { fact_id: n.id, follow_up_date: null })],
+    ["Patrick", (_, n) => va("setVerdict", { fact_id: n.id, day_only: true, follow_up_date: null })],
+  ];
+  for (const [who, act] of ways) {
+    clean();
+    const { events, ticket, notes } = await moves(2);
+    const line = ticket.description;
+    await act(ticket, notes[1]);
+    assert.deepEqual([ticket.description, threadOf(ticket).at(-1), await days(ticket, ...events)], [TASK_TEXT, `${who} removed the day.`, [null]]);
+    if (ways[1][1] !== act) continue;
+    await user("correctFact", { fact_id: notes[1].id, undo: true });
+    assert.deepEqual([ticket.description, await days(ticket, ...events)], [line, ["2026-12-30"]]);
+  }
+});
+
+test("A8: Verify shows the day of the request, and a day the VA sets there counts", async () => {
+  const { events: [event], ticket, notes: [note] } = await moves(1);
+  await submit(event);
+  await user("updateTask", { task_id: ticket.id, needed_by: "2027-01-08" });
+  await va("reopenEvent", { event_id: event });
+  assert.deepEqual([note.follow_up_date, await days(ticket, event)], ["2026-12-25", ["2027-01-08"]]);
+  // As the screen sends it: the day it showed, and the one the VA chose, which is the one the note was stored with.
+  const saved = await va("setVerdict", { fact_id: note.id, day_only: true, from_follow_up_date: "2027-01-08", follow_up_date: "2026-12-25" });
+  assert.deepEqual([saved.follow_up_date, await days(ticket, event), top(ticket), threadOf(ticket).at(-1)], ["2026-12-25", ["2026-12-25"], "Patrick set the day to Friday, December 25.", "Patrick set the day to Friday, December 25."]);
+  // An approval answers with the day of the request too.
+  await user("updateTask", { task_id: ticket.id, needed_by: "2027-01-08" });
+  assert.equal((await va("setVerdict", { fact_id: note.id, verdict: "approved" })).follow_up_date, "2027-01-08");
+});
+
+test("A13: a day she fixes on a note reaches a request that was delivered, also when it comes back", async () => {
+  const { events: [event], ticket, notes: [note] } = await moves(1);
+  await user("updateTask", { task_id: ticket.id, needed_by: "2027-01-04" });
+  Object.assign(ticket, { status: "delivered", delivered_at: "2026-12-24T17:00:00.000Z" });
+  await user("correctFact", { fact_id: note.id, follow_up_date: "2026-12-30" });
+  const page = async () => { const p = await user("getProject", { project_id: PROJECT }); return [p.facts[0].follow_up_date, p.tasks[0].promised, (await va("getEvent", { event_id: event })).facts[0].follow_up_date]; };
+  assert.deepEqual(await page(), ["2026-12-30", "2026-12-30", "2026-12-30"]);
+  await user("setTaskFeedback", { task_id: ticket.id, feedback: "revision_requested" });
+  assert.deepEqual([await days(ticket, event), top(ticket)], [["2026-12-30"], "Diane changed the day from Monday, January 4 to Wednesday, December 30."]);
+});
+
+test("A9: words the VA wrote in Verify, and a ticket with time on it, keep their words", async () => {
+  const VA_TASK = { title: "Pull comps, Fremont only", description: "Skip Ballard. Connie hates it. Call Ray at the county first.", category: "Research", est_minutes: null };
+  const NEW = { title: "Pull comps near $479,000", description: "New words.", category: "Research" };
+  const first = await add(user, "First meeting", "text_upload", [promised(...DEC25)]);
+  const [ticket] = tables.tasks;
+  await va("setVerdict", { fact_id: factOf(first).id, verdict: "approved", suggested_task: VA_TASK });
+  await va("submitEvent", { event_id: first, checks: CHECKS });
+  assert.equal(ticket.title, VA_TASK.title);
+  const second = await add(user, "Connie called", "text_upload", [promised(...DEC30, { supersedes_id: factOf(first).id, suggested_task: NEW })]);
+  const kept = [VA_TASK.title, `${says("Connie called", DEC30[0])}\n\n${VA_TASK.description}`];
+  assert.deepEqual([ticket.title, ticket.description], kept);
+  await submit(second);
+  assert.deepEqual([ticket.title, ticket.description], kept);
+  // What the VA writes for the new note goes onto it.
+  await va("reopenEvent", { event_id: second });
+  await va("setVerdict", { fact_id: factOf(second).id, verdict: "approved", suggested_task: { ...NEW, title: "Comps, my way" } });
+  await va("submitEvent", { event_id: second, checks: CHECKS });
+  assert.equal(ticket.title, "Comps, my way");
+  // Thrown out after all, the VA's first words are back, and still theirs.
+  await va("reopenEvent", { event_id: second });
+  await va("setVerdict", { fact_id: factOf(second).id, verdict: "declined" });
+  assert.deepEqual([ticket.title, ticket.description], [VA_TASK.title, VA_TASK.description]);
+  await add(user, "Ray called", "text_upload", [promised(...JAN4, { supersedes_id: factOf(first).id, suggested_task: NEW })]);
+  assert.equal(ticket.title, VA_TASK.title);
+
+  clean();
+  const { ticket: timed, notes } = await moves(1);
+  await va("taskTimer", { task_id: timed.id, action: "add", minutes: 20 });
+  const later = await add(user, "Connie called", "text_upload", [promised(...DEC30, { supersedes_id: notes[0].id, suggested_task: NEW })]);
+  await submit(later);
+  assert.deepEqual([timed.title, timed.description], [COMPS.suggested_task.title, `${says("Connie called", DEC30[0])}\n\n${TASK_TEXT}`]);
+});
+
+test("A9: the VA rewrote the task before the next conversation came, and their words win", async () => {
+  const { events: [first], ticket, notes: [note] } = await moves(1);
+  await va("setVerdict", { fact_id: note.id, verdict: "approved", suggested_task: { title: "Comps, Fremont only", description: "Skip Ballard.", category: "Research" } });
+  await add(user, "Connie called", "text_upload", [promised(...DEC30, { supersedes_id: note.id, suggested_task: { title: "New", description: "New words.", category: "Research" } })]);
+  assert.equal(ticket.title, COMPS.suggested_task.title);
+  await va("submitEvent", { event_id: first, checks: CHECKS });
+  assert.deepEqual([ticket.title, ticket.description], ["Comps, Fremont only", `${says("Connie called", DEC30[0])}\n\nSkip Ballard.`]);
+});
+
+test("rule 5: the morning brief goes by the day of the ticket, also for the note before", async () => {
+  const { dueFollowUps } = await import("@/lib/server/rpc");
+  const { events, ticket } = await moves(1);
+  await submit(events[0]);
+  await add(user, "Connie called", "text_upload", [promised(...DEC30, { supersedes_id: factOf(events[0]).id })]);
+  const brief = async (day: string) => (await dueFollowUps([events[0]], [ticket] as never, day)).length;
+  assert.deepEqual([await brief("2026-12-25"), await brief("2026-12-30")], [0, 1]);
+});
+
+test("rule 8: a promise that fell settles nothing after a reopen either", async () => {
+  const { events: [first, second], ticket, notes: [old, note] } = await moves(2);
+  tables.events[1].settles = [old.id];
+  await submit(first);
+  await submit(second);
+  assert.ok(old.resolved_at);
+  await va("reopenEvent", { event_id: second });
+  await submit(second, [note.id]);
+  assert.deepEqual([ticket.status, old.resolved_at, await days(ticket)], ["received", null, ["2026-12-25"]]);
 });

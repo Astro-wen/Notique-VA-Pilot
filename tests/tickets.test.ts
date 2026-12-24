@@ -2,7 +2,7 @@ import assert from "node:assert/strict";
 import { test } from "node:test";
 import { changedSince, type ChangeNote, type NoteFix } from "@/lib/server/changes";
 import { doubtLine, doubtsIn, keepLine } from "@/lib/server/doubt";
-import { ticketDay } from "@/lib/server/needed";
+import { NEEDED_BY, actsIn, hangsOn, ticketDay, type Act, type ChainNote, type LogRow } from "@/lib/server/needed";
 
 /* ---------- The day a ticket is wanted by ---------- */
 
@@ -16,6 +16,81 @@ test("a day set on a ticket is when the User needs it, a promise stays a promise
   assert.deepEqual(ticketDay({ ...promise, section: "questions" }, day), { day, request: true });
   assert.deepEqual([ticketDay(promise, undefined), ticketDay(promise, day), ticketDay(promise, null)], [{ day: "2026-12-28", request: false }, { day, request: false }, { day: null, request: false }]);
   assert.deepEqual([ticketDay(request, undefined), ticketDay(request, day)], [{ day: "2026-12-28", request: true }, { day, request: true }]);
+});
+
+/* ---------- What a ticket hangs on (DATES-7 A) ---------- */
+
+const hour = (h: number) => `2026-12-24T${String(h).padStart(2, "0")}:00:00Z`;
+const link = (id: string, h: number, title: string, day: string | null, words: string, fallen = false): ChainNote => ({ id, at: hour(h), day, statement: `Diane will send the comps ${words}.`, title, fallen });
+const one = (fallen = false) => link("one", 1, "First meeting", "2026-12-25", "by Friday, December 25", fallen);
+const two = (fallen = false) => link("two", 2, "Connie called", "2026-12-30", "by Wednesday, December 30", fallen);
+const three = (fallen = false) => link("three", 3, "Ray called", "2027-01-04", "by Monday, January 4", fallen);
+const AFTER_TWO = 'After "Connie called": Diane will send the comps by Wednesday, December 30.';
+const AFTER_THREE = 'After "Ray called": Diane will send the comps by Monday, January 4.';
+const edit = (h: number, day: string | null, from: string | null, by = "Diane Cole"): Act => ({ at: hour(h), by, note: null, ticket: "t", day, from });
+const hangs = (chain: ChainNote[], ...acts: Act[]) => { const { note, day, line } = hangsOn(chain, acts); return [note, day, line]; };
+
+test("the ticket hangs on the newest note that stands, with its day and its line", () => {
+  assert.deepEqual(hangs([one()]), ["one", "2026-12-25", null]);
+  assert.deepEqual(hangs([one(), two()]), ["two", "2026-12-30", AFTER_TWO]);
+  assert.deepEqual(hangs([one(), two(), three()]), ["three", "2027-01-04", AFTER_THREE]);
+  // A1, P5 and P6: the newer one fell.
+  assert.deepEqual(hangs([one(), two(true)]), ["one", "2026-12-25", null]);
+  // A2: whichever of them fell, and in whatever order they were checked.
+  assert.deepEqual(hangs([one(), two(true), three()]), ["three", "2027-01-04", AFTER_THREE]);
+  assert.deepEqual(hangs([one(), two(true), three(true)]), ["one", "2026-12-25", null]);
+  assert.deepEqual(hangs([one(), two(), three(true)]), ["two", "2026-12-30", AFTER_TWO]);
+  // The first one fell: what is left is still the promise made anew.
+  assert.deepEqual(hangs([one(true), two()]), ["two", "2026-12-30", AFTER_TWO]);
+  assert.deepEqual(hangs([one(true), two(true)]), [null, null, null]);
+  // B: a standing note without a day has none, and never the one of the note before.
+  assert.deepEqual(hangs([one(), { ...two(), day: null, statement: "Diane will send the comps." }]), ["two", null, 'After "Connie called": Diane will send the comps.']);
+});
+
+test("a day set by hand decides until a newer note arrives, also when the note it was set on falls", () => {
+  const jan8 = "Diane changed the day from Friday, December 25 to Friday, January 8.";
+  const moved = edit(2, "2027-01-08", "2026-12-25");
+  assert.deepEqual(hangs([one()], moved), ["one", "2027-01-08", jan8]);
+  assert.deepEqual(hangs([one(), three()], moved), ["three", "2027-01-04", AFTER_THREE]);
+  assert.deepEqual(hangs([one(), three(true)], moved), ["one", "2027-01-08", jan8]);
+  assert.deepEqual(hangs([one(), two(true)], edit(4, "2027-01-08", "2026-12-30")), ["one", "2027-01-08", "Diane changed the day from Wednesday, December 30 to Friday, January 8."]);
+  // Her correction of the note that fell had other words too. Only its day is left.
+  const fix: Act = { at: hour(4), by: "Diane Cole", note: "two", day: "2027-01-08", from: "2026-12-30", changed: { statement: "Diane will send five comps.", due: "2027-01-08" } };
+  assert.deepEqual(hangs([one(), two()], fix), ["two", "2027-01-08", "Corrected by Diane: Diane will send five comps. Due Friday, January 8."]);
+  assert.deepEqual(hangs([one(), two(true)], fix), ["one", "2027-01-08", "Diane changed the day from Wednesday, December 30 to Friday, January 8."]);
+  // The VA set it on a note that had been thrown out. It counts once that note stands again.
+  const thrown: Act = { at: hour(4), by: "Patrick Hale", note: "two", day: "2027-01-08", off: true };
+  assert.deepEqual(hangs([one(), two(true)], thrown), ["one", "2026-12-25", null]);
+  assert.deepEqual(hangs([one(), two()], thrown), ["two", "2027-01-08", "Patrick set the day to Friday, January 8."]);
+});
+
+test("A3: when the day is taken away no line names one", () => {
+  const off = edit(4, null, "2026-12-30");
+  assert.deepEqual(hangs([one(), two()], off), ["two", null, null]);
+  // A sentence without a day may stay, without the due day behind it.
+  assert.deepEqual(hangs([one(), { ...two(), statement: "Diane will use $479,000 for 12 homes near Marketing St." }], off), ["two", null, 'After "Connie called": Diane will use $479,000 for 12 homes near Marketing St.']);
+  for (const words of ["on the 4th", "by tomorrow", "by Monday", "by 1/4", "by Jan. 4"]) assert.deepEqual(hangs([one(), { ...two(), statement: `Diane will send them ${words}.` }], off), ["two", null, null], words);
+  // Her words stay, without the day behind them.
+  const fix: Act = { at: hour(3), by: "Diane", note: "two", day: "2027-01-08", changed: { statement: "Diane will send five comps.", due: "2027-01-08" } };
+  assert.deepEqual(hangs([one(), two()], fix, off), ["two", null, "Corrected by Diane: Diane will send five comps."]);
+});
+
+test("the log gives the acts that count: what was taken back is gone, and an older format still reads", () => {
+  const row = (h: number, action: string, detail: LogRow["detail"], object_id = "one", actor_id: string | null = "d"): LogRow => ({ object_id, actor_id, action, detail, at: hour(h) });
+  const read = (...rows: LogRow[]) => { const { acts, arrived } = actsIn(rows, { d: "Diane Cole", p: "Patrick Hale" }); return [acts.filter((a) => a.day !== undefined).map((a) => a.day), arrived.get("one")]; };
+  const fix = { statement: "x", due: "2026-12-30", day_from: "2026-12-25", before_follow_up_date: "2026-12-25", standing: null };
+  assert.deepEqual(read(row(1, "fact.correct", fix)), [["2026-12-30"], "2026-12-25"]);
+  assert.deepEqual(read(row(1, "fact.correct", fix), row(2, "fact.correct_undo", { standing: null })), [[], "2026-12-25"]);
+  // Two corrections, one taken back.
+  assert.deepEqual(read(row(1, "fact.correct", fix), row(2, "fact.correct", { ...fix, due: "2027-01-04", before_follow_up_date: "2026-12-30" }), row(3, "fact.correct_undo", {})), [["2026-12-30"], "2026-12-25"]);
+  // Words alone set no day, also when they repeat the one she had set.
+  assert.deepEqual(read(row(1, "fact.correct", { statement: "y", due: "2026-12-30", before_follow_up_date: "2026-12-30" })), [[], "2026-12-30"]);
+  // A decision taken back takes its day along, and a day saved by itself stays.
+  const day = (over: object) => ({ day: "2027-01-04", before: "2026-12-25", ...over });
+  assert.deepEqual(read(row(1, "fact.day", day({ only: false })), row(2, "fact.day", { undo: true, before: "2027-01-04" })), [[], "2026-12-25"]);
+  assert.deepEqual(read(row(1, "fact.day", day({ only: true })), row(2, "fact.day", { undo: true, before: "2027-01-04" })), [["2027-01-04"], "2026-12-25"]);
+  // Rows of the product itself are no acts.
+  assert.deepEqual(read(row(1, NEEDED_BY, { needed_by: "2027-01-04" }, "t", null), row(2, NEEDED_BY, { follows_note: true }, "t", null), row(3, NEEDED_BY, { needed_by: "2027-01-08", before: null }, "t")), [["2027-01-08"], undefined]);
 });
 
 /* ---------- What changed since a ticket was opened ---------- */
