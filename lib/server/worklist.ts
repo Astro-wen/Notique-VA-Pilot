@@ -354,6 +354,11 @@ export function earlyWork(e: Pick<ConversationIn, "due_at" | "created_at">, work
   return { ...first, text: `Has a ${first.what} for ${day === today + 1 ? "tomorrow" : dayWords(day, today)}` };
 }
 
+/** Whether the check itself is due within two hours, or late. These come before everything that is only due some time today. */
+export function pressing(e: Pick<ConversationIn, "due_at">, now: Date): boolean {
+  return !!e.due_at && new Date(e.due_at).getTime() - now.getTime() < 2 * 3600 * 1000;
+}
+
 /** Where a conversation to verify stands in its list: by its due time, or by the start of the day of the work inside it when that comes first. */
 export function verifyBy(e: Pick<ConversationIn, "due_at" | "early">, tz: string): number {
   const due = e.due_at ? new Date(e.due_at).getTime() : NaN;
@@ -364,14 +369,14 @@ export function verifyBy(e: Pick<ConversationIn, "due_at" | "early">, tz: string
 
 /**
  * The one day a conversation has to be verified by, for the Queue, Today and the top of the conversation. The day of
- * the work inside it when that comes before its own check, with the reason beside it. A check that is late already
- * says so itself. Null when nothing gives a day.
+ * the work inside it when that comes before its own check, with the reason beside it. A check that is late already, or
+ * due within two hours, says so itself. Null when nothing gives a day.
  */
 export function checkBy(e: Pick<ConversationIn, "due_at" | "early">, now: Date, tz: string): VerifyBy | null {
   const due = e.due_at ? new Date(e.due_at) : null;
   const known = due && !Number.isNaN(due.getTime()) ? due : null;
   const today = localDay(now, tz);
-  if (e.early && !(known && known.getTime() <= now.getTime())) {
+  if (e.early && !pressing(e, now)) {
     const day = dayOf(e.early.day) as number;
     return { day: e.early.day, at: null, text: day === today ? "Verify today" : `Verify by ${dayText(day, today)}`, reason: e.early.text, tone: day < today ? "late" : day === today ? "today" : "plain" };
   }
@@ -386,10 +391,12 @@ function startOf(day: number, tz: string): number {
   return zonedInstant(at.getUTCFullYear(), at.getUTCMonth() + 1, at.getUTCDate(), 0, 0, tz).getTime();
 }
 
-/** The order of the conversations to verify, on Today, in the Queue and in "4 of 5" alike. */
-export function byVerify(tz: string) {
+/** The order of the conversations to verify, on Today, in the Queue and in "4 of 5" alike: due within two hours first, by that time. */
+export function byVerify(tz: string, now: Date) {
   return (a: Pick<ConversationIn, "id" | "due_at" | "early" | "created_at">, b: typeof a) => {
-    const [x, y] = [verifyBy(a, tz), verifyBy(b, tz)];
+    const [one, two] = [pressing(a, now), pressing(b, now)];
+    if (one !== two) return one ? -1 : 1;
+    const [x, y] = one ? [a, b].map((e) => new Date(e.due_at as string).getTime()) : [verifyBy(a, tz), verifyBy(b, tz)];
     return (x === y ? 0 : x - y) || a.created_at.localeCompare(b.created_at) || a.id.localeCompare(b.id);
   };
 }
@@ -403,12 +410,12 @@ export function dueCounts(events: Pick<ConversationIn, "due_at" | "early">[], no
   const at = now.getTime();
   const due = (e: (typeof events)[number]) => (e.due_at ? new Date(e.due_at).getTime() : Infinity);
   const ahead = events.filter((e) => !(due(e) < at));
-  return { overdue: events.length - ahead.length, dueSoon: ahead.filter((e) => due(e) - at < 2 * 3600 * 1000).length, dueToday: ahead.filter((e) => verifyBy(e, tz) < at + DAY_MS).length };
+  return { overdue: events.length - ahead.length, dueSoon: ahead.filter((e) => pressing(e, now)).length, dueToday: ahead.filter((e) => verifyBy(e, tz) < at + DAY_MS).length };
 }
 
 /**
  * Where a conversation goes. It is to verify while it is ready or in review. Every one of those is listed,
- * by due time, overdue first. One that holds work due before that comes up on the day of that work and says so.
+ * by due time, overdue first and then what is due within two hours. One that holds work due before that comes up on the day of that work and says so.
  * One that could not be prepared has a group of its own. It opens the queue, where it can be tried again.
  * An escalated one is not the VA's move, so it has the last group and says who it waits on.
  * One that is still being prepared is left out.
@@ -419,7 +426,7 @@ export function placeConversation(e: ConversationIn, now: Date, tz: string): Pla
     const known = due && !Number.isNaN(due.getTime()) ? due : null;
     const by = checkBy(e, now, tz);
     if (by?.reason) return { group: "conversations", rank: 0, at: verifyBy(e, tz), reason: by.reason, tone: by.tone, when: by.text };
-    if (known) return { group: "conversations", rank: 0, at: verifyBy(e, tz), ...dueText(known, now, tz) };
+    if (known) return { group: "conversations", rank: pressing(e, now) ? -1 : 0, at: pressing(e, now) ? known.getTime() : verifyBy(e, tz), ...dueText(known, now, tz) };
     return { group: "conversations", rank: 1, at: new Date(e.created_at).getTime(), reason: "Ready to verify", tone: "plain", when: null };
   }
   if (e.status === "failed") {

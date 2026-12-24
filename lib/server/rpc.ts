@@ -2305,7 +2305,7 @@ export const handlers: Record<string, Handler> = {
       resolved_count: facts.filter((f) => f.event_id === e.id && f.verdict !== "pending").length,
       line_count: lineCounts[e.id] ?? 0,
     });
-    const events = rows.filter((e) => e.status === "ready" || e.status === "in_review").map(decorate).sort(byVerify(agent.timezone));
+    const events = rows.filter((e) => e.status === "ready" || e.status === "in_review").map(decorate).sort(byVerify(agent.timezone, today));
     const processing = rows.filter((e) => !(e.status === "ready" || e.status === "in_review")).map(decorate);
 
     const openTasks = q(
@@ -2361,7 +2361,7 @@ export const handlers: Record<string, Handler> = {
     ) as { id: string; due_at: string | null; created_at: string }[];
     const { timezone } = q(await db().from("profiles").select("timezone").eq("id", event.agent_id).single()) as { timezone: string };
     const [dated, now] = [await datedWork([event.agent_id]), new Date()];
-    const queue = waiting.map((e) => ({ ...e, early: earlyWork(e, dated.get(e.id) ?? [], now, timezone) })).sort(byVerify(timezone));
+    const queue = waiting.map((e) => ({ ...e, early: earlyWork(e, dated.get(e.id) ?? [], now, timezone) })).sort(byVerify(timezone, now));
     const index = queue.findIndex((e) => e.id === event.id);
     const verify_by = index === -1 ? null : checkBy(queue[index], now, timezone);
     let audioUrl: string | null = null;

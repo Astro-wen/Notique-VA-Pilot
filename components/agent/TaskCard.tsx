@@ -4,7 +4,8 @@ import { rpc } from "@/lib/client/api";
 import { FEEDBACK_LABEL, MAYBE_DROPPED, correctionForTicket, correctionForUser, dateTime, dayName, expected, requestParts, taskState } from "@/lib/client/format";
 import type { FileRow, Task, TaskDetail } from "@/lib/types";
 import { AddFile, FileItem, TextPreview, isShortText } from "../FileList";
-import { TaskThread, Linked, useGrow } from "../TaskThread";
+import { Amounts } from "../Amounts";
+import { TaskThread, useGrow } from "../TaskThread";
 import { useSession } from "../Session";
 import { Badge, Button, ErrorNote, Field, Input, Modal, Select, Spinner, Textarea, composing, cx, useLoad, useToast } from "../ui";
 
@@ -352,7 +353,7 @@ export function TaskCard({ taskId, row, vaName, tz, preview, startEditing, onClo
 
   const request = task?.description.trim() ? (
     <p className="whitespace-pre-wrap break-words text-sm text-ink-2 [overflow-wrap:anywhere]">
-      <Linked text={preview ? task.description : correctionForUser(task.description, me?.profile.name)} />
+      <Amounts text={preview ? task.description : correctionForUser(task.description, me?.profile.name)} changes={task.changed_since} />
     </p>
   ) : null;
 
@@ -403,7 +404,9 @@ export function TaskCard({ taskId, row, vaName, tz, preview, startEditing, onClo
               {when ? <span className={cx("text-[13px] tabular-nums", due?.late ? "text-warn" : "text-ink-2")}>{when}</span> : null}
               {task.maybe_dropped ? <span className="text-[13px] text-warn">{MAYBE_DROPPED}</span> : null}
             </div>
-            <h3 className="mt-2 text-[17px] font-semibold leading-snug [overflow-wrap:anywhere]">{task.title}</h3>
+            <h3 className="mt-2 text-[17px] font-semibold leading-snug [overflow-wrap:anywhere]">
+              <Amounts text={task.title} changes={task.changed_since} />
+            </h3>
             {requestBelow || !request ? null : <div className="mt-1">{request}</div>}
             {requestBelow ? null : changed}
             {task.maybe_dropped && canCancel ? (
