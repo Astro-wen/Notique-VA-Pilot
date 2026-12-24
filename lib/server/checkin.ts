@@ -45,6 +45,18 @@ function daysSince(iso: string | null | undefined, now: Date): number {
   return iso ? Math.max(0, Math.floor((now.getTime() - new Date(iso).getTime()) / 86400000)) : 0;
 }
 
+/** "Caleb" for "Caleb Ortiz". A couple or a family keeps its whole name. */
+function shortName(client: string): string {
+  const words = client.trim().split(/\s+/);
+  return words.length > 3 || /[&,+/]|\band\b|^(the|mr|mrs|ms|dr)\b/i.test(client) ? client.trim() : words[0];
+}
+
+/** Puts a note to the User as something noted: I noted this about Caleb: "A fenced yard for a dog." Is that still right? */
+export function askAboutNote(client: string, note: string): string {
+  const said = note.trim().replace(/"/g, "'");
+  return `I noted this about ${shortName(client) || "your client"}: "${/[.!?]$/.test(said) ? said : `${said}.`}" Is that still right?`;
+}
+
 /**
  * The open items of one User, what holds up work first and the longest wait first inside each kind.
  * confirm: a note the VA could not settle, which only the User can answer. question: one to put to the client.
@@ -63,7 +75,8 @@ export function checkinItems(rows: CheckinRows, userId: string, now: Date): Chec
     if (n.agent_id !== userId) continue;
     const confirm = n.verdict === "insufficient";
     // The wait for an answer began when the VA left the note for the User.
-    items.push({ kind: confirm ? "confirm" : "question", id: n.id, project_id: n.project_id, project_name: client.get(n.project_id) ?? "", title: n.statement, days: daysSince(confirm ? n.verified_at ?? n.created_at : n.created_at, now), task_id: null, task_number: null });
+    const name = client.get(n.project_id) ?? "";
+    items.push({ kind: confirm ? "confirm" : "question", id: n.id, project_id: n.project_id, project_name: name, title: n.statement, ...(confirm ? { ask: askAboutNote(name, n.statement) } : {}), days: daysSince(confirm ? n.verified_at ?? n.created_at : n.created_at, now), task_id: null, task_number: null });
   }
   return items.sort((a, b) => ORDER[a.kind] - ORDER[b.kind] || b.days - a.days);
 }
