@@ -10,16 +10,14 @@ import { useSession } from "./Session";
 
 export type AddKind = "audio" | "transcript" | "texts" | "note" | "files";
 
-/** `label` is what staff read. `name` and `plain` are what the user reads. */
-const KINDS: { key: AddKind; label: string; name: string; plain: string; icon: React.ReactNode }[] = [
-  { key: "audio", label: "Recording", name: "Recording", plain: "A meeting, a call or a voice memo", icon: <FileAudio className="h-4 w-4" /> },
-  { key: "transcript", label: "Transcript", name: "Email or transcript", plain: "Pasted in, or as a file", icon: <FileText className="h-4 w-4" /> },
-  { key: "texts", label: "Text messages", name: "Text messages", plain: "Screenshots, or the messages pasted in", icon: <MessageSquareText className="h-4 w-4" /> },
-  { key: "note", label: "Written note", name: "Note", plain: "What was said, in your own words", icon: <NotebookPen className="h-4 w-4" /> },
-  { key: "files", label: "Reference files", name: "Document or photo", plain: "A listing sheet, a schedule, a flyer", icon: <Paperclip className="h-4 w-4" /> },
+/** In the order people reach for them. */
+const KINDS: { key: AddKind; name: string; icon: React.ReactNode }[] = [
+  { key: "audio", name: "Recording", icon: <FileAudio className="h-4 w-4" /> },
+  { key: "texts", name: "Text messages", icon: <MessageSquareText className="h-4 w-4" /> },
+  { key: "note", name: "Note", icon: <NotebookPen className="h-4 w-4" /> },
+  { key: "transcript", name: "Email or transcript", icon: <FileText className="h-4 w-4" /> },
+  { key: "files", name: "File or photo", icon: <Paperclip className="h-4 w-4" /> },
 ];
-/** The user's list starts with what they add most. */
-const USER_ORDER: AddKind[] = ["audio", "texts", "note", "transcript", "files"];
 
 const ACCEPT: Record<AddKind, string> = {
   audio: "audio/*,video/*,.mp3,.m4a,.wav,.mp4,.mov,.aac,.ogg,.webm,.flac",
@@ -41,6 +39,8 @@ interface Props {
   onProjectCreated?: (project: Project) => void;
   /** Dialog heading. The user side calls this adding material. */
   heading?: string;
+  /** On the VA side: whose client this is for, by first name. */
+  userName?: string;
   /** Called after reference files were stored on a project. */
   onFilesAdded?: (projectId: string, count: number) => void;
 }
@@ -96,11 +96,11 @@ async function sendFile(projectId: string, file: File, onSent: (bytes: number) =
     xhr.send(body);
   });
   if (answer.status >= 200 && answer.status < 300) return done;
-  if (answer.status === 413 || /exceed|too large|maximum allowed size/i.test(answer.text)) throw new ApiError(`"${file.name}" is larger than storage allows. Export it as M4A or MP3 and try again.`, 413);
+  if (answer.status === 413 || /exceed|too large|maximum allowed size/i.test(answer.text)) throw new ApiError(uploadProblem(file) ?? `"${file.name}" is too large. Save a smaller copy and try again.`, 413);
   if (answer.status >= 500 || answer.status === 429) throw new Dropped();
   // Refused for another reason: let the storage client send it its own way before giving up.
   const res = await supabase().storage.from("files").uploadToSignedUrl(done.path, token, file, { contentType: file.type || undefined });
-  if (res.error) throw new ApiError(`The upload did not finish (${res.error.message}). Check your connection and try again.`, 500);
+  if (res.error) throw new ApiError("The upload did not finish. Check your connection and try again.", 500);
   return done;
 }
 
@@ -198,7 +198,7 @@ function spokenName(file: File | undefined): string {
   return name.length >= 6 && !madeUp ? name.slice(0, 80) : "";
 }
 
-/** The user is never asked for a title. The assistant can rename it while checking. */
+/** The user is never asked for a title, and the VA may leave it out. It can be renamed while checking. */
 function titleFor(kind: AddKind, client: string, files: File[], text: string, memo: boolean): string {
   const named = kind === "audio" || kind === "transcript" ? spokenName(files[0]) : "";
   if (named) return named;
@@ -213,7 +213,7 @@ function titleFor(kind: AddKind, client: string, files: File[], text: string, me
 }
 
 interface Problem {
-  where: "client" | "name" | "title" | "when" | "file" | "text" | "send";
+  where: "client" | "name" | "when" | "file" | "text" | "send";
   message: string;
 }
 interface Outcome {
@@ -222,7 +222,7 @@ interface Outcome {
   client: string;
 }
 
-export function AddEventDialog({ open, onClose, projects, agentId, defaultProjectId, defaultKind, onCreated, onProjectCreated, heading, onFilesAdded }: Props) {
+export function AddEventDialog({ open, onClose, projects, agentId, defaultProjectId, defaultKind, onCreated, onProjectCreated, heading, userName, onFilesAdded }: Props) {
   const { me } = useSession();
   // With a heading this is the user's own dialog: one thing at a time, plain words, and an ending that says who has it.
   const user = !!heading;
@@ -266,7 +266,8 @@ export function AddEventDialog({ open, onClose, projects, agentId, defaultProjec
   function reset(keepClient: boolean) {
     setKind(firstKind);
     if (!keepClient) {
-      setProjectId(defaultProjectId ?? (projects.length === 1 ? projects[0].id : projects.length === 0 ? "new" : ""));
+      // Never the only client on the list: whose notes these are is for the person to say.
+      setProjectId(defaultProjectId ?? (projects.length === 0 ? "new" : ""));
       setMade(null);
     }
     setNewClient("");
@@ -366,13 +367,14 @@ export function AddEventDialog({ open, onClose, projects, agentId, defaultProjec
     // Say right away when a file cannot go through, instead of after a long upload.
     const bad = all.map(fileTrouble).find(Boolean);
     const good = all.filter((f) => !uploadProblem(f));
-    setProblem(bad ? { where: "file", message: bad } : null);
-    if (good.length === 0) return;
     const most = MOST[kind];
     // One at a time replaces the choice. Several at a time adds to it.
-    const next = most === 1 ? good.slice(0, 1) : [...files, ...good.filter((f) => !files.some((x) => x.name === f.name && x.size === f.size && x.lastModified === f.lastModified))].slice(0, most);
+    const wanted = most === 1 ? good.slice(0, 1) : [...files, ...good.filter((f) => !files.some((x) => x.name === f.name && x.size === f.size && x.lastModified === f.lastModified))];
+    const next = wanted.slice(0, most);
+    const message = bad ?? (wanted.length > most ? `Up to ${most} at a time. Add the rest after this.` : null);
+    setProblem(message ? { where: "file", message } : null);
+    if (good.length === 0) return;
     setFiles(next);
-    if (!user && kind !== "files" && !title && next[0]) setTitle(next[0].name.replace(/\.[^.]+$/, "").replace(/[_-]+/g, " ").slice(0, 80));
     // A recording carries the time it was made. Start from that, where the user can see and change it.
     const at = next[0].lastModified;
     if (user && kind === "audio" && at && at <= Date.now() && at > Date.now() - 90 * DAY) {
@@ -396,12 +398,13 @@ export function AddEventDialog({ open, onClose, projects, agentId, defaultProjec
 
   const clientName = () => (projectId === "new" ? newClient.trim() : (projects.find((p) => p.id === projectId)?.client_name ?? made?.client_name ?? "your client"));
 
-  /** The user reads plain words about a file that cannot go, never formats or limits to work out. */
+  const tooLarge = (file: File) => `"${file.name}" is too large. Ask ${assistant} how to send it.`;
+  /** The user reads who can help with a file that cannot go, never formats or limits to work out. */
   function fileTrouble(file: File): string | null {
     const said = uploadProblem(file);
     if (!said || !user) return said;
     if (file.size === 0) return `"${file.name}" is empty. Choose another one.`;
-    return `"${file.name}" is too large to send here: ${Math.round(file.size / 1024 / 1024)} MB, and the most is ${MAX_UPLOAD_MB} MB. Ask ${assistant} for another way to get it in.`;
+    return tooLarge(file);
   }
 
   /** What is missing, in the order of the screen, so the first thing to fix is the first thing said. */
@@ -428,19 +431,18 @@ export function AddEventDialog({ open, onClose, projects, agentId, defaultProjec
           : files.length || enough
             ? null
             : text.trim()
-              ? say("text", user ? "Add a little more: a few sentences about what was said." : "This is too short to verify. Write a few sentences about what was said (at least 20 characters).")
+              ? say("text", "Write a few sentences about what was said.")
               : kind === "note"
                 ? say("text", "Write the note first.")
                 : say("file", kind === "texts" ? (user ? "Add screenshots or paste the messages." : "Add screenshots or paste the thread.") : user ? "Choose the file or paste the text." : "Add a file or paste the text.");
     if (kind === "files") return { problem: user ? (what ?? who) : (who ?? what), at: null };
-    const named = !user && !title.trim() ? say("title", "Give this a short title, for example Second showing recap.") : null;
     const at = occurred();
     const time = !at
       ? say("when", user ? "Enter the day and time." : "Enter when the conversation happened.")
       : at.getTime() > Date.now() + 5 * 60000
         ? say("when", user ? "That time has not happened yet." : "The conversation time cannot be in the future.")
         : null;
-    return { problem: user ? (what ?? who ?? time) : (who ?? named ?? time ?? what), at };
+    return { problem: user ? (what ?? who ?? time) : (who ?? time ?? what), at };
   }
 
   async function submit() {
@@ -516,7 +518,7 @@ export function AddEventDialog({ open, onClose, projects, agentId, defaultProjec
         const source: EventSource = kind === "audio" ? (memo ? "voice_memo" : "recording") : kind === "transcript" ? "transcript_upload" : kind === "texts" ? "text_upload" : "note";
         const args: Record<string, unknown> = {
           project_id: pid,
-          title: user ? titleFor(kind, client, files, text, memo) : title.trim(),
+          title: (user ? "" : title.trim()) || titleFor(kind, client, files, text, memo),
           source,
           event_type: kind === "audio" ? (memo ? "debrief" : "meeting") : kind === "texts" ? "messages" : kind === "note" ? "note" : "meeting",
           occurred_at: at!.toISOString(),
@@ -551,7 +553,7 @@ export function AddEventDialog({ open, onClose, projects, agentId, defaultProjec
       // Stopped by hand: back to the form with everything in place, and nothing to explain.
       if (!stop.signal.aborted) {
         const big = user && (err as ApiError).status === 413 ? files.find((f) => !sent.current.up.has(f)) : undefined;
-        fail("send", big ? `"${big.name}" is too large to send here. Ask ${assistant} for another way to get it in.` : err instanceof Dropped ? "It did not go through. Check your connection and try again." : (err as Error).message);
+        fail("send", big ? tooLarge(big) : err instanceof Dropped ? "It did not go through. Check your connection and try again." : (err as Error).message);
       }
     } finally {
       setBusy(false);
@@ -589,7 +591,7 @@ export function AddEventDialog({ open, onClose, projects, agentId, defaultProjec
   const failedRead = outcome?.event?.status === "failed";
   const note = (where: Problem["where"]) =>
     problem?.where === where ? (
-      <p role="alert" className="mt-1.5 text-xs text-bad">
+      <p role="alert" className="mt-1.5 text-[13px] text-bad">
         {problem.message}
       </p>
     ) : null;
@@ -623,6 +625,8 @@ export function AddEventDialog({ open, onClose, projects, agentId, defaultProjec
     </>
   );
 
+  // Until the client is known there is no title to offer.
+  const ready = projectId === "new" ? !!newClient.trim() : !!projectId;
   const many = kind ? MOST[kind] > 1 : false;
   const browse = () => fileRef.current?.click();
   const drop = {
@@ -674,7 +678,7 @@ export function AddEventDialog({ open, onClose, projects, agentId, defaultProjec
                 <span className="font-medium text-ink">Choose {kind === "texts" ? "screenshots" : kind === "files" ? "photos or files" : "a file"}</span> or drop here
               </span>
             )}
-            <span className="text-xs tabular-nums text-ink-3">{kind === "audio" ? `M4A, MP3, WAV or MP4, up to ${MAX_UPLOAD_MB} MB` : kind === "transcript" ? "VTT, TXT, or DOCX" : kind === "files" ? "Up to 10 at a time. Kept as they are. No notes are made from them." : "Up to 8 images of a text thread"}</span>
+            <span className="text-xs tabular-nums text-ink-3">{kind === "audio" ? `M4A, MP3, WAV or MP4, up to ${MAX_UPLOAD_MB} MB` : kind === "transcript" ? "VTT, TXT or DOCX" : `Up to ${MOST[kind]} at a time`}</span>
           </button>
         )}
         {note("file")}
@@ -693,7 +697,7 @@ export function AddEventDialog({ open, onClose, projects, agentId, defaultProjec
     kind === "audio" ? (
       <label className="flex min-h-9 items-center gap-2.5 text-sm text-ink-2 pointer-coarse:min-h-11">
         <input type="checkbox" className="h-4 w-4 shrink-0 accent-[#0d0d0d] pointer-coarse:h-5 pointer-coarse:w-5" checked={memo} onChange={(e) => setMemo(e.target.checked)} />
-        {user ? "Just me talking after the meeting" : "The user talking alone after the meeting"}
+        {user ? "Just me talking after the meeting" : `${userName ?? "User"} talking alone after the meeting`}
       </label>
     ) : null;
 
@@ -728,7 +732,7 @@ export function AddEventDialog({ open, onClose, projects, agentId, defaultProjec
 
   const kept = restored ? (
     <p className="flex flex-wrap items-baseline gap-x-3 text-[13px] text-ink-2">
-      What you wrote earlier is still here.
+      Restored from earlier.
       <Button
         size="sm"
         variant="link"
@@ -737,7 +741,7 @@ export function AddEventDialog({ open, onClose, projects, agentId, defaultProjec
           setRestored(false);
         }}
       >
-        Clear it
+        Clear text
       </Button>
     </p>
   ) : null;
@@ -755,7 +759,7 @@ export function AddEventDialog({ open, onClose, projects, agentId, defaultProjec
         <h3 className="mt-4 text-[19px] font-semibold">{failedRead ? "We could not read it" : `${Assistant} has it`}</h3>
         <p className="mx-auto mt-1.5 max-w-xs text-sm tabular-nums text-ink-2 [overflow-wrap:anywhere]">
           {failedRead
-            ? `${Assistant} sees it and will try again. If it was the wrong file, add the right one.`
+            ? `${Assistant} will try again.`
             : outcome.files
               ? `${outcome.files.count === 1 ? "It is" : "They are"} in the files for ${outcome.client}.`
               : `The notes show under ${outcome.client} in a few minutes. ${Assistant} checks them by ${dueText(outcome.event?.due_at, me?.profile.timezone)}.`}
@@ -772,21 +776,15 @@ export function AddEventDialog({ open, onClose, projects, agentId, defaultProjec
       </div>
     ) : user && !kind ? (
       <ul className="-mx-2 -my-1">
-        {USER_ORDER.map((key) => {
-          const k = KINDS.find((x) => x.key === key)!;
-          return (
-            <li key={key}>
-              <button type="button" onClick={() => choose(key)} className="btn flex w-full items-center gap-3 rounded-lg px-2 py-2.5 text-left hover:bg-page active:bg-page">
-                <span className="flex h-10 w-10 shrink-0 items-center justify-center rounded-full bg-page text-ink-2">{k.icon}</span>
-                <span className="min-w-0 flex-1">
-                  <span className="block text-[15px] font-medium text-ink">{k.name}</span>
-                  <span className="block text-[13px] text-ink-3">{k.plain}</span>
-                </span>
-                <ChevronRight className="h-4 w-4 shrink-0 text-ink-3" aria-hidden />
-              </button>
-            </li>
-          );
-        })}
+        {KINDS.map((k) => (
+          <li key={k.key}>
+            <button type="button" onClick={() => choose(k.key)} className="btn flex w-full items-center gap-3 rounded-lg px-2 py-2.5 text-left hover:bg-page active:bg-page">
+              <span className="flex h-10 w-10 shrink-0 items-center justify-center rounded-full bg-page text-ink-2">{k.icon}</span>
+              <span className="min-w-0 flex-1 text-[15px] font-medium text-ink">{k.name}</span>
+              <ChevronRight className="h-4 w-4 shrink-0 text-ink-3" aria-hidden />
+            </button>
+          </li>
+        ))}
       </ul>
     ) : user && kind ? (
       <div ref={formRef} className="space-y-4">
@@ -822,7 +820,7 @@ export function AddEventDialog({ open, onClose, projects, agentId, defaultProjec
         <div className="flex flex-wrap gap-2" role="radiogroup" aria-label="Source type">
           {KINDS.map((k) => (
             <button key={k.key} type="button" role="radio" aria-checked={kind === k.key} onClick={() => choose(k.key)} className={cx("btn h-9 rounded-md border px-3 text-[13px] font-medium", kind === k.key ? "border-accent bg-accent-soft text-[#2f55cc]" : "border-line text-ink-2 hover:bg-page")}>
-              {k.label}
+              {k.name}
             </button>
           ))}
         </div>
@@ -836,11 +834,9 @@ export function AddEventDialog({ open, onClose, projects, agentId, defaultProjec
             </Field>
           ) : (
             <>
-              <div data-where="title">
-                <Field label="Title" error={fieldError("title")}>
-                  <Input value={title} onChange={(e) => setTitle(e.target.value)} placeholder="Second showing recap" maxLength={120} />
-                </Field>
-              </div>
+              <Field label="Title (optional)">
+                <Input value={title} onChange={(e) => setTitle(e.target.value)} placeholder={kind && ready ? titleFor(kind, clientName(), files, text, memo) : undefined} maxLength={120} />
+              </Field>
               <div data-where="when">
                 <Field label="When it happened" error={fieldError("when")}>
                   <Input type="datetime-local" value={when} max={toLocalInput(null)} onChange={(e) => setWhen(e.target.value)} />
@@ -895,7 +891,7 @@ export function AddEventDialog({ open, onClose, projects, agentId, defaultProjec
     );
 
   return (
-    <Modal open={open} onClose={phase === "done" ? finish : busy ? () => {} : dismiss} title={user && kind && phase === "form" ? (current?.name ?? heading!) : (heading ?? "Add conversation")} wide={!user} footer={footer}>
+    <Modal open={open} onClose={phase === "done" ? finish : busy ? () => {} : dismiss} title={user && kind && phase === "form" ? (current?.name ?? heading!) : (heading ?? (userName ? `Add a conversation for ${userName}` : "Add conversation"))} wide={!user} footer={footer}>
       {body}
     </Modal>
   );
