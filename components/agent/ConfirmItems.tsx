@@ -1,132 +1,135 @@
 "use client";
 import { useState } from "react";
-import { CircleHelp } from "lucide-react";
 import { ApiError, rpc } from "@/lib/client/api";
-import { SECTIONS, type Fact } from "@/lib/types";
+import type { Fact } from "@/lib/types";
 import { FactRow } from "../DealFacts";
-import { Button, Field, Modal, Textarea, useToast } from "../ui";
+import { AnswerRow, EditInPlace, useAnswered } from "../InPlace";
+import { Button, Fold } from "../ui";
 
 const MAX = 400;
 
-/** Items the assistant could not settle from the conversation. The user confirms, fixes or rejects each one. */
+/** Items the assistant could not settle from the conversation. The user confirms, fixes or rejects each one, where it stands. */
 export function ConfirmItems({ items, tz, vaName, preview, onChanged }: { items: Fact[]; tz: string; vaName: string; preview?: boolean; onChanged: () => Promise<unknown> | void }) {
-  const toast = useToast();
+  const answered = useAnswered(items);
   const [busy, setBusy] = useState<string | null>(null);
-  const [fixing, setFixing] = useState<Fact | null>(null);
-  const [text, setText] = useState("");
-  const [fixError, setFixError] = useState<string | null>(null);
+  // What is being typed, by item. It lives here, so a refresh of the page behind never wipes it.
+  const [fixing, setFixing] = useState<string | null>(null);
+  const [drafts, setDrafts] = useState<Record<string, string>>({});
+  const [errors, setErrors] = useState<Record<string, string>>({});
   const who = vaName === "your assistant" ? "Your assistant" : vaName;
+  const waiting = answered.open.length;
 
-  if (items.length === 0) return null;
+  const fail = (id: string, message: string | null) =>
+    setErrors((e) => {
+      const next = { ...e };
+      if (message) next[id] = message;
+      else delete next[id];
+      return next;
+    });
 
-  async function answer(fact: Fact, kind: "yes" | "fix" | "no", statement?: string): Promise<boolean> {
+  async function answer(fact: Fact, kind: "yes" | "fix" | "no", statement?: string) {
+    // One answer at a time. The other buttons are not greyed for the moment it takes: that would only flicker.
+    if (busy) return;
     setBusy(`${fact.id}:${kind}`);
+    fail(fact.id, null);
+    answered.hold(fact);
     try {
       const res = await rpc<{ verdict: string; suggested_tasks: number }>("answerFact", { fact_id: fact.id, answer: kind, statement });
       await onChanged();
+      if (kind === "fix") setFixing(null);
       const extra = res.suggested_tasks ? " A follow-up is suggested under Requests." : "";
-      const done = kind === "no" ? `Removed. ${who} will see you said it is not true.` : `Added to your deal status.${extra}`;
-      toast(done, {
-        action: {
-          label: "Undo",
-          run: async () => {
-            try {
-              await rpc("answerFact", { fact_id: fact.id, answer: "undo" });
-            } catch (err) {
-              toast((err as Error).message, { tone: "error" });
-            }
-            await onChanged();
-          },
-        },
+      answered.settle(fact.id, kind === "no" ? `Removed. ${who} will see you said it is not true.` : `Added to your deal status.${extra}`, async () => {
+        await rpc("answerFact", { fact_id: fact.id, answer: "undo" });
+        await onChanged();
       });
-      return true;
     } catch (err) {
-      if (kind === "fix") setFixError((err as Error).message);
-      else toast((err as Error).message, { tone: "error" });
+      answered.release(fact.id);
+      fail(fact.id, (err as Error).message);
+      // Someone answered it first, or the assistant took the conversation back. Show what is true now.
       if (err instanceof ApiError && err.status === 409) await onChanged();
-      return false;
     } finally {
       setBusy(null);
     }
   }
 
-  function openFix(fact: Fact) {
-    setText(fact.statement);
-    setFixError(null);
-    setFixing(fact);
-  }
-
-  async function saveFix() {
-    if (!fixing) return;
-    const value = text.trim();
-    if (!value) {
-      setFixError("Write what is true, or close this and choose Not true.");
-      return;
-    }
-    if (await answer(fixing, "fix", value)) setFixing(null);
+  function saveFix(fact: Fact) {
+    const value = (drafts[fact.id] ?? fact.statement).trim();
+    if (!value) return fail(fact.id, "Write what is true, or cancel and choose Not true.");
+    void answer(fact, "fix", value);
   }
 
   return (
-    <div id="to-confirm" data-tour="to-confirm" className="scroll-mt-4 rounded-xl border border-[#f0d9a8] bg-white px-4 pt-3">
-      <div className="flex items-center gap-2 text-xs font-semibold uppercase tracking-wide text-warn">
-        <CircleHelp className="h-3.5 w-3.5" />
-        Can you confirm? ({items.length})
+    <Fold open={answered.live} onGone={answered.sweep}>
+      {/* The id is there only while something is still open. */}
+      <div data-tour="to-confirm" id={waiting ? "to-confirm" : undefined} className="scroll-mt-20 rounded-xl border border-[#f0d9a8] bg-white px-4 pt-3">
+        <Fold open={waiting > 0}>
+          <h2 className="text-[15px] font-semibold">Can you confirm?</h2>
+          <p className="mt-0.5 text-[13px] text-ink-2">
+            {who} could not tell {waiting === 1 ? "this" : "these"} for sure from your conversations.
+          </p>
+        </Fold>
+        <div className="divide-y divide-line">
+          {answered.list.map((f) => (
+            <AnswerRow key={f.id} answered={answered} row={f}>
+              {(held) => (
+                <div className="pb-3">
+                  {fixing === f.id && !preview ? (
+                    <div className="pt-3">
+                      <EditInPlace
+                        label="What is true"
+                        value={drafts[f.id] ?? f.statement}
+                        original={f.statement}
+                        max={MAX}
+                        busy={busy === `${f.id}:fix`}
+                        error={errors[f.id]}
+                        onChange={(text) => {
+                          setDrafts((d) => ({ ...d, [f.id]: text }));
+                          fail(f.id, null);
+                        }}
+                        onSave={() => saveFix(f)}
+                        onCancel={() => {
+                          setFixing(null);
+                          setDrafts((d) => ({ ...d, [f.id]: f.statement }));
+                          fail(f.id, null);
+                        }}
+                      />
+                    </div>
+                  ) : (
+                    <>
+                      <FactRow fact={f} tz={tz} asUser />
+                      {preview ? null : (
+                        <div className="flex flex-wrap gap-2">
+                          <Button size="sm" variant="primary" busy={busy === `${f.id}:yes`} onClick={() => void answer(f, "yes")}>
+                            Yes, correct
+                          </Button>
+                          <Button
+                            size="sm"
+                            onClick={() => {
+                              if (held || busy) return;
+                              fail(f.id, null);
+                              setFixing(f.id);
+                            }}
+                          >
+                            Fix it
+                          </Button>
+                          <Button size="sm" variant="ghost" busy={busy === `${f.id}:no`} onClick={() => void answer(f, "no")}>
+                            Not true
+                          </Button>
+                        </div>
+                      )}
+                      {errors[f.id] ? (
+                        <p role="alert" className="mt-2 text-[13px] text-bad">
+                          {errors[f.id]}
+                        </p>
+                      ) : null}
+                    </>
+                  )}
+                </div>
+              )}
+            </AnswerRow>
+          ))}
+        </div>
       </div>
-      <p className="mt-1 text-[13px] text-ink-2">
-        {who} could not tell {items.length === 1 ? "this" : "these"} for sure from your conversations. {preview ? "The user answers here." : "Your answer goes into your deal status."}
-      </p>
-      <div className="divide-y divide-line">
-        {items.map((f) => (
-          <div key={f.id} className="pb-3">
-            <div className="pt-3 text-[11px] font-semibold uppercase tracking-wide text-ink-3">{SECTIONS.find((s) => s.key === f.section)?.label}</div>
-            <div className="-mt-3">
-              <FactRow fact={f} tz={tz} />
-            </div>
-            {preview ? null : (
-              <div className="flex flex-wrap gap-2">
-                <Button size="sm" variant="primary" busy={busy === `${f.id}:yes`} disabled={!!busy} onClick={() => void answer(f, "yes")}>
-                  Yes, correct
-                </Button>
-                <Button size="sm" disabled={!!busy} onClick={() => openFix(f)}>
-                  Fix it
-                </Button>
-                <Button size="sm" variant="ghost" busy={busy === `${f.id}:no`} disabled={!!busy} onClick={() => void answer(f, "no")}>
-                  Not true
-                </Button>
-              </div>
-            )}
-          </div>
-        ))}
-      </div>
-      <Modal
-        open={!!fixing}
-        onClose={() => setFixing(null)}
-        title="Fix this item"
-        footer={
-          <>
-            <Button onClick={() => setFixing(null)}>Cancel</Button>
-            <Button variant="primary" busy={!!busy} onClick={() => void saveFix()}>
-              Save
-            </Button>
-          </>
-        }
-      >
-        <Field label="What is true" error={fixError} hint={`${text.length}/${MAX}`}>
-          <Textarea
-            autoFocus
-            rows={3}
-            maxLength={MAX}
-            value={text}
-            onChange={(e) => {
-              setText(e.target.value);
-              setFixError(null);
-            }}
-            onKeyDown={(e) => {
-              if (e.key === "Enter" && (e.metaKey || e.ctrlKey)) void saveFix();
-            }}
-          />
-        </Field>
-      </Modal>
-    </div>
+    </Fold>
   );
 }

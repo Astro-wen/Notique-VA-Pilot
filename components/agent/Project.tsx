@@ -1,15 +1,17 @@
 "use client";
 import { useEffect, useState } from "react";
-import { BadgeCheck, ChevronRight, Clock, FileText, Plus, Radar, Sparkles } from "lucide-react";
-import { rpc } from "@/lib/client/api";
-import { SOURCE_LABEL, dateOnly, dateTime, isPast, projectLine } from "@/lib/client/format";
-import { PROFILE_GROUPS, type EventRow, type Fact, type ProjectDetail, type Task } from "@/lib/types";
+import { ChevronLeft, ChevronRight, Clock, FileText, Plus } from "lucide-react";
+import { ApiError, rpc } from "@/lib/client/api";
+import { SOURCE_LABEL, dateOnly, dateTime, projectLine } from "@/lib/client/format";
+import type { EventRow, Fact, ProjectDetail, Task } from "@/lib/types";
 import { AddEventDialog } from "../AddEventDialog";
 import { ContactsDialog, ContactsLine } from "../ClientContacts";
 import { DealFacts, FactRow } from "../DealFacts";
 import { ConfirmItems } from "./ConfirmItems";
+import { AnswerRow, useAnswered, type Answered } from "../InPlace";
+import { Latest, inSentence } from "./Latest";
 import { AddFile, FileItem } from "../FileList";
-import { Badge, Button, Card, Empty, ErrorNote, Spinner, Tabs, cx, useLoad, useToast } from "../ui";
+import { Badge, Button, Card, Empty, ErrorNote, Fold, Spinner, Tabs, useLoad, useToast } from "../ui";
 import { AGENT_STATUS, TaskCard, TaskFormDialog } from "./TaskCard";
 import { Coach, TOURS } from "../Coach";
 
@@ -22,17 +24,17 @@ function TaskRow({ task, tz, onOpen, children }: { task: Task; tz: string; onOpe
       <button className="flex w-full items-start gap-2 text-left" onClick={onOpen}>
         <span className="min-w-0 flex-1">
           <span className="block text-[15px] font-medium leading-snug">{task.title}</span>
-          <span className="mt-0.5 block text-xs text-ink-3">
+          <span className="mt-0.5 block text-xs tabular-nums text-ink-3">
             {task.status === "suggested"
               ? task.origin_event_title
                 ? `From ${task.origin_event_title}`
                 : task.category
               : task.status === "delivered"
-                ? `Delivered ${dateTime(task.delivered_at, tz)}`
+                ? `Delivered ${inSentence(dateTime(task.delivered_at, tz))}`
                 : task.eta
-                  ? `Expected ${dateTime(task.eta, tz)}`
+                  ? `Expected ${inSentence(dateTime(task.eta, tz))}`
                   : task.assigned_at
-                    ? `${task.requested_via === "auto" ? "Opened" : "Sent"} ${dateTime(task.assigned_at, tz)}, waiting for a delivery time`
+                    ? `${task.requested_via === "auto" ? "Opened" : "Sent"} ${inSentence(dateTime(task.assigned_at, tz))}, waiting for a delivery time`
                     : "Waiting for a delivery time"}
           </span>
         </span>
@@ -40,6 +42,176 @@ function TaskRow({ task, tz, onOpen, children }: { task: Task; tz: string; onOpe
         <ChevronRight className="mt-0.5 h-4 w-4 shrink-0 text-ink-3" />
       </button>
       {children}
+    </div>
+  );
+}
+
+const receipt = "rounded-xl border border-line bg-white px-3.5";
+
+/**
+ * The Requests tab. Sending, dismissing and cancelling answer where the finger was: the row gives way to one
+ * line that says what happened, with Undo where it can be undone, and the list is seen getting shorter.
+ */
+function Requests({
+  tasks,
+  vaName,
+  tz,
+  preview,
+  onOpen,
+  onEdit,
+  onNew,
+  onChanged,
+}: {
+  tasks: Task[];
+  vaName: string;
+  tz: string;
+  preview?: boolean;
+  onOpen: (id: string) => void;
+  onEdit: (id: string) => void;
+  onNew: () => void;
+  onChanged: () => Promise<unknown>;
+}) {
+  const suggested = tasks.filter((t) => t.status === "suggested");
+  // Opened from what the user promised in a conversation, and not started yet: the user can still call it off in one tap.
+  const autoOpened = tasks.filter((t) => t.status === "received" && t.requested_via === "auto");
+  const active = tasks.filter((t) => ["received", "in_progress", "waiting"].includes(t.status) && !autoOpened.includes(t));
+  const delivered = tasks.filter((t) => t.status === "delivered");
+  const auto = useAnswered(autoOpened);
+  const ideas = useAnswered(suggested);
+  const [busy, setBusy] = useState<string | null>(null);
+  const [failed, setFailed] = useState<{ id: string; message: string } | null>(null);
+
+  async function run(list: Answered<Task>, task: Task, key: string, fn: string, done: string, undo?: () => Promise<unknown>) {
+    // One at a time. The button that was pressed shows it.
+    if (busy) return;
+    setBusy(key);
+    setFailed(null);
+    list.hold(task);
+    try {
+      await rpc(fn, { task_id: task.id });
+      await onChanged();
+      list.settle(
+        task.id,
+        done,
+        undo &&
+          (async () => {
+            await undo();
+            await onChanged();
+          }),
+      );
+    } catch (err) {
+      list.release(task.id);
+      setFailed({ id: task.id, message: (err as Error).message });
+      // Someone else got there first. Show what is true now.
+      if (err instanceof ApiError && err.status === 409) await onChanged();
+    } finally {
+      setBusy(null);
+    }
+  }
+
+  const problem = (t: Task) =>
+    failed?.id === t.id ? (
+      <p role="alert" className="mt-2 text-[13px] text-bad">
+        {failed.message}
+      </p>
+    ) : null;
+
+  return (
+    <div className="mt-4 space-y-5">
+      {tasks.length === 0 && !auto.live && !ideas.live ? (
+        <Card>
+          <Empty title="No requests yet" body="Follow-up work suggested from your conversations shows here." action={!preview ? <Button onClick={onNew}>Submit a request</Button> : null} />
+        </Card>
+      ) : null}
+      <Fold as="div" open={auto.live} onGone={auto.sweep}>
+        <section data-tour="auto-opened">
+          {auto.open.length ? (
+            <>
+              <h2 className="text-sm font-semibold tabular-nums">Opened from your conversations ({auto.open.length})</h2>
+              <p className="mb-2 mt-0.5 text-[13px] text-ink-2">
+                You promised these to your client, so {vaName} already has them. Cancel any you do not need.
+              </p>
+            </>
+          ) : null}
+          <div className="space-y-2">
+            {auto.list.map((t) => (
+              <AnswerRow key={t.id} answered={auto} row={t} receiptClassName={receipt}>
+                {() => (
+                  <TaskRow task={t} tz={tz} onOpen={() => onOpen(t.id)}>
+                    <p className="mt-1.5 line-clamp-2 text-[13px] text-ink-2">{t.description}</p>
+                    {!preview ? (
+                      <div className="mt-3 flex flex-wrap gap-2">
+                        <Button size="sm" onClick={() => onEdit(t.id)}>
+                          Edit
+                        </Button>
+                        {/* It cannot be taken back, so the button says the whole of what it does. */}
+                        <Button size="sm" variant="ghost" busy={busy === `c${t.id}`} onClick={() => void run(auto, t, `c${t.id}`, "cancelTask", "Request cancelled.")}>
+                          Cancel request
+                        </Button>
+                      </div>
+                    ) : null}
+                    {problem(t)}
+                  </TaskRow>
+                )}
+              </AnswerRow>
+            ))}
+          </div>
+        </section>
+      </Fold>
+      <Fold as="div" open={ideas.live} onGone={ideas.sweep}>
+        <section>
+          {ideas.open.length ? <h2 className="mb-2 text-sm font-semibold tabular-nums">Suggested for you ({ideas.open.length})</h2> : null}
+          <div className="space-y-2">
+            {ideas.list.map((t) => (
+              <AnswerRow key={t.id} answered={ideas} row={t} receiptClassName={receipt}>
+                {() => (
+                  <TaskRow task={t} tz={tz} onOpen={() => onOpen(t.id)}>
+                    <p className="mt-1.5 line-clamp-2 text-[13px] text-ink-2">{t.description}</p>
+                    {!preview ? (
+                      <div className="mt-3 flex flex-wrap gap-2">
+                        <Button size="sm" variant="primary" busy={busy === `s${t.id}`} onClick={() => void run(ideas, t, `s${t.id}`, "assignTask", `Sent to ${vaName}.`)}>
+                          Send to {vaName}
+                        </Button>
+                        <Button size="sm" onClick={() => onEdit(t.id)}>
+                          Edit
+                        </Button>
+                        <Button size="sm" variant="ghost" busy={busy === `d${t.id}`} onClick={() => void run(ideas, t, `d${t.id}`, "dismissTask", "Suggestion dismissed.", () => rpc("dismissTask", { task_id: t.id, undo: true }))}>
+                          Dismiss
+                        </Button>
+                      </div>
+                    ) : null}
+                    {problem(t)}
+                  </TaskRow>
+                )}
+              </AnswerRow>
+            ))}
+          </div>
+        </section>
+      </Fold>
+      {delivered.length ? (
+        <section>
+          <h2 className="mb-2 text-sm font-semibold tabular-nums">Delivered ({delivered.length})</h2>
+          <div className="space-y-2">
+            {delivered.map((t) => (
+              <TaskRow key={t.id} task={t} tz={tz} onOpen={() => onOpen(t.id)}>
+                {!t.agent_feedback ? <p className="mt-1.5 text-[13px] font-medium text-accent">Ready for your review</p> : null}
+              </TaskRow>
+            ))}
+          </div>
+        </section>
+      ) : null}
+      {active.length ? (
+        <section>
+          <h2 className="mb-2 text-sm font-semibold tabular-nums">
+            Sent to {vaName} ({active.length})
+          </h2>
+          <div className="space-y-2">
+            {active.map((t) => (
+              <TaskRow key={t.id} task={t} tz={tz} onOpen={() => onOpen(t.id)} />
+            ))}
+          </div>
+        </section>
+      ) : null}
     </div>
   );
 }
@@ -53,7 +225,6 @@ export function AgentProject({ projectId, preview, onBack, openRequest }: { proj
   const [editFirst, setEditFirst] = useState(false);
   const [newTask, setNewTask] = useState(false);
   const [add, setAdd] = useState(false);
-  const [busy, setBusy] = useState<string | null>(null);
   const [openEvent, setOpenEvent] = useState<string | null>(null);
   const [contactsOpen, setContactsOpen] = useState(false);
 
@@ -90,20 +261,22 @@ export function AgentProject({ projectId, preview, onBack, openRequest }: { proj
   const needsAnswer = active.filter((t) => t.status === "waiting").length;
   const unreviewed = delivered.filter((t) => !t.agent_feedback).length;
 
-  async function act(key: string, fn: string, args: Record<string, unknown>, done?: string, undo?: () => Promise<unknown>) {
-    setBusy(key);
+  // The row answers where it stands, so this only has to make the change and show the page as it now is.
+  const resolve = async (fact: Fact, undo: boolean) => {
+    await rpc("resolveFact", { fact_id: fact.id, undo: undo || undefined });
+    await reload(true);
+  };
+  // A number or a date the user puts right before the assistant has checked the conversation. Null takes it back.
+  const correct = async (fact: Fact, statement: string | null) => {
     try {
-      await rpc(fn, args);
-      await reload(true);
-      if (done) toast(done, undo ? { action: { label: "Undo", run: async () => { await undo().catch(() => {}); reload(true); } } } : undefined);
+      await rpc("correctFact", statement === null ? { fact_id: fact.id, undo: true } : { fact_id: fact.id, statement });
     } catch (err) {
-      toast((err as Error).message, { tone: "error" });
-    } finally {
-      setBusy(null);
+      // The assistant got to the note first. Show what is true now.
+      if (err instanceof ApiError && err.status === 409) await reload(true);
+      throw err;
     }
-  }
-
-  const resolve = (fact: Fact) => act(fact.id, "resolveFact", { fact_id: fact.id }, "Marked resolved.", () => rpc("resolveFact", { fact_id: fact.id, undo: true }));
+    await reload(true);
+  };
 
   const firstOf = (list: Task[]) => () => {
     setTab("tasks");
@@ -111,12 +284,13 @@ export function AgentProject({ projectId, preview, onBack, openRequest }: { proj
   };
   const waiting = active.filter((t) => t.status === "waiting");
   const toReview = delivered.filter((t) => !t.agent_feedback);
+  const who = vaName === "your assistant" ? "Your assistant" : vaName;
+  // What waits on the user in other places. Items to confirm are answered right below, so they are not repeated here.
   const attention: { text: string; action: string; go: () => void; primary?: boolean }[] = [];
   const toConfirm = data.needsInput ?? [];
-  if (toConfirm.length) attention.push({ text: `${toConfirm.length === 1 ? "1 item" : `${toConfirm.length} items`} for you to confirm`, action: "Confirm", go: () => document.getElementById("to-confirm")?.scrollIntoView({ behavior: "smooth", block: "start" }), primary: true });
-  if (waiting.length) attention.push({ text: `${vaName} has ${waiting.length === 1 ? "a question" : `${waiting.length} questions`} for you`, action: "Answer", go: firstOf(waiting), primary: !toConfirm.length });
-  if (toReview.length) attention.push({ text: `${toReview.length} finished ${toReview.length === 1 ? "request is" : "requests are"} ready to review`, action: "Review", go: firstOf(toReview), primary: !waiting.length && !toConfirm.length });
-  if (autoOpened.length) attention.push({ text: `${autoOpened.length === 1 ? "1 request was" : `${autoOpened.length} requests were`} opened for ${vaName} from what you promised. Cancel any you do not need`, action: "Review", go: () => setTab("tasks") });
+  if (waiting.length) attention.push({ text: `${who} has ${waiting.length === 1 ? "a question" : `${waiting.length} questions`} for you`, action: "Answer", go: firstOf(waiting), primary: true });
+  if (toReview.length) attention.push({ text: `${toReview.length} finished ${toReview.length === 1 ? "request is" : "requests are"} ready to review`, action: "Review", go: firstOf(toReview), primary: !waiting.length });
+  if (autoOpened.length) attention.push({ text: `${autoOpened.length === 1 ? "1 request was" : `${autoOpened.length} requests were`} opened for ${vaName} from what you promised`, action: "See requests", go: () => setTab("tasks") });
   if (suggested.length) attention.push({ text: `${suggested.length} suggested ${suggested.length === 1 ? "follow-up" : "follow-ups"} from your conversations`, action: "See suggestions", go: () => setTab("tasks") });
 
   const byDay = new Map<string, EventRow[]>();
@@ -127,29 +301,25 @@ export function AgentProject({ projectId, preview, onBack, openRequest }: { proj
 
   return (
     <div>
-      <nav aria-label="Breadcrumb" className="flex items-center gap-1.5 text-[13px] text-ink-3">
-        {onBack ? (
-          <button className="text-accent hover:underline" onClick={onBack}>
-            All Projects
-          </button>
-        ) : (
-          <span>All Projects</span>
-        )}
-        <ChevronRight className="h-3.5 w-3.5" />
-        <span className="truncate text-ink">{data.project.client_name}</span>
-      </nav>
-      <div className="mt-2 flex flex-wrap items-start justify-between gap-x-3 gap-y-2">
+      {onBack ? (
+        <button className="btn -ml-1 inline-flex h-8 items-center rounded-md pr-2 text-[13px] font-medium text-accent hover:underline" onClick={onBack}>
+          <ChevronLeft className="h-4 w-4" aria-hidden />
+          All Projects
+        </button>
+      ) : null}
+      <div className="mt-1 flex flex-wrap items-start justify-between gap-x-3 gap-y-2.5">
         <div className="min-w-0 grow basis-64">
           <h1 className="text-xl font-semibold">{data.project.client_name}</h1>
           <p className="text-[13px] text-ink-3">{projectLine(data.facts.some((f) => f.section === "budget") ? { ...data.project, budget: null } : data.project)}</p>
           <ContactsLine contacts={data.contacts} canEdit={!preview} onEdit={() => setContactsOpen(true)} />
         </div>
         {!preview ? (
+          // Quiet on purpose. The one dark button on this page belongs to what waits on the user.
           <div className="flex gap-2">
             <Button size="sm" onClick={() => setNewTask(true)}>
               Submit a request
             </Button>
-            <Button data-tour="add-conversation" variant="primary" size="sm" icon={<Plus className="h-3.5 w-3.5" />} onClick={() => setAdd(true)}>
+            <Button data-tour="add-conversation" size="sm" icon={<Plus className="h-3.5 w-3.5" />} onClick={() => setAdd(true)}>
               Add conversation
             </Button>
           </div>
@@ -169,125 +339,76 @@ export function AgentProject({ projectId, preview, onBack, openRequest }: { proj
       />
 
       {!preview && tab === "status" && attention.length ? (
-        <div data-tour="waiting" className="mt-4 rounded-xl border border-line bg-white p-3.5">
-          <div className="text-xs font-semibold uppercase tracking-wide text-ink-3">Waiting on you</div>
-          <ul className="mt-2 space-y-2">
+        <Card data-tour="waiting" className="mt-4 px-4 pb-1 pt-3">
+          <h2 className="text-[15px] font-semibold">Waiting on you</h2>
+          <ul className="mt-1 divide-y divide-line">
             {attention.map((a) => (
-              <li key={a.text} className="flex items-center justify-between gap-3 text-sm">
+              <li key={a.text} className="flex items-center justify-between gap-3 py-2.5 text-sm tabular-nums">
                 <span>{a.text}</span>
-                <Button size="sm" variant={a.primary ? "primary" : "outline"} onClick={a.go}>
+                <Button size="sm" variant={a.primary ? "primary" : "outline"} className="shrink-0" onClick={a.go}>
                   {a.action}
                 </Button>
               </li>
             ))}
           </ul>
-        </div>
+        </Card>
       ) : null}
 
       {tab === "status" ? (
         <div className="mt-4 space-y-4">
           {(() => {
-            const who = vaName === "your assistant" ? "your assistant" : vaName;
             const unchecked = data.events.filter((e) => e.status !== "submitted").length;
             const reading = data.pendingEvents - unchecked;
-            const due = isPast(data.pendingDue) ? `The check was due ${dateTime(data.pendingDue, tz, true)} and is running late.` : data.pendingDue ? `Check due: ${dateTime(data.pendingDue, tz, true)}.` : "Check due: 9:00 AM the next business day.";
-            if (unchecked)
-              return (
-                <div className="flex items-start gap-2 rounded-xl bg-warn-soft px-3.5 py-2.5 text-[13px] text-warn">
-                  <Sparkles className="mt-0.5 h-4 w-4 shrink-0" />
-                  <span>
-                    The AI notes from {unchecked === 1 ? "your latest conversation are" : `${unchecked} conversations are`} below, marked Unverified. {who.charAt(0).toUpperCase() + who.slice(1)} is checking each one against what was said. {due}
-                    {reading > 0 ? ` ${reading} more ${reading === 1 ? "conversation is" : "conversations are"} still being read.` : ""}
-                  </span>
-                </div>
-              );
-            if (data.pendingEvents)
-              return (
-                <div className="flex items-start gap-2 rounded-xl bg-accent-soft px-3.5 py-2.5 text-[13px] text-[#2f55cc]">
-                  <Clock className="mt-0.5 h-4 w-4 shrink-0" />
-                  <span>
-                    {data.pendingEvents === 1 ? "A new conversation is" : `${data.pendingEvents} new conversations are`} being read. The notes and action items show here in a few minutes, and {who} checks them after that.
-                  </span>
-                </div>
-              );
-            if (data.lastVerified)
-              return (
-                <div className="flex items-center gap-2 rounded-xl bg-ok-soft px-3.5 py-2.5 text-[13px] text-ok">
-                  <BadgeCheck className="h-4 w-4 shrink-0" />
-                  <span>
-                    Up to date. Everything below was verified by {data.lastVerified.by.split(" ")[0]}, most recently {dateTime(data.lastVerified.at, tz)}.
-                  </span>
-                </div>
-              );
-            return null;
+            return reading > 0 ? (
+              <div className="flex items-start gap-2 rounded-xl bg-accent-soft px-3.5 py-2.5 text-[13px] text-[#2f55cc]">
+                <Clock className="mt-0.5 h-4 w-4 shrink-0" aria-hidden />
+                <span>{reading === 1 ? "Reading your new conversation." : `Reading ${reading} new conversations.`} The notes show here in a few minutes.</span>
+              </div>
+            ) : null;
           })()}
           {!preview && data.failedUploads?.length ? (
             <div className="rounded-xl bg-bad-soft px-3.5 py-2.5 text-[13px] text-bad">
-              We could not read {data.failedUploads.length === 1 ? `"${data.failedUploads[0].title}"` : `${data.failedUploads.length} uploads`}. Your assistant sees it in their queue and will try again. If it was the wrong file, add the right one.
+              We could not read {data.failedUploads.length === 1 ? `"${data.failedUploads[0].title}"` : `${data.failedUploads.length} uploads`}. {who} will try again. If it was the wrong file, add the right one.
             </div>
           ) : null}
           <ConfirmItems items={toConfirm} tz={tz} vaName={vaName} preview={preview} onChanged={() => reload(true)} />
+          {(() => {
+            // The newest conversation that added something to the profile, not a call where nothing came up.
+            const withNotes = new Set([...data.facts, ...(data.historyFacts ?? [])].map((f) => f.event_id));
+            const recent = [...data.events].filter((e) => e.summary).sort((a, b) => b.occurred_at.localeCompare(a.occurred_at));
+            const latest = recent.find((e) => withNotes.has(e.id)) ?? recent[0];
+            if (!latest) return null;
+            return <Latest event={latest} facts={data.facts} due={latest.due_at ?? data.pendingDue} who={who} verifiedBy={data.lastVerified?.by.split(" ")[0]} tz={tz} onCorrect={preview ? undefined : correct} />;
+          })()}
           {data.watches?.length ? (
-            <div className="rounded-xl border border-line bg-white p-3.5">
-              <div className="flex items-center gap-2 text-xs font-semibold uppercase tracking-wide text-ink-3">
-                <Radar className="h-3.5 w-3.5" /> {vaName === "your assistant" ? "Your assistant" : vaName} is watching for
-              </div>
-              <ul className="mt-2 space-y-2">
+            <Card className="px-4 pb-1 pt-3">
+              <h2 className="text-[15px] font-semibold">{who} is watching for</h2>
+              <ul className="mt-1 divide-y divide-line">
                 {data.watches.map((w) => (
-                  <li key={w.id} className="text-sm">
-                    <div className="flex flex-wrap items-center gap-2">
-                      <span>{w.condition}</span>
-                      {w.status === "met" ? <Badge tone="ok">Happened {dateOnly(w.met_at, tz)}</Badge> : <span className="text-xs text-ink-3">Checked daily</span>}
+                  <li key={w.id} className="py-2.5 text-sm">
+                    <div className="flex flex-wrap items-center gap-x-2 gap-y-1">
+                      <span className="tabular-nums">{w.condition}</span>
+                      {w.status === "met" ? <Badge tone="ok">Happened {inSentence(dateOnly(w.met_at, tz))}</Badge> : null}
                     </div>
-                    {w.status === "met" ? <p className="mt-0.5 text-[13px] text-ink-3">A follow-up is being prepared for you under Requests.</p> : null}
+                    {w.status === "met" ? <p className="mt-0.5 text-[13px] text-ink-3">A follow-up is on its way under Requests.</p> : null}
                   </li>
                 ))}
               </ul>
-            </div>
+            </Card>
           ) : null}
           {data.facts.length === 0 ? (
             toConfirm.length && !data.pendingEvents ? null : (
-            <Card>
-              <Empty
-                icon={<FileText className="h-5 w-5" />}
-                title={data.pendingEvents ? "Reading your conversation" : "Nothing added yet"}
-                body={data.pendingEvents ? "The client profile and action items will show here in a few minutes." : "Add a recording, transcript, or text thread and this page fills in with what was decided and what is still open."}
-                action={!preview && !data.pendingEvents ? <Button onClick={() => setAdd(true)}>Add conversation</Button> : null}
-              />
-            </Card>
+              <Card>
+                <Empty
+                  icon={<FileText className="h-5 w-5" />}
+                  title={data.pendingEvents ? "Reading your conversation" : "Nothing added yet"}
+                  body={data.pendingEvents ? "The notes show here in a few minutes." : "Add a recording, a transcript or a text thread."}
+                  action={!preview && !data.pendingEvents ? <Button onClick={() => setAdd(true)}>Add conversation</Button> : null}
+                />
+              </Card>
             )
           ) : (
-            <>
-              {(() => {
-                // A short top line for a long page: what happened last, and a jump to each section.
-                // The headline is the latest conversation that added something to the profile, not a call where nothing came up.
-                const withNotes = new Set([...data.facts, ...(data.historyFacts ?? [])].map((f) => f.event_id));
-                const recent = [...data.events].filter((e) => e.summary).sort((a, b) => b.occurred_at.localeCompare(a.occurred_at));
-                const latest = recent.find((e) => withNotes.has(e.id)) ?? recent[0];
-                const counts = PROFILE_GROUPS.map((g) => ({ ...g, n: data.facts.filter((f) => g.sections.includes(f.section)).length })).filter((g) => g.n > 0);
-                return (
-                  <Card className="mb-4 p-3.5">
-                    {latest ? (
-                      <>
-                        <div className="text-xs font-semibold uppercase tracking-wide text-ink-3">
-                          Latest, {dateOnly(latest.occurred_at, tz)}
-                          {latest.status !== "submitted" ? <span className="ml-2 normal-case tracking-normal text-warn">Unverified AI summary</span> : null}
-                        </div>
-                        <p className="mt-1 text-[13px] text-ink-2">{latest.summary}</p>
-                      </>
-                    ) : null}
-                    <div className={cx("flex flex-wrap gap-1.5", latest && "mt-2.5")}>
-                      {counts.map((s) => (
-                        <button key={s.key} className="rounded-full border border-line px-2.5 py-1 text-xs text-ink-2 hover:bg-page" onClick={() => document.getElementById(`section-${s.key}`)?.scrollIntoView({ behavior: "smooth", block: "start" })}>
-                          {s.label} {s.n}
-                        </button>
-                      ))}
-                    </div>
-                  </Card>
-                );
-              })()}
-              <DealFacts facts={data.facts} tz={tz} onResolve={preview ? undefined : resolve} asUser />
-            </>
+            <DealFacts facts={data.facts} tz={tz} resolveInPlace={preview ? undefined : resolve} asUser collapsible />
           )}
         </div>
       ) : null}
@@ -303,12 +424,9 @@ export function AgentProject({ projectId, preview, onBack, openRequest }: { proj
               <div className="space-y-2">
                 {data.pendingList.map((e) => (
                   <Card key={e.id} className="p-3.5">
-                    <div className="flex flex-wrap items-center gap-2">
-                      <span className="text-sm font-medium">{e.title}</span>
-                      <Badge tone="warn">Being read</Badge>
-                    </div>
-                    <p className="mt-1 text-[13px] text-ink-3">
-                      {SOURCE_LABEL[e.source as keyof typeof SOURCE_LABEL] ?? "Conversation"}, {dateOnly(e.occurred_at, tz)}. The notes show here in a few minutes.
+                    <div className="text-sm font-medium">{e.title}</div>
+                    <p className="mt-0.5 text-[13px] tabular-nums text-ink-3">
+                      {SOURCE_LABEL[e.source as keyof typeof SOURCE_LABEL] ?? "Conversation"}, {inSentence(dateOnly(e.occurred_at, tz))}
                     </p>
                   </Card>
                 ))}
@@ -317,7 +435,7 @@ export function AgentProject({ projectId, preview, onBack, openRequest }: { proj
           ) : null}
           {data.events.length === 0 && !data.pendingList?.length ? (
             <Card>
-              <Empty title="Nothing on the timeline yet" body="Each conversation appears here with its summary and notes." />
+              <Empty title="No conversations yet" />
             </Card>
           ) : null}
           {Array.from(byDay.entries()).map(([day, events]) => (
@@ -335,9 +453,9 @@ export function AgentProject({ projectId, preview, onBack, openRequest }: { proj
                       <div className="flex items-start justify-between gap-2">
                         <div className="min-w-0">
                           <div className="font-medium">{e.title}</div>
-                          <div className="text-xs text-ink-3">
+                          <div className="text-xs tabular-nums text-ink-3">
                             {SOURCE_LABEL[e.source]}
-                            {e.source === "email" && e.source_name ? `, ${e.source_name.toLowerCase()}` : ""}, {dateTime(e.occurred_at, tz)}
+                            {e.source === "email" && e.source_name ? `, ${e.source_name.toLowerCase()}` : ""}, {inSentence(dateTime(e.occurred_at, tz))}
                             {e.duration_sec ? `, ${Math.max(1, Math.round(e.duration_sec / 60))} min` : ""}
                           </div>
                         </div>
@@ -359,10 +477,10 @@ export function AgentProject({ projectId, preview, onBack, openRequest }: { proj
                       ) : null}
                       {facts.length ? (
                         <button className="mt-2 text-[13px] font-medium text-accent hover:underline" aria-expanded={open} onClick={() => setOpenEvent(open ? null : e.id)}>
-                          {open ? "Show less" : facts.length > 3 ? `Show all ${facts.length} facts with sources` : "Show sources"}
+                          {open ? "Show less" : facts.length > 3 ? `Show all ${facts.length} notes` : "Show sources"}
                         </button>
                       ) : (
-                        <p className="mt-2 text-[13px] text-ink-3">Nothing new for the deal came out of this one.</p>
+                        <p className="mt-2 text-[13px] text-ink-3">Nothing new came out of this one.</p>
                       )}
                       {open ? (
                         <div className="mt-1 divide-y divide-line">
@@ -381,112 +499,34 @@ export function AgentProject({ projectId, preview, onBack, openRequest }: { proj
       ) : null}
 
       {tab === "tasks" ? (
-        <div className="mt-4 space-y-5">
-          {data.tasks.length === 0 ? (
-            <Card>
-              <Empty icon={<Sparkles className="h-5 w-5" />} title="No requests yet" body={`After each conversation, suggested follow-up work shows up here. You can also submit your own request to ${vaName}.`} />
-            </Card>
-          ) : null}
-          {autoOpened.length ? (
-            <section data-tour="auto-opened">
-              <h2 className="text-xs font-semibold uppercase tracking-wide text-ink-3">Opened from your conversations ({autoOpened.length})</h2>
-              <p className="mb-2 mt-1 text-[13px] text-ink-2">
-                You promised these to your client, so {vaName} already has them. Cancel any you do not need.
-              </p>
-              <div className="space-y-2">
-                {autoOpened.map((t) => (
-                  <TaskRow key={t.id} task={t} tz={tz} onOpen={() => setTaskId(t.id)}>
-                    <p className="mt-1.5 line-clamp-2 text-[13px] text-ink-2">{t.description}</p>
-                    {!preview ? (
-                      <div className="mt-3 flex flex-wrap gap-2">
-                        <Button
-                          size="sm"
-                          onClick={() => {
-                            setEditFirst(true);
-                            setTaskId(t.id);
-                          }}
-                        >
-                          Edit
-                        </Button>
-                        <Button size="sm" variant="ghost" busy={busy === `c${t.id}`} onClick={() => act(`c${t.id}`, "cancelTask", { task_id: t.id }, "Request cancelled.")}>
-                          Cancel
-                        </Button>
-                      </div>
-                    ) : null}
-                  </TaskRow>
-                ))}
-              </div>
-            </section>
-          ) : null}
-          {suggested.length ? (
-            <section>
-              <h2 className="mb-2 text-xs font-semibold uppercase tracking-wide text-ink-3">Suggested for you ({suggested.length})</h2>
-              <div className="space-y-2">
-                {suggested.map((t) => (
-                  <TaskRow key={t.id} task={t} tz={tz} onOpen={() => setTaskId(t.id)}>
-                    <p className="mt-1.5 line-clamp-2 text-[13px] text-ink-2">{t.description}</p>
-                    {!preview ? (
-                      <div className="mt-3 flex flex-wrap gap-2">
-                        <Button size="sm" variant="primary" busy={busy === t.id} onClick={() => act(t.id, "assignTask", { task_id: t.id }, `Sent to ${vaName}.`)}>
-                          Send to {vaName}
-                        </Button>
-                        <Button
-                          size="sm"
-                          onClick={() => {
-                            setEditFirst(true);
-                            setTaskId(t.id);
-                          }}
-                        >
-                          Edit
-                        </Button>
-                        <Button size="sm" variant="ghost" onClick={() => act(`d${t.id}`, "dismissTask", { task_id: t.id }, "Suggestion dismissed.", () => rpc("dismissTask", { task_id: t.id, undo: true }))}>
-                          Dismiss
-                        </Button>
-                      </div>
-                    ) : null}
-                  </TaskRow>
-                ))}
-              </div>
-            </section>
-          ) : null}
-          {delivered.length ? (
-            <section>
-              <h2 className="mb-2 text-xs font-semibold uppercase tracking-wide text-ink-3">Delivered ({delivered.length})</h2>
-              <div className="space-y-2">
-                {delivered.map((t) => (
-                  <TaskRow key={t.id} task={t} tz={tz} onOpen={() => setTaskId(t.id)}>
-                    {!t.agent_feedback ? <p className="mt-1.5 text-[13px] font-medium text-accent">Ready for your review</p> : null}
-                  </TaskRow>
-                ))}
-              </div>
-            </section>
-          ) : null}
-          {active.length ? (
-            <section>
-              <h2 className="mb-2 text-xs font-semibold uppercase tracking-wide text-ink-3">Sent to {vaName} ({active.length})</h2>
-              <div className="space-y-2">
-                {active.map((t) => (
-                  <TaskRow key={t.id} task={t} tz={tz} onOpen={() => setTaskId(t.id)} />
-                ))}
-              </div>
-            </section>
-          ) : null}
-        </div>
+        <Requests
+          tasks={data.tasks}
+          vaName={vaName}
+          tz={tz}
+          preview={preview}
+          onOpen={setTaskId}
+          onEdit={(id) => {
+            setEditFirst(true);
+            setTaskId(id);
+          }}
+          onNew={() => setNewTask(true)}
+          onChanged={() => reload(true)}
+        />
       ) : null}
 
       {tab === "files" ? (
         <div className="mt-4 space-y-5">
           {(
             [
-              { title: `Delivered by ${vaName}`, rows: data.files.filter((f) => f.kind === "deliverable"), empty: "Finished work appears here once a request is delivered." },
-              { title: "Project files", rows: data.files.filter((f) => f.kind === "project"), empty: "Add documents your assistant should know about, such as disclosures or a buyer questionnaire.", upload: true },
+              { title: `Delivered by ${vaName}`, rows: data.files.filter((f) => f.kind === "deliverable"), empty: "Finished work shows here." },
+              { title: "Project files", rows: data.files.filter((f) => f.kind === "project"), empty: `Add documents ${vaName} should have, such as disclosures or a buyer questionnaire.`, upload: true },
               { title: "Attached to requests", rows: data.files.filter((f) => f.kind === "attachment"), empty: "" },
             ] as const
           ).map((group) =>
             group.rows.length === 0 && !group.empty ? null : (
               <section key={group.title}>
                 <div className="mb-2 flex items-center justify-between">
-                  <h2 className="text-xs font-semibold uppercase tracking-wide text-ink-3">{group.title}</h2>
+                  <h2 className="text-sm font-semibold">{group.title}</h2>
                   {"upload" in group && !preview ? <AddFile projectId={projectId} kind="project" allowLink onAdded={() => reload(true)} /> : null}
                 </div>
                 <div className="space-y-2">
@@ -513,7 +553,7 @@ export function AgentProject({ projectId, preview, onBack, openRequest }: { proj
         projectId={projectId}
         onSaved={(t) => {
           reload(true);
-          toast(`Sent to ${vaName}. You will see a delivery time once they start.`);
+          toast(`Sent to ${vaName}.`);
           setTab("tasks");
           setTaskId(t.id);
         }}
@@ -529,12 +569,12 @@ export function AgentProject({ projectId, preview, onBack, openRequest }: { proj
           if (pid !== projectId) return window.location.assign(`/agent?project=${pid}`);
           reload(true);
           setTab("files");
-          toast(n === 1 ? "File added. Your assistant can see it." : `${n} files added. Your assistant can see them.`);
+          toast(n === 1 ? "File added." : `${n} files added.`);
         }}
         onCreated={(e) => {
           if (e.project_id !== projectId) return window.location.assign(`/agent?project=${e.project_id}`);
           reload(true);
-          toast(e.status === "failed" ? `We could not process it: ${e.error}` : "Received. It shows on the Timeline as being verified, with facts by 9:00 AM the next business day.", e.status === "failed" ? { tone: "error" } : undefined);
+          toast(e.status === "failed" ? `We could not read it: ${e.error}` : "Received. The notes show here in a few minutes.", e.status === "failed" ? { tone: "error" } : undefined);
         }}
       />
     </div>

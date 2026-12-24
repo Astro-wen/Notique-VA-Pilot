@@ -1,9 +1,10 @@
 "use client";
 import { useState } from "react";
-import { BadgeCheck, CalendarClock, ChevronDown, Quote, Sparkles } from "lucide-react";
+import { BadgeCheck, CalendarClock, ChevronDown, CircleDashed, Quote } from "lucide-react";
 import { clock, dateOnly, plainDate, followUpText } from "@/lib/client/format";
 import { OPEN_SECTIONS, PROFILE_GROUPS, SECTION_TAGS, type Fact, type Section } from "@/lib/types";
-import { Badge, Button, cx } from "./ui";
+import { AnswerRow, useAnswered } from "./InPlace";
+import { Badge, Button, Fold, cx } from "./ui";
 
 const TAG_TONE: Record<string, "neutral" | "ok" | "accent" | "bad" | "warn" | "dark"> = {
   "Must have": "dark",
@@ -32,67 +33,74 @@ export function tagLabel(fact: Fact, asUser?: boolean): string | null {
 export function FactRow({ fact, tz, action, asUser }: { fact: Fact; tz?: string; action?: React.ReactNode; asUser?: boolean }) {
   const [open, setOpen] = useState(false);
   const label = tagLabel(fact, asUser);
+  const when = fact.event_occurred_at ? dateOnly(fact.event_occurred_at, tz) : "";
   return (
-    <div className="py-3">
-      <div className="flex items-start gap-3">
-        <div className="min-w-0 flex-1">
-          <p className="text-[15px] font-medium leading-snug">{fact.statement}</p>
-          {label || fact.change_type === "changed" ? (
-            <div className="mt-1.5 flex flex-wrap gap-1.5">
-              {label ? <Badge tone={TAG_TONE[fact.tag ?? ""] ?? (fact.section === "next_steps" && fact.tag === "User" ? "accent" : "neutral")}>{label}</Badge> : null}
-              {fact.change_type === "changed" ? (
-                <Badge tone="warn" className="!whitespace-normal">
-                  {fact.changed_from ? `Changed from ${fact.changed_from}` : "Updated"}
-                </Badge>
-              ) : null}
-            </div>
+    // On a phone the action sits under the note, so the note keeps the full width.
+    <div className="py-3 sm:flex sm:items-start sm:gap-3">
+      <div className="min-w-0 flex-1">
+        <p className="text-[15px] font-medium leading-snug">{fact.statement}</p>
+        {label || fact.change_type === "changed" ? (
+          <div className="mt-1.5 flex flex-wrap gap-1.5">
+            {label ? <Badge tone={TAG_TONE[fact.tag ?? ""] ?? (fact.section === "next_steps" && fact.tag === "User" ? "accent" : "neutral")}>{label}</Badge> : null}
+            {fact.change_type === "changed" ? (
+              <Badge tone="warn" className="!whitespace-normal">
+                {fact.changed_from ? `Changed from ${fact.changed_from}` : "Updated"}
+              </Badge>
+            ) : null}
+          </div>
+        ) : null}
+        {fact.follow_up_date || fact.follow_up_condition ? (
+          <p className="mt-1.5 flex items-center gap-1.5 text-[13px] tabular-nums text-ink-2">
+            <CalendarClock className="h-3.5 w-3.5 shrink-0 text-ink-3" />
+            {fact.section === "next_steps" && fact.follow_up_date && !fact.follow_up_condition ? `Due ${plainDate(fact.follow_up_date)}` : followUpText(fact.follow_up_date ? plainDate(fact.follow_up_date) : null, fact.follow_up_condition)}
+          </p>
+        ) : null}
+        <div className="mt-2 flex flex-wrap items-center gap-x-3 gap-y-1.5">
+          {fact.evidence.length ? (
+            // One line, however long the conversation's name is. The name gives way, the date stays.
+            <button onClick={() => setOpen((v) => !v)} aria-expanded={open} className="btn inline-flex h-7 min-w-0 max-w-full items-center gap-1.5 rounded-full border border-line px-2.5 text-xs text-accent hover:bg-accent-soft">
+              <Quote className="h-3 w-3 shrink-0" />
+              <span className="truncate">{fact.event_title ?? "Source"}</span>
+              {when ? <span className="shrink-0 tabular-nums text-ink-3">{when}</span> : null}
+              <ChevronDown className={cx("h-3 w-3 shrink-0 transition-transform", open && "rotate-180")} />
+            </button>
+          ) : fact.event_title ? (
+            <span className="inline-flex h-7 min-w-0 max-w-full items-center gap-1.5 rounded-full border border-line px-2.5 text-xs text-ink-2">
+              <span className="truncate">{fact.event_title}</span>
+              {when ? <span className="shrink-0 tabular-nums text-ink-3">{when}</span> : null}
+            </span>
           ) : null}
-          {fact.follow_up_date || fact.follow_up_condition ? (
-            <p className="mt-1.5 flex items-center gap-1.5 text-[13px] text-ink-2">
-              <CalendarClock className="h-3.5 w-3.5 text-ink-3" />
-              {fact.section === "next_steps" && fact.follow_up_date && !fact.follow_up_condition ? `Due ${plainDate(fact.follow_up_date)}` : followUpText(fact.follow_up_date ? plainDate(fact.follow_up_date) : null, fact.follow_up_condition)}
-            </p>
+          {fact.unverified && fact.confirmed_by_user ? (
+            // The user put this one right before the assistant checked the conversation.
+            <span className="inline-flex items-center gap-1 text-xs text-ok">
+              <BadgeCheck className="h-3.5 w-3.5" />
+              {asUser ? "Corrected by you" : "Corrected by the user"}
+            </span>
+          ) : fact.unverified ? (
+            <span className="inline-flex items-center gap-1 text-xs font-medium text-warn">
+              <CircleDashed className="h-3.5 w-3.5" />
+              {fact.unsure ? "Unverified, less certain" : "Unverified"}
+            </span>
+          ) : fact.verdict !== "insufficient" ? (
+            <span className="inline-flex items-center gap-1 text-xs text-ok">
+              <BadgeCheck className="h-3.5 w-3.5" />
+              {fact.confirmed_by_user ? (asUser ? "Confirmed by you" : `Confirmed by ${fact.verified_by_name?.split(" ")[0] ?? "the user"}`) : `Verified${fact.verified_by_name ? ` by ${fact.verified_by_name.split(" ")[0]}` : ""}`}
+            </span>
           ) : null}
         </div>
-        {action}
+        <Fold open={open} enter>
+          <div className="space-y-1.5 pt-2">
+            {fact.evidence.map((ev, i) => (
+              <blockquote key={i} className="rounded-lg bg-page px-3 py-2 text-[13px] text-ink-2">
+                <span className="font-medium text-ink">{ev.speaker}</span>
+                {ev.start_ms !== null ? <span className="ml-1.5 font-mono text-xs text-ink-3">{clock(ev.start_ms)}</span> : null}
+                <span className="block">{ev.quote}</span>
+              </blockquote>
+            ))}
+          </div>
+        </Fold>
       </div>
-      <div className="mt-2 flex flex-wrap items-center gap-2">
-        {fact.evidence.length ? (
-          <button onClick={() => setOpen((v) => !v)} aria-expanded={open} className="inline-flex h-7 items-center gap-1 rounded-full border border-line px-2.5 text-xs text-accent hover:bg-accent-soft">
-            <Quote className="h-3 w-3" />
-            {fact.event_title ?? "Source"}
-            {fact.event_occurred_at ? `, ${dateOnly(fact.event_occurred_at, tz)}` : ""}
-            <ChevronDown className={cx("h-3 w-3 transition-transform", open && "rotate-180")} />
-          </button>
-        ) : fact.event_title ? (
-          <span className="inline-flex h-7 items-center gap-1 rounded-full border border-line px-2.5 text-xs text-ink-2">
-            {fact.event_title}
-            {fact.event_occurred_at ? `, ${dateOnly(fact.event_occurred_at, tz)}` : ""}
-          </span>
-        ) : null}
-        {fact.unverified ? (
-          <span className="inline-flex items-center gap-1 text-xs font-medium text-warn" title="Written by AI from your conversation. Your assistant has not checked it against what was said yet.">
-            <Sparkles className="h-3.5 w-3.5" />
-            {fact.unsure ? "Unverified, AI is not sure" : "Unverified"}
-          </span>
-        ) : fact.verdict !== "insufficient" ? (
-          <span className="inline-flex items-center gap-1 text-xs text-ok">
-            <BadgeCheck className="h-3.5 w-3.5" />
-            {fact.confirmed_by_user ? (asUser ? "Confirmed by you" : `Confirmed by ${fact.verified_by_name?.split(" ")[0] ?? "the user"}`) : `Verified${fact.verified_by_name ? ` by ${fact.verified_by_name.split(" ")[0]}` : ""}`}
-          </span>
-        ) : null}
-      </div>
-      {open ? (
-        <div className="mt-2 space-y-1.5">
-          {fact.evidence.map((ev, i) => (
-            <blockquote key={i} className="rounded-lg bg-page px-3 py-2 text-[13px] text-ink-2">
-              <span className="font-medium text-ink">{ev.speaker}</span>
-              {ev.start_ms !== null ? <span className="ml-1.5 font-mono text-xs text-ink-3">{clock(ev.start_ms)}</span> : null}
-              <span className="block">{ev.quote}</span>
-            </blockquote>
-          ))}
-        </div>
-      ) : null}
+      {action ? <div className="mt-2.5 shrink-0 sm:mt-0">{action}</div> : null}
     </div>
   );
 }
@@ -107,14 +115,62 @@ function ordered(rows: Fact[], sections: Section[]): Fact[] {
   return [...rows].sort((a, b) => rank(a) - rank(b));
 }
 
-/** The client profile grouped by section. Shared by the VA profile, the user view, and the share page. */
-export function DealFacts({ facts, tz, onResolve, asUser }: { facts: Fact[]; tz?: string; onResolve?: (fact: Fact) => void; asUser?: boolean }) {
+/** A profile this long opens one section at a time. A shorter one shows everything. */
+const FOLD_FROM = 13;
+
+/**
+ * The client profile grouped by section. Shared by the VA profile, the user view, and the share page.
+ * With `resolveInPlace` an open item is closed where it stands: the row gives way to one line with Undo.
+ * With `collapsible` the sections of a long profile open on demand.
+ */
+export function DealFacts({
+  facts,
+  tz,
+  onResolve,
+  resolveInPlace,
+  asUser,
+  collapsible,
+}: {
+  facts: Fact[];
+  tz?: string;
+  onResolve?: (fact: Fact) => void;
+  /** Closes the item, or with `undo` opens it again, and resolves once the page shows it. Throws with a sentence for the person. */
+  resolveInPlace?: (fact: Fact, undo: boolean) => Promise<unknown>;
+  asUser?: boolean;
+  collapsible?: boolean;
+}) {
+  const answered = useAnswered(facts);
+  const [busy, setBusy] = useState<string | null>(null);
+  const [failed, setFailed] = useState<{ id: string; message: string } | null>(null);
+  // Null until a section is opened or closed by hand: until then a long profile is closed and a short one open.
+  const [chosen, setChosen] = useState<Record<string, boolean>>({});
+  const [startOpen] = useState(() => !collapsible || facts.length < FOLD_FROM);
+  const unanswered = new Set(answered.open.map((f) => f.id));
+
+  async function close(fact: Fact) {
+    if (!resolveInPlace) return;
+    setBusy(fact.id);
+    setFailed(null);
+    answered.hold(fact);
+    try {
+      await resolveInPlace(fact, false);
+      answered.settle(fact.id, fact.section === "next_steps" ? "Marked done." : "Marked resolved.", () => resolveInPlace(fact, true));
+    } catch (err) {
+      answered.release(fact.id);
+      setFailed({ id: fact.id, message: (err as Error).message });
+    } finally {
+      setBusy(null);
+    }
+  }
+
   return (
     <div className="space-y-4">
       {PROFILE_GROUPS.map((g) => {
-        const rows = ordered(facts.filter((f) => g.sections.includes(f.section)), g.sections);
+        const rows = ordered(answered.list.filter((f) => g.sections.includes(f.section)), g.sections);
         if (rows.length === 0) return null;
-        const unchecked = rows.filter((f) => f.unverified).length;
+        const count = rows.filter((f) => unanswered.has(f.id)).length;
+        const unchecked = rows.filter((f) => f.unverified && !f.confirmed_by_user).length;
+        const isOpen = chosen[g.key] ?? startOpen;
         // Properties read best one home at a time.
         const blocks: { title: string | null; rows: Fact[] }[] = [];
         if (g.key === "properties") {
@@ -125,34 +181,86 @@ export function DealFacts({ facts, tz, onResolve, asUser }: { facts: Fact[]; tz?
             else blocks.push({ title, rows: [f] });
           }
         } else blocks.push({ title: null, rows });
-        return (
-          <section key={g.key} id={`section-${g.key}`} className="scroll-mt-4 rounded-xl border border-line bg-white px-4 pt-3">
-            <div className="flex flex-wrap items-baseline justify-between gap-x-3">
-              <h3 className="text-xs font-semibold uppercase tracking-wide text-ink-3">{g.label}</h3>
-              {unchecked ? <span className="text-xs text-warn">{unchecked === rows.length ? "Unverified" : `${unchecked} unverified`}</span> : null}
-            </div>
-            {blocks.map((b, i) => (
-              <div key={b.title ?? i} className={cx(b.title && "pt-3")}>
-                {b.title ? <div className="text-[13px] font-semibold text-ink">{b.title}</div> : null}
-                <div className="divide-y divide-line">
-                  {b.rows.map((f) => (
+        const mark = unchecked ? <span className="text-xs text-warn">{unchecked === rows.length ? "Unverified" : `${unchecked} unverified`}</span> : null;
+        const body = blocks.map((b, i) => (
+          <div key={b.title ?? i} className={cx(b.title && "pt-3")}>
+            {b.title ? <div className="text-[13px] font-semibold text-ink">{b.title}</div> : null}
+            <div className="divide-y divide-line">
+              {b.rows.map((f) => {
+                const canClose = !f.unverified && OPEN_SECTIONS.includes(f.section);
+                const say = f.section === "next_steps" ? "Mark done" : "Mark resolved";
+                if (!resolveInPlace)
+                  return (
                     <FactRow
                       key={f.id}
                       fact={f}
                       tz={tz}
                       asUser={asUser}
                       action={
-                        onResolve && !f.unverified && OPEN_SECTIONS.includes(f.section) ? (
+                        onResolve && canClose ? (
                           <Button size="sm" variant="ghost" onClick={() => onResolve(f)}>
-                            {f.section === "next_steps" ? "Mark done" : "Mark resolved"}
+                            {say}
                           </Button>
                         ) : null
                       }
                     />
-                  ))}
+                  );
+                return (
+                  <AnswerRow key={f.id} answered={answered} row={f}>
+                    {(held) => (
+                      <>
+                        <FactRow
+                          fact={f}
+                          tz={tz}
+                          asUser={asUser}
+                          action={
+                            canClose ? (
+                              <Button size="sm" busy={busy === f.id} disabled={held} onClick={() => void close(f)}>
+                                {say}
+                              </Button>
+                            ) : null
+                          }
+                        />
+                        {failed?.id === f.id ? (
+                          <p role="alert" className="-mt-1 pb-3 text-[13px] text-bad">
+                            {failed.message}
+                          </p>
+                        ) : null}
+                      </>
+                    )}
+                  </AnswerRow>
+                );
+              })}
+            </div>
+          </div>
+        ));
+        return (
+          <section key={g.key} id={`section-${g.key}`} className="scroll-mt-20 rounded-xl border border-line bg-white">
+            {collapsible ? (
+              <>
+                <h3>
+                  <button className="btn flex min-h-11 w-full items-center gap-2 rounded-xl px-4 py-2.5 text-left" aria-expanded={isOpen} onClick={() => setChosen((c) => ({ ...c, [g.key]: !isOpen }))}>
+                    <span className="min-w-0 flex-1 text-sm font-semibold">
+                      {g.label}
+                      <span className="ml-2 text-[13px] font-normal tabular-nums text-ink-3">{count}</span>
+                    </span>
+                    {mark}
+                    <ChevronDown className={cx("h-4 w-4 shrink-0 text-ink-3 transition-transform", isOpen && "rotate-180")} aria-hidden />
+                  </button>
+                </h3>
+                <Fold open={isOpen} enter>
+                  <div className="px-4">{body}</div>
+                </Fold>
+              </>
+            ) : (
+              <div className="px-4 pt-3">
+                <div className="flex flex-wrap items-baseline justify-between gap-x-3">
+                  <h3 className="text-sm font-semibold">{g.label}</h3>
+                  {mark}
                 </div>
+                {body}
               </div>
-            ))}
+            )}
           </section>
         );
       })}
