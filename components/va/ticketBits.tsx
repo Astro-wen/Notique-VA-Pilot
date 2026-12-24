@@ -70,11 +70,14 @@ export function CopyButton({ text, label, size = "sm", variant, className, disab
   );
 }
 
+/** A date and time that sits inside a sentence: "Delivered today 3:00 PM", not "Delivered Today 3:00 PM". */
+export const inline = (when: string) => when.replace(/^(Today|Tomorrow|Yesterday)/, (day) => day.toLowerCase());
+
 export type DueGroup = "overdue" | "today" | "new" | "later" | "waiting";
 
 /** Where an open ticket stands against its promise, in the user's own time. Closed tickets get a plain line. */
 export function ticketDue(task: Task, tz: string, userFirst: string): { group: DueGroup | null; text: string; tone: "bad" | "warn" | "plain" } {
-  if (task.status === "delivered") return { group: null, text: `Delivered ${dateTime(task.delivered_at, tz)}`, tone: "plain" };
+  if (task.status === "delivered") return { group: null, text: `Delivered ${inline(dateTime(task.delivered_at, tz))}`, tone: "plain" };
   if (task.status === "cancelled") return { group: null, text: "Cancelled", tone: "plain" };
   if (task.status === "dismissed") return { group: null, text: "Dismissed", tone: "plain" };
   if (task.status === "suggested") return { group: null, text: `${userFirst} has not sent it yet`, tone: "plain" };
@@ -83,7 +86,7 @@ export function ticketDue(task: Task, tz: string, userFirst: string): { group: D
   const when = dateTime(task.eta, tz);
   if (new Date(task.eta).getTime() < Date.now()) return { group: "overdue", text: remaining(task.eta)?.text ?? "Overdue", tone: "bad" };
   if (when.startsWith("Today")) return { group: "today", text: `Due today ${when.slice("Today ".length)}`, tone: "warn" };
-  return { group: "later", text: `Due ${when.replace(/^Tomorrow/, "tomorrow")}`, tone: "plain" };
+  return { group: "later", text: `Due ${inline(when)}`, tone: "plain" };
 }
 
 /** Open tickets in the order to work them: what is overdue, what is due today, new ones, the rest, then what waits on the user. */

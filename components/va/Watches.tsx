@@ -5,7 +5,7 @@ import { rpc } from "@/lib/client/api";
 import { ago, dateTime } from "@/lib/client/format";
 import type { Watch } from "@/lib/types";
 import { Badge, Button, Card, Empty, Field, Fold, Input, Textarea, useToast } from "../ui";
-import { CopyButton, Swap, heading, useFlash } from "./ticketBits";
+import { CopyButton, Swap, heading, inline, useFlash } from "./ticketBits";
 
 const EXAMPLES = ["The average 30 year fixed mortgage rate is at or below 6.25%", "A 4 bedroom home is listed under $950,000 in Irvine 92620", "The Federal Reserve has announced a rate cut"];
 
@@ -93,7 +93,7 @@ export function Watches({ projectId, watches, tz, userFirst, onChanged, onOpenTi
           >
             <Card className="p-4">
               <div className="flex flex-wrap items-center gap-2">
-                <Badge tone={w.status === "met" ? "ok" : w.status === "paused" ? "neutral" : "accent"}>{w.status === "met" ? `Happened ${dateTime(w.met_at, tz)}` : w.status === "paused" ? "Paused" : "Watching"}</Badge>
+                <Badge tone={w.status === "met" ? "ok" : w.status === "paused" ? "neutral" : "accent"}>{w.status === "met" ? `Happened ${inline(dateTime(w.met_at, tz))}` : w.status === "paused" ? "Paused" : "Watching"}</Badge>
                 <span className="text-xs tabular-nums text-ink-3">{w.last_checked_at ? `Checked ${ago(w.last_checked_at).toLowerCase()}` : "Not checked yet"}</span>
               </div>
               <p className="mt-2 text-[15px] font-semibold">{w.condition}</p>

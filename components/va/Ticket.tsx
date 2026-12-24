@@ -10,7 +10,7 @@ import { Badge, Button, ErrorNote, Field, Fold, Input, Modal, Select, Spinner, T
 import type { VaNav } from "./Console";
 import { Coach, TOURS } from "../Coach";
 import { DraftPanel } from "./DraftPanel";
-import { Swap, heading, rowH, rowHSmall, ticketDue, useFlash } from "./ticketBits";
+import { Swap, heading, inline, rowH, rowHSmall, ticketDue, useFlash } from "./ticketBits";
 
 export const STATUS_TONE: Record<TaskStatus, Tone> = { suggested: "neutral", received: "accent", in_progress: "dark", waiting: "warn", delivered: "ok", cancelled: "neutral", dismissed: "neutral" };
 
@@ -379,7 +379,7 @@ export function Ticket({ nav, taskId, onChanged }: { nav: VaNav; taskId: string;
                 ))}
               </div>
               <p className="mt-1.5 text-xs tabular-nums text-ink-3" aria-live="polite">
-                {task.eta ? `${first} sees ${dateTime(task.eta, tz, true)}` : `Set this first. ${first} sees it right away.`}
+                {task.eta ? `${first} sees ${inline(dateTime(task.eta, tz, true))}` : `Set this first. ${first} sees it right away.`}
               </p>
             </div>
             <div>
@@ -405,7 +405,7 @@ export function Ticket({ nav, taskId, onChanged }: { nav: VaNav; taskId: string;
         <p className="flex flex-wrap gap-x-5 gap-y-1 text-[13px] tabular-nums text-ink-2">
           {task.delivered_at ? (
             <span>
-              Delivered to {first} {dateTime(task.delivered_at, tz)}
+              Delivered to {first} {inline(dateTime(task.delivered_at, tz))}
             </span>
           ) : null}
           {Number(task.logged_ms) >= 30 * 1000 ? <span>{minutes(Number(task.logged_ms))} logged</span> : null}

@@ -11,7 +11,7 @@ import { AddFile, FileItem } from "../FileList";
 import { Badge, Button, Card, Empty, ErrorNote, Field, Fold, IconButton, Input, Modal, Select, Spinner, Tabs, composing, cx, useLoad, useToast } from "../ui";
 import type { VaNav } from "./Console";
 import { NewTicketDialog, Ticket } from "./Ticket";
-import { CopyButton, byDue, heading, rowH, ticketDue } from "./ticketBits";
+import { CopyButton, byDue, heading, inline, rowH, ticketDue } from "./ticketBits";
 import { Watches } from "./Watches";
 
 function ProjectDialog({ open, onClose, agentId, project, onSaved }: { open: boolean; onClose: () => void; agentId: string; project?: Project; onSaved: (p: Project) => void }) {
@@ -166,7 +166,7 @@ function ShareDialog({ open, onClose, projectId, link, userFirst, clientName, tz
             <CopyButton size="md" variant="primary" className={cx(rowH, "shrink-0")} label="Copy" text={() => url} />
           </div>
           <div className="flex items-center justify-between gap-3 text-[13px] tabular-nums text-ink-3">
-            <span>Works until {dateTime(link.expires_at, tz, true)}</span>
+            <span>Works until {inline(dateTime(link.expires_at, tz, true))}</span>
             <Button size="sm" variant="danger" busy={busy} onClick={() => run("revokeShareLink")}>
               Turn off link
             </Button>
@@ -401,7 +401,7 @@ export function ProjectView({ nav, projectId, tab, taskId }: { nav: VaNav; proje
         <div className="mt-4 grid grid-cols-1 gap-4 lg:grid-cols-[minmax(0,1fr)_320px]">
           <div className="space-y-4">
             <div className="flex flex-wrap items-center gap-x-2 gap-y-1">
-              <p className="mr-auto text-[13px] tabular-nums text-ink-3">{data.lastVerified ? `Last verified ${dateTime(data.lastVerified.at, tz)} by ${data.lastVerified.by}` : null}</p>
+              <p className="mr-auto text-[13px] tabular-nums text-ink-3">{data.lastVerified ? `Last verified ${inline(dateTime(data.lastVerified.at, tz))} by ${data.lastVerified.by}` : null}</p>
               <CopyButton variant="ghost" label="Copy profile note" disabled={data.facts.length === 0} text={() => profileNote(project.client_name, data.facts, data.lastVerified, tz)} />
               <Button size="sm" variant="ghost" icon={<Link2 className="h-3.5 w-3.5" />} onClick={() => setDialog("share")}>
                 Share link
@@ -506,7 +506,8 @@ export function ProjectView({ nav, projectId, tab, taskId }: { nav: VaNav; proje
                 <Badge tone={t.agent_feedback === "used_as_is" ? "ok" : t.agent_feedback === "not_used" ? "bad" : t.agent_feedback ? "accent" : "neutral"}>{t.agent_feedback ? FEEDBACK_LABEL[t.agent_feedback] : "No feedback yet"}</Badge>
               </div>
               <p className="mt-1 text-xs tabular-nums text-ink-3">
-                Delivered {dateTime(t.delivered_at, tz)}, {minutes(Number(t.logged_ms))} logged
+                Delivered {inline(dateTime(t.delivered_at, tz))}
+                {Number(t.logged_ms) >= 30 * 1000 ? `, ${minutes(Number(t.logged_ms))} logged` : ""}
               </p>
               <div className="mt-2 space-y-2">
                 {data.files
