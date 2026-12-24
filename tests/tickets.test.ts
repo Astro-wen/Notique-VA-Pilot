@@ -71,8 +71,8 @@ test("the newest five, only what stands now, and not what the ticket already say
 });
 
 test("K3: one list price is listed, the one the User corrected, and nothing about who the people are", () => {
-  const first = note({ statement: "214 Larkspur Ln is to be listed at $612,000." });
-  const price = note({ statement: "214 Larkspur Ln is to be listed at $579,000.", supersedes_id: first.id, changed_from: "$612,000", created_at: at(21) });
+  const first = note({ section: "decisions", statement: "214 Larkspur Ln is to be listed at $612,000." });
+  const price = note({ section: "decisions", statement: "214 Larkspur Ln is to be listed at $579,000.", supersedes_id: first.id, changed_from: "$612,000", created_at: at(21) });
   const fix: [string, NoteFix] = [price.id, { at: at(22), was: { statement: "214 Larkspur Ln is to be listed at $589,000." } }];
   const role = note({ section: "people", statement: "Harriet Boone: owner and seller, wants to list it at $612,000." });
   const people = note({ section: "people", statement: "Harriet Boone: owner and seller, wants to list it at $589,000.", supersedes_id: role.id, created_at: at(21) });
