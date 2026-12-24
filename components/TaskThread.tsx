@@ -2,9 +2,9 @@
 import { useEffect, useLayoutEffect, useRef, useState } from "react";
 import { Send } from "lucide-react";
 import { rpc } from "@/lib/client/api";
-import { CHANNEL_LABEL, dateTime } from "@/lib/client/format";
+import { CHANNEL_LABEL, dateTime, inSentence } from "@/lib/client/format";
 import type { TaskMessage } from "@/lib/types";
-import { Button, Select, Textarea, composing, cx, useDelayedBusy } from "./ui";
+import { Button, Select, Textarea, composing, cx, useDelayedBusy, useToast } from "./ui";
 import { useZone } from "./FileList";
 import { useSession } from "./Session";
 /** Message text with web addresses turned into links that open in a new tab. */
@@ -53,17 +53,33 @@ const RECENT = 3;
 /** A thread this short shows whole: a button that hides one or two messages saves nothing. */
 const WHOLE = 5;
 
-/** The lines the system writes are worded for staff. The user reads the same fact in their own terms. */
+/** A field that grows with what is written in it, up to `max` pixels. The ref goes on a box around the field. */
+export function useGrow(box: React.RefObject<HTMLElement | null>, text: string, max: number, on = true) {
+  useLayoutEffect(() => {
+    const el = box.current?.querySelector("textarea");
+    if (!el || !on) return;
+    el.style.height = "auto";
+    el.style.height = `${Math.min(el.scrollHeight + 2, max)}px`;
+  }, [box, text, max, on]);
+}
+
+/** A line about the ETA. The user's card shows the time itself. */
+const ETA_LINE = /^((A|The) delivery time was (set|updated)|ETA (set|changed))\.$/;
+/** The line a delivery writes. The delivered work itself stands above it. */
+const DELIVERED_LINE = / delivered (the work|\d+ items)\.$/;
+
+/** The lines the system writes are worded for staff. The user reads the same fact in their own terms.
+    Older threads keep the older wording, so both are matched. */
 function forUser(body: string, assistant: string): string {
   let m = /^Opened automatically from "(.+)", where this was promised to the client\./.exec(body);
   if (m) return `Opened because you promised this in "${m[1]}".`;
-  if (/^Opened automatically because a watched condition was met\.$/.test(body)) return `Opened because something ${assistant} was watching for happened.`;
-  m = /^A later conversation, "(.+)", may make this unnecessary\./.exec(body);
+  if (/^(Opened automatically because a watched condition was met|Something you were watching for happened)\.$/.test(body)) return `Opened because something ${assistant} was watching for happened.`;
+  m = /^A later conversation, "(.+)", may make this unnecessary\./.exec(body) ?? /^"(.+)" may have changed this\./.exec(body);
   if (m) return `After "${m[1]}" this may no longer be needed.`;
-  m = /^Cancelled: the later conversation "(.+)" made this unnecessary\.$/.exec(body);
+  m = /^Cancelled: the later conversation "(.+)" made this unnecessary\.$/.exec(body) ?? /^Cancelled\. "(.+)" made this unnecessary\.$/.exec(body);
   if (m) return `Cancelled. After "${m[1]}" this was no longer needed.`;
-  m = /^(.+) cancelled this while checking the conversation: it was not actually promised\.$/.exec(body);
-  if (m) return `${m[1].split(" ")[0]} cancelled this. It was not promised in the conversation.`;
+  m = /^(.+) cancelled this(?: while checking the conversation: it was not actually promised|\. It was not promised)\.$/.exec(body);
+  if (m) return `${m[1].split(" ")[0]} cancelled this. It was not promised.`;
   return body;
 }
 
@@ -84,6 +100,8 @@ function SendingNote() {
 /** Conversation between the user and the VA on one task. */
 export function TaskThread({ taskId, messages, viewer, otherName, disabled, canAsk, onSent, tz, placeholder }: Props) {
   const { me } = useSession();
+  const toast = useToast();
+  const rootRef = useRef<HTMLDivElement>(null);
   const zone = useZone(tz);
   const myName = me?.profile.name ?? "";
   const myFirst = myName.split(" ")[0];
@@ -98,8 +116,11 @@ export function TaskThread({ taskId, messages, viewer, otherName, disabled, canA
     if (assistant && assistant.includes(" ") && body.startsWith(`${assistant} `)) return `${assistant.split(" ")[0]} ${body.slice(assistant.length + 1)}`;
     return body;
   };
-  // The user's card shows the delivery time itself, so the two lines that only say it was set or moved stay out.
-  const shown = flow ? messages.filter((m) => !(m.sender_role === "system" && /^(A|The) delivery time was (set|updated)\.$/.test(m.body))) : messages;
+  // The user's card shows the time and the delivered work itself. The lines that only repeat them stay out,
+  // except a delivery that something was said about since.
+  let shown = flow ? messages.filter((m) => !(m.sender_role === "system" && ETA_LINE.test(m.body))) : messages;
+  const end = shown[shown.length - 1];
+  if (flow && end?.sender_role === "system" && DELIVERED_LINE.test(end.body)) shown = shown.slice(0, -1);
   // Each mode keeps its own text, so words typed as the VA never get filed as the user's reply, or the reverse.
   const [bodies, setBodies] = useState<{ send: string; log: string }>({ send: "", log: "" });
   const [mode, setMode] = useState<"send" | "log">("send");
@@ -123,12 +144,27 @@ export function TaskThread({ taskId, messages, viewer, otherName, disabled, canA
   }, [count, flow]);
 
   // The user's field grows with what they write, up to a few lines.
-  useLayoutEffect(() => {
-    const el = composerRef.current?.querySelector("textarea");
-    if (!el || !flow) return;
-    el.style.height = "auto";
-    el.style.height = `${Math.min(el.scrollHeight + 2, 168)}px`;
-  }, [body, flow]);
+  useGrow(composerRef, body, 168, flow);
+
+  /** The card was closed, or is on its way out, so nothing said in it would be read. */
+  const closed = () => !rootRef.current || !!rootRef.current.closest("[inert]");
+  function sayNotSent(text: string, call: () => Promise<unknown>) {
+    const start = text.length > 60 ? `${text.slice(0, 60).trimEnd()}...` : text;
+    toast(`Not sent: "${start}"`, {
+      tone: "error",
+      action: {
+        label: "Try again",
+        run: () =>
+          void call().then(
+            () => {
+              toast("Sent.");
+              onSent();
+            },
+            () => sayNotSent(text, call),
+          ),
+      },
+    });
+  }
 
   async function send(ask: boolean) {
     const text = body.trim();
@@ -141,18 +177,16 @@ export function TaskThread({ taskId, messages, viewer, otherName, disabled, canA
     setBody("");
     setError(null);
     if (flow) window.requestAnimationFrame(() => composerRef.current?.scrollIntoView({ block: "nearest" }));
+    const args = { task_id: taskId, body: text, ask, ...(log ? { as_agent: true, channel } : {}) };
+    const call = () => rpc<TaskMessage | null>("sendTaskMessage", args);
     try {
-      const row = await rpc<TaskMessage | null>("sendTaskMessage", {
-        task_id: taskId,
-        body: text,
-        ask,
-        ...(log ? { as_agent: true, channel } : {}),
-      });
+      const row = await call();
       setOutgoing((list) => (row?.id ? list.map((o) => (o.key === key ? { ...o, id: row.id } : o)) : list.filter((o) => o.key !== key)));
       // After logging the user's reply, go back to writing as yourself.
       if (log) setMode("send");
       onSent();
     } catch (err) {
+      if (closed()) return sayNotSent(text, call);
       // Nothing typed is lost: the words go back into the field they came from.
       setOutgoing((list) => list.filter((o) => o.key !== key));
       setBodies((b) => ({ ...b, [sentMode]: b[sentMode].trim() ? `${text}\n${b[sentMode]}` : text }));
@@ -168,15 +202,17 @@ export function TaskThread({ taskId, messages, viewer, otherName, disabled, canA
   const said = flow && !!disabled && last?.sender_role === "system" && /cancelled/i.test(last.body);
   const sendButton = (
     <Button size={flow ? "md" : "sm"} variant={viewer === "agent" ? "primary" : "outline"} className={flow ? "pointer-coarse:h-11" : undefined} icon={<Send className="h-3.5 w-3.5" />} onClick={() => send(false)} disabled={!body.trim()}>
-      {viewer === "va" && mode === "log" ? "Log it" : "Send"}
+      {viewer === "va" && mode === "log" ? "Log reply" : "Send"}
     </Button>
   );
+  // For the VA: what the field is for, by name.
+  const wording = mode === "log" ? `What ${otherName} said` : `Message ${otherName}`;
   const onKeyDown = (e: React.KeyboardEvent) => {
     if (e.key === "Enter" && (e.metaKey || e.ctrlKey) && !composing(e)) send(false);
   };
 
   return (
-    <div>
+    <div ref={rootRef}>
       <div className={cx("space-y-3", !flow && "max-h-80 overflow-y-auto pr-1")}>
         {earlier ? (
           <div className="text-center">
@@ -200,7 +236,7 @@ export function TaskThread({ taskId, messages, viewer, otherName, disabled, canA
           const via = m.channel === "call" ? "phone" : (CHANNEL_LABEL[m.channel]?.toLowerCase() ?? m.channel);
           const who = logged ? (viewer === "va" ? `${otherName}, logged from ${via}, ` : `By ${via}, noted by ${otherName}, `) : mine ? "" : `${m.sender_name?.split(" ")[0] ?? otherName}, `;
           return (
-            <Bubble key={m.id} mine={mine} meta={`${who}${at}`}>
+            <Bubble key={m.id} mine={mine} meta={who ? `${who}${inSentence(at)}` : at}>
               <Linked text={m.body} dark={mine} />
             </Bubble>
           );
@@ -231,7 +267,7 @@ export function TaskThread({ taskId, messages, viewer, otherName, disabled, canA
                 ))}
               </div>
               {mode === "log" ? (
-                <Select aria-label="Where the user replied" className="!h-8 !w-auto" value={channel} onChange={(e) => setChannel(e.target.value)}>
+                <Select aria-label={`How ${otherName} replied`} className="!h-8 !w-auto" value={channel} onChange={(e) => setChannel(e.target.value)}>
                   <option value="text">Replied by text</option>
                   <option value="email">Replied by email</option>
                   <option value="call">Replied on a call</option>
@@ -246,11 +282,11 @@ export function TaskThread({ taskId, messages, viewer, otherName, disabled, canA
             </div>
           ) : (
             <>
-              <Textarea rows={2} value={body} onChange={(e) => setBody(e.target.value)} placeholder={mode === "log" ? "Paste or summarise what the user said" : "Write to the user"} onKeyDown={onKeyDown} />
+              <Textarea rows={2} value={body} onChange={(e) => setBody(e.target.value)} aria-label={wording} placeholder={wording} onKeyDown={onKeyDown} />
               <div className="mt-2 flex items-center justify-end gap-2">
                 {mode === "send" && canAsk ? (
-                  <Button size="sm" onClick={() => send(true)} disabled={!body.trim()} title="Sends the message, pauses the timer, and marks the ticket as waiting on the user">
-                    Ask user and pause
+                  <Button size="sm" onClick={() => send(true)} disabled={!body.trim()}>
+                    Ask and pause timer
                   </Button>
                 ) : null}
                 {sendButton}
@@ -258,7 +294,7 @@ export function TaskThread({ taskId, messages, viewer, otherName, disabled, canA
             </>
           )}
           {error ? (
-            <p role="alert" className="mt-1.5 text-xs text-bad">
+            <p role="alert" className="mt-1.5 text-[13px] text-bad">
               {error}
             </p>
           ) : null}
