@@ -3,15 +3,14 @@ import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { useSearchParams } from "next/navigation";
 import { ArrowLeft, Check, CircleHelp, Flag, Loader2, Pencil, Plus, Quote, RotateCcw, Search, Timer, Trash2, X } from "lucide-react";
 import { rpc } from "@/lib/client/api";
-import { SOURCE_LABEL, clock, dateTime, followUpText, inSentence, plainDate, remaining, toLocalInput } from "@/lib/client/format";
-import { summaryAfterCorrection } from "@/lib/client/figures";
+import { SOURCE_LABEL, clock, dateTime, followUpText, inSentence, plainDate, remaining } from "@/lib/client/format";
 import { SECTIONS, SECTION_TAGS, TASK_SECTIONS, TASK_CATEGORIES, type CheckKey, type EventChecks, type EventDetail, type EventSource, type Evidence, type Fact, type Section, type SuggestedTask, type Verdict } from "@/lib/types";
 import { Badge, Button, ErrorNote, Field, IconButton, Input, Kbd, Modal, Select, Spinner, Textarea, composing, cx, isTyping, useBackGuard, useToast } from "../ui";
 import { useSession } from "../Session";
 import type { VaNav } from "./Console";
 import { commitHeld, guardLeaving, useHeld } from "./live";
 import { conversationHandled } from "./Queue";
-import { promisedIn, proofOf, titleFrom } from "./words";
+import { proofOf, titleFrom } from "./words";
 
 const CHECKS: { key: CheckKey; label: string }[] = [
   { key: "consent", label: "Everyone agreed to be recorded" },
@@ -237,7 +236,7 @@ export function Verify({ nav, eventId }: { nav: VaNav; eventId: string }) {
     });
   }, []);
   const [summaryDraft, setSummaryDraft] = useState<string | null>(null);
-  // The summary was saved by hand on this visit, so it stands as it was typed.
+  // The summary was saved by hand on this visit, so it is newer than any correction.
   const [ownSummary, setOwnSummary] = useState(false);
   // The day being set on a promise that names none.
   const [day, setDay] = useState<{ id: string; value: string } | null>(null);
@@ -293,6 +292,10 @@ export function Verify({ nav, eventId }: { nav: VaNav; eventId: string }) {
   });
   useEffect(() => guardLeaving(() => askOpen.current()), []);
 
+  const serving = useRef(nav.serve);
+  useEffect(() => {
+    serving.current = nav.serve;
+  });
   const load = useCallback(async () => {
     try {
       const data = await rpc<EventDetail>("getEvent", { event_id: eventId });
@@ -300,6 +303,8 @@ export function Verify({ nav, eventId }: { nav: VaNav; eventId: string }) {
       for (const f of data.facts) if (isCorrectedBy(f, data.event.agent_id)) corrected.current[f.id] = f.statement;
       for (const f of data.facts) seen.current[f.id] = seenOf(f);
       setDetail(data);
+      // Opened from an address that names nobody, or the wrong User.
+      serving.current(data.event.agent_id);
       setError(null);
       setFocusId((cur) => cur ?? data.facts.find((f) => f.verdict === "pending")?.id ?? data.facts[0]?.id ?? null);
     } catch (err) {
@@ -435,14 +440,9 @@ export function Verify({ nav, eventId }: { nav: VaNav; eventId: string }) {
   const checksDone = checksLeft === 0;
   const first = firstName(nav.agent.name);
   const byUser = (f: Fact) => !!event && isCorrectedBy(f, event.agent_id);
-  // The summary was written before the User put a note right. It reads as they do on the User's page, and is saved that way on submit.
-  const written = event?.summary ?? "";
-  const holds = useMemo(() => {
-    if (!event || readOnly || ownSummary || !written) return written;
-    const notes = facts.filter((f) => f.verdict !== "declined").map((f) => ({ statement: f.statement, corrected: !!f.corrected_from, before: f.corrected_from, day: f.follow_up_date, day_before: f.corrected_from_day, quotes: f.evidence.map((e) => e.quote).join(" ") }));
-    return summaryAfterCorrection(written, notes, toLocalInput(event.occurred_at, tz).slice(0, 10));
-  }, [event, facts, written, readOnly, ownSummary, tz]);
-  const summary = holds || written;
+  const summary = event?.summary ?? "";
+  // The summary stands as it was written. Only the VA changes its words.
+  const olderThanCorrection = !!summary && !ownSummary && facts.some((f) => !!f.corrected_from && f.verdict !== "declined");
 
   /* The transcript follows the note in hand: its lines are marked there and brought into view,
      so the note and what was said can be read side by side without a click. */
@@ -687,6 +687,7 @@ export function Verify({ nav, eventId }: { nav: VaNav; eventId: string }) {
     say("summary", null);
     const next = summaryDraft.trim();
     const before = detail.event.summary;
+    if (next === (before ?? "").trim()) return setSummaryDraft(null);
     setDetail((d) => (d ? { ...d, event: { ...d.event, summary: next || null } } : d));
     setSummaryDraft(null);
     try {
@@ -789,7 +790,6 @@ export function Verify({ nav, eventId }: { nav: VaNav; eventId: string }) {
       await commitHeld("fact:").catch(() => {
         throw new Error("The removed note could not be deleted. Try again.");
       });
-      if (summary !== written) await rpc("updateEventMeta", { event_id: eventId, summary });
       const res = await rpc<{ suggested_tasks: number; accepted: number }>("submitEvent", { event_id: eventId, checks: checksRef.current ?? undefined });
       const asked = facts.filter((f) => f.verdict === "insufficient").length;
       const verified = res.accepted ? `${plural(res.accepted, "note")} verified` : "No notes verified";
@@ -1343,7 +1343,7 @@ export function Verify({ nav, eventId }: { nav: VaNav; eventId: string }) {
               ) : (
                 <>
                   <p className={cx("pb-1 text-[13px]", summary ? "text-ink-2" : "text-ink-3")}>{summary || "No summary yet."}</p>
-                  {summary !== written ? <p className="pb-1 text-[13px] text-ink-3">Updated after {first}&apos;s correction.</p> : written && !holds ? <p className="pb-1 text-[13px] font-medium text-warn">Written before {first}&apos;s correction. Edit it to match the notes.</p> : null}
+                  {olderThanCorrection ? <p className="pb-1 text-[13px] text-ink-3">Written before {first}&apos;s correction.</p> : null}
                 </>
               )}
             </div>
@@ -1566,7 +1566,7 @@ export function Verify({ nav, eventId }: { nav: VaNav; eventId: string }) {
                                 ) : (
                                   <p className="mt-1.5 text-[13px] text-warn">
                                     No day yet
-                                    <button className="ml-2 font-medium text-accent hover:underline pointer-coarse:min-h-11" onClick={() => setDay({ id: f.id, value: promisedIn(f.statement, toLocalInput(event.occurred_at, tz).slice(0, 10)) ?? "" })}>
+                                    <button className="ml-2 font-medium text-accent hover:underline pointer-coarse:min-h-11" onClick={() => setDay({ id: f.id, value: "" })}>
                                       Set the day
                                     </button>
                                   </p>

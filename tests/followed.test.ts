@@ -166,7 +166,7 @@ const LINE = 'After "Connie called": Diane will send comps for a $479,000 list p
 test("a promise made anew keeps its ticket: the day moves, one line says why, and no second one opens", async () => {
   const { first, second, comps, cleaners, old } = await connie({ suggested_task: { ...COMPS.suggested_task, description: "Three sales near a $479,000 list price." } });
   assert.equal(tables.tasks.length, 2);
-  assert.equal(comps.description, `${LINE}\n\nThree sales near a $489,000 list price. Deliver by Tuesday, December 29.`);
+  assert.equal(comps.description, `${LINE}\n\n${COMPS.suggested_task.description}`);
   assert.deepEqual(threadOf(comps), ['Diane promised this in "First meeting".', LINE]);
   assert.deepEqual(threadOf(cleaners).at(-1), '"Connie called" may have changed this. Check it first.');
 
@@ -213,7 +213,7 @@ test("a third conversation changes the promise once more, on the same ticket", a
   // The replaced note is no longer offered to the model as something that stands.
   assert.doesNotMatch(asked.user, /by Monday, December 28/);
   assert.equal(tables.tasks.length, 2);
-  assert.equal(comps.description, 'After "Ray called": Diane will send comps by Wednesday, December 30.\n\nThree sales near a $489,000 list price. Deliver by Wednesday, December 30.');
+  assert.equal(comps.description, 'After "Ray called": Diane will send comps by Wednesday, December 30.\n\nThree sales near a $489,000 list price. Deliver by Monday, December 28.');
 });
 
 test("when the new note is declined or its conversation deleted, the ticket is as it was", async () => {
@@ -242,18 +242,53 @@ test("a promise the client's news dropped says so until the User answers", async
   assert.equal(await doubt(), null);
 });
 
-test("a corrected day moves in the line too, a corrected sentence takes its place, and Undo brings it back", async () => {
+test("a corrected day or sentence takes the place of the line, and Undo brings it back", async () => {
   const { second, comps } = await connie();
   const before = comps.description;
-  await user("correctFact", { fact_id: factOf(second).id, follow_up_date: "2026-12-30" });
-  assert.match(comps.description, /^After "Connie called": Diane will send comps for a \$479,000 list price by Wednesday, December 30\.\n\n[^]*Deliver by Wednesday, December 30\.$/);
-  await user("correctFact", { fact_id: factOf(second).id, undo: true });
+  const words = COMPS.suggested_task.description;
+  const fact_id = factOf(second).id;
+  await user("correctFact", { fact_id, follow_up_date: "2026-12-30" });
+  assert.equal(comps.description, `Diane changed the day from Tuesday, December 29 to Wednesday, December 30.\n\n${words}`);
+  assert.equal(factOf(second).statement, NEW_COMPS.statement);
+  await user("correctFact", { fact_id, undo: true });
   assert.equal(comps.description, before);
-  await user("correctFact", { fact_id: factOf(second).id, statement: "Diane will send comps for a $475,000 list price by Tuesday, December 29." });
+  await user("correctFact", { fact_id, statement: "Diane will send comps for a $475,000 list price by Tuesday, December 29." });
   assert.match(comps.description, /^Corrected by Diane: Diane will send comps for a \$475,000/);
-  await user("correctFact", { fact_id: factOf(second).id, undo: true });
+  await user("correctFact", { fact_id, undo: true });
   assert.equal(comps.description, before);
-  // The VA's new day is in the line as well.
-  await va("setVerdict", { ...{ fact_id: factOf(second).id, day_only: true }, follow_up_date: "2026-12-31" });
-  assert.match(comps.description, /^After "Connie called": .* by Tuesday, December 29\. Due Thursday, December 31\.\n\n[^]*Deliver by Thursday, December 31\.$/);
+  // The VA's new day is the newest news.
+  await va("setVerdict", { fact_id, day_only: true, follow_up_date: "2026-12-31" });
+  assert.equal(comps.description, `Patrick set the day to Thursday, December 31.\n\n${words}`);
+});
+
+test("a ticket nobody edited takes the VA's wording at submit, an edited one is left alone", async () => {
+  // Q6: the User rewrote her request before the VA submitted the conversation.
+  const first = await add(user, "First meeting", "text_upload", [COMPS, CLEANERS]);
+  const [comps, cleaners] = tables.tasks;
+  await user("updateTask", { task_id: comps.id, title: "Pull comps, Fremont only", description: "Fremont first, then Ballard." });
+  const reworded = { title: "Two cleaners with prices", description: "One for Monday.", category: "Other" };
+  await va("setVerdict", { fact_id: factOf(first).id, verdict: "edited", statement: "Diane will send comps.", suggested_task: { title: "Comps", description: "Three sales.", category: "Pricing" } });
+  await va("setVerdict", { fact_id: factOf(first, 1).id, verdict: "approved", suggested_task: reworded });
+  await va("submitEvent", { event_id: first, checks: CHECKS });
+  assert.deepEqual([comps.title, comps.description, comps.category], ["Pull comps, Fremont only", "Fremont first, then Ballard.", "Research"]);
+  assert.deepEqual([cleaners.title, cleaners.description], [reworded.title, reworded.description]);
+  // Reopened and submitted again, what the submit wrote still counts as nobody's edit.
+  await va("reopenEvent", { event_id: first });
+  await va("setVerdict", { fact_id: factOf(first, 1).id, verdict: "approved", suggested_task: { ...reworded, title: "Three cleaners" } });
+  await va("submitEvent", { event_id: first, checks: CHECKS });
+  assert.deepEqual([comps.title, cleaners.title], ["Pull comps, Fremont only", "Three cleaners"]);
+});
+
+test("January promised in December is stored in January", async () => {
+  // Q1 and Q5: the model wrote the year of the conversation.
+  const event = await add(user, "Helen called", "text_upload", [{ ...COMPS, statement: "Helen promised the comps by Saturday, January 2.", follow_up_date: "2026-01-02" }]);
+  assert.equal(factOf(event).follow_up_date, "2027-01-02");
+  assert.equal((await va("vaTasks", { agent_id: USER.id }) as unknown as Row[])[0].promised, "2027-01-02");
+});
+
+test("another person's deadline in a new promise is nobody's day", async () => {
+  // A5: the old day stays, because the new sentence only names when Connie closes.
+  const { second, comps } = await connie({ statement: "Diane will send comps so Connie can close by January 29.", follow_up_date: null });
+  assert.equal(factOf(second).follow_up_date, "2026-12-28");
+  assert.equal(comps.description, `After "Connie called": Diane will send comps so Connie can close by January 29.\n\n${COMPS.suggested_task.description}`);
 });

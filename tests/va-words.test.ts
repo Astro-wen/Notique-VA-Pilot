@@ -1,6 +1,6 @@
 import test from "node:test";
 import assert from "node:assert/strict";
-import { notesIn, openGaps, promisedIn, proofOf, titleFrom } from "@/components/va/words";
+import { notesIn, openGaps, proofOf, titleFrom } from "@/components/va/words";
 
 const PRUITT =
   "Linda called me last night after dinner. She has a new client, Joan Pruitt, who wants a condo in Edmonds, two bedrooms and no stairs, up to $520,000. Joan can go out on Saturday, January 2. Linda wants me to make a list of four condos and send it to her by Monday. She also asked me to find out if the Harbor Pointe building allows small dogs.";
@@ -11,19 +11,22 @@ test("a long quote is cut to the sentence that carries the note", () => {
   assert.match(proofOf(PRUITT, "Four Edmonds condo options to be sent to Linda by Monday, December 28.") ?? "", /list of four condos/);
 });
 
+test("a sentence that only shares the client or the street with the note is left out", () => {
+  const desmond = "Morgan told Desmond she will send him a net sheet by tonight. She asked me to pull the tax record for the house, today if I can. She will also book a cleaner for the January 12 open house. Desmond wants to know if the HOA allows a sign in the front yard.";
+  assert.equal(proofOf(desmond, "Morgan will send Desmond a net sheet by tonight, Thursday, December 24."), "Morgan told Desmond she will send him a net sheet by tonight. ...");
+  assert.equal(proofOf(desmond, "Does the HOA allow a sign in the front yard of 1188 Lowell Blvd? Desmond asked."), "... Desmond wants to know if the HOA allows a sign in the front yard.");
+  const astrid = "Astrid called back about the listing. They now want to list 318 Yarrow St at $479,000, not $489,000. They do not need the house cleaners any more, her sister will do the cleaning.";
+  assert.equal(proofOf(astrid, "Astrid's sister will do the cleaning at 318 Yarrow St, so the Novaks no longer need house cleaners."), "... They do not need the house cleaners any more, her sister will do the cleaning.");
+});
+
+test("a second sentence comes along when the first leaves out much of the note", () => {
+  const lot = "We walked the lot first thing. The furnace is from 1998 and has to be replaced. Nobody had the keys to the shed. The windows on the north side leak when it rains.";
+  assert.equal(proofOf(lot, "The furnace has to be replaced and the north windows leak when it rains hard."), "... The furnace is from 1998 and has to be replaced. ... The windows on the north side leak when it rains.");
+});
+
 test("a short quote stands whole, and so does one that shares nothing with the note", () => {
   assert.equal(proofOf("Send it Monday. Thanks. Bye.", "Send it Monday."), null);
   assert.equal(proofOf(PRUITT, "Xylophone."), null);
-});
-
-test("the day a promise names in full", () => {
-  assert.equal(promisedIn("Morgan will send Priya four homes by tomorrow, Thursday, December 24, at 5 PM.", "2026-12-23"), "2026-12-24");
-  assert.equal(promisedIn("Morgan will show Priya homes on Saturday, January 2.", "2026-12-23"), "2027-01-02");
-  assert.equal(promisedIn("Morgan will send it before Dec 30th.", "2026-12-23"), "2026-12-30");
-  assert.equal(promisedIn("Carol will book a photographer for the January 12 shoot.", "2026-12-24"), null);
-  assert.equal(promisedIn("Carol will confirm the closing moved to February 3.", "2026-12-24"), null);
-  assert.equal(promisedIn("Morgan will send Ruth a pricing summary by Friday.", "2026-12-24"), null);
-  assert.equal(promisedIn("Send comps by December 28 and the quote by January 4.", "2026-12-24"), null);
 });
 
 test("a ticket title from a note", () => {

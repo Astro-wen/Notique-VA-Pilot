@@ -12,7 +12,7 @@ import { AnswerRow, useAnswered } from "../InPlace";
 import { Badge, Button, Card, Empty, ErrorNote, Field, Fold, IconButton, Input, Modal, PageHeader, SectionTitle, Select, Spinner, Tabs, composing, cx, useLoad, useToast, type Tone } from "../ui";
 import type { VaNav } from "./Console";
 import { NewTicketDialog, Ticket } from "./Ticket";
-import { CopyButton, byDue, rowH, ticketDue } from "./ticketBits";
+import { CopyButton, afterPromise, byDue, rowH, ticketDue } from "./ticketBits";
 import { Watches } from "./Watches";
 
 /** Where a conversation stands. */
@@ -217,6 +217,8 @@ function ShareDialog({ open, onClose, projectId, link, userFirst, tz, onChanged 
 export function TicketRow({ task, active, onClick, tz, userFirst, showProject, plain }: { task: Task; active?: boolean; onClick: () => void; tz: string; userFirst: string; showProject?: boolean; plain?: boolean }) {
   const due = ticketDue(task, tz, userFirst);
   const tone = due.tone === "bad" ? "font-medium text-bad" : due.tone === "warn" ? "font-medium text-warn" : "text-ink-3";
+  // The ETA is later than the day the User gave. That day is said as well.
+  const early = afterPromise(task, tz);
   // `plain` is for a row under a heading that already says where it stands ("New, no ETA yet").
   return (
     <button onClick={onClick} aria-current={active ? "true" : undefined} className={cx("btn flex w-full items-start gap-2.5 px-3 py-2.5 text-left", active ? "bg-accent-soft" : "hover:bg-[#fafafa]")}>
@@ -232,9 +234,15 @@ export function TicketRow({ task, active, onClick, tz, userFirst, showProject, p
             </span>
           )}
         </span>
+        {early ? <span className={cx("block text-xs font-medium tabular-nums text-warn", showProject && "sm:hidden")}>{early}</span> : null}
         {task.maybe_dropped ? <span className="block text-xs text-warn">{MAYBE_DROPPED}</span> : null}
       </span>
-      {showProject && !plain ? <span className={cx("mt-0.5 hidden shrink-0 text-[13px] tabular-nums sm:block", tone)}>{due.text}</span> : null}
+      {showProject && (!plain || early) ? (
+        <span className="mt-0.5 hidden shrink-0 text-right tabular-nums sm:block">
+          {plain ? null : <span className={cx("block text-[13px]", tone)}>{due.text}</span>}
+          {early ? <span className="block text-xs font-medium text-warn">{early}</span> : null}
+        </span>
+      ) : null}
     </button>
   );
 }
@@ -253,6 +261,12 @@ export function ProjectView({ nav, projectId, tab, taskId }: { nav: VaNav; proje
   const [resolving, setResolving] = useState<string | null>(null);
   const [stuck, setStuck] = useState<{ id: string; message: string } | null>(null);
   const unsure = useAnswered(data?.needsInput ?? []);
+  // Opened from an address that names nobody, or the wrong User. Only when a client is loaded, so a choice in the header stands.
+  const owner = data?.agent.id;
+  useEffect(() => {
+    if (owner) nav.serve(owner);
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [owner]);
   const working = (data?.events ?? []).some((e) => e.status === "processing" || e.status === "extracting");
   useEffect(() => {
     if (!working) return;
@@ -559,6 +573,8 @@ export function ProjectView({ nav, projectId, tab, taskId }: { nav: VaNav; proje
         open={dialog === "ticket"}
         onClose={() => setDialog(null)}
         projectId={projectId}
+        agentId={nav.agent.id}
+        tz={tz}
         userName={nav.agent.name}
         onCreated={(t) => {
           reload(true);
