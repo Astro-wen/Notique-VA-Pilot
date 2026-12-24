@@ -443,11 +443,20 @@ function apart(a: string, b: string): number {
 const quoted = (text: string) => text.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
 const splice = (text: string, start: number, length: number, by: string) => text.slice(0, start) + by + text.slice(start + length);
 
+interface CorrectedNote {
+  statement: string;
+  before: string;
+  /** The due day now, and the one it had. Left out when that is not known. */
+  day?: string | null;
+  day_before?: string | null;
+}
+
 /**
- * One sentence of the summary after a note changed from `before` to `after`. Null when it says what the note no
+ * One sentence of the summary after a note was corrected. Null when it says what the note no
  * longer does and cannot be put right by changing the old figure or word into the new one.
  */
-function sentenceAfter(sentence: string, before: string, after: string, others: string[], said: string): string | null {
+function sentenceAfter(sentence: string, note: CorrectedNote, others: string[], said: string): string | null {
+  const { before, statement: after } = note;
   // "$479,000, not $489,000" no longer says the second one.
   const denied = (p: Piece) => /\b(?:not|instead\s+of|rather\s+than)\s+$/i.test(after.slice(0, p.start));
   const [old, now] = [pieces(before, said), pieces(after, said).filter((p) => !denied(p))];
@@ -455,6 +464,12 @@ function sentenceAfter(sentence: string, before: string, after: string, others: 
   const come = now.filter((p) => !old.some((n) => n.kind === p.kind && n.key === p.key));
   const near = shared(solid(sentence), solid(before));
   let text = sentence;
+  // The day of a note can change without a word in it, when the note never named it.
+  if (note.day_before && note.day !== note.day_before && !old.some((p) => p.key === note.day_before) && near >= 2) {
+    const here = namedDays(text, { said, due: note.day_before }).filter((n) => n.day === note.day_before);
+    if (here.length && (!note.day || here.length > 1)) return null;
+    if (here.length) text = rewritten(text, here[0], note.day as string);
+  }
   for (const p of gone) {
     const group = (list: Piece[]) => list.filter((x) => x.kind === p.kind && (p.kind !== "count" || x.key.split(" ")[1] === p.key.split(" ")[1]));
     const [was, is] = [group(gone), group(come)];
@@ -548,13 +563,13 @@ function whole(kept: (string | null)[]): string {
  * and that was said where the corrected note comes from. What is left reads as a whole, or it is empty. `said` is the
  * day of the conversation.
  */
-export function summaryAfterCorrection(summary: string, notes: { statement: string; corrected: boolean; quotes: string; before?: string | null }[], said = "2026-01-01"): string {
-  const corrected = notes.filter((n) => n.corrected && n.before && n.before !== n.statement);
+export function summaryAfterCorrection(summary: string, notes: { statement: string; corrected: boolean; quotes: string; before?: string | null; day?: string | null; day_before?: string | null }[], said = "2026-01-01"): string {
+  const corrected = notes.filter((n) => n.corrected && n.before);
   const all = sentences(summary);
   let kept: (string | null)[] = all;
   for (const n of corrected) {
     const others = notes.filter((o) => o !== n).map((o) => o.statement);
-    kept = kept.map((s) => (s === null ? null : sentenceAfter(s, n.before as string, n.statement, others, said)));
+    kept = kept.map((s) => (s === null ? null : sentenceAfter(s, { ...n, before: n.before as string }, others, said)));
   }
   const untrue = untrueFigures(summary, notes.map((n) => ({ ...n, corrected: n.corrected && !n.before })));
   if (untrue.size) kept = kept.map((s, i) => (s === null || figuresOf(all[i]).some((f) => untrue.has(f)) ? null : s));

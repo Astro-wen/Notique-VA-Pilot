@@ -20,9 +20,13 @@ export interface Correction {
 }
 
 /** The summary as it still holds. It was written before the User put a note right, and stays so until the assistant has checked it. */
-export function summaryOf(event: EventRow, notes: Fact[]): string {
+export function summaryOf(event: EventRow, notes: Fact[], tz: string): string {
   if (!event.summary || event.status === "submitted") return event.summary ?? "";
-  return summaryAfterCorrection(event.summary, notes.map((f) => ({ statement: f.statement, corrected: !!f.confirmed_by_user, quotes: f.evidence.map((e) => e.quote).join(" ") })));
+  return summaryAfterCorrection(
+    event.summary,
+    notes.map((f) => ({ statement: f.statement, corrected: !!f.confirmed_by_user, before: f.corrected_from, day: f.follow_up_date, day_before: f.corrected_from_day, quotes: f.evidence.map((e) => e.quote).join(" ") })),
+    toLocalInput(event.occurred_at, tz).slice(0, 10),
+  );
 }
 
 /**
@@ -84,7 +88,7 @@ export function Latest({
     stays,
   );
   const shown = all || rows.length <= SHOW + 2 ? rows : rows.slice(0, SHOW);
-  const summary = summaryOf(event, facts.filter((f) => f.event_id === event.id));
+  const summary = summaryOf(event, facts.filter((f) => f.event_id === event.id), tz);
   // The day the conversation took place, which "Friday" in a note is counted from.
   const said = toLocalInput(event.occurred_at, tz).slice(0, 10);
   // The day she types on, which "tomorrow" is counted from.

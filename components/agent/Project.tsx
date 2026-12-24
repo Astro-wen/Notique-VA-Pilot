@@ -555,7 +555,7 @@ export function AgentProject({ projectId, preview, onBack, openRequest, onReques
                 {events.map((e) => {
                   const facts = [...data.facts, ...(data.historyFacts ?? [])].filter((f) => f.event_id === e.id);
                   const open = openEvent === e.id;
-                  const summary = summaryOf(e, facts);
+                  const summary = summaryOf(e, facts, tz);
                   return (
                     <Card key={e.id} className="p-3.5">
                       <div className="flex items-start justify-between gap-2">

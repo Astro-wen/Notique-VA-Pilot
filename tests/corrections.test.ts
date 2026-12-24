@@ -98,3 +98,8 @@ test("a sentence that cannot be put right goes, and nothing starts in mid air", 
  assert.equal(after("They list at $489,000, down to $479,000 later. All good.", "They list at $489,000.", "They list at $479,000."), "All good.");
  assert.equal(after("Dana wants a pool.", "Dana wants a pool.", "Dana wants a pool and a shed."), "Dana wants a pool.");
 });
+test("a day that changed without a word in the note changes in the summary too", () => {
+ const note = { statement: "Morgan will send the comps to Mavis.", before: "Morgan will send the comps to Mavis.", corrected: true, quotes: "", day_before: F };
+ assert.equal(sum("Morgan will send comps to Mavis by Friday, December 25.", [{ ...note, day: "2026-12-30" }], S), "Morgan will send comps to Mavis by Wednesday, December 30.");
+ assert.equal(sum("Morgan will send comps to Mavis by Friday, December 25.", [{ ...note, day: null }], S), "");
+});
