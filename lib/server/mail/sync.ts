@@ -89,11 +89,25 @@ interface Check {
   failedReads: number;
 }
 
+interface CardRow {
+  id: string;
+  client_name: string;
+}
+
+interface ContactRow {
+  project_id: string;
+  value: string;
+  person: string | null;
+}
+
 /** What one pass knows. */
 interface Run {
   check: Check;
   mailbox: MailboxRow;
   user: UserRow;
+  /** The open cards as they were when the pass began. */
+  cards: CardRow[];
+  /** Built from the cards and their addresses. Both are made again before every filing, from the addresses as they are then. */
   index: CardIndex;
   book: LabelBook;
   client: McpClient;
@@ -105,6 +119,8 @@ interface Candidate {
   projectId: string;
   messageId: string;
   sentAt: Date;
+  /** The message as its headers gave it. It holds no subject and no text. */
+  header: MailMessage;
 }
 
 /** The new messages of one thread for one card, with their text. */
@@ -263,16 +279,17 @@ export async function syncMailbox(
       // The mailbox was disconnected. There is nothing more to do.
       if (pass.stopped) break;
       if (passes < MAIL.MAX_PASSES && Date.now() < check.deadlineAt - MAIL.MIN_PASS_MS) {
+        // Mail that was left because its address changed cards is filed by one more pass, on the card that holds it now.
         // A sender added before this update lands makes it miss, and the check looks once more.
         // A sender added after it finds the lock free and starts a check of its own.
-        if (await giveBack(check, pass.token)) {
+        if (!pass.changed && (await giveBack(check, pass.token))) {
           released = true;
           break;
         }
         continue;
       }
-      // No time or no pass left. A sender added meanwhile waits for the next check, and the card says so.
-      if (await tokenMoved(agentId, pass.token)) check.complete = false;
+      // No time or no pass left. What changed meanwhile waits for the next check, and the card says so.
+      if (pass.changed || (await tokenMoved(agentId, pass.token))) check.complete = false;
       break;
     }
   } catch (err) {
@@ -561,6 +578,20 @@ async function fileBatch(kit: ServerKit, run: Run, batch: Batch, earlier: MailMe
   return failed ? "failed" : "read";
 }
 
+/** The addresses on a user's cards, oldest first, so the first card that held an address keeps it. */
+async function emailContacts(agentId: string): Promise<ContactRow[]> {
+  const res = await db().from("client_contacts").select("project_id,value,person").eq("agent_id", agentId).eq("kind", "email").order("created_at");
+  if (res.error) throw new StepError("read the contacts", res.error);
+  return (res.data ?? []) as ContactRow[];
+}
+
+/** The cards ready for matching, and the names their addresses are shown under. */
+function cardBook(cards: CardRow[], contacts: ContactRow[], mailbox: MailboxRow, user: UserRow): { index: CardIndex; book: LabelBook } {
+  // The user's own addresses never match a card, or the whole mailbox would.
+  const index = buildCardIndex(cards, contacts, [mailbox.address, normalizeEmail(user.email)]);
+  return { index, book: buildLabelBook(index, user.name, mailbox.address) };
+}
+
 /** Reads the headers of threads, never their text. cut is true when the deadline ended the reading. */
 async function readHeaders(client: McpClient, ids: string[], check: Check): Promise<{ threads: { id: string; messages: MailMessage[] }[]; cut: boolean }> {
   const threads: { id: string; messages: MailMessage[] }[] = [];
@@ -587,9 +618,13 @@ function groupCandidates(candidates: Candidate[]): Candidate[][] {
   return groups.sort((a, b) => oldestFirst(a[0], b[0]));
 }
 
-/** Files the groups in order. True when the mailbox was disconnected meanwhile. */
-async function fileGroups(kit: ServerKit, run: Run, groups: Candidate[][]): Promise<boolean> {
+/**
+ * Files the groups in order. off is true when the mailbox was disconnected meanwhile. changed is true when mail
+ * was left unfiled because its address is no longer on the card the pass had matched it to.
+ */
+async function fileGroups(kit: ServerKit, run: Run, groups: Candidate[][]): Promise<{ off: boolean; changed: boolean }> {
   const { check } = run;
+  let changed = false;
   // The text of a thread, kept only while one of its groups is still waiting.
   const texts = new Map<string, MailMessage[] | null>();
   const waiting = new Map<string, number>();
@@ -600,7 +635,7 @@ async function fileGroups(kit: ServerKit, run: Run, groups: Candidate[][]): Prom
     // What does not fit stays unclaimed, not half filed, and is found again by the next check.
     if (Date.now() > check.deadlineAt || check.conversations >= MAIL.MAX_CONVERSATIONS_PER_CHECK) {
       check.complete = false;
-      return false;
+      return { off: false, changed };
     }
     if (check.failedReads >= 2) {
       check.complete = false;
@@ -610,7 +645,22 @@ async function fileGroups(kit: ServerKit, run: Run, groups: Candidate[][]): Prom
     if (now.error) throw new StepError("read the mailbox", now.error);
     if ((now.data as { status: string } | null)?.status !== "on") {
       check.complete = false;
-      return true;
+      return { off: true, changed };
+    }
+    const left = (waiting.get(threadId) ?? 1) - 1;
+    waiting.set(threadId, left);
+
+    // A paid read takes a while, and a person may take an address off a card or move it to another one meanwhile.
+    // So the addresses are read again next to every filing, and mail is only ever filed on the card that holds its address now.
+    const fresh = cardBook(run.cards, await emailContacts(check.agentId), run.mailbox, run.user);
+    run.index = fresh.index;
+    run.book = fresh.book;
+    const still = group.filter((candidate) => matchByAddress(candidate.header, run.index) === projectId);
+    // What no longer belongs here stays unclaimed. The check looks once more and files it where it belongs now.
+    if (still.length < group.length) changed = true;
+    if (still.length === 0) {
+      if (left === 0) texts.delete(threadId);
+      continue;
     }
 
     // The first and only time message text is downloaded, and only for a thread that has something to file.
@@ -620,15 +670,13 @@ async function fileGroups(kit: ServerKit, run: Run, groups: Candidate[][]): Prom
       full = read ? read.filter(usable) : null;
       texts.set(threadId, full);
     }
-    const left = (waiting.get(threadId) ?? 1) - 1;
-    waiting.set(threadId, left);
     if (left === 0) texts.delete(threadId);
     if (!full) {
       check.complete = false;
       continue;
     }
 
-    const wanted = new Set(group.map((candidate) => candidate.messageId));
+    const wanted = new Set(still.map((candidate) => candidate.messageId));
     // Matched again on the full read, so a message is filed on what the mail server says now.
     const messages = full.filter((message) => wanted.has(message.id) && matchByAddress(message, run.index) === projectId);
     if (messages.length === 0) continue;
@@ -639,11 +687,14 @@ async function fileGroups(kit: ServerKit, run: Run, groups: Candidate[][]): Prom
     if (outcome === "failed") check.failedReads += 1;
     else if (outcome === "read") check.failedReads = 0;
   }
-  return false;
+  return { off: false, changed };
 }
 
-/** One pass of a check. stopped is true when the mailbox is off or gone. token is what recheck_token held when the pass began. */
-async function runPass(kit: ServerKit, check: Check): Promise<{ stopped: boolean; token: string | null }> {
+/**
+ * One pass of a check. stopped is true when the mailbox is off or gone. token is what recheck_token held when the
+ * pass began. changed is true when an address left its card while the pass was filing, and mail was left for another pass.
+ */
+async function runPass(kit: ServerKit, check: Check): Promise<{ stopped: boolean; token: string | null; changed: boolean }> {
   const passStart = new Date();
   const agentId = check.agentId;
 
@@ -651,7 +702,7 @@ async function runPass(kit: ServerKit, check: Check): Promise<{ stopped: boolean
   const box = await db().from("mailboxes").select("agent_id,provider,address,status,connected_at,recheck_token").eq("agent_id", agentId).maybeSingle();
   if (box.error) throw new StepError("read the mailbox", box.error);
   const mailbox = box.data as MailboxRow | null;
-  if (!mailbox || mailbox.status !== "on") return { stopped: true, token: null };
+  if (!mailbox || mailbox.status !== "on") return { stopped: true, token: null, changed: false };
   const token = mailbox.recheck_token ?? null;
 
   const person = await db().from("profiles").select("id,name,email,timezone").eq("id", agentId).maybeSingle();
@@ -660,26 +711,17 @@ async function runPass(kit: ServerKit, check: Check): Promise<{ stopped: boolean
 
   await tidyClaims(agentId, passStart);
 
-  const [cards, contacts] = await Promise.all([
-    db().from("projects").select("id,client_name").eq("agent_id", agentId).is("archived_at", null),
-    db().from("client_contacts").select("project_id,value,person").eq("agent_id", agentId).eq("kind", "email").order("created_at"),
-  ]);
-  if (cards.error) throw new StepError("read the cards", cards.error);
-  if (contacts.error) throw new StepError("read the contacts", contacts.error);
-  const index = buildCardIndex(
-    (cards.data ?? []) as { id: string; client_name: string }[],
-    (contacts.data ?? []) as { project_id: string; value: string; person: string | null }[],
-    // The user's own addresses never match a card, or the whole mailbox would.
-    [mailbox.address, normalizeEmail(user.email)],
-  );
-  const book = buildLabelBook(index, user.name, mailbox.address);
+  const [open, contacts] = await Promise.all([db().from("projects").select("id,client_name").eq("agent_id", agentId).is("archived_at", null), emailContacts(agentId)]);
+  if (open.error) throw new StepError("read the cards", open.error);
+  const cards = (open.data ?? []) as CardRow[];
+  const { index, book } = cardBook(cards, contacts, mailbox, user);
 
   await tidySenders(check, index);
   const dismissed = await dismissedKeys(agentId);
 
   // A fresh sign in for every pass. Nothing about it is stored.
   const client = createMcpClient(mailEndpoint(mailbox, user));
-  const run: Run = { check, mailbox, user, index, book, client };
+  const run: Run = { check, mailbox, user, cards, index, book, client };
   const after = windowStart(mailbox.connected_at, passStart);
 
   // False once a search was cut, a cap was reached or the deadline passed: the waiting list is then left as it is.
@@ -744,7 +786,7 @@ async function runPass(kit: ServerKit, check: Check): Promise<{ stopped: boolean
       // A row in any state means the message was dealt with, or is being dealt with right now.
       if (known.has(message.id)) continue;
       const projectId = matchByAddress(message, index);
-      if (projectId) candidates.push({ threadId: thread.id, projectId, messageId: message.id, sentAt: message.sentAt });
+      if (projectId) candidates.push({ threadId: thread.id, projectId, messageId: message.id, sentAt: message.sentAt, header: message });
       else count(message);
     }
   }
@@ -756,8 +798,8 @@ async function runPass(kit: ServerKit, check: Check): Promise<{ stopped: boolean
   }
   await writeTally(check, tally, fullLook);
 
-  const off = await fileGroups(kit, run, groupCandidates(candidates));
-  return { stopped: off, token };
+  const filing = await fileGroups(kit, run, groupCandidates(candidates));
+  return { stopped: filing.off, token, changed: filing.changed };
 }
 
 /** Daily job: every connected mailbox, least recently checked first, each inside its own slice of the time left. */
