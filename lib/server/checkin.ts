@@ -120,24 +120,37 @@ export function askAboutNote(client: string, note: string, question = false, use
   if (put.endsWith("?") || (question && ASKS.test(put))) {
     // "88 Juniper Ct.?" keeps the stop that belongs to it.
     const asked = put.replace(put.endsWith("?") ? /[?\s]+$/ : /[.\s]+$/, "");
-    return `A question about ${who}: ${ASKS.test(asked) ? asked[0].toLowerCase() + asked.slice(1) : asked}?`;
+    return `A question about ${who}: ${ASKS.test(asked) ? asked[0].toLowerCase() + asked.slice(1) : asked}${put.includes("?") && !put.endsWith("?") ? "." : "?"}`;
   }
   if (question) return `Still open about ${who}: ${/[.!]$/.test(put) ? put : `${put}.`}`;
   const said = text.replace(/"/g, "'");
   return `I noted this about ${who}: "${/[.!?]$/.test(said) ? said : `${said}.`}" Is that still right?`;
 }
 
-/** Asks whether finished work was of use. It names the file and never the title of the task, which is an order. */
-export function askAboutWork(client: string, files: CheckinTask["files"]): string {
+/** How a task starts that is named by what comes out of it: "Draft the prep text" is the prep text. */
+const ORDER_TO = /^(?:draft|write|prepare|pull|find|make|create|build|list|get|compile|put together)\s+(?:(?:the|a|an)\s+)?(?=\S)/i;
+
+/**
+ * Asks whether finished work was of use. It names the file and never the title of the task, which is an order. A file
+ * that was saved under that title is called by what it is, or by nothing.
+ */
+export function askAboutWork(client: string, files: CheckinTask["files"], title = ""): string {
   const who = shortName(client) || "your client";
   const names = (files ?? [])
     .filter((f) => f.kind === "deliverable" && f.status === "delivered")
     .sort((a, b) => b.created_at.localeCompare(a.created_at))
     .map((f) => f.name.replace(/\.[a-z0-9]{2,5}$/i, "").replace(/"/g, "'").trim())
-    .filter(Boolean);
-  if (names.length === 0) return `The work I sent you for ${who} is in Notique. Did it work for you?`;
-  if (names.length === 1) return `"${names[0]}" for ${who} is ready in Notique. Did it work for you?`;
-  return `"${names[0]}" and ${names.length === 2 ? "one more file" : `${names.length - 1} more files`} for ${who} are ready in Notique. Did they work for you?`;
+    .filter(Boolean)
+    .map((name) => {
+      const rest = name.replace(ORDER_TO, "");
+      if (rest !== name) return rest[0].toUpperCase() + rest.slice(1);
+      return name.toLowerCase() === title.trim().replace(/"/g, "'").toLowerCase() ? "" : name;
+    });
+  // A name that has the client in it is not told them twice.
+  const forWho = names[0]?.split(/[^\p{L}\p{N}]+/u).includes(who) ? "" : ` for ${who}`;
+  if (!names[0]) return `The work I sent you for ${who} is in Notique. Did it work for you?`;
+  if (names.length === 1) return `"${names[0]}"${forWho} is ready in Notique. Did it work for you?`;
+  return `"${names[0]}" and ${names.length === 2 ? "one more file" : `${names.length - 1} more files`}${forWho} are ready in Notique. Did they work for you?`;
 }
 
 /** Writes on each item when a check-in last asked about it. The check-ins come newest first. "Today" is the User's day. */
@@ -162,7 +175,7 @@ export function checkinItems(rows: CheckinRows, userId: string, now: Date, tz: s
     const base = { id: t.id, project_id: t.project_id, project_name: client.get(t.project_id) ?? "", title: t.title, task_id: t.id, task_number: t.number };
     if (t.status === "waiting") items.push({ ...base, kind: "waiting", days: daysSince(t.assigned_at ?? t.created_at) });
     else if (t.status === "suggested") items.push({ ...base, kind: "suggested", days: daysSince(t.created_at) });
-    else if (t.status === "delivered" && !t.agent_feedback && daysSince(t.delivered_at) <= UNREVIEWED_DAYS) items.push({ ...base, kind: "unreviewed", ask: askAboutWork(base.project_name, t.files), days: daysSince(t.delivered_at) });
+    else if (t.status === "delivered" && !t.agent_feedback && daysSince(t.delivered_at) <= UNREVIEWED_DAYS) items.push({ ...base, kind: "unreviewed", ask: askAboutWork(base.project_name, t.files, t.title), days: daysSince(t.delivered_at) });
   }
   for (const n of rows.notes) {
     if (n.agent_id !== userId) continue;

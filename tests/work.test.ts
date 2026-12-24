@@ -184,6 +184,7 @@ test("N3, I2: the User is addressed as you where that is certain, else the note 
   assert.equal(gil("When does Diane Cole want the keys, and has Diane signed?"), "A question about Gil: when do you want the keys, and have you signed?");
   assert.equal(gil("Is Diane free on Monday?"), "A question about Gil: are you free on Monday?");
   for (const verb of ["would", "should", "can", "could", "did"]) assert.equal(gil(`What ${verb} Diane send?`), `A question about Gil: what ${verb} you send?`);
+  assert.equal(gil("Does the piano stay? The stager wants it out."), "A question about Gil: does the piano stay? The stager wants it out.");
   assert.equal(gil("Is the roof new?"), "A question about Gil: is the roof new?");
   // Where her name still stands, or a "she" would be left without it, the words are quoted.
   assert.equal(gil("What list price will Diane recommend when she calls Gil on Monday, December 28?"), 'An open question about Gil: "What list price will Diane recommend when she calls Gil on Monday, December 28?" Do you know yet?');
@@ -202,6 +203,10 @@ test("I2: finished work is named by its file, never by the title of its task", (
   const file = (name: string, over: object = {}) => ({ name, kind: "deliverable", status: "delivered", created_at: "2026-12-24T00:00:00Z", ...over });
   assert.equal(askAboutWork("Bettina Rowe (ivy)", [file("Pre-photo prep checklist.txt"), file("notes.pdf", { kind: "attachment" }), file("Old.txt", { status: "draft" })]), '"Pre-photo prep checklist" for Bettina is ready in Notique. Did it work for you?');
   assert.equal(askAboutWork("Bettina Rowe", [file("One.pdf"), file("Two.pdf", { created_at: "2026-12-24T01:00:00Z" })]), '"Two" and one more file for Bettina are ready in Notique. Did they work for you?');
+  // Files that were saved under the title of their task.
+  assert.equal(askAboutWork("Bettina Rowe (ivy)", [file("Draft the pre-photo prep checklist text for Bettina.txt")], "Draft the pre-photo prep checklist text for Bettina"), '"Pre-photo prep checklist text for Bettina" is ready in Notique. Did it work for you?');
+  assert.equal(askAboutWork("Pat Moss", [file("List three storage units near Lakewood.txt")]), '"Three storage units near Lakewood" for Pat is ready in Notique. Did it work for you?');
+  assert.equal(askAboutWork("Caleb Ortiz", [file("Ask the listing agent for the video.txt")], "Ask the listing agent for the video"), "The work I sent you for Caleb is in Notique. Did it work for you?");
   assert.equal(askAboutWork("Bettina Rowe", null), "The work I sent you for Bettina is in Notique. Did it work for you?");
   assert.equal(withoutGreeting("Hi Morgan, do you want the 30 year rate?", "Morgan Bailey"), "Do you want the 30 year rate?");
   assert.equal(withoutGreeting("Morgan's rate?", "Morgan Bailey"), "Morgan's rate?");
