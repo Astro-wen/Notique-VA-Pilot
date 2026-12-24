@@ -349,3 +349,31 @@ test("the newest of the two counts: a day set on the ticket, or a new day of its
   await user("updateTask", { task_id: comps.id, needed_by: DAY });
   assert.deepEqual(await lists(comps.id), all(DAY, false));
 });
+
+/* ---------- What changed since ---------- */
+
+test("a ticket says what changed for the client since it was opened, and its words stay", async () => {
+  const PRICE = { section: "budget", statement: "The list price is $489,000." };
+  const first = await add(user, "First meeting", "text_upload", [PRICE, CLEANERS]);
+  const [ticket] = tables.tasks;
+  const changes = async (who: typeof user) => (await who("getTask", { task_id: ticket.id })).task.changed_since.map((c: Row) => [c.statement, c.before]);
+  assert.deepEqual(await changes(user), []);
+  await user("correctFact", { fact_id: factOf(first).id, statement: "The list price is $479,000." });
+  await add(user, "Connie called", "text_upload", [{ section: "properties", tag: "Ruled out", subject: "55 Alder", statement: "Connie ruled out 55 Alder." }]);
+  for (const who of [user, va]) assert.deepEqual(await changes(who), [["Connie ruled out 55 Alder.", null], ["The list price is $479,000.", "The list price is $489,000."]]);
+  assert.equal(ticket.description, CLEANERS.suggested_task.description);
+});
+
+/* ---------- Still needed ---------- */
+
+test("the User says that she still needs it, once, and every list drops the doubt", async () => {
+  const { cleaners } = await connie();
+  assert.equal(cleaners.status, "received");
+  await assert.rejects(va("keepTask", { task_id: cleaners.id }), { status: 403 });
+  assert.equal((await user("keepTask", { task_id: cleaners.id })).maybe_dropped, null);
+  await user("keepTask", { task_id: cleaners.id });
+  assert.deepEqual(threadOf(cleaners).slice(-2), ['"Connie called" may have changed this. Check it first.', "Diane still needs this."]);
+  assert.equal((await va("vaTasks", { agent_id: USER.id }) as unknown as Row[]).find((t) => t.id === cleaners.id)?.maybe_dropped, null);
+  await user("cancelTask", { task_id: cleaners.id });
+  await assert.rejects(user("keepTask", { task_id: cleaners.id }), { status: 409 });
+});
