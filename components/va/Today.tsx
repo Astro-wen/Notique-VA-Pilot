@@ -1,9 +1,8 @@
 "use client";
-import { useCallback, useEffect, useRef, useState } from "react";
+import { useCallback, useEffect, useLayoutEffect, useRef, useState } from "react";
 import { Check } from "lucide-react";
 import { rpc } from "@/lib/client/api";
 import type { AgentSummary, WorkGroupKey, WorkItem, Worklist } from "@/lib/types";
-import { Coach, TOURS } from "../Coach";
 import { Card, Empty, ErrorNote, Fold, Spinner, cx, useDelayedBusy } from "../ui";
 
 const HEADING: Record<WorkGroupKey, string> = {
@@ -11,7 +10,7 @@ const HEADING: Record<WorkGroupKey, string> = {
   conversations: "Conversations to verify",
   dates: "Coming up",
   quiet: "Gone quiet",
-  senders: "Senders that need a client",
+  senders: "Who are these senders?",
 };
 
 /** Rows of a group shown before "Show more". */
@@ -22,8 +21,8 @@ type Row = { item: WorkItem; gone?: boolean; fresh?: boolean };
 type Shown = { key: WorkGroupKey; rows: Row[]; total: number; fresh?: boolean }[];
 
 // The last list this person saw, and the groups they had opened in full. Coming back to Today shows it at once,
-// as they left it, and whatever was handled since is seen leaving.
-let kept: { who: string; list: Worklist; open: WorkGroupKey[] } | null = null;
+// as they left it, and whatever was handled since is seen leaving. `scroll` is how far down they were.
+let kept: { who: string; list: Worklist; open: WorkGroupKey[]; scroll?: number } | null = null;
 
 /** The rows of a group that are on screen: the first `limit` that are still open, and the handled ones leaving among them. */
 function onScreen(rows: Row[], limit: number): Row[] {
@@ -76,7 +75,7 @@ function WorkRow({ item, who, onOpen }: { item: WorkItem; who: string | null; on
   );
 }
 
-/** The VA's list for the day, across every user they serve. */
+/** The VA's list for the day, across every User they serve. */
 export function Today({ viewerId, users, onOpen }: { viewerId: string; users: AgentSummary[]; onOpen: (item: WorkItem) => void }) {
   const mine = kept?.who === viewerId ? kept : null;
   const [shown, setShown] = useState<Shown | null>(() => (mine ? merge(null, mine.list, (key) => (mine.open.includes(key) ? Infinity : FIRST)) : null));
@@ -92,7 +91,7 @@ export function Today({ viewerId, users, onOpen }: { viewerId: string; users: Ag
     try {
       const list = await rpc<Worklist>("vaWorklist");
       if (turn !== seq.current) return;
-      kept = { who: viewerId, list, open: openNow.current };
+      kept = { who: viewerId, list, open: openNow.current, scroll: kept?.who === viewerId ? kept.scroll : undefined };
       setShown((before) => merge(before, list, (key) => (openNow.current.includes(key) ? Infinity : FIRST)));
       setError(null);
     } catch (err) {
@@ -116,6 +115,17 @@ export function Today({ viewerId, users, onOpen }: { viewerId: string; users: Ag
     if (kept?.who === viewerId) kept = { ...kept, open };
   }, [open, viewerId]);
 
+  // Back at the row that was opened, before the new list arrives and a handled row folds.
+  useLayoutEffect(() => {
+    window.scrollTo({ top: kept?.who === viewerId ? (kept.scroll ?? 0) : 0, behavior: "instant" });
+    if (kept) kept = { ...kept, scroll: undefined };
+  }, [viewerId]);
+
+  function openRow(item: WorkItem) {
+    if (kept) kept = { ...kept, scroll: window.scrollY };
+    onOpen(item);
+  }
+
   const drop = (group: WorkGroupKey, key: string) => setShown((now) => now?.map((g) => (g.key === group ? { ...g, rows: g.rows.filter((r) => !(r.gone && r.item.key === key)) } : g)) ?? null);
 
   function showAll(group: WorkGroupKey) {
@@ -136,7 +146,6 @@ export function Today({ viewerId, users, onOpen }: { viewerId: string; users: Ag
 
   return (
     <div className="mx-auto max-w-4xl">
-      <Coach name="va-home" steps={TOURS.vaHome} primary />
       <h1 className="text-xl font-semibold">Today</h1>
       {error && !shown ? <ErrorNote className="mt-4" message={error} onRetry={load} /> : null}
       {slow && !shown && !error ? <Spinner /> : null}
@@ -159,7 +168,7 @@ export function Today({ viewerId, users, onOpen }: { viewerId: string; users: Ag
               <Card data-tour={g === shown?.find((x) => left(x) > 0) ? "today" : undefined} className="mt-2 divide-y divide-line overflow-hidden">
                 {rows.map((r) => (
                   <Fold key={r.item.key} open={!r.gone} enter={r.fresh} onGone={() => drop(g.key, r.item.key)}>
-                    <WorkRow item={r.item} who={label(r.item)} onOpen={onOpen} />
+                    <WorkRow item={r.item} who={label(r.item)} onOpen={openRow} />
                   </Fold>
                 ))}
                 {held > 0 ? (
@@ -167,7 +176,7 @@ export function Today({ viewerId, users, onOpen }: { viewerId: string; users: Ag
                     Show {held} more
                   </button>
                 ) : beyond > 0 ? (
-                  <p className="px-4 py-2.5 text-[13px] tabular-nums text-ink-3">{beyond} more after these</p>
+                  <p className="px-4 py-2.5 text-[13px] tabular-nums text-ink-3">{beyond} more</p>
                 ) : null}
               </Card>
             </section>
