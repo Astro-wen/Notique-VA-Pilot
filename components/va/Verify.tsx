@@ -4,8 +4,10 @@ import { ArrowLeft, Check, CircleHelp, Flag, Pencil, Plus, Quote, RotateCcw, Sea
 import { rpc } from "@/lib/client/api";
 import { SOURCE_LABEL, clock, dateTime, plainDate, remaining, followUpText } from "@/lib/client/format";
 import { SECTIONS, SECTION_TAGS, TASK_SECTIONS, TASK_CATEGORIES, type EventChecks, type EventDetail, type Fact, type Section, type SuggestedTask, type Verdict } from "@/lib/types";
-import { Badge, Button, ErrorNote, Field, IconButton, Input, Kbd, Modal, Select, Spinner, Textarea, composing, cx, isTyping, useBackGuard, useToast } from "../ui";
+import { Badge, Button, ErrorNote, Field, IconButton, Input, Kbd, Modal, Select, Spinner, Textarea, composing, cx, isTyping, useBackGuard } from "../ui";
 import type { VaNav } from "./Console";
+import { commitHeld, useHeld } from "./live";
+import { conversationHandled } from "./Queue";
 import { Coach, TOURS } from "../Coach";
 
 const CHECKS: { key: keyof EventChecks; label: string; help: string }[] = [
@@ -15,18 +17,46 @@ const CHECKS: { key: keyof EventChecks; label: string; help: string }[] = [
   { key: "type_match", label: "Matches the project", help: "This conversation is about this client." },
 ];
 
-const VERDICT_LABEL: Record<Verdict, string> = { pending: "To decide", approved: "Approved", edited: "Edited", declined: "Declined", insufficient: "Waiting for user" };
-const VERDICT_TONE: Record<Verdict, "neutral" | "ok" | "accent" | "bad" | "warn"> = { pending: "neutral", approved: "ok", edited: "accent", declined: "bad", insufficient: "warn" };
-
-function confidenceLabel(c: number | null): { text: string; tone: "ok" | "warn" | "bad" } | null {
-  if (c === null) return null;
-  const pct = Math.round(c * 100);
-  if (c >= 0.8) return { text: `High confidence ${pct}%`, tone: "ok" };
-  if (c >= 0.6) return { text: `Medium confidence ${pct}%`, tone: "warn" };
-  return { text: `Low confidence ${pct}%`, tone: "bad" };
+/** What a decided note says in the place where its buttons were. */
+function Decided({ verdict, first }: { verdict: Verdict; first: string }) {
+  const Icon = verdict === "declined" ? X : verdict === "insufficient" ? CircleHelp : Check;
+  return (
+    <span role="status" className={cx("mr-1 inline-flex h-8 items-center gap-1.5 text-[13px] font-semibold", verdict === "declined" ? "text-bad" : verdict === "insufficient" ? "text-warn" : "text-ok")}>
+      <Icon className="h-4 w-4" aria-hidden />
+      {verdict === "approved" ? "Approved" : verdict === "edited" ? "Approved with your edit" : verdict === "declined" ? "Declined" : `Waiting for ${first}`}
+    </span>
+  );
 }
 
+/** The key that does the same as a button. Left out where the row of buttons has no room, so a note keeps its height when it takes the focus. */
+function Key({ children }: { children: string }) {
+  return (
+    <span className="hidden xl:inline-flex">
+      <Kbd>{children}</Kbd>
+    </span>
+  );
+}
 
+function confidenceLabel(c: number | null): { text: string; pct: string; tone: "ok" | "warn" | "bad" } | null {
+  if (c === null) return null;
+  const pct = `${Math.round(c * 100)}%`;
+  if (c >= 0.8) return { text: "High confidence", pct, tone: "ok" };
+  if (c >= 0.6) return { text: "Medium confidence", pct, tone: "warn" };
+  return { text: "Low confidence", pct, tone: "bad" };
+}
+
+/** The notes one press of the bulk button approves: undecided, written by the AI, rated high confidence. */
+const isConfident = (f: Fact) => f.verdict === "pending" && f.origin === "ai" && f.confidence !== null && f.confidence >= 0.8;
+
+const plural = (n: number, one: string, many = `${one}s`) => `${n} ${n === 1 ? one : many}`;
+
+/** How long Undo for the bulk approval stays on offer. */
+const BULK_UNDO_MS = 8000;
+
+/* A button that is dark on the note in hand and outlined elsewhere keeps one width: the dark one gets the border the outlined one has. */
+const DARK_BOX = "border border-transparent";
+
+const calm = () => typeof window !== "undefined" && window.matchMedia("(prefers-reduced-motion: reduce)").matches;
 
 interface Draft {
   section: Section;
@@ -59,7 +89,7 @@ const SUBJECT_LABEL: Partial<Record<Section, string>> = { people: "Person", prop
  * Earlier open questions, concerns and next steps for this client. The VA ticks the ones this
  * conversation answers or makes no longer true; Submit retires them and withdraws their suggestions.
  */
-function SettlesPanel({ items, settles, readOnly, onChange }: { items: NonNullable<EventDetail["openItems"]>; settles: string[]; readOnly: boolean; onChange: (next: string[]) => void }) {
+function SettlesPanel({ items, settles, readOnly, problem, onChange }: { items: NonNullable<EventDetail["openItems"]>; settles: string[]; readOnly: boolean; problem?: string; onChange: (next: string[]) => void }) {
   const picked = new Set(settles);
   const [open, setOpen] = useState(settles.length > 0);
   // The AI's picks first, then by section. The order is set once, so nothing moves while the VA ticks.
@@ -80,6 +110,11 @@ function SettlesPanel({ items, settles, readOnly, onChange }: { items: NonNullab
         </span>
         <span className="text-xs text-accent">{open ? "Hide" : "Show"}</span>
       </button>
+      {problem ? (
+        <p role="alert" className="border-t border-line px-4 py-2 text-[13px] text-bad">
+          {problem}
+        </p>
+      ) : null}
       {open ? (
         <ul className="divide-y divide-line border-t border-line">
           {sorted.map((it) => (
@@ -109,7 +144,8 @@ function SettlesPanel({ items, settles, readOnly, onChange }: { items: NonNullab
 }
 
 export function Verify({ nav, eventId }: { nav: VaNav; eventId: string }) {
-  const toast = useToast();
+  // A note the VA removed leaves one line with Undo in its place. It is deleted when the offer ends.
+  const { hidden, hold, undo, waiting } = useHeld();
   const [detail, setDetail] = useState<EventDetail | null>(null);
   const [error, setError] = useState<string | null>(null);
   const [focusId, setFocusId] = useState<string | null>(null);
@@ -121,18 +157,36 @@ export function Verify({ nav, eventId }: { nav: VaNav; eventId: string }) {
   const [hot, setHot] = useState<string | null>(null);
   const [confirm, setConfirm] = useState(false);
   const [escalate, setEscalate] = useState<string | null>(null);
-  const [bulkAsk, setBulkAsk] = useState(false);
-  const [bulkBusy, setBulkBusy] = useState(false);
+  // The notes the bulk button has just approved, while Undo for them is on offer.
+  const [bulk, setBulk] = useState<{ ids: string[]; undoing: boolean } | null>(null);
+  const bulkRun = useRef<Promise<boolean>>(Promise.resolve(true));
   const [busy, setBusy] = useState(false);
   const [renaming, setRenaming] = useState<string | null>(null);
   const [showKeys, setShowKeys] = useState(false);
   const [nudge, setNudge] = useState(false);
+  const [checksHelp, setChecksHelp] = useState(false);
+  // The edit form opens on the wording. Section, follow up and request wait behind one button.
+  const [more, setMore] = useState(false);
+  const moreByHand = useRef(false);
+  // A note that was just added, to bring into view once it is on the page.
+  const reveal = useRef<string | null>(null);
+  // What went wrong, said where the hand was: on a note (by its id), or in the place named here.
+  const [problems, setProblems] = useState<Record<string, string>>({});
+  const say = useCallback((where: string, message: string | null) => {
+    setProblems((p) => {
+      if ((p[where] ?? null) === message) return p;
+      const next = { ...p };
+      if (message) next[where] = message;
+      else delete next[where];
+      return next;
+    });
+  }, []);
   const [summaryDraft, setSummaryDraft] = useState<string | null>(null);
   const [elapsed, setElapsed] = useState(0);
   const unsent = useRef(0);
   const checksRef = useRef<EventChecks | null>(null);
   // The browser's own Back or a trackpad swipe must not drop an open edit either.
-  useBackGuard(!!editId || summaryDraft !== null || !!adding, () => toast("You have an edit open. Save it or cancel it before leaving.", { tone: "error" }));
+  useBackGuard(!!editId || summaryDraft !== null || !!adding, () => openEdit());
   const checkQueue = useRef<Promise<unknown>>(Promise.resolve());
   const settleQueue = useRef<Promise<unknown>>(Promise.resolve());
   const lastInput = useRef<"key" | "mouse">("mouse");
@@ -147,8 +201,21 @@ export function Verify({ nav, eventId }: { nav: VaNav; eventId: string }) {
     };
   }, []);
   const saving = useRef<Record<string, Promise<boolean>>>({});
+  // A decision moves the focus on to the next note. The click that made it must not bring the focus back.
+  const movedOn = useRef(false);
   const audioRef = useRef<HTMLAudioElement>(null);
   const searchRef = useRef<HTMLInputElement>(null);
+  const transcriptRef = useRef<HTMLDivElement>(null);
+  const jumpedAt = useRef(0);
+
+  /** Something is being typed and the VA tried to leave or submit: the open form says so itself. */
+  function openEdit() {
+    const form = document.querySelector<HTMLElement>("[data-editing]");
+    if (!form) return;
+    say(form.dataset.editing ?? "", "Save or cancel this first.");
+    form.scrollIntoView({ block: "nearest" });
+    form.querySelector<HTMLElement>("textarea, input")?.focus();
+  }
 
   const load = useCallback(async () => {
     try {
@@ -168,6 +235,8 @@ export function Verify({ nav, eventId }: { nav: VaNav; eventId: string }) {
     setEditId(null);
     setSelected([]);
     setElapsed(0);
+    setBulk(null);
+    setProblems({});
     unsent.current = 0;
     load();
   }, [load]);
@@ -229,15 +298,61 @@ export function Verify({ nav, eventId }: { nav: VaNav; eventId: string }) {
     };
   }, [readOnly, eventId]);
 
-  const facts = useMemo(() => {
+  // Every note in its place on the page, the ones just removed among them.
+  const listed = useMemo(() => {
     const order = SECTIONS.map((s) => s.key);
     return [...(detail?.facts ?? [])].sort((a, b) => order.indexOf(a.section) - order.indexOf(b.section) || a.position - b.position || a.created_at.localeCompare(b.created_at));
   }, [detail?.facts]);
+  // The notes that count: what is decided, approved in one step and submitted.
+  const facts = useMemo(() => listed.filter((f) => !hidden.includes(`fact:${f.id}`)), [listed, hidden]);
+
+  useEffect(() => {
+    const el = reveal.current ? document.getElementById(`fact-${reveal.current}`) : null;
+    if (!el) return;
+    reveal.current = null;
+    el.scrollIntoView({ block: "nearest", behavior: calm() ? "auto" : "smooth" });
+  }, [facts]);
+
+  // The rest of the edit form was asked for: the hand moves into it, and Save stays in view.
+  useEffect(() => {
+    if (!more || !moreByHand.current) return;
+    moreByHand.current = false;
+    const form = document.querySelector<HTMLElement>("[data-editing] select")?.closest<HTMLElement>("[data-editing]");
+    form?.querySelector<HTMLElement>("select")?.focus({ preventScroll: true });
+    form?.scrollIntoView({ block: "nearest", behavior: calm() ? "auto" : "smooth" });
+  }, [more]);
   const pending = facts.filter((f) => f.verdict === "pending").length;
   // Undecided notes the AI itself rated high confidence. They can be approved together.
-  const confident = facts.filter((f) => f.verdict === "pending" && f.origin === "ai" && f.confidence !== null && f.confidence >= 0.8).length;
+  const confident = facts.filter(isConfident).length;
   const checks = event?.checks ?? {};
-  const checksDone = CHECKS.every((c) => checks[c.key]);
+  const checksLeft = CHECKS.filter((c) => !checks[c.key]).length;
+  const checksDone = checksLeft === 0;
+  const first = nav.agent.name.split(" ")[0];
+
+  /* The transcript follows the note in hand: its lines are marked there and brought into view,
+     so the note and what was said can be read side by side without a click. */
+  const proofIds = useMemo(() => {
+    const note = (detail?.facts ?? []).find((f) => f.id === focusId);
+    return note ? note.evidence.map((ev) => ev.line_id) : [];
+  }, [detail?.facts, focusId]);
+  const proofKey = proofIds.join(",");
+  const linesReady = !!detail;
+  useEffect(() => {
+    const box = transcriptRef.current;
+    // A quote that was just clicked has already taken the transcript to its own line.
+    if (!box || !proofKey || Date.now() - jumpedAt.current < 400) return;
+    const lines = proofKey
+      .split(",")
+      .map((id) => document.getElementById(`line-${id}`))
+      .filter((el): el is HTMLElement => !!el);
+    if (lines.length === 0) return;
+    const frame = box.getBoundingClientRect();
+    const top = Math.min(...lines.map((el) => el.getBoundingClientRect().top));
+    const bottom = Math.max(...lines.map((el) => el.getBoundingClientRect().bottom));
+    if (top >= frame.top && bottom <= frame.bottom) return;
+    // Only the transcript moves. The page and the list of notes stay where they are.
+    box.scrollTo({ top: box.scrollTop + top - frame.top - Math.max(12, (frame.height - (bottom - top)) / 3), behavior: calm() ? "auto" : "smooth" });
+  }, [proofKey, linesReady]);
   const speakerMap = event?.speaker_map ?? {};
   const nameOf = (raw: string) => speakerMap[raw] || raw;
   const speakers = useMemo(() => Array.from(new Set((detail?.lines ?? []).map((l) => l.speaker))).slice(0, 8), [detail?.lines]);
@@ -253,16 +368,17 @@ export function Verify({ nav, eventId }: { nav: VaNav; eventId: string }) {
     if (next) {
       setFocusId(next.id);
       // Scroll only for keyboard work. With a mouse, moving the page would put a different button under the pointer.
-      if (lastInput.current === "key") document.getElementById(`fact-${next.id}`)?.scrollIntoView({ block: "nearest", behavior: "smooth" });
+      if (lastInput.current === "key") document.getElementById(`fact-${next.id}`)?.scrollIntoView({ block: "nearest", behavior: calm() ? "auto" : "smooth" });
     }
   }
 
   async function decide(fact: Fact, verdict: Verdict, extra: Record<string, unknown> = {}): Promise<boolean> {
     if (readOnly) return false;
     if (verdict === "approved" && fact.origin === "ai" && fact.confidence !== null && fact.confidence < 0.6) {
-      toast("The AI is not sure about this one. Press E to check the quote and fix the wording, D to decline, or I to ask the user.", { tone: "error" });
+      say(fact.id, `The AI was not sure about this one. Edit it, decline it or ask ${first}.`);
       return false;
     }
+    say(fact.id, null);
     // The same key pressed again on a note that already has this decision only moves on.
     if (fact.verdict === verdict && Object.keys(extra).length === 0) {
       if (verdict !== "pending") focusNextPending(fact.id);
@@ -271,7 +387,11 @@ export function Verify({ nav, eventId }: { nav: VaNav; eventId: string }) {
     const before = fact;
     patchFact({ ...fact, verdict, ...(verdict === "edited" && typeof extra.statement === "string" ? { statement: extra.statement } : {}) });
     // Move on right away, not when the save comes back, so quick key presses each land on a different note.
-    if (verdict !== "pending") focusNextPending(fact.id);
+    if (verdict !== "pending") {
+      focusNextPending(fact.id);
+      movedOn.current = true;
+      window.setTimeout(() => (movedOn.current = false), 0);
+    }
     // Saves for one fact go out one at a time, so a slow earlier save can never land on top of a later decision.
     const prior = saving.current[fact.id] ?? Promise.resolve();
     const mine = prior.then(async () => {
@@ -282,7 +402,7 @@ export function Verify({ nav, eventId }: { nav: VaNav; eventId: string }) {
       } catch (err) {
         patchFact(before);
         setFocusId(fact.id);
-        toast((err as Error).message, { tone: "error" });
+        say(fact.id, (err as Error).message);
         // Another window got there first, or the conversation was submitted: show what is true now.
         if ((err as { status?: number }).status === 409 || /already submitted/.test((err as Error).message)) load();
         return false;
@@ -297,13 +417,25 @@ export function Verify({ nav, eventId }: { nav: VaNav; eventId: string }) {
     setFocusId(fact.id);
     setEditId(fact.id);
     setDraft(toDraft(fact));
+    // What the note already carries is shown. The rest opens on demand.
+    setMore(!!fact.follow_up_date || !!fact.follow_up_condition || (!!fact.suggested_task && TASK_SECTIONS.includes(fact.section)));
+    say(fact.id, null);
+  }
+
+  function cancelEdit() {
+    if (editId) say(editId, null);
+    setEditId(null);
+    setDraft(null);
   }
 
   async function saveEdit(fact: Fact) {
     if (!draft) return;
-    if (!draft.statement.trim()) return toast("The statement cannot be empty.", { tone: "error" });
+    if (!draft.statement.trim()) return say(fact.id, "Write the note first.");
     const canTask = TASK_SECTIONS.includes(draft.section);
-    if (canTask && draft.withTask && !draft.task.title.trim()) return toast("Give the request a title, or untick it.", { tone: "error" });
+    if (canTask && draft.withTask && !draft.task.title.trim()) {
+      setMore(true);
+      return say(fact.id, "Give the request a title, or untick it.");
+    }
     const unchanged = draft.statement.trim() === (fact.ai_statement ?? fact.statement).trim();
     const kept = draft;
     setEditId(null);
@@ -324,8 +456,9 @@ export function Verify({ nav, eventId }: { nav: VaNav; eventId: string }) {
   }
 
   function jump(lineId: string, startMs: number | null) {
+    jumpedAt.current = Date.now();
     setHot(lineId);
-    document.getElementById(`line-${lineId}`)?.scrollIntoView({ block: "center", behavior: "smooth" });
+    document.getElementById(`line-${lineId}`)?.scrollIntoView({ block: "center", behavior: calm() ? "auto" : "smooth" });
     if (startMs !== null && audioRef.current) {
       audioRef.current.currentTime = startMs / 1000;
     }
@@ -339,15 +472,19 @@ export function Verify({ nav, eventId }: { nav: VaNav; eventId: string }) {
     checksRef.current = next;
     setDetail((d) => (d ? { ...d, event: { ...d.event, checks: next } } : d));
     checkQueue.current = checkQueue.current.then(() =>
-      rpc("updateEventMeta", { event_id: eventId, checks: next }).catch((err) => {
-        toast((err as Error).message, { tone: "error" });
-        load();
-      }),
+      rpc("updateEventMeta", { event_id: eventId, checks: next }).then(
+        () => say("checks", null),
+        (err) => {
+          say("checks", (err as Error).message);
+          load();
+        },
+      ),
     );
   }
 
   async function saveSummary() {
     if (!detail || summaryDraft === null) return;
+    say("summary", null);
     const next = summaryDraft.trim();
     const before = detail.event.summary;
     setDetail((d) => (d ? { ...d, event: { ...d.event, summary: next || null } } : d));
@@ -355,11 +492,16 @@ export function Verify({ nav, eventId }: { nav: VaNav; eventId: string }) {
     try {
       await rpc("updateEventMeta", { event_id: eventId, summary: next });
     } catch (err) {
-      toast((err as Error).message, { tone: "error" });
       // Keep what was typed so it can be saved again.
       setDetail((d) => (d ? { ...d, event: { ...d.event, summary: before } } : d));
       setSummaryDraft(next);
+      say("summary", (err as Error).message);
     }
+  }
+
+  function closeSummary() {
+    say("summary", null);
+    setSummaryDraft(null);
   }
 
   async function renameSpeaker(raw: string, name: string) {
@@ -369,17 +511,20 @@ export function Verify({ nav, eventId }: { nav: VaNav; eventId: string }) {
     if (name.trim()) next[raw] = name.trim();
     else delete next[raw];
     setDetail({ ...detail, event: { ...detail.event, speaker_map: next } });
+    say("speakers", null);
     try {
       await rpc("updateEventMeta", { event_id: eventId, speaker_map: next });
     } catch (err) {
-      toast((err as Error).message, { tone: "error" });
+      say("speakers", (err as Error).message);
+      load();
     }
   }
 
   async function addFact() {
     if (!adding || !detail) return;
     if (busy) return;
-    if (!adding.statement.trim()) return toast("Write the fact in one sentence.", { tone: "error" });
+    if (!adding.statement.trim()) return say("adding", "Write the note first.");
+    say("adding", null);
     setBusy(true);
     try {
       const fact = await rpc<Fact>("addFact", { event_id: eventId, section: adding.section, statement: adding.statement, line_ids: selected });
@@ -388,26 +533,46 @@ export function Verify({ nav, eventId }: { nav: VaNav; eventId: string }) {
       setAdding(null);
       setSelected([]);
       setFocusId(fact.id);
+      // The new note is shown where it landed.
+      reveal.current = fact.id;
     } catch (err) {
-      toast((err as Error).message, { tone: "error" });
+      say("adding", (err as Error).message);
     } finally {
       setBusy(false);
     }
   }
 
-  async function removeFact(fact: Fact) {
-    if (!detail) return;
-    setDetail({ ...detail, facts: detail.facts.filter((f) => f.id !== fact.id) });
-    try {
-      await rpc("deleteFact", { fact_id: fact.id });
-    } catch (err) {
-      toast((err as Error).message, { tone: "error" });
-      load();
-    }
+  /** Takes a note the VA added off the list at once. Undo is offered, and the note is deleted when the offer ends. */
+  function removeFact(fact: Fact) {
+    if (!detail || readOnly) return;
+    say(fact.id, null);
+    // The hand moves to the note that takes its place.
+    const at = facts.findIndex((f) => f.id === fact.id);
+    setFocusId((facts[at + 1] ?? facts[at - 1])?.id ?? null);
+    // The click on Remove also reaches the note it sits in. That must not take the hand back.
+    movedOn.current = true;
+    window.setTimeout(() => (movedOn.current = false), 0);
+    hold(`fact:${fact.id}`, null, async () => {
+      try {
+        await rpc("deleteFact", { fact_id: fact.id });
+        setDetail((d) => (d ? { ...d, facts: d.facts.filter((f) => f.id !== fact.id) } : d));
+      } catch (err) {
+        // The note is back, and says why.
+        say(fact.id, (err as Error).message);
+        throw err;
+      }
+    });
+  }
+
+  function putBack(fact: Fact) {
+    undo(`fact:${fact.id}`);
+    setFocusId(fact.id);
   }
 
   async function submit() {
+    if (!detail || !event) return;
     setBusy(true);
+    say("submit", null);
     try {
       // Count the review time up to this moment. After submission the server no longer accepts it.
       const ms = unsent.current;
@@ -416,43 +581,80 @@ export function Verify({ nav, eventId }: { nav: VaNav; eventId: string }) {
         await rpc("updateEventMeta", { event_id: eventId, add_ms: ms }).catch(() => {});
       }
       await checkQueue.current;
+      // A note that was removed a moment ago must be gone before the rest is submitted.
+      await commitHeld("fact:");
       const res = await rpc<{ suggested_tasks: number; accepted: number }>("submitEvent", { event_id: eventId, checks: checksRef.current ?? undefined });
-      toast(`Submitted. ${res.accepted} ${res.accepted === 1 ? "fact" : "facts"} published${res.suggested_tasks ? `, ${res.suggested_tasks} ${res.suggested_tasks === 1 ? "request" : "requests"} suggested to the user` : ""}.`);
-      nav.refreshCounts();
-      nav.go("queue");
+      // The queue shows this conversation leaving, with what came of it.
+      leave(`Submitted. ${plural(res.accepted, "note")} verified${res.suggested_tasks ? `, ${plural(res.suggested_tasks, "request")} suggested to ${first}` : ""}.`);
     } catch (err) {
-      toast((err as Error).message, { tone: "error" });
-      setConfirm(false);
+      say("submit", (err as Error).message);
     } finally {
       setBusy(false);
     }
   }
 
-  /** Approves every undecided note the AI was confident about, in one step. Each one can still be changed before submit. */
-  async function approveConfident() {
-    setBulkBusy(true);
-    try {
-      const res = await rpc<{ approved: number }>("approveConfident", { event_id: eventId });
-      await load();
-      setBulkAsk(false);
-      toast(res.approved ? `Approved ${res.approved} ${res.approved === 1 ? "note" : "notes"}. The rest need your decision.` : "Nothing left to approve this way.");
-    } catch (err) {
-      toast((err as Error).message, { tone: "error" });
-    } finally {
-      setBulkBusy(false);
+  /** Back to the queue, where this conversation is seen leaving the list with `result` on it. */
+  function leave(result: string) {
+    if (!detail || !event) return;
+    conversationHandled({ row: { ...event, project_name: detail.project.client_name, fact_count: facts.length, resolved_count: facts.length - pending, line_count: detail.lines.length }, result });
+    nav.refreshCounts();
+    nav.go("queue");
+  }
+
+  /** Approves every undecided note the AI was confident about, in one step. Undo is offered in the same place. */
+  function approveConfident() {
+    const ids = facts.filter(isConfident).map((f) => f.id);
+    if (readOnly || ids.length === 0) return;
+    say("bulk", null);
+    for (const id of ids) say(id, null);
+    // The notes answer at once.
+    setDetail((d) => (d ? { ...d, facts: d.facts.map((f) => (ids.includes(f.id) ? { ...f, verdict: "approved" as Verdict } : f)) } : d));
+    setBulk({ ids, undoing: false });
+    const next = facts.find((f) => f.verdict === "pending" && !ids.includes(f.id));
+    if (next) {
+      setFocusId(next.id);
+      // The hand is on the bar below the list, so the list may move: the first note still to decide comes into view.
+      document.getElementById(`fact-${next.id}`)?.scrollIntoView({ block: "nearest", behavior: calm() ? "auto" : "smooth" });
     }
+    bulkRun.current = Promise.all(ids.map((id) => saving.current[id]))
+      .then(() => rpc<{ approved: number }>("approveConfident", { event_id: eventId }))
+      .then(
+        async (res) => {
+          // Another window decided some of them first: show what is true now.
+          if (res.approved !== ids.length) await load();
+          return true;
+        },
+        async (err: Error) => {
+          setBulk(null);
+          say("bulk", err.message);
+          await load();
+          return false;
+        },
+      );
+  }
+
+  async function undoBulk() {
+    if (!bulk || bulk.undoing) return;
+    const rows = facts.filter((f) => bulk.ids.includes(f.id) && f.verdict === "approved");
+    setBulk({ ids: bulk.ids, undoing: true });
+    // The approval may still be on its way. It lands first, then it is taken back.
+    const landed = await bulkRun.current;
+    setBulk(null);
+    if (!landed || rows.length === 0) return;
+    setFocusId(rows[0].id);
+    // Each note goes back the same way as with its own Undo button.
+    for (const f of rows) void decide(f, "pending");
   }
 
   async function doEscalate() {
-    if (!escalate?.trim()) return toast("Say why this cannot be verified.", { tone: "error" });
+    if (!escalate?.trim()) return say("escalate", "Say why this cannot be verified.");
     setBusy(true);
+    say("escalate", null);
     try {
       await rpc("escalateEvent", { event_id: eventId, note: escalate });
-      toast("Escalated. It stays out of the user's view until someone returns it to the queue.");
-      nav.refreshCounts();
-      nav.go("queue");
+      leave("Escalated.");
     } catch (err) {
-      toast((err as Error).message, { tone: "error" });
+      say("escalate", (err as Error).message);
     } finally {
       setBusy(false);
     }
@@ -460,14 +662,58 @@ export function Verify({ nav, eventId }: { nav: VaNav; eventId: string }) {
 
   async function reopen() {
     setBusy(true);
+    say("reopen", null);
     try {
       await rpc("reopenEvent", { event_id: eventId });
       await load();
       nav.refreshCounts();
     } catch (err) {
-      toast((err as Error).message, { tone: "error" });
+      say("reopen", (err as Error).message);
     } finally {
       setBusy(false);
+    }
+  }
+
+  // Undo for the bulk approval is offered for a while. After that each note still has its own.
+  useEffect(() => {
+    if (!bulk || bulk.undoing) return;
+    const id = window.setTimeout(() => setBulk(null), BULK_UNDO_MS);
+    return () => window.clearTimeout(id);
+  }, [bulk]);
+
+  /** Submit was pressed. Whatever still stands in the way says so itself. */
+  function askSubmit() {
+    if (readOnly) return;
+    // The S key with notes still open: the first of them comes into the hand.
+    const open = facts.find((f) => f.verdict === "pending");
+    if (open) {
+      setFocusId(open.id);
+      document.getElementById(`fact-${open.id}`)?.scrollIntoView({ block: "nearest", behavior: calm() ? "auto" : "smooth" });
+      return;
+    }
+    if (editId || summaryDraft !== null || adding) return openEdit();
+    if (!checksDone) {
+      setNudge(true);
+      window.setTimeout(() => setNudge(false), 2200);
+      const row = document.getElementById("verify-checks");
+      row?.scrollIntoView({ block: "nearest" });
+      // The hand goes to the first check still open, so the keyboard can tick it.
+      row?.querySelector<HTMLInputElement>("input[type=checkbox]:not(:checked)")?.focus();
+      return;
+    }
+    say("submit", null);
+    setConfirm(true);
+  }
+
+  /** Keys inside an open form: Ctrl or Cmd with Enter saves it, Escape closes it when nothing was changed. */
+  function formKeys(e: React.KeyboardEvent, save: () => void, cancel: () => void, changed: boolean) {
+    if (composing(e)) return;
+    if (e.key === "Enter" && (e.metaKey || e.ctrlKey)) {
+      e.preventDefault();
+      save();
+    } else if (e.key === "Escape" && !changed) {
+      e.stopPropagation();
+      cancel();
     }
   }
 
@@ -483,6 +729,12 @@ export function Verify({ nav, eventId }: { nav: VaNav; eventId: string }) {
         return;
       }
       const key = e.key.toLowerCase();
+      // A form that was left with Escape is one key away again.
+      if ((key === "e" || key === "enter") && document.querySelector("[data-editing]") && !["BUTTON", "A", "SUMMARY"].includes((e.target as HTMLElement)?.tagName)) {
+        e.preventDefault();
+        document.querySelector<HTMLElement>("[data-editing] textarea, [data-editing] input")?.focus();
+        return;
+      }
       if (key === "/") {
         e.preventDefault();
         searchRef.current?.focus();
@@ -499,11 +751,12 @@ export function Verify({ nav, eventId }: { nav: VaNav; eventId: string }) {
         e.preventDefault();
         const next = facts[Math.min(facts.length - 1, Math.max(0, index + (key === "j" ? 1 : -1)))];
         setFocusId(next.id);
-        document.getElementById(`fact-${next.id}`)?.scrollIntoView({ block: "nearest", behavior: "smooth" });
+        document.getElementById(`fact-${next.id}`)?.scrollIntoView({ block: "nearest", behavior: calm() ? "auto" : "smooth" });
         return;
       }
       if (readOnly || !current || editId) return;
-      if (key === "a") decide(current, "approved");
+      if (key === "s") askSubmit();
+      else if (key === "a") decide(current, "approved");
       else if (key === "d") decide(current, "declined");
       else if (key === "i") decide(current, "insufficient");
       else if (key === "u") decide(current, "pending");
@@ -526,7 +779,7 @@ export function Verify({ nav, eventId }: { nav: VaNav; eventId: string }) {
       </div>
     );
   }
-  if (!detail || !event) return <Spinner label="Opening event" />;
+  if (!detail || !event) return <Spinner label="Opening conversation" />;
 
   const due = remaining(event.due_at);
   const needle = search.trim().toLowerCase();
@@ -536,8 +789,10 @@ export function Verify({ nav, eventId }: { nav: VaNav; eventId: string }) {
     edited: facts.filter((f) => f.verdict === "edited").length,
     declined: facts.filter((f) => f.verdict === "declined").length,
     insufficient: facts.filter((f) => f.verdict === "insufficient").length,
-    tasks: facts.filter((f) => (f.verdict === "approved" || f.verdict === "edited") && f.suggested_task && TASK_SECTIONS.includes(f.section)).length,
   };
+  // Work that comes with the approved notes. What the user promised the client is already a ticket. The rest is suggested to the user.
+  const work = facts.filter((f) => (f.verdict === "approved" || f.verdict === "edited") && f.suggested_task && TASK_SECTIONS.includes(f.section));
+  const promised = work.filter((f) => f.section === "next_steps" && f.tag === "User").length;
 
   return (
     <div className="flex min-h-[calc(100dvh-3.5rem)] flex-col lg:h-[calc(100dvh-3.5rem)]">
@@ -547,11 +802,7 @@ export function Verify({ nav, eventId }: { nav: VaNav; eventId: string }) {
           <IconButton
             label="Back to queue"
             onClick={() => {
-              if (editId || summaryDraft !== null) {
-                toast("You have an edit open. Save it or cancel it before leaving.", { tone: "error" });
-                document.querySelector<HTMLElement>("[data-editing] textarea, [data-editing] input")?.focus();
-                return;
-              }
+              if (editId || summaryDraft !== null) return openEdit();
               nav.go("queue");
             }}
           >
@@ -559,7 +810,7 @@ export function Verify({ nav, eventId }: { nav: VaNav; eventId: string }) {
           </IconButton>
           <div className="min-w-[60%] flex-1 sm:min-w-0">
             <h1 className="truncate text-base font-semibold">{event.title}</h1>
-            <div className="truncate text-xs text-ink-3">
+            <div className="truncate text-xs tabular-nums text-ink-3">
               <button className="text-accent hover:underline" onClick={() => nav.go("project", { id: detail.project.id, tab: "profile" })}>
                 {detail.project.client_name}
               </button>
@@ -583,14 +834,19 @@ export function Verify({ nav, eventId }: { nav: VaNav; eventId: string }) {
         {event.status === "submitted" ? (
           <div className="mt-3 flex flex-wrap items-center gap-3 rounded-lg bg-ok-soft px-3 py-2 text-[13px] text-ok">
             <Check className="h-4 w-4" />
-            <span className="flex-1">Submitted {dateTime(event.submitted_at, tz)}. The user can see the approved facts.</span>
+            <span className="flex-1 tabular-nums">Submitted {dateTime(event.submitted_at, tz)}</span>
             {detail.canReopen ? (
               <Button size="sm" busy={busy} onClick={reopen}>
                 Reopen to edit
               </Button>
             ) : (
-              <span className="text-ink-3">Reopening closes 24 hours after submission.</span>
+              <span className="text-ink-3">It can no longer be reopened.</span>
             )}
+            {problems.reopen ? (
+              <span role="alert" className="w-full text-bad">
+                {problems.reopen}
+              </span>
+            ) : null}
           </div>
         ) : event.status === "escalated" ? (
           <div className="mt-3 flex flex-wrap items-center gap-3 rounded-lg bg-warn-soft px-3 py-2 text-[13px] text-warn">
@@ -599,25 +855,43 @@ export function Verify({ nav, eventId }: { nav: VaNav; eventId: string }) {
             <Button size="sm" busy={busy} onClick={reopen}>
               Return to queue
             </Button>
+            {problems.reopen ? (
+              <span role="alert" className="w-full text-bad">
+                {problems.reopen}
+              </span>
+            ) : null}
           </div>
         ) : event.status === "failed" || event.status === "processing" || event.status === "extracting" ? (
-          <ErrorNote className="mt-3" message={event.status === "failed" ? event.error ?? "Processing failed. Retry it from the queue." : "This conversation is still being prepared. Go back to the queue and it will appear when ready."} />
+          <ErrorNote className="mt-3" message={event.status === "failed" ? event.error ?? "This conversation could not be prepared. Try again from the queue." : "This conversation is still being prepared. It shows in the queue when it is ready."} />
         ) : (
-          <div data-tour="checks" id="verify-checks" className={cx("mt-3 rounded-lg px-2 py-1.5 -ml-2", nudge && "flash ring-2 ring-warn")}>
-            <div className={cx("text-[13px] font-semibold", checksDone ? "text-ok" : "text-ink")}>
-              Confirm each of these yourself before you submit ({CHECKS.filter((c) => checks[c.key]).length} of 4)
-            </div>
-            <div className="mt-1.5 grid gap-x-5 gap-y-1.5 sm:grid-cols-2 xl:grid-cols-4">
+          <div data-tour="checks" id="verify-checks" className={cx("-mx-2 mt-2 rounded-lg px-2 py-1", nudge && !checksDone && "flash ring-2 ring-warn")}>
+            <div className="flex flex-wrap items-center gap-x-5 gap-y-1.5 text-[13px]">
+              <span className={cx("font-semibold", checksDone ? "text-ok" : "text-ink")}>Confirm before you submit</span>
               {CHECKS.map((c) => (
-                <label key={c.key} className="flex items-start gap-2 text-[13px]">
-                  <input type="checkbox" aria-label={c.label} className="mt-0.5 h-4 w-4 shrink-0 accent-[#177245]" checked={!!checks[c.key]} onChange={(e) => setCheck(c.key, e.target.checked)} />
-                  <span>
-                    <span className={cx("font-medium", checks[c.key] ? "text-ink" : "text-ink-2")}>{c.label}</span>
-                    <span className="hidden text-xs leading-snug text-ink-3 md:block">{c.help}</span>
-                  </span>
+                <label key={c.key} title={c.help} className="flex cursor-pointer items-center gap-2">
+                  <input type="checkbox" className="h-4 w-4 shrink-0 accent-[#177245]" checked={!!checks[c.key]} onChange={(e) => setCheck(c.key, e.target.checked)} />
+                  <span className={cx("font-medium", checks[c.key] ? "text-ink" : "text-ink-2")}>{c.label}</span>
                 </label>
               ))}
+              <button className="text-accent hover:underline" aria-expanded={checksHelp} onClick={() => setChecksHelp((o) => !o)}>
+                {checksHelp ? "Hide what they mean" : "What they mean"}
+              </button>
+              {problems.checks ? (
+                <span role="alert" className="text-bad">
+                  {problems.checks}
+                </span>
+              ) : null}
             </div>
+            {checksHelp ? (
+              <dl className="mt-2 grid gap-x-5 gap-y-1.5 text-xs sm:grid-cols-2 xl:grid-cols-4">
+                {CHECKS.map((c) => (
+                  <div key={c.key}>
+                    <dt className="font-medium text-ink-2">{c.label}</dt>
+                    <dd className="leading-snug text-ink-3">{c.help}</dd>
+                  </div>
+                ))}
+              </dl>
+            ) : null}
           </div>
         )}
       </div>
@@ -632,7 +906,7 @@ export function Verify({ nav, eventId }: { nav: VaNav; eventId: string }) {
                 <Search className="pointer-events-none absolute left-2.5 top-2.5 h-4 w-4 text-ink-3" />
                 <Input ref={searchRef} aria-label="Search transcript" className="!pl-8" placeholder="Search transcript" value={search} onChange={(e) => setSearch(e.target.value)} />
               </div>
-              {needle ? <span className="text-xs text-ink-3">{matches} {matches === 1 ? "match" : "matches"}</span> : null}
+              {needle ? <span className="text-xs tabular-nums text-ink-3">{plural(matches, "match", "matches")}</span> : null}
             </div>
             {speakers.length ? (
               <div className="flex flex-wrap items-center gap-1.5">
@@ -664,20 +938,27 @@ export function Verify({ nav, eventId }: { nav: VaNav; eventId: string }) {
                     </button>
                   ),
                 )}
+                {problems.speakers ? (
+                  <span role="alert" className="text-[13px] text-bad">
+                    {problems.speakers}
+                  </span>
+                ) : null}
               </div>
             ) : null}
             {detail.audioUrl ? <audio ref={audioRef} controls preload="metadata" src={detail.audioUrl} className="h-9 w-full" /> : null}
           </div>
-          <div data-tour="transcript" className="min-h-0 flex-1 overflow-y-auto px-2 py-2">
+          <div ref={transcriptRef} data-tour="transcript" className="min-h-0 flex-1 overflow-y-auto px-2 py-2">
             {detail.lines.length === 0 ? <p className="p-4 text-[13px] text-ink-3">This conversation has no transcript.</p> : null}
             {detail.lines.map((l) => {
               const isSelected = selected.includes(l.id);
               const dim = needle && !l.text.toLowerCase().includes(needle);
+              // The lines the note in hand rests on carry the same blue as that note's frame.
+              const proof = proofIds.includes(l.id);
               return (
                 <div
                   key={l.id}
                   id={`line-${l.id}`}
-                  className={cx("group flex gap-2 rounded-md px-2 py-1.5", hot === l.id && "flash", isSelected && "bg-accent-soft", dim && "opacity-35")}
+                  className={cx("group flex gap-2 rounded-md px-2 py-1.5", hot === l.id && "flash", isSelected ? "bg-accent-soft" : proof && "bg-page", proof && "shadow-[inset_3px_0_0_var(--color-accent)]", dim && "opacity-35")}
                 >
                   {!readOnly ? (
                     <input
@@ -715,29 +996,59 @@ export function Verify({ nav, eventId }: { nav: VaNav; eventId: string }) {
           {!readOnly ? (
             <div className="border-t border-line px-4 py-2.5">
               {adding ? (
-                <div className="space-y-2">
+                <div data-editing="adding" className="space-y-2">
                   <div className="flex gap-2">
-                    <Select aria-label="Section" className="!w-44" value={adding.section} onChange={(e) => setAdding({ ...adding, section: e.target.value as Section })}>
+                    <Select aria-label="Section" className="!w-44 shrink-0" value={adding.section} onChange={(e) => setAdding({ ...adding, section: e.target.value as Section })}>
                       {SECTIONS.map((s) => (
                         <option key={s.key} value={s.key}>
                           {s.label}
                         </option>
                       ))}
                     </Select>
-                    <Input autoFocus maxLength={400} aria-label="Fact" placeholder="State the fact in one sentence" value={adding.statement} onChange={(e) => setAdding({ ...adding, statement: e.target.value })} onKeyDown={(e) => e.key === "Enter" && !composing(e) && addFact()} />
+                    <Input
+                      autoFocus
+                      maxLength={400}
+                      aria-label="Note"
+                      aria-invalid={problems.adding ? true : undefined}
+                      placeholder="Write the note in one sentence"
+                      value={adding.statement}
+                      onChange={(e) => {
+                        say("adding", null);
+                        setAdding({ ...adding, statement: e.target.value });
+                      }}
+                      onKeyDown={(e) => {
+                        if (composing(e)) return;
+                        if (e.key === "Enter") void addFact();
+                        else if (e.key === "Escape" && !adding.statement.trim()) {
+                          e.stopPropagation();
+                          setAdding(null);
+                        }
+                      }}
+                    />
                   </div>
-                  <div className="flex justify-end gap-2">
-                    <Button size="sm" onClick={() => setAdding(null)}>
+                  <div className="flex items-center justify-end gap-2">
+                    {problems.adding ? (
+                      <span role="alert" className="mr-auto text-[13px] text-bad">
+                        {problems.adding}
+                      </span>
+                    ) : null}
+                    <Button
+                      size="sm"
+                      onClick={() => {
+                        say("adding", null);
+                        setAdding(null);
+                      }}
+                    >
                       Cancel
                     </Button>
                     <Button size="sm" variant="primary" busy={busy} onClick={addFact}>
-                      Add fact
+                      Add note
                     </Button>
                   </div>
                 </div>
               ) : (
                 <div className="flex items-center justify-between gap-3">
-                  <span className="hidden text-[13px] text-ink-3 sm:inline">{selected.length ? `${selected.length} ${selected.length === 1 ? "line" : "lines"} selected` : "Did the AI miss something? Tick up to four lines that prove it."}</span>
+                  <span className="hidden text-[13px] text-ink-3 sm:inline">{selected.length === 0 ? "Something missing? Tick the lines that say it." : selected.length === 4 ? "4 lines is the most." : ""}</span>
                   <div className="flex gap-2">
                     {selected.length ? (
                       <Button size="sm" variant="ghost" onClick={() => setSelected([])}>
@@ -745,7 +1056,7 @@ export function Verify({ nav, eventId }: { nav: VaNav; eventId: string }) {
                       </Button>
                     ) : null}
                     <Button data-tour="add-fact" size="sm" icon={<Plus className="h-3.5 w-3.5" />} disabled={selected.length === 0} onClick={() => setAdding({ section: "decisions", statement: "" })}>
-                      Add fact from selection
+                      {selected.length ? `Add note from ${plural(selected.length, "line")}` : "Add note"}
                     </Button>
                   </div>
                 </div>
@@ -754,12 +1065,12 @@ export function Verify({ nav, eventId }: { nav: VaNav; eventId: string }) {
           ) : null}
         </section>
 
-        {/* Facts */}
-        <section aria-label="Items to verify" className="flex min-h-0 flex-col">
+        {/* Notes */}
+        <section aria-label="Notes" className="flex min-h-0 flex-col">
           <div className="min-h-0 flex-1 overflow-y-auto px-4 py-3">
-            <div className="mb-3 rounded-lg bg-white px-3 py-2 ring-1 ring-line">
-              <div className="flex items-center justify-between gap-2">
-                <span className="text-xs font-semibold uppercase tracking-wide text-ink-3">Summary for the user&apos;s timeline</span>
+            <div className="mb-4 rounded-lg bg-white px-3 py-2 ring-1 ring-line">
+              <div className="flex min-h-8 items-center justify-between gap-2">
+                <h2 className="text-[13px] font-semibold text-ink-2">Summary</h2>
                 {!readOnly && summaryDraft === null ? (
                   <Button size="sm" variant="ghost" icon={<Pencil className="h-3.5 w-3.5" />} onClick={() => setSummaryDraft(event.summary ?? "")}>
                     Edit
@@ -767,10 +1078,25 @@ export function Verify({ nav, eventId }: { nav: VaNav; eventId: string }) {
                 ) : null}
               </div>
               {summaryDraft !== null ? (
-                <div className="mt-1.5 space-y-2">
-                  <Textarea autoFocus rows={3} maxLength={800} aria-label="Summary" value={summaryDraft} onChange={(e) => setSummaryDraft(e.target.value)} />
-                  <div className="flex justify-end gap-2">
-                    <Button size="sm" onClick={() => setSummaryDraft(null)}>
+                <div data-editing="summary" className="mt-1 space-y-2" onKeyDown={(e) => formKeys(e, saveSummary, closeSummary, summaryDraft.trim() !== (event.summary ?? "").trim())}>
+                  <Textarea
+                    autoFocus
+                    rows={3}
+                    maxLength={800}
+                    aria-label="Summary"
+                    value={summaryDraft}
+                    onChange={(e) => {
+                      say("summary", null);
+                      setSummaryDraft(e.target.value);
+                    }}
+                  />
+                  <div className="flex items-center justify-end gap-2">
+                    {problems.summary ? (
+                      <span role="alert" className="mr-auto text-[13px] text-bad">
+                        {problems.summary}
+                      </span>
+                    ) : null}
+                    <Button size="sm" onClick={closeSummary}>
                       Cancel
                     </Button>
                     <Button size="sm" variant="primary" onClick={saveSummary}>
@@ -779,112 +1105,183 @@ export function Verify({ nav, eventId }: { nav: VaNav; eventId: string }) {
                   </div>
                 </div>
               ) : (
-                <p className="mt-1 text-[13px] text-ink-2">{event.summary || "No summary yet. Add one or two sentences on what happened."}</p>
+                <p className={cx("pb-1 text-[13px]", event.summary ? "text-ink-2" : "text-ink-3")}>{event.summary || "No summary yet."}</p>
               )}
-              {!readOnly ? <p className="mt-1 text-xs text-ink-3">The user already sees this, marked Unverified. Fix anything that is wrong.</p> : null}
             </div>
             {facts.length === 0 ? (
               <div className="rounded-xl border border-dashed border-line-strong bg-white p-6 text-center">
-                <div className="font-semibold">The AI found nothing to verify</div>
-                <p className="mx-auto mt-1 max-w-sm text-[13px] text-ink-3">Skim the transcript. If something matters, tick the lines and add a fact. If nothing does, confirm the checks and submit.</p>
+                <div className="font-semibold">No notes from this conversation</div>
+                {!readOnly ? <p className="mx-auto mt-1 max-w-sm text-[13px] text-ink-3">If something in the transcript matters, tick the lines and add a note.</p> : null}
               </div>
             ) : null}
             {SECTIONS.map((s) => {
-              const rows = facts.filter((f) => f.section === s.key);
+              const gone = (f: Fact) => hidden.includes(`fact:${f.id}`);
+              // A note whose removal went through has no line left. One that can still be put back has.
+              const rows = listed.filter((f) => f.section === s.key && (!gone(f) || waiting(`fact:${f.id}`)));
               if (rows.length === 0) return null;
+              const count = rows.filter((f) => !gone(f)).length;
               return (
                 <div key={s.key} className="mb-4">
-                  <h2 className="mb-2 text-xs font-semibold uppercase tracking-wide text-ink-3">
-                    {s.label} ({rows.length})
+                  <h2 className="mb-2 text-[13px] font-semibold text-ink-2">
+                    {s.label} {count ? <span className="ml-0.5 font-normal tabular-nums text-ink-3">{count}</span> : null}
                   </h2>
                   <div className="space-y-2">
                     {rows.map((f) => {
+                      if (gone(f))
+                        return (
+                          <div key={f.id} role="status" className="flex min-h-11 items-center gap-2 rounded-xl border border-dashed border-line-strong px-3.5 text-[13px] text-ink-3">
+                            <span className="font-medium text-ink-2">Removed</span>
+                            <span className="min-w-0 flex-1 truncate">{f.statement}</span>
+                            <Button size="sm" variant="ghost" icon={<RotateCcw className="h-3.5 w-3.5" />} onClick={() => putBack(f)}>
+                              Undo
+                            </Button>
+                          </div>
+                        );
                       const focused = f.id === focusId;
                       const conf = f.origin === "ai" ? confidenceLabel(f.confidence) : null;
                       const editing = editId === f.id && draft;
                       const canTask = TASK_SECTIONS.includes(editing && draft ? draft.section : f.section);
                       const done = f.verdict !== "pending";
+                      const unsure = f.origin === "ai" && f.confidence !== null && f.confidence < 0.6;
+                      const quotes = f.evidence.length ? (
+                        <div className="space-y-1.5">
+                          {f.evidence.map((ev) => (
+                            <button key={ev.line_id} onClick={() => jump(ev.line_id, ev.start_ms)} className="flex w-full gap-2 rounded-lg bg-page px-2.5 py-2 text-left text-[13px] text-ink-2 hover:bg-accent-soft" title="Show in transcript">
+                              <Quote className="mt-0.5 h-3.5 w-3.5 shrink-0 text-ink-3" />
+                              <span>
+                                <span className="font-medium text-ink">{nameOf(ev.speaker)}</span>
+                                {ev.start_ms !== null ? <span className="ml-1.5 font-mono text-xs text-ink-3">{clock(ev.start_ms)}</span> : null}
+                                <span className="block">{ev.quote.length > 260 ? `${ev.quote.slice(0, 260)}...` : ev.quote}</span>
+                              </span>
+                            </button>
+                          ))}
+                        </div>
+                      ) : null;
+                      const problem = problems[f.id] ? (
+                        <span role="alert" className="text-[13px] text-bad">
+                          {problems[f.id]}
+                        </span>
+                      ) : null;
                       return (
                         <div
                           key={f.id}
                           id={`fact-${f.id}`}
                           data-pending-fact={!done ? "" : undefined}
                           data-tour={f.id === (facts.find((x) => x.verdict === "pending") ?? facts[0])?.id ? "fact" : undefined}
-                          onClick={() => setFocusId(f.id)}
+                          onClick={() => {
+                            if (!movedOn.current) setFocusId(f.id);
+                          }}
                           className={cx("rounded-xl border bg-white p-3.5 transition-shadow", focused ? "border-accent shadow-[0_0_0_3px_rgba(75,117,242,0.15)]" : "border-line", done && !editing && f.verdict === "declined" && "opacity-60")}
                         >
                           <div className="flex flex-wrap items-center gap-1.5">
-                            {f.origin === "va" ? <Badge tone="dark">Added by you</Badge> : f.change_type === "changed" ? <Badge tone="warn" className="!whitespace-normal">Changed{f.changed_from ? ` from ${f.changed_from}` : ""}</Badge> : <Badge>New</Badge>}
-                            {conf ? <Badge tone={conf.tone}>{conf.text}</Badge> : null}
-                            {done ? <Badge tone={VERDICT_TONE[f.verdict]}>{VERDICT_LABEL[f.verdict]}</Badge> : null}
-{f.section === "next_steps" && f.tag ? <Badge tone={f.tag === "User" ? "accent" : "neutral"}>{f.tag === "User" ? `${f.subject || nav.agent.name.split(" ")[0]} promised` : `${f.subject || f.tag} promised`}</Badge> : f.tag ? <Badge>{f.tag}</Badge> : null}
+                            {f.origin === "va" ? <Badge tone="dark">Added by you</Badge> : f.change_type === "changed" ? <Badge tone="warn" className="!whitespace-normal">Changed{f.changed_from ? ` from ${f.changed_from}` : ""}</Badge> : null}
+                            {conf ? (
+                              <span title={conf.pct}>
+                                <Badge tone={conf.tone}>{conf.text}</Badge>
+                              </span>
+                            ) : null}
+                            {f.section === "next_steps" && f.tag ? <Badge tone={f.tag === "User" ? "accent" : "neutral"}>{f.tag === "User" ? `${f.subject || first} promised` : `${f.subject || f.tag} promised`}</Badge> : f.tag ? <Badge>{f.tag}</Badge> : null}
                             {f.subject && f.section !== "next_steps" ? <Badge>{f.subject}</Badge> : null}
                           </div>
 
                           {editing ? (
-                            <div className="mt-2.5 space-y-3">
-                              <Field label="Section" hint="Move it if it was filed in the wrong place. Something the user still has to ask the client belongs in Open questions.">
-                                <Select value={draft.section} onChange={(e) => setDraft({ ...draft, section: e.target.value as Section, tag: "" })}>
-                                  {SECTIONS.map((sec) => (
-                                    <option key={sec.key} value={sec.key}>
-                                      {sec.label}
-                                    </option>
-                                  ))}
-                                </Select>
-                              </Field>
-                              {SECTION_TAGS[draft.section] || SUBJECT_LABEL[draft.section] ? (
-                                <div className="grid gap-3 sm:grid-cols-2">
-                                  {SECTION_TAGS[draft.section] ? (
-                                    <Field label={draft.section === "next_steps" ? "Promised by" : "Label"}>
-                                      <Select value={draft.tag} onChange={(e) => setDraft({ ...draft, tag: e.target.value })}>
-                                        <option value="">None</option>
-                                        {(SECTION_TAGS[draft.section] ?? []).map((t) => (
-                                          <option key={t} value={t}>
-                                            {draft.section === "next_steps" && t === "User" ? `${nav.agent.name.split(" ")[0]} (the user)` : t}
+                            <div data-editing={f.id} className="mt-2.5 space-y-3" onKeyDown={(e) => formKeys(e, () => void saveEdit(f), cancelEdit, JSON.stringify(draft) !== JSON.stringify(toDraft(f)))}>
+                              <Textarea
+                                autoFocus
+                                rows={3}
+                                maxLength={400}
+                                aria-label="Note"
+                                value={draft.statement}
+                                onChange={(e) => {
+                                  say(f.id, null);
+                                  setDraft({ ...draft, statement: e.target.value });
+                                }}
+                              />
+                              {draft.statement.length > 340 ? <p className="text-xs tabular-nums text-ink-3">{plural(400 - draft.statement.length, "character")} left</p> : null}
+                              {quotes}
+                              {more ? (
+                                <>
+                                  <div className="grid gap-3 sm:grid-cols-2">
+                                    <Field label="Section" className={SECTION_TAGS[draft.section] && SUBJECT_LABEL[draft.section] ? "sm:col-span-2" : undefined}>
+                                      <Select value={draft.section} onChange={(e) => setDraft({ ...draft, section: e.target.value as Section, tag: "" })}>
+                                        {SECTIONS.map((sec) => (
+                                          <option key={sec.key} value={sec.key}>
+                                            {sec.label}
                                           </option>
                                         ))}
                                       </Select>
                                     </Field>
-                                  ) : null}
-                                  {SUBJECT_LABEL[draft.section] ? (
-                                    <Field label={SUBJECT_LABEL[draft.section] ?? ""}>
-                                      <Input maxLength={80} value={draft.subject} onChange={(e) => setDraft({ ...draft, subject: e.target.value })} />
+                                    {SECTION_TAGS[draft.section] ? (
+                                      <Field label={draft.section === "next_steps" ? "Promised by" : "Label"}>
+                                        <Select value={draft.tag} onChange={(e) => setDraft({ ...draft, tag: e.target.value })}>
+                                          <option value="">None</option>
+                                          {(SECTION_TAGS[draft.section] ?? []).map((t) => (
+                                            <option key={t} value={t}>
+                                              {draft.section === "next_steps" && t === "User" ? `${first} (the user)` : t}
+                                            </option>
+                                          ))}
+                                        </Select>
+                                      </Field>
+                                    ) : null}
+                                    {SUBJECT_LABEL[draft.section] ? (
+                                      <Field label={SUBJECT_LABEL[draft.section] ?? ""}>
+                                        <Input maxLength={80} value={draft.subject} onChange={(e) => setDraft({ ...draft, subject: e.target.value })} />
+                                      </Field>
+                                    ) : null}
+                                  </div>
+                                  <div className="grid gap-3 sm:grid-cols-2">
+                                    <Field label="Follow up on">
+                                      <Input type="date" value={draft.follow_up_date} onChange={(e) => setDraft({ ...draft, follow_up_date: e.target.value })} />
                                     </Field>
-                                  ) : null}
-                                </div>
-                              ) : null}
-                              <Textarea autoFocus rows={2} maxLength={400} aria-label="Statement" value={draft.statement} onChange={(e) => setDraft({ ...draft, statement: e.target.value })} onKeyDown={(e) => e.key === "Enter" && !composing(e) && (e.metaKey || e.ctrlKey) && saveEdit(f)} />
-                              {draft.statement.length > 340 ? <p className="text-xs text-ink-3">{400 - draft.statement.length} characters left. Keep it to one sentence.</p> : null}
-                              <div className="grid gap-3 sm:grid-cols-2">
-                                <Field label="Follow up on" hint="Optional date">
-                                  <Input type="date" value={draft.follow_up_date} onChange={(e) => setDraft({ ...draft, follow_up_date: e.target.value })} />
-                                </Field>
-                                <Field label="Or follow up when" hint="Optional condition">
-                                  <Input placeholder="Lender sends pre-approval" value={draft.follow_up_condition} onChange={(e) => setDraft({ ...draft, follow_up_condition: e.target.value })} />
-                                </Field>
-                              </div>
-                              {canTask ? (
-                                <div className="rounded-lg bg-page p-3">
-                                  <label className="flex items-center gap-2 text-[13px] font-medium">
-                                    <input type="checkbox" className="h-4 w-4 accent-[#0d0d0d]" checked={draft.withTask} onChange={(e) => setDraft({ ...draft, withTask: e.target.checked })} />
-                                    Open work for the assistant from this
-                                  </label>
-                                  <p className="mt-1 text-xs text-ink-3">What {nav.agent.name.split(" ")[0]} promised the client opens as a ticket on its own. Other items show to {nav.agent.name.split(" ")[0]} as a suggestion. Untick this if the work is not needed or was already asked for another way.</p>
-                                  {draft.withTask ? (
-                                    <div className="mt-2 space-y-2">
-                                      <Input aria-label="Task title" placeholder="Compare HOA fees for the three shortlisted condos" value={draft.task.title} onChange={(e) => setDraft({ ...draft, task: { ...draft.task, title: e.target.value } })} />
-                                      <Textarea rows={2} aria-label="Task description" placeholder="What the deliverable should contain" value={draft.task.description} onChange={(e) => setDraft({ ...draft, task: { ...draft.task, description: e.target.value } })} />
-                                      <Select aria-label="Category" value={draft.task.category} onChange={(e) => setDraft({ ...draft, task: { ...draft.task, category: e.target.value } })}>
-                                        {TASK_CATEGORIES.map((c) => (
-                                          <option key={c}>{c}</option>
-                                        ))}
-                                      </Select>
+                                    <Field label="Or follow up when">
+                                      <Input placeholder="Lender sends pre-approval" value={draft.follow_up_condition} onChange={(e) => setDraft({ ...draft, follow_up_condition: e.target.value })} />
+                                    </Field>
+                                  </div>
+                                  {canTask ? (
+                                    <div className="space-y-2">
+                                      <label className="flex items-center gap-2 text-[13px] font-medium" title={`What ${first} promised the client opens as a ticket. Anything else is suggested to ${first} first.`}>
+                                        <input type="checkbox" className="h-4 w-4 accent-[#0d0d0d]" checked={draft.withTask} onChange={(e) => setDraft({ ...draft, withTask: e.target.checked })} />
+                                        Add a request from this note
+                                      </label>
+                                      {draft.withTask ? (
+                                        <>
+                                          <Input
+                                            aria-label="Request title"
+                                            placeholder="Compare HOA fees for the three shortlisted condos"
+                                            value={draft.task.title}
+                                            onChange={(e) => {
+                                              say(f.id, null);
+                                              setDraft({ ...draft, task: { ...draft.task, title: e.target.value } });
+                                            }}
+                                          />
+                                          <Textarea rows={2} aria-label="Request details" placeholder="What the deliverable should contain" value={draft.task.description} onChange={(e) => setDraft({ ...draft, task: { ...draft.task, description: e.target.value } })} />
+                                          <Select aria-label="Category" value={draft.task.category} onChange={(e) => setDraft({ ...draft, task: { ...draft.task, category: e.target.value } })}>
+                                            {TASK_CATEGORIES.map((c) => (
+                                              <option key={c}>{c}</option>
+                                            ))}
+                                          </Select>
+                                        </>
+                                      ) : null}
                                     </div>
                                   ) : null}
-                                </div>
+                                </>
                               ) : null}
-                              <div className="flex justify-end gap-2">
-                                <Button size="sm" onClick={() => setEditId(null)}>
+                              <div className="flex flex-wrap items-center gap-2">
+                                {more ? null : (
+                                  <Button
+                                    size="sm"
+                                    variant="ghost"
+                                    className="-ml-2"
+                                    onClick={() => {
+                                      moreByHand.current = true;
+                                      setMore(true);
+                                    }}
+                                  >
+                                    {canTask ? "Change section, follow up or request" : "Change section or follow up"}
+                                  </Button>
+                                )}
+                                <span className="min-w-0 flex-1 text-right">{problem}</span>
+                                <Button size="sm" onClick={cancelEdit}>
                                   Cancel
                                 </Button>
                                 <Button size="sm" variant="primary" onClick={() => saveEdit(f)}>
@@ -895,35 +1292,32 @@ export function Verify({ nav, eventId }: { nav: VaNav; eventId: string }) {
                           ) : (
                             <>
                               <p className={cx("mt-2 text-[15px] font-medium leading-snug", f.verdict === "declined" && "line-through")}>{f.statement}</p>
-                              {f.verdict === "edited" && f.ai_statement && f.ai_statement !== f.statement ? <p className="mt-1 text-xs text-ink-3">AI draft: {f.ai_statement}</p> : null}
+                              {f.verdict === "edited" && f.ai_statement && f.ai_statement !== f.statement ? <p className="mt-1 text-xs text-ink-3">Before your edit: {f.ai_statement}</p> : null}
                               {f.follow_up_date || f.follow_up_condition ? (
-                                <p className="mt-1.5 text-[13px] text-ink-2">
+                                <p className="mt-1.5 text-[13px] tabular-nums text-ink-2">
                                   {followUpText(f.follow_up_date ? plainDate(f.follow_up_date) : null, f.follow_up_condition)}
                                 </p>
                               ) : null}
-                              <div className="mt-2.5 space-y-1.5">
-                                {f.evidence.map((ev) => (
-                                  <button key={ev.line_id} onClick={() => jump(ev.line_id, ev.start_ms)} className="flex w-full gap-2 rounded-lg bg-page px-2.5 py-2 text-left text-[13px] text-ink-2 hover:bg-accent-soft" title="Show in transcript">
-                                    <Quote className="mt-0.5 h-3.5 w-3.5 shrink-0 text-ink-3" />
-                                    <span>
-                                      <span className="font-medium text-ink">{nameOf(ev.speaker)}</span>
-                                      {ev.start_ms !== null ? <span className="ml-1.5 font-mono text-xs text-ink-3">{clock(ev.start_ms)}</span> : null}
-                                      <span className="block">{ev.quote.length > 260 ? `${ev.quote.slice(0, 260)}...` : ev.quote}</span>
-                                    </span>
-                                  </button>
-                                ))}
-                              </div>
-                              {canTask && f.suggested_task ? (
-                                <p className="mt-2 rounded-lg border border-dashed border-line-strong px-2.5 py-2 text-[13px] text-ink-2">
-                                  <span className="font-medium text-ink">If approved, suggests this request to the user:</span> {f.suggested_task.title}
+                              {quotes ? <div className="mt-2.5">{quotes}</div> : null}
+                              {canTask && f.suggested_task && f.verdict !== "declined" ? (
+                                <p className="mt-2 text-[13px] text-ink-2">
+                                  <span className="font-medium text-ink">Request:</span> {f.suggested_task.title}
                                 </p>
                               ) : null}
 
-                              {!readOnly ? (
+                              {readOnly ? (
                                 done ? (
-                                  <div className="mt-3 flex items-center gap-2">
+                                  <div className="mt-2">
+                                    <Decided verdict={f.verdict} first={first} />
+                                  </div>
+                                ) : null
+                              ) : (
+                                done ? (
+                                  <div className="mt-3 flex flex-wrap items-center gap-x-2 gap-y-1">
+                                    {/* The answer stands where the button was. A second click by mistake lands on words, not on Undo. */}
+                                    <Decided verdict={f.verdict} first={first} />
                                     <Button size="sm" variant="ghost" icon={<RotateCcw className="h-3.5 w-3.5" />} onClick={() => decide(f, "pending")}>
-                                      Undo {focused ? <Kbd>U</Kbd> : null}
+                                      Undo {focused ? <Key>U</Key> : null}
                                     </Button>
                                     {f.verdict !== "declined" ? (
                                       <Button size="sm" variant="ghost" icon={<Pencil className="h-3.5 w-3.5" />} onClick={() => startEdit(f)}>
@@ -938,29 +1332,31 @@ export function Verify({ nav, eventId }: { nav: VaNav; eventId: string }) {
                                   </div>
                                 ) : (
                                   <div className="mt-3 flex flex-wrap gap-2">
-                                    {f.origin === "ai" && f.confidence !== null && f.confidence < 0.6 ? (
-                                      <Button size="sm" variant="primary" icon={<Pencil className="h-3.5 w-3.5" />} onClick={() => startEdit(f)} title="The AI is not sure about this one. Read the quote, fix the wording, then save to approve it.">
-                                        Edit and approve {focused ? <Kbd>E</Kbd> : null}
+                                    {/* One dark button in the list: the next step on the note in hand. */}
+                                    {unsure ? (
+                                      <Button size="sm" variant={focused ? "primary" : "outline"} className={focused ? DARK_BOX : undefined} icon={<Pencil className="h-3.5 w-3.5" />} onClick={() => startEdit(f)} title="The AI was not sure about this one. Read the quote and fix the wording.">
+                                        Edit and approve {focused ? <Key>E</Key> : null}
                                       </Button>
                                     ) : (
                                       <>
-                                        <Button size="sm" variant="primary" icon={<Check className="h-3.5 w-3.5" />} onClick={() => decide(f, "approved")}>
-                                          Approve {focused ? <Kbd>A</Kbd> : null}
+                                        <Button size="sm" variant={focused ? "primary" : "outline"} className={focused ? DARK_BOX : undefined} icon={<Check className="h-3.5 w-3.5" />} onClick={() => decide(f, "approved")}>
+                                          Approve {focused ? <Key>A</Key> : null}
                                         </Button>
                                         <Button size="sm" icon={<Pencil className="h-3.5 w-3.5" />} onClick={() => startEdit(f)}>
-                                          Edit {focused ? <Kbd>E</Kbd> : null}
+                                          Edit {focused ? <Key>E</Key> : null}
                                         </Button>
                                       </>
                                     )}
-                                    <Button size="sm" icon={<X className="h-3.5 w-3.5" />} onClick={() => decide(f, "declined")} title="The AI got this wrong. It is discarded.">
-                                      Decline {focused ? <Kbd>D</Kbd> : null}
+                                    <Button size="sm" icon={<X className="h-3.5 w-3.5" />} onClick={() => decide(f, "declined")} title="The AI got this wrong. The note is removed.">
+                                      Decline {focused ? <Key>D</Key> : null}
                                     </Button>
-                                    <Button size="sm" icon={<CircleHelp className="h-3.5 w-3.5" />} onClick={() => decide(f, "insufficient")} title="The transcript does not settle this. The user is asked to confirm it.">
-                                      Ask user {focused ? <Kbd>I</Kbd> : null}
+                                    <Button size="sm" icon={<CircleHelp className="h-3.5 w-3.5" />} onClick={() => decide(f, "insufficient")} title={`The conversation does not settle this. ${first} is asked to confirm it.`}>
+                                      Ask {first} {focused ? <Key>I</Key> : null}
                                     </Button>
                                   </div>
                                 )
-                              ) : null}
+                              )}
+                              {problem ? <div className="mt-2">{problem}</div> : null}
                             </>
                           )}
                         </div>
@@ -975,13 +1371,17 @@ export function Verify({ nav, eventId }: { nav: VaNav; eventId: string }) {
                 items={detail.openItems}
                 settles={event.settles ?? []}
                 readOnly={readOnly}
+                problem={problems.settles}
                 onChange={(next) => {
                   setDetail((d) => (d ? { ...d, event: { ...d.event, settles: next } } : d));
                   settleQueue.current = settleQueue.current.then(() =>
-                    rpc("updateEventMeta", { event_id: eventId, settles: next }).catch((err) => {
-                      toast((err as Error).message, { tone: "error" });
-                      load();
-                    }),
+                    rpc("updateEventMeta", { event_id: eventId, settles: next }).then(
+                      () => say("settles", null),
+                      (err) => {
+                        say("settles", (err as Error).message);
+                        load();
+                      },
+                    ),
                   );
                 }}
               />
@@ -990,40 +1390,44 @@ export function Verify({ nav, eventId }: { nav: VaNav; eventId: string }) {
 
           {!readOnly ? (
             <div className="sticky bottom-0 z-10 flex flex-wrap items-center gap-3 border-t border-line bg-white px-4 py-3 lg:static">
-              {/* Escalate sits apart on the left, so the Submit label changing length never moves it under the cursor. */}
-              <Button icon={<Flag className="h-4 w-4" />} onClick={() => setEscalate("")}>
-                Escalate
-              </Button>
-              {confident > 0 ? (
-                <Button data-tour="approve-confident" onClick={() => setBulkAsk(true)}>
-                  Approve {confident} high confidence
-                </Button>
-              ) : null}
-              <div className="min-w-0 flex-1 text-right text-[13px] text-ink-3">
-                {facts.length - pending} of {facts.length} decided<span className="hidden sm:inline">. Saved automatically.</span>
-              </div>
+              {/* Escalate sits apart on the left, away from Submit. */}
               <Button
-                data-tour="submit"
-                variant="primary"
-                disabled={pending > 0}
-                className={!checksDone && pending === 0 ? "opacity-60" : undefined}
-                title={pending > 0 ? "Decide every item first" : !checksDone ? "Tick the four checks at the top of the page first" : undefined}
+                icon={<Flag className="h-4 w-4" />}
                 onClick={() => {
-                  if (editId || summaryDraft !== null || adding) {
-                    toast("You have an edit open. Save or cancel it before you submit.", { tone: "error" });
-                    return;
-                  }
-                  if (!checksDone) {
-                    setNudge(true);
-                    window.setTimeout(() => setNudge(false), 2200);
-                    toast("Almost there. Tick the four checkboxes at the top of the page, then submit.", { tone: "error" });
-                    return;
-                  }
-                  setConfirm(true);
+                  say("escalate", null);
+                  setEscalate("");
                 }}
               >
-                {pending > 0 ? `Submit (${pending} unresolved)` : !checksDone ? `Submit (tick ${4 - CHECKS.filter((c) => checks[c.key]).length} more ${4 - CHECKS.filter((c) => checks[c.key]).length === 1 ? "check" : "checks"} above)` : "Submit"}
+                Escalate
               </Button>
+              {bulk ? (
+                // The answer stands where the button was, with the way back beside it.
+                <span role="status" className="inline-flex items-center gap-1.5 text-[13px] font-semibold tabular-nums text-ok">
+                  <Check className="h-4 w-4" aria-hidden />
+                  {plural(bulk.ids.length, "note")} approved
+                  <Button size="sm" variant="ghost" className="ml-1" icon={<RotateCcw className="h-3.5 w-3.5" />} busy={bulk.undoing} onClick={() => void undoBulk()}>
+                    Undo
+                  </Button>
+                </span>
+              ) : confident > 0 ? (
+                <Button data-tour="approve-confident" onClick={approveConfident}>
+                  Approve {plural(confident, "high confidence note")}
+                </Button>
+              ) : null}
+              {problems.bulk && !bulk ? (
+                <span role="alert" className="text-[13px] text-bad">
+                  {problems.bulk}
+                </span>
+              ) : null}
+              {/* What still stands between the VA and Submit, next to Submit. On a narrow column the two move to their own line together. */}
+              <div className="ml-auto flex items-center gap-3">
+                <span className={cx("whitespace-nowrap text-[13px] tabular-nums", pending === 0 && !checksDone ? "font-medium text-warn" : "text-ink-3")}>
+                  {pending > 0 ? `${facts.length - pending} of ${facts.length} decided` : !checksDone ? `${plural(checksLeft, "check")} left to confirm` : facts.length ? `All ${facts.length} decided` : ""}
+                </span>
+                <Button data-tour="submit" variant="primary" disabled={pending > 0} className={!checksDone && pending === 0 ? "opacity-60" : undefined} onClick={askSubmit}>
+                  Submit
+                </Button>
+              </div>
             </div>
           ) : null}
         </section>
@@ -1034,57 +1438,45 @@ export function Verify({ nav, eventId }: { nav: VaNav; eventId: string }) {
       <Modal
         open={confirm}
         onClose={() => setConfirm(false)}
-        title="Submit this conversation?"
+        title={`Submit to ${first}?`}
         footer={
           <>
             <Button onClick={() => setConfirm(false)}>Keep reviewing</Button>
-            <Button variant="primary" busy={busy} onClick={submit}>
-              Submit to user
+            <Button data-autofocus variant="primary" busy={busy} onClick={submit}>
+              Submit to {first}
             </Button>
           </>
         }
       >
-        <p className="text-sm text-ink-2">The user already sees these notes on {detail.project.client_name}, marked Unverified. Submitting turns what you approved to Verified and removes what you declined.</p>
+        {/* What happens next, and nothing that does not apply to this conversation. */}
+        <ul className="space-y-1.5 text-sm tabular-nums text-ink">
+          {[
+            counts.approved + counts.edited ? `${plural(counts.approved + counts.edited, "note turns", "notes turn")} Verified on ${detail.project.client_name}.` : `No note turns Verified on ${detail.project.client_name}.`,
+            counts.declined ? `${plural(counts.declined, "declined note is", "declined notes are")} removed.` : null,
+            counts.insufficient ? `${plural(counts.insufficient, "note goes", "notes go")} to ${first} to confirm.` : null,
+            promised ? `${plural(promised, "ticket stays", "tickets stay")} open for what ${first} promised.` : null,
+            work.length - promised ? `${plural(work.length - promised, "request is", "requests are")} suggested to ${first}.` : null,
+            event.settles?.length ? `${plural(event.settles.length, "earlier item is", "earlier items are")} marked answered.` : null,
+          ]
+            .filter((line): line is string => !!line)
+            .map((line) => (
+              <li key={line}>{line}</li>
+            ))}
+        </ul>
         {event.summary ? (
-          <div className="mt-3 rounded-lg bg-page px-3 py-2 text-[13px] text-ink-2">
-            <div className="font-medium text-ink">Timeline summary the user will see</div>
-            <p className="mt-0.5">{event.summary}</p>
-            <p className="mt-1 text-xs text-ink-3">It is published as is. If it mentions something you declined, go back and edit it.</p>
+          <div className="mt-4 text-[13px]">
+            <div className="font-medium text-ink">{counts.declined ? "The summary goes out as it is. Check it does not mention what you declined." : "The summary goes out as it is."}</div>
+            <p className="mt-1 text-ink-2">{event.summary}</p>
           </div>
         ) : null}
-        <dl className="mt-4 divide-y divide-line rounded-lg border border-line text-sm">
-          {[
-            ["Verified as written", counts.approved],
-            ["Verified with your edits", counts.edited],
-            ["Declined and removed", counts.declined],
-            ["Waiting for the user to confirm", counts.insufficient],
-            ["Notes that carry work for you", counts.tasks],
-            ["Earlier items marked answered", event.settles?.length ?? 0],
-          ].map(([label, value]) => (
-            <div key={label as string} className="flex justify-between px-3 py-2">
-              <dt className="text-ink-2">{label}</dt>
-              <dd className="font-semibold">{value}</dd>
-            </div>
-          ))}
-        </dl>
-        <p className="mt-3 text-xs text-ink-3">You can reopen it for 24 hours if you spot a mistake.</p>
+        <p className="mt-4 text-[13px] text-ink-3">You can reopen it for 24 hours.</p>
+        {problems.submit ? (
+          <p role="alert" className="mt-3 text-[13px] text-bad">
+            {problems.submit}
+          </p>
+        ) : null}
       </Modal>
 
-      <Modal
-        open={bulkAsk}
-        onClose={() => setBulkAsk(false)}
-        title={`Approve ${confident} high confidence ${confident === 1 ? "note" : "notes"}?`}
-        footer={
-          <>
-            <Button onClick={() => setBulkAsk(false)}>Cancel</Button>
-            <Button variant="primary" busy={bulkBusy} onClick={() => void approveConfident()}>
-              Approve them
-            </Button>
-          </>
-        }
-      >
-        <p className="text-sm text-ink-2">These are the notes the AI rated 80% or higher. Skim them first: an approved note shows to the user as Verified once you submit. You can still edit or decline any of them before you submit. Lower confidence notes stay for you to decide one by one.</p>
-      </Modal>
       <Modal
         open={escalate !== null}
         onClose={() => setEscalate(null)}
@@ -1098,36 +1490,54 @@ export function Verify({ nav, eventId }: { nav: VaNav; eventId: string }) {
           </>
         }
       >
-        <p className="text-sm text-ink-2">Use this when the conversation should not be verified as it is, for example no consent, the wrong client, or audio you cannot follow. Nothing from it reaches the user. It leaves your queue and goes to your Notique lead, who returns it or removes it.</p>
+        <p className="text-sm text-ink-2">Nothing from it reaches {first}. Your Notique lead returns it to the queue or removes it.</p>
         <div className="mt-3 flex flex-wrap gap-2">
           {["No recording consent heard", "Wrong project or client", "Audio too poor to verify", "Contains sensitive personal data"].map((r) => (
-            <button key={r} onClick={() => setEscalate(r)} className="h-8 rounded-full border border-line px-3 text-[13px] hover:bg-page">
+            <button
+              key={r}
+              onClick={() => {
+                say("escalate", null);
+                setEscalate(r);
+              }}
+              className="h-8 rounded-full border border-line px-3 text-[13px] hover:bg-page"
+            >
               {r}
             </button>
           ))}
         </div>
-        <Field label="Reason" className="mt-3">
-          <Textarea rows={3} value={escalate ?? ""} onChange={(e) => setEscalate(e.target.value)} />
+        <Field label="Reason" className="mt-3" error={problems.escalate}>
+          <Textarea
+            rows={3}
+            value={escalate ?? ""}
+            onChange={(e) => {
+              say("escalate", null);
+              setEscalate(e.target.value);
+            }}
+          />
         </Field>
       </Modal>
 
       <Modal open={showKeys} onClose={() => setShowKeys(false)} title="Keyboard shortcuts">
         <dl className="space-y-2 text-sm">
           {[
-            ["J or K", "Next or previous item"],
+            ["J", "Next note"],
+            ["K", "Previous note"],
             ["A", "Approve"],
-            ["E", "Edit, then save with Ctrl or Cmd and Enter"],
-            ["D", "Decline: the AI got it wrong"],
-            ["I", "Ask user: the transcript does not settle it, so the user confirms"],
-            ["U", "Undo the decision"],
-            ["Enter", "Show the first quote in the transcript"],
+            ["E", "Edit"],
+            ["D", "Decline"],
+            ["I", `Ask ${first}`],
+            ["U", "Undo"],
+            ["Enter", "Show the quote in the transcript"],
             ["/", "Search the transcript"],
+            ["S", "Submit"],
+            [typeof navigator !== "undefined" && /Mac|iPhone|iPad/.test(navigator.platform) ? "Cmd Enter" : "Ctrl Enter", "Save what you are typing"],
+            ["Esc", "Leave a field"],
           ].map(([k, v]) => (
             <div key={k} className="flex items-center justify-between gap-4">
-              <dt>
+              <dt className="text-ink-2">{v}</dt>
+              <dd>
                 <Kbd>{k}</Kbd>
-              </dt>
-              <dd className="text-ink-2">{v}</dd>
+              </dd>
             </div>
           ))}
         </dl>

@@ -1731,7 +1731,17 @@ export const handlers: Record<string, Handler> = {
       ...f,
       confidence: f.confidence === null ? null : Number(f.confidence),
     }));
-    const queue = q(await db().from("events").select("id").eq("agent_id", event.agent_id).in("status", ["ready", "in_review"]).order("due_at", { ascending: true })) as { id: string }[];
+    // Same order as the queue list: by deadline, then the one that came in first. "4 of 5" must be the row's place in that list.
+    const queue = q(
+      await db()
+        .from("events")
+        .select("id")
+        .eq("agent_id", event.agent_id)
+        .in("status", ["ready", "in_review"])
+        .order("due_at", { ascending: true })
+        .order("created_at", { ascending: true })
+        .order("id", { ascending: true }),
+    ) as { id: string }[];
     const index = queue.findIndex((e) => e.id === event.id);
     let audioUrl: string | null = null;
     if (event.audio_path) {
