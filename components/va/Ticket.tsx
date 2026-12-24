@@ -4,7 +4,7 @@ import { Check, FileText, ImagePlus, Link2, Pause, Pencil, Play, Send, Trash2 } 
 import { amountParts } from "@/lib/client/amounts";
 import { rpc, uploadFile } from "@/lib/client/api";
 import { CHANNEL_LABEL, FEEDBACK_LABEL, clock, dateOnly, dateTime, fromLocalInput, inSentence, minutes, remaining, taskNo, taskState, toLocalInput, tzAbbr } from "@/lib/client/format";
-import { TASK_CATEGORIES, type FileRow, type Task, type TaskDetail, type TaskMessage } from "@/lib/types";
+import { TASK_CATEGORIES, type Fact, type FileRow, type Task, type TaskDetail, type TaskMessage } from "@/lib/types";
 import { AddFile, FileItem, fileTitle } from "../FileList";
 import { Amounts } from "../Amounts";
 import { TaskThread, Linked } from "../TaskThread";
@@ -12,7 +12,7 @@ import { Badge, Button, ErrorNote, Field, Fold, IconButton, Input, Modal, Select
 import type { VaNav } from "./Console";
 import { DraftPanel, type DraftFile } from "./DraftPanel";
 import { commitHeld, useHeld } from "./live";
-import { MinutesField, Swap, afterPromise, byDay, heading, openDue, promisedDay, rowH, rowHSmall, useFlash } from "./ticketBits";
+import { MinutesField, Swap, afterPromise, heading, openDue, promisedDay, rowH, rowHSmall, useFlash } from "./ticketBits";
 
 /** A timer that has run longer than this was most likely forgotten, so the VA says how long the work took. */
 const LONG_RUN_MS = 4 * 3600 * 1000;
@@ -252,7 +252,7 @@ function FileLine({ file }: { file: FileRow }) {
   );
 }
 
-export function Ticket({ nav, taskId, onChanged }: { nav: VaNav; taskId: string; onChanged: () => void }) {
+export function Ticket({ nav, taskId, notes, onChanged }: { nav: VaNav; taskId: string; /** The notes of the client. The one this ticket came from tells what the User corrected. */ notes: Fact[]; onChanged: () => void }) {
   const { data, error, loading, reload } = useLoad(() => rpc<TaskDetail>("getTask", { task_id: taskId }), [taskId], { refreshMs: 15000 });
   const [eta, setEta] = useState("");
   const [busy, setBusy] = useState<string | null>(null);
@@ -381,6 +381,7 @@ export function Ticket({ nav, taskId, onChanged }: { nav: VaNav; taskId: string;
   const firstLine = task.description.split("\n")[0].trim();
   const history = data.messages.filter((m) => m.sender_role !== "system" || m.body.trim() !== firstLine);
   const changed = task.changed_since ?? [];
+  const corrected = notes.filter((f) => f.id === task.origin_fact_id && f.corrected_from).map((f) => ({ before: f.corrected_from, statement: f.statement }));
   if (waiting) wroteLast.current = data.messages.filter((m) => m.is_new);
   const wrote = wroteLast.current;
   const things = deliverables.some((f) => f.url) ? "items" : "files";
@@ -473,10 +474,10 @@ export function Ticket({ nav, taskId, onChanged }: { nav: VaNav; taskId: string;
           ) : null}
         </div>
         <h2 className="mt-2 break-words text-lg font-semibold [overflow-wrap:anywhere]">
-          <Amounts text={task.title} changes={changed} />
+          <Amounts text={task.title} changes={changed} corrected={corrected} />
         </h2>
         <p className="mt-1 whitespace-pre-wrap break-words text-sm text-ink-2 [overflow-wrap:anywhere]">
-          <Amounts text={task.description} changes={changed} />
+          <Amounts text={task.description} changes={changed} corrected={corrected} />
         </p>
         {origin || asked || task.requested_via === "watch" ? (
           <p className="mt-1.5 text-[13px] text-ink-3">
@@ -603,7 +604,7 @@ export function Ticket({ nav, taskId, onChanged }: { nav: VaNav; taskId: string;
                 ) : task.eta ? (
                   `${first} sees ${inSentence(dateTime(task.eta, tz, true))}`
                 ) : promised ? (
-                  <span className={cx(promised.group === "overdue" && "font-medium text-bad", promised.group === "today" && "font-medium text-warn")}>{`${byDay(task)} ${promised.day}${promised.late ? `, overdue by ${promised.late}` : ""}`}</span>
+                  <span className={cx(promised.group === "overdue" && "font-medium text-bad", promised.group === "today" && "font-medium text-warn")}>{`${promised.text}${promised.late ? `, overdue by ${promised.late}` : ""}`}</span>
                 ) : (
                   "Set this first."
                 )}
@@ -715,7 +716,7 @@ export function Ticket({ nav, taskId, onChanged }: { nav: VaNav; taskId: string;
 
       {data.draft !== undefined ? (
         <div data-tour="ticket-draft">
-          <DraftPanel key={task.id} taskId={task.id} title={amountParts(task.title, changed).map((p) => p.now ?? p.text).join("")} deliverables={deliverables.map((f) => ({ id: f.id, title: fileTitle(f) }))} next={task.status !== "received" && deliverables.length === 0} draft={data.draft ?? null} open={open} userFirst={first} onFile={setDraftFile} onSaved={() => reload(true)} onChanged={() => reload(true)} />
+          <DraftPanel key={task.id} taskId={task.id} title={amountParts(task.title, changed, corrected).map((p) => p.now ?? p.text).join("")} deliverables={deliverables.map((f) => ({ id: f.id, title: fileTitle(f) }))} next={task.status !== "received" && deliverables.length === 0} draft={data.draft ?? null} open={open} userFirst={first} onFile={setDraftFile} onSaved={() => reload(true)} onChanged={() => reload(true)} />
         </div>
       ) : null}
 

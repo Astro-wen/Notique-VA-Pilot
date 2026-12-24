@@ -3,14 +3,14 @@ import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { useSearchParams } from "next/navigation";
 import { ArrowLeft, Check, CircleHelp, Flag, Loader2, MessageSquare, Pencil, Plus, Quote, RotateCcw, Search, Timer, Trash2, X } from "lucide-react";
 import { rpc } from "@/lib/client/api";
-import { SOURCE_LABEL, clock, dateTime, followUpText, inSentence, plainDate, remaining } from "@/lib/client/format";
+import { SOURCE_LABEL, clock, dateTime, dayName, followUpText, inSentence, noteDay, plainDate, remaining, toLocalInput } from "@/lib/client/format";
 import { SECTIONS, SECTION_TAGS, TASK_SECTIONS, TASK_CATEGORIES, type CheckKey, type EventChecks, type EventDetail, type EventSource, type Evidence, type Fact, type Section, type SuggestedTask, type Verdict } from "@/lib/types";
 import { Badge, Button, ErrorNote, Field, IconButton, Input, Kbd, Modal, Select, Spinner, Textarea, composing, cx, isTyping, useBackGuard, useToast } from "../ui";
 import { useSession } from "../Session";
 import type { VaNav } from "./Console";
 import { commitHeld, guardLeaving, useHeld } from "./live";
 import { conversationHandled } from "./Queue";
-import { isCarried, quotesFor, relativeDay, settlesAfter, shownOf, submittedLine, summaryIsOlder, tickedRows, titleFrom, type NoteContext } from "./words";
+import { daysNamed, isCarried, quotesFor, relativeDay, settlesAfter, shownOf, submittedLine, summaryIsOlder, tickedRows, titleFrom, type NoteContext } from "./words";
 
 const CHECKS: { key: CheckKey; label: string }[] = [
   { key: "consent", label: "Everyone agreed to be recorded" },
@@ -643,13 +643,11 @@ export function Verify({ nav, eventId }: { nav: VaNav; eventId: string }) {
   }
 
   /** Sets the day of a promise and leaves the decision on the note as it is. */
-  function saveDay(fact: Fact) {
-    if (!day || day.id !== fact.id) return;
-    if (!day.value) return say(fact.id, "Choose a day.");
-    const value = day.value;
+  function saveDay(fact: Fact, value: string) {
+    if (!value) return say(fact.id, "Choose a day.");
     say(fact.id, null);
     setDay(null);
-    patchFact({ ...fact, follow_up_date: value });
+    patchFact({ ...fact, follow_up_date: value, day_kind: "by", day_time: null });
     // After a decision on the same note that is still on its way.
     const prior = saving.current[fact.id] ?? Promise.resolve();
     const send = () => rpc<Fact>("setVerdict", { fact_id: fact.id, day_only: true, ...(seen.current[fact.id] ?? seenOf(fact)), follow_up_date: value });
@@ -657,7 +655,7 @@ export function Verify({ nav, eventId }: { nav: VaNav; eventId: string }) {
       (saved) => {
         seen.current[saved.id] = seenOf(saved);
         // A decision made meanwhile stands. Only the day is taken from this answer.
-        setDetail((d) => (d ? { ...d, facts: d.facts.map((f) => (f.id !== saved.id ? f : f.verdict === saved.verdict ? { ...f, ...saved } : { ...f, follow_up_date: saved.follow_up_date })) } : d));
+        setDetail((d) => (d ? { ...d, facts: d.facts.map((f) => (f.id !== saved.id ? f : f.verdict === saved.verdict ? { ...f, ...saved } : { ...f, follow_up_date: saved.follow_up_date, day_kind: saved.day_kind, day_time: saved.day_time })) } : d));
         return true;
       },
       async (err: Error & { status?: number }) => {
@@ -1582,7 +1580,7 @@ export function Verify({ nav, eventId }: { nav: VaNav; eventId: string }) {
                               {isReworded(f) && f.verdict !== "declined" ? <p className="mt-1 text-[13px] text-ink-3">{byUser(f) && !done ? `Corrected by ${first}. ` : ""}Before: {f.ai_statement}</p> : null}
                               {f.follow_up_date || f.follow_up_condition ? (
                                 <p className="mt-1.5 text-[13px] tabular-nums text-ink-2">
-                                  {followUpText(f.follow_up_date ? plainDate(f.follow_up_date) : null, f.follow_up_condition)}
+                                  {f.section === "next_steps" && f.follow_up_date && !f.follow_up_condition ? noteDay(f) : followUpText(f.follow_up_date ? plainDate(f.follow_up_date) : null, f.follow_up_condition)}
                                 </p>
                               ) : null}
                               {!readOnly && lacksDay(f) ? (
@@ -1601,14 +1599,14 @@ export function Verify({ nav, eventId }: { nav: VaNav; eventId: string }) {
                                         setDay({ id: f.id, value: e.target.value });
                                       }}
                                       onKeyDown={(e) => {
-                                        if (e.key === "Enter") saveDay(f);
+                                        if (e.key === "Enter") saveDay(f, day.value);
                                         if (e.key === "Escape") {
                                           e.stopPropagation();
                                           setDay(null);
                                         }
                                       }}
                                     />
-                                    <Button size="sm" variant={day.value ? "primary" : "outline"} onClick={() => saveDay(f)}>
+                                    <Button size="sm" variant={day.value ? "primary" : "outline"} onClick={() => saveDay(f, day.value)}>
                                       Save day
                                     </Button>
                                     <Button
@@ -1623,9 +1621,14 @@ export function Verify({ nav, eventId }: { nav: VaNav; eventId: string }) {
                                     </Button>
                                   </div>
                                 ) : (
-                                  <p className="mt-1.5 text-[13px] text-warn">
+                                  <p className="mt-1.5 flex flex-wrap items-center gap-2 text-[13px] text-warn">
                                     No day yet
-                                    <button className="ml-2 font-medium text-accent hover:underline pointer-coarse:min-h-11" onClick={() => setDay({ id: f.id, value: "" })}>
+                                    {daysNamed(f.statement, toLocalInput(event.occurred_at, tz).slice(0, 10)).map((d) => (
+                                      <button key={d} className="btn rounded-full border border-line px-2.5 py-0.5 text-xs tabular-nums text-ink-2 hover:border-[#d0d0d0] pointer-coarse:min-h-11 pointer-coarse:px-3.5" onClick={() => saveDay(f, d)}>
+                                        {dayName(d)}
+                                      </button>
+                                    ))}
+                                    <button className="font-medium text-accent hover:underline pointer-coarse:min-h-11" onClick={() => setDay({ id: f.id, value: "" })}>
                                       Set the day
                                     </button>
                                   </p>

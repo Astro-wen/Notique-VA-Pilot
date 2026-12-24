@@ -1,5 +1,5 @@
 /* The deal status as text, for "Copy deal status". */
-import { dayName, plainDate, toLocalInput } from "@/lib/client/format";
+import { dayName, noteDay, plainDate, toLocalInput } from "@/lib/client/format";
 import { PROFILE_GROUPS, SECTION_TAGS, type Fact, type Section } from "@/lib/types";
 
 /** Items in reading order inside a section: by label, so must-haves come before nice-to-haves and the user's promises first. */
@@ -21,7 +21,7 @@ export function profileNote(clientName: string, facts: Fact[], verified: { at: s
     if (rows.length === 0) continue;
     lines.push("", `${g.label}:`);
     rows.forEach((f, i) => {
-      const follow = f.follow_up_date ? ` (follow up ${plainDate(f.follow_up_date)})` : f.follow_up_condition ? ` (follow up when ${f.follow_up_condition})` : "";
+      const follow = f.follow_up_date && f.section === "next_steps" && !f.follow_up_condition ? ` (${noteDay(f).replace(/^[A-Z]/, (c) => c.toLowerCase())})` : f.follow_up_date ? ` (follow up ${plainDate(f.follow_up_date)})` : f.follow_up_condition ? ` (follow up when ${f.follow_up_condition})` : "";
       lines.push(`${i + 1}. ${f.statement}${follow}${f.unverified ? " (unverified)" : ""}`);
     });
   }
