@@ -27,7 +27,7 @@ import { contactHandlers, projectContacts } from "./contacts";
 import { citesUser } from "./mail/clean";
 import { mailHandlers } from "./mail/handlers";
 import { doubtLine, doubtsOn } from "./doubt";
-import { afterLine, changeLine, corrected as correctedNote, correctionIn, correctionLine, dayNamed, lineAfterMove, longDay, moveDay, sameWork, withCorrection, withoutCorrection, type Changed } from "./work";
+import { afterLine, changeLine, corrected as correctedNote, correctionIn, correctionLine, dayNamed, lineAfterCorrection, lineAfterMove, longDay, moveDay, sameWork, withCorrection, withoutCorrection, type Changed } from "./work";
 import { byVerify, datedWork, dayOf, earlyWork, localDay, promisedDay, worklistHandlers, type PromiseNote } from "./worklist";
 import { pendingSenderCount, syncAllMailboxes } from "./mail/sync";
 import type {
@@ -2283,7 +2283,7 @@ export const handlers: Record<string, Handler> = {
     if (agent && today) {
       const standing = (await userCorrections([fact.id])).get(fact.id);
       const users = standing && standing.statement === row.statement && standing.day === today ? changeLine(agent.name, standing) : null;
-      const plan = await planCorrection(fact.id, (line) => users ?? lineAfterMove(line, { statement: row.statement, due: today }), moved);
+      const plan = await planCorrection(fact.id, (line) => (users ? lineAfterCorrection(line, users, { statement: row.statement, due: today }) : lineAfterMove(line, { statement: row.statement, due: today })), moved);
       for (const t of plan) wrote(await db().from("tasks").update(t.after).eq("id", t.id).select("id"));
       const open = q(await db().from("tasks").select("id").eq("origin_fact_id", fact.id).in("status", ["received", "in_progress", "waiting"])) as { id: string }[];
       for (const t of open) await systemMessage(t.id, `${p.name.split(" ")[0]} set the day to ${longDay(today)}.`);
@@ -2683,7 +2683,7 @@ export const handlers: Record<string, Handler> = {
       const standing = d.standing ?? null;
       const line = standing ? changeLine(p.name, standing) : null;
       const day = movedDay(fact, { statement: d.before_statement, follow_up_date: restored }, userDay(event.occurred_at, p.timezone));
-      const requests = await carryCorrection(await planCorrection(fact.id, line, day, d.tickets), line ?? `${p.name.split(" ")[0]} took the correction back.`);
+      const requests = await carryCorrection(await planCorrection(fact.id, line && ((was) => lineAfterCorrection(was, line, { statement: d.before_statement, due: restored })), day, d.tickets), line ?? `${p.name.split(" ")[0]} took the correction back.`);
       await audit(p, "fact.correct_undo", "fact", fact.id, { standing });
       return { ok: true, requests };
     }
@@ -2708,7 +2708,7 @@ export const handlers: Record<string, Handler> = {
     if (saved.error?.message.includes("EVENT_LOCKED")) throw new RpcError(NOTE_CHANGED, 409);
     if ((wrote(saved) as any[]).length === 0) throw new RpcError(NOTE_CHANGED, 409);
     const line = changeLine(p.name, now);
-    const tickets = await planCorrection(fact.id, line, day);
+    const tickets = await planCorrection(fact.id, (was) => lineAfterCorrection(was, line, { statement: now.statement, due: now.follow_up_date }), day);
     await audit(p, "fact.correct", "fact", fact.id, {
       ...kept(now),
       standing,
