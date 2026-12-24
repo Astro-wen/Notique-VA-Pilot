@@ -2,7 +2,7 @@
 import { useEffect, useRef, useState } from "react";
 import { ChevronDown, ChevronLeft, ChevronRight, Clock, FileText, Plus } from "lucide-react";
 import { ApiError, rpc } from "@/lib/client/api";
-import { SOURCE_LABEL, correctionForUser, dateOnly, dateTime, dueOrder, expected, inSentence, projectLine, taskState } from "@/lib/client/format";
+import { MAYBE_DROPPED, SOURCE_LABEL, correctionForUser, dateOnly, dateTime, dueOrder, expected, inSentence, projectLine, taskState } from "@/lib/client/format";
 import type { EventRow, Fact, FileRow, Project, ProjectDetail, Task } from "@/lib/types";
 import { AddEventDialog } from "../AddEventDialog";
 import { ContactsDialog, ContactsLine } from "../ClientContacts";
@@ -25,7 +25,7 @@ function taskTime(task: Task, tz: string): { text: string; late?: boolean } | nu
   if (task.status === "delivered") return { text: `Delivered ${inSentence(dateTime(task.delivered_at, tz))}` };
   const due = expected(task, tz);
   if (due) return due.late && task.status === "waiting" ? null : due;
-  return task.status === "received" ? { text: "Not started yet" } : null;
+  return task.status === "received" && !task.maybe_dropped ? { text: "Not started yet" } : null;
 }
 
 function TaskRow({ task, tz, onOpen, children }: { task: Task; tz: string; onOpen: () => void; children?: React.ReactNode }) {
@@ -38,6 +38,7 @@ function TaskRow({ task, tz, onOpen, children }: { task: Task; tz: string; onOpe
         <span className="min-w-0 flex-1">
           <span className="block text-[15px] font-medium leading-snug">{task.title}</span>
           {time ? <span className={cx("mt-0.5 block text-[13px] tabular-nums", time.late ? "text-warn" : "text-ink-3")}>{time.text}</span> : null}
+          {task.maybe_dropped ? <span className="mt-0.5 block text-[13px] text-warn">{MAYBE_DROPPED}</span> : null}
         </span>
         {state ? <Badge tone={state.tone}>{state.label}</Badge> : null}
         <ChevronRight className="mt-0.5 h-4 w-4 shrink-0 text-ink-3" aria-hidden />

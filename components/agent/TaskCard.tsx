@@ -1,7 +1,7 @@
 "use client";
 import { useEffect, useRef, useState } from "react";
 import { rpc } from "@/lib/client/api";
-import { FEEDBACK_LABEL, correctionForTicket, correctionForUser, dateTime, expected, taskState } from "@/lib/client/format";
+import { FEEDBACK_LABEL, MAYBE_DROPPED, correctionForTicket, correctionForUser, dateTime, expected, taskState } from "@/lib/client/format";
 import type { FileRow, Task, TaskDetail } from "@/lib/types";
 import { AddFile, FileItem, TextPreview, isShortText } from "../FileList";
 import { TaskThread, Linked, useGrow } from "../TaskThread";
@@ -310,7 +310,9 @@ export function TaskCard({ taskId, row, vaName, tz, preview, startEditing, onClo
       : due
         ? due.text
         : task.status === "received"
-          ? "Not started yet"
+          ? task.maybe_dropped
+            ? ""
+            : "Not started yet"
           : suggested && task.origin_event_title
             ? `From "${task.origin_event_title}"`
             : "";
@@ -350,6 +352,7 @@ export function TaskCard({ taskId, row, vaName, tz, preview, startEditing, onClo
             <div className="flex flex-wrap items-center gap-x-2 gap-y-1">
               {suggested ? null : <Badge tone={status.tone}>{status.label}</Badge>}
               {when ? <span className={cx("text-[13px] tabular-nums", due?.late ? "text-warn" : "text-ink-2")}>{when}</span> : null}
+              {task.maybe_dropped ? <span className="text-[13px] text-warn">{MAYBE_DROPPED}</span> : null}
             </div>
             <h3 className="mt-2 text-[17px] font-semibold leading-snug [overflow-wrap:anywhere]">{task.title}</h3>
             {requestBelow || !request ? null : <div className="mt-1">{request}</div>}

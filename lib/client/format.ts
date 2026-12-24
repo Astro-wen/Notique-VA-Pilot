@@ -75,6 +75,9 @@ export function expected(t: { eta: string | null; promised?: string | null }, tz
   return { text: `Promised for ${dayName(t.promised)}`, late: t.promised < dayKey(new Date(), safeTz(tz)) };
 }
 
+/** On a request that a later conversation may have made unnecessary. */
+export const MAYBE_DROPPED = "May no longer be needed";
+
 /** For a list sorted by when the work is due: the given time, then the promised day, which lasts until it ends. */
 export function dueOrder(t: { eta: string | null; promised?: string | null }, tz?: string | null): string {
   return t.eta ? toLocalInput(t.eta, tz ?? DEFAULT_TZ) : t.promised ? `${t.promised}T24` : "9999";
