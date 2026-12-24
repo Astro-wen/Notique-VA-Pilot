@@ -4,6 +4,17 @@ Draft for review, 2026-12-23. "Today" was checked against the code. "Next" is th
 
 The User is the real estate agent. The VA does the work. The client only ever hears from the User.
 
+## Status, 2026-12-24
+
+Built on branch `claude/email-source`, not yet on `main`. In the tables below these still stand under "Next".
+
+- **Client card:** email addresses and phone numbers, several of each.
+- **Email as a source:** the VA connects a mailbox for a User under Email and uploads and decides which senders belong to which client. Mail from an address on a client card is filed once. Until a real mail provider is connected, only the practice mailbox works (`docs/practice-mailbox.md`).
+- **Daily worklist:** Today in the VA console, across all of the VA's Users: tickets due, conversations to verify, check-ins, dates coming up, clients gone quiet, senders that need a client.
+- **Numbers and dates:** the User sees them under each conversation and fixes one in place.
+
+Decision 1 is settled for email only: mail from a client or a stranger never opens a ticket by itself. Only what the User wrote can. It is still open for recordings.
+
 ## The flow
 
 1. **Sources in.** A conversation, message or email arrives.
