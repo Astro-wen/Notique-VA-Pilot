@@ -198,7 +198,8 @@ export function AddFile({ projectId, taskId, kind, onAdded, allowLink, label }: 
         ) : null}
       </div>
       {fileError ? (
-        <p role="alert" className="mt-1.5 text-xs text-bad">
+        // As wide as the buttons above, so a long message never pushes the heading beside it onto two lines.
+        <p role="alert" className="mt-1.5 w-0 min-w-full text-xs text-bad [overflow-wrap:anywhere]">
           {fileError}
         </p>
       ) : null}
@@ -233,6 +234,29 @@ export function isShortText(file: FileRow): boolean {
   if (file.url || !file.path) return false;
   const text = (file.mime ?? "").startsWith("text/") || /\.(txt|md)$/i.test(file.name);
   return text && (file.size ?? 0) <= 100 * 1024;
+}
+
+/**
+ * Splits a text into running prose and the runs of lines that were set in columns with spaces.
+ * Columns only line up in fixed width letters, so those runs are shown that way and scroll sideways on a phone.
+ */
+function textParts(text: string): { cols: boolean; text: string }[] {
+  const groups: { cols: boolean; lines: string[] }[] = [];
+  for (const line of text.split("\n")) {
+    const cols = /\S {3,}\S/.test(line) || /^ {3,}\S/.test(line);
+    const last = groups[groups.length - 1];
+    if (last && last.cols === cols) last.lines.push(line);
+    else groups.push({ cols, lines: [line] });
+  }
+  const merged: { cols: boolean; lines: string[] }[] = [];
+  for (const g of groups) {
+    // One such line alone is not a table.
+    const cols = g.cols && g.lines.length > 1;
+    const last = merged[merged.length - 1];
+    if (last && !last.cols && !cols) last.lines.push(...g.lines);
+    else merged.push({ cols, lines: [...g.lines] });
+  }
+  return merged.map((g, i) => ({ cols: g.cols, text: g.lines.join("\n") + (!g.cols && i < merged.length - 1 ? "\n" : "") }));
 }
 
 /** Shows a delivered text draft in place, with one tap to copy it into an email or a text message. */
@@ -305,7 +329,19 @@ export function TextPreview({ file }: { file: FileRow }) {
   return (
     <div className="rounded-lg border border-line bg-white">
       <div ref={box} className={cx("select-text overflow-hidden whitespace-pre-wrap px-3 py-2.5 text-sm leading-relaxed text-ink [overflow-wrap:anywhere]", !all && "max-h-72")}>
-        {text ?? <span className="text-ink-3">Loading</span>}
+        {text === null ? (
+          <span className="text-ink-3">Loading</span>
+        ) : (
+          textParts(text).map((part, i) =>
+            part.cols ? (
+              <div key={i} className="overflow-x-auto whitespace-pre font-mono text-[13px] tabular-nums">
+                {part.text}
+              </div>
+            ) : (
+              part.text
+            ),
+          )
+        )}
       </div>
       <div className="flex items-center justify-between gap-2 border-t border-line px-2 py-1.5">
         {long || all ? (
