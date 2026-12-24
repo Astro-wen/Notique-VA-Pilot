@@ -260,11 +260,11 @@ export interface Task {
   project_name?: string;
   origin_event_title?: string | null;
   message_count?: number;
-  /** Opened from something the user asked the assistant for in a note, and not from a promise to a client. */
+  /** The day in `promised` is when the user needs this ("Needed by"), and not a day promised to a client ("Promised for"). */
   is_request?: boolean;
   /** Open tickets only: the title of a later conversation after which this may no longer be needed. */
   maybe_dropped?: string | null;
-  /** The day the user promised the client, as YYYY-MM-DD. It is the due day while there is no ETA. */
+  /** The day the user promised the client, or needs it by, as YYYY-MM-DD. It is the due day while there is no ETA. */
   promised?: string | null;
 }
 

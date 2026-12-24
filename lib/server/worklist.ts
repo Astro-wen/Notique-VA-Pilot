@@ -3,6 +3,7 @@ import type { KitHandler, ServerKit } from "./kit";
 import { checkinItems, checkinRows } from "./checkin";
 import { clockTime, localParts, zonedInstant } from "./mail/dates";
 import { doubtsOn } from "./doubt";
+import { daysSet, ticketDay } from "./needed";
 import { logDetail } from "./log";
 import { db } from "./supabase";
 import { spanWords } from "@/lib/client/format";
@@ -674,9 +675,14 @@ export function worklistHandlers(kit: ServerKit): Record<string, KitHandler> {
       ]);
 
       const clients = rows<ClientIn>(clientRes);
-      const tickets = rows<Omit<TicketIn, "promised" | "is_request"> & { note: TicketNote | TicketNote[] | null }>(ticketRes).map(({ note, ...t }): TicketIn => {
-        const from = Array.isArray(note) ? note[0] : note;
-        return { ...t, promised: promisedDay(from), is_request: isRequest(from) };
+      const ticketRows = rows<Omit<TicketIn, "promised" | "is_request"> & { note: TicketNote | TicketNote[] | null }>(ticketRes);
+      const set = await daysSet(ticketRows.map((t) => t.id), (error) => {
+        logDetail("worklist days", error);
+        return new kit.RpcError("The list did not load. Try again.", 500);
+      });
+      const tickets = ticketRows.map(({ note, ...t }): TicketIn => {
+        const { day, request } = ticketDay(Array.isArray(note) ? note[0] : note, set.get(t.id));
+        return { ...t, promised: day, is_request: request };
       });
       const doubts = await doubtsOn(tickets.map((t) => t.id));
       for (const t of tickets) t.maybe_dropped = doubts.get(t.id) ?? null;
