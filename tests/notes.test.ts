@@ -501,3 +501,27 @@ test("the User answers once whether the times follow her phone, and either answe
   await them("saveMyTimezone", { timezone: "America/Detroit" });
   assert.deepEqual([(await them("me", {})).timezone_answered, zones()[2]], [true, "America/Detroit"]);
 });
+
+test("approving the clear notes in one step leaves out a promise or a request without a day", async () => {
+  const base = { ...tables.facts[0], confidence: 0.9, follow_up_date: null };
+  const add = (name: string, over: Row) => ({ ...base, id: randomUUID(), statement: name, ...over });
+  tables.facts = [
+    add("promise without a day", {}),
+    add("request without a day", { tag: "Request" }),
+    add("promise with a day", { follow_up_date: "2026-12-28" }),
+    add("request with a day", { tag: "Request", follow_up_date: "2026-12-28" }),
+    add("promise that waits on something", { follow_up_condition: "Lender sends pre-approval" }),
+    add("the client's step", { tag: "Client" }),
+    add("no tag", { tag: null }),
+    add("another section", { section: "timeline", tag: null }),
+    add("unsure", { tag: "Client", confidence: 0.7 }),
+    add("declined", { tag: "Client", verdict: "declined" }),
+  ];
+  const answer = await va("approveConfident", { event_id: EVENT });
+  const approved = tables.facts.filter((f) => f.verdict === "approved").map((f) => f.statement);
+  assert.deepEqual(approved, ["promise with a day", "request with a day", "promise that waits on something", "the client's step", "no tag", "another section"]);
+  assert.equal(answer.approved, 6);
+  assert.deepEqual([tables.facts[0].verdict, tables.facts[0].verified_by, tables.audit_log.at(-1)?.detail], ["pending", null, { count: 6 }]);
+  // With nothing left but those, nothing happens.
+  assert.equal((await va("approveConfident", { event_id: EVENT })).approved, 0);
+});

@@ -2197,13 +2197,20 @@ export const handlers: Record<string, Handler> = {
     return { ok: true };
   },
 
-  /** Approves, in one step, every undecided AI note in a conversation that the AI rated high confidence. */
+  /**
+   * Approves, in one step, every undecided AI note in a conversation that the AI rated high confidence.
+   * A promise or a request by the User without a day is left for the VA, unless it waits on a condition.
+   * No screen calls this any more. It stays for pages that were opened before.
+   */
   async approveConfident(ctx, args): Promise<{ approved: number }> {
     const p = staff(ctx);
     const event = await loadEvent(p, args.event_id);
     if (!["ready", "in_review"].includes(event.status)) throw new RpcError("This conversation is not open for checking.", 409);
+    const clear = q(await db().from("facts").select("id,section,tag,follow_up_date,follow_up_condition").eq("event_id", event.id).eq("verdict", "pending").eq("origin", "ai").gte("confidence", 0.8)) as Pick<Fact, "id" | "section" | "tag" | "follow_up_date" | "follow_up_condition">[];
+    const ids = clear.filter((f) => !(f.section === "next_steps" && (f.tag === "User" || f.tag === "Request") && !f.follow_up_date && !f.follow_up_condition)).map((f) => f.id);
+    if (ids.length === 0) return { approved: 0 };
     const rows = wrote(
-      await db().from("facts").update({ verdict: "approved", verified_by: p.id, verified_at: new Date().toISOString() }).eq("event_id", event.id).eq("verdict", "pending").eq("origin", "ai").gte("confidence", 0.8).select("id"),
+      await db().from("facts").update({ verdict: "approved", verified_by: p.id, verified_at: new Date().toISOString() }).in("id", ids).eq("verdict", "pending").select("id"),
     ) as { id: string }[];
     await audit(p, "event.approve_confident", "event", event.id, { count: rows.length });
     return { approved: rows.length };
