@@ -242,6 +242,16 @@ export function datesInText(text: string, said: { year: number; month: number; d
   return found;
 }
 
+const BESIDE = new RegExp(`${WRITTEN_DATE.source}\\s*(?:-|\u2013|to|or|and|through|until|not)\\s*(?:the\\s+)?\\d{1,2}(?:st|nd|rd|th)?(?![\\d,/:$%]|\\s*[ap]\\.?m\\b)`, "i");
+const SLASHED = /\b(?:(?:Mon|Tues|Wednes|Thurs|Fri|Satur|Sun)day|by|on|before|until|due|from|to|not|or|and),?\s+\d{1,2}\/\d{1,2}(?:\/\d{2,4})?(?![\d/])/i;
+
+/** True when a sentence names more than one day, also one that datesInText leaves out: a day long past, "December 28 or 29", "12/28". */
+function namesMore(text: string): boolean {
+  const written = [...text.matchAll(WRITTEN_DATE)];
+  const [days, years] = [new Set(written.map((m) => `${m[1].slice(0, 3)} ${Number(m[2])}`)), new Set(written.flatMap((m) => m[3] ?? []))];
+  return days.size > 1 || years.size > 1 || BESIDE.test(text) || SLASHED.test(text);
+}
+
 /* ------------------------------------------------------------------ */
 /* The rules                                                           */
 /* ------------------------------------------------------------------ */
@@ -427,7 +437,7 @@ export function placeCheckin(count: number, last: Date | null, now: Date, tz: st
 /**
  * The day a note comes up, or null when it does not. The notes given here are verified and still open.
  * A note comes up when its day falls from today to SOON_DAYS ahead on the user's calendar.
- * The day is the note's follow-up date. A timeline note has none, so the days written in its words are read.
+ * The day is the note's follow-up date. A timeline note has none, so its words are read when they name exactly one day.
  * A note with an open ticket is left to the ticket, and one whose ticket was delivered is done.
  * A day that has passed is not coming up, so it is not listed.
  */
@@ -440,8 +450,10 @@ export function noteDay(n: NoteIn, now: Date, tz: string): number | null {
   if (n.section !== "timeline") return null;
   const said = new Date(n.said_at);
   if (Number.isNaN(said.getTime())) return null;
-  const days = datesInText(n.statement, localParts(said, tz)).filter(near);
-  return days.length ? Math.min(...days) : null;
+  // "The closing moved from December 28 to January 15" names two days, and which one counts is not for us to guess.
+  if (namesMore(n.statement)) return null;
+  const [day] = datesInText(n.statement, localParts(said, tz));
+  return day !== undefined && near(day) ? day : null;
 }
 
 /**
