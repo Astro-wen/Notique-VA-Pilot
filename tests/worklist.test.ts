@@ -609,10 +609,10 @@ test("an ETA after the promised day says so on Today", () => {
     const t = placeTicket(ticket({ eta: eta.toISOString(), promised, ...over }), NOW, LA, "Jarvis");
     return t && [t.group, t.reason, t.when, t.tone];
   };
-  assert.deepEqual(row(la(28, 12), "2026-12-23"), ["dates", "Due in 5 days", "Promised for today", "late"]);
+  assert.deepEqual(row(la(28, 12), "2026-12-23"), ["tickets", "Due in 5 days", "Promised for today", "late"]);
   assert.deepEqual(row(la(28, 12), "2026-12-26", { is_request: true }), ["dates", "Due in 5 days", "Needed by Sat, Dec 26", "late"]);
   assert.deepEqual(row(la(23, 15), "2026-12-22"), ["tickets", "Due today", "Promised for yesterday", "late"]);
-  assert.deepEqual(row(la(28, 12), "2026-12-23", { status: "waiting" }), ["dates", "Due in 5 days, waiting on Jarvis", "Promised for today", "late"]);
+  assert.deepEqual(row(la(28, 12), "2026-12-23", { status: "waiting" }), ["tickets", "Due in 5 days, waiting on Jarvis", "Promised for today", "late"]);
   // Two weeks away it would not be listed, but the promise is for tomorrow.
   const far = zonedInstant(2027, 1, 6, 12, 0, LA);
   assert.deepEqual(row(far, "2026-12-24")?.[2], "Promised for Thu, Dec 24");
@@ -701,4 +701,22 @@ test("I1: tickets a User wrote on come first on Today, the newest message on top
   ]);
   assert.deepEqual(group(list, "dates").items.map((i) => [i.key, i.new_message?.since]), [["ticket:teller", la(23, 9).toISOString()]]);
   assert.deepEqual(group(list, "tickets").items.map((i) => [i.key, i.new_message]), [["ticket:quiet", null]]);
+});
+
+test("I5: work promised for today with an ETA of tomorrow is due today, and a missed promise is overdue whatever the ETA says", () => {
+  const tickets = [
+    ticket({ id: "eta-today", number: 1, eta: la(23, 15).toISOString() }),
+    // "Prepare a seller net sheet for 1188 Lowell Blvd at $599,000": Due tomorrow, Promised for today.
+    ticket({ id: "net-sheet", number: 2, eta: la(24, 12).toISOString(), promised: "2026-12-23" }),
+    ticket({ id: "missed", number: 3, eta: la(24, 12).toISOString(), promised: "2026-12-20" }),
+    ticket({ id: "eta-late", number: 4, eta: la(21, 12).toISOString() }),
+    ticket({ id: "missed-week", number: 5, eta: zonedInstant(2027, 1, 20, 12, 0, LA).toISOString(), promised: "2026-12-22" }),
+    ticket({ id: "tomorrow", number: 6, eta: la(24, 12).toISOString() }),
+  ];
+  const list = buildWorklist(input({ tickets }), NOW);
+  const ids = (key: string) => group(list, key).items.map((i) => i.key.split(":")[1]);
+  assert.deepEqual(ids("tickets"), ["missed", "eta-late", "missed-week", "eta-today", "net-sheet"]);
+  assert.deepEqual(ids("dates"), ["tomorrow"]);
+  // An ETA before the promised day still leads.
+  assert.equal(placeTicket(ticket({ eta: la(23, 15).toISOString(), promised: "2026-12-28" }), NOW, LA, "Jarvis")?.reason, "Due today");
 });

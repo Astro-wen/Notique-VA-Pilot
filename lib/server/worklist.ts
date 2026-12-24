@@ -280,8 +280,8 @@ export interface Placed {
  * and after that day the ticket is overdue by whole days. With neither it still needs an ETA, so it is listed however new it is.
  * Waiting on the user: listed only once its due day is today or past, after the tickets the VA can work on.
  * An ETA after today and within SOON_DAYS is coming up. A later one is not on the list.
- * An ETA after the promised day misses the promise. The row stays where the ETA puts it and names the promised day, and
- * a later ETA is on the list too, as long as that day has gone by or is near.
+ * An ETA after the promised day misses the promise. The row goes by the promised day then, which comes first: it is due
+ * on that day and overdue after it, whatever the ETA says. It names both.
  * Wherever a waiting ticket is listed, the row says who it waits on.
  */
 export function placeTicket(t: TicketIn, now: Date, tz: string, userFirst: string): Placed | null {
@@ -294,13 +294,15 @@ export function placeTicket(t: TicketIn, now: Date, tz: string, userFirst: strin
     const day = localDay(eta, tz);
     const due = dueText(eta, now, tz);
     const wanted = dayOf(t.promised);
-    const missed = wanted !== null && day > wanted ? { tone: "late" as const, when: `${t.is_request ? "Needed by" : "Promised for"} ${dayWords(wanted, today)}` } : {};
+    const first = wanted !== null && wanted < day ? wanted : null;
+    const missed = first !== null ? { tone: "late" as const, when: `${t.is_request ? "Needed by" : "Promised for"} ${dayWords(first, today)}` } : {};
     const row = { at: eta.getTime(), ...due, ...(waiting ? { reason: `${due.reason}, waiting on ${userFirst}`, tone: "waiting" as const } : {}), ...missed };
-    if (day > today) {
-      const shown = wanted !== null && day > wanted ? wanted : day;
-      return shown - today <= SOON_DAYS ? { group: "dates", rank: 0, day: shown, ...row } : null;
-    }
+    const shown = first ?? day;
+    if (shown > today) return shown - today <= SOON_DAYS ? { group: "dates", rank: 0, day: shown, ...row } : null;
+    // The promised day runs to its end, as below.
+    if (first !== null) row.at = startOf(first + 1, tz);
     if (waiting) return { group: "tickets", rank: 3, ...row };
+    if (first !== null) return first < today ? { group: "tickets", rank: 0, late: today - first, ...row } : { group: "tickets", rank: 1, ...row };
     return due.tone === "late" ? { group: "tickets", rank: 0, late: daysLate(eta, now, tz), ...row } : { group: "tickets", rank: 1, ...row };
   }
 
