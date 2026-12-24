@@ -410,11 +410,14 @@ export function ProjectView({ nav, projectId, tab, taskId }: { nav: VaNav; proje
           <div className="space-y-4">
             <div className="flex flex-wrap items-center gap-x-2 gap-y-1">
               <p className="mr-auto text-[13px] tabular-nums text-ink-3">{data.lastVerified ? `Last verified ${inSentence(dateTime(data.lastVerified.at, tz))} by ${data.lastVerified.by}` : null}</p>
-              <CopyButton variant="ghost" label="Copy deal status" disabled={data.facts.length === 0} text={() => profileNote(project.client_name, data.facts, data.lastVerified, tz)} />
-              <Button size="sm" variant="ghost" icon={<Link2 className="h-3.5 w-3.5" />} onClick={() => setDialog("share")}>
-                Share link
-                {data.shareLink ? <Badge tone="ok">On</Badge> : null}
-              </Button>
+              {/* The two stay together when the line is too narrow for all three. */}
+              <div className="-ml-3 flex flex-wrap items-center gap-x-2 lg:ml-0">
+                <CopyButton variant="ghost" label="Copy deal status" disabled={data.facts.length === 0} text={() => profileNote(project.client_name, data.facts, data.lastVerified, tz)} />
+                <Button size="sm" variant="ghost" icon={<Link2 className="h-3.5 w-3.5" />} onClick={() => setDialog("share")}>
+                  Share link
+                  {data.shareLink ? <Badge tone="ok">On</Badge> : null}
+                </Button>
+              </div>
             </div>
             <Fold open={unsure.live} onGone={unsure.sweep}>
               <section className="rounded-xl border border-[#f0d9a8] bg-white px-4 pt-3">
