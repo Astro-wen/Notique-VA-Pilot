@@ -1,9 +1,9 @@
-import type { EarlyWork, NewMessage, Profile, WorkGroup, WorkGroupKey, WorkItem, WorkTone, Worklist, VerifyBy } from "@/lib/types";
+import type { DayWord, EarlyWork, NewMessage, Profile, WorkGroup, WorkGroupKey, WorkItem, WorkTone, Worklist, VerifyBy } from "@/lib/types";
 import type { KitHandler, ServerKit } from "./kit";
 import { checkinItems, checkinRows } from "./checkin";
 import { clockTime, localParts, zonedInstant } from "./mail/dates";
 import { doubtsOn } from "./doubt";
-import { daysSet, ticketDay } from "./needed";
+import { dayKinds, daysSet, ticketDay } from "./needed";
 import { logDetail } from "./log";
 import type { ChangeTask } from "./changes";
 import { asNew, newMessagesOn } from "./unread";
@@ -54,6 +54,9 @@ export interface TicketIn {
   assigned_at: string | null;
   /** The day the user promised the client, as YYYY-MM-DD, when the ticket was opened from such a note. */
   promised: string | null;
+  /** What that day is, and for the day of a showing or a shoot its time. Without a kind it is the day it is due by. */
+  day_kind?: DayWord | null;
+  day_time?: string | null;
   /** Opened from something the user asked the VA for. Then that day is when they need it, and nobody was promised anything. */
   is_request?: boolean;
   /** The later conversation after which it may no longer be needed. */
@@ -158,6 +161,13 @@ export function dayText(day: number, today: number): string {
 /** The same inside a sentence: "today", "yesterday", "Mon, Dec 21". */
 function dayWords(day: number, today: number): string {
   return day === today ? "today" : day === today - 1 ? "yesterday" : dayText(day, today);
+}
+
+/** The day a ticket is wanted by, as its row says it: "Promised for Mon, Dec 28", "Needed before Sun, Dec 27", "For Thu, Jan 7 at 10 AM". */
+function wantedText(t: Pick<TicketIn, "is_request" | "day_kind" | "day_time">, words: string, past: boolean): string {
+  if (t.day_kind === "for") return `${past ? "Was for" : "For"} ${words}${t.day_time ? ` at ${t.day_time}` : ""}`;
+  if (t.day_kind === "before") return `${t.is_request ? "Needed" : "Promised"} before ${words}`;
+  return `${t.is_request ? "Needed by" : "Promised for"} ${words}`;
 }
 
 /** "PST" */
@@ -298,7 +308,7 @@ export function placeTicket(t: TicketIn, now: Date, tz: string, userFirst: strin
     const due = dueText(eta, now, tz);
     const wanted = dayOf(t.promised);
     const first = wanted !== null && wanted < day ? wanted : null;
-    const missed = first !== null ? { tone: "late" as const, when: `${t.is_request ? "Needed by" : "Promised for"} ${dayWords(first, today)}` } : {};
+    const missed = first !== null ? { tone: "late" as const, when: wantedText(t, dayWords(first, today), first < today) } : {};
     const row = { at: eta.getTime(), ...due, ...(waiting ? { reason: `${due.reason}, waiting on ${userFirst}`, tone: "waiting" as const } : {}), ...missed };
     const shown = first ?? day;
     if (shown > today) return shown - today <= SOON_DAYS ? { group: "dates", rank: 0, day: shown, ...row } : null;
@@ -317,7 +327,7 @@ export function placeTicket(t: TicketIn, now: Date, tz: string, userFirst: strin
     const late = today - promised;
     if (-late > SOON_DAYS) return null;
     const due: Pick<Placed, "reason" | "tone"> = late > 0 ? { reason: `Overdue by ${late === 1 ? "1 day" : `${late} days`}`, tone: "late" } : late === 0 ? { reason: "Due today", tone: "today" } : { reason: `Due ${dayReason(promised, today).reason.toLowerCase()}`, tone: "plain" };
-    const row = { at, ...due, ...(waiting ? { reason: `${due.reason}, waiting on ${userFirst}`, tone: "waiting" as const } : {}), when: `${t.is_request ? "Needed by" : "Promised for"} ${late === 0 ? "today" : dayText(promised, today)}` };
+    const row = { at, ...due, ...(waiting ? { reason: `${due.reason}, waiting on ${userFirst}`, tone: "waiting" as const } : {}), when: wantedText(t, late === 0 ? "today" : dayText(promised, today), late > 0) };
     if (late < 0) return { group: "dates", rank: 0, day: promised, ...row };
     if (waiting) return { group: "tickets", rank: 3, ...row };
     return late > 0 ? { group: "tickets", rank: 0, late, ...row } : { group: "tickets", rank: 1, ...row };
@@ -729,7 +739,7 @@ export function worklistHandlers(kit: ServerKit, changesOn: (tasks: ChangeTask[]
 
       const [clientRes, ticketRes, ticketActivityRes, conversationRes, conversationActivityRes, messageRes, noteRes, watchRes, senderRes, asked, checkedRes, dated, writtenRes] = await Promise.all([
         db().from("projects").select("id,agent_id,client_name,created_at,archived_at").in("agent_id", ids).order("created_at", { ascending: false }).limit(ROWS),
-        db().from("tasks").select("id,number,project_id,agent_id,title,description,status,eta,created_at,assigned_at,delivered_at,note:facts(section,tag,verdict,follow_up_date)").in("agent_id", ids).in("status", OPEN_TICKET).order("created_at", { ascending: true }).limit(ROWS),
+        db().from("tasks").select("id,number,project_id,agent_id,title,description,status,eta,created_at,assigned_at,delivered_at,origin_fact_id,note:facts(section,tag,verdict,follow_up_date)").in("agent_id", ids).in("status", OPEN_TICKET).order("created_at", { ascending: true }).limit(ROWS),
         db().from("tasks").select("project_id,created_at,assigned_at,delivered_at").in("agent_id", ids).or(`created_at.gte.${since},assigned_at.gte.${since},delivered_at.gte.${since}`).order("created_at", { ascending: false }).limit(ROWS),
         db().from("events").select("id,project_id,agent_id,title,status,due_at,created_at").in("agent_id", ids).in("status", UNFINISHED).order("due_at", { ascending: true }).limit(ROWS),
         db().from("events").select("project_id,occurred_at").in("agent_id", ids).gte("occurred_at", since).order("occurred_at", { ascending: false }).limit(ROWS),
@@ -759,7 +769,7 @@ export function worklistHandlers(kit: ServerKit, changesOn: (tasks: ChangeTask[]
       ]);
 
       const clients = rows<ClientIn>(clientRes);
-      const ticketRows = rows<Omit<TicketIn, "promised" | "is_request"> & { description: string; delivered_at: string | null; note: TicketNote | TicketNote[] | null }>(ticketRes);
+      const ticketRows = rows<Omit<TicketIn, "promised" | "is_request"> & { description: string; delivered_at: string | null; origin_fact_id: string | null; note: TicketNote | TicketNote[] | null }>(ticketRes);
       const failed = (error: unknown) => {
         logDetail("worklist tickets", error);
         return new kit.RpcError("The list did not load. Try again.", 500);
@@ -770,9 +780,11 @@ export function worklistHandlers(kit: ServerKit, changesOn: (tasks: ChangeTask[]
       // A delivered ticket is on the list only for a message the User wrote since.
       const answered = [...written.values()].filter((t) => t.status === "delivered" && unread.has(t.id));
       const changes = await changesOn([...ticketRows, ...answered]);
-      const tickets = ticketRows.map(({ note, ...t }): TicketIn => {
-        const { day, request } = ticketDay(Array.isArray(note) ? note[0] : note, set.get(t.id));
-        return { ...t, promised: day, is_request: request, new_message: asNew(unread.get(t.id)), changed_count: changes.get(t.id)?.length ?? 0 };
+      const days = new Map(ticketRows.map((t) => [t.id, ticketDay(Array.isArray(t.note) ? t.note[0] : t.note, set.get(t.id))]));
+      const kinds = await dayKinds(ticketRows, days, failed);
+      const tickets = ticketRows.map((t): TicketIn => {
+        const { day, request } = days.get(t.id) ?? { day: null, request: false };
+        return { ...t, promised: day, ...kinds.get(t.id), is_request: request, new_message: asNew(unread.get(t.id)), changed_count: changes.get(t.id)?.length ?? 0 };
       });
       const delivered = answered.map((t): TicketIn => ({ ...t, promised: null, new_message: asNew(unread.get(t.id)), changed_count: changes.get(t.id)?.length ?? 0 }));
       const doubts = await doubtsOn(tickets.map((t) => t.id));

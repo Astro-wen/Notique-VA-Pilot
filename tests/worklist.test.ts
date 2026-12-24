@@ -261,6 +261,12 @@ test("work the user asked for is needed by its day, and only a promise is promis
   assert.deepEqual(["2026-12-21", "2026-12-23", "2026-12-29"].map((day) => when(day)), ["Needed by Mon, Dec 21", "Needed by today", "Needed by Tue, Dec 29"]);
   assert.equal(when("2026-12-23", { status: "waiting" }), "Needed by today");
   assert.equal(when("2026-12-23", { is_request: false }), "Promised for today");
+  // DATES-8 A: the day of a showing is not the day the work is due, and "before Sunday" is not Sunday.
+  const showing = { day_kind: "for", day_time: "10 AM", is_request: false } as const;
+  assert.deepEqual(["2026-12-21", "2026-12-23", "2026-12-29"].map((day) => when(day, showing)), ["Was for Mon, Dec 21 at 10 AM", "For today at 10 AM", "For Tue, Dec 29 at 10 AM"]);
+  assert.deepEqual([when("2026-12-27", { day_kind: "before", is_request: false }), when("2026-12-27", { day_kind: "before" })], ["Promised before Sun, Dec 27", "Needed before Sun, Dec 27"]);
+  // An ETA after it: the row names the day it misses.
+  assert.equal(when("2026-12-24", { ...showing, eta: la(28, 12).toISOString() }), "For Thu, Dec 24 at 10 AM");
 });
 
 test("a ticket waiting on the user is listed only once its ETA is today or past, after the others", () => {

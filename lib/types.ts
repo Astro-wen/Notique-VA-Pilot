@@ -284,6 +284,8 @@ export interface Task {
   day_kind?: DayWord | null;
   /** For "for" only: the time as the sentence writes it, "10 AM". */
   day_time?: string | null;
+  /** The day in `promised` differs from the first day this had. Only then is it "Now promised for". */
+  day_moved?: boolean;
   /** VA lists and getTask: what the User wrote on it that still waits for a VA. Null when nothing does. Never sent to the User. */
   new_message?: NewMessage | null;
   /** getTask only: what changed for the client since this was opened and before it was delivered, newest first, five at most. */
@@ -531,7 +533,7 @@ export interface ProjectListItem extends Project {
   /** Requests the VA is working on, not waiting on the user. */
   in_progress?: number;
   /** Requests the assistant has, for the list across clients on the home screen. */
-  with_assistant?: { id: string; title: string; eta: string | null; status: string; sent_at: string | null; /** The promised day, YYYY-MM-DD, which stands in for a missing eta. */ promised?: string | null; /** The kind of that day, and its time, as on a Task. */ day_kind?: DayWord | null; day_time?: string | null; /** Something the user asked the assistant for, and not a promise to a client. */ is_request?: boolean; /** The line of its text that says what changed, or nothing. */ description?: string; /** The title of a later conversation after which this may no longer be needed. */ maybe_dropped?: string | null; /** How many changes "Changed since ..." lists for it. */ changed_count?: number }[];
+  with_assistant?: { id: string; title: string; eta: string | null; status: string; sent_at: string | null; /** The promised day, YYYY-MM-DD, which stands in for a missing eta. */ promised?: string | null; /** The kind of that day, and its time, as on a Task. */ day_kind?: DayWord | null; day_time?: string | null; day_moved?: boolean; /** Something the user asked the assistant for, and not a promise to a client. */ is_request?: boolean; /** The line of its text that says what changed, or nothing. */ description?: string; /** The title of a later conversation after which this may no longer be needed. */ maybe_dropped?: string | null; /** How many changes "Changed since ..." lists for it. */ changed_count?: number }[];
   /** Uploads that could not be read. */
   failed_events?: number;
   to_confirm?: number;

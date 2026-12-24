@@ -23,14 +23,14 @@ import {
 import type { ServerKit } from "./kit";
 import { ZONES } from "@/lib/client/zones";
 import { CHECK_FAILED, DRAFT_FAILED, FILE_MISSING, NOT_FINISHED, NOT_SET_UP, NO_SPEECH, NO_TEXT, UNAVAILABLE, conversationProblem, draftProblem, logDetail, watchProblem } from "./log";
-import { KNOWN, checkinItems, checkinRows, markAsked, questionOn } from "./checkin";
+import { KNOWN, checkinItems, checkinRows, markAsked, questionOn, withoutGreeting } from "./checkin";
 import { contactHandlers, projectContacts } from "./contacts";
 import { citesUser } from "./mail/clean";
 import { clockTime } from "./mail/dates";
 import { mailHandlers } from "./mail/handlers";
 import { doubtLine, doubtsOn, keepLine } from "./doubt";
 import { changedSince, type ChangeNote, type ChangeTask } from "./changes";
-import { BY_HAND, NEEDED_BY, actsIn, chainOf, dayKinds, daysSet, hangsOn, logRows, noteKinds, ticketDay, type Act, type LogRow, type TicketDay } from "./needed";
+import { BY_HAND, NEEDED_BY, actsIn, chainOf, dayKinds, daysSet, hangsOn, logRows, noteKinds, ticketDay, type Act, type LogRow, type PromiseRow, type TicketDay } from "./needed";
 import { afterLine, changeLine, corrected as correctedNote, correctionIn, cutTitle, cutWords, dayChanged, dayRemoved, daySet, kept, sameWork, withCorrection, withoutCorrection, type Changed } from "./work";
 import { byVerify, checkBy, datedWork, dayOf, dueCounts, earlyWork, localDay, promisedDay, worklistHandlers, type TicketNote } from "./worklist";
 import { ANSWERED, asNew, firstWords, newMessagesOn, questionIn, type Said } from "./unread";
@@ -1226,6 +1226,7 @@ async function projectList(agentId: string): Promise<ProjectListItem[]> {
   const tasks = q(await db().from("tasks").select("id,project_id,agent_id,status,agent_feedback,title,description,eta,created_at,assigned_at,delivered_at,origin_fact_id").in("project_id", ids)) as any[];
   const promised = await ticketDays(tasks.filter((t) => ["received", "in_progress"].includes(t.status)));
   const kinds = await dayKinds(tasks, promised, unread);
+  const moved = await movedFrom(tasks, promised);
   const doubts = await doubtsOn(tasks.filter((t) => ["received", "in_progress"].includes(t.status)).map((t) => t.id));
   const changes = await changesOn(tasks.filter((t) => ["received", "in_progress"].includes(t.status)));
   const submittedIds = events.filter((e) => e.status === "submitted").map((e) => e.id);
@@ -1249,7 +1250,7 @@ async function projectList(agentId: string): Promise<ProjectListItem[]> {
       in_progress: tasks.filter((t) => t.project_id === p.id && ["received", "in_progress"].includes(t.status)).length,
       with_assistant: tasks
         .filter((t) => t.project_id === p.id && ["received", "in_progress"].includes(t.status))
-        .map((t) => ({ id: t.id, title: t.title, eta: t.eta ?? null, status: t.status, sent_at: t.assigned_at ?? null, promised: promised.get(t.id)?.day ?? null, day_kind: kinds.get(t.id)?.day_kind ?? null, day_time: kinds.get(t.id)?.day_time ?? null, is_request: promised.get(t.id)?.request ?? false, description: String(t.description ?? "").split("\n")[0], maybe_dropped: doubts.get(t.id) ?? null, changed_count: changes.get(t.id)?.length ?? 0 })),
+        .map((t) => ({ id: t.id, title: t.title, eta: t.eta ?? null, status: t.status, sent_at: t.assigned_at ?? null, promised: promised.get(t.id)?.day ?? null, day_kind: kinds.get(t.id)?.day_kind ?? null, day_time: kinds.get(t.id)?.day_time ?? null, day_moved: moved.has(t.id), is_request: promised.get(t.id)?.request ?? false, description: String(t.description ?? "").split("\n")[0], maybe_dropped: doubts.get(t.id) ?? null, changed_count: changes.get(t.id)?.length ?? 0 })),
       // A failed email is left out: nobody uploaded it, and the VA still sees it in the queue.
       failed_events: ev.filter((e) => e.status === "failed" && e.source !== "email").length,
       to_confirm: toConfirm.filter((f) => f.project_id === p.id).length,
@@ -1287,6 +1288,26 @@ async function ticketDays(tasks: { id: string; origin_fact_id: string | null }[]
     for (const f of rows) notes.set(f.id, f);
   }
   return new Map(tasks.map((t) => [t.id, ticketDay(notes.get(t.origin_fact_id ?? ""), set.get(t.id))]));
+}
+
+/**
+ * Which of these tickets have another day than their promise or request first had. Only a ticket whose first line tells
+ * of a change can have moved, so only those are read. A day that moved and moved back is not among them.
+ */
+async function movedFrom(tasks: Task[], days: Map<string, TicketDay>): Promise<Set<string>> {
+  const held = await heldBy(tasks.filter((t) => days.get(t.id)?.day && correctionIn(t.description ?? "")));
+  if (held.length === 0) return new Set();
+  const ids = Array.from(new Set(held.flatMap((h) => [...h.notes])));
+  const facts: PromiseRow[] = [];
+  // The ids travel in the address of the request, so a long list is read in parts.
+  for (let i = 0; i < ids.length; i += 150) facts.push(...(q(await db().from("facts").select("id,section,statement,verdict,follow_up_date,created_at").in("id", ids.slice(i, i + 150))) as PromiseRow[]));
+  const { acts, arrived } = actsIn(await logOf(BY_HAND, [...ids, ...held.map((h) => h.task.id)]), {});
+  return new Set(held.filter((h) => {
+    const first = chainOf(h.first, h.notes, facts, arrived).find((n) => n.day);
+    const set = acts.find((a) => a.day && (a.note ? h.notes.has(a.note) : a.ticket === h.task.id));
+    const day = first && (!set || first.at <= set.at) ? first.day : set?.day;
+    return !!day && day !== days.get(h.task.id)?.day;
+  }).map((h) => h.task.id));
 }
 
 /** The day a screen sent for a ticket: a day, null for none, or undefined when it sent nothing. */
@@ -1338,12 +1359,14 @@ async function decorateTasks(tasks: Task[]): Promise<Task[]> {
   const events = eventIds.length ? (q(await db().from("events").select("id,title").in("id", eventIds)) as any[]) : [];
   const promised = await ticketDays(tasks);
   const kinds = await dayKinds(tasks, promised, unread);
+  const moved = await movedFrom(tasks, promised);
   const doubts = await doubtsOn(tasks.filter((t) => OPEN_WORK.includes(t.status)).map((t) => t.id));
   return tasks.map((t) => ({
     ...t,
     promised: promised.get(t.id)?.day ?? null,
     day_kind: kinds.get(t.id)?.day_kind ?? null,
     day_time: kinds.get(t.id)?.day_time ?? null,
+    day_moved: moved.has(t.id),
     is_request: promised.get(t.id)?.request ?? false,
     maybe_dropped: doubts.get(t.id) ?? null,
     logged_ms: Number(t.logged_ms),

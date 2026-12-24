@@ -848,6 +848,30 @@ test("B10: the newer conversation is submitted first, and the older one is not h
   await onDay("2026-12-24T17:00:00Z", async () => assert.deepEqual(await today(), [[], [null]]));
 });
 
+const movedOn = async (id: string) => (await user("getTask", { task_id: id })).task.day_moved;
+test("P2: a day that moved and moved back is not told as a new one", async () => {
+  const { ticket, notes: [note] } = await moves(1);
+  const moved = async () => [(await user("listProjects", {}) as unknown as Row[])[0].with_assistant[0].day_moved, (await user("getProject", { project_id: PROJECT })).tasks[0].day_moved, (await user("getTask", { task_id: ticket.id })).task.day_moved];
+  assert.deepEqual(await moved(), [false, false, false]);
+  await user("correctFact", { fact_id: note.id, statement: "Diane will send the comps by Wednesday, December 30.", follow_up_date: "2026-12-30" });
+  assert.deepEqual(await moved(), [true, true, true]);
+  await user("correctFact", { fact_id: note.id, statement: "Diane will send five comps by Friday, December 25.", follow_up_date: "2026-12-25" });
+  assert.match(ticket.description, /^Corrected by Diane: .*December 25/);
+  assert.deepEqual(await moved(), [false, false, false]);
+  // Moved by a newer conversation, and back by the one after it.
+  clean();
+  const three = await moves(2);
+  assert.deepEqual(await movedOn(three.ticket.id), true);
+  await user("updateTask", { task_id: three.ticket.id, needed_by: "2026-12-25" });
+  assert.deepEqual(await movedOn(three.ticket.id), false);
+  // Asked for without a day: the first one she names is the first one it had.
+  const typed = await user("createTask", { project_id: PROJECT, title: "Order the yard sign", description: "" });
+  await user("updateTask", { task_id: typed.id, needed_by: "2026-12-28" });
+  assert.equal(await movedOn(typed.id), false);
+  await user("updateTask", { task_id: typed.id, needed_by: "2026-12-29" });
+  assert.equal(await movedOn(typed.id), true);
+});
+
 test("P6: between Decline and Submit the ticket is already as it was, and Undo of the decline takes it forward", async () => {
   const { events: [first, second], ticket, notes: [old, note] } = await moves(2, { suggested_task: { ...COMPS.suggested_task, title: "Pull comps near $479,000" } });
   await user("updateTask", { task_id: ticket.id, needed_by: "2027-01-12" });
