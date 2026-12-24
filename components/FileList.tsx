@@ -1,13 +1,46 @@
 "use client";
-import { useEffect, useRef, useState } from "react";
-import { Copy, Download, ExternalLink, FileText, Link2, Trash2, Upload } from "lucide-react";
+import { useEffect, useLayoutEffect, useRef, useState } from "react";
+import { Check, Copy, Download, ExternalLink, FileText, Link2, Trash2, Upload } from "lucide-react";
 import { openFile, rpc, uploadFile } from "@/lib/client/api";
 import { dateTime, fileSize } from "@/lib/client/format";
 import type { FileRow } from "@/lib/types";
-import { Badge, Button, IconButton, Input, useToast } from "./ui";
+import { Badge, Button, Field, Fold, IconButton, Input, Modal, composing, cx, useToast } from "./ui";
+import { useSession } from "./Session";
 
-export function FileItem({ file, canDelete, onDeleted }: { file: FileRow; canDelete?: boolean; onDeleted?: () => void }) {
+/** A toast with an action stays this long (see ToastProvider). A removal waits a little longer, so Undo always counts. */
+const UNDO_MS = 8300;
+
+/** The time zone for dates in a list: the one handed in, or the signed in user's own. */
+export function useZone(tz?: string | null): string | undefined {
+  const { me } = useSession();
+  return tz ?? (me?.profile.role === "agent" ? me.profile.timezone : undefined);
+}
+
+/** The name as a person would say it. Text the assistant saved in the app carries a ".txt" nobody typed. */
+export function fileTitle(file: FileRow): string {
+  return file.kind === "deliverable" && /-deliverable\.txt$/.test(file.path ?? "") ? file.name.replace(/\.txt$/i, "") : file.name;
+}
+
+export function FileItem({ file, canDelete, onDeleted, tz }: { file: FileRow; canDelete?: boolean; onDeleted?: () => void; tz?: string | null }) {
   const toast = useToast();
+  const zone = useZone(tz);
+  const name = fileTitle(file);
+  // Removed rows fold away at once. The file itself goes a few seconds later, so Undo can bring it back.
+  const [gone, setGone] = useState(false);
+  const [back, setBack] = useState(false);
+  const waiting = useRef<{ timer: number; run: () => void } | null>(null);
+  const deleted = useRef(onDeleted);
+  deleted.current = onDeleted;
+  useEffect(
+    () => () => {
+      // Leaving the screen with a removal still waiting: do it now.
+      const w = waiting.current;
+      if (!w) return;
+      window.clearTimeout(w.timer);
+      w.run();
+    },
+    [],
+  );
   async function open(download: boolean) {
     try {
       if (file.url) window.open(file.url, "_blank", "noopener");
@@ -16,55 +49,83 @@ export function FileItem({ file, canDelete, onDeleted }: { file: FileRow; canDel
       toast((err as Error).message, { tone: "error" });
     }
   }
-  async function remove() {
+  async function destroy() {
     try {
       await rpc("deleteFile", { file_id: file.id });
-      onDeleted?.();
+      deleted.current?.();
     } catch (err) {
+      setBack(true);
+      setGone(false);
       toast((err as Error).message, { tone: "error" });
     }
   }
+  function remove() {
+    setGone(true);
+    // A draft for delivery goes at once: it must never be delivered while it waits to be removed.
+    if (file.kind === "deliverable") return void destroy();
+    const run = () => {
+      waiting.current = null;
+      void destroy();
+    };
+    waiting.current = { timer: window.setTimeout(run, UNDO_MS), run };
+    toast(`Removed ${name}.`, {
+      action: {
+        label: "Undo",
+        run: () => {
+          if (!waiting.current) return;
+          window.clearTimeout(waiting.current.timer);
+          waiting.current = null;
+          setBack(true);
+          setGone(false);
+        },
+      },
+    });
+  }
+  const big = (file.size ?? 0) >= 1024 * 1024;
   return (
-    <div className="flex items-center gap-3 rounded-lg border border-line px-3 py-2">
-      <div className="flex h-8 w-8 shrink-0 items-center justify-center rounded-md bg-page text-ink-3">{file.url ? <Link2 className="h-4 w-4" /> : <FileText className="h-4 w-4" />}</div>
-      <button className="min-w-0 flex-1 text-left" onClick={() => open(false)}>
-        <div className="truncate text-sm font-medium text-ink hover:text-accent">{file.name}</div>
-        <div className="truncate text-xs text-ink-3">
-          {[file.uploaded_by_name, dateTime(file.created_at), fileSize(file.size)].filter(Boolean).join(", ")}
-        </div>
-        {file.note ? <div className="truncate text-xs text-ink-2">{file.note}</div> : null}
-      </button>
-      {file.kind === "deliverable" && file.status === "draft" ? <Badge tone="warn">Not sent yet</Badge> : null}
-      {file.url ? (
-        <IconButton label="Open link" onClick={() => open(false)}>
-          <ExternalLink className="h-4 w-4" />
-        </IconButton>
-      ) : (
-        <IconButton label="Download" onClick={() => open(true)}>
-          <Download className="h-4 w-4" />
-        </IconButton>
-      )}
-      {canDelete ? (
-        <IconButton label="Remove" onClick={remove}>
-          <Trash2 className="h-4 w-4" />
-        </IconButton>
-      ) : null}
-    </div>
+    <Fold open={!gone} enter={back}>
+      <div className="flex items-center gap-3 rounded-lg border border-line bg-white px-3 py-2">
+        <div className="flex h-8 w-8 shrink-0 items-center justify-center rounded-md bg-page text-ink-3">{file.url ? <Link2 className="h-4 w-4" /> : <FileText className="h-4 w-4" />}</div>
+        <button className="group min-w-0 flex-1 text-left" onClick={() => open(false)}>
+          <div className="line-clamp-2 text-sm font-medium text-ink [overflow-wrap:anywhere] group-hover:text-accent">{name}</div>
+          <div className="truncate text-xs tabular-nums text-ink-3">{[file.uploaded_by_name?.split(" ")[0], dateTime(file.created_at, zone), big ? fileSize(file.size) : ""].filter(Boolean).join(", ")}</div>
+          {file.note ? <div className="line-clamp-2 text-xs text-ink-2">{file.note}</div> : null}
+        </button>
+        {file.kind === "deliverable" && file.status === "draft" ? <Badge tone="warn">Not sent yet</Badge> : null}
+        {file.url ? (
+          <IconButton label="Open link" onClick={() => open(false)}>
+            <ExternalLink className="h-4 w-4" />
+          </IconButton>
+        ) : (
+          <IconButton label="Download" onClick={() => open(true)}>
+            <Download className="h-4 w-4" />
+          </IconButton>
+        )}
+        {canDelete ? (
+          <IconButton label="Remove" onClick={remove}>
+            <Trash2 className="h-4 w-4" />
+          </IconButton>
+        ) : null}
+      </div>
+    </Fold>
   );
 }
 
 /** Upload a file or attach a link. */
 export function AddFile({ projectId, taskId, kind, onAdded, allowLink, label }: { projectId: string; taskId?: string; kind: "project" | "attachment" | "deliverable"; onAdded: () => void; allowLink?: boolean; label?: string }) {
-  const toast = useToast();
   const ref = useRef<HTMLInputElement>(null);
-  const [busy, setBusy] = useState(false);
+  const [busy, setBusy] = useState<"file" | "link" | null>(null);
   const [linkOpen, setLinkOpen] = useState(false);
   const [url, setUrl] = useState("");
   const [name, setName] = useState("");
+  // What went wrong shows beside the button that was pressed.
+  const [fileError, setFileError] = useState<string | null>(null);
+  const [linkError, setLinkError] = useState<string | null>(null);
 
   async function upload(list: FileList | null) {
     if (!list || list.length === 0) return;
-    setBusy(true);
+    setFileError(null);
+    setBusy("file");
     try {
       for (const file of Array.from(list).slice(0, 10)) {
         const up = await uploadFile(projectId, file);
@@ -72,56 +133,89 @@ export function AddFile({ projectId, taskId, kind, onAdded, allowLink, label }: 
       }
       onAdded();
     } catch (err) {
-      toast((err as Error).message, { tone: "error" });
+      setFileError((err as Error).message);
       if ((err as { status?: number }).status === 409) onAdded();
     } finally {
-      setBusy(false);
+      setBusy(null);
       if (ref.current) ref.current.value = "";
     }
   }
 
   async function addLink() {
+    if (busy) return;
     const clean = url.trim();
     // People paste "docs.google.com/..." without the scheme. Add it rather than refuse.
     const withScheme = /^https?:\/\//i.test(clean) ? clean : /^[\w-]+(\.[\w-]+)+(\/|$)/.test(clean) ? `https://${clean}` : null;
-    if (!withScheme) return toast("That does not look like a link. Paste the full address, for example docs.google.com/...", { tone: "error" });
-    setBusy(true);
+    if (!withScheme) return setLinkError(clean ? "That does not look like a link. Paste the whole address." : "Paste the link first.");
+    setLinkError(null);
+    setBusy("link");
     try {
       await rpc("addFile", { project_id: projectId, task_id: taskId, kind, name: name.trim() || withScheme.replace(/^https?:\/\//, "").slice(0, 60), url: withScheme });
-      setUrl("");
-      setName("");
       setLinkOpen(false);
       onAdded();
     } catch (err) {
-      toast((err as Error).message, { tone: "error" });
+      setLinkError((err as Error).message);
       if ((err as { status?: number }).status === 409) onAdded();
     } finally {
-      setBusy(false);
+      setBusy(null);
     }
   }
+
+  const onEnter = (e: React.KeyboardEvent) => {
+    if (e.key !== "Enter" || composing(e)) return;
+    e.preventDefault();
+    void addLink();
+  };
 
   return (
     <div>
       <input ref={ref} type="file" hidden multiple onChange={(e) => upload(e.target.files)} />
       <div className="flex flex-wrap gap-2">
-        <Button size="sm" icon={<Upload className="h-3.5 w-3.5" />} busy={busy} onClick={() => ref.current?.click()}>
-          {label ?? "Upload file"}
+        <Button size="sm" icon={<Upload className="h-3.5 w-3.5" />} busy={busy === "file"} onClick={() => ref.current?.click()}>
+          {label ?? "Add file"}
         </Button>
         {allowLink ? (
-          <Button size="sm" icon={<Link2 className="h-3.5 w-3.5" />} onClick={() => setLinkOpen((v) => !v)}>
+          <Button
+            size="sm"
+            icon={<Link2 className="h-3.5 w-3.5" />}
+            onClick={() => {
+              setUrl("");
+              setName("");
+              setLinkError(null);
+              setLinkOpen(true);
+            }}
+          >
             Add link
           </Button>
         ) : null}
       </div>
-      {linkOpen ? (
-        <div className="mt-2 flex flex-col gap-2 sm:flex-row">
-          <Input aria-label="Link" placeholder="https://docs.google.com/..." value={url} onChange={(e) => setUrl(e.target.value)} />
-          <Input aria-label="Name" placeholder="Name (optional)" value={name} onChange={(e) => setName(e.target.value)} className="sm:max-w-48" />
-          <Button size="sm" variant="primary" className="!h-9" onClick={addLink} busy={busy}>
-            Add
-          </Button>
-        </div>
+      {fileError ? (
+        <p role="alert" className="mt-1.5 text-xs text-bad">
+          {fileError}
+        </p>
       ) : null}
+      <Modal
+        open={linkOpen}
+        onClose={() => setLinkOpen(false)}
+        title="Add link"
+        footer={
+          <>
+            <Button onClick={() => setLinkOpen(false)}>Cancel</Button>
+            <Button variant="primary" busy={busy === "link"} onClick={addLink}>
+              Add link
+            </Button>
+          </>
+        }
+      >
+        <div className="space-y-4">
+          <Field label="Link" error={linkError}>
+            <Input type="url" inputMode="url" autoCapitalize="off" autoCorrect="off" spellCheck={false} placeholder="docs.google.com/..." value={url} onChange={(e) => setUrl(e.target.value)} onKeyDown={onEnter} />
+          </Field>
+          <Field label="Name (optional)">
+            <Input value={name} maxLength={120} onChange={(e) => setName(e.target.value)} onKeyDown={onEnter} />
+          </Field>
+        </div>
+      </Modal>
     </div>
   );
 }
@@ -138,6 +232,10 @@ export function TextPreview({ file }: { file: FileRow }) {
   const toast = useToast();
   const [text, setText] = useState<string | null>(null);
   const [failed, setFailed] = useState(false);
+  const [copied, setCopied] = useState(false);
+  // A long text opens on demand, so the page around it keeps one scroll.
+  const [all, setAll] = useState(false);
+  const [long, setLong] = useState(false);
   const box = useRef<HTMLDivElement>(null);
   useEffect(() => {
     let live = true;
@@ -150,11 +248,20 @@ export function TextPreview({ file }: { file: FileRow }) {
       live = false;
     };
   }, [file.id]);
+  useLayoutEffect(() => {
+    const node = box.current;
+    if (node && !all) setLong(node.scrollHeight > node.clientHeight + 4);
+  }, [text, all]);
+  useEffect(() => {
+    if (!copied) return;
+    const id = window.setTimeout(() => setCopied(false), 2000);
+    return () => window.clearTimeout(id);
+  }, [copied]);
   async function copy() {
     if (text === null) return;
     try {
       await navigator.clipboard.writeText(text);
-      toast("Copied. Paste it into your email or message.");
+      setCopied(true);
       return;
     } catch {
       /* Some browsers only allow the older copy command. */
@@ -173,8 +280,9 @@ export function TextPreview({ file }: { file: FileRow }) {
       ok = false;
     }
     area.remove();
-    if (ok) return toast("Copied. Paste it into your email or message.");
-    // Last resort: select the text on screen so the phone's own Copy menu works.
+    if (ok) return setCopied(true);
+    // Last resort: show and select the text on screen so the phone's own Copy menu works.
+    setAll(true);
     const node = box.current;
     if (node) {
       const range = document.createRange();
@@ -188,10 +296,19 @@ export function TextPreview({ file }: { file: FileRow }) {
   if (failed) return null;
   return (
     <div className="rounded-lg border border-line bg-white">
-      <div ref={box} className="max-h-72 select-text overflow-y-auto whitespace-pre-wrap px-3 py-2.5 text-[13px] leading-relaxed text-ink">{text ?? "Loading the text..."}</div>
-      <div className="flex justify-end border-t border-line px-2 py-1.5">
-        <Button size="sm" icon={<Copy className="h-3.5 w-3.5" />} disabled={text === null} onClick={copy}>
-          Copy text
+      <div ref={box} className={cx("select-text overflow-hidden whitespace-pre-wrap px-3 py-2.5 text-sm leading-relaxed text-ink [overflow-wrap:anywhere]", !all && "max-h-72")}>
+        {text ?? <span className="text-ink-3">Loading</span>}
+      </div>
+      <div className="flex items-center justify-between gap-2 border-t border-line px-2 py-1.5">
+        {long || all ? (
+          <Button size="sm" variant="ghost" aria-expanded={all} onClick={() => setAll((v) => !v)}>
+            {all ? "Show less" : "Show all"}
+          </Button>
+        ) : (
+          <span />
+        )}
+        <Button size="sm" variant={copied ? "outline" : "primary"} className="min-w-28" icon={copied ? <Check className="h-3.5 w-3.5" /> : <Copy className="h-3.5 w-3.5" />} disabled={text === null} onClick={copy}>
+          {copied ? "Copied" : "Copy text"}
         </Button>
       </div>
     </div>
