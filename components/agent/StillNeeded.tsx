@@ -1,5 +1,5 @@
 "use client";
-import { useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import { ApiError, rpc } from "@/lib/client/api";
 import { stillNeed } from "@/lib/client/format";
 import { AnswerRow, type Answered } from "../InPlace";
@@ -14,8 +14,8 @@ export interface Doubt {
   project_id?: string;
 }
 
-/** Says that a request is still needed, or with `undo` that the question stands again. */
-export const keepRequest = (id: string, undo?: boolean) => rpc("keepTask", { task_id: id, ...(undo ? { undo: true } : {}) });
+/** A little shorter than the line with Undo stays. */
+const SEND_MS = 7000;
 
 /**
  * Rows for a "Waiting on you" list: a later conversation may have made these requests unnecessary, and only the
@@ -26,7 +26,50 @@ export function StillNeeded({ answered, vaName, className, onOpen, onChanged }: 
   const [failed, setFailed] = useState<{ id: string; message: string } | null>(null);
   const [cancelling, setCancelling] = useState<Doubt | null>(null);
 
-  async function answer(doubt: Doubt, key: string, call: () => Promise<unknown>, done: string, undo?: () => Promise<unknown>): Promise<boolean> {
+  // "Still need it" cannot be taken back once the assistant has it, so it leaves when Undo is about to go. Leaving the
+  // page sends it at once.
+  const waiting = useRef(new Map<string, number>());
+  useEffect(() => {
+    const kept = waiting.current;
+    const sendNow = () => {
+      for (const [id, timer] of kept) {
+        window.clearTimeout(timer);
+        void rpc("keepTask", { task_id: id }, { keepalive: true }).catch(() => {});
+      }
+      kept.clear();
+    };
+    const hidden = () => document.visibilityState === "hidden" && sendNow();
+    document.addEventListener("visibilitychange", hidden);
+    window.addEventListener("pagehide", sendNow);
+    return () => {
+      document.removeEventListener("visibilitychange", hidden);
+      window.removeEventListener("pagehide", sendNow);
+      sendNow();
+    };
+  }, []);
+
+  function keep(doubt: Doubt) {
+    if (busy) return;
+    setFailed(null);
+    answered.hold(doubt);
+    const timer = window.setTimeout(() => {
+      waiting.current.delete(doubt.id);
+      rpc("keepTask", { task_id: doubt.id }).then(onChanged, (err: Error) => {
+        // The question stands again, with the reason under it.
+        answered.release(doubt.id);
+        setFailed({ id: doubt.id, message: err.message });
+        if (err instanceof ApiError && err.status === 409) void onChanged();
+      });
+    }, SEND_MS);
+    waiting.current.set(doubt.id, timer);
+    answered.settle(doubt.id, `Still with ${vaName}.`, async () => {
+      if (!waiting.current.has(doubt.id)) throw new Error("This can no longer be undone.");
+      window.clearTimeout(timer);
+      waiting.current.delete(doubt.id);
+    });
+  }
+
+  async function answer(doubt: Doubt, key: string, call: () => Promise<unknown>, done: string): Promise<boolean> {
     if (busy) return false;
     setBusy(key);
     setFailed(null);
@@ -34,7 +77,7 @@ export function StillNeeded({ answered, vaName, className, onOpen, onChanged }: 
     try {
       await call();
       await onChanged();
-      answered.settle(doubt.id, done, undo && (() => undo().then(onChanged)));
+      answered.settle(doubt.id, done);
       return true;
     } catch (err) {
       answered.release(doubt.id);
@@ -59,7 +102,7 @@ export function StillNeeded({ answered, vaName, className, onOpen, onChanged }: 
                   <span className="mt-0.5 block text-sm">{stillNeed(d.title)}</span>
                 </button>
                 <div className="mt-2 flex flex-wrap gap-2">
-                  <Button size="sm" className="pointer-coarse:!h-11" busy={busy === `k${d.id}`} onClick={() => void answer(d, `k${d.id}`, () => keepRequest(d.id), `Still with ${vaName}.`, () => keepRequest(d.id, true))}>
+                  <Button size="sm" className="pointer-coarse:!h-11" onClick={() => keep(d)}>
                     Still need it
                   </Button>
                   <Button

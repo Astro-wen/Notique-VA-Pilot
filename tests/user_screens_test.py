@@ -140,7 +140,7 @@ def handle(fn, a):
         by(S["tasks"], "task_id")["status"] = "cancelled"
         return {"ok": True}
     if fn == "keepTask":
-        by(S["tasks"], "task_id")["maybe_dropped"] = None if not a.get("undo") else "Dana called"
+        by(S["tasks"], "task_id")["maybe_dropped"] = None
         return {"ok": True}
     if fn == "assignTask":
         t = by(S["tasks"], "task_id")
@@ -429,10 +429,24 @@ def main():
         check("A request that may be off is a question under Waiting on you", "Find two house cleaners" not in page.locator("[data-tour='home-with']").inner_text() and "Nothing is waiting on you" not in text())
         page.click("button:has-text('Still need it')")
         receipt("Still with VA1.").wait_for()
-        check("Still need it is sent, and the request is with the assistant again", last_call("keepTask") is not None and "Find two house cleaners" in page.locator("[data-tour='home-with']").inner_text())
+        check("Still need it puts the request back with the assistant", "Find two house cleaners" in page.locator("[data-tour='home-with']").inner_text())
         undo("Still with VA1.")
         asks.first.wait_for()
-        check("Undo asks again", (last_call("keepTask") or {}).get("undo") is True)
+        check("Undo asks again, and nothing was sent", last_call("keepTask") is None)
+        page.click("button:has-text('Still need it')")
+        receipt("Still with VA1.").wait_for()
+        receipt("Still with VA1.").wait_for(state="detached")
+        check("Without Undo the answer is sent once and the question is gone", sum(f == "keepTask" for f, _ in S["calls"]) == 1 and "Still need" not in text())
+        S["tasks"][-1]["maybe_dropped"] = "Dana called"
+        page.reload()
+        page.click("button:has-text('Still need it')")
+        page.locator("[data-tour='project-list'] button").first.click()
+        page.wait_for_selector("text=All projects")
+        page.wait_for_timeout(500)
+        check("Leaving the page sends the answer at once", sum(f == "keepTask" for f, _ in S["calls"]) == 2)
+        S["tasks"][-1]["maybe_dropped"] = "Dana called"
+        page.goto(f"{BASE}/agent")
+        asks.first.wait_for()
         asks.first.locator("button:has-text('Cancel request')").click()
         page.click("[data-modal] button:has-text('Cancel request')")
         receipt("Request cancelled.").wait_for()

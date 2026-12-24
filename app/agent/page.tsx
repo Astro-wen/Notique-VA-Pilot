@@ -140,7 +140,7 @@ function AgentApp() {
   // One that may be off is a question to her, so it is asked above and joins the others once she keeps it.
   const doubts = useAnswered<Doubt>(requests.filter((t) => t.maybe_dropped).map(({ id, title, client, project_id }) => ({ id, title, client, project_id })));
   const asked = new Set(doubts.open.map((d) => d.id));
-  const withVa = requests.filter((t) => !t.maybe_dropped && !asked.has(t.id));
+  const withVa = requests.filter((t) => !asked.has(t.id));
   const withShown = allWith || withVa.length <= WITH_SHOWN + 1 ? withVa : withVa.slice(0, WITH_SHOWN);
 
   return (
