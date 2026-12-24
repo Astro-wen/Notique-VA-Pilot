@@ -902,7 +902,7 @@ async function projectList(agentId: string): Promise<ProjectListItem[]> {
   const ids = projects.map((p) => p.id);
   const events = q(await db().from("events").select("id,project_id,status,source,occurred_at,due_at").in("project_id", ids)) as any[];
   const tasks = q(await db().from("tasks").select("id,project_id,status,agent_feedback,title,eta,assigned_at,origin_fact_id").in("project_id", ids)) as any[];
-  const promised = await promisedDays(tasks.filter((t) => ["received", "in_progress"].includes(t.status) && !t.eta));
+  const promised = await promisedDays(tasks.filter((t) => ["received", "in_progress"].includes(t.status)));
   const doubts = await doubtsOn(tasks.filter((t) => ["received", "in_progress"].includes(t.status)).map((t) => t.id));
   const submittedIds = events.filter((e) => e.status === "submitted").map((e) => e.id);
   const toConfirm = submittedIds.length
@@ -923,7 +923,7 @@ async function projectList(agentId: string): Promise<ProjectListItem[]> {
       in_progress: tasks.filter((t) => t.project_id === p.id && ["received", "in_progress"].includes(t.status)).length,
       with_assistant: tasks
         .filter((t) => t.project_id === p.id && ["received", "in_progress"].includes(t.status))
-        .map((t) => ({ id: t.id, title: t.title, eta: t.eta ?? null, status: t.status, sent_at: t.assigned_at ?? null, promised: promised.get(t.origin_fact_id ?? "")?.day ?? null, maybe_dropped: doubts.get(t.id) ?? null })),
+        .map((t) => ({ id: t.id, title: t.title, eta: t.eta ?? null, status: t.status, sent_at: t.assigned_at ?? null, promised: promised.get(t.origin_fact_id ?? "")?.day ?? null, is_request: promised.get(t.origin_fact_id ?? "")?.request ?? false, maybe_dropped: doubts.get(t.id) ?? null })),
       // A failed email is left out: nobody uploaded it, and the VA still sees it in the queue.
       failed_events: ev.filter((e) => e.status === "failed" && e.source !== "email").length,
       to_confirm: toConfirm.filter((f) => f.project_id === p.id).length,

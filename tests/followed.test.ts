@@ -126,6 +126,9 @@ test("what the User asked the VA for opens a ticket with its day, and is not a p
   const event = await add(va, "Note on Gil", "note", [{ ...ASKED, suggested_task: SALES }]);
   const [ticket] = await va("vaTasks", { agent_id: USER.id }) as unknown as Row[];
   assert.deepEqual([ticket.status, ticket.requested_via, ticket.title, ticket.promised, ticket.is_request], ["received", "auto", SALES.title, "2026-12-24", true]);
+  // Her home reads another list. It has to know as well, or it says she promised it.
+  const home = (await user("listProjects", {}) as unknown as Row[])[0].with_assistant;
+  assert.deepEqual(home.map((t: Row) => [t.id, t.promised, t.is_request]), [[ticket.id, "2026-12-24", true]]);
   // No name on it, so no screen can read it as "Diane promised".
   assert.deepEqual([factOf(event).tag, factOf(event).subject], ["Request", null]);
   assert.deepEqual(threadOf(ticket), ['Diane asked for this in "Note on Gil".']);
@@ -174,6 +177,7 @@ test("a promise made anew keeps its ticket: the day moves, one line says why, an
   for (const list of [home, mine, theirs]) {
     const by = (id: string) => list.find((t: Row) => t.id === id);
     assert.deepEqual([by(comps.id).promised, by(comps.id).maybe_dropped], ["2026-12-29", null]);
+    assert.equal(by(comps.id).is_request, false);
     assert.deepEqual([by(cleaners.id).promised, by(cleaners.id).maybe_dropped], [null, "Connie called"]);
   }
 

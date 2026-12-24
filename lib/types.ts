@@ -455,7 +455,7 @@ export interface ProjectListItem extends Project {
   /** Requests the VA is working on, not waiting on the user. */
   in_progress?: number;
   /** Requests the assistant has, for the list across clients on the home screen. */
-  with_assistant?: { id: string; title: string; eta: string | null; status: string; sent_at: string | null; /** The promised day, YYYY-MM-DD, which stands in for a missing eta. */ promised?: string | null; /** The title of a later conversation after which this may no longer be needed. */ maybe_dropped?: string | null }[];
+  with_assistant?: { id: string; title: string; eta: string | null; status: string; sent_at: string | null; /** The promised day, YYYY-MM-DD, which stands in for a missing eta. */ promised?: string | null; /** Something the user asked the assistant for, and not a promise to a client. */ is_request?: boolean; /** The title of a later conversation after which this may no longer be needed. */ maybe_dropped?: string | null }[];
   /** Uploads that could not be read. */
   failed_events?: number;
   to_confirm?: number;
