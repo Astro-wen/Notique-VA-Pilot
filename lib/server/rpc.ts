@@ -2464,7 +2464,8 @@ export const handlers: Record<string, Handler> = {
     const p = staff(ctx);
     const task = await loadTask(p, args.task_id);
     if (typeof args.body !== "string") throw new RpcError("Nothing to save.");
-    const rows = q(await db().from("task_drafts").update({ body: args.body.slice(0, 20000), edited_at: new Date().toISOString() }).eq("task_id", task.id).eq("status", "ready").select("task_id")) as any[];
+    // Also when the last attempt to write it failed: what the VA types then is still theirs to keep.
+    const rows = q(await db().from("task_drafts").update({ body: args.body.slice(0, 20000), edited_at: new Date().toISOString() }).eq("task_id", task.id).in("status", ["ready", "failed"]).select("task_id")) as any[];
     if (rows.length === 0) throw new RpcError("The draft is being rewritten right now, so this edit was not saved.", 409);
     return { ok: true };
   },

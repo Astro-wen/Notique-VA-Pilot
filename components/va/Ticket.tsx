@@ -408,7 +408,7 @@ export function Ticket({ nav, taskId, onChanged }: { nav: VaNav; taskId: string;
               Delivered to {first} {dateTime(task.delivered_at, tz)}
             </span>
           ) : null}
-          {Number(task.logged_ms) > 0 ? <span>{minutes(Number(task.logged_ms))} logged</span> : null}
+          {Number(task.logged_ms) >= 30 * 1000 ? <span>{minutes(Number(task.logged_ms))} logged</span> : null}
           <span>{task.category}</span>
         </p>
       )}
@@ -567,7 +567,7 @@ export function Ticket({ nav, taskId, onChanged }: { nav: VaNav; taskId: string;
               ))}
             </ul>
             <p className="tabular-nums">
-              {first} sends {deliverables.length === 1 ? "it" : "them"} to {client}. {minutes(Number(task.logged_ms))} logged.
+              {first} sends {deliverables.length === 1 ? "it" : "them"} to {client}.{Number(task.logged_ms) >= 30 * 1000 ? ` ${minutes(Number(task.logged_ms))} logged.` : ""}
             </p>
           </div>
         ) : confirm === "deliver" ? (

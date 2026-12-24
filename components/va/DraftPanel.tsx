@@ -53,6 +53,8 @@ export function DraftPanel({ taskId, draft, open, userFirst, onSaved, onChanged 
   const [problem, setProblem] = useState<{ at: "save" | "redraft"; message: string } | null>(null);
   // The text that Write again replaced, so it can be brought back.
   const [replaced, setReplaced] = useState<string | null>(null);
+  // Writing again did not work just now. Said once, under the button, not on every later visit.
+  const [rewriteFailed, setRewriteFailed] = useState(false);
   // The text as it was last saved to Deliverables. Saving the same words twice would make two files.
   const [delivered, setDelivered] = useState<string | null>(null);
   const pending = useRef<{ taskId: string; body: string } | null>(null);
@@ -60,13 +62,20 @@ export function DraftPanel({ taskId, draft, open, userFirst, onSaved, onChanged 
   const saving = useRef(false);
   const box = useRef<HTMLDivElement>(null);
   const hasBody = !!draft?.body;
+  // No draft could be written and the box started empty. This holds while the VA writes it by hand,
+  // so the note above the box and the size of the box do not change under the typing.
+  const startedEmpty = useRef(false);
+  if (draft?.status === "failed" && !hasBody) startedEmpty.current = true;
+  else if (draft?.status !== "failed") startedEmpty.current = false;
+  const byHand = draft?.status === "failed" && startedEmpty.current;
   // A draft that could not be written again still holds the earlier text, and that text stays on screen.
   // When no draft could be written at all, the VA can still write the text by hand.
   const editable = draft?.status === "ready" || draft?.status === "failed";
   const stamp = editable ? draft.updated_at : null;
   const stampRef = useRef(stamp);
   stampRef.current = stamp;
-  const serverSaves = draft?.status === "ready";
+  // The server keeps the text whenever there is a draft to keep it on, written or not.
+  const serverSaves = editable;
   const serverSavesRef = useRef(serverSaves);
   serverSavesRef.current = serverSaves;
 
@@ -131,7 +140,9 @@ export function DraftPanel({ taskId, draft, open, userFirst, onSaved, onChanged 
       void flush.current();
       return;
     }
-    if (kept) keep(taskId, null);
+    // Typed against an earlier draft and never saved, and the draft was written again since. It is offered back, not dropped.
+    if (kept && kept.stamp !== draft.updated_at && kept.body.trim() && kept.body !== (draft.body ?? "")) setReplaced(kept.body);
+    else if (kept) keep(taskId, null);
     setText(draft.body ?? "");
     // Edits saved earlier, even in another visit, count as the VA's work: writing again must say so first.
     if (draft.edited_at) dirty.current = true;
@@ -172,6 +183,7 @@ export function DraftPanel({ taskId, draft, open, userFirst, onSaved, onChanged 
       // What was typed reaches the server first, so the server never holds the older of two copies.
       await flush.current();
       const next = await rpc<TaskDraft | null>("redraftTask", { task_id: taskId, instructions });
+      setRewriteFailed(next?.status === "failed");
       if (next?.status === "ready") {
         // The new draft takes the place of what was in the box. The earlier words can be brought back.
         if (timer.current) window.clearTimeout(timer.current);
@@ -243,7 +255,7 @@ export function DraftPanel({ taskId, draft, open, userFirst, onSaved, onChanged 
           Writing the draft. This takes about 10 seconds.
         </div>
       ) : null}
-      {!writing && draft?.status === "failed" && !hasBody ? (
+      {!writing && byHand ? (
         // The stored reason is technical, so it stays out of the sentence and in the tooltip for support.
         <p role="alert" className="mt-2 text-[13px] text-bad" title={draft.error ?? undefined}>
           The draft could not be written. You can write it yourself below.
@@ -253,7 +265,7 @@ export function DraftPanel({ taskId, draft, open, userFirst, onSaved, onChanged 
       {editable || (writing && text.trim()) ? (
         <div ref={box}>
           {/* While a new draft is being written the current text stays in view, and cannot be typed into. */}
-          <Textarea className={cx("mt-2 font-[450]", writing && "opacity-60")} rows={draft?.status === "failed" && !hasBody ? 6 : 12} aria-label="First draft" readOnly={writing} value={text} onChange={(e) => edit(e.target.value)} onBlur={() => void flush.current()} />
+          <Textarea className={cx("mt-2 font-[450]", writing && "opacity-60")} rows={byHand ? 6 : 12} aria-label="First draft" readOnly={writing} value={text} onChange={(e) => edit(e.target.value)} onBlur={() => void flush.current()} />
           <div className="mt-1 flex min-h-5 flex-wrap items-center gap-x-3 text-xs text-ink-3" aria-live="polite">
             {writing ? (
               <span className="flex items-center gap-1.5" role="status">
@@ -263,7 +275,7 @@ export function DraftPanel({ taskId, draft, open, userFirst, onSaved, onChanged 
             ) : null}
             {!writing && saveState === "saving" ? <span>Saving</span> : null}
             {!writing && saveState === "saved" ? <span>Saved</span> : null}
-            {!writing && saveState === "local" ? <span>Kept in this browser</span> : null}
+            {!writing && saveState === "local" ? <span>Kept in this browser only</span> : null}
             {!writing && saveState === "failed" ? (
               <span className="text-bad">
                 Not saved yet. Your text is kept in this browser.{" "}
@@ -336,9 +348,9 @@ export function DraftPanel({ taskId, draft, open, userFirst, onSaved, onChanged 
         </div>
       ) : null}
       {/* Under the button that was pressed: writing again did not work, and nothing was replaced. */}
-      {!writing && !problem && draft?.status === "failed" && hasBody ? (
+      {!writing && !problem && rewriteFailed && draft?.status === "failed" ? (
         <p role="alert" className="mt-2 text-[13px] text-bad" title={draft.error ?? undefined}>
-          A new draft could not be written. Your text is still here.
+          {byHand ? "It could not be written this time either." : "A new draft could not be written. Your text is still here."}
         </p>
       ) : null}
       {problem ? (

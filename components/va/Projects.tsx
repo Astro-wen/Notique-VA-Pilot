@@ -139,7 +139,7 @@ export function ProjectList({ nav }: { nav: VaNav }) {
   );
 }
 
-function ShareDialog({ open, onClose, projectId, link, userFirst, clientName, onChanged }: { open: boolean; onClose: () => void; projectId: string; link: ShareLink | null; userFirst: string; clientName: string; onChanged: () => void | Promise<void> }) {
+function ShareDialog({ open, onClose, projectId, link, userFirst, clientName, tz, onChanged }: { open: boolean; onClose: () => void; projectId: string; link: ShareLink | null; userFirst: string; clientName: string; tz: string; onChanged: () => void | Promise<void> }) {
   const [busy, setBusy] = useState(false);
   const [failed, setFailed] = useState<string | null>(null);
   const url = link && typeof window !== "undefined" ? `${window.location.origin}/p?t=${link.token}` : "";
@@ -168,7 +168,7 @@ function ShareDialog({ open, onClose, projectId, link, userFirst, clientName, on
             <CopyButton size="md" variant="primary" className={cx(rowH, "shrink-0")} label="Copy" text={() => url} />
           </div>
           <div className="flex items-center justify-between gap-3 text-[13px] tabular-nums text-ink-3">
-            <span>Works until {dateTime(link.expires_at)}</span>
+            <span>Works until {dateTime(link.expires_at, tz, true)}</span>
             <Button size="sm" variant="danger" busy={busy} onClick={() => run("revokeShareLink")}>
               Turn off link
             </Button>
@@ -523,7 +523,7 @@ export function ProjectView({ nav, projectId, tab, taskId }: { nav: VaNav; proje
       ) : null}
 
       <ProjectDialog open={dialog === "edit"} onClose={() => setDialog(null)} agentId={nav.agent.id} project={project} onSaved={() => reload(true)} />
-      <ShareDialog open={dialog === "share"} onClose={() => setDialog(null)} projectId={projectId} link={data.shareLink} userFirst={first} clientName={project.client_name} onChanged={() => reload(true)} />
+      <ShareDialog open={dialog === "share"} onClose={() => setDialog(null)} projectId={projectId} link={data.shareLink} userFirst={first} clientName={project.client_name} tz={tz} onChanged={() => reload(true)} />
       {data.contacts ? <ContactsDialog open={dialog === "contacts"} onClose={() => setDialog(null)} projectId={projectId} contacts={data.contacts} onChanged={() => reload(true)} /> : null}
       <NewTicketDialog
         open={dialog === "ticket"}
