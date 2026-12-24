@@ -895,7 +895,7 @@ export function AddEventDialog({ open, onClose, projects, agentId, defaultProjec
     );
 
   return (
-    <Modal open={open} onClose={phase === "done" ? finish : busy ? () => {} : dismiss} title={user && kind && phase === "form" ? (current?.name ?? heading!) : (heading ?? "Add a conversation")} wide={!user} footer={footer}>
+    <Modal open={open} onClose={phase === "done" ? finish : busy ? () => {} : dismiss} title={user && kind && phase === "form" ? (current?.name ?? heading!) : (heading ?? "Add conversation")} wide={!user} footer={footer}>
       {body}
     </Modal>
   );

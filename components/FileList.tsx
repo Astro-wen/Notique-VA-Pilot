@@ -1,7 +1,7 @@
 "use client";
 import { useEffect, useLayoutEffect, useRef, useState } from "react";
 import { Check, Copy, Download, ExternalLink, FileText, Link2, Trash2, Upload } from "lucide-react";
-import { openFile, rpc, uploadFile } from "@/lib/client/api";
+import { MAX_UPLOAD_MB, openFile, rpc, uploadFile } from "@/lib/client/api";
 import { dateTime, fileSize } from "@/lib/client/format";
 import type { FileRow } from "@/lib/types";
 import { Badge, Button, Field, Fold, IconButton, Input, Modal, composing, cx, useToast } from "./ui";
@@ -114,6 +114,7 @@ export function FileItem({ file, canDelete, onDeleted, tz }: { file: FileRow; ca
 /** Upload a file or attach a link. */
 export function AddFile({ projectId, taskId, kind, onAdded, allowLink, label }: { projectId: string; taskId?: string; kind: "project" | "attachment" | "deliverable"; onAdded: () => void; allowLink?: boolean; label?: string }) {
   const ref = useRef<HTMLInputElement>(null);
+  const { me } = useSession();
   const [busy, setBusy] = useState<"file" | "link" | null>(null);
   const [linkOpen, setLinkOpen] = useState(false);
   const [url, setUrl] = useState("");
@@ -126,15 +127,22 @@ export function AddFile({ projectId, taskId, kind, onAdded, allowLink, label }: 
     if (!list || list.length === 0) return;
     setFileError(null);
     setBusy("file");
+    let at: File | null = null;
+    let added = 0;
     try {
       for (const file of Array.from(list).slice(0, 10)) {
+        at = file;
         const up = await uploadFile(projectId, file);
         await rpc("addFile", { project_id: projectId, task_id: taskId, kind, name: up.name, path: up.path, size: up.size, mime: up.mime });
+        added += 1;
       }
       onAdded();
     } catch (err) {
-      setFileError((err as Error).message);
-      if ((err as { status?: number }).status === 409) onAdded();
+      const status = (err as { status?: number }).status;
+      // The user reads the size and the limit, not how to convert a recording.
+      setFileError(me?.profile.role === "agent" && status === 413 && at ? `"${at.name}" is too large to add here: ${Math.round(at.size / 1024 / 1024)} MB, and the most is ${MAX_UPLOAD_MB} MB.` : (err as Error).message);
+      // The ones before it went in.
+      if (added || status === 409) onAdded();
     } finally {
       setBusy(null);
       if (ref.current) ref.current.value = "";

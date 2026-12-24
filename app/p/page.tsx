@@ -13,19 +13,35 @@ function longDate(iso: string): string {
   return new Intl.DateTimeFormat("en-US", { month: "long", day: "numeric", year: "numeric" }).format(new Date(iso));
 }
 
-/** Reading order inside a section: must haves before nice to haves, as in the app. */
+/** Reading order inside a section: must haves before nice to haves, and what a home is before what was thought of it. */
 function ordered(rows: Fact[], sections: Section[]): Fact[] {
   const rank = (f: Fact) => {
     const tags = SECTION_TAGS[f.section] ?? [];
     const t = f.tag ? tags.indexOf(f.tag) : -1;
-    return sections.indexOf(f.section) * 100 + (t === -1 ? 50 : f.section === "needs" ? [0, 2, 1][t] : t);
+    const within = t === -1 ? 50 : f.section === "needs" ? [0, 2, 1][t] : f.section === "properties" ? (t + 1) % tags.length : t;
+    return sections.indexOf(f.section) * 100 + within;
   };
   return [...rows].sort((a, b) => rank(a) - rank(b));
 }
 
+/** Labels that only repeat the heading they sit under. */
+const QUIET = new Set(["Budget", "Financing", "Detail", "Other"]);
+
 /** One checked statement. Someone outside reads the statement itself, not who filed it or where it came from. */
-function Statement({ fact, agent }: { fact: Fact; agent: string }) {
-  const label = fact.section === "next_steps" && fact.tag === "User" ? `${fact.subject || agent} promised` : tagLabel(fact);
+function Statement({ fact, agent, plain }: { fact: Fact; agent: string; plain?: boolean }) {
+  const who = fact.section === "next_steps" ? (fact.tag === "User" ? fact.subject || agent : fact.subject) : null;
+  const label = plain
+    ? null
+    : fact.section === "next_steps"
+      ? // "Jarvis will send the list" already names who promised.
+        who && !fact.statement.toLowerCase().startsWith(who.toLowerCase())
+        ? `${who} promised`
+        : null
+      : fact.section === "questions"
+        ? tagLabel(fact)
+        : fact.tag && !QUIET.has(fact.tag)
+          ? fact.tag
+          : null;
   const due = fact.section === "next_steps" && fact.follow_up_date && !fact.follow_up_condition ? `Due ${plainDate(fact.follow_up_date)}` : followUpText(fact.follow_up_date ? plainDate(fact.follow_up_date) : null, fact.follow_up_condition);
   const before = fact.change_type === "changed" && fact.changed_from ? `Before: ${fact.changed_from}` : "";
   return (
@@ -105,11 +121,12 @@ function Shared() {
                   g.sections,
                 );
                 if (rows.length === 0) return null;
-                // Properties read best one home at a time.
+                // Properties read best one home at a time, and criteria by how firm they are.
+                const by = g.key === "properties" ? (f: Fact) => f.subject?.trim() ?? "" : g.key === "needs" ? (f: Fact) => f.tag ?? "" : null;
                 const blocks: { title: string | null; rows: Fact[] }[] = [];
-                if (g.key === "properties" && rows.some((f) => f.subject?.trim())) {
+                if (by && rows.some((f) => by(f))) {
                   for (const f of rows) {
-                    const title = f.subject?.trim() || "Other";
+                    const title = by(f) || "Other";
                     const block = blocks.find((b) => b.title?.toLowerCase() === title.toLowerCase());
                     if (block) block.rows.push(f);
                     else blocks.push({ title, rows: [f] });
@@ -123,7 +140,7 @@ function Shared() {
                         {b.title ? <h3 className="text-[13px] font-semibold text-ink-2">{b.title}</h3> : null}
                         <ul className="divide-y divide-line">
                           {b.rows.map((f) => (
-                            <Statement key={f.id} fact={f} agent={agent} />
+                            <Statement key={f.id} fact={f} agent={agent} plain={g.key === "needs" && !!b.title} />
                           ))}
                         </ul>
                       </div>

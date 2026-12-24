@@ -295,9 +295,28 @@ export function TaskCard({ taskId, vaName, tz, preview, startEditing, onClose, o
                   </div>
                 ))}
               </div>
+              {!preview ? (
+                <div className="mt-4">
+                  <div className="flex flex-wrap items-center justify-between gap-x-4 gap-y-2">
+                    <p className="text-sm text-ink-2">You send this to your client yourself.</p>
+                    <Button size="sm" onClick={() => setRevision("")}>
+                      Ask for changes
+                    </Button>
+                  </div>
+                  <h4 className="mt-4 text-sm font-medium">Did you use it?</h4>
+                  <div className="mt-2 flex flex-wrap gap-2">
+                    {(["used_as_is", "edited", "not_used"] as const).map((f) => (
+                      <Button key={f} size="sm" variant={task.agent_feedback === f ? "primary" : "outline"} aria-pressed={task.agent_feedback === f} busy={busy === f} onClick={() => run(f, "setTaskFeedback", { feedback: f })}>
+                        {f === "edited" ? "Edited it" : FEEDBACK_LABEL[f]}
+                      </Button>
+                    ))}
+                  </div>
+                  {trouble("used_as_is", "edited", "not_used")}
+                </div>
+              ) : null}
               {rounds.earlier.length ? (
-                <div className="mt-2">
-                  <Button size="sm" variant="ghost" aria-expanded={showEarlier} onClick={() => setShowEarlier((v) => !v)}>
+                <div className="mt-3">
+                  <Button size="sm" variant="ghost" className="-ml-3" aria-expanded={showEarlier} onClick={() => setShowEarlier((v) => !v)}>
                     {showEarlier ? "Hide earlier versions" : rounds.earlier.length === 1 ? "Show 1 earlier version" : `Show ${rounds.earlier.length} earlier versions`}
                   </Button>
                   {showEarlier ? (
@@ -307,23 +326,6 @@ export function TaskCard({ taskId, vaName, tz, preview, startEditing, onClose, o
                       ))}
                     </div>
                   ) : null}
-                </div>
-              ) : null}
-              {!preview ? (
-                <div className="mt-4">
-                  <p className="text-sm text-ink-2">You send this to your client yourself.</p>
-                  <h4 className="mt-4 text-sm font-medium">Did you use it?</h4>
-                  <div className="mt-2 flex flex-wrap gap-2">
-                    {(["used_as_is", "edited", "not_used"] as const).map((f) => (
-                      <Button key={f} size="sm" variant={task.agent_feedback === f ? "primary" : "outline"} aria-pressed={task.agent_feedback === f} busy={busy === f} onClick={() => run(f, "setTaskFeedback", { feedback: f })}>
-                        {f === "edited" ? "Edited it" : FEEDBACK_LABEL[f]}
-                      </Button>
-                    ))}
-                    <Button size="sm" variant="ghost" onClick={() => setRevision("")}>
-                      Ask for changes
-                    </Button>
-                  </div>
-                  {trouble("used_as_is", "edited", "not_used")}
                 </div>
               ) : null}
             </div>

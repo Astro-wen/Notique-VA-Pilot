@@ -50,6 +50,22 @@ interface Outgoing {
 
 /** How many of the latest messages the user sees before asking for the earlier ones. */
 const RECENT = 3;
+/** A thread this short shows whole: a button that hides one or two messages saves nothing. */
+const WHOLE = 5;
+
+/** The lines the system writes are worded for staff. The user reads the same fact in their own terms. */
+function forUser(body: string, assistant: string): string {
+  let m = /^Opened automatically from "(.+)", where this was promised to the client\./.exec(body);
+  if (m) return `Opened because you promised this in "${m[1]}".`;
+  if (/^Opened automatically because a watched condition was met\.$/.test(body)) return `Opened because something ${assistant} was watching for happened.`;
+  m = /^A later conversation, "(.+)", may make this unnecessary\./.exec(body);
+  if (m) return `After "${m[1]}" this may no longer be needed.`;
+  m = /^Cancelled: the later conversation "(.+)" made this unnecessary\.$/.exec(body);
+  if (m) return `Cancelled. After "${m[1]}" this was no longer needed.`;
+  m = /^(.+) cancelled this while checking the conversation: it was not actually promised\.$/.exec(body);
+  if (m) return `${m[1].split(" ")[0]} cancelled this. It was not promised in the conversation.`;
+  return body;
+}
 
 function Bubble({ mine, children, meta }: { mine: boolean; children: React.ReactNode; meta: React.ReactNode }) {
   return (
@@ -75,7 +91,8 @@ export function TaskThread({ taskId, messages, viewer, otherName, disabled, canA
   const flow = viewer === "agent";
   // System lines name people ("Jarvis cancelled this request"); the person reading their own line sees "You",
   // and the user reads the assistant's first name, as everywhere else.
-  const asYou = (body: string) => {
+  const asYou = (text: string) => {
+    const body = flow ? forUser(text, otherName) : text;
     for (const name of [myName, myFirst]) if (name && body.startsWith(`${name} `)) return `You ${body.slice(name.length + 1)}`;
     const assistant = flow ? me?.assistant : null;
     if (assistant && assistant.includes(" ") && body.startsWith(`${assistant} `)) return `${assistant.split(" ")[0]} ${body.slice(assistant.length + 1)}`;
@@ -144,8 +161,11 @@ export function TaskThread({ taskId, messages, viewer, otherName, disabled, canA
   }
 
   const people = shown.reduce<number[]>((at, m, i) => (m.sender_role === "system" ? at : [...at, i]), []);
-  const cut = flow && !showAll && people.length > RECENT ? people[people.length - RECENT] : 0;
+  const cut = flow && !showAll && people.length > WHOLE ? people[people.length - RECENT] : 0;
   const earlier = people.filter((i) => i < cut).length;
+  // A cancelled request already ends on the line that says so.
+  const last = shown[shown.length - 1];
+  const said = flow && !!disabled && last?.sender_role === "system" && /cancelled/i.test(last.body);
   const sendButton = (
     <Button size={flow ? "md" : "sm"} variant={viewer === "agent" ? "primary" : "outline"} className={flow ? "pointer-coarse:h-11" : undefined} icon={<Send className="h-3.5 w-3.5" />} onClick={() => send(false)} disabled={!body.trim()}>
       {viewer === "va" && mode === "log" ? "Log it" : "Send"}
@@ -194,7 +214,7 @@ export function TaskThread({ taskId, messages, viewer, otherName, disabled, canA
       </div>
 
       {disabled ? (
-        count ? (
+        said ? null : count ? (
           <p className="mt-3 text-center text-xs text-ink-3">{disabled}</p>
         ) : (
           <p className="text-[13px] text-ink-3">{disabled}</p>
