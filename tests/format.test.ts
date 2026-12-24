@@ -133,3 +133,10 @@ test("a User reads their own correction as theirs, and an edit keeps it as the t
   assert.equal(correctionForTicket("Three homes.", kept), "Three homes.");
   assert.equal(correctionForTicket(read, "Three homes."), read);
 });
+
+test("the User reads their own change of day as theirs, and the ticket keeps the name", () => {
+  const kept = "Carol changed the day from Friday, December 25 to Wednesday, December 30.\n\nPull three to five sales.";
+  const read = correctionForUser(kept);
+  assert.equal(read, "You changed the day from Friday, December 25 to Wednesday, December 30.\n\nPull three to five sales.");
+  assert.equal(correctionForTicket(read, kept), kept);
+});
