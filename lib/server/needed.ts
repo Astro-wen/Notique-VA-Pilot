@@ -5,6 +5,7 @@
  *
  * The acts by hand are read from the audit log. So is the day of a ticket, which has no column: the newest entry counts.
  */
+import { dayKind, type DayKind } from "./daykind";
 import { db } from "./supabase";
 import { afterLine, changeLine, dayChanged, daySet, kept, lineWithoutDay, type Changed } from "./work";
 import { isRequest, promisedDay, type TicketNote } from "./worklist";
@@ -55,10 +56,20 @@ export interface Hangs {
   note: string | null;
   day: string | null;
   line: string | null;
+  /** What that day is. Null without a day. One set by hand is always "by". */
+  kind: DayKind | null;
 }
+
+const SET_BY_HAND: DayKind = { day_kind: "by", day_time: null };
 
 /** The ticket of this chain, oldest note first, after these acts, oldest act first. */
 export function hangsOn(chain: ChainNote[], acts: Act[]): Hangs {
+  const { hand, ...on } = decide(chain, acts);
+  const statement = chain.find((n) => n.id === on.note)?.statement;
+  return { ...on, kind: !on.day ? null : hand || statement === undefined ? SET_BY_HAND : dayKind(statement, on.day) };
+}
+
+function decide(chain: ChainNote[], acts: Act[]): Omit<Hangs, "kind"> & { hand: boolean } {
   const standing = chain.findLast((n) => !n.fallen) ?? null;
   const fallen = new Set(chain.filter((n) => n.fallen).map((n) => n.id));
   const counting = acts.filter((a) => !(a.off && a.note && fallen.has(a.note)));
@@ -71,11 +82,11 @@ export function hangsOn(chain: ChainNote[], acts: Act[]): Hangs {
   const corrects = (a: Act) => a.changed && a.note === standing?.id && changeLine(a.by, a.changed)?.startsWith("Corrected by ") === true;
   const words = counting.findLast(corrects);
   const told = words?.changed ? changeLine(words.by, words.changed) : null;
-  if (words && (!hand || words.at >= hand.at)) return { note: standing?.id ?? null, day, line: told };
-  if (!hand) return { note: standing?.id ?? null, day, line: after };
+  if (words && (!hand || words.at >= hand.at)) return { note: standing?.id ?? null, day, line: told, hand: !!hand };
+  if (!hand) return { note: standing?.id ?? null, day, line: after, hand: false };
   // Without a day no line is about one.
-  if (!hand.day) return { note: standing?.id ?? null, day, line: lineWithoutDay(told ?? after) };
-  return { note: standing?.id ?? null, day, line: hand.from && hand.from !== hand.day ? dayChanged(hand.by, hand.from, hand.day) : daySet(hand.by, hand.day) };
+  if (!hand.day) return { note: standing?.id ?? null, day, line: lineWithoutDay(told ?? after), hand: true };
+  return { note: standing?.id ?? null, day, line: hand.from && hand.from !== hand.day ? dayChanged(hand.by, hand.from, hand.day) : daySet(hand.by, hand.day), hand: true };
 }
 
 /* ---------- The record of what was done by hand ---------- */
@@ -140,7 +151,75 @@ export function actsIn(rows: LogRow[], names: Record<string, string>): { acts: A
   return { acts, arrived };
 }
 
+/** The rows of these kinds about these notes or tickets, oldest first. */
+export async function logRows(actions: string[], ids: string[], fail: (error: unknown) => Error): Promise<LogRow[]> {
+  const found: LogRow[] = [];
+  // The ids travel in the address of the request, so a long list is read in parts.
+  for (let i = 0; i < ids.length; i += 100) {
+    const res = await db().from("audit_log").select("object_id,actor_id,action,detail,at").in("action", actions).in("object_id", ids.slice(i, i + 100)).order("at", { ascending: false }).limit(1000);
+    if (res.error) throw fail(res.error);
+    found.push(...((res.data ?? []) as LogRow[]));
+  }
+  return found.sort((a, b) => (a.at < b.at ? -1 : a.at > b.at ? 1 : 0));
+}
+
+/** A note as the database has it, as far as its promise goes. */
+export interface PromiseRow {
+  id: string;
+  section: string;
+  statement: string;
+  verdict: string;
+  follow_up_date: string | null;
+  created_at: string;
+}
+
+/** The notes of one ticket as hangsOn reads them, oldest first. first: the one it was opened from. */
+export function chainOf(first: string | null, notes: Set<string>, facts: PromiseRow[], arrived: Map<string, string | null>, title: (id: string) => string = () => "", gone: string[] = []): ChainNote[] {
+  const chain = facts.filter((f) => notes.has(f.id)).sort((a, b) => (a.id === first ? -1 : b.id === first ? 1 : (a.created_at ?? "").localeCompare(b.created_at ?? ""))).map((f) => ({
+    id: f.id,
+    at: f.created_at ?? "",
+    day: f.section === "next_steps" ? (arrived.has(f.id) ? (arrived.get(f.id) ?? null) : (f.follow_up_date ?? null)) : null,
+    statement: f.statement,
+    title: title(f.id),
+    fallen: f.verdict === "declined" || gone.includes(f.id),
+  }));
+  // Its first conversation was deleted. What came after it is still the promise made anew.
+  if (first && !facts.some((f) => f.id === first)) chain.unshift({ id: first, at: "", day: null, statement: "", title: "", fallen: true });
+  return chain;
+}
+
 /* ---------- The day as the lists read it ---------- */
+
+/** What the day of each of these tickets is, by ticket, as hangsOn decides it. days: the day each of them shows. */
+export async function dayKinds(tickets: { id: string; origin_fact_id: string | null }[], days: Map<string, { day: string | null }>, fail: (error: unknown) => Error): Promise<Map<string, DayKind>> {
+  const dated = tickets.filter((t) => days.get(t.id)?.day);
+  if (dated.length === 0) return new Map();
+  const follows = (await logRows(["task.follow"], dated.map((t) => t.id), fail)).filter((r) => r.detail?.from && r.detail?.to);
+  const held = dated.map((t) => {
+    const moves = follows.filter((r) => r.object_id === t.id).map((r) => r.detail as { from: string; to: string });
+    return { id: t.id, first: moves[0]?.from ?? t.origin_fact_id, notes: new Set([...moves.flatMap((m) => [m.from, m.to]), ...(t.origin_fact_id ? [t.origin_fact_id] : [])]) };
+  });
+  const ids = Array.from(new Set(held.flatMap((h) => [...h.notes])));
+  const facts: PromiseRow[] = [];
+  for (let i = 0; i < ids.length; i += 150) {
+    const res = await db().from("facts").select("id,section,statement,verdict,follow_up_date,created_at").in("id", ids.slice(i, i + 150));
+    if (res.error) throw fail(res.error);
+    facts.push(...((res.data ?? []) as PromiseRow[]));
+  }
+  const { acts, arrived } = actsIn(await logRows(BY_HAND, [...ids, ...dated.map((t) => t.id)], fail), {});
+  return new Map(held.map((h) => {
+    const now = hangsOn(chainOf(h.first, h.notes, facts, arrived), acts.filter((a) => (a.note ? h.notes.has(a.note) : a.ticket === h.id)));
+    return [h.id, (now.day === days.get(h.id)?.day && now.kind) || SET_BY_HAND];
+  }));
+}
+
+/** The same for the day a note has itself, by note. Notes without a day are not in the answer. */
+export async function noteKinds(notes: { id: string; statement: string; follow_up_date?: string | null }[], fail: (error: unknown) => Error): Promise<Map<string, DayKind>> {
+  const dated = notes.filter((n) => n.follow_up_date);
+  const { acts } = actsIn(await logRows(BY_HAND, dated.map((n) => n.id), fail), {});
+  const byHand = new Set(acts.filter((a) => a.day !== undefined).map((a) => a.note));
+  return new Map(dated.map((n) => [n.id, byHand.has(n.id) ? SET_BY_HAND : dayKind(n.statement, n.follow_up_date as string)]));
+}
 
 /** What a day kept for the ticket makes of the day its note has. set is undefined when the ticket goes by its note. */
 export function ticketDay(note: TicketNote | null | undefined, set: string | null | undefined): TicketDay {

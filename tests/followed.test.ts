@@ -430,6 +430,39 @@ async function lists(id: string) {
 }
 const all = (day: string | null, request: boolean) => Array.from({ length: 4 }, () => [day, request]);
 
+/** What every place that shows the day of this promise says it is: the lists, the ticket, the client page and Verify. */
+async function kinds(event: string, ticket: string) {
+  const [mine, theirs] = [await user("getProject", { project_id: PROJECT }), await va("getProject", { project_id: PROJECT })];
+  const note = factOf(event).id;
+  const rows = [
+    (await user("listProjects", {}) as unknown as Row[])[0].with_assistant.find((t: Row) => t.id === ticket),
+    ...[mine.tasks, theirs.tasks, await va("vaTasks", { agent_id: USER.id }), (await va("vaQueue", { agent_id: USER.id })).ticketsDue].map((list: Row[]) => list.find((t) => t.id === ticket)),
+    (await user("getTask", { task_id: ticket })).task,
+    mine.facts.find((f: Row) => f.id === note),
+    (await va("getEvent", { event_id: event })).facts.find((f: Row) => f.id === note),
+  ];
+  return [...new Set(rows.map((r) => [r.promised ?? r.follow_up_date ?? null, r.day_kind, r.day_time].join(" ")))];
+}
+
+test("DATES-8 A: every list, the ticket, the client page and Verify say what the day is", async () => {
+  const { second, ticket } = await ruth();
+  assert.deepEqual(await kinds(second, ticket.id), ["2026-12-27 for 2 PM"]);
+  // The decision on the note answers it too.
+  const saved = await va("setVerdict", { fact_id: factOf(second).id, verdict: "approved" });
+  assert.deepEqual([saved.follow_up_date, saved.day_kind, saved.day_time], ["2026-12-27", "for", "2 PM"]);
+  // Set by hand it is a deadline, on the ticket and on the note.
+  await user("updateTask", { task_id: ticket.id, needed_by: DAY });
+  assert.deepEqual(await kinds(second, ticket.id), [`${DAY} by `]);
+  await user("updateTask", { task_id: ticket.id, needed_by: null });
+  assert.deepEqual(await kinds(second, ticket.id), ["  "]);
+  clean();
+  const event = await add(user, "First meeting", "text_upload", [{ ...COMPS, statement: "Diane will have the two companies ready before Sunday, December 27.", follow_up_date: "2026-12-27" }]);
+  assert.deepEqual(await kinds(event, tables.tasks[0].id), ["2026-12-27 before "]);
+  // A note without a ticket says it as well.
+  tables.tasks = [];
+  assert.equal((await user("getProject", { project_id: PROJECT })).facts[0].day_kind, "before");
+});
+
 test("the day the User needs a request by is on every list, also when the VA logs it for her", async () => {
   for (const [who, via] of [[user, undefined], [va, "text"]] as [typeof user, string | undefined][]) {
     const ask = { project_id: PROJECT, title: `Sign rider ${via ?? "in the app"}`, requested_via: via };
