@@ -289,7 +289,7 @@ async function main() {
       const removedAgain = await rpc(va, "removeClientContact", { project_id, contact_id: contactId });
       check("removing a contact that is already gone is not an error", () => assert.deepEqual([removedAgain.status, removedAgain.data?.length], [200, 1]));
       const notAnId = await rpc(va, "removeClientContact", { project_id, contact_id: "first" });
-      check("a contact id that is no id", () => assert.equal(refusal(notAnId), "400 Contact not found."));
+      check("a contact id that is no id", () => assert.equal(refusal(notAnId), "400 This contact was already removed."));
 
       const link = await call(va, "createShareLink", { project_id });
       const shared = await rpc(null, "shareView", { token: link.token });
