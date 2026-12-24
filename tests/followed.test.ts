@@ -63,7 +63,12 @@ function database(url: URL, init: RequestInit | undefined): Response {
   }
   if (method === "DELETE") {
     tables[name] = tables[name].filter((r) => !out.includes(r));
-    if (name === "events") tables.facts = tables.facts.filter((f) => !out.some((e) => e.id === f.event_id));
+    if (name === "events") {
+      const gone = new Set(tables.facts.filter((f) => out.some((e) => e.id === f.event_id)).map((f) => f.id));
+      tables.facts = tables.facts.filter((f) => !gone.has(f.id));
+      // As the database does: the ticket outlives the note it was opened from.
+      for (const t of tables.tasks) if (gone.has(t.origin_fact_id)) t.origin_fact_id = null;
+    }
   }
   const [column, direction] = (url.searchParams.get("order") ?? "").split(".");
   if (column) out = [...out].sort((a, b) => String(a[column]).localeCompare(String(b[column])) * (direction === "desc" ? -1 : 1));
@@ -732,6 +737,99 @@ test("A1 and rule 6: a promise that replaced nothing is withdrawn however it fal
     await va("setVerdict", { fact_id: note.id, verdict: "pending" });
     assert.deepEqual(await days(ticket, event), ["2026-12-25"]);
   }
+});
+
+test("B1: a note left for the User is still replaced by a newer conversation, on the same ticket", async () => {
+  const [note, ticket] = [async (e: string) => { await va("setVerdict", { fact_id: factOf(e).id, verdict: "insufficient" }); await va("submitEvent", { event_id: e, checks: CHECKS }); }, () => tables.tasks[0]];
+  const first = await add(user, "First meeting", "text_upload", [promised(...DEC25)]);
+  await note(first);
+  const again = { suggested_task: undefined };
+  const second = await add(user, "Connie called", "text_upload", [promised(...DEC30, { supersedes_id: factOf(first).id, ...again })]);
+  assert.match(asked.user, /by Friday, December 25/);
+  assert.deepEqual([tables.tasks.length, ticket().origin_fact_id, await days(ticket())], [1, factOf(second).id, ["2026-12-30"]]);
+  // Yes to the older note opens nothing beside it and moves nothing back.
+  await user("answerFact", { fact_id: factOf(first).id, answer: "yes" });
+  assert.deepEqual([tables.tasks.length, ticket().status, await days(ticket())], [1, "received", ["2026-12-30"]]);
+  await submit(second);
+  assert.deepEqual([tables.tasks.length, ticket().status, !!factOf(first).resolved_at], [1, "received", true]);
+
+  // Three notes, the second one left for her. The third is checked, and both before it are closed.
+  clean();
+  const one = await add(user, "First meeting", "text_upload", [promised(...DEC25)]);
+  await submit(one);
+  const two = await add(user, "Connie called", "text_upload", [promised(...DEC30, { supersedes_id: factOf(one).id, ...again })]);
+  await note(two);
+  const three = await add(user, "Ray called", "text_upload", [promised(...JAN4, { supersedes_id: factOf(two).id, ...again })]);
+  assert.deepEqual([tables.tasks.length, await days(ticket())], [1, ["2027-01-04"]]);
+  await submit(three);
+  assert.deepEqual([tables.tasks.length, ticket().status, !!factOf(one).resolved_at, !!factOf(two).resolved_at], [1, "received", true, true]);
+  // A fourth one is offered the third only.
+  await add(user, "Tom called", "text_upload", []);
+  assert.doesNotMatch(asked.user, /December (25|30)\./);
+  assert.match(asked.user, /by Monday, January 4/);
+});
+
+test("B1: a waiting note the model only calls settled can be ticked by the VA, and closes with it", async () => {
+  const first = await add(user, "First meeting", "text_upload", [promised(...DEC25)]);
+  await va("setVerdict", { fact_id: factOf(first).id, verdict: "insufficient" });
+  await va("submitEvent", { event_id: first, checks: CHECKS });
+  const second = await add(user, "Connie called", "text_upload", [], [factOf(first).id]);
+  assert.deepEqual((await va("getEvent", { event_id: second })).openItems.map((i: Row) => i.id), [factOf(first).id]);
+  await submit(second);
+  assert.deepEqual([!!factOf(first).resolved_at, tables.tasks.map((t) => t.status)], [true, ["cancelled"]]);
+});
+
+test("B11: a note that stands again has its ticket back", async () => {
+  // a: "Not true", and the VA reopens the conversation and approves the note.
+  const a = await moves(1);
+  const [event, note] = [a.events[0], a.notes[0]];
+  const refuse = async () => {
+    await va("setVerdict", { fact_id: note.id, verdict: "insufficient" });
+    await va("submitEvent", { event_id: event, checks: CHECKS });
+    await user("answerFact", { fact_id: note.id, answer: "no" });
+    assert.equal(a.ticket.status, "cancelled");
+    await va("reopenEvent", { event_id: event });
+    // Nothing stands yet.
+    assert.equal(a.ticket.status, "cancelled");
+  };
+  await refuse();
+  await va("setVerdict", { fact_id: note.id, verdict: "approved" });
+  assert.deepEqual([a.ticket.status, threadOf(a.ticket).at(-1)], ["received", 'Patrick is checking "First meeting" again. This is open again.']);
+  await va("submitEvent", { event_id: event, checks: CHECKS });
+  assert.deepEqual([tables.tasks.length, a.ticket.status, await days(a.ticket)], [1, "received", ["2026-12-25"]]);
+  // A ticket she cancelled herself stays cancelled, whatever happens to the note.
+  await va("reopenEvent", { event_id: event });
+  await user("cancelTask", { task_id: a.ticket.id });
+  await va("setVerdict", { fact_id: note.id, verdict: "declined" });
+  await va("setVerdict", { fact_id: note.id, verdict: "pending" });
+  assert.equal(a.ticket.status, "cancelled");
+
+  // b: the first note is declined, the second conversation deleted, and then the decline is taken back.
+  clean();
+  const b = await moves(2);
+  await va("setVerdict", { fact_id: b.notes[0].id, verdict: "declined" });
+  await va("deleteEvent", { event_id: b.events[1] });
+  assert.equal(b.ticket.status, "cancelled");
+  await va("setVerdict", { fact_id: b.notes[0].id, verdict: "pending" });
+  assert.deepEqual([state(b.ticket), await days(b.ticket, b.events[0])], [[b.notes[0].id, COMPS.suggested_task.title, TASK_TEXT, "received"], ["2026-12-25"]]);
+  await submit(b.events[0]);
+  assert.deepEqual([tables.tasks.length, b.ticket.status], [1, "received"]);
+
+  // A suggestion comes back as one, and one she dismissed does not.
+  clean();
+  const c = await moves(1);
+  c.ticket.status = "suggested";
+  await submit(c.events[0], [c.notes[0].id]);
+  assert.equal(c.ticket.status, "dismissed");
+  // As after "Not true": the reopen itself brings nothing back.
+  tables.audit_log = tables.audit_log.filter((r) => r.action !== "event.submit");
+  await va("reopenEvent", { event_id: c.events[0] });
+  await va("setVerdict", { fact_id: c.notes[0].id, verdict: "approved" });
+  assert.equal(c.ticket.status, "suggested");
+  await user("dismissTask", { task_id: c.ticket.id });
+  await va("setVerdict", { fact_id: c.notes[0].id, verdict: "declined" });
+  await va("setVerdict", { fact_id: c.notes[0].id, verdict: "approved" });
+  assert.equal(c.ticket.status, "dismissed");
 });
 
 test("A2: whichever of three falls, and in any order, the ticket is on the newest that stands", async () => {

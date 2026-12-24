@@ -201,6 +201,31 @@ function mentions(text: string, today: string, due?: string | null): Mention[] {
   return found;
 }
 
+/** The time directly behind a date: " at 10:30 AM", ", 1 PM", " at noon". A bare "at 1" only where the words end there. */
+const TIME_BEHIND = /^,?\s+(?:at\s+)?(?:\d{1,2}(?::\d{2})?\s?(?:[ap]m\b|[ap]\.m\.)|\d{1,2}:\d{2}\b|noon\b|midnight\b)|^,?\s+at\s+(?:1[0-2]|[1-9])(?=\s*(?:[.,;:!?)]|$))/i;
+/** A time that is more than one moment, or that is not read. */
+const TIME_LOOSE = /^\s*(?:-|\u2013|to\b|or\b|and\b)\s*\d|^,?\s+(?:(?:at|from|between)\s+)?(?:around|about|between|from)\s+\d|^,?\s+at\s+\d{1,2}\s*(?:-|\u2013|to\b|or\b|ish\b)/i;
+
+/** A date as a sentence says it, with the time directly behind it. */
+export interface SaidDay {
+  start: number;
+  end: number;
+  day: string;
+  /** "1030am", or empty. */
+  time: string;
+}
+
+/** The dates a text names with their times, in order. Null when one of them cannot be read for certain. */
+export function saidDays(text: string, today: string): SaidDay[] | null {
+  const all = mentions(text, today).map((m) => {
+    const end = m.start + m.match[0].length;
+    const time = TIME_BEHIND.exec(text.slice(end))?.[0] ?? "";
+    if (!m.day || m.unclear || m.match.groups?.rel || TIME_LOOSE.test(text.slice(end + time.length))) return null;
+    return { start: m.start, end: end + time.length, day: m.day, time: time.toLowerCase().replace(/^,?\s+(?:at\s+)?|[\s.]|:00/g, "") };
+  });
+  return all.some((d) => !d) ? null : (all as SaidDay[]);
+}
+
 /** True when the sentence itself carries this very day, so a line under it need not. */
 export function namesDay(text: string, day: string, today: string): boolean {
   return mentions(text, today).some((m) => m.day === day);
@@ -294,6 +319,8 @@ export function dayAfterCorrection(base: Base, after: string, said: string, toda
   if (next.days.size > 1 || !due || !was.some((m) => m.is === due) || now.some((m) => m.odd)) return null;
   const [one] = [...next.days];
   const times = (list: typeof now) => list.filter((m) => m.is === one && m.rank === next.rank).length;
+  // The due day is still in her sentence, or she wrote another date beside the new one: "He is away until January 8."
+  if (now.some((m) => (m.is === due && m.rank > 0) || (m.is !== one && !was.some((x) => x.is === m.is)))) return null;
   // A date that only stays behind is another day's, a tour or a closing. It is the due day when she wrote it anew.
   return times(now) > times(was) ? one : null;
 }
@@ -333,6 +360,8 @@ function inForm(match: RegExpMatchArray, day: string, today: string): string {
 
 /** What stands in the Fix box of one note: the sentence and its day, two things she controls. */
 export interface Fix extends Base {
+  /** The day the note had when the box took it over. Only another day than this one is saved. */
+  from: string;
   base: Base;
   /** The words changed which days they name. Only she can say when it is due now. */
   asked: boolean;
@@ -348,7 +377,7 @@ export interface Fix extends Base {
 
 export function openFix(text: string, day: string | null | undefined): Fix {
   const base = { text, day: day ?? "" };
-  return { ...base, base, asked: false, moved: false, last: base.day, hers: null, kept: false };
+  return { ...base, from: base.day, base, asked: false, moved: false, last: base.day, hers: null, kept: false };
 }
 
 /** She types. `datable` is a note that has a day, or a promise or request that can have one. */
@@ -375,6 +404,20 @@ export function pickFix(fix: Fix, day: string, said: string, today: string): Fix
   return { ...next, text, last: day, base: { text, day }, hers: moved && { text: own.text, day: own.day, says: moved.says } };
 }
 
+/**
+ * A box that was left open, for a note as it is now. When the day of the note has changed since, the box goes on from
+ * that day and reads her words again beside it. A day she picked by hand herself stays.
+ */
+export function resumeFix(fix: Fix, text: string, day: string | null | undefined, datable: boolean, said: string, today: string): Fix {
+  const now = day ?? "";
+  if (fix.from === now) return fix;
+  if (!fix.asked && !fix.moved && fix.day !== fix.from) return { ...fix, from: now };
+  return { ...typeFix(openFix(text, now), fix.text, datable, said, today), kept: fix.kept };
+}
+
+/** The day to save, or undefined when neither she nor her words moved it in the box. */
+export const dayToSave = (fix: Fix): string | null | undefined => (fix.day === fix.from ? undefined : fix.day || null);
+
 /** "Keep my words": her sentence comes back beside the day she picked. */
 export function keepWords(fix: Fix): Fix {
   if (!fix.hers) return fix;
@@ -382,9 +425,9 @@ export function keepWords(fix: Fix): Fix {
   return { ...fix, text, base: { text, day: fix.day }, hers: null, kept: true };
 }
 
-/** Why it cannot be saved yet, or null. */
-export function missingInFix(fix: Fix): string | null {
+/** Why it cannot be saved yet, or null. `arranged` is a note whose day is that of a showing or the like, and not a deadline. */
+export function missingInFix(fix: Fix, arranged = false): string | null {
   if (!fix.text.trim()) return "Write what is right.";
-  if (fix.asked) return "Set the day it is due.";
+  if (fix.asked) return arranged ? "Set the day." : "Set the day it is due.";
   return fix.day && !usable(fix.day) ? "Choose a date." : null;
 }

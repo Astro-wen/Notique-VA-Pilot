@@ -3,7 +3,7 @@ import { Suspense, useEffect } from "react";
 import { useSearchParams } from "next/navigation";
 import { BadgeCheck } from "lucide-react";
 import { rpc } from "@/lib/client/api";
-import { dateOnly, followUpText, plainDate, projectLine } from "@/lib/client/format";
+import { dateOnly, followUpText, noteDay, plainDate, projectLine } from "@/lib/client/format";
 import { PROFILE_GROUPS, SECTION_TAGS, type Fact, type Section, type ShareView } from "@/lib/types";
 import { tagLabel } from "@/components/DealFacts";
 import { Badge, Button, Empty, Logo, Spinner, useLoad } from "@/components/ui";
@@ -42,7 +42,7 @@ function Statement({ fact, agent, plain }: { fact: Fact; agent: string; plain?: 
         : fact.tag && !QUIET.has(fact.tag)
           ? fact.tag
           : null;
-  const due = fact.section === "next_steps" && fact.follow_up_date && !fact.follow_up_condition ? `Due ${plainDate(fact.follow_up_date)}` : followUpText(fact.follow_up_date ? plainDate(fact.follow_up_date) : null, fact.follow_up_condition);
+  const due = fact.section === "next_steps" && fact.follow_up_date && !fact.follow_up_condition ? noteDay(fact) : followUpText(fact.follow_up_date ? plainDate(fact.follow_up_date) : null, fact.follow_up_condition);
   const before = fact.change_type === "changed" && fact.changed_from ? `Before: ${fact.changed_from}` : "";
   return (
     <li className="py-3">

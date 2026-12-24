@@ -44,3 +44,48 @@ test("a match that is not certain marks nothing", () => {
 test("only the one amount that differs is taken from a sentence with two", () => {
   assert.equal(read("Net sheet: $615,000 less $392,000", change("List at $615,000 with a $392,000 payoff.", "List at $599,000 with a $392,000 payoff.")), "Net sheet: ~$615,000~$599,000 less $392,000");
 });
+
+test("B6: an amount is marked only where the match is certain", () => {
+  const same = (text: string, ...changes: ChangedSince[]) => assert.equal(read(text, ...changes), text);
+  const list = change("The list price is $489,000.", "The list price is $479,000.");
+  same("14 Oak sold for $489,000. The list price is $489,000.", list);
+  same("Compare with 14 Oak, which sold for $489,000.", list);
+  same("Earnest money $10,000. Repair credit $10,000.", change("Earnest money is $10,000.", "Earnest money is $15,000."));
+  same("Ask for the $10,000 repair credit.", change("Earnest money is $10,000.", "Earnest money is $15,000."));
+  same("Connie's own budget for the next house is $500,000 too.", change("Connie will list at $500,000.", "Connie will list at $490,000."));
+  same("List $599,000. Before it was $615,000.", PRICE);
+  // The clause beside it does not count.
+  assert.equal(read("List at $489,000, and 14 Oak sold for $470,000.", list), "List at ~$489,000~$479,000, and 14 Oak sold for $470,000.");
+  assert.equal(read("Estimate the net at a $615,000 sale after paying off the roughly $392,000 owed", PRICE, LOAN), "Estimate the net at a ~$615,000~$599,000 sale after paying off the roughly ~$392,000~$397,000 owed");
+});
+
+test("D5: the day she corrected is marked in the instruction, with its time", () => {
+  const showing = (when: string) => `Dolores will set up a showing of 905 Glenmoor Ct for ${when}.`;
+  const days = (text: string, before: string, statement: string) => amountParts(text, [], [{ before, statement }], "2026-12-24").map((p) => (p.now ? `~${p.text}~${p.now}` : p.text)).join("");
+  const [WAS, IS] = [showing("Tuesday, December 29 at 10:30 AM"), showing("Wednesday, December 30 at 1 PM")];
+  const ask = (when: string) => `Call the listing agent and book a showing of 905 Glenmoor Ct number 12 for ${when}. Then report back.`;
+  const marked = `You corrected this: ${IS}\n\n${ask("~Tuesday, December 29 at 10:30 AM~Wednesday, December 30 at 1 PM")}`;
+  assert.equal(days(`You corrected this: ${IS}\n\n${ask("Tuesday, December 29 at 10:30 AM")}`, WAS, IS), marked);
+  assert.equal(days(ask("Dec 29, 10:30 am"), WAS, IS), ask("~Dec 29, 10:30 am~Wednesday, December 30 at 1 PM"));
+  assert.equal(days(ask("Dec 29"), WAS, IS), ask("~Dec 29~Wednesday, December 30 at 1 PM"));
+  // Only the time moved.
+  assert.equal(days(ask("Tuesday, December 29 at 10:30 AM"), WAS, showing("Tuesday, December 29 at 1 PM")), ask("~Tuesday, December 29 at 10:30 AM~Tuesday, December 29 at 1 PM"));
+  // The line that tells both days stays.
+  const line = "You changed the day from Tuesday, December 29 to Wednesday, December 30.";
+  assert.equal(days(`${line}\n\n${ask("December 29")}`, WAS, IS), `${line}\n\n${ask("~December 29~Wednesday, December 30 at 1 PM")}`);
+  for (const [text, before, now] of [
+    // Twice, another time, a range, two dates in her sentence, none in the older one.
+    [ask("December 29, or the evening of December 29"), WAS, IS],
+    [ask("December 29 at 2 PM"), WAS, IS],
+    [ask("December 29 at 10:30 AM to 11 AM"), WAS, IS],
+    [ask("December 29 or 30"), WAS, IS],
+    [ask("December 29 at 10:30 AM"), WAS, showing("December 30 at 1 PM, or December 31 at 1 PM")],
+    [ask("December 29 at 10:30 AM"), showing("Tuesday"), IS],
+    [ask("December 29 at 10:30 AM"), WAS, showing("tomorrow at 1 PM")],
+    [ask("December 28 at 10:30 AM"), WAS, IS],
+  ]) assert.equal(days(text, before, now), text);
+  // One she corrected that stands in the list of changes. A newer conversation is not a correction.
+  const closing = { ...change("Closing is January 8.", "Closing is January 15."), by_user: true };
+  assert.equal(amountParts("Have it ready before January 8.", [closing], [], "2026-12-24").find((p) => p.now)?.now, "January 15");
+  assert.equal(amountParts("Have it ready before January 8.", [{ ...closing, by_user: false }], [], "2026-12-24").length, 1);
+});

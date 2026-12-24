@@ -161,7 +161,7 @@ function AgentApp() {
   const place = (id: string) => (sent.includes(id) ? sent.indexOf(id) : sent.length);
   const requests = (data ?? []).flatMap((p) => (p.with_assistant ?? []).map((t) => ({ ...t, project_id: p.id, client: p.client_name }))).sort((a, b) => place(a.id) - place(b.id) || dueOrder(a, tz).localeCompare(dueOrder(b, tz)));
   // One that may be off is a question to her, so it is asked above and joins the others once she keeps it.
-  const doubts = useAnswered<Doubt>(requests.filter((t) => t.maybe_dropped).map(({ id, title, client, project_id }) => ({ id, title, client, project_id })));
+  const doubts = useAnswered<Doubt>(requests.filter((t) => t.maybe_dropped).map(({ id, title, maybe_dropped, client, project_id }) => ({ id, title, after: maybe_dropped, client, project_id })));
   const asked = new Set(doubts.open.map((d) => d.id));
   const withVa = requests.filter((t) => !asked.has(t.id));
   const withShown = allWith || withVa.length <= WITH_SHOWN + 1 ? withVa : withVa.slice(0, WITH_SHOWN);
@@ -195,11 +195,12 @@ function AgentApp() {
             {data ? (
               <>
                 <ZoneCard />
-                {/* The one thing the user comes to do has one place: right under the title, on the first day and on a busy one. */}
-                <h1 className="text-xl font-semibold">{data.length === 0 ? (va ? `Tell ${va} about a client` : "Start with your first client") : waiting.length || doubts.open.length ? "Waiting on you" : "Nothing is waiting on you"}</h1>
-                <Button data-tour="add-conversation" variant="primary" size="lg" className="mt-3 w-full sm:w-auto" icon={<Plus className="h-4 w-4" />} onClick={() => setAdd(true)}>
+                {/* The one thing the user comes to do is at the top. Below it the heading is followed by what waits. */}
+                {data.length === 0 ? <h1 className="mb-3 text-xl font-semibold">{va ? `Tell ${va} about a client` : "Start with your first client"}</h1> : null}
+                <Button data-tour="add-conversation" variant="primary" size="lg" className="w-full sm:w-auto" icon={<Plus className="h-4 w-4" />} onClick={() => setAdd(true)}>
                   Add conversation
                 </Button>
+                {data.length ? <h1 className="mt-5 text-xl font-semibold">{waiting.length || doubts.open.length ? "Waiting on you" : "Nothing is waiting on you"}</h1> : null}
               </>
             ) : null}
             {data && data.length ? (
@@ -209,36 +210,35 @@ function AgentApp() {
                     <ul className="divide-y divide-line">
                       {waiting.map((p) => {
                         const ideas = p.suggested ? count(p.suggested, "suggested follow-up", "suggested follow-ups") : "";
-                        const others = !!(p.needs_answer || p.to_confirm || p.to_review);
-                        const toIdeas = () => router.push(`/agent?project=${p.id}&show=suggestions`);
+                        const others = [p.to_confirm ? `${count(p.to_confirm, "note", "notes")} to confirm` : "", p.to_review ? `${count(p.to_review, "finished request", "finished requests")} to review` : ""].filter(Boolean);
+                        const toClient = () => router.push(`/agent?project=${p.id}`);
+                        // What stands in another place has a tap of its own: the request that asks, the client page, the suggestions.
+                        const taps: { lines: string[]; go: () => void }[] = [];
+                        if (p.needs_answer) taps.push({ lines: [], go: () => (p.question ? router.push(`/agent?project=${p.id}&request=${p.question.task_id}`) : toClient()) });
+                        if (others.length) taps.push({ lines: others, go: toClient });
+                        if (ideas) taps.push({ lines: [ideas], go: () => router.push(`/agent?project=${p.id}&show=suggestions`) });
                         return (
                         <li key={p.id}>
-                          <button className={cx(row, others && ideas && "!pb-1.5")} onClick={() => (others ? router.push(`/agent?project=${p.id}`) : toIdeas())}>
-                            <span className="min-w-0 flex-1">
-                              <span className="block truncate text-[15px] font-semibold">{p.client_name}</span>
-                              {/* The question is what the assistant is held up by, so it reads a step stronger than the rest. */}
-                              {p.needs_answer ? <span className="mt-0.5 block text-sm font-medium tabular-nums">{`${who} has ${p.needs_answer === 1 ? "a question" : `${p.needs_answer} questions`}`}</span> : null}
-                              {[
-                                p.to_confirm ? `${count(p.to_confirm, "note", "notes")} to confirm` : "",
-                                p.to_review ? `${count(p.to_review, "finished request", "finished requests")} to review` : "",
-                                others ? "" : ideas,
-                              ]
-                                .filter(Boolean)
-                                .map((line) => (
-                                  <span key={line} className="mt-0.5 block text-sm tabular-nums text-ink-2">
+                          {taps.map((tap, i) => (
+                            <button key={i} className={cx(row, i > 0 && "min-h-11 !pt-1.5", i < taps.length - 1 && "!pb-1.5")} onClick={tap.go}>
+                              <span className="min-w-0 flex-1">
+                                {i === 0 ? <span className="block truncate text-[15px] font-semibold">{p.client_name}</span> : null}
+                                {/* The question is what the assistant is held up by, so it reads a step stronger than the rest. */}
+                                {i === 0 && p.needs_answer ? (
+                                  <>
+                                    <span className="mt-0.5 block text-sm font-medium tabular-nums">{`${who} has ${p.needs_answer === 1 ? "a question" : `${p.needs_answer} questions`}`}</span>
+                                    {p.question ? <span className="mt-0.5 block text-sm text-ink-2 [overflow-wrap:anywhere]">{p.question.text}</span> : null}
+                                  </>
+                                ) : null}
+                                {tap.lines.map((line, n) => (
+                                  <span key={line} className={cx("block text-sm tabular-nums text-ink-2", (i === 0 || n > 0) && "mt-0.5")}>
                                     {line}
                                   </span>
                                 ))}
-                            </span>
-                            <ChevronRight className="h-4 w-4 shrink-0 text-ink-3" aria-hidden />
-                          </button>
-                          {/* Suggestions stand in another place than the rest, so beside other things they have a tap of their own. */}
-                          {others && ideas ? (
-                            <button className={cx(row, "min-h-11 !pb-3 !pt-1.5 text-sm tabular-nums text-ink-2")} onClick={toIdeas}>
-                              <span className="min-w-0 flex-1">{ideas}</span>
+                              </span>
                               <ChevronRight className="h-4 w-4 shrink-0 text-ink-3" aria-hidden />
                             </button>
-                          ) : null}
+                          ))}
                         </li>
                         );
                       })}

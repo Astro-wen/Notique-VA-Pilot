@@ -2,6 +2,7 @@
 import { useEffect, useRef, useState } from "react";
 import { rpc } from "@/lib/client/api";
 import { FEEDBACK_LABEL, MAYBE_DROPPED, changedSinceWords, correctionForTicket, correctionForUser, dateTime, dayName, expected, requestParts, taskState } from "@/lib/client/format";
+import type { Correction } from "@/lib/client/amounts";
 import type { FileRow, Task, TaskDetail } from "@/lib/types";
 import { AddFile, FileItem, TextPreview, isShortText } from "../FileList";
 import { Amounts } from "../Amounts";
@@ -155,7 +156,7 @@ export function TaskFormDialog({ open, onClose, projectId, task, onSaved, projec
         </Field>
         {dated ? (
           <div className="flex items-end gap-3">
-            <Field label={task && was && !task.is_request ? "Promised for" : "Needed by"}>
+            <Field label={task?.day_kind === "for" ? "Day" : task && was && !task.is_request ? (task.day_kind === "before" ? "Promised before" : "Promised for") : task?.day_kind === "before" ? "Needed before" : "Needed by"}>
               <Input type="date" className="!w-44 tabular-nums" autoFocus={byHand} value={needed} onChange={(e) => setNeeded(e.target.value)} />
             </Field>
             {needed ? (
@@ -243,7 +244,7 @@ function wasTaken(task: Task): boolean {
  * `onSettled` is told when a suggestion was sent or dismissed here. The card is closed by then, and the list
  * puts the line (and Undo) where the row was, then loads itself again.
  */
-export function TaskCard({ taskId, row, vaName, tz, preview, startEditing, onClose, onChanged, onSettled }: { taskId: string | null; row?: Task | null; vaName: string; tz: string; preview?: boolean; startEditing?: boolean; onClose: () => void; onChanged: () => void; onSettled?: (id: string, text: string, undo?: () => Promise<unknown>) => void }) {
+export function TaskCard({ taskId, row, corrected, vaName, tz, preview, startEditing, onClose, onChanged, onSettled }: { taskId: string | null; row?: Task | null; /** The note it came from, when the User corrected it. */ corrected?: Correction[]; vaName: string; tz: string; preview?: boolean; startEditing?: boolean; onClose: () => void; onChanged: () => void; onSettled?: (id: string, text: string, undo?: () => Promise<unknown>) => void }) {
   const toast = useToast();
   const { me } = useSession();
   const { data: loaded, error, loading, reload } = useLoad(() => (taskId ? rpc<TaskDetail>("getTask", { task_id: taskId }) : Promise.resolve(null)), [taskId], { refreshMs: taskId ? 15000 : undefined });
@@ -353,7 +354,7 @@ export function TaskCard({ taskId, row, vaName, tz, preview, startEditing, onClo
 
   const request = task?.description.trim() ? (
     <p className="whitespace-pre-wrap break-words text-sm text-ink-2 [overflow-wrap:anywhere]">
-      <Amounts text={preview ? task.description : correctionForUser(task.description, me?.profile.name)} changes={task.changed_since} />
+      <Amounts text={preview ? task.description : correctionForUser(task.description, me?.profile.name)} changes={task.changed_since} corrected={corrected} />
     </p>
   ) : null;
 
@@ -405,7 +406,7 @@ export function TaskCard({ taskId, row, vaName, tz, preview, startEditing, onClo
               {task.maybe_dropped ? <span className="text-[13px] text-warn">{MAYBE_DROPPED}</span> : null}
             </div>
             <h3 className="mt-2 text-[17px] font-semibold leading-snug [overflow-wrap:anywhere]">
-              <Amounts text={task.title} changes={task.changed_since} />
+              <Amounts text={task.title} changes={task.changed_since} corrected={corrected} />
             </h3>
             {requestBelow || !request ? null : <div className="mt-1">{request}</div>}
             {requestBelow ? null : changed}

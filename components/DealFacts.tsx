@@ -2,7 +2,7 @@
 import { useState } from "react";
 import { BadgeCheck, CalendarClock, Check, ChevronDown, CircleDashed, Quote } from "lucide-react";
 import { saysAgain } from "@/lib/client/figures";
-import { clock, dateOnly, dayName, followUpText, inSentence, oldDay, plainDate } from "@/lib/client/format";
+import { clock, dateOnly, followUpText, inSentence, noteDay, oldDay, plainDate } from "@/lib/client/format";
 import { OPEN_SECTIONS, PROFILE_GROUPS, SECTION_TAGS, type Fact, type Section } from "@/lib/types";
 import { AnswerRow, useAnswered } from "./InPlace";
 import { Badge, Button, Fold, cx } from "./ui";
@@ -69,7 +69,7 @@ export function FactRow({ fact, tz, action, asUser, userName, sourced, mixed = t
         {fact.follow_up_date || fact.follow_up_condition ? (
           <p className="mt-1.5 flex items-center gap-1.5 text-[13px] tabular-nums text-ink-2">
             <CalendarClock className="h-3.5 w-3.5 shrink-0 text-ink-3" />
-            {old && fact.follow_up_date ? `Now due ${dayName(fact.follow_up_date)}` : fact.section === "next_steps" && fact.follow_up_date && !fact.follow_up_condition ? `Due ${plainDate(fact.follow_up_date)}` : followUpText(fact.follow_up_date ? plainDate(fact.follow_up_date) : null, fact.follow_up_condition)}
+            {(old || fact.section === "next_steps") && fact.follow_up_date && !fact.follow_up_condition ? noteDay(fact, !!old) : followUpText(fact.follow_up_date ? plainDate(fact.follow_up_date) : null, fact.follow_up_condition)}
           </p>
         ) : null}
         <div className="mt-2 flex flex-wrap items-center gap-x-3 gap-y-1.5">
