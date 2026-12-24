@@ -527,6 +527,16 @@ test("I1: a message of the User is new in every list of the VA until the ticket 
   assert.equal(tables.audit_log.filter((a) => a.action === "task.seen").length, 1);
 });
 
+test("rule 5: the queue goes by the day of the ticket, not by the one its note arrived with", async () => {
+  const { datedWork } = await import("@/lib/server/worklist");
+  // The database joins the conversation and the tickets. Here the row has them written out.
+  const note = (id: string, status: string) => ({ id, event_id: id, section: "next_steps", tag: "User", verdict: "pending", supersedes_id: null, follow_up_date: "2026-12-25", "events.agent_id": USER.id, "events.status": "ready", tasks: [{ id: `ticket-${id}`, status }] });
+  tables.facts.push(note("moved", "received"), note("removed", "received"), note("kept", "in_progress"), note("done", "delivered"));
+  const set = (id: string, needed_by: string | null) => ({ id: randomUUID(), action: "task.needed_by", object_id: `ticket-${id}`, at: "2026-12-24T10:00:00Z", detail: { needed_by } });
+  tables.audit_log.push(set("moved", "2027-01-08"), set("removed", null));
+  assert.deepEqual([...(await datedWork([USER.id]))].map(([id, [w]]) => [id, w.day]), [["moved", "2027-01-08"], ["kept", "2026-12-25"]]);
+});
+
 /* ---------- Still needed ---------- */
 
 test("the User says that she still needs it, once, and every list drops the doubt", async () => {
