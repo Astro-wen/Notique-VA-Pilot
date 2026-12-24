@@ -989,7 +989,7 @@ async function main() {
 
     /* ---------- round seven: what the lists read ---------- */
 
-    await step(29, "A message from the user is new on Today, in Tickets and on the ticket until the VA opens it", async (check) => {
+    await step(29, "A message from the user waits on Today, in Tickets and on the ticket until the VA answers it", async (check) => {
       const card = await call(va, "createProject", { agent_id: user.id, client_name: "Bettina Teller", deal_type: "seller" });
       const task = await call(user, "createTask", { project_id: card.id, title: "Prepare the listing agreement review sheet", description: "For 6420 Teller Street." });
       const today = async () => (await call(va, "vaWorklist", {})).groups;
@@ -1011,9 +1011,20 @@ async function main() {
         assert.deepEqual(opened.messages.filter((m) => m.is_new).map((m) => m.id), [sent.id]);
         assert.ok(!("new_message" in hers.task) && hers.messages.every((m) => !("is_new" in m)));
       });
-      await call(va, "sawMessages", { task_id: task.id, message_id: sent.id });
+      const waiting = async () => (await call(va, "vaMessages", {})).waiting;
+      const counted = await waiting();
+      const more = await call(user, "sendTaskMessage", { task_id: task.id, body: "Skip Ballard. Send by noon." });
+      const both = await waiting();
+      await call(va, "sendTaskMessage", { task_id: task.id, body: "Starting on this now.", seen: sent.id });
+      const [left, still] = [await waiting(), await row()];
+      check("opening it cleared nothing, and a reply clears what was on the screen", () => {
+        assert.deepEqual([both - counted, left - counted, still.new_message.text], [1, 0, more.body]);
+      });
+      await call(va, "noReplyNeeded", { task_id: task.id, message_id: more.id });
+      const none = await waiting();
+      check("the number for the sidebar follows", () => assert.equal(counted - none, 1));
       const after = [await today(), await row(), await call(va, "getTask", { task_id: task.id })];
-      check("opened once, it is gone everywhere", () => {
+      check("answered, it is gone everywhere", () => {
         assert.equal(after[0][0].items.filter((i) => i.key === `message:${task.id}`).length, 0);
         assert.equal(after[1].new_message, null);
         assert.ok(after[2].messages.every((m) => !m.is_new));

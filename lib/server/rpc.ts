@@ -23,7 +23,7 @@ import {
 import type { ServerKit } from "./kit";
 import { ZONES } from "@/lib/client/zones";
 import { CHECK_FAILED, DRAFT_FAILED, FILE_MISSING, NOT_FINISHED, NOT_SET_UP, NO_SPEECH, NO_TEXT, UNAVAILABLE, conversationProblem, draftProblem, logDetail, watchProblem } from "./log";
-import { KNOWN, checkinItems, checkinRows, markAsked, withoutGreeting } from "./checkin";
+import { KNOWN, checkinItems, checkinRows, markAsked, questionOn } from "./checkin";
 import { contactHandlers, projectContacts } from "./contacts";
 import { citesUser } from "./mail/clean";
 import { clockTime } from "./mail/dates";
@@ -33,7 +33,7 @@ import { changedSince, type ChangeNote, type ChangeTask } from "./changes";
 import { BY_HAND, NEEDED_BY, actsIn, daysSet, hangsOn, ticketDay, type Act, type LogRow, type TicketDay } from "./needed";
 import { afterLine, changeLine, corrected as correctedNote, correctionIn, cutTitle, cutWords, dayChanged, dayRemoved, daySet, kept, sameWork, withCorrection, withoutCorrection, type Changed } from "./work";
 import { byVerify, checkBy, datedWork, dayOf, dueCounts, earlyWork, localDay, promisedDay, worklistHandlers, type TicketNote } from "./worklist";
-import { SEEN, asNew, newMessagesOn } from "./unread";
+import { ANSWERED, asNew, firstWords, newMessagesOn, questionIn, type Said } from "./unread";
 import { pendingSenderCount, syncAllMailboxes } from "./mail/sync";
 import type {
   ChangedSince,
@@ -912,6 +912,14 @@ async function newerThan(notes: { id: string; section: string }[]): Promise<Set<
   return new Set(notes.filter((n) => later.get(n.id)?.some((x) => x.section === n.section && x.verdict !== "declined")).map((n) => n.id));
 }
 
+/** Which of these notes a newer one that stands has replaced, for the lists. Also one that waits for its check or for the User's answer. */
+async function replacedNotes(ids: string[]): Promise<Set<string>> {
+  const found = new Set<string>();
+  // The ids travel in the address of the request, so a long list is read in parts.
+  for (let i = 0; i < ids.length; i += 100) for (const [id, later] of await laterNotes(ids.slice(i, i + 100))) if (later.some((x) => x.verdict !== "declined")) found.add(id);
+  return found;
+}
+
 /** The later notes of these promises that count already: accepted, in a conversation that was submitted. */
 async function newerAccepted(notes: { id: string }[]): Promise<LaterNote[]> {
   const later = [...(await laterNotes(notes.map((n) => n.id))).values()].flat().filter((x) => ["approved", "edited"].includes(x.verdict));
@@ -1227,6 +1235,7 @@ async function projectList(agentId: string): Promise<ProjectListItem[]> {
   const toConfirm = submittedIds.length
     ? (q(await db().from("facts").select("project_id").in("event_id", submittedIds).eq("verdict", "insufficient").is("resolved_at", null)) as { project_id: string }[])
     : [];
+  const questions = await questionsOn(tasks.filter((t) => t.status === "waiting"), agentId);
   return projects.map((p) => {
     const ev = events.filter((e) => e.project_id === p.id);
     const last = ev.map((e) => e.occurred_at).sort().pop() ?? null;
@@ -1238,6 +1247,7 @@ async function projectList(agentId: string): Promise<ProjectListItem[]> {
       open_tasks: tasks.filter((t) => t.project_id === p.id && ["received", "in_progress", "waiting"].includes(t.status)).length,
       to_review: tasks.filter((t) => t.project_id === p.id && t.status === "delivered" && !t.agent_feedback).length,
       needs_answer: tasks.filter((t) => t.project_id === p.id && t.status === "waiting").length,
+      question: questions.get(p.id) ?? null,
       suggested: tasks.filter((t) => t.project_id === p.id && t.status === "suggested").length,
       in_progress: tasks.filter((t) => t.project_id === p.id && ["received", "in_progress"].includes(t.status)).length,
       with_assistant: tasks
@@ -1249,6 +1259,24 @@ async function projectList(agentId: string): Promise<ProjectListItem[]> {
       last_activity: last,
     };
   });
+}
+
+/** What the assistant asked on these waiting tickets, by client. Of two questions the one that has waited longest. */
+async function questionsOn(tasks: { id: string; project_id: string }[], agentId: string): Promise<Map<string, NonNullable<ProjectListItem["question"]>>> {
+  const found = new Map<string, NonNullable<ProjectListItem["question"]>>();
+  if (tasks.length === 0) return found;
+  const [names, said] = await Promise.all([
+    nameMap([agentId]),
+    db().from("task_messages").select("id,task_id,sender_id,sender_role,body,created_at").in("task_id", tasks.map((t) => t.id)).in("sender_role", ["agent", "va"]).order("created_at", { ascending: false }).limit(1000),
+  ]);
+  const messages = q(said) as Said[];
+  for (const t of tasks) {
+    const asked = questionIn(messages.filter((m) => m.task_id === t.id));
+    if (!asked || (found.get(t.project_id)?.at ?? "9") < asked.created_at) continue;
+    const lines = withoutGreeting(asked.body, names[agentId] ?? "").split("\n");
+    found.set(t.project_id, { task_id: t.id, text: firstWords(lines.find((l) => l.includes("?")) ?? lines[0]), at: asked.created_at });
+  }
+  return found;
 }
 
 /** The day each ticket is wanted by, by ticket: the one of its note, or the one somebody set on it. */
@@ -1319,10 +1347,22 @@ async function decorateTasks(tasks: Task[]): Promise<Task[]> {
   }));
 }
 
-/** Tickets with what the User wrote on them that no VA has seen yet. For the VA's lists only. */
-async function withNewMessages(tasks: Task[], viewer: Profile): Promise<Task[]> {
+/**
+ * How far the VA had read when acting on a ticket. seen is the id of the newest message on the screen, null for an
+ * empty thread. A screen that does not send it clears everything written before. One that is not in the thread clears nothing.
+ */
+async function readTo(taskId: string, args: any): Promise<{ up_to?: string | null }> {
+  if (args.seen === undefined) return {};
+  const id = typeof args.seen === "string" && /^[0-9a-f-]{36}$/i.test(args.seen) ? args.seen : null;
+  if (!id) return { up_to: null };
+  const [last] = q(await db().from("task_messages").select("created_at").eq("id", id).eq("task_id", taskId)) as { created_at: string }[];
+  return { up_to: last?.created_at ?? null };
+}
+
+/** Tickets with what the User wrote on them that still waits for a VA. For the VA's lists only. */
+async function withNewMessages(tasks: Task[]): Promise<Task[]> {
   const open = tasks.filter((t) => t.status === "delivered" || OPEN_WORK.includes(t.status));
-  const found = await newMessagesOn(open.map((t) => t.id), viewer.id, unread);
+  const found = await newMessagesOn(open.map((t) => t.id), unread);
   return tasks.map((t) => ({ ...t, new_message: asNew(found.get(t.id)) }));
 }
 
@@ -1706,7 +1746,7 @@ async function buildCheckin(p: Profile, agentId: string): Promise<CheckinResult>
   const waitingIds = items.filter((it) => it.kind === "waiting").map((it) => it.id);
   if (waitingIds.length) {
     const asked = ((await db().from("task_messages").select("task_id,body").in("task_id", waitingIds).eq("sender_role", "va").order("created_at", { ascending: false }).limit(200)).data ?? []) as { task_id: string; body: string }[];
-    for (const it of items) if (it.kind === "waiting") it.question = withoutGreeting(asked.find((m) => m.task_id === it.id)?.body ?? "", agent.name) || null;
+    for (const it of items) if (it.kind === "waiting") it.question = questionOn(asked.find((m) => m.task_id === it.id)?.body ?? "", agent.name) || null;
   }
   const logs = ((await db().from("audit_log").select("actor_id,detail,at").eq("action", "checkin.sent").eq("object_id", agentId).order("at", { ascending: false }).limit(60)).data ?? []) as { actor_id: string | null; detail: { channel?: string; count?: number; note?: string | null; asked?: { id: string; title: string }[] } | null; at: string }[];
   const shown = logs.slice(0, 8);
@@ -2185,7 +2225,7 @@ export const handlers: Record<string, Handler> = {
     const detail = await buildProject(project, asUser, asUser);
     // Contacts and what a note said before a correction are read here and not in buildProject, which the public share page also uses.
     const tasks = await withChangedCount(detail.tasks);
-    return { ...detail, tasks: asUser ? tasks : await withNewMessages(tasks, p), facts: await withCorrectedFrom(detail.facts), contacts: await projectContacts(project.id) };
+    return { ...detail, tasks: asUser ? tasks : await withNewMessages(tasks), facts: await withCorrectedFrom(detail.facts), contacts: await projectContacts(project.id) };
   },
 
   /* ---------- uploads and files ---------- */
@@ -2468,7 +2508,7 @@ export const handlers: Record<string, Handler> = {
       const res = await db().from("transcript_lines").select("id", { count: "exact", head: true }).eq("event_id", id);
       lineCounts[id] = res.count ?? 0;
     }
-    const [dated, today] = [await datedWork([agentId]), new Date()];
+    const [dated, today] = [await datedWork([agentId], replacedNotes), new Date()];
     const verifyDay = (e: EventRow, now: Date) => {
       const early = earlyWork(e, dated.get(e.id) ?? [], now, agent.timezone);
       return { early, verify_by: checkBy({ due_at: e.due_at, early }, now, agent.timezone) };
@@ -2504,7 +2544,7 @@ export const handlers: Record<string, Handler> = {
       agent,
       events,
       processing,
-      ticketsDue: await withNewMessages(await withChangedCount(await decorateTasks(openTasks.slice(0, 12))), p),
+      ticketsDue: await withNewMessages(await withChangedCount(await decorateTasks(openTasks.slice(0, 12)))),
       stats: {
         ...dueCounts(events, today, agent.timezone),
         verifiedThisWeek: verified.count ?? 0,
@@ -2538,7 +2578,7 @@ export const handlers: Record<string, Handler> = {
         .in("status", ["ready", "in_review"]),
     ) as { id: string; due_at: string | null; created_at: string }[];
     const { timezone } = q(await db().from("profiles").select("timezone").eq("id", event.agent_id).single()) as { timezone: string };
-    const [dated, now] = [await datedWork([event.agent_id]), new Date()];
+    const [dated, now] = [await datedWork([event.agent_id], replacedNotes), new Date()];
     const queue = waiting.map((e) => ({ ...e, early: earlyWork(e, dated.get(e.id) ?? [], now, timezone) })).sort(byVerify(timezone, now));
     const index = queue.findIndex((e) => e.id === event.id);
     const verify_by = index === -1 ? null : checkBy(queue[index], now, timezone);
@@ -3188,8 +3228,8 @@ export const handlers: Record<string, Handler> = {
     const project = q(await db().from("projects").select("*").eq("id", task.project_id).single()) as Project;
     const rawMessages = q(await db().from("task_messages").select("*").eq("task_id", task.id).order("created_at")) as TaskMessage[];
     const names = await nameMap(rawMessages.map((m) => m.sender_id));
-    // For the VA: which messages no VA has seen yet. The screen says that they were seen with sawMessages.
-    const fresh = isStaff(p) && !["cancelled", "dismissed"].includes(task.status) ? (await newMessagesOn([task.id], p.id, unread)).get(task.id) ?? [] : [];
+    // For the VA: which messages still wait. Opening the ticket changes nothing about that.
+    const fresh = isStaff(p) && !["cancelled", "dismissed"].includes(task.status) ? (await newMessagesOn([task.id], unread)).get(task.id) ?? [] : [];
     const isNew = new Set(fresh.map((m) => m.id));
     const messages = rawMessages.map((m) => ({ ...m, sender_name: m.sender_id ? names[m.sender_id] ?? undefined : undefined, ...(isNew.has(m.id) ? { is_new: true } : {}) }));
     let files = q(await db().from("files").select("*").eq("task_id", task.id).order("created_at")) as any[];
@@ -3209,19 +3249,19 @@ export const handlers: Record<string, Handler> = {
   },
 
   /**
-   * The ticket was opened: what the User wrote on it is no longer new. message_id is the last message on the screen, so
-   * one that arrived since stays new. Asked by the ticket screen. Nothing is written when nothing is new.
+   * "No reply needed" on a message of the User: it and what was written before it no longer wait. One that arrived
+   * since does. Nothing is written when nothing waits.
    */
-  async sawMessages(ctx, args): Promise<{ ok: true }> {
+  async noReplyNeeded(ctx, args): Promise<{ ok: true }> {
     const p = staff(ctx);
     const task = await loadTask(p, args.task_id);
-    const fresh = (await newMessagesOn([task.id], p.id, unread)).get(task.id) ?? [];
+    const fresh = (await newMessagesOn([task.id], unread)).get(task.id) ?? [];
     if (fresh.length === 0) return { ok: true };
     const last = uid(args.message_id, "Message");
     const [shown] = q(await db().from("task_messages").select("created_at").eq("id", last).eq("task_id", task.id)) as { created_at: string }[];
     if (!shown) throw new RpcError("Message not found.", 404);
     if (Date.parse(shown.created_at) < Date.parse(fresh[0].created_at)) return { ok: true };
-    wrote(await db().from("audit_log").insert({ actor_id: p.id, action: SEEN, object_type: "task", object_id: task.id, detail: { up_to: shown.created_at, role: p.role } }).select("id"));
+    wrote(await db().from("audit_log").insert({ actor_id: p.id, action: ANSWERED, object_type: "task", object_id: task.id, detail: { up_to: shown.created_at, by: "no_reply" } }).select("id"));
     return { ok: true };
   },
 
@@ -3282,6 +3322,7 @@ export const handlers: Record<string, Handler> = {
       for (const t of on) await setNeededBy(p, t.id, { needed_by: needed, before: has });
       await settleTickets(await heldBy(on));
       await sayOn(on.filter((t) => t.status !== "suggested"), said);
+      if (isStaff(p)) await audit(p, ANSWERED, "task", task.id, { by: "day", ...(await readTo(task.id, args)) });
       row = await loadTask(p, task.id);
     }
     return (await decorateTasks([row]))[0];
@@ -3346,7 +3387,7 @@ export const handlers: Record<string, Handler> = {
     const rows = wrote(await db().from("tasks").update(patch).eq("id", task.id).eq("status", task.status).select("*")) as Task[];
     if (rows.length === 0) throw new RpcError(JUST_CHANGED, 409);
     const row = rows[0];
-    if (!task.eta || new Date(task.eta).getTime() !== new Date(eta).getTime()) await audit(p, "task.eta", "task", task.id, { eta: patch.eta, before: task.eta });
+    if (!task.eta || new Date(task.eta).getTime() !== new Date(eta).getTime()) await audit(p, "task.eta", "task", task.id, { eta: patch.eta, before: task.eta, ...(await readTo(task.id, args)) });
     await systemMessage(task.id, task.eta ? "ETA changed." : "ETA set.");
     return (await decorateTasks([row]))[0];
   },
@@ -3392,8 +3433,11 @@ export const handlers: Record<string, Handler> = {
     if (!["in_app", "text", "email", "call"].includes(channel)) throw new RpcError("Choose how they replied.");
     if (onBehalf && channel === "in_app") throw new RpcError("Choose how they replied.");
     const senderRole = !staffUser || onBehalf ? "agent" : "va";
+    // On record before the reply is, so there is no moment in which the reply clears more than the VA had read.
+    const id = randomUUID();
+    if (staffUser && args.seen !== undefined) wrote(await db().from("audit_log").insert({ actor_id: p.id, action: ANSWERED, object_type: "task", object_id: task.id, detail: { by: "reply", message: id, ...(await readTo(task.id, args)) } }).select("id"));
     const row = wrote(
-      await db().from("task_messages").insert({ task_id: task.id, sender_id: onBehalf ? null : p.id, sender_role: senderRole, channel, body }).select("*").single(),
+      await db().from("task_messages").insert({ id, task_id: task.id, sender_id: onBehalf ? null : p.id, sender_role: senderRole, channel, body }).select("*").single(),
     ) as any;
 
     if (senderRole === "va" && args.ask === true && task.status === "in_progress") {
@@ -3424,7 +3468,7 @@ export const handlers: Record<string, Handler> = {
       throw new RpcError("The last file was removed. Add one and deliver again.", 409);
     }
     await systemMessage(task.id, `${p.name} delivered ${sent.length === 1 ? "the work" : `${sent.length} items`}.`);
-    await audit(p, "task.deliver", "task", task.id, { files: sent.length });
+    await audit(p, "task.deliver", "task", task.id, { files: sent.length, ...(await readTo(task.id, args)) });
     notifyLater(task.agent_id, "delivered", `${p.name.split(" ")[0]} finished: ${task.title}`, `${task.title.replace(/[.\s]+$/, "")} is ready. ${requestLink(task)}`, p);
     return (await decorateTasks([row]))[0];
   },
@@ -3460,7 +3504,7 @@ export const handlers: Record<string, Handler> = {
     const agentId = str(args.agent_id, "User");
     await assertAgentAccess(p, agentId);
     const rows = q(await db().from("tasks").select("*").eq("agent_id", agentId).neq("status", "dismissed").order("created_at", { ascending: false }).limit(200)) as Task[];
-    return withNewMessages(await withChangedCount(await decorateTasks(rows)), p);
+    return withNewMessages(await withChangedCount(await decorateTasks(rows)));
   },
 
   async vaCounts(ctx, args) {
@@ -3739,5 +3783,5 @@ export const handlers: Record<string, Handler> = {
 
   ...contactHandlers(kit),
   ...mailHandlers(kit),
-  ...worklistHandlers(kit, changesOn),
+  ...worklistHandlers(kit, changesOn, replacedNotes),
 };

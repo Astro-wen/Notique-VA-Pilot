@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import { randomUUID } from "node:crypto";
-import { beforeEach, test } from "node:test";
+import { beforeEach, mock, test } from "node:test";
 import type { Profile } from "@/lib/types";
 
 // What one conversation after another does to the work: a request in a note, a promise made anew, a promise dropped.
@@ -15,8 +15,17 @@ let clock = Date.now();
 
 const plain = (v: unknown) => (v === null || v === undefined ? null : String(v));
 
+/** The rows of another table that a query asks for beside its own. */
+const JOINS: Record<string, (row: Row) => Row> = {
+  facts: (r) => ({ events: tables.events.find((e) => e.id === r.event_id), tasks: tables.tasks.filter((t) => t.origin_fact_id === r.id) }),
+  tasks: (r) => ({ note: tables.facts.find((f) => f.id === r.origin_fact_id) ?? null }),
+  task_messages: (r) => ({ tasks: tables.tasks.find((t) => t.id === r.task_id) }),
+};
+
 function passes(row: Row, column: string, expr: string): boolean {
-  const value = plain(row[column]);
+  // The second half of "events.agent_id".
+  const [table, joined] = column.split(".");
+  const value = plain(row[column] ?? (joined ? row[table]?.[joined] : undefined));
   if (expr.startsWith("not.")) return !passes(row, column, expr.slice(4));
   if (expr === "is.null") return value === null;
   if (expr.startsWith("eq.")) return value === expr.slice(3);
@@ -33,8 +42,10 @@ function database(url: URL, init: RequestInit | undefined): Response {
   if (!tables[name]) throw new Error(`unexpected table ${name}`);
   const method = init?.method ?? "GET";
   const body = typeof init?.body === "string" ? JSON.parse(init.body) : null;
-  const filters = [...url.searchParams].filter(([k]) => !["select", "order", "columns", "limit", "offset"].includes(k));
-  let out = tables[name].filter((r) => filters.every(([k, v]) => passes(r, k, v)));
+  // An "or" only narrows what is read, and the rules judge every row again.
+  const filters = [...url.searchParams].filter(([k]) => !["select", "order", "columns", "limit", "offset", "or"].includes(k));
+  const join = method === "GET" && (url.searchParams.get("select") ?? "").includes("(") ? JOINS[name] : undefined;
+  let out = (join ? tables[name].map((r) => ({ ...join(r), ...r })) : tables[name]).filter((r) => filters.every(([k, v]) => passes(r, k, v)));
   if (method === "POST") {
     const defaults: Row = name === "facts" ? { verdict: "pending", resolved_at: null, verified_by: null } : name === "tasks" ? { eta: null, logged_ms: 0, requested_via: null, created_by: null } : {};
     out = (Array.isArray(body) ? body : [body]).map((r: Row) => {
@@ -106,7 +117,7 @@ beforeEach(() => {
     profiles: [USER, VA] as unknown as Row[],
     assignments: [{ agent_id: USER.id, va_id: VA.id }],
     projects: [{ id: PROJECT, agent_id: USER.id, client_name: "Connie Alvarado", deal_type: "seller", area: null, budget: null, archived_at: null, created_at: "2026-12-01T00:00:00Z" }],
-    events: [], transcript_lines: [], facts: [], tasks: [], task_messages: [], audit_log: [], share_links: [], task_drafts: [], files: [], watches: [], client_contacts: [],
+    events: [], transcript_lines: [], facts: [], tasks: [], task_messages: [], audit_log: [], share_links: [], task_drafts: [], files: [], watches: [], client_contacts: [], mail_senders: [],
   };
 });
 
@@ -498,7 +509,7 @@ test("CS: every list says how many changes a request has, the same as the reques
   assert.deepEqual([change.checked, change.by_user], [false, true]);
 });
 
-test("I1: a message of the User is new in every list of the VA until the ticket is opened, and the User never sees that", async () => {
+test("M1: a message of the User waits in every list of the VA until it is answered, and the User never sees that", async () => {
   await add(user, "First meeting", "text_upload", [COMPS, CLEANERS]);
   const [comps, cleaners] = tables.tasks;
   const words = "I need this today by 3 please.";
@@ -510,31 +521,74 @@ test("I1: a message of the User is new in every list of the VA until the ticket 
   const { id } = await user("sendTaskMessage", { task_id: comps.id, body: words });
   assert.deepEqual(await lists(), Array(2).fill([words, null]));
   const open = async () => (await va("getTask", { task_id: comps.id })).messages.filter((m: Row) => m.is_new).map((m: Row) => m.body);
-  // Reading the ticket alone changes nothing. The screen says when it was shown.
-  assert.deepEqual([await open(), await open()], [[words], [words]]);
+  // Opening the ticket clears nothing, however often.
+  assert.deepEqual([await open(), await open(), await lists()], [[words], [words], Array(2).fill([words, null])]);
   const hers = await user("getTask", { task_id: comps.id });
   assert.ok(!("new_message" in hers.task) && hers.messages.every((m: Row) => !("is_new" in m)));
   assert.ok((await user("getProject", { project_id: PROJECT })).tasks.every((t: Row) => !("new_message" in t)));
-  await assert.rejects(user("sawMessages", { task_id: comps.id, message_id: id }), { status: 403 });
-  // A second message arrives while the first is on the screen.
-  await user("sendTaskMessage", { task_id: comps.id, body: "Or 4 at the latest." });
-  await va("sawMessages", { task_id: comps.id, message_id: id });
-  assert.deepEqual(await open(), ["Or 4 at the latest."]);
-  // Writing on it counts as well, and seen twice is written once.
-  await va("sendTaskMessage", { task_id: comps.id, body: "You will have it by 3." });
+  await assert.rejects(user("noReplyNeeded", { task_id: comps.id, message_id: id }), { status: 403 });
+  // B13: a second message arrives before the VA has it on the screen.
+  const second = await user("sendTaskMessage", { task_id: comps.id, body: "Skip Ballard. Send by noon." });
+  await va("sendTaskMessage", { task_id: comps.id, body: "Starting on this now.", seen: id });
+  assert.deepEqual(await open(), ["Skip Ballard. Send by noon."]);
+  await va("noReplyNeeded", { task_id: comps.id, message_id: id });
+  assert.deepEqual(await open(), ["Skip Ballard. Send by noon."]);
+  await va("noReplyNeeded", { task_id: comps.id, message_id: second.id });
   assert.deepEqual([await open(), await lists()], [[], Array(2).fill([null, null])]);
-  await va("sawMessages", { task_id: comps.id, message_id: id });
-  assert.equal(tables.audit_log.filter((a) => a.action === "task.seen").length, 1);
+});
+
+test("M1: a new ETA, a new day and a delivery answer what was on the screen, and the same ETA answers nothing", async () => {
+  await add(user, "First meeting", "text_upload", [COMPS]);
+  const [comps] = tables.tasks;
+  const open = async () => (await va("getTask", { task_id: comps.id })).messages.filter((m: Row) => m.is_new).length;
+  const ask = async () => (await user("sendTaskMessage", { task_id: comps.id, body: "I need this today by 3 please." })).id;
+  const eta = "2026-12-24T22:00:00.000Z";
+  let seen = await ask();
+  await va("setTaskEta", { task_id: comps.id, eta, seen });
+  assert.equal(await open(), 0);
+  seen = await ask();
+  await va("setTaskEta", { task_id: comps.id, eta, seen });
+  assert.equal(await open(), 1);
+  await va("updateTask", { task_id: comps.id, needed_by: "2026-12-26", seen });
+  assert.equal(await open(), 0);
+  seen = await ask();
+  await ask();
+  tables.files.push({ id: randomUUID(), task_id: comps.id, kind: "deliverable", status: "draft", created_at: eta });
+  await va("deliverTask", { task_id: comps.id, seen });
+  // One came in a moment before the delivery.
+  assert.equal(await open(), 1);
+  await va("sendTaskMessage", { task_id: comps.id, body: "Noted.", seen: "not an id" });
+  assert.equal(await open(), 1);
+  await va("sendTaskMessage", { task_id: comps.id, body: "You have it." });
+  assert.equal(await open(), 0);
+});
+
+test("D8: home carries the assistant's question and its request until she answers", async () => {
+  await add(user, "First meeting", "text_upload", [COMPS, CLEANERS]);
+  const [comps, cleaners] = tables.tasks;
+  const question = async () => (await user("listProjects", {}) as unknown as Row[])[0].question;
+  for (const t of [comps, cleaners]) await va("setTaskEta", { task_id: t.id, eta: "2026-12-24T22:00:00.000Z" });
+  assert.equal(await question(), null);
+  await va("sendTaskMessage", { task_id: cleaners.id, body: "Diane, should I book a $225 tank sweep or a $450 soil sample?\nThe sweep is on Monday.", ask: true });
+  await va("sendTaskMessage", { task_id: comps.id, body: "How many sales do you want?", ask: true });
+  await va("sendTaskMessage", { task_id: cleaners.id, body: "No rush." });
+  const { task_id, text } = await question();
+  assert.deepEqual([task_id, text], [cleaners.id, "Should I book a $225 tank sweep or a $450 soil sample?"]);
+  await user("sendTaskMessage", { task_id: cleaners.id, body: "The sweep." });
+  assert.deepEqual([(await question()).task_id, (await question()).text], [comps.id, "How many sales do you want?"]);
 });
 
 test("rule 5: the queue goes by the day of the ticket, not by the one its note arrived with", async () => {
   const { datedWork } = await import("@/lib/server/worklist");
+  const none = async () => new Set<string>();
   // The database joins the conversation and the tickets. Here the row has them written out.
   const note = (id: string, status: string) => ({ id, event_id: id, section: "next_steps", tag: "User", verdict: "pending", supersedes_id: null, follow_up_date: "2026-12-25", "events.agent_id": USER.id, "events.status": "ready", tasks: [{ id: `ticket-${id}`, status }] });
   tables.facts.push(note("moved", "received"), note("removed", "received"), note("kept", "in_progress"), note("done", "delivered"));
   const set = (id: string, needed_by: string | null) => ({ id: randomUUID(), action: "task.needed_by", object_id: `ticket-${id}`, at: "2026-12-24T10:00:00Z", detail: { needed_by } });
   tables.audit_log.push(set("moved", "2027-01-08"), set("removed", null));
-  assert.deepEqual([...(await datedWork([USER.id]))].map(([id, [w]]) => [id, w.day]), [["moved", "2027-01-08"], ["kept", "2026-12-25"]]);
+  // A newer note has replaced it, in whatever conversation that one is.
+  assert.deepEqual([...(await datedWork([USER.id], async () => new Set(["moved"]))).keys()], ["kept"]);
+  assert.deepEqual([...(await datedWork([USER.id], none))].map(([id, [w]]) => [id, w.day]), [["moved", "2027-01-08"], ["kept", "2026-12-25"]]);
 });
 
 /* ---------- Still needed ---------- */
@@ -691,6 +745,63 @@ test("A7: the first of three conversations is checked first, and no second sugge
     await submit(e);
     assert.deepEqual([tables.tasks.length, ticket.status, await days(ticket)], [1, "received", ["2027-01-04"]]);
   }
+});
+
+/** The rows of Today about promises, and what brings each waiting conversation forward. */
+async function today() {
+  const { groups } = await va("vaWorklist", {});
+  const dated = [];
+  for (const e of tables.events.filter((x) => ["ready", "in_review"].includes(x.status))) dated.push((await va("getEvent", { event_id: e.id })).verify_by?.reason ?? null);
+  return [groups.flatMap((g: Row) => g.items).filter((i: Row) => i.kind === "note").map((i: Row) => i.title), dated];
+}
+const onDay = async (iso: string, run: () => Promise<void>) => {
+  mock.timers.enable({ apis: ["Date"], now: Date.parse(iso) });
+  try {
+    await run();
+  } finally {
+    mock.timers.reset();
+  }
+};
+
+test("A7 and P3: once a newer conversation moves a promise, Today has no row for the old day", async () => {
+  const { events, ticket, notes } = await moves(2);
+  await submit(events[0]);
+  // The check of the second one is days away, so work before it would bring it forward.
+  for (const e of tables.events) e.due_at = "2027-01-06T17:00:00Z";
+  await onDay("2026-12-24T17:00:00Z", async () => {
+    assert.deepEqual(await today(), [[], ["Has a promise for Wed, Dec 30"]]);
+    // Delivered, or left for the User, it does not come back.
+    ticket.status = "delivered";
+    assert.deepEqual((await today())[0], []);
+    ticket.status = "received";
+    tables.facts.find((f) => f.id === notes[1].id)!.verdict = "insufficient";
+    assert.deepEqual((await today())[0], []);
+  });
+  // The newer note is thrown out: the ticket is back on the old one and has the row.
+  await va("setVerdict", { fact_id: notes[1].id, verdict: "declined" });
+  await onDay("2026-12-24T17:00:00Z", async () => assert.deepEqual((await today())[0], []));
+  assert.equal(ticket.origin_fact_id, notes[0].id);
+});
+
+test("A7: a suggestion that the User moved shows its own day, not the one of the note", async () => {
+  const { events, ticket } = await moves(1);
+  ticket.status = "suggested";
+  await submit(events[0]);
+  const row = async () => (await va("vaWorklist", {})).groups.flatMap((g: Row) => g.items).filter((i: Row) => i.kind === "note").map((i: Row) => i.when);
+  await onDay("2026-12-24T17:00:00Z", async () => assert.deepEqual(await row(), ["Fri, Dec 25"]));
+  await user("updateTask", { task_id: ticket.id, needed_by: "2026-12-30" });
+  await onDay("2026-12-24T17:00:00Z", async () => assert.deepEqual(await row(), ["Wed, Dec 30"]));
+});
+
+test("B10: the newer conversation is submitted first, and the older one is not hurried by the old day", async () => {
+  const { events } = await moves(2);
+  for (const e of tables.events) e.due_at = "2026-12-28T17:00:00Z";
+  await submit(events[1]);
+  await onDay("2026-12-24T17:00:00Z", async () => {
+    assert.deepEqual(await today(), [[], [null]]);
+    const [first] = (await va("vaQueue", { agent_id: USER.id })).events;
+    assert.deepEqual([first.id, first.early], [events[0], null]);
+  });
 });
 
 test("P6: between Decline and Submit the ticket is already as it was, and Undo of the decline takes it forward", async () => {

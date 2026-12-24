@@ -76,6 +76,8 @@ function toYou(text: string, user: string): string | null {
   const out = text
     .replace(new RegExp(`(?<![\\p{L}\\p{N}-])${escaped(it.first)}(?:\\s+${escaped(user.trim().split(/\s+/).slice(1).join(" ") || it.first)})?['’]s(?![\\p{L}\\p{N}])`, "gu"), (_m, at: number) => (at === 0 ? "Your" : "your"))
     .replace(new RegExp(`(?<![\\p{L}\\p{N}])([Ww]ill|[Ww]ould|[Ss]hould|[Cc]an|[Cc]ould|[Dd]id)\\s+${it.name}`, "gu"), "$1 you")
+    // "They will not go lower; Diane will keep this private."
+    .replace(new RegExp(`([;,]\\s+|\\band\\s+)${it.name}\\s+will(?=\\s+\\p{L})`, "gu"), "$1you will")
     // "Is Diane" with nothing behind it asks who Diane is.
     .replace(new RegExp(`(?<![\\p{L}\\p{N}])([Dd]oes|[Hh]as|[Ii]s)\\s+${it.name}(?=\\s+\\p{L})`, "gu"), (_m, verb: string) => {
       const said = YOU[verb.toLowerCase()];
@@ -91,6 +93,12 @@ export function withoutGreeting(text: string, user: string): string {
   const it = nameIn(user);
   const rest = it ? text.trim().replace(new RegExp(`^(?:(?:hi|hey|hello)\\s+)?${escaped(it.first)}\\s*[,:]\\s*(?=\\S)`, "iu"), "") : text.trim();
   return rest === text.trim() ? rest : rest[0].toUpperCase() + rest.slice(1);
+}
+
+/** What was asked on a ticket, ready to stand behind "A question about Dennis: ", so without a capital where it asks. */
+export function questionOn(text: string, user: string): string {
+  const said = withoutGreeting(text, user);
+  return ASKS.test(said) && /^[^.!]*\?/.test(said) ? said[0].toLowerCase() + said.slice(1) : said;
 }
 
 /**
@@ -123,7 +131,9 @@ export function askAboutNote(client: string, note: string, question = false, use
     return `A question about ${who}: ${ASKS.test(asked) ? asked[0].toLowerCase() + asked.slice(1) : asked}${put.includes("?") && !put.endsWith("?") ? "." : "?"}`;
   }
   if (question) return `Still open about ${who}: ${/[.!]$/.test(put) ? put : `${put}.`}`;
-  const said = text.replace(/"/g, "'");
+  // "You will" stands in the note only when nothing else in it is in doubt.
+  const to = it && !shared ? toYou(text, user) : null;
+  const said = (to && /\byou will\b/.test(to) ? to : text).replace(/"/g, "'");
   return `I noted this about ${who}: "${/[.!?]$/.test(said) ? said : `${said}.`}" Is that still right?`;
 }
 
