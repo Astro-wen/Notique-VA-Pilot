@@ -441,6 +441,59 @@ export interface TaskDraft {
   edited_at?: string | null;
 }
 
+/* ---------- The VA's daily worklist ---------- */
+
+/** What a row is about. Other sources can add kinds later. */
+export type WorkKind = "ticket" | "conversation" | "note" | "client" | "sender";
+
+/** The parts of the list, in the order they are shown. */
+export type WorkGroupKey = "tickets" | "conversations" | "dates" | "quiet" | "senders";
+
+/** How pressing a row is: overdue, due today, waiting on the user, or none of these. */
+export type WorkTone = "late" | "today" | "waiting" | "plain";
+
+/** The place where the work of a row is done. */
+export type WorkTarget =
+  | { to: "ticket"; project_id: string; task_id: string }
+  | { to: "conversation"; event_id: string }
+  | { to: "queue" }
+  | { to: "client"; project_id: string }
+  | { to: "sources" };
+
+/** One row of the worklist. */
+export interface WorkItem {
+  /** Stays the same for as long as the work is open, so a list can tell which rows have left. */
+  key: string;
+  kind: WorkKind;
+  /** The user it belongs to. */
+  user_id: string;
+  user_name: string;
+  /** The client, when the row belongs to one. */
+  project_id: string | null;
+  client: string | null;
+  /** What it is. */
+  title: string;
+  /** Why now, in a few words. */
+  reason: string;
+  tone: WorkTone;
+  /** The date behind the reason, in words, in the user's time zone. */
+  when: string | null;
+  open: WorkTarget;
+}
+
+export interface WorkGroup {
+  key: WorkGroupKey;
+  /** The first rows, most pressing first. */
+  items: WorkItem[];
+  /** How many there are in all. More than the rows sent when the group was cut short. */
+  total: number;
+}
+
+export interface Worklist {
+  /** Every group, in order. A group with nothing in it has no rows. */
+  groups: WorkGroup[];
+}
+
 export type ReachChannel = "off" | "email" | "sms" | "both";
 
 export interface ContactPrefs {

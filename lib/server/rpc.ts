@@ -22,6 +22,7 @@ import type { ServerKit } from "./kit";
 import { contactHandlers, projectContacts } from "./contacts";
 import { citesUser } from "./mail/clean";
 import { mailHandlers } from "./mail/handlers";
+import { worklistHandlers } from "./worklist";
 import { pendingSenderCount, syncAllMailboxes } from "./mail/sync";
 import type {
   AdminUser,
@@ -2651,4 +2652,5 @@ export const handlers: Record<string, Handler> = {
 
   ...contactHandlers(kit),
   ...mailHandlers(kit),
+  ...worklistHandlers(kit),
 };

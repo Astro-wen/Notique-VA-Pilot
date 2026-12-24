@@ -1,0 +1,482 @@
+import assert from "node:assert/strict";
+import { test } from "node:test";
+import { zonedInstant } from "@/lib/server/mail/dates";
+import {
+  DORMANT_DAYS,
+  GROUP_CAP,
+  QUIET_DAYS,
+  SOON_DAYS,
+  buildWorklist,
+  clientsInHand,
+  datesInText,
+  dayOf,
+  dayReason,
+  dayText,
+  dueText,
+  localDay,
+  monthsBetween,
+  noteDay,
+  placeConversation,
+  placeTicket,
+  quietDays,
+  spanText,
+} from "@/lib/server/worklist";
+import type { ClientIn, ConversationIn, NoteIn, SenderIn, TicketIn, WorklistInput, WorkUser } from "@/lib/server/worklist";
+
+const LA = "America/Los_Angeles";
+const DENVER = "America/Denver";
+
+const JARVIS: WorkUser = { id: "user-jarvis", name: "Jarvis Reed", timezone: LA };
+const MORGAN: WorkUser = { id: "user-morgan", name: "Morgan Bailey", timezone: DENVER };
+
+/** A wall clock time in December 2026 in Los Angeles. */
+const la = (day: number, hour = 12, minute = 0) => zonedInstant(2026, 12, day, hour, minute, LA);
+/** 1:40 PM on Wednesday, December 23, 2026 in Los Angeles. It is 2:40 PM in Denver. */
+const NOW = la(23, 13, 40);
+const TODAY = dayOf("2026-12-23") as number;
+
+function ticket(over: Partial<TicketIn>): TicketIn {
+  return { id: "t1", number: 1, project_id: "card-dana", agent_id: JARVIS.id, title: "Send Dana the Kirkland shortlist", status: "in_progress", eta: null, created_at: la(20).toISOString(), assigned_at: null, promised: null, ...over };
+}
+
+function conversation(over: Partial<ConversationIn>): ConversationIn {
+  return { id: "e1", project_id: "card-dana", agent_id: JARVIS.id, title: "Call with Dana", status: "ready", due_at: la(24, 9).toISOString(), created_at: la(23, 8).toISOString(), ...over };
+}
+
+function note(over: Partial<NoteIn>): NoteIn {
+  return { id: "n1", project_id: "card-dana", agent_id: JARVIS.id, section: "next_steps", statement: "Jarvis will call Dana after the inspection.", follow_up_date: null, said_at: la(10).toISOString(), tickets: [], ...over };
+}
+
+function client(over: Partial<ClientIn>): ClientIn {
+  return { id: "card-dana", agent_id: JARVIS.id, client_name: "Dana Whitfield", created_at: la(1).toISOString(), archived_at: null, ...over };
+}
+
+function input(over: Partial<WorklistInput>): WorklistInput {
+  return { users: [JARVIS, MORGAN], clients: [client({})], tickets: [], conversations: [], notes: [], watched: [], lastActivity: new Map(), activityComplete: true, senders: [], ...over };
+}
+
+const group = (list: ReturnType<typeof buildWorklist>, key: string) => list.groups.find((g) => g.key === key)!;
+
+/* ---------- Days and words ---------- */
+
+test("localDay is the calendar day where the user is", () => {
+  // 11:30 PM on December 23 in Los Angeles is already December 24 in Denver.
+  const late = la(23, 23, 30);
+  assert.equal(localDay(late, LA), TODAY);
+  assert.equal(localDay(late, DENVER), TODAY + 1);
+});
+
+test("dayOf reads a stored date and refuses anything that is not one", () => {
+  assert.equal((dayOf("2026-12-24") as number) - TODAY, 1);
+  assert.equal(dayOf("2027-01-01"), TODAY + 9);
+  assert.equal(dayOf("2026-02-30"), null);
+  assert.equal(dayOf("soon"), null);
+  assert.equal(dayOf(null), null);
+});
+
+test("dayText names the day, with the year only when it is far away", () => {
+  assert.equal(dayText(TODAY - 1, TODAY), "Tue, Dec 22");
+  assert.equal(dayText(dayOf("2027-01-04") as number, TODAY), "Mon, Jan 4");
+  assert.equal(dayText(dayOf("2027-07-15") as number, TODAY), "Thu, Jul 15, 2027");
+});
+
+test("spanText uses the largest unit that fits", () => {
+  assert.equal(spanText(20 * 1000), "1 minute");
+  assert.equal(spanText(40 * 60000), "40 minutes");
+  assert.equal(spanText(60 * 60000), "1 hour");
+  assert.equal(spanText(23.9 * 3600000), "23 hours");
+  assert.equal(spanText(26 * 3600000), "1 day");
+  assert.equal(spanText(8 * 86400000), "8 days");
+});
+
+test("dueText says how late or how soon, in the user's own time", () => {
+  assert.deepEqual(dueText(la(22, 17), NOW, LA), { reason: "Overdue by 20 hours", tone: "late", when: "Tue, Dec 22, 5:00 PM PST" });
+  assert.deepEqual(dueText(la(23, 9), NOW, LA), { reason: "Overdue by 4 hours", tone: "late", when: "Today, 9:00 AM PST" });
+  assert.deepEqual(dueText(la(23, 15), NOW, LA), { reason: "Due today", tone: "today", when: "3:00 PM PST" });
+  assert.deepEqual(dueText(la(24, 9), NOW, LA), { reason: "Due tomorrow", tone: "plain", when: "Thu, Dec 24, 9:00 AM PST" });
+  assert.deepEqual(dueText(la(28, 12), NOW, LA), { reason: "Due in 5 days", tone: "plain", when: "Mon, Dec 28, 12:00 PM PST" });
+});
+
+test("dueText judges today on the user's calendar, not the server's", () => {
+  // 11:30 PM tonight in Los Angeles is still today there, and tomorrow for a user in Denver.
+  const late = la(23, 23, 30);
+  assert.equal(dueText(late, NOW, LA).reason, "Due today");
+  assert.deepEqual(dueText(late, NOW, DENVER), { reason: "Due tomorrow", tone: "plain", when: "Thu, Dec 24, 12:30 AM MST" });
+});
+
+test("dayReason counts whole days", () => {
+  assert.deepEqual(dayReason(TODAY, TODAY), { reason: "Today", tone: "today" });
+  assert.deepEqual(dayReason(TODAY + 1, TODAY), { reason: "Tomorrow", tone: "plain" });
+  assert.deepEqual(dayReason(TODAY + 4, TODAY), { reason: "In 4 days", tone: "plain" });
+});
+
+/* ---------- Dates written in words ---------- */
+
+const SAID = { year: 2026, month: 12, day: 9 };
+const days = (text: string, said = SAID) => datesInText(text, said).map((d) => new Date(d * 86400000).toISOString().slice(0, 10));
+
+test("datesInText reads a month and a day, with or without the year", () => {
+  assert.deepEqual(days("Identify replacement property by January 15, 2027. Close by May 30, 2027."), ["2027-01-15", "2027-05-30"]);
+  assert.deepEqual(days("Photos Monday, January 11. On the market Thursday, January 14."), ["2027-01-11", "2027-01-14"]);
+  assert.deepEqual(days("The inspection is on Dec 28."), ["2026-12-28"]);
+  assert.deepEqual(days("Offers are due Dec. 30th at noon."), ["2026-12-30"]);
+  assert.deepEqual(days("Closing on Sept 3 2027"), ["2027-09-03"]);
+});
+
+test("datesInText takes the first such day on or after the day the words were said", () => {
+  assert.deepEqual(days("Lease ends December 9."), ["2026-12-09"]);
+  assert.deepEqual(days("Her lease ends March 31 and she must give notice by March 11."), ["2027-03-31", "2027-03-11"]);
+});
+
+test("datesInText drops a day that would be most of a year away, because it had already passed", () => {
+  assert.deepEqual(days("The offer was accepted on December 1."), []);
+  assert.deepEqual(days("They listed on November 20."), []);
+});
+
+test("datesInText reads nothing vaguer than a month and a day", () => {
+  assert.deepEqual(days("Have the three buildings picked by the end of December."), []);
+  assert.deepEqual(days("Under contract by late January, unpacked by the middle of March."), []);
+  assert.deepEqual(days("Follow up next Friday."), []);
+  assert.deepEqual(days("The lease runs through December 2027."), []);
+  assert.deepEqual(days("She may 3 times a week work from home."), []);
+  assert.deepEqual(days("Close by February 30."), []);
+  assert.deepEqual(days("Budget is March 1500000."), []);
+});
+
+/* ---------- Tickets ---------- */
+
+test("a ticket past its ETA is overdue and comes first", () => {
+  const placed = placeTicket(ticket({ eta: la(22, 17).toISOString() }), NOW, LA, "Jarvis");
+  assert.deepEqual(placed, { group: "tickets", rank: 0, at: la(22, 17).getTime(), reason: "Overdue by 20 hours", tone: "late", when: "Tue, Dec 22, 5:00 PM PST" });
+});
+
+test("a ticket with an ETA later today is due today", () => {
+  const placed = placeTicket(ticket({ eta: la(23, 15).toISOString() }), NOW, LA, "Jarvis");
+  assert.equal(placed?.group, "tickets");
+  assert.equal(placed?.rank, 1);
+  assert.equal(placed?.reason, "Due today");
+  assert.equal(placed?.when, "3:00 PM PST");
+});
+
+test("a ticket due in the next days is coming up, and a later one is not on the list", () => {
+  const soon = placeTicket(ticket({ eta: la(28, 12).toISOString() }), NOW, LA, "Jarvis");
+  assert.equal(soon?.group, "dates");
+  assert.equal(soon?.reason, "Due in 5 days");
+  assert.equal(placeTicket(ticket({ eta: la(23 + SOON_DAYS, 12).toISOString() }), NOW, LA, "Jarvis")?.group, "dates");
+  assert.equal(placeTicket(ticket({ eta: la(23 + SOON_DAYS + 1, 12).toISOString() }), NOW, LA, "Jarvis"), null);
+});
+
+test("a promised day is judged on the user's calendar", () => {
+  // At 11:30 PM on December 23 in Los Angeles it is already December 24 in Denver.
+  const late = la(23, 23, 30);
+  const promised = ticket({ status: "received", promised: "2026-12-23" });
+  assert.equal(placeTicket(promised, late, LA, "Jarvis")?.reason, "Due today");
+  assert.equal(placeTicket({ ...promised, agent_id: MORGAN.id }, late, DENVER, "Morgan")?.reason, "Overdue by 1 day");
+});
+
+test("whether an ETA is today depends on where the user is", () => {
+  const eta = la(23, 23, 30).toISOString();
+  assert.equal(placeTicket(ticket({ eta }), NOW, LA, "Jarvis")?.group, "tickets");
+  assert.equal(placeTicket(ticket({ eta, agent_id: MORGAN.id }), NOW, DENVER, "Morgan")?.group, "dates");
+});
+
+test("a ticket without an ETA is listed, and the promised day stands in for the ETA", () => {
+  const late = placeTicket(ticket({ status: "received", promised: "2026-12-21" }), NOW, LA, "Jarvis");
+  assert.deepEqual({ group: late?.group, rank: late?.rank, reason: late?.reason, tone: late?.tone, when: late?.when }, { group: "tickets", rank: 0, reason: "Overdue by 2 days", tone: "late", when: "Promised for Mon, Dec 21" });
+  // The promise runs to the end of that day in the user's time zone.
+  assert.equal(late?.at, la(22, 0).getTime());
+
+  const yesterday = placeTicket(ticket({ status: "received", promised: "2026-12-22" }), NOW, LA, "Jarvis");
+  assert.deepEqual({ rank: yesterday?.rank, reason: yesterday?.reason, when: yesterday?.when }, { rank: 0, reason: "Overdue by 1 day", when: "Promised for Tue, Dec 22" });
+
+  const today = placeTicket(ticket({ status: "received", promised: "2026-12-23" }), NOW, LA, "Jarvis");
+  assert.deepEqual({ rank: today?.rank, reason: today?.reason, tone: today?.tone, when: today?.when }, { rank: 1, reason: "Due today", tone: "today", when: "Promised for today" });
+
+  const ahead = placeTicket(ticket({ status: "received", promised: "2026-12-29" }), NOW, LA, "Jarvis");
+  assert.deepEqual({ group: ahead?.group, rank: ahead?.rank, tone: ahead?.tone, when: ahead?.when }, { group: "tickets", rank: 2, tone: "plain", when: "Promised for Tue, Dec 29" });
+
+  const plain = placeTicket(ticket({ status: "received" }), NOW, LA, "Jarvis");
+  assert.deepEqual({ rank: plain?.rank, reason: plain?.reason, tone: plain?.tone, when: plain?.when }, { rank: 2, reason: "No ETA yet", tone: "plain", when: "Opened Sun, Dec 20" });
+
+  // A suggestion the user sent on two days later was opened when it was sent, not when it was suggested.
+  const sent = placeTicket(ticket({ status: "received", assigned_at: la(22, 9).toISOString() }), NOW, LA, "Jarvis");
+  assert.deepEqual({ at: sent?.at, when: sent?.when }, { at: la(22, 9).getTime(), when: "Opened Tue, Dec 22" });
+});
+
+test("a ticket waiting on the user is listed only once its ETA is today or past, after the others", () => {
+  const stuck = placeTicket(ticket({ status: "waiting", eta: la(15, 17).toISOString() }), NOW, LA, "Jarvis");
+  assert.deepEqual({ group: stuck?.group, rank: stuck?.rank, reason: stuck?.reason, tone: stuck?.tone }, { group: "tickets", rank: 3, reason: "Overdue by 7 days, waiting on Jarvis", tone: "waiting" });
+  assert.equal(placeTicket(ticket({ status: "waiting", eta: la(23, 17).toISOString() }), NOW, LA, "Jarvis")?.reason, "Due today, waiting on Jarvis");
+  assert.equal(placeTicket(ticket({ status: "waiting" }), NOW, LA, "Jarvis"), null);
+  assert.equal(placeTicket(ticket({ status: "waiting", promised: "2026-12-20" }), NOW, LA, "Jarvis"), null);
+  const ahead = placeTicket(ticket({ status: "waiting", eta: la(26, 17).toISOString() }), NOW, LA, "Jarvis");
+  assert.deepEqual({ group: ahead?.group, reason: ahead?.reason, tone: ahead?.tone }, { group: "dates", reason: "Due in 3 days, waiting on Jarvis", tone: "waiting" });
+});
+
+test("a ticket that is not open is never listed", () => {
+  for (const status of ["suggested", "delivered", "cancelled", "dismissed"]) {
+    assert.equal(placeTicket(ticket({ status, eta: la(22, 17).toISOString() }), NOW, LA, "Jarvis"), null);
+  }
+});
+
+/* ---------- Conversations ---------- */
+
+test("a conversation to verify is listed by its due time, overdue first", () => {
+  const late = placeConversation(conversation({ status: "in_review", due_at: la(21, 9).toISOString() }), NOW, LA);
+  assert.deepEqual(late, { group: "conversations", rank: 0, at: la(21, 9).getTime(), reason: "Overdue by 2 days", tone: "late", when: "Mon, Dec 21, 9:00 AM PST" });
+  const next = placeConversation(conversation({}), NOW, LA);
+  assert.deepEqual({ rank: next?.rank, reason: next?.reason, when: next?.when }, { rank: 0, reason: "Due tomorrow", when: "Thu, Dec 24, 9:00 AM PST" });
+  assert.deepEqual(placeConversation(conversation({ due_at: null }), NOW, LA), { group: "conversations", rank: 1, at: la(23, 8).getTime(), reason: "Ready to verify", tone: "plain", when: null });
+});
+
+test("a conversation that could not be prepared comes after the ones to verify", () => {
+  const failed = placeConversation(conversation({ status: "failed", created_at: la(21, 10).toISOString() }), NOW, LA);
+  assert.deepEqual(failed, { group: "conversations", rank: 2, at: la(21, 10).getTime(), reason: "Could not be prepared", tone: "plain", when: "Added Mon, Dec 21" });
+});
+
+test("a conversation that is being prepared, escalated or submitted is left out", () => {
+  for (const status of ["processing", "extracting", "escalated", "submitted"]) assert.equal(placeConversation(conversation({ status }), NOW, LA), null);
+});
+
+/* ---------- Notes ---------- */
+
+test("a note comes up from today to seven days ahead", () => {
+  assert.equal(noteDay(note({ follow_up_date: "2026-12-23" }), NOW, LA), TODAY);
+  assert.equal(noteDay(note({ follow_up_date: "2026-12-26" }), NOW, LA), TODAY + 3);
+  assert.equal(noteDay(note({ follow_up_date: "2026-12-30" }), NOW, LA), TODAY + SOON_DAYS);
+  assert.equal(noteDay(note({ follow_up_date: "2026-12-31" }), NOW, LA), null);
+});
+
+test("a note whose day has passed is not coming up", () => {
+  assert.equal(noteDay(note({ follow_up_date: "2026-12-22" }), NOW, LA), null);
+  assert.equal(noteDay(note({ follow_up_date: "2026-12-14" }), NOW, LA), null);
+});
+
+test("today is the user's today", () => {
+  // At 11:30 PM in Los Angeles it is already December 24 in Denver, so December 23 has passed there.
+  const late = la(23, 23, 30);
+  assert.equal(noteDay(note({ follow_up_date: "2026-12-23" }), late, LA), TODAY);
+  assert.equal(noteDay(note({ follow_up_date: "2026-12-23", agent_id: MORGAN.id }), late, DENVER), null);
+});
+
+test("a note with an open ticket is left to the ticket, and a delivered one is done", () => {
+  for (const status of ["received", "in_progress", "waiting", "delivered"]) assert.equal(noteDay(note({ follow_up_date: "2026-12-26", tickets: [status] }), NOW, LA), null);
+  for (const status of ["suggested", "cancelled", "dismissed"]) assert.equal(noteDay(note({ follow_up_date: "2026-12-26", tickets: [status] }), NOW, LA), TODAY + 3);
+});
+
+test("a timeline note has no follow-up date, so the day is read from its words", () => {
+  const timeline = (statement: string) => note({ section: "timeline", statement, said_at: la(9).toISOString() });
+  assert.equal(noteDay(timeline("The inspection response is due December 28."), NOW, LA), TODAY + 5);
+  // The first day that is still ahead.
+  assert.equal(noteDay(timeline("Earnest money was due December 18. The appraisal is December 29 and closing is January 29."), NOW, LA), TODAY + 6);
+  assert.equal(noteDay(timeline("Identify replacement property by January 15, 2027."), NOW, LA), null);
+  assert.equal(noteDay(timeline("Have the three buildings picked by the end of December."), NOW, LA), null);
+});
+
+test("words are only read for timeline notes", () => {
+  assert.equal(noteDay(note({ section: "decisions", statement: "They will decide by December 28." }), NOW, LA), null);
+  assert.equal(noteDay(note({ statement: "Jarvis will call on December 28." }), NOW, LA), null);
+});
+
+/* ---------- Quiet clients ---------- */
+
+test("a client is quiet from fourteen days without anything, and dropped after sixty", () => {
+  assert.equal(quietDays(la(23 - (QUIET_DAYS - 1)), NOW, LA), null);
+  assert.equal(quietDays(la(23 - QUIET_DAYS), NOW, LA), QUIET_DAYS);
+  assert.equal(quietDays(la(1), NOW, LA), 22);
+  assert.equal(quietDays(new Date(NOW.getTime() - DORMANT_DAYS * 86400000), NOW, LA), DORMANT_DAYS);
+  assert.equal(quietDays(new Date(NOW.getTime() - (DORMANT_DAYS + 1) * 86400000), NOW, LA), null);
+});
+
+test("a client with something in hand is not quiet", () => {
+  const tzOf = () => LA;
+  const none = { tickets: [], conversations: [], notes: [], watched: [] };
+  assert.deepEqual([...clientsInHand(none, NOW, tzOf)], []);
+  assert.deepEqual([...clientsInHand({ ...none, watched: ["card-dana"] }, NOW, tzOf)], ["card-dana"]);
+  assert.deepEqual([...clientsInHand({ ...none, tickets: [ticket({ status: "waiting" })] }, NOW, tzOf)], ["card-dana"]);
+  assert.deepEqual([...clientsInHand({ ...none, tickets: [ticket({ status: "delivered" })] }, NOW, tzOf)], []);
+  for (const status of ["processing", "ready", "in_review", "failed", "escalated"]) assert.deepEqual([...clientsInHand({ ...none, conversations: [conversation({ status })] }, NOW, tzOf)], ["card-dana"]);
+  assert.deepEqual([...clientsInHand({ ...none, conversations: [conversation({ status: "submitted" })] }, NOW, tzOf)], []);
+  // A follow-up that is still ahead means the silence is planned.
+  assert.deepEqual([...clientsInHand({ ...none, notes: [note({ follow_up_date: "2027-01-20" })] }, NOW, tzOf)], ["card-dana"]);
+  assert.deepEqual([...clientsInHand({ ...none, notes: [note({ follow_up_date: "2026-12-20" })] }, NOW, tzOf)], []);
+  assert.deepEqual([...clientsInHand({ ...none, notes: [note({ follow_up_date: "2027-01-20", tickets: ["delivered"] })] }, NOW, tzOf)], []);
+});
+
+/* ---------- The whole list ---------- */
+
+test("the groups come in the order the VA works them, even when empty", () => {
+  const list = buildWorklist(input({ clients: [] }), NOW);
+  assert.deepEqual(list.groups.map((g) => g.key), ["tickets", "conversations", "dates", "quiet", "senders"]);
+  assert.ok(list.groups.every((g) => g.items.length === 0 && g.total === 0));
+});
+
+test("tickets are ordered: late, due today, new, then waiting on the user", () => {
+  const list = buildWorklist(
+    input({
+      tickets: [
+        ticket({ id: "waiting", status: "waiting", eta: la(15, 17).toISOString() }),
+        ticket({ id: "new", status: "received", created_at: la(22).toISOString() }),
+        ticket({ id: "older", status: "received", created_at: la(16).toISOString() }),
+        ticket({ id: "today", eta: la(23, 15).toISOString() }),
+        ticket({ id: "promised-today", status: "received", promised: "2026-12-23" }),
+        ticket({ id: "overdue", eta: la(22, 17).toISOString() }),
+        ticket({ id: "promised-late", status: "received", promised: "2026-12-21" }),
+        ticket({ id: "next-week", eta: la(28, 12).toISOString() }),
+        ticket({ id: "far", eta: zonedInstant(2027, 2, 1, 12, 0, LA).toISOString() }),
+        ticket({ id: "done", status: "delivered", eta: la(20, 12).toISOString() }),
+      ],
+    }),
+    NOW,
+  );
+  assert.deepEqual(group(list, "tickets").items.map((i) => i.key), ["ticket:promised-late", "ticket:overdue", "ticket:today", "ticket:promised-today", "ticket:older", "ticket:new", "ticket:waiting"]);
+  assert.deepEqual(group(list, "dates").items.map((i) => i.key), ["ticket:next-week"]);
+});
+
+test("a row says whose it is, what it is, why now and where it leads", () => {
+  const list = buildWorklist(input({ tickets: [ticket({ eta: la(22, 17).toISOString() })] }), NOW);
+  assert.deepEqual(group(list, "tickets").items[0], {
+    key: "ticket:t1",
+    kind: "ticket",
+    user_id: JARVIS.id,
+    user_name: "Jarvis Reed",
+    project_id: "card-dana",
+    client: "Dana Whitfield",
+    title: "Send Dana the Kirkland shortlist",
+    reason: "Overdue by 20 hours",
+    tone: "late",
+    when: "Tue, Dec 22, 5:00 PM PST",
+    open: { to: "ticket", project_id: "card-dana", task_id: "t1" },
+  });
+});
+
+test("each row is judged in the time zone of its own user", () => {
+  const renee = client({ id: "card-renee", agent_id: MORGAN.id, client_name: "Renee Castillo" });
+  // 11:30 PM tonight in Los Angeles, which is 12:30 AM tomorrow in Denver.
+  const eta = la(23, 23, 30).toISOString();
+  const list = buildWorklist(input({ clients: [client({}), renee], tickets: [ticket({ id: "jarvis", eta }), ticket({ id: "morgan", eta, agent_id: MORGAN.id, project_id: "card-renee" })] }), NOW);
+  assert.deepEqual(group(list, "tickets").items.map((i) => [i.key, i.when]), [["ticket:jarvis", "11:30 PM PST"]]);
+  assert.deepEqual(group(list, "dates").items.map((i) => [i.key, i.user_name, i.client, i.when]), [["ticket:morgan", "Morgan Bailey", "Renee Castillo", "Thu, Dec 24, 12:30 AM MST"]]);
+});
+
+test("conversations to verify open the conversation, and one that could not be prepared opens the queue", () => {
+  const list = buildWorklist(
+    input({
+      conversations: [
+        conversation({ id: "failed", status: "failed" }),
+        conversation({ id: "tomorrow" }),
+        conversation({ id: "late", status: "in_review", due_at: la(21, 9).toISOString() }),
+        conversation({ id: "preparing", status: "processing" }),
+        conversation({ id: "escalated", status: "escalated" }),
+      ],
+    }),
+    NOW,
+  );
+  assert.deepEqual(group(list, "conversations").items.map((i) => [i.key, i.open]), [
+    ["conversation:late", { to: "conversation", event_id: "late" }],
+    ["conversation:tomorrow", { to: "conversation", event_id: "tomorrow" }],
+    ["conversation:failed", { to: "queue" }],
+  ]);
+});
+
+test("coming up mixes tickets and notes by day, and a note opens the client", () => {
+  const list = buildWorklist(
+    input({
+      tickets: [ticket({ id: "t-28", eta: la(28, 12).toISOString() })],
+      notes: [
+        note({ id: "n-26", follow_up_date: "2026-12-26" }),
+        note({ id: "n-28", section: "timeline", statement: "The inspection response is due December 28.", said_at: la(9).toISOString() }),
+        note({ id: "n-past", follow_up_date: "2026-12-20" }),
+        note({ id: "n-ticketed", follow_up_date: "2026-12-27", tickets: ["in_progress"] }),
+      ],
+    }),
+    NOW,
+  );
+  const dates = group(list, "dates");
+  assert.deepEqual(dates.items.map((i) => [i.key, i.reason, i.when]), [
+    ["note:n-26", "In 3 days", "Sat, Dec 26"],
+    ["note:n-28", "In 5 days", "Mon, Dec 28"],
+    ["ticket:t-28", "Due in 5 days", "Mon, Dec 28, 12:00 PM PST"],
+  ]);
+  assert.deepEqual(dates.items[0].open, { to: "client", project_id: "card-dana" });
+  assert.equal(dates.items[0].title, "Jarvis will call Dana after the inspection.");
+});
+
+test("a client with nothing for two weeks has gone quiet, the longest silence first", () => {
+  const cards = [
+    client({ id: "card-quiet", client_name: "Quiet Client", created_at: la(1).toISOString() }),
+    client({ id: "card-quieter", client_name: "Quieter Client", created_at: zonedInstant(2026, 10, 1, 12, 0, LA).toISOString() }),
+    client({ id: "card-recent", client_name: "Recent Client", created_at: la(1).toISOString() }),
+    client({ id: "card-new", client_name: "New Client", created_at: la(15).toISOString() }),
+    client({ id: "card-dormant", client_name: "Dormant Client", created_at: zonedInstant(2026, 6, 1, 12, 0, LA).toISOString() }),
+    client({ id: "card-archived", client_name: "Archived Client", archived_at: la(20).toISOString() }),
+    client({ id: "card-watched", client_name: "Watched Client" }),
+    client({ id: "card-ticket", client_name: "Client With A Ticket" }),
+    client({ id: "card-planned", client_name: "Client With A Plan" }),
+    client({ id: "card-unverified", client_name: "Client With A Conversation" }),
+  ];
+  const list = buildWorklist(
+    input({
+      clients: cards,
+      lastActivity: new Map([
+        ["card-quieter", zonedInstant(2026, 11, 20, 12, 0, LA).getTime()],
+        ["card-recent", la(18).getTime()],
+      ]),
+      watched: ["card-watched"],
+      tickets: [ticket({ id: "far", project_id: "card-ticket", eta: zonedInstant(2027, 2, 1, 12, 0, LA).toISOString() })],
+      notes: [note({ project_id: "card-planned", follow_up_date: "2027-01-20" })],
+      conversations: [conversation({ project_id: "card-unverified", status: "escalated" })],
+    }),
+    NOW,
+  );
+  const quiet = group(list, "quiet");
+  assert.deepEqual(quiet.items.map((i) => [i.title, i.reason, i.when]), [
+    ["Quieter Client", "Quiet for 33 days", "Since Fri, Nov 20"],
+    ["Quiet Client", "Quiet for 22 days", "Since Tue, Dec 1"],
+  ]);
+  assert.deepEqual(quiet.items[0].open, { to: "client", project_id: "card-quieter" });
+  assert.equal(quiet.items[0].client, "Quieter Client");
+});
+
+test("no client is called quiet when the recent activity could not be read in full", () => {
+  const list = buildWorklist(input({ clients: [client({ created_at: la(1).toISOString() })], activityComplete: false }), NOW);
+  assert.equal(group(list, "quiet").total, 0);
+});
+
+test("senders that need a client are listed newest first and open the data sources", () => {
+  const senders: SenderIn[] = [
+    { agent_id: JARVIS.id, email: "evan.mercer@mercer-home.example", name: "Evan Mercer", message_count: 3, last_sent_at: la(21, 16, 20).toISOString() },
+    { agent_id: JARVIS.id, email: "victor@hancapital.example", name: "Victor Han", message_count: 1, last_sent_at: la(23, 7, 50).toISOString() },
+    { agent_id: JARVIS.id, email: "unknown@fernmail.example", name: null, message_count: null, last_sent_at: null },
+    { agent_id: JARVIS.id, email: null, name: null, message_count: 0, last_sent_at: null },
+    { agent_id: "someone-else", email: "stranger@fernmail.example", name: "Stranger", message_count: 1, last_sent_at: la(23, 9).toISOString() },
+  ];
+  const rows = group(buildWorklist(input({ senders }), NOW), "senders").items;
+  assert.deepEqual(rows.map((i) => [i.title, i.reason, i.when]), [
+    ["Victor Han, victor@hancapital.example", "1 email waiting", "Latest today, 7:50 AM PST"],
+    ["Evan Mercer, evan.mercer@mercer-home.example", "3 emails waiting", "Latest Mon, Dec 21, 4:20 PM PST"],
+    ["unknown@fernmail.example", "1 email waiting", null],
+  ]);
+  assert.deepEqual(rows[0].open, { to: "sources" });
+  assert.equal(rows[0].client, null);
+  assert.equal(rows[0].user_name, "Jarvis Reed");
+});
+
+test("a group is cut at the cap and still says how many there are", () => {
+  const many = Array.from({ length: GROUP_CAP + 12 }, (_, i) => ticket({ id: `t${String(i).padStart(2, "0")}`, status: "received", created_at: new Date(la(1).getTime() + i * 60000).toISOString() }));
+  const tickets = group(buildWorklist(input({ tickets: many }), NOW), "tickets");
+  assert.equal(tickets.items.length, GROUP_CAP);
+  assert.equal(tickets.total, GROUP_CAP + 12);
+  // The oldest come first, so the cut leaves out the newest.
+  assert.equal(tickets.items[0].key, "ticket:t00");
+});
+
+test("rows of a user the VA does not serve are left out", () => {
+  const list = buildWorklist(input({ users: [MORGAN], tickets: [ticket({ eta: la(22, 17).toISOString() })], conversations: [conversation({})], notes: [note({ follow_up_date: "2026-12-26" })] }), NOW);
+  assert.ok(list.groups.every((g) => g.total === 0));
+});
+
+test("monthsBetween names every month a stretch of days touches", () => {
+  assert.deepEqual(monthsBetween(TODAY, TODAY + SOON_DAYS), ["dec"]);
+  assert.deepEqual(monthsBetween(dayOf("2026-12-28") as number, dayOf("2027-01-04") as number), ["dec", "jan"]);
+});

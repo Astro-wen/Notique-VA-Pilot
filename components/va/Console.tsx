@@ -1,11 +1,11 @@
 "use client";
-import { useCallback, useEffect, useMemo, useState } from "react";
+import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import Link from "next/link";
 import { useRouter, useSearchParams } from "next/navigation";
-import { BarChart3, ClipboardList, DatabaseZap, FolderKanban, Inbox, MessagesSquare, Settings2, Workflow } from "lucide-react";
+import { BarChart3, ClipboardList, DatabaseZap, FolderKanban, Inbox, ListChecks, MessagesSquare, Settings2, Workflow } from "lucide-react";
 import { rpc } from "@/lib/client/api";
 import { tzAbbr } from "@/lib/client/format";
-import type { AgentSummary } from "@/lib/types";
+import type { AgentSummary, WorkItem } from "@/lib/types";
 import { useSession } from "../Session";
 import { UserMenu } from "../UserMenu";
 import { HowItWorks } from "../HowItWorks";
@@ -17,8 +17,9 @@ import { TasksView } from "./Tasks";
 import { Qc } from "./Qc";
 import { Checkin } from "./Checkin";
 import { AgentPreview } from "./AgentPreview";
+import { Today } from "./Today";
 
-export type VaView = "queue" | "event" | "projects" | "project" | "tasks" | "checkin" | "sources" | "qc" | "how" | "preview";
+export type VaView = "today" | "queue" | "event" | "projects" | "project" | "tasks" | "checkin" | "sources" | "qc" | "how" | "preview";
 
 export interface VaNav {
   agent: AgentSummary;
@@ -26,12 +27,15 @@ export interface VaNav {
   refreshCounts: () => void;
 }
 
-const NAV: { key: VaView; label: string; icon: React.ReactNode; also?: VaView[] }[] = [
+// In the order of the VA's day: the list, then the three kinds of work, then the places to look things up.
+// `apart` starts the second half, which is not daily work.
+const NAV: { key: VaView; label: string; icon: React.ReactNode; also?: VaView[]; apart?: boolean }[] = [
+  { key: "today", label: "Today", icon: <ListChecks className="h-4 w-4" /> },
   { key: "queue", label: "Queue", icon: <Inbox className="h-4 w-4" />, also: ["event"] },
-  { key: "projects", label: "Projects", icon: <FolderKanban className="h-4 w-4" />, also: ["project", "preview"] },
   { key: "tasks", label: "Tickets", icon: <ClipboardList className="h-4 w-4" /> },
   { key: "checkin", label: "Check-in", icon: <MessagesSquare className="h-4 w-4" /> },
-  { key: "sources", label: "Data sources", icon: <DatabaseZap className="h-4 w-4" /> },
+  { key: "projects", label: "Projects", icon: <FolderKanban className="h-4 w-4" />, also: ["project", "preview"] },
+  { key: "sources", label: "Data sources", icon: <DatabaseZap className="h-4 w-4" />, apart: true },
   { key: "qc", label: "Quality review", icon: <BarChart3 className="h-4 w-4" /> },
   { key: "how", label: "How it works", icon: <Workflow className="h-4 w-4" /> },
 ];
@@ -43,9 +47,9 @@ export function Console() {
   const router = useRouter();
   const params = useSearchParams();
   const agents = useMemo(() => me?.agents ?? [], [me]);
-  const view = (params.get("view") as VaView) || "queue";
-  // A ticket opened from Tickets or Check-in keeps that section highlighted in the sidebar.
-  const from = view === "project" && ["tasks", "checkin"].includes(params.get("from") ?? "") ? (params.get("from") as VaView) : null;
+  const view = (params.get("view") as VaView) || "today";
+  // A ticket or a client opened from Today, Tickets or Check-in keeps that section highlighted in the sidebar.
+  const from = view === "project" && ["today", "tasks", "checkin"].includes(params.get("from") ?? "") ? (params.get("from") as VaView) : null;
   const [agentId, setAgentId] = useState<string | null>(null);
   const [counts, setCounts] = useState<{ queue: number; tasks: number; checkin?: number; mail?: number } | null>(null);
 
@@ -88,24 +92,48 @@ export function Console() {
     [router],
   );
 
-  function chooseAgent(id: string) {
+  function serve(id: string) {
     setAgentId(id);
     try {
       window.localStorage.setItem(STORE_KEY, id);
     } catch {
       /* Private mode. The choice lasts for this visit only. */
     }
+  }
+
+  function chooseAgent(id: string) {
+    serve(id);
     refresh();
     go(["event", "project", "preview"].includes(view) ? "queue" : view);
   }
 
+  /** Opens the place where the work of a Today row is done, serving the user the row belongs to. */
+  function openWork(item: WorkItem) {
+    if (item.user_id !== agentId) serve(item.user_id);
+    const to = item.open;
+    const whose = { agent: item.user_id };
+    if (to.to === "ticket") go("project", { id: to.project_id, tab: "tickets", task: to.task_id, from: "today", ...whose });
+    else if (to.to === "client") go("project", { id: to.project_id, tab: "profile", from: "today", ...whose });
+    else if (to.to === "conversation") go("event", { id: to.event_id, from: "today", ...whose });
+    else go(to.to === "queue" ? "queue" : "sources", whose);
+  }
+
   const nav: VaNav | null = agent ? { agent, go, refreshCounts } : null;
   const focus = view === "event";
+  // A conversation opened from Today goes back to Today when it is done, not to the queue.
+  const verifyNav: VaNav | null = nav && params.get("from") === "today" ? { ...nav, go: (next, extra) => go(next === "queue" ? "today" : next, extra) } : nav;
+
+  // On a phone the sections are a strip that scrolls sideways. The one in use is brought into view.
+  const strip = useRef<HTMLElement>(null);
+  const section = from ?? NAV.find((n) => n.key === view || n.also?.includes(view))?.key ?? "today";
+  useEffect(() => {
+    strip.current?.querySelector('[aria-current="page"]')?.scrollIntoView({ block: "nearest", inline: "nearest" });
+  }, [section]);
 
   return (
     <div className="flex min-h-screen flex-col">
       <header className="sticky top-0 z-30 flex h-14 items-center gap-3 border-b border-line bg-white px-4">
-        <Link href="/va" aria-label="Queue">
+        <Link href="/va" aria-label="Today">
           <Logo />
         </Link>
         <span className="hidden rounded-md bg-page px-2 py-0.5 text-xs font-medium text-ink-2 sm:inline">VA Console</span>
@@ -113,7 +141,7 @@ export function Console() {
           {agents.length > 0 && agent ? (
             <label data-tour="agent-select" className="flex items-center gap-2 text-[13px] text-ink-3">
               <span className="hidden sm:inline">Serving user</span>
-              <Select aria-label="Serving user" className="!h-8 !w-auto max-w-56 font-medium text-ink" value={agent.id} onChange={(e) => chooseAgent(e.target.value)}>
+              <Select aria-label="Serving user" className="!h-8 !w-auto max-w-56 font-medium text-ink sm:max-w-72" value={agent.id} onChange={(e) => chooseAgent(e.target.value)}>
                 {agents.map((a) => (
                   <option key={a.id} value={a.id}>
                     {a.name}
@@ -135,10 +163,10 @@ export function Console() {
               const active = from ? n.key === from : n.key === view || n.also?.includes(view);
               const count = n.key === "queue" ? counts?.queue : n.key === "tasks" ? counts?.tasks : n.key === "checkin" ? counts?.checkin : n.key === "sources" ? counts?.mail : undefined;
               return (
-                <button key={n.key} data-tour={`nav-${n.key}`} onClick={() => go(n.key)} aria-current={active ? "page" : undefined} className={cx("flex h-9 items-center gap-2.5 rounded-md px-2.5 text-sm", active ? "bg-accent-soft font-semibold text-[#2f55cc]" : "text-ink-2 hover:bg-page")}>
+                <button key={n.key} data-tour={`nav-${n.key}`} onClick={() => go(n.key)} aria-current={active ? "page" : undefined} className={cx("flex h-9 shrink-0 items-center gap-2.5 rounded-md px-2.5 text-sm", n.apart && "mt-4", active ? "bg-accent-soft font-semibold text-[#2f55cc]" : "text-ink-2 hover:bg-page")}>
                   {n.icon}
                   <span className="flex-1 text-left">{n.label}</span>
-                  {count ? <span className={cx("rounded-full px-1.5 text-xs", active ? "bg-accent text-white" : "bg-[#e7e9ec] text-ink-2")}>{count}</span> : null}
+                  {count ? <span className={cx("rounded-full px-1.5 text-xs tabular-nums", active ? "bg-accent text-white" : "bg-[#e7e9ec] text-ink-2")}>{count}</span> : null}
                 </button>
               );
             })}
@@ -156,7 +184,7 @@ export function Console() {
               <Empty
                 icon={<Inbox className="h-5 w-5" />}
                 title="No users assigned yet"
-                body={me?.profile.role === "admin" ? "Add a user account in Admin, then come back here." : "Ask your admin to assign you to a user. Once they do, the user's queue shows up here."}
+                body={me?.profile.role === "admin" ? "Add a user account in Admin." : "Ask your admin to assign you to a user."}
                 action={
                   me?.profile.role === "admin" ? (
                     <Link href="/admin" className="inline-flex h-9 items-center rounded-md bg-ink px-4 text-sm font-medium text-white">
@@ -167,7 +195,7 @@ export function Console() {
               />
             </Card>
           ) : view === "event" ? (
-            <Verify nav={nav} eventId={params.get("id") ?? ""} />
+            <Verify nav={verifyNav ?? nav} eventId={params.get("id") ?? ""} />
           ) : view === "projects" ? (
             <ProjectList nav={nav} />
           ) : view === "project" ? (
@@ -185,23 +213,24 @@ export function Console() {
           ) : view === "how" ? (
             <div>
               <h1 className="text-xl font-semibold">How Notique works</h1>
-              <p className="mt-1 max-w-3xl text-[13px] text-ink-2">One conversation goes in at step 1. A finished follow-up comes out at step 6. Click any step to see who does what and where you and the user hand off.</p>
               <div className="mt-4">
                 <HowItWorks role="va" />
               </div>
             </div>
-          ) : (
+          ) : view === "queue" ? (
             <Queue nav={nav} />
+          ) : (
+            <Today viewerId={me?.profile.id ?? ""} users={agents} onOpen={openWork} />
           )}
         </main>
       </div>
 
       {!focus ? (
-        <nav aria-label="Sections" className="fixed inset-x-0 bottom-0 z-30 flex border-t border-line bg-white md:hidden">
+        <nav ref={strip} aria-label="Sections" className="fixed inset-x-0 bottom-0 z-30 flex overflow-x-auto border-t border-line bg-white [scrollbar-width:none] md:hidden">
           {NAV.filter((n) => n.key !== "how").map((n) => {
             const active = from ? n.key === from : n.key === view || n.also?.includes(view);
             return (
-              <button key={n.key} data-tour={`nav-${n.key}`} onClick={() => go(n.key)} className={cx("flex h-14 flex-1 flex-col items-center justify-center gap-0.5 text-[11px]", active ? "font-semibold text-accent" : "text-ink-3")}>
+              <button key={n.key} data-tour={`nav-${n.key}`} onClick={() => go(n.key)} aria-current={active ? "page" : undefined} className={cx("flex h-14 min-w-[5.5rem] flex-1 shrink-0 flex-col items-center justify-center gap-0.5 whitespace-nowrap px-2 text-xs", active ? "font-semibold text-accent" : "text-ink-3")}>
                 {n.icon}
                 {n.label}
               </button>
