@@ -45,10 +45,13 @@ button:disabled {
   cursor: not-allowed;
 }
 
-:focus-visible {
-  outline: 2px solid var(--color-accent);
-  outline-offset: 2px;
-  border-radius: 4px;
+/* In the base layer, so a screen can move the ring inwards or, for a field with a ring of its own, turn it off. */
+@layer base {
+  :focus-visible {
+    outline: 2px solid var(--color-accent);
+    outline-offset: 2px;
+    border-radius: 4px;
+  }
 }
 
 ::selection {
@@ -129,6 +132,17 @@ button:disabled {
   }
 }
 
+/* Something that only shows when there is a real wait: unseen for the first moment, then it fades in. */
+@keyframes late {
+  from {
+    opacity: 0;
+  }
+}
+
+.late {
+  animation: late var(--motion-overlay-enter) var(--motion-ease) var(--motion-feedback-delay) backwards;
+}
+
 /* Buttons. Colour answers a hover, quick in and softer out. Size answers a press.
    These sit under the utilities, so a class a screen passes in still wins. */
 @layer components {
@@ -149,13 +163,13 @@ button:disabled {
   }
 
   /* data-pressed is the same press from Enter or Space. A disabled or busy button does not move. */
-  .btn-press:enabled:active,
+  .btn-press:enabled:not([aria-disabled="true"]):active,
   .btn-press[data-pressed] {
     --btn-move: var(--motion-press);
     transform: scale(var(--motion-press-scale));
   }
 
-  .btn-press-icon:enabled:active,
+  .btn-press-icon:enabled:not([aria-disabled="true"]):active,
   .btn-press-icon[data-pressed] {
     transform: scale(var(--motion-press-scale-icon));
   }
@@ -179,7 +193,7 @@ button:disabled {
 }
 
 /* Grey means "you cannot". A busy button is working, so it keeps its colour and a plain cursor. */
-button[aria-busy="true"]:disabled {
+button[aria-busy="true"][aria-disabled="true"] {
   cursor: default;
 }
 
@@ -195,6 +209,11 @@ button[aria-busy="true"]:disabled {
   transition:
     opacity var(--dialog-time) var(--motion-ease),
     transform var(--dialog-time) var(--motion-ease);
+}
+
+/* A dialog without fields takes the focus itself, so the keyboard stays inside. It is not a control. */
+.dialog-panel:focus-visible {
+  outline: none;
 }
 
 .dialog[data-closing] {
@@ -304,7 +323,7 @@ button[aria-busy="true"]:disabled {
   }
 }
 
-/* Fold. A row that leaves a list fades first, then its place closes, so the list is seen getting shorter.
+/* Fold. A row that leaves a list fades while its place closes, so the list is seen getting shorter.
    A row added live does the reverse. The height is a grid row going between 1fr and 0fr. */
 .fold {
   display: grid;
@@ -343,15 +362,6 @@ button[aria-busy="true"]:disabled {
   opacity: 0;
 }
 
-/* Leaving: the fade, then the fold. Arriving: the place opens, then the row shows. */
-.fold[data-fold="gone"] {
-  transition-delay: var(--motion-list-exit);
-}
-
-.fold[data-fold="entering"] > * {
-  transition-delay: var(--motion-list-collapse);
-}
-
 .fold[data-fold="from"] > * {
   transform: translateY(calc(-1 * var(--motion-distance)));
 }
@@ -361,47 +371,14 @@ button[aria-busy="true"]:disabled {
   transition: none;
 }
 
-/* Guided tour */
-.coach-spot {
-  box-shadow: 0 0 0 9999px rgba(13, 13, 13, 0.58);
-  transition: top 0.28s ease, left 0.28s ease, width 0.28s ease, height 0.28s ease;
-}
-
-.coach-ring {
-  border: 2px solid var(--color-accent);
-  animation: coach-pulse 1.5s ease-out infinite;
-  transition: top 0.28s ease, left 0.28s ease, width 0.28s ease, height 0.28s ease;
-}
-
-@keyframes coach-pulse {
-  0% {
-    box-shadow: 0 0 0 0 rgba(75, 117, 242, 0.55);
-  }
-  100% {
-    box-shadow: 0 0 0 14px rgba(75, 117, 242, 0);
-  }
-}
-
-.coach-card {
-  animation: coach-in 0.22s ease-out;
-}
-
-@keyframes coach-in {
-  from {
-    opacity: 0;
-    scale: 0.96;
-  }
-  to {
-    opacity: 1;
-    scale: 1;
-  }
-}
-
+/* With reduced motion the row fades in its place, then the list is shorter in one step. */
 @media (prefers-reduced-motion: reduce) {
-  .coach-ring,
-  .coach-card,
-  .coach-spot {
-    animation: none !important;
-    transition: none !important;
+  .fold,
+  .fold[data-fold] {
+    transition-duration: 0s;
+  }
+
+  .fold[data-fold="gone"] {
+    transition-delay: var(--motion-list-exit);
   }
 }

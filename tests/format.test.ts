@@ -1,6 +1,6 @@
 import test, { mock } from "node:test";
 import assert from "node:assert/strict";
-import { FEEDBACK_LABEL, SOURCE_LABEL, TASK_STATUS_LABEL, ago, agoWords, dateTime, inSentence, remaining, spanWords, taskState } from "@/lib/client/format";
+import { FEEDBACK_LABEL, SOURCE_LABEL, TASK_STATUS_LABEL, ago, agoWords, dateTime, followUpText, inSentence, projectLine, remaining, spanWords, taskState } from "@/lib/client/format";
 
 const LA = "America/Los_Angeles";
 // Wednesday, December 23, 2026, 10:00 AM in Los Angeles.
@@ -84,4 +84,19 @@ test("sources and feedback are named once", () => {
   assert.equal(SOURCE_LABEL.transcript_upload, "Transcript");
   assert.equal(FEEDBACK_LABEL.edited, "Edited it");
   assert.equal(FEEDBACK_LABEL.revision_requested, "Asked for changes");
+});
+
+test("a client whose type is not known has no type in its line", () => {
+  assert.equal(projectLine({ deal_type: "other", area: "Edmonds", budget: null }), "Edmonds");
+  assert.equal(projectLine({ deal_type: "buyer", area: "Kirkland", budget: "$1.2M" }), "Buyer, Kirkland, $1.2M");
+  assert.equal(projectLine({ deal_type: "other", area: null, budget: null }), "");
+});
+
+test("a condition that is a sentence of its own does not follow when", () => {
+  assert.equal(followUpText(null, "depends on the condo in Edmonds"), "Depends on the condo in Edmonds");
+  assert.equal(followUpText("Dec 28", "waiting on the lender"), "Follow up on Dec 28. Waiting on the lender");
+  assert.equal(followUpText(null, "needs the HOA documents"), "Needs the HOA documents");
+  assert.equal(followUpText("Nov 20, 2026", "once: the HOA documents arrive"), "Follow up on Nov 20, 2026, or sooner when the HOA documents arrive");
+  assert.equal(followUpText(null, "after the inspection"), "Follow up after the inspection");
+  assert.equal(followUpText("Dec 28", null), "Follow up on Dec 28");
 });
