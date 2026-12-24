@@ -49,8 +49,8 @@ export function Console() {
   const params = useSearchParams();
   const agents = useMemo(() => me?.agents ?? [], [me]);
   const view = (params.get("view") as VaView) || "today";
-  // A ticket or a client opened from Today, Tickets or Check-in keeps that section highlighted in the sidebar.
-  const from = view === "project" && ["today", "tasks", "checkin"].includes(params.get("from") ?? "") ? (params.get("from") as VaView) : null;
+  // A ticket, a client or its preview opened from Today, Tickets or Check-in keeps that section highlighted in the sidebar.
+  const from = (view === "project" || view === "preview") && ["today", "tasks", "checkin"].includes(params.get("from") ?? "") ? (params.get("from") as VaView) : null;
   const [agentId, setAgentId] = useState<string | null>(null);
   const [counts, setCounts] = useState<{ queue: number; tasks: number; checkin?: number; mail?: number } | null>(null);
 
@@ -177,7 +177,7 @@ export function Console() {
 
       <div className="flex flex-1">
         {!focus ? (
-          <nav aria-label="Sections" className="sticky top-14 hidden h-[calc(100vh-3.5rem)] w-52 shrink-0 flex-col gap-1 border-r border-line bg-white p-3 md:flex">
+          <nav aria-label="Sections" className="sticky top-14 hidden h-[calc(100vh-3.5rem)] w-60 shrink-0 flex-col gap-1 border-r border-line bg-white p-3 md:flex">
             {NAV.map((n) => {
               const active = from ? n.key === from : n.key === view || n.also?.includes(view);
               // Today counts everyone's work and these count one User's, so they are never side by side.
@@ -185,7 +185,7 @@ export function Console() {
               return (
                 <button key={n.key} data-tour={`nav-${n.key}`} onClick={() => go(n.key)} aria-current={active ? "page" : undefined} className={cx("flex h-9 shrink-0 items-center gap-2.5 rounded-md px-2.5 text-sm", n.apart && "mt-4", active ? "bg-accent-soft font-semibold text-[#2f55cc]" : "text-ink-2 hover:bg-page")}>
                   {n.icon}
-                  <span className="flex-1 text-left">{n.label}</span>
+                  <span className="flex-1 whitespace-nowrap text-left">{n.label}</span>
                   {count ? <span className={cx("rounded-full px-1.5 text-xs tabular-nums", active ? "bg-accent text-white" : "bg-[#e7e9ec] text-ink-2")}>{count}</span> : null}
                 </button>
               );

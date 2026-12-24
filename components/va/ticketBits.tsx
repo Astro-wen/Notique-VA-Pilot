@@ -93,11 +93,19 @@ export function promisedDay(task: Task, tz: string): { group: "overdue" | "today
 
 /** Where an open ticket stands against its ETA, or without one against the promised day, in the User's own time. Closed tickets get a plain line. */
 export function ticketDue(task: Task, tz: string, userFirst: string): { group: DueGroup | null; text: string; tone: "bad" | "warn" | "plain" } {
+  const due = openDue(task, tz, userFirst);
+  if (task.status !== "waiting") return due;
+  // Whoever it waits on, a day that is here or has passed is still said, in the words of Today.
+  const pressing = due.group === "overdue" || due.group === "today";
+  return { group: "waiting", text: pressing ? `${due.text}, waiting on ${userFirst}` : `Waiting on ${userFirst}`, tone: "warn" };
+}
+
+/** The same without a word on who has the next move. */
+export function openDue(task: Task, tz: string, userFirst: string): { group: DueGroup | null; text: string; tone: "bad" | "warn" | "plain" } {
   if (task.status === "delivered") return { group: null, text: `Delivered ${inSentence(dateTime(task.delivered_at, tz))}`, tone: "plain" };
   if (task.status === "cancelled") return { group: null, text: "Cancelled", tone: "plain" };
   if (task.status === "dismissed") return { group: null, text: "Dismissed", tone: "plain" };
   if (task.status === "suggested") return { group: null, text: `${userFirst} has not sent it yet`, tone: "plain" };
-  if (task.status === "waiting") return { group: "waiting", text: `Waiting on ${userFirst}`, tone: "warn" };
   if (!task.eta) {
     const promised = promisedDay(task, tz);
     if (!promised) return { group: "new", text: "No ETA yet", tone: "plain" };

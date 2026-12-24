@@ -2054,8 +2054,15 @@ export const handlers: Record<string, Handler> = {
     // The screen says which decision it saw. If another window changed it since, refuse instead of overwriting.
     const expected = typeof args.from === "string" ? args.from : null;
     if (expected && fact.verdict !== expected) throw new RpcError(NOTE_CHANGED, 409);
+    // The same for the wording and the day: the User can correct a note twice, and the decision reads the same after both.
+    const sawWords = typeof args.from_statement === "string";
+    const sawDay = "from_follow_up_date" in args;
+    if (sawWords && fact.statement !== args.from_statement) throw new RpcError(NOTE_CHANGED, 409);
+    if (sawDay && (fact.follow_up_date ?? null) !== (args.from_follow_up_date ?? null)) throw new RpcError(NOTE_CHANGED, 409);
     let write = db().from("facts").update(patch).eq("id", fact.id);
     if (expected) write = write.eq("verdict", expected);
+    if (sawWords) write = write.eq("statement", fact.statement);
+    if (sawDay) write = fact.follow_up_date ? write.eq("follow_up_date", fact.follow_up_date) : write.is("follow_up_date", null);
     const rows = wrote(await write.select("*")) as any[];
     if (rows.length === 0) throw new RpcError(NOTE_CHANGED, 409);
     const row = rows[0];

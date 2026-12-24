@@ -116,12 +116,12 @@ export function useMail(nav: VaNav, onFiled: () => void): MailState {
   return { status, ready: settled === agentId, busy, problem: problem?.agentId === agentId ? problem : null, run };
 }
 
-function statusLine(status: MailStatus, box: MailboxInfo, checking: boolean): { text: string; bad?: boolean } {
+function statusLine(status: MailStatus, box: MailboxInfo, checking: boolean, tz: string): { text: string; bad?: boolean } {
   if (checking) return { text: "Checking now" };
   if (box.last_error) return { text: box.last_error, bad: true };
   if (status.projects_with_email === 0 && status.senders.length === 0) return { text: "No client has an email address yet." };
   if (!box.last_sync_at) return { text: "Not checked yet" };
-  return { text: `Checked ${agoWords(box.last_sync_at)}. ${checkSummary(box.last_result)}`.trim() };
+  return { text: `Checked ${agoWords(box.last_sync_at, tz)}. ${checkSummary(box.last_result)}`.trim() };
 }
 
 /** The Email card on Email and uploads. Not drawn when the server has no mail set up. */
@@ -162,7 +162,7 @@ export function MailCard({ mail, nav, week }: { mail: MailState; nav: VaNav; wee
 
   const first = nav.agent.name.split(" ")[0];
   const checking = !!box && (box.syncing || mail.busy === "check");
-  const line = box ? statusLine(status, box, checking) : null;
+  const line = box ? statusLine(status, box, checking, nav.agent.timezone) : null;
   const problem = mail.problem && ["check", "connect", "disconnect"].includes(mail.problem.key) ? mail.problem.message : null;
 
   return (
@@ -386,7 +386,7 @@ export function MailSenders({ mail, nav, projects, inView }: { mail: MailState; 
                   </Select>
                   {/* The two answers stay side by side at every width. */}
                   <div className="flex items-center gap-3">
-                    <Button size="sm" variant={next ? "primary" : "outline"} className={next ? "border border-transparent" : undefined} onClick={(e) => onRow(e, at, () => add(s))}>
+                    <Button size="sm" variant={next ? "primary" : "outline"} onClick={(e) => onRow(e, at, () => add(s))}>
                       Add to client
                     </Button>
                     <Button size="sm" variant="ghost" onClick={(e) => onRow(e, at, () => dismiss(s))}>

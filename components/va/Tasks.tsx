@@ -27,7 +27,7 @@ export function TasksView({ nav }: { nav: VaNav }) {
   };
   const rows = sets[filter];
   const open = (t: Task) => nav.go("project", { id: t.project_id, tab: "tickets", from: "tasks", task: t.id });
-  // Under "New, no ETA yet" and "Waiting on" the heading has already said where the ticket stands.
+  // Under "New, no ETA yet" and "Waiting on" the heading has already said where the ticket stands, unless its day is here or has passed.
   const row = (t: Task, plain = false) => <TicketRow key={t.id} task={t} tz={tz} userFirst={first} showProject plain={plain} onClick={() => open(t)} />;
   // Open tickets are grouped by what to do first.
   const labels: Record<DueGroup, string> = { overdue: "Overdue", today: "Due today", new: "New, no ETA yet", later: "Later", waiting: `Waiting on ${first}` };
@@ -80,7 +80,7 @@ export function TasksView({ nav }: { nav: VaNav }) {
               <SectionTitle className={cx("mb-1.5", g.key === "overdue" && "text-bad")} count={g.rows.length}>
                 {labels[g.key]}
               </SectionTitle>
-              <TicketList>{g.rows.map((t) => row(t, g.key === "new" || g.key === "waiting"))}</TicketList>
+              <TicketList>{g.rows.map((t) => row(t, g.key === "new" || (g.key === "waiting" && ticketDue(t, tz, first).text === labels.waiting)))}</TicketList>
             </section>
           ))}
         </div>

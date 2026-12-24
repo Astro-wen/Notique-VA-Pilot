@@ -52,13 +52,17 @@ const isUnsure = (f: Fact) => f.origin === "ai" && f.confidence !== null && f.co
 /** The words on screen are not the ones first prepared: the User or a VA has changed them. */
 const isReworded = (f: Fact) => f.origin === "ai" && !!f.ai_statement && f.ai_statement !== f.statement;
 
+/** What a decision was made on: the server refuses it when the User has corrected the note since. */
+interface Seen {
+  from_statement: string;
+  from_follow_up_date: string | null;
+}
+const seenOf = (f: Fact): Seen => ({ from_statement: f.statement, from_follow_up_date: f.follow_up_date ?? null });
+
 const plural = (n: number, one: string, many = `${one}s`) => `${n} ${n === 1 ? one : many}`;
 
 /** How long Undo for the bulk approval stays on offer. */
 const BULK_UNDO_MS = 8000;
-
-/* A button that is dark on the note in hand and outlined elsewhere keeps one width: the dark one gets the border the outlined one has. */
-const DARK_BOX = "border border-transparent";
 
 const calm = () => typeof window !== "undefined" && window.matchMedia("(prefers-reduced-motion: reduce)").matches;
 
@@ -212,6 +216,10 @@ export function Verify({ nav, eventId }: { nav: VaNav; eventId: string }) {
     };
   }, []);
   const saving = useRef<Record<string, Promise<boolean>>>({});
+  // The wording and the day of each note as the server last gave them. A decision says what it was made on.
+  const seen = useRef<Record<string, Seen>>({});
+  // The same for the note being edited, as it was when the edit began.
+  const editing = useRef<(Seen & { id: string }) | null>(null);
   // A decision moves the focus on to the next note. The click that made it must not bring the focus back.
   const movedOn = useRef(false);
   const audioRef = useRef<HTMLAudioElement>(null);
@@ -233,6 +241,7 @@ export function Verify({ nav, eventId }: { nav: VaNav; eventId: string }) {
       const data = await rpc<EventDetail>("getEvent", { event_id: eventId });
       checksRef.current = data.event.checks ?? {};
       for (const f of data.facts) if (f.verified_by === data.event.agent_id && isReworded(f)) corrected.current[f.id] = f.statement;
+      for (const f of data.facts) seen.current[f.id] = seenOf(f);
       setDetail(data);
       setError(null);
       setFocusId((cur) => cur ?? data.facts.find((f) => f.verdict === "pending")?.id ?? data.facts[0]?.id ?? null);
@@ -429,8 +438,11 @@ export function Verify({ nav, eventId }: { nav: VaNav; eventId: string }) {
     const prior = saving.current[fact.id] ?? Promise.resolve();
     const mine = prior.then(async () => {
       try {
-        const saved = await rpc<Fact>("setVerdict", { fact_id: fact.id, verdict, from: before.verdict, ...extra });
+        const saved = await rpc<Fact>("setVerdict", { fact_id: fact.id, verdict, from: before.verdict, ...(seen.current[fact.id] ?? seenOf(before)), ...extra });
         if (saved.verified_by === event?.agent_id && isReworded(saved)) corrected.current[saved.id] = saved.statement;
+        seen.current[saved.id] = seenOf(saved);
+        // This VA's own save changed the note under an edit that was already open.
+        if (editing.current?.id === saved.id) editing.current = { id: saved.id, ...seenOf(saved) };
         patchFact(saved);
         return true;
       } catch (err) {
@@ -438,7 +450,17 @@ export function Verify({ nav, eventId }: { nav: VaNav; eventId: string }) {
         setFocusId(fact.id);
         say(fact.id, (err as Error).message);
         // Another window got there first, or the conversation was submitted: show what is true now.
-        if ((err as { status?: number }).status === 409 || /already submitted/.test((err as Error).message)) load();
+        if ((err as { status?: number }).status === 409 || /already submitted/.test((err as Error).message)) {
+          const old = { ...(seen.current[fact.id] ?? seenOf(before)), ...extra } as Seen;
+          await load();
+          const now = seen.current[fact.id];
+          // An open edit covers the note, so the new wording is said beside it.
+          if (typeof extra.statement === "string" && now) {
+            const words = now.from_statement !== old.from_statement ? `This note now says "${now.from_statement.replace(/\.$/, "")}."` : "";
+            const day = now.from_follow_up_date !== old.from_follow_up_date ? (now.from_follow_up_date ? `The follow up is now ${plainDate(now.from_follow_up_date)}.` : "The follow up date was removed.") : "";
+            if (words || day) say(fact.id, [words, day, "Check it again."].filter(Boolean).join(" "));
+          }
+        }
         return false;
       }
     });
@@ -454,6 +476,7 @@ export function Verify({ nav, eventId }: { nav: VaNav; eventId: string }) {
     if (readOnly) return;
     setFocusId(fact.id);
     setEditId(fact.id);
+    editing.current = { id: fact.id, ...(seen.current[fact.id] ?? seenOf(fact)) };
     setDraft(toDraft(fact));
     // What the note already carries is shown. The rest opens on demand.
     setMore(!!fact.follow_up_date || !!fact.follow_up_condition || (!!fact.suggested_task && TASK_SECTIONS.includes(fact.section)));
@@ -479,8 +502,11 @@ export function Verify({ nav, eventId }: { nav: VaNav; eventId: string }) {
     const users = corrected.current[fact.id];
     const approved = fact.origin === "ai" && (users ? text === users.trim() : !isUnsure(fact) && !isReworded(fact) && text === fact.statement.trim());
     const kept = draft;
+    const base = editing.current?.id === fact.id ? editing.current : null;
+    editing.current = null;
     setEditId(null);
     const ok = await decide(fact, approved ? "approved" : "edited", {
+      ...(base ? { from_statement: base.from_statement, from_follow_up_date: base.from_follow_up_date } : {}),
       ...(draft.section !== fact.section ? { section: draft.section } : {}),
       statement: text,
       tag: (SECTION_TAGS[draft.section] ?? []).includes(draft.tag) ? draft.tag : null,
@@ -491,6 +517,7 @@ export function Verify({ nav, eventId }: { nav: VaNav; eventId: string }) {
     });
     // A failed save reopens the editor with what was typed, instead of throwing it away.
     if (!ok) {
+      editing.current = { id: fact.id, ...(seen.current[fact.id] ?? seenOf(fact)) };
       setEditId(fact.id);
       setDraft(kept);
     }
@@ -1218,7 +1245,7 @@ export function Verify({ nav, eventId }: { nav: VaNav; eventId: string }) {
                         </div>
                       ) : null;
                       const problem = problems[f.id] ? (
-                        <span role="alert" className="text-[13px] text-bad">
+                        <span role="alert" className="block text-[13px] text-bad">
                           {problems[f.id]}
                         </span>
                       ) : null;
@@ -1226,7 +1253,7 @@ export function Verify({ nav, eventId }: { nav: VaNav; eventId: string }) {
                         <div
                           key={f.id}
                           id={`fact-${f.id}`}
-                          data-pending-fact={!done ? "" : undefined}
+                          data-pending-fact={!done && !readOnly ? "" : undefined}
                           data-tour={f.id === (facts.find((x) => x.verdict === "pending") ?? facts[0])?.id ? "fact" : undefined}
                           onClick={() => {
                             if (!movedOn.current) setFocusId(f.id);
@@ -1322,6 +1349,7 @@ export function Verify({ nav, eventId }: { nav: VaNav; eventId: string }) {
                                   ) : null}
                                 </>
                               ) : null}
+                              {problem}
                               <div className="flex flex-wrap items-center gap-2">
                                 {more ? null : (
                                   <Button
@@ -1336,7 +1364,7 @@ export function Verify({ nav, eventId }: { nav: VaNav; eventId: string }) {
                                     {canTask ? "Change section, follow up or request" : "Change section or follow up"}
                                   </Button>
                                 )}
-                                <span className="min-w-0 flex-1 text-right">{problem}</span>
+                                <span className="flex-1" />
                                 <Button size="sm" onClick={cancelEdit}>
                                   Cancel
                                 </Button>
@@ -1407,12 +1435,12 @@ export function Verify({ nav, eventId }: { nav: VaNav; eventId: string }) {
                                   <div className="mt-3 flex flex-wrap gap-2">
                                     {/* One dark button in the list: the next step on the note in hand. */}
                                     {unsure ? (
-                                      <Button size="sm" variant={focused ? "primary" : "outline"} className={focused ? DARK_BOX : undefined} icon={<Pencil className="h-3.5 w-3.5" />} onClick={() => startEdit(f)} title="Fix the wording before you approve.">
+                                      <Button size="sm" variant={focused ? "primary" : "outline"} icon={<Pencil className="h-3.5 w-3.5" />} onClick={() => startEdit(f)} title="Fix the wording before you approve.">
                                         Edit and approve {focused ? <Key>E</Key> : null}
                                       </Button>
                                     ) : (
                                       <>
-                                        <Button size="sm" variant={focused ? "primary" : "outline"} className={focused ? DARK_BOX : undefined} icon={<Check className="h-3.5 w-3.5" />} onClick={() => approve(f)}>
+                                        <Button size="sm" variant={focused ? "primary" : "outline"} icon={<Check className="h-3.5 w-3.5" />} onClick={() => approve(f)}>
                                           Approve {focused ? <Key>A</Key> : null}
                                         </Button>
                                         <Button size="sm" icon={<Pencil className="h-3.5 w-3.5" />} onClick={() => startEdit(f)}>
