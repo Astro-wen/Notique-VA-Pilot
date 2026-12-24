@@ -7,6 +7,8 @@ import {
   QUIET_DAYS,
   SOON_DAYS,
   buildWorklist,
+  byVerify,
+  earlyWork,
   clientsInHand,
   datesInText,
   daysLate,
@@ -280,13 +282,13 @@ test("a conversation to verify is listed by its due time, overdue first", () => 
   assert.deepEqual(placeConversation(conversation({ due_at: null }), NOW, LA), { group: "conversations", rank: 1, at: la(23, 8).getTime(), reason: "Ready to verify", tone: "plain", when: null });
 });
 
-test("a conversation that could not be prepared comes after the ones to verify", () => {
+test("a conversation that could not be prepared has a group of its own", () => {
   const failed = placeConversation(conversation({ status: "failed", created_at: la(21, 10).toISOString() }), NOW, LA);
-  assert.deepEqual(failed, { group: "conversations", rank: 2, at: la(21, 10).getTime(), reason: "Could not be prepared", tone: "plain", when: "Added Mon, Dec 21" });
+  assert.deepEqual(failed, { group: "failed", rank: 0, at: la(21, 10).getTime(), reason: "Could not be prepared", tone: "plain", when: "Added Mon, Dec 21" });
 });
 
-test("an escalated conversation comes last and says who it waits on", () => {
-  assert.deepEqual(placeConversation(conversation({ status: "escalated", created_at: la(22, 10).toISOString() }), NOW, LA), { group: "conversations", rank: 3, at: la(22, 10).getTime(), reason: "Escalated, waiting on your Notique lead", tone: "waiting", when: "Added yesterday" });
+test("an escalated conversation is in the last group and says who it waits on", () => {
+  assert.deepEqual(placeConversation(conversation({ status: "escalated", created_at: la(22, 10).toISOString() }), NOW, LA), { group: "escalated", rank: 0, at: la(22, 10).getTime(), reason: "Escalated, waiting on your Notique lead", tone: "waiting", when: "Added yesterday" });
 });
 
 test("a conversation that is being prepared or submitted is left out", () => {
@@ -362,7 +364,7 @@ test("a client with something in hand is not quiet", () => {
 
 test("the groups come in the order the VA works them, even when empty", () => {
   const list = buildWorklist(input({ clients: [] }), NOW);
-  assert.deepEqual(list.groups.map((g) => g.key), ["tickets", "conversations", "checkins", "dates", "quiet", "senders"]);
+  assert.deepEqual(list.groups.map((g) => g.key), ["tickets", "conversations", "failed", "checkins", "dates", "quiet", "senders", "escalated"]);
   assert.ok(list.groups.every((g) => g.items.length === 0 && g.total === 0));
 });
 
@@ -398,6 +400,7 @@ test("a row says whose it is, what it is, why now and where it leads", () => {
     project_id: "card-dana",
     client: "Dana Whitfield",
     title: "Send Dana the Kirkland shortlist",
+    maybe_dropped: null,
     reason: "Overdue by 20 hours",
     tone: "late",
     when: "Tue, Dec 22, 5:00 PM PST",
@@ -430,9 +433,11 @@ test("conversations to verify open the conversation, and one that could not be p
   assert.deepEqual(group(list, "conversations").items.map((i) => [i.key, i.open]), [
     ["conversation:late", { to: "conversation", event_id: "late" }],
     ["conversation:tomorrow", { to: "conversation", event_id: "tomorrow" }],
-    ["conversation:failed", { to: "queue" }],
-    ["conversation:escalated", { to: "conversation", event_id: "escalated" }],
   ]);
+  // What cannot be verified now is not counted with what can.
+  assert.equal(group(list, "conversations").total, 2);
+  assert.deepEqual(group(list, "failed").items.map((i) => [i.key, i.open]), [["conversation:failed", { to: "queue" }]]);
+  assert.deepEqual(group(list, "escalated").items.map((i) => [i.key, i.open]), [["conversation:escalated", { to: "conversation", event_id: "escalated" }]]);
 });
 
 test("coming up mixes tickets and notes by day, and a note opens the client", () => {
@@ -535,4 +540,47 @@ test("rows of a user the VA does not serve are left out", () => {
 test("monthsBetween names every month a stretch of days touches", () => {
   assert.deepEqual(monthsBetween(TODAY, TODAY + SOON_DAYS), ["dec"]);
   assert.deepEqual(monthsBetween(dayOf("2026-12-28") as number, dayOf("2027-01-04") as number), ["dec", "jan"]);
+});
+
+/* ---------- Work due before the check, and lists that are cut short ---------- */
+
+test("work due before the check brings its conversation forward, and the row says so", () => {
+  const on = (e: ConversationIn, days: [string, "promise" | "request"][], now = NOW) => earlyWork(e, days.map(([day, what]) => ({ day, what })), now, LA);
+  const late = conversation({ id: "gil", due_at: la(28, 9).toISOString() });
+  const gil = { ...late, early: on(late, [["2026-12-29", "promise"], ["2026-12-23", "request"]]) };
+  assert.deepEqual(gil.early, { day: "2026-12-23", what: "request", text: "Has a request for today" });
+  assert.deepEqual(placeConversation(gil, NOW, LA), { group: "conversations", rank: 0, at: la(23, 0).getTime(), reason: "Has a request for today", tone: "today", when: "Verify by Mon, Dec 28, 9:00 AM PST" });
+  assert.equal(on(late, [["2026-12-24", "promise"]])?.text, "Has a promise for tomorrow");
+  assert.equal(on(late, [["2026-12-26", "promise"]])?.text, "Has a promise for Sat, Dec 26");
+  // On the day of the check or later, the check comes first anyway. A day from before the upload is an old story.
+  for (const day of ["2026-12-28", "2027-01-04", "2026-12-22"]) assert.equal(on(late, [[day, "promise"]]), null);
+  // The day has gone by and nobody has opened it.
+  const missed = placeConversation({ ...late, early: on(late, [["2026-12-23", "request"]], la(24, 8)) }, la(24, 8), LA);
+  assert.deepEqual([missed?.reason, missed?.tone], ["Has a request for yesterday", "late"]);
+  // Days are the User's own: late in the evening in Phoenix it is still the 24th.
+  assert.equal(earlyWork(late, [{ day: "2026-12-24", what: "request" }], new Date("2026-12-25T05:30:00Z"), "America/Phoenix")?.text, "Has a request for today");
+
+  const others = [conversation({ id: "tomorrow" }), conversation({ id: "overdue", due_at: la(22, 9).toISOString() }), gil, conversation({ id: "undated", due_at: null })];
+  assert.deepEqual([...others].sort(byVerify(LA)).map((e) => e.id), ["overdue", "gil", "tomorrow", "undated"]);
+  assert.deepEqual(group(buildWorklist(input({ conversations: others }), NOW), "conversations").items.map((i) => i.key.split(":")[1]), ["overdue", "gil", "tomorrow", "undated"]);
+  // One whose check is overdue says that.
+  assert.equal(placeConversation({ ...late, due_at: la(23, 9).toISOString(), early: { day: "2026-12-22", what: "promise", text: "" } }, NOW, LA)?.tone, "late");
+});
+
+test("a group that is cut short says whose rest is where", () => {
+  const many = (user: WorkUser, n: number) => Array.from({ length: n }, (_, i) => conversation({ id: `${user.name}-${i}`, agent_id: user.id, due_at: la(24, 9).toISOString() }));
+  const list = buildWorklist(input({ conversations: [...many(JARVIS, 12), ...many(MORGAN, 25)] }), NOW);
+  const g = group(list, "conversations");
+  assert.deepEqual([g.items.length, g.total, g.more?.view], [GROUP_CAP, 37, "queue"]);
+  assert.equal(g.more?.users.reduce((n, u) => n + u.hidden, 0), 7);
+  for (const u of g.more?.users ?? []) assert.equal(u.total, u.user_id === MORGAN.id ? 25 : 12);
+  assert.equal(group(buildWorklist(input({ conversations: many(JARVIS, 3) }), NOW), "conversations").more, null);
+  // Coming up is listed nowhere else, so all of it is sent.
+  const dates = group(buildWorklist(input({ notes: Array.from({ length: 40 }, (_, i) => note({ id: `n${i}`, follow_up_date: "2026-12-26" })) }), NOW), "dates");
+  assert.deepEqual([dates.items.length, dates.total, dates.more], [40, 40, null]);
+});
+
+test("a ticket that may no longer be needed says so on Today", () => {
+  const list = buildWorklist(input({ tickets: [ticket({ id: "a", eta: la(23, 15).toISOString(), maybe_dropped: "Connie called" }), ticket({ id: "b", eta: la(23, 16).toISOString() })] }), NOW);
+  assert.deepEqual(group(list, "tickets").items.map((i) => i.maybe_dropped), ["Connie called", null]);
 });

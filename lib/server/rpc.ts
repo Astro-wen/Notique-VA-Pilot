@@ -28,7 +28,7 @@ import { citesUser } from "./mail/clean";
 import { mailHandlers } from "./mail/handlers";
 import { doubtLine, doubtsOn } from "./doubt";
 import { afterLine, changeLine, corrected as correctedNote, correctionIn, correctionLine, dayNamed, lineAfterMove, longDay, moveDay, sameWork, withCorrection, withoutCorrection, type Changed } from "./work";
-import { dayOf, localDay, promisedDay, worklistHandlers, type PromiseNote } from "./worklist";
+import { byVerify, datedWork, dayOf, earlyWork, localDay, promisedDay, worklistHandlers, type PromiseNote } from "./worklist";
 import { pendingSenderCount, syncAllMailboxes } from "./mail/sync";
 import type {
   AdminUser,
@@ -1323,7 +1323,7 @@ async function buildCheckin(p: Profile, agentId: string): Promise<CheckinResult>
   const items = checkinItems(await checkinRows([agentId], (error) => {
     logDetail("check-in", error);
     return new RpcError("That did not load. Try again.", 500);
-  }), agentId, new Date());
+  }), agentId, new Date(), agent.timezone);
   // What the VA asked on each ticket that waits, so the check-in can put the question itself in front of the user.
   const waitingIds = items.filter((it) => it.kind === "waiting").map((it) => it.id);
   if (waitingIds.length) {
@@ -2054,15 +2054,17 @@ export const handlers: Record<string, Handler> = {
       const res = await db().from("transcript_lines").select("id", { count: "exact", head: true }).eq("event_id", id);
       lineCounts[id] = res.count ?? 0;
     }
+    const [dated, today] = [await datedWork([agentId]), new Date()];
     const decorate = (e: EventRow): QueueEvent => ({
       ...e,
+      early: earlyWork(e, dated.get(e.id) ?? [], today, agent.timezone),
       review_ms: Number(e.review_ms),
       project_name: projects.find((pr) => pr.id === e.project_id)?.client_name ?? "Archived project",
       fact_count: facts.filter((f) => f.event_id === e.id).length,
       resolved_count: facts.filter((f) => f.event_id === e.id && f.verdict !== "pending").length,
       line_count: lineCounts[e.id] ?? 0,
     });
-    const events = rows.filter((e) => e.status === "ready" || e.status === "in_review").map(decorate);
+    const events = rows.filter((e) => e.status === "ready" || e.status === "in_review").map(decorate).sort(byVerify(agent.timezone));
     const processing = rows.filter((e) => !(e.status === "ready" || e.status === "in_review")).map(decorate);
 
     const openTasks = q(
@@ -2110,17 +2112,17 @@ export const handlers: Record<string, Handler> = {
     const names = await nameMap([...factRows.map((f) => f.verified_by), ...Object.values(event.checks?.by ?? {})]);
     const facts = await withCorrectedFrom(factRows.map((f) => withDecider(f, names, event.agent_id)));
     const tickedBy = Object.fromEntries(Object.entries(event.checks?.by ?? {}).flatMap(([key, id]) => (names[id] ? [[key, names[id].split(" ")[0]]] : [])));
-    // Same order as the queue list: by deadline, then the one that came in first. "4 of 5" must be the row's place in that list.
-    const queue = q(
+    // Same order as the queue list. "4 of 5" must be the row's place in that list.
+    const waiting = q(
       await db()
         .from("events")
-        .select("id")
+        .select("id,due_at,created_at")
         .eq("agent_id", event.agent_id)
-        .in("status", ["ready", "in_review"])
-        .order("due_at", { ascending: true })
-        .order("created_at", { ascending: true })
-        .order("id", { ascending: true }),
-    ) as { id: string }[];
+        .in("status", ["ready", "in_review"]),
+    ) as { id: string; due_at: string | null; created_at: string }[];
+    const { timezone } = q(await db().from("profiles").select("timezone").eq("id", event.agent_id).single()) as { timezone: string };
+    const [dated, now] = [await datedWork([event.agent_id]), new Date()];
+    const queue = waiting.map((e) => ({ ...e, early: earlyWork(e, dated.get(e.id) ?? [], now, timezone) })).sort(byVerify(timezone));
     const index = queue.findIndex((e) => e.id === event.id);
     let audioUrl: string | null = null;
     if (event.audio_path) {
