@@ -108,15 +108,16 @@ const words = (text: string) => new Set((text.replace(/\bopen house\b/gi, "openh
  */
 /** Work that writes to the other side about a home, where its price is quoted: a showing asked for, its papers. */
 const TO_THE_OTHER_SIDE = /\b(?:showings?|tours?|hoa|disclosures?)\b/i;
-/** A home called by a name: "the Ballard condo", "the Elm house". */
-const HOME_CALLED = /\b[Tt]he\s+((?:\p{Lu}[\p{L}'\u2019]+\s+){1,2})(?:condo|house|home|townhouse|townhome|bungalow|duplex|cottage|cabin|ranch|place|property|unit|lot)\b/gu;
-
 /** The address of an office is no home: "at the title office, 400 Main St". */
-const OFFICE = /\b(?:office|company|escrow|bank|attorney|courthouse|city hall|notary)s?,?\s+(?:at\s+|on\s+)?\d{1,6}\s+[^,.;]+/gi;
+const OFFICE = /\b(?:office|company|escrow|bank|attorney|courthouse|city hall|notary|title|lender|branch)s?,?\s+(?:at\s+|on\s+)?\d{1,6}\s+[^,.;]+/gi;
+/** The part of a sentence that says what it is about. An address behind "at", "to" or "because" is a place or a reason. */
+const head = (statement: string) => statement.split(/\b(?:at|to|because|near|from|than|since|after|when|while|so)\b/i)[0];
+/** A search among homes. */
+const SEARCH = /\b(?:shortlist|homes|houses|condos|townhomes|townhouses|listings)\b/i;
 /** A step in the sale of one home. A search among other homes does not rest on it. */
 const STEP = /\b(?:inspections?|pre-?listing|stag(?:ing|er)|photographer|photo\s+shoot|yard\s+sign|lockbox|appraisals?|walk-?through)\b/i;
 
-function shares(request: { title: string; text: string; words: string }, note: ChangeNote, before: string | null, names: string[], homes: Set<string> = new Set()): boolean {
+function shares(request: { title: string; text: string; words: string }, note: ChangeNote, before: string | null, names: string[]): boolean {
   const change = `${note.statement} ${before ?? ""}`;
   const named = amounts(request.text);
   if (amounts(change).some((a) => named.includes(a))) return true;
@@ -124,15 +125,12 @@ function shares(request: { title: string; text: string; words: string }, note: C
   const rests = restsOn(request.title);
   const [here, there] = [addresses(request.words), addresses(`${change} ${note.subject ?? ""}`.replace(OFFICE, " "))];
   const same = here.some((x) => there.some((y) => samePlace(x, y)));
-  // The request names its home and the change names another one: comps for 88 Dahlia Ct and the price of the Ballard condo.
-  // "The house" and "the Dahlia house" are the home of the request.
-  const streets = new Set(here.flatMap((x) => x.street.split(" ")));
-  const called = [...`${change} ${note.subject ?? ""}`.matchAll(HOME_CALLED)].flatMap((m) => m[1].toLowerCase().trim().split(/\s+/));
-  // A name is another home only when it is known as one: a street of an address this client's notes hold. "The Alvarado house" and "the Craftsman house" are the home of the request.
-  const other = called.length > 0 && !called.some((w) => streets.has(w)) && called.some((w) => homes.has(w));
-  if (here.length > 0 && !same && (there.length > 0 || other)) return false;
-  // The request names no home, and the change is a step in the sale of a named one.
-  if (!here.length && there.length > 0 && topic === "home" && STEP.test(change) && !STEP.test(request.title)) return false;
+  // The request names its home and the change is about another one, by its address: comps for 88 Dahlia Ct and the roof of 2417 Newton St.
+  // A home called by a name only, "the Ballard condo", may be the home of the request: it is listed.
+  const about = addresses(`${head(note.statement)} ${note.subject ?? ""}`.replace(OFFICE, " "));
+  if (here.length > 0 && !same && about.length > 0) return false;
+  // A search names no home, and the change is a step in the sale of a named one.
+  if (!here.length && there.length > 0 && topic === "home" && SEARCH.test(request.title) && STEP.test(change) && !STEP.test(request.title)) return false;
   if (rests.has(topic)) return true;
   // A search for homes to buy rests on a list price, and so does what goes to the other side about a home, unless it is the price of a home the request does not name: the one they sell.
   const listed = topic === "list price" || (topic === "home" && MONEY.test(change) && LISTED.test(change));
@@ -250,8 +248,6 @@ export function changedSince(
   const counts = (n: ChangeNote) => n.verdict !== "declined" && n.verdict !== "insufficient";
   const replaced = new Set(notes.filter(counts).map((n) => n.supersedes_id));
   const firstLine = plain(task.description.split("\n")[0]);
-  // The streets this client's notes know.
-  const homes = new Set(notes.flatMap((n) => addresses(`${n.statement} ${n.subject ?? ""}`.replace(OFFICE, " "))).flatMap((x) => x.street.split(" ")));
   const found: (Change & { at: string; fixed: boolean; byUser: boolean })[] = [];
   /**
    * What the chain of a note said when the ticket was opened, for a note that came later: a price that changed twice is
@@ -292,7 +288,7 @@ export function changedSince(
   for (const c of found.filter((c) => !c.before || !saysSame(c.note, c.before)).sort((a, b) => Number(b.fixed) - Number(a.fixed) || newest(a, b))) if (!kept.some((k) => sameChange(k, c))) kept.push(c);
   const request = { title: task.title, text: `${task.title} ${task.description}`, words: `${task.title}. ${withoutCorrection(task.description)}` };
   return kept
-    .filter((c) => shares(request, c.note, c.before, names, homes))
+    .filter((c) => shares(request, c.note, c.before, names))
     .sort(newest)
     .slice(0, MOST)
     .map((c) => ({ statement: c.note.statement, before: c.before, at: c.at, checked: c.note.checked, by_user: c.byUser }));

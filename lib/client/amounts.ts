@@ -100,6 +100,23 @@ export interface Correction {
 /** At the head of a request: "You changed the day from Saturday, January 2 to Sunday, January 3." The second one is the day it has now. */
 const BY_HAND = /^[^\s:]{1,60} changed the day from [^\n]+? to ([^\n]+?)\.(?=\n|$)/;
 
+const EVENT = "(?:showings?|open\\s+houses?|inspections?|appointments?|closings?|tours?|meetings?|shoots?|walk-?throughs?|appraisals?|signings?)";
+const NOT_OF = "(?:(?!(?:for|of|to|before|after|at|about|with)\\b)[\\w'\u2019-]+\\s+){0,2}";
+/** An event that is the thing asked for: "a showing of", "two showings", "move the inspection to", "the showing request". */
+const ASKED = new RegExp(
+  `\\b(?:(?:a|an|another|one|two|three|four|\\d+)\\s+${NOT_OF}${EVENT}|(?:book|schedule|re-?schedule|move|push|change|set\\s+up|arrange|confirm|request|cancel)\\s+(?:(?:the|her|his|their|this|that)\\s+)?${NOT_OF}${EVENT}|${EVENT}\\s+requests?)(?=\\s+(?:of|for|on|at|to|with|from)\\b|[,.]|\\s*$)`,
+  "gi",
+);
+/** Where the sentence in front of a date begins. The point behind "St." ends none. */
+function sentenceStart(prior: string): number {
+  let from = 0;
+  for (const m of prior.matchAll(/(\S*)[.!?]\s+(?=["\u201c]?[A-Z])|\n/g)) if (m[0] === "\n" || !/^(?:st|ave?|rd|dr|ct|ln|pl|blvd|mr|mrs|ms|no|apt|jr|sr|[a-z]|[ap]\.m)$/i.test(m[1] ?? "")) from = m.index + m[0].length;
+  return from;
+}
+
+/** Whether the words in front of a date name an event the work is for, not one that is being asked for: "brochure for the open house on". */
+const forAnEvent = (before: string) => new RegExp(`\\b${EVENT}\\b`, "i").test(before.replace(ASKED, " "));
+
 /** The day of a request, for its instruction: what kind it is, the first day it had and the day it has now. */
 export interface Hand {
   day_kind?: string | null;
@@ -114,12 +131,15 @@ export interface Hand {
 function dayMarks(text: string, corrections: Correction[], today: string, hand: Hand | null | undefined): Mark[] {
   const moves = new Map<string, { day: string; time: string; to: string; now: string; whole?: boolean } | null>();
   for (const c of corrections) {
+    // The request has no day now: no date goes behind a struck one.
+    if (c.day === null) continue;
     const [wasAll, isAll] = [saidDays(c.before ?? "", today) ?? [], saidDays(c.statement, today) ?? []];
     // The date that came is the day the request has now, when that is known. Another date in the newer sentence is no day of this work.
     const is = c.day ? isAll.filter((d) => d.day === c.day) : isAll;
     // Several dates in a sentence tell which one moved only with the day the request has now, and only when that day is new.
     if ((wasAll.length > 1 || isAll.length > 1) && (!c.day || wasAll.some((d) => d.day === c.day))) continue;
-    const was = wasAll.length > 1 ? wasAll.filter((d) => !isAll.some((x) => x.day === d.day)) : wasAll;
+    // With several dates, one the newer sentence still names has not gone, whatever it stands for now.
+    const was = wasAll.length > 1 || isAll.length > 1 ? wasAll.filter((d) => !isAll.some((x) => x.day === d.day)) : wasAll;
     if (was.length !== 1 || is.length !== 1 || (was[0].day === is[0].day && (!was[0].time || was[0].time === is[0].time))) continue;
     const move = { day: was[0].day, time: was[0].time, to: `${is[0].day} ${is[0].time}`, now: c.statement.slice(is[0].start, is[0].end) };
     const other = moves.get(move.day);
@@ -138,7 +158,12 @@ function dayMarks(text: string, corrections: Correction[], today: string, hand: 
     const [d] = here;
     // Another time on that day may be another thing.
     if (here.length !== 1 || (!move.whole && d.time && d.time !== move.time) || (!d.time && move.to.startsWith(move.day))) return [];
-    if (move.whole && hand?.day_kind === "by" && !/\b(?:by|due|until|no later than)\s+(?:on\s+)?$/i.test(text.slice(0, d.start))) return [];
+    const before = text.slice(sentenceStart(text.slice(0, d.start)), d.start);
+    // The deadline of the work itself. Somebody else's ("the lender needs the form by") is not.
+    const deadline = /\b(?:by|due|until|no later than)\s+(?:on\s+)?(?:(?:this|next)\s+)?$/i.test(before) && !/\b(?:needs?|wants?|must|has\s+to|have\s+to|asked|expects?)\b/i.test(before);
+    // The date of an open house or an appointment the work is for stays, whatever moved.
+    if (!deadline && forAnEvent(before)) return [];
+    if (move.whole && (hand?.day_kind === "by" ? !deadline : new Set(days.filter((x) => x.start > text.indexOf("\n")).map((x) => x.day)).size !== 1)) return [];
     return [{ start: d.start, end: d.end, now: move.now }];
   });
 }

@@ -438,8 +438,11 @@ const A_MONTH = "(?:April|May|June)\\s+(?:and|or|as|mostly|through|until|free|of
 const SOMEBODY = `(?!${NO_NAME}\\b|${A_MONTH})\\p{Lu}(?:['\\u2019]\\p{Lu})?\\p{Ll}\\p{L}*(?:-\\p{Lu}\\p{L}+)?(?!['\\u2019\\p{L}-])`;
 /** Who she gives the work to: one or two people, or her assistant. */
 const HELPER = `(?:${SOMEBODY}(?:\\s+(?:(?:de|del|la|van|von|da|dos)\\s+){0,2}${SOMEBODY})?(?:\\s+and\\s+${SOMEBODY})?|(?:her|his|the|their|my)\\s+(?:assistant|VA)(?:\\s+${SOMEBODY})?(?!['\\u2019\\p{L}]))`;
+/** What she has somebody do. "Will have Christmas off" and "will have Zoom access" give no work out. */
+const GIVEN =
+  "(?:add|answer|arrange|ask|book|bring|call|cancel|change|check|clean|collect|compare|compile|complete|confirm|contact|coordinate|copy|create|deliver|design|do|draft|drop|email|file|fill|finalize|find|finish|follow|forward|gather|get|give|handle|install|introduce|line|list|look|mail|make|measure|message|move|negotiate|open|order|organize|pay|pick|post|prepare|present|print|proofread|publish|pull|push|put|reach|register|remind|renew|reply|request|re-?schedule|research|reserve|review|run|scan|schedule|search|send|set|share|show|sign|stage|start|submit|take|tell|text|track|translate|type|update|upload|verify|write)";
 const NO_WORK =
-  `(?!\\s+(?:not|no\\s+longer|never|be|nothing|(?:likely|probably)\\s+(?:not|never)|need|receive|hear|get(?!\\s+${HELPER}\\s+to\\s)|have(?!\\s+${HELPER}\\s+(?!to\\b)\\p{Ll})|(?:to\\s+)?(?:wait|hold\\s+off|stop|skip|miss))\\b)`;
+  `(?!\\s+(?:not|no\\s+longer|never|be|nothing|(?:likely|probably)\\s+(?:not|never)|need|receive|hear|get(?!\\s+${HELPER}\\s+to\\s)|have(?!\\s+${HELPER}\\s+${GIVEN}\\b)|(?:to\\s+)?(?:wait|hold\\s+off|stop|skip|miss))\\b)`;
 
 /**
  * Whether a promise the model filed under somebody else is the User's own. user is her whole name. Only a sentence
@@ -873,9 +876,6 @@ export async function draftDeliverable(input: { title: string; description: stri
   ])) as { draft?: unknown; gaps?: unknown } | null;
   const body = typeof raw?.draft === "string" ? signed(raw.draft, input.agentName).trim().slice(0, 6000) : "";
   if (!body) throw failed("draft", "the model did not return a draft", DRAFT_FAILED);
-  // The line above the instruction is what the User or a later conversation said last. Nobody has to confirm it again.
-  const settled = /^(?:Corrected by [^\n:]{1,60}: |After "[^"\n]{1,140}": |[^\s:]{1,60} changed the day from )/.test(input.description);
-  const again = /\bcorrect(?:ion|ed)\b|\bchanged the day\b/i;
-  const gaps = Array.isArray(raw?.gaps) ? raw.gaps.filter((g): g is string => typeof g === "string" && !!g.trim() && !(settled && again.test(g))).map((g) => cutItems(g, 400)).slice(0, 10) : [];
+  const gaps = Array.isArray(raw?.gaps) ? raw.gaps.filter((g): g is string => typeof g === "string" && !!g.trim()).map((g) => cutItems(g, 400)).slice(0, 10) : [];
   return { body, gaps, sources: [], model: lastModelUsed };
 }

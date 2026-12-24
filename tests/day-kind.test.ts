@@ -13,7 +13,7 @@ test("DATES-8 A: the cases of the decision", () => {
   ]);
   check("2027-01-09", [
     ["Diane will set up a showing of the Wolcott bungalow on Saturday, January 9 at 11 AM.", "for 11 AM"],
-    ["Morgan will tour homes with Marcus on Saturday, January 9 at 10 AM.", "by 10 AM"],
+    ["Morgan will tour homes with Marcus on Saturday, January 9 at 10 AM.", "by"],
   ]);
   check("2026-12-27", [["Morgan will have the two companies ready before Sunday, December 27.", "before"]]);
 });
@@ -120,7 +120,8 @@ test("A1: the hour of an appointment the work comes after is not the hour of the
     ["Diane will ask Connie about the walkthrough on Monday, December 28 at 4 PM.", "by"],
     // A deadline behind it has its own hour.
     ["After the inspection, Diane will send Connie the repair list by 5 PM on Monday, December 28.", "by 5 PM"],
-    ["Diane will tour homes with Connie on Monday, December 28 at 10 AM.", "by 10 AM"],
+    // The hour beside her own work is not shown either: only a deadline has an hour for certain.
+    ["Diane will tour homes with Connie on Monday, December 28 at 10 AM.", "by"],
   ]);
 });
 
@@ -171,24 +172,46 @@ test("N6: a showing or an inspection with a word or two in front is still arrang
   ]);
 });
 
-test("N7 and N8: the hour of her own work stays, the hour of an event the work is about does not show", () => {
+test("N7, N8 and M4: only a deadline has an hour", () => {
   check("2026-12-28", [
-    ["Diane will call Connie about the offer on Monday, December 28 at 3 PM.", "by 3 PM"],
-    ["Diane will call the lender about the rate lock on Monday, December 28 at 10 AM.", "by 10 AM"],
-    ["When she is back, Diane will call Connie at 3 PM on Monday, December 28.", "by 3 PM"],
-    ["After the holidays, Diane will tour homes with Connie on Monday, December 28 at 10 AM.", "by 10 AM"],
-    ["If the lender agrees, Diane will meet Connie on Monday, December 28 at 10 AM.", "by 10 AM"],
-    ["Since Connie is away, Diane will meet the inspector on Monday, December 28 at 9 AM.", "by 9 AM"],
-    ["Diane will present the offer from Owen on Monday, December 28 at 4 PM.", "by 4 PM"],
     ["Diane will send the list by 5 PM on Monday, December 28 after the inspection.", "by 5 PM"],
     ["Diane will send the list after the inspection by Monday, December 28 at 5 PM.", "by 5 PM"],
-    // The hour is the event's.
+    ["When she is back, Diane will send the list by noon Monday, December 28.", "by noon"],
+    // Her own work at an hour, and what somebody else does at one: no sentence tells them apart for certain.
+    ["Diane will call Connie about the offer on Monday, December 28 at 3 PM.", "by"],
+    ["When she is back, Diane will call Connie at 3 PM on Monday, December 28.", "by"],
+    ["Diane will remind Connie that the appraiser will come on Monday, December 28 at 2 PM.", "by"],
+    ["Diane will tell Connie the movers will arrive on Monday, December 28 at 8 AM.", "by"],
+    ["Diane will ask Connie if she will be home on Monday, December 28 at 9 AM.", "by"],
+    ["Diane will text Connie that the stager will be there at 9 AM on Monday, December 28.", "by"],
+    ["Diane will have the house cleaned for the photographer on Monday, December 28 at 9 AM.", "by"],
     ["Diane will remind Connie that the appraisal is on Monday, December 28 at 2 PM.", "by"],
     ["Diane will let Connie know the inspection is on Monday, December 28 at 9 AM.", "by"],
     ["Diane will send Connie the confirmation for the showing on Monday, December 28 at 11 AM.", "by"],
-    ["Diane will send the summary upon the completion of the inspection on Monday, December 28 at 9 AM.", "by"],
-    ["Diane will send the repair list after the inspection, which is due to start on Monday, December 28 at 9 AM.", "by"],
     ["Diane will bring a CMA to the listing appointment on Monday, December 28 at 4 PM.", "by"],
+  ]);
+});
+
+test("M5 and M6: things made for an event are plain work, and before they close is before", () => {
+  check("2026-12-28", [
+    ["Diane will put together the open house packet for Monday, December 28.", "by"],
+    ["Diane will put together a showing schedule for Monday, December 28.", "by"],
+    ["Diane will request HOA meeting minutes on Monday, December 28.", "by"],
+    ["Diane will make a photo shoot checklist for Monday, December 28.", "by"],
+    ["Diane will make sure the showing goes ahead on Monday, December 28 at 2 PM.", "by"],
+    ["Diane will make the open house flyers for Monday, December 28.", "by"],
+    ["Diane will make the meeting agenda for Monday, December 28.", "by"],
+    ["Diane will confirm the inspection repairs on Monday, December 28.", "by"],
+    ["Diane will request the inspection invoice for Monday, December 28.", "by"],
+    ["Diane will confirm the open house hours on Monday, December 28.", "by"],
+    ["Diane will put the walkthrough video online on Monday, December 28.", "by"],
+    ["Diane will clean the house before the showing for the Parkers on Monday, December 28 at 3 PM.", "before"],
+  ]);
+  check("2027-01-15", [
+    ["Diane will send the walk-through checklist before they close on Friday, January 15.", "before"],
+    ["Diane will send the walk-through checklist before we close on Friday, January 15.", "before"],
+    ["Diane will have it cleaned before the open house for brokers on Friday, January 15 at noon.", "before"],
+    ["Diane will send it before close on Friday, January 15.", "by"],
   ]);
 });
 

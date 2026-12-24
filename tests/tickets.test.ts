@@ -357,12 +357,22 @@ test("A2: a change on the home of the request is listed, whatever the change cal
   ] as [string, string, Partial<ChangeNote>][]) assert.equal(listedOn(changed([now, was, over]), title).length, 1, now);
   assert.equal(listedOn(changed(["The Elm house is listed at $455,000.", "The Elm house is listed at $465,000.", home]), "Compare 14 Elm St and 55 Alder Ct side by side").length, 1);
   // Another home, by its address or by its name.
+  // A home called by a name only may be the home of the request: it is listed. Listing is the safe side.
   const ballard = changed(["The Ballard condo is listed at $425,000.", "The Ballard condo is listed at $435,000.", home]);
-  assert.deepEqual(listedOn([...ballard, note({ statement: "They toured 5520 Ballard Ave on Sunday.", section: "properties" })], "Pull comparable sales for 88 Dahlia Court"), []);
+  assert.equal(listedOn([...ballard, note({ statement: "3305 Sunnyside Ave sold for $470,000.", section: "properties" })], "Pull comparable sales for 88 Dahlia Court").length, 1);
+  assert.equal(listedOn([...changed(["The Sunnyside house has 4 bedrooms.", "The Sunnyside house has 3 bedrooms.", home]), note({ statement: "3305 Sunnyside Ave sold for $470,000.", section: "properties" })], title).length, 1);
   // N5: a name nobody knows as another home is the home of the request: the client's name, the area, the style.
   for (const called of ["Alvarado house", "Sunnyside house", "Craftsman house", "Victorian home", "Denver house"]) assert.equal(listedOn(changed([`The ${called} has 4 bedrooms.`, `The ${called} has 3 bedrooms.`, home]), title).length, 1, called);
   assert.equal(listedOn(changed(["The Sunnyside house will list at $565,000.", "The Sunnyside house will list at $559,000."]), "Pull comps for 1650 Xavier St").length, 1);
   assert.equal(listedOn(ballard, "Pull comparable sales for 88 Dahlia Court").length, 1);
+  // M8: an address behind "at", "to" or "because" is a place or a reason, not what the change is about.
+  for (const where of ["First American Title, 400 Main St", "Chicago Title at 400 Main St", "the lender, 400 Main St", "the Wells Fargo branch, 400 Main St"])
+    assert.equal(listedOn(changed([`The closing is on January 20 at ${where}.`, `The closing is on January 15 at ${where}.`, { section: "timeline" }]), "Draft the closing checklist for 1650 Xavier St").length, 1, where);
+  assert.equal(listedOn(changed(["Connie moves out to 22 Oak St on January 30.", "Connie moves out to 22 Oak St on January 15.", { section: "timeline" }]), "Book the photographer for 88 Dahlia Court").length, 1);
+  assert.equal(listedOn(changed(["The house will list at $479,000 because 14 Elm St sold low.", "The house will list at $489,000."]), "Pull comps for 88 Dahlia Court").length, 1);
+  // M7: a request that names no address keeps every change of its own home.
+  const appraisal = changed(["The appraisal of 88 Dahlia Court came in at 2,140 square feet.", "The appraisal of 88 Dahlia Court came in at 1,900 square feet.", home]);
+  for (const t of ["Draft the listing brochure", "Write the listing description for the house", "Pull comps for Connie's house"]) assert.equal(listedOn(appraisal, t).length, 1, t);
   // The address of an office is no home.
   assert.equal(listedOn(changed(["The closing is on January 20 at the title office, 400 Main St.", "The closing is on January 15 at the title office, 400 Main St.", { section: "timeline" }]), "Draft the closing checklist for 1650 Xavier St").length, 1);
   assert.deepEqual(listedOn(changed(["2417 Newton St has a new roof.", "2417 Newton St has an old roof.", home]), title), []);

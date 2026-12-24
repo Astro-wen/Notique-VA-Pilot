@@ -26,7 +26,7 @@ const TO_ARRANGE = new RegExp(
     `|\\b${ARRANGING}\\s+(?:a|an|the|her|his|their|your|[A-Z])` +
     `|^${ARRANGE}\\s+(?!for\\b|on\\b|to\\b|of\\b)` +
     // "request a showing", "confirm the inspection", "make an appointment", "put the open house on the calendar".
-    `|\\b(?:will|to|and|or|then|also|her|him|them)\\s+(?:request|confirm|make|put)\\s+(?:(?!(?:of|on|for|from|after|before|about|that|and|to|with|if|whether)\\b)[^\\s.,;]+\\s+){0,3}(?:showings?|visit|inspection|appointment|walk-?through|open\\s+house|meeting|shoot|appraisal)\\b(?!\\s+(?:reports?|deadline|summary|times?|results?|dates?|window|period|contingency|notes?|feedback|list|requests?)\\b)`,
+    `|\\b(?:will|to|and|or|then|also|her|him|them)\\s+(?:request|confirm|make|put)\\s+(?!(?:together|sure)\\b)(?:(?!(?:of|on|for|from|after|before|about|that|and|to|with|if|whether)\\b)[^\\s.,;]+\\s+){0,3}(?:showings?|visit|inspection|appointment|walk-?through|open\\s+house|meeting|shoot|appraisal)(?=\\s+(?:of|for|on|with|at)\\b|,|\\s*$)`,
   "gu",
 );
 
@@ -43,19 +43,13 @@ const DEADLINE = new RegExp(`\\b(?:by|until|due|no later than|not later than|on 
 const TIME_BEFORE = new RegExp(`\\bbefore\\s+${CLOCK},?\\s+(?:on\\s+)?$`, "i");
 /** Directly in front of the date, or with the thing it is before in between: "before Sunday's meeting, Sunday, December 27", "before the showing on". */
 /** A time of the day itself is no thing the work comes before: "before lunch on Friday" is due on Friday. */
-const SAME_DAY = "(?![^.!?]*\\b(?:lunch|dinner|breakfast|noon|midnight|eod|cob|close(?!\\s+of\\s+escrow)|(?:end|close|start)\\s+of\\s+(?:the\\s+)?(?:business\\s+)?day|end\\s+of\\s+business|business\\s+hours|(?:morning|afternoon|evening)\\s+of)\\b)";
+const SAME_DAY = "(?![^.!?]*\\b(?:lunch|dinner|breakfast|noon|midnight|eod|cob|(?<!\\b(?:they|we|she|he|you|i)\\s)close(?!\\s+of\\s+escrow)|(?:end|close|start)\\s+of\\s+(?:the\\s+)?(?:business\\s+)?day|end\\s+of\\s+business|business\\s+hours|(?:morning|afternoon|evening)\\s+of)\\b)";
 /** A word of the thing it comes before. A second piece of work ends it. */
-const OF_IT = "(?!(?:and|then|will|to|for|by)\\b)[^\\s.!?;,]+";
+const OF_IT = "(?!(?:and|then|will|to)\\b|(?:for|by)\\s+(?:(?:this|next)\\s+)?$)[^\\s.!?;,]+";
 const BEFORE = new RegExp(`\\b(?:before|ahead\\s+of)\\s+(?:${SAME_DAY}(?:${OF_IT}\\s+){0,7}|${SAME_DAY}(?:${OF_IT}\\s+){0,3}${OF_IT},\\s+)$`, "i");
 const ON = new RegExp(`(?:\\b(?:on|for)\\s+${BETWEEN}|\\b${PART})$`, "i");
 /** Papers are ordered and a sign is moved on a day. That is her own work that day, unless a time makes it an appointment. */
 const THING_ON = new RegExp(`\\b(?:documents?|docs|papers?|search|signs?|docusign|alerts?|reports?|lockbox|survey|certificate|packet|utilities)\\b[^.!?]*\\bon\\s+${BETWEEN}$`, "i");
-/** Words behind "will" that hang the date on something else than the work: "after the inspection on", "that the appraisal is on". */
-const HANGS = /\b(?:after|following|once|when|while|since|upon|as soon as|if|whether|because|that|which|who)\b/i;
-/** The date of an event the work is about, for or at: "about the walkthrough on", "for the showing on", "to the listing appointment on". */
-const OF_EVENT = /\b(?:for|about|from|of|to|at|regarding)\s+(?:[^\s.,;]+\s+){0,3}(?:showings?|inspection|walk-?through|appraisal|closing|open\s+house|appointment|meeting|tour|shoot|signing|visit)\b/i;
-/** "The inspection is on", "starts on". */
-const IS_ON = /\b(?:is|are|starts?|begins?|happens?|takes\s+place)\s+(?:(?:set|scheduled|planned|booked)\s+)?(?:for\s+|on\s+)?(?:(?:this|next)\s+)?$/i;
 /** An hour that is a deadline, in front of the date. */
 const DEADLINE_HOUR = /\b(?:by|before|until|no later than)\s+(?:noon|midnight|\d)[^,]*,?\s+(?:on\s+)?(?:(?:this|next)\s+)?$/i;
 /** The hour in front of the date: "by noon Thursday", "before 5 PM on Friday". */
@@ -96,17 +90,12 @@ function kindAt(statement: string, from: number, to: number): DayKind | null {
   return { day_kind: "for", day_time: time };
 }
 
-/** The hour a mention of the day gives, as the sentence writes it: "by noon Thursday", "on Saturday, January 9 at 10 AM". */
+/** The hour of a deadline, as the sentence writes it: "by noon Thursday", "by Thursday, December 24 at 3 PM". */
 function hourAt(statement: string, from: number, to: number): string | null {
   const before = statement.slice(sentenceStart(statement.slice(0, from)), from);
-  const first = HOUR_FIRST.exec(before)?.[1] ?? null;
-  // The hour of a deadline is the hour of the work, whatever else the sentence holds.
-  if (first && DEADLINE_HOUR.test(before)) return first;
-  if (DEADLINE.test(before)) return timeBehind(statement.slice(to));
-  // "Call Connie after the inspection on Monday at 9 AM": the hour is the inspection's. What stands in front of "will" is no part of the work.
-  const work = before.slice(before.toLowerCase().lastIndexOf(" will ") + 1);
-  if (HANGS.test(work) || OF_EVENT.test(work) || IS_ON.test(before)) return null;
-  return first ?? timeBehind(statement.slice(to));
+  // Only the hour of a deadline. The hour beside a tour or a call may be somebody else's, and no sentence tells that for certain.
+  if (DEADLINE_HOUR.test(before)) return HOUR_FIRST.exec(before)?.[1] ?? null;
+  return DEADLINE.test(before) ? timeBehind(statement.slice(to)) : null;
 }
 
 /** Whether the sentence writes this very day out, month and date. A weekday alone does not count. */

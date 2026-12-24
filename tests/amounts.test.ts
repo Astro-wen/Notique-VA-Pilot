@@ -92,20 +92,34 @@ test("D5: the day she corrected is marked in the instruction, with its time", ()
 
 const marked = (parts: ReturnType<typeof amountParts>) => parts.map((p) => (p.now ? `~${p.text}~${p.now}` : p.text)).join("");
 
-test("H3: a newer sentence that names a second date moves the day, when the request has that day now", () => {
-  const mark = (text: string, before: string, statement: string, day?: string) => marked(amountParts(text, null, [{ before, statement, day }], "2026-12-24"));
-  // What Harold met: the reason names the old day again.
-  const harold = ["Harold will have Paolo book the inspection for Tuesday, January 5 at 10 AM.", "Harold will have Paolo move the inspection to Thursday, January 7 at 2 PM because the couple has a doctor's appointment on January 5."] as const;
-  assert.equal(mark("Ask the inspector for Tuesday, January 5 at 10 AM.", ...harold, "2027-01-07"), "Ask the inspector for ~Tuesday, January 5 at 10 AM~Thursday, January 7 at 2 PM.");
-  const morgan = ["Morgan will have Paolo set up a showing for Wednesday, December 30 at 1 PM.", "Morgan will have Paolo move the showing to Saturday, January 2 at 11 AM, because Wednesday, December 30 no longer works."] as const;
-  assert.equal(mark("Ask for a showing on Wednesday, December 30 at 1 PM.", ...morgan, "2027-01-02"), "Ask for a showing on ~Wednesday, December 30 at 1 PM~Saturday, January 2 at 11 AM.");
-  // Without the day of the request, two dates tell nothing for certain.
-  assert.equal(mark("Ask for a showing on Wednesday, December 30 at 1 PM.", ...morgan), "Ask for a showing on Wednesday, December 30 at 1 PM.");
+test("several dates in a sentence move the day only when the old one is gone and the new one is the day of the request", () => {
+  const mark = (text: string, before: string, statement: string, day?: string | null) => marked(amountParts(text, null, [{ before, statement, day }], "2026-12-24"));
   const two = "Diane will send the list on Tuesday, December 29 or on Wednesday, December 30.";
   assert.equal(mark("Send the list by Monday, December 28.", "Diane will send the list by Monday, December 28.", two), "Send the list by Monday, December 28.");
   assert.equal(mark("Send the list by Monday, December 28.", "Diane will send the list by Monday, December 28.", two, "2026-12-30"), "Send the list by ~Monday, December 28~Wednesday, December 30.");
   // Two dates each, and the deadline moved.
   assert.equal(mark("Send the list by December 28 for the tour on January 9.", "Diane will send the list by December 28 for the tour on January 9.", "Diane will send the list by December 30 for the tour on January 9.", "2026-12-30"), "Send the list by ~December 28~December 30 for the tour on January 9.");
+  // What Harold met: the newer sentence still names the old day, in its reason. Nothing is certain, so nothing is struck.
+  const harold = ["Harold will have Paolo book the inspection for Tuesday, January 5 at 10 AM.", "Harold will have Paolo move the inspection to Thursday, January 7 at 2 PM because the couple has a doctor's appointment on January 5."] as const;
+  assert.equal(mark("Ask the inspector for Tuesday, January 5 at 10 AM.", ...harold, "2027-01-07"), "Ask the inspector for Tuesday, January 5 at 10 AM.");
+  // The request has no day now: no date goes behind a struck one.
+  assert.equal(mark("Deliver by Tuesday, December 29.", "Diane will send comps by Tuesday, December 29.", "Diane will send comps after the closing on January 8.", null), "Deliver by Tuesday, December 29.");
+});
+
+test("M1 to M3: the date of an event the work is for is never struck, whatever moved", () => {
+  const same = (text: string, before: string, statement: string, day?: string) => assert.equal(marked(amountParts(text, null, [{ before, statement, day }], "2026-12-24")), text, statement);
+  const brochure = "One page brochure for the open house on Saturday, January 2 at 1 PM.";
+  const was = "Diane will have the brochure printed before the open house on Saturday, January 2 at 1 PM.";
+  same(brochure, was, "Diane will have the brochure printed by Thursday, December 31, for the open house on Saturday, January 2 at 1 PM.", "2026-12-31");
+  same(brochure, was, "Diane will have the brochure printed by Thursday, December 31.", "2026-12-31");
+  same(brochure, was, "Diane will have the brochure printed by Thursday, December 31.");
+  const cma = "Prepare a CMA for the listing appointment with Connie on Tuesday, January 5 at 4 PM.";
+  same(cma, "Diane will bring a CMA to the listing appointment on Tuesday, January 5 at 4 PM.", "Diane will send the CMA by Tuesday, January 5 at 9 AM.", "2027-01-05");
+  same(cma, "Diane will bring a CMA to the listing appointment on Tuesday, January 5 at 4 PM.", "Diane will send the CMA by Monday, January 4.", "2027-01-04");
+  // The thing asked for is struck as before.
+  const move = ["Diane will have Patrick book a showing for Tuesday, December 29 at 10:30 AM.", "Diane will have Patrick book a showing for Wednesday, December 30 at 1 PM.", "2026-12-30"] as const;
+  for (const ask of ["Call the listing agent and book a showing of 905 Glenmoor Ct for", "Draft the showing request to the listing agent for", "Move the pre-listing inspection of 1650 Xavier St to", "Book the photographer for", "Ask for two showings on"])
+    assert.equal(marked(amountParts(`${ask} Tuesday, December 29 at 10:30 AM.`, null, [{ before: move[0], statement: move[1], day: move[2] }], "2026-12-24")), `${ask} ~Tuesday, December 29 at 10:30 AM~Wednesday, December 30 at 1 PM.`, ask);
 });
 
 test("N1 and N3: a date that is only mentioned, or only left out, strikes nothing", () => {
@@ -141,6 +155,16 @@ test("a day moved by hand strikes the first day in the instruction, when that da
   for (const day_kind of ["before", "by"]) assert.equal(mark(brochure, { day_kind, day_first: "2027-01-02", promised: "2026-12-31" }), brochure, day_kind);
   const cma = "You changed the day from Tuesday, January 5 to Monday, January 4.\n\nPrepare a CMA for the listing appointment with Connie on Tuesday, January 5 at 4 PM.";
   assert.equal(mark(cma, { day_kind: "by", day_first: "2027-01-05", promised: "2027-01-04" }), cma);
+  // M2: things ordered or booked for an event are "For" too, and the event keeps its date.
+  const moved = "You changed the day from Saturday, January 2 to Wednesday, December 30.";
+  for (const ask of ["Order 50 flyers for the open house on Saturday, January 2 at 1 PM.", "Design the open house flyers for Saturday, January 2 at 1 PM.", "Book the cleaners for the open house on Saturday, January 2.", "Schedule the social posts for the open house on Saturday, January 2 at 1 PM."])
+    assert.equal(mark(`${moved}\n\n${ask}`, { day_kind: "for", day_first: "2027-01-02", promised: "2026-12-30" }), `${moved}\n\n${ask}`, ask);
+  // M9: the instruction names two days. Which one is the first day is not certain.
+  const later = "You changed the day from Wednesday, January 6 to Thursday, January 7.\n\nAsk for a showing of 14 Elm St on Wednesday, January 6 at 2 PM. Not January 5, Connie works.";
+  assert.equal(mark(later, { day_kind: "for", day_first: "2027-01-05", promised: "2027-01-07" }), later);
+  // M10: somebody else's deadline.
+  const lender = "You changed the day from Tuesday, December 29 to Wednesday, December 30.\n\nThree sales. The lender needs the form by December 29.";
+  assert.equal(mark(lender, { day_kind: "by", day_first: "2026-12-29", promised: "2026-12-30" }), lender);
   // No line of a day moved by hand, no first day, or back on the first day: as it stands.
   assert.equal(mark(showing, { day_kind: "for", day_first: "2027-01-02", promised: "2027-01-03" }), showing);
   assert.equal(mark(`${once}\n\n${showing}`, { day_kind: "for", day_first: null, promised: "2027-01-03" }), `${once}\n\n${showing}`);
