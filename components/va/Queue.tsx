@@ -302,9 +302,12 @@ function useAdded(nav: VaNav, reload: () => Promise<void>) {
   const toast = useToast();
   return {
     onFilesAdded: (_pid: string, n: number) => toast(n === 1 ? "File added. It is under Projects, Documents." : `${n} files added. They are under Projects, Documents.`),
-    onCreated: () => {
+    onCreated: (e: EventRow) => {
       void reload();
       nav.refreshCounts();
+      // Where the new conversation lands can be far down the page, so the answer comes to the VA.
+      if (e.status === "failed") toast(e.error ? `Could not be prepared. ${e.error}` : "Could not be prepared.", { tone: "error" });
+      else toast("Added. It will show in the queue when it is ready.");
     },
   };
 }

@@ -367,7 +367,7 @@ export function Verify({ nav, eventId }: { nav: VaNav; eventId: string }) {
     if (next) {
       setFocusId(next.id);
       // Scroll only for keyboard work. With a mouse, moving the page would put a different button under the pointer.
-      if (lastInput.current === "key") document.getElementById(`fact-${next.id}`)?.scrollIntoView({ block: "nearest", behavior: "smooth" });
+      if (lastInput.current === "key") document.getElementById(`fact-${next.id}`)?.scrollIntoView({ block: "nearest", behavior: calm() ? "auto" : "smooth" });
     }
   }
 
@@ -457,7 +457,7 @@ export function Verify({ nav, eventId }: { nav: VaNav; eventId: string }) {
   function jump(lineId: string, startMs: number | null) {
     jumpedAt.current = Date.now();
     setHot(lineId);
-    document.getElementById(`line-${lineId}`)?.scrollIntoView({ block: "center", behavior: "smooth" });
+    document.getElementById(`line-${lineId}`)?.scrollIntoView({ block: "center", behavior: calm() ? "auto" : "smooth" });
     if (startMs !== null && audioRef.current) {
       audioRef.current.currentTime = startMs / 1000;
     }
@@ -736,7 +736,7 @@ export function Verify({ nav, eventId }: { nav: VaNav; eventId: string }) {
         e.preventDefault();
         const next = facts[Math.min(facts.length - 1, Math.max(0, index + (key === "j" ? 1 : -1)))];
         setFocusId(next.id);
-        document.getElementById(`fact-${next.id}`)?.scrollIntoView({ block: "nearest", behavior: "smooth" });
+        document.getElementById(`fact-${next.id}`)?.scrollIntoView({ block: "nearest", behavior: calm() ? "auto" : "smooth" });
         return;
       }
       if (readOnly || !current || editId) return;
