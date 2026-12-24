@@ -361,7 +361,9 @@ export function vaHelp(me: MeResult | null, user: string | null, view: string): 
   const who = first(user);
   const all = users.length > 4 ? `${users.length} Users` : listed(users.map((u) => first(u.name)));
   const one = users.length === 1;
+  const admin = me?.profile.role === "admin";
   return [
+    ...(admin ? [{ id: "today", on: '[data-tour="today"] button, [data-tour="today-clear"]', title: "Everyone's work for today", body: "A VA sees only the Users they assist." }] : []),
     { id: "today", on: '[data-tour="today"] button', title: `You assist ${all}`, body: one ? "This is your work for today. Start at the top." : "This is your work for all of them today. Start at the top." },
     { id: "today", on: '[data-tour="today-clear"]', title: `You assist ${all}`, body: "Your work for the day shows up here." },
     { id: "note", on: '[data-tour="fact"][data-pending-fact]', title: "Is this what was said?", body: `Check each note against the conversation. If you cannot tell, ask ${who}.` },
@@ -372,7 +374,7 @@ export function vaHelp(me: MeResult | null, user: string | null, view: string): 
   ];
 }
 
-export const ADMIN_HELP: CoachStep[] = [{ id: "add", on: '[data-tour="admin-add"]', title: "Add the people first", body: "Then tick who serves whom, further down. Notique does not email anyone: send each person their sign-in details yourself." }];
+export const ADMIN_HELP: CoachStep[] = [{ id: "add", on: '[data-tour="admin-add"]', title: "Add the people first", body: "Then tick who serves whom below. Notique does not email them, so send the sign-in details yourself." }];
 
 /** The mounts still in Today, Queue, Verify, Ticket and the User's project page. They show nothing: `vaHelp` covers those screens from the console. */
 export const TOURS: Record<"vaHome" | "vaVerify" | "vaTicket" | "agentProject", CoachStep[]> = { vaHome: [], vaVerify: [], vaTicket: [], agentProject: [] };
