@@ -24,8 +24,35 @@ function safeZone(timeZone: string): string {
   }
 }
 
+/** The day of the month of the nth weekday of a month. nth -1 is the last one. Sunday is 0. */
+function nthWeekday(year: number, month: number, weekday: number, nth: number): number {
+  if (nth < 0) {
+    const last = new Date(Date.UTC(year, month, 0));
+    return last.getUTCDate() - ((last.getUTCDay() - weekday + 7) % 7);
+  }
+  const first = new Date(Date.UTC(year, month - 1, 1)).getUTCDay();
+  return 1 + ((weekday - first + 7) % 7) + (nth - 1) * 7;
+}
+
 /**
- * Default SLA: 9:00 AM on the next business day in the agent's time zone.
+ * The US holidays on which nobody works: New Year's Day, Memorial Day, Juneteenth, July 4, Labor Day, Thanksgiving
+ * and Christmas Day. One that falls on a weekend is taken on the nearest weekday, as offices do.
+ * The day is given as a UTC date whose parts are the calendar day.
+ */
+export function isHoliday(day: Date): boolean {
+  const [year, month, date, weekday] = [day.getUTCFullYear(), day.getUTCMonth() + 1, day.getUTCDate(), day.getUTCDay()];
+  if (month === 5 && date === nthWeekday(year, 5, 1, -1)) return true;
+  if (month === 9 && date === nthWeekday(year, 9, 1, 1)) return true;
+  if (month === 11 && date === nthWeekday(year, 11, 4, 4)) return true;
+  const fixed = (at: Date) => ["1-1", "6-19", "7-4", "12-25"].includes(`${at.getUTCMonth() + 1}-${at.getUTCDate()}`);
+  if (fixed(day)) return true;
+  if (weekday === 1) return fixed(new Date(Date.UTC(year, month - 1, date - 1)));
+  if (weekday === 5) return fixed(new Date(Date.UTC(year, month - 1, date + 1)));
+  return false;
+}
+
+/**
+ * Default SLA: 9:00 AM on the next business day in the agent's time zone. Weekends and holidays are skipped.
  */
 export function nextBusinessDayNine(from: Date, tz: string): Date {
   const timeZone = safeZone(tz);
@@ -34,7 +61,7 @@ export function nextBusinessDayNine(from: Date, tz: string): Date {
   const target = new Date(Date.UTC(local.getUTCFullYear(), local.getUTCMonth(), local.getUTCDate(), 9, 0, 0));
   do {
     target.setUTCDate(target.getUTCDate() + 1);
-  } while (target.getUTCDay() === 0 || target.getUTCDay() === 6);
+  } while (target.getUTCDay() === 0 || target.getUTCDay() === 6 || isHoliday(target));
   const guess = new Date(target.getTime() - offset * 60000);
   const offsetAtTarget = tzOffsetMinutes(guess, timeZone);
   return new Date(target.getTime() - offsetAtTarget * 60000);
