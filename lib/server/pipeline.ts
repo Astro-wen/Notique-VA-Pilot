@@ -352,22 +352,25 @@ Rules:
 
 /** How far ahead a day in a conversation can be. */
 const DAYS_AHEAD = 366;
+/** How far ahead a day can be that the model wrote with the year that is ending. */
+const NEXT_YEAR_AHEAD = 120;
 
 /**
  * The day the model gave for a note, when it can be true: from the day of the conversation (both as YYYY-MM-DD) up to
- * a year ahead. A day before the conversation is next year's: January 2, said on December 24. Null means nobody named
- * one, and then a person is asked. The note's own words are never read for a day.
+ * a year ahead. A day before the conversation is next year's only when that is near: January 2, said on December 24.
+ * Yesterday is not next year's: a day that has just passed gets no day. Null means a person is asked. The note's own
+ * words are never read for a day.
  */
 export function dayFor(given: unknown, said: string): string | null {
   const m = typeof given === "string" ? /^(\d{4})-(\d{2})-(\d{2})$/.exec(given) : null;
   if (!m) return null;
   const from = Date.parse(`${said}T00:00:00Z`);
-  for (const year of [Number(m[1]), Number(m[1]) + 1]) {
+  for (const [later, year] of [Number(m[1]), Number(m[1]) + 1].entries()) {
     const day = `${String(year).padStart(4, "0")}-${m[2]}-${m[3]}`;
     const at = Date.parse(`${day}T00:00:00Z`);
     // February 30 is no day, and neither is February 29 in most years.
     if (!Number.isFinite(at) || new Date(at).toISOString().slice(0, 10) !== day) continue;
-    if (at >= from) return at - from <= DAYS_AHEAD * 86400000 ? day : null;
+    if (at >= from) return at - from <= (later ? NEXT_YEAR_AHEAD : DAYS_AHEAD) * 86400000 ? day : null;
   }
   return null;
 }

@@ -369,10 +369,28 @@ async function changesFor(task: Task): Promise<ChangedSince[]> {
 /** The notes with what each of them said before its User corrected it, while the User's own wording is what it says now. */
 async function withCorrectedFrom<T extends Fact>(facts: T[]): Promise<T[]> {
   const corrections = await userCorrections(facts.map((f) => f.id));
+  const rewritten = corrections.size ? await summaryEdits(Array.from(new Set(facts.filter((f) => corrections.has(f.id)).map((f) => f.event_id)))) : new Map<string, string>();
   return facts.map((f) => {
     const c = corrections.get(f.id);
-    return c?.was && c.statement === f.statement ? { ...f, corrected_from: c.was.statement, ...("follow_up_date" in c.was ? { corrected_from_day: c.was.follow_up_date } : {}) } : f;
+    if (!c?.was || c.statement !== f.statement) return f;
+    const edited = rewritten.get(f.event_id);
+    return {
+      ...f,
+      corrected_from: c.was.statement,
+      ...("follow_up_date" in c.was ? { corrected_from_day: c.was.follow_up_date } : {}),
+      ...(edited && Date.parse(edited) > Date.parse(c.at) ? { summary_newer: true } : {}),
+    };
   });
+}
+
+/** When the assistant last rewrote the summary of each of these conversations by hand. Conversations nobody rewrote are left out. */
+async function summaryEdits(eventIds: string[]): Promise<Map<string, string>> {
+  const found = new Map<string, string>();
+  for (let i = 0; i < eventIds.length; i += 100) {
+    const rows = q(await db().from("audit_log").select("object_id,at").eq("action", "event.summary").in("object_id", eventIds.slice(i, i + 100)).order("at", { ascending: false }).limit(1000)) as { object_id: string; at: string }[];
+    for (const r of rows) if (!found.has(r.object_id)) found.set(r.object_id, r.at);
+  }
+  return found;
 }
 
 /**
@@ -2287,6 +2305,8 @@ export const handlers: Record<string, Handler> = {
     // The condition is part of the write, so an edit that arrives after a submit cannot change what was published.
     const saved = wrote(await db().from("events").update(patch).eq("id", event.id).eq("status", event.status).select("id")) as any[];
     if (saved.length === 0 && Object.keys(patch).some((k) => k !== "review_ms")) throw new RpcError(CONVERSATION_CHANGED, 409);
+    // The line "Written before your correction." goes once the assistant has rewritten the summary after it.
+    if ("summary" in patch && patch.summary !== event.summary) await audit(p, "event.summary", "event", event.id);
     return { ok: true };
   },
 

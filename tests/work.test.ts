@@ -43,7 +43,11 @@ test("the day the model gives is kept only when it can be true", () => {
   // "Saturday, January 2" with the year that is about to end.
   assert.equal(dayFor("2026-01-02", said), "2027-01-02");
   assert.equal(dayFor("2025-01-02", said), null);
-  assert.equal(dayFor("2027-02-28", "2027-03-01"), "2028-02-28");
+  // A day that has just passed is not next year's. Nobody is shown a promise 364 days ahead.
+  assert.equal(dayFor("2027-02-28", "2027-03-01"), null);
+  assert.equal(dayFor("2026-12-23", said), null);
+  assert.equal(dayFor("2026-05-01", said), null);
+  assert.equal(dayFor("2026-03-15", said), "2027-03-15");
   for (const day of ["2026-02-31", "soon", "", null, undefined, 7, "2027-02-29"]) assert.equal(dayFor(day, said), null);
 });
 

@@ -213,6 +213,8 @@ export interface Fact {
   corrected_from?: string;
   /** The day it had then, YYYY-MM-DD or null. */
   corrected_from_day?: string | null;
+  /** The assistant rewrote the conversation's summary after this correction, so the summary is not older than it. */
+  summary_newer?: boolean;
   /** Client page, promises and requests only: when its ticket was delivered. Null while it is not. */
   work_delivered_at?: string | null;
 }

@@ -442,7 +442,7 @@ export function Verify({ nav, eventId }: { nav: VaNav; eventId: string }) {
   const byUser = (f: Fact) => !!event && isCorrectedBy(f, event.agent_id);
   const summary = event?.summary ?? "";
   // The summary stands as it was written. Only the VA changes its words.
-  const olderThanCorrection = !!summary && !ownSummary && facts.some((f) => !!f.corrected_from && f.verdict !== "declined");
+  const olderThanCorrection = !!summary && !ownSummary && facts.some((f) => !!f.corrected_from && !f.summary_newer && f.verdict !== "declined");
 
   /* The transcript follows the note in hand: its lines are marked there and brought into view,
      so the note and what was said can be read side by side without a click. */
