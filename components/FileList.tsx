@@ -47,9 +47,9 @@ export function FileItem({ file, canDelete, onDeleted, tz, plain, onUsed }: { fi
   }
   function remove() {
     setBack(true);
-    hold(key, null, async () => {
+    hold(key, null, async (how) => {
       try {
-        await rpc("deleteFile", { file_id: file.id });
+        await rpc("deleteFile", { file_id: file.id }, how);
       } catch (err) {
         // The row may be on no screen by now, so this is said where it is always seen.
         toast(`"${name}" was not removed. ${(err as Error).message}`, { tone: "error" });
