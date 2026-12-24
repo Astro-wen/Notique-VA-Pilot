@@ -82,8 +82,30 @@ function WorkRow({ item, who, onOpen }: { item: WorkItem; who: string | null; on
       </span>
       <span className="flex shrink-0 flex-wrap items-baseline gap-x-2 sm:block sm:text-right">
         <span className={cx("block text-[13px] font-medium tabular-nums", item.tone === "late" && !missed ? "text-bad" : item.tone === "today" || missed ? "text-ink" : "text-ink-2")}>{item.reason}</span>
+        {item.new_message ? <span className="block text-xs font-medium text-warn">New message</span> : null}
         {item.maybe_dropped ? <span className="block text-xs text-warn">{MAYBE_DROPPED}</span> : null}
         {item.when ? <span className={cx("block text-xs tabular-nums", missed ? "font-medium text-warn" : "text-ink-3")}>{item.when}</span> : null}
+      </span>
+    </button>
+  );
+}
+
+/** What a User wrote on a ticket: her words are the row, and the ticket stands under them. */
+function MessageRow({ item, who, onOpen }: { item: WorkItem; who: string; onOpen: (item: WorkItem) => void }) {
+  const several = (item.new_message?.count ?? 1) > 1;
+  return (
+    <button type="button" onClick={() => onOpen(item)} className="btn flex w-full flex-col gap-x-4 gap-y-1 px-4 py-3 text-left !-outline-offset-2 hover:bg-[#fafafa] sm:flex-row sm:items-baseline">
+      <span className="hidden w-20 shrink-0 truncate text-[13px] text-ink-2 sm:block">{who}</span>
+      <span className="min-w-0 flex-1">
+        <span className="block text-sm font-medium text-ink [overflow-wrap:anywhere]">{item.new_message?.text}</span>
+        <span className="block text-[13px] text-ink-3">
+          <span className="sm:hidden">{who}, </span>
+          {item.title}
+        </span>
+      </span>
+      <span className="flex shrink-0 flex-wrap items-baseline gap-x-2 sm:block sm:text-right">
+        {several ? <span className="block text-[13px] font-medium tabular-nums text-ink">{item.reason}</span> : null}
+        <span className={cx("block tabular-nums", several ? "text-xs text-ink-3" : "text-[13px] font-medium text-ink")}>{item.when}</span>
       </span>
     </button>
   );
@@ -161,7 +183,7 @@ export function Today({ viewerId, users, onOpen, onList }: { viewerId: string; u
   const left = (g: Shown[number]) => g.rows.filter((r) => !r.gone).length;
   const leaving = (shown ?? []).some((g) => g.rows.some((r) => r.gone));
   const allDone = shown !== null && shown.every((g) => left(g) === 0);
-  const nothingDue = shown !== null && !allDone && shown.every((g) => !["tickets", "conversations", "failed", "checkins"].includes(g.key) || left(g) === 0);
+  const nothingDue = shown !== null && !allDone && shown.every((g) => !["messages", "tickets", "conversations", "failed", "checkins"].includes(g.key) || left(g) === 0);
 
   return (
     <div className="mx-auto max-w-6xl">
@@ -183,7 +205,7 @@ export function Today({ viewerId, users, onOpen, onList }: { viewerId: string; u
                 <Card data-tour={g === shown?.find((x) => left(x) > 0) ? "today" : undefined} className="mt-2 divide-y divide-line overflow-hidden">
                   {rows.map((r) => (
                     <Fold key={r.item.key} open={!r.gone} enter={r.fresh} onGone={() => drop(g.key, r.item.key)}>
-                      <WorkRow item={g.key === "failed" && r.item.when ? { ...r.item, reason: r.item.when, when: null } : r.item} who={label(r.item)} onOpen={openRow} />
+                      {g.key === "messages" ? <MessageRow item={r.item} who={short(r.item.user_name)} onOpen={openRow} /> : <WorkRow item={g.key === "failed" && r.item.when ? { ...r.item, reason: r.item.when, when: null } : r.item} who={label(r.item)} onOpen={openRow} />}
                     </Fold>
                   ))}
                   {held > 0 ? (
