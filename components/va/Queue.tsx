@@ -231,7 +231,7 @@ function ToVerify({ rows: unsorted, nav, tz, preparing }: { rows: QueueEvent[]; 
           </div>
           <div className="hidden text-ink-2 tabular-nums md:block">{e.fact_count === 0 ? "None" : started ? `${e.resolved_count} of ${e.fact_count} decided` : e.fact_count}</div>
           <div className="col-start-2 row-span-2 row-start-1 text-right md:col-start-auto md:row-span-1 md:row-start-auto">
-            <Button size="sm" variant={e.id === first ? "primary" : "outline"} onClick={() => nav.go("event", { id: e.id })}>
+            <Button size="sm" variant={e.id === first ? "primary" : "outline"} className={e.id === first ? "border border-transparent" : undefined} onClick={() => nav.go("event", { id: e.id })}>
               {started ? "Continue" : "Verify"}
             </Button>
           </div>

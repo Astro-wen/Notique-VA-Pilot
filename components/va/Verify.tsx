@@ -53,6 +53,9 @@ const plural = (n: number, one: string, many = `${one}s`) => `${n} ${n === 1 ? o
 /** How long Undo for the bulk approval stays on offer. */
 const BULK_UNDO_MS = 8000;
 
+/* A button that is dark on the note in hand and outlined elsewhere keeps one width: the dark one gets the border the outlined one has. */
+const DARK_BOX = "border border-transparent";
+
 const calm = () => typeof window !== "undefined" && window.matchMedia("(prefers-reduced-motion: reduce)").matches;
 
 interface Draft {
@@ -1303,12 +1306,12 @@ export function Verify({ nav, eventId }: { nav: VaNav; eventId: string }) {
                                   <div className="mt-3 flex flex-wrap gap-2">
                                     {/* One dark button in the list: the next step on the note in hand. */}
                                     {unsure ? (
-                                      <Button size="sm" variant={focused ? "primary" : "outline"} icon={<Pencil className="h-3.5 w-3.5" />} onClick={() => startEdit(f)} title="The AI was not sure about this one. Read the quote and fix the wording.">
+                                      <Button size="sm" variant={focused ? "primary" : "outline"} className={focused ? DARK_BOX : undefined} icon={<Pencil className="h-3.5 w-3.5" />} onClick={() => startEdit(f)} title="The AI was not sure about this one. Read the quote and fix the wording.">
                                         Edit and approve {focused ? <Key>E</Key> : null}
                                       </Button>
                                     ) : (
                                       <>
-                                        <Button size="sm" variant={focused ? "primary" : "outline"} icon={<Check className="h-3.5 w-3.5" />} onClick={() => decide(f, "approved")}>
+                                        <Button size="sm" variant={focused ? "primary" : "outline"} className={focused ? DARK_BOX : undefined} icon={<Check className="h-3.5 w-3.5" />} onClick={() => decide(f, "approved")}>
                                           Approve {focused ? <Key>A</Key> : null}
                                         </Button>
                                         <Button size="sm" icon={<Pencil className="h-3.5 w-3.5" />} onClick={() => startEdit(f)}>

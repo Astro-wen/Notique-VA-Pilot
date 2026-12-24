@@ -149,7 +149,8 @@ export function MailCard({ mail, nav, week }: { mail: MailState; nav: VaNav; wee
     if (!refocus.current) return;
     refocus.current = false;
     const at = document.activeElement;
-    if (!at || at === document.body) actions.current?.querySelector("button")?.focus();
+    // Check now cannot take the focus while the first check runs.
+    if (!at || at === document.body) actions.current?.querySelector<HTMLButtonElement>("button:not(:disabled)")?.focus();
   }, [connected]);
 
   if (!status || !status.available) return null;
@@ -295,6 +296,8 @@ export function MailSenders({ mail, nav, projects }: { mail: MailState; nav: VaN
       </SectionTitle>
       <ul ref={list} className="divide-y divide-line">
         {rows.map(({ row: s, leaving, entering }) => {
+          // One dark button: the sender on top. When that row leaves, the next one takes it. Both kinds have one width, so the column stays straight.
+          const next = senders[0]?.email === s.email;
           const problem = mail.problem?.key === `add:${s.email}` ? mail.problem.message : unpicked === s.email && !chosen(s) ? "Choose a client first." : null;
           return (
             <Fold as="li" key={s.email} open={!leaving} enter={entering} onGone={() => gone(s.email)}>
@@ -323,7 +326,7 @@ export function MailSenders({ mail, nav, projects }: { mail: MailState; nav: VaN
                 </Select>
                 {/* The two answers stay side by side at every width. */}
                 <div className="flex items-center gap-3">
-                  <Button size="sm" variant="primary" busy={!!working[s.email]} onClick={() => void add(s)}>
+                  <Button size="sm" variant={next ? "primary" : "outline"} className={next ? "border border-transparent" : undefined} busy={!!working[s.email]} onClick={() => void add(s)}>
                     Add to client
                   </Button>
                   <Button size="sm" variant="ghost" disabled={!!working[s.email]} onClick={() => dismiss(s)}>

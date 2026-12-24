@@ -34,7 +34,8 @@ function Bar({ label, value, total }: { label: string; value: number; total: num
   );
 }
 
-const span = (m: number | null) => (m === null ? null : minutes(m * 60000));
+/** A time in minutes. Less than half a minute is not "0 min": that reads as a fault. */
+const span = (m: number | null) => (m === null ? null : m < 0.5 ? "Under 1 min" : minutes(m * 60000));
 
 export function Qc({ nav }: { nav: VaNav }) {
   const [range, setRange] = useState<Range>("week");
@@ -71,7 +72,7 @@ export function Qc({ nav }: { nav: VaNav }) {
           <div className="mt-4 grid grid-cols-2 gap-3 lg:grid-cols-3">
             <Stat label="Conversations verified" value={data.eventsVerified} />
             <Stat label="Average time to verify one" value={span(data.avgReviewMinutes)} />
-            <Stat label="Time worked" value={span(data.totalMinutes)} />
+            <Stat label="Time worked" value={data.totalMinutes === 0 && !data.eventsVerified && !data.tasksDelivered ? null : span(data.totalMinutes)} />
             <Stat label="Tickets delivered" value={data.tasksDelivered} />
             <Stat label="Delivered on time" value={data.onTimeRate === null ? null : `${data.onTimeRate}%`} />
             <Stat label="Average time on a ticket" value={span(data.avgTaskMinutes)} />
