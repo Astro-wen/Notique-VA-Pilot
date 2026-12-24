@@ -346,7 +346,7 @@ export function TaskCard({ taskId, row, vaName, tz, preview, startEditing, onClo
       {task && status ? (
         // The thread keeps one place in here whatever the state, so words being typed survive a change of state. Only its order moves.
         // While the rest loads the sheet already has about the height it will need.
-        <div className={cx("flex flex-col gap-5", !data && !error && !suggested && "min-h-[50vh] sm:min-h-64")}>
+        <div className={cx("flex flex-col gap-5", !data && !error && !suggested && (delivered ? "min-h-[60vh]" : "min-h-68"))}>
           <div>
             <div className="flex flex-wrap items-center gap-x-2 gap-y-1">
               {suggested ? null : <Badge tone={status.tone}>{status.label}</Badge>}
