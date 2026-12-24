@@ -587,8 +587,28 @@ async function withdraw(who: string, notes: { id: string; tag: string | null }[]
   const d = wrote(await db().from("tasks").update({ status: "dismissed" }).in("origin_fact_id", ids).eq("status", "suggested").select("id")) as { id: string }[];
   const c = wrote(await db().from("tasks").update({ status: "cancelled" }).in("origin_fact_id", ids).eq("status", "received").eq("requested_via", "auto").is("eta", null).select("id,origin_fact_id")) as { id: string; origin_fact_id: string }[];
   for (const t of c) await systemMessage(t.id, `${who} cancelled this. It was not ${notes.find((f) => f.id === t.origin_fact_id)?.tag === "Request" ? "asked for" : "promised"}.`);
+  // So that it can come back when one of these notes stands again. See bringBack.
+  for (const t of [...d, ...c]) await audit(null, WITHDRAWN, "task", t.id);
   return { dismissed: d.map((x) => x.id), cancelled: c.map((x) => x.id) };
 }
+
+const WITHDRAWN = "task.withdraw";
+
+/** A note stands again: the work that was withdrawn when it fell is there again. What a person called off since stays so. */
+async function bringBack(projectId: string, noteId: string, said: string): Promise<void> {
+  if ((await ticketsOf(projectId, [noteId])).length) return;
+  const closed = q(await db().from("tasks").select("*").eq("project_id", projectId).in("status", ["cancelled", "dismissed"])) as Task[];
+  const mine = (await heldBy(closed)).filter((h) => h.notes.has(noteId)).map((h) => h.task);
+  const rows = await logOf([WITHDRAWN, "task.cancel", "task.dismiss"], mine.map((t) => t.id));
+  for (const t of mine) {
+    if (rows.findLast((r) => r.object_id === t.id)?.action !== WITHDRAWN) continue;
+    const back = wrote(await db().from("tasks").update({ status: t.status === "cancelled" ? "received" : "suggested" }).eq("id", t.id).eq("status", t.status).select("id")) as { id: string }[];
+    if (back.length && t.status === "cancelled") await systemMessage(t.id, said);
+  }
+}
+
+/** What a thread says when a conversation is open again, and with it the ticket. */
+const openAgain = (p: Profile, title: string) => `${p.name.split(" ")[0]} is checking "${title}" again. This is open again.`;
 
 async function systemMessage(taskId: string, body: string) {
   await db().from("task_messages").insert({ task_id: taskId, sender_role: "system", channel: "in_app", body });
@@ -619,7 +639,7 @@ async function openItemsFor(event: any): Promise<NonNullable<EventDetail["openIt
       .select("id,section,statement,event_id,resolved_at")
       .in("event_id", submitted.map((e) => e.id))
       .in("section", ["questions", "risks", "next_steps"])
-      .in("verdict", ["approved", "edited", "pending"])
+      .in("verdict", ["approved", "edited", "pending", "insufficient"])
       .order("created_at", { ascending: false })
       .limit(120),
   ) as { id: string; section: Section; statement: string; event_id: string; resolved_at: string | null }[];
@@ -708,7 +728,8 @@ async function runExtraction(eventId: string) {
         .select("id,section,statement,supersedes_id")
         .eq("project_id", project.id)
         .in("event_id", earlier.map((e) => e.id))
-        .in("verdict", ["approved", "edited", "pending"])
+        // One that waits for the User's answer stands too, and a newer conversation can replace it.
+        .in("verdict", ["approved", "edited", "pending", "insufficient"])
         .is("resolved_at", null)
         .order("created_at", { ascending: false })
         .limit(1000),
@@ -872,15 +893,15 @@ async function followPromises(event: { id: string; title: string; project_id: st
 }
 
 /**
- * The earlier notes that these replace. A note the VA threw out does not stand between two others: what replaces it
- * replaces the one before it.
+ * The earlier notes that these replace. A note the VA threw out does not stand between two others, and neither does one
+ * that still waits for the User's answer: what replaces it replaces the one before it.
  */
 async function earlierNotes(notes: { id?: string; supersedes_id: string | null }[]): Promise<string[]> {
   const found = new Set<string>();
   for (let next = notes; next.length; ) {
     const ids = next.map((n) => n.supersedes_id).filter((id): id is string => !!id && !found.has(id));
     ids.forEach((id) => found.add(id));
-    next = ids.length ? (q(await db().from("facts").select("id,supersedes_id").in("id", ids).eq("verdict", "declined")) as typeof notes) : [];
+    next = ids.length ? (q(await db().from("facts").select("id,supersedes_id").in("id", ids).in("verdict", ["declined", "insufficient"])) as typeof notes) : [];
   }
   return [...found];
 }
@@ -2720,6 +2741,8 @@ export const handlers: Record<string, Handler> = {
     const fell = row.verdict === "declined";
     const turned = fell !== (fact.verdict === "declined");
     const settles = turned ? await untickReplaced(p, event, fact, fell) : ((event.settles ?? []) as string[]);
+    // Not when a later conversation has closed it, or the VA took its work off.
+    if (turned && !fell && !row.resolved_at && row.suggested_task) await bringBack(event.project_id, fact.id, openAgain(p, event.title));
     if (turned || verdict === "pending" || (byHand !== undefined && byHand !== held)) {
       const on = await settleNotes(event.project_id, [fact.id], fell ? { said: standsAsItWas(p, event.title) } : {});
       Object.assign(row, await dayShown(row));
@@ -2965,7 +2988,7 @@ export const handlers: Record<string, Handler> = {
     }
     if (record?.cancelled?.length) {
       const again = wrote(await db().from("tasks").update({ status: "received" }).in("id", record.cancelled).eq("status", "cancelled").select("id")) as { id: string }[];
-      for (const t of again) await systemMessage(t.id, `${p.name.split(" ")[0]} is checking "${event.title}" again. This is open again.`);
+      for (const t of again) await systemMessage(t.id, openAgain(p, event.title));
     }
     wrote(await db().from("tasks").delete().eq("origin_event_id", event.id).eq("status", "suggested").select("id"));
     const notes = q(await db().from("facts").select("id").eq("event_id", event.id)) as { id: string }[];
@@ -3327,6 +3350,7 @@ export const handlers: Record<string, Handler> = {
     if (task.status !== "suggested") throw new RpcError("This suggestion was already sent.");
     const gone = wrote(await db().from("tasks").update({ status: "dismissed" }).eq("id", task.id).eq("status", "suggested").select("id")) as any[];
     if (gone.length === 0) throw new RpcError(`This was already sent to ${await assistantOf(task, "your assistant")}.`, 409);
+    await audit(p, "task.dismiss", "task", task.id);
     return { ok: true };
   },
 
