@@ -95,34 +95,41 @@ export interface Correction {
   statement: string;
   /** The day the request has now, YYYY-MM-DD. It tells which date is the new one when the newer sentence names several that are new. */
   day?: string | null;
-  /** The day was moved by hand, so the time went with the old day. */
-  whole?: boolean;
 }
 
-/** At the head of a request: "You changed the day from Saturday, January 2 to Sunday, January 3." */
-const BY_HAND = /^[^\s:]{1,60} changed the day from ([^\n]+?) to ([^\n]+?)\.(?=\n|$)/;
+/** At the head of a request: "You changed the day from Saturday, January 2 to Sunday, January 3." The second one is the day it has now. */
+const BY_HAND = /^[^\s:]{1,60} changed the day from [^\n]+? to ([^\n]+?)\.(?=\n|$)/;
+
+/** The day of a request, for its instruction: what kind it is, the first day it had and the day it has now. */
+export interface Hand {
+  day_kind?: string | null;
+  day_first?: string | null;
+  promised?: string | null;
+}
 
 /**
  * Each day, with its time, that the User moved: the two sentences of a correction name one date each, and the older
  * one stands once in the text. A sentence that already says the new day is left as it is.
  */
-function dayMarks(text: string, corrections: Correction[], today: string): Mark[] {
+function dayMarks(text: string, corrections: Correction[], today: string, hand: Hand | null | undefined): Mark[] {
   const moves = new Map<string, { day: string; time: string; to: string; now: string; whole?: boolean } | null>();
-  const hand = BY_HAND.exec(text);
-  // The line of a day moved by hand comes last and gives way: her sentence says more, the time too.
-  for (const c of hand ? [...corrections, { before: hand[1], statement: hand[2], whole: true } as Correction] : corrections) {
+  for (const c of corrections) {
     const [wasAll, isAll] = [saidDays(c.before ?? "", today) ?? [], saidDays(c.statement, today) ?? []];
-    // A sentence names more dates than its own: "to January 7 at 2 PM because of a doctor's appointment on January 5". The one that went, and the one that came.
-    const went = wasAll.length > 1 ? wasAll.filter((d) => !isAll.some((x) => x.day === d.day)) : wasAll;
-    const came = isAll.length > 1 ? isAll.filter((d) => !wasAll.some((x) => x.day === d.day)) : isAll;
-    const [was, is] = [went, came.length > 1 && c.day ? came.filter((d) => d.day === c.day) : came];
+    // The date that came is the day the request has now, when that is known. Another date in the newer sentence is no day of this work.
+    const is = c.day ? isAll.filter((d) => d.day === c.day) : isAll;
+    // Several dates in a sentence tell which one moved only with the day the request has now, and only when that day is new.
+    if ((wasAll.length > 1 || isAll.length > 1) && (!c.day || wasAll.some((d) => d.day === c.day))) continue;
+    const was = wasAll.length > 1 ? wasAll.filter((d) => !isAll.some((x) => x.day === d.day)) : wasAll;
     if (was.length !== 1 || is.length !== 1 || (was[0].day === is[0].day && (!was[0].time || was[0].time === is[0].time))) continue;
-    const move = { day: was[0].day, time: was[0].time, to: `${is[0].day} ${is[0].time}`, now: c.statement.slice(is[0].start, is[0].end), whole: c.whole };
+    const move = { day: was[0].day, time: was[0].time, to: `${is[0].day} ${is[0].time}`, now: c.statement.slice(is[0].start, is[0].end) };
     const other = moves.get(move.day);
-    if (c.whole && other !== undefined) continue;
     // Two corrections that leave the same day for two others tell nothing for certain.
     moves.set(move.day, other === null || (other && other.to !== move.to) ? null : move);
   }
+  // A day moved by hand, once or more: the instruction still names the first day. It strikes the day of the thing being arranged, or a day directly
+  // behind "by". The date of an open house the work is for stays. Her own sentence, when it moved that day, said more.
+  const line = hand?.day_first && hand.promised && hand.day_first !== hand.promised && (hand.day_kind === "for" || hand.day_kind === "by") ? BY_HAND.exec(text) : null;
+  if (line && hand?.day_first && !moves.has(hand.day_first)) moves.set(hand.day_first, { day: hand.day_first, time: "", to: `${hand.promised} `, now: line[1], whole: true });
   const days = moves.size ? saidDays(text, today) ?? [] : [];
   return [...moves.values()].flatMap((move) => {
     if (!move) return [];
@@ -131,6 +138,7 @@ function dayMarks(text: string, corrections: Correction[], today: string): Mark[
     const [d] = here;
     // Another time on that day may be another thing.
     if (here.length !== 1 || (!move.whole && d.time && d.time !== move.time) || (!d.time && move.to.startsWith(move.day))) return [];
+    if (move.whole && hand?.day_kind === "by" && !/\b(?:by|due|until|no later than)\s+(?:on\s+)?$/i.test(text.slice(0, d.start))) return [];
     return [{ start: d.start, end: d.end, now: move.now }];
   });
 }
@@ -145,8 +153,8 @@ export interface AmountPart {
  * A text in parts, with each amount marked that one of the listed changes has replaced, and each day the User moved.
  * `corrected` are her corrections that are not among the changes: the note of the request itself.
  */
-export function amountParts(text: string, changes: ChangedSince[] | null | undefined, corrected: Correction[] = [], today = new Date().toLocaleDateString("en-CA")): AmountPart[] {
-  const marks = [...amountMarks(text, changes ?? []), ...dayMarks(text, [...(changes ?? []).filter((c) => c.by_user), ...corrected], today)].sort((a, b) => a.start - b.start);
+export function amountParts(text: string, changes: ChangedSince[] | null | undefined, corrected: Correction[] = [], today = new Date().toLocaleDateString("en-CA"), /** The day of the request, when the text is its instruction: a day moved by hand is struck by this. */ hand: Hand | null = null): AmountPart[] {
+  const marks = [...amountMarks(text, changes ?? []), ...dayMarks(text, [...(changes ?? []).filter((c) => c.by_user), ...corrected], today, hand)].sort((a, b) => a.start - b.start);
   const parts: AmountPart[] = [];
   let at = 0;
   for (const m of marks) {

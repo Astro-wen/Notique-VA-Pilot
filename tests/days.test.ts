@@ -188,11 +188,12 @@ test("B7: waiting, stopping and the client's family are no promise of the User's
   for (const statement of ["Diane will have Paolo move the showing of 2417 Newton St to Saturday, January 2 at 11 AM.", "Diane will have Patrick Reyes book the stager.", "Diane will get Paolo to pull the tax record."])
     assert.equal((await readAs({ statement, subject: "Diane" })).tag, "User", statement);
   // A3: whatever the assistant is called. A month or a weekday is nobody.
-  for (const name of ["Maria", "Mark", "Jane", "Janet", "Maya", "April", "June", "Julia", "Augustin", "DeShawn", "McKenna", "Mary-Ann", "Paolo Reyes", "her assistant"]) {
+  for (const name of ["Maria", "Mark", "Jane", "Janet", "Maya", "April", "June", "Julia", "Augustin", "DeShawn", "McKenna", "Mary-Ann", "O'Neil", "Paolo Reyes", "Maria de la Cruz", "Paolo and June", "her assistant", "her assistant Paolo"]) {
     assert.equal((await readAs({ statement: `Diane will have ${name} move the showing of 2417 Newton St to Saturday, January 2 at 11 AM.`, subject: "Diane" })).tag, "User", name);
     assert.equal((await readAs({ statement: `Diane will get ${name} to book the photographer.`, subject: "Diane" })).tag, "User", name);
   }
-  for (const statement of ["Diane will have January free.", "Diane will have June free.", "Diane will have May numbers by Friday.", "Diane will have March numbers by Friday.", "Diane will have Monday free.", "Diane will have Connie's answer by Monday.", "Diane will get Connie the keys."])
+  for (const statement of ["Diane will have June open the lockbox.", "Diane will have April open escrow by Monday."]) assert.equal((await readAs({ statement, subject: "Diane" })).tag, "User", statement);
+  for (const statement of ["Diane will have January free.", "Diane will have June free.", "Diane will have June and July free.", "Diane will have June mostly free.", "Diane will have April to find a new place.", "Diane will have May as a backup.", "Diane will have June closings on the books.", "Diane will have MLS access by Monday.", "Diane will have FHA approval by Friday.", "Diane will have May numbers by Friday.", "Diane will have March numbers by Friday.", "Diane will have Monday free.", "Diane will have Connie's answer by Monday.", "Diane will get Connie the keys."])
     assert.equal((await readAs({ statement, subject: "Diane" })).tag, "Other", statement);
 });
 

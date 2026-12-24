@@ -1156,3 +1156,18 @@ test("G10: the second conversation with one title has its day behind it, and sen
   assert.equal((await send("Rosa: we would rather list at $599,000")).id, two.id);
   assert.equal((await send("Rosa: one more thing, the painters are late")).title, `${title}, Dec 24, 7:36 AM`);
 });
+
+test("a request whose day was moved by hand says which day it had first, however often it moved", async () => {
+  await add(user, "First meeting", "text_upload", [COMPS]);
+  const [ticket] = tables.tasks;
+  const days = async () => { const { task } = await va("getTask", { task_id: ticket.id }); return [task.promised, task.day_first, task.day_moved]; };
+  assert.deepEqual(await days(), ["2026-12-28", null, false]);
+  await user("updateTask", { task_id: ticket.id, needed_by: "2027-01-04" });
+  assert.deepEqual(await days(), ["2027-01-04", "2026-12-28", true]);
+  await user("updateTask", { task_id: ticket.id, needed_by: "2027-01-05" });
+  assert.deepEqual(await days(), ["2027-01-05", "2026-12-28", true]);
+  assert.equal(ticket.description.split("\n")[0], "Diane changed the day from Monday, January 4 to Tuesday, January 5.");
+  // Back on the first day: nothing to strike.
+  await user("updateTask", { task_id: ticket.id, needed_by: "2026-12-28" });
+  assert.deepEqual((await days()).slice(0, 2), ["2026-12-28", null]);
+});

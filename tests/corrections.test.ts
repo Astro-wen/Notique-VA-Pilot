@@ -381,6 +381,13 @@ test("a weekday she writes anew with no date beside it is asked about", () => {
   for (const words of ["on Monday.", "Monday."]) assert.equal(day(`Diane will send the comps ${words}`, "Diane will send the comps next week.", "2026-12-31"), null, words);
   // A8: the way it is typed on a phone.
   for (const words of ["on Sat.", "on Sun.", "on mon.", "on MONDAY."]) assert.equal(day(`Diane will send the comps ${words}`, "Diane will send the comps next week.", "2026-12-31"), null, words);
+  // N11: wherever in the promise the weekday stands, and however the promise is worded.
+  for (const [now, was] of [
+    ["On Monday, Diane will send the comps.", "Diane will send the comps next week."],
+    ["Diane is sending the comps on Monday.", "Diane is sending the comps next week."],
+    ["Send the comps on Monday.", "Send the comps next week."],
+    ["Diane will call Dr. Lee on Monday.", "Diane will call Dr. Lee next week."],
+  ]) assert.equal(day(now, was, "2026-12-31"), null, now);
   // A weekday outside the promise moves nothing.
   assert.equal(day("Diane will send the comps next week. She closes her office on Sunday.", "Diane will send the comps next week.", "2026-12-31"), undefined);
   assert.equal(day("Diane will send the comps next week. The sun room photos come too.", "Diane will send the comps next week.", "2026-12-31"), undefined);

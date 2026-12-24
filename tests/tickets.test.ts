@@ -357,7 +357,14 @@ test("A2: a change on the home of the request is listed, whatever the change cal
   ] as [string, string, Partial<ChangeNote>][]) assert.equal(listedOn(changed([now, was, over]), title).length, 1, now);
   assert.equal(listedOn(changed(["The Elm house is listed at $455,000.", "The Elm house is listed at $465,000.", home]), "Compare 14 Elm St and 55 Alder Ct side by side").length, 1);
   // Another home, by its address or by its name.
-  assert.deepEqual(listedOn(changed(["The Ballard condo is listed at $425,000.", "The Ballard condo is listed at $435,000.", home]), "Pull comparable sales for 88 Dahlia Court"), []);
+  const ballard = changed(["The Ballard condo is listed at $425,000.", "The Ballard condo is listed at $435,000.", home]);
+  assert.deepEqual(listedOn([...ballard, note({ statement: "They toured 5520 Ballard Ave on Sunday.", section: "properties" })], "Pull comparable sales for 88 Dahlia Court"), []);
+  // N5: a name nobody knows as another home is the home of the request: the client's name, the area, the style.
+  for (const called of ["Alvarado house", "Sunnyside house", "Craftsman house", "Victorian home", "Denver house"]) assert.equal(listedOn(changed([`The ${called} has 4 bedrooms.`, `The ${called} has 3 bedrooms.`, home]), title).length, 1, called);
+  assert.equal(listedOn(changed(["The Sunnyside house will list at $565,000.", "The Sunnyside house will list at $559,000."]), "Pull comps for 1650 Xavier St").length, 1);
+  assert.equal(listedOn(ballard, "Pull comparable sales for 88 Dahlia Court").length, 1);
+  // The address of an office is no home.
+  assert.equal(listedOn(changed(["The closing is on January 20 at the title office, 400 Main St.", "The closing is on January 15 at the title office, 400 Main St.", { section: "timeline" }]), "Draft the closing checklist for 1650 Xavier St").length, 1);
   assert.deepEqual(listedOn(changed(["2417 Newton St has a new roof.", "2417 Newton St has an old roof.", home]), title), []);
 });
 
@@ -377,6 +384,9 @@ test("the last check: homes for sale are a search, another home stays out, and a
   const inspection = changed(["The pre-listing inspection of 1650 Xavier St is being moved to Tuesday, January 12 at 2 PM.", "The pre-listing inspection of 1650 Xavier St is on Friday, January 8 at 9 AM.", { section: "timeline" }]);
   assert.deepEqual(listedOn(inspection, "Ask the listing agent for a showing of 4127 Vallejo St"), []);
   assert.deepEqual(listedOn(inspection, "Build a shortlist of three homes for sale in Sunnyside"), []);
+  // Filed under the homes: a step in the sale of a named home is still nothing a search among other homes rests on. A home they liked is.
+  assert.deepEqual(listedOn(changed(["The pre-listing inspection of 1650 Xavier St is being moved to Tuesday, January 12 at 2 PM.", "The pre-listing inspection of 1650 Xavier St is on Friday, January 8 at 9 AM.", home]), "Build a shortlist of three homes for sale in Sunnyside"), []);
+  assert.equal(listedOn(changed(["They no longer want 3068 Quitman St because it backs onto the rail line.", "They like 3068 Quitman St.", home]), "Build a shortlist of three homes for sale in Sunnyside").length, 1);
   assert.equal(listedOn(inspection, "Move the pre-listing inspection of 1650 Xavier St").length, 1);
   // What the VA met: the price of the very condo the showing is for.
   const maple = changed(["The Maple St condo is listed at $405,000.", "The Maple St condo is listed at $415,000.", home]);

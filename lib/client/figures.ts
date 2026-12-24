@@ -281,7 +281,9 @@ function named(m: Mention, due: string, said: string, today: string): boolean {
 function loneWeekdays(text: string, dated: Mention[], any = false): string[] {
   const deadline = (at: number) => /\b(?:by|until|due|before|no\s+later\s+than)\s+(?:(?:this|next|coming|the\s+end\s+of(?:\s+the)?\s+day)\s+)*$/i.test(text.slice(0, at));
   // In a sentence that named no date at all, any weekday she writes anew in the promise may be the day: "the comps on Monday". One that has passed is not.
-  const promise = (at: number) => !/\b(?:last|past)\s+$/i.test(text.slice(0, at)) && /\bwill\b/i.test(text.slice(text.slice(0, at).search(/[^.!?]*$/), at));
+  // The promise is the first sentence. The point behind "Dr." or "St." ends none.
+  const end = /(?<!\b(?:Dr|Mr|Mrs|Ms|St|Ave|Rd|Blvd|Ct|Ln|Pl|No|Jr|Sr|[ap]\.m))[.!?]\s+(?=["\u201c]?[A-Z])/.exec(text)?.index ?? text.length;
+  const promise = (at: number) => at < end && !/\b(?:last|past)\s+$/i.test(text.slice(0, at));
   return [...text.matchAll(/\b(?:(?:mon|tues|wednes|thurs|fri|satur|sun)day|(?:mon|tues?|wed|thu(?:rs?)?|fri|sat|sun)(?![a-z]))\b/gi)]
     // A short form is a weekday only behind a word that makes it one: "on Sat.", never "the sun" or "Mon Ami".
     .filter((w) => /day$/i.test(w[0]) || /\b(?:on|by|until|due|before|than|this|next)\s+$/i.test(text.slice(0, w.index)))

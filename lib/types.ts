@@ -286,6 +286,8 @@ export interface Task {
   day_time?: string | null;
   /** The day in `promised` differs from the first day this had. Only then is it "Now promised for". */
   day_moved?: boolean;
+  /** With day_moved: the first day this had, YYYY-MM-DD. The instruction was written with it. */
+  day_first?: string | null;
   /** VA lists and getTask: what the User wrote on it that still waits for a VA. Null when nothing does. Never sent to the User. */
   new_message?: NewMessage | null;
   /** getTask only: what changed for the client since this was opened and before it was delivered, newest first, five at most. */

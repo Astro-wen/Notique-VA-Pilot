@@ -2,7 +2,7 @@
 import { useEffect, useLayoutEffect, useRef, useState } from "react";
 import { ChevronDown, ChevronLeft, ChevronRight, Clock, FileText, Plus } from "lucide-react";
 import { ApiError, rpc } from "@/lib/client/api";
-import { amountParts } from "@/lib/client/amounts";
+import { amountParts, type Hand } from "@/lib/client/amounts";
 import { MAYBE_DROPPED, SOURCE_LABEL, changedSinceWords, correctionForUser, dateOnly, dateTime, dueOrder, expected, inSentence, projectLine, requestParts, taskState } from "@/lib/client/format";
 import type { EventRow, Fact, FileRow, Project, ProjectDetail, Task } from "@/lib/types";
 import { AddEventDialog } from "../AddEventDialog";
@@ -263,7 +263,7 @@ function Requests({
               <AnswerRow key={t.id} answered={auto} row={t} receiptClassName={receipt}>
                 {() => (
                   <TaskRow task={t} tz={tz} onOpen={() => onOpen(t.id)}>
-                    <p className="mt-1.5 line-clamp-2 text-[13px] text-ink-2">{cardText(t.description)}</p>
+                    <p className="mt-1.5 line-clamp-2 text-[13px] text-ink-2">{cardText(t.description, t)}</p>
                     {!preview ? (
                       <div className="mt-3 flex flex-wrap gap-2">
                         <Button size="sm" onClick={() => onEdit(t.id)}>
@@ -301,7 +301,7 @@ function Requests({
               <AnswerRow key={t.id} answered={ideas} row={t} receiptClassName={receipt}>
                 {() => (
                   <TaskRow task={t} tz={tz} onOpen={() => onOpen(t.id)}>
-                    <p className="mt-1.5 line-clamp-2 text-[13px] text-ink-2">{cardText(t.description)}</p>
+                    <p className="mt-1.5 line-clamp-2 text-[13px] text-ink-2">{cardText(t.description, t)}</p>
                     {!preview ? (
                       <div className="mt-3 flex flex-wrap gap-2">
                         {/* Outlined: several of these stand on one screen, and none of them is the one next thing. */}
@@ -332,12 +332,12 @@ function Requests({
 }
 
 /** Under the title of a card: the newest words of the promise when a later conversation or her correction gave it some, else the request. */
-function cardText(description: string): string {
+function cardText(description: string, task: Hand): string {
   const { change, request } = requestParts(description);
   if (!change) return request;
   if (!/^[^\s:]{1,60} (?:changed the day from|set the day to) /.test(change)) return correctionForUser(change);
   // A day moved by hand: the request, with the day it has now.
-  return requestParts(amountParts(description, null).map((p) => p.now ?? p.text).join("")).request;
+  return requestParts(amountParts(description, null, [], undefined, task).map((p) => p.now ?? p.text).join("")).request;
 }
 
 export function AgentProject({ projectId, preview, onBack, openRequest, suggestions, onRequestClosed }: { projectId: string; preview?: boolean; onBack?: () => void; /** The request named in the address. */ openRequest?: string | null; /** Opens the requests at the suggested ones. */ suggestions?: boolean; /** That request was closed, so the address should drop it. */ onRequestClosed?: () => void }) {

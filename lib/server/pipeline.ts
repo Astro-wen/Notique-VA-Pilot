@@ -432,13 +432,14 @@ export const isWork = (tag: string | null | undefined) => tag === "User" || tag 
  * "Will have Paolo move the showing" and "will get Paolo to move it" are work she gives out, so they are none of these.
  */
 const NO_NAME = "(?:(?:Mon|Tues|Wednes|Thurs|Fri|Satur|Sun)day|January|February|March|July|August|September|October|November|December|Jan|Feb|Mar|Apr|Jun|Jul|Aug|Sept?|Oct|Nov|Dec)";
-/** April, May and June are also people. As a month they have something of a month behind them: "will have June free". */
-const A_MONTH = "(?:April|May|June)\\s+(?:free|open|off|numbers|figures|data|stats|sales|rent|available|booked|ready|dates|calendar|\\d)";
-const SOMEBODY = `(?!${NO_NAME}\\b|${A_MONTH})\\p{Lu}\\p{L}+(?:-\\p{Lu}\\p{L}+)?(?!['\\u2019\\p{L}-])`;
-/** Who she gives the work to: one or two names, or her assistant. */
-const HELPER = `(?:${SOMEBODY}(?:\\s+${SOMEBODY})?|(?:her|his|the|their)\\s+(?:assistant|VA)(?!['\\u2019\\p{L}]))`;
+/** April, May and June are also people. As a month they have something of a month behind them: "will have June free", "June and July". "Will have April to find a place" gives no work out either. */
+const A_MONTH = "(?:April|May|June)\\s+(?:and|or|as|mostly|through|until|free|off|numbers|figures|data|stats|sales|rent|available|booked|ready|dates|calendar|closings?|listings?|\\d|open(?!\\s+(?:the|a|an|escrow|up|her|his|their)\\b))";
+/** A name: "Paolo", "DeShawn", "O'Neil", "Mary-Ann". Not "MLS", and not a name that owns something: "Connie's answer". */
+const SOMEBODY = `(?!${NO_NAME}\\b|${A_MONTH})\\p{Lu}(?:['\\u2019]\\p{Lu})?\\p{Ll}\\p{L}*(?:-\\p{Lu}\\p{L}+)?(?!['\\u2019\\p{L}-])`;
+/** Who she gives the work to: one or two people, or her assistant. */
+const HELPER = `(?:${SOMEBODY}(?:\\s+(?:(?:de|del|la|van|von|da|dos)\\s+){0,2}${SOMEBODY})?(?:\\s+and\\s+${SOMEBODY})?|(?:her|his|the|their|my)\\s+(?:assistant|VA)(?:\\s+${SOMEBODY})?(?!['\\u2019\\p{L}]))`;
 const NO_WORK =
-  `(?!\\s+(?:not|no\\s+longer|never|be|nothing|(?:likely|probably)\\s+(?:not|never)|need|receive|hear|get(?!\\s+${HELPER}\\s+to\\s)|have(?!\\s+${HELPER}\\s+\\p{Ll})|(?:to\\s+)?(?:wait|hold\\s+off|stop|skip|miss))\\b)`;
+  `(?!\\s+(?:not|no\\s+longer|never|be|nothing|(?:likely|probably)\\s+(?:not|never)|need|receive|hear|get(?!\\s+${HELPER}\\s+to\\s)|have(?!\\s+${HELPER}\\s+(?!to\\b)\\p{Ll})|(?:to\\s+)?(?:wait|hold\\s+off|stop|skip|miss))\\b)`;
 
 /**
  * Whether a promise the model filed under somebody else is the User's own. user is her whole name. Only a sentence
@@ -872,6 +873,9 @@ export async function draftDeliverable(input: { title: string; description: stri
   ])) as { draft?: unknown; gaps?: unknown } | null;
   const body = typeof raw?.draft === "string" ? signed(raw.draft, input.agentName).trim().slice(0, 6000) : "";
   if (!body) throw failed("draft", "the model did not return a draft", DRAFT_FAILED);
-  const gaps = Array.isArray(raw?.gaps) ? raw.gaps.filter((g): g is string => typeof g === "string" && !!g.trim()).map((g) => cutItems(g, 400)).slice(0, 10) : [];
+  // The line above the instruction is what the User or a later conversation said last. Nobody has to confirm it again.
+  const settled = /^(?:Corrected by [^\n:]{1,60}: |After "[^"\n]{1,140}": |[^\s:]{1,60} changed the day from )/.test(input.description);
+  const again = /\bcorrect(?:ion|ed)\b|\bchanged the day\b/i;
+  const gaps = Array.isArray(raw?.gaps) ? raw.gaps.filter((g): g is string => typeof g === "string" && !!g.trim() && !(settled && again.test(g))).map((g) => cutItems(g, 400)).slice(0, 10) : [];
   return { body, gaps, sources: [], model: lastModelUsed };
 }

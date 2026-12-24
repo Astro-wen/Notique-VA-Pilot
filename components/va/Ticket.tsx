@@ -477,7 +477,7 @@ export function Ticket({ nav, taskId, onChanged }: { nav: VaNav; taskId: string;
           <Amounts text={task.title} changes={changed} corrected={corrected} />
         </h2>
         <p className="mt-1 whitespace-pre-wrap break-words text-sm text-ink-2 [overflow-wrap:anywhere]">
-          <Amounts text={task.description} changes={changed} corrected={corrected} />
+          <Amounts text={task.description} changes={changed} corrected={corrected} hand={task} />
         </p>
         {origin || asked || task.requested_via === "watch" ? (
           <p className="mt-1.5 text-[13px] text-ink-3">

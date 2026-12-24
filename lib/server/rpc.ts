@@ -1318,20 +1318,21 @@ async function ticketDays(tasks: { id: string; origin_fact_id: string | null }[]
  * Which of these tickets have another day than their promise or request first had. Only a ticket whose first line tells
  * of a change can have moved, so only those are read. A day that moved and moved back is not among them.
  */
-async function movedFrom(tasks: Task[], days: Map<string, TicketDay>): Promise<Set<string>> {
+/** The requests whose day is not the first one they had, with that first day: the one their instruction was written with. */
+async function movedFrom(tasks: Task[], days: Map<string, TicketDay>): Promise<Map<string, string>> {
   const held = await heldBy(tasks.filter((t) => days.get(t.id)?.day && correctionIn(t.description ?? "")));
-  if (held.length === 0) return new Set();
+  if (held.length === 0) return new Map();
   const ids = Array.from(new Set(held.flatMap((h) => [...h.notes])));
   const facts: PromiseRow[] = [];
   // The ids travel in the address of the request, so a long list is read in parts.
   for (let i = 0; i < ids.length; i += 150) facts.push(...(q(await db().from("facts").select("id,section,statement,verdict,follow_up_date,created_at").in("id", ids.slice(i, i + 150))) as PromiseRow[]));
   const { acts, arrived } = actsIn(await logOf(BY_HAND, [...ids, ...held.map((h) => h.task.id)]), {});
-  return new Set(held.filter((h) => {
+  return new Map(held.flatMap((h) => {
     const first = chainOf(h.first, h.notes, facts, arrived).find((n) => n.day);
     const set = acts.find((a) => a.day && (a.note ? h.notes.has(a.note) : a.ticket === h.task.id));
     const day = first && (!set || first.at <= set.at) ? first.day : set?.day;
-    return !!day && day !== days.get(h.task.id)?.day;
-  }).map((h) => h.task.id));
+    return day && day !== days.get(h.task.id)?.day ? [[h.task.id, day] as const] : [];
+  }));
 }
 
 /** The day a screen sent for a ticket: a day, null for none, or undefined when it sent nothing. */
@@ -1391,6 +1392,7 @@ async function decorateTasks(tasks: Task[]): Promise<Task[]> {
     day_kind: kinds.get(t.id)?.day_kind ?? null,
     day_time: kinds.get(t.id)?.day_time ?? null,
     day_moved: moved.has(t.id),
+    day_first: moved.get(t.id) ?? null,
     is_request: promised.get(t.id)?.request ?? false,
     maybe_dropped: doubts.get(t.id) ?? null,
     logged_ms: Number(t.logged_ms),
