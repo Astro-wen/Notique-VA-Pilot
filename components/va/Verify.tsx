@@ -4,6 +4,7 @@ import { useSearchParams } from "next/navigation";
 import { ArrowLeft, Check, CircleHelp, Flag, Loader2, Pencil, Plus, Quote, RotateCcw, Search, Timer, Trash2, X } from "lucide-react";
 import { rpc } from "@/lib/client/api";
 import { SOURCE_LABEL, clock, dateTime, followUpText, inSentence, plainDate, remaining, toLocalInput } from "@/lib/client/format";
+import { summaryAfterCorrection } from "@/lib/client/figures";
 import { SECTIONS, SECTION_TAGS, TASK_SECTIONS, TASK_CATEGORIES, type CheckKey, type EventChecks, type EventDetail, type EventSource, type Evidence, type Fact, type Section, type SuggestedTask, type Verdict } from "@/lib/types";
 import { Badge, Button, ErrorNote, Field, IconButton, Input, Kbd, Modal, Select, Spinner, Textarea, composing, cx, isTyping, useBackGuard, useToast } from "../ui";
 import { useSession } from "../Session";
@@ -231,6 +232,8 @@ export function Verify({ nav, eventId }: { nav: VaNav; eventId: string }) {
     });
   }, []);
   const [summaryDraft, setSummaryDraft] = useState<string | null>(null);
+  // The summary was saved by hand on this visit, so it stands as it was typed.
+  const [ownSummary, setOwnSummary] = useState(false);
   // The day being set on a promise that names none.
   const [day, setDay] = useState<{ id: string; value: string } | null>(null);
   const [elapsed, setElapsed] = useState(0);
@@ -307,6 +310,7 @@ export function Verify({ nav, eventId }: { nav: VaNav; eventId: string }) {
     setSelected([]);
     setElapsed(0);
     setBulk(null);
+    setOwnSummary(false);
     setProblems({});
     unsent.current = 0;
     load();
@@ -423,6 +427,16 @@ export function Verify({ nav, eventId }: { nav: VaNav; eventId: string }) {
   const checksDone = checksLeft === 0;
   const first = firstName(nav.agent.name);
   const byUser = (f: Fact) => !!event && isCorrectedBy(f, event.agent_id);
+  // The summary was written before the User put a note right. It reads as they do on the User's page, and is saved that way on submit.
+  const written = event?.summary ?? "";
+  const holds = useMemo(() => {
+    if (!event || readOnly || ownSummary || !written) return written;
+    // A User's words that a VA approved are still not the first ones. A VA's own rewording says "edited".
+    const users = (f: Fact) => isReworded(f) && (isCorrectedBy(f, event.agent_id) || f.verdict === "approved");
+    const notes = facts.filter((f) => f.verdict !== "declined").map((f) => ({ statement: f.statement, corrected: users(f), before: f.ai_statement, quotes: f.evidence.map((e) => e.quote).join(" ") }));
+    return summaryAfterCorrection(written, notes, toLocalInput(event.occurred_at, tz).slice(0, 10));
+  }, [event, facts, written, readOnly, ownSummary, tz]);
+  const summary = holds || written;
 
   /* The transcript follows the note in hand: its lines are marked there and brought into view,
      so the note and what was said can be read side by side without a click. */
@@ -671,6 +685,7 @@ export function Verify({ nav, eventId }: { nav: VaNav; eventId: string }) {
     setSummaryDraft(null);
     try {
       await rpc("updateEventMeta", { event_id: eventId, summary: next });
+      setOwnSummary(true);
     } catch (err) {
       // Keep what was typed so it can be saved again.
       setDetail((d) => (d ? { ...d, event: { ...d.event, summary: before } } : d));
@@ -768,6 +783,7 @@ export function Verify({ nav, eventId }: { nav: VaNav; eventId: string }) {
       await commitHeld("fact:").catch(() => {
         throw new Error("The removed note could not be deleted. Try again.");
       });
+      if (summary !== written) await rpc("updateEventMeta", { event_id: eventId, summary });
       const res = await rpc<{ suggested_tasks: number; accepted: number }>("submitEvent", { event_id: eventId, checks: checksRef.current ?? undefined });
       const asked = facts.filter((f) => f.verdict === "insufficient").length;
       const verified = res.accepted ? `${plural(res.accepted, "note")} verified` : "No notes verified";
@@ -1283,13 +1299,13 @@ export function Verify({ nav, eventId }: { nav: VaNav; eventId: string }) {
               <div className="flex min-h-8 items-center justify-between gap-2">
                 <h2 className="text-[13px] font-semibold text-ink">Summary</h2>
                 {!readOnly && summaryDraft === null ? (
-                  <Button size="sm" variant="ghost" icon={<Pencil className="h-3.5 w-3.5" />} onClick={() => setSummaryDraft(event.summary ?? "")}>
+                  <Button size="sm" variant="ghost" icon={<Pencil className="h-3.5 w-3.5" />} onClick={() => setSummaryDraft(summary)}>
                     Edit
                   </Button>
                 ) : null}
               </div>
               {summaryDraft !== null ? (
-                <div data-editing="summary" className="mt-1 space-y-2" onKeyDown={(e) => formKeys(e, saveSummary, closeSummary, summaryDraft.trim() !== (event.summary ?? "").trim())}>
+                <div data-editing="summary" className="mt-1 space-y-2" onKeyDown={(e) => formKeys(e, saveSummary, closeSummary, summaryDraft.trim() !== summary.trim())}>
                   <Textarea
                     autoFocus
                     rows={3}
@@ -1316,7 +1332,10 @@ export function Verify({ nav, eventId }: { nav: VaNav; eventId: string }) {
                   </div>
                 </div>
               ) : (
-                <p className={cx("pb-1 text-[13px]", event.summary ? "text-ink-2" : "text-ink-3")}>{event.summary || "No summary yet."}</p>
+                <>
+                  <p className={cx("pb-1 text-[13px]", summary ? "text-ink-2" : "text-ink-3")}>{summary || "No summary yet."}</p>
+                  {summary !== written ? <p className="pb-1 text-[13px] text-ink-3">Updated after {first}&apos;s correction.</p> : written && !holds ? <p className="pb-1 text-[13px] font-medium text-warn">Written before {first}&apos;s correction. Edit it to match the notes.</p> : null}
+                </>
               )}
             </div>
             {facts.length === 0 && !preparing && event.status !== "failed" ? (
@@ -1724,10 +1743,10 @@ export function Verify({ nav, eventId }: { nav: VaNav; eventId: string }) {
           <p>{verified ? `${first} will see ${plural(verified, "verified note")}.` : `${first} will see no verified notes.`}</p>
           {toConfirm ? <p>{`${plural(toConfirm, "note goes", "notes go")} to ${first} to confirm.`}</p> : null}
         </div>
-        {event.summary && (declined || changed) ? (
+        {summary && (declined || changed) ? (
           <div className="mt-4 text-sm">
             <p className="text-ink">{declined ? "Check that the summary does not mention what you declined." : "Check that the summary still matches the notes."}</p>
-            <p className="mt-1.5 text-[13px] text-ink-2">{event.summary}</p>
+            <p className="mt-1.5 text-[13px] text-ink-2">{summary}</p>
           </div>
         ) : null}
         {problems.submit ? (

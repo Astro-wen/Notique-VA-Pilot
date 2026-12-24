@@ -3,7 +3,7 @@
 
 const DAY_MS = 86400000;
 const MONTHS = ["jan", "feb", "mar", "apr", "may", "jun", "jul", "aug", "sep", "oct", "nov", "dec"];
-const COMMON = new Set("about after also been before being both could does each from have here into just more need needs once only other over said some such than that their them then there these they this those want wants were what when where whether which while will with would your".split(" "));
+const COMMON = new Set("the and for are was has had his her him she its you our not but can who how why any all may did per about after also been before being both could does each from have here into just more need needs once only other over said some such than that their them then there these they this those want wants were what when where whether which while will with would your".split(" "));
 
 /** The words that carry a text, each cut to its stem, so "listing" and "listings" are one. Numbers count as they are. */
 function stems(text: string): string[] {
@@ -24,7 +24,7 @@ function sentences(text: string): string[] {
 }
 
 /** A quote up to this long is shown as it is. */
-const SHORT = 220;
+const SHORT = 160;
 
 /**
  * The sentence or two of a long quote that carry the note: the ones that share the most words with it. A word that
