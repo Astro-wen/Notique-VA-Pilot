@@ -955,6 +955,12 @@ async function buildCheckin(p: Profile, agentId: string): Promise<CheckinResult>
     else if (t.status === "suggested") items.push({ ...base, kind: "suggested", days: daysSince(t.created_at) });
     else if (t.status === "delivered" && !t.agent_feedback && daysSince(t.delivered_at) <= 14) items.push({ ...base, kind: "unreviewed", days: daysSince(t.delivered_at) });
   }
+  // What the VA asked on each ticket that waits, so the check-in can put the question itself in front of the user.
+  const waitingIds = items.filter((it) => it.kind === "waiting").map((it) => it.id);
+  if (waitingIds.length) {
+    const asked = ((await db().from("task_messages").select("task_id,body").in("task_id", waitingIds).eq("sender_role", "va").order("created_at", { ascending: false }).limit(200)).data ?? []) as { task_id: string; body: string }[];
+    for (const it of items) if (it.kind === "waiting") it.question = asked.find((m) => m.task_id === it.id)?.body ?? null;
+  }
   // Open questions for the client that the user has not marked as answered.
   const submitted = q(await db().from("events").select("id").eq("agent_id", agentId).eq("status", "submitted")) as { id: string }[];
   if (submitted.length) {

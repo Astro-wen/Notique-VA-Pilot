@@ -29,7 +29,8 @@ export function TasksView({ nav }: { nav: VaNav }) {
   };
   const rows = sets[filter];
   const open = (t: Task) => nav.go("project", { id: t.project_id, tab: "tickets", from: "tasks", task: t.id });
-  const row = (t: Task) => <TicketRow key={t.id} task={t} tz={tz} userFirst={first} showProject onClick={() => open(t)} />;
+  // Under "New, no ETA yet" and "Waiting on" the heading has already said where the ticket stands.
+  const row = (t: Task, plain = false) => <TicketRow key={t.id} task={t} tz={tz} userFirst={first} showProject plain={plain} onClick={() => open(t)} />;
   // Open tickets are grouped by what to do first.
   const labels: Record<DueGroup, string> = { overdue: "Overdue", today: "Due today", new: "New, no ETA yet", later: "Later", waiting: `Waiting on ${first}` };
   const groups = DUE_ORDER.map((key) => ({ key, rows: sets.open.filter((t) => ticketDue(t, tz, first).group === key) })).filter((g) => g.rows.length);
@@ -76,13 +77,13 @@ export function TasksView({ nav }: { nav: VaNav }) {
                 {labels[g.key]}
                 <span className="ml-1.5 font-normal tabular-nums text-ink-3">{g.rows.length}</span>
               </h2>
-              <TicketList>{g.rows.map(row)}</TicketList>
+              <TicketList>{g.rows.map((t) => row(t, g.key === "new" || g.key === "waiting"))}</TicketList>
             </section>
           ))}
         </div>
       ) : (
         <div className="mt-4">
-          <TicketList>{rows.map(row)}</TicketList>
+          <TicketList>{rows.map((t) => row(t, filter === "suggested"))}</TicketList>
         </div>
       )}
     </div>

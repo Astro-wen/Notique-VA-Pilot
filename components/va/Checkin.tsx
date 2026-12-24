@@ -20,7 +20,12 @@ const ended = (text: string) => (/[.?!]$/.test(text.trim()) ? text.trim() : `${t
 function compose(item: CheckinItem, userFirst: string, mine: string): string {
   const hello = `Hi ${userFirst}, it's ${mine}.`;
   const client = item.project_name || "your client";
-  if (item.kind === "waiting") return `${hello} I am stuck on one thing for ${client}: ${ended(item.title)} My question is in Notique. Can you answer it today?`;
+  if (item.kind === "waiting") {
+    // The question itself goes in the message, so a reply from the phone is enough. A very long one stays in Notique.
+    const asked = item.question?.trim();
+    if (asked && asked.length <= 400) return `${hello} I have one question about ${client} so I can keep going. ${ended(asked)}`;
+    return `${hello} I need your answer to keep going for ${client}: ${ended(item.title)} My question is in Notique.`;
+  }
   if (item.kind === "suggested") return `${hello} Want me to do this for ${client}? ${ended(item.title)} Reply yes and I will start.`;
   if (item.kind === "unreviewed") return `${hello} I delivered this for ${client}: ${ended(item.title)} Did it work for you, or should I change something?`;
   return `${hello} This is still open with ${client}: ${ended(item.title)} Have you asked yet, or should I draft the message for you?`;

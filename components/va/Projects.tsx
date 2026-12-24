@@ -185,9 +185,10 @@ function ShareDialog({ open, onClose, projectId, link, userFirst, clientName, on
 }
 
 /** One ticket in a list. The second line says where it stands: overdue, due today, waiting on the user. */
-export function TicketRow({ task, active, onClick, tz, userFirst, showProject }: { task: Task; active?: boolean; onClick: () => void; tz: string; userFirst: string; showProject?: boolean }) {
+export function TicketRow({ task, active, onClick, tz, userFirst, showProject, plain }: { task: Task; active?: boolean; onClick: () => void; tz: string; userFirst: string; showProject?: boolean; plain?: boolean }) {
   const due = ticketDue(task, tz, userFirst);
   const tone = due.tone === "bad" ? "font-medium text-bad" : due.tone === "warn" ? "font-medium text-warn" : "text-ink-3";
+  // `plain` is for a row under a heading that already says where it stands ("New, no ETA yet").
   return (
     <button onClick={onClick} aria-current={active ? "true" : undefined} className={cx("btn flex w-full items-start gap-2.5 px-3 py-2.5 text-left", active ? "bg-accent-soft" : "hover:bg-[#fafafa]")}>
       <span className="mt-0.5 w-12 shrink-0 font-mono text-xs tabular-nums text-ink-3">{taskNo(task.number)}</span>
@@ -195,13 +196,15 @@ export function TicketRow({ task, active, onClick, tz, userFirst, showProject }:
         <span className={cx("text-sm font-medium", showProject ? "block sm:truncate" : "line-clamp-3")}>{task.title}</span>
         <span className="block truncate text-xs tabular-nums text-ink-3">
           {showProject ? task.project_name : null}
-          <span className={cx(tone, showProject && "sm:hidden")}>
-            {showProject ? ", " : ""}
-            {due.text}
-          </span>
+          {plain ? null : (
+            <span className={cx(tone, showProject && "sm:hidden")}>
+              {showProject ? ", " : ""}
+              {due.text}
+            </span>
+          )}
         </span>
       </span>
-      {showProject ? <span className={cx("mt-0.5 hidden shrink-0 text-[13px] tabular-nums sm:block", tone)}>{due.text}</span> : null}
+      {showProject && !plain ? <span className={cx("mt-0.5 hidden shrink-0 text-[13px] tabular-nums sm:block", tone)}>{due.text}</span> : null}
     </button>
   );
 }
@@ -337,7 +340,7 @@ export function ProjectView({ nav, projectId, tab, taskId }: { nav: VaNav; proje
       ) : null}
       {current === "tickets" && data.tasks.length > 0 ? (
         <div className="mt-4 grid gap-4 lg:grid-cols-[320px_minmax(0,1fr)]">
-          <div className={cx("space-y-4", selected && "hidden lg:block")}>
+          <div className={cx("min-w-0 space-y-4", selected && "hidden lg:block")}>
             <Button size="sm" icon={<Plus className="h-3.5 w-3.5" />} onClick={() => setDialog("ticket")}>
               Log a request from {first}
             </Button>
@@ -378,7 +381,7 @@ export function ProjectView({ nav, projectId, tab, taskId }: { nav: VaNav; proje
               );
             })}
           </div>
-          <div className={cx(!selected && "hidden lg:block")}>
+          <div className={cx("min-w-0", !selected && "hidden lg:block")}>
             {selected ? (
               <Card className="px-4 pt-4">
                 <button className="mb-3 text-[13px] text-accent lg:hidden" onClick={() => setTab("tickets")}>

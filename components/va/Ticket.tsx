@@ -391,8 +391,9 @@ export function Ticket({ nav, taskId, onChanged }: { nav: VaNav; taskId: string;
                     Pause
                   </Button>
                 ) : (
-                  <Button size="sm" icon={<Play className="h-3.5 w-3.5" />} busy={busy === "timer"} disabled={task.status === "received"} title={task.status === "received" ? "Set an ETA first" : task.status === "waiting" ? "Starting the timer resumes this ticket" : undefined} onClick={() => run("timer", "taskTimer", { action: "start" })}>
-                    Start
+                  // On a ticket that waits on the user, starting the timer also takes it back to In progress, so the button says so.
+                  <Button size="sm" icon={<Play className="h-3.5 w-3.5" />} busy={busy === "timer"} disabled={task.status === "received"} title={task.status === "received" ? "Set an ETA first" : undefined} onClick={() => run("timer", "taskTimer", { action: "start" })}>
+                    {task.status === "waiting" ? "Resume" : "Start"}
                   </Button>
                 )}
               </div>
@@ -496,7 +497,7 @@ export function Ticket({ nav, taskId, onChanged }: { nav: VaNav; taskId: string;
       {open ? (
         <div className="sticky bottom-0 -mx-4 flex items-center justify-between gap-3 border-t border-line bg-white px-4 py-3">
           <span className="min-w-0 truncate text-[13px] tabular-nums text-ink-3">
-            {task.status === "received" ? "Set an ETA to start." : deliverables.length === 0 ? "Nothing to deliver yet." : deliverables.length === 1 ? `Ready for ${first}: ${deliverables[0].name}` : `${deliverables.length} ${things} ready for ${first}.`}
+            {task.status === "received" ? "Set an ETA to start." : deliverables.length === 0 ? (task.status === "waiting" ? `Waiting on ${first}'s answer.` : "Nothing to deliver yet.") : deliverables.length === 1 ? `Ready for ${first}: ${deliverables[0].name}` : `${deliverables.length} ${things} ready for ${first}.`}
           </span>
           <Button data-tour="ticket-deliver" variant="primary" icon={<Send className="h-4 w-4" />} disabled={task.status === "received" || deliverables.length === 0} onClick={() => setConfirm("deliver")}>
             Deliver to {first}
