@@ -6,7 +6,7 @@ import type { FileRow, TaskDraft } from "@/lib/types";
 import { Button, Fold, Input, Textarea, composing, cx } from "../ui";
 import { commitHeld } from "./live";
 import { Swap, heading, rowH, useFlash } from "./ticketBits";
-import { notesIn, openGaps, openNotes, type FirstNotes } from "./words";
+import { notesIn, openGaps, openNotes, workName, type FirstNotes } from "./words";
 
 /* What the VA typed is also kept in this browser until the server has it, so a dropped connection,
    a reload or a closed tab loses nothing. `stamp` names the written draft the edits belong to. */
@@ -45,12 +45,28 @@ function firstNotes(taskId: string, draft: TaskDraft): FirstNotes {
   return seen;
 }
 
-/** The name of the file: the first line of the draft when that is a title, else the name of the ticket. */
+/** Scrolls the box so the text that ends at `end` stands in the middle of it. A selection alone does not move it. */
+function showGap(area: HTMLTextAreaElement, end: number) {
+  // A copy that holds only the text up to there is as high as that text.
+  const copy = area.cloneNode() as HTMLTextAreaElement;
+  copy.value = area.value.slice(0, end);
+  copy.rows = 1;
+  copy.removeAttribute("id");
+  copy.setAttribute("aria-hidden", "true");
+  // As wide as the text in the box, beside its scroll bar.
+  copy.style.cssText = `position:absolute;visibility:hidden;pointer-events:none;height:0;min-height:0;box-sizing:border-box;overflow:hidden;width:${area.clientWidth + 2}px`;
+  area.after(copy);
+  const bottom = copy.scrollHeight;
+  copy.remove();
+  area.scrollTop = bottom - area.clientHeight / 2;
+}
+
+/** The name of the file: the first line of the draft when that is a title, else what the ticket asks for. */
 function nameFrom(text: string, ticket: string): string {
   const [head, ...rest] = text.trim().split("\n");
   const line = head.replace(/^subject:\s*/i, "").replace(/:$/, "").trim();
   const isTitle = line.length > 0 && line.length <= 70 && rest.some((l) => l.trim()) && !/^(hi|hello|hey|dear|good (morning|afternoon|evening))\b/i.test(line) && !/[.!?,;]$/.test(line) && !/\[(ADD|NEEDS?)[:\]]/i.test(line);
-  return isTitle ? line : ticket;
+  return isTitle ? line : workName(ticket);
 }
 
 /** The same name as the server gives the file. */
@@ -286,7 +302,7 @@ export function DraftPanel({ taskId, title, deliverables, next, draft, open, use
   // A file the VA named keeps its name. One that was named after the draft goes on following it.
   const follows = !onTicket || (!!file?.text && asFileName(nameFrom(file.text, title)) === onTicket.title);
   const shownName = fileName ?? (onTicket && !follows ? onTicket.title : nameFrom(text, title));
-  const name = shownName.trim() || title;
+  const name = shownName.trim() || workName(title);
 
   /** Saves the draft to its file. `quiet` leaves the hand where it is, for a button outside this panel. */
   async function save(quiet = false): Promise<void> {
@@ -300,6 +316,7 @@ export function DraftPanel({ taskId, title, deliverables, next, draft, open, use
       if (!quiet) {
         area?.focus();
         area?.setSelectionRange(notes[0][0], notes[0][1]);
+        if (area) showGap(area, notes[0][1]);
       }
       return fail(notes.length === 1 ? "Fill in the [ADD: ...] note first." : `Fill in the ${notes.length} [ADD: ...] notes first.`);
     }
