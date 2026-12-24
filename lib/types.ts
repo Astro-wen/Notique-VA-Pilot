@@ -59,7 +59,11 @@ export interface EventChecks {
   pii?: boolean;
   fair_housing?: boolean;
   type_match?: boolean;
+  /** Who ticked each check. Stored as ids. getEvent answers with first names. */
+  by?: Partial<Record<CheckKey, string>>;
 }
+
+export type CheckKey = "consent" | "pii" | "fair_housing" | "type_match";
 
 export interface EventRow {
   id: string;
@@ -119,7 +123,7 @@ export const SECTIONS: { key: Section; label: string }[] = [
   { key: "timeline", label: "Timeline" },
   { key: "risks", label: "Risks" },
   { key: "questions", label: "Open questions" },
-  { key: "next_steps", label: "Commitments" },
+  { key: "next_steps", label: "Promises" },
 ];
 export const SECTION_KEYS: Section[] = SECTIONS.map((s) => s.key);
 
@@ -133,7 +137,7 @@ export const PROFILE_GROUPS: { key: string; label: string; sections: Section[] }
   { key: "decisions", label: "Decisions", sections: ["decisions"] },
   { key: "timeline", label: "Timeline", sections: ["timeline"] },
   { key: "risks", label: "Risks and open questions", sections: ["risks", "questions"] },
-  { key: "next_steps", label: "Commitments", sections: ["next_steps"] },
+  { key: "next_steps", label: "Promises", sections: ["next_steps"] },
 ];
 
 /** The short labels an item can carry inside its section. Commitments are tagged by who owes them. */
@@ -194,6 +198,8 @@ export interface Fact {
   unsure?: boolean;
   origin: "ai" | "va";
   resolved_at: string | null;
+  /** Who decided it. The user's own id when they corrected or confirmed it. */
+  verified_by?: string | null;
   verified_at: string | null;
   position: number;
   created_at: string;
@@ -201,7 +207,7 @@ export interface Fact {
   event_title?: string;
   event_occurred_at?: string;
   verified_by_name?: string | null;
-  /** The user answered this item themselves. */
+  /** The user corrected or confirmed this note themselves. */
   confirmed_by_user?: boolean;
 }
 
@@ -250,6 +256,8 @@ export interface Task {
   project_name?: string;
   origin_event_title?: string | null;
   message_count?: number;
+  /** The day the user promised the client, as YYYY-MM-DD. It is the due day while there is no ETA. */
+  promised?: string | null;
 }
 
 export interface TaskMessage {
@@ -353,7 +361,8 @@ export interface Watch {
 }
 
 export interface CheckinItem {
-  kind: "suggested" | "waiting" | "unreviewed" | "question";
+  /** confirm: a note the VA could not settle, which only the user can answer. */
+  kind: "suggested" | "waiting" | "confirm" | "unreviewed" | "question";
   id: string;
   project_id: string;
   project_name: string;
@@ -422,7 +431,7 @@ export interface ProjectListItem extends Project {
   /** Requests the VA is working on, not waiting on the user. */
   in_progress?: number;
   /** Requests the assistant has, for the list across clients on the home screen. */
-  with_assistant?: { id: string; title: string; eta: string | null; status: string; sent_at: string | null }[];
+  with_assistant?: { id: string; title: string; eta: string | null; status: string; sent_at: string | null; /** The promised day, YYYY-MM-DD, which stands in for a missing eta. */ promised?: string | null }[];
   /** Uploads that could not be read. */
   failed_events?: number;
   to_confirm?: number;
@@ -446,10 +455,10 @@ export interface TaskDraft {
 /* ---------- The VA's daily worklist ---------- */
 
 /** What a row is about. Other sources can add kinds later. */
-export type WorkKind = "ticket" | "conversation" | "note" | "client" | "sender";
+export type WorkKind = "ticket" | "conversation" | "checkin" | "note" | "client" | "sender";
 
 /** The parts of the list, in the order they are shown. */
-export type WorkGroupKey = "tickets" | "conversations" | "dates" | "quiet" | "senders";
+export type WorkGroupKey = "tickets" | "conversations" | "checkins" | "dates" | "quiet" | "senders";
 
 /** How pressing a row is: overdue, due today, waiting on the user, or none of these. */
 export type WorkTone = "late" | "today" | "waiting" | "plain";
@@ -459,6 +468,7 @@ export type WorkTarget =
   | { to: "ticket"; project_id: string; task_id: string }
   | { to: "conversation"; event_id: string }
   | { to: "queue" }
+  | { to: "checkin" }
   | { to: "client"; project_id: string }
   | { to: "sources" };
 
@@ -534,6 +544,8 @@ export interface ShareView {
   facts: Fact[];
   events: EventRow[];
   lastVerified: { at: string; by: string } | null;
+  /** The user's time zone. Every date on the page is shown in it. */
+  timezone: string;
   expires_at: string;
 }
 
