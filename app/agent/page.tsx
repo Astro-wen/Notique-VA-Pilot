@@ -4,7 +4,7 @@ import Link from "next/link";
 import { useRouter, useSearchParams } from "next/navigation";
 import { ChevronRight, Plus } from "lucide-react";
 import { rpc } from "@/lib/client/api";
-import { agoWords, byWhen, dueOrder, expected, isPast } from "@/lib/client/format";
+import { agoWords, byWhen, changedSinceWords, dueOrder, expected, isPast } from "@/lib/client/format";
 import type { Project, ProjectListItem, TaskDetail } from "@/lib/types";
 import { AddEventDialog } from "@/components/AddEventDialog";
 import { Authed, useSession } from "@/components/Session";
@@ -235,7 +235,7 @@ function AgentApp() {
                           </button>
                           {/* Suggestions stand in another place than the rest, so beside other things they have a tap of their own. */}
                           {others && ideas ? (
-                            <button className={cx(row, "!pb-3 !pt-1.5 text-sm tabular-nums text-ink-2")} onClick={toIdeas}>
+                            <button className={cx(row, "min-h-11 !pb-3 !pt-1.5 text-sm tabular-nums text-ink-2")} onClick={toIdeas}>
                               <span className="min-w-0 flex-1">{ideas}</span>
                               <ChevronRight className="h-4 w-4 shrink-0 text-ink-3" aria-hidden />
                             </button>
@@ -282,6 +282,7 @@ function AgentApp() {
                                     "not started yet"
                                   )}
                                 </span>
+                                {t.changed_count ? <span className="mt-0.5 block text-[13px] text-ink-2">{changedSinceWords(t)}</span> : null}
                               </span>
                               <ChevronRight className="h-4 w-4 shrink-0 text-ink-3" aria-hidden />
                             </button>

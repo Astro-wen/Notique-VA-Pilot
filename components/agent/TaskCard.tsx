@@ -1,7 +1,7 @@
 "use client";
 import { useEffect, useRef, useState } from "react";
 import { rpc } from "@/lib/client/api";
-import { FEEDBACK_LABEL, MAYBE_DROPPED, correctionForTicket, correctionForUser, dateTime, dayName, expected, requestParts, taskState } from "@/lib/client/format";
+import { FEEDBACK_LABEL, MAYBE_DROPPED, changedSinceWords, correctionForTicket, correctionForUser, dateTime, dayName, expected, requestParts, taskState } from "@/lib/client/format";
 import type { FileRow, Task, TaskDetail } from "@/lib/types";
 import { AddFile, FileItem, TextPreview, isShortText } from "../FileList";
 import { Amounts } from "../Amounts";
@@ -360,7 +360,7 @@ export function TaskCard({ taskId, row, vaName, tz, preview, startEditing, onClo
   // The words of the request stay as they were. What the client's notes say now stands under them.
   const changed = task?.changed_since?.length ? (
     <div className="mt-3">
-      <h4 className={label}>{task.requested_via === "auto" && !task.is_request ? "Changed since you promised this" : "Changed since you asked"}</h4>
+      <h4 className={label}>{changedSinceWords(task)}</h4>
       <ul className="mt-1 list-disc space-y-1 pl-4 text-sm text-ink marker:text-ink-3">
         {task.changed_since.map((c) => (
           <li key={`${c.at}${c.statement}`} className="[overflow-wrap:anywhere]">

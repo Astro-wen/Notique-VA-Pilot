@@ -86,6 +86,11 @@ export function expected(t: { eta: string | null; promised?: string | null; is_r
 /** On a request that a later conversation may have made unnecessary. */
 export const MAYBE_DROPPED = "May no longer be needed";
 
+/** Over the changes on a request, and on its card in a list when it has any. */
+export function changedSinceWords(t: { requested_via?: string | null; is_request?: boolean }): string {
+  return t.requested_via === "auto" && !t.is_request ? "Changed since you promised this" : "Changed since you asked";
+}
+
 /** For a list sorted by when the work is due: the given time, then the promised day, which lasts until it ends. */
 export function dueOrder(t: { eta: string | null; promised?: string | null }, tz?: string | null): string {
   return t.eta ? toLocalInput(t.eta, tz ?? DEFAULT_TZ) : t.promised ? `${t.promised}T24` : "9999";
