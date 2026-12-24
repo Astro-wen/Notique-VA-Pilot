@@ -1018,6 +1018,9 @@ async function main() {
         assert.equal(after[1].new_message, null);
         assert.ok(after[2].messages.every((m) => !m.is_new));
       });
+      // A person who wrote a message can only be removed once the message is gone.
+      const gone = await admin.from("projects").delete().eq("id", card.id);
+      if (gone.error) throw new Error(gone.error.message);
     });
   } finally {
     if (app) await app.stop();
