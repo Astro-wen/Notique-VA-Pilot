@@ -3,8 +3,8 @@ import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { useSearchParams } from "next/navigation";
 import { Check, Clock, FileAudio, FileText, Loader2, MessageSquareText, NotebookPen, Plus, Trash2 } from "lucide-react";
 import { rpc } from "@/lib/client/api";
-import { SOURCE_LABEL, ago, agoWords, dateTime, fromLocalInput, remaining, toLocalInput } from "@/lib/client/format";
-import type { EarlyWork, EventRow, QueueEvent, QueueResult, Task } from "@/lib/types";
+import { SOURCE_LABEL, ago, agoWords, dateTime, fromLocalInput, remaining } from "@/lib/client/format";
+import type { EventRow, QueueEvent, QueueResult, Task, VerifyBy } from "@/lib/types";
 import { AddEventDialog, type AddKind } from "../AddEventDialog";
 import { Badge, Button, Card, Empty, ErrorNote, Fold, IconButton, PageHeader, SectionTitle, Spinner, cx, useLoad, useToast } from "../ui";
 import type { VaNav } from "./Console";
@@ -14,15 +14,14 @@ import { MailCard, MailSenders, useMail, weekLine } from "./MailSource";
 import { TicketList, TicketRow } from "./Projects";
 import { byDue } from "./ticketBits";
 
-function DueCell({ iso, tz, early }: { iso: string | null; tz: string; early?: EarlyWork | null }) {
+function DueCell({ iso, tz, by }: { iso: string | null; tz: string; by?: VerifyBy | null }) {
   const left = remaining(iso, tz);
-  // Work inside it comes before the check, unless the check itself is late already.
-  if (early && left?.tone !== "late") {
-    const today = toLocalInput(null, tz).slice(0, 10);
+  // Work inside it comes before the check. Its day is the one day that shows, with the reason.
+  if (by?.reason) {
     return (
       <div className="tabular-nums">
-        <div className={early.day < today ? "font-semibold text-bad" : early.day === today ? "font-semibold text-warn" : "text-ink"}>{early.text}</div>
-        {iso ? <div className="text-xs text-ink-3">Verify by {dateTime(iso, tz, true)}</div> : null}
+        <div className={by.tone === "late" ? "font-semibold text-bad" : by.tone === "today" ? "font-semibold text-warn" : "text-ink"}>{by.reason}</div>
+        <div className="text-xs text-ink-3">{by.text}</div>
       </div>
     );
   }
@@ -284,7 +283,7 @@ function ToVerify({ rows: unsorted, nav, tz, preparing }: { rows: QueueEvent[]; 
           </div>
           <div className="hidden text-ink-2 tabular-nums xl:block">{ago(e.created_at, { short: true, timeZone: tz })}</div>
           <div className="col-start-1 row-start-2 md:col-start-auto md:row-start-auto">
-            <DueCell iso={e.due_at} tz={tz} early={e.early} />
+            <DueCell iso={e.due_at} tz={tz} by={e.verify_by} />
           </div>
           <div className="hidden whitespace-nowrap text-ink-2 tabular-nums md:block">{e.fact_count === 0 ? "None" : started ? `${e.resolved_count} of ${e.fact_count} decided` : e.fact_count}</div>
           <div className="col-start-2 row-span-2 row-start-1 text-right md:col-start-auto md:row-span-1 md:row-start-auto">

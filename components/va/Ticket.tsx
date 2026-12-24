@@ -629,6 +629,20 @@ export function Ticket({ nav, taskId, onChanged }: { nav: VaNav; taskId: string;
         </div>
       ) : null}
 
+      {open && task.changed_since?.length ? (
+        <div className="rounded-lg bg-warn-soft px-3 py-2.5 text-[13px]">
+          <h3 className="font-semibold text-ink">Changed since this ticket was opened</h3>
+          <ul className="mt-1 space-y-1.5">
+            {task.changed_since.map((c, i) => (
+              <li key={i} className="break-words [overflow-wrap:anywhere]">
+                <span className="block text-ink">{c.statement}</span>
+                {c.before ? <span className="block text-ink-2">Before: {c.before}</span> : null}
+              </li>
+            ))}
+          </ul>
+        </div>
+      ) : null}
+
       {data.draft !== undefined ? (
         <div data-tour="ticket-draft">
           <DraftPanel key={task.id} taskId={task.id} title={task.title} deliverables={deliverables.map((f) => ({ id: f.id, title: fileTitle(f) }))} next={task.status !== "received" && deliverables.length === 0} draft={data.draft ?? null} open={open} userFirst={first} onFile={setDraftFile} onSaved={() => reload(true)} onChanged={() => reload(true)} />

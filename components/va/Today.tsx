@@ -64,6 +64,8 @@ function merge(before: Shown | null, list: Worklist, limit: (key: WorkGroupKey) 
 
 function WorkRow({ item, who, onOpen }: { item: WorkItem; who: string | null; onOpen: (item: WorkItem) => void }) {
   const client = item.client && item.client !== item.title ? item.client : null;
+  // A ticket whose ETA comes after the day the User gave. The ETA is not late yet, so that day carries the colour, as in Tickets.
+  const missed = item.kind === "ticket" && item.tone === "late" && !item.reason.startsWith("Overdue");
   return (
     <button type="button" onClick={() => onOpen(item)} className="btn flex w-full flex-col gap-x-4 gap-y-1 px-4 py-3 text-left !-outline-offset-2 hover:bg-[#fafafa] sm:flex-row sm:items-baseline">
       {who ? <span className="hidden w-20 shrink-0 truncate text-[13px] text-ink-2 sm:block">{who}</span> : null}
@@ -77,9 +79,9 @@ function WorkRow({ item, who, onOpen }: { item: WorkItem; who: string | null; on
         ) : null}
       </span>
       <span className="flex shrink-0 flex-wrap items-baseline gap-x-2 sm:block sm:text-right">
-        <span className={cx("block text-[13px] font-medium tabular-nums", item.tone === "late" ? "text-bad" : item.tone === "today" ? "text-ink" : "text-ink-2")}>{item.reason}</span>
+        <span className={cx("block text-[13px] font-medium tabular-nums", item.tone === "late" && !missed ? "text-bad" : item.tone === "today" || missed ? "text-ink" : "text-ink-2")}>{item.reason}</span>
         {item.maybe_dropped ? <span className="block text-xs text-warn">{MAYBE_DROPPED}</span> : null}
-        {item.when ? <span className="block text-xs tabular-nums text-ink-3">{item.when}</span> : null}
+        {item.when ? <span className={cx("block text-xs tabular-nums", missed ? "font-medium text-warn" : "text-ink-3")}>{item.when}</span> : null}
       </span>
     </button>
   );
