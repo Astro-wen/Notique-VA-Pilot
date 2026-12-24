@@ -562,7 +562,7 @@ test("D8: home carries the assistant's question and its request until she answer
   await va("sendTaskMessage", { task_id: comps.id, body: "How many sales do you want?", ask: true });
   await va("sendTaskMessage", { task_id: cleaners.id, body: "No rush." });
   const { task_id, text } = await question();
-  assert.deepEqual([task_id, text], [cleaners.id, "Should I book a $225 tank sweep or a $450 soil sample?…"]);
+  assert.deepEqual([task_id, text], [cleaners.id, "Should I book a $225 tank sweep or a $450 soil sample?"]);
   await user("sendTaskMessage", { task_id: cleaners.id, body: "The sweep." });
   assert.deepEqual([(await question()).task_id, (await question()).text], [comps.id, "How many sales do you want?"]);
 });

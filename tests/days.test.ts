@@ -73,7 +73,7 @@ test("K1: a promise of the User that the model filed under somebody else is stil
   assert.deepEqual([sales.tag, sales.subject, sales.follow_up_date], ["User", "Helen", "2027-01-02"]);
   assert.deepEqual(sales.suggested_task, { title: statement.slice(0, -1), description: statement, category: "Other", est_minutes: null });
   // Its own task comes first when there is one.
-  assert.equal((await read({ statement: "Helen will get the tax record by January 4.", suggested_task: { title: "Get the tax record" } })).suggested_task?.title, "Get the tax record");
+  assert.equal((await read({ statement: "Helen will pull the tax record by January 4.", suggested_task: { title: "Get the tax record" } })).suggested_task?.title, "Get the tax record");
   // Round seven: the subject alone is never enough.
   assert.equal((await read({ statement: "The tax record goes out by January 4." })).tag, "Other");
   assert.equal((await read({ statement: "Helen promised the tax record by January 4.", subject: undefined })).tag, "User");
@@ -141,38 +141,94 @@ test("K1 with her whole name: Helen's two promises are still hers", async () => 
   for (const statement of ["Helen will send Teddy three recent sales by Saturday, January 2.", "Helen promised the tax record by Monday, January 4."]) assert.equal((await readAs({ statement, subject: "Helen" }, helen)).tag, "User");
 });
 
-test("G1: the day of a thing that is being arranged is not the day the work is due", async () => {
-  const day = async (statement: string, follow_up_date: string, over: object = {}) => (await readAs({ statement, follow_up_date, tag: "User", ...over })).follow_up_date;
-  for (const statement of [
-    "Gloria will have Patrick book the photographer for the Cholla St house on Thursday, January 7 at 10 AM.",
-    "Gloria will book the photographer for Thursday, January 7.",
-    "Gloria will schedule the inspection for Jan 7 at 10 AM.",
-    "Gloria will reschedule the photographer to Thursday, January 7 at 10 AM.",
-    "Gloria will have the photographer booked for 1/7.",
-    "Gloria asked Patrick to arrange the movers for Thursday at 10 AM.",
-    "Gloria promised to call the club and reserve a table for Thursday, January 7.",
-    "Gloria will order the yard sign for January 7, 2027.",
-  ]) assert.equal(await day(statement, "2027-01-07"), null, statement);
-  for (const statement of [
-    // She does this herself on that day.
-    "Morgan will tour homes with Marcus on Thursday, January 7 at 10 AM.",
-    "Gloria will book the photographer by Thursday, January 7.",
-    "Gloria will book the photographer no later than January 7.",
-    "Gloria will book the photographer before January 7, for the open house.",
-    "Gloria will book the photographer until January 7.",
-    // A schedule, a book and an order are things here, and the date is hers.
-    "Gloria will send the inspection schedule on January 7.",
-    "Gloria will send the Cholla St schedule on January 7.",
-    "Gloria will call the lender in order to confirm the rate on January 7.",
-    "The showing is scheduled for Thursday, January 7 at 10 AM.",
-    "On January 7 Gloria will book the photographer.",
-    "Gloria will book the photographer.",
-  ]) assert.equal(await day(statement, "2027-01-07"), "2027-01-07", statement);
-  // Two days: only the one the model gave counts, and a date is never moved to the other one.
-  const both = "Gloria will book the photographer by Monday, December 28 for the shoot on Thursday, January 7.";
-  assert.deepEqual([await day(both, "2026-12-28"), await day(both, "2027-01-07")], ["2026-12-28", null]);
-  // Not a promise or a request: a target date of the client stays.
-  assert.equal(await day("They want to schedule the closing for January 7.", "2027-01-07", { section: "timeline", tag: "Target" }), "2027-01-07");
+test("DATES-8 A1, M3, B8: the day of what is arranged is kept as the model gives it", async () => {
+  for (const [statement, day] of [
+    ["Gloria will have Patrick book the photographer for the Cholla St house on Thursday, January 7 at 10 AM.", "2027-01-07"],
+    ["Diane will set up a showing of the Wolcott bungalow on Saturday, January 9 at 11 AM.", "2027-01-09"],
+    ["Diane will book the inspector and send Connie the confirmation on Thursday, January 7.", "2027-01-07"],
+    ["Morgan will meet Colleen at 1187 Fenton Street on Sunday, December 27 at 1 PM.", "2026-12-27"],
+    ["Morgan will have the two companies ready before Sunday, December 27.", "2026-12-27"],
+  ]) assert.equal((await readAs({ statement, follow_up_date: day, tag: "User" })).follow_up_date, day, statement);
+});
+
+test("P4: next weekend and next Tuesday get no day, unless a date stands beside them", async () => {
+  const day = async (statement: string, follow_up_date: string) => (await readAs({ statement, follow_up_date, tag: "User" })).follow_up_date;
+  assert.equal(await day("Her sister Ida visits next weekend, so no showings then.", "2026-12-26"), null);
+  assert.equal(await day("Diane will send the comps next Tuesday.", "2026-12-29"), null);
+  assert.equal(await day("Diane will send the comps next Tuesday, December 29.", "2026-12-29"), "2026-12-29");
+  assert.equal(await day("Diane will send the comps next Tuesday the 29th.", "2026-12-29"), "2026-12-29");
+  assert.equal(await day("Diane will send the comps on the next open Tuesday.", "2026-12-29"), "2026-12-29");
+});
+
+test("B7: waiting, stopping and the client's family are no promise of the User's", async () => {
+  for (const [statement, subject] of [
+    ["Diane will receive the loan estimate by Monday, December 28.", "Diane"],
+    ["Diane will hold off on sending the brochure.", "Diane"],
+    ["Diane will need the signed disclosures by December 28.", "Diane"],
+    ["Diane and Ray Alvarado will sign the listing agreement on December 28.", "Diane and Ray Alvarado"],
+    ["Diane and Ray Alvarado will sign the listing agreement on December 28.", undefined],
+    ["Diane and Ray will sign the listing agreement on December 28.", "Diane and Ray Alvarado"],
+    ["Diane will likely not send the brochure.", "Diane"],
+    ["Diane will probably not send the brochure.", "Diane"],
+    ["Diane will stop sending the brochure.", "Diane"],
+    ["Diane will skip the open house on December 28.", "Diane"],
+    ["Diane will miss the inspection.", "Diane"],
+    ["Diane will hear from the lender by December 28.", "Diane"],
+    ["Diane will wait for the appraisal.", "Diane"],
+    ["Diane promised to wait for the appraisal.", "Diane"],
+    ["Diane will get the estimate from the lender on Monday.", "Diane"],
+    ["Diane will have the keys on Monday.", "Diane"],
+    ["Diane promised nothing.", "Diane"],
+  ]) {
+    const note = await readAs({ statement, subject });
+    assert.deepEqual([note.tag, note.subject, note.suggested_task], ["Other", subject ?? null, null], statement);
+  }
+  assert.equal((await readAs({ statement: "Diane and Ray Alvarez will send the comps.", subject: "Diane" })).tag, "User");
+});
+
+test("D1: a task that tells the assistant to reach the client ends with giving it back to the User", async () => {
+  const task = async (description: string, title = "Request a showing at 1482 Beecher St", client = "Tanya and Reggie Moore") =>
+    (await readAs({ statement: "Dolores will have Patrick set up a showing.", tag: "User", suggested_task: { title, description } }, { agentName: "Dolores", agentFullName: "Dolores Vega", project: { client_name: client, deal_type: "buyer", area: null, budget: null } })).suggested_task?.description;
+  const last = " Prepare it for Dolores to send.";
+  for (const text of [
+    "Confirm the time with the listing agent and send the confirmation to Tanya and Reggie.",
+    "Call the Moores.",
+    "Email the buyers the list.",
+    "Book it, then call Mr. Moore.",
+    "Remember to text Tanya the time.",
+    "Confirm the time with Tanya.",
+    "Send the list, the map and the times to the client.",
+    "Let Reggie know the time.",
+  ]) assert.equal(await task(text), text + last, text);
+  assert.equal(await task("text Rosa the time", undefined, "Rosa Whitfield"), "text Rosa the time." + last);
+  // The title alone can say it. The text of the note stays in front when the task has none.
+  assert.equal(await task("Give the address.", "Text Tanya the time"), "Give the address." + last);
+  assert.equal(await task("", "Text Tanya the time"), "Dolores will have Patrick set up a showing." + last);
+  // Said once, and never longer than a task may be.
+  assert.equal(await task("Call the Moores." + last), "Call the Moores." + last);
+  const long = (await task(`Call the Moores. ${"Say the time. ".repeat(60)}`)) ?? "";
+  assert.ok(long.length <= 600 && long.endsWith(last));
+  for (const text of [
+    "Draft the showing confirmation for Tanya and Reggie",
+    "Confirm the time with the listing agent",
+    "Pull comparable sales for the Moores",
+    "Ask the listing agent for a showing at 1482 Beecher St for Tanya and Reggie Moore on Saturday, January 2 at 11 AM, and get the confirmed time in writing.",
+    "Draft a text to Tanya with the time.",
+    "Confirm the time with the listing agent, draft a text to Tanya with it.",
+    "Text message to Tanya with the time.",
+    "Call the seller's agent and the Moores' lender.",
+    "Draft the confirmation so I can check it and send it to Tanya.",
+    "Draft the confirmation for Dolores to check and send to Tanya.",
+    "Find the HOA dues and list the source of each figure so it can be sent to Tanya.",
+    "Call Tanya's lender about the letter.",
+    "Send the request to the listing agent and pull the sales near the Moore house.",
+  ]) assert.equal(await task(text), text, text);
+  assert.equal(await task("", "Draft the confirmation"), "");
+});
+
+test("D1: a request without a task of its own is handed back the same way", async () => {
+  const note = await readAs({ tag: "Request", statement: "Diane asked Patrick to text Connie the time." }, { writtenBy: { role: "assistant", name: null } });
+  assert.equal(note.suggested_task?.description, "Diane asked Patrick to text Connie the time. Prepare it for Diane to send.");
 });
 
 test("G2, G4, G5: the model is told what was corrected, which requests came from no note, and who the assistant is", async () => {

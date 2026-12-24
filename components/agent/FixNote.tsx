@@ -1,7 +1,7 @@
 "use client";
 import { useEffect, useRef, useState } from "react";
 import { dayName, toLocalInput } from "@/lib/client/format";
-import { keepWords, missingInFix, openFix, pickFix, typeFix, type Fix } from "@/lib/client/figures";
+import { dayToSave, keepWords, missingInFix, openFix, pickFix, resumeFix, typeFix, type Fix } from "@/lib/client/figures";
 import type { Fact } from "@/lib/types";
 import { EditInPlace } from "../InPlace";
 import { Button, Fold, Input } from "../ui";
@@ -9,10 +9,10 @@ import { Button, Fold, Input } from "../ui";
 const MAX = 400;
 const tall = "pointer-coarse:!h-11";
 
-/** What is saved: the words as they stand in the box, and the day beside them. Null is no day. */
+/** What is saved: the words as they stand in the box, and the day when it was moved there. Null is no day. */
 export interface Correction {
   statement: string;
-  follow_up_date: string | null;
+  follow_up_date?: string | null;
 }
 
 /** A note that has a day, or one she can be waiting on: her own promise, or what she asked for. */
@@ -71,11 +71,12 @@ export function useFixes(list: string, tz?: string | null): Fixes {
   const [open, setOpen] = useState<string | null>(kept.open);
   const [fixes, setFixes] = useState<Record<string, Fix>>(kept.fixes);
   useEffect(() => keep(list, { open, fixes }), [list, open, fixes]);
-  const saved = (f: Fact) => openFix(f.statement, f.follow_up_date);
-  const of = (f: Fact) => fixes[f.id] ?? saved(f);
-  const change = (f: Fact, to: (fix: Fix) => Fix) => setFixes((all) => ({ ...all, [f.id]: to(all[f.id] ?? saved(f)) }));
   const today = () => toLocalInput(null, tz).slice(0, 10);
   const said = (f: Fact) => (f.event_occurred_at ? toLocalInput(f.event_occurred_at, tz).slice(0, 10) : today());
+  // A box that was kept takes over the day the note has now.
+  const goOn = (f: Fact, fix?: Fix) => (fix ? resumeFix(fix, f.statement, f.follow_up_date, canHaveDay(f), said(f), today()) : openFix(f.statement, f.follow_up_date));
+  const of = (f: Fact) => goOn(f, fixes[f.id]);
+  const change = (f: Fact, to: (fix: Fix) => Fix) => setFixes((all) => ({ ...all, [f.id]: to(goOn(f, all[f.id])) }));
   return {
     open,
     start: setOpen,
@@ -94,9 +95,15 @@ export function useFixes(list: string, tz?: string | null): Fixes {
     keep: (f) => change(f, keepWords),
     same: (f) => of(f).text.trim() === f.statement.trim() && of(f).day === (f.follow_up_date ?? "") && !of(f).asked,
     missing: (f) => missingInFix(of(f)),
-    result: (f) => ({ statement: of(f).text.trim(), follow_up_date: of(f).day || null }),
+    result: (f) => {
+      const day = dayToSave(of(f));
+      return { statement: of(f).text.trim(), ...(day === undefined ? {} : { follow_up_date: day }) };
+    },
   };
 }
+
+/** An iPhone tells every day its date field passes through, so there the day counts once she leaves the field. */
+const wheels = () => window.CSS?.supports?.("-webkit-touch-callout", "none") ?? false;
 
 /** One note being fixed where it stands: the sentence, and Due for a note that can have a day. */
 export function FixNote({ fact, fixes, label, busy, error, onSave, onCancel, onTyped }: { fact: Fact; fixes: Fixes; label: string; busy?: boolean; error?: string | null; onSave: () => void; onCancel: () => void; /** Something changed, so an error said before has been heard. */ onTyped: () => void }) {
@@ -104,14 +111,24 @@ export function FixNote({ fact, fixes, label, busy, error, onSave, onCancel, onT
   const date = useRef<HTMLInputElement>(null);
   // Half a date, or February 30. The field holds it and tells the page nothing.
   const [halfDate, setHalfDate] = useState(false);
+  // She pressed Save and was asked for the day, so her answer saves.
+  const pressed = useRef(false);
+  const answered = useRef(false);
   const touched = () => {
     setHalfDate(false);
     onTyped();
   };
-  const pick = (to: string) => {
+  const pick = (to: string, whole = true) => {
+    answered.current = pressed.current && whole;
     fixes.pick(fact, to);
     touched();
   };
+  // Once the box holds the answer.
+  useEffect(() => {
+    if (!answered.current || asked) return;
+    answered.current = pressed.current = false;
+    onSave();
+  });
   return (
     <EditInPlace
       label={label}
@@ -121,10 +138,15 @@ export function FixNote({ fact, fixes, label, busy, error, onSave, onCancel, onT
       busy={busy}
       error={error ?? (halfDate ? "Choose a date." : null)}
       onChange={(next) => {
+        pressed.current = false;
         fixes.type(fact, next);
         touched();
       }}
-      onSave={() => (date.current?.validity.badInput ? setHalfDate(true) : onSave())}
+      onSave={() => {
+        if (date.current?.validity.badInput) return setHalfDate(true);
+        pressed.current = asked;
+        onSave();
+      }}
       onCancel={onCancel}
       alsoChanged={day !== (fact.follow_up_date ?? "")}
     >
@@ -149,7 +171,7 @@ export function FixNote({ fact, fixes, label, busy, error, onSave, onCancel, onT
           <div className="mt-2 flex flex-wrap items-end gap-x-3 gap-y-1">
             <label className="block">
               <span className="mb-1 block text-[13px] font-medium tabular-nums text-ink-2">{asked ? "When is it due?" : day >= "2000" ? `Due ${dayName(day)}` : "Due"}</span>
-              <Input ref={date} type="date" className="!w-44 tabular-nums" value={day} onChange={(e) => pick(e.target.value)} />
+              <Input ref={date} type="date" className="!w-44 tabular-nums" value={day} onChange={(e) => pick(e.target.value, !wheels() && e.target.value >= "2000")} onBlur={() => pressed.current && day >= "2000" && pick(day)} />
             </label>
             {day ? (
               <Button variant="ghost" className={tall} onClick={() => pick("")}>
