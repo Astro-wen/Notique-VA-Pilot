@@ -81,8 +81,16 @@ export function commitHeld(prefix: string): Promise<void> {
  * with Undo beside it, and runs `commit` when Undo is no longer on offer. A row whose call went through
  * stays hidden: it is gone, whichever screen still has it in an older list. A row whose call failed is
  * shown again, and the failure is said.
+ *
+ * A screen that offers Undo in the row's own place passes no message: nothing is said here, the screen
+ * calls `undo(key)` from its own button, and `waiting(key)` tells it whether Undo is still on offer.
  */
-export function useHeld(): { hidden: string[]; hold: (key: string, message: string, commit: () => Promise<unknown>) => void } {
+export function useHeld(): {
+  hidden: string[];
+  hold: (key: string, message: string | null, commit: () => Promise<unknown>) => void;
+  undo: (key: string) => void;
+  waiting: (key: string) => boolean;
+} {
   const toast = useToast();
   const hidden = useSyncExternalStore(
     watchHeld,
@@ -102,16 +110,28 @@ export function useHeld(): { hidden: string[]; hold: (key: string, message: stri
     return () => window.removeEventListener("pagehide", flush);
   }, []);
 
+  const undo = useCallback((key: string) => {
+    const entry = held.get(key);
+    if (!entry) return;
+    window.clearTimeout(entry.timer);
+    held.delete(key);
+    setHeldKeys(heldKeys.filter((k) => k !== key));
+  }, []);
+
+  const waiting = useCallback((key: string) => held.has(key), []);
+
   const hold = useCallback(
-    (key: string, message: string, commit: () => Promise<unknown>) => {
+    (key: string, message: string | null, commit: () => Promise<unknown>) => {
       if (held.has(key)) return;
       const show = () => setHeldKeys(heldKeys.filter((k) => k !== key));
       const run = (): Promise<void> => {
         if (!held.delete(key)) return Promise.resolve();
         return commit().then(
-          () => undefined,
+          // The list is told again, so a screen that draws its own Undo sees that the offer has ended.
+          () => setHeldKeys([...heldKeys]),
           (err: Error) => {
-            toast(err.message, { tone: "error" });
+            // A screen with its own Undo says its own failures too.
+            if (message !== null) toast(err.message, { tone: "error" });
             show();
           },
         );
@@ -120,21 +140,10 @@ export function useHeld(): { hidden: string[]; hold: (key: string, message: stri
       const timer = window.setTimeout(() => void run(), UNDO_MS + motionMs("--motion-toast-exit") + 100);
       held.set(key, { timer, commit: run });
       setHeldKeys([...heldKeys, key]);
-      toast(message, {
-        action: {
-          label: "Undo",
-          run: () => {
-            const entry = held.get(key);
-            if (!entry) return;
-            window.clearTimeout(entry.timer);
-            held.delete(key);
-            show();
-          },
-        },
-      });
+      if (message !== null) toast(message, { action: { label: "Undo", run: () => undo(key) } });
     },
-    [toast],
+    [toast, undo],
   );
 
-  return { hidden, hold };
+  return { hidden, hold, undo, waiting };
 }

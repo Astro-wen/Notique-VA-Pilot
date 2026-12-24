@@ -144,8 +144,8 @@ function SettlesPanel({ items, settles, readOnly, problem, onChange }: { items: 
 }
 
 export function Verify({ nav, eventId }: { nav: VaNav; eventId: string }) {
-  // A note the VA removed stays out of sight while Undo is on offer. It is deleted when the offer ends.
-  const { hidden, hold } = useHeld();
+  // A note the VA removed leaves one line with Undo in its place. It is deleted when the offer ends.
+  const { hidden, hold, undo, waiting } = useHeld();
   const [detail, setDetail] = useState<EventDetail | null>(null);
   const [error, setError] = useState<string | null>(null);
   const [focusId, setFocusId] = useState<string | null>(null);
@@ -298,12 +298,13 @@ export function Verify({ nav, eventId }: { nav: VaNav; eventId: string }) {
     };
   }, [readOnly, eventId]);
 
-  const facts = useMemo(() => {
+  // Every note in its place on the page, the ones just removed among them.
+  const listed = useMemo(() => {
     const order = SECTIONS.map((s) => s.key);
-    return (detail?.facts ?? [])
-      .filter((f) => !hidden.includes(`fact:${f.id}`))
-      .sort((a, b) => order.indexOf(a.section) - order.indexOf(b.section) || a.position - b.position || a.created_at.localeCompare(b.created_at));
-  }, [detail?.facts, hidden]);
+    return [...(detail?.facts ?? [])].sort((a, b) => order.indexOf(a.section) - order.indexOf(b.section) || a.position - b.position || a.created_at.localeCompare(b.created_at));
+  }, [detail?.facts]);
+  // The notes that count: what is decided, approved in one step and submitted.
+  const facts = useMemo(() => listed.filter((f) => !hidden.includes(`fact:${f.id}`)), [listed, hidden]);
 
   useEffect(() => {
     const el = reveal.current ? document.getElementById(`fact-${reveal.current}`) : null;
@@ -548,10 +549,24 @@ export function Verify({ nav, eventId }: { nav: VaNav; eventId: string }) {
     // The hand moves to the note that takes its place.
     const at = facts.findIndex((f) => f.id === fact.id);
     setFocusId((facts[at + 1] ?? facts[at - 1])?.id ?? null);
-    hold(`fact:${fact.id}`, "Note removed.", async () => {
-      await rpc("deleteFact", { fact_id: fact.id });
-      setDetail((d) => (d ? { ...d, facts: d.facts.filter((f) => f.id !== fact.id) } : d));
+    // The click on Remove also reaches the note it sits in. That must not take the hand back.
+    movedOn.current = true;
+    window.setTimeout(() => (movedOn.current = false), 0);
+    hold(`fact:${fact.id}`, null, async () => {
+      try {
+        await rpc("deleteFact", { fact_id: fact.id });
+        setDetail((d) => (d ? { ...d, facts: d.facts.filter((f) => f.id !== fact.id) } : d));
+      } catch (err) {
+        // The note is back, and says why.
+        say(fact.id, (err as Error).message);
+        throw err;
+      }
     });
+  }
+
+  function putBack(fact: Fact) {
+    undo(`fact:${fact.id}`);
+    setFocusId(fact.id);
   }
 
   async function submit() {
@@ -1100,15 +1115,28 @@ export function Verify({ nav, eventId }: { nav: VaNav; eventId: string }) {
               </div>
             ) : null}
             {SECTIONS.map((s) => {
-              const rows = facts.filter((f) => f.section === s.key);
+              const gone = (f: Fact) => hidden.includes(`fact:${f.id}`);
+              // A note whose removal went through has no line left. One that can still be put back has.
+              const rows = listed.filter((f) => f.section === s.key && (!gone(f) || waiting(`fact:${f.id}`)));
               if (rows.length === 0) return null;
+              const count = rows.filter((f) => !gone(f)).length;
               return (
                 <div key={s.key} className="mb-4">
                   <h2 className="mb-2 text-[13px] font-semibold text-ink-2">
-                    {s.label} <span className="ml-0.5 font-normal tabular-nums text-ink-3">{rows.length}</span>
+                    {s.label} {count ? <span className="ml-0.5 font-normal tabular-nums text-ink-3">{count}</span> : null}
                   </h2>
                   <div className="space-y-2">
                     {rows.map((f) => {
+                      if (gone(f))
+                        return (
+                          <div key={f.id} role="status" className="flex min-h-11 items-center gap-2 rounded-xl border border-dashed border-line-strong px-3.5 text-[13px] text-ink-3">
+                            <span className="font-medium text-ink-2">Removed</span>
+                            <span className="min-w-0 flex-1 truncate">{f.statement}</span>
+                            <Button size="sm" variant="ghost" icon={<RotateCcw className="h-3.5 w-3.5" />} onClick={() => putBack(f)}>
+                              Undo
+                            </Button>
+                          </div>
+                        );
                       const focused = f.id === focusId;
                       const conf = f.origin === "ai" ? confidenceLabel(f.confidence) : null;
                       const editing = editId === f.id && draft;
