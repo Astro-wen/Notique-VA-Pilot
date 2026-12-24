@@ -2,7 +2,7 @@
 import { useId, useState } from "react";
 import { ArrowLeft, ChevronDown } from "lucide-react";
 import { Authed, useLeave, useSession } from "@/components/Session";
-import { Button, Card, cx, Fold, Logo } from "@/components/ui";
+import { Button, Card, cx, Fold, Logo, PageHeader, SectionTitle } from "@/components/ui";
 
 type QA = [question: string, answer: string];
 interface Topic {
@@ -21,10 +21,10 @@ function forUser(assistant: string | null): Topic[] {
         ["When are my notes ready?", `In a few minutes. ${Name} checks them by 9:00 AM the next business day.`],
         ["What do Unverified and Verified mean?", `${Name} has not checked an Unverified note yet. A Verified note matches what was said.`],
         ["What is Can you confirm?", `${Name} was not sure about these. Say yes, fix it, or say it is not true.`],
-        ["Why is there a request I did not send?", `You promised it to your client, so ${name} can start on it. Cancel it if you do not need it.`],
+        ["Why is there a request I did not send?", `You promised it to your client, so it went to ${name}. Cancel it if you do not need it.`],
         ["How do I change a request?", `Edit it until ${name} starts. After that, send a message.`],
         [`Does ${name} contact my clients?`, "Never. You send everything yourself."],
-        ["Can my email be added for me?", `Ask ${name} to connect your mailbox. Only email with your clients is kept.`],
+        ["How do I add my email?", `Ask ${name} to connect your mailbox. Only email with your clients is kept.`],
       ],
     },
   ];
@@ -114,10 +114,10 @@ function Help() {
         </Button>
       </header>
       <main className="mx-auto max-w-2xl px-4 py-6 pb-16">
-        <h1 className="text-xl font-semibold">Help</h1>
+        <PageHeader title="Help" />
         {topics.map((topic, i) => (
           <section key={topic.title ?? i} className={topic.title ? "mt-6" : "mt-4"}>
-            {topic.title ? <h2 className="text-[15px] font-semibold">{topic.title}</h2> : null}
+            {topic.title ? <SectionTitle>{topic.title}</SectionTitle> : null}
             {topic.steps ? (
               <Card className="mt-2">
                 <ol className="divide-y divide-line">

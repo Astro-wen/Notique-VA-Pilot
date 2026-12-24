@@ -214,7 +214,7 @@ export function ContactsDialog({ open, onClose, projectId, contacts, onChanged }
     waiting.current.delete(c.id);
     setGone((ids) => [...ids, c.id]);
     try {
-      took(await inOrder(() => rpc<ClientContact[]>("removeClientContact", { project_id: c.project_id, contact_id: c.id })));
+      took(await inOrder(() => rpc<ClientContact[]>("removeClientContact", { project_id: c.project_id, contact_id: c.id }, { keepalive: true })));
     } catch (err) {
       setGone((ids) => ids.filter((id) => id !== c.id));
       answered.release(c.id);

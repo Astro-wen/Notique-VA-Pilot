@@ -236,9 +236,9 @@ export interface Placed {
 /**
  * Where an open ticket goes. A ticket is open while it is received, in progress or waiting on the user.
  * Overdue: its ETA has passed. The one that is the most days late comes first. Due today: its ETA falls on the user's today.
- * No ETA: it still needs one, so it is listed however new it is. When it was opened from a promise to the client,
- * the promised day stands in for the ETA: after that day the ticket is overdue by whole days, on it it is due today.
- * Waiting on the user: listed only once its ETA is today or past, after the tickets the VA can work on.
+ * No ETA: when it was opened from a promise to the client, the promised day stands in for the ETA in every rule here,
+ * and after that day the ticket is overdue by whole days. With neither it still needs an ETA, so it is listed however new it is.
+ * Waiting on the user: listed only once its due day is today or past, after the tickets the VA can work on.
  * An ETA after today and within SOON_DAYS is coming up. A later one is not on the list.
  * Wherever a waiting ticket is listed, the row says who it waits on.
  */
@@ -257,16 +257,20 @@ export function placeTicket(t: TicketIn, now: Date, tz: string, userFirst: strin
     return due.tone === "late" ? { group: "tickets", rank: 0, late: daysLate(eta, now, tz), at: eta.getTime(), ...due } : { group: "tickets", rank: 1, at: eta.getTime(), ...due };
   }
 
-  if (waiting) return null;
   const promised = dayOf(t.promised);
-  if (promised !== null && promised <= today) {
+  if (promised !== null) {
     // The promise runs to the end of that day, so it sorts after anything due earlier on the same day.
     const end = new Date((promised + 1) * DAY_MS);
     const at = zonedInstant(end.getUTCFullYear(), end.getUTCMonth() + 1, end.getUTCDate(), 0, 0, tz).getTime();
     const late = today - promised;
-    if (late === 0) return { group: "tickets", rank: 1, at, reason: "Due today", tone: "today", when: "Promised for today" };
-    return { group: "tickets", rank: 0, late, at, reason: `Overdue by ${late === 1 ? "1 day" : `${late} days`}`, tone: "late", when: `Promised for ${dayText(promised, today)}` };
+    if (-late > SOON_DAYS) return null;
+    const due: Pick<Placed, "reason" | "tone"> = late > 0 ? { reason: `Overdue by ${late === 1 ? "1 day" : `${late} days`}`, tone: "late" } : late === 0 ? { reason: "Due today", tone: "today" } : { reason: `Due ${dayReason(promised, today).reason.toLowerCase()}`, tone: "plain" };
+    const row = { at, ...due, ...(waiting ? { reason: `${due.reason}, waiting on ${userFirst}`, tone: "waiting" as const } : {}), when: late === 0 ? "Promised for today" : `Promised for ${dayText(promised, today)}` };
+    if (late < 0) return { group: "dates", rank: 0, ...row };
+    if (waiting) return { group: "tickets", rank: 3, ...row };
+    return late > 0 ? { group: "tickets", rank: 0, late, ...row } : { group: "tickets", rank: 1, ...row };
   }
+  if (waiting) return null;
   const opened = new Date(t.assigned_at ?? t.created_at);
   const openedDay = localDay(opened, tz);
   return {
@@ -275,7 +279,7 @@ export function placeTicket(t: TicketIn, now: Date, tz: string, userFirst: strin
     at: opened.getTime(),
     reason: "No ETA yet",
     tone: "plain",
-    when: promised !== null ? `Promised for ${dayText(promised, today)}` : `Opened ${dayWords(openedDay, today)}`,
+    when: `Opened ${dayWords(openedDay, today)}`,
   };
 }
 
