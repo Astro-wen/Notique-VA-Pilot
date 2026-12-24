@@ -135,7 +135,7 @@ export function useAnswered<T extends { id: string }>(rows: T[]): Answered<T> {
  * One row of a list that is answered in place. `children` gets true while the answer is on its way.
  * The row and the line that replaces it are two rows of the list, so each folds on its own.
  */
-export function AnswerRow<T extends { id: string }>({ answered, row, as = "div", children }: { answered: Answered<T>; row: T; as?: "div" | "li"; children: (held: boolean) => React.ReactNode }) {
+export function AnswerRow<T extends { id: string }>({ answered, row, as = "div", receiptClassName, children }: { answered: Answered<T>; row: T; as?: "div" | "li"; /** For a list whose rows are cards: the line gets the same box. */ receiptClassName?: string; children: (held: boolean) => React.ReactNode }) {
   const h = answered.of(row.id);
   return (
     <>
@@ -144,7 +144,7 @@ export function AnswerRow<T extends { id: string }>({ answered, row, as = "div",
       </Fold>
       <Fold as={as} open={h?.phase === "done"} enter onGone={() => answered.forget(row.id)}>
         {h ? (
-          <div className="flex items-start gap-2 py-3 text-[13px] text-ink-2" role="status">
+          <div className={cx("flex items-start gap-2 py-3 text-[13px] text-ink-2", receiptClassName)} role="status">
             <Check className={cx("mt-0.5 h-4 w-4 shrink-0", h.error ? "invisible" : "text-ok")} aria-hidden />
             <span className={cx("min-w-0 flex-1", h.error && "text-bad")}>{h.error ?? h.text}</span>
             {h.undo && !h.error ? (

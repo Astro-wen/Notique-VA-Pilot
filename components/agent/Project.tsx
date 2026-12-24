@@ -8,9 +8,10 @@ import { AddEventDialog } from "../AddEventDialog";
 import { ContactsDialog, ContactsLine } from "../ClientContacts";
 import { DealFacts, FactRow } from "../DealFacts";
 import { ConfirmItems } from "./ConfirmItems";
+import { AnswerRow, useAnswered, type Answered } from "../InPlace";
 import { Latest, inSentence } from "./Latest";
 import { AddFile, FileItem } from "../FileList";
-import { Badge, Button, Card, Empty, ErrorNote, Spinner, Tabs, useLoad, useToast } from "../ui";
+import { Badge, Button, Card, Empty, ErrorNote, Fold, Spinner, Tabs, useLoad, useToast } from "../ui";
 import { AGENT_STATUS, TaskCard, TaskFormDialog } from "./TaskCard";
 import { Coach, TOURS } from "../Coach";
 
@@ -23,17 +24,17 @@ function TaskRow({ task, tz, onOpen, children }: { task: Task; tz: string; onOpe
       <button className="flex w-full items-start gap-2 text-left" onClick={onOpen}>
         <span className="min-w-0 flex-1">
           <span className="block text-[15px] font-medium leading-snug">{task.title}</span>
-          <span className="mt-0.5 block text-xs text-ink-3">
+          <span className="mt-0.5 block text-xs tabular-nums text-ink-3">
             {task.status === "suggested"
               ? task.origin_event_title
                 ? `From ${task.origin_event_title}`
                 : task.category
               : task.status === "delivered"
-                ? `Delivered ${dateTime(task.delivered_at, tz)}`
+                ? `Delivered ${inSentence(dateTime(task.delivered_at, tz))}`
                 : task.eta
-                  ? `Expected ${dateTime(task.eta, tz)}`
+                  ? `Expected ${inSentence(dateTime(task.eta, tz))}`
                   : task.assigned_at
-                    ? `${task.requested_via === "auto" ? "Opened" : "Sent"} ${dateTime(task.assigned_at, tz)}, waiting for a delivery time`
+                    ? `${task.requested_via === "auto" ? "Opened" : "Sent"} ${inSentence(dateTime(task.assigned_at, tz))}, waiting for a delivery time`
                     : "Waiting for a delivery time"}
           </span>
         </span>
@@ -41,6 +42,176 @@ function TaskRow({ task, tz, onOpen, children }: { task: Task; tz: string; onOpe
         <ChevronRight className="mt-0.5 h-4 w-4 shrink-0 text-ink-3" />
       </button>
       {children}
+    </div>
+  );
+}
+
+const receipt = "rounded-xl border border-line bg-white px-3.5";
+
+/**
+ * The Requests tab. Sending, dismissing and cancelling answer where the finger was: the row gives way to one
+ * line that says what happened, with Undo where it can be undone, and the list is seen getting shorter.
+ */
+function Requests({
+  tasks,
+  vaName,
+  tz,
+  preview,
+  onOpen,
+  onEdit,
+  onNew,
+  onChanged,
+}: {
+  tasks: Task[];
+  vaName: string;
+  tz: string;
+  preview?: boolean;
+  onOpen: (id: string) => void;
+  onEdit: (id: string) => void;
+  onNew: () => void;
+  onChanged: () => Promise<unknown>;
+}) {
+  const suggested = tasks.filter((t) => t.status === "suggested");
+  // Opened from what the user promised in a conversation, and not started yet: the user can still call it off in one tap.
+  const autoOpened = tasks.filter((t) => t.status === "received" && t.requested_via === "auto");
+  const active = tasks.filter((t) => ["received", "in_progress", "waiting"].includes(t.status) && !autoOpened.includes(t));
+  const delivered = tasks.filter((t) => t.status === "delivered");
+  const auto = useAnswered(autoOpened);
+  const ideas = useAnswered(suggested);
+  const [busy, setBusy] = useState<string | null>(null);
+  const [failed, setFailed] = useState<{ id: string; message: string } | null>(null);
+
+  async function run(list: Answered<Task>, task: Task, key: string, fn: string, done: string, undo?: () => Promise<unknown>) {
+    // One at a time. The button that was pressed shows it.
+    if (busy) return;
+    setBusy(key);
+    setFailed(null);
+    list.hold(task);
+    try {
+      await rpc(fn, { task_id: task.id });
+      await onChanged();
+      list.settle(
+        task.id,
+        done,
+        undo &&
+          (async () => {
+            await undo();
+            await onChanged();
+          }),
+      );
+    } catch (err) {
+      list.release(task.id);
+      setFailed({ id: task.id, message: (err as Error).message });
+      // Someone else got there first. Show what is true now.
+      if (err instanceof ApiError && err.status === 409) await onChanged();
+    } finally {
+      setBusy(null);
+    }
+  }
+
+  const problem = (t: Task) =>
+    failed?.id === t.id ? (
+      <p role="alert" className="mt-2 text-[13px] text-bad">
+        {failed.message}
+      </p>
+    ) : null;
+
+  return (
+    <div className="mt-4 space-y-5">
+      {tasks.length === 0 && !auto.live && !ideas.live ? (
+        <Card>
+          <Empty title="No requests yet" body="Follow-up work suggested from your conversations shows here." action={!preview ? <Button onClick={onNew}>Submit a request</Button> : null} />
+        </Card>
+      ) : null}
+      <Fold as="div" open={auto.live} onGone={auto.sweep}>
+        <section data-tour="auto-opened">
+          {auto.open.length ? (
+            <>
+              <h2 className="text-sm font-semibold tabular-nums">Opened from your conversations ({auto.open.length})</h2>
+              <p className="mb-2 mt-0.5 text-[13px] text-ink-2">
+                You promised these to your client, so {vaName} already has them. Cancel any you do not need.
+              </p>
+            </>
+          ) : null}
+          <div className="space-y-2">
+            {auto.list.map((t) => (
+              <AnswerRow key={t.id} answered={auto} row={t} receiptClassName={receipt}>
+                {() => (
+                  <TaskRow task={t} tz={tz} onOpen={() => onOpen(t.id)}>
+                    <p className="mt-1.5 line-clamp-2 text-[13px] text-ink-2">{t.description}</p>
+                    {!preview ? (
+                      <div className="mt-3 flex flex-wrap gap-2">
+                        <Button size="sm" onClick={() => onEdit(t.id)}>
+                          Edit
+                        </Button>
+                        {/* It cannot be taken back, so the button says the whole of what it does. */}
+                        <Button size="sm" variant="ghost" busy={busy === `c${t.id}`} onClick={() => void run(auto, t, `c${t.id}`, "cancelTask", "Request cancelled.")}>
+                          Cancel request
+                        </Button>
+                      </div>
+                    ) : null}
+                    {problem(t)}
+                  </TaskRow>
+                )}
+              </AnswerRow>
+            ))}
+          </div>
+        </section>
+      </Fold>
+      <Fold as="div" open={ideas.live} onGone={ideas.sweep}>
+        <section>
+          {ideas.open.length ? <h2 className="mb-2 text-sm font-semibold tabular-nums">Suggested for you ({ideas.open.length})</h2> : null}
+          <div className="space-y-2">
+            {ideas.list.map((t) => (
+              <AnswerRow key={t.id} answered={ideas} row={t} receiptClassName={receipt}>
+                {() => (
+                  <TaskRow task={t} tz={tz} onOpen={() => onOpen(t.id)}>
+                    <p className="mt-1.5 line-clamp-2 text-[13px] text-ink-2">{t.description}</p>
+                    {!preview ? (
+                      <div className="mt-3 flex flex-wrap gap-2">
+                        <Button size="sm" variant="primary" busy={busy === `s${t.id}`} onClick={() => void run(ideas, t, `s${t.id}`, "assignTask", `Sent to ${vaName}.`)}>
+                          Send to {vaName}
+                        </Button>
+                        <Button size="sm" onClick={() => onEdit(t.id)}>
+                          Edit
+                        </Button>
+                        <Button size="sm" variant="ghost" busy={busy === `d${t.id}`} onClick={() => void run(ideas, t, `d${t.id}`, "dismissTask", "Suggestion dismissed.", () => rpc("dismissTask", { task_id: t.id, undo: true }))}>
+                          Dismiss
+                        </Button>
+                      </div>
+                    ) : null}
+                    {problem(t)}
+                  </TaskRow>
+                )}
+              </AnswerRow>
+            ))}
+          </div>
+        </section>
+      </Fold>
+      {delivered.length ? (
+        <section>
+          <h2 className="mb-2 text-sm font-semibold tabular-nums">Delivered ({delivered.length})</h2>
+          <div className="space-y-2">
+            {delivered.map((t) => (
+              <TaskRow key={t.id} task={t} tz={tz} onOpen={() => onOpen(t.id)}>
+                {!t.agent_feedback ? <p className="mt-1.5 text-[13px] font-medium text-accent">Ready for your review</p> : null}
+              </TaskRow>
+            ))}
+          </div>
+        </section>
+      ) : null}
+      {active.length ? (
+        <section>
+          <h2 className="mb-2 text-sm font-semibold tabular-nums">
+            Sent to {vaName} ({active.length})
+          </h2>
+          <div className="space-y-2">
+            {active.map((t) => (
+              <TaskRow key={t.id} task={t} tz={tz} onOpen={() => onOpen(t.id)} />
+            ))}
+          </div>
+        </section>
+      ) : null}
     </div>
   );
 }
@@ -54,7 +225,6 @@ export function AgentProject({ projectId, preview, onBack, openRequest }: { proj
   const [editFirst, setEditFirst] = useState(false);
   const [newTask, setNewTask] = useState(false);
   const [add, setAdd] = useState(false);
-  const [busy, setBusy] = useState<string | null>(null);
   const [openEvent, setOpenEvent] = useState<string | null>(null);
   const [contactsOpen, setContactsOpen] = useState(false);
 
@@ -91,19 +261,6 @@ export function AgentProject({ projectId, preview, onBack, openRequest }: { proj
   const needsAnswer = active.filter((t) => t.status === "waiting").length;
   const unreviewed = delivered.filter((t) => !t.agent_feedback).length;
 
-  async function act(key: string, fn: string, args: Record<string, unknown>, done?: string, undo?: () => Promise<unknown>) {
-    setBusy(key);
-    try {
-      await rpc(fn, args);
-      await reload(true);
-      if (done) toast(done, undo ? { action: { label: "Undo", run: async () => { await undo().catch(() => {}); reload(true); } } } : undefined);
-    } catch (err) {
-      toast((err as Error).message, { tone: "error" });
-    } finally {
-      setBusy(null);
-    }
-  }
-
   // The row answers where it stands, so this only has to make the change and show the page as it now is.
   const resolve = async (fact: Fact, undo: boolean) => {
     await rpc("resolveFact", { fact_id: fact.id, undo: undo || undefined });
@@ -133,7 +290,7 @@ export function AgentProject({ projectId, preview, onBack, openRequest }: { proj
   const toConfirm = data.needsInput ?? [];
   if (waiting.length) attention.push({ text: `${who} has ${waiting.length === 1 ? "a question" : `${waiting.length} questions`} for you`, action: "Answer", go: firstOf(waiting), primary: true });
   if (toReview.length) attention.push({ text: `${toReview.length} finished ${toReview.length === 1 ? "request is" : "requests are"} ready to review`, action: "Review", go: firstOf(toReview), primary: !waiting.length });
-  if (autoOpened.length) attention.push({ text: `${autoOpened.length === 1 ? "1 request was" : `${autoOpened.length} requests were`} opened for ${vaName} from what you promised`, action: "Review", go: () => setTab("tasks") });
+  if (autoOpened.length) attention.push({ text: `${autoOpened.length === 1 ? "1 request was" : `${autoOpened.length} requests were`} opened for ${vaName} from what you promised`, action: "See requests", go: () => setTab("tasks") });
   if (suggested.length) attention.push({ text: `${suggested.length} suggested ${suggested.length === 1 ? "follow-up" : "follow-ups"} from your conversations`, action: "See suggestions", go: () => setTab("tasks") });
 
   const byDay = new Map<string, EventRow[]>();
@@ -267,12 +424,9 @@ export function AgentProject({ projectId, preview, onBack, openRequest }: { proj
               <div className="space-y-2">
                 {data.pendingList.map((e) => (
                   <Card key={e.id} className="p-3.5">
-                    <div className="flex flex-wrap items-center gap-2">
-                      <span className="text-sm font-medium">{e.title}</span>
-                      <Badge tone="warn">Being read</Badge>
-                    </div>
-                    <p className="mt-1 text-[13px] text-ink-3">
-                      {SOURCE_LABEL[e.source as keyof typeof SOURCE_LABEL] ?? "Conversation"}, {dateOnly(e.occurred_at, tz)}
+                    <div className="text-sm font-medium">{e.title}</div>
+                    <p className="mt-0.5 text-[13px] tabular-nums text-ink-3">
+                      {SOURCE_LABEL[e.source as keyof typeof SOURCE_LABEL] ?? "Conversation"}, {inSentence(dateOnly(e.occurred_at, tz))}
                     </p>
                   </Card>
                 ))}
@@ -301,7 +455,7 @@ export function AgentProject({ projectId, preview, onBack, openRequest }: { proj
                           <div className="font-medium">{e.title}</div>
                           <div className="text-xs tabular-nums text-ink-3">
                             {SOURCE_LABEL[e.source]}
-                            {e.source === "email" && e.source_name ? `, ${e.source_name.toLowerCase()}` : ""}, {dateTime(e.occurred_at, tz)}
+                            {e.source === "email" && e.source_name ? `, ${e.source_name.toLowerCase()}` : ""}, {inSentence(dateTime(e.occurred_at, tz))}
                             {e.duration_sec ? `, ${Math.max(1, Math.round(e.duration_sec / 60))} min` : ""}
                           </div>
                         </div>
@@ -345,97 +499,19 @@ export function AgentProject({ projectId, preview, onBack, openRequest }: { proj
       ) : null}
 
       {tab === "tasks" ? (
-        <div className="mt-4 space-y-5">
-          {data.tasks.length === 0 ? (
-            <Card>
-              <Empty title="No requests yet" body={`Follow-up work suggested from your conversations shows here.`} action={!preview ? <Button onClick={() => setNewTask(true)}>Submit a request</Button> : null} />
-            </Card>
-          ) : null}
-          {autoOpened.length ? (
-            <section data-tour="auto-opened">
-              <h2 className="text-sm font-semibold tabular-nums">Opened from your conversations ({autoOpened.length})</h2>
-              <p className="mb-2 mt-0.5 text-[13px] text-ink-2">
-                You promised these to your client, so {vaName} already has them. Cancel any you do not need.
-              </p>
-              <div className="space-y-2">
-                {autoOpened.map((t) => (
-                  <TaskRow key={t.id} task={t} tz={tz} onOpen={() => setTaskId(t.id)}>
-                    <p className="mt-1.5 line-clamp-2 text-[13px] text-ink-2">{t.description}</p>
-                    {!preview ? (
-                      <div className="mt-3 flex flex-wrap gap-2">
-                        <Button
-                          size="sm"
-                          onClick={() => {
-                            setEditFirst(true);
-                            setTaskId(t.id);
-                          }}
-                        >
-                          Edit
-                        </Button>
-                        <Button size="sm" variant="ghost" busy={busy === `c${t.id}`} onClick={() => act(`c${t.id}`, "cancelTask", { task_id: t.id }, "Request cancelled.")}>
-                          Cancel
-                        </Button>
-                      </div>
-                    ) : null}
-                  </TaskRow>
-                ))}
-              </div>
-            </section>
-          ) : null}
-          {suggested.length ? (
-            <section>
-              <h2 className="mb-2 text-sm font-semibold tabular-nums">Suggested for you ({suggested.length})</h2>
-              <div className="space-y-2">
-                {suggested.map((t) => (
-                  <TaskRow key={t.id} task={t} tz={tz} onOpen={() => setTaskId(t.id)}>
-                    <p className="mt-1.5 line-clamp-2 text-[13px] text-ink-2">{t.description}</p>
-                    {!preview ? (
-                      <div className="mt-3 flex flex-wrap gap-2">
-                        <Button size="sm" variant="primary" busy={busy === t.id} onClick={() => act(t.id, "assignTask", { task_id: t.id }, `Sent to ${vaName}.`)}>
-                          Send to {vaName}
-                        </Button>
-                        <Button
-                          size="sm"
-                          onClick={() => {
-                            setEditFirst(true);
-                            setTaskId(t.id);
-                          }}
-                        >
-                          Edit
-                        </Button>
-                        <Button size="sm" variant="ghost" onClick={() => act(`d${t.id}`, "dismissTask", { task_id: t.id }, "Suggestion dismissed.", () => rpc("dismissTask", { task_id: t.id, undo: true }))}>
-                          Dismiss
-                        </Button>
-                      </div>
-                    ) : null}
-                  </TaskRow>
-                ))}
-              </div>
-            </section>
-          ) : null}
-          {delivered.length ? (
-            <section>
-              <h2 className="mb-2 text-sm font-semibold tabular-nums">Delivered ({delivered.length})</h2>
-              <div className="space-y-2">
-                {delivered.map((t) => (
-                  <TaskRow key={t.id} task={t} tz={tz} onOpen={() => setTaskId(t.id)}>
-                    {!t.agent_feedback ? <p className="mt-1.5 text-[13px] font-medium text-accent">Ready for your review</p> : null}
-                  </TaskRow>
-                ))}
-              </div>
-            </section>
-          ) : null}
-          {active.length ? (
-            <section>
-              <h2 className="mb-2 text-sm font-semibold tabular-nums">Sent to {vaName} ({active.length})</h2>
-              <div className="space-y-2">
-                {active.map((t) => (
-                  <TaskRow key={t.id} task={t} tz={tz} onOpen={() => setTaskId(t.id)} />
-                ))}
-              </div>
-            </section>
-          ) : null}
-        </div>
+        <Requests
+          tasks={data.tasks}
+          vaName={vaName}
+          tz={tz}
+          preview={preview}
+          onOpen={setTaskId}
+          onEdit={(id) => {
+            setEditFirst(true);
+            setTaskId(id);
+          }}
+          onNew={() => setNewTask(true)}
+          onChanged={() => reload(true)}
+        />
       ) : null}
 
       {tab === "files" ? (

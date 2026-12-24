@@ -130,7 +130,9 @@ function AgentApp() {
   const va = me?.assistant?.split(" ")[0] ?? null;
   const who = va ?? "Your assistant";
   const whom = va ?? "your assistant";
-  const waiting = (data ?? []).filter((p) => p.to_confirm || p.needs_answer || p.to_review || p.suggested);
+  // The assistant's question comes first, then what only the user can settle, then finished work, then ideas.
+  const urgency = (p: ProjectListItem) => (p.needs_answer ? 0 : p.to_confirm ? 1 : p.to_review ? 2 : 3);
+  const waiting = (data ?? []).filter((p) => p.to_confirm || p.needs_answer || p.to_review || p.suggested).sort((a, b) => urgency(a) - urgency(b));
   const withVa = (data ?? []).flatMap((p) => (p.with_assistant ?? []).map((t) => ({ ...t, project_id: p.id, client: p.client_name }))).sort((a, b) => (a.eta ?? "9999").localeCompare(b.eta ?? "9999"));
   const withShown = allWith || withVa.length <= WITH_SHOWN + 1 ? withVa : withVa.slice(0, WITH_SHOWN);
 
@@ -195,8 +197,9 @@ function AgentApp() {
                           <button className={row} onClick={() => router.push(`/agent?project=${p.id}`)}>
                             <span className="min-w-0 flex-1">
                               <span className="block truncate text-[15px] font-semibold">{p.client_name}</span>
+                              {/* The question is what the assistant is held up by, so it reads a step stronger than the rest. */}
+                              {p.needs_answer ? <span className="mt-0.5 block text-sm font-medium tabular-nums">{`${who} has ${p.needs_answer === 1 ? "a question" : `${p.needs_answer} questions`}`}</span> : null}
                               {[
-                                p.needs_answer ? `${who} has ${p.needs_answer === 1 ? "a question" : `${p.needs_answer} questions`}` : "",
                                 p.to_confirm ? `${count(p.to_confirm, "item", "items")} to confirm` : "",
                                 p.to_review ? `${count(p.to_review, "finished request", "finished requests")} to review` : "",
                                 p.suggested ? count(p.suggested, "suggested follow-up", "suggested follow-ups") : "",

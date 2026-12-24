@@ -60,9 +60,8 @@ export function ConfirmItems({ items, tz, vaName, preview, onChanged }: { items:
 
   return (
     <Fold open={answered.live} onGone={answered.sweep}>
-      <div data-tour="to-confirm" className="rounded-xl border border-[#f0d9a8] bg-white px-4 pt-3">
-        {/* There only while something is still open. */}
-        {waiting ? <span id="to-confirm" className="block scroll-mt-20" /> : null}
+      {/* The id is there only while something is still open. */}
+      <div data-tour="to-confirm" id={waiting ? "to-confirm" : undefined} className="scroll-mt-20 rounded-xl border border-[#f0d9a8] bg-white px-4 pt-3">
         <Fold open={waiting > 0}>
           <h2 className="text-[15px] font-semibold">Can you confirm?</h2>
           <p className="mt-0.5 text-[13px] text-ink-2">

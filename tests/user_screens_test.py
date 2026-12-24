@@ -168,7 +168,7 @@ def main():
         t = text()
         check("Home lists what waits on the user: 1 item to confirm and 1 suggestion", "1 item to confirm" in t and "1 suggested follow-up" in t, t[:300])
         check("Home shows the requests already with the assistant", "Build the Tustin and Irvine shortlist" in t)
-        page.locator("button:has-text('Open'), a:has-text('Open')").first.click()
+        page.locator("button:has-text('Dana Whitfield (run test)')").first.click()
         page.wait_for_selector("text=Can you confirm?")
         page.wait_for_timeout(600)
         if page.locator("button:has-text('Skip tour')").count():
@@ -176,10 +176,10 @@ def main():
 
         # 2. Deal status
         t = text()
-        check("Banner says the newest notes are unverified and being checked", "marked Unverified" in t and "Check due" in t)
+        check("The newest conversation says when the assistant checks its notes", "VA1 checks these notes by tomorrow 9:00 AM." in t)
         check("Top list says 2 requests were opened from what the user promised", "2 requests were opened for VA1 from what you promised" in t, t[:500])
-        check("Top list says 1 item is waiting to be confirmed", "1 item for you to confirm" in t)
-        check("Notes carry both marks: Unverified and Verified", t.count("Unverified") >= 3 and "Verified by Aaron" in t)
+        check("The item to confirm is asked on the page itself", "VA1 could not tell this for sure from your conversations." in t)
+        check("Notes carry both marks: Unverified and Verified", t.count("Unverified") >= 2 and "Verified by Aaron" in t)
         check("Labels show: Must have, Ruled out, You promised, Dana promised", all(x in t for x in ("Must have", "Ruled out", "You promised", "Dana promised")))
         done_buttons = page.locator("button:has-text('Mark done')").count()
         check("Mark done is offered on verified promises only (2 of 3)", done_buttons == 2, f"{done_buttons} buttons")
@@ -193,7 +193,7 @@ def main():
         page.wait_for_selector("#to-confirm")
         check("Undo brings the item back", (last_call("answerFact") or {}).get("answer") == "undo")
         page.click("button:has-text('Fix it')")
-        page.wait_for_selector("text=Fix this item")
+        page.wait_for_selector("textarea")
         page.fill("textarea", "Dana would consider a condo only in Irvine.")
         page.click("button:has-text('Save')")
         page.wait_for_selector("text=Added to your deal status.")
@@ -208,7 +208,8 @@ def main():
 
         # 4. Mark done
         page.locator("button:has-text('Mark done')").first.click()
-        page.wait_for_selector("text=Marked resolved.")
+        page.wait_for_selector("text=Marked done.")
+        page.wait_for_timeout(600)  # the handled row fades and folds away before it is gone
         check("Mark done closes a promise", last_call("resolveFact") is not None and page.locator("button:has-text('Mark done')").count() == 1)
 
         # 5. Requests
