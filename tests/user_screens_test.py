@@ -93,9 +93,9 @@ def handle(fn, a):
         return ME["profile"]
     if fn == "listProjects":
         ts = visible_tasks()
-        return [dict(PROJECT, event_count=2, pending_events=1, verify_due="2026-12-15T17:00:00+00:00", open_tasks=len(ts), to_review=0, needs_answer=0,
+        return [dict(PROJECT, event_count=2, pending_events=1, verify_due="2026-12-15T17:00:00+00:00", open_tasks=len(ts), to_review=0, needs_answer=int(bool(S.get("question"))), question=S.get("question"),
                      suggested=sum(t["status"] == "suggested" for t in ts), in_progress=sum(t["status"] == "received" for t in ts),
-                     with_assistant=[{"id": t["id"], "title": t["title"], "eta": None, "status": t["status"], "sent_at": NOW, "promised": promised(t), "is_request": bool(t.get("is_request")), "description": t["description"].split("\n")[0], "changed_count": len(t.get("changed_since") or []), "maybe_dropped": t.get("maybe_dropped")} for t in ts if t["status"] == "received"],
+                     with_assistant=[{"id": t["id"], "title": t["title"], "eta": None, "status": t["status"], "sent_at": NOW, "promised": promised(t), "day_kind": t.get("day_kind"), "day_time": t.get("day_time"), "is_request": bool(t.get("is_request")), "description": t["description"].split("\n")[0], "maybe_dropped": t.get("maybe_dropped"), "changed_count": len(t.get("changed_since") or []), "maybe_dropped": t.get("maybe_dropped")} for t in ts if t["status"] == "received"],
                      failed_events=0, to_confirm=len(S["confirm"]), last_activity=NOW)]
     if fn == "getProject":
         return {"project": PROJECT, "agent": {"id": UID, "name": "Jarvis Lin", "timezone": "America/Los_Angeles"}, "va": {"id": "va1", "name": "VA1"},
@@ -105,7 +105,8 @@ def handle(fn, a):
     if fn == "pollProject":
         return {"working": 0, "changed": False}
     if fn == "getTask":
-        return {"task": by(S["tasks"], "task_id"), "project": PROJECT, "messages": [], "files": [], "contextEvents": []}
+        t = by(S["tasks"], "task_id")
+        return {"task": dict(t, promised=promised(t)), "project": PROJECT, "messages": [], "files": [], "contextEvents": []}
     if fn == "answerFact":
         if a["answer"] == "undo":
             f = S.pop("answered")
@@ -219,11 +220,27 @@ def main():
             page.click("button:has-text('Skip tour')")
         t = text()
         check("Home lists what waits on the user: 1 note to confirm and 1 suggestion", "1 note to confirm" in t and "1 suggested follow-up" in t, t[:300])
+        check("The heading is followed by what waits, and the button stands above it", page.locator("[data-tour='add-conversation']").bounding_box()["y"] < page.locator("h1").bounding_box()["y"] < page.locator("[data-tour='home-waiting']").bounding_box()["y"])
         check("Home shows the requests already with the assistant", "Build the Tustin and Irvine shortlist" in t)
         first = page.locator("[data-tour='home-with'] li").first.inner_text()
         check("The request with a promised day comes first and names the day", "Build the Tustin" in first and "promised for Thu, Dec 17" in first, first)
         moved = next(t for t in S["tasks"] if t["title"].startswith("Build the Tustin"))
         words = moved["description"]
+        # A showing says its day and time, a question can be read from home, and a doubt says where it comes from
+        other = next(t for t in S["tasks"] if t["title"].startswith("Look up property tax"))
+        moved.update(day_kind="for", day_time="10:30 AM")
+        other.update(maybe_dropped="Dana called back")
+        S["question"] = {"task_id": moved["id"], "text": "Do you want the $225 sweep or the $450 sample?", "at": NOW}
+        page.goto(f"{BASE}/agent")
+        page.locator("[data-tour='home-with'] li", has_text="for Thu, Dec 17 at 10:30 AM").wait_for()
+        wait = page.inner_text("[data-tour='home-waiting']")
+        check("Home reads the question out, and says which conversation raised a doubt", "VA1 has a question" in wait and "$225 sweep or the $450 sample?" in wait and 'After "Dana called back"' in wait, wait)
+        page.click("[data-tour='home-waiting'] button:has-text('VA1 has a question')")
+        page.wait_for_selector("[data-modal] >> text=Build the Tustin and Irvine shortlist")
+        check("One tap on the question opens that request, with the day of the showing", "request=t0000002" in page.url and "For Thu, Dec 17 at 10:30 AM" in page.inner_text("[data-modal]"), page.inner_text("[data-modal]"))
+        moved.update(day_kind=None, day_time=None)
+        other.update(maybe_dropped=None)
+        S.pop("question")
         moved.update(description=f"Jarvis changed the day from Wednesday, December 16 to Thursday, December 17.\n\n{words} up to $790,000", changed_since=[{"statement": "Dana can pay $815,000.", "before": "Dana can pay $790,000.", "at": NOW, "checked": False, "by_user": False}, {"statement": "Dana wants a yard.", "before": None, "at": NOW, "checked": False, "by_user": True}])
         page.goto(f"{BASE}/agent")
         page.locator("[data-tour='home-with'] li", has_text="now promised for Thu, Dec 17").wait_for()
@@ -336,6 +353,36 @@ def main():
         calls = len(S["calls"])
         page.click("button:has-text('Save')")
         check("Words that name no day ask for it and save nothing", "When is it due?" in text() and page.input_value("input[type=date]") == "" and not any(f == "correctFact" for f, _ in S["calls"][calls:]))
+        page.click("button:has-text('No due day')")
+        receipt("Corrected by you").wait_for()
+        c = last_call("correctFact") or {}
+        check("Her answer to the question saves at once", c.get("statement") == "Jarvis will send Dana the list." and c.get("follow_up_date", "") is None and page.locator("textarea").count() == 0, str(c))
+        undo("Corrected by you")
+        page.click("button[aria-label^='Fix: Jarvis will send Dana']")
+        page.fill("textarea", "Jarvis will send Dana the Tustin and Irvine list on Thursday, December 17, after lunch.")
+        page.click("button:has-text('Save')")
+        receipt("Corrected by you").wait_for()
+        check("A day that was not moved in the box is not sent", "follow_up_date" not in (last_call("correctFact") or {}), str(last_call("correctFact")))
+        undo("Corrected by you")
+        # Asked about the day of a showing
+        showing = next(f for f in S["facts"] if f["statement"].startswith("Jarvis will send Dana"))
+        showing.update(day_kind="for", day_time=None)
+        page.reload()
+        page.wait_for_selector("button[aria-label^='Fix: Jarvis will send Dana']")
+        page.click("button[aria-label^='Fix: Jarvis will send Dana']")
+        check("The day of a showing is not called due", page.locator("label:has(input[type=date])").inner_text().strip() == "Day: Thu, Dec 17", page.locator("label:has(input[type=date])").inner_text())
+        page.fill("textarea", "Jarvis will send Dana the list on Saturday.")
+        page.click("button:has-text('Save')")
+        page.wait_for_selector("text=Which day?")
+        check("The question about a showing does not say due", page.locator("button:text-is('No day')").count() == 1 and "When is it due?" not in text() and "Set the day." in text())
+        page.fill("input[type=date]", "2026-12-19")
+        receipt("Corrected by you").wait_for()
+        check("A day picked as the answer saves at once", (last_call("correctFact") or {}).get("follow_up_date") == "2026-12-19", str(last_call("correctFact")))
+        undo("Corrected by you")
+        showing.update(day_kind=None)
+        page.reload()
+        page.wait_for_selector("button[aria-label^='Fix: Jarvis will send Dana']")
+        page.click("button[aria-label^='Fix: Jarvis will send Dana']")
         page.fill("textarea", "Jarvis will send Dana the list tomorrow.")
         page.click("button:has-text('Save')")
         receipt("Corrected by you").wait_for()

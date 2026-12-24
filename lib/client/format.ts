@@ -94,15 +94,15 @@ const lower = (text: string) => text.charAt(0).toLowerCase() + text.slice(1);
 /**
  * When a request will be there, as the User reads it: the time the assistant gave, or else the day the User
  * promised their client, or named when they asked for the work in a note. Null when neither is known.
- * A day that was changed says "Now", because the title keeps the words it was opened with.
+ * A day that was changed says "Now", because the title keeps the words it was opened with. One that was moved back does not.
  */
-export function expected(t: { eta: string | null; promised?: string | null; is_request?: boolean; description?: string } & DayKind, tz?: string | null): { text: string; late: boolean } | null {
+export function expected(t: { eta: string | null; promised?: string | null; is_request?: boolean; description?: string; day_moved?: boolean } & DayKind, tz?: string | null): { text: string; late: boolean } | null {
   if (t.eta) return { text: `${isPast(t.eta) ? "Was expected" : "Expected"} ${inSentence(dateTime(t.eta, tz))}`, late: isPast(t.eta) };
   if (!t.promised) return null;
   const late = t.promised < dayKey(new Date(), safeTz(tz));
   // A day that has passed says so in words, like the time above.
   const words = dayWords(t.is_request ? "Needed" : "Promised", t.promised, late ? { day_kind: t.day_kind } : t);
-  return { text: late ? `Was ${lower(words)}` : dayMoved(t.description ?? "", t.promised) ? `Now ${lower(words)}` : words, late };
+  return { text: late ? `Was ${lower(words)}` : t.day_moved ?? dayMoved(t.description ?? "", t.promised) ? `Now ${lower(words)}` : words, late };
 }
 
 /** On a request that a later conversation may have made unnecessary. */

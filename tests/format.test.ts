@@ -237,3 +237,8 @@ test("G3: a suggestion was neither promised nor asked for", () => {
   assert.equal(changedSinceWords({ status: "suggested", requested_via: null }), "Changed since this was suggested");
   assert.equal(changedSinceWords({ status: "received", requested_via: "auto" }), "Changed since you promised this");
 });
+
+test("P2: a day that was moved and moved back is not new", () => {
+  const line = (day_moved?: boolean) => expected({ eta: null, promised: "2026-12-25", description: "Morgan changed the day from Wednesday, December 30 to Friday, December 25.\n\nPull comps.", day_moved }, LA)?.text;
+  assert.deepEqual([line(false), line(true), line()], ["Promised for Fri, Dec 25", "Now promised for Fri, Dec 25", "Now promised for Fri, Dec 25"]);
+});
