@@ -73,13 +73,15 @@ const DELIVERED_LINE = / delivered (the work|\d+ items)\.$/;
 function forUser(body: string, assistant: string): string {
   let m = /^Opened automatically from "(.+)", where this was promised to the client\./.exec(body);
   if (m) return `Opened because you promised this in "${m[1]}".`;
+  m = /^\S+ (promised|asked for) this in "(.+)"\.$/.exec(body);
+  if (m) return `Opened because you ${m[1]} this in "${m[2]}".`;
   if (/^(Opened automatically because a watched condition was met|Something you were watching for happened)\.$/.test(body)) return `Opened because something ${assistant} was watching for happened.`;
   m = /^A later conversation, "(.+)", may make this unnecessary\./.exec(body) ?? /^"(.+)" may have changed this\./.exec(body);
   if (m) return `After "${m[1]}" this may no longer be needed.`;
   m = /^Cancelled: the later conversation "(.+)" made this unnecessary\.$/.exec(body) ?? /^Cancelled\. "(.+)" made this unnecessary\.$/.exec(body);
   if (m) return `Cancelled. After "${m[1]}" this was no longer needed.`;
-  m = /^(.+) cancelled this(?: while checking the conversation: it was not actually promised|\. It was not promised)\.$/.exec(body);
-  if (m) return `${m[1].split(" ")[0]} cancelled this. It was not promised.`;
+  m = /^(.+) cancelled this(?: while checking the conversation: it was not actually promised|\. It was not (?:promised|asked for))\.$/.exec(body);
+  if (m) return `${m[1].split(" ")[0]} cancelled this. ${/not asked for\.$/.test(body) ? "You did not ask for it." : "It was not promised."}`;
   return correctionForUser(body);
 }
 

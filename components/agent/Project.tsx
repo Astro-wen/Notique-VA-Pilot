@@ -2,7 +2,7 @@
 import { useEffect, useRef, useState } from "react";
 import { ChevronDown, ChevronLeft, ChevronRight, Clock, FileText, Plus } from "lucide-react";
 import { ApiError, rpc } from "@/lib/client/api";
-import { SOURCE_LABEL, correctionForUser, dateOnly, dateTime, dueOrder, expected, inSentence, projectLine, taskState } from "@/lib/client/format";
+import { MAYBE_DROPPED, SOURCE_LABEL, correctionForUser, dateOnly, dateTime, dueOrder, expected, inSentence, projectLine, taskState } from "@/lib/client/format";
 import type { EventRow, Fact, FileRow, Project, ProjectDetail, Task } from "@/lib/types";
 import { AddEventDialog } from "../AddEventDialog";
 import { ContactsDialog, ContactsLine } from "../ClientContacts";
@@ -25,7 +25,7 @@ function taskTime(task: Task, tz: string): { text: string; late?: boolean } | nu
   if (task.status === "delivered") return { text: `Delivered ${inSentence(dateTime(task.delivered_at, tz))}` };
   const due = expected(task, tz);
   if (due) return due.late && task.status === "waiting" ? null : due;
-  return task.status === "received" ? { text: "Not started yet" } : null;
+  return task.status === "received" && !task.maybe_dropped ? { text: "Not started yet" } : null;
 }
 
 function TaskRow({ task, tz, onOpen, children }: { task: Task; tz: string; onOpen: () => void; children?: React.ReactNode }) {
@@ -38,6 +38,7 @@ function TaskRow({ task, tz, onOpen, children }: { task: Task; tz: string; onOpe
         <span className="min-w-0 flex-1">
           <span className="block text-[15px] font-medium leading-snug">{task.title}</span>
           {time ? <span className={cx("mt-0.5 block text-[13px] tabular-nums", time.late ? "text-warn" : "text-ink-3")}>{time.text}</span> : null}
+          {task.maybe_dropped ? <span className="mt-0.5 block text-[13px] text-warn">{MAYBE_DROPPED}</span> : null}
         </span>
         {state ? <Badge tone={state.tone}>{state.label}</Badge> : null}
         <ChevronRight className="mt-0.5 h-4 w-4 shrink-0 text-ink-3" aria-hidden />
@@ -144,7 +145,7 @@ function Requests({
   const suggested = tasks.filter((t) => t.status === "suggested");
   const soonest = (a: Task, b: Task) => dueOrder(a, tz).localeCompare(dueOrder(b, tz));
   // Opened from what the user promised in a conversation, and not started yet: the user can still call it off.
-  const autoOpened = tasks.filter((t) => t.status === "received" && t.requested_via === "auto").sort(soonest);
+  const autoOpened = tasks.filter((t) => t.status === "received" && t.requested_via === "auto" && !t.is_request).sort(soonest);
   const asking = tasks.filter((t) => t.status === "waiting").sort(soonest);
   const active = tasks.filter((t) => ["received", "in_progress"].includes(t.status) && !autoOpened.includes(t)).sort(soonest);
   const toReview = tasks.filter((t) => t.status === "delivered" && !t.agent_feedback);
@@ -555,7 +556,7 @@ export function AgentProject({ projectId, preview, onBack, openRequest, onReques
                 {events.map((e) => {
                   const facts = [...data.facts, ...(data.historyFacts ?? [])].filter((f) => f.event_id === e.id);
                   const open = openEvent === e.id;
-                  const summary = summaryOf(e, facts);
+                  const summary = summaryOf(e, facts, tz);
                   return (
                     <Card key={e.id} className="p-3.5">
                       <div className="flex items-start justify-between gap-2">
@@ -698,7 +699,6 @@ export function AgentProject({ projectId, preview, onBack, openRequest, onReques
         onCreated={(e) => {
           if (e.project_id !== projectId) return window.location.assign(`/agent?project=${e.project_id}`);
           reload(true);
-          toast(e.status === "failed" ? `We could not read it. ${who} will try again.` : "Received. The notes show here in a few minutes.", e.status === "failed" ? { tone: "error" } : undefined);
         }}
       />
     </div>
