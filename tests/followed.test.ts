@@ -292,3 +292,60 @@ test("another person's deadline in a new promise is nobody's day", async () => {
   assert.equal(factOf(second).follow_up_date, "2026-12-28");
   assert.equal(comps.description, `After "Connie called": Diane will send comps so Connie can close by January 29.\n\n${COMPS.suggested_task.description}`);
 });
+
+/* ---------- The day a request is needed by ---------- */
+
+const DAY = "2027-01-06";
+/** What each of the lists says about one ticket. */
+async function lists(id: string) {
+  const home = (await user("listProjects", {}) as unknown as Row[])[0].with_assistant;
+  const mine = (await user("getProject", { project_id: PROJECT })).tasks;
+  const theirs = await va("vaTasks", { agent_id: USER.id }) as unknown as Row[];
+  const one = (await user("getTask", { task_id: id })).task;
+  return [home, mine, theirs, [one]].map((list: Row[]) => list.find((t) => t.id === id)).map((t) => [t?.promised, t?.is_request]);
+}
+const all = (day: string | null, request: boolean) => Array.from({ length: 4 }, () => [day, request]);
+
+test("the day the User needs a request by is on every list, also when the VA logs it for her", async () => {
+  for (const [who, via] of [[user, undefined], [va, "text"]] as [typeof user, string | undefined][]) {
+    const ask = { project_id: PROJECT, title: `Sign rider ${via ?? "in the app"}`, requested_via: via };
+    const made = await who("createTask", { ...ask, needed_by: DAY });
+    assert.deepEqual([made.promised, made.is_request], [DAY, true]);
+    assert.deepEqual(await lists(made.id), all(DAY, true));
+    // Sent twice, it is one ticket.
+    assert.equal((await who("createTask", { ...ask, needed_by: DAY })).id, made.id);
+    assert.equal(tables.audit_log.filter((a) => a.action === "task.needed_by" && a.object_id === made.id).length, 1);
+
+    // Changed and taken away, with one line each. The same day again says nothing.
+    await who("updateTask", { task_id: made.id, needed_by: "2027-01-08" });
+    await who("updateTask", { task_id: made.id, needed_by: "2027-01-08" });
+    assert.deepEqual(await lists(made.id), all("2027-01-08", true));
+    await who("updateTask", { task_id: made.id, title: "Two sign riders", needed_by: null });
+    assert.deepEqual(await lists(made.id), all(null, false));
+    const name = who === user ? "Diane" : "Patrick";
+    assert.deepEqual(threadOf(made), [`${name} changed the day from Wednesday, January 6 to Friday, January 8.`, `${name} removed the day.`]);
+    await who("updateTask", { task_id: made.id, needed_by: DAY });
+    assert.equal(threadOf(made).at(-1), `${name} set the day to Wednesday, January 6.`);
+    // Words alone leave the day alone.
+    assert.deepEqual([(await who("updateTask", { task_id: made.id, title: "Sign riders" })).promised, tables.tasks.find((t) => t.id === made.id)?.title], [DAY, "Sign riders"]);
+  }
+  for (const needed_by of ["2026-02-31", "Friday", 7]) await assert.rejects(user("createTask", { project_id: PROJECT, title: "x", needed_by }), { message: "Choose a date." });
+  assert.equal(tables.tasks.length, 2);
+  const plain = await user("createTask", { project_id: PROJECT, title: "No day" });
+  assert.deepEqual([plain.promised, plain.is_request], [null, false]);
+});
+
+test("the newest of the two counts: a day set on the ticket, or a new day of its note", async () => {
+  const event = await add(va, "Note on Gil", "note", [{ ...ASKED, suggested_task: SALES }]);
+  const [ticket] = tables.tasks;
+  assert.deepEqual(await lists(ticket.id), all("2026-12-24", true));
+  await user("updateTask", { task_id: ticket.id, needed_by: DAY });
+  assert.deepEqual(await lists(ticket.id), all(DAY, true));
+  await user("correctFact", { fact_id: factOf(event).id, follow_up_date: "2026-12-29" });
+  assert.deepEqual(await lists(ticket.id), all("2026-12-29", true));
+  // A promise to a client stays one.
+  await connie();
+  const comps = tables.tasks[1];
+  await user("updateTask", { task_id: comps.id, needed_by: DAY });
+  assert.deepEqual(await lists(comps.id), all(DAY, false));
+});

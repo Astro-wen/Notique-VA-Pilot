@@ -28,8 +28,9 @@ import { contactHandlers, projectContacts } from "./contacts";
 import { citesUser } from "./mail/clean";
 import { mailHandlers } from "./mail/handlers";
 import { doubtLine, doubtsOn } from "./doubt";
-import { afterLine, changeLine, corrected as correctedNote, correctionIn, cutTitle, cutWords, daySet, isDaySet, lineWithoutDay, sameWork, withCorrection, withoutCorrection, type Changed } from "./work";
-import { byVerify, datedWork, dayOf, dueCounts, earlyWork, isRequest, localDay, promisedDay, worklistHandlers, type TicketNote } from "./worklist";
+import { NEEDED_BY, daysSet, ticketDay, type TicketDay } from "./needed";
+import { afterLine, changeLine, corrected as correctedNote, correctionIn, cutTitle, cutWords, daySet, isDaySet, lineWithoutDay, longDay, sameWork, withCorrection, withoutCorrection, type Changed } from "./work";
+import { byVerify, datedWork, dayOf, dueCounts, earlyWork, localDay, worklistHandlers, type TicketNote } from "./worklist";
 import { pendingSenderCount, syncAllMailboxes } from "./mail/sync";
 import type {
   AdminUser,
@@ -86,12 +87,15 @@ type Handler = (ctx: Ctx, args: any) => Promise<unknown>;
 
 type DbAnswer<T> = { data: T | null; error: { message: string } | null };
 
-/** The rows of a read. What the database said goes to the log. */
+/** What a failed read becomes. What the database said goes to the log. */
+function unread(error: unknown): RpcError {
+  logDetail("read failed", error);
+  return new RpcError("That did not load. Try again.", 500);
+}
+
+/** The rows of a read. */
 function q<T>(res: DbAnswer<T>): T {
-  if (res.error) {
-    logDetail("read failed", res.error);
-    throw new RpcError("That did not load. Try again.", 500);
-  }
+  if (res.error) throw unread(res.error);
   return res.data as T;
 }
 
@@ -659,6 +663,7 @@ async function followPromises(event: { id: string; title: string; project_id: st
       await systemMessage(t.id, line);
       await audit(null, "task.follow", "task", t.id, { event_id: event.id, from: old.id, to: note.id, before: { title: t.title, description: t.description }, after });
     }
+    if ((note.follow_up_date ?? kept) !== old.follow_up_date) await followNoteDay(note.id);
     if (!locked) {
       // Without a task the submit would take the ticket for one the VA called off.
       const task = note.suggested_task ?? old.suggested_task ?? { title: mine[0].title, description: withoutCorrection(mine[0].description), category: mine[0].category, est_minutes: mine[0].est_minutes };
@@ -932,7 +937,7 @@ async function projectList(agentId: string): Promise<ProjectListItem[]> {
   const ids = projects.map((p) => p.id);
   const events = q(await db().from("events").select("id,project_id,status,source,occurred_at,due_at").in("project_id", ids)) as any[];
   const tasks = q(await db().from("tasks").select("id,project_id,status,agent_feedback,title,eta,assigned_at,origin_fact_id").in("project_id", ids)) as any[];
-  const promised = await promisedDays(tasks.filter((t) => ["received", "in_progress"].includes(t.status)));
+  const promised = await ticketDays(tasks.filter((t) => ["received", "in_progress"].includes(t.status)));
   const doubts = await doubtsOn(tasks.filter((t) => ["received", "in_progress"].includes(t.status)).map((t) => t.id));
   const submittedIds = events.filter((e) => e.status === "submitted").map((e) => e.id);
   const toConfirm = submittedIds.length
@@ -953,7 +958,7 @@ async function projectList(agentId: string): Promise<ProjectListItem[]> {
       in_progress: tasks.filter((t) => t.project_id === p.id && ["received", "in_progress"].includes(t.status)).length,
       with_assistant: tasks
         .filter((t) => t.project_id === p.id && ["received", "in_progress"].includes(t.status))
-        .map((t) => ({ id: t.id, title: t.title, eta: t.eta ?? null, status: t.status, sent_at: t.assigned_at ?? null, promised: promised.get(t.origin_fact_id ?? "")?.day ?? null, is_request: promised.get(t.origin_fact_id ?? "")?.request ?? false, maybe_dropped: doubts.get(t.id) ?? null })),
+        .map((t) => ({ id: t.id, title: t.title, eta: t.eta ?? null, status: t.status, sent_at: t.assigned_at ?? null, promised: promised.get(t.id)?.day ?? null, is_request: promised.get(t.id)?.request ?? false, maybe_dropped: doubts.get(t.id) ?? null })),
       // A failed email is left out: nobody uploaded it, and the VA still sees it in the queue.
       failed_events: ev.filter((e) => e.status === "failed" && e.source !== "email").length,
       to_confirm: toConfirm.filter((f) => f.project_id === p.id).length,
@@ -962,16 +967,32 @@ async function projectList(agentId: string): Promise<ProjectListItem[]> {
   });
 }
 
-/** What the lists need from the notes tickets were opened from, by note: the day promised to the client, and whether it is a request. */
-async function promisedDays(tasks: { origin_fact_id: string | null }[]): Promise<Map<string, { day: string | null; request: boolean }>> {
+/** The day each ticket is wanted by, by ticket: the one of its note, or the one somebody set on it. */
+async function ticketDays(tasks: { id: string; origin_fact_id: string | null }[]): Promise<Map<string, TicketDay>> {
   const ids = Array.from(new Set(tasks.map((t) => t.origin_fact_id).filter(Boolean))) as string[];
-  const found = new Map<string, { day: string | null; request: boolean }>();
+  const notes = new Map<string, TicketNote>();
+  const set = await daysSet(tasks.map((t) => t.id), unread);
   // The ids travel in the address of the request, so a long list is read in parts.
   for (let i = 0; i < ids.length; i += 150) {
     const rows = q(await db().from("facts").select("id,section,tag,verdict,follow_up_date").in("id", ids.slice(i, i + 150))) as (TicketNote & { id: string })[];
-    for (const f of rows) found.set(f.id, { day: promisedDay(f), request: isRequest(f) });
+    for (const f of rows) notes.set(f.id, f);
   }
-  return found;
+  return new Map(tasks.map((t) => [t.id, ticketDay(notes.get(t.origin_fact_id ?? ""), set.get(t.id))]));
+}
+
+/** The day a screen sent for a ticket: a day, null for none, or undefined when it sent nothing. */
+const neededIn = (args: any) => sentDay({ ...("needed_by" in args ? { follow_up_date: args.needed_by } : {}) });
+
+/** Keeps the day somebody set on a ticket. It has to be on record before the call answers, or it would be lost silently. */
+async function setNeededBy(p: Profile, taskId: string, detail: { needed_by: string | null; before: string | null }) {
+  wrote(await db().from("audit_log").insert({ actor_id: p.id, action: NEEDED_BY, object_type: "task", object_id: taskId, detail }).select("id"));
+}
+
+/** The day of a note has changed. That is newer than a day set on its tickets, so they go by their note again. */
+async function followNoteDay(factId: string) {
+  const open = q(await db().from("tasks").select("id").eq("origin_fact_id", factId).in("status", [...OPEN_WORK, "suggested"])) as { id: string }[];
+  const set = open.length ? await daysSet(open.map((t) => t.id), unread) : new Map();
+  for (const id of set.keys()) await audit(null, NEEDED_BY, "task", id, { follows_note: true });
 }
 
 async function decorateTasks(tasks: Task[]): Promise<Task[]> {
@@ -982,12 +1003,12 @@ async function decorateTasks(tasks: Task[]): Promise<Task[]> {
   const projects = q(await db().from("projects").select("id,client_name").in("id", projectIds)) as any[];
   const eventIds = Array.from(new Set(tasks.map((t) => t.origin_event_id).filter(Boolean))) as string[];
   const events = eventIds.length ? (q(await db().from("events").select("id,title").in("id", eventIds)) as any[]) : [];
-  const promised = await promisedDays(tasks);
+  const promised = await ticketDays(tasks);
   const doubts = await doubtsOn(tasks.filter((t) => OPEN_WORK.includes(t.status)).map((t) => t.id));
   return tasks.map((t) => ({
     ...t,
-    promised: promised.get(t.origin_fact_id ?? "")?.day ?? null,
-    is_request: promised.get(t.origin_fact_id ?? "")?.request ?? false,
+    promised: promised.get(t.id)?.day ?? null,
+    is_request: promised.get(t.id)?.request ?? false,
     maybe_dropped: doubts.get(t.id) ?? null,
     logged_ms: Number(t.logged_ms),
     project_name: projects.find((p) => p.id === t.project_id)?.client_name ?? "",
@@ -1229,7 +1250,7 @@ export async function sendMorningBriefs(): Promise<{ sent: number; skipped: numb
       const assistant = await assistantOf({ agent_id: row.agent_id, project_id: "" }, "Your assistant");
       const projects = q(await db().from("projects").select("id,client_name").eq("agent_id", row.agent_id)) as { id: string; client_name: string }[];
       const pname = (id: string) => projects.find((x) => x.id === id)?.client_name ?? "";
-      const tasks = q(await db().from("tasks").select("title,status,project_id,agent_feedback,delivered_at,eta,origin_fact_id").eq("agent_id", row.agent_id).in("status", ["suggested", "waiting", "delivered", "received", "in_progress"]).order("created_at", { ascending: false }).limit(200)) as any[];
+      const tasks = q(await db().from("tasks").select("id,title,status,project_id,agent_feedback,delivered_at,eta,origin_fact_id").eq("agent_id", row.agent_id).in("status", ["suggested", "waiting", "delivered", "received", "in_progress"]).order("created_at", { ascending: false }).limit(200)) as any[];
       const ready = tasks.filter((t) => t.status === "delivered" && !t.agent_feedback && daysSince(t.delivered_at) <= 7);
       const waiting = tasks.filter((t) => t.status === "waiting");
       const suggested = tasks.filter((t) => t.status === "suggested");
@@ -1237,8 +1258,8 @@ export async function sendMorningBriefs(): Promise<{ sent: number; skipped: numb
       const todayDay = localDay(new Date(), agent.timezone);
       const today = userDay(new Date(), agent.timezone);
       const underway = tasks.filter((t) => t.status === "received" || t.status === "in_progress");
-      const promised = await promisedDays(underway.filter((t) => !t.eta));
-      const dueToday = underway.filter((t) => (t.eta ? localDay(new Date(t.eta), agent.timezone) === todayDay : promised.get(t.origin_fact_id ?? "")?.day === today));
+      const promised = await ticketDays(underway.filter((t) => !t.eta));
+      const dueToday = underway.filter((t) => (t.eta ? localDay(new Date(t.eta), agent.timezone) === todayDay : promised.get(t.id)?.day === today));
       const submitted = q(await db().from("events").select("id").eq("agent_id", row.agent_id).eq("status", "submitted")) as { id: string }[];
       const followUps = submitted.length
         ? (q(await db().from("facts").select("statement,project_id,follow_up_date").in("event_id", submitted.map((e) => e.id).slice(0, 300)).in("verdict", ["approved", "edited"]).is("resolved_at", null).lte("follow_up_date", today).not("follow_up_date", "is", null).limit(5)) as any[])
@@ -2329,6 +2350,7 @@ export const handlers: Record<string, Handler> = {
     const row = rows[0];
     if (dayMoved || (dayOnly && "follow_up_date" in args)) await audit(p, "fact.day", "fact", fact.id, { day: today, before: fact.follow_up_date ?? null, only: dayOnly });
     if (dayMoved) {
+      await followNoteDay(fact.id);
       const standing = today ? (await userCorrections([fact.id])).get(fact.id) : undefined;
       const said = today ? daySet(p.name, today) : `${p.name.split(" ")[0]} removed the day.`;
       // Back on the day the User set, with their words: then the line is theirs again.
@@ -2644,6 +2666,7 @@ export const handlers: Record<string, Handler> = {
     const saved = await saveAnswer(fact, day === undefined ? patch : { ...patch, verdict: words ? "edited" : "approved" }, day === undefined ? null : { verdict, follow_up_date: day });
     if (!saved) throw new RpcError(gone, 409);
     if (!saved.dayKept) [fix, verdict] = [words, words ? "edited" : "approved"];
+    if (saved.follow_up_date !== (fact.follow_up_date ?? null)) await followNoteDay(fact.id);
 
     // A confirmed item counts like one the VA approved: it replaces the earlier item it updates, and its follow-up is suggested.
     const resolved: string[] = [];
@@ -2761,6 +2784,7 @@ export const handlers: Record<string, Handler> = {
     if (saved.error?.message.includes("EVENT_LOCKED")) throw new RpcError(NOTE_CHANGED, 409);
     if ((wrote(saved) as any[]).length === 0) throw new RpcError(NOTE_CHANGED, 409);
     const line = changeLine(p.name, now);
+    if (now.follow_up_date !== (fact.follow_up_date ?? null)) await followNoteDay(fact.id);
     const tickets = await planCorrection(fact.id, () => line);
     await audit(p, "fact.correct", "fact", fact.id, {
       ...kept(now),
@@ -2801,6 +2825,7 @@ export const handlers: Record<string, Handler> = {
     return { task: (await decorateTasks([task]))[0], project, messages, files: await decorateFiles(files), contextEvents: events, ...(draft !== undefined ? { draft } : {}) };
   },
 
+  /** needed_by (a day, or null) is when the User needs it. Every list sends it as `promised`, with is_request true. */
   async createTask(ctx, args): Promise<Task> {
     const p = me(ctx);
     const project = await loadProject(p, args.project_id);
@@ -2808,8 +2833,13 @@ export const handlers: Record<string, Handler> = {
     const via = staffUser ? str(args.requested_via, "How the User asked for this", 20) : "in_app";
     if (!["in_app", "text", "email", "call"].includes(via)) throw new RpcError("Choose how the User asked for this.");
     const details = optLongText(args.description, "Details", 2000);
+    const needed = neededIn(args);
     const twinTask = await recentTwin<Task>("tasks", { project_id: project.id, title: str(args.title, "Title", 140), created_by: p.id, status: "received" });
-    if (twinTask && twinTask.description === details) return (await decorateTasks([twinTask]))[0];
+    if (twinTask && twinTask.description === details) {
+      const has = (await ticketDays([twinTask])).get(twinTask.id)?.day ?? null;
+      if (needed !== undefined && needed !== has) await setNeededBy(p, twinTask.id, { needed_by: needed, before: has });
+      return (await decorateTasks([twinTask]))[0];
+    }
     const row = wrote(
       await db()
         .from("tasks")
@@ -2829,6 +2859,7 @@ export const handlers: Record<string, Handler> = {
         .single(),
     ) as Task;
     await audit(p, "task.create", "task", row.id, { via });
+    if (needed) await setNeededBy(p, row.id, { needed_by: needed, before: null });
     return (await decorateTasks([row]))[0];
   },
 
@@ -2842,7 +2873,15 @@ export const handlers: Record<string, Handler> = {
     if (typeof args.description === "string") patch.description = optLongText(args.description, "Details", 2000);
     if (typeof args.category === "string") patch.category = str(args.category, "Category", 40);
     if ("est_minutes" in args) patch.est_minutes = Number.isFinite(Number(args.est_minutes)) && Number(args.est_minutes) > 0 ? Math.round(Number(args.est_minutes)) : null;
-    const row = wrote(await db().from("tasks").update(patch).eq("id", task.id).select("*").single()) as Task;
+    const needed = neededIn(args);
+    const row = Object.keys(patch).length ? (wrote(await db().from("tasks").update(patch).eq("id", task.id).select("*").single()) as Task) : task;
+    const has = needed === undefined ? null : (await ticketDays([task])).get(task.id)?.day ?? null;
+    if (needed !== undefined && needed !== has) {
+      await setNeededBy(p, task.id, { needed_by: needed, before: has });
+      const who = p.name.split(" ")[0];
+      const said = needed && has ? `${who} changed the day from ${longDay(has)} to ${longDay(needed)}.` : needed ? daySet(p.name, needed) : `${who} removed the day.`;
+      if (task.status !== "suggested") await systemMessage(task.id, said);
+    }
     return (await decorateTasks([row]))[0];
   },
 
