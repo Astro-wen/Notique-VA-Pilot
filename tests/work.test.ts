@@ -126,7 +126,15 @@ test("the check-in asks for open answers first, then follow-ups", () => {
     tasks: [task("old", "delivered", 20), task("seen", "delivered", 2, { agent_feedback: "accepted" }), task("done", "delivered", 2), task("idea", "suggested", 1), task("asked", "waiting", 2)],
     notes: [note("question", "approved", 9), note("unsure", "insufficient", 3), note("theirs", "insufficient", 3, "someone else")],
   };
-  assert.deepEqual(checkinItems(rows, "u", now).map((i) => [i.kind, i.id]), [["confirm", "unsure"], ["waiting", "asked"], ["suggested", "idea"], ["unreviewed", "done"], ["question", "question"]]);
+  assert.deepEqual(checkinItems(rows, "u", now, "UTC").map((i) => [i.kind, i.id]), [["confirm", "unsure"], ["waiting", "asked"], ["suggested", "idea"], ["unreviewed", "done"], ["question", "question"]]);
+});
+
+test("a wait is counted in the User's calendar days", () => {
+  // Thursday, December 24, 1 PM in Phoenix. Delivered Wednesday at 7:57 PM, which is 17 hours ago.
+  const now = new Date("2026-12-24T20:00:00Z");
+  const task = (id: string, at: string) => ({ id, number: 1, project_id: "p", agent_id: "u", title: id, status: "delivered", agent_feedback: null, created_at: at, assigned_at: null, delivered_at: at });
+  const rows: CheckinRows = { projects: [], notes: [{ id: "note", project_id: "p", agent_id: "u", verdict: "insufficient", statement: "x", created_at: "2026-12-08T23:00:00Z", verified_at: null }], tasks: [task("last night", "2026-12-24T02:57:00Z"), task("today", "2026-12-24T15:00:00Z"), task("longest", "2026-12-10T23:00:00Z")] };
+  assert.deepEqual(checkinItems(rows, "u", now, "America/Phoenix").map((i) => [i.id, i.days]), [["note", 16], ["longest", 14], ["last night", 1], ["today", 0]]);
 });
 
 test("a note is put to the User as something noted", () => {

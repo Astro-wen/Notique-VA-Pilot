@@ -238,11 +238,18 @@ test("a promise the client's news dropped says so until the User answers", async
   assert.equal(await doubt(), null);
 });
 
-test("a correction of the new note takes the line's place, and Undo brings it back", async () => {
+test("a corrected day moves in the line too, a corrected sentence takes its place, and Undo brings it back", async () => {
   const { second, comps } = await connie();
   const before = comps.description;
   await user("correctFact", { fact_id: factOf(second).id, follow_up_date: "2026-12-30" });
-  assert.match(comps.description, /^Diane changed the day from Tuesday, December 29 to Wednesday, December 30\.\n\n[^]*Deliver by Wednesday, December 30\.$/);
+  assert.match(comps.description, /^After "Connie called": Diane will send comps for a \$479,000 list price by Wednesday, December 30\.\n\n[^]*Deliver by Wednesday, December 30\.$/);
   await user("correctFact", { fact_id: factOf(second).id, undo: true });
   assert.equal(comps.description, before);
+  await user("correctFact", { fact_id: factOf(second).id, statement: "Diane will send comps for a $475,000 list price by Tuesday, December 29." });
+  assert.match(comps.description, /^Corrected by Diane: Diane will send comps for a \$475,000/);
+  await user("correctFact", { fact_id: factOf(second).id, undo: true });
+  assert.equal(comps.description, before);
+  // The VA's new day is in the line as well.
+  await va("setVerdict", { ...{ fact_id: factOf(second).id, day_only: true }, follow_up_date: "2026-12-31" });
+  assert.match(comps.description, /^After "Connie called": .* by Tuesday, December 29\. Due Thursday, December 31\.\n\n[^]*Deliver by Thursday, December 31\.$/);
 });

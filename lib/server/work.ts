@@ -185,6 +185,15 @@ export function lineAfterMove(line: string | null, now: { statement: string; due
   return line.replace(/ (?:Due [A-Z][a-z]+, [A-Z][a-z]+ \d{1,2}|No due date)\.$/, "");
 }
 
+/**
+ * The first line of a ticket after a correction. When only the day was corrected, a line about a later conversation
+ * stays with the new day in it: the text under it may still name the old price.
+ */
+export function lineAfterCorrection(was: string | null, line: string, now: { statement: string; due: string | null }): string {
+  const after = / changed the day from /.test(line) ? /^After "([^"]+)": /.exec(was ?? "") : null;
+  return after ? afterLine(after[1], now.statement, now.due) : line;
+}
+
 /** The first line of a ticket when it is a correction, or null. */
 export function correctionIn(description: string): string | null {
   return CORRECTION.exec(description)?.[0].trimEnd() || null;

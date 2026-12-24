@@ -4,6 +4,7 @@
  */
 import type { CheckinItem } from "@/lib/types";
 import { db } from "./supabase";
+import { localDay } from "./worklist";
 
 /** The most rows one query may return. */
 const ROWS = 1000;
@@ -41,10 +42,6 @@ export interface CheckinRows {
 
 const ORDER = { waiting: 0, confirm: 0, suggested: 1, unreviewed: 2, question: 3 } as const;
 
-function daysSince(iso: string | null | undefined, now: Date): number {
-  return iso ? Math.max(0, Math.floor((now.getTime() - new Date(iso).getTime()) / 86400000)) : 0;
-}
-
 /** "Caleb" for "Caleb Ortiz". A couple or a family keeps its whole name. */
 function shortName(client: string): string {
   const words = client.trim().split(/\s+/);
@@ -60,23 +57,25 @@ export function askAboutNote(client: string, note: string): string {
 /**
  * The open items of one User, what holds up work first and the longest wait first inside each kind.
  * confirm: a note the VA could not settle, which only the User can answer. question: one to put to the client.
+ * The wait is counted in the User's calendar days, as on Today and Tickets: what they got last night waits since yesterday.
  */
-export function checkinItems(rows: CheckinRows, userId: string, now: Date): CheckinItem[] {
+export function checkinItems(rows: CheckinRows, userId: string, now: Date, tz: string): CheckinItem[] {
+  const daysSince = (iso: string | null | undefined) => (iso ? Math.max(0, localDay(now, tz) - localDay(new Date(iso), tz)) : 0);
   const client = new Map(rows.projects.map((p) => [p.id, p.client_name]));
   const items: CheckinItem[] = [];
   for (const t of rows.tasks) {
     if (t.agent_id !== userId) continue;
     const base = { id: t.id, project_id: t.project_id, project_name: client.get(t.project_id) ?? "", title: t.title, task_id: t.id, task_number: t.number };
-    if (t.status === "waiting") items.push({ ...base, kind: "waiting", days: daysSince(t.assigned_at ?? t.created_at, now) });
-    else if (t.status === "suggested") items.push({ ...base, kind: "suggested", days: daysSince(t.created_at, now) });
-    else if (t.status === "delivered" && !t.agent_feedback && daysSince(t.delivered_at, now) <= UNREVIEWED_DAYS) items.push({ ...base, kind: "unreviewed", days: daysSince(t.delivered_at, now) });
+    if (t.status === "waiting") items.push({ ...base, kind: "waiting", days: daysSince(t.assigned_at ?? t.created_at) });
+    else if (t.status === "suggested") items.push({ ...base, kind: "suggested", days: daysSince(t.created_at) });
+    else if (t.status === "delivered" && !t.agent_feedback && daysSince(t.delivered_at) <= UNREVIEWED_DAYS) items.push({ ...base, kind: "unreviewed", days: daysSince(t.delivered_at) });
   }
   for (const n of rows.notes) {
     if (n.agent_id !== userId) continue;
     const confirm = n.verdict === "insufficient";
     // The wait for an answer began when the VA left the note for the User.
     const name = client.get(n.project_id) ?? "";
-    items.push({ kind: confirm ? "confirm" : "question", id: n.id, project_id: n.project_id, project_name: name, title: n.statement, ...(confirm ? { ask: askAboutNote(name, n.statement) } : {}), days: daysSince(confirm ? n.verified_at ?? n.created_at : n.created_at, now), task_id: null, task_number: null });
+    items.push({ kind: confirm ? "confirm" : "question", id: n.id, project_id: n.project_id, project_name: name, title: n.statement, ...(confirm ? { ask: askAboutNote(name, n.statement) } : {}), days: daysSince(confirm ? n.verified_at ?? n.created_at : n.created_at), task_id: null, task_number: null });
   }
   return items.sort((a, b) => ORDER[a.kind] - ORDER[b.kind] || b.days - a.days);
 }
