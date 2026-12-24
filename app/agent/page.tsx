@@ -107,6 +107,8 @@ function AgentApp() {
   const { me } = useSession();
   const projectId = params.get("project");
   const { data, error, loading, reload } = useLoad(() => rpc<ProjectListItem[]>("listProjects"), [], { refreshMs: 30000 });
+  // Requests sent from here on this visit, newest first. They stand at the top, so it is clear where they went.
+  const [sent, setSent] = useState<string[]>([]);
   // Coming back to the list (Back, or All projects) shows today's counts, not the ones from before.
   useEffect(() => {
     if (!projectId) reload(true);
@@ -117,8 +119,6 @@ function AgentApp() {
   const [add, setAdd] = useState(false);
   const [task, setTask] = useState(false);
   const [allWith, setAllWith] = useState(false);
-  // Requests sent from here on this visit, newest first. They stand at the top, so it is clear where they went.
-  const [sent, setSent] = useState<string[]>([]);
 
   const tz = me?.profile.timezone;
   const va = me?.assistant?.split(" ")[0] ?? null;
