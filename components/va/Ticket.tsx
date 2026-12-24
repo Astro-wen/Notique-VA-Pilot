@@ -343,11 +343,11 @@ export function Ticket({ nav, taskId, onChanged }: { nav: VaNav; taskId: string;
                 ))}
               </Select>
             </Field>
-            <div>
+            <div data-tour="ticket-eta">
               <label htmlFor={etaId} className="mb-1 block text-[13px] font-medium text-ink-2">
                 ETA in your time ({tzAbbr(Intl.DateTimeFormat().resolvedOptions().timeZone)})
               </label>
-              <div className="flex gap-2" data-tour="ticket-eta">
+              <div className="flex gap-2">
                 <Input
                   id={etaId}
                   className="min-w-0 tabular-nums"

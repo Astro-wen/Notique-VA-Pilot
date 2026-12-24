@@ -273,10 +273,10 @@ export function Coach({ name, steps, ready = true, primary }: { name: string; st
         role="status"
         data-closing={closing || undefined}
         inert={closing}
-        className={cx("pop absolute z-[35] rounded-xl border border-line bg-white shadow-lg", shown.person ? "w-[22.375rem] max-w-[calc(100vw-32px)] p-5" : "w-80 max-w-[calc(100vw-32px)] p-4")}
+        className={cx("pop absolute z-[35] rounded-xl shadow-lg", shown.person ? "w-[22.375rem] max-w-[calc(100vw-32px)] border border-line bg-white p-5 [@media(max-height:600px)]:p-4" : "w-72 max-w-[calc(100vw-32px)] bg-ink p-4 text-white")}
         style={{ top: at?.top ?? 0, left: at?.left ?? 0, transformOrigin: origin }}
       >
-        {at ? <span aria-hidden className={cx("absolute h-3 w-3 rotate-45 border-line bg-white", { bottom: "border-l border-t", top: "border-b border-r", right: "border-b border-l", left: "border-r border-t" }[at.side])} style={notch} /> : null}
+        {at ? <span aria-hidden className={cx("absolute h-3 w-3 rotate-45", shown.person ? cx("border-line bg-white", { bottom: "border-l border-t", top: "border-b border-r", right: "border-b border-l", left: "border-r border-t" }[at.side]) : "bg-ink")} style={notch} /> : null}
         {shown.person ? (
           <>
             <div className="flex items-center gap-3">
@@ -288,17 +288,17 @@ export function Coach({ name, steps, ready = true, primary }: { name: string; st
                 <p className="text-[15px] text-ink-2">{shown.title}</p>
               </div>
             </div>
-            <p className="mt-3 text-base text-ink">{shown.body}</p>
-            <Button size="lg" className="mt-4 w-full !text-base" onClick={close}>
+            <p className="mt-3 text-base text-ink [@media(max-height:600px)]:mt-2">{shown.body}</p>
+            <Button size="lg" className="mt-4 w-full !text-base [@media(max-height:600px)]:mt-3 [@media(max-height:600px)]:!h-9" onClick={close}>
               Got it
             </Button>
           </>
         ) : (
           <>
-            <h2 className="text-[15px] font-semibold">{shown.title}</h2>
-            <p className="mt-1 text-[13px] leading-relaxed text-ink-2">{shown.body}</p>
+            <h2 className="text-sm font-semibold">{shown.title}</h2>
+            <p className="mt-1 text-[13px] leading-relaxed">{shown.body}</p>
             <div className="mt-3 flex justify-end">
-              <Button size="sm" onClick={close}>
+              <Button size="sm" className="!border-transparent" onClick={close}>
                 Got it
               </Button>
             </div>
@@ -333,7 +333,7 @@ export function userWelcome(me: MeResult | null): CoachStep[] {
       on: '[data-tour="add-conversation"]',
       person: me.assistant,
       title: "Your assistant",
-      body: `After you talk with a client, send ${va} the recording or the texts here. You get it back, ready to use, by 9:00 AM the next business day. Until then there is nothing to do.`,
+      body: `Next time you talk with a client, add the recording or the texts here. ${va} goes through it, and what you need is back by 9:00 AM the next business day.`,
     },
   ];
 }
@@ -346,14 +346,13 @@ export function vaHelp(me: MeResult | null, user: string | null, view: string): 
   const all = users.length > 4 ? `${users.length} Users` : listed(users.map((u) => first(u.name)));
   const one = users.length === 1;
   return [
-    { id: "today", on: '[data-tour="today"] button', title: `You assist ${all}`, body: `What needs you today is on this list${one ? "" : ", for all of them"}. Start at the top.` },
-    { id: "today", on: '[data-tour="today-clear"]', title: `You assist ${all}`, body: "What needs you shows up here." },
-    { id: "note", on: '[data-tour="fact"][data-pending-fact]', title: "Is this what was said?", body: "Read the note against the conversation. Approve it if it matches, edit it if it is close, decline it if it is wrong." },
-    { id: "submit", on: '[data-tour="submit"]', title: `Hand it to ${who}`, body: `Tick the four boxes at the top, then submit. ${who} sees the notes as checked.` },
-    { id: "eta", on: '[data-tour="ticket-eta"]', title: `Tell ${who} when`, body: "Set a time, finish the draft below, then deliver it." },
+    { id: "today", on: '[data-tour="today"] button', title: `You assist ${all}`, body: one ? "This is your work for today. Start at the top." : "This is your work for all of them today. Start at the top." },
+    { id: "today", on: '[data-tour="today-clear"]', title: `You assist ${all}`, body: "Your work for the day shows up here." },
+    { id: "note", on: '[data-tour="fact"][data-pending-fact]', title: "Is this what was said?", body: `Check each note against the conversation. If you cannot tell, ask ${who}.` },
+    { id: "eta", on: '[data-tour="ticket-eta"]', title: "Start with a time", body: `Set the time ${who} can expect this. Then finish the draft below and deliver it.` },
     { id: "deliver", on: '[data-tour="ticket-deliver"]', title: `This goes to ${who}`, body: `${who} reads it and sends it to the client. You never contact the client yourself.` },
-    { id: "checkin", on: '[data-tour="checkin"]', title: `Write to ${who} once a day`, body: "The message is written for you. Change what you like, send it, then log it." },
-    ...(one || !["queue", "tasks", "checkin"].includes(view) ? [] : [{ id: "switch", on: '[data-tour="agent-select"]', title: `This is ${who}'s work`, body: "Queue, Tickets and Check-in show one person at a time. Change who here." }]),
+    { id: "checkin", on: '[data-tour="checkin"]', title: "Once a day", body: `Ask ${who} about what is waiting. The message is written for you, change what you like.` },
+    ...(one || !["queue", "tasks", "checkin"].includes(view) ? [] : [{ id: "switch", on: '[data-tour="agent-select"]', title: `This is ${who}'s work`, body: "Queue, Tickets and Check-in show one person at a time. Switch here." }]),
   ];
 }
 
