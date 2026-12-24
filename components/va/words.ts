@@ -1,6 +1,7 @@
 /* What the VA's screens read out of a text: the sentence behind a note,
    the title for a ticket, and which lines of a first draft are still to fill in. Pure functions. */
 import { cutTitle } from "@/lib/server/work";
+import { saidDays } from "@/lib/client/figures";
 import { toLocalInput } from "@/lib/client/format";
 import type { Fact, Task } from "@/lib/types";
 
@@ -323,6 +324,23 @@ export function dayLine(ymd: string, today: string): string {
 /** The day the User gave, on an open ticket whose ETA comes after it. That day comes first then, so the ticket is listed by it, as on Today. */
 export const missedDay = (task: Pick<Task, "eta" | "promised" | "status">, tz: string, eta = task.eta): string | null =>
   eta && task.promised && ["received", "in_progress", "waiting"].includes(task.status) && toLocalInput(eta, tz).slice(0, 10) > task.promised ? task.promised : null;
+
+/**
+ * The day a ticket is wanted by, in the words of Today: "Promised for today", "Needed before Sun, Dec 27". What the User
+ * asked for is no promise to the client, and the day of a showing is no deadline: "For Thu, Jan 7 at 10 AM".
+ */
+export function wantedText(task: Pick<Task, "is_request" | "day_kind" | "day_time">, day: string, past = false): string {
+  if (task.day_kind === "for") return `${past ? "Was for" : "For"} ${day}${task.day_time ? ` at ${task.day_time}` : ""}`;
+  if (task.day_kind === "before") return `${task.is_request ? "Needed" : "Promised"} before ${day}`;
+  return `${task.is_request ? "Needed by" : "Promised for"} ${day}`;
+}
+
+const DATES = new RegExp(`(?:\\b(?:Mon|Tue|Wed|Thu|Fri|Sat|Sun)[a-z]*\\.?,?\\s+)?(?:${FULL_DATE.source})(?:,?\\s+20\\d{2}\\b)?`, "gi");
+
+/** The days a note names by their date, each once, to choose from when it has none. `said` is the day of the conversation. */
+export function daysNamed(statement: string, said: string): string[] {
+  return Array.from(new Set((statement.match(DATES) ?? []).flatMap((d) => saidDays(d, said)?.map((x) => x.day) ?? [])));
+}
 
 /** The name of the browser tab, with the messages that wait in front of it. */
 export const tabTitle = (waiting: number): string => (waiting ? `(${waiting}) Notique` : "Notique");

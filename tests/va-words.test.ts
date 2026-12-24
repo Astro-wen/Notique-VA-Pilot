@@ -2,7 +2,7 @@ import test from "node:test";
 import assert from "node:assert/strict";
 import { profileNote } from "@/components/dealNote";
 import type { Fact } from "@/lib/types";
-import { afterSwitch, dayLine, isCarried, missedDay, notesIn, openGaps, openListLabel, proofOf, quotesFor, relativeDay, settlesAfter, shownOf, submittedLine, summaryIsOlder, tickedRows, titleFrom, toDo, workName } from "@/components/va/words";
+import { afterSwitch, dayLine, daysNamed, isCarried, missedDay, notesIn, openGaps, openListLabel, proofOf, quotesFor, relativeDay, settlesAfter, shownOf, submittedLine, summaryIsOlder, tabTitle, tickedRows, titleFrom, toDo, wantedText, workName } from "@/components/va/words";
 
 const PRUITT =
   "Linda called me last night after dinner. She has a new client, Joan Pruitt, who wants a condo in Edmonds, two bedrooms and no stairs, up to $520,000. Joan can go out on Saturday, January 2. Linda wants me to make a list of four condos and send it to her by Monday. She also asked me to find out if the Harbor Pointe building allows small dogs.";
@@ -272,4 +272,33 @@ test("M6: the copied deal status has the real date and no brackets", () => {
   assert.equal(text.split("\n")[1], `Verified by Mateo Vargas, ${said}`);
   assert.ok(text.includes("1. About $88,000 is still owed.") && text.includes("1. Morgan will meet Colleen"), text);
   assert.doesNotMatch(text, /[[\]]|Today/);
+});
+
+test("M1: the browser tab says how many messages wait, and nothing when none does", () => {
+  assert.deepEqual([tabTitle(0), tabTitle(1), tabTitle(19)], ["Notique", "(1) Notique", "(19) Notique"]);
+});
+
+test("A: the day line of a ticket says what kind of day it is, in the words of Today", () => {
+  const shoot = { day_kind: "for", day_time: "10 AM", is_request: false } as const;
+  assert.deepEqual([wantedText(shoot, "Thu, Jan 7"), wantedText({ ...shoot, day_time: null }, "today"), wantedText(shoot, "Mon, Dec 21", true)], ["For Thu, Jan 7 at 10 AM", "For today", "Was for Mon, Dec 21 at 10 AM"]);
+  const sunday = { day_kind: "before", day_time: null } as const;
+  assert.deepEqual([false, true].map((is_request) => wantedText({ ...sunday, is_request }, "Sun, Dec 27")), ["Promised before Sun, Dec 27", "Needed before Sun, Dec 27"]);
+  assert.deepEqual([false, true].map((is_request) => wantedText({ day_kind: "by", is_request }, "Wed, Dec 30")), ["Promised for Wed, Dec 30", "Needed by Wed, Dec 30"]);
+  assert.equal(wantedText({}, "Wed, Dec 30"), "Promised for Wed, Dec 30");
+});
+
+test("A7: the days a note names are offered when it has none", () => {
+  const days = (text: string) => daysNamed(text, "2026-12-24");
+  assert.deepEqual(days("Morgan will meet Colleen at 1187 Fenton Street on Sunday, December 27 at 1 PM."), ["2026-12-27"]);
+  assert.deepEqual(days("Morgan will call the photographer about Thursday, January 7, 10ish, or Tue, Dec 29."), ["2027-01-07", "2026-12-29"]);
+  assert.deepEqual(days("Morgan will send it by December 29 or December 30. December 29 is better."), ["2026-12-29", "2026-12-30"]);
+  assert.deepEqual(days("Morgan will send the letter next week, before Sunday."), []);
+  // The weekday does not fit the date, so nobody can tell which one is meant.
+  assert.deepEqual(days("Morgan will meet Colleen on Sunday, December 28."), []);
+});
+
+test("A: the copied deal status says a day the way the client card does", () => {
+  const note = (day_kind: "by" | "before" | "for", day: string, day_time: string | null = null) => ({ section: "next_steps", tag: "User", subject: "Morgan", statement: "Morgan will book the photographer.", follow_up_date: day, follow_up_condition: null, day_kind, day_time }) as Fact;
+  const text = profileNote("Greta Lind", [note("for", "2027-01-07", "10 AM"), note("before", "2026-12-27"), note("by", "2026-12-30")], null);
+  assert.deepEqual(text.match(/\(.*\)/g), ["(for Thu, Jan 7 at 10 AM)", "(due before Dec 27, 2026)", "(due Dec 30, 2026)"]);
 });
