@@ -199,6 +199,7 @@ test("D1: a task that tells the assistant to reach the client ends with giving i
     "Confirm the time with Tanya.",
     "Send the list, the map and the times to the client.",
     "Let Reggie know the time.",
+    "Include the property address and access details to confirm with Tanya.",
   ]) assert.equal(await task(text), text + last, text);
   assert.equal(await task("text Rosa the time", undefined, "Rosa Whitfield"), "text Rosa the time." + last);
   // The title alone can say it. The text of the note stays in front when the task has none.
@@ -221,6 +222,8 @@ test("D1: a task that tells the assistant to reach the client ends with giving i
     "Draft the confirmation for Dolores to check and send to Tanya.",
     "Find the HOA dues and list the source of each figure so it can be sent to Tanya.",
     "Call Tanya's lender about the letter.",
+    "Confirm the time with the listing agent and send the confirmed time back to me for the draft to Tanya.",
+    "Send the confirmed time to Dolores, with a draft to Tanya.",
     "Send the request to the listing agent and pull the sales near the Moore house.",
   ]) assert.equal(await task(text), text, text);
   assert.equal(await task("", "Draft the confirmation"), "");

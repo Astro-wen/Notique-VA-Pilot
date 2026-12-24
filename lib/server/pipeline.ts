@@ -350,7 +350,7 @@ next_steps: a promise someone made to do something. One fact per promise. Tag "U
 
 Rules:
 1. Every fact must cite at least one line number that exists in the transcript. Cite the fewest lines that prove it, usually one and at most three. Never cite a line that does not support the statement on its own, such as a transition or an acknowledgement. A promise always cites the line in which the person who makes it promises or agrees, in their own words, and never only the line of the other side: when the client says "I can meet you at the house Sunday at 1" and the agent answers "Sunday at 1 at the house works", the agent's promise cites the agent's line, and the client's line beside it.
-2. Keep amounts, dates, addresses, and conditions exactly as said. Keep qualifiers such as "if", "unless", "about". In a statement or the summary write a date the way people say it (Friday, December 18), never as 2026-12-18. When someone says tomorrow, Friday, or Tuesday at 2, work out the real date from the event date and write it with the time that was said ("Tuesday, December 29 at 2 PM"), never only "Tuesday". The words tomorrow, tonight, today, this morning, this afternoon, this evening, this weekend, and next week never stand in a statement, in the summary, or in a suggested_task, because they are wrong when somebody reads them a day later. Write the day instead: "tomorrow night" is "Thursday, December 24 in the evening", "this morning" is "Wednesday, December 23 in the morning". The summary follows every part of this rule too.
+2. Keep amounts, dates, addresses, and conditions exactly as said. Keep qualifiers such as "if", "unless", "about". In a statement or the summary write a date the way people say it (Friday, December 18), never as 2026-12-18. When someone says tomorrow, Friday, or Tuesday at 2, work out the real date from the event date and write it with the time that was said ("Tuesday, December 29 at 2 PM"), never only "Tuesday". The words tomorrow, tonight, today, this morning, this afternoon, this evening, this weekend, and next week never stand in a statement, in the summary, or in a suggested_task, because they are wrong when somebody reads them a day later. Write the day instead: "tomorrow night" is "Thursday, December 24 in the evening", "this morning" is "Wednesday, December 23 in the morning". The date stands directly behind its word: for "before we meet Sunday" write "before Sunday, December 27". The summary follows every part of this rule too.
    "Next weekend" and "next" with a weekday are the exception, because people mean two different days by them. Never turn them into a date anywhere, unless somebody says the date too. The statement keeps the words as said, without a guess behind them and without a follow_up_date: "Nora's sister Ida visits next weekend, so no showings then." Write one fact in "questions" beside it that asks which day is meant and says when it was said, citing the same line: "Which weekend does Nora mean by next weekend, said on Thursday, December 24?"
 3. Write down what the client said about their household, family, work, health, and plans when it bears on the deal: why they are moving, who decides, who pays, what the home has to do for them, when. Record only what was said. Never guess at or infer a personal characteristic, financial ability, or intent that nobody stated.
 4. Use change_type "changed" only when the transcript itself or the earlier facts show a different earlier value. The statement gives only what is true now ("The list price is $479,000."), never what it was or that it changed. The old value goes in changed_from ("$489,000") and nowhere else.
@@ -367,7 +367,7 @@ Rules:
    g. Always write the whole job, as if nothing had been asked before, also when it changes earlier work: "Draft the photographer booking request for the Cholla St house", with everything that holds now in the description. Never "Update the booking request", "Revise", or "instead of the earlier Tuesday slot": the assistant may not have started the earlier work. When the work is to book or arrange something, the description names the day and time it is for.
    h. The assistant does the task, so a task never names the assistant and never says that the result goes to the assistant. When an "Assistant" line above gives a name, that person is the assistant who does every suggested_task: "I'll have Patrick book the photographer" is a promise the agent made, and its task is "Draft the photographer booking request", to be sent to the photographer, never to Patrick.
    i. Clients hear from the agent and from nobody else. A task never tells the assistant to send, text, email, call, tell, or confirm anything with the client. It asks for the draft or the result, which comes back to the agent: "Get the confirmed time from the listing agent and draft the confirmation for Tanya and Reggie", never "Confirm the time with the listing agent and send the confirmation to Tanya and Reggie".
-   j. A task never points at an earlier request or an earlier time. It names the thing itself: "Request the 1482 Beecher St showing" with the day and time in the description, never "Request the showing at the new time", "the updated date", or "the revised list".
+   j. A task never points at an earlier request or an earlier time. It names the thing itself: "Request the 1482 Beecher St showing" with the day and time in the description, never "Request the showing at the new time", "the updated date", or "the revised list". It says nothing about a day, a time, or a home that no longer holds: never "Reggie cannot make Wednesday, so the earlier time is off".
 8. If the event contains nothing relevant, return an empty facts array.
 9. Omit optional fields that do not apply. Do not add commentary outside the JSON.
 10. If something that matters for the deal came up but was left unsettled or never asked (which school, which lender, a deadline, who else decides), record it in "questions", citing the line where it came up.
@@ -610,7 +610,7 @@ export function withoutSource(text: string): string {
 }
 
 /** What stands in front of a verb that tells somebody to do something: the start, a stop, "and", "also", "remember to". */
-const TOLD = String.raw`(?:^[\s\-*•\d.)"']*|[.!?;:,]["')]?\s+|\b(?:and|then|also|or|but|please|just|first|afterwards?)\s+|\b(?:remember|sure|need|have|you|asked(?:\s+\S+){0,3})\s+to\s+)`;
+const TOLD = String.raw`(?:^[\s\-*•\d.)"']*|[.!?;:,]["')]?\s+|\b(?:and|then|also|or|but|please|just|first|afterwards?)\s+|\b(?:remember|sure|need|have|you|asked(?:\s+\S+){0,3})\s+to\s+|\bto\s+(?=(?:confirm|check|text|email|tell|notify)\b))`;
 /** "Text Rosa", "tell the buyers". A text message, a call sheet and an email to somebody are things and no order. */
 const REACH = "(?:text|email|e-mail|call|phone|message|tell|ask|remind|notify|inform|contact|update|invite|let|send|forward)(?!\\s+(?:to|message|draft|script|sheet|template)\\b)";
 /** "Send the time to Rosa", "confirm it with her clients". */
@@ -627,15 +627,17 @@ function reachesClient(text: string, first: string | null, client: string): bool
   const names = client.replace(/\([^)]*\)/g, " ").split(/[^\p{L}\p{N}'’-]+/u).filter((w) => /^\p{Lu}/u.test(w) && w !== first && !/^(?:The|Mr|Mrs|Ms|Dr|And|Family)$/.test(w)).map(esc);
   const kin = "(?:[Cc]lient|[Bb]uyer|[Ss]eller|[Cc]ouple)s?(?!\\s+(?:side|agent|lender|attorney|broker|file|card|profile|folder|house|home)s?\\b)";
   const who = [`(?:the|her|his|your|our|my)\\s+${kin}`, ...(names.length ? [`(?:both\\s+)?(?:(?:Mr|Mrs|Ms|Dr)\\.?\\s+)?(?:${names.join("|")})(?!\\s+(?:St|Street|Ct|Court|Ave|Avenue|Rd|Road|Dr|Drive|Ln|Lane|Pl|Place|Blvd|Way)\\b)`, `the\\s+(?:(?:${names.join("|")})(?:s|es)|(?:${names.join("|")})\\s+family)`] : [])].join("|");
+  // "Send the time back to me for the draft to Rosa" goes to the User.
+  const me = first ? `(?:me|${esc(first)})` : "me";
   // "Rosa's lender" is not Rosa.
   const reach = `(?:${who})(?![\\p{L}\\p{N}'’-])`;
-  for (const [verb, behind] of [[REACH, `^\\s+${reach}`], [HAND, `^(?:\\s[^]*)?\\s(?:to|with)\\s+${reach}`]]) {
+  for (const [verb, behind] of [[REACH, `^\\s+${reach}`], [HAND, `^(?:\\s(?:(?!\\bto\\s+${me}\\b)[^])*)?\\s(?:to|with)\\s+${reach}`]]) {
     for (const m of text.matchAll(new RegExp(`(${TOLD})${verb}\\b`, "gimu"))) {
       const at = m.index + m[0].length;
       const rest = text.slice(at);
       const clause = rest.slice(0, NEXT_ORDER.exec(rest)?.index ?? rest.length);
       // "So I can check it and send it to Rosa": then it is the User who sends it.
-      const sheDoes = new RegExp(`\\b(?:(?:I|[Ss]he|[Hh]e|[Ww]e${first ? `|${esc(first)}` : ""})(?:['’]ll|\\s+(?:can|will|could|may|should))|(?:for\\s+)?(?:me${first ? `|${esc(first)}` : ""})\\s+to)\\s[^.!?;,\\n]*$`, "u");
+      const sheDoes = new RegExp(`\\b(?:(?:I|[Ss]he|[Hh]e|[Ww]e${first ? `|${esc(first)}` : ""})(?:['’]ll|\\s+(?:can|will|could|may|should))|(?:for\\s+)?${me}\\s+to)\\s[^.!?;,\\n]*$`, "u");
       if (new RegExp(behind, "u").test(clause) && !sheDoes.test(text.slice(0, m.index + m[1].length))) return true;
     }
   }
