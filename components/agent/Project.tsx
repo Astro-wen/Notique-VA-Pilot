@@ -1,5 +1,5 @@
 "use client";
-import { useEffect, useLayoutEffect, useRef, useState } from "react";
+import { useEffect, useLayoutEffect, useRef, useState, type ReactNode } from "react";
 import { ChevronDown, ChevronLeft, ChevronRight, Clock, FileText, Plus } from "lucide-react";
 import { ApiError, rpc } from "@/lib/client/api";
 import { amountParts, type Hand } from "@/lib/client/amounts";
@@ -332,12 +332,25 @@ function Requests({
 }
 
 /** Under the title of a card: the newest words of the promise when a later conversation or her correction gave it some, else the request. */
-function cardText(description: string, task: Hand): string {
+function cardText(description: string, task: Hand): ReactNode {
   const { change, request } = requestParts(description);
   if (!change) return request;
   if (!/^[^\s:]{1,60} (?:changed the day from|set the day to) /.test(change)) return correctionForUser(change);
-  // A day moved by hand: the request, with the day it has now.
-  return requestParts(amountParts(description, null, [], undefined, task).map((p) => p.now ?? p.text).join("")).request;
+  // A day moved by hand: the request, and where it is certain the old day struck with the new one behind it, as in the opened request.
+  const from = description.length - description.slice(description.indexOf("\n") + 1).trimStart().length;
+  const parts = amountParts(description, null, [], undefined, task);
+  return parts.map((p, i) => {
+    const start = parts.slice(0, i).reduce((n, q) => n + q.text.length, 0);
+    const text = p.text.slice(Math.max(0, from - start));
+    if (!text) return null;
+    return p.now ? (
+      <span key={i} className="tabular-nums">
+        <s className="text-ink-3">{text}</s> {p.now}
+      </span>
+    ) : (
+      text
+    );
+  });
 }
 
 export function AgentProject({ projectId, preview, onBack, openRequest, suggestions, onRequestClosed }: { projectId: string; preview?: boolean; onBack?: () => void; /** The request named in the address. */ openRequest?: string | null; /** Opens the requests at the suggested ones. */ suggestions?: boolean; /** That request was closed, so the address should drop it. */ onRequestClosed?: () => void }) {

@@ -406,7 +406,7 @@ export function TaskCard({ taskId, row, corrected, vaName, tz, preview, startEdi
               {task.maybe_dropped ? <span className="text-[13px] text-warn">{MAYBE_DROPPED}</span> : null}
             </div>
             <h3 className="mt-2 text-[17px] font-semibold leading-snug [overflow-wrap:anywhere]">
-              <Amounts text={task.title} changes={task.changed_since} corrected={corrected} />
+              <Amounts text={task.title} changes={task.changed_since} corrected={[...(corrected ?? []).map((c) => ({ ...c, day: task.promised })), ...(task.corrected ? [task.corrected] : [])]} hand={task} />
             </h3>
             {requestBelow || !request ? null : <div className="mt-1">{request}</div>}
             {requestBelow ? null : changed}

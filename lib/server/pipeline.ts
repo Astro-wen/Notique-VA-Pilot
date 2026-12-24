@@ -440,9 +440,12 @@ const SOMEBODY = `(?!${NO_NAME}\\b|${A_MONTH})\\p{Lu}(?:['\\u2019]\\p{Lu})?\\p{L
 const HELPER = `(?:${SOMEBODY}(?:\\s+(?:(?:de|del|la|van|von|da|dos)\\s+){0,2}${SOMEBODY})?(?:\\s+and\\s+${SOMEBODY})?|(?:her|his|the|their|my)\\s+(?:assistant|VA)(?:\\s+${SOMEBODY})?(?!['\\u2019\\p{L}]))`;
 /** What she has somebody do. "Will have Christmas off" and "will have Zoom access" give no work out. */
 const GIVEN =
-  "(?:add|answer|arrange|ask|book|bring|call|cancel|change|check|clean|collect|compare|compile|complete|confirm|contact|coordinate|copy|create|deliver|design|do|draft|drop|email|file|fill|finalize|find|finish|follow|forward|gather|get|give|handle|install|introduce|line|list|look|mail|make|measure|message|move|negotiate|open|order|organize|pay|pick|post|prepare|present|print|proofread|publish|pull|push|put|reach|register|remind|renew|reply|request|re-?schedule|research|reserve|review|run|scan|schedule|search|send|set|share|show|sign|stage|start|submit|take|tell|text|track|translate|type|update|upload|verify|write)";
+  // Words that are only ever work.
+  "(?:open\\s+escrow\\b|(?:add|arrange|ask|attend|bring|cancel|collect|compare|compile|complete|confirm|coordinate|create|deliver|do|find|gather|get|give|handle|install|introduce|make|meet|negotiate|organize|prepare|present|proofread|publish|read|remind|renew|reserve|send|submit|take|tell|translate|verify|write)\\b" +
+  // Words that are also a thing or a state, "Zoom set up", "Redfin search results": work only with what it is done to behind them.
+  "|(?:answer|book|call|change|check|clean|contact|copy|design|double-?\\s?check|draft|drive|drop|email|file|fill|finalize|finish|follow|forward|go|help|host|line|list|look|mail|measure|message|move|open|order|pay|pick|post|print|pull|push|put|reach|register|reply|request|re-?schedule|research|review|run|scan|schedule|search|set|share|show|sign|stage|start|talk|text|track|type|update|upload|walk)\\s+(?:(?:up|out|over|in|off|back|down|by)\\s+)?(?:(?:with|to|on)\\s+)?(?:(?:the|a|an|her|his|their|my|our|its|it|them|him|us|me|this|that|these|those|all|both|some|any|every|each)\\b|\\d|\\p{Lu}))";
 const NO_WORK =
-  `(?!\\s+(?:not|no\\s+longer|never|be|nothing|(?:likely|probably)\\s+(?:not|never)|need|receive|hear|get(?!\\s+${HELPER}\\s+to\\s)|have(?!\\s+${HELPER}\\s+${GIVEN}\\b)|(?:to\\s+)?(?:wait|hold\\s+off|stop|skip|miss))\\b)`;
+  `(?!\\s+(?:not|no\\s+longer|never|be|nothing|(?:likely|probably)\\s+(?:not|never)|need|receive|hear|get(?!\\s+${HELPER}\\s+to\\s)|have(?!\\s+${HELPER}\\s+${GIVEN})|(?:to\\s+)?(?:wait|hold\\s+off|stop|skip|miss))\\b)`;
 
 /**
  * Whether a promise the model filed under somebody else is the User's own. user is her whole name. Only a sentence

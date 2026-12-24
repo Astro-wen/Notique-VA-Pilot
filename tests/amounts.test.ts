@@ -61,7 +61,8 @@ test("B6: an amount is marked only where the match is certain", () => {
 
 test("D5: the day she corrected is marked in the instruction, with its time", () => {
   const showing = (when: string) => `Dolores will set up a showing of 905 Glenmoor Ct for ${when}.`;
-  const days = (text: string, before: string, statement: string) => amountParts(text, [], [{ before, statement }], "2026-12-24").map((p) => (p.now ? `~${p.text}~${p.now}` : p.text)).join("");
+  // The request is for a day: the showing itself.
+  const days = (text: string, before: string, statement: string) => amountParts(text, [], [{ before, statement }], "2026-12-24", { day_kind: "for" }).map((p) => (p.now ? `~${p.text}~${p.now}` : p.text)).join("");
   const [WAS, IS] = [showing("Tuesday, December 29 at 10:30 AM"), showing("Wednesday, December 30 at 1 PM")];
   const ask = (when: string) => `Call the listing agent and book a showing of 905 Glenmoor Ct number 12 for ${when}. Then report back.`;
   const marked = `You corrected this: ${IS}\n\n${ask("~Tuesday, December 29 at 10:30 AM~Wednesday, December 30 at 1 PM")}`;
@@ -86,14 +87,16 @@ test("D5: the day she corrected is marked in the instruction, with its time", ()
   ]) assert.equal(days(text, before, now), text);
   // One she corrected that stands in the list of changes. A newer conversation is not a correction.
   const closing = { ...change("Closing is January 8.", "Closing is January 15."), by_user: true };
-  assert.equal(amountParts("Have it ready before January 8.", [closing], [], "2026-12-24").find((p) => p.now)?.now, "January 15");
-  assert.equal(amountParts("Have it ready before January 8.", [{ ...closing, by_user: false }], [], "2026-12-24").length, 1);
+  assert.equal(amountParts("Have it ready before the closing on January 8.", [closing], [], "2026-12-24").find((p) => p.now)?.now, "January 15");
+  assert.equal(amountParts("Have it ready before the closing on January 8.", [{ ...closing, by_user: false }], [], "2026-12-24").length, 1);
+  // Nothing says that January 8 is the closing here.
+  assert.equal(amountParts("Have it ready before January 8.", [closing], [], "2026-12-24").length, 1);
 });
 
 const marked = (parts: ReturnType<typeof amountParts>) => parts.map((p) => (p.now ? `~${p.text}~${p.now}` : p.text)).join("");
 
 test("several dates in a sentence move the day only when the old one is gone and the new one is the day of the request", () => {
-  const mark = (text: string, before: string, statement: string, day?: string | null) => marked(amountParts(text, null, [{ before, statement, day }], "2026-12-24"));
+  const mark = (text: string, before: string, statement: string, day?: string | null, day_kind = "by") => marked(amountParts(text, null, [{ before, statement, day }], "2026-12-24", { day_kind, promised: day }));
   const two = "Diane will send the list on Tuesday, December 29 or on Wednesday, December 30.";
   assert.equal(mark("Send the list by Monday, December 28.", "Diane will send the list by Monday, December 28.", two), "Send the list by Monday, December 28.");
   assert.equal(mark("Send the list by Monday, December 28.", "Diane will send the list by Monday, December 28.", two, "2026-12-30"), "Send the list by ~Monday, December 28~Wednesday, December 30.");
@@ -101,29 +104,124 @@ test("several dates in a sentence move the day only when the old one is gone and
   assert.equal(mark("Send the list by December 28 for the tour on January 9.", "Diane will send the list by December 28 for the tour on January 9.", "Diane will send the list by December 30 for the tour on January 9.", "2026-12-30"), "Send the list by ~December 28~December 30 for the tour on January 9.");
   // What Harold met: the newer sentence still names the old day, in its reason. Nothing is certain, so nothing is struck.
   const harold = ["Harold will have Paolo book the inspection for Tuesday, January 5 at 10 AM.", "Harold will have Paolo move the inspection to Thursday, January 7 at 2 PM because the couple has a doctor's appointment on January 5."] as const;
-  assert.equal(mark("Ask the inspector for Tuesday, January 5 at 10 AM.", ...harold, "2027-01-07"), "Ask the inspector for Tuesday, January 5 at 10 AM.");
+  assert.equal(mark("Book the inspection for Tuesday, January 5 at 10 AM.", ...harold, "2027-01-07", "for"), "Book the inspection for Tuesday, January 5 at 10 AM.");
   // The request has no day now: no date goes behind a struck one.
   assert.equal(mark("Deliver by Tuesday, December 29.", "Diane will send comps by Tuesday, December 29.", "Diane will send comps after the closing on January 8.", null), "Deliver by Tuesday, December 29.");
 });
 
-test("M1 to M3: the date of an event the work is for is never struck, whatever moved", () => {
-  const same = (text: string, before: string, statement: string, day?: string) => assert.equal(marked(amountParts(text, null, [{ before, statement, day }], "2026-12-24")), text, statement);
+test("M1 to M3 and the fourth check: only the deadline of this work, or the day of the very thing asked for, is struck", () => {
+  const read = (text: string, before: string, statement: string, day: string, day_kind: string) => marked(amountParts(text, null, [{ before, statement, day }], "2026-12-24", { day_kind, promised: day }));
+  const same = (text: string, before: string, statement: string, day: string) => {
+    for (const kind of ["by", "for", "before"]) assert.equal(read(text, before, statement, day, kind), text, `${kind}: ${text}`);
+  };
   const brochure = "One page brochure for the open house on Saturday, January 2 at 1 PM.";
   const was = "Diane will have the brochure printed before the open house on Saturday, January 2 at 1 PM.";
   same(brochure, was, "Diane will have the brochure printed by Thursday, December 31, for the open house on Saturday, January 2 at 1 PM.", "2026-12-31");
   same(brochure, was, "Diane will have the brochure printed by Thursday, December 31.", "2026-12-31");
-  same(brochure, was, "Diane will have the brochure printed by Thursday, December 31.");
   const cma = "Prepare a CMA for the listing appointment with Connie on Tuesday, January 5 at 4 PM.";
   same(cma, "Diane will bring a CMA to the listing appointment on Tuesday, January 5 at 4 PM.", "Diane will send the CMA by Tuesday, January 5 at 9 AM.", "2027-01-05");
   same(cma, "Diane will bring a CMA to the listing appointment on Tuesday, January 5 at 4 PM.", "Diane will send the CMA by Monday, January 4.", "2027-01-04");
-  // The thing asked for is struck as before.
+  // The date in front of the event, "a" in front of it, an event nobody listed, a date on a line of its own, somebody else's deadline.
+  const flyers = ["Diane will have flyers ready for the open house on Saturday, January 2 at 1 PM.", "Diane will have the flyers ready by Wednesday, December 30.", "2026-12-30"] as const;
+  for (const text of [
+    "Create a one page flyer for the January 2 open house at 88 Dahlia Ct.",
+    "Make flyers for the January 2 open house",
+    "Create a flyer for an open house on Saturday, January 2 at 1 PM at 88 Dahlia Ct.",
+    "Order 50 flyers for an open house on Saturday, January 2.",
+    "Order six signs for the open house. It is on Saturday, January 2.",
+    "Create a flyer for the open house.\nAddress: 88 Dahlia Ct\nDate: Saturday, January 2 at 1 PM",
+    "Get the house ready for photos on Saturday, January 2 at 1 PM.",
+    "The listing goes live on Saturday, January 2.",
+    "Invitation for the client party on Saturday, January 2.",
+    "Connie moves out on January 2.",
+    "Connie closes on January 2.",
+    "Notes for the consultation on Saturday, January 2 at 1 PM.",
+    "The open-house is on Saturday, January 2.",
+    "Offers are due by Saturday, January 2 at 1 PM.",
+    "Connie is away until January 2.",
+    "The inspection objection is due by January 2.",
+    "Remind Connie to sign the disclosures by Saturday, January 2 at 1 PM.",
+    "Tell Connie the lender needs the pay stubs by January 2.",
+    "Ask for an extension until January 2.",
+    "Escrow closes by January 2.",
+    "Send Connie the list, escrow closes by January 2.",
+    "Find two cleaners. The photos are on Saturday, January 2.",
+    "Find a photographer. The listing goes live on Saturday, January 2.",
+    "Draft a text to the cleaners to confirm the open house on Saturday, January 2.",
+    "Book the photographer for the open house on Saturday, January 2 at 1 PM.",
+    "Book the photographer for the broker preview on Saturday, January 2.",
+    "Schedule the cleaners for the photo shoot on Saturday, January 2.",
+    "Request a showing for the Parkers before the open house on Saturday, January 2.",
+    "Book the photographer for Open House on Saturday, January 2.",
+    "Book the photographer for the Open House on Saturday, January 2.",
+    "Draft the showing request to the listing agent for 5514 Tennyson St for Bettina Kroll on Saturday, January 2.",
+    "By Saturday, January 2, the lender needs the form.",
+    "Send Connie the HOA documents the seller promised by Saturday, January 2.",
+    "Pull the comps, so I can send them to Rosalie before she signs by Saturday, January 2.",
+    "Send the inspection report on Saturday, January 2.",
+    "Ask the listing agent for feedback after the showing on Saturday, January 2.",
+    "Draft the request for the Saturday, January 2 showing.",
+  ])
+    same(text, ...flyers);
+  // The very thing asked for, in the words the model writes.
   const move = ["Diane will have Patrick book a showing for Tuesday, December 29 at 10:30 AM.", "Diane will have Patrick book a showing for Wednesday, December 30 at 1 PM.", "2026-12-30"] as const;
-  for (const ask of ["Call the listing agent and book a showing of 905 Glenmoor Ct for", "Draft the showing request to the listing agent for", "Move the pre-listing inspection of 1650 Xavier St to", "Book the photographer for", "Ask for two showings on"])
-    assert.equal(marked(amountParts(`${ask} Tuesday, December 29 at 10:30 AM.`, null, [{ before: move[0], statement: move[1], day: move[2] }], "2026-12-24")), `${ask} ~Tuesday, December 29 at 10:30 AM~Wednesday, December 30 at 1 PM.`, ask);
+  for (const ask of [
+    "Ask the listing agent for a showing of 4127 Vallejo St on",
+    "Call the listing agent and book a showing of 905 Glenmoor Ct number 12 for",
+    "Contact the listing agent to book a showing of 905 Glenmoor Ct number 12 for",
+    "Draft a showing request for 3306 Ivy St for",
+    "Request a showing of the brick house at 518 Monroe St for",
+    "Ask the listing agent to confirm a showing of the ranch at 3380 Hudson St for",
+    "Draft a message to Carl Jensen asking him to move the pre-listing inspection of 1650 Xavier St to",
+    "Draft the showing request to the listing agent for the Maple St condo on",
+    "Draft the showing request to the Ballard condo listing agent for",
+    "Book the stager for 9 Alder Way for",
+    "Draft a booking request to an inspector for an inspection at the 41st Ave house on",
+    "Draft the booking request for a listing photo shoot at the 12 Alder Ct condo on",
+    "Book the photographer for 57 Marlow Ct for",
+    "Draft a message to the inspector confirming the home inspection at 1427 Quince St for",
+    "Move the pre-listing inspection of 1650 Xavier St to",
+    "Book the photographer for",
+  ]) {
+    const text = `${ask} Tuesday, December 29 at 10:30 AM, for Morgan to send.`;
+    assert.equal(read(text, ...move, "for"), `${ask} ~Tuesday, December 29 at 10:30 AM~Wednesday, December 30 at 1 PM, for Morgan to send.`, ask);
+    // A request whose day is a deadline now says nothing of the day of the showing.
+    assert.equal(read(text, ...move, "by"), text, ask);
+    assert.equal(read(text, ...move, "before"), text, ask);
+  }
+  // The deadline of this very work.
+  const late = ["Diane will send the list by Monday, December 28.", "Diane will send the list by Wednesday, December 30.", "2026-12-30"] as const;
+  for (const ask of ["Send the list to Connie by", "Three sales near 88 Dahlia Ct. Deliver by", "Pull three comps and send them to Connie by", "Pull three comps, so I can send them to Connie by", "Draft the email, for me to send by", "Due"]) {
+    assert.equal(read(`${ask} Monday, December 28.`, ...late, "by"), `${ask} ~Monday, December 28~Wednesday, December 30.`, ask);
+    assert.equal(read(`${ask} Monday, December 28.`, ...late, "for"), `${ask} Monday, December 28.`, ask);
+  }
+  // A title has no request with it: its day is not struck.
+  assert.equal(marked(amountParts("Send the list by Monday, December 28", null, [{ before: late[0], statement: late[1], day: late[2] }], "2026-12-24")), "Send the list by Monday, December 28");
+});
+
+test("N2 of the fourth check: a day she corrected in another note strikes the same thing, and never the day or a deadline of the request", () => {
+  const fact = (before: string, statement: string) => ({ ...change(statement, before), before, statement, by_user: true });
+  const read = (text: string, changes: ChangedSince[], hand: { day_kind: string; promised: string; day_first?: string } | null = null) => marked(amountParts(text, changes, [], "2026-12-24", hand));
+  const closing = [fact("The closing is on Friday, January 15.", "The closing is on Wednesday, January 20.")];
+  const open = [fact("The open house is on Saturday, January 2 at 1 PM.", "The open house is on Saturday, January 9 at 1 PM.")];
+  const checklist = "One page closing checklist for Connie. Send it by Friday, January 15.";
+  assert.equal(read(checklist, closing, { day_kind: "by", promised: "2027-01-15" }), checklist);
+  assert.equal(read(checklist, closing), checklist);
+  assert.equal(read("Printed by Saturday, January 2.", open, { day_kind: "by", promised: "2027-01-02" }), "Printed by Saturday, January 2.");
+  // The day of the request, wherever it stands.
+  assert.equal(read("Find cleaners for the open house on Saturday, January 2.", open, { day_kind: "for", promised: "2027-01-02" }), "Find cleaners for the open house on Saturday, January 2.");
+  assert.equal(read("Find cleaners for the open house on Saturday, January 2.", open, { day_kind: "for", promised: "2026-12-30", day_first: "2027-01-02" }), "Find cleaners for the open house on Saturday, January 2.");
+  // The same thing, on another day than the request.
+  assert.equal(read("Flyer for the open house on Saturday, January 2 at 1 PM.", open, { day_kind: "by", promised: "2026-12-30" }), "Flyer for the open house on ~Saturday, January 2 at 1 PM~Saturday, January 9 at 1 PM.");
+  assert.equal(read("Make flyers for the January 2 open house", open, { day_kind: "by", promised: "2026-12-30" }), "Make flyers for the ~January 2~Saturday, January 9 at 1 PM open house");
+  // Another thing on the same day.
+  assert.equal(read("Remind Connie. The appraisal is on Saturday, January 2.", open, { day_kind: "by", promised: "2026-12-30" }), "Remind Connie. The appraisal is on Saturday, January 2.");
 });
 
 test("N1 and N3: a date that is only mentioned, or only left out, strikes nothing", () => {
-  const same = (text: string, before: string, statement: string, day?: string) => assert.equal(marked(amountParts(text, null, [{ before, statement, day }], "2026-12-24")), text, statement);
+  const same = (text: string, before: string, statement: string, day?: string) => {
+    for (const day_kind of ["by", "for", "before"]) assert.equal(marked(amountParts(text, null, [{ before, statement, day }], "2026-12-24", { day_kind, promised: day })), text, statement);
+  };
   const comps = "Three sales. Deliver by Tuesday, December 29.";
   // The day of the work stays, the newer sentence mentions one more date.
   same(comps, "Diane will send comps by Tuesday, December 29.", "Diane will send comps by Tuesday, December 29, before the listing appointment on January 5.", "2026-12-29");
@@ -161,6 +259,21 @@ test("a day moved by hand strikes the first day in the instruction, when that da
   for (const day_kind of ["before", "by"]) assert.equal(mark(brochure, { day_kind, day_first: "2027-01-02", promised: "2026-12-31" }), brochure, day_kind);
   const cma = "You changed the day from Tuesday, January 5 to Monday, January 4.\n\nPrepare a CMA for the listing appointment with Connie on Tuesday, January 5 at 4 PM.";
   assert.equal(mark(cma, { day_kind: "by", day_first: "2027-01-05", promised: "2027-01-04" }), cma);
+  // The fourth check: every wording of an event the work is for, and other people's deadlines, moved by hand.
+  const moved2 = "You changed the day from Saturday, January 2 to Wednesday, December 30.";
+  for (const ask of [
+    "Order 50 flyers for an open house on Saturday, January 2.",
+    "Order 50 flyers for the Saturday, January 2 open house.",
+    "Order six signs for the open house. It is on Saturday, January 2.",
+    "Find two cleaners. The photos are on Saturday, January 2.",
+    "Find a photographer. The listing goes live on Saturday, January 2.",
+    "Draft a text to the cleaners to confirm the open house on Saturday, January 2.",
+    "Connie is away until January 2.",
+    "Offers are due by January 2 at 5 PM.",
+    "The inspection objection is due by January 2.",
+    "Book the photographer for the open house on Saturday, January 2.",
+  ])
+    for (const day_kind of ["for", "by"]) assert.equal(mark(`${moved2}\n\n${ask}`, { day_kind, day_first: "2027-01-02", promised: "2026-12-30" }), `${moved2}\n\n${ask}`, `${day_kind}: ${ask}`);
   // M2: things ordered or booked for an event are "For" too, and the event keeps its date.
   const moved = "You changed the day from Saturday, January 2 to Wednesday, December 30.";
   for (const ask of ["Order 50 flyers for the open house on Saturday, January 2 at 1 PM.", "Design the open house flyers for Saturday, January 2 at 1 PM.", "Book the cleaners for the open house on Saturday, January 2.", "Schedule the social posts for the open house on Saturday, January 2 at 1 PM."])

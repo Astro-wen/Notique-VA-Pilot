@@ -375,7 +375,19 @@ test("A2: a change on the home of the request is listed, whatever the change cal
   for (const t of ["Draft the listing brochure", "Write the listing description for the house", "Pull comps for Connie's house"]) assert.equal(listedOn(appraisal, t).length, 1, t);
   // The address of an office is no home.
   assert.equal(listedOn(changed(["The closing is on January 20 at the title office, 400 Main St.", "The closing is on January 15 at the title office, 400 Main St.", { section: "timeline" }]), "Draft the closing checklist for 1650 Xavier St").length, 1);
-  assert.deepEqual(listedOn(changed(["2417 Newton St has a new roof.", "2417 Newton St has an old roof.", home]), title), []);
+  // Left off only when it is filed under another house number. An address in the sentence alone may be a buyer's, a place or a comparison.
+  assert.deepEqual(listedOn(changed(["2417 Newton St has a new roof.", "2417 Newton St has an old roof.", { ...home, subject: "2417 Newton St" }]), title), []);
+  assert.equal(listedOn(changed(["2417 Newton St has a new roof.", "2417 Newton St has an old roof.", home]), title).length, 1);
+  for (const now of ["The house has 3 Trane furnaces.", "Mark Lane replaced the roof of the house in 2019.", "The St Clair house has 4 bedrooms.", "Like 90 Dahlia Court, the house has 4 bedrooms.", "In 2019 Connie put on a new roof."])
+    assert.equal(listedOn(changed([now, "The house has 3 bedrooms, 2 furnaces and an old roof.", home]), title).length, 1, now);
+  for (const now of ["On January 20 Connie moves out of the house.", "The buyers of 14 Elm St want the house on Dahlia to close January 20.", "The closing of the house, 400 Main St, is on January 20."])
+    assert.equal(listedOn(changed([now, "Connie moves out of the house and closes on January 25.", { section: "timeline" }]), "Draft the closing checklist for the house at 88 Dahlia Court").length, 1, now);
+  // The same home written another way, filed under its own number.
+  for (const [mine, theirs] of [["88 Cherry Creek", "88 Cherry Creek Dr"], ["210 Park Hill", "210 Park Hill Ave"], ["4127 McKinley", "4127 McKinley St"], ["55 Seventh St", "55 7th St"]])
+    assert.equal(listedOn(changed([`${theirs} has 4 bedrooms.`, `${theirs} has 3 bedrooms.`, { ...home, subject: theirs }]), `Write the listing brochure for ${mine}`).length, 1, mine);
+  // "Homes" in a title is no search to buy.
+  for (const t of ["Pull sales of similar homes nearby", "Find three homes that sold nearby", "Compare our home to similar homes"]) assert.equal(listedOn(appraisal, t).length, 1, t);
+  assert.equal(listedOn(changed(["The inspection of 88 Dahlia Court is moved to January 12.", "The inspection of 88 Dahlia Court is on January 8.", home]), "Plan two open houses").length, 1);
 });
 
 test("A7: the listing is a listing, a text listing what to bring is none", () => {
@@ -391,7 +403,8 @@ test("the last check: homes for sale are a search, another home stays out, and a
   assert.deepEqual(listedOn(list, "Build a shortlist of three homes for sale in Sunnyside"), []);
   assert.equal(listedOn(list, "Pull recent sales near 1650 Xavier St").length, 1);
   // A change about another named home, whatever words the two share.
-  const inspection = changed(["The pre-listing inspection of 1650 Xavier St is being moved to Tuesday, January 12 at 2 PM.", "The pre-listing inspection of 1650 Xavier St is on Friday, January 8 at 9 AM.", { section: "timeline" }]);
+  // The model files it under the home, as it did in the running product.
+  const inspection = changed(["The pre-listing inspection of 1650 Xavier St is being moved to Tuesday, January 12 at 2 PM.", "The pre-listing inspection of 1650 Xavier St is on Friday, January 8 at 9 AM.", { ...home, subject: "1650 Xavier St" }]);
   assert.deepEqual(listedOn(inspection, "Ask the listing agent for a showing of 4127 Vallejo St"), []);
   assert.deepEqual(listedOn(inspection, "Build a shortlist of three homes for sale in Sunnyside"), []);
   // Filed under the homes: a step in the sale of a named home is still nothing a search among other homes rests on. A home they liked is.

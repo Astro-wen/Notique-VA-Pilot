@@ -474,7 +474,7 @@ export function Ticket({ nav, taskId, onChanged }: { nav: VaNav; taskId: string;
           ) : null}
         </div>
         <h2 className="mt-2 break-words text-lg font-semibold [overflow-wrap:anywhere]">
-          <Amounts text={task.title} changes={changed} corrected={corrected} />
+          <Amounts text={task.title} changes={changed} corrected={corrected} hand={task} />
         </h2>
         <p className="mt-1 whitespace-pre-wrap break-words text-sm text-ink-2 [overflow-wrap:anywhere]">
           <Amounts text={task.description} changes={changed} corrected={corrected} hand={task} />

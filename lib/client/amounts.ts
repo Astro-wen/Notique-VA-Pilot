@@ -100,22 +100,82 @@ export interface Correction {
 /** At the head of a request: "You changed the day from Saturday, January 2 to Sunday, January 3." The second one is the day it has now. */
 const BY_HAND = /^[^\s:]{1,60} changed the day from ([^\n]+?) to ([^\n]+?)\.(?=\n|$)/;
 
-const EVENT = "(?:showings?|open\\s+houses?|inspections?|appointments?|closings?|tours?|meetings?|shoots?|walk-?throughs?|appraisals?|signings?)";
-const NOT_OF = "(?:(?!(?:for|of|to|before|after|at|about|with)\\b)[\\w'\u2019-]+\\s+){0,2}";
-/** An event that is the thing asked for: "a showing of", "two showings", "move the inspection to", "the showing request". */
-const ASKED = new RegExp(
-  `\\b(?:(?:a|an|another|one|two|three|four|\\d+)\\s+${NOT_OF}${EVENT}|(?:book|schedule|re-?schedule|move|push|change|set\\s+up|arrange|confirm|request|cancel)\\s+(?:(?:the|her|his|their|this|that)\\s+)?${NOT_OF}${EVENT}|${EVENT}\\s+requests?)(?=\\s+(?:of|for|on|at|to|with|from)\\b|[,.]|\\s*$)`,
-  "gi",
+const cap = (words: string) => words.split("|").map((w) => `[${w[0].toUpperCase()}${w[0]}]${w.slice(1)}`).join("|");
+const FUNC = "(?:for|of|to|before|after|about|with|and|or|at|on|by|from|during|until|that|which|if|when|while|because|so|but|then|in)";
+/** One word that begins no new part of the sentence. */
+const W = `(?!${FUNC}\\b)[\\p{L}\\d'\u2019.#-]+`;
+const NAME = "\\p{Lu}[\\p{L}'\u2019.-]*";
+/** What is asked of somebody else for a day. An open house, a closing or a party is not asked for: work is done for it. */
+const THING = "(?:showings?|tours?|(?:home\\s+|pre-?listing\\s+)?inspections?|appraisals?|walk-?throughs?|(?:photo\\s+)?shoots?|photographers?|stagers?|appointments?)";
+const ADDR = `\\d[\\p{L}\\d]*(?:\\s+${W}){1,5}?`;
+const HOME = `the\\s+(?:(?![Oo]pen\\b)${W}\\s+){0,4}?(?:house|home|condo|unit|property|townhome|townhouse|ranch|bungalow|duplex)`;
+const PLACE = `(?:${ADDR}|${HOME}(?:\\s+at\\s+${ADDR})?)`;
+const WHO = `(?:(?:the|a|an)\\s+(?:${W}\\s+){0,3}?(?:agent|inspector|photographer|stager|appraiser|office)|${NAME}(?:\\s+${NAME}){0,2})`;
+// "For Bettina Kroll" is left out on purpose: "for Open House" is written the same way.
+const TAIL = `(?:\\s+(?:of|at|for)\\s+${PLACE}|\\s+with\\s+${NAME}(?:\\s+(?:and\\s+)?${NAME}){0,3}|\\s+to\\s+${WHO})`;
+const LEAD =
+  `(?:(?:${cap("ask|call|email|text|contact|message")})\\s+${WHO}\\s+(?:for|to|and|about)\\s+` +
+  `|(?:${cap("draft|write|send|prepare")})\\s+(?:a|an|the)\\s+(?:(?:short|brief|quick)\\s+)?(?:message|text|email|note|(?:booking\\s+)?request)\\s+(?:to\\s+${WHO}\\s+)?(?:asking\\s+(?:him|her|them)\\s+to|to|confirming|requesting|for|about)\\s+` +
+  `|(?:${cap("draft|write|send|prepare")})\\s+)?`;
+const CORE = `(?:(?:${cap("book|schedule|re-?schedule|request|arrange|set\\s+up|confirm|move|push")})\\s+)?(?:(?:a|an|the|A|An|The)\\s+)?(?:${W}\\s+){0,2}?${THING}(?:\\s+(?:booking\\s+)?requests?)?`;
+/**
+ * The words in front of a date that make it the day of the very thing asked for, from the start of the sentence:
+ * "Ask the listing agent for a showing of 4127 Vallejo St on", "Book the photographer for 57 Marlow Ct for",
+ * "Draft a message to Carl Jensen asking him to move the inspection of 1650 Xavier St to".
+ * Anything else in between, "for the open house on", "before the closing on", is not known and does not match.
+ */
+const ASKED_FOR = new RegExp(`^(?:Please\\s+)?${LEAD}${CORE}${TAIL}{0,3}\\s+(?:on|for|to)\\s+$`, "u");
+
+/** A piece of work, at the start of its sentence. */
+const DO = new RegExp(
+  `^(?:Please\\s+)?(?:${cap("send|email|e-mail|text|call|mail|deliver|draft|write|prepare|pull|finish|complete|create|make|build|compile|put|order|print|submit|upload|share|post|get|return|provide|book|schedule|find|research|update|review|design|gather|collect|forward|file|confirm|ask|request|reply|respond|follow|check|arrange|set|line|reserve|pick|drop|bring|take|list|run|look|reach|contact|give|proofread|edit|revise|translate|scan|renew|register|add|organize|coordinate|track|verify|measure|compare|search|summarize|estimate|work|calculate|lay|format|finalize|assemble|report")})\\b`,
 );
+/** A clause of its own, or somebody else's deadline: "the lender needs", "offers are due", "remind Connie to sign", "an extension". */
+const NOT_ITS_OWN = /\b(?:that|which|who|whose|if|whether|when|while|once|until|unless|because|since|not|is|are|was|were|be|been|am|needs?|wants?|must|has|have|had|asked|expects?|will|would|should|can|could|may|might|due|good|valid|extension)\b|n['\u2019]t\b|\bto\s+(?!(?:the|a|an|her|his|their|my|our|your|its|all|both|each|every|him|them|us|me|you|everyone)\b|\d|\p{Lu})\p{Ll}/u;
+const BY_WORD = /(?:^|\s)(?:by|due|no later than)\s+(?:on\s+)?(?:(?:this|next)\s+)?$/i;
+/** What she sends on herself: "so I can send them to Rosalie by", "for me to send by". */
+const HER_OWN = /(?:\bso\s+(?:that\s+)?(?:I|we)\s+can\s+send|\bfor\s+(?:me|us)\s+to\s+(?:review\s+and\s+)?send)(?:\s+(?!(?:before|after|when|once|if|that|which|who|so|because|until|while|and|or|but)\b)[\p{L}\d'\u2019.$-]+){0,7}$/u;
+/** "The papers the seller promised by": what somebody else did by a day. */
+const DONE_BY = /(?:\p{L}+ed|sold|sent|paid|made|done|given|taken|written|built|bought|left|met|held|set|put|drawn|shown)$/iu;
+/**
+ * Whether the words in front of a date, from the start of its sentence, make it the deadline of this very work:
+ * "Send the list to Connie by", "Deliver by", "Due". Somebody else's deadline is not: "The lender needs the form by",
+ * "Offers are due by", "Remind Connie to sign by", "Escrow closes by".
+ */
+function itsDeadline(before: string): boolean {
+  const word = BY_WORD.exec(before);
+  if (!word) return false;
+  const all = before.slice(0, word.index);
+  return [all, lastSentence(all)].some((part) => {
+    const clause = part.trim();
+    // "Due Monday." by itself. "By Monday, the lender needs" is not.
+    if (!clause) return /^\s*due\b/i.test(word[0]);
+    if (HER_OWN.test(clause)) return DO.test(clause);
+    const last = clause.split(/[,;:]/).at(-1) ?? "";
+    return DO.test(clause) && !NOT_ITS_OWN.test(clause) && !DONE_BY.test(clause) && (last === clause || /^\s*(?:and|then|or)\s/.test(last));
+  });
+}
+/** The sentence a date stands in begins at the last point with a capital behind it, also behind "Ct." or "St.": "near 88 Dahlia Ct. Deliver by". */
+const lastSentence = (before: string) => {
+  const at = [...before.matchAll(/[.!?]\s+(?=["\u201c]?\p{Lu})/gu)].at(-1);
+  return at ? before.slice(at.index + at[0].length) : before;
+};
+/** Behind a struck day nothing may stand that the day describes: "the January 2 open house". */
+const BEHIND = /^(?:\s*$|\s*[.,;:!?)\n]|\s+(?:at|for|so|and|to|with|if|unless|or|in|via|because|then|instead|rather|but|when|after|before)\b)/;
+/** Any deadline, whoever it belongs to. A change of another note strikes none. */
+const ANY_DEADLINE = /\b(?:by|due|until|no later than)\s+(?:on\s+)?(?:(?:this|next)\s+)?$/i;
+const PLAIN = new Set("this that with from have will they them their there been were when what which would could should about into than then also only each more some your house home before after ready still please send make sure january february march april june july august september october november december monday tuesday wednesday thursday friday saturday sunday".split(" "));
+/** The words of a sentence that say what it is about. Names and dates say nothing. */
+const matter = (text: string) => (text.match(/(?<![\p{L}'\u2019-])\p{Ll}{4,}(?![\p{L}'\u2019-])/gu) ?? []).filter((w) => !PLAIN.has(w));
+/** Whether two texts speak of the same thing: a word one of them writes small stands in the other. A name is written large in both. */
+const sameMatter = (a: string, b: string) => [[a, b], [b, a]].some(([x, y]) => matter(x).some((w) => new RegExp(`(?<![\\p{L}'\u2019-])${w}(?![\\p{L}'\u2019-])`, "iu").test(y)));
+
 /** Where the sentence in front of a date begins. The point behind "St." ends none. */
 function sentenceStart(prior: string): number {
   let from = 0;
   for (const m of prior.matchAll(/(\S*)[.!?]\s+(?=["\u201c]?[A-Z])|\n/g)) if (m[0] === "\n" || !/^(?:st|ave?|rd|dr|ct|ln|pl|blvd|mr|mrs|ms|no|apt|jr|sr|[a-z]|[ap]\.m)$/i.test(m[1] ?? "")) from = m.index + m[0].length;
   return from;
 }
-
-/** Whether the words in front of a date name an event the work is for, not one that is being asked for: "brochure for the open house on". */
-const forAnEvent = (before: string) => new RegExp(`\\b${EVENT}\\b`, "i").test(before.replace(ASKED, " "));
 
 /** The day of a request, for its instruction: what kind it is, the first day it had and the day it has now. */
 export interface Hand {
@@ -125,12 +185,21 @@ export interface Hand {
 }
 
 /**
- * Each day, with its time, that the User moved: the two sentences of a correction name one date each, and the older
- * one stands once in the text. A sentence that already says the new day is left as it is.
+ * Each day in a text that has moved, to be struck with the new one behind it. Only what is certain:
+ *
+ * The request's own day, moved by her correction, by a later conversation or by hand, is struck where the text makes
+ * that date the deadline of this very work (a request whose day is a deadline) or the day of the very thing asked
+ * for (a request "for" a day). The date of an open house or a closing the work is for is neither, and stays.
+ *
+ * A day in another note that she corrected is struck where the text speaks of the same thing, and never where it is
+ * the day of the request or any deadline.
+ *
+ * `own` needs `hand`: a title has none, and its day is not struck.
  */
-function dayMarks(text: string, corrections: Correction[], today: string, hand: Hand | null | undefined): Mark[] {
-  const moves = new Map<string, { day: string; time: string; to: string; now: string; whole?: boolean } | null>();
-  for (const c of corrections) {
+function dayMarks(text: string, facts: Correction[], own: Correction[], today: string, hand: Hand | null | undefined): Mark[] {
+  interface Move { day: string; time: string; to: string; now: string; whole?: boolean; fact?: Correction }
+  const moves = new Map<string, Move | null>();
+  for (const [c, fact] of [...facts.map((c) => [c, true] as const), ...(hand ? own : []).map((c) => [c, false] as const)]) {
     // The request has no day now: no date goes behind a struck one.
     if (c.day === null) continue;
     const [wasAll, isAll] = [saidDays(c.before ?? "", today) ?? [], saidDays(c.statement, today) ?? []];
@@ -141,13 +210,12 @@ function dayMarks(text: string, corrections: Correction[], today: string, hand: 
     // With several dates, one the newer sentence still names has not gone, whatever it stands for now.
     const was = wasAll.length > 1 || isAll.length > 1 ? wasAll.filter((d) => !isAll.some((x) => x.day === d.day)) : wasAll;
     if (was.length !== 1 || is.length !== 1 || (was[0].day === is[0].day && (!was[0].time || was[0].time === is[0].time))) continue;
-    const move = { day: was[0].day, time: was[0].time, to: `${is[0].day} ${is[0].time}`, now: c.statement.slice(is[0].start, is[0].end) };
+    const move: Move = { day: was[0].day, time: was[0].time, to: `${is[0].day} ${is[0].time}`, now: c.statement.slice(is[0].start, is[0].end), ...(fact ? { fact: c } : {}) };
     const other = moves.get(move.day);
     // Two corrections that leave the same day for two others tell nothing for certain.
     moves.set(move.day, other === null || (other && other.to !== move.to) ? null : move);
   }
-  // A day moved by hand, once or more: the instruction still names the first day. It strikes the day of the thing being arranged, or a day directly
-  // behind "by". The date of an open house the work is for stays. Her own sentence, when it moved that day, said more.
+  // A day moved by hand, once or more.
   const line = hand?.day_first && hand.promised && hand.day_first !== hand.promised && (hand.day_kind === "for" || hand.day_kind === "by") ? BY_HAND.exec(text) : null;
   // The instruction was written with the first day, or, when a later conversation gave the request new words, with the day before this move.
   for (const day of line ? new Set([hand?.day_first, saidDays(line[1], today)?.[0]?.day]) : [])
@@ -160,12 +228,17 @@ function dayMarks(text: string, corrections: Correction[], today: string, hand: 
     const [d] = here;
     // Another time on that day may be another thing.
     if (here.length !== 1 || (!move.whole && d.time && d.time !== move.time) || (!d.time && move.to.startsWith(move.day))) return [];
-    const before = text.slice(sentenceStart(text.slice(0, d.start)), d.start);
-    // The deadline of the work itself. Somebody else's ("the lender needs the form by") is not.
-    const deadline = /\b(?:by|due|until|no later than)\s+(?:on\s+)?(?:(?:this|next)\s+)?$/i.test(before) && !/\b(?:needs?|wants?|must|has\s+to|have\s+to|asked|expects?)\b/i.test(before);
-    // The date of an open house or an appointment the work is for stays, whatever moved.
-    if (!deadline && forAnEvent(before)) return [];
-    if (move.whole && (hand?.day_kind === "by" ? !deadline : new Set(days.filter((x) => x.start > text.indexOf("\n")).map((x) => x.day)).size !== 1)) return [];
+    const from = sentenceStart(text.slice(0, d.start));
+    const before = text.slice(from, d.start);
+    if (move.fact) {
+      // The day of the request, or a deadline, did not move because something else did.
+      if (d.day === hand?.promised || d.day === hand?.day_first || ANY_DEADLINE.test(before)) return [];
+      return sameMatter(sentenceAt(text, d.start), `${move.fact.before ?? ""} ${move.fact.statement}`) ? [{ start: d.start, end: d.end, now: move.now }] : [];
+    }
+    if (!BEHIND.test(text.slice(d.end))) return [];
+    if (hand?.day_kind === "by" ? !itsDeadline(before) : hand?.day_kind !== "for" || !(ASKED_FOR.test(before) || ASKED_FOR.test(lastSentence(before)))) return [];
+    // By hand, a thing asked for is struck only when the instruction names one day in all.
+    if (move.whole && hand?.day_kind === "for" && new Set(days.filter((x) => x.start > text.indexOf("\n")).map((x) => x.day)).size !== 1) return [];
     return [{ start: d.start, end: d.end, now: move.now }];
   });
 }
@@ -181,7 +254,7 @@ export interface AmountPart {
  * `corrected` are her corrections that are not among the changes: the note of the request itself.
  */
 export function amountParts(text: string, changes: ChangedSince[] | null | undefined, corrected: Correction[] = [], today = new Date().toLocaleDateString("en-CA"), /** The day of the request, when the text is its instruction: a day moved by hand is struck by this. */ hand: Hand | null = null): AmountPart[] {
-  const marks = [...amountMarks(text, changes ?? []), ...dayMarks(text, [...(changes ?? []).filter((c) => c.by_user), ...corrected], today, hand)].sort((a, b) => a.start - b.start);
+  const marks = [...amountMarks(text, changes ?? []), ...dayMarks(text, (changes ?? []).filter((c) => c.by_user), corrected, today, hand)].sort((a, b) => a.start - b.start);
   const parts: AmountPart[] = [];
   let at = 0;
   for (const m of marks) {

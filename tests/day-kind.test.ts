@@ -227,3 +227,47 @@ test("N9: the end of the day is a time of that day, and for or by end the thing 
     ["Diane will send it before the closing on Monday, December 28.", "before"],
   ]);
 });
+
+test("the fourth check: an hour only for a deadline of this work, and the plain word for a plain deadline", () => {
+  check("2026-12-28", [
+    // N4: no deadline of this work.
+    ["Diane will hold the open house from 1 PM until 4 PM on Monday, December 28.", "by"],
+    ["Diane will host the open house until 4 PM on Monday, December 28.", "by"],
+    ["Diane will be at the house until noon on Monday, December 28.", "by"],
+    ["Diane will leave the lockbox on until Monday, December 28 at 5 PM.", "by"],
+    ["Diane will call Connie, but not before 5 PM on Monday, December 28.", "by"],
+    ["Diane will send the list by 9 AM, not by 5 PM on Monday, December 28.", "by"],
+    ["Diane will remind Connie that offers are due by 5 PM on Monday, December 28.", "by"],
+    ["Diane will tell Connie the lender needs the pay stubs by Monday, December 28 at 3 PM.", "by"],
+    ["Diane will remind Connie to sign the disclosures by Monday, December 28 at 5 PM.", "by"],
+    ["Diane will ask for an extension until Monday, December 28 at 5 PM.", "by"],
+    ["Diane will review the offer that is good until Monday, December 28 at 5 PM.", "by"],
+    ["Diane will drop by 14 Elm St after the inspection at 3 PM on Monday, December 28.", "by"],
+    // The deadline of this work keeps its hour.
+    ["Diane will send the list to Connie by 5 PM on Monday, December 28.", "by 5 PM"],
+    ["Diane will send the list to the lender by Monday, December 28 at 5 PM.", "by 5 PM"],
+    ["Diane will get back to her by noon on Monday, December 28.", "by noon"],
+    // N5: a time of that day is a plain deadline.
+    ["Diane will send it before the office closes on Monday, December 28.", "by"],
+    ["Diane will send it before the bank closes on Monday, December 28.", "by"],
+    ["Diane will send it before the county closes on Monday, December 28.", "by"],
+    ["Diane will send it before lunchtime on Monday, December 28.", "by"],
+    ["Diane will send it before midday on Monday, December 28.", "by"],
+    ["Diane will send it before five on Monday, December 28.", "by"],
+    ["Diane will send it before the workday ends on Monday, December 28.", "by"],
+    ["Diane will send it before the day is over on Monday, December 28.", "by"],
+    ["Diane will send it before the two showings on Monday, December 28.", "before"],
+    // N5: work she does that day is no appointment.
+    ["Diane will put the open house on Facebook on Monday, December 28.", "by"],
+    ["Diane will put the open house on Zillow for Monday, December 28.", "by"],
+    ["Diane will make the showing, inspection and appraisal checklist for Monday, December 28.", "by"],
+    ["Diane will put the open house, with address, in the newsletter on Monday, December 28.", "by"],
+    ["Diane will put the inspection on hold for Monday, December 28.", "by"],
+    ["Diane will put a virtual walkthrough on the site on Monday, December 28.", "by"],
+    // And what is arranged for a day still is.
+    ["Diane will request a showing of 14 Elm St for Monday, December 28 at 2 PM.", "for 2 PM"],
+    ["Diane will confirm the home inspection for Monday, December 28 at 9 AM.", "for 9 AM"],
+    ["Diane will make an appointment with the lender for Monday, December 28 at 3 PM.", "for 3 PM"],
+    ["Diane will put the open house on the calendar for Monday, December 28.", "for"],
+  ]);
+});

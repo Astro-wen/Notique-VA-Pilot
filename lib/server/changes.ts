@@ -110,10 +110,8 @@ const words = (text: string) => new Set((text.replace(/\bopen house\b/gi, "openh
 const TO_THE_OTHER_SIDE = /\b(?:showings?|tours?|hoa|disclosures?)\b/i;
 /** The address of an office is no home: "at the title office, 400 Main St". */
 const OFFICE = /\b(?:office|company|escrow|bank|attorney|courthouse|city hall|notary|title|lender|branch)s?,?\s+(?:at\s+|on\s+)?\d{1,6}\s+[^,.;]+/gi;
-/** The part of a sentence that says what it is about. An address behind "at", "to" or "because" is a place or a reason. */
-const head = (statement: string) => statement.split(/\b(?:at|to|because|near|from|than|since|after|when|while|so)\b/i)[0];
-/** A search among homes. */
-const SEARCH = /\b(?:shortlist|homes|houses|condos|townhomes|townhouses|listings)\b/i;
+/** A search among homes to buy. "Similar homes that sold nearby" is none. */
+const SEARCH = /\b(?:shortlist|for\s+sale|to\s+tour|to\s+see)\b/i;
 /** A step in the sale of one home. A search among other homes does not rest on it. */
 const STEP = /\b(?:inspections?|pre-?listing|stag(?:ing|er)|photographer|photo\s+shoot|yard\s+sign|lockbox|appraisals?|walk-?through)\b/i;
 
@@ -125,10 +123,10 @@ function shares(request: { title: string; text: string; words: string }, note: C
   const rests = restsOn(request.title);
   const [here, there] = [addresses(request.words), addresses(`${change} ${note.subject ?? ""}`.replace(OFFICE, " "))];
   const same = here.some((x) => there.some((y) => samePlace(x, y)));
-  // The request names its home and the change is about another one, by its address: comps for 88 Dahlia Ct and the roof of 2417 Newton St.
-  // A home called by a name only, "the Ballard condo", may be the home of the request: it is listed.
-  const about = addresses(`${head(note.statement)} ${note.subject ?? ""}`.replace(OFFICE, " "));
-  if (here.length > 0 && !same && about.length > 0) return false;
+  // The request names its home, and the change is filed under another house number: comps for 88 Dahlia Ct and the roof, filed under 2417 Newton St.
+  // An address in the sentence itself may be a buyer's, a place or a comparison, and a home called by a name may be this one: those are listed.
+  const [numbers, filed] = [here, addresses((note.subject ?? "").replace(OFFICE, " "))].map((list) => list.flatMap((x) => (x.number ? [x.number] : [])));
+  if (numbers.length > 0 && filed.length > 0 && !filed.some((n) => numbers.includes(n))) return false;
   // A search names no home, and the change is a step in the sale of a named one.
   if (!here.length && there.length > 0 && topic === "home" && SEARCH.test(request.title) && STEP.test(change) && !STEP.test(request.title)) return false;
   if (rests.has(topic)) return true;
