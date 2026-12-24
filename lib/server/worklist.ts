@@ -641,13 +641,14 @@ export function monthsBetween(from: number, to: number): string[] {
 
 /**
  * The dated promises and requests in the conversations these users have to verify, by conversation.
+ * The day is the one its ticket shows, where there is an open one, so the queue says the same as Tickets (DATES-7 A5).
  * Work that is done or called off no longer counts, and neither does a promise that a newer one replaced.
  * They only bring a conversation forward, so a read that fails leaves the list by due time.
  */
 export async function datedWork(agentIds: string[]): Promise<Map<string, DatedWork[]>> {
   const res = await db()
     .from("facts")
-    .select("id,event_id,tag,follow_up_date,supersedes_id,events!inner(agent_id,status),tasks(status)")
+    .select("id,event_id,tag,follow_up_date,supersedes_id,events!inner(agent_id,status),tasks(id,status)")
     .in("events.agent_id", agentIds)
     .in("events.status", TO_VERIFY)
     .eq("section", "next_steps")
@@ -656,12 +657,15 @@ export async function datedWork(agentIds: string[]): Promise<Map<string, DatedWo
     .order("follow_up_date", { ascending: true, nullsFirst: false })
     .limit(ROWS);
   if (res.error) logDetail("dated work", res.error);
-  const read = (res.data ?? []) as { id: string; event_id: string; tag: string; follow_up_date: string | null; supersedes_id: string | null; tasks: { status: string }[] | null }[];
+  const read = (res.data ?? []) as { id: string; event_id: string; tag: string; follow_up_date: string | null; supersedes_id: string | null; tasks: { id: string; status: string }[] | null }[];
   const replaced = new Set(read.map((f) => f.supersedes_id));
+  const ticketOf = (f: (typeof read)[number]) => f.tasks?.find((t) => !["delivered", "cancelled", "dismissed"].includes(t.status))?.id ?? "";
+  const set = await daysSet(read.map(ticketOf).filter(Boolean), (error) => new Error(String((error as Error)?.message))).catch((error) => (logDetail("dated work", error), new Map<string, string | null>()));
   const found = new Map<string, DatedWork[]>();
   for (const f of read) {
-    if (!f.follow_up_date || replaced.has(f.id) || (f.tasks?.length && f.tasks.every((t) => ["delivered", "cancelled"].includes(t.status)))) continue;
-    found.set(f.event_id, [...(found.get(f.event_id) ?? []), { day: f.follow_up_date, what: f.tag === "Request" ? "request" : "promise" }]);
+    const day = set.has(ticketOf(f)) ? (set.get(ticketOf(f)) ?? null) : f.follow_up_date;
+    if (!day || replaced.has(f.id) || (f.tasks?.length && f.tasks.every((t) => ["delivered", "cancelled"].includes(t.status)))) continue;
+    found.set(f.event_id, [...(found.get(f.event_id) ?? []), { day, what: f.tag === "Request" ? "request" : "promise" }]);
   }
   return found;
 }
