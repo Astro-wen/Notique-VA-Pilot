@@ -506,7 +506,7 @@ export function Ticket({ nav, taskId, onChanged }: { nav: VaNav; taskId: string;
       </div>
 
       <Fold open={wrote.length > 0} enter={arrived.current}>
-        <div className="flex flex-wrap items-center justify-between gap-x-4 gap-y-2 rounded-lg bg-warn-soft px-3 py-2.5">
+        <div data-tour="ticket-message" className="flex flex-wrap items-center justify-between gap-x-4 gap-y-2 rounded-lg bg-warn-soft px-3 py-2.5">
           <div className="min-w-0 flex-1 basis-60 space-y-2">
             {wrote.map((m) => (
               <div key={m.id}>
