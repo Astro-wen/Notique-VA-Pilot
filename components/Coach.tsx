@@ -14,8 +14,10 @@ export interface CoachStep {
   on: string;
   title: string;
   body: string;
-  /** Introduces a person: their full name. */
+  /** Introduces a person, by their full name. The page dims, so only they and the control are left. */
   person?: string;
+  /** What that person does next, and by when. */
+  then?: string;
 }
 
 /* ---------- What has been read ---------- */
@@ -297,7 +299,11 @@ export function Coach({ name, steps, ready = true, primary }: { name: string; st
                 <p className="text-[15px] text-ink-2">{shown.title}</p>
               </div>
             </div>
-            <p className="mt-3 text-base text-ink [@media(max-height:600px)]:mt-2 [@media(max-height:600px)]:text-[15px] [@media(max-height:600px)]:leading-snug">{shown.body}</p>
+            {[shown.body, shown.then].map((line) => (
+              <p key={line} className="mt-3 text-base text-ink [@media(max-height:600px)]:mt-1.5 [@media(max-height:600px)]:text-[15px] [@media(max-height:600px)]:leading-snug">
+                {line}
+              </p>
+            ))}
             <Button size="lg" className="mt-4 w-full !text-base [@media(max-height:600px)]:mt-3 [@media(max-height:600px)]:!h-9" onClick={close}>
               Got it
             </Button>
@@ -342,7 +348,8 @@ export function userWelcome(me: MeResult | null): CoachStep[] {
       on: '[data-tour="add-conversation"]',
       person: me.assistant,
       title: "Your assistant",
-      body: `Next time you talk with a client, add the recording or the texts here. ${va} takes it from there and has it ready for you by 9:00 AM the next business day.`,
+      body: "Next time you talk with a client, add the recording or the texts here.",
+      then: `${va} takes it from there and has it ready for you by 9:00\u00a0AM the next business\u00a0day.`,
     },
   ];
 }
