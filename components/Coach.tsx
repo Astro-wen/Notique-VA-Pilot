@@ -1,332 +1,380 @@
 "use client";
 import { useCallback, useEffect, useLayoutEffect, useRef, useState } from "react";
+import { createPortal } from "react-dom";
 import { rpc } from "@/lib/client/api";
+import type { MeResult } from "@/lib/types";
 import { useSession } from "./Session";
-import { Button, composing, cx, isTyping } from "./ui";
+import { Button, composing, cx, isTyping, motionMs, usePresence } from "./ui";
 
+/** A word of help beside a real control, shown once, when the person first meets that control. */
 export interface CoachStep {
-  /** Value of a data-tour attribute. Omit for a centered card. */
-  target?: string;
+  /** What is remembered once it has been read. Two steps that say the same thing in two states share one. */
+  id: string;
+  /** The control it is about, as a selector. It shows only while that control is on screen and can be used. */
+  on: string;
   title: string;
   body: string;
+  /** Introduces a person, by their full name. The page dims, so only they and the control are left. */
+  person?: string;
+  /** What that person does next, and by when. */
+  then?: string;
 }
 
-const REPLAY_EVENT = "notique:replay-tour";
+/* ---------- What has been read ---------- */
 
-function seenKey(userId: string, name: string) {
-  return `notique.tour.${userId}.${name}`;
-}
+const NAMES = ["va", "agent-home", "admin"];
+const seenKey = (userId: string, name: string) => `notique.tour.${userId}.${name}`;
+/** For a browser that keeps nothing: what was read is remembered for this visit. */
+const memory = new Map<string, string>();
+/** After this long nobody is new any more, also in a browser that has never been used. */
+const NEW_MS = 30 * 24 * 3600 * 1000;
 
-let mounted = 0;
-const ALL_TOURS = ["va-home", "va-verify", "va-ticket", "agent-home", "agent-project", "admin"];
-
-/** Marks every tour as unseen for this user and restarts the one on screen, or goes to the home screen if this page has none. */
-export function replayTours(userId: string, home: string) {
+function readSeen(key: string): string[] {
+  let raw: string | null = memory.get(key) ?? null;
   try {
-    for (const name of ALL_TOURS) window.localStorage.setItem(seenKey(userId, name), "0");
+    raw = window.localStorage.getItem(key) ?? raw;
   } catch {
-    /* Storage is unavailable. The tour still replays for this visit. */
+    /* Private mode. */
   }
-  if (mounted > 0) window.dispatchEvent(new Event(REPLAY_EVENT));
-  else window.location.assign(home);
+  return (raw ?? "").split(",").filter(Boolean);
+}
+function writeSeen(key: string, value: string) {
+  memory.set(key, value);
+  try {
+    window.localStorage.setItem(key, value);
+  } catch {
+    /* Private mode. */
+  }
 }
 
-function findTarget(name?: string): HTMLElement | null {
-  if (!name) return null;
-  const nodes = Array.from(document.querySelectorAll<HTMLElement>(`[data-tour="${name}"]`));
-  return nodes.find((n) => n.offsetParent !== null && n.getBoundingClientRect().width > 0) ?? null;
+/** The places on screen that can show their help again. */
+const live = new Set<() => boolean>();
+
+/** Brings all help back. What belongs to this screen shows now, the rest when it is met again. With nothing here, goes home. */
+export function replayTours(userId: string, home: string) {
+  for (const name of NAMES) writeSeen(seenKey(userId, name), "0");
+  if (![...live].some((again) => again())) window.location.assign(home);
 }
 
-interface Box {
+/* ---------- Where it stands ---------- */
+
+type Side = "bottom" | "top" | "right" | "left";
+interface Place {
+  side: Side;
+  /** The card, from the top left of the page, so it scrolls with what it is about. */
   top: number;
   left: number;
-  width: number;
-  height: number;
+  /** Where the pointer leaves the card, along the side that faces the control. */
+  notch: number;
+  ring: { top: number; left: number; width: number; height: number; radius: number };
 }
 
-const CARD_W = 320;
-const GAP = 14;
+const GAP = 12;
+const EDGE = 16;
+
+/** The control, when it can be used. */
+function find(on: string): HTMLElement | null {
+  const all = Array.from(document.querySelectorAll<HTMLElement>(on));
+  return all.find((el) => el.offsetParent !== null && el.offsetWidth > 0 && !(el as HTMLButtonElement).disabled) ?? null;
+}
+
+/** True when the person can see it: inside the window, and not under a bar or outside a panel that scrolls. */
+function inSight(el: HTMLElement): boolean {
+  const r = el.getBoundingClientRect();
+  if (r.top < 0 || r.bottom > window.innerHeight || r.left < 0 || r.right > window.innerWidth) return false;
+  const hit = document.elementFromPoint(r.left + r.width / 2, r.top + r.height / 2);
+  return !!hit && (el.contains(hit) || hit.contains(el));
+}
+
+/** Beside the control, never over it: the first side with room for the whole card, or none. */
+function place(el: HTMLElement, card: HTMLElement, keep: Side | null): Place | null {
+  const r = el.getBoundingClientRect();
+  const w = card.offsetWidth;
+  const h = card.offsetHeight;
+  const vw = document.documentElement.clientWidth;
+  const vh = window.innerHeight;
+  // A block with no edge of its own gets a wider ring, so the line does not touch its words.
+  const corner = parseFloat(getComputedStyle(el).borderTopLeftRadius) || 0;
+  const pad = corner ? 4 : 8;
+  const off = pad + GAP;
+  const room: Record<Side, boolean> = {
+    bottom: r.bottom + off + h + EDGE <= vh,
+    top: r.top - off - h - EDGE >= 0,
+    right: r.right + off + w + EDGE <= vw,
+    left: r.left - off - w - EDGE >= 0,
+  };
+  const side = keep ?? (["bottom", "top", "right", "left"] as const).find((s) => room[s]);
+  if (!side) return null;
+  const flat = side === "bottom" || side === "top";
+  const midX = r.left + Math.min(r.width / 2, 160);
+  const midY = r.top + r.height / 2;
+  const within = (at: number, size: number, all: number) => Math.max(EDGE, Math.min(all - size - EDGE, at));
+  const left = flat ? within(midX - w / 2, w, vw) : side === "right" ? r.right + off : r.left - off - w;
+  const top = !flat ? within(midY - h / 2, h, vh) : side === "bottom" ? r.bottom + off : r.top - off - h;
+  const notch = Math.max(20, Math.min((flat ? w : h) - 20, flat ? midX - left : midY - top));
+  const sx = window.scrollX;
+  const sy = window.scrollY;
+  return {
+    side,
+    top: top + sy,
+    left: left + sx,
+    notch,
+    ring: { top: r.top - pad + sy, left: r.left - pad + sx, width: r.width + pad * 2, height: r.height + pad * 2, radius: corner + pad },
+  };
+}
+
+/* ---------- The help itself ---------- */
 
 /**
- * Guided walkthrough that spotlights real controls on the page, one at a time.
- * Starts on its own the first time a user reaches the screen. `ready` should be
- * true once the screen's data has rendered.
+ * Shows the steps one at a time, each when its control is first on screen. The page stays in use the whole time:
+ * using the control, a tap elsewhere, Escape and the button all close it.
+ * `primary` marks the first step as this account's first visit, so another browser does not repeat it.
  */
 export function Coach({ name, steps, ready = true, primary }: { name: string; steps: CoachStep[]; ready?: boolean; primary?: boolean }) {
   const { me, refresh } = useSession();
   const userId = me?.profile.id ?? "";
-  const [index, setIndex] = useState<number | null>(null);
-  const [box, setBox] = useState<Box | null>(null);
-  const [view, setView] = useState({ w: 1200, h: 800 });
+  const welcomed = me?.profile.onboarded_at ?? null;
+  const [step, setStep] = useState<CoachStep | null>(null);
+  const [at, setAt] = useState<Place | null>(null);
+  const { mounted, closing } = usePresence(!!step, () => motionMs("--motion-overlay-exit"));
+  const kept = useRef<CoachStep | null>(null);
+  if (step) kept.current = step;
+  const control = useRef<HTMLElement | null>(null);
+  const card = useRef<HTMLDivElement>(null);
+  // Steps whose turn came while another was read wait for the next time the person opens this screen.
+  const held = useRef<{ url: string; ids: string[] }>({ url: "", ids: [] });
+  const now = useRef({ steps, step, at, welcomed });
+  useEffect(() => {
+    now.current = { steps, step, at, welcomed };
+  });
 
-  /* Skip steps whose control is not on screen (for example the side menu on a phone). */
-  const usable = useCallback(() => steps.filter((s) => !s.target || findTarget(s.target)), [steps]);
-  const [list, setList] = useState<CoachStep[]>([]);
+  const unread = useCallback(() => {
+    const seen = readSeen(seenKey(userId, name));
+    if (seen.includes("1")) return [];
+    const { steps, welcomed } = now.current;
+    // "0" means the person asked to see it again.
+    const again = seen.includes("0");
+    if (!again && welcomed && Date.now() - new Date(welcomed).getTime() > NEW_MS) return [];
+    return steps.filter((s) => !seen.includes(s.id) && !(primary && welcomed && !again && s.id === steps[0].id));
+  }, [userId, name, primary]);
 
-  const retry = useRef<number | null>(null);
-  const startRef = useRef<() => void>(() => {});
-  const start = useCallback(() => {
-    // Never cover a dialog or interrupt someone who is typing. Try again once they are done.
-    if (document.querySelector("[data-modal]") || isTyping()) {
-      if (retry.current) window.clearTimeout(retry.current);
-      retry.current = window.setTimeout(() => startRef.current(), 2000);
-      return;
+  const close = useCallback(() => {
+    const { step, at, steps, welcomed } = now.current;
+    if (!step) return;
+    setStep(null);
+    control.current = null;
+    // It never found room, so it was never read.
+    if (!at) return;
+    const key = seenKey(userId, name);
+    writeSeen(key, [...readSeen(key), step.id].join(","));
+    held.current = { url: window.location.href, ids: unread().filter((s) => find(s.on)).map((s) => s.id) };
+    if (primary && step.id === steps[0].id && !welcomed) {
+      rpc("completeOnboarding")
+        .then(refresh)
+        .catch(() => {
+          /* It shows once more in another browser. */
+        });
     }
-    const next = usable();
-    if (next.length === 0) return;
-    setList(next);
-    setIndex(0);
-  }, [usable]);
-  useEffect(() => {
-    startRef.current = start;
-  }, [start]);
-  useEffect(
-    () => () => {
-      if (retry.current) window.clearTimeout(retry.current);
-    },
-    [],
-  );
+  }, [userId, name, primary, unread, refresh]);
 
-  useEffect(() => {
-    if (!ready || !userId) return;
-    let stored: string | null = null;
-    try {
-      stored = window.localStorage.getItem(seenKey(userId, name));
-    } catch {
-      stored = null;
-    }
-    // "0" means the user asked to replay. Otherwise the account flag covers a new browser.
-    const seen = stored === "1" || (stored !== "0" && !!primary && !!me?.profile.onboarded_at);
-    if (seen) return;
-    const id = window.setTimeout(start, 500);
-    return () => window.clearTimeout(id);
-    // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [ready, userId, name]);
-
-  useEffect(() => {
-    if (!ready) return;
-    mounted += 1;
-    return () => {
-      mounted -= 1;
-    };
-  }, [ready]);
-
-  useEffect(() => {
-    if (!ready) return;
-    const onReplay = () => window.setTimeout(start, 150);
-    window.addEventListener(REPLAY_EVENT, onReplay);
-    return () => window.removeEventListener(REPLAY_EVENT, onReplay);
-  }, [ready, start]);
-
-  const step = index === null ? null : list[index] ?? null;
-
-  const measure = useCallback(() => {
-    setView({ w: window.innerWidth, h: window.innerHeight });
-    const el = findTarget(step?.target);
-    if (!el) return setBox(null);
-    const r = el.getBoundingClientRect();
-    const pad = 6;
-    setBox({ top: r.top - pad, left: r.left - pad, width: r.width + pad * 2, height: r.height + pad * 2 });
-  }, [step]);
+  const measure = useCallback((fresh?: boolean) => {
+    const el = control.current;
+    if (!el || !card.current) return;
+    setAt((before) => {
+      const next = place(el, card.current!, fresh ? null : (before?.side ?? null));
+      return JSON.stringify(next) === JSON.stringify(before) ? before : next;
+    });
+  }, []);
 
   useLayoutEffect(() => {
-    if (!step) return;
-    const el = findTarget(step.target);
-    el?.scrollIntoView({ block: "center", inline: "nearest" });
-    measure();
-    const again = window.setTimeout(measure, 250);
-    // Content that loads after the step starts (a table, a draft) moves things: follow it.
-    const watch = typeof ResizeObserver !== "undefined" ? new ResizeObserver(() => measure()) : null;
-    watch?.observe(document.body);
-    if (el) watch?.observe(el);
-    window.addEventListener("resize", measure);
-    window.addEventListener("scroll", measure, true);
-    return () => {
-      window.clearTimeout(again);
-      watch?.disconnect();
-      window.removeEventListener("resize", measure);
-      window.removeEventListener("scroll", measure, true);
-    };
+    if (step) measure(true);
   }, [step, measure]);
 
-  const finish = useCallback(async () => {
-    setIndex(null);
-    try {
-      window.localStorage.setItem(seenKey(userId, name), "1");
-    } catch {
-      /* The tour may show again next visit. */
-    }
-    if (primary && !me?.profile.onboarded_at) {
-      try {
-        await rpc("completeOnboarding");
-        await refresh();
-      } catch {
-        /* Not critical. */
+  // Looks for the next control to speak about, and lets go of one that is gone.
+  useEffect(() => {
+    if (!ready || !userId) return;
+    let last = "";
+    let lastEl: HTMLElement | null = null;
+    const look = () => {
+      if (document.visibilityState !== "visible") return;
+      const { step } = now.current;
+      if (step) {
+        const el = find(step.on);
+        if (el !== control.current || document.querySelector("[data-modal]")) close();
+        else measure();
+        return;
       }
-    }
-  }, [userId, name, primary, me?.profile.onboarded_at, refresh]);
+      // Never over a dialog or a menu, and never while someone types.
+      if (document.querySelector('[data-modal],[role="menu"]') || isTyping()) return void (last = "");
+      const waiting = held.current.url === window.location.href ? held.current.ids : [];
+      const next = unread().find((s) => {
+        const el = waiting.includes(s.id) ? null : find(s.on);
+        return !!el && inSight(el);
+      });
+      const el = next ? find(next.on) : null;
+      if (!next || !el) return void (last = "");
+      // The page has settled when the control stood in the same place twice.
+      const r = el.getBoundingClientRect();
+      const spot = `${next.id}:${r.top}:${r.left}:${r.width}`;
+      if (spot === last && el === lastEl) {
+        control.current = el;
+        setAt(null);
+        setStep(next);
+      }
+      last = spot;
+      lastEl = el;
+    };
+    const id = window.setInterval(look, 300);
+    const again = () => {
+      held.current = { url: "", ids: [] };
+      const el = now.current.steps.map((s) => find(s.on)).find(Boolean);
+      el?.scrollIntoView({ block: "center" });
+      return !!el;
+    };
+    live.add(again);
+    return () => {
+      window.clearInterval(id);
+      live.delete(again);
+    };
+  }, [ready, userId, unread, close, measure]);
 
   useEffect(() => {
-    if (index === null) return;
-    const onKey = (e: KeyboardEvent) => {
-      if (composing(e) || isTyping(e.target)) return;
-      if (e.key === "Enter" && (e.target as HTMLElement | null)?.closest?.("button,a")) return;
-      if (e.key === "Escape") finish();
-      else if (e.key === "ArrowRight" || e.key === "Enter") {
+    if (!step) return;
+    const follow = () => measure();
+    const turn = () => measure(true);
+    const outside = (e: MouseEvent) => {
+      const on = e.target as Node;
+      if (!e.isTrusted || card.current?.contains(on)) return;
+      // With the page dimmed, a tap beside the lit control only closes. Otherwise the tap also does what it was for.
+      if (step.person && now.current.at && !control.current?.contains(on)) {
         e.preventDefault();
-        if (index >= list.length - 1) finish();
-        else setIndex(index + 1);
-      } else if (e.key === "ArrowLeft") setIndex(Math.max(0, index - 1));
-      e.stopPropagation();
+        e.stopPropagation();
+      }
+      close();
     };
+    const onKey = (e: KeyboardEvent) => {
+      if (e.key !== "Escape" || composing(e) || isTyping(e.target) || !now.current.at) return;
+      e.stopPropagation();
+      close();
+    };
+    window.addEventListener("scroll", follow, true);
+    window.addEventListener("resize", turn);
+    window.addEventListener("click", outside, true);
     window.addEventListener("keydown", onKey, true);
-    return () => window.removeEventListener("keydown", onKey, true);
-  }, [index, list.length, finish]);
+    return () => {
+      window.removeEventListener("scroll", follow, true);
+      window.removeEventListener("resize", turn);
+      window.removeEventListener("click", outside, true);
+      window.removeEventListener("keydown", onKey, true);
+    };
+  }, [step, close, measure]);
 
-  if (index === null || !step) return null;
-  const last = index === list.length - 1;
-
-  /* Place the card next to the spotlight, on whichever side has room. */
-  const cardW = Math.min(CARD_W, view.w - 24);
-  let cardStyle: React.CSSProperties = { top: "50%", left: "50%", transform: "translate(-50%, -50%)", width: cardW };
-  let arrow: { side: "top" | "bottom" | "left" | "right"; offset: number } | null = null;
-  if (box) {
-    const clampX = (x: number) => Math.max(12, Math.min(view.w - cardW - 12, x));
-    const estH = 210;
-    const clampY = (y: number) => Math.max(12, Math.min(view.h - estH - 12, y));
-    const cx0 = box.left + box.width / 2;
-    const cy0 = box.top + box.height / 2;
-    if (box.top + box.height + GAP + estH < view.h) {
-      const left = clampX(cx0 - cardW / 2);
-      cardStyle = { top: box.top + box.height + GAP, left, width: cardW };
-      arrow = { side: "top", offset: Math.max(18, Math.min(cardW - 18, cx0 - left)) };
-    } else if (box.top - GAP - estH > 0) {
-      const left = clampX(cx0 - cardW / 2);
-      cardStyle = { bottom: view.h - box.top + GAP, left, width: cardW };
-      arrow = { side: "bottom", offset: Math.max(18, Math.min(cardW - 18, cx0 - left)) };
-    } else if (box.left + box.width + GAP + cardW < view.w) {
-      const top = clampY(cy0 - estH / 2);
-      cardStyle = { top, left: box.left + box.width + GAP, width: cardW };
-      arrow = { side: "left", offset: Math.max(18, Math.min(estH - 18, cy0 - top)) };
-    } else if (box.left - GAP - cardW > 0) {
-      const top = clampY(cy0 - estH / 2);
-      cardStyle = { top, left: box.left - GAP - cardW, width: cardW };
-      arrow = { side: "right", offset: Math.max(18, Math.min(estH - 18, cy0 - top)) };
-    } else {
-      cardStyle = { bottom: 16, left: clampX(cx0 - cardW / 2), width: cardW };
-    }
-  }
-
-  const arrowStyle: React.CSSProperties | undefined = arrow
-    ? arrow.side === "top"
-      ? { top: -6, left: arrow.offset - 6 }
-      : arrow.side === "bottom"
-        ? { bottom: -6, left: arrow.offset - 6 }
-        : arrow.side === "left"
-          ? { left: -6, top: arrow.offset - 6 }
-          : { right: -6, top: arrow.offset - 6 }
-    : undefined;
-
-  return (
-    <div className="fixed inset-0 z-[80]" data-modal role="dialog" aria-modal="true" aria-label="Guided tour">
-      {/* Click shield. The page underneath is not interactive during the tour. */}
-      <div className="absolute inset-0" onClick={() => (last ? finish() : setIndex(index + 1))} />
-      {box ? (
-        <>
-          <div className="coach-spot pointer-events-none absolute rounded-xl" style={{ top: box.top, left: box.left, width: box.width, height: box.height }} />
-          <div className="coach-ring pointer-events-none absolute rounded-xl" style={{ top: box.top, left: box.left, width: box.width, height: box.height }} />
-        </>
-      ) : (
-        <div className="pointer-events-none absolute inset-0 bg-black/55" />
-      )}
-      <div key={index} className="coach-card absolute rounded-2xl bg-white p-4 shadow-2xl" style={cardStyle}>
-        {arrowStyle ? <span className="absolute h-3 w-3 rotate-45 bg-white" style={arrowStyle} /> : null}
-        <div className="flex items-center justify-between text-xs text-ink-3">
-          <span>
-            {index + 1} of {list.length}
-          </span>
-          <button className="underline" onClick={finish}>
-            Skip tour
-          </button>
-        </div>
-        <h2 className="mt-1.5 text-[15px] font-semibold">{step.title}</h2>
-        <p className="mt-1 text-[13px] leading-relaxed text-ink-2">{step.body}</p>
-        <div className="mt-3 flex items-center justify-between">
-          <div className="flex gap-1" aria-hidden>
-            {list.map((_, i) => (
-              <span key={i} className={cx("h-1.5 rounded-full transition-all", i === index ? "w-4 bg-ink" : "w-1.5 bg-[#d5d8dc]")} />
+  const shown = step ?? kept.current;
+  if (!mounted || !shown) return null;
+  const hidden = !at;
+  const flat = at?.side === "bottom" || at?.side === "top";
+  const notch = at ? { [flat ? "left" : "top"]: at.notch - 6, [at.side === "bottom" ? "top" : at.side === "top" ? "bottom" : at.side === "right" ? "left" : "right"]: -6 } : {};
+  const origin = at ? (flat ? `${at.notch}px ${at.side === "bottom" ? "top" : "bottom"}` : `${at.side === "right" ? "left" : "right"} ${at.notch}px`) : undefined;
+  return createPortal(
+    <div data-coach className={cx(hidden && "invisible")}>
+      {at ? <div key={`ring-${shown.id}`} aria-hidden data-closing={closing || undefined} className={cx("pop pointer-events-none absolute z-[35]", shown.person ? "shadow-[0_0_0_200vmax_rgb(0_0_0/0.4)]" : "border-2 border-accent")} style={{ top: at.ring.top, left: at.ring.left, width: at.ring.width, height: at.ring.height, borderRadius: at.ring.radius }} /> : null}
+      <div
+        key={at ? shown.id : "measure"}
+        ref={card}
+        role="status"
+        data-closing={closing || undefined}
+        inert={closing}
+        className={cx("pop absolute z-[35] rounded-xl shadow-lg", shown.person ? "w-[22.375rem] max-w-[calc(100vw-32px)] bg-white p-5 [@media(max-height:600px)]:p-4" : "w-72 max-w-[calc(100vw-32px)] bg-ink p-4 text-white")}
+        style={{ top: at?.top ?? 0, left: at?.left ?? 0, transformOrigin: origin }}
+      >
+        {at ? <span aria-hidden className={cx("absolute h-3 w-3 rotate-45", shown.person ? "bg-white" : "bg-ink")} style={notch} /> : null}
+        {shown.person ? (
+          <>
+            <div className="flex items-center gap-3">
+              <span aria-hidden className="flex h-11 w-11 shrink-0 items-center justify-center rounded-full bg-accent-soft text-[15px] font-semibold text-[#2f55cc]">
+                {initials(shown.person)}
+              </span>
+              <div>
+                <h2 className="text-[17px] font-semibold leading-snug">{shown.person}</h2>
+                <p className="text-[15px] text-ink-2">{shown.title}</p>
+              </div>
+            </div>
+            {[shown.body, shown.then].map((line) => (
+              <p key={line} className="mt-3 text-base text-ink [@media(max-height:600px)]:mt-1.5 [@media(max-height:600px)]:text-[15px] [@media(max-height:600px)]:leading-snug">
+                {line}
+              </p>
             ))}
-          </div>
-          <div className="flex gap-2">
-            {index > 0 ? (
-              <Button size="sm" onClick={() => setIndex(index - 1)}>
-                Back
-              </Button>
-            ) : null}
-            <Button size="sm" variant="primary" onClick={() => (last ? finish() : setIndex(index + 1))}>
-              {last ? "Done" : "Next"}
+            <Button size="lg" className="mt-4 w-full !text-base [@media(max-height:600px)]:mt-3 [@media(max-height:600px)]:!h-9" onClick={close}>
+              Got it
             </Button>
-          </div>
-        </div>
+          </>
+        ) : (
+          <>
+            <h2 className="text-sm font-semibold">{shown.title}</h2>
+            <p className="mt-1 text-[13px] leading-relaxed">{shown.body}</p>
+            <div className="mt-3 flex justify-end">
+              <Button size="sm" className="!border-transparent" onClick={close}>
+                Got it
+              </Button>
+            </div>
+          </>
+        )}
       </div>
-    </div>
+    </div>,
+    document.body,
   );
 }
 
-/* ---------- Tours ---------- */
+/* ---------- What it says ---------- */
 
-export const TOURS = {
-  vaHome: [
-    { title: "Welcome to the VA Console", body: "A one minute tour of where things are. Use Next, or the arrow keys. One rule first: you never contact the user's clients or any third party. Everything goes to the user." },
-    { target: "agent-select", title: "Who you are serving", body: "Everything on screen belongs to this user. Switch here when you work for someone else. Deadlines follow the user's time zone." },
-    { target: "nav-queue", title: "Queue: start here every shift", body: "Conversations the user recorded or uploaded, waiting for you to check. The number shows how many are waiting." },
-    { target: "queue-table", title: "Conversations to verify", body: "Sorted by deadline, most urgent on top. Click Verify to open one and check the AI's draft against the transcript." },
-    { target: "add-conversation", title: "Add something yourself", body: "Got a recording, transcript, or text thread from the user by email or text? Upload it here and it joins the queue." },
-    { target: "nav-projects", title: "Projects: one per client", body: "Each client has a deal profile with every verified fact, the tickets, the files, and anything you are watching in the market for them." },
-    { target: "nav-tasks", title: "Tickets: work the user asked for", body: "The user calls these requests. Open one to set an ETA, finish the AI's first draft, and deliver. If the user asks for something by text, email or phone, use Log a request there so it is tracked." },
-    { target: "nav-checkin", title: "Check-in: once a day", body: "A ready message asking the user what is still open and offering to take it over. Edit it, send it, mark it done." },
-    { target: "nav-sources", title: "Data sources", body: "Every way a conversation can come in." },
-    { target: "nav-qc", title: "Quality review", body: "Your numbers: how many AI drafts you approved, edited, or declined, and what the user did with your deliverables." },
-    { target: "nav-how", title: "How it works", body: "A one-page picture of the whole flow: who does what at each step, and where you and the user hand work to each other." },
-    { target: "user-menu", title: "Help lives here", body: "Replay this tour, open Help, or sign out." },
-  ],
-  vaVerify: [
-    { title: "Checking a conversation", body: "The transcript is on the left, the AI's drafts are on the right. Your job: decide on every draft, then submit." },
-    { target: "fact", title: "One draft at a time", body: "Read the quote under it. Approve if it matches. Edit to fix the wording or move it to another section. Decline if the AI got it wrong. Ask user if the transcript does not settle it. Keys A, E, D, I do the same. Some drafts carry work for you: what the user promised the client already opened as a ticket, and declining the draft cancels it. No Approve button means the AI was unsure: use Edit and approve." },
-    { target: "transcript", title: "Click a quote to jump here", body: "The matching line flashes in the transcript. With a recording, the audio jumps to that moment." },
-    { target: "add-fact", title: "The AI missed something?", body: "Click the transcript lines that prove it (they turn blue), then click Add fact and write it yourself." },
-    { target: "settles", title: "Did this settle anything from before?", body: "Below the drafts is the client's list of earlier open questions, concerns and next steps. Tick the ones this conversation answered. The AI pre-ticks its guesses. On submit they disappear from the user's deal profile." },
-    { target: "checks", title: "Four checks before you submit", body: "Tick each one only after you have checked it yourself. No consent, the wrong client, or audio you cannot follow: use Escalate at the bottom instead of submitting." },
-    { target: "submit", title: "Submit", body: "Unlocks when every note has a decision and all four checks are ticked. What you approved turns to Verified for the user and what you declined disappears. You can reopen for 24 hours." },
-  ],
-  vaTicket: [
-    { target: "ticket-eta", title: "Set an ETA first", body: "The user sees it immediately. Setting it moves the ticket to In progress." },
-    { target: "ticket-timer", title: "Track your time", body: "Start when you begin, pause when you stop. It also pauses on its own when you ask the user a question." },
-    { target: "ticket-draft", title: "AI first draft", body: "A starting point written from the verified facts. The user cannot see it. Fill in every [ADD: ...], check each fact, then save it to Deliverables." },
-    { target: "ticket-deliverables", title: "Deliverables", body: "The saved draft, an uploaded file, or a link. The user sees nothing here until you mark the ticket delivered." },
-    { target: "ticket-thread", title: "Talk to the user", body: "Send a message, or use Ask user and pause when you are blocked. If the user replies by text or email, log the reply here." },
-    { target: "ticket-deliver", title: "Mark delivered", body: "Sends the deliverables to the user and stops the timer. The user sends them on to the client." },
-  ],
-  agentHome: [
-    { title: "Welcome to Notique", body: "Your assistant turns each client conversation into checked notes and follow-up work. Here is where things are." },
-    { target: "add-conversation", title: "Start here", body: "After a meeting, add the recording, a transcript, a text thread, or a written note." },
-    { target: "new-task", title: "Submit a request", body: "Need research, a comparison, or a draft? Ask your assistant here." },
-    { target: "home-waiting", title: "Waiting on you", body: "Anything that needs you, across all clients: a question from your assistant, a delivery to review, or a suggested follow-up to send or skip." },
-    { target: "home-with", title: "With your assistant", body: "Everything your assistant is working on for you, and when to expect it." },
-    { target: "project-list", title: "One project per client", body: "Open a client to see what was decided, what changed, and what is still open." },
-    { target: "user-menu", title: "Help lives here", body: "Replay this tour or open Help any time." },
-  ],
-  agentProject: [
-    { target: "waiting", title: "Start here", body: "Anything that needs you is listed at the top: deliveries to review, questions from your assistant, requests that opened on their own, and suggested follow-ups." },
-    { target: "tab-status", title: "Deal status", body: "Your client profile: why they are moving, what they need, budget, who decides, how they reacted to each home, and what was promised. New notes show in minutes marked Unverified, then Verified once your assistant has checked them. Tap a source to read the exact quote." },
-    { target: "tab-timeline", title: "Timeline", body: "Each conversation by day, with a short summary of what happened." },
-    { target: "tab-tasks", title: "Requests", body: "What you promised your client opens here on its own, and you can cancel it. Other suggested work waits for you: send what you want done, edit it first, or write your own. When something is delivered, open it and say if you used it. Your assistant never contacts your clients." },
-    { target: "tab-files", title: "Files", body: "Every file in one place: what your assistant delivered, labeled with its request, plus documents you shared." },
-    { target: "add-conversation", title: "After every meeting", body: "Add the recording or your notes here. Checked results arrive by 9:00 AM the next business day." },
-  ],
-  admin: [
-    { target: "admin-add", title: "Add people", body: "Create a login for each VA and each user. Send them the sign-in address, their email and the temporary password yourself. Notique does not email them." },
-    { target: "admin-matrix", title: "Match VAs to users", body: "Tick the box where a VA's row meets a user's column. Until you do, the VA sees nothing and the user has no assistant." },
-    { target: "admin-edit", title: "Edit a person", body: "Change the name or time zone. For a user, this is also where you turn on email or text alerts once they have agreed to them." },
-  ],
-} satisfies Record<string, CoachStep[]>;
+const first = (name: string) => name.trim().split(/\s+/)[0];
+const initials = (name: string) =>
+  name
+    .trim()
+    .split(/\s+/)
+    .map((w) => w[0])
+    .slice(0, 2)
+    .join("")
+    .toUpperCase();
+const listed = (names: string[]) => (names.length < 2 ? names.join("") : `${names.slice(0, -1).join(", ")} and ${names[names.length - 1]}`);
+
+/** The User's first visit: who their assistant is, what to hand over, and when it comes back. Nothing until they have an assistant. */
+export function userWelcome(me: MeResult | null): CoachStep[] {
+  if (!me?.assistant) return [];
+  const va = first(me.assistant);
+  return [
+    {
+      id: "welcome",
+      on: '[data-tour="add-conversation"]',
+      person: me.assistant,
+      title: "Your assistant",
+      body: "Next time you talk with a client, add the recording or the texts here.",
+      then: `${va} takes it from there and has it ready for you by 9:00\u00a0AM the next business\u00a0day.`,
+    },
+  ];
+}
+
+/** The VA's first days. `user` is the one being served, `view` the section that is open. */
+export function vaHelp(me: MeResult | null, user: string | null, view: string): CoachStep[] {
+  const users = me?.agents ?? [];
+  if (!user || users.length === 0) return [];
+  const who = first(user);
+  const all = users.length > 4 ? `${users.length} Users` : listed(users.map((u) => first(u.name)));
+  const one = users.length === 1;
+  const admin = me?.profile.role === "admin";
+  return [
+    ...(admin ? [{ id: "today", on: '[data-tour="today"] button, [data-tour="today-clear"]', title: "Everyone's work for today", body: "A VA sees only the Users they assist." }] : []),
+    { id: "today", on: '[data-tour="today"] button', title: `You assist ${all}`, body: one ? "This is your work for today. Start at the top." : "This is your work for all of them today. Start at the top." },
+    { id: "today", on: '[data-tour="today-clear"]', title: `You assist ${all}`, body: "Your work for the day shows up here." },
+    { id: "note", on: '[data-tour="fact"][data-pending-fact]', title: "Is this what was said?", body: `Check each note against the conversation. If you cannot tell, ask ${who}.` },
+    { id: "eta", on: '[data-tour="ticket-eta"]', title: "Start with a time", body: `Set the time ${who} can expect this. Then finish the draft below and deliver it.` },
+    { id: "deliver", on: '[data-tour="ticket-deliver"]', title: `This goes to ${who}`, body: `${who} reads it and sends it to the client. You never contact the client yourself.` },
+    { id: "checkin", on: '[data-tour="checkin"]', title: `Check in with ${who} once a day`, body: "Ask about one thing that is waiting. The message is written for you, and you can change it." },
+    ...(one || !["queue", "tasks", "checkin"].includes(view) ? [] : [{ id: "switch", on: '[data-tour="agent-select"]', title: `This is ${who}'s work`, body: "Queue, Tickets and Check-in show one person at a time. Switch here." }]),
+  ];
+}
+
+export const ADMIN_HELP: CoachStep[] = [{ id: "add", on: '[data-tour="admin-add"]', title: "Add the people first", body: "Then tick who serves whom below. Notique does not email them, so send the sign-in details yourself." }];
+
+/** The mounts still in Today, Queue, Verify, Ticket and the User's project page. They show nothing: `vaHelp` covers those screens from the console. */
+export const TOURS: Record<"vaHome" | "vaVerify" | "vaTicket" | "agentProject", CoachStep[]> = { vaHome: [], vaVerify: [], vaTicket: [], agentProject: [] };

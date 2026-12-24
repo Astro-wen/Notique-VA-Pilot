@@ -7,7 +7,7 @@ import { phoneText } from "@/lib/client/format";
 import type { AdminUser, Profile, ReachChannel, Role } from "@/lib/types";
 import { Authed, useSession } from "@/components/Session";
 import { UserMenu } from "@/components/UserMenu";
-import { Coach, TOURS } from "@/components/Coach";
+import { ADMIN_HELP, Coach } from "@/components/Coach";
 import { Badge, Button, Card, composing, cx, ErrorNote, Field, Fold, IconButton, Input, Logo, Modal, Select, Spinner, useLoad } from "@/components/ui";
 
 /* ---------- Words ---------- */
@@ -779,7 +779,7 @@ function AdminPage() {
         ) : null}
       </main>
 
-      <Coach name="admin" steps={TOURS.admin} ready={!!data} />
+      <Coach name="admin" steps={ADMIN_HELP} ready={!!data} />
 
       {add.n ? (
         <AddDialog

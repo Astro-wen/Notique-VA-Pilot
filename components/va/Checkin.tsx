@@ -309,7 +309,7 @@ export function Checkin({ nav }: { nav: VaNav }) {
             })}
           </div>
 
-          <Card className="space-y-4 p-4 lg:sticky lg:top-[4.5rem]">
+          <Card data-tour="checkin" className="space-y-4 p-4 lg:sticky lg:top-[4.5rem]">
             <div ref={area}>
               <h2 className={heading}>Message to {first}</h2>
               <Textarea className="mt-2" rows={6} aria-label={`Message to ${first}`} value={message} onChange={(e) => edit(e.target.value)} />

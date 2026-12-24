@@ -156,7 +156,7 @@ export function Today({ viewerId, users, onOpen }: { viewerId: string; users: Ag
                 {HEADING[g.key]}
                 <span className="text-[13px] font-normal tabular-nums text-ink-3">{g.total}</span>
               </h2>
-              <Card className="mt-2 divide-y divide-line overflow-hidden">
+              <Card data-tour={g === shown?.find((x) => left(x) > 0) ? "today" : undefined} className="mt-2 divide-y divide-line overflow-hidden">
                 {rows.map((r) => (
                   <Fold key={r.item.key} open={!r.gone} enter={r.fresh} onGone={() => drop(g.key, r.item.key)}>
                     <WorkRow item={r.item} who={label(r.item)} onOpen={onOpen} />
@@ -176,7 +176,7 @@ export function Today({ viewerId, users, onOpen }: { viewerId: string; users: Ag
       })}
       <Fold open={allDone} enter={leaving}>
         <div className="pt-4">
-          <Card>
+          <Card data-tour="today-clear">
             <Empty icon={<Check className="h-5 w-5" />} title="Nothing needs you right now" />
           </Card>
         </div>
