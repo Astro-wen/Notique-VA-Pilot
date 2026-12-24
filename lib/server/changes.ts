@@ -90,7 +90,8 @@ const RESTS_ON: [work: RegExp, on: Topic[]][] = [
 const restsOn = (title: string): Set<Topic> => new Set(RESTS_ON.flatMap(([work, on]) => (work.test(title) ? on : [])));
 
 const COMMON = new Set("about after also been before both client date does each find from have home house into just make more must need needs next only open other over property same send should some street than that their them then there they this those three through week weeks well were what when where which will with within would your want wants monday tuesday wednesday thursday friday saturday sunday january february march april june july august september october november december".split(" "));
-const words = (text: string) => new Set((text.replace(/\bopen house\b/gi, "openhouse").toLowerCase().match(/[\p{L}\p{N}]{4,}/gu) ?? []).filter((w) => !COMMON.has(w)).map((w) => w.replace(/s$/, "")).filter((w) => !COMMON.has(w)));
+/** The words that can be shared. A house number is none: "2280 Perry St". */
+const words = (text: string) => new Set((text.replace(/\bopen house\b/gi, "openhouse").toLowerCase().match(/[\p{L}\p{N}]{4,}/gu) ?? []).filter((w) => !COMMON.has(w) && !/^\d+$/.test(w)).map((w) => w.replace(/s$/, "")).filter((w) => !COMMON.has(w)));
 
 /**
  * Whether a change shares something with a request. Three ways, any of them is enough:
@@ -150,8 +151,9 @@ function sameFigure(a: ChangeNote, b: ChangeNote): boolean {
   return true;
 }
 
-/** The amounts a sentence says now, without the ones it left: "$80,000 down, up from $60,000". */
-const amountsNow = (text: string) => amounts(text.replace(/\b(?:from|instead of|not|than|was)\s+(?:about\s+)?(?:\$\s?\d[\d,.]*\s?k?\b|\d[\d.]*\s?%)/gi, " "));
+/** A sentence without the amounts it left: "$80,000 down, up from $60,000". */
+const withoutOld = (text: string) => text.replace(/\b(?:from|instead of|not|than|was)\s+(?:about\s+)?(?:\$\s?\d[\d,.]*\s?k?\b|\d[\d.]*\s?%)/gi, " ");
+const amountsNow = (text: string) => amounts(withoutOld(text));
 
 /**
  * Two notes that tell one change in different words: "The list price is $479,000." and "Connie decided to drop to
@@ -170,8 +172,36 @@ function sameAmount(a: ChangeNote, b: ChangeNote): boolean {
   return large && one !== "other" && two !== "other";
 }
 
+const MONTH_DAY = /\b(jan|feb|mar|apr|may|jun|jul|aug|sep|oct|nov|dec)[a-z]*\.?\s+(\d{1,2})\b/gi;
+/** Every number a sentence gives now, days with their month, in one order: "$615,000", "jan 15". */
+const numbers = (text: string) => [...new Set(withoutOld(text).replace(MONTH_DAY, "$1$2").toLowerCase().match(/\$?[a-z]*\d[\d,.:]*(?:\s?(?:k|%|percent|am|pm)\b)?/g) ?? [])].map((x) => x.replace(/[\s,]|[.:]$/g, "")).sort().join(" ");
+const NOT = /\b(?:not|no|never|without)\b|n't\b/i;
+
+/** Whether a note says what stood before: the same words, or the same kind of figure with nothing but the same numbers. */
+function saysSame(n: ChangeNote, before: string): boolean {
+  if (plain(n.statement) === plain(before)) return true;
+  const given = numbers(before);
+  if (!given || given !== numbers(n.statement) || NOT.test(withoutOld(before)) !== NOT.test(withoutOld(n.statement))) return false;
+  // A value alone, such as "$615,000".
+  if (!/[a-z]{3}/i.test(before.replace(MONTH_DAY, "").replace(/\b(?:mon|tues|wednes|thurs|fri|satur|sun)day\b/gi, ""))) return true;
+  const old = { ...n, statement: before };
+  return sameFigure(old, n) || sameAmount(old, n);
+}
+
+interface Change {
+  note: ChangeNote;
+  before: string | null;
+}
+
+/** Two notes that replaced two different ones, where what stood before gives other numbers: two closings, two condos. */
+function twoReplaced(a: Change, b: Change): boolean {
+  const [one, two] = [a, b].map((c) => c.note.supersedes_id ?? c.note.id);
+  const [was, were] = [a, b].map((c) => numbers(c.before ?? ""));
+  return one !== two && !!was && !!were && was !== were;
+}
+
 /** Whether a change that is listed already tells this one. */
-const sameChange = (a: ChangeNote, b: ChangeNote) => plain(a.statement) === plain(b.statement) || (!!a.supersedes_id && a.supersedes_id === b.supersedes_id) || sameFigure(a, b) || sameAmount(a, b);
+const sameChange = (a: Change, b: Change) => plain(a.note.statement) === plain(b.note.statement) || (!!a.note.supersedes_id && a.note.supersedes_id === b.note.supersedes_id) || (!twoReplaced(a, b) && (sameFigure(a.note, b.note) || sameAmount(a.note, b.note)));
 
 /**
  * The sentences that stand now, of notes that replaced an older one, or that the User corrected, after the ticket was
@@ -192,7 +222,7 @@ export function changedSince(
   const counts = (n: ChangeNote) => n.verdict !== "declined" && n.verdict !== "insufficient";
   const replaced = new Set(notes.filter(counts).map((n) => n.supersedes_id));
   const firstLine = plain(task.description.split("\n")[0]);
-  const found: { note: ChangeNote; before: string | null; at: string; fixed: boolean; byUser: boolean }[] = [];
+  const found: (Change & { at: string; fixed: boolean; byUser: boolean })[] = [];
   /**
    * What the chain of a note said when the ticket was opened, for a note that came later: a price that changed twice is
    * compared with the price the ticket names, not with the one in between. Null when no older note counts.
@@ -228,7 +258,8 @@ export function changedSince(
   const newest = (a: { at: string }, b: { at: string }) => Date.parse(b.at) - Date.parse(a.at);
   const kept: typeof found = [];
   // Of two list prices the one the User corrected counts, else the newest.
-  for (const c of found.sort((a, b) => Number(b.fixed) - Number(a.fixed) || newest(a, b))) if (!kept.some((k) => sameChange(k.note, c.note))) kept.push(c);
+  // Back at what the ticket was opened on is no change.
+  for (const c of found.filter((c) => !c.before || !saysSame(c.note, c.before)).sort((a, b) => Number(b.fixed) - Number(a.fixed) || newest(a, b))) if (!kept.some((k) => sameChange(k, c))) kept.push(c);
   const request = { title: task.title, text: `${task.title} ${task.description}`, words: `${task.title}. ${withoutCorrection(task.description)}` };
   return kept
     .filter((c) => shares(request, c.note, c.before, names))

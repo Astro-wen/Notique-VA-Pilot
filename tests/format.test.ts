@@ -1,7 +1,7 @@
 import test, { mock } from "node:test";
 import assert from "node:assert/strict";
 import type { Fact } from "@/lib/types";
-import { FEEDBACK_LABEL, SOURCE_LABEL, TASK_STATUS_LABEL, ago, agoWords, byWhen, changedSinceWords, correctionForTicket, correctionForUser, dateTime, expected, followUpText, oldDay, fromLocalInput, inSentence, projectLine, remaining, saidAbove, spanWords, taskState, toLocalInput } from "@/lib/client/format";
+import { FEEDBACK_LABEL, SOURCE_LABEL, TASK_STATUS_LABEL, ago, agoWords, byWhen, changedSinceWords, correctionForTicket, correctionForUser, dateTime, expected, followUpText, noteDay, oldDay, fromLocalInput, inSentence, projectLine, remaining, saidAbove, spanWords, taskState, toLocalInput } from "@/lib/client/format";
 
 const LA = "America/Los_Angeles";
 // Wednesday, December 23, 2026, 10:00 AM in Los Angeles.
@@ -213,4 +213,27 @@ test("a day she set herself reads You, and goes back to the ticket as it was", (
   const his = "Patrick set the day to Tuesday, December 29.\n\nFind a stager.";
   assert.equal(correctionForUser(his, "Ruth Kowalski"), his);
   assert.equal(correctionForTicket(read, "Find a stager."), read);
+});
+
+test("DATES-8 A: a day line says what kind of day it is", () => {
+  const line = (more: object, promised = "2027-01-07") => expected({ eta: null, promised, description: "Do it.", ...more }, LA)?.text;
+  const shoot = { day_kind: "for", day_time: "10 AM" } as const;
+  assert.equal(line(shoot), "For Thu, Jan 7 at 10 AM");
+  assert.equal(line({ ...shoot, is_request: true }), "For Thu, Jan 7 at 10 AM");
+  assert.equal(line({ day_kind: "for", day_time: null }), "For Thu, Jan 7");
+  assert.equal(line({ day_kind: "for", day_time: "11 AM", description: 'After "Tanya called": Dolores will set up the showing on Saturday, January 2 at 11 AM.\n\nCall.' }, "2027-01-02"), "Now for Sat, Jan 2 at 11 AM");
+  assert.equal(line({ day_kind: "for", day_time: "10:30 AM" }, "2026-12-22"), "Was for Tue, Dec 22");
+  const sunday = { day_kind: "before", day_time: null } as const;
+  assert.equal(line(sunday, "2026-12-27"), "Promised before Sun, Dec 27");
+  assert.equal(line({ ...sunday, is_request: true }, "2026-12-27"), "Needed before Sun, Dec 27");
+  assert.equal(line(sunday, "2026-12-20"), "Was promised before Sun, Dec 20");
+  assert.equal(line({ day_kind: "by", day_time: null }), "Promised for Thu, Jan 7");
+  const note = (more: object) => noteDay({ follow_up_date: "2027-01-07", ...more });
+  assert.deepEqual([note(shoot), note(sunday), note({}), noteDay({ follow_up_date: null })], ["For Thu, Jan 7 at 10 AM", "Due before Jan 7, 2027", "Due Jan 7, 2027", ""]);
+  assert.deepEqual([shoot, sunday, {}].map((k) => noteDay({ follow_up_date: "2027-01-07", ...k }, true)), ["Now for Thu, Jan 7 at 10 AM", "Now due before Thu, Jan 7", "Now due Thu, Jan 7"]);
+});
+
+test("G3: a suggestion was neither promised nor asked for", () => {
+  assert.equal(changedSinceWords({ status: "suggested", requested_via: null }), "Changed since this was suggested");
+  assert.equal(changedSinceWords({ status: "received", requested_via: "auto" }), "Changed since you promised this");
 });

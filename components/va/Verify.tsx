@@ -1,7 +1,7 @@
 "use client";
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { useSearchParams } from "next/navigation";
-import { ArrowLeft, Check, CircleHelp, Flag, Loader2, Pencil, Plus, Quote, RotateCcw, Search, Timer, Trash2, X } from "lucide-react";
+import { ArrowLeft, Check, CircleHelp, Flag, Loader2, MessageSquare, Pencil, Plus, Quote, RotateCcw, Search, Timer, Trash2, X } from "lucide-react";
 import { rpc } from "@/lib/client/api";
 import { SOURCE_LABEL, clock, dateTime, followUpText, inSentence, plainDate, remaining } from "@/lib/client/format";
 import { SECTIONS, SECTION_TAGS, TASK_SECTIONS, TASK_CATEGORIES, type CheckKey, type EventChecks, type EventDetail, type EventSource, type Evidence, type Fact, type Section, type SuggestedTask, type Verdict } from "@/lib/types";
@@ -10,7 +10,7 @@ import { useSession } from "../Session";
 import type { VaNav } from "./Console";
 import { commitHeld, guardLeaving, useHeld } from "./live";
 import { conversationHandled } from "./Queue";
-import { isCarried, proofOf, quotesFor, relativeDay, settlesAfter, summaryIsOlder, tickedRows, titleFrom, type NoteContext } from "./words";
+import { isCarried, quotesFor, relativeDay, settlesAfter, shownOf, submittedLine, summaryIsOlder, tickedRows, titleFrom, type NoteContext } from "./words";
 
 const CHECKS: { key: CheckKey; label: string }[] = [
   { key: "consent", label: "Everyone agreed to be recorded" },
@@ -106,14 +106,10 @@ function toDraft(f: Fact): Draft {
 /** What the server says to a day it cannot keep. In the edit form it stands under the field. */
 const NO_DATE = "Choose a date.";
 
-/** A passage longer than this is folded to its first lines. */
-const LONG = 480;
-
-/** One quote under a note: the sentence that carries the note, or else the passage. The rest of a long one is a press away. */
-function QuoteLine({ ev, note, speaker, onJump }: { ev: Evidence; note: string; speaker: string; onJump: () => void }) {
+/** One quote under a note: the sentences that carry the note, or else the passage. The rest of a long one is a press away. */
+function QuoteLine({ ev, note, context, speaker, onJump }: { ev: Evidence; note: string; context: NoteContext; speaker: string; onJump: () => void }) {
   const [whole, setWhole] = useState(false);
-  const proof = useMemo(() => proofOf(ev.quote, note), [ev.quote, note]);
-  const folded = !proof && ev.quote.length > LONG;
+  const shown = useMemo(() => shownOf(ev.quote, note, context), [ev.quote, note, context]);
   return (
     <div className="rounded-lg bg-page text-[13px] text-ink-2">
       <button onClick={onJump} className="flex w-full gap-2 rounded-lg px-2.5 py-2 text-left hover:bg-accent-soft" title="Show in transcript">
@@ -121,10 +117,10 @@ function QuoteLine({ ev, note, speaker, onJump }: { ev: Evidence; note: string; 
         <span className="min-w-0">
           <span className="font-medium text-ink">{speaker}</span>
           {ev.start_ms !== null ? <span className="ml-1.5 font-mono text-xs text-ink-3">{clock(ev.start_ms)}</span> : null}
-          <span className={folded && !whole ? "line-clamp-4" : "block"}>{whole || !proof ? ev.quote : proof}</span>
+          <span className="block">{whole ? ev.quote : shown}</span>
         </span>
       </button>
-      {proof || folded ? (
+      {shown !== ev.quote ? (
         <button className="mb-1.5 ml-[1.875rem] rounded font-medium text-accent hover:underline pointer-coarse:min-h-11" aria-expanded={whole} onClick={() => setWhole((w) => !w)}>
           {whole ? "Show less" : "Show all"}
         </button>
@@ -817,7 +813,7 @@ export function Verify({ nav, eventId }: { nav: VaNav; eventId: string }) {
       const res = await rpc<{ suggested_tasks: number; accepted: number }>("submitEvent", { event_id: eventId, checks: checksRef.current ?? undefined });
       const asked = facts.filter((f) => f.verdict === "insufficient").length;
       const verified = res.accepted ? `${plural(res.accepted, "note")} verified` : "No notes verified";
-      leave(`Submitted. ${verified}${asked ? `, ${asked} for ${first} to confirm` : ""}.`, { message: `${first} has the notes for ${detail.project.client_name}.`, reopen: true });
+      leave(`Submitted. ${verified}${asked ? `, ${asked} for ${first} to confirm` : ""}.`, { message: submittedLine(first, detail.project.client_name, res.accepted, asked), reopen: true });
     } catch (err) {
       say("submit", (err as Error).message);
     } finally {
@@ -1093,6 +1089,19 @@ export function Verify({ nav, eventId }: { nav: VaNav; eventId: string }) {
               {!readOnly && detail.position.total > 0 ? `, ${detail.position.index} of ${detail.position.total} in queue` : ""}
             </div>
           </div>
+          {nav.waiting ? (
+            <Button
+              size="sm"
+              className="rise tabular-nums"
+              icon={<MessageSquare className="h-3.5 w-3.5" />}
+              onClick={() => {
+                if (!quiet) return openEdit();
+                nav.go("today");
+              }}
+            >
+              {plural(nav.waiting, "new message")}
+            </Button>
+          ) : null}
           {!readOnly && by?.reason ? (
             <>
               <span className="text-[13px] tabular-nums text-ink-2">{by.reason}</span>
@@ -1420,7 +1429,7 @@ export function Verify({ nav, eventId }: { nav: VaNav; eventId: string }) {
                       const quotes = f.evidence.length ? (
                         <div className="space-y-1.5">
                           {quotesFor(f.evidence, f.statement).map((ev) => (
-                            <QuoteLine key={ev.line_id} ev={ev} note={f.statement} speaker={nameOf(ev.speaker)} onJump={() => jump(ev.line_id, ev.start_ms)} />
+                            <QuoteLine key={ev.line_id} ev={ev} note={f.statement} context={context} speaker={nameOf(ev.speaker)} onJump={() => jump(ev.line_id, ev.start_ms)} />
                           ))}
                         </div>
                       ) : null;

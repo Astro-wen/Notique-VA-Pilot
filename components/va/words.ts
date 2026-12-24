@@ -63,11 +63,19 @@ function held(note: ReturnType<typeof points>, text: string, without = ""): numb
 /** One day, one figure, or two words. */
 const ENOUGH = 2;
 
+/** These sentences of a passage, with dots where others are left out. */
+const picked = (all: string[], keep: (sentence: string, at: number) => boolean): string => {
+  const kept = all.flatMap((s, i) => (keep(s, i) ? [i] : []));
+  return kept.map((i, n) => `${i > (n ? kept[n - 1] + 1 : 0) ? "... " : ""}${all[i]}`).join(" ") + (kept[kept.length - 1] < all.length - 1 ? " ..." : "");
+};
+
 /**
- * The one sentence of a long quote that carries the note. Null when none of them clearly does: the passage is then
- * shown whole. A sentence wins when it is well ahead of the others and no other one proves what it leaves out.
+ * The sentences of a long quote that carry the note: the one that says it, and each other one with a name, an amount or
+ * a time of the note. The names of the User and the client in `context` are in every other sentence, so they do not
+ * count. Null when no sentence clearly says it: the passage is then shown whole. A sentence says it when it is well
+ * ahead of the others and no other one proves what it leaves out.
  */
-export function proofOf(quote: string, note: string): string | null {
+export function proofOf(quote: string, note: string, context: NoteContext = NOBODY): string | null {
   const all = sentences(quote);
   if (quote.length <= SHORT || all.length < 2) return null;
   const said = points(note);
@@ -75,7 +83,23 @@ export function proofOf(quote: string, note: string): string | null {
   const top = Math.max(...scores);
   const at = scores.indexOf(top);
   if (top < ENOUGH || all.some((s, i) => i !== at && (top - scores[i] < ENOUGH || held(said, s, all[at]) >= ENOUGH))) return null;
-  return `${at > 0 ? "... " : ""}${all[at]}${at < all.length - 1 ? " ..." : ""}`;
+  const carries = carrying(note, context);
+  const proof = picked(all, (s, i) => i === at || carries(s));
+  return proof === picked(all, () => true) ? null : proof;
+}
+
+/** A passage longer than this is cut when no sentence of it clearly says the note. */
+const LONG = 480;
+/** What is left of it: about four lines, and what carries the note. */
+const START = 320;
+
+/** What stands under a note of one quote before "Show all" is pressed. */
+export function shownOf(quote: string, note: string, context: NoteContext = NOBODY): string {
+  const proof = proofOf(quote, note, context);
+  if (proof || quote.length <= LONG) return proof ?? quote;
+  const carries = carrying(note, context);
+  let length = 0;
+  return picked(sentences(quote), (s, i) => (length += s.length + 1) <= START || i === 0 || carries(s));
 }
 
 /** The quotes to show under a note: the first one, and each other one that proves something the quotes before it do not. A name counts as well, and a line that agrees to the time always stands. */
@@ -134,6 +158,20 @@ export interface NoteContext {
   lines: { speaker: string; text: string }[];
 }
 
+const NOBODY: NoteContext = { own: [], lines: [] };
+
+/** The words that are names in this conversation. */
+const namesOf = (context: NoteContext) => new Set([...context.lines.flatMap((l) => capitals(l.text)), ...context.lines.flatMap((l) => l.speaker.split(/\s+/).map(bareName))]);
+
+/** Tells of a sentence whether it has a name, an amount or a time of the note. */
+function carrying(note: string, context: NoteContext): (sentence: string) => boolean {
+  const own = new Set(context.own.flatMap((name) => name.split(/\s+/).map(bareName)));
+  const names = peopleIn(note, namesOf(context)).flat().filter((w) => !own.has(w));
+  const amounts = Array.from(note.matchAll(MONEY)).map(worth);
+  const times = noteTimes(note);
+  return (s) => names.some((n) => holdsWord(s, n)) || Array.from(s.matchAll(NUMBER)).some((m) => amounts.includes(worth(m))) || clockTimes(s).some((q) => times.some((t) => sameTime(t, q)));
+}
+
 const MONEY = /\$\s?(\d[\d,]*(?:\.\d+)?)\s?(k|m|thousand|million)?\b/gi;
 const NUMBER = /(?<![\d.,])(\d[\d,]*(?:\.\d+)?)\s?(k|m|thousand|million)?\b/gi;
 const worth = (m: RegExpMatchArray) => Math.round(Number(m[1].replace(/,/g, "")) * (/^k|^t/i.test(m[2] ?? "") ? 1000 : /^m/i.test(m[2] ?? "") ? 1000000 : 1));
@@ -160,22 +198,25 @@ function clockTimes(quote: string): Clock[] {
   return said;
 }
 
+/** A day that two people can take for two dates. */
+const WHICH_DAY = /\bnext\s+(?:weekend|(?:mon|tues?|wed(?:nes)?|thu(?:rs?)?|fri|sat(?:ur)?|sun)(?:day)?)\b/i;
+const FULL_DATE = new RegExp(`\\b${MONTH}\\s+\\d{1,2}\\b|\\b\\d{1,2}/\\d{1,2}\\b`);
+
 /**
- * Whether the quotes under a note carry it: every amount of money, every clock time and every person or pet in it is
- * found there, and no word in it goes out of date. The speaker stands beside each quote, so that name is found as well.
+ * Whether the quotes under a note carry it, as they are shown: every amount of money, every clock time and every person
+ * or pet in it is found there, no word in it goes out of date, and no date in it was worked out from "next weekend". The speaker stands beside each quote, so that name is found as well.
  */
 export function isCarried(note: Pick<Fact, "statement"> & { evidence: { speaker: string; quote: string }[] }, context: NoteContext): boolean {
   if (relativeDay(note.statement)) return false;
-  const quotes = quotesFor(note.evidence, note.statement);
+  if (FULL_DATE.test(note.statement) && note.evidence.some((q) => WHICH_DAY.test(q.quote))) return false;
+  const quotes = quotesFor(note.evidence, note.statement).map((q) => ({ ...q, quote: shownOf(q.quote, note.statement, context) }));
   const text = quotes.map((q) => q.quote).join("\n");
   const numbers = Array.from(text.matchAll(NUMBER)).map(worth);
   if (Array.from(note.statement.matchAll(MONEY)).some((m) => !numbers.includes(worth(m)))) return false;
   const times = quotes.flatMap((q) => clockTimes(q.quote));
   if (noteTimes(note.statement).some((t) => !times.some((q) => sameTime(t, q)))) return false;
-  const speakers = context.lines.map((l) => l.speaker);
-  const known = new Set([...context.lines.flatMap((l) => capitals(l.text)), ...speakers.flatMap((s) => s.split(/\s+/).map(bareName))]);
   const found = `${text}\n${quotes.map((q) => q.speaker).join("\n")}\n${context.own.join("\n")}`;
-  return peopleIn(note.statement, known).every((words) => words.some((w) => holdsWord(found, w)));
+  return peopleIn(note.statement, namesOf(context)).every((words) => words.some((w) => holdsWord(found, w)));
 }
 
 /** A first title for a ticket from a note: "Morgan will send Ruth a pricing summary by Friday." becomes "Send Ruth a pricing summary". */
@@ -262,6 +303,12 @@ export const tickedRows = (settles: string[], rows: { id: string }[]): string[] 
 /** The ticks on the screen after a decision: what the server changed on the ones it was sent with (`before`) is changed here, and a tick made meanwhile stays. */
 export const settlesAfter = (now: string[], before: string[], answer: string[]): string[] => [...now.filter((id) => answer.includes(id) || !before.includes(id)), ...answer.filter((id) => !before.includes(id) && !now.includes(id))];
 
+/** Who has the notes after Submit. Only a verified note is one the User has. */
+export function submittedLine(first: string, client: string, verified: number, toConfirm: number): string {
+  if (verified) return `${first} has the notes for ${client}.`;
+  return toConfirm ? `${first} has ${toConfirm} ${toConfirm === 1 ? "note" : "notes"} to confirm.` : `Submitted. No notes for ${first}.`;
+}
+
 /** The summary may still say what the User has corrected: the words of a note changed, not only its day, and nobody rewrote the summary since. */
 export const summaryIsOlder = (notes: Pick<Fact, "statement" | "verdict" | "corrected_from" | "summary_newer">[]): boolean =>
   notes.some((f) => !!f.corrected_from && f.corrected_from !== f.statement && !f.summary_newer && f.verdict !== "declined");
@@ -276,6 +323,9 @@ export function dayLine(ymd: string, today: string): string {
 /** The day the User gave, on an open ticket whose ETA comes after it. That day comes first then, so the ticket is listed by it, as on Today. */
 export const missedDay = (task: Pick<Task, "eta" | "promised" | "status">, tz: string, eta = task.eta): string | null =>
   eta && task.promised && ["received", "in_progress", "waiting"].includes(task.status) && toLocalInput(eta, tz).slice(0, 10) > task.promised ? task.promised : null;
+
+/** The name of the browser tab, with the messages that wait in front of it. */
+export const tabTitle = (waiting: number): string => (waiting ? `(${waiting}) Notique` : "Notique");
 
 /** Where the console goes when another User is chosen. What is open belongs to one User, so it gives way to the list it came from. */
 export function afterSwitch<V extends string>(view: V, ticketOpen: boolean): V | "queue" | "tasks" | "projects" {

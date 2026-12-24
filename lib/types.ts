@@ -172,6 +172,12 @@ export interface SuggestedTask {
   est_minutes: number | null;
 }
 
+/**
+ * What a day is: "by" the day it is due, "before" a day it has to be done before, "for" the day of the thing being
+ * arranged, such as a showing or a shoot. A day set by hand is always "by".
+ */
+export type DayWord = "by" | "before" | "for";
+
 export interface Fact {
   id: string;
   event_id: string;
@@ -185,6 +191,10 @@ export interface Fact {
   changed_from: string | null;
   supersedes_id: string | null;
   follow_up_date: string | null;
+  /** getProject, getEvent, setVerdict and the shared page: the kind of follow_up_date. Null without a day. */
+  day_kind?: DayWord | null;
+  /** For "for" only: the time as the sentence writes it, "10 AM", when one stands directly behind the date. */
+  day_time?: string | null;
   follow_up_condition: string | null;
   evidence: Evidence[];
   suggested_task: SuggestedTask | null;
@@ -270,7 +280,13 @@ export interface Task {
   maybe_dropped?: string | null;
   /** The day the user promised the client, or needs it by, as YYYY-MM-DD. It is the due day while there is no ETA. */
   promised?: string | null;
-  /** VA lists and getTask: what the User wrote on it that no VA has seen yet. Null when there is nothing new. Never sent to the User. */
+  /** The kind of the day in `promised`. Null without a day. */
+  day_kind?: DayWord | null;
+  /** For "for" only: the time as the sentence writes it, "10 AM". */
+  day_time?: string | null;
+  /** The day in `promised` differs from the first day this had. Only then is it "Now promised for". */
+  day_moved?: boolean;
+  /** VA lists and getTask: what the User wrote on it that still waits for a VA. Null when nothing does. Never sent to the User. */
   new_message?: NewMessage | null;
   /** getTask only: what changed for the client since this was opened and before it was delivered, newest first, five at most. */
   changed_since?: ChangedSince[];
@@ -291,7 +307,7 @@ export interface ChangedSince {
   by_user: boolean;
 }
 
-/** Messages by a User that are new for the VA, until a VA opens the ticket (sawMessages) or writes on it. */
+/** Messages by a User that wait until a VA replies, changes the ETA or the day, delivers, or says that no reply is needed (noReplyNeeded). */
 export interface NewMessage {
   /** When the first of them was written. */
   since: string;
@@ -311,7 +327,7 @@ export interface TaskMessage {
   channel: "in_app" | "text" | "email" | "call";
   body: string;
   created_at: string;
-  /** getTask for the VA only: no VA has seen this message of the User yet. */
+  /** getTask for the VA only: this message of the User still waits for a VA. Opening the ticket does not change it. */
   is_new?: boolean;
 }
 
@@ -510,12 +526,14 @@ export interface ProjectListItem extends Project {
   verify_due?: string | null;
   /** Requests where the VA is waiting on the user. */
   needs_answer?: number;
+  /** The first line of what the VA asked, on the request that has waited longest, or null. */
+  question?: { task_id: string; text: string; at: string } | null;
   /** Suggested follow-ups the user has not sent or dismissed. */
   suggested?: number;
   /** Requests the VA is working on, not waiting on the user. */
   in_progress?: number;
   /** Requests the assistant has, for the list across clients on the home screen. */
-  with_assistant?: { id: string; title: string; eta: string | null; status: string; sent_at: string | null; /** The promised day, YYYY-MM-DD, which stands in for a missing eta. */ promised?: string | null; /** Something the user asked the assistant for, and not a promise to a client. */ is_request?: boolean; /** The line of its text that says what changed, or nothing. */ description?: string; /** The title of a later conversation after which this may no longer be needed. */ maybe_dropped?: string | null; /** How many changes "Changed since ..." lists for it. */ changed_count?: number }[];
+  with_assistant?: { id: string; title: string; eta: string | null; status: string; sent_at: string | null; /** The promised day, YYYY-MM-DD, which stands in for a missing eta. */ promised?: string | null; /** The kind of that day, and its time, as on a Task. */ day_kind?: DayWord | null; day_time?: string | null; day_moved?: boolean; /** Something the user asked the assistant for, and not a promise to a client. */ is_request?: boolean; /** The line of its text that says what changed, or nothing. */ description?: string; /** The title of a later conversation after which this may no longer be needed. */ maybe_dropped?: string | null; /** How many changes "Changed since ..." lists for it. */ changed_count?: number }[];
   /** Uploads that could not be read. */
   failed_events?: number;
   to_confirm?: number;
@@ -577,7 +595,7 @@ export interface WorkItem {
   /** The date behind the reason, in words, in the user's time zone. */
   when: string | null;
   open: WorkTarget;
-  /** Tickets only: what the User wrote on it that no VA has seen yet. The rows of the group messages always have it. */
+  /** Tickets only: what the User wrote on it that still waits for a VA. The rows of the group messages always have it. */
   new_message?: NewMessage | null;
   /** Tickets only: how many changes "Changed since ..." lists for it. */
   changed_count?: number;

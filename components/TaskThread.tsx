@@ -233,7 +233,9 @@ function Thread({ unsentKey, taskId, messages, viewer, otherName, disabled, canA
     setBody("");
     setError(null);
     if (flow) window.requestAnimationFrame(() => composerRef.current?.scrollIntoView({ block: "nearest" }));
-    const args = { task_id: taskId, body: text, ask, ...(log ? { as_agent: true, channel } : {}) };
+    // The newest message on the screen. One that came since is not answered by this.
+    const seen = messages[messages.length - 1]?.id ?? null;
+    const args = { task_id: taskId, body: text, ask, ...(viewer === "va" ? { seen } : {}), ...(log ? { as_agent: true, channel } : {}) };
     const call = () => rpc<TaskMessage | null>("sendTaskMessage", args);
     try {
       const row = await call();

@@ -59,6 +59,10 @@ function showGap(area: HTMLTextAreaElement, end: number) {
   const bottom = copy.scrollHeight;
   copy.remove();
   area.scrollTop = bottom - area.clientHeight / 2;
+  // The box can be taller than what is left of the screen between the header and the bar with Deliver.
+  const line = area.getBoundingClientRect().top + bottom - area.scrollTop;
+  if (line > 120 && line < window.innerHeight - 120) return;
+  window.scrollBy({ top: line - window.innerHeight / 2, behavior: window.matchMedia("(prefers-reduced-motion: reduce)").matches ? "auto" : "smooth" });
 }
 
 /** The name of the file: the first line of the draft when that is a title, else what the ticket asks for. */

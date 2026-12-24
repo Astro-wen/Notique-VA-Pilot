@@ -20,7 +20,7 @@ import { Qc } from "./Qc";
 import { Checkin } from "./Checkin";
 import { AgentPreview } from "./AgentPreview";
 import { Today } from "./Today";
-import { afterSwitch } from "./words";
+import { afterSwitch, tabTitle } from "./words";
 
 export type VaView = "today" | "queue" | "event" | "projects" | "project" | "tasks" | "checkin" | "sources" | "qc" | "how" | "preview";
 
@@ -30,6 +30,8 @@ export interface VaNav {
   refreshCounts: () => void;
   /** Something of another User was opened: the console goes on with that User. */
   serve: (userId: string) => void;
+  /** Messages of all the VA's Users that wait for an answer. */
+  waiting: number;
 }
 
 // In the order of the VA's day: the list, then the three kinds of work, then the places to look things up.
@@ -75,6 +77,31 @@ export function Console() {
   }, [agents, params, agentId]);
 
   const agent = agents.find((a) => a.id === agentId) ?? null;
+
+  // It counts everyone's messages, so it is no part of the counts of one User.
+  const [waiting, setWaiting] = useState(0);
+  const refreshWaiting = useCallback(() => {
+    rpc<{ waiting: number }>("vaMessages")
+      .then((r) => setWaiting(r.waiting))
+      .catch(() => {});
+  }, []);
+  // Every 30 seconds, as Today does, and with each page. Also behind another tab: that is where the title is read.
+  useEffect(() => {
+    refreshWaiting();
+    const again = () => document.visibilityState === "visible" && refreshWaiting();
+    const id = window.setInterval(refreshWaiting, 30000);
+    document.addEventListener("visibilitychange", again);
+    return () => {
+      window.clearInterval(id);
+      document.removeEventListener("visibilitychange", again);
+    };
+  }, [refreshWaiting, view]);
+  useEffect(() => {
+    document.title = tabTitle(waiting);
+    return () => {
+      document.title = tabTitle(0);
+    };
+  }, [waiting, params]);
 
   const refreshCounts = useCallback(() => {
     if (!agentId) return;
@@ -141,7 +168,11 @@ export function Console() {
     if (id !== agentId && agents.some((a) => a.id === id)) serve(id);
   }
 
-  const nav: VaNav | null = agent ? { agent, go, refreshCounts, serve: serveOwner } : null;
+  const refreshAll = useCallback(() => {
+    refreshCounts();
+    refreshWaiting();
+  }, [refreshCounts, refreshWaiting]);
+  const nav: VaNav | null = agent ? { agent, go, refreshCounts: refreshAll, serve: serveOwner, waiting } : null;
   /** Opens the full list of one User, from a long group on Today. */
   function openList(to: "tasks" | "queue" | "sources", userId: string) {
     if (userId !== agentId) serve(userId);
@@ -196,8 +227,8 @@ export function Console() {
           <nav aria-label="Sections" className="sticky top-14 hidden h-[calc(100vh-3.5rem)] w-60 shrink-0 flex-col gap-1 border-r border-line bg-white p-3 md:flex">
             {NAV.map((n) => {
               const active = from ? n.key === from : n.key === view || n.also?.includes(view);
-              // Today counts everyone's work and these count one User's, so they are never side by side.
-              const count = view === "today" ? undefined : n.key === "queue" ? counts?.queue : n.key === "tasks" ? counts?.tasks : n.key === "checkin" ? counts?.checkin : n.key === "sources" ? counts?.mail : undefined;
+              // Today counts what everyone wrote. The others count one User's work, so on Today they are left out.
+              const count = n.key === "today" ? waiting : view === "today" ? undefined : n.key === "queue" ? counts?.queue : n.key === "tasks" ? counts?.tasks : n.key === "checkin" ? counts?.checkin : n.key === "sources" ? counts?.mail : undefined;
               return (
                 <button key={n.key} data-tour={`nav-${n.key}`} onClick={() => go(n.key)} aria-current={active ? "page" : undefined} className={cx("flex h-9 shrink-0 items-center gap-2.5 rounded-md px-2.5 text-sm", n.apart && "mt-4", active ? "bg-accent-soft font-semibold text-[#2f55cc]" : "text-ink-2 hover:bg-page")}>
                   {n.icon}
