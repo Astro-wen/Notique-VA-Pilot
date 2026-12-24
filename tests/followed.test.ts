@@ -498,7 +498,7 @@ test("CS: every list says how many changes a request has, the same as the reques
   assert.deepEqual([change.checked, change.by_user], [false, true]);
 });
 
-test("I1: a message of the User is new in every list of the VA until the ticket is opened, and the User never sees that", async () => {
+test("M1: a message of the User waits in every list of the VA until it is answered, and the User never sees that", async () => {
   await add(user, "First meeting", "text_upload", [COMPS, CLEANERS]);
   const [comps, cleaners] = tables.tasks;
   const words = "I need this today by 3 please.";
@@ -510,21 +510,61 @@ test("I1: a message of the User is new in every list of the VA until the ticket 
   const { id } = await user("sendTaskMessage", { task_id: comps.id, body: words });
   assert.deepEqual(await lists(), Array(2).fill([words, null]));
   const open = async () => (await va("getTask", { task_id: comps.id })).messages.filter((m: Row) => m.is_new).map((m: Row) => m.body);
-  // Reading the ticket alone changes nothing. The screen says when it was shown.
-  assert.deepEqual([await open(), await open()], [[words], [words]]);
+  // Opening the ticket clears nothing, however often.
+  assert.deepEqual([await open(), await open(), await lists()], [[words], [words], Array(2).fill([words, null])]);
   const hers = await user("getTask", { task_id: comps.id });
   assert.ok(!("new_message" in hers.task) && hers.messages.every((m: Row) => !("is_new" in m)));
   assert.ok((await user("getProject", { project_id: PROJECT })).tasks.every((t: Row) => !("new_message" in t)));
-  await assert.rejects(user("sawMessages", { task_id: comps.id, message_id: id }), { status: 403 });
-  // A second message arrives while the first is on the screen.
-  await user("sendTaskMessage", { task_id: comps.id, body: "Or 4 at the latest." });
-  await va("sawMessages", { task_id: comps.id, message_id: id });
-  assert.deepEqual(await open(), ["Or 4 at the latest."]);
-  // Writing on it counts as well, and seen twice is written once.
-  await va("sendTaskMessage", { task_id: comps.id, body: "You will have it by 3." });
+  await assert.rejects(user("noReplyNeeded", { task_id: comps.id, message_id: id }), { status: 403 });
+  // B13: a second message arrives before the VA has it on the screen.
+  const second = await user("sendTaskMessage", { task_id: comps.id, body: "Skip Ballard. Send by noon." });
+  await va("sendTaskMessage", { task_id: comps.id, body: "Starting on this now.", seen: id });
+  assert.deepEqual(await open(), ["Skip Ballard. Send by noon."]);
+  await va("noReplyNeeded", { task_id: comps.id, message_id: id });
+  assert.deepEqual(await open(), ["Skip Ballard. Send by noon."]);
+  await va("noReplyNeeded", { task_id: comps.id, message_id: second.id });
   assert.deepEqual([await open(), await lists()], [[], Array(2).fill([null, null])]);
-  await va("sawMessages", { task_id: comps.id, message_id: id });
-  assert.equal(tables.audit_log.filter((a) => a.action === "task.seen").length, 1);
+});
+
+test("M1: a new ETA, a new day and a delivery answer what was on the screen, and the same ETA answers nothing", async () => {
+  await add(user, "First meeting", "text_upload", [COMPS]);
+  const [comps] = tables.tasks;
+  const open = async () => (await va("getTask", { task_id: comps.id })).messages.filter((m: Row) => m.is_new).length;
+  const ask = async () => (await user("sendTaskMessage", { task_id: comps.id, body: "I need this today by 3 please." })).id;
+  const eta = "2026-12-24T22:00:00.000Z";
+  let seen = await ask();
+  await va("setTaskEta", { task_id: comps.id, eta, seen });
+  assert.equal(await open(), 0);
+  seen = await ask();
+  await va("setTaskEta", { task_id: comps.id, eta, seen });
+  assert.equal(await open(), 1);
+  await va("updateTask", { task_id: comps.id, needed_by: "2026-12-26", seen });
+  assert.equal(await open(), 0);
+  seen = await ask();
+  await ask();
+  tables.files.push({ id: randomUUID(), task_id: comps.id, kind: "deliverable", status: "draft", created_at: eta });
+  await va("deliverTask", { task_id: comps.id, seen });
+  // One came in a moment before the delivery.
+  assert.equal(await open(), 1);
+  await va("sendTaskMessage", { task_id: comps.id, body: "Noted.", seen: "not an id" });
+  assert.equal(await open(), 1);
+  await va("sendTaskMessage", { task_id: comps.id, body: "You have it." });
+  assert.equal(await open(), 0);
+});
+
+test("D8: home carries the assistant's question and its request until she answers", async () => {
+  await add(user, "First meeting", "text_upload", [COMPS, CLEANERS]);
+  const [comps, cleaners] = tables.tasks;
+  const question = async () => (await user("listProjects", {}) as unknown as Row[])[0].question;
+  for (const t of [comps, cleaners]) await va("setTaskEta", { task_id: t.id, eta: "2026-12-24T22:00:00.000Z" });
+  assert.equal(await question(), null);
+  await va("sendTaskMessage", { task_id: cleaners.id, body: "Diane, should I book a $225 tank sweep or a $450 soil sample?\nThe sweep is on Monday.", ask: true });
+  await va("sendTaskMessage", { task_id: comps.id, body: "How many sales do you want?", ask: true });
+  await va("sendTaskMessage", { task_id: cleaners.id, body: "No rush." });
+  const { task_id, text } = await question();
+  assert.deepEqual([task_id, text], [cleaners.id, "Should I book a $225 tank sweep or a $450 soil sample?…"]);
+  await user("sendTaskMessage", { task_id: cleaners.id, body: "The sweep." });
+  assert.deepEqual([(await question()).task_id, (await question()).text], [comps.id, "How many sales do you want?"]);
 });
 
 test("rule 5: the queue goes by the day of the ticket, not by the one its note arrived with", async () => {

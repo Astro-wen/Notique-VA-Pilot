@@ -1,6 +1,7 @@
-/* A price that changed after a request was written. The request keeps its words, so a screen marks the older amount
-   in them and says the new one behind it. Nothing stored changes. */
+/* A price or a day that changed after a request was written. The request keeps its words, so a screen marks the older
+   one in them and says the new one behind it. Nothing stored changes. */
 import type { ChangedSince } from "@/lib/types";
+import { saidDays } from "./figures";
 
 /** $615,000   $1.2 million   $615K */
 const AMOUNT = /\$\s?(?:\d{1,3}(?:,\d{3})+|\d+)(?:\.\d+)?(?:\s?(?:million|thousand)\b|\s?[kKmM]\b)?/g;
@@ -14,9 +15,31 @@ function worth(amount: string): number {
 /** The amounts a text names, each once, by what they are worth. */
 const amounts = (text: string) => new Map([...text.matchAll(AMOUNT)].map((m) => [worth(m[0]), m[0]]));
 
+/** Where the clause around a place in a text starts and ends. "The payoff is $392,000 and the list price is $615,000" has two. */
+const CLAUSE = /[;:()\n]|,(?!\d{3})|[.!?](?!\d)|\b(?:and|but|while|with|plus|less|minus|after|before|from)\b/gi;
+function clauseAt(text: string, start: number, end: number): string {
+  const cuts = [...text.matchAll(CLAUSE)].map((m) => ({ from: m.index, to: m.index + m[0].length }));
+  return text.slice(Math.max(0, ...cuts.filter((c) => c.to <= start).map((c) => c.to)), Math.min(text.length, ...cuts.filter((c) => c.from >= end).map((c) => c.from)));
+}
+
+/** Kinds of figures that stand beside each other in one request: how a clause says its kind, and how a change does. */
+const KINDS: [clause: RegExp, change: RegExp][] = [
+  [/\b(?:sold|closed)\b/i, /\b(?:sold|closed)\b/i],
+  [/\bcredits?\b/i, /\bcredits?\b/i],
+  [/\bpay(?:ing)?[- ]?offs?\b|\bow(?:ed?|es|ing)\b/i, /\bpay(?:ing)?[- ]?offs?\b|\bow(?:ed?|es|ing)\b|\bloans?\b|\bmortgages?\b|\bbalance\b/i],
+  [/\bbudget\b/i, /\bbudget\b|\bceiling\b|\bup to\b|\bat most\b|\b(?:pay|spend|afford)\b/i],
+  [/\bearnest\b|\bdeposit\b/i, /\bearnest\b|\bdeposit\b/i],
+  [/\boffer(?:s|ed)?\b/i, /\boffer(?:s|ed)?\b/i],
+  [/\bdown[- ]payment\b|\bdown\b(?!\s+to\b)/i, /\bdown[- ]payment\b|\bdown\b(?!\s+to\b)/i],
+  [/\brate\b/i, /\brate\b/i],
+  [/\bdues\b|\bhoa\b/i, /\bdues\b|\bhoa\b/i],
+];
+/** The clause tells what was: "Before it was $615,000." */
+const PAST = /\b(?:was|were|used to|previous(?:ly)?|original(?:ly)?|former(?:ly)?)\b/i;
+
 /** The older amounts that certainly have a new one: the two sentences of a change differ in that one amount, and no other change names it. */
-function replaced(changes: ChangedSince[]): Map<number, string> {
-  const found = new Map<number, string>();
+function replaced(changes: ChangedSince[]): Map<number, { now: string; said: string }> {
+  const found = new Map<number, { now: string; said: string }>();
   for (const change of changes) {
     if (!change.before) continue;
     const before = amounts(change.before);
@@ -25,39 +48,93 @@ function replaced(changes: ChangedSince[]): Map<number, string> {
     const come = [...now].filter(([a]) => !before.has(a));
     if (gone.length !== 1 || come.length !== 1) continue;
     if (changes.some((c) => c !== change && amounts(`${c.before ?? ""} ${c.statement}`).has(gone[0]))) continue;
-    found.set(gone[0], come[0][1]);
+    found.set(gone[0], { now: come[0][1], said: `${change.before} ${change.statement}` });
   }
   return found;
 }
 
+interface Mark {
+  start: number;
+  end: number;
+  now: string;
+}
+
+/** Each older amount that stands once in the text, in a clause that speaks of no other kind of figure than the change does. */
+function amountMarks(text: string, changes: ChangedSince[]): Mark[] {
+  const news = replaced(changes);
+  if (!news.size) return [];
+  const all = [...text.matchAll(AMOUNT)].map((m) => ({ start: m.index, end: m.index + m[0].length, is: worth(m[0]) }));
+  return all.flatMap(({ start, end, is }) => {
+    const change = news.get(is);
+    if (!change || all.filter((a) => a.is === is).length > 1) return [];
+    // "From $615,000 to $599,000" is right as it stands.
+    if (amounts(sentenceAt(text, start)).has(worth(change.now))) return [];
+    const clause = clauseAt(text, start, end);
+    if (PAST.test(clause) || KINDS.some(([here, there]) => here.test(clause) && !there.test(change.said))) return [];
+    return [{ start, end, now: change.now }];
+  });
+}
+
+const sentenceAt = (text: string, at: number) => {
+  let from = 0;
+  for (const s of text.split(/(?<=[.!?]\s|\n)/)) {
+    if (at < from + s.length) return s;
+    from += s.length;
+  }
+  return "";
+};
+
+/** What a note said before the User corrected it, and what it says now. */
+export interface Correction {
+  before: string | null | undefined;
+  statement: string;
+}
+
+/**
+ * Each day, with its time, that the User moved: the two sentences of a correction name one date each, and the older
+ * one stands once in the text. A sentence that already says the new day is left as it is.
+ */
+function dayMarks(text: string, corrections: Correction[], today: string): Mark[] {
+  const moves = new Map<string, { day: string; time: string; to: string; now: string } | null>();
+  for (const c of corrections) {
+    const [was, is] = [saidDays(c.before ?? "", today), saidDays(c.statement, today)];
+    if (was?.length !== 1 || is?.length !== 1 || (was[0].day === is[0].day && (!was[0].time || was[0].time === is[0].time))) continue;
+    const move = { day: was[0].day, time: was[0].time, to: `${is[0].day} ${is[0].time}`, now: c.statement.slice(is[0].start, is[0].end) };
+    const other = moves.get(move.day);
+    // Two corrections that leave the same day for two others tell nothing for certain.
+    moves.set(move.day, other === null || (other && other.to !== move.to) ? null : move);
+  }
+  const days = moves.size ? saidDays(text, today) ?? [] : [];
+  return [...moves.values()].flatMap((move) => {
+    if (!move) return [];
+    // "From December 29 to December 30" is right as it stands.
+    const here = days.filter((d) => d.day === move.day && !days.some((x) => (x.day === move.day ? `${x.day} ${x.time}` === move.to : move.to.startsWith(x.day)) && sentenceAt(text, x.start) === sentenceAt(text, d.start)));
+    const [d] = here;
+    // Another time on that day may be another thing.
+    if (here.length !== 1 || (d.time && d.time !== move.time) || (!d.time && move.to.startsWith(move.day))) return [];
+    return [{ start: d.start, end: d.end, now: move.now }];
+  });
+}
+
 export interface AmountPart {
   text: string;
-  /** Set on an older amount: what stands in its place now. */
+  /** Set on an older amount or day: what stands in its place now. */
   now?: string;
 }
 
 /**
- * A text in parts, with each amount marked that one of the listed changes has replaced. A sentence that already says
- * the new amount is left as it is: "from $615,000 to $599,000" is right.
+ * A text in parts, with each amount marked that one of the listed changes has replaced, and each day the User moved.
+ * `corrected` are her corrections that are not among the changes: the note of the request itself.
  */
-export function amountParts(text: string, changes: ChangedSince[] | null | undefined): AmountPart[] {
-  const news = replaced(changes ?? []);
+export function amountParts(text: string, changes: ChangedSince[] | null | undefined, corrected: Correction[] = [], today = new Date().toLocaleDateString("en-CA")): AmountPart[] {
+  const marks = [...amountMarks(text, changes ?? []), ...dayMarks(text, [...(changes ?? []).filter((c) => c.by_user), ...corrected], today)].sort((a, b) => a.start - b.start);
   const parts: AmountPart[] = [];
-  let plain = "";
-  for (const sentence of news.size ? text.split(/(?<=[.!?]\s|\n)/) : [text]) {
-    const said = amounts(sentence);
-    let at = 0;
-    for (const m of news.size ? sentence.matchAll(AMOUNT) : []) {
-      const now = news.get(worth(m[0]));
-      if (!now || said.has(worth(now))) continue;
-      plain += sentence.slice(at, m.index);
-      if (plain) parts.push({ text: plain });
-      plain = "";
-      parts.push({ text: m[0], now });
-      at = m.index + m[0].length;
-    }
-    plain += sentence.slice(at);
+  let at = 0;
+  for (const m of marks) {
+    if (m.start > at) parts.push({ text: text.slice(at, m.start) });
+    parts.push({ text: text.slice(m.start, m.end), now: m.now });
+    at = m.end;
   }
-  if (plain) parts.push({ text: plain });
+  if (at < text.length) parts.push({ text: text.slice(at) });
   return parts;
 }

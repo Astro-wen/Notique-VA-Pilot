@@ -1,6 +1,6 @@
 import test from "node:test";
 import assert from "node:assert/strict";
-import { dayAfterCorrection, deadlineMoved, keepWords, missingInFix, namesDay, openFix, pickFix, rewordedSince, saysAgain, typeFix, type Fix } from "@/lib/client/figures";
+import { dayAfterCorrection, dayToSave, deadlineMoved, keepWords, missingInFix, namesDay, openFix, pickFix, resumeFix, rewordedSince, saysAgain, typeFix, type Fix } from "@/lib/client/figures";
 
 /* What the reviewers typed into the Fix box, each with its safe result. The box never writes a date nobody typed or
    tapped, and it never takes a day it is not sure of: undefined leaves Due alone, null asks her. */
@@ -97,9 +97,9 @@ test("no later than names the due day, and a date that only stays behind is not 
 test("DATES-7 B: the date behind by, before, until or due counts before any other", () => {
   const tour = comps("by December 25, for the tour on December 28.");
   for (const [before, due, after, want] of [
-    // A4
+    // A4. DATES-8 C asks about the second: December 25 is still named beside the new deadline.
     [tour, FRI, comps("by December 30, not December 25."), "2026-12-30"],
-    [comps("by December 25, before the closing on January 15."), FRI, comps("by December 30, after the inspection on December 25."), "2026-12-30"],
+    [comps("by December 25, before the closing on January 15."), FRI, comps("by December 30, after the inspection on December 25."), null],
     [tour, FRI, comps("by December 28, not December 25."), "2026-12-28"],
     ["Diane will set up the showing on December 26, instead of December 25.", "2026-12-26", "Diane will set up the showing on December 27, instead of December 26.", "2026-12-27"],
     // She changed another date.
@@ -165,7 +165,9 @@ test("Q3: a day that was only denied can become the due day again", () => {
 
 test("K4: a day behind not, after, instead of, from or than is never taken", () => {
   for (const when of ["after Monday, December 28.", "after December 28.", "not December 30.", "not by December 30.", "instead of December 30.", "a week from December 30.", "later than December 30.", "after the December 28 tour."]) assert.equal(day(comps(when)), null, when);
-  assert.equal(day(comps("by December 30 instead of January 4.")), "2026-12-30");
+  // DATES-8 C: January 4 is new in the sentence as well, so she is asked.
+  assert.equal(day(comps("by December 30 instead of January 4.")), null);
+  assert.equal(day(comps("by December 30 instead of December 25.")), "2026-12-30");
 });
 
 test("D3: a date without a year that has just passed asks her", () => {
@@ -265,7 +267,9 @@ test("the day the words moved to follows a pick as well", () => {
 
 test("K5: after a pick, the sentence and the day as they are then count", () => {
   const BROCHURE = "Diane will finish the brochure by Monday, December 28.";
-  const typed = box(BROCHURE, "2026-12-28", { pick: "2026-12-30" }, "Diane will finish the brochure by Tuesday, December 29, for the open house on Sunday, January 10.");
+  // DATES-8 C: with a second new date beside it she is asked.
+  assert.equal(box(BROCHURE, "2026-12-28", { pick: "2026-12-30" }, "Diane will finish the brochure by Tuesday, December 29, for the open house on Sunday, January 10.").asked, true);
+  const typed = box(BROCHURE, "2026-12-28", { pick: "2026-12-30" }, "Diane will finish the brochure by Tuesday, December 29.");
   assert.deepEqual([typed.day, typed.asked, typed.base.day], ["2026-12-29", false, "2026-12-30"]);
   assert.deepEqual(seen(box(BROCHURE, "2026-12-28", { pick: "2026-12-30" }, "Diane will finish the brochure by Monday, January 4.")), ["Diane will finish the brochure by Monday, January 4.", "2027-01-04", null]);
 });
@@ -319,4 +323,44 @@ test("P4: Changed from is left out when she says that value again", () => {
   // Nobody corrected it.
   assert.equal(saysAgain({ statement: "From $519,000 to $515,000.", changed_from: "$519,000" }), false);
   assert.equal(note("List at $515,000.", ""), false);
+});
+
+test("DATES-8 C, B2: another date she writes beside the due day never takes its place", () => {
+  const TOUR_9 = "Morgan will tour homes with Marcus on Saturday, January 9 at 10 AM.";
+  for (const [before, due, after] of [
+    [TOUR_9, "2027-01-09", `${TOUR_9} He is away until January 8.`],
+    [TOUR_9, "2027-01-09", "Morgan will tour homes with Marcus on Sunday, January 10, if he is pre-approved by January 6."],
+    [B, FRI, comps("on Monday, December 28. Connie is away until January 3.")],
+    [B, FRI, comps("on Friday, December 25, for the listing due January 4.")],
+    [comps("on Friday, December 25."), FRI, comps("on Friday, December 25, for the listing due January 4.")],
+  ] as const) assert.equal(day(after, before, due), null, after);
+  assert.equal(day(`${TOUR_9} He is away until next week.`, TOUR_9, "2027-01-09"), undefined);
+});
+
+test("D2: a showing moved in her words takes the day at once and can be saved", () => {
+  const showing = (when: string) => `Dolores will set up a showing of 905 Glenmoor Ct for Walter on ${when}.`;
+  const fix = box(showing("Tuesday, December 29 at 10:30 AM"), "2026-12-29", showing("Wednesday, December 30 at 1 PM"));
+  assert.deepEqual(seen(fix), [showing("Wednesday, December 30 at 1 PM"), "2026-12-30", null]);
+  assert.equal(dayToSave(fix), "2026-12-30");
+  const asked = box(showing("Tuesday, December 29 at 10:30 AM"), "2026-12-29", showing("Wednesday at 1 PM"));
+  assert.equal(missingInFix(asked, true), "Set the day.");
+});
+
+test("DATES-8 C, B3: a kept box does not bring back a day that has moved since", () => {
+  const FIVE = "Diane will send five comps by Friday, December 25.";
+  const again = (fix: Fix, now: string | null, text = B) => resumeFix(fix, text, now, true, ...NOW);
+  const words = box(B, FRI, FIVE);
+  assert.equal(dayToSave(words), undefined);
+  const later = again(words, "2026-12-30");
+  assert.deepEqual([...seen(later), later.base.day, dayToSave(later)], [FIVE, "2026-12-30", null, "2026-12-30", undefined]);
+  assert.equal(dayToSave(again(words, null)), undefined);
+  assert.equal(again(words, FRI), words);
+  // A day she picked in the box herself is hers. So is the day she took away.
+  assert.equal(dayToSave(again(box(B, FRI, { pick: "2027-01-08" }), "2026-12-30")), "2027-01-08");
+  assert.equal(dayToSave(again(box(B, FRI, { pick: "" }), "2026-12-30")), null);
+  // Her words named another day than the note has now, so she is asked.
+  assert.equal(again(box(B, FRI, comps("by January 4.")), "2026-12-30").asked, true);
+  // Saved, and the page has the new words and day already.
+  const moved = box(B, FRI, comps("by January 4."));
+  assert.equal(dayToSave(again(moved, "2027-01-04", comps("by January 4."))), undefined);
 });
