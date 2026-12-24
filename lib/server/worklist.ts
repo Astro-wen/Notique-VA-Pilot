@@ -1,7 +1,10 @@
 import type { Profile, WorkGroup, WorkGroupKey, WorkItem, WorkTone, Worklist } from "@/lib/types";
 import type { KitHandler, ServerKit } from "./kit";
+import { checkinItems, checkinRows } from "./checkin";
 import { clockTime, localParts, zonedInstant } from "./mail/dates";
+import { logDetail } from "./log";
 import { db } from "./supabase";
+import { spanWords } from "@/lib/client/format";
 
 // The VA's daily worklist: one list across every user the VA serves, read from what is already stored.
 // The rules are the pure functions in the first half of this file. The handler at the end only fetches rows.
@@ -98,6 +101,8 @@ export interface WorklistInput {
   /** False when the recent activity could not be read in full. Then no client is called quiet. */
   activityComplete: boolean;
   senders: SenderIn[];
+  /** What there is to raise with each user, and when the last check-in was. */
+  checkins?: { user_id: string; count: number; last_at: string | null }[];
 }
 
 /* ------------------------------------------------------------------ */
@@ -127,6 +132,11 @@ export function dayText(day: number, today: number): string {
   return (Math.abs(day - today) > 180 ? dayFormatYear : dayFormat).format(new Date(day * DAY_MS));
 }
 
+/** The same inside a sentence: "today", "yesterday", "Mon, Dec 21". */
+function dayWords(day: number, today: number): string {
+  return day === today ? "today" : day === today - 1 ? "yesterday" : dayText(day, today);
+}
+
 /** "PST" */
 function zoneName(at: Date, tz: string): string {
   let format: Intl.DateTimeFormat;
@@ -143,13 +153,20 @@ function timeText(at: Date, tz: string): string {
   return `${clockTime(at, tz)} ${zoneName(at, tz)}`.trim();
 }
 
-/** "40 minutes", "3 hours", "2 days": a length of time in the largest unit that fits. */
-export function spanText(ms: number): string {
-  const minutes = Math.max(1, Math.floor(ms / 60000));
-  const count = (n: number, unit: string) => `${n} ${unit}${n === 1 ? "" : "s"}`;
-  if (minutes < 60) return count(minutes, "minute");
-  if (minutes < 60 * 24) return count(Math.floor(minutes / 60), "hour");
-  return count(Math.floor(minutes / (60 * 24)), "day");
+/** How many calendar days late something is where the user is. 0 for the first 24 hours, which are told in hours. */
+export function daysLate(at: Date, now: Date, tz: string): number {
+  return now.getTime() - at.getTime() < DAY_MS ? 0 : Math.max(1, localDay(now, tz) - localDay(at, tz));
+}
+
+export interface PromiseNote {
+  section: string;
+  verdict: string;
+  follow_up_date: string | null;
+}
+
+/** The day the user promised the client, for a ticket opened from this note. A note the VA declined promises nothing. */
+export function promisedDay(note: PromiseNote | null | undefined): string | null {
+  return note && note.section === "next_steps" && note.verdict !== "declined" ? note.follow_up_date : null;
 }
 
 /** Why now, for work due at an exact time. Days are the user's calendar days. */
@@ -158,7 +175,7 @@ export function dueText(at: Date, now: Date, tz: string): { reason: string; tone
   const day = localDay(at, tz);
   const time = timeText(at, tz);
   const full = `${dayText(day, today)}, ${time}`;
-  if (at.getTime() <= now.getTime()) return { reason: `Overdue by ${spanText(now.getTime() - at.getTime())}`, tone: "late", when: day === today ? `Today, ${time}` : full };
+  if (at.getTime() <= now.getTime()) return { reason: `Overdue by ${spanWords(at.getTime(), now.getTime(), tz)}`, tone: "late", when: day === today ? `Today, ${time}` : full };
   if (day === today) return { reason: "Due today", tone: "today", when: time };
   if (day === today + 1) return { reason: "Due tomorrow", tone: "plain", when: full };
   return { reason: `Due in ${day - today} days`, tone: "plain", when: full };
@@ -204,10 +221,12 @@ export function datesInText(text: string, said: { year: number; month: number; d
 /* The rules                                                           */
 /* ------------------------------------------------------------------ */
 
-/** A row with where it goes: its group, then the order inside the group (lower rank first, then earlier time). */
+/** A row with where it goes: its group, then the order inside the group (lower rank first, then more days late, then earlier time). */
 export interface Placed {
   group: WorkGroupKey;
   rank: number;
+  /** Days late, for tickets that are. The most come first. */
+  late?: number;
   at: number;
   reason: string;
   tone: WorkTone;
@@ -216,10 +235,10 @@ export interface Placed {
 
 /**
  * Where an open ticket goes. A ticket is open while it is received, in progress or waiting on the user.
- * Overdue: its ETA has passed. Due today: its ETA falls on the user's today.
- * No ETA: it still needs one, so it is listed however new it is. When it was opened from a promise to the client,
- * the promised day stands in for the ETA: after that day the ticket is overdue by whole days, on it it is due today.
- * Waiting on the user: listed only once its ETA is today or past, after the tickets the VA can work on.
+ * Overdue: its ETA has passed. The one that is the most days late comes first. Due today: its ETA falls on the user's today.
+ * No ETA: when it was opened from a promise to the client, the promised day stands in for the ETA in every rule here,
+ * and after that day the ticket is overdue by whole days. With neither it still needs an ETA, so it is listed however new it is.
+ * Waiting on the user: listed only once its due day is today or past, after the tickets the VA can work on.
  * An ETA after today and within SOON_DAYS is coming up. A later one is not on the list.
  * Wherever a waiting ticket is listed, the row says who it waits on.
  */
@@ -235,19 +254,23 @@ export function placeTicket(t: TicketIn, now: Date, tz: string, userFirst: strin
     const held = { reason: `${due.reason}, waiting on ${userFirst}`, tone: "waiting" as const, when: due.when };
     if (day > today) return day - today <= SOON_DAYS ? { group: "dates", rank: 0, at: eta.getTime(), ...(waiting ? held : due) } : null;
     if (waiting) return { group: "tickets", rank: 3, at: eta.getTime(), ...held };
-    return { group: "tickets", rank: due.tone === "late" ? 0 : 1, at: eta.getTime(), ...due };
+    return due.tone === "late" ? { group: "tickets", rank: 0, late: daysLate(eta, now, tz), at: eta.getTime(), ...due } : { group: "tickets", rank: 1, at: eta.getTime(), ...due };
   }
 
-  if (waiting) return null;
   const promised = dayOf(t.promised);
-  if (promised !== null && promised <= today) {
+  if (promised !== null) {
     // The promise runs to the end of that day, so it sorts after anything due earlier on the same day.
     const end = new Date((promised + 1) * DAY_MS);
     const at = zonedInstant(end.getUTCFullYear(), end.getUTCMonth() + 1, end.getUTCDate(), 0, 0, tz).getTime();
     const late = today - promised;
-    if (late === 0) return { group: "tickets", rank: 1, at, reason: "Due today", tone: "today", when: "Promised for today" };
-    return { group: "tickets", rank: 0, at, reason: `Overdue by ${late === 1 ? "1 day" : `${late} days`}`, tone: "late", when: `Promised for ${dayText(promised, today)}` };
+    if (-late > SOON_DAYS) return null;
+    const due: Pick<Placed, "reason" | "tone"> = late > 0 ? { reason: `Overdue by ${late === 1 ? "1 day" : `${late} days`}`, tone: "late" } : late === 0 ? { reason: "Due today", tone: "today" } : { reason: `Due ${dayReason(promised, today).reason.toLowerCase()}`, tone: "plain" };
+    const row = { at, ...due, ...(waiting ? { reason: `${due.reason}, waiting on ${userFirst}`, tone: "waiting" as const } : {}), when: late === 0 ? "Promised for today" : `Promised for ${dayText(promised, today)}` };
+    if (late < 0) return { group: "dates", rank: 0, ...row };
+    if (waiting) return { group: "tickets", rank: 3, ...row };
+    return late > 0 ? { group: "tickets", rank: 0, late, ...row } : { group: "tickets", rank: 1, ...row };
   }
+  if (waiting) return null;
   const opened = new Date(t.assigned_at ?? t.created_at);
   const openedDay = localDay(opened, tz);
   return {
@@ -256,7 +279,7 @@ export function placeTicket(t: TicketIn, now: Date, tz: string, userFirst: strin
     at: opened.getTime(),
     reason: "No ETA yet",
     tone: "plain",
-    when: promised !== null ? `Promised for ${dayText(promised, today)}` : `Opened ${openedDay === today ? "today" : dayText(openedDay, today)}`,
+    when: `Opened ${dayWords(openedDay, today)}`,
   };
 }
 
@@ -264,7 +287,8 @@ export function placeTicket(t: TicketIn, now: Date, tz: string, userFirst: strin
  * Where a conversation goes. It is to verify while it is ready or in review. Every one of those is listed,
  * by due time, overdue first.
  * One that could not be prepared comes after them. It opens the queue, where it can be tried again.
- * One that is still being prepared, or was escalated, is not the VA's move and is left out.
+ * An escalated one is not the VA's move, so it comes last and says who it waits on.
+ * One that is still being prepared is left out.
  */
 export function placeConversation(e: ConversationIn, now: Date, tz: string): Placed | null {
   if (TO_VERIFY.includes(e.status)) {
@@ -276,9 +300,25 @@ export function placeConversation(e: ConversationIn, now: Date, tz: string): Pla
     const today = localDay(now, tz);
     const added = new Date(e.created_at);
     const addedDay = localDay(added, tz);
-    return { group: "conversations", rank: 2, at: added.getTime(), reason: "Could not be prepared", tone: "plain", when: `Added ${addedDay === today ? "today" : dayText(addedDay, today)}` };
+    return { group: "conversations", rank: 2, at: added.getTime(), reason: "Could not be prepared", tone: "plain", when: `Added ${dayWords(addedDay, today)}` };
+  }
+  if (e.status === "escalated") {
+    const added = new Date(e.created_at);
+    return { group: "conversations", rank: 3, at: added.getTime(), reason: "Escalated, waiting on your Notique lead", tone: "waiting", when: `Added ${dayWords(localDay(added, tz), localDay(now, tz))}` };
   }
   return null;
+}
+
+/**
+ * The check-in with one user: listed until it is done on the user's today, as long as there is something to raise.
+ * The most to raise comes first.
+ */
+export function placeCheckin(count: number, last: Date | null, now: Date, tz: string): Placed | null {
+  if (count === 0) return null;
+  const today = localDay(now, tz);
+  const day = last ? localDay(last, tz) : null;
+  if (day === today) return null;
+  return { group: "checkins", rank: 0, at: -count, reason: `${count} ${count === 1 ? "thing" : "things"} to ask`, tone: "plain", when: day === null ? null : `Last check-in ${dayWords(day, today)}` };
 }
 
 /**
@@ -328,8 +368,15 @@ export function clientsInHand(input: Pick<WorklistInput, "tickets" | "conversati
   return busy;
 }
 
-function cut(key: WorkGroupKey, rows: { item: WorkItem; rank: number; at: number }[]): WorkGroup {
-  const sorted = [...rows].sort((a, b) => a.rank - b.rank || a.at - b.at || a.item.key.localeCompare(b.item.key));
+interface Ranked {
+  item: WorkItem;
+  rank: number;
+  late: number;
+  at: number;
+}
+
+function cut(key: WorkGroupKey, rows: Ranked[]): WorkGroup {
+  const sorted = [...rows].sort((a, b) => a.rank - b.rank || b.late - a.late || a.at - b.at || a.item.key.localeCompare(b.item.key));
   return { key, items: sorted.slice(0, GROUP_CAP).map((r) => r.item), total: sorted.length };
 }
 
@@ -338,19 +385,19 @@ export function buildWorklist(input: WorklistInput, now: Date): Worklist {
   const users = new Map(input.users.map((u) => [u.id, u]));
   const clients = new Map(input.clients.map((c) => [c.id, c]));
   const tzOf = (userId: string) => users.get(userId)?.timezone ?? "America/Los_Angeles";
-  const rows: Record<WorkGroupKey, { item: WorkItem; rank: number; at: number }[]> = { tickets: [], conversations: [], dates: [], quiet: [], senders: [] };
+  const rows: Record<WorkGroupKey, Ranked[]> = { tickets: [], conversations: [], checkins: [], dates: [], quiet: [], senders: [] };
   const whose = (userId: string, projectId: string | null) => ({
     user_id: userId,
     user_name: users.get(userId)?.name ?? "",
     project_id: projectId,
     client: (projectId && clients.get(projectId)?.client_name) || null,
   });
-  const add = (placed: Placed, item: Omit<WorkItem, "reason" | "tone" | "when">) => rows[placed.group].push({ rank: placed.rank, at: placed.at, item: { ...item, reason: placed.reason, tone: placed.tone, when: placed.when } });
+  const add = (placed: Placed, item: Omit<WorkItem, "reason" | "tone" | "when">) => rows[placed.group].push({ rank: placed.rank, late: placed.late ?? 0, at: placed.at, item: { ...item, reason: placed.reason, tone: placed.tone, when: placed.when } });
 
   for (const t of input.tickets) {
     const user = users.get(t.agent_id);
     if (!user) continue;
-    const placed = placeTicket(t, now, user.timezone, user.name.split(" ")[0] || "the user");
+    const placed = placeTicket(t, now, user.timezone, user.name.split(" ")[0] || "the User");
     if (placed) add(placed, { key: `ticket:${t.id}`, kind: "ticket", ...whose(t.agent_id, t.project_id), title: t.title, open: { to: "ticket", project_id: t.project_id, task_id: t.id } });
   }
 
@@ -359,6 +406,12 @@ export function buildWorklist(input: WorklistInput, now: Date): Worklist {
     if (!user) continue;
     const placed = placeConversation(e, now, user.timezone);
     if (placed) add(placed, { key: `conversation:${e.id}`, kind: "conversation", ...whose(e.agent_id, e.project_id), title: e.title || "Conversation", open: e.status === "failed" ? { to: "queue" } : { to: "conversation", event_id: e.id } });
+  }
+
+  for (const user of input.users) {
+    const ask = input.checkins?.find((c) => c.user_id === user.id);
+    const placed = ask && placeCheckin(ask.count, ask.last_at ? new Date(ask.last_at) : null, now, user.timezone);
+    if (placed) add(placed, { key: `checkin:${user.id}`, kind: "checkin", ...whose(user.id, null), title: user.name, open: { to: "checkin" } });
   }
 
   for (const n of input.notes) {
@@ -408,13 +461,13 @@ export function buildWorklist(input: WorklistInput, now: Date): Worklist {
         at: known ? -known.getTime() : 0,
         reason: count > 1 ? `${count} emails waiting` : "1 email waiting",
         tone: "plain",
-        when: known && sentDay !== null ? `Latest ${sentDay === today ? "today" : dayText(sentDay, today)}, ${timeText(known, user.timezone)}` : null,
+        when: known && sentDay !== null ? `Latest ${dayWords(sentDay, today)}, ${timeText(known, user.timezone)}` : null,
       },
       { key: `sender:${s.agent_id}:${s.email}`, kind: "sender", ...whose(s.agent_id, null), title: s.name && s.name !== s.email ? `${s.name}, ${s.email}` : s.email, open: { to: "sources" } },
     );
   }
 
-  return { groups: (["tickets", "conversations", "dates", "quiet", "senders"] as const).map((key) => cut(key, rows[key])) };
+  return { groups: (["tickets", "conversations", "checkins", "dates", "quiet", "senders"] as const).map((key) => cut(key, rows[key])) };
 }
 
 /* ------------------------------------------------------------------ */
@@ -436,8 +489,8 @@ type Res = { data: unknown; error: { message: string } | null };
 export function worklistHandlers(kit: ServerKit): Record<string, KitHandler> {
   function rows<T>(res: Res): T[] {
     if (res.error) {
-      console.error("worklist:", res.error.message);
-      throw new kit.RpcError("The list could not be loaded.", 500);
+      logDetail("worklist", res.error);
+      throw new kit.RpcError("The list did not load. Try again.", 500);
     }
     return (res.data ?? []) as T[];
   }
@@ -472,7 +525,7 @@ export function worklistHandlers(kit: ServerKit): Record<string, KitHandler> {
       const ymd = (day: number) => new Date(day * DAY_MS).toISOString().slice(0, 10);
       const monthFilter = monthsBetween(firstDay, lastDay).map((m) => `statement.ilike.*${m}*`).join(",");
 
-      const [clientRes, ticketRes, ticketActivityRes, conversationRes, conversationActivityRes, messageRes, noteRes, watchRes, senderRes] = await Promise.all([
+      const [clientRes, ticketRes, ticketActivityRes, conversationRes, conversationActivityRes, messageRes, noteRes, watchRes, senderRes, asked, checkedRes] = await Promise.all([
         db().from("projects").select("id,agent_id,client_name,created_at,archived_at").in("agent_id", ids).order("created_at", { ascending: false }).limit(ROWS),
         db().from("tasks").select("id,number,project_id,agent_id,title,status,eta,created_at,assigned_at,note:facts(section,verdict,follow_up_date)").in("agent_id", ids).in("status", OPEN_TICKET).order("created_at", { ascending: true }).limit(ROWS),
         db().from("tasks").select("project_id,created_at,assigned_at,delivered_at").in("agent_id", ids).or(`created_at.gte.${since},assigned_at.gte.${since},delivered_at.gte.${since}`).order("created_at", { ascending: false }).limit(ROWS),
@@ -492,14 +545,18 @@ export function worklistHandlers(kit: ServerKit): Record<string, KitHandler> {
           .limit(ROWS),
         db().from("watches").select("project_id").in("agent_id", ids).eq("status", "active").limit(ROWS),
         db().from("mail_senders").select("agent_id,email,name,message_count,last_sent_at").in("agent_id", ids).eq("state", "suggested").order("last_sent_at", { ascending: false }).limit(ROWS),
+        checkinRows(ids, (error) => {
+          logDetail("worklist check-ins", error);
+          return new kit.RpcError("The list did not load. Try again.", 500);
+        }),
+        // Every check-in is on record, newest first. One is all that counts, and a day's worth reaches every user.
+        db().from("audit_log").select("object_id,at").eq("action", "checkin.sent").in("object_id", ids).order("at", { ascending: false }).limit(ROWS),
       ]);
 
       const clients = rows<ClientIn>(clientRes);
-      type NoteRef = { section: string; verdict: string; follow_up_date: string | null };
-      const tickets = rows<Omit<TicketIn, "promised"> & { note: NoteRef | NoteRef[] | null }>(ticketRes).map(({ note, ...t }): TicketIn => {
+      const tickets = rows<Omit<TicketIn, "promised"> & { note: PromiseNote | PromiseNote[] | null }>(ticketRes).map(({ note, ...t }): TicketIn => {
         const from = Array.isArray(note) ? note[0] : note;
-        // Only what the user promised the client carries a promised day. A note the VA declined promises nothing.
-        return { ...t, promised: from && from.section === "next_steps" && from.verdict !== "declined" ? from.follow_up_date : null };
+        return { ...t, promised: promisedDay(from) };
       });
       const conversations = rows<ConversationIn>(conversationRes);
       type Heard = { agent_id: string; occurred_at: string };
@@ -534,14 +591,17 @@ export function worklistHandlers(kit: ServerKit): Record<string, KitHandler> {
       let senders = senderRes.error ? [] : ((senderRes.data ?? []) as SenderIn[]);
       const emails = [...new Set(senders.flatMap((s) => (s.email ? [s.email] : [])))].slice(0, 300);
       if (emails.length) {
-        // A sender whose address was put on a card a moment ago no longer waits, as on the Data sources page.
+        // A sender whose address was put on a card a moment ago no longer waits, as on the page of email and uploads.
         const contacts = await db().from("client_contacts").select("agent_id,project_id,value").in("agent_id", ids).eq("kind", "email").in("value", emails);
         const open = new Set(clients.filter((c) => !c.archived_at).map((c) => c.id));
         const onCard = new Set(((contacts.data ?? []) as { agent_id: string; project_id: string; value: string }[]).filter((c) => open.has(c.project_id)).map((c) => `${c.agent_id} ${c.value}`));
         senders = senders.filter((s) => !onCard.has(`${s.agent_id} ${s.email}`));
       }
 
-      return buildWorklist({ users, clients, tickets, conversations, notes, watched: rows<{ project_id: string }>(watchRes).map((w) => w.project_id), lastActivity, activityComplete, senders }, now);
+      const checked = rows<{ object_id: string; at: string }>(checkedRes);
+      const checkins = users.map((u) => ({ user_id: u.id, count: checkinItems(asked, u.id, now).length, last_at: checked.find((c) => c.object_id === u.id)?.at ?? null }));
+
+      return buildWorklist({ users, clients, tickets, conversations, notes, watched: rows<{ project_id: string }>(watchRes).map((w) => w.project_id), lastActivity, activityComplete, senders, checkins }, now);
     },
   };
 }

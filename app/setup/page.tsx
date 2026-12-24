@@ -7,6 +7,8 @@ import { neverArrived, OFFLINE, useSession } from "@/components/Session";
 import { PasswordInput } from "@/components/PasswordInput";
 import { Button, Card, composing, ErrorNote, Field, Input, Logo } from "@/components/ui";
 
+const DOWN = "Notique is not available right now. Try again in a few minutes.";
+
 export default function SetupPage() {
   const router = useRouter();
   const { refresh } = useSession();
@@ -21,8 +23,8 @@ export default function SetupPage() {
   useEffect(() => {
     let stale = false;
     rpc<{ needsSetup: boolean; problem: string | null }>("setupStatus")
-      .then((s) => !stale && setState(s))
-      .catch((err) => !stale && setState({ needsSetup: false, problem: (err as Error).message }));
+      .then((s) => !stale && setState({ needsSetup: s.needsSetup, problem: s.problem ? DOWN : null }))
+      .catch((err) => !stale && setState({ needsSetup: false, problem: err instanceof ApiError && err.status === 0 ? OFFLINE : DOWN }));
     return () => {
       stale = true;
     };

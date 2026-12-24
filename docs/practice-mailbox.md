@@ -1,6 +1,6 @@
 # The practice mailbox
 
-A simulated mailbox for trying out email with no real mailbox connected. A VA connects it for a User under Data sources. From then on it delivers two weeks of scripted mail: four clients, a lender, a daughter, three senders who only share a client's name, and some private mail that must never be filed.
+A simulated mailbox for trying out email with no real mailbox connected. A VA connects it for a User under Email and uploads. From then on it delivers two weeks of scripted mail: four clients, a lender, a daughter, three senders who only share a client's name, and some private mail that must never be filed.
 
 Good to know:
 

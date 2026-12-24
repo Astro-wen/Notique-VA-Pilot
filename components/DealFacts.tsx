@@ -6,14 +6,12 @@ import { OPEN_SECTIONS, PROFILE_GROUPS, SECTION_TAGS, type Fact, type Section } 
 import { AnswerRow, useAnswered } from "./InPlace";
 import { Badge, Button, Fold, cx } from "./ui";
 
-const TAG_TONE: Record<string, "neutral" | "ok" | "accent" | "bad" | "warn" | "dark"> = {
-  "Must have": "dark",
+const TAG_TONE: Record<string, "neutral" | "ok" | "accent" | "bad" | "warn"> = {
   "Deal breaker": "bad",
   Liked: "ok",
   Disliked: "bad",
   Concern: "warn",
   "Ruled out": "bad",
-  "Decision maker": "dark",
   Pays: "accent",
   "Can veto": "warn",
   Deadline: "warn",
@@ -33,6 +31,7 @@ export function tagLabel(fact: Fact, asUser?: boolean): string | null {
 export function FactRow({ fact, tz, action, asUser }: { fact: Fact; tz?: string; action?: React.ReactNode; asUser?: boolean }) {
   const [open, setOpen] = useState(false);
   const label = tagLabel(fact, asUser);
+  const user = fact.verified_by_name?.split(" ")[0] ?? "User";
   const when = fact.event_occurred_at ? dateOnly(fact.event_occurred_at, tz) : "";
   return (
     // On a phone the action sits under the note, so the note keeps the full width.
@@ -74,8 +73,10 @@ export function FactRow({ fact, tz, action, asUser }: { fact: Fact; tz?: string;
             // The user put this one right before the assistant checked the conversation.
             <span className="inline-flex items-center gap-1 text-xs text-ok">
               <BadgeCheck className="h-3.5 w-3.5" />
-              {asUser ? "Corrected by you" : "Corrected by the user"}
+              {asUser ? "Corrected by you" : `Corrected by ${user}`}
             </span>
+          ) : fact.unverified && asUser ? (
+            <span className="text-xs text-ink-3">Unverified</span>
           ) : fact.unverified ? (
             <span className="inline-flex items-center gap-1 text-xs font-medium text-warn">
               <CircleDashed className="h-3.5 w-3.5" />
@@ -84,7 +85,7 @@ export function FactRow({ fact, tz, action, asUser }: { fact: Fact; tz?: string;
           ) : fact.verdict !== "insufficient" ? (
             <span className="inline-flex items-center gap-1 text-xs text-ok">
               <BadgeCheck className="h-3.5 w-3.5" />
-              {fact.confirmed_by_user ? (asUser ? "Confirmed by you" : `Confirmed by ${fact.verified_by_name?.split(" ")[0] ?? "the user"}`) : `Verified${fact.verified_by_name ? ` by ${fact.verified_by_name.split(" ")[0]}` : ""}`}
+              {fact.confirmed_by_user ? (asUser ? "Confirmed by you" : `Confirmed by ${user}`) : `Verified${fact.verified_by_name ? ` by ${fact.verified_by_name.split(" ")[0]}` : ""}`}
             </span>
           ) : null}
         </div>
@@ -181,7 +182,8 @@ export function DealFacts({
             else blocks.push({ title, rows: [f] });
           }
         } else blocks.push({ title: null, rows });
-        const mark = unchecked ? <span className="text-xs text-warn">{unchecked === rows.length ? "Unverified" : `${unchecked} unverified`}</span> : null;
+        // The user reads it once, on the note itself.
+        const mark = unchecked && !asUser ?<span className="text-xs text-warn">{unchecked === rows.length ? "Unverified" : `${unchecked} unverified`}</span> : null;
         const body = blocks.map((b, i) => (
           <div key={b.title ?? i} className={cx(b.title && "pt-3")}>
             {b.title ? <div className="text-[13px] font-semibold text-ink">{b.title}</div> : null}
@@ -269,7 +271,7 @@ export function DealFacts({
 }
 
 export function profileNote(clientName: string, facts: Fact[], verified: { at: string; by: string } | null, tz?: string): string {
-  const lines: string[] = [`${clientName}: deal profile from Notique`];
+  const lines: string[] = [`${clientName}: deal status`];
   if (verified) lines.push(`Verified by ${verified.by} on ${dateOnly(verified.at, tz)}`);
   for (const g of PROFILE_GROUPS) {
     const rows = ordered(facts.filter((f) => g.sections.includes(f.section)), g.sections);

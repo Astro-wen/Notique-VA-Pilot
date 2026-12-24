@@ -2,7 +2,7 @@
 import { useEffect, useRef, useState } from "react";
 import { Loader2, RefreshCw } from "lucide-react";
 import { rpc } from "@/lib/client/api";
-import type { TaskDraft } from "@/lib/types";
+import type { FileRow, TaskDraft } from "@/lib/types";
 import { Button, Input, Textarea, composing, cx } from "../ui";
 import { Swap, heading, rowH, useFlash } from "./ticketBits";
 
@@ -35,11 +35,19 @@ function openNotes(text: string): [number, number][] {
   });
 }
 
+/** The name of the file: the first line of the draft when that is a title, else the name of the ticket. */
+function nameFrom(text: string, ticket: string): string {
+  const [head, ...rest] = text.trim().split("\n");
+  const line = head.replace(/^subject:\s*/i, "").replace(/:$/, "").trim();
+  const isTitle = line.length > 0 && line.length <= 70 && rest.some((l) => l.trim()) && !/^(hi|hello|hey|dear|good (morning|afternoon|evening))\b/i.test(line) && !/[.!?,;]$/.test(line) && !/\[(ADD|NEEDS?)[:\]]/i.test(line);
+  return isTitle ? line : ticket;
+}
+
 /**
  * First draft of the deliverable, written for the VA. The VA edits it here and saves it as a deliverable.
  * The user never sees this panel or its text until the VA delivers.
  */
-export function DraftPanel({ taskId, draft, open, userFirst, onSaved, onChanged }: { taskId: string; draft: TaskDraft | null; open: boolean; userFirst: string; onSaved: () => void; onChanged: () => void | Promise<void> }) {
+export function DraftPanel({ taskId, title, deliverables, next, draft, open, userFirst, onSaved, onChanged }: { taskId: string; title: string; /** The files on the ticket now, by id. */ deliverables: string[]; /** Saving the draft is the next thing to do on this ticket. */ next: boolean; draft: TaskDraft | null; open: boolean; userFirst: string; onSaved: () => void; onChanged: () => void | Promise<void> }) {
   const [text, setText] = useState("");
   const textRef = useRef(text);
   textRef.current = text;
@@ -56,7 +64,9 @@ export function DraftPanel({ taskId, draft, open, userFirst, onSaved, onChanged 
   // Writing again did not work just now. Said once, under the button, not on every later visit.
   const [rewriteFailed, setRewriteFailed] = useState(false);
   // The text as it was last saved to Deliverables. Saving the same words twice would make two files.
-  const [delivered, setDelivered] = useState<string | null>(null);
+  const [delivered, setDelivered] = useState<{ id: string; text: string; seen: boolean } | null>(null);
+  // Null until the VA names the file. Until then the name follows the draft.
+  const [fileName, setFileName] = useState<string | null>(null);
   const pending = useRef<{ taskId: string; body: string } | null>(null);
   const timer = useRef<number | null>(null);
   const saving = useRef(false);
@@ -214,6 +224,8 @@ export function DraftPanel({ taskId, draft, open, userFirst, onSaved, onChanged 
     void flush.current();
   }
 
+  const name = (fileName ?? nameFrom(text, title)).trim() || title;
+
   async function save() {
     setProblem(null);
     if (!text.trim()) return setProblem({ at: "save", message: "The draft is empty." });
@@ -223,13 +235,13 @@ export function DraftPanel({ taskId, draft, open, userFirst, onSaved, onChanged 
       const area = box.current?.querySelector("textarea");
       area?.focus();
       area?.setSelectionRange(notes[0][0], notes[0][1]);
-      return setProblem({ at: "save", message: notes.length === 1 ? "One bracketed note is still in the text. Fill it in or remove it first." : `${notes.length} bracketed notes are still in the text. Fill them in or remove them first.` });
+      return setProblem({ at: "save", message: notes.length === 1 ? "Fill in the [ADD: ...] note first." : `Fill in the ${notes.length} [ADD: ...] notes first.` });
     }
     setBusy("save");
     try {
       await flush.current();
-      await rpc("saveTextDeliverable", { task_id: taskId, text });
-      setDelivered(text);
+      const file = await rpc<FileRow>("saveTextDeliverable", { task_id: taskId, text, name });
+      setDelivered({ id: file.id, text, seen: false });
       flash("save");
       onSaved();
     } catch (err) {
@@ -239,7 +251,9 @@ export function DraftPanel({ taskId, draft, open, userFirst, onSaved, onChanged 
     }
   }
 
-  const sameAsSaved = delivered !== null && delivered === text;
+  // Once the saved file is gone from the ticket, the same words can be saved again.
+  if (delivered && !delivered.seen && deliverables.includes(delivered.id)) setDelivered({ ...delivered, seen: true });
+  const sameAsSaved = delivered !== null && delivered.text === text && (!delivered.seen || deliverables.includes(delivered.id));
 
   return (
     <div>
@@ -252,13 +266,13 @@ export function DraftPanel({ taskId, draft, open, userFirst, onSaved, onChanged 
         // Same height as the finished draft, so nothing below it jumps when it arrives.
         <div className="mt-2 flex min-h-[290px] items-start gap-2 rounded-md border border-dashed border-line-strong px-3 py-2.5 text-[13px] text-ink-3" role="status">
           <Loader2 className="mt-0.5 h-4 w-4 shrink-0 animate-spin" aria-hidden />
-          Writing the draft. This takes about 10 seconds.
+          Writing the draft
         </div>
       ) : null}
-      {!writing && byHand ? (
-        // The stored reason is technical, so it stays out of the sentence and in the tooltip for support.
-        <p role="alert" className="mt-2 text-[13px] text-bad" title={draft.error ?? undefined}>
-          The draft could not be written. You can write it yourself below.
+      {!writing && byHand && !rewriteFailed ? (
+        // Grey once the VA writes it by hand: it keeps its line, so the box does not move under the typing.
+        <p role="alert" className={cx("mt-2 text-[13px]", text.trim() ? "text-ink-3" : "text-bad")}>
+          The draft could not be written.
         </p>
       ) : null}
 
@@ -270,15 +284,14 @@ export function DraftPanel({ taskId, draft, open, userFirst, onSaved, onChanged 
             {writing ? (
               <span className="flex items-center gap-1.5" role="status">
                 <Loader2 className="h-3.5 w-3.5 animate-spin" aria-hidden />
-                Writing a new draft. This takes about 10 seconds.
+                Writing the draft
               </span>
             ) : null}
             {!writing && saveState === "saving" ? <span>Saving</span> : null}
             {!writing && saveState === "saved" ? <span>Saved</span> : null}
-            {!writing && saveState === "local" ? <span>Kept in this browser only</span> : null}
-            {!writing && saveState === "failed" ? (
+            {!writing && (saveState === "failed" || saveState === "local") ? (
               <span className="text-bad">
-                Not saved yet. Your text is kept in this browser.{" "}
+                Not saved.{" "}
                 <button className="font-medium underline" onClick={() => void flush.current()}>
                   Try again
                 </button>
@@ -286,16 +299,16 @@ export function DraftPanel({ taskId, draft, open, userFirst, onSaved, onChanged 
             ) : null}
             {!writing && replaced !== null ? (
               <span>
-                Your earlier text was replaced.{" "}
+                Your text was replaced.{" "}
                 <button className="font-medium text-accent hover:underline" onClick={bringBack}>
-                  Bring it back
+                  Restore my text
                 </button>
               </span>
             ) : null}
           </div>
           {!writing && draft?.status === "ready" && draft.gaps?.length ? (
             <div className="mt-2 rounded-lg bg-warn-soft px-3 py-2 text-[13px] text-ink-2">
-              <div className="font-medium text-ink">Look up or confirm before you deliver</div>
+              <div className="font-medium text-ink">Check before you deliver</div>
               <ul className="mt-1 list-disc space-y-0.5 pl-5">
                 {draft.gaps.map((g) => (
                   <li key={g}>{g}</li>
@@ -327,7 +340,7 @@ export function DraftPanel({ taskId, draft, open, userFirst, onSaved, onChanged 
                 }}
               />
               <Button className={rowH} icon={<RefreshCw className="h-3.5 w-3.5" />} onClick={redraft}>
-                {!draft ? "Write a draft" : dirty.current && text.trim() ? "Replace my text" : "Write again"}
+                {!draft ? "Write a draft" : dirty.current && text.trim() ? "Replace my text" : "Rewrite draft"}
               </Button>
               {draft ? (
                 <Button className={rowH} variant="ghost" onClick={() => setRewrite(false)}>
@@ -337,20 +350,28 @@ export function DraftPanel({ taskId, draft, open, userFirst, onSaved, onChanged 
             </>
           ) : (
             <Button className={rowH} icon={<RefreshCw className="h-3.5 w-3.5" />} onClick={() => setRewrite(true)}>
-              Write again
+              Rewrite draft
             </Button>
           )}
           {editable && !rewrite ? (
-            <Button className={cx(rowH, "ml-auto")} variant="primary" busy={busy === "save"} disabled={sameAsSaved} onClick={save}>
-              <Swap a="Save to deliverables" b="Saved to deliverables" second={flashed === "save" || sameAsSaved} />
-            </Button>
+            <div className="ml-auto flex min-w-0 flex-1 basis-80 flex-wrap items-center justify-end gap-2">
+              <div className="flex min-w-0 flex-1 basis-60 items-center justify-end gap-2">
+                <label htmlFor={`file-name-${taskId}`} className="shrink-0 text-[13px] text-ink-2">
+                  File name
+                </label>
+                <Input id={`file-name-${taskId}`} className={cx(rowH, "min-w-0 flex-1 xl:max-w-80")} maxLength={100} value={fileName ?? nameFrom(text, title)} disabled={sameAsSaved} onChange={(e) => setFileName(e.target.value)} />
+              </div>
+              <Button className={cx(rowH, "shrink-0")} variant={next ? "primary" : "outline"} busy={busy === "save"} disabled={sameAsSaved} onClick={save}>
+                <Swap a="Save to deliverables" b="Saved to deliverables" second={flashed === "save" || sameAsSaved} />
+              </Button>
+            </div>
           ) : null}
         </div>
       ) : null}
       {/* Under the button that was pressed: writing again did not work, and nothing was replaced. */}
       {!writing && !problem && rewriteFailed && draft?.status === "failed" ? (
-        <p role="alert" className="mt-2 text-[13px] text-bad" title={draft.error ?? undefined}>
-          {byHand ? "It could not be written this time either." : "A new draft could not be written. Your text is still here."}
+        <p role="alert" className="mt-2 text-[13px] text-bad">
+          The draft could not be written.
         </p>
       ) : null}
       {problem ? (

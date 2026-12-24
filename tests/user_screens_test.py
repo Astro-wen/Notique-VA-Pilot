@@ -54,7 +54,7 @@ def fresh_state():
         "confirm": [dict(fact(8, "questions", None, None, "Would Dana consider a condo instead of a single-family home?"), verdict="insufficient")],
         "tasks": [
             task(1, "received", "auto", "Look up property tax rates for each shortlisted home"),
-            task(2, "received", "auto", "Build the Tustin and Irvine shortlist for Thursday"),
+            dict(task(2, "received", "auto", "Build the Tustin and Irvine shortlist for Thursday"), origin_fact_id="f0000001-0000-4000-8000-000000000001"),
             task(3, "suggested", None, "Prepare a call sheet for the listing agent"),
         ],
         "calls": [],
@@ -108,6 +108,22 @@ def handle(fn, a):
         if a["answer"] != "no":
             S["facts"].append(dict(f, verdict="approved", statement=a.get("statement") or f["statement"], confirmed_by_user=True, verified_by_name="Jarvis Lin"))
         return {"ok": True, "verdict": "declined" if a["answer"] == "no" else "approved", "suggested_tasks": 0}
+    if fn == "correctFact":
+        f = by(S["facts"], "fact_id")
+        # The request that came from this note carries the correction too, as on the server.
+        requests = sum(t["origin_fact_id"] == f["id"] and t["status"] in ("suggested", "received", "in_progress", "waiting") for t in S["tasks"])
+        if a.get("undo"):
+            f.update(S.pop("corrected"))
+        elif "statement" in a or "follow_up_date" in a:
+            S["corrected"] = {k: f.get(k) for k in ("statement", "follow_up_date", "confirmed_by_user")}
+            f.update(statement=a.get("statement", f["statement"]), confirmed_by_user=True)
+            if "follow_up_date" in a:
+                f["follow_up_date"] = a["follow_up_date"]
+        return {"ok": True, "changed": True, "requests": requests}
+    if fn == "createTask":
+        t = dict(task(4, "received", "in_app", a["title"]), description=a.get("description") or "")
+        S["tasks"].append(t)
+        return t
     if fn == "cancelTask":
         by(S["tasks"], "task_id")["status"] = "cancelled"
         return {"ok": True}
@@ -158,7 +174,14 @@ def main():
         page.route("**://*.supabase.co/**", lambda r: r.abort())
         text = lambda: page.inner_text("body")
         low = lambda: text().lower()
-        undo = lambda: page.locator("button:has-text('Undo')").last.click()
+        receipt = lambda words: page.locator("[role=status]", has_text=words)
+
+        def undo(words):
+            """Takes back the answer whose line says `words`, and waits until that line has left the page.
+            While it folds away it can still be read, and the next answer often says the same words: a step
+            that waited for those words found the old line and looked before the new answer was there."""
+            receipt(words).locator("button:has-text('Undo')").click()
+            receipt(words).wait_for(state="detached")
 
         # 1. Home
         page.goto(f"{BASE}/agent")
@@ -166,8 +189,26 @@ def main():
         if page.locator("button:has-text('Skip tour')").count():
             page.click("button:has-text('Skip tour')")
         t = text()
-        check("Home lists what waits on the user: 1 item to confirm and 1 suggestion", "1 item to confirm" in t and "1 suggested follow-up" in t, t[:300])
+        check("Home lists what waits on the user: 1 note to confirm and 1 suggestion", "1 note to confirm" in t and "1 suggested follow-up" in t, t[:300])
         check("Home shows the requests already with the assistant", "Build the Tustin and Irvine shortlist" in t)
+        row = page.locator("[data-tour='home-with'] button", has_text="Build the Tustin and Irvine shortlist")
+        row.click()
+        page.wait_for_selector("[data-modal] >> text=Build the Tustin and Irvine shortlist")
+        check("A request on home opens that request", "request=t0000002" in page.url)
+        page.click("[data-modal] button[aria-label='Close']")
+        page.wait_for_selector("[data-modal]", state="detached")
+        page.wait_for_url(lambda u: "request=" not in u)
+        check("Closing it stays on Requests", page.locator("[role=tab][aria-selected=true]").inner_text().startswith("Requests"))
+        page.click("button:has-text('All projects')")
+        page.click("button:has-text('New request')")
+        page.wait_for_selector("[data-modal] textarea")
+        page.locator("[data-modal] select").select_option(PID)
+        page.locator("[data-modal] textarea").first.fill("Find a sitter for Saturday's showings")
+        page.click("[data-modal] button:has-text('Send to VA1')")
+        page.wait_for_selector("[data-tour='home-with'] li >> text=Find a sitter")
+        first = page.locator("[data-tour='home-with'] li").first.inner_text()
+        check("A request sent from home stays in view, at the top", last_call("createTask") is not None and "Find a sitter" in first and "project=" not in page.url, first)
+        S["tasks"] = [t for t in S["tasks"] if not t["title"].startswith("Find a sitter")]
         page.locator("button:has-text('Dana Whitfield (run test)')").first.click()
         page.wait_for_selector("text=Can you confirm?")
         page.wait_for_timeout(600)
@@ -176,51 +217,73 @@ def main():
 
         # 2. Deal status
         t = text()
-        check("The newest conversation says when the assistant checks its notes", "VA1 checks these notes by tomorrow 9:00 AM." in t)
-        check("Top list says 2 requests were opened from what the user promised", "2 requests were opened for VA1 from what you promised" in t, t[:500])
-        check("The item to confirm is asked on the page itself", "VA1 could not tell this for sure from your conversations." in t)
-        check("Notes carry both marks: Unverified and Verified", t.count("Unverified") >= 2 and "Verified by Aaron" in t)
+        check("The newest conversation says when the assistant checks its notes", "VA1 will check the notes by 9:00 AM tomorrow." in t)
+        top = page.locator("[data-tour='waiting']").inner_text()
+        check("The top list holds what needs the user and not the requests that opened on their own", "1 suggested follow-up" in top and "opened" not in top and "request" not in top.lower(), top)
+        check("The note to confirm is asked on the page itself", "Would Dana consider a condo" in page.locator("#to-confirm").inner_text())
+        check("Notes carry both marks once each: Unverified and Verified", t.count("Unverified") == 2 and "Verified by Aaron" in t, str(t.count("Unverified")))
         check("Labels show: Must have, Ruled out, You promised, Dana promised", all(x in t for x in ("Must have", "Ruled out", "You promised", "Dana promised")))
         done_buttons = page.locator("button:has-text('Mark done')").count()
         check("Mark done is offered on verified promises only (2 of 3)", done_buttons == 2, f"{done_buttons} buttons")
 
         # 3. Can you confirm?
         page.click("button:has-text('Yes, correct')")
-        page.wait_for_selector("text=Added to your deal status.")
+        receipt("Added.").wait_for()
         check("Yes, correct sends the answer", (last_call("answerFact") or {}).get("answer") == "yes")
         check("The confirmed item moves into the profile as Confirmed by you", "Confirmed by you" in text() and page.locator("#to-confirm").count() == 0)
-        undo()
+        undo("Added.")
         page.wait_for_selector("#to-confirm")
         check("Undo brings the item back", (last_call("answerFact") or {}).get("answer") == "undo")
-        page.click("button:has-text('Fix it')")
+        page.click("#to-confirm button:has-text('Fix')")
         page.wait_for_selector("textarea")
         page.fill("textarea", "Dana would consider a condo only in Irvine.")
         page.click("button:has-text('Save')")
-        page.wait_for_selector("text=Added to your deal status.")
+        receipt("Added.").wait_for()
         c = last_call("answerFact") or {}
-        check("Fix it sends the corrected wording", c.get("answer") == "fix" and c.get("statement") == "Dana would consider a condo only in Irvine.")
+        check("Fix sends the corrected wording", c.get("answer") == "fix" and c.get("statement") == "Dana would consider a condo only in Irvine.")
         check("The corrected wording shows in the profile", "Dana would consider a condo only in Irvine." in text())
-        undo()
+        undo("Added.")
         page.wait_for_selector("#to-confirm")
         page.click("button:has-text('Not true')")
-        page.wait_for_selector("text=Removed.")
-        check("Not true removes the item and says the assistant will see it", (last_call("answerFact") or {}).get("answer") == "no" and "VA1 will see you said it is not true" in text())
+        receipt("Removed.").wait_for()
+        page.locator("#to-confirm, p", has_text="Would Dana consider a condo").last.wait_for(state="detached")
+        check("Not true removes the item and says so", (last_call("answerFact") or {}).get("answer") == "no" and "Would Dana consider a condo" not in text())
+
+        # A date put right in the newest conversation
+        summary = "Dana asked Jarvis to add Irvine to the home search."
+        before = summary in text()
+        page.click("button[aria-label^='Fix: Jarvis will send Dana']")
+        page.fill("textarea", "Jarvis will send Dana the Tustin and Irvine list on Friday, December 18.")
+        page.fill("input[type=date]", "2026-12-18")
+        page.click("button:has-text('Save')")
+        receipt("Corrected by you").wait_for()
+        c = last_call("correctFact") or {}
+        check("A corrected date sends the wording and the day", c.get("statement", "").endswith("Friday, December 18.") and c.get("follow_up_date") == "2026-12-18", str(c))
+        check("The correction says the assistant has it, for the request made from the note", "Corrected by you. VA1 has the change." in text())
+        page.locator("p", has_text=summary).wait_for(state="detached")
+        check("The summary that still says the old day is gone", before and summary not in text())
+        undo("Corrected by you")
+        check("Undo brings the old day and the summary back", (last_call("correctFact") or {}).get("undo") is True and "Thursday, December 17" in text() and summary in text())
 
         # 4. Mark done
         page.locator("button:has-text('Mark done')").first.click()
-        page.wait_for_selector("text=Marked done.")
+        receipt("Marked done.").wait_for()
         page.wait_for_timeout(600)  # the handled row fades and folds away before it is gone
         check("Mark done closes a promise", last_call("resolveFact") is not None and page.locator("button:has-text('Mark done')").count() == 1)
 
         # 5. Requests
         page.click("button:has-text('Requests')")
-        page.wait_for_selector("text=Opened from your conversations (2)")
-        t = text()
-        check("Requests lists the 2 that opened on their own, with a line explaining why", "You promised these to your client, so VA1 already has them" in t)
         auto = page.locator("[data-tour='auto-opened']")
-        auto.locator("button:has-text('Cancel')").first.click()
-        page.wait_for_selector("text=Request cancelled.")
-        check("Cancel on an automatic request cancels it", last_call("cancelTask") is not None and "opened from your conversations (1)" in low())
+        heading = auto.locator("h2")
+        heading.wait_for()
+        check("Requests lists the 2 that opened on their own under what was promised", "".join(heading.inner_text().split()) == "Promisedtoyourclient2", heading.inner_text())
+        auto.locator("button:has-text('Cancel request')").first.click()
+        page.wait_for_selector("[data-modal] >> text=It cannot be opened again.")
+        check("Cancel asks first", last_call("cancelTask") is None)
+        page.click("[data-modal] button:has-text('Cancel request')")
+        receipt("Request cancelled.").wait_for()
+        page.wait_for_selector("[data-modal]", state="detached")
+        check("Cancel on an automatic request cancels it", last_call("cancelTask") is not None and "".join(heading.inner_text().split()) == "Promisedtoyourclient1", heading.inner_text())
         auto.locator("button:has-text('Edit')").first.click()
         page.wait_for_timeout(600)
         check("Edit opens the request editor", page.locator("[data-modal] input, [data-modal] textarea").count() >= 1)
@@ -234,14 +297,23 @@ def main():
         page.keyboard.press("Escape")
         page.wait_for_timeout(300)
         page.click("button:has-text('Dismiss')")
-        page.wait_for_selector("text=Suggestion dismissed.")
-        check("Dismiss removes a suggestion", last_call("dismissTask") is not None and "suggested for you" not in low())
-        undo()
-        page.wait_for_selector("text=Suggested for you (1)")
+        receipt("Suggestion dismissed.").wait_for()
+        check("Dismiss removes a suggestion", last_call("dismissTask") is not None and "suggested follow-ups" not in low())
+        undo("Suggestion dismissed.")
+        page.wait_for_selector("h2:has-text('Suggested follow-ups')")
         check("Undo brings the suggestion back", (last_call("dismissTask") or {}).get("undo") is True)
+        # The same from inside the open request: the card closes and the line stands where the row was.
+        page.locator("button:has-text('Prepare a call sheet for the listing agent')").first.click()
+        page.wait_for_selector("[data-modal] >> text=Suggested follow-up")
+        page.click("[data-modal] button:has-text('Dismiss')")
+        receipt("Suggestion dismissed.").wait_for()
+        page.wait_for_selector("[data-modal]", state="detached")
+        undo("Suggestion dismissed.")
+        page.wait_for_selector("button:has-text('Prepare a call sheet for the listing agent')")
+        check("Dismiss inside the open request answers in the list, with Undo", (last_call("dismissTask") or {}).get("undo") is True)
         page.click("button:has-text('Send to VA1')")
-        page.wait_for_selector("text=Sent to VA1.")
-        check("Send turns a suggestion into a request", last_call("assignTask") is not None and "suggested for you" not in low())
+        receipt("Sent to VA1.").wait_for()
+        check("Send turns a suggestion into a request", last_call("assignTask") is not None and "suggested follow-ups" not in low())
 
         # 6. Phone width
         page.set_viewport_size({"width": 390, "height": 844})

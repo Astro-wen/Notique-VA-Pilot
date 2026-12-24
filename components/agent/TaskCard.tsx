@@ -1,21 +1,12 @@
 "use client";
-import { useEffect, useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import { rpc } from "@/lib/client/api";
-import { FEEDBACK_LABEL, dateTime, isPast } from "@/lib/client/format";
+import { FEEDBACK_LABEL, dateTime, inSentence, isPast, taskState } from "@/lib/client/format";
 import type { FileRow, Task, TaskDetail } from "@/lib/types";
 import { AddFile, FileItem, TextPreview, isShortText } from "../FileList";
-import { TaskThread, Linked } from "../TaskThread";
+import { TaskThread, Linked, useGrow } from "../TaskThread";
 import { useSession } from "../Session";
-import { Badge, Button, ErrorNote, Field, Input, Modal, Select, Spinner, Textarea, useLoad, useToast, type Tone } from "../ui";
-
-export const AGENT_STATUS: Record<string, { label: string; tone: Tone }> = {
-  suggested: { label: "Suggested", tone: "neutral" },
-  received: { label: "Sent to assistant", tone: "accent" },
-  in_progress: { label: "In progress", tone: "dark" },
-  waiting: { label: "Needs your answer", tone: "warn" },
-  delivered: { label: "Delivered", tone: "ok" },
-  cancelled: { label: "Cancelled", tone: "neutral" },
-};
+import { Badge, Button, ErrorNote, Field, Modal, Select, Spinner, Textarea, composing, cx, useDelayedBusy, useLoad, useToast } from "../ui";
 
 /** A heading inside the card: plain words, one size down from the title. */
 const label = "text-[13px] font-semibold text-ink-2";
@@ -30,11 +21,11 @@ export function TaskFormDialog({ open, onClose, projectId, task, onSaved, projec
   const [locked, setLocked] = useState<string | null>(null);
   const [pid, setPid] = useState(projectId);
   // What is missing shows under its own field. What the server refused shows above the buttons.
-  const [missing, setMissing] = useState<{ client?: string; title?: string; details?: string }>({});
+  const [missing, setMissing] = useState<{ client?: string; title?: string }>({});
   const [failed, setFailed] = useState<string | null>(null);
   useEffect(() => {
     if (!open) return;
-    setPid(projectId || (projects?.length === 1 ? projects[0].id : ""));
+    setPid(projectId);
     setTitle(task?.title ?? "");
     setDescription(task?.description ?? "");
     setLocked(null);
@@ -44,14 +35,15 @@ export function TaskFormDialog({ open, onClose, projectId, task, onSaved, projec
     // background and hands in a new object each time, which must never wipe what is being typed.
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [open, task?.id]);
+  const titleBox = useRef<HTMLDivElement>(null);
+  useGrow(titleBox, title, 168, open);
   async function save() {
     const gaps = {
       client: !task && !pid ? "Choose a client." : undefined,
       title: title.trim() ? undefined : "Say what you need.",
-      details: description.trim() ? undefined : "Add a few details.",
     };
     setMissing(gaps);
-    if (gaps.client || gaps.title || gaps.details) return;
+    if (gaps.client || gaps.title) return;
     setFailed(null);
     setBusy(true);
     try {
@@ -69,7 +61,7 @@ export function TaskFormDialog({ open, onClose, projectId, task, onSaved, projec
   const canMessage = !!task && !!locked && !/delivered|cancelled|dismissed/.test(locked);
   async function sendAsMessage() {
     if (!task) return;
-    const parts = [title.trim() !== task.title ? `New title: ${title.trim()}` : "", description.trim() !== task.description ? description.trim() : ""].filter(Boolean);
+    const parts = [title.trim() !== task.title ? `New title: ${title.trim()}` : "", description.trim() !== task.description ? description.trim() || "Leave out the details." : ""].filter(Boolean);
     if (!parts.length) {
       onClose();
       return;
@@ -94,10 +86,10 @@ export function TaskFormDialog({ open, onClose, projectId, task, onSaved, projec
       title={task ? "Edit request" : "New request"}
       footer={
         <>
-          <Button onClick={onClose}>{locked ? "Discard my change" : "Cancel"}</Button>
+          <Button onClick={onClose}>{locked ? "Discard change" : "Cancel"}</Button>
           {canMessage ? (
             <Button variant="primary" busy={busy} onClick={sendAsMessage}>
-              Send my change as a message
+              Send as message
             </Button>
           ) : locked ? null : (
             <Button variant="primary" busy={busy} onClick={save}>
@@ -108,10 +100,13 @@ export function TaskFormDialog({ open, onClose, projectId, task, onSaved, projec
       }
     >
       <div className="space-y-4">
-        {locked ? <p className="rounded-lg bg-warn-soft px-3 py-2 text-[13px] text-warn">{locked}{canMessage ? " Your text is still here. Send it as a message instead." : ""}</p> : null}
+        {locked ? <p className="rounded-lg bg-warn-soft px-3 py-2 text-[13px] text-warn">{locked}</p> : null}
         {projects && !task ? (
           <Field label="Client" error={missing.client}>
-            <Select value={pid} onChange={(e) => setPid(e.target.value)}>
+            <Select value={pid} onChange={(e) => {
+                setPid(e.target.value);
+                setMissing((m) => ({ ...m, client: undefined }));
+              }}>
               <option value="" disabled>
                 Choose a client
               </option>
@@ -123,10 +118,26 @@ export function TaskFormDialog({ open, onClose, projectId, task, onSaved, projec
             </Select>
           </Field>
         ) : null}
-        <Field label="What do you need?" error={missing.title}>
-          <Input value={title} onChange={(e) => setTitle(e.target.value)} maxLength={140} placeholder="Draft a follow-up email after Saturday's showing" />
-        </Field>
-        <Field label="Details" error={missing.details}>
+        <div ref={titleBox}>
+          <Field label="What do you need?" error={missing.title}>
+            {/* It becomes the name of the request, so it wraps but holds no line breaks. */}
+            <Textarea
+              rows={2}
+              className="resize-none"
+              value={title}
+              onChange={(e) => {
+                setTitle(e.target.value.replace(/\s*\n\s*/g, " "));
+                setMissing((m) => ({ ...m, title: undefined }));
+              }}
+              onKeyDown={(e) => {
+                if (e.key === "Enter" && !composing(e)) e.preventDefault();
+              }}
+              maxLength={140}
+              placeholder="Draft a follow-up email after Saturday's showing"
+            />
+          </Field>
+        </div>
+        <Field label="Details (optional)">
           <Textarea rows={4} maxLength={2000} value={description} onChange={(e) => setDescription(e.target.value)} placeholder="What it should cover, tone, anything to avoid" />
         </Field>
         {failed ? <ErrorNote message={failed} /> : null}
@@ -148,9 +159,57 @@ function deliveryRounds(detail: TaskDetail, files: FileRow[]): { latest: FileRow
   return latest.length ? { latest, earlier: newestFirst.filter((f) => f.created_at <= before) } : { latest: newestFirst, earlier: [] };
 }
 
-export function TaskCard({ taskId, vaName, tz, preview, startEditing, onClose, onChanged }: { taskId: string | null; vaName: string; tz: string; preview?: boolean; startEditing?: boolean; onClose: () => void; onChanged: () => void }) {
+/** Asks before a request is cancelled, from the request itself and from its card in the list. */
+export function CancelRequestDialog({ open, vaName, busy, error, onClose, onConfirm }: { open: boolean; vaName: string; busy?: boolean; error?: string | null; onClose: () => void; onConfirm: () => void }) {
+  return (
+    <Modal
+      open={open}
+      onClose={onClose}
+      title="Cancel this request?"
+      footer={
+        <>
+          <Button onClick={onClose}>Keep request</Button>
+          <Button variant="danger" busy={busy} onClick={onConfirm}>
+            Cancel request
+          </Button>
+        </>
+      }
+    >
+      <p className="text-sm text-ink-2">{vaName === "your assistant" ? "Your assistant" : vaName} will stop working on it. It cannot be opened again.</p>
+      {error ? (
+        <p role="alert" className="mt-2 text-[13px] text-bad">
+          {error}
+        </p>
+      ) : null}
+    </Modal>
+  );
+}
+
+/** Who a finished text goes to: the first name when the client is one person, otherwise plain words. */
+function clientFirst(name: string): string {
+  if (/[&,+/]|\b(and|the|family|trust|estate|llc|inc)\b/i.test(name)) return "your client";
+  return name.trim().split(/\s+/).find((w) => !/^(mr|mrs|ms|dr|prof)\.?$/i.test(w)) ?? "your client";
+}
+
+/* That finished work was sent, copied or opened is kept on the device, so "Did you use it?" is still there
+   when the User comes back a day later. A new delivery starts over. */
+const takenKey = (task: Task) => `notique.taken.${task.id}.${task.delivered_at ?? ""}`;
+function wasTaken(task: Task): boolean {
+  try {
+    return window.localStorage.getItem(takenKey(task)) === "1";
+  } catch {
+    return false;
+  }
+}
+
+/**
+ * One request, opened. `row` is the tapped row of the list: its title and state show while the rest loads.
+ * `onSettled` is told when a suggestion was sent or dismissed here. The card is closed by then, and the list
+ * puts the line (and Undo) where the row was, then loads itself again.
+ */
+export function TaskCard({ taskId, row, vaName, tz, preview, startEditing, onClose, onChanged, onSettled }: { taskId: string | null; row?: Task | null; vaName: string; tz: string; preview?: boolean; startEditing?: boolean; onClose: () => void; onChanged: () => void; onSettled?: (id: string, text: string, undo?: () => Promise<unknown>) => void }) {
   const toast = useToast();
-  const { data, error, loading, reload } = useLoad(() => (taskId ? rpc<TaskDetail>("getTask", { task_id: taskId }) : Promise.resolve(null)), [taskId], { refreshMs: taskId ? 15000 : undefined });
+  const { data: loaded, error, loading, reload } = useLoad(() => (taskId ? rpc<TaskDetail>("getTask", { task_id: taskId }) : Promise.resolve(null)), [taskId], { refreshMs: taskId ? 15000 : undefined });
   const [edit, setEdit] = useState(false);
   useEffect(() => {
     if (taskId && startEditing) setEdit(true);
@@ -165,7 +224,41 @@ export function TaskCard({ taskId, vaName, tz, preview, startEditing, onClose, o
     setProblem(null);
     setShowEarlier(false);
   }, [taskId]);
-  const task = data?.task;
+  // For a moment after the switch to another request, the last one is still loaded.
+  const data = loaded && loaded.task.id === taskId ? loaded : null;
+  const task = data?.task ?? (row && row.id === taskId ? row : undefined);
+  const slow = useDelayedBusy(loading && !data);
+  const [taken, setTaken] = useState<string | null>(null);
+  const used = !!task && (!!task.agent_feedback || taken === takenKey(task) || (!!data && wasTaken(task)));
+  function markTaken() {
+    if (!task) return;
+    setTaken(takenKey(task));
+    try {
+      window.localStorage.setItem(takenKey(task), "1");
+    } catch {
+      /* Storage can be switched off. The question still shows for as long as the card is open. */
+    }
+  }
+
+  /** A suggestion answered from here: the card closes, and the answer shows where its row was. */
+  async function settle(key: string, fn: string, text: string, undo?: () => Promise<unknown>) {
+    if (!task) return;
+    const id = task.id;
+    setBusy(key);
+    setProblem(null);
+    try {
+      await rpc(fn, { task_id: id });
+    } catch (err) {
+      setProblem({ key, message: (err as Error).message });
+      return;
+    } finally {
+      setBusy(null);
+    }
+    onClose();
+    if (onSettled) return onSettled(id, text, undo);
+    onChanged();
+    toast(text, undo ? { action: { label: "Undo", run: () => void undo().then(onChanged, () => toast("That did not work. Try again in a moment.", { tone: "error" })) } } : undefined);
+  }
 
   async function run(key: string, fn: string, args: Record<string, unknown>): Promise<boolean> {
     setBusy(key);
@@ -187,56 +280,55 @@ export function TaskCard({ taskId, vaName, tz, preview, startEditing, onClose, o
   }
   const trouble = (...keys: string[]) =>
     problem && keys.includes(problem.key) ? (
-      <p role="alert" className="mt-2 text-xs text-bad">
+      <p role="alert" className="mt-2 text-[13px] text-bad">
         {problem.message}
       </p>
     ) : null;
 
-  const status = task ? AGENT_STATUS[task.status] ?? AGENT_STATUS.suggested : null;
+  const status = task ? taskState(task.status, "user", vaName) : null;
   const files = (data?.files ?? []).filter((f) => !(preview && f.kind === "deliverable" && f.status === "draft"));
   const deliverables = files.filter((f) => f.kind === "deliverable");
   const attachments = files.filter((f) => f.kind !== "deliverable");
   const canEdit = !preview && !!task && ["suggested", "received"].includes(task.status);
   const canCancel = !preview && !!task && ["received", "in_progress", "waiting"].includes(task.status);
   const canAttach = !preview && !!task && !["cancelled", "delivered", "dismissed"].includes(task.status);
-  const Va = vaName === "your assistant" ? "Your assistant" : vaName;
   const suggested = task?.status === "suggested";
   const delivered = task?.status === "delivered";
   // When the assistant is waiting for an answer, or the work is in, that comes first and the request itself moves down.
   const answerFirst = task?.status === "waiting";
   const requestBelow = answerFirst || delivered;
+  const client = clientFirst(data?.project.client_name ?? "");
   const rounds = data && deliverables.length ? (delivered ? deliveryRounds(data, deliverables) : { latest: [], earlier: [...deliverables].reverse() }) : null;
 
+  const late = task?.status === "in_progress" && isPast(task.eta);
   const when = !task
     ? ""
     : delivered
       ? dateTime(task.delivered_at, tz)
-      : task.status === "waiting"
-        ? `${Va} continues once you answer.`
-        : task.status === "in_progress" && task.eta
-          ? `${isPast(task.eta) ? "Was expected" : "Expected"} ${dateTime(task.eta, tz, true)}`
-          : task.status === "received"
-            ? `${Va} will set a delivery time shortly.`
-            : suggested && task.origin_event_title
-              ? `From ${task.origin_event_title}`
-              : "";
+      : task.status === "in_progress" && task.eta
+        ? `${late ? "Was expected" : "Expected"} ${inSentence(dateTime(task.eta, tz))}`
+        : task.status === "received"
+          ? "Not started yet"
+          : suggested && task.origin_event_title
+            ? `From "${task.origin_event_title}"`
+            : "";
 
-  const request = task ? (
+  const request = task?.description.trim() ? (
     <p className="whitespace-pre-wrap break-words text-sm text-ink-2 [overflow-wrap:anywhere]">
       <Linked text={task.description} />
     </p>
   ) : null;
 
   const thread =
-    task && !suggested ? (
+    task && data && !suggested ? (
       <TaskThread
         taskId={task.id}
-        messages={data!.messages}
+        messages={data.messages}
         viewer={preview ? "va" : "agent"}
         otherName={preview ? "User" : vaName}
         tz={tz}
         placeholder={answerFirst ? `Answer ${vaName}` : undefined}
-        disabled={preview ? "Preview only. Messages are sent from the ticket." : task.status === "cancelled" ? "This request was cancelled." : null}
+        disabled={preview ? "Reply from the ticket." : task.status === "cancelled" ? "This request was cancelled." : null}
         onSent={() => {
           reload(true);
           onChanged();
@@ -245,35 +337,35 @@ export function TaskCard({ taskId, vaName, tz, preview, startEditing, onClose, o
     ) : null;
 
   return (
-    <Modal open={!!taskId} onClose={onClose} title={suggested ? "Suggested request" : "Your request"} wide>
+    <Modal open={!!taskId} onClose={onClose} title={suggested ? "Suggested follow-up" : "Your request"} wide>
       {error && !data ? <ErrorNote message={error} onRetry={() => reload()} /> : null}
-      {loading && !data ? <Spinner /> : null}
+      {slow && !task ? <Spinner /> : null}
       {task && status ? (
-        <div className="space-y-5">
+        // The thread keeps one place in here whatever the state, so words being typed survive a change of state. Only its order moves.
+        // While the rest loads the sheet already has about the height it will need.
+        <div className={cx("flex flex-col gap-5", !data && !error && !suggested && (delivered ? "min-h-[60vh]" : "min-h-68"))}>
           <div>
             <div className="flex flex-wrap items-center gap-x-2 gap-y-1">
-              <Badge tone={status.tone}>{status.label}</Badge>
-              {when ? <span className={task.status === "in_progress" && isPast(task.eta) ? "text-[13px] tabular-nums text-warn" : "text-[13px] tabular-nums text-ink-2"}>{when}</span> : null}
+              {suggested ? null : <Badge tone={status.tone}>{status.label}</Badge>}
+              {when ? <span className={cx("text-[13px] tabular-nums", late ? "text-warn" : "text-ink-2")}>{when}</span> : null}
             </div>
             <h3 className="mt-2 text-[17px] font-semibold leading-snug [overflow-wrap:anywhere]">{task.title}</h3>
-            {requestBelow ? null : <div className="mt-1">{request}</div>}
+            {requestBelow || !request ? null : <div className="mt-1">{request}</div>}
           </div>
 
           {suggested && !preview ? (
             <div>
               <div className="flex flex-wrap gap-2">
-                <Button variant="primary" busy={busy === "assign"} onClick={() => run("assign", "assignTask", {})}>
+                <Button variant="primary" busy={busy === "assign"} onClick={() => settle("assign", "assignTask", `Sent to ${vaName}.`)}>
                   Send to {vaName}
                 </Button>
                 <Button onClick={() => setEdit(true)}>Edit</Button>
                 <Button
                   variant="ghost"
                   busy={busy === "dismiss"}
-                  onClick={async () => {
+                  onClick={() => {
                     const id = task.id;
-                    if (!(await run("dismiss", "dismissTask", {}))) return;
-                    onClose();
-                    toast("Suggestion dismissed.", { action: { label: "Undo", run: () => rpc("dismissTask", { task_id: id, undo: true }).then(onChanged, () => {}) } });
+                    void settle("dismiss", "dismissTask", "Suggestion dismissed.", () => rpc("dismissTask", { task_id: id, undo: true }));
                   }}
                 >
                   Dismiss
@@ -283,34 +375,43 @@ export function TaskCard({ taskId, vaName, tz, preview, startEditing, onClose, o
             </div>
           ) : null}
 
-          {answerFirst ? thread : null}
+          {slow && !data ? <Spinner /> : null}
 
           {rounds && delivered ? (
             <div>
               <div className="space-y-3">
                 {rounds.latest.map((f) => (
                   <div key={f.id} className="space-y-1.5">
-                    <FileItem file={f} tz={tz} />
-                    {isShortText(f) ? <TextPreview file={f} /> : null}
+                    <FileItem file={f} tz={tz} onUsed={markTaken} />
+                    {isShortText(f) ? <TextPreview file={f} sendTo={preview ? undefined : client} onUsed={markTaken} /> : null}
                   </div>
                 ))}
               </div>
               {!preview ? (
                 <div className="mt-4">
-                  <div className="flex flex-wrap items-center justify-between gap-x-4 gap-y-2">
-                    <p className="text-sm text-ink-2">You send this to your client yourself.</p>
+                  <div className="flex flex-wrap gap-2">
                     <Button size="sm" onClick={() => setRevision("")}>
                       Ask for changes
                     </Button>
-                  </div>
-                  <h4 className="mt-4 text-sm font-medium">Did you use it?</h4>
-                  <div className="mt-2 flex flex-wrap gap-2">
-                    {(["used_as_is", "edited", "not_used"] as const).map((f) => (
-                      <Button key={f} size="sm" variant={task.agent_feedback === f ? "primary" : "outline"} aria-pressed={task.agent_feedback === f} busy={busy === f} onClick={() => run(f, "setTaskFeedback", { feedback: f })}>
-                        {f === "edited" ? "Edited it" : FEEDBACK_LABEL[f]}
+                    {/* Read and set aside: without this, work nobody copied would wait for a review for good. */}
+                    {used ? null : (
+                      <Button size="sm" variant="ghost" busy={busy === "not_used"} onClick={() => run("not_used", "setTaskFeedback", { feedback: "not_used" })}>
+                        I will not use it
                       </Button>
-                    ))}
+                    )}
                   </div>
+                  {used ? (
+                    <>
+                      <h4 className="mt-4 text-sm font-medium">Did you use it?</h4>
+                      <div className="mt-2 flex flex-wrap gap-2">
+                        {(["used_as_is", "edited", "not_used"] as const).map((f) => (
+                          <Button key={f} size="sm" variant={task.agent_feedback === f ? "primary" : "outline"} aria-pressed={task.agent_feedback === f} busy={busy === f} onClick={() => run(f, "setTaskFeedback", { feedback: f })}>
+                            {FEEDBACK_LABEL[f]}
+                          </Button>
+                        ))}
+                      </div>
+                    </>
+                  ) : null}
                   {trouble("used_as_is", "edited", "not_used")}
                 </div>
               ) : null}
@@ -332,7 +433,7 @@ export function TaskCard({ taskId, vaName, tz, preview, startEditing, onClose, o
           ) : null}
 
           {rounds && !delivered ? (
-            <div>
+            <div className="order-2">
               <h4 className={label}>Delivered earlier</h4>
               <div className="mt-2 space-y-2">
                 {rounds.earlier.map((f) => (
@@ -342,11 +443,11 @@ export function TaskCard({ taskId, vaName, tz, preview, startEditing, onClose, o
             </div>
           ) : null}
 
-          {thread && !answerFirst ? <div className="border-t border-line pt-4">{thread}</div> : null}
+          {thread ? <div className={answerFirst ? "order-1" : "order-3 border-t border-line pt-4"}>{thread}</div> : null}
 
-          {requestBelow || attachments.length || canAttach || canCancel || (canEdit && !suggested) ? (
-            <div className="space-y-3 border-t border-line pt-4">
-              {requestBelow ? (
+          {data && ((requestBelow && request) || attachments.length || canAttach || canCancel || (canEdit && !suggested)) ? (
+            <div className="order-4 space-y-3 border-t border-line pt-4">
+              {requestBelow && request ? (
                 <div>
                   <h4 className={label}>The request</h4>
                   <div className="mt-1">{request}</div>
@@ -364,7 +465,7 @@ export function TaskCard({ taskId, vaName, tz, preview, startEditing, onClose, o
               ) : null}
               {canAttach || canCancel || (canEdit && !suggested) ? (
                 <div className="flex flex-wrap items-start gap-x-2 gap-y-3">
-                  {canAttach ? <AddFile projectId={task.project_id} taskId={task.id} kind="attachment" allowLink label="Attach file" onAdded={() => reload(true)} /> : null}
+                  {canAttach ? <AddFile projectId={task.project_id} taskId={task.id} kind="attachment" allowLink onAdded={() => reload(true)} /> : null}
                   {canCancel || (canEdit && !suggested) ? (
                     <div className="flex gap-2">
                       {canEdit && !suggested ? (
@@ -373,7 +474,7 @@ export function TaskCard({ taskId, vaName, tz, preview, startEditing, onClose, o
                         </Button>
                       ) : null}
                       {canCancel ? (
-                        <Button size="sm" variant="ghost" onClick={() => setConfirmCancel(true)}>
+                        <Button size="sm" variant="ghost" className={canEdit ? undefined : "-ml-3"} onClick={() => setConfirmCancel(true)}>
                           Cancel request
                         </Button>
                       ) : null}
@@ -400,24 +501,14 @@ export function TaskCard({ taskId, vaName, tz, preview, startEditing, onClose, o
           onChanged();
         }}
       />
-      <Modal
+      <CancelRequestDialog
         open={confirmCancel}
+        vaName={vaName}
+        busy={busy === "cancel"}
+        error={problem?.key === "cancel" ? problem.message : null}
         onClose={() => setConfirmCancel(false)}
-        title="Cancel this request?"
-        footer={
-          <>
-            <Button onClick={() => setConfirmCancel(false)}>Keep request</Button>
-            <Button variant="danger" busy={busy === "cancel"} onClick={() => run("cancel", "cancelTask", {})}>
-              Cancel request
-            </Button>
-          </>
-        }
-      >
-        <p className="text-sm text-ink-2">
-          {Va} stops working on it.{deliverables.length ? " What was already delivered stays in Files." : ""}
-        </p>
-        {trouble("cancel")}
-      </Modal>
+        onConfirm={() => run("cancel", "cancelTask", {})}
+      />
       <Modal
         open={revision !== null}
         onClose={() => setRevision(null)}

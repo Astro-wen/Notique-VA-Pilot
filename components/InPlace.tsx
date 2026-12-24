@@ -163,9 +163,9 @@ export function AnswerRow<T extends { id: string }>({ answered, row, as = "div",
  * A note edited where it stands. The text is the caller's, so a refresh of the page behind never wipes it.
  * While the text differs from what was there, the Back button stays on the page and says why.
  */
-export function EditInPlace({ label, value, original, onChange, onSave, onCancel, busy, error, max = 400 }: { label: string; value: string; original: string; onChange: (text: string) => void; onSave: () => void; onCancel: () => void; busy?: boolean; error?: string | null; max?: number }) {
+export function EditInPlace({ label, value, original, onChange, onSave, onCancel, busy, error, max = 400, alsoChanged, children }: { label: string; value: string; original: string; onChange: (text: string) => void; onSave: () => void; onCancel: () => void; busy?: boolean; error?: string | null; max?: number; /** Something in `children` differs from what was there. */ alsoChanged?: boolean; /** Another field of the same note, between the text and the buttons. */ children?: React.ReactNode }) {
   const [blocked, setBlocked] = useState(false);
-  const changed = value.trim() !== original.trim();
+  const changed = value.trim() !== original.trim() || !!alsoChanged;
   useBackGuard(changed, () => setBlocked(true));
   const note = error ?? (blocked && changed ? "This change is not saved yet. Save it or cancel." : null);
   return (
@@ -196,6 +196,7 @@ export function EditInPlace({ label, value, original, onChange, onSave, onCancel
           {value.length} of {max}
         </p>
       ) : null}
+      {children}
       <div className="mt-2 flex gap-2">
         <Button size="sm" variant="primary" busy={busy} onClick={onSave}>
           Save

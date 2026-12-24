@@ -226,7 +226,7 @@ test("a promise the user wrote in sent mail opens a ticket by itself", async () 
   assert.deepEqual(opened(tasks[0]), BY_ITSELF);
   assert.equal(tasks[0].origin_fact_id, notes[0].id);
   assert.equal(messages.length, 1);
-  assert.match(String(messages[0].body), /^Opened automatically from "Disclosures"/);
+  assert.match(String(messages[0].body), /^Jarvis promised this in "Disclosures"\.$/);
   // The model was told who the user is by first name only, and was shown the line under the user's own label.
   assert.match(prompts[0], /^Agent: Jarvis$/m);
   assert.ok(prompts[0].includes(`2 Jarvis Cole: ${PROMISE}`));

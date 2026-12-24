@@ -1,11 +1,11 @@
 "use client";
 import { useCallback, useEffect, useRef, useState } from "react";
 import { Check, ClipboardCopy } from "lucide-react";
-import { dateTime, remaining } from "@/lib/client/format";
+import { dateTime, inSentence, remaining, spanWords } from "@/lib/client/format";
 import type { Task } from "@/lib/types";
-import { Button, cx } from "../ui";
+import { Button, Input, composing, cx } from "../ui";
 
-/** A section heading inside a screen. Plain sentence case, never small capitals. */
+/** A label inside a card. A section of the page itself is a SectionTitle. */
 export const heading = "text-[13px] font-semibold text-ink";
 
 /** A field and the button beside it share one height, also on a touch screen where fields are taller. */
@@ -70,32 +70,76 @@ export function CopyButton({ text, label, size = "sm", variant, className, disab
   );
 }
 
-/** A date and time that sits inside a sentence: "Delivered today 3:00 PM", not "Delivered Today 3:00 PM". */
-export const inline = (when: string) => when.replace(/^(Today|Tomorrow|Yesterday)/, (day) => day.toLowerCase());
-
 export type DueGroup = "overdue" | "today" | "new" | "later" | "waiting";
 
-/** Where an open ticket stands against its promise, in the user's own time. Closed tickets get a plain line. */
+const ymd = (tz: string) => {
+  const of = (zone?: string) => new Intl.DateTimeFormat("en-CA", { timeZone: zone, year: "numeric", month: "2-digit", day: "2-digit" }).format(new Date());
+  try {
+    return of(tz);
+  } catch {
+    return of("America/Los_Angeles");
+  }
+};
+
+/** The day the User promised the client, for a ticket with no ETA yet. `late` is how long ago that day was, in words. */
+export function promisedDay(task: Task, tz: string): { group: "overdue" | "today" | "later"; day: string; late: string | null } | null {
+  if (task.eta || !task.promised) return null;
+  const at = Date.parse(task.promised);
+  const today = Date.parse(ymd(tz));
+  const sameYear = task.promised.slice(0, 4) === ymd(tz).slice(0, 4);
+  const day = at === today ? "today" : new Intl.DateTimeFormat("en-US", { timeZone: "UTC", weekday: "short", month: "short", day: "numeric", ...(sameYear ? {} : { year: "numeric" }) }).format(at);
+  return { group: at < today ? "overdue" : at === today ? "today" : "later", day, late: at < today ? spanWords(at, today, "UTC") : null };
+}
+
+/** Where an open ticket stands against its ETA, or without one against the promised day, in the User's own time. Closed tickets get a plain line. */
 export function ticketDue(task: Task, tz: string, userFirst: string): { group: DueGroup | null; text: string; tone: "bad" | "warn" | "plain" } {
-  if (task.status === "delivered") return { group: null, text: `Delivered ${inline(dateTime(task.delivered_at, tz))}`, tone: "plain" };
+  if (task.status === "delivered") return { group: null, text: `Delivered ${inSentence(dateTime(task.delivered_at, tz))}`, tone: "plain" };
   if (task.status === "cancelled") return { group: null, text: "Cancelled", tone: "plain" };
   if (task.status === "dismissed") return { group: null, text: "Dismissed", tone: "plain" };
   if (task.status === "suggested") return { group: null, text: `${userFirst} has not sent it yet`, tone: "plain" };
   if (task.status === "waiting") return { group: "waiting", text: `Waiting on ${userFirst}`, tone: "warn" };
-  if (!task.eta) return { group: "new", text: "No ETA yet", tone: "plain" };
+  if (!task.eta) {
+    const promised = promisedDay(task, tz);
+    if (!promised) return { group: "new", text: "No ETA yet", tone: "plain" };
+    if (promised.late) return { group: "overdue", text: `Overdue by ${promised.late}`, tone: "bad" };
+    return promised.group === "today" ? { group: "today", text: "Due today", tone: "warn" } : { group: "later", text: `Promised for ${promised.day}`, tone: "plain" };
+  }
   const when = dateTime(task.eta, tz);
-  if (new Date(task.eta).getTime() < Date.now()) return { group: "overdue", text: remaining(task.eta)?.text ?? "Overdue", tone: "bad" };
-  if (when.startsWith("Today")) return { group: "today", text: `Due today ${when.slice("Today ".length)}`, tone: "warn" };
-  return { group: "later", text: `Due ${inline(when)}`, tone: "plain" };
+  if (new Date(task.eta).getTime() < Date.now()) return { group: "overdue", text: remaining(task.eta, tz)?.text ?? "Overdue", tone: "bad" };
+  return when.startsWith("Today") ? { group: "today", text: `Due ${inSentence(when)}`, tone: "warn" } : { group: "later", text: `Due ${inSentence(when)}`, tone: "plain" };
 }
 
-/** Open tickets in the order to work them: what is overdue, what is due today, new ones, the rest, then what waits on the user. */
+/** Open tickets in the order to work them: what is overdue, what is due today, new ones, the rest, then what waits on the User. */
 export const DUE_ORDER: DueGroup[] = ["overdue", "today", "new", "later", "waiting"];
+
+/** A promise runs to the end of its day, so it sorts after an ETA on the same day. Once missed it is late by the whole day, so it sorts before. */
+const dueAt = (task: Task, late: boolean) => (task.eta ? new Date(task.eta).getTime() : task.promised ? Date.parse(task.promised) + (late ? 8 : 36) * 3600 * 1000 : 0);
 
 export function byDue(tz: string, userFirst: string) {
   return (a: Task, b: Task) => {
     const ga = DUE_ORDER.indexOf(ticketDue(a, tz, userFirst).group as DueGroup);
     const gb = DUE_ORDER.indexOf(ticketDue(b, tz, userFirst).group as DueGroup);
-    return ga - gb || (a.eta ?? "").localeCompare(b.eta ?? "") || a.number - b.number;
+    return ga - gb || dueAt(a, ga === 0) - dueAt(b, gb === 0) || a.number - b.number;
   };
+}
+
+/** Minutes worked, as a field that can be corrected. */
+export function MinutesField({ id, value, onChange, onEnter, label }: { id?: string; value: string; onChange: (next: string) => void; onEnter?: () => void; label?: string }) {
+  return (
+    <span className="inline-flex items-center gap-2">
+      <Input
+        id={id}
+        aria-label={label}
+        className={cx(rowHSmall, "!w-20 tabular-nums")}
+        inputMode="numeric"
+        maxLength={4}
+        value={value}
+        onChange={(e) => onChange(e.target.value.replace(/\D/g, ""))}
+        onKeyDown={(e) => {
+          if (e.key === "Enter" && !composing(e)) onEnter?.();
+        }}
+      />
+      <span className="text-[13px] text-ink-2">min</span>
+    </span>
+  );
 }

@@ -6,6 +6,8 @@ import type { Profile } from "@/lib/types";
 export const maxDuration = 300;
 export const dynamic = "force-dynamic";
 
+const DID_NOT_WORK = "That did not work. Try again in a moment.";
+
 function json(body: unknown, status = 200) {
   return new Response(JSON.stringify(body), {
     status,
@@ -19,7 +21,7 @@ export async function POST(request: Request) {
     const body = (await request.json().catch(() => null)) as { fn?: unknown; args?: unknown } | null;
     fn = typeof body?.fn === "string" ? body.fn : "";
     const handler = Object.prototype.hasOwnProperty.call(handlers, fn) ? handlers[fn] : null;
-    if (!handler) return json({ error: "Unknown request." }, 404);
+    if (!handler) return json({ error: DID_NOT_WORK }, 404);
     const args = body?.args && typeof body.args === "object" ? body.args : {};
 
     const ctx: Ctx = { profile: null };
@@ -33,7 +35,7 @@ export async function POST(request: Request) {
       }
     }
     if (!PUBLIC_FUNCTIONS.has(fn) && !ctx.profile) {
-      return json({ error: token ? "This account is not set up yet. Ask your admin to add you." : "Please sign in again." }, 401);
+      return json({ error: token ? "This account is not ready yet. Ask your Notique contact." : "Please sign in again." }, 401);
     }
     const data = await handler(ctx, args);
     return json({ data: data ?? null });
@@ -42,6 +44,6 @@ export async function POST(request: Request) {
     if (err instanceof ConfigError) return json({ error: err.message }, 503);
     if (err instanceof PipelineError) return json({ error: err.message }, 502);
     console.error("rpc failed", fn, err);
-    return json({ error: "Something went wrong on our side. Try again in a moment." }, 500);
+    return json({ error: DID_NOT_WORK }, 500);
   }
 }

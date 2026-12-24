@@ -2,30 +2,40 @@
 import { useEffect, useState } from "react";
 import { ArrowLeft, ChevronRight, Eye, FolderKanban, Link2, Pencil, Plus } from "lucide-react";
 import { rpc } from "@/lib/client/api";
-import { FEEDBACK_LABEL, SOURCE_LABEL, ago, dateOnly, dateTime, minutes, taskNo, projectLine } from "@/lib/client/format";
-import type { Fact, Project, ProjectDetail, ProjectListItem, ShareLink, Task } from "@/lib/types";
+import { FEEDBACK_LABEL, SOURCE_LABEL, agoWords, dateOnly, dateTime, inSentence, minutes, taskNo, projectLine } from "@/lib/client/format";
+import type { EventRow, Fact, Project, ProjectDetail, ProjectListItem, ShareLink, Task } from "@/lib/types";
 import { AddEventDialog } from "../AddEventDialog";
 import { ContactsDialog, ContactsLine } from "../ClientContacts";
 import { DealFacts, FactRow, profileNote } from "../DealFacts";
 import { AddFile, FileItem } from "../FileList";
-import { Badge, Button, Card, Empty, ErrorNote, Field, Fold, IconButton, Input, Modal, Select, Spinner, Tabs, composing, cx, useLoad, useToast } from "../ui";
+import { AnswerRow, useAnswered } from "../InPlace";
+import { Badge, Button, Card, Empty, ErrorNote, Field, Fold, IconButton, Input, Modal, PageHeader, SectionTitle, Select, Spinner, Tabs, composing, cx, useLoad, useToast, type Tone } from "../ui";
 import type { VaNav } from "./Console";
 import { NewTicketDialog, Ticket } from "./Ticket";
-import { CopyButton, byDue, heading, inline, rowH, ticketDue } from "./ticketBits";
+import { CopyButton, byDue, rowH, ticketDue } from "./ticketBits";
 import { Watches } from "./Watches";
+
+/** Where a conversation stands. */
+function eventState(status: EventRow["status"]): { label: string; tone: Tone } {
+  if (status === "submitted") return { label: "Verified", tone: "ok" };
+  if (status === "failed") return { label: "Could not be prepared", tone: "bad" };
+  if (status === "escalated") return { label: "Escalated", tone: "warn" };
+  if (status === "ready" || status === "in_review") return { label: "To verify", tone: "warn" };
+  return { label: "Preparing", tone: "neutral" };
+}
 
 function ProjectDialog({ open, onClose, agentId, project, onSaved }: { open: boolean; onClose: () => void; agentId: string; project?: Project; onSaved: (p: Project) => void }) {
   const [name, setName] = useState("");
   const [missing, setMissing] = useState(false);
   const [failed, setFailed] = useState<string | null>(null);
-  const [deal, setDeal] = useState("buyer");
+  const [deal, setDeal] = useState("");
   const [area, setArea] = useState("");
   const [budget, setBudget] = useState("");
   const [busy, setBusy] = useState(false);
   useEffect(() => {
     if (!open) return;
     setName(project?.client_name ?? "");
-    setDeal(project?.deal_type ?? "buyer");
+    setDeal(project?.deal_type ?? "");
     setArea(project?.area ?? "");
     setBudget(project?.budget ?? "");
     setMissing(false);
@@ -39,7 +49,7 @@ function ProjectDialog({ open, onClose, agentId, project, onSaved }: { open: boo
     setBusy(true);
     setFailed(null);
     try {
-      const args = { client_name: name, deal_type: deal, area, budget };
+      const args = { client_name: name, deal_type: deal || "other", area, budget };
       const saved = project ? await rpc<Project>("updateProject", { project_id: project.id, ...args }) : await rpc<Project>("createProject", { agent_id: agentId, ...args });
       onSaved(saved);
       onClose();
@@ -69,12 +79,13 @@ function ProjectDialog({ open, onClose, agentId, project, onSaved }: { open: boo
           if (e.key === "Enter" && !composing(e) && (e.target as HTMLElement).tagName === "INPUT") void save();
         }}
       >
-        <Field label="Client name" hint="One project per client or household." error={missing && !name.trim() ? "Enter the client name." : null}>
+        <Field label="Client name" error={missing && !name.trim() ? "Enter the client name." : null}>
           <Input value={name} onChange={(e) => setName(e.target.value)} placeholder="Michael and Jenny Chen" maxLength={80} />
         </Field>
         <div className="grid grid-cols-2 gap-3">
           <Field label="Deal type">
             <Select value={deal} onChange={(e) => setDeal(e.target.value)}>
+              {project ? null : <option value="">Choose</option>}
               <option value="buyer">Buyer</option>
               <option value="seller">Seller</option>
               <option value="other">Other</option>
@@ -96,23 +107,27 @@ function ProjectDialog({ open, onClose, agentId, project, onSaved }: { open: boo
 export function ProjectList({ nav }: { nav: VaNav }) {
   const { data, error, loading, reload } = useLoad(() => rpc<ProjectListItem[]>("listProjects", { agent_id: nav.agent.id }), [nav.agent.id]);
   const [create, setCreate] = useState(false);
-  if (error && !data) return <ErrorNote message={error} onRetry={() => reload()} />;
-  if (loading && !data) return <Spinner />;
   const first = nav.agent.name.split(" ")[0];
   return (
     <div className="mx-auto max-w-6xl">
-      <div className="flex items-center justify-between gap-3">
-        <h1 className="text-xl font-semibold">Projects</h1>
-        <Button variant="primary" icon={<Plus className="h-4 w-4" />} onClick={() => setCreate(true)}>
-          New project
-        </Button>
-      </div>
-      {data && data.length === 0 ? (
-        <Card className="mt-5">
-          <Empty icon={<FolderKanban className="h-5 w-5" />} title="No projects yet" body={`Create one for each of ${first}'s clients.`} action={<Button onClick={() => setCreate(true)}>New project</Button>} />
+      <PageHeader
+        title="Projects"
+        right={
+          <Button icon={<Plus className="h-4 w-4" />} onClick={() => setCreate(true)}>
+            New project
+          </Button>
+        }
+      />
+      {error && !data ? (
+        <ErrorNote className="mt-4" message={error} onRetry={() => reload()} />
+      ) : loading && !data ? (
+        <Spinner />
+      ) : data && data.length === 0 ? (
+        <Card className="mt-4">
+          <Empty icon={<FolderKanban className="h-5 w-5" />} title="No projects yet" />
         </Card>
       ) : (
-        <div className="mt-5 grid grid-cols-1 gap-3 sm:grid-cols-2 xl:grid-cols-3">
+        <div className="mt-4 grid grid-cols-1 gap-3 sm:grid-cols-2 xl:grid-cols-3">
           {(data ?? []).map((p) => {
             const talks = p.event_count + p.pending_events;
             return (
@@ -126,7 +141,7 @@ export function ProjectList({ nav }: { nav: VaNav }) {
                   {p.open_tasks ? `${p.open_tasks} open ${p.open_tasks === 1 ? "ticket" : "tickets"}` : "No open tickets"}
                   {p.needs_answer ? <span className="text-warn">{`, ${p.needs_answer} waiting on ${first}`}</span> : null}
                 </div>
-                <div className="mt-0.5 text-xs tabular-nums text-ink-3">{talks ? `${talks} ${talks === 1 ? "conversation" : "conversations"}, last ${ago(p.last_activity).toLowerCase()}` : "No conversations yet"}</div>
+                <div className="mt-0.5 text-xs tabular-nums text-ink-3">{talks ? `${talks} ${talks === 1 ? "conversation" : "conversations"}, last ${agoWords(p.last_activity, nav.agent.timezone)}` : "No conversations yet"}</div>
               </button>
             );
           })}
@@ -137,7 +152,7 @@ export function ProjectList({ nav }: { nav: VaNav }) {
   );
 }
 
-function ShareDialog({ open, onClose, projectId, link, userFirst, clientName, tz, onChanged }: { open: boolean; onClose: () => void; projectId: string; link: ShareLink | null; userFirst: string; clientName: string; tz: string; onChanged: () => void | Promise<void> }) {
+function ShareDialog({ open, onClose, projectId, link, userFirst, tz, onChanged }: { open: boolean; onClose: () => void; projectId: string; link: ShareLink | null; userFirst: string; tz: string; onChanged: () => void | Promise<void> }) {
   const [busy, setBusy] = useState(false);
   const [failed, setFailed] = useState<string | null>(null);
   const url = link && typeof window !== "undefined" ? `${window.location.origin}/p?t=${link.token}` : "";
@@ -155,10 +170,8 @@ function ShareDialog({ open, onClose, projectId, link, userFirst, clientName, tz
     }
   }
   return (
-    <Modal open={open} onClose={onClose} title="Read-only link">
-      <p className="text-sm text-ink-2">
-        Anyone with this link can read {clientName}&apos;s verified deal profile without signing in. Share it with {userFirst} only.
-      </p>
+    <Modal open={open} onClose={onClose} title="Share link">
+      <p className="text-sm text-ink-2">Anyone with this link can read it. Send it to {userFirst} only.</p>
       {link ? (
         <div className="mt-4 space-y-3">
           <div className="flex gap-2">
@@ -166,7 +179,7 @@ function ShareDialog({ open, onClose, projectId, link, userFirst, clientName, tz
             <CopyButton size="md" variant="primary" className={cx(rowH, "shrink-0")} label="Copy" text={() => url} />
           </div>
           <div className="flex items-center justify-between gap-3 text-[13px] tabular-nums text-ink-3">
-            <span>Works until {inline(dateTime(link.expires_at, tz, true))}</span>
+            <span>Works until {inSentence(dateTime(link.expires_at, tz, true))}</span>
             <Button size="sm" variant="danger" busy={busy} onClick={() => run("revokeShareLink")}>
               Turn off link
             </Button>
@@ -218,8 +231,9 @@ export function ProjectView({ nav, projectId, tab, taskId }: { nav: VaNav; proje
   const [dialog, setDialog] = useState<"edit" | "share" | "add" | "ticket" | "contacts" | null>(null);
   // Delivered and cancelled tickets stay folded until asked for.
   const [shown, setShown] = useState<Record<string, boolean>>({});
-  // Rows on their way out: a note that was resolved, a document that was removed.
-  const [leaving, setLeaving] = useState<string[]>([]);
+  const [resolving, setResolving] = useState<string | null>(null);
+  const [stuck, setStuck] = useState<{ id: string; message: string } | null>(null);
+  const unsure = useAnswered(data?.needsInput ?? []);
   const working = (data?.events ?? []).some((e) => e.status === "processing" || e.status === "extracting");
   useEffect(() => {
     if (!working) return;
@@ -244,6 +258,7 @@ export function ProjectView({ nav, projectId, tab, taskId }: { nav: VaNav; proje
   const first = data.agent.name.split(" ")[0];
   // Keep where the VA came from (Tickets, Check-in), so the sidebar does not jump to Projects.
   const from = typeof window !== "undefined" ? new URLSearchParams(window.location.search).get("from") ?? undefined : undefined;
+  const back = from === "today" ? ({ to: "today", label: "Back to Today" } as const) : from === "tasks" ? ({ to: "tasks", label: "Back to Tickets" } as const) : from === "checkin" ? ({ to: "checkin", label: "Back to Check-in" } as const) : ({ to: "projects", label: "All projects" } as const);
   const setTab = (key: string, extra?: Record<string, string | undefined>) => nav.go("project", { id: projectId, tab: key, from, ...extra });
   const current = ["tickets", "profile", "documents", "watches", "completed"].includes(tab) ? tab : "tickets";
   const openTasks = data.tasks.filter((t) => ["received", "in_progress", "waiting"].includes(t.status)).sort(byDue(tz, first));
@@ -257,35 +272,31 @@ export function ProjectView({ nav, projectId, tab, taskId }: { nav: VaNav; proje
     { key: "cancelled", label: "Cancelled", rows: data.tasks.filter((t) => t.status === "cancelled"), folded: true },
   ];
 
-  /** Takes a row out with the fold. The list is read again once it has gone. */
-  const leave = (id: string) => setLeaving((ids) => (ids.includes(id) ? ids : [...ids, id]));
-  const left = (id: string) => {
-    void Promise.resolve(reload(true)).then(() => setLeaving((ids) => ids.filter((x) => x !== id)));
-  };
+  /** Closes an open note, or opens it again. The row itself says what happened. */
+  async function setResolved(fact: Fact, undo: boolean) {
+    await rpc("resolveFact", { fact_id: fact.id, undo });
+    await reload(true);
+  }
 
-  async function resolve(fact: Fact, folds = false) {
+  async function resolveUnsure(fact: Fact) {
+    setResolving(fact.id);
+    setStuck(null);
+    unsure.hold(fact);
     try {
-      await rpc("resolveFact", { fact_id: fact.id });
-      if (folds) leave(fact.id);
-      else reload(true);
-      toast("Marked resolved.", {
-        action: {
-          label: "Undo",
-          run: async () => {
-            await rpc("resolveFact", { fact_id: fact.id, undo: true }).catch(() => {});
-            reload(true);
-          },
-        },
-      });
+      await setResolved(fact, false);
+      unsure.settle(fact.id, "Marked resolved.", () => setResolved(fact, true));
     } catch (err) {
-      toast((err as Error).message, { tone: "error" });
+      unsure.release(fact.id);
+      setStuck({ id: fact.id, message: (err as Error).message });
+    } finally {
+      setResolving(null);
     }
   }
 
   return (
     <div className="mx-auto max-w-6xl">
       <div className="flex flex-wrap items-start gap-3">
-        <IconButton label="All projects" onClick={() => nav.go("projects")}>
+        <IconButton label={back.label} onClick={() => nav.go(back.to)}>
           <ArrowLeft className="h-4 w-4" />
         </IconButton>
         <div className="min-w-0 grow basis-60">
@@ -299,10 +310,10 @@ export function ProjectView({ nav, projectId, tab, taskId }: { nav: VaNav; proje
           <ContactsLine contacts={data.contacts} canEdit onEdit={() => setDialog("contacts")} />
         </div>
         <div className="flex flex-wrap gap-2">
-          <Button size="sm" icon={<Eye className="h-3.5 w-3.5" />} onClick={() => nav.go("preview", { id: projectId })}>
-            User view
+          <Button size="sm" icon={<Eye className="h-3.5 w-3.5" />} onClick={() => nav.go("preview", { id: projectId, tab: current, task: taskId ?? undefined, from })}>
+            See what {first} sees
           </Button>
-          <Button size="sm" variant="primary" icon={<Plus className="h-3.5 w-3.5" />} onClick={() => setDialog("add")}>
+          <Button size="sm" icon={<Plus className="h-3.5 w-3.5" />} onClick={() => setDialog("add")}>
             Add conversation
           </Button>
         </div>
@@ -314,10 +325,10 @@ export function ProjectView({ nav, projectId, tab, taskId }: { nav: VaNav; proje
         onChange={(key) => setTab(key)}
         tabs={[
           { key: "tickets", label: "Tickets", count: openTasks.length },
-          { key: "profile", label: "Deal profile", count: data.needsInput.length },
-          { key: "documents", label: "Documents" },
+          { key: "profile", label: "Deal status", count: data.needsInput.length },
+          { key: "documents", label: "Files" },
           { key: "watches", label: "Watches", count: (data.watches ?? []).filter((w) => w.status === "active").length },
-          { key: "completed", label: "Completed" },
+          { key: "completed", label: "Delivered" },
         ]}
       />
 
@@ -327,7 +338,6 @@ export function ProjectView({ nav, projectId, tab, taskId }: { nav: VaNav; proje
         <Card className="mt-4">
           <Empty
             title="No tickets yet"
-            body={`When ${first} asks for something by text, email or phone, log it here.`}
             action={
               <Button icon={<Plus className="h-4 w-4" />} onClick={() => setDialog("ticket")}>
                 Log a request from {first}
@@ -351,14 +361,12 @@ export function ProjectView({ nav, projectId, tab, taskId }: { nav: VaNav; proje
                   ))}
                 </TicketList>
               );
-              const count = <span className="ml-1.5 font-normal tabular-nums text-ink-3">{g.rows.length}</span>;
               if (!g.folded) {
                 return (
                   <div key={g.key}>
-                    <h3 className={cx(heading, "mb-1.5")}>
+                    <SectionTitle className="mb-1.5" count={g.rows.length}>
                       {g.label}
-                      {count}
-                    </h3>
+                    </SectionTitle>
                     {list}
                   </div>
                 );
@@ -367,11 +375,11 @@ export function ProjectView({ nav, projectId, tab, taskId }: { nav: VaNav; proje
               const isOpen = shown[g.key] ?? g.rows.some((t) => t.id === taskId);
               return (
                 <div key={g.key}>
-                  <button className={cx(heading, "flex items-center gap-1 rounded py-0.5 hover:text-accent")} aria-expanded={isOpen} onClick={() => setShown((v) => ({ ...v, [g.key]: !isOpen }))}>
+                  <button className={"btn flex items-center gap-1 rounded py-0.5 text-[15px] font-semibold hover:text-accent"} aria-expanded={isOpen} onClick={() => setShown((v) => ({ ...v, [g.key]: !isOpen }))}>
                     <ChevronRight className={cx("h-3.5 w-3.5 text-ink-3", isOpen && "rotate-90")} aria-hidden />
                     <span>
                       {g.label}
-                      {count}
+                      <span className="ml-1.5 font-normal tabular-nums text-ink-3">{g.rows.length}</span>
                     </span>
                   </button>
                   {isOpen ? <div className="mt-1.5">{list}</div> : null}
@@ -401,42 +409,48 @@ export function ProjectView({ nav, projectId, tab, taskId }: { nav: VaNav; proje
         <div className="mt-4 grid grid-cols-1 gap-4 lg:grid-cols-[minmax(0,1fr)_320px]">
           <div className="space-y-4">
             <div className="flex flex-wrap items-center gap-x-2 gap-y-1">
-              <p className="mr-auto text-[13px] tabular-nums text-ink-3">{data.lastVerified ? `Last verified ${inline(dateTime(data.lastVerified.at, tz))} by ${data.lastVerified.by}` : null}</p>
-              <CopyButton variant="ghost" label="Copy profile note" disabled={data.facts.length === 0} text={() => profileNote(project.client_name, data.facts, data.lastVerified, tz)} />
-              <Button size="sm" variant="ghost" icon={<Link2 className="h-3.5 w-3.5" />} onClick={() => setDialog("share")}>
-                Share link
-                {data.shareLink ? <Badge tone="ok">On</Badge> : null}
-              </Button>
+              <p className="mr-auto text-[13px] tabular-nums text-ink-3">{data.lastVerified ? `Last verified ${inSentence(dateTime(data.lastVerified.at, tz))} by ${data.lastVerified.by}` : null}</p>
+              {/* The two stay together when the line is too narrow for all three. */}
+              <div className="-ml-3 flex flex-wrap items-center gap-x-2 lg:ml-0">
+                <CopyButton variant="ghost" label="Copy deal status" disabled={data.facts.length === 0} text={() => profileNote(project.client_name, data.facts, data.lastVerified, tz)} />
+                <Button size="sm" variant="ghost" icon={<Link2 className="h-3.5 w-3.5" />} onClick={() => setDialog("share")}>
+                  Share link
+                  {data.shareLink ? <Badge tone="ok">On</Badge> : null}
+                </Button>
+              </div>
             </div>
-            {data.needsInput.length ? (
-              <section className="rounded-xl border border-[#edd9a8] bg-warn-soft px-4 pt-3">
-                <h3 className={heading}>
-                  Waiting for {first} to confirm
-                  <span className="ml-1.5 font-normal tabular-nums text-ink-3">{data.needsInput.length}</span>
-                </h3>
-                <div className="divide-y divide-[#edd9a8]">
-                  {data.needsInput.map((f) => (
-                    <Fold key={f.id} open={!leaving.includes(f.id)} onGone={() => left(f.id)}>
-                      <FactRow
-                        fact={f}
-                        tz={tz}
-                        action={
-                          <Button size="sm" onClick={() => resolve(f, true)}>
-                            Mark resolved
-                          </Button>
-                        }
-                      />
-                    </Fold>
+            <Fold open={unsure.live} onGone={unsure.sweep}>
+              <section className="rounded-xl border border-[#f0d9a8] bg-white px-4 pt-3">
+                <SectionTitle count={unsure.open.length}>Waiting for {first} to confirm</SectionTitle>
+                <div className="divide-y divide-line">
+                  {unsure.list.map((f) => (
+                    <AnswerRow key={f.id} answered={unsure} row={f}>
+                      {(held) => (
+                        <>
+                          <FactRow
+                            fact={f}
+                            tz={tz}
+                            action={
+                              <Button size="sm" busy={resolving === f.id} disabled={held} onClick={() => void resolveUnsure(f)}>
+                                Mark resolved
+                              </Button>
+                            }
+                          />
+                          {stuck?.id === f.id ? (
+                            <p role="alert" className="-mt-1 pb-3 text-[13px] text-bad">
+                              {stuck.message}
+                            </p>
+                          ) : null}
+                        </>
+                      )}
+                    </AnswerRow>
                   ))}
                 </div>
               </section>
-            ) : null}
+            </Fold>
             {data.userDeclined?.length ? (
               <section className="rounded-xl border border-line bg-white px-4 pt-3">
-                <h3 className={heading}>
-                  {first} said these are not true
-                  <span className="ml-1.5 font-normal tabular-nums text-ink-3">{data.userDeclined.length}</span>
-                </h3>
+                <SectionTitle count={data.userDeclined.length}>{first} said these are not true</SectionTitle>
                 <div className="divide-y divide-line">
                   {data.userDeclined.slice(0, 10).map((f) => (
                     <FactRow key={f.id} fact={f} tz={tz} />
@@ -446,15 +460,15 @@ export function ProjectView({ nav, projectId, tab, taskId }: { nav: VaNav; proje
             ) : null}
             {data.facts.length === 0 ? (
               <Card>
-                <Empty title="Nothing verified yet" body={data.pendingEvents ? "A conversation is waiting in the queue." : undefined} action={data.pendingEvents ? <Button onClick={() => nav.go("queue")}>Open queue</Button> : <Button onClick={() => setDialog("add")}>Add conversation</Button>} />
+                <Empty title="Nothing verified yet" body={data.pendingEvents ? "Check the waiting conversation first." : undefined} action={data.pendingEvents ? <Button onClick={() => nav.go("queue")}>Open queue</Button> : <Button onClick={() => setDialog("add")}>Add conversation</Button>} />
               </Card>
             ) : (
-              <DealFacts facts={data.facts} tz={tz} onResolve={(f) => resolve(f)} />
+              <DealFacts facts={data.facts} tz={tz} resolveInPlace={setResolved} />
             )}
           </div>
           <Card className="self-start">
             <h3 className="border-b border-line px-4 py-3 text-[15px] font-semibold">Conversations</h3>
-            {data.events.length === 0 ? <p className="px-4 py-4 text-[13px] text-ink-3">None yet.</p> : null}
+            {data.events.length === 0 ? <p className="px-4 py-4 text-[13px] text-ink-3">No conversations yet</p> : null}
             <ul className="divide-y divide-line">
               {data.events.map((e) => (
                 <li key={e.id}>
@@ -465,9 +479,7 @@ export function ProjectView({ nav, projectId, tab, taskId }: { nav: VaNav; proje
                         {SOURCE_LABEL[e.source]}, {dateOnly(e.occurred_at, tz)}
                       </span>
                     </span>
-                    <Badge tone={e.status === "submitted" ? "ok" : e.status === "failed" ? "bad" : e.status === "escalated" ? "warn" : "accent"}>
-                      {e.status === "submitted" ? "Verified" : e.status === "failed" ? "Failed" : e.status === "escalated" ? "Escalated" : e.status === "ready" || e.status === "in_review" ? "To verify" : "Preparing"}
-                    </Badge>
+                    <Badge tone={eventState(e.status).tone}>{eventState(e.status).label}</Badge>
                   </button>
                 </li>
               ))}
@@ -477,20 +489,20 @@ export function ProjectView({ nav, projectId, tab, taskId }: { nav: VaNav; proje
       ) : null}
 
       {current === "documents" ? (
-        <Card className="mt-4 p-4">
+        <div className="mt-4">
           <AddFile projectId={projectId} kind="project" allowLink onAdded={() => reload(true)} />
           {documents.length === 0 ? (
-            <Empty title="No documents yet" />
+            <Card className="mt-3">
+              <Empty title="No files yet" />
+            </Card>
           ) : (
             <div className="mt-3 space-y-2">
               {documents.map((f) => (
-                <Fold key={f.id} open={!leaving.includes(f.id)} onGone={() => left(f.id)}>
-                  <FileItem file={f} canDelete onDeleted={() => leave(f.id)} />
-                </Fold>
+                <FileItem key={f.id} file={f} tz={tz} canDelete onDeleted={() => reload(true)} />
               ))}
             </div>
           )}
-        </Card>
+        </div>
       ) : null}
 
       {current === "completed" ? (
@@ -503,17 +515,17 @@ export function ProjectView({ nav, projectId, tab, taskId }: { nav: VaNav; proje
                 <button className="text-left font-medium hover:text-accent" onClick={() => setTab("tickets", { task: t.id })}>
                   {t.title}
                 </button>
-                <Badge tone={t.agent_feedback === "used_as_is" ? "ok" : t.agent_feedback === "not_used" ? "bad" : t.agent_feedback ? "accent" : "neutral"}>{t.agent_feedback ? FEEDBACK_LABEL[t.agent_feedback] : "No feedback yet"}</Badge>
+                <Badge tone={t.agent_feedback === "used_as_is" ? "ok" : t.agent_feedback === "not_used" ? "warn" : "neutral"}>{t.agent_feedback ? FEEDBACK_LABEL[t.agent_feedback] : "No answer yet"}</Badge>
               </div>
               <p className="mt-1 text-xs tabular-nums text-ink-3">
-                Delivered {inline(dateTime(t.delivered_at, tz))}
+                Delivered {inSentence(dateTime(t.delivered_at, tz))}
                 {Number(t.logged_ms) >= 30 * 1000 ? `, ${minutes(Number(t.logged_ms))} logged` : ""}
               </p>
               <div className="mt-2 space-y-2">
                 {data.files
                   .filter((f) => f.task_id === t.id && f.kind === "deliverable")
                   .map((f) => (
-                    <FileItem key={f.id} file={f} />
+                    <FileItem key={f.id} file={f} tz={tz} plain />
                   ))}
               </div>
             </div>
@@ -522,7 +534,7 @@ export function ProjectView({ nav, projectId, tab, taskId }: { nav: VaNav; proje
       ) : null}
 
       <ProjectDialog open={dialog === "edit"} onClose={() => setDialog(null)} agentId={nav.agent.id} project={project} onSaved={() => reload(true)} />
-      <ShareDialog open={dialog === "share"} onClose={() => setDialog(null)} projectId={projectId} link={data.shareLink} userFirst={first} clientName={project.client_name} tz={tz} onChanged={() => reload(true)} />
+      <ShareDialog open={dialog === "share"} onClose={() => setDialog(null)} projectId={projectId} link={data.shareLink} userFirst={first} tz={tz} onChanged={() => reload(true)} />
       {data.contacts ? <ContactsDialog open={dialog === "contacts"} onClose={() => setDialog(null)} projectId={projectId} contacts={data.contacts} onChanged={() => reload(true)} /> : null}
       <NewTicketDialog
         open={dialog === "ticket"}
@@ -540,16 +552,17 @@ export function ProjectView({ nav, projectId, tab, taskId }: { nav: VaNav; proje
         onClose={() => setDialog(null)}
         projects={[project]}
         agentId={nav.agent.id}
+        userName={first}
         defaultProjectId={projectId}
         onFilesAdded={(_pid, n) => {
           reload(true);
           setTab("documents");
-          toast(n === 1 ? "File added to the project." : `${n} files added to the project.`);
+          toast(n === 1 ? "File added." : `${n} files added.`);
         }}
         onCreated={(e) => {
           reload(true);
           nav.refreshCounts();
-          toast(e.status === "failed" ? `Could not process it: ${e.error}` : "Added. It will show in the queue when it is ready.", e.status === "failed" ? { tone: "error" } : undefined);
+          toast(e.status === "failed" ? "This could not be prepared. Try again from the queue." : "Added to the queue.", e.status === "failed" ? { tone: "error" } : undefined);
         }}
       />
     </div>
