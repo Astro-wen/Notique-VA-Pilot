@@ -1,8 +1,8 @@
 "use client";
 import { useEffect, useRef, useState } from "react";
 import { BadgeCheck } from "lucide-react";
-import { byWhen, dateOnly, inSentence, isPast, plainDate, toLocalInput } from "@/lib/client/format";
-import { dayAfterCorrection, figureParts, hasFigures, summaryAfterCorrection, withDay, withoutRepeats } from "@/lib/client/figures";
+import { byWhen, dateOnly, dayName, inSentence, isPast, plainDate, toLocalInput } from "@/lib/client/format";
+import { dayAfterCorrection, figureParts, hasFigures, summaryAfterCorrection, withDay, withRealDates, withoutRepeats } from "@/lib/client/figures";
 import type { EventRow, Fact } from "@/lib/types";
 import { EditInPlace } from "../InPlace";
 import { Button, Card, Fold, Input } from "../ui";
@@ -61,6 +61,8 @@ export function Latest({
   const byHand = useRef(new Set<string>());
   // The day the words name now, once they were changed.
   const worded = useRef<Record<string, string>>({});
+  // Notes whose words named the day and no longer do. Only she can say when it is due now.
+  const [undated, setUndated] = useState<string[]>([]);
   // Notes whose correction also went to an open request.
   const [passedOn, setPassedOn] = useState<string[]>([]);
   const [busy, setBusy] = useState<string | null>(null);
@@ -85,6 +87,8 @@ export function Latest({
   const summary = summaryOf(event, facts.filter((f) => f.event_id === event.id));
   // The day the conversation took place, which "Friday" in a note is counted from.
   const said = toLocalInput(event.occurred_at, tz).slice(0, 10);
+  // The day she types on, which "tomorrow" is counted from.
+  const today = () => toLocalInput(null, tz).slice(0, 10);
 
   const fail = (id: string, message: string | null) =>
     setErrors((e) => {
@@ -107,6 +111,7 @@ export function Latest({
     setFixing(null);
     setDrafts((d) => without(d, id));
     setDays((d) => without(d, id));
+    setUndated((ids) => ids.filter((x) => x !== id));
     byHand.current.delete(id);
     delete worded.current[id];
   };
@@ -116,27 +121,27 @@ export function Latest({
     setDrafts((d) => ({ ...d, [f.id]: text }));
     fail(f.id, null);
     // A note that never had a day only gets one when it is a promise.
-    const day = f.follow_up_date || f.section === "next_steps" ? dayAfterCorrection(f.statement, text, f.follow_up_date, said) : undefined;
-    if (day) {
-      byHand.current.delete(f.id);
-      worded.current[f.id] = day;
-      setDays((d) => ({ ...d, [f.id]: day }));
-    } else if (!byHand.current.has(f.id)) {
-      delete worded.current[f.id];
-      setDays((d) => without(d, f.id));
-    }
+    const day = f.follow_up_date || f.section === "next_steps" ? dayAfterCorrection(f.statement, text, f.follow_up_date, said, today()) : undefined;
+    // A day picked by hand stays until the words name another one.
+    if (byHand.current.has(f.id) && (!day || day === worded.current[f.id])) return;
+    byHand.current.delete(f.id);
+    if (day) worded.current[f.id] = day;
+    else delete worded.current[f.id];
+    setDays((d) => (day === undefined ? without(d, f.id) : { ...d, [f.id]: day ?? "" }));
+    setUndated((ids) => [...ids.filter((x) => x !== f.id), ...(day === null ? [f.id] : [])]);
   }
 
   /** Another day, picked by hand. The words that name the old one go along. */
   function pickDay(f: Fact, day: string) {
     const from = worded.current[f.id] ?? f.follow_up_date;
     byHand.current.add(f.id);
+    setUndated((ids) => ids.filter((x) => x !== f.id));
     setDays((d) => ({ ...d, [f.id]: day }));
     fail(f.id, null);
     // While a year is being typed it reads as year 2 or 20.
     if (day < "2000" || !from) return;
     const text = drafts[f.id] ?? f.statement;
-    const moved = withDay(text, from, day, said);
+    const moved = withDay(text, from, day, said, { before: f.statement, due: f.follow_up_date, today: today() });
     if (moved === text) return;
     worded.current[f.id] = day;
     setDrafts((d) => ({ ...d, [f.id]: moved }));
@@ -148,11 +153,13 @@ export function Latest({
     const day = days[fact.id] ?? fact.follow_up_date ?? "";
     const newDay = day !== (fact.follow_up_date ?? "");
     if (!text) return fail(fact.id, "Write what is right.");
+    if (undated.includes(fact.id)) return fail(fact.id, "Set the day it is due.");
     if (text === fact.statement.trim() && !newDay) return stopFixing(fact.id);
+    const dated = withRealDates(fact.statement, text, fact.follow_up_date, said, today());
     setBusy(fact.id);
     fail(fact.id, null);
     try {
-      const { requests } = await onCorrect(fact, { statement: text, ...(day || fact.follow_up_date ? { follow_up_date: day || null } : {}) });
+      const { requests } = await onCorrect(fact, { statement: dated.length <= MAX ? dated : text, ...(day || fact.follow_up_date || fact.section === "next_steps" ? { follow_up_date: day || null } : {}) });
       setPassedOn((ids) => (requests ? [...ids.filter((x) => x !== fact.id), fact.id] : ids.filter((x) => x !== fact.id)));
       stopFixing(fact.id);
       setRecent((ids) => [...ids.filter((x) => x !== fact.id), fact.id]);
@@ -214,9 +221,9 @@ export function Latest({
                     alsoChanged={(days[f.id] ?? f.follow_up_date ?? "") !== (f.follow_up_date ?? "")}
                   >
                     {f.follow_up_date || days[f.id] ? (
-                      <div className="mt-2 flex items-end gap-3">
+                      <div className="mt-2 flex flex-wrap items-end gap-x-3 gap-y-1">
                         <label className="block">
-                          <span className="mb-1 block text-[13px] font-medium text-ink-2">Due</span>
+                          <span className="mb-1 block text-[13px] font-medium text-ink-2">{undated.includes(f.id) ? "When is it due?" : "Due"}</span>
                           <Input
                             type="date"
                             className="!w-44 tabular-nums"
@@ -228,6 +235,15 @@ export function Latest({
                           <Button variant="ghost" onClick={() => pickDay(f, "")}>
                             Clear
                           </Button>
+                        ) : undated.includes(f.id) && f.follow_up_date ? (
+                          <span className="flex gap-1">
+                            <Button variant="ghost" onClick={() => pickDay(f, f.follow_up_date ?? "")}>
+                              Keep {dayName(f.follow_up_date)}
+                            </Button>
+                            <Button variant="ghost" onClick={() => pickDay(f, "")}>
+                              No due day
+                            </Button>
+                          </span>
                         ) : null}
                       </div>
                     ) : null}
