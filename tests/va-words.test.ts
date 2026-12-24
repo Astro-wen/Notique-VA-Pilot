@@ -1,6 +1,6 @@
 import test from "node:test";
 import assert from "node:assert/strict";
-import { afterSwitch, changesUnder, dayLine, notesIn, openGaps, openListLabel, proofOf, quotesFor, summaryIsOlder, tickedRows, titleFrom } from "@/components/va/words";
+import { afterSwitch, dayLine, notesIn, openGaps, openListLabel, proofOf, quotesFor, summaryIsOlder, tickedRows, titleFrom } from "@/components/va/words";
 
 const PRUITT =
   "Linda called me last night after dinner. She has a new client, Joan Pruitt, who wants a condo in Edmonds, two bedrooms and no stairs, up to $520,000. Joan can go out on Saturday, January 2. Linda wants me to make a list of four condos and send it to her by Monday. She also asked me to find out if the Harbor Pointe building allows small dogs.";
@@ -75,15 +75,6 @@ test("a line to check goes once its gap is filled", () => {
   assert.deepEqual(openGaps(gaps, "Hi Pat, the dues are $310.", first), gaps.slice(2));
   assert.deepEqual(openGaps(gaps, "Hi Pat, the dues are $310.", { notes: [], all: false }), gaps.slice(2));
   assert.deepEqual(openGaps(["Roof age"], "A draft with no notes.", { notes: [], all: true }), ["Roof age"]);
-});
-
-test("a changed day that the first line of a ticket tells is not told again under it", () => {
-  const line = "Morgan changed the day from Tuesday, December 29 to Wednesday, December 30.\n\nSend four condos.";
-  const day = { before: "Morgan will send four condos by Tuesday, December 29.", statement: "Morgan will send four condos by Wednesday, December 30." };
-  const price = { before: "$489,000", statement: "The list price is $479,000." };
-  const both = { before: day.before, statement: "Morgan will send five condos by Wednesday, December 30." };
-  assert.deepEqual(changesUnder(line, [price, day, both]), [price, both]);
-  assert.deepEqual(changesUnder("Send four condos.", [day]), [day]);
 });
 
 test("K8, N4: only the rows on the screen are counted as ticked", () => {

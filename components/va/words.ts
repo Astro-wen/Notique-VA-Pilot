@@ -134,15 +134,6 @@ export function openGaps(gaps: string[], text: string, first: FirstNotes): strin
   });
 }
 
-/**
- * What changed for the client since a ticket was opened, without the change its first line already tells: "Carol changed
- * the day from Friday, December 25 to Wednesday, December 30." A sentence that differs by more than that day stays.
- */
-export function changesUnder<T extends { statement: string; before: string | null }>(description: string, changes: T[]): T[] {
-  const day = description.split("\n")[0].match(/ changed the day from (.+) to (.+)\.\s*$/);
-  return day ? changes.filter((c) => !c.before?.includes(day[1]) || c.statement !== c.before.replace(day[1], day[2])) : changes;
-}
-
 /* ---------- Small rules of the screens ---------- */
 
 /** The ticked rows under "Did this answer any earlier questions?". A note this conversation replaces is no row there, so it is not counted. */
