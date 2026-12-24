@@ -94,7 +94,7 @@ export function useFixes(list: string, tz?: string | null): Fixes {
     pick: (f, day) => change(f, (fix) => pickFix(fix, day, said(f), today())),
     keep: (f) => change(f, keepWords),
     same: (f) => of(f).text.trim() === f.statement.trim() && of(f).day === (f.follow_up_date ?? "") && !of(f).asked,
-    missing: (f) => missingInFix(of(f)),
+    missing: (f) => missingInFix(of(f), f.day_kind === "for"),
     result: (f) => {
       const day = dayToSave(of(f));
       return { statement: of(f).text.trim(), ...(day === undefined ? {} : { follow_up_date: day }) };
@@ -108,6 +108,9 @@ const wheels = () => window.CSS?.supports?.("-webkit-touch-callout", "none") ?? 
 /** One note being fixed where it stands: the sentence, and Due for a note that can have a day. */
 export function FixNote({ fact, fixes, label, busy, error, onSave, onCancel, onTyped }: { fact: Fact; fixes: Fixes; label: string; busy?: boolean; error?: string | null; onSave: () => void; onCancel: () => void; /** Something changed, so an error said before has been heard. */ onTyped: () => void }) {
   const { text, day, asked, base, hers } = fixes.of(fact);
+  // The day of a showing or a shoot is no deadline.
+  const arranged = fact.day_kind === "for";
+  const name = arranged ? "Day" : fact.day_kind === "before" && day === fact.follow_up_date ? "Due before" : "Due";
   const date = useRef<HTMLInputElement>(null);
   // Half a date, or February 30. The field holds it and tells the page nothing.
   const [halfDate, setHalfDate] = useState(false);
@@ -170,7 +173,7 @@ export function FixNote({ fact, fixes, label, busy, error, onSave, onCancel, onT
           </Fold>
           <div className="mt-2 flex flex-wrap items-end gap-x-3 gap-y-1">
             <label className="block">
-              <span className="mb-1 block text-[13px] font-medium tabular-nums text-ink-2">{asked ? "When is it due?" : day >= "2000" ? `Due ${dayName(day)}` : "Due"}</span>
+              <span className="mb-1 block text-[13px] font-medium tabular-nums text-ink-2">{asked ? (arranged ? "Which day?" : "When is it due?") : day >= "2000" ? `${name}${arranged ? ":" : ""} ${dayName(day)}` : name}</span>
               <Input ref={date} type="date" className="!w-44 tabular-nums" value={day} onChange={(e) => pick(e.target.value, !wheels() && e.target.value >= "2000")} onBlur={() => pressed.current && day >= "2000" && pick(day)} />
             </label>
             {day ? (
@@ -185,7 +188,7 @@ export function FixNote({ fact, fixes, label, busy, error, onSave, onCancel, onT
                   </Button>
                 ) : null}
                 <Button size="sm" className={tall} onClick={() => pick("")}>
-                  No due day
+                  {arranged ? "No day" : "No due day"}
                 </Button>
               </span>
             ) : null}

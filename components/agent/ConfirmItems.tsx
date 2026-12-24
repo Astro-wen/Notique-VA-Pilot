@@ -38,7 +38,7 @@ export function ConfirmItems({ items, tz, fixes, lead, preview, onChanged }: { i
       const dayLost = fixed?.follow_up_date !== undefined && saved.follow_up_date !== undefined && (saved.follow_up_date ?? null) !== fixed.follow_up_date;
       await onChanged();
       if (kind === "fix") fixes.stop(fact.id);
-      answered.settle(fact.id, kind === "no" ? "Removed." : dayLost ? `Added, but the day was not saved. ${fact.follow_up_date ? `It is still due ${dayName(fact.follow_up_date)}.` : "It has no due day."}` : "Added.", async () => {
+      answered.settle(fact.id, kind === "no" ? "Removed." : dayLost ? `Added, but the day was not saved. ${fact.follow_up_date ? `It is still ${fact.day_kind === "for" ? "for" : fact.day_kind === "before" ? "due before" : "due"} ${dayName(fact.follow_up_date)}.` : "It has no day."}` : "Added.", async () => {
         await rpc("answerFact", { fact_id: fact.id, answer: "undo" });
         await onChanged();
       });

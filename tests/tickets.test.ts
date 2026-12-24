@@ -75,6 +75,20 @@ test("A3: when the day is taken away no line names one", () => {
   assert.deepEqual(hangs([one(), two()], fix, off), ["two", null, "Corrected by Diane: Diane will send five comps."]);
 });
 
+test("DATES-8 A: the note that decided the day says what the day is, and a day set by hand is a deadline", () => {
+  const shoot = (h: number, day: string, words: string, fallen = false) => ({ ...link("shoot", h, "Connie called", day, "", fallen), statement: `Diane will book the photographer for ${words}.` });
+  const jan7 = shoot(2, "2027-01-07", "Thursday, January 7 at 10 AM");
+  const kind = (chain: ChainNote[], ...acts: Act[]) => hangsOn(chain, acts).kind;
+  const by = { day_kind: "by", day_time: null };
+  assert.deepEqual(kind([one(), jan7]), { day_kind: "for", day_time: "10 AM" });
+  assert.deepEqual(kind([one(), { ...jan7, fallen: true }]), by);
+  assert.deepEqual(kind([jan7], edit(3, "2027-01-08", "2027-01-07")), by);
+  assert.equal(kind([jan7], edit(3, null, "2027-01-07")), null);
+  // Her new words with the same day: the note still decides.
+  const words: Act = { at: hour(3), by: "Diane Cole", note: "shoot", changed: { statement: "Diane will book the photographer for Thursday, January 7 at 1 PM." } };
+  assert.deepEqual(kind([{ ...jan7, statement: words.changed?.statement ?? "" }], words), { day_kind: "for", day_time: "1 PM" });
+});
+
 test("the log gives the acts that count: what was taken back is gone, and an older format still reads", () => {
   const row = (h: number, action: string, detail: LogRow["detail"], object_id = "one", actor_id: string | null = "d"): LogRow => ({ object_id, actor_id, action, detail, at: hour(h) });
   const read = (...rows: LogRow[]) => { const { acts, arrived } = actsIn(rows, { d: "Diane Cole", p: "Patrick Hale" }); return [acts.filter((a) => a.day !== undefined).map((a) => a.day), arrived.get("one")]; };
@@ -255,6 +269,41 @@ test("A14: one change is listed once, whatever words two notes use", () => {
   assert.equal(listedOn(changed(["The list price is $479,000.", "The list price is $489,000."], ["The offer is $479,000.", "The offer is $470,000."])).length, 2);
   assert.equal(listedOn(changed(["They still owe $479,000.", "They still owe $480,000."], ["The list price is $479,000.", "The list price is $489,000."])).length, 2);
   assert.equal(listedOn(changed(["14 Elm St is listed at $479,000.", "14 Elm St is listed at $489,000."], ["55 Alder Ct drops to $479,000.", "55 Alder Ct is listed at $499,000."])).length, 2);
+});
+
+test("B4: two closings, two condos and two budgets are two changes each", () => {
+  const closings = changed(["The sale of the Ivanhoe house closes on January 22.", "The sale of the Ivanhoe house closes on January 15.", { section: "timeline" }], ["The purchase of the condo closes on February 5.", "The purchase of the condo closes on January 29.", { section: "timeline" }]);
+  assert.equal(listedOn(closings, "Prepare the closing checklist").length, 2);
+  const condos = changed(["The Fremont condo is listed at $399,000.", "The Fremont condo is listed at $410,000.", { section: "properties" }], ["The Ballard condo is listed at $425,000.", "The Ballard condo is listed at $435,000.", { section: "properties" }]);
+  assert.equal(listedOn(condos, "Compare the Fremont condo and the Ballard condo side by side").length, 2);
+  assert.equal(listedOn(changed(["The Ivanhoe house is listed at $599,000.", "The Ivanhoe house is listed at $615,000."], ["The condo they want is listed at $425,000.", "The condo they want is listed at $435,000."])).length, 2);
+  assert.equal(listedOn(changed(["Tom's budget is $560,000.", "Tom's budget is $540,000."], ["Rosa's budget is $410,000.", "Rosa's budget is $400,000."]), "Send three homes").length, 2);
+  // The User corrected both closings herself.
+  const [sale, buy] = [closings[1], closings[3]].map((c) => ({ ...c, supersedes_id: null, created_at: at(19) }));
+  const fix = (c: ChangeNote, statement: string): [string, NoteFix] => [c.id, { at: at(22), was: { statement } }];
+  assert.equal(since([sale, buy], [fix(sale, closings[0].statement), fix(buy, closings[2].statement)], { title: "Prepare the closing checklist" }).length, 2);
+});
+
+test("B5: back at what the ticket was opened on is no change", () => {
+  const first = note({ statement: "Connie will list at $615,000." });
+  const second = note({ statement: "Connie will list at $615,000.", supersedes_id: first.id, changed_from: "$615,000", created_at: at(21) });
+  assert.deepEqual(since([first, second], [[second.id, { at: at(22), statement: second.statement, was: { statement: "Connie will list at $599,000." } }]]), []);
+  // The same when a third conversation goes back to it, in its own words.
+  const lower = { ...second, statement: "Connie will list at $599,000." };
+  const third = (statement: string, from = "$599,000") => note({ statement, supersedes_id: lower.id, changed_from: from, created_at: at(22) });
+  for (const words of ["Connie will list at $615,000.", "The list price is $615,000 again, not $599,000."]) assert.deepEqual(since([first, lower, third(words)]), [], words);
+  // The words of the first note are compared when it carries no value.
+  assert.deepEqual(since([first, { ...lower, changed_from: null }, third("The list price is back at $615,000.")]), []);
+  // The same amount with another day, or taken back, is a change.
+  const offer = note({ section: "decisions", statement: "The offer is $450,000 with closing on January 15." });
+  const later = (statement: string) => since([offer, note({ section: "decisions", statement, supersedes_id: offer.id, created_at: at(21) })], [], { title: "Prepare the offer terms" }).length;
+  assert.deepEqual(["The offer is $450,000 with closing on January 22.", "The offer is $450,000 with closing on February 15.", "There will be no offer of $450,000 with closing on January 15.", "The offer stays $450,000 with closing on January 15."].map(later), [1, 1, 1, 0]);
+});
+
+test("G8 and P1: a house number is no word that a change shares with a request", () => {
+  const list = (house: string) => changed([`${house} will have private showings only, with no open house.`, `An open house at ${house} is planned for Saturday, January 9.`]);
+  for (const house of ["2280 Perry St", "415 Perry St", "10836 NE 47th Pl"]) for (const title of [`Pull comparable sales near ${house}`, `Book the photographer for ${house}`]) assert.deepEqual(listedOn(list(house), title), [], title);
+  assert.equal(listedOn(list("2280 Perry St"), "Write the open house flyer for 2280 Perry St").length, 1);
 });
 
 /* ---------- Still needed ---------- */
