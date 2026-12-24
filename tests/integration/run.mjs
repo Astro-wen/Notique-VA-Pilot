@@ -8,7 +8,7 @@
 import assert from "node:assert/strict";
 import { spawnSync } from "node:child_process";
 import { randomUUID } from "node:crypto";
-import { APP, Refusal, allRows, call, createRunner, ensureBuild, localSettings, mailTablesExist, makePeople, migrationCommands, removePeople, rpc, serviceClient, signIn, sleep, startApp, zoneAtTen } from "./setup.mjs";
+import { APP, Refusal, allRows, call, createRunner, cronHeaders, ensureBuild, localSettings, mailTablesExist, makePeople, migrationCommands, removePeople, rpc, serviceClient, signIn, sleep, startApp, zoneAtTen } from "./setup.mjs";
 import { startStandin } from "./standin.mjs";
 
 // What components/TaskThread.tsx (Linked) turns into a link.
@@ -555,15 +555,26 @@ async function main() {
           assert.deepEqual(status.mailbox.last_result, { filed: 0, conversations: 0, suggested: 0, complete: true });
         });
       }
-      const cron = await fetch(`${APP}/api/cron/daily`, { headers: { "user-agent": "vercel-cron/1.0" } });
+      // Closed first, then opened: a refused request must not have checked the mailbox.
+      const checkedBefore = (await mailboxRow()).last_sync_at;
+      const stranger = await fetch(`${APP}/api/cron/daily`);
+      check("the daily job is closed to anyone else", () => assert.equal(stranger.status, 401));
+      const named = await fetch(`${APP}/api/cron/daily`, { headers: { "user-agent": "vercel-cron/1.0" } });
+      const wrong = await fetch(`${APP}/api/cron/daily`, { headers: { ...cronHeaders(), authorization: "Bearer wrong" } });
+      check("the name Vercel Cron gives itself opens nothing without the secret, and neither does a wrong secret", () => {
+        assert.deepEqual([named.status, wrong.status], [401, 401]);
+      });
+      const untouched = (await mailboxRow()).last_sync_at;
+      check("a refused request did not check the mailbox", () => assert.equal(untouched, checkedBefore));
+      const cron = await fetch(`${APP}/api/cron/daily`, { headers: cronHeaders() });
       const body = await cron.json().catch(() => null);
       check("the daily job answers 200 with one mailbox and no conversation", () => {
         assert.equal(cron.status, 200);
         assert.equal(body?.ok, true);
         assert.deepEqual(body?.mail, { mailboxes: 1, filed: 0, conversations: 0, suggested: 0, skipped: 0 });
       });
-      const stranger = await fetch(`${APP}/api/cron/daily`);
-      check("the daily job is closed to anyone else", () => assert.equal(stranger.status, 401));
+      const checkedByJob = (await mailboxRow()).last_sync_at;
+      check("with the secret it checked the mailbox", () => assert.ok(Date.parse(checkedByJob) > Date.parse(checkedBefore)));
       const after = (await snapshot()).counts();
       check("no new conversation, ledger row, line or read", () => assert.deepEqual(after, before));
       check("the stand in count is still 4", () => assert.equal(after.calls, 4));

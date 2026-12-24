@@ -91,6 +91,17 @@ export function builtFor(url) {
   return found;
 }
 
+/**
+ * What the daily job of this run's app answers to. The job runs for nobody without a secret, so the app gets one
+ * of its own, made here on every run and never written down. A cron secret of this shell is not used.
+ */
+export const CRON_SECRET = randomBytes(24).toString("base64url");
+
+/** The headers Vercel Cron sends to the daily job. */
+export function cronHeaders() {
+  return { authorization: `Bearer ${CRON_SECRET}`, "user-agent": "vercel-cron/1.0" };
+}
+
 /** The variables a build or the app gets. Nothing else of this shell reaches them: no mail key, no cron secret, no site address. */
 function cleanEnv(settings, extra = {}) {
   return {
@@ -155,7 +166,7 @@ export async function startApp(settings, standinUrl) {
   const log = fs.openSync(logPath, "w");
   const child = spawn(process.execPath, ["node_modules/next/dist/bin/next", "start", "-p", String(PORT)], {
     cwd: ROOT,
-    env: cleanEnv(settings, { NODE_ENV: "production", OPENROUTER_BASE_URL: standinUrl, OPENROUTER_API_KEY: "standin" }),
+    env: cleanEnv(settings, { NODE_ENV: "production", OPENROUTER_BASE_URL: standinUrl, OPENROUTER_API_KEY: "standin", CRON_SECRET }),
     stdio: ["ignore", log, log],
   });
   let exited = false;

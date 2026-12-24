@@ -1,18 +1,31 @@
+import { createHash, timingSafeEqual } from "node:crypto";
 import { reconcileEvents, runDueWatches, sendMorningBriefs, syncMail } from "@/lib/server/rpc";
 
 export const maxDuration = 300;
 export const dynamic = "force-dynamic";
 
+/** True when both texts are the same. How long this takes says nothing about where they differ. */
+function sameText(a: string, b: string): boolean {
+  const digest = (text: string) => createHash("sha256").update(text).digest();
+  return timingSafeEqual(digest(a), digest(b));
+}
+
+/**
+ * Only Vercel Cron may run the job. It sends CRON_SECRET with every run, once that variable is set in Vercel.
+ * While no secret is set nobody may: a missing variable must never open the job to everyone.
+ */
+function allowed(request: Request): boolean {
+  const secret = (process.env.CRON_SECRET ?? "").trim();
+  if (!secret) return false;
+  return sameText(request.headers.get("authorization") ?? "", `Bearer ${secret}`);
+}
+
 /**
  * Daily job, called by Vercel Cron (see vercel.json).
- * When CRON_SECRET is set in Vercel, only requests carrying it are accepted.
+ * A request that does not carry CRON_SECRET gets 401 and nothing runs.
  */
 export async function GET(request: Request) {
-  const secret = process.env.CRON_SECRET;
-  // With CRON_SECRET set, only Vercel Cron can run this. Without it, at least require Vercel Cron's own user agent,
-  // which keeps casual visitors and crawlers out. Set CRON_SECRET in Vercel for real protection.
-  const allowed = secret ? request.headers.get("authorization") === `Bearer ${secret}` : (request.headers.get("user-agent") ?? "").includes("vercel-cron");
-  if (!allowed) {
+  if (!allowed(request)) {
     return new Response(JSON.stringify({ error: "Not allowed." }), { status: 401, headers: { "content-type": "application/json" } });
   }
   try {

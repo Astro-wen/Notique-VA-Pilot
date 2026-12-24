@@ -13,7 +13,7 @@
 // These two statements are a comment on purpose. As a file somebody could paste them into production.
 import assert from "node:assert/strict";
 import { randomUUID } from "node:crypto";
-import { APP, Refusal, call, createRunner, ensureBuild, localSettings, mailTablesExist, makePeople, removePeople, rpc, serviceClient, signIn, startApp } from "./setup.mjs";
+import { APP, Refusal, call, createRunner, cronHeaders, ensureBuild, localSettings, mailTablesExist, makePeople, removePeople, rpc, serviceClient, signIn, startApp } from "./setup.mjs";
 import { startStandin } from "./standin.mjs";
 
 const NOT_SET_UP = "Email and client contacts are not set up yet. Ask your admin to run the client contacts and email migration in Supabase.";
@@ -89,7 +89,7 @@ async function main() {
     });
 
     await step(5, "The daily job runs as before", async (check) => {
-      const cron = await fetch(`${APP}/api/cron/daily`, { headers: { "user-agent": "vercel-cron/1.0" } });
+      const cron = await fetch(`${APP}/api/cron/daily`, { headers: cronHeaders() });
       const body = await cron.json().catch(() => null);
       check("200 with zeros under mail", () => {
         assert.equal(cron.status, 200);

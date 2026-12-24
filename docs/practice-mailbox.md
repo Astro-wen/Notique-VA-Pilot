@@ -8,6 +8,8 @@ Good to know:
 - The story is anchored to the first connect. Disconnecting and connecting again continues it. Nothing is filed twice.
 - Every address ends in `.example`. Such an address can never receive real mail.
 - Mail is filed only for an address that is on a client card. A sender whose name matches a client waits under "Senders that need a client" until the VA decides.
+- A request opens by itself only from a promise in mail the User sent. What anyone else writes becomes a suggestion at most.
+- The daily job answers only to `CRON_SECRET`. Set it in Vercel, and Vercel Cron sends it by itself. Without it the job does not run, and mail is collected by Check now only.
 
 ## The people
 
