@@ -52,6 +52,11 @@ button:disabled {
     outline-offset: 2px;
     border-radius: 4px;
   }
+
+  /* A row as wide as the card that clips it draws its ring inside, or only a line of it would show. */
+  .overflow-hidden :is(a, button).w-full:focus-visible {
+    outline-offset: -2px;
+  }
 }
 
 ::selection {
