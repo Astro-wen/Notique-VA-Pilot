@@ -1,18 +1,19 @@
 "use client";
 import { useEffect, useId, useRef, useState } from "react";
-import { Check, FileText, ImagePlus, Link2, Pause, Play, Send, X } from "lucide-react";
+import { Check, FileText, ImagePlus, Link2, Pause, Pencil, Play, Send, X } from "lucide-react";
 import { rpc, uploadFile } from "@/lib/client/api";
-import { CHANNEL_LABEL, FEEDBACK_LABEL, TASK_STATUS_LABEL, clock, dateOnly, dateTime, minutes, remaining, taskNo, toLocalInput, tzAbbr } from "@/lib/client/format";
-import { TASK_CATEGORIES, type FileRow, type Task, type TaskDetail, type TaskStatus } from "@/lib/types";
-import { AddFile, FileItem } from "../FileList";
+import { CHANNEL_LABEL, FEEDBACK_LABEL, clock, dateOnly, dateTime, inSentence, minutes, remaining, taskNo, taskState, toLocalInput, tzAbbr } from "@/lib/client/format";
+import { TASK_CATEGORIES, type FileRow, type Task, type TaskDetail } from "@/lib/types";
+import { AddFile, FileItem, fileTitle } from "../FileList";
 import { TaskThread, Linked } from "../TaskThread";
-import { Badge, Button, ErrorNote, Field, Fold, Input, Modal, Select, Spinner, Textarea, composing, cx, useLoad, useNow, useToast, type Tone } from "../ui";
+import { Badge, Button, ErrorNote, Field, Fold, IconButton, Input, Modal, Select, Spinner, Textarea, cx, useLoad, useNow, useToast } from "../ui";
 import type { VaNav } from "./Console";
-import { Coach, TOURS } from "../Coach";
 import { DraftPanel } from "./DraftPanel";
-import { Swap, heading, inline, rowH, rowHSmall, ticketDue, useFlash } from "./ticketBits";
+import { commitHeld, useHeld } from "./live";
+import { MinutesField, Swap, heading, promisedDay, rowH, rowHSmall, ticketDue, useFlash } from "./ticketBits";
 
-export const STATUS_TONE: Record<TaskStatus, Tone> = { suggested: "neutral", received: "accent", in_progress: "dark", waiting: "warn", delivered: "ok", cancelled: "neutral", dismissed: "neutral" };
+/** A timer that has run longer than this was most likely forgotten, so the VA says how long the work took. */
+const LONG_RUN_MS = 4 * 3600 * 1000;
 
 /** Common delivery times in the VA's own clock, so nobody has to fight the date picker. */
 function etaPresets(): { label: string; at: Date }[] {
@@ -34,7 +35,7 @@ function etaPresets(): { label: string; at: Date }[] {
 
 export function NewTicketDialog({ open, onClose, projectId, onCreated, projects, userName }: { open: boolean; onClose: () => void; projectId: string; onCreated: (task: Task) => void; projects?: { id: string; client_name: string }[]; userName?: string }) {
   const toast = useToast();
-  const first = userName?.split(" ")[0] ?? "the user";
+  const first = userName?.split(" ")[0] ?? "User";
   // Opened from Tickets there is no project yet: the VA picks the client.
   const [pid, setPid] = useState(projectId);
   const [title, setTitle] = useState("");
@@ -70,7 +71,7 @@ export function NewTicketDialog({ open, onClose, projectId, onCreated, projects,
       for (const file of proof) {
         try {
           const up = await uploadFile(pid, file);
-          await rpc("addFile", { project_id: pid, task_id: task.id, kind: "attachment", name: up.name, path: up.path, size: up.size, mime: up.mime, note: "Proof of request" });
+          await rpc("addFile", { project_id: pid, task_id: task.id, kind: "attachment", name: up.name, path: up.path, size: up.size, mime: up.mime, note: "Screenshot of the request" });
         } catch {
           lost += 1;
         }
@@ -177,7 +178,7 @@ function FileLine({ file }: { file: FileRow }) {
   return (
     <li className="flex items-center gap-2.5 rounded-lg bg-page px-3 py-2 text-ink">
       <Icon className="h-4 w-4 shrink-0 text-ink-3" aria-hidden />
-      <span className="min-w-0 truncate font-medium">{file.name}</span>
+      <span className="min-w-0 truncate font-medium">{fileTitle(file)}</span>
     </li>
   );
 }
@@ -189,10 +190,13 @@ export function Ticket({ nav, taskId, onChanged }: { nav: VaNav; taskId: string;
   const [fail, setFail] = useState<{ key: string; message: string } | null>(null);
   const [flashed, flash] = useFlash();
   const [confirm, setConfirm] = useState<"deliver" | "cancel" | "delivered" | null>(null);
-  const [manualMinutes, setManualMinutes] = useState("");
+  // Minutes as typed. Null while the field shows what is logged.
+  const [typedMinutes, setTypedMinutes] = useState<string | null>(null);
+  // The question about a timer left running, or the correction on a closed ticket.
+  const [askTime, setAskTime] = useState(false);
+  const { hidden } = useHeld();
+  const toast = useToast();
   const [assignVia, setAssignVia] = useState("text");
-  // A deliverable that was just removed folds away before the list is read again.
-  const [removed, setRemoved] = useState<string[]>([]);
   const known = useRef<Set<string> | null>(null);
   const etaId = useId();
   const task = data?.task;
@@ -204,6 +208,8 @@ export function Ticket({ nav, taskId, onChanged }: { nav: VaNav; taskId: string;
   useEffect(() => {
     etaDirty.current = false;
     setFail(null);
+    setTypedMinutes(null);
+    setAskTime(false);
   }, [task?.id]);
   useEffect(() => {
     // A background refresh must not replace a time the VA is in the middle of entering.
@@ -217,10 +223,11 @@ export function Ticket({ nav, taskId, onChanged }: { nav: VaNav; taskId: string;
   if (!data || !task) return null;
 
   /** Runs one change on the ticket. The answer shows where the hand was: the control itself, or a line under it. */
-  async function run(key: string, fn: string, args: Record<string, unknown>): Promise<boolean> {
+  async function run(key: string, fn: string, args: Record<string, unknown>, before?: () => Promise<unknown>): Promise<boolean> {
     setBusy(key);
     setFail(null);
     try {
+      await before?.();
       await rpc(fn, { task_id: taskId, ...args });
       await reload(true);
       onChanged();
@@ -232,6 +239,8 @@ export function Ticket({ nav, taskId, onChanged }: { nav: VaNav; taskId: string;
       // The user cancelled it or it moved on elsewhere: show the ticket as it is now, with the reason on top.
       setFail({ key: gone ? "ticket" : key, message: (err as Error).message });
       if (gone) {
+        // The line at the top can be off the screen, so it is also said where it is always seen.
+        toast((err as Error).message, { tone: "error" });
         setConfirm(null);
         void reload(true);
         onChanged();
@@ -242,42 +251,95 @@ export function Ticket({ nav, taskId, onChanged }: { nav: VaNav; taskId: string;
     }
   }
 
-  /** Stays in the deliver dialog: only the time is added. */
-  async function addTime() {
-    setBusy("time");
-    setFail(null);
-    try {
-      await rpc("taskTimer", { task_id: taskId, action: "add", minutes: Number(manualMinutes) });
-      setManualMinutes("");
-      await reload(true);
-    } catch (err) {
-      setFail({ key: "time", message: (err as Error).message });
-    } finally {
-      setBusy(null);
-    }
-  }
-
   const open = ["received", "in_progress", "waiting"].includes(task.status);
   const closed = ["delivered", "cancelled", "dismissed"].includes(task.status);
   const logged = Number(task.logged_ms) + (task.timer_started_at ? Math.max(0, now - new Date(task.timer_started_at).getTime()) : 0);
+  const longRun = !!task.timer_started_at && now - new Date(task.timer_started_at).getTime() > LONG_RUN_MS;
+  const loggedBefore = Math.round(Number(task.logged_ms) / 60000);
+  // What the field holds before anything is typed. After a forgotten timer it is empty: only the VA knows.
+  const shownMinutes = longRun ? "" : String(Math.round(logged / 60000));
+  const minutesText = typedMinutes ?? shownMinutes;
+  const minutesChanged = typedMinutes !== null && typedMinutes !== "" && typedMinutes !== shownMinutes;
+  const from = typeof window !== "undefined" ? new URLSearchParams(window.location.search).get("from") ?? undefined : undefined;
   const attachments = data.files.filter((f) => f.kind !== "deliverable");
-  const deliverables = data.files.filter((f) => f.kind === "deliverable");
+  const listed = data.files.filter((f) => f.kind === "deliverable");
+  // A file that was removed is not part of the delivery, also while its Undo is still on offer.
+  const deliverables = listed.filter((f) => !hidden.includes(`file:${f.id}`));
   // Files that were there when the ticket opened do not move. One saved or uploaded since then folds in.
-  if (!known.current) known.current = new Set(deliverables.map((f) => f.id));
+  if (!known.current) known.current = new Set(listed.map((f) => f.id));
   const due = ticketDue(task, tz, first);
-  const etaLeft = remaining(task.eta);
+  const etaLeft = remaining(task.eta, tz);
+  const promised = promisedDay(task, tz);
+  const state = taskState(task.status, "va", first);
   const client = data.project.client_name;
   const things = deliverables.some((f) => f.url) ? "items" : "files";
   const origin = task.origin_event_id && task.origin_event_title ? { id: task.origin_event_id, title: task.origin_event_title } : null;
   const asked = task.requested_via && ["text", "email", "call"].includes(task.requested_via) ? `${first} asked ${task.requested_via === "call" ? "on a call" : `by ${CHANNEL_LABEL[task.requested_via].toLowerCase()}`}` : null;
+
+  async function saveMinutes() {
+    if (minutesText === "" || busy !== null) return;
+    if (await run("time", "taskTimer", { action: "set", minutes: Number(minutesText) })) {
+      setTypedMinutes(null);
+      setAskTime(false);
+    }
+  }
+
+  function pause() {
+    if (!longRun) return void run("timer", "taskTimer", { action: "pause" });
+    setTypedMinutes(null);
+    setAskTime(true);
+  }
+
+  async function deliver() {
+    if (longRun && minutesText === "") return setFail({ key: "deliver", message: "Enter the minutes you worked." });
+    const done = await run("deliver", "deliverTask", {}, async () => {
+      // A file that was removed must be gone before the rest is sent.
+      await commitHeld("file:").catch(() => {
+        throw new Error("The removed file could not be deleted. Try again.");
+      });
+      if (minutesChanged || longRun) {
+        await rpc("taskTimer", { task_id: taskId, action: "set", minutes: Number(minutesText) });
+      }
+    });
+    if (!done) return;
+    setTypedMinutes(null);
+    setConfirm("delivered");
+  }
+
+  /** The question after a timer was left running. Earlier time counts too, so the answer is the whole of it. */
+  const timeQuestion = loggedBefore ? "How long did you work in all?" : "How long did you work?";
+  const timeForm = (
+    <div>
+      <label htmlFor={`${etaId}-work`} className="mb-1 block text-[13px] font-medium text-ink">
+        {closed ? "Time logged" : timeQuestion}
+      </label>
+      <div className="flex flex-wrap items-center gap-2">
+        <MinutesField id={`${etaId}-work`} value={minutesText} onChange={setTypedMinutes} onEnter={() => void saveMinutes()} />
+        <Button size="sm" busy={busy === "time"} disabled={minutesText === ""} onClick={() => void saveMinutes()}>
+          Save
+        </Button>
+        <Button
+          size="sm"
+          variant="ghost"
+          onClick={() => {
+            setTypedMinutes(null);
+            setAskTime(false);
+          }}
+        >
+          Cancel
+        </Button>
+      </div>
+    </div>
+  );
 
   return (
     <div className="space-y-5">
       <div>
         <div className="flex flex-wrap items-center gap-2">
           <span className="font-mono text-xs tabular-nums text-ink-3">{taskNo(task.number)}</span>
-          <Badge tone={STATUS_TONE[task.status]}>{task.status === "waiting" ? `Waiting on ${first}` : TASK_STATUS_LABEL[task.status]}</Badge>
-          {due.group === "overdue" || due.group === "today" ? <Badge tone={due.tone === "bad" ? "bad" : "warn"}>{due.group === "today" && etaLeft ? `${due.text}, ${etaLeft.text.toLowerCase()}` : due.text}</Badge> : null}
+          <Badge tone={state.tone}>{state.label}</Badge>
+          {/* A promised day with no ETA is said beside Set ETA instead. */}
+          {task.eta && (due.group === "overdue" || due.group === "today") ? <Badge tone={due.tone === "bad" ? "bad" : "warn"}>{due.group === "today" && etaLeft ? `${due.text}, ${etaLeft.text}` : due.text}</Badge> : null}
           {open || task.status === "suggested" ? (
             <Button size="sm" variant="ghost" className="ml-auto" onClick={() => setConfirm("cancel")}>
               Cancel ticket
@@ -292,9 +354,9 @@ export function Ticket({ nav, taskId, onChanged }: { nav: VaNav; taskId: string;
           <p className="mt-1.5 text-[13px] text-ink-3">
             {task.requested_via === "watch" ? (
               <>
-                Opened by a watch.{" "}
-                <button className="text-accent hover:underline" onClick={() => nav.go("project", { id: task.project_id, tab: "watches" })}>
-                  See its drafted message
+                Something you were watching for happened.{" "}
+                <button className="text-accent hover:underline" onClick={() => nav.go("project", { id: task.project_id, tab: "watches", from })}>
+                  See the message
                 </button>
               </>
             ) : (
@@ -317,7 +379,7 @@ export function Ticket({ nav, taskId, onChanged }: { nav: VaNav; taskId: string;
 
       {task.status === "suggested" ? (
         <div className="border-y border-line py-4">
-          <p className="text-sm">{first} has not sent this yet. Wait before you start.</p>
+          <p className="text-sm">{first} has not sent this yet.</p>
           <div className="mt-3 flex flex-wrap items-center gap-2">
             <Select aria-label={`How ${first} said yes`} className={cx(rowHSmall, "!w-auto")} value={assignVia} onChange={(e) => setAssignVia(e.target.value)}>
               <option value="text">Said yes by text</option>
@@ -380,45 +442,83 @@ export function Ticket({ nav, taskId, onChanged }: { nav: VaNav; taskId: string;
                 ))}
               </div>
               <p className="mt-1.5 text-xs tabular-nums text-ink-3" aria-live="polite">
-                {task.eta ? `${first} sees ${inline(dateTime(task.eta, tz, true))}` : `Set this first. ${first} sees it right away.`}
+                {task.eta ? (
+                  `${first} sees ${inSentence(dateTime(task.eta, tz, true))}`
+                ) : promised ? (
+                  <span className={cx(promised.group === "overdue" && "font-medium text-bad", promised.group === "today" && "font-medium text-warn")}>{`Promised for ${promised.day}${promised.late ? `, overdue by ${promised.late}` : ""}`}</span>
+                ) : (
+                  "Set this first."
+                )}
               </p>
             </div>
             <div>
-              <span className="mb-1 block text-[13px] font-medium text-ink-2">Time logged</span>
-              <div className="flex w-fit items-center gap-2" data-tour="ticket-timer">
-                <span className="font-mono text-lg tabular-nums">{clock(logged)}</span>
-                {task.timer_started_at ? (
-                  <Button size="sm" icon={<Pause className="h-3.5 w-3.5" />} busy={busy === "timer"} onClick={() => run("timer", "taskTimer", { action: "pause" })}>
-                    Pause
-                  </Button>
-                ) : (
-                  // On a ticket that waits on the user, starting the timer also takes it back to In progress, so the button says so.
-                  <Button size="sm" icon={<Play className="h-3.5 w-3.5" />} busy={busy === "timer"} disabled={task.status === "received"} title={task.status === "received" ? "Set an ETA first" : undefined} onClick={() => run("timer", "taskTimer", { action: "start" })}>
-                    {task.status === "waiting" ? "Resume" : "Start"}
-                  </Button>
-                )}
-              </div>
+              {askTime && task.timer_started_at ? (
+                timeForm
+              ) : (
+                <>
+                  <span className="mb-1 block text-[13px] font-medium text-ink-2">Time logged</span>
+                  <div className="flex w-fit items-center gap-2" data-tour="ticket-timer">
+                    {task.timer_started_at ? (
+                      <>
+                        <span className="font-mono text-lg tabular-nums">{clock(logged)}</span>
+                        <Button size="sm" icon={<Pause className="h-3.5 w-3.5" />} busy={busy === "timer"} onClick={pause}>
+                          Pause
+                        </Button>
+                      </>
+                    ) : (
+                      <>
+                        <MinutesField label="Time logged, in minutes" value={minutesText} onChange={setTypedMinutes} onEnter={() => minutesChanged && void saveMinutes()} />
+                        {minutesChanged || busy === "time" || flashed === "time" ? (
+                          <Button size="sm" busy={busy === "time"} disabled={!minutesChanged} onClick={() => void saveMinutes()}>
+                            <Swap a="Save" b="Saved" second={flashed === "time"} />
+                          </Button>
+                        ) : (
+                          // On a ticket that waits on the User, starting the timer also takes it back to In progress, so the button says so.
+                          <Button size="sm" icon={<Play className="h-3.5 w-3.5" />} busy={busy === "timer"} disabled={task.status === "received"} title={task.status === "received" ? "Set an ETA first" : undefined} onClick={() => run("timer", "taskTimer", { action: "start" })}>
+                            {task.status === "waiting" ? "Resume" : "Start"}
+                          </Button>
+                        )}
+                      </>
+                    )}
+                  </div>
+                </>
+              )}
             </div>
           </div>
-          <Failed fail={fail} keys={["cat", "eta", "timer"]} className="mt-3" />
+          <Failed fail={fail} keys={["cat", "eta", "timer", "time"]} className="mt-3" />
         </div>
       ) : (
-        <p className="flex flex-wrap gap-x-5 gap-y-1 text-[13px] tabular-nums text-ink-2">
+        <div className="flex flex-wrap items-center gap-x-5 gap-y-1 text-[13px] tabular-nums text-ink-2">
           {task.delivered_at ? (
             <span>
-              Delivered to {first} {inline(dateTime(task.delivered_at, tz))}
+              Delivered to {first} {inSentence(dateTime(task.delivered_at, tz))}
             </span>
           ) : null}
-          {Number(task.logged_ms) >= 30 * 1000 ? <span>{minutes(Number(task.logged_ms))} logged</span> : null}
           <span>{task.category}</span>
-        </p>
+          {task.status === "delivered" && !askTime ? (
+            <span className="inline-flex items-center gap-1">
+              {Number(task.logged_ms) >= 30 * 1000 ? `${minutes(Number(task.logged_ms))} logged` : "No time logged"}
+              <IconButton
+                label="Correct the time"
+                onClick={() => {
+                  setTypedMinutes(null);
+                  setAskTime(true);
+                }}
+              >
+                <Pencil className="h-3.5 w-3.5" />
+              </IconButton>
+            </span>
+          ) : null}
+          {task.status === "delivered" && askTime ? <div className="w-full">{timeForm}</div> : null}
+          <Failed fail={fail} keys={["time"]} />
+        </div>
       )}
 
       <div>
         <h3 className={heading}>About {client}</h3>
         <div className="mt-2 flex flex-wrap gap-2">
-          <button className="btn h-7 rounded-full border border-line px-2.5 text-xs text-accent hover:bg-accent-soft" onClick={() => nav.go("project", { id: task.project_id, tab: "profile" })}>
-            Deal profile
+          <button className="btn h-7 rounded-full border border-line px-2.5 text-xs text-accent hover:bg-accent-soft" onClick={() => nav.go("project", { id: task.project_id, tab: "profile", from })}>
+            Deal status
           </button>
           {data.contextEvents.map((e) => (
             <button key={e.id} className="btn h-7 max-w-full truncate rounded-full border border-line px-2.5 text-xs tabular-nums text-accent hover:bg-accent-soft" onClick={() => nav.go("event", { id: e.id })}>
@@ -433,32 +533,29 @@ export function Ticket({ nav, taskId, onChanged }: { nav: VaNav; taskId: string;
           <h3 className={heading}>Files from {first}</h3>
           <div className="mt-2 space-y-2">
             {attachments.map((f) => (
-              <FileItem key={f.id} file={f} />
+              <FileItem key={f.id} file={f} tz={tz} plain />
             ))}
-            {!closed ? <AddFile projectId={task.project_id} taskId={task.id} kind="attachment" label={`Add a file ${first} sent you`} onAdded={() => reload(true)} /> : null}
+            {!closed ? <AddFile projectId={task.project_id} taskId={task.id} kind="attachment" onAdded={() => reload(true)} /> : null}
           </div>
         </div>
       ) : null}
 
       {data.draft !== undefined ? (
         <div data-tour="ticket-draft">
-          <DraftPanel key={task.id} taskId={task.id} draft={data.draft ?? null} open={open} userFirst={first} onSaved={() => reload(true)} onChanged={() => reload(true)} />
+          <DraftPanel key={task.id} taskId={task.id} title={task.title} deliverables={deliverables.map((f) => f.id)} next={task.status !== "received" && deliverables.length === 0} draft={data.draft ?? null} open={open} userFirst={first} onSaved={() => reload(true)} onChanged={() => reload(true)} />
         </div>
       ) : null}
 
       {deliverables.length || open ? (
         <div data-tour="ticket-deliverables">
-          <div className="flex flex-wrap items-baseline gap-x-3">
-            <h3 className={heading}>Deliverables</h3>
-            {open ? <span className="text-xs text-ink-3">{first} sees these only after you deliver.</span> : null}
-          </div>
+          <h3 className={heading}>Deliverables</h3>
           <div className="mt-2 space-y-2">
-            {deliverables.map((f) => (
-              <Fold key={f.id} open={!removed.includes(f.id)} enter={!known.current?.has(f.id)} onGone={() => reload(true)}>
-                <FileItem file={f} canDelete={f.status === "draft"} onDeleted={() => setRemoved((ids) => [...ids, f.id])} />
+            {listed.map((f) => (
+              <Fold key={f.id} open enter={!known.current?.has(f.id)}>
+                <FileItem file={f} tz={tz} plain canDelete={f.status === "draft"} onDeleted={() => reload(true)} />
               </Fold>
             ))}
-            {open ? <AddFile projectId={task.project_id} taskId={task.id} kind="deliverable" allowLink label="Upload a file" onAdded={() => reload(true)} /> : null}
+            {open ? <AddFile projectId={task.project_id} taskId={task.id} kind="deliverable" allowLink onAdded={() => reload(true)} /> : null}
           </div>
         </div>
       ) : null}
@@ -468,8 +565,8 @@ export function Ticket({ nav, taskId, onChanged }: { nav: VaNav; taskId: string;
           <h3 className={heading}>Did {first} use it?</h3>
           <div className="mt-2 flex flex-wrap gap-2">
             {(["used_as_is", "edited", "not_used", "revision_requested"] as const).map((f) => (
-              <Button key={f} size="sm" variant={task.agent_feedback === f ? "primary" : "outline"} aria-pressed={task.agent_feedback === f} busy={busy === f} onClick={() => run(f, "setTaskFeedback", { feedback: f })}>
-                {f === "revision_requested" ? "Wants changes, reopen ticket" : FEEDBACK_LABEL[f]}
+              <Button key={f} size="sm" className={cx(task.agent_feedback === f && "!border-accent !bg-accent-soft !text-[#2f55cc]")} aria-pressed={task.agent_feedback === f} busy={busy === f} onClick={() => run(f, "setTaskFeedback", { feedback: f })}>
+                {f === "revision_requested" ? "Asked for changes, reopen ticket" : FEEDBACK_LABEL[f]}
               </Button>
             ))}
           </div>
@@ -485,6 +582,7 @@ export function Ticket({ nav, taskId, onChanged }: { nav: VaNav; taskId: string;
             messages={data.messages}
             viewer="va"
             otherName={first}
+            tz={tz}
             canAsk={task.status === "in_progress"}
             disabled={task.status === "suggested" ? `Messages open once ${first} sends this request.` : task.status === "cancelled" ? "This ticket was cancelled." : null}
             onSent={() => {
@@ -498,15 +596,18 @@ export function Ticket({ nav, taskId, onChanged }: { nav: VaNav; taskId: string;
       {open ? (
         <div className="sticky bottom-0 -mx-4 flex items-center justify-between gap-3 border-t border-line bg-white px-4 py-3">
           <span className="min-w-0 truncate text-[13px] tabular-nums text-ink-3">
-            {task.status === "received" ? "Set an ETA to start." : deliverables.length === 0 ? (task.status === "waiting" ? `Waiting on ${first}'s answer.` : "Nothing to deliver yet.") : deliverables.length === 1 ? `Ready for ${first}: ${deliverables[0].name}` : `${deliverables.length} ${things} ready for ${first}.`}
+            {task.status === "received" ? "Set an ETA to start." : deliverables.length === 0 ? (task.status === "waiting" ? `Waiting on ${first}'s answer.` : "Nothing to deliver yet.") : deliverables.length === 1 ? `Ready for ${first}: ${fileTitle(deliverables[0])}` : `${deliverables.length} ${things} ready for ${first}.`}
           </span>
-          <Button data-tour="ticket-deliver" variant="primary" icon={<Send className="h-4 w-4" />} disabled={task.status === "received" || deliverables.length === 0} onClick={() => setConfirm("deliver")}>
+          <Button data-tour="ticket-deliver" variant={deliverables.length ? "primary" : "outline"} icon={<Send className="h-4 w-4" />} disabled={task.status === "received" || deliverables.length === 0} onClick={() => {
+              setTypedMinutes(null);
+              setAskTime(false);
+              setFail(null);
+              setConfirm("deliver");
+            }}>
             Deliver to {first}
           </Button>
         </div>
       ) : null}
-
-      {open ? <Coach name="va-ticket" steps={TOURS.vaTicket} /> : null}
 
       <Modal
         open={confirm !== null}
@@ -524,10 +625,7 @@ export function Ticket({ nav, taskId, onChanged }: { nav: VaNav; taskId: string;
                 variant="primary"
                 icon={<Send className="h-4 w-4" />}
                 busy={busy === "deliver"}
-                disabled={busy === "time"}
-                onClick={async () => {
-                  if (await run("deliver", "deliverTask", {})) setConfirm("delivered");
-                }}
+                onClick={() => void deliver()}
               >
                 Deliver {deliverables.length === 1 ? "" : `${deliverables.length} ${things} `}to {first}
               </Button>
@@ -567,9 +665,7 @@ export function Ticket({ nav, taskId, onChanged }: { nav: VaNav; taskId: string;
                 <FileLine key={f.id} file={f} />
               ))}
             </ul>
-            <p className="tabular-nums">
-              {first} sends {deliverables.length === 1 ? "it" : "them"} to {client}.{Number(task.logged_ms) >= 30 * 1000 ? ` ${minutes(Number(task.logged_ms))} logged.` : ""}
-            </p>
+            {Number(task.logged_ms) >= 30 * 1000 ? <p className="tabular-nums">{minutes(Number(task.logged_ms))} logged.</p> : null}
           </div>
         ) : confirm === "deliver" ? (
           <div className="space-y-3 text-sm text-ink-2">
@@ -581,38 +677,14 @@ export function Ticket({ nav, taskId, onChanged }: { nav: VaNav; taskId: string;
                 <FileLine key={f.id} file={f} />
               ))}
             </ul>
-            <p>
-              {first} sends {deliverables.length === 1 ? "it" : "them"} to {client}. Check that nothing reads as already sent.
-            </p>
-            {logged < 60 * 1000 ? (
-              // Time is how the pilot measures the work, so a forgotten timer is worth one question.
-              <div className="rounded-lg bg-warn-soft px-3 py-2.5 text-[13px]">
-                <label htmlFor={`${etaId}-min`} className="font-medium text-ink">
-                  No time is logged. How many minutes did this take?
-                </label>
-                <div className="mt-2 flex items-center gap-2">
-                  <Input
-                    id={`${etaId}-min`}
-                    className={cx(rowHSmall, "!w-24 tabular-nums")}
-                    type="number"
-                    min={1}
-                    max={600}
-                    inputMode="numeric"
-                    value={manualMinutes}
-                    onChange={(e) => setManualMinutes(e.target.value)}
-                    onKeyDown={(e) => {
-                      if (e.key === "Enter" && !composing(e) && manualMinutes && busy === null) void addTime();
-                    }}
-                  />
-                  <Button size="sm" className="pointer-coarse:!h-11" disabled={!manualMinutes || (busy !== null && busy !== "time")} busy={busy === "time"} onClick={addTime}>
-                    Add time
-                  </Button>
-                </div>
-              </div>
-            ) : (
-              <p className="tabular-nums">{task.timer_started_at ? `The timer stops at ${clock(logged)}.` : `${minutes(logged)} logged.`}</p>
-            )}
-            <Failed fail={fail} keys={["deliver", "time"]} />
+            <div>
+              {/* Time is how the pilot measures the work, so a forgotten timer is worth one question. */}
+              <label htmlFor={`${etaId}-min`} className="mb-1 block text-[13px] font-medium text-ink">
+                {longRun || (logged < 60 * 1000 && !minutesChanged) ? timeQuestion : "Time logged"}
+              </label>
+              <MinutesField id={`${etaId}-min`} value={typedMinutes === null && minutesText === "0" ? "" : minutesText} onChange={setTypedMinutes} onEnter={() => busy === null && void deliver()} />
+            </div>
+            <Failed fail={fail} keys={["deliver"]} />
           </div>
         ) : (
           <div className="space-y-3 text-sm text-ink-2">

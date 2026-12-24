@@ -4,7 +4,7 @@ import { Providers } from "@/components/Providers";
 
 export const metadata: Metadata = {
   title: "Notique",
-  description: "Verified deal notes and assistant follow-up work for real estate agents.",
+  description: "Your real estate assistant.",
 };
 
 export const viewport: Viewport = { width: "device-width", initialScale: 1 };
