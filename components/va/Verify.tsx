@@ -1584,6 +1584,7 @@ export function Verify({ nav, eventId }: { nav: VaNav; eventId: string }) {
                                       type="date"
                                       aria-label="Day"
                                       className="!h-8 !w-auto tabular-nums pointer-coarse:!h-11"
+                                      min="2000-01-01"
                                       max="2099-12-31"
                                       value={day.value}
                                       onChange={(e) => {
