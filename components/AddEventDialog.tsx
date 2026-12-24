@@ -144,6 +144,9 @@ interface Draft {
   newClient: string;
   title: string;
   text: string;
+  /** When it happened, as chosen in the form. Drafts from before this was kept have neither. */
+  day?: "today" | "yesterday" | "other";
+  when?: string;
   at: number;
 }
 function readDraft(scope: string): Draft | null {
@@ -287,6 +290,13 @@ export function AddEventDialog({ open, onClose, projects, agentId, defaultProjec
       setNewClient(draft.newClient ?? "");
       setTitle(draft.title ?? "");
       setText(draft.text);
+      if (draft.when) {
+        // "Today" and "yesterday" were said on the day it was typed. Later on they are a date.
+        const start = dayStart(draft.at, tz);
+        const still = !draft.day || draft.day === "other" || start === dayStart(Date.now(), tz);
+        setDay(still ? (draft.day ?? "today") : "other");
+        setWhen(still ? draft.when : toLocalInput(new Date(draft.day === "today" ? draft.at : start - DAY / 2).toISOString(), tz));
+      }
       setRestored(true);
     }
     // eslint-disable-next-line react-hooks/exhaustive-deps
@@ -295,13 +305,13 @@ export function AddEventDialog({ open, onClose, projects, agentId, defaultProjec
   useEffect(() => {
     if (!open || phase !== "form" || !kind) return;
     if (text.trim()) {
-      writeDraft({ scope, kind, projectId, newClient, title, text, at: Date.now() });
+      writeDraft({ scope, kind, projectId, newClient, title, text, ...(user ? { day } : {}), when, at: Date.now() });
       hasDraft.current = true;
     } else if (hasDraft.current) {
       writeDraft(null);
       hasDraft.current = false;
     }
-  }, [open, phase, kind, projectId, newClient, title, text, scope]);
+  }, [open, phase, kind, projectId, newClient, title, text, day, when, user, scope]);
 
   // While a file is on its way the screen stays on, and closing the page asks first.
   useEffect(() => {

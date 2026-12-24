@@ -80,7 +80,7 @@ def visible_tasks():
 
 def promised(t):
     """The day the user promised, read from the note the request came from, as on the server."""
-    return next((f["follow_up_date"] for f in S["facts"] if f["id"] == t["origin_fact_id"]), None)
+    return t.get("needed_by") or next((f["follow_up_date"] for f in S["facts"] if f["id"] == t["origin_fact_id"]), None)
 
 
 def handle(fn, a):
@@ -95,7 +95,7 @@ def handle(fn, a):
         ts = visible_tasks()
         return [dict(PROJECT, event_count=2, pending_events=1, verify_due="2026-12-15T17:00:00+00:00", open_tasks=len(ts), to_review=0, needs_answer=0,
                      suggested=sum(t["status"] == "suggested" for t in ts), in_progress=sum(t["status"] == "received" for t in ts),
-                     with_assistant=[{"id": t["id"], "title": t["title"], "eta": None, "status": t["status"], "sent_at": NOW, "promised": promised(t), "maybe_dropped": t.get("maybe_dropped")} for t in ts if t["status"] == "received"],
+                     with_assistant=[{"id": t["id"], "title": t["title"], "eta": None, "status": t["status"], "sent_at": NOW, "promised": promised(t), "is_request": bool(t.get("is_request")), "maybe_dropped": t.get("maybe_dropped")} for t in ts if t["status"] == "received"],
                      failed_events=0, to_confirm=len(S["confirm"]), last_activity=NOW)]
     if fn == "getProject":
         return {"project": PROJECT, "agent": {"id": UID, "name": "Jarvis Lin", "timezone": "America/Los_Angeles"}, "va": {"id": "va1", "name": "VA1"},
@@ -133,11 +133,14 @@ def handle(fn, a):
                 f["follow_up_date"] = a["follow_up_date"]
         return {"ok": True, "changed": True, "requests": requests}
     if fn == "createTask":
-        t = dict(task(4, "received", "in_app", a["title"]), description=a.get("description") or "")
+        t = dict(task(4, "received", "in_app", a["title"]), description=a.get("description") or "", needed_by=a.get("needed_by"), is_request=True)
         S["tasks"].append(t)
         return t
     if fn == "cancelTask":
         by(S["tasks"], "task_id")["status"] = "cancelled"
+        return {"ok": True}
+    if fn == "keepTask":
+        by(S["tasks"], "task_id")["maybe_dropped"] = None
         return {"ok": True}
     if fn == "assignTask":
         t = by(S["tasks"], "task_id")
@@ -232,9 +235,13 @@ def main():
         page.wait_for_selector("[data-modal] textarea")
         check("With one client, a new request is already for that client", page.locator("[data-modal] select").input_value() == PID)
         page.locator("[data-modal] textarea").first.fill("Find a sitter for Saturday's showings")
+        check("A new request does not ask for a day", page.locator("[data-modal] input[type=date]").count() == 0)
+        page.click("[data-modal] button:has-text('Add a day you need it by')")
+        page.fill("[data-modal] input[type=date]", "2026-12-18")
         page.click("[data-modal] button:has-text('Send to VA1')")
         page.wait_for_selector("[data-tour='home-with'] li >> text=Find a sitter")
         first = page.locator("[data-tour='home-with'] li").first.inner_text()
+        check("The day she needs it by goes with it and shows on its row", (last_call("createTask") or {}).get("needed_by") == "2026-12-18" and "needed by Fri, Dec 18" in first, first)
         check("A request sent from home stays in view, at the top", last_call("createTask") is not None and "Find a sitter" in first and "project=" not in page.url, first)
         S["tasks"] = [t for t in S["tasks"] if not t["title"].startswith("Find a sitter")]
         page.locator("button:has-text('Dana Whitfield (run test)')").first.click()
@@ -293,18 +300,22 @@ def main():
         c = last_call("correctFact") or {}
         check("A corrected date sends the wording and the day", c.get("statement", "").endswith("Friday, December 18.") and c.get("follow_up_date") == "2026-12-18", str(c))
         check("The correction says the assistant has it, for the request made from the note", "Corrected by you. VA1 has the change." in text())
-        check("The new day stands under the note and in the promises", text().count("Due Dec 18, 2026") == 2 and "Dec 17" not in text(), str(text().count("Due Dec 18, 2026")))
-        page.locator("p", has_text=SUMMARY).wait_for(state="detached")
-        check("The summary takes the new day", before and HOLDS + " He will send the list on Friday, December 18." in text() and "December 17" not in text())
+        check("The new day stands under the note and in the promises", text().count("Due Dec 18, 2026") == 2 and "Due Dec 17" not in text(), str(text().count("Due Dec 18, 2026")))
+        page.locator("p", has_text="Written before your correction.").wait_for()
+        check("The summary stays as it was written, and says it is older than the correction", before and SUMMARY in text())
         undo("Corrected by you")
-        check("Undo brings the old day and the summary back", (last_call("correctFact") or {}).get("undo") is True and "Thursday, December 17" in text() and SUMMARY in text())
+        page.locator("p", has_text="Written before your correction.").wait_for(state="detached")
+        check("Undo brings the old day back", (last_call("correctFact") or {}).get("undo") is True and "list on Thursday, December 17" in text() and SUMMARY in text())
 
         # Words for a day that count from today, and words that name none
         page.click("button[aria-label^='Fix: Jarvis will send Dana']")
         page.fill("textarea", "Jarvis will send Dana the list tomorrow.")
         check("Tomorrow moves the day", page.input_value("input[type=date]") == "2026-12-15", page.input_value("input[type=date]"))
         page.fill("textarea", "Jarvis will send Dana the list by December 18, not Thursday, December 17.")
-        check("The day behind by counts, with the old one still named", page.input_value("input[type=date]") == "2026-12-18", page.input_value("input[type=date]"))
+        check("While the due day is still named, Due stays", page.input_value("input[type=date]") == "2026-12-17", page.input_value("input[type=date]"))
+        for words in ("by next Tuesday", "after Monday", "by Friday"):
+            page.fill("textarea", f"Jarvis will send Dana the list {words}.")
+            check(f"A day that is not a full date is asked for: {words}", "When is it due?" in text() and page.input_value("input[type=date]") == "")
         page.fill("textarea", "Jarvis will send Dana the list.")
         calls = len(S["calls"])
         page.click("button:has-text('Save')")
@@ -313,7 +324,24 @@ def main():
         page.click("button:has-text('Save')")
         receipt("Corrected by you").wait_for()
         c = last_call("correctFact") or {}
-        check("Tomorrow is saved as the real date", c.get("statement") == "Jarvis will send Dana the list Tuesday, December 15." and c.get("follow_up_date") == "2026-12-15", str(c))
+        check("Her words are saved as she typed them, with the day beside them", c.get("statement") == "Jarvis will send Dana the list tomorrow." and c.get("follow_up_date") == "2026-12-15", str(c))
+        undo("Corrected by you")
+
+        # The day picked by hand, with the sentence left alone
+        page.click("button[aria-label^='Fix: Jarvis will send Dana']")
+        page.fill("textarea", "Jarvis will send Dana the list by Thursday, December 17.")
+        page.fill("input[type=date]", "2026-12-19")
+        calls = len(S["calls"])
+        page.click("button:has-text('Save')")
+        check("Another day by hand asks about the date in the sentence and saves nothing yet", 'The sentence says "by Thursday, December 17".' in text() and not any(f == "correctFact" for f, _ in S["calls"][calls:]))
+        page.click("button:has-text('Change it to Saturday, December 19')")
+        check("Only that date changes, in the box", page.input_value("textarea") == "Jarvis will send Dana the list by Saturday, December 19.", page.input_value("textarea"))
+        page.fill("input[type=date]", "2026-12-21")
+        page.click("button:has-text('Keep the sentence')")
+        page.click("button:has-text('Save')")
+        receipt("Corrected by you").wait_for()
+        c = last_call("correctFact") or {}
+        check("Keeping the sentence saves both as they stand", c.get("statement", "").endswith("by Saturday, December 19.") and c.get("follow_up_date") == "2026-12-21", str(c))
         undo("Corrected by you")
 
         # The same correction once more, seen from the request that came from the note
@@ -396,8 +424,47 @@ def main():
         page.reload()
         page.wait_for_selector("text=Dana Whitfield (run test)")
         check("It is not asked again", "Keep Central time" not in text())
-        first = page.locator("[data-tour='home-with'] li").first.inner_text()
-        check("A request that may be off says so on home, at the top", "Find two house cleaners" in first and "may no longer be needed" in first and "not started" not in first, first)
+        asks = page.locator("[data-tour='home-waiting'] li", has_text="Still need two house cleaners?")
+        asks.first.wait_for()
+        check("A request that may be off is a question under Waiting on you", "Find two house cleaners" not in page.locator("[data-tour='home-with']").inner_text() and "Nothing is waiting on you" not in text())
+        page.click("button:has-text('Still need it')")
+        receipt("Still with VA1.").wait_for()
+        check("Still need it puts the request back with the assistant", "Find two house cleaners" in page.locator("[data-tour='home-with']").inner_text())
+        undo("Still with VA1.")
+        asks.first.wait_for()
+        check("Undo asks again, and nothing was sent", last_call("keepTask") is None)
+        page.click("button:has-text('Still need it')")
+        receipt("Still with VA1.").wait_for()
+        receipt("Still with VA1.").wait_for(state="detached")
+        check("Without Undo the answer is sent once and the question is gone", sum(f == "keepTask" for f, _ in S["calls"]) == 1 and "Still need" not in text())
+        S["tasks"][-1]["maybe_dropped"] = "Dana called"
+        page.reload()
+        page.click("button:has-text('Still need it')")
+        page.locator("[data-tour='project-list'] button").first.click()
+        page.wait_for_selector("text=All projects")
+        page.wait_for_timeout(500)
+        check("Leaving the page sends the answer at once", sum(f == "keepTask" for f, _ in S["calls"]) == 2)
+        S["tasks"][-1]["maybe_dropped"] = "Dana called"
+        page.goto(f"{BASE}/agent")
+        asks.first.wait_for()
+        asks.first.locator("button:has-text('Cancel request')").click()
+        page.click("[data-modal] button:has-text('Cancel request')")
+        receipt("Request cancelled.").wait_for()
+        check("Cancel request asks once and cancels it", S["tasks"][-1]["status"] == "cancelled")
+
+        # 8. Back on the phone, and words not sent yet
+        page.locator("[data-tour='project-list'] button").first.click()
+        page.click("button:has-text('Requests')")
+        row = page.locator("button:has-text('Prepare a call sheet for the listing agent')").first
+        row.click()
+        page.locator("[data-modal] textarea").fill("Call after 3 PM, please")
+        page.go_back()
+        page.wait_for_selector("[data-modal]", state="detached")
+        check("Back closes a request and stays with the client", "project=" in page.url and page.locator("[role=tab][aria-selected=true]").inner_text().startswith("Requests"))
+        row.click()
+        page.wait_for_selector("[data-modal] textarea")
+        check("Words not sent yet are still in the box", page.input_value("[data-modal] textarea") == "Call after 3 PM, please")
+        page.click("[data-modal] button[aria-label='Close']")
         check("No script errors on the page", not errors, "; ".join(errors)[:300])
         browser.close()
     failed = [r for r in RESULTS if not r[1]]

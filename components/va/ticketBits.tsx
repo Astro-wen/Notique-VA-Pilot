@@ -1,7 +1,7 @@
 "use client";
 import { useCallback, useEffect, useRef, useState } from "react";
 import { Check, ClipboardCopy } from "lucide-react";
-import { dateTime, inSentence, remaining, spanWords } from "@/lib/client/format";
+import { dateTime, inSentence, remaining, spanWords, toLocalInput } from "@/lib/client/format";
 import type { Task } from "@/lib/types";
 import { Button, Input, composing, cx } from "../ui";
 
@@ -95,6 +95,12 @@ export function promisedFor(task: Task, tz: string): { group: "overdue" | "today
   const sameYear = task.promised.slice(0, 4) === ymd(tz).slice(0, 4);
   const day = at === today ? "today" : new Intl.DateTimeFormat("en-US", { timeZone: "UTC", weekday: "short", month: "short", day: "numeric", ...(sameYear ? {} : { year: "numeric" }) }).format(at);
   return { group: at < today ? "overdue" : at === today ? "today" : "later", day, late: at < today ? spanWords(at, today, "UTC") : null };
+}
+
+/** "Promised for today", on an open ticket whose ETA comes after the day the User gave. Null when it is in time. */
+export function afterPromise(task: Task, tz: string, eta = task.eta): string | null {
+  if (!eta || !task.promised || !["received", "in_progress", "waiting"].includes(task.status) || toLocalInput(eta, tz).slice(0, 10) <= task.promised) return null;
+  return `${byDay(task)} ${promisedFor(task, tz)?.day}`;
 }
 
 /** Where an open ticket stands against its ETA, or without one against the promised day, in the User's own time. Closed tickets get a plain line. */
