@@ -74,17 +74,14 @@ test("the same dates, or another one changed beside the due day: Due stays", () 
 });
 
 test("any other change of the dates asks her", () => {
-  // K2: the due day is still named, only to say it is not that one.
-  assert.equal(day(comps("by Wednesday, December 30, not Friday, December 25.")), null);
-  assert.equal(day(comps("by Friday, December 25, not tomorrow."), B, FRI, "2026-12-27"), null);
-  assert.equal(day(comps("by Friday, December 25."), TOUR), null);
   // The sentence never named the due day, and another day in it changed.
   assert.equal(day("Diane will send comps so Owen can close by February 5.", "Diane will send comps so Owen can close by January 29."), null);
   assert.equal(day("Send before the January 14 shoot.", "Send before the January 12 shoot.", "2027-01-10"), null);
   assert.equal(day("Send three comps by January 9.", "Send comps.", FRI), null);
   // Two days that can be due.
-  assert.equal(day(comps("by December 30, for the tour on December 28."), TOUR), null);
-  // One is left, and it can be due.
+  assert.equal(day(comps("on December 30, for the tour on December 28."), TOUR), null);
+  // One is the deadline.
+  assert.equal(day(comps("by December 30, for the tour on December 28."), TOUR), "2026-12-30");
   assert.equal(day(comps("by December 28, for the tour on December 28."), TOUR), "2026-12-28");
 });
 
@@ -94,7 +91,71 @@ test("no later than names the due day, and a date that only stays behind is not 
   // She deletes the deadline and the tour date is all that is left: Due is asked, the tour is not due.
   const tour = "Diane will send the brochure by Friday, December 25, for the tour on December 28.";
   assert.equal(day("Diane will send the brochure for the tour on December 28.", tour), null);
-  assert.equal(day("Diane will send the brochure by Wednesday, December 30, for the tour on December 28.", tour), null);
+  assert.equal(day("Diane will send the brochure by Wednesday, December 30, for the tour on December 28.", tour), "2026-12-30");
+});
+
+test("DATES-7 B: the date behind by, before, until or due counts before any other", () => {
+  const tour = comps("by December 25, for the tour on December 28.");
+  for (const [before, due, after, want] of [
+    // A4
+    [tour, FRI, comps("by December 30, not December 25."), "2026-12-30"],
+    [comps("by December 25, before the closing on January 15."), FRI, comps("by December 30, after the inspection on December 25."), "2026-12-30"],
+    [tour, FRI, comps("by December 28, not December 25."), "2026-12-28"],
+    ["Diane will set up the showing on December 26, instead of December 25.", "2026-12-26", "Diane will set up the showing on December 27, instead of December 26.", "2026-12-27"],
+    // She changed another date.
+    [tour, FRI, comps("by December 25, for the tour on December 29."), undefined],
+    // K2, with one date in the old sentence.
+    [B, FRI, comps("by Wednesday, December 30, not Friday, December 25."), "2026-12-30"],
+    // The deadline is still the due day, whatever else goes or comes.
+    [TOUR, FRI, comps("by Friday, December 25."), undefined],
+    [B, FRI, comps("by Friday, December 25, not December 24."), undefined],
+    [comps("on December 25, for the tour on December 28."), FRI, comps("on December 25, for the tour on December 29."), undefined],
+    // The tour becomes the deadline only when she writes it behind by.
+    [tour, FRI, comps("for the tour on December 28."), null],
+    [tour, FRI, comps("for the tour on December 28, due December 28."), "2026-12-28"],
+    // Two deadlines.
+    [tour, FRI, comps("by December 30, before December 28."), null],
+  ] as const) assert.equal(day(after, before, due), want, after);
+  // Overdue: the due day has passed and still counts by its words.
+  assert.equal(day(comps("by December 25, for the tour on January 4."), comps("by December 25, for the tour on January 3."), FRI, "2026-12-28"), undefined);
+  assert.equal(day(comps("by Friday, December 25, not tomorrow."), B, FRI, "2026-12-27"), undefined);
+});
+
+test("A10: loans, beds and baths behind on name no date", () => {
+  for (const [after, before] of [
+    [comps("next week on 3/2 homes in Oak Park.")], [comps("next week with a write-up on 2/1 buydowns.")], ["Diane will send comps on 4/2 homes under $500,000."], ["Diane will get a quote on 3/1 ARM loans soon."],
+    [comps("on 3/1-ARM loans.")], [comps("by next week on 3/2 homes in Oak Park."), comps("by December 25.")],
+  ]) assert.equal(day(after, before), null, after);
+  assert.equal(day(comps("by December 30 on 3/2 homes.")), "2026-12-30");
+  assert.equal(day("Diane will send comps on 4/2 homes by December 25."), undefined);
+  // A slash date with one of the words a date can have behind it.
+  for (const when of ["by 12/30 at noon.", "on 12/30 for the tour.", "on 12/30 morning.", "by 12/30, please.", "by 12/30/2026 please.", "Wed 12/30 not Friday."]) assert.equal(day(comps(when)), "2026-12-30", when);
+  // With any other word it may still be one, so she is asked.
+  for (const [after, before] of [["by 12/30 please.", B], ["by 12/30 please.", comps("by 12/25 please.")], ["on 12/30 please.", comps("on 12/25 please.")], ["Wed 12/30 please.", B]]) assert.equal(day(comps(after), before), null, after);
+});
+
+test("A11: a range is asked, and never taken or replaced", () => {
+  for (const when of ["by December 28-30.", "by December 28 to 30.", "by December 28 or 30.", "by December 28 & 30.", "by December 28 and the 30th.", "by 12/28-30.", "by 12/28 or 12/30.", "by December 28 or January 2."]) assert.equal(day(comps(when)), null, when);
+  for (const text of [comps("by December 25 or 26."), comps("by December 25-26."), comps("by December 25 \u2013 26."), comps("by 12/25-26."), comps("by 12/25 or 26."), comps("by December 25 or January 4.")]) {
+    assert.equal(by(text), null, text);
+    assert.deepEqual(seen(box(text, FRI, { pick: "2026-12-30" })), [text, "2026-12-30", null]);
+  }
+  assert.equal(by("Diane will host showings by December 26 and 27.", "2027-01-02", "2026-12-26"), null);
+  // One that was there does not ask by itself, and it does not let another date in either.
+  assert.equal(day("Diane will send three comps by December 25 or 26.", comps("by December 25 or 26.")), undefined);
+  assert.equal(day(comps("by December 25 or 27."), comps("by December 25 or 26.")), null);
+  assert.equal(day(comps("by December 25 or 26, for the tour on December 28."), comps("by December 25 or 26."), "2026-12-26"), null);
+  assert.equal(day(comps("by December 26."), comps("by December 25 or 26.")), "2026-12-26");
+});
+
+test("A15: a picked day that is not the next such date is written with its year", () => {
+  assert.equal(by(B, "2027-12-30")?.text, comps("by Thursday, December 30, 2027."));
+  assert.equal(by(comps("by December 25."), "2028-01-10")?.text, comps("by January 10, 2028."));
+  assert.equal(by(comps("by 12/25."), "2027-12-30")?.text, comps("by 12/30/2027."));
+  assert.equal(by(comps("by tomorrow."), "2027-12-30")?.text, comps("by Thursday, December 30, 2027."));
+  assert.equal(by(comps("by December 25, 2026."), "2027-12-30")?.text, comps("by December 30, 2027."));
+  // And read back, it is the day she picked.
+  assert.deepEqual(seen(box(B, FRI, { pick: "2027-12-30" }, comps("by Thursday, December 30, 2027, at noon."))), [comps("by Thursday, December 30, 2027, at noon."), "2027-12-30", null]);
 });
 
 test("Q3: a day that was only denied can become the due day again", () => {
@@ -205,8 +266,7 @@ test("the day the words moved to follows a pick as well", () => {
 test("K5: after a pick, the sentence and the day as they are then count", () => {
   const BROCHURE = "Diane will finish the brochure by Monday, December 28.";
   const typed = box(BROCHURE, "2026-12-28", { pick: "2026-12-30" }, "Diane will finish the brochure by Tuesday, December 29, for the open house on Sunday, January 10.");
-  assert.deepEqual([typed.day, typed.asked, typed.base.day], ["", true, "2026-12-30"]);
-  assert.equal(missingInFix(typed), "Set the day it is due.");
+  assert.deepEqual([typed.day, typed.asked, typed.base.day], ["2026-12-29", false, "2026-12-30"]);
   assert.deepEqual(seen(box(BROCHURE, "2026-12-28", { pick: "2026-12-30" }, "Diane will finish the brochure by Monday, January 4.")), ["Diane will finish the brochure by Monday, January 4.", "2027-01-04", null]);
 });
 
