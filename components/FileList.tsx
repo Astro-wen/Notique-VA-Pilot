@@ -6,7 +6,7 @@ import { dateTime, fileSize } from "@/lib/client/format";
 import type { FileRow } from "@/lib/types";
 import { Badge, Button, Field, Fold, IconButton, Input, Modal, composing, cx, useToast } from "./ui";
 import { useSession } from "./Session";
-import { commitHeld, useHeld } from "./va/live";
+import { useHeld } from "./va/live";
 
 /** The time zone for dates in a list: the one handed in, or the signed in user's own. */
 export function useZone(tz?: string | null): string | undefined {
@@ -21,9 +21,6 @@ export function fileTitle(file: FileRow): string {
 
 /** What `useHeld` keeps a waiting removal under. A ticket sends these ahead of a delivery with commitHeld("file:"). */
 const heldKey = (id: string) => `file:${id}`;
-
-// Closing the page while Undo is still on offer, also from a screen that no longer shows the list: the removal goes out now.
-if (typeof window !== "undefined") window.addEventListener("pagehide", () => void commitHeld("file:").catch(() => {}));
 
 /** `plain` leaves the box out, for a row inside a card. `onUsed` runs once the file was opened or downloaded. */
 export function FileItem({ file, canDelete, onDeleted, tz, plain, onUsed }: { file: FileRow; canDelete?: boolean; onDeleted?: () => void; tz?: string | null; plain?: boolean; onUsed?: () => void }) {
