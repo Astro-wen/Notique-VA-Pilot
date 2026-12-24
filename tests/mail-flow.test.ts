@@ -1683,3 +1683,71 @@ test("when the waiting list cannot be cleared after a disconnect, the check ends
   assert.equal(mailbox().last_error, "The check stopped early.");
   assert.deepEqual(logged(), [["mail check failed", { error: "StepError", step: "clear the waiting senders", code: "57014" }]]);
 });
+
+/* ------------------------------------------------------------------ */
+/* The sidebar count                                                   */
+/* ------------------------------------------------------------------ */
+
+/** What the page lists and what the sidebar counts, read the way the screens read them. */
+async function listedAndCounted(): Promise<[number, number]> {
+  const status = (await handlers.mailStatus(by(VA), { agent_id: USER.id })) as MailStatus;
+  return [status.senders.length, await pendingSenderCount(USER.id)];
+}
+
+test("the sidebar counts exactly the senders the list shows", async () => {
+  connect();
+  await check();
+  assert.deepEqual(await listedAndCounted(), [5, 5]);
+
+  // Dana's address is typed on her card in the contacts dialog. No check runs, so her row stays until the next one.
+  onCard(DANA, "dana");
+  assert.equal(rowsOf("mail_senders").filter((s) => s.state === "suggested").length, 5);
+  assert.deepEqual(await listedAndCounted(), [4, 4]);
+
+  // An address on an archived card is on no card. Its sender still waits and still counts.
+  onCard(OLD_CARD, "evan");
+  assert.deepEqual(await listedAndCounted(), [4, 4]);
+  // Another user's card with the same address changes nothing for this user.
+  put("client_contacts", { project_id: RILEYS_CARD.id, agent_id: OTHER_USER.id, kind: "email", value: PEOPLE.natalie.email, person: null });
+  assert.deepEqual(await listedAndCounted(), [4, 4]);
+  // A phone number that reads like nothing here changes nothing either.
+  put("client_contacts", { project_id: ELLIS.id, agent_id: USER.id, kind: "phone", value: "+13105550123", person: null });
+  assert.deepEqual(await listedAndCounted(), [4, 4]);
+
+  // A sender marked as not a client is counted by neither.
+  await handlers.resolveMailSender(by(VA), { agent_id: USER.id, email: PEOPLE.victor.email, action: "dismiss" });
+  assert.deepEqual(await listedAndCounted(), [3, 3]);
+
+  // The next check tidies Dana's row away, and the two still agree.
+  mailbox().last_sync_at = null;
+  await check();
+  assert.equal(rowsOf("mail_senders").filter((s) => s.state === "suggested").length, 3);
+  assert.deepEqual(await listedAndCounted(), [3, 3]);
+});
+
+test("the sidebar count never passes what the list can show", async () => {
+  connect();
+  for (let n = 0; n < 60; n += 1) {
+    const email = `dana.whitfield.${n}@quickmail-online.example`;
+    put("mail_senders", { agent_id: USER.id, sender_key: senderKey(USER.id, email), email, name: "Dana Whitfield", suggested_project_id: DANA.id, message_count: 1, last_sent_at: T0 });
+  }
+  assert.deepEqual(await listedAndCounted(), [50, 50]);
+});
+
+test("counting senders costs one read while nobody waits", async () => {
+  connect();
+  allOnCards();
+  requests = [];
+  assert.equal(await pendingSenderCount(USER.id), 0);
+  assert.deepEqual(requests.map((r) => `${r.method} ${r.table}`), ["GET mail_senders"]);
+
+  // With somebody waiting, the cards and their addresses are read as well, as the list does.
+  put("mail_senders", { agent_id: USER.id, sender_key: senderKey(USER.id, PEOPLE.dana_work.email), email: PEOPLE.dana_work.email, name: "Dana Whitfield", suggested_project_id: DANA.id, message_count: 1, last_sent_at: T0 });
+  requests = [];
+  assert.equal(await pendingSenderCount(USER.id), 1);
+  assert.deepEqual(requests.map((r) => `${r.method} ${r.table}`).sort(), ["GET client_contacts", "GET mail_senders", "GET projects"]);
+
+  // When the cards cannot be read the list is empty, and so is the count.
+  broken.set("GET projects", "57014");
+  assert.deepEqual(await listedAndCounted(), [0, 0]);
+});

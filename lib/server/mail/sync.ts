@@ -854,6 +854,30 @@ export async function syncAllMailboxes(
   return totals;
 }
 
+/** The most senders the list shows at once. The sidebar never counts more. */
+const SENDERS_SHOWN = 50;
+
+/** The open cards that have an address, and the addresses on them. A contact of an archived card matches nothing and counts for nothing. */
+function onOpenCards(cards: { id: string }[], contacts: { project_id: string; value: string }[]): { open: Set<string>; withEmail: Set<string>; onCard: Set<string> } {
+  const open = new Set(cards.map((card) => card.id));
+  const withEmail = new Set<string>();
+  const onCard = new Set<string>();
+  for (const contact of contacts) {
+    if (!open.has(contact.project_id)) continue;
+    withEmail.add(contact.project_id);
+    onCard.add(contact.value);
+  }
+  return { open, withEmail, onCard };
+}
+
+/**
+ * The senders a person still has to decide about. The list and the sidebar count both come from here, so they cannot differ.
+ * A sender whose address was put on a card a moment ago no longer waits, even before the next check tidies the row.
+ */
+function stillWaiting<T extends { email: string | null }>(rows: T[], onCard: Set<string>): (T & { email: string })[] {
+  return rows.filter((row): row is T & { email: string } => Boolean(row.email) && !onCard.has(row.email as string));
+}
+
 function checkResult(raw: unknown): MailCheckResult | null {
   if (typeof raw !== "object" || raw === null) return null;
   const { filed, conversations, suggested, complete } = raw as Record<string, unknown>;
@@ -873,31 +897,20 @@ export async function mailStatus(agentId: string): Promise<MailStatus> {
     ]);
     if (box.error || waiting.error || cards.error || contacts.error) return unavailable;
 
-    const open = new Set(((cards.data ?? []) as { id: string }[]).map((card) => card.id));
-    const withEmail = new Set<string>();
-    const onCard = new Set<string>();
-    for (const contact of (contacts.data ?? []) as { project_id: string; value: string }[]) {
-      // A contact of an archived card matches nothing and counts for nothing.
-      if (!open.has(contact.project_id)) continue;
-      withEmail.add(contact.project_id);
-      onCard.add(contact.value);
-    }
+    const { open, withEmail, onCard } = onOpenCards((cards.data ?? []) as { id: string }[], (contacts.data ?? []) as { project_id: string; value: string }[]);
 
     const time = (iso: string | null) => (iso ? Date.parse(iso) || 0 : 0);
-    const senders: MailSender[] = ((waiting.data ?? []) as { email: string | null; name: string | null; message_count: number | null; last_sent_at: string | null; suggested_project_id: string | null }[])
-      .flatMap((row) => {
-        // A sender whose address was put on a card a moment ago no longer waits, even before the next check tidies the row.
-        if (!row.email || onCard.has(row.email)) return [];
-        return [{
-          email: row.email,
-          name: row.name ?? "",
-          message_count: row.message_count ?? 0,
-          last_sent_at: row.last_sent_at,
-          suggested_project_id: row.suggested_project_id && open.has(row.suggested_project_id) ? row.suggested_project_id : null,
-        }];
-      })
+    const rows = (waiting.data ?? []) as { email: string | null; name: string | null; message_count: number | null; last_sent_at: string | null; suggested_project_id: string | null }[];
+    const senders: MailSender[] = stillWaiting(rows, onCard)
+      .map((row) => ({
+        email: row.email,
+        name: row.name ?? "",
+        message_count: row.message_count ?? 0,
+        last_sent_at: row.last_sent_at,
+        suggested_project_id: row.suggested_project_id && open.has(row.suggested_project_id) ? row.suggested_project_id : null,
+      }))
       .sort((a, b) => time(b.last_sent_at) - time(a.last_sent_at) || a.email.localeCompare(b.email))
-      .slice(0, 50);
+      .slice(0, SENDERS_SHOWN);
 
     const row = box.data as {
       address: string;
@@ -935,11 +948,24 @@ export async function mailStatus(agentId: string): Promise<MailStatus> {
   }
 }
 
-/** Senders waiting for a client, for the sidebar. 0 when the table is missing. One head count query. */
+/**
+ * Senders waiting for a client, for the sidebar: as many as the list of mailStatus shows, by the same rule.
+ * 0 when a table is missing. One read while nobody waits, three when somebody does.
+ */
 export async function pendingSenderCount(agentId: string): Promise<number> {
   try {
-    const res = await db().from("mail_senders").select("sender_key", { count: "exact", head: true }).eq("agent_id", agentId).eq("state", "suggested");
-    return res.error ? 0 : (res.count ?? 0);
+    const waiting = await db().from("mail_senders").select("email").eq("agent_id", agentId).eq("state", "suggested").limit(1000);
+    if (waiting.error) return 0;
+    const rows = (waiting.data ?? []) as { email: string | null }[];
+    if (rows.length === 0) return 0;
+    const [cards, contacts] = await Promise.all([
+      db().from("projects").select("id").eq("agent_id", agentId).is("archived_at", null),
+      db().from("client_contacts").select("project_id,value").eq("agent_id", agentId).eq("kind", "email"),
+    ]);
+    // The list shows nobody when it cannot read these, so nobody is counted.
+    if (cards.error || contacts.error) return 0;
+    const { onCard } = onOpenCards((cards.data ?? []) as { id: string }[], (contacts.data ?? []) as { project_id: string; value: string }[]);
+    return Math.min(stillWaiting(rows, onCard).length, SENDERS_SHOWN);
   } catch {
     return 0;
   }
