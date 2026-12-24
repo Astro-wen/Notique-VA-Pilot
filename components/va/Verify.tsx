@@ -103,6 +103,9 @@ function toDraft(f: Fact): Draft {
   };
 }
 
+/** What the server says to a day it cannot keep. In the edit form it stands under the field. */
+const NO_DATE = "Choose a date.";
+
 /** A passage longer than this is folded to its first lines. */
 const LONG = 480;
 
@@ -602,7 +605,10 @@ export function Verify({ nav, eventId }: { nav: VaNav; eventId: string }) {
     }
     // A day that is half typed, or too far off, reads as no day. It must not take the day away.
     const picked = document.querySelector<HTMLInputElement>('[data-editing] input[type="date"]');
-    if (picked && !picked.validity.valid) return say(fact.id, "Choose a date.");
+    if (picked && !picked.validity.valid) {
+      picked.focus();
+      return say(fact.id, NO_DATE);
+    }
     const text = draft.statement.trim();
     // Nothing changed in the wording: the note is approved as it was prepared, or as the User corrected it.
     const users = corrected.current[fact.id];
@@ -1472,9 +1478,21 @@ export function Verify({ nav, eventId }: { nav: VaNav; eventId: string }) {
                                     ) : null}
                                   </div>
                                   <div className="grid gap-3 sm:grid-cols-2">
-                                    <Field label="Follow up on">
-                                      <Input type="date" max="2099-12-31" value={draft.follow_up_date} onChange={(e) => setDraft({ ...draft, follow_up_date: e.target.value })} />
-                                    </Field>
+                                    <div>
+                                      <Field label="Follow up on">
+                                        <Input
+                                          type="date"
+                                          min="2000-01-01"
+                                          max="2099-12-31"
+                                          value={draft.follow_up_date}
+                                          onChange={(e) => {
+                                            if (problems[f.id] === NO_DATE) say(f.id, null);
+                                            setDraft({ ...draft, follow_up_date: e.target.value });
+                                          }}
+                                        />
+                                      </Field>
+                                      {problems[f.id] === NO_DATE ? <div className="mt-1">{problem}</div> : null}
+                                    </div>
                                     <Field label="Or follow up when">
                                       <Input placeholder="Lender sends pre-approval" value={draft.follow_up_condition} onChange={(e) => setDraft({ ...draft, follow_up_condition: e.target.value })} />
                                     </Field>
@@ -1509,7 +1527,7 @@ export function Verify({ nav, eventId }: { nav: VaNav; eventId: string }) {
                                   ) : null}
                                 </>
                               ) : null}
-                              {problem}
+                              {more && problems[f.id] === NO_DATE ? null : problem}
                               <div className="flex flex-wrap items-center gap-2 bg-white lg:sticky lg:-bottom-3 lg:-mb-3.5 lg:pb-3.5 lg:pt-2">
                                 {more ? null : (
                                   <Button
