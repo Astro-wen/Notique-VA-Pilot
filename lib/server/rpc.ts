@@ -2784,26 +2784,25 @@ export const handlers: Record<string, Handler> = {
           : null;
     }
     // A note of her work that replaces an older promise keeps that promise's open ticket, in the ticket's own words: when the
-    // VA gives it her label (the model had filed it under somebody else, with no task), and when the VA adds a ticket and
-    // writes none (the editor fills in the note's sentence). A label taken away again takes that task with it.
+    // VA gives it her label (the model had filed it under somebody else, with no task), and when the VA adds a ticket: what
+    // the editor filled in (the note's sentence, a title cut from it, its first category) gives way to the ticket's, and
+    // every field the VA wrote stays.
     {
       const tie = ("supersedes_id" in patch ? patch.supersedes_id : fact.supersedes_id) as string | null;
-      const hers = isWork(("tag" in patch ? patch.tag : fact.tag) as string | null);
       const sent = patch.suggested_task as SuggestedTask | null | undefined;
-      const words = String(patch.statement ?? fact.statement).trim();
-      const filledIn = !!sent && sent.description.trim() === words && words.toLowerCase().includes(sent.title.replace(/[.\u2026\s]+$/u, "").toLowerCase());
-      const given = hers && !fact.suggested_task && (sent ? filledIn : "tag" in args && !isWork(fact.tag));
-      const taken = !hers && !!fact.suggested_task && "tag" in args && isWork(fact.tag);
-      if (tie && (patch.section ?? fact.section) === "next_steps" && (given || taken)) {
+      const said = [fact.statement, patch.statement].filter((x): x is string => typeof x === "string").map((x) => x.trim());
+      const filled = sent
+        ? { text: said.includes(sent.description.trim()), title: sent.title.trim().split(/\s+/).length > 2 && said.some((x) => x.toLowerCase().includes(sent.title.replace(/[.\u2026\s]+$/u, "").toLowerCase())) }
+        : null;
+      const wanted = filled ? filled.text || filled.title : "tag" in args && !isWork(fact.tag);
+      if (tie && wanted && !fact.suggested_task && (patch.section ?? fact.section) === "next_steps" && isWork(("tag" in patch ? patch.tag : fact.tag) as string | null)) {
         const [old] = q(await db().from("facts").select("section,tag").eq("id", tie)) as { section: string; tag: string | null }[];
         const [open] = old?.section === "next_steps" && isWork(old.tag) ? (q(await db().from("tasks").select("title,description,category,est_minutes").in("origin_fact_id", [tie, fact.id]).in("status", OPEN_WORK).limit(1)) as Task[]) : [];
-        const task = open ? { title: open.title, description: withoutCorrection(open.description), category: open.category, est_minutes: open.est_minutes } : null;
-        const now = (sent === undefined ? fact.suggested_task : sent) as SuggestedTask | null;
-        if (task && taken && now?.title === task.title && now.description === task.description) patch.suggested_task = null;
-        if (task && given) {
-          // Two notes of one conversation that replace the same promise: one of them has the ticket.
-          const beside = q(await db().from("facts").select("id,suggested_task").eq("event_id", fact.event_id).eq("supersedes_id", tie)) as { id: string; suggested_task: unknown }[];
-          if (!beside.some((o) => o.id !== fact.id && o.suggested_task)) patch.suggested_task = task;
+        // Two notes of one conversation that replace the same promise: one of them has the ticket. A declined note holds nothing.
+        const beside = open ? (q(await db().from("facts").select("id,verdict,suggested_task").eq("event_id", fact.event_id).eq("supersedes_id", tie)) as { id: string; verdict: string; suggested_task: unknown }[]) : [];
+        if (open && !beside.some((o) => o.id !== fact.id && o.verdict !== "declined" && o.suggested_task)) {
+          const own = { title: open.title, description: withoutCorrection(open.description), category: open.category, est_minutes: open.est_minutes };
+          patch.suggested_task = sent && filled ? { title: filled.title ? own.title : sent.title, description: filled.text ? own.description : sent.description, category: sent.category === "Research" ? own.category : sent.category, est_minutes: sent.est_minutes ?? own.est_minutes } : own;
         }
       }
     }

@@ -593,7 +593,9 @@ export function Verify({ nav, eventId }: { nav: VaNav; eventId: string }) {
     startEdit(fact);
     toTicket.current = true;
     setMore(true);
-    setDraft({ ...toDraft(fact), withTask: true, task: { title: titleFrom(fact.statement, first), description: fact.statement, category: "Research", est_minutes: null } });
+    // Work for the assistant hangs on her promise: a note about the User that the model filed under somebody else gets her label with its ticket.
+    const hers = fact.section === "next_steps" && fact.tag !== "User" && fact.tag !== "Request" && (fact.subject ?? "").trim().split(/\s+/)[0].toLowerCase() === first.toLowerCase();
+    setDraft({ ...toDraft(fact), ...(hers ? { tag: "User" } : {}), withTask: true, task: { title: titleFrom(fact.statement, first), description: fact.statement, category: "Research", est_minutes: null } });
   }
 
   function cancelEdit() {

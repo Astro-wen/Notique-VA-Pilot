@@ -258,6 +258,10 @@ test("the fourth check: an hour only for a deadline of this work, and the plain 
     ["Diane will email Connie the offer expires by 5 PM on Monday, December 28.", "by"],
     ["Diane will watch for the counter by 5 PM on Monday, December 28.", "by"],
     ["Diane will look for the seller's answer by 5 PM on Monday, December 28.", "by"],
+    ["Diane will text Connie the cleaners start by 8 AM on Monday, December 28.", "by"],
+    ["Diane will text Connie the photographer leaves by noon on Monday, December 28.", "by"],
+    ["Diane will email Connie the movers finish by 3 PM on Monday, December 28.", "by"],
+    ["Diane will call Connie about the offer expiring by 5 PM on Monday, December 28.", "by"],
     // The deadline of this work keeps its hour.
     ["Diane will send the list to Connie by 5 PM on Monday, December 28.", "by 5 PM"],
     ["Diane will send the list to the lender by Monday, December 28 at 5 PM.", "by 5 PM"],

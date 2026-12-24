@@ -395,6 +395,9 @@ test("A2: a change on the home of the request is listed, whatever the change cal
   for (const [t, text] of [["Compare the house with 90 Dahlia Ct", ""], ["Pull comps near 90 Dahlia Ct", "For Connie's house."], ["Print the listing brochure at 400 Main St", ""]])
     assert.equal(since(listed(), [], { title: t, description: text }).length, 1, t);
   assert.equal(since(listed(), [], { title: "Pull comps for 90 Dahlia Ct", description: "" }).length, 0);
+  // T10 of the seventh check: the title also speaks of "the house", or of the sale of the other address.
+  for (const t of ["Compare the price of 90 Dahlia Ct with the house", "Add the sale of 90 Dahlia Ct to the comps", "Update the price comparison for 90 Dahlia Ct and the house"])
+    assert.equal(since(listed(), [], { title: t, description: "" }).length, 1, t);
   // "Homes" in a title is no search to buy.
   for (const t of ["Pull sales of similar homes nearby", "Find three homes that sold nearby", "Compare our home to similar homes"]) assert.equal(listedOn(appraisal, t).length, 1, t);
   assert.equal(listedOn(changed(["The inspection of 88 Dahlia Court is moved to January 12.", "The inspection of 88 Dahlia Court is on January 8.", home]), "Plan two open houses").length, 1);

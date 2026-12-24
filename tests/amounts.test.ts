@@ -184,6 +184,20 @@ test("M1 to M3 and the fourth check: only the deadline of this work, or the day 
     "Send Connie a letter confirming possession by Saturday, January 2.",
     "Draft a letter requesting the tenants sign and return the form by Saturday, January 2.",
     "Draft a message for us to send the agents calling for offers by Saturday, January 2.",
+    // T5 and T7 of the seventh check: what the other person has to do by a day.
+    "Draft a text for me to send Connie to remind her to sign by Saturday, January 2.",
+    "Draft a letter for me to send the tenants to move out by Saturday, January 2.",
+    "Draft a note so I can send it to Tom to accept by Saturday, January 2.",
+    "Send the listing agent an offer closing by Saturday, January 2.",
+    "Email two vendors the scope and submit a bid by Saturday, January 2.",
+    "Send Tom the contract Connie signs by Saturday, January 2.",
+    "Send Connie two homes ready by Saturday, January 2.",
+    "Email Connie the paperwork and return by Saturday, January 2.",
+    // T6: a showing that stands, told to somebody who does not hold it.
+    "Draft a message to Rosa Diaz confirming the showing on Saturday, January 2 and asking for a cleaning before it.",
+    "Draft a message to the photographer for the showing on Saturday, January 2.",
+    "Text Maria Lopez for the showing on Saturday, January 2.",
+    "Draft a message confirming the final walkthrough on Saturday, January 2.",
     // Q3: somebody is written to about an event that is not theirs.
     "Text Maria Lopez about the showing at 88 Dahlia Ct on Saturday, January 2. She cleans before it.",
     "Draft a message to Rosa Diaz confirming the final walkthrough on Saturday, January 2 and asking for a cleaning before it.",
@@ -285,6 +299,9 @@ test("N2 of the fourth check: a day she corrected in another note strikes the sa
   still("Confirm the second showing on Monday, January 4.", "The first showing is on Monday, January 4.", "The first showing is on Tuesday, January 5.");
   still("The buyer signs on Monday, January 4.", "Connie signs on Monday, January 4.", "Connie signs on Tuesday, January 5.");
   still("Create a flyer for the open house on Saturday, January 2.", "The open house at 14 Elm St is on Saturday, January 2.", "The open house at 14 Elm St is on Saturday, January 9.");
+  // T8 of the seventh check: words that stand with the carrying word only in the instruction.
+  still("Checklist for the closing on the new house on Thursday, January 7.", "The closing is on Thursday, January 7.", "The closing is on Monday, January 11.");
+  still("Remind Connie of the counter offer deadline on Monday, January 4.", "The offer deadline is on Monday, January 4.", "The offer deadline is on Tuesday, January 5.");
   still("Meet the appraiser for the appraisal on Thursday, January 7 at 9 AM, arrive 1:30.", "The appraisal is on Thursday, January 7 at 9 AM.", "The appraisal is on Monday, January 11 at 9 AM.");
   assert.equal(read("Checklist for the sale closing on Friday, January 15.", [fact("The sale closing is on Friday, January 15.", "The sale closing is on Wednesday, January 20.")]), "Checklist for the sale closing on ~Friday, January 15~Wednesday, January 20.");
   const hours = [fact("The open house is on Saturday, January 2 at 1 PM.", "The open house is on Saturday, January 9 at 11 AM.")];

@@ -137,12 +137,13 @@ const ASKED_FOR = new RegExp(
     [
       core(THING, true),
       `${ASK}\\s+(?:to|and)\\s+${core(THING, true)}`,
-      `${ASK}\\s+for\\s+${core(THING_OF_A_HOME, false)}`,
-      `${ASK_VERB}\\s+${HOLDER}\\s+about\\s+${core(THING_OF_A_HOME, false)}`,
+      // Anybody is asked for "a showing". "The showing" is one that stands: only who holds it is asked about it.
+      `${ASK}\\s+for\\s+(?:a|an)\\s+(?:${W}\\s+){0,2}?${THING_OF_A_HOME}`,
+      `${ASK_VERB}\\s+${HOLDER}\\s+(?:for|about)\\s+${core(THING_OF_A_HOME, false)}`,
       `${MSG}\\s+to\\s+${WHO}\\s+(?:asking\\s+(?:him|her|them)\\s+to|to)\\s+${core(THING, true)}`,
-      `${MSG}\\s+to\\s+${WHO}\\s+(?:confirming|requesting|for)\\s+${core(THING_OF_A_HOME, false)}`,
-      `${MSG}\\s+to\\s+${HOLDER}\\s+about\\s+${core(THING_OF_A_HOME, false)}`,
-      `${MSG}\\s+(?:for|confirming|requesting)\\s+${core(THING, false)}`,
+      `${MSG}\\s+to\\s+${WHO}\\s+(?:requesting|for)\\s+(?:a|an)\\s+(?:${W}\\s+){0,2}?${THING_OF_A_HOME}`,
+      `${MSG}\\s+to\\s+${HOLDER}\\s+(?:confirming|requesting|for|about)\\s+${core(THING_OF_A_HOME, false)}`,
+      `${MSG}\\s+(?:for|requesting)\\s+(?:a|an)\\s+(?:${W}\\s+){0,2}?${THING}`,
       `(?:${cap("draft|write|send|prepare")})\\s+${core(THING, false)}\\s+(?:booking\\s+)?requests?`,
     ].join("|") +
     `)${TAIL}{0,3}\\s+(?:on|for|to)\\s+$`,
@@ -157,10 +158,10 @@ const DO = new RegExp(
 const NOT_ITS_OWN = /\b(?:that|which|who|whose|if|whether|when|while|once|until|unless|because|since|not|is|are|was|were|be|been|am|needs?|wants?|must|has|have|had|asked|expects?|will|would|should|can|could|may|might|due|good|valid|extension)\b|n['\u2019]t\b|\bto\s+(?!(?:the|a|an|her|his|their|my|our|your|its|all|both|each|every|him|them|us|me|you|everyone)\b|\d|\p{Lu})\p{Ll}/u;
 const BY_WORD = /(?:^|\s)(?:by|due|no later than)\s+(?:on\s+)?(?:(?:this|next)\s+)?$/i;
 /** What she sends on herself: "so I can send them to Rosalie by", "for me to send by". */
-const HER_OWN = /(?:\bso\s+(?:that\s+)?(?:I|we)\s+can\s+send|\bfor\s+(?:me|us)\s+to\s+(?:review\s+and\s+)?send)(?:\s+(?!(?:before|after|when|once|if|that|which|who|so|because|until|while|and|or|but|with|for|about|asking|requesting|offering|confirming|calling|saying|telling|reminding|stating|proposing|inviting)\b)[\p{L}\d'\u2019.$-]+){0,7}$/u;
+const HER_OWN = /(?:\bso\s+(?:that\s+)?(?:I|we)\s+can\s+send|\bfor\s+(?:me|us)\s+to\s+(?:review\s+and\s+)?send)(?:\s+(?!(?:before|after|when|once|if|that|which|who|so|because|until|while|and|or|but|with|for|about|is|are|due|asking|requesting|offering|confirming|calling|saying|telling|reminding|stating|proposing|inviting)\b|to\s+(?!(?:me|us|him|her|them|the|a|an|his|their|my|our)\b)\p{Ll})[\p{L}\d'\u2019.$-]+){0,7}$/u;
 /** "The papers the seller promised by": what somebody else did by a day. */
 const DONE_BY = /(?:\p{L}+ed|sold|sent|paid|made|done|given|taken|written|built|bought|left|met|held|set|put|drawn|shown)$/iu;
-const NO_OBJ = "(?:with|for|about|of|from|on|in|at|that|which|who|available|before|after|until|if|when|while|because|so|but|to|by|due|asking|requesting|offering|confirming|calling|saying|telling|reminding|stating|proposing|inviting)";
+const NO_OBJ = "(?:with|for|about|of|from|on|in|at|that|which|who|available|before|after|until|if|when|while|because|so|but|and|or|then|to|by|due|asking|requesting|offering|confirming|calling|saying|telling|reminding|stating|proposing|inviting)";
 /** What a letter asks of somebody else carries that person's deadline: "a text requesting her signature by". */
 const ASKS = /\b(?:asking|requesting|offering|confirming|calling|saying|telling|reminding|stating|proposing|inviting)\b/i;
 const OBJ = `(?!${NO_OBJ}\\b)[\\p{L}\\d'\u2019.$#-]+`;
@@ -171,9 +172,10 @@ const WHOM = `(?:me|us|him|her|them|${NAME}(?:\\s+(?:and\\s+)?${NAME}){0,3}|(?:t
  * "the offer with a closing", "three rentals available".
  */
 const SEND = `(?:${cap("send|email|e-mail|text|mail|deliver|forward|share|return|submit|upload|post|finish|complete|print")})`;
-const WHAT = `(?:\\s+(?:it|them|this|these|that|everything|all|both)(?:\\s+(?:back|over))?|(?:\\s+${NAME}(?:\\s+and\\s+${NAME})?)?\\s+(?:the|a|an|her|his|their|my|our|\\d+|two|three|four|five)\\s+(?:${OBJ}\\s+){0,4}?${OBJ})`;
-// Behind "and" the verb needs what is sent or to whom: "for signature and return by" is the client's deadline.
-const SENT = new RegExp(`(?:^(?:Please\\s+)?${SEND}${WHAT}?(?:\\s+to\\s+${WHOM})?|\\b(?:and|then)\\s+${SEND}(?:${WHAT}(?:\\s+to\\s+${WHOM})?|\\s+to\\s+${WHOM}))\\s*$`, "u");
+// The last word of what is sent is the thing itself: "an offer closing by", "two homes ready by" and "the contract Connie signs by" end on somebody else's day.
+const WHAT = `(?:\\s+(?:it|them|this|these|that|everything|all|both)(?:\\s+(?:back|over))?|(?:\\s+${NAME}(?:\\s+and\\s+${NAME})?)?\\s+(?:the|a|an|her|his|their|my|our|\\d+|two|three|four|five)\\s+(?:${OBJ}\\s+){0,4}?(?!\\p{L}+ing\\b|(?:ready|vacant|signed|signs|sign|accepts?|returns?)\\b)${OBJ})`;
+// Behind "and" the verb needs what is sent or to whom: "for signature and return by" is the client's deadline. "And submit a bid by" is the vendor's.
+const SENT = new RegExp(`(?:^(?:Please\\s+)?${SEND}${WHAT}?(?:\\s+to\\s+${WHOM})?|\\b(?:and|then)\\s+(?:${cap("send|email|e-mail|text|mail|deliver|forward|share")})(?:${WHAT}(?:\\s+to\\s+${WHOM})?|\\s+to\\s+${WHOM}))\\s*$`, "u");
 /**
  * Whether the words in front of a date, from the start of its sentence, make it the deadline of this very work:
  * "Send the list to Connie by", "Deliver by", "Due". Somebody else's deadline is not: "The lender needs the form by",
@@ -227,9 +229,16 @@ function sameThing(note: string, instruction: string): boolean {
   if (!word || word !== carrier(note)) return false;
   const has = (text: string, w: string) => new RegExp(`(?<![\\p{L}'\u2019-])${w}(?![\\p{L}-])`, "iu").test(text);
   if (!saidOf(note).every((w) => has(instruction, w))) return false;
-  const front = new RegExp(`([\\p{L}'\u2019-]+)\\s+${word}(?![\\p{L}-])`, "giu");
-  const last = [...instruction.matchAll(front)].at(-1)?.[1].toLowerCase();
-  if (last && !LITTLE.has(last) && !has(note, last.replace(/['\u2019]s$/, ""))) return false;
+  // The words that stand with the carrying word in the instruction, in front of it and between it and the date: "the counter offer deadline", "the closing on the new house".
+  const at = [...instruction.matchAll(new RegExp(`(?<![\\p{L}'\u2019-])${word}(?![\\p{L}-])`, "giu"))].at(-1);
+  if (!at) return false;
+  const front: string[] = [];
+  for (const w of (instruction.slice(0, at.index).match(/[\p{L}'\u2019-]+/gu) ?? []).reverse()) {
+    if (LITTLE.has(w.toLowerCase()) || /^\p{Lu}/u.test(w)) break;
+    front.push(w);
+  }
+  const behind = (instruction.slice(at.index + at[0].length).match(/[\p{L}'\u2019-]{3,}/gu) ?? []).filter((w) => !LITTLE.has(w.toLowerCase()) && !/^(?:is|are|was|now|set)$/i.test(w));
+  if ([...front, ...behind].some((w) => !has(note, w.toLowerCase().replace(/['\u2019]s$/, "")))) return false;
   const [theirs, mine] = [owners(note), owners(instruction)];
   return !(theirs.length && mine.length && !mine.every((w) => theirs.includes(w)));
 }
