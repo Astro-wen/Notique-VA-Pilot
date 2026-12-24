@@ -12,6 +12,8 @@ Built on branch `claude/email-source`, not yet on `main`. In the tables below th
 - **Email as a source:** the VA connects a mailbox for a User under Email and uploads and decides which senders belong to which client. Mail from an address on a client card is filed once. Until a real mail provider is connected, only the practice mailbox works (`docs/practice-mailbox.md`).
 - **Daily worklist:** Today in the VA console, across all of the VA's Users: tickets due, conversations to verify, check-ins, dates coming up, clients gone quiet, senders that need a client.
 - **Numbers and dates:** the User sees them under each conversation and fixes one in place.
+- **Days:** the day stored with a promise or a request is the truth, and every screen shows it. The product never reads a day out of a sentence and never writes one into a sentence, a summary or a ticket. When it cannot tell, it asks the User or the VA.
+- **Requests:** a request can carry the day it is needed by. A ticket lists what has changed for the client since it was opened, and its own words stay as written.
 
 Decision 1 is settled for email only: mail from a client or a stranger never opens a ticket by itself. Only what the User wrote can. It is still open for recordings.
 
