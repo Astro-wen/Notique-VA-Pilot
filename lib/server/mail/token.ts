@@ -30,7 +30,7 @@ function knownZone(tz: string): boolean {
 export function mintPracticeToken(identity: Omit<PracticeIdentity, "iat" | "exp">, now: Date = new Date()): string {
   const key = signingKey();
   if (!key) {
-    throw new ConfigError("The server is missing SUPABASE_SECRET_KEY. Add it in Vercel project settings, then redeploy.");
+    throw new ConfigError("SUPABASE_SECRET_KEY is not set");
   }
   const iat = Math.floor(now.getTime() / 1000);
   const full: PracticeIdentity = {
