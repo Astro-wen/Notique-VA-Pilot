@@ -986,6 +986,39 @@ async function main() {
         assert.ok(snap.ledger.every((r) => r.state === "filed"));
       });
     });
+
+    /* ---------- round seven: what the lists read ---------- */
+
+    await step(29, "A message from the user is new on Today, in Tickets and on the ticket until the VA opens it", async (check) => {
+      const card = await call(va, "createProject", { agent_id: user.id, client_name: "Bettina Teller", deal_type: "seller" });
+      const task = await call(user, "createTask", { project_id: card.id, title: "Prepare the listing agreement review sheet", description: "For 6420 Teller Street." });
+      const today = async () => (await call(va, "vaWorklist", {})).groups;
+      const row = async () => (await call(va, "vaTasks", { agent_id: user.id })).find((t) => t.id === task.id);
+      const before = [await today(), await row()];
+      const sent = await call(user, "sendTaskMessage", { task_id: task.id, body: "Bettina moved us up. I need this today by 3 please." });
+      const [groups, listed, opened, hers] = [await today(), await row(), await call(va, "getTask", { task_id: task.id }), await call(user, "getTask", { task_id: task.id })];
+      check("nothing is new before, and the counts are there", () => {
+        assert.deepEqual([before[0][0].key, before[0][0].items.filter((i) => i.key === `message:${task.id}`).length], ["messages", 0]);
+        assert.deepEqual([before[1].new_message, before[1].changed_count], [null, 0]);
+      });
+      check("Today opens with it, in her words", () => {
+        const item = groups[0].items[0];
+        assert.deepEqual([item.key, item.title, item.new_message.text], [`message:${task.id}`, task.title, sent.body]);
+        assert.equal(groups.find((g) => g.key === "tickets").items.find((i) => i.key === `ticket:${task.id}`).new_message.since, sent.created_at);
+      });
+      check("the ticket and its row say it, and she is not told", () => {
+        assert.equal(listed.new_message.since, sent.created_at);
+        assert.deepEqual(opened.messages.filter((m) => m.is_new).map((m) => m.id), [sent.id]);
+        assert.ok(!("new_message" in hers.task) && hers.messages.every((m) => !("is_new" in m)));
+      });
+      await call(va, "sawMessages", { task_id: task.id, message_id: sent.id });
+      const after = [await today(), await row(), await call(va, "getTask", { task_id: task.id })];
+      check("opened once, it is gone everywhere", () => {
+        assert.equal(after[0][0].items.filter((i) => i.key === `message:${task.id}`).length, 0);
+        assert.equal(after[1].new_message, null);
+        assert.ok(after[2].messages.every((m) => !m.is_new));
+      });
+    });
   } finally {
     if (app) await app.stop();
     await standin.close();
