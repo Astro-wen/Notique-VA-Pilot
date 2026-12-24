@@ -93,8 +93,12 @@ test("K3 and R7: a change that shares nothing with the request is left out", () 
   const open = note({ section: "timeline", statement: "The open house at 214 Larkspur Ln is on Saturday, January 9." });
   const moved = note({ section: "timeline", statement: "The open house is on Sunday, January 10.", supersedes_id: open.id, created_at: at(22) });
   const on = (title: string, description = "") => changedSince(task({ title, description }), [old, price, open, moved], new Map(), ["Harriet Boone", "Morgan Bailey"]).map((c) => c.statement);
-  for (const title of ["Pull three comparable sales near 214 Larkspur Ln", "Draft the listing brochure", "Prepare a seller net sheet"]) assert.deepEqual(on(title), [moved.statement, price.statement], title);
-  assert.deepEqual(on("Find two house cleaners", "Two cleaners who can come to 214 Larkspur Ln, with prices, for Harriet."), [moved.statement]);
+  assert.deepEqual(on("Draft the listing brochure"), [moved.statement, price.statement]);
+  // G8: neither sold prices nor a net sheet rests on an open house.
+  for (const title of ["Pull three comparable sales near 214 Larkspur Ln", "Prepare a seller net sheet"]) assert.deepEqual(on(title), [price.statement], title);
+  // A house that both speak of is not enough. The open house itself is.
+  assert.deepEqual(on("Find two house cleaners", "Two cleaners who can come to 214 Larkspur Ln, with prices, for Harriet."), []);
+  assert.deepEqual(on("Find two house cleaners", "They have to be done before the open house."), [moved.statement]);
   assert.deepEqual(on("Write two lines for Harriet Boone", "She asked about parking."), []);
   // It names the old price, so the new one matters.
   assert.deepEqual(on("Write two lines for Harriet Boone", "Say that we start at $612,000."), [price.statement]);
@@ -103,8 +107,62 @@ test("K3 and R7: a change that shares nothing with the request is left out", () 
 test("D11 and D12: a change says whether it was checked, and never what the assistant threw out", () => {
   const thrown = note({ statement: "Owen can pay $900,000 after his divorce.", verdict: "declined" });
   const now = note({ statement: "Owen can pay $580,000.", supersedes_id: thrown.id, changed_from: "$900,000", created_at: at(21), checked: false });
-  assert.deepEqual(changedSince(task(), [thrown, now], new Map()), [{ statement: now.statement, before: null, at: at(21), checked: false }]);
+  assert.deepEqual(changedSince(task(), [thrown, now], new Map()), [{ statement: now.statement, before: null, at: at(21), checked: false, by_user: false }]);
   assert.equal(changedSince(task(), [thrown, { ...now, checked: true }], new Map())[0].checked, true);
+});
+
+test("G8 and P2: Gloria's requests list only what touches them, and say what she corrected herself", () => {
+  const listed = note({ section: "decisions", statement: "The Whitfields will list the Cholla St house at $615,000." });
+  const planned = note({ section: "decisions", statement: "An open house for the Cholla St house is planned for Saturday, January 16." });
+  const lower = note({ section: "decisions", statement: "The Whitfields will list the Cholla St house at $599,000 so it moves faster.", supersedes_id: listed.id, changed_from: "$615,000", created_at: at(22), checked: false });
+  const none = note({ section: "decisions", statement: "There will be no open house for the Cholla St house; showings will be private only, because Dan does not want strangers walking through.", supersedes_id: planned.id, created_at: at(22), checked: false });
+  const loan = note({ tag: "Financing", statement: "The Whitfields still owe about $397,000 on the Cholla St house.", verdict: "edited", checked: false });
+  const fix = { at: at(21), statement: loan.statement, was: { statement: "The Whitfields still owe about $392,000 on the Cholla St house." } };
+  const on = (title: string, description: string, fixed: NoteFix = fix) => changedSince(task({ title, description }), [listed, planned, lower, none, loan], new Map([[loan.id, fixed]]), ["Dan and Rosa Whitfield", "Gloria Mendez"]);
+  const said = (...args: Parameters<typeof on>) => on(...args).map((c) => c.statement);
+  assert.deepEqual(said("Pull recent sales of homes similar to the Cholla St house", "Gloria changed the day from Monday, December 28 to Wednesday, December 30.\n\nGather recent sold prices of comparable homes near Cholla St, with sale dates, sizes, and list-to-sale price ratios, in a short table Gloria can send to the Whitfields."), [lower.statement]);
+  assert.deepEqual(said("Update the photographer booking request for the Cholla St house to the new date and time", 'After "Texts with Dan and Rosa Whitfield": Gloria will have Patrick book the photographer for the Cholla St house on Thursday, January 7 at 10 AM.\n\nRevise the booking request so it asks for 10 AM on the new date instead of the earlier Tuesday slot, and note that the painters are running late.'), []);
+  const net = ["Estimate net proceeds from selling the Cholla St house at $615,000", "Subtract the $392,000 payoff, typical seller commission, and typical closing costs from $615,000."] as const;
+  assert.deepEqual(on(...net).map((c) => [c.statement, c.by_user, c.checked]), [[lower.statement, false, false], [loan.statement, true, false]]);
+  assert.deepEqual(said("Write a one page flyer for the open house", ""), [lower.statement, none.statement]);
+  // The assistant changed her words since, so they are no longer hers.
+  assert.equal(on(...net, { ...fix, statement: "They owe $397,000." }).find((c) => c.statement === loan.statement)?.by_user, false);
+});
+
+/** Notes that each replaced something, all in one conversation. */
+const changed = (...list: [statement: string, was: string, over?: Partial<ChangeNote>][]) => list.flatMap(([statement, was, over], i) => {
+  const old = note({ statement: was, section: "decisions", ...over });
+  return [old, note({ statement, section: "decisions", supersedes_id: old.id, created_at: `2026-12-22T1${9 - i}:00:00Z`, ...over })];
+});
+const listedOn = (notes: ChangeNote[], title = "Prepare the offer terms") => since(notes, [], { title }).map(([s]) => s);
+
+test("G8: a request for the yard sign or the photographer rests on the day of the listing", () => {
+  const list = changed(["Margaret wants to list the house around Friday, January 22.", "Margaret wants to list the house in March.", { section: "timeline" }], ["Margaret owes $221,000 on the house.", "Margaret owes $210,000 on the house."]);
+  for (const title of ["Order the yard sign and lockbox for 10836 NE 47th Pl", "Book the photographer"]) assert.deepEqual(listedOn(list, title), ["Margaret wants to list the house around Friday, January 22."], title);
+});
+
+test("A12: two offers on two homes are two changes, and a price that goes down is no down payment", () => {
+  const offers = changed(["The offer on the Pearl place goes to $460,000.", "The offer on the Pearl place is $450,000."], ["The offer on 14 Elm St goes to $510,000.", "The offer on 14 Elm St is $500,000."]);
+  assert.deepEqual(listedOn(offers), ["The offer on the Pearl place goes to $460,000.", "The offer on 14 Elm St goes to $510,000."]);
+  const both = changed(["The price goes down to $479,000.", "The price is $489,000."], ["Owen can put $80,000 down, up from $60,000.", "Owen can put $60,000 down."]);
+  assert.deepEqual(listedOn(both), ["The price goes down to $479,000.", "Owen can put $80,000 down, up from $60,000."]);
+  // Two sentences about one down payment are still one line.
+  assert.deepEqual(listedOn(changed(["The down payment is $85,000.", "The down payment is $60,000."], ["Owen can put $80,000 down.", "Owen can put $60,000 down."])), ["The down payment is $85,000."]);
+  // "Goes up to" is a price as well, and no budget.
+  assert.deepEqual(listedOn(changed(["The price goes up to $489,000.", "The price is $479,000."], ["Owen's budget is $580,000.", "Owen's budget is $560,000."])).length, 2);
+});
+
+test("A14: one change is listed once, whatever words two notes use", () => {
+  assert.deepEqual(listedOn(changed(["The list price is $479,000.", "The list price is $489,000."], ["Connie decided to drop to $479,000 this week.", "Connie wants to wait."])), ["The list price is $479,000."]);
+  assert.deepEqual(listedOn(changed(["Owen's budget is $580,000.", "Owen's budget is $560,000."], ["Owen will not go over $580,000.", "Owen will not go over $560,000."])), ["Owen's budget is $580,000."]);
+  assert.deepEqual(listedOn(changed(["Connie no longer needs a fenced yard.", "A fenced yard.", { section: "needs" }], ["Connie no longer needs a fenced yard.", "She wants a yard for the dog.", { section: "needs" }]), "Send three homes"), ["Connie no longer needs a fenced yard."]);
+  // Two notes that replace the same older one.
+  const [old, one] = changed(["The closing is on January 15.", "The closing is on January 8."]);
+  assert.equal(listedOn([old, one, { ...one, id: "again", statement: "They close a week later." }]).length, 1);
+  // The same amount for two different things, or for two homes, is two changes.
+  assert.equal(listedOn(changed(["The list price is $479,000.", "The list price is $489,000."], ["The offer is $479,000.", "The offer is $470,000."])).length, 2);
+  assert.equal(listedOn(changed(["They still owe $479,000.", "They still owe $480,000."], ["The list price is $479,000.", "The list price is $489,000."])).length, 2);
+  assert.equal(listedOn(changed(["14 Elm St is listed at $479,000.", "14 Elm St is listed at $489,000."], ["55 Alder Ct drops to $479,000.", "55 Alder Ct is listed at $499,000."])).length, 2);
 });
 
 /* ---------- Still needed ---------- */
