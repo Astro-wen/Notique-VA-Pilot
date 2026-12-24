@@ -334,7 +334,8 @@ export function Ticket({ nav, taskId, onChanged }: { nav: VaNav; taskId: string;
 
       {open ? (
         <div className="border-y border-line py-4">
-          <div className="grid grid-cols-1 gap-x-5 gap-y-4 xl:grid-cols-[170px_minmax(0,1fr)_auto]">
+          {/* Side by side only where the date field keeps room for the whole date and time. */}
+          <div className="grid grid-cols-1 gap-x-5 gap-y-4 min-[1400px]:grid-cols-[190px_minmax(0,1fr)_auto]">
             <Field label="Category" hint={flashed === "cat" ? "Saved" : undefined}>
               <Select value={task.category} disabled={busy === "cat"} onChange={(e) => run("cat", "updateTask", { category: e.target.value })}>
                 {[...new Set([...TASK_CATEGORIES, task.category])].map((c) => (
