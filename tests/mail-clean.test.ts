@@ -463,6 +463,82 @@ test("partyLabel refuses a display name that reads like the user or like a gener
   }
 });
 
+test("partyLabel refuses a display name that only looks like the user or a client", () => {
+  const lookAlikes = [
+    // A letter of another alphabet that looks the same: Cyrillic а, е, о and Greek α, ο.
+    "J\u0430rvis Cole", "Jarvis C\u043ele", "D\u0430na Whitfield", "Dana Whitfi\u0435ld", "Dan\u03b1 Whitfield", "Evan Merc\u03bfr", "\u0408arvis Cole",
+    // A digit in place of a letter.
+    "Jarv1s Cole", "J4rvis Cole", "Dana Wh1tfield", "D4na Whitfield", "Evan M3rcer", "Jarvis2 Cole", "0Dana Whitfield",
+    // The name as one word.
+    "JarvisCole", "jarviscole", "ColeJarvis", "DanaWhitfield", "WhitfieldDana", "danawhitfield", "JarvisRealty",
+  ];
+  for (const name of lookAlikes) {
+    const m = mail({ from: { email: "someone@quickmail-online.example", name }, to: [USER], cc: [DANA] });
+    assert.equal(partyLabel(m.from, m, book), "Outside sender (quickmail-online.example)", JSON.stringify(name));
+    const [header, spoken] = mailLines([{ ...m, body: paragraph(1, 1) }], [], book, TZ);
+    assert.equal(spoken.speaker, "Outside sender (quickmail-online.example)", JSON.stringify(name));
+    assert.ok(header.text.startsWith("From Outside sender (quickmail-online.example) to Jarvis Cole, copied to Dana Whitfield. "), header.text);
+  }
+});
+
+test("partyLabel keeps an honest name, in any alphabet and with a number beside it", () => {
+  const honest: [string, string][] = [
+    ["Meredith Jones", "Meredith Jones"],
+    ["Jos\u00e9 N\u00fa\u00f1ez", "Jos\u00e9 N\u00fa\u00f1ez"],
+    ["Zo\u00eb Smith-Jones", "Zo\u00eb Smith-Jones"],
+    ["Century 21 Realty", "Century 21 Realty"],
+    ["Unit 5 Storage", "Unit 5 Storage"],
+    // One alphabet throughout.
+    ["\u041c\u0430\u0440\u0438\u044f \u0418\u0432\u0430\u043d\u043e\u0432\u0430", "\u041c\u0430\u0440\u0438\u044f \u0418\u0432\u0430\u043d\u043e\u0432\u0430"],
+    ["\u738b\u4f1f", "\u738b\u4f1f"],
+    // A name written twice, in characters no Latin letter can be mistaken for.
+    ["\u738b\u4f1f David Wang", "\u738b\u4f1f David Wang"],
+    ["Mina Park \ubc15\ubbfc\uc544", "Mina Park \ubc15\ubbfc\uc544"],
+    ["\u30c7\u30fc\u30d3\u30c3\u30c9 Sato", "\u30c7\u30fc\u30d3\u30c3\u30c9 Sato"],
+  ];
+  for (const [name, shown] of honest) {
+    const m = mail({ from: { email: "someone@harlan-inspections.example", name } });
+    assert.equal(partyLabel(m.from, m, book), `${shown} (harlan-inspections.example)`, JSON.stringify(name));
+  }
+});
+
+test("partyLabel never lets a web address through in a name, an address or a contact", () => {
+  // What the sender typed as a name, and the host the mail came from.
+  const portal = mail({ from: { email: "x@www.evil-docs.com", name: "www.hoa-portal.com" }, to: [USER], cc: [DANA], body: paragraph(1, 1) });
+  assert.equal(partyLabel(portal.from, portal, book), "hoa-portal.com (evil-docs.com)");
+  const [header, spoken] = mailLines([portal], [], book, TZ);
+  assert.equal(spoken.speaker, "hoa-portal.com (evil-docs.com)");
+  assert.ok(header.text.startsWith("From hoa-portal.com (evil-docs.com) to Jarvis Cole, copied to Dana Whitfield. "), header.text);
+  // A name that is nothing but the start of a web address is no name.
+  const bare = mail({ from: { email: "x@www.evil-docs.com", name: "www." } });
+  assert.equal(partyLabel(bare.from, bare, book), "Outside sender (evil-docs.com)");
+  // A forged From keeps its domain, made plain.
+  const forged = mail({ from: { email: MAILBOX, name: "Jarvis Cole" }, labelIds: ["INBOX"] });
+  const wwwBook = buildLabelBook(index, "Jarvis Cole", "jarvis@www.cole-homes.example");
+  const forgedFrom = { email: "jarvis@www.cole-homes.example", name: "Jarvis Cole" };
+  assert.equal(partyLabel(forgedFrom, { ...forged, from: forgedFrom }, wwwBook), "Outside sender (cole-homes.example)");
+  // A contact a person saved from a sender who named himself after a site is made plain too.
+  const cards = buildCardIndex([{ id: "card-dana", client_name: "Dana Whitfield" }], [{ project_id: "card-dana", value: "dana@www.fernmail.example", person: "Dana Whitfield www.dana-docs.com" }], [MAILBOX]);
+  const saved = mail({ from: { email: "dana@www.fernmail.example", name: "Dana" } });
+  assert.equal(partyLabel(saved.from, saved, buildLabelBook(cards, "Jarvis Cole", MAILBOX)), "Dana Whitfield dana-docs.com");
+
+  const nasty = [
+    "www.hoa-portal.com", "WWW.HOA-PORTAL.COM", "wwwwww.hoa-portal.com", "www.www.hoa-portal.com", "Docs at www.hoa-portal.com", "www.a.b", "w.www.hoa-portal.com", "awww.hoa-portal.com",
+    "https://hoa-portal.com", "http://www.hoa-portal.com/login", "hthttp://tp://hoa-portal.com", "www.hoa-portal.com www.second.example", "Priya www.x.example Nair",
+  ];
+  const hosts = ["www.evil-docs.com", "www.www.evil-docs.com", "awww.evil-docs.com", "mail.www.evil-docs.com", "www.a-very-long-host-name-that-goes-on-and-on.mail-relay.www.evil-docs.example", "www.co"];
+  for (const name of nasty) {
+    for (const host of hosts) {
+      const m = mail({ from: { email: `x@${host}`, name }, to: [USER, { email: `y@${host}`, name }], cc: [{ email: `z@${host}`, name: "" }], body: paragraph(1, 1) });
+      for (const l of mailLines([m], [], book, TZ)) {
+        assert.doesNotMatch(l.speaker, LINKED, `${name} at ${host}`);
+        assert.doesNotMatch(l.text, LINKED, `${name} at ${host}`);
+        assert.ok(l.speaker.length <= 60, l.speaker);
+      }
+    }
+  }
+});
+
 test("partyLabel falls back when there is no usable name", () => {
   for (const name of ["", "   ", "\u200b", "???", "12345", "priya.nair@first-harbor-lending.example"]) {
     const m = mail({ from: { email: PRIYA.email, name } });

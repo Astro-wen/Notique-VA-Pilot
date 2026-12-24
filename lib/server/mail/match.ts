@@ -139,6 +139,18 @@ export function suggestFor(message: MailMessage, index: CardIndex): string[] {
   return matchByName(message.from.name, index);
 }
 
+/** A shorter run of letters sits inside ordinary names by chance. */
+const JOINED_MIN = 6;
+
+/** How a name of two or more words reads when it is written as one word: in order, turned around, and first with last. */
+function joinedForms(name: unknown): string[] {
+  const parts = words(name);
+  if (parts.length < 2) return [];
+  const [first, last] = [parts[0], parts[parts.length - 1]];
+  const forms = new Set([parts.join(""), [...parts].reverse().join(""), first + last, last + first]);
+  return [...forms].filter((form) => form.length >= JOINED_MIN);
+}
+
 export function buildLabelBook(index: CardIndex, userName: string, mailboxAddress: string): LabelBook {
   const known = new Map<string, string>();
   for (const [email, card] of index.byEmail) {
@@ -146,18 +158,27 @@ export function buildLabelBook(index: CardIndex, userName: string, mailboxAddres
     if (label) known.set(email, label);
   }
   const firstName = words(userName)[0] ?? null;
+  const joined = new Set([...joinedForms(userName), ...index.names.flatMap((person) => joinedForms(person.name))]);
   return {
     userName,
     mailboxAddress: lower(mailboxAddress),
     known,
     refuse(displayName: string): boolean {
-      const shown = words(displayName);
-      // The extraction step is told the user's first name and opens a ticket for what that person promises,
-      // so nobody else may be shown with it, whatever else the name holds.
-      if (firstName && shown.includes(firstName)) return true;
-      if (matchByName(displayName, index).length > 0) return true;
       const typed = typeof displayName === "string" ? displayName.trim() : "";
-      return RESERVED_LABEL.test(typed) || RESERVED_LABEL.test(shown.join(" "));
+      // Read twice: as typed, and with a capital inside a word starting a new word, so "JarvisCole" reads "Jarvis Cole".
+      for (const reading of new Set([typed, typed.replace(/(\p{Ll})(\p{Lu})/gu, "$1 $2")])) {
+        const shown = words(reading);
+        // The extraction step is told the user's first name and opens a ticket for what that person promises,
+        // so nobody else may be shown with it, whatever else the name holds.
+        if (firstName && shown.includes(firstName)) return true;
+        if (matchByName(reading, index).length > 0) return true;
+        if (RESERVED_LABEL.test(reading) || RESERVED_LABEL.test(shown.join(" "))) return true;
+      }
+      // The whole name of the user or of a client written as one word, in any case. Only whole names are looked for:
+      // a first name alone sits inside too many other names ("Ed" in "Meredith").
+      const squashed = words(typed).join("");
+      for (const form of joined) if (squashed.includes(form)) return true;
+      return false;
     },
   };
 }
