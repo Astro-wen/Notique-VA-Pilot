@@ -110,7 +110,7 @@ export function FixNote({ fact, fixes, label, busy, error, onSave, onCancel, onT
   const { text, day, asked, base, hers } = fixes.of(fact);
   // The day of a showing or a shoot is no deadline.
   const arranged = fact.day_kind === "for";
-  const name = arranged ? "Day" : fact.day_kind === "before" && day === fact.follow_up_date ? "Due before" : "Due";
+  const name = arranged ? "Day" : fact.day_kind === "before" ? "Due before" : "Due";
   const date = useRef<HTMLInputElement>(null);
   // Half a date, or February 30. The field holds it and tells the page nothing.
   const [halfDate, setHalfDate] = useState(false);

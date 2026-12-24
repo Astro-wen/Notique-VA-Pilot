@@ -33,6 +33,11 @@ const KINDS: [clause: RegExp, change: RegExp][] = [
   [/\bdown[- ]payment\b|\bdown\b(?!\s+to\b)/i, /\bdown[- ]payment\b|\bdown\b(?!\s+to\b)/i],
   [/\brate\b/i, /\brate\b/i],
   [/\bdues\b|\bhoa\b/i, /\bdues\b|\bhoa\b/i],
+  [/\bapprais\w+\b|\bassessed\b/i, /\bapprais\w+\b|\bassessed\b/i],
+  [/\bloans?\b|\bpre-?approv\w+\b/i, /\bloans?\b|\bpre-?approv\w+\b|\bmortgages?\b/i],
+  [/\bbought\b|\bpaid\b/i, /\bbought\b|\bpaid\b/i],
+  [/\bproceeds\b/i, /\bproceeds\b/i],
+  [/\bclosing costs?\b|\bfees?\b|\bcommissions?\b/i, /\bclosing costs?\b|\bfees?\b|\bcommissions?\b/i],
 ];
 /** The clause tells what was: "Before it was $615,000." */
 const PAST = /\b(?:was|were|used to|previous(?:ly)?|original(?:ly)?|former(?:ly)?)\b/i;

@@ -56,22 +56,43 @@ export interface Hangs {
   note: string | null;
   day: string | null;
   line: string | null;
-  /** What that day is. Null without a day. One set by hand is "by", unless the sentence of the note names that very day. */
+  /** What that day is. Null without a day. One set by hand keeps what the day before it was, unless the sentence of the note names that very day. */
   kind: DayKind | null;
 }
 
 const SET_BY_HAND: DayKind = { day_kind: "by", day_time: null };
-/** A day set by hand is a deadline. When her corrected sentence writes that day out, the sentence says what it is. */
-const kindOf = (statement: string | undefined, day: string, hand: boolean): DayKind => (statement === undefined || (hand && !namesDay(statement, day)) ? SET_BY_HAND : dayKind(statement, day));
+/**
+ * What a day is. One the note decided: what its sentence says. One set by hand (`was`: the days this promise had before,
+ * newest first): what her sentence says when it writes that day out, and else what it says of a day the promise had,
+ * because the field she set it in was named after that. The time belonged to the old day.
+ */
+function kindOf(statement: string | undefined, day: string, was: string[] | null): DayKind {
+  if (statement === undefined) return SET_BY_HAND;
+  if (!was || namesDay(statement, day)) return dayKind(statement, day);
+  for (const old of was) {
+    const { day_kind } = dayKind(statement, old);
+    if (day_kind !== "by") return { day_kind, day_time: null };
+  }
+  return SET_BY_HAND;
+}
 
 /** The ticket of this chain, oldest note first, after these acts, oldest act first. */
 export function hangsOn(chain: ChainNote[], acts: Act[]): Hangs {
-  const { hand, ...on } = decide(chain, acts);
+  const { hand, was, ...on } = decide(chain, acts);
   const statement = chain.find((n) => n.id === on.note)?.statement;
-  return { ...on, kind: !on.day ? null : kindOf(statement, on.day, hand) };
+  return { ...on, kind: !on.day ? null : kindOf(statement, on.day, hand ? was : null) };
 }
 
-function decide(chain: ChainNote[], acts: Act[]): Omit<Hangs, "kind"> & { hand: boolean } {
+function decide(chain: ChainNote[], acts: Act[]): Omit<Hangs, "kind"> & { hand: boolean; was: string[] } {
+  const all = decideDay(chain, acts);
+  const standing = chain.findLast((n) => !n.fallen) ?? null;
+  const fallen = new Set(chain.filter((n) => n.fallen).map((n) => n.id));
+  // The days this promise had, newest first.
+  const was = [...acts.filter((a) => a.day !== undefined && !(a.off && a.note && fallen.has(a.note))).flatMap((a) => [a.from, a.day]).reverse(), standing?.day].filter((d): d is string => !!d);
+  return { ...all, was };
+}
+
+function decideDay(chain: ChainNote[], acts: Act[]): Omit<Hangs, "kind"> & { hand: boolean } {
   const standing = chain.findLast((n) => !n.fallen) ?? null;
   const fallen = new Set(chain.filter((n) => n.fallen).map((n) => n.id));
   const counting = acts.filter((a) => !(a.off && a.note && fallen.has(a.note)));
@@ -218,9 +239,10 @@ export async function dayKinds(tickets: { id: string; origin_fact_id: string | n
 /** The same for the day a note has itself, by note. Notes without a day are not in the answer. */
 export async function noteKinds(notes: { id: string; statement: string; follow_up_date?: string | null }[], fail: (error: unknown) => Error): Promise<Map<string, DayKind>> {
   const dated = notes.filter((n) => n.follow_up_date);
-  const { acts } = actsIn(await logRows(BY_HAND, dated.map((n) => n.id), fail), {});
+  const { acts, arrived } = actsIn(await logRows(BY_HAND, dated.map((n) => n.id), fail), {});
+  const was = (id: string) => [...acts.filter((a) => a.note === id && a.day !== undefined).flatMap((a) => [a.from, a.day]).reverse(), arrived.get(id)].filter((d): d is string => !!d);
   const byHand = new Set(acts.filter((a) => a.day !== undefined).map((a) => a.note));
-  return new Map(dated.map((n) => [n.id, kindOf(n.statement, n.follow_up_date as string, byHand.has(n.id))]));
+  return new Map(dated.map((n) => [n.id, kindOf(n.statement, n.follow_up_date as string, byHand.has(n.id) ? was(n.id) : null)]));
 }
 
 /** What a day kept for the ticket makes of the day its note has. set is undefined when the ticket goes by its note. */

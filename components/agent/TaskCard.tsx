@@ -354,7 +354,7 @@ export function TaskCard({ taskId, row, corrected, vaName, tz, preview, startEdi
 
   const request = task?.description.trim() ? (
     <p className="whitespace-pre-wrap break-words text-sm text-ink-2 [overflow-wrap:anywhere]">
-      <Amounts text={preview ? task.description : correctionForUser(task.description, me?.profile.name)} changes={task.changed_since} corrected={corrected} />
+      <Amounts text={preview ? task.description : correctionForUser(task.description, me?.profile.name)} changes={task.changed_since} corrected={[...(corrected ?? []), ...(task.corrected ? [task.corrected] : [])]} />
     </p>
   ) : null;
 

@@ -1293,7 +1293,9 @@ async function questionsOn(tasks: { id: string; project_id: string }[], agentId:
     const asked = questionIn(messages.filter((m) => m.task_id === t.id));
     if (!asked || (found.get(t.project_id)?.at ?? "9") < asked.created_at) continue;
     const lines = withoutGreeting(asked.body, names[agentId] ?? "").split("\n");
-    found.set(t.project_id, { task_id: t.id, text: firstWords(lines.find((l) => l.includes("?")) ?? lines[0]), at: asked.created_at });
+    // Of a line that explains first and asks at its end, the sentence that asks.
+    const line = lines.find((l) => l.includes("?")) ?? lines[0];
+    found.set(t.project_id, { task_id: t.id, text: firstWords(line.split(/(?<=[.!?])\s+(?=[\p{Lu}"\u201c])/u).find((s) => s.includes("?")) ?? line), at: asked.created_at });
   }
   return found;
 }
@@ -3297,8 +3299,15 @@ export const handlers: Record<string, Handler> = {
         draft = await loadDraft(task.id);
       }
     }
-    const [note] = task.origin_fact_id ? await withCorrectedFrom(q(await db().from("facts").select("id,event_id,statement").eq("id", task.origin_fact_id)) as Fact[]) : [];
-    return { task: { ...(await decorateTasks([task]))[0], corrected: note?.corrected_from ? { before: note.corrected_from, statement: note.statement } : null, ...(isStaff(p) ? { new_message: asNew(fresh) } : {}), changed_since: (await changesOn([task])).get(task.id) ?? [] }, project, messages, files: await decorateFiles(files), contextEvents: events, ...(draft !== undefined ? { draft } : {}) };
+    // The instruction was written from the note the ticket was opened on, as it read then. A later conversation may have made the promise anew.
+    const [held] = task.origin_fact_id ? await heldBy([task]) : [];
+    const from = Array.from(new Set([held?.first, task.origin_fact_id].filter((id): id is string => !!id)));
+    const notes = from.length ? await withCorrectedFrom(q(await db().from("facts").select("id,event_id,statement").in("id", from)) as Fact[]) : [];
+    const note = notes.find((n) => n.id === task.origin_fact_id);
+    const opened = notes.find((n) => n.id === held?.first) ?? note;
+    const before = opened?.corrected_from ?? (opened && note && opened.id !== note.id ? opened.statement : null);
+    const said = before && note ? { before, statement: note.statement } : null;
+    return { task: { ...(await decorateTasks([task]))[0], corrected: said, ...(isStaff(p) ? { new_message: asNew(fresh) } : {}), changed_since: (await changesOn([task])).get(task.id) ?? [] }, project, messages, files: await decorateFiles(files), contextEvents: events, ...(draft !== undefined ? { draft } : {}) };
   },
 
   /**

@@ -82,7 +82,7 @@ export interface DayKind {
 export function dayWords(what: "Promised" | "Needed" | "Due", day: string, { day_kind, day_time }: DayKind, shown = dayName(day)): string {
   if (day_kind === "for") return `For ${dayName(day)}${day_time ? ` at ${day_time}` : ""}`;
   if (day_kind === "before") return `${what} before ${shown}`;
-  return `${{ Promised: "Promised for", Needed: "Needed by", Due: "Due" }[what]} ${shown}`;
+  return `${{ Promised: "Promised for", Needed: "Needed by", Due: "Due" }[what]} ${shown}${day_time ? ` at ${day_time}` : ""}`;
 }
 
 /** The day line under a note: "Due Dec 30, 2026". With `moved` it says that this is the day now. */

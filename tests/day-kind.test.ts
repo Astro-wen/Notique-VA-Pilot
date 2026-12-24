@@ -13,7 +13,7 @@ test("DATES-8 A: the cases of the decision", () => {
   ]);
   check("2027-01-09", [
     ["Diane will set up a showing of the Wolcott bungalow on Saturday, January 9 at 11 AM.", "for 11 AM"],
-    ["Morgan will tour homes with Marcus on Saturday, January 9 at 10 AM.", "by"],
+    ["Morgan will tour homes with Marcus on Saturday, January 9 at 10 AM.", "by 10 AM"],
   ]);
   check("2026-12-27", [["Morgan will have the two companies ready before Sunday, December 27.", "before"]]);
 });
@@ -46,9 +46,9 @@ test("B9: set up, line up and move, and what may stand in front of the date", ()
 test("a deadline stays one, whatever is arranged", () => {
   check("2027-01-07", [
     ["Diane will book the photographer by Thursday, January 7.", "by"],
-    ["Diane will book the photographer by 5 PM on Thursday, January 7.", "by"],
+    ["Diane will book the photographer by 5 PM on Thursday, January 7.", "by 5 PM"],
     ["Diane will book the photographer on or before January 7.", "by"],
-    ["Diane will book the photographer before noon on January 7.", "by"],
+    ["Diane will book the photographer before noon on January 7.", "by noon"],
     ["Diane will book the photographer before January 7.", "before"],
     ["Diane will send the schedule for January 7.", "by"],
     ["Diane will book the photographer. The offer is due on January 7.", "by"],
@@ -73,6 +73,40 @@ test("a day with the thing it is before in between is a day to be done before", 
     // A time of that day is still that day.
     ["Morgan will call Colleen before the end of the day on Sunday, December 27.", "by"],
     ["Morgan will call Colleen before the lunch on Sunday, December 27.", "by"],
-    ["Morgan will call Colleen before noon on Sunday, December 27.", "by"],
+    ["Morgan will call Colleen before noon on Sunday, December 27.", "by noon"],
   ]);
+});
+
+test("the hour of a deadline is kept, when the sentence gives one", () => {
+  check("2026-12-24", [
+    // What the VA met: promised for noon, shown as "today".
+    ["Morgan will email Kent the HOA questions by noon Thursday, December 24.", "by noon"],
+    ["Morgan will email Kent the HOA questions by Thursday, December 24 at 3 PM.", "by 3 PM"],
+    ["Morgan will email Kent the HOA questions by Thursday, December 24.", "by"],
+    ["Morgan will email Kent the three options by Thursday, December 24, 3 at most.", "by"],
+  ]);
+});
+
+test("R2 to R5: more ways to say before, to arrange, and to do a second thing", () => {
+  check("2026-12-28", [
+    ["Diane will send the net sheet before the seller meeting on Monday, December 28.", "before"],
+    ["Diane will send the net sheet before Connie's flight on Monday, December 28.", "before"],
+    ["Diane will send the net sheet before the 2 PM call on Monday, December 28.", "before"],
+    ["Diane will send the net sheet before they write the offer on Monday, December 28.", "before"],
+    // Her own work on a day, with a thing that is ordered or moved.
+    ["Diane will order the HOA documents on Monday, December 28.", "by"],
+    ["Diane will move the yard sign on Monday, December 28.", "by"],
+    ["Diane will set up the MLS search on Monday, December 28.", "by"],
+    // A second verb ends the arranging.
+    ["Diane will schedule the inspection and report back on Monday, December 28.", "by"],
+    ["Diane will schedule the inspection and request the HOA papers on Monday, December 28.", "by"],
+  ]);
+  check("2026-12-30", [
+    ["Diane will request a showing of 1482 Beecher St for Wednesday, December 30 at 5:30 PM.", "for 5:30 PM"],
+    ["Diane will confirm the inspection for Wednesday, December 30 at 9 AM.", "for 9 AM"],
+    ["Diane will make an appointment with the lender for Wednesday, December 30 at 3 PM.", "for 3 PM"],
+    ["Diane will arrange a walkthrough the morning of Wednesday, December 30.", "for"],
+    ["Diane will request the HOA papers for Wednesday, December 30.", "by"],
+  ]);
+  check("2027-01-08", [["Diane will send the list before the inspection deadline of January 8.", "before"]]);
 });

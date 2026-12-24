@@ -167,7 +167,7 @@ function dayWords(day: number, today: number): string {
 function wantedText(t: Pick<TicketIn, "is_request" | "day_kind" | "day_time">, words: string, past: boolean): string {
   if (t.day_kind === "for") return `${past ? "Was for" : "For"} ${words}${t.day_time ? ` at ${t.day_time}` : ""}`;
   if (t.day_kind === "before") return `${t.is_request ? "Needed" : "Promised"} before ${words}`;
-  return `${t.is_request ? "Needed by" : "Promised for"} ${words}`;
+  return `${t.is_request ? "Needed by" : "Promised for"} ${words}${t.day_time ? ` at ${t.day_time}` : ""}`;
 }
 
 /** "PST" */

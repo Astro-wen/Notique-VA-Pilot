@@ -278,9 +278,10 @@ function named(m: Mention, due: string, said: string, today: string): boolean {
 }
 
 /** The weekdays a sentence gives as a deadline with no date beside them ("by Monday", "before next Friday"), by their first three letters. */
-function loneWeekdays(text: string, dated: Mention[]): string[] {
+function loneWeekdays(text: string, dated: Mention[], any = false): string[] {
   return [...text.matchAll(/\b(?:(?:[Mm]on|[Tt]ues|[Ww]ednes|[Tt]hurs|[Ff]ri|[Ss]atur|[Ss]un)day|(?:Mon|Tues?|Wed|Thu(?:rs?)?|Fri)(?![a-z]))\b/g)]
-    .filter((w) => /\b(?:by|until|due|before|no\s+later\s+than)\s+(?:(?:this|next|coming|the\s+end\s+of(?:\s+the)?\s+day)\s+)*$/i.test(text.slice(0, w.index)))
+    // In a sentence that named no date at all, any weekday she writes anew may be the day: "the comps on Monday". One that has passed is not.
+    .filter((w) => (any ? !/\b(?:last|past)\s+$/i.test(text.slice(0, w.index)) : /\b(?:by|until|due|before|no\s+later\s+than)\s+(?:(?:this|next|coming|the\s+end\s+of(?:\s+the)?\s+day)\s+)*$/i.test(text.slice(0, w.index))))
     .filter((w) => !dated.some((m) => w.index >= m.start && w.index < m.start + m.match[0].length))
     .map((w) => w[0].slice(0, 3).toLowerCase());
 }
@@ -313,8 +314,8 @@ export function dayAfterCorrection(base: Base, after: string, said: string, toda
   const later = mentions(after, today, due);
   const now = read(later);
   // A weekday she wrote anew as the deadline with no date beside it, "by Monday": when no date says more, only she can say which day.
-  const lone = new Set(loneWeekdays(base.text, first));
-  const asks = loneWeekdays(after, later).some((w) => !lone.has(w));
+  const lone = new Set(loneWeekdays(base.text, first, !first.length));
+  const asks = loneWeekdays(after, later, !first.length).some((w) => !lone.has(w));
   // She wrote something that cannot be read as one day.
   if (now.some((m) => m.odd && !before.has(m.key))) return null;
   const names = (list: typeof now) => new Set(list.map((m) => `${m.is} ${m.rank}`));

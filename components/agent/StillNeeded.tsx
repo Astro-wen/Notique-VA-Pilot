@@ -102,7 +102,7 @@ export function StillNeeded({ answered, vaName, className, onOpen, onChanged }: 
                 <button className="btn block w-full text-left" onClick={() => onOpen(d)}>
                   {d.client ? <span className="block truncate text-[15px] font-semibold">{d.client}</span> : null}
                   <span className="mt-0.5 block text-sm">{stillNeed(d.title)}</span>
-                  {d.after ? <span className="mt-0.5 block truncate text-[13px] text-ink-3">After &quot;{d.after}&quot;</span> : null}
+                  {d.after ? <span className="mt-0.5 block text-[13px] text-ink-3">After &quot;{d.after}&quot;</span> : null}
                 </button>
                 <div className="mt-2 flex flex-wrap gap-2">
                   <Button size="sm" className="pointer-coarse:!h-11" onClick={() => keep(d)}>

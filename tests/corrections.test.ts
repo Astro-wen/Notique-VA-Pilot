@@ -376,5 +376,7 @@ test("a weekday she writes anew with no date beside it is asked about", () => {
   assert.equal(day("Diane will send Connie the list before next Tuesday.", "Diane will send Connie the list.", null), null);
   // A weekday that is no deadline, and a date that says more, ask nothing.
   assert.equal(day("Diane will send Connie the list next week. They toured last Monday.", "Diane will send Connie the list next week.", "2026-12-30"), undefined);
-  assert.equal(day("Diane sat with Connie on Sunday and will send the list.", "Diane will send Connie the list.", null), undefined);
+  assert.equal(day("Diane will send Connie the list. They met last Sunday.", "Diane will send Connie the list.", null), undefined);
+  // R13: the sentence named no date, so any weekday she writes anew may be the day.
+  for (const words of ["on Monday.", "Monday."]) assert.equal(day(`Diane will send the comps ${words}`, "Diane will send the comps next week.", "2026-12-31"), null, words);
 });

@@ -56,7 +56,7 @@ const tidy = (amount: string) => amount.replace(/[\s,]|\.$/g, "").toLowerCase();
 const amounts = (text: string) => (text.match(/\$\s?\d[\d,.]*\s?k?\b|\b\d[\d.]*\s?%/gi) ?? []).map(tidy);
 
 /** What a change is about. */
-type Topic = "price" | "approval" | "loan" | "criteria" | "home" | "dates" | "open house" | "other";
+type Topic = "price" | "list price" | "approval" | "loan" | "criteria" | "home" | "dates" | "open house" | "other";
 
 const OPEN_HOUSE = /\bopen house\b/i;
 /** A down payment is said behind an amount or in front of "payment". "Goes down to $479,000" is a price. */
@@ -64,32 +64,36 @@ const DOWN = /\bdown[ -]payment\b|(?:\$\s?\d[\d,.]*\s?k?|\d\s?%|\bpercent)\s+dow
 const LOAN = /\b(?:loans?|mortgages?|pay-?off|owe[sd]?|balance|lender|refinanc\w*|financing|rate|gift|cash)\b/i;
 const PRICE = /\b(?:pric(?:e|es|ed|ing)|list(?:ed|ing)?|asking|offers?|offered|budget|ceiling)\b/i;
 
+const LISTED = /\b(?:list(?:ed|ing)?|asking)\b/i;
+const BUDGET = /\b(?:budget|ceiling|afford|spend)\b/i;
+
 function topicOf(n: { section: string; tag: string | null; statement: string }): Topic {
   if (OPEN_HOUSE.test(n.statement)) return "open house";
   if (n.section === "needs") return "criteria";
   if (n.section === "properties") return "home";
   if (/\bpre-?approv|\bqualif(?:y|ies|ied)\b/i.test(n.statement)) return "approval";
   if (LOAN.test(n.statement) || DOWN.test(n.statement) || n.tag === "Financing") return "loan";
-  if (n.section === "budget" || (MONEY.test(n.statement) && PRICE.test(n.statement))) return "price";
+  // What a home is listed at is the seller's figure.
+  if (n.section === "budget" || (MONEY.test(n.statement) && PRICE.test(n.statement))) return LISTED.test(n.statement) && !BUDGET.test(n.statement) ? "list price" : "price";
   return n.section === "timeline" || /\b(?:clos(?:e|es|ing)|lease)\b/i.test(n.statement) ? "dates" : "other";
 }
 
 /** What work rests on, by the words of its title. A title can hold more than one kind. */
 const RESTS_ON: [work: RegExp, on: Topic[]][] = [
   // What similar homes sold for.
-  [/\b(?:comps?|comparables?|sales?|sold|cma|valuation|pric(?:e|es|ing)|market)\b/i, ["price", "criteria", "home"]],
+  [/\b(?:comps?|comparables?|sales?|sold|cma|valuation|pric(?:e|es|ing)|market)\b/i, ["price", "list price", "criteria", "home"]],
   // A search among homes.
   [/\b(?:shortlist|homes|houses|condos|townhomes|townhouses|listings|comparisons?|side by side|budget)\b/i, ["price", "approval", "criteria", "home"]],
   // What the public is shown.
-  [/\b(?:brochure|flyer|listing|open house)\b/i, ["price", "home", "dates", "open house"]],
+  [/\b(?:brochure|flyer|listing(?!\s+(?:what|which|the|all|every|each|out|a|an)\b)|open house)\b/i, ["price", "list price", "home", "dates", "open house"]],
   // Getting a home ready to list, or moving. It rests on the days.
   [/\b(?:signs?|lockbox|photos?|photographer|stag(?:er|ing)|movers?|moving)\b/i, ["dates"]],
   // The money and the papers of the deal.
-  [/\b(?:net sheet|proceeds|offers?|counter|mortgage|loan|lender|pre-?approval|financing|payments?|terms|contract|agreement|closing)\b/i, ["price", "approval", "loan", "home", "dates", "other"]],
+  [/\b(?:net sheet|proceeds|offers?|counter|mortgage|loan|lender|pre-?approval|financing|payments?|terms|contract|agreement|closing)\b/i, ["price", "list price", "approval", "loan", "home", "dates", "other"]],
 ];
 const restsOn = (title: string): Set<Topic> => new Set(RESTS_ON.flatMap(([work, on]) => (work.test(title) ? on : [])));
 
-const COMMON = new Set("about after also been before both client date does each find from have home house into just make more must need needs next only open other over property same send should some street than that their them then there they this those three through week weeks well were what when where which will with within would your want wants monday tuesday wednesday thursday friday saturday sunday january february march april june july august september october november december".split(" "));
+const COMMON = new Set("about after also back been before both client date does each find from have home house into just make more must need needs next only open other over property same send should some street than that their them then there they this those three through week weeks well were what when where which will with within would your want wants monday tuesday wednesday thursday friday saturday sunday january february march april june july august september october november december".split(" "));
 /** The words that can be shared. A house number is none: "2280 Perry St". */
 const words = (text: string) => new Set((text.replace(/\bopen house\b/gi, "openhouse").toLowerCase().match(/[\p{L}\p{N}]{4,}/gu) ?? []).filter((w) => !COMMON.has(w) && !/^\d+$/.test(w)).map((w) => w.replace(/s$/, "")).filter((w) => !COMMON.has(w)));
 
@@ -107,10 +111,16 @@ function shares(request: { title: string; text: string; words: string }, note: C
   const named = amounts(request.text);
   if (amounts(change).some((a) => named.includes(a))) return true;
   const topic = topicOf(note);
-  if (restsOn(request.title).has(topic)) return true;
-  if (MONEY.test(change)) return false;
+  const rests = restsOn(request.title);
   const [here, there] = [addresses(request.words), addresses(`${change} ${note.subject ?? ""}`)];
-  if (topic === "home" && here.some((x) => there.some((y) => samePlace(x, y)))) return true;
+  const same = here.some((x) => there.some((y) => samePlace(x, y)));
+  // The request names its home and the change is about another one: comps for 88 Dahlia Ct and the price of the Ballard condo.
+  const another = (topic === "home" || topic === "list price") && here.length > 0 && !same && (there.length > 0 || note.section === "properties");
+  if (rests.has(topic) && !another) return true;
+  // A search for homes to buy rests on a list price, unless it is the price of a home the request does not name: the one they sell.
+  if (topic === "list price" && rests.has("price") && (!there.length || same)) return true;
+  if (MONEY.test(change)) return false;
+  if (topic === "home" && same) return true;
   const known = words([...names, ...[...here, ...there].map((x) => x.street)].join(" "));
   const mine = words(request.words);
   return [...words(change)].some((w) => mine.has(w) && !known.has(w));

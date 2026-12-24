@@ -368,6 +368,7 @@ Rules:
    h. The assistant does the task, so a task never names the assistant and never says that the result goes to the assistant. When an "Assistant" line above gives a name, that person is the assistant who does every suggested_task: "I'll have Patrick book the photographer" is a promise the agent made, and its task is "Draft the photographer booking request", to be sent to the photographer, never to Patrick.
    i. Clients hear from the agent and from nobody else. A task never tells the assistant to send, text, email, call, tell, or confirm anything with the client. It asks for the draft or the result, which comes back to the agent: "Get the confirmed time from the listing agent and draft the confirmation for Tanya and Reggie", never "Confirm the time with the listing agent and send the confirmation to Tanya and Reggie".
    j. A task never points at an earlier request or an earlier time. It names the thing itself: "Request the 1482 Beecher St showing" with the day and time in the description, never "Request the showing at the new time", "the updated date", or "the revised list". It says nothing about a day, a time, or a home that no longer holds: never "Reggie cannot make Wednesday, so the earlier time is off".
+   k. A task that asks for a message to anyone but the client (an inspector, a lender, the other agent, a title company, "everyone involved") gives only what that person needs to act: what changes and the new day, time, or amount. It never gives the client's reason when the reason is about health, family, or money: "Draft a message for the inspector that the closing is now Friday, February 12", never "because Bev's surgery has been moved up". What the client asked to have passed on ("tell the inspector the dog will be home") belongs in it.
 8. If the event contains nothing relevant, return an empty facts array.
 9. Omit optional fields that do not apply. Do not add commentary outside the JSON.
 10. If something that matters for the deal came up but was left unsettled or never asked (which school, which lender, a deadline, who else decides), record it in "questions", citing the line where it came up.
@@ -426,9 +427,13 @@ function dayList(ymd: string): string {
 /** A promise the User made or a request they gave: both are work for the assistant, and open a ticket by themselves. */
 export const isWork = (tag: string | null | undefined) => tag === "User" || tag === "Request";
 
-/** What comes behind "Helen will" when no work is promised: something is left out, stopped or waited for. */
+/**
+ * What comes behind "Helen will" when no work is promised: something is left out, stopped or waited for.
+ * "Will have Paolo move the showing" and "will get Paolo to move it" are work she gives out, so they are none of these.
+ */
+const SOMEBODY = "(?!(?:Mon|Tues|Wednes|Thurs|Fri|Satur|Sun)day\\b|(?:Jan|Feb|Mar|Apr|May|Jun|Jul|Aug|Sep|Oct|Nov|Dec)[a-z]*\\b)\\p{Lu}\\p{Ll}+(?!['\\u2019\\p{L}-])";
 const NO_WORK =
-  "(?!\\s+(?:not|no\\s+longer|never|be|nothing|(?:likely|probably)\\s+(?:not|never)|need|receive|get|hear|have|(?:to\\s+)?(?:wait|hold\\s+off|stop|skip|miss))\\b)";
+  `(?!\\s+(?:not|no\\s+longer|never|be|nothing|(?:likely|probably)\\s+(?:not|never)|need|receive|hear|get(?!\\s+${SOMEBODY}\\s+to\\s)|have(?!\\s+${SOMEBODY}(?:\\s+${SOMEBODY})?\\s+\\p{Ll})|(?:to\\s+)?(?:wait|hold\\s+off|stop|skip|miss))\\b)`;
 
 /**
  * Whether a promise the model filed under somebody else is the User's own. user is her whole name. Only a sentence
@@ -836,6 +841,7 @@ Rules:
 11. When the request is for a text message (it says text, SMS, or text message), "draft" is that message and nothing else, at most four short lines with the signature as the last of them. No headings, no labels, no list, no title. It says only what the request, or the agent in the messages on it, asks to be said. Never add an instruction, a wish, a reason, or a promise in the agent's voice that the agent did not give, and never tell the client their own facts, dates, or plans back, except as rule 12 says. When something is missing, leave it out of the message and put it in "gaps".
 5. You may use what the client said about their own household and plans when it explains a requirement, for example a downstairs bedroom for a parent. Never recommend, rank, or rule out a neighborhood, building, or school by who lives there, and never describe an area by race, color, religion, national origin, sex, disability, family status, or age.
 12. A message that asks somebody to bring, sign, send, or do something for a meeting, a showing, or another appointment names its day, time, and place exactly as the verified facts give them, so nobody has to ask which one: "Here is what to bring on Sunday, December 27 at 1 PM to 1187 Fenton Street: ...". Use only the parts the facts give, and leave the others out.
+13. The day the request is promised for or needed by is when the agent wants this draft. It is never a deadline for the person who reads the message, so it stays out of the text unless the request itself says to ask that person for something by a day. A text that is meant to be passed on is written to the person who finally reads it: "Rosa, you would move out by January 31", never "Rosa moves out by January 31".
 6. No pressure tactics and no promises about the market.
 Return only JSON: {"draft": "...", "gaps": ["..."]}`;
 

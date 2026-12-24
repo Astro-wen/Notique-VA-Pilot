@@ -332,7 +332,7 @@ export const missedDay = (task: Pick<Task, "eta" | "promised" | "status">, tz: s
 export function wantedText(task: Pick<Task, "is_request" | "day_kind" | "day_time">, day: string, past = false): string {
   if (task.day_kind === "for") return `${past ? "Was for" : "For"} ${day}${task.day_time ? ` at ${task.day_time}` : ""}`;
   if (task.day_kind === "before") return `${task.is_request ? "Needed" : "Promised"} before ${day}`;
-  return `${task.is_request ? "Needed by" : "Promised for"} ${day}`;
+  return `${task.is_request ? "Needed by" : "Promised for"} ${day}${task.day_time ? ` at ${task.day_time}` : ""}`;
 }
 
 const DATES = new RegExp(`(?:\\b(?:Mon|Tue|Wed|Thu|Fri|Sat|Sun)[a-z]*\\.?,?\\s+)?(?:${FULL_DATE.source})(?:,?\\s+20\\d{2}\\b)?`, "gi");

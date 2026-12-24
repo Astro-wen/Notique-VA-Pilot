@@ -184,6 +184,11 @@ test("B7: waiting, stopping and the client's family are no promise of the User's
     assert.deepEqual([note.tag, note.subject, note.suggested_task], ["Other", subject ?? null, null], statement);
   }
   assert.equal((await readAs({ statement: "Diane and Ray Alvarez will send the comps.", subject: "Diane" })).tag, "User");
+  // Work she gives out is hers. Seen with the real model: filed under somebody else, and no request was moved.
+  for (const statement of ["Diane will have Paolo move the showing of 2417 Newton St to Saturday, January 2 at 11 AM.", "Diane will have Patrick Reyes book the stager.", "Diane will get Paolo to pull the tax record."])
+    assert.equal((await readAs({ statement, subject: "Diane" })).tag, "User", statement);
+  for (const statement of ["Diane will have Monday free.", "Diane will have Connie's answer by Monday.", "Diane will get Connie the keys."])
+    assert.equal((await readAs({ statement, subject: "Diane" })).tag, "Other", statement);
 });
 
 test("D1: a task that tells the assistant to reach the client ends with giving it back to the User", async () => {

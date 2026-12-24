@@ -205,7 +205,8 @@ export function addresses(text: string): Address[] {
     const typed = words.length > 1;
     // One capitalised word is a street only behind a number: "55 Alder". A sentence is full of the other kind.
     if (!typed && !m[1]) continue;
-    const kept = words.filter((w) => !/^(n|s|e|w|ne|nw|se|sw|north|south|east|west)$/.test(w));
+    // "The Maple St condo" is on Maple St.
+    const kept = words.filter((w, i) => !/^(n|s|e|w|ne|nw|se|sw|north|south|east|west)$/.test(w) && !(i === 0 && w === "the" && words.length > 2));
     const last = kept[kept.length - 1];
     const street = typed && (SUFFIX[last] || Object.values(SUFFIX).includes(last) || last === "way") ? kept.slice(0, -1).join(" ") : kept.join(" ");
     if (street) found.push({ number: m[1] ?? null, street });

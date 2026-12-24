@@ -455,9 +455,9 @@ test("DATES-8 A: every list, the ticket, the client page and Verify say what the
   // The decision on the note answers it too.
   const saved = await va("setVerdict", { fact_id: factOf(second).id, verdict: "approved" });
   assert.deepEqual([saved.follow_up_date, saved.day_kind, saved.day_time], ["2026-12-27", "for", "2 PM"]);
-  // Set by hand it is a deadline, on the ticket and on the note.
+  // Moved by hand in a field named "Day", it is still the day of the thing. The time was the old day's.
   await user("updateTask", { task_id: ticket.id, needed_by: DAY });
-  assert.deepEqual(await kinds(second, ticket.id), [`${DAY} by `]);
+  assert.deepEqual(await kinds(second, ticket.id), [`${DAY} for `]);
   await user("updateTask", { task_id: ticket.id, needed_by: null });
   assert.deepEqual(await kinds(second, ticket.id), ["  "]);
   clean();
@@ -627,6 +627,10 @@ test("D8: home carries the assistant's question and its request until she answer
   assert.deepEqual([task_id, text], [cleaners.id, "Should I book a $225 tank sweep or a $450 soil sample?"]);
   await user("sendTaskMessage", { task_id: cleaners.id, body: "The sweep." });
   assert.deepEqual([(await question()).task_id, (await question()).text], [comps.id, "How many sales do you want?"]);
+  // What Paolo wrote: the explanation first, the question at the end. Home shows the sentence that asks.
+  await user("sendTaskMessage", { task_id: comps.id, body: "Five." });
+  await va("sendTaskMessage", { task_id: cleaners.id, body: "Northlake Tank Services closed in 2011, so there is no copy to get. A tank sweep is $225 and a soil sample is $450. Do you want me to book either one near 14 Elm St. before the listing goes live?", ask: true });
+  assert.equal((await question()).text, "Do you want me to book either one near 14 Elm St. before the listing goes live?");
 });
 
 test("rule 5: the queue goes by the day of the ticket, not by the one its note arrived with", async () => {
