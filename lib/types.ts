@@ -140,14 +140,14 @@ export const PROFILE_GROUPS: { key: string; label: string; sections: Section[] }
   { key: "next_steps", label: "Promises", sections: ["next_steps"] },
 ];
 
-/** The short labels an item can carry inside its section. Commitments are tagged by who owes them. */
+/** The short labels an item can carry inside its section. Commitments are tagged by who owes them. Request: work the user asked the assistant for. */
 export const SECTION_TAGS: Partial<Record<Section, string[]>> = {
   needs: ["Must have", "Nice to have", "Deal breaker"],
   budget: ["Budget", "Financing"],
   people: ["Decision maker", "Pays", "Can veto", "Influences", "Lender", "Attorney", "Other agent", "Other"],
   properties: ["Liked", "Disliked", "Concern", "Ruled out", "Detail"],
   timeline: ["Target", "Deadline"],
-  next_steps: ["User", "Client", "Other"],
+  next_steps: ["User", "Request", "Client", "Other"],
 };
 
 /** Sections where an item can carry work for the assistant. */
@@ -209,6 +209,10 @@ export interface Fact {
   verified_by_name?: string | null;
   /** The user corrected or confirmed this note themselves. */
   confirmed_by_user?: boolean;
+  /** What the note said before the user corrected it. Only while the user's own wording stands, and only for that user and their VA. */
+  corrected_from?: string;
+  /** The day it had then, YYYY-MM-DD or null. */
+  corrected_from_day?: string | null;
 }
 
 export type TaskStatus =
@@ -256,6 +260,10 @@ export interface Task {
   project_name?: string;
   origin_event_title?: string | null;
   message_count?: number;
+  /** Opened from something the user asked the assistant for in a note, and not from a promise to a client. */
+  is_request?: boolean;
+  /** Open tickets only: the title of a later conversation after which this may no longer be needed. */
+  maybe_dropped?: string | null;
   /** The day the user promised the client, as YYYY-MM-DD. It is the due day while there is no ETA. */
   promised?: string | null;
 }
@@ -319,10 +327,22 @@ export interface QueueEvent extends EventRow {
   fact_count: number;
   resolved_count: number;
   line_count: number;
+  /** Work in this conversation that is due before the day it has to be verified by. The list is sorted by this day then. */
+  early?: EarlyWork | null;
+}
+
+/** A promise to a client, or a request to the assistant, that is due before the conversation it is in has to be verified. */
+export interface EarlyWork {
+  /** YYYY-MM-DD */
+  day: string;
+  what: "promise" | "request";
+  /** "Has a request for today" */
+  text: string;
 }
 
 export interface QueueResult {
   agent: AgentSummary;
+  /** To verify, in the order to work them: the earlier of the check itself and the work inside it. */
   events: QueueEvent[];
   processing: QueueEvent[];
   ticketsDue: Task[];
@@ -433,7 +453,7 @@ export interface ProjectListItem extends Project {
   /** Requests the VA is working on, not waiting on the user. */
   in_progress?: number;
   /** Requests the assistant has, for the list across clients on the home screen. */
-  with_assistant?: { id: string; title: string; eta: string | null; status: string; sent_at: string | null; /** The promised day, YYYY-MM-DD, which stands in for a missing eta. */ promised?: string | null }[];
+  with_assistant?: { id: string; title: string; eta: string | null; status: string; sent_at: string | null; /** The promised day, YYYY-MM-DD, which stands in for a missing eta. */ promised?: string | null; /** The title of a later conversation after which this may no longer be needed. */ maybe_dropped?: string | null }[];
   /** Uploads that could not be read. */
   failed_events?: number;
   to_confirm?: number;
@@ -461,8 +481,8 @@ export interface TaskDraft {
 /** What a row is about. Other sources can add kinds later. */
 export type WorkKind = "ticket" | "conversation" | "checkin" | "note" | "client" | "sender";
 
-/** The parts of the list, in the order they are shown. */
-export type WorkGroupKey = "tickets" | "conversations" | "checkins" | "dates" | "quiet" | "senders";
+/** The parts of the list, in the order they are shown. conversations are the ones that can be verified now, failed the ones that could not be prepared. */
+export type WorkGroupKey = "tickets" | "conversations" | "failed" | "checkins" | "dates" | "quiet" | "senders" | "escalated";
 
 /** How pressing a row is: overdue, due today, waiting on the user, or none of these. */
 export type WorkTone = "late" | "today" | "waiting" | "plain";
@@ -495,6 +515,8 @@ export interface WorkItem {
   /** The date behind the reason, in words, in the user's time zone. */
   when: string | null;
   open: WorkTarget;
+  /** Tickets only: the title of a later conversation after which this may no longer be needed. */
+  maybe_dropped?: string | null;
 }
 
 export interface WorkGroup {
@@ -503,6 +525,8 @@ export interface WorkGroup {
   items: WorkItem[];
   /** How many there are in all. More than the rows sent when the group was cut short. */
   total: number;
+  /** Where the rest is, when the group was cut short: the screen that lists it, and the users who have more there. */
+  more: { view: "tasks" | "queue" | "sources"; users: { user_id: string; user_name: string; total: number; hidden: number }[] } | null;
 }
 
 export interface Worklist {

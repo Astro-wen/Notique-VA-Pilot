@@ -281,7 +281,8 @@ async function main() {
       const entry = mine.locator("main div.rounded-xl", { hasText: "Seeing the two townhomes" }).first();
       await entry.waitFor({ timeout: 15000 });
       const words = await entry.innerText();
-      check("the entry reads Email, practice mailbox", () => assert.match(words, /Seeing the two townhomes\s+Email, practice mailbox, /));
+      // The mailbox name is for the VA. The user reads only that it is an email.
+      check("the entry reads Email, without the name of the mailbox", () => assert.match(words, /Seeing the two townhomes\s+Email, [A-Z][a-z]{2} \d/));
       check("and does not claim to be verified", () => assert.doesNotMatch(words, /Verified/));
       await entry.scrollIntoViewIfNeeded();
       await fits(check, mine, "The user's conversations at 390");

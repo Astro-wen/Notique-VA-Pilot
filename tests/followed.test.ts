@@ -1,0 +1,255 @@
+import assert from "node:assert/strict";
+import { randomUUID } from "node:crypto";
+import { beforeEach, test } from "node:test";
+import type { Profile } from "@/lib/types";
+
+// What one conversation after another does to the work: a request in a note, a promise made anew, a promise dropped.
+// The real handlers run from createEvent to submitEvent, against a database held in memory and a model whose answer
+// each test writes.
+// eslint-disable-next-line @typescript-eslint/no-explicit-any
+type Row = Record<string, any>;
+let tables: Record<string, Row[]> = {};
+let answer: Row = {};
+let asked: { system: string; user: string } = { system: "", user: "" };
+let clock = Date.now();
+
+const plain = (v: unknown) => (v === null || v === undefined ? null : String(v));
+
+function passes(row: Row, column: string, expr: string): boolean {
+  const value = plain(row[column]);
+  if (expr.startsWith("not.")) return !passes(row, column, expr.slice(4));
+  if (expr === "is.null") return value === null;
+  if (expr.startsWith("eq.")) return value === expr.slice(3);
+  if (expr.startsWith("neq.")) return value !== null && value !== expr.slice(4);
+  if (expr.startsWith("gte.")) return value !== null && value >= expr.slice(4);
+  if (expr.startsWith("gt.")) return value !== null && value > expr.slice(3);
+  if (expr.startsWith("in.(")) return value !== null && expr.slice(4, -1).split(",").map((v) => v.replace(/^"|"$/g, "")).includes(value);
+  throw new Error(`unknown filter ${column}=${expr}`);
+}
+
+function database(url: URL, init: RequestInit | undefined): Response {
+  const name = url.pathname.slice("/rest/v1/".length);
+  if (!tables[name]) throw new Error(`unexpected table ${name}`);
+  const method = init?.method ?? "GET";
+  const body = typeof init?.body === "string" ? JSON.parse(init.body) : null;
+  const filters = [...url.searchParams].filter(([k]) => !["select", "order", "columns", "limit", "offset"].includes(k));
+  let out = tables[name].filter((r) => filters.every(([k, v]) => passes(r, k, v)));
+  if (method === "POST") {
+    const defaults: Row = name === "facts" ? { verdict: "pending", resolved_at: null, verified_by: null } : name === "tasks" ? { eta: null, logged_ms: 0, requested_via: null, created_by: null } : {};
+    out = (Array.isArray(body) ? body : [body]).map((r: Row) => {
+      const at = new Date((clock += 1000)).toISOString();
+      return { id: randomUUID(), at, created_at: at, ...defaults, ...r };
+    });
+    tables[name].push(...out);
+  }
+  if (method === "PATCH") {
+    // As the trigger does: the notes of a submitted conversation are locked, apart from the mark that closes them.
+    if (name === "facts" && out.some((r) => tables.events.find((e) => e.id === r.event_id)?.status === "submitted") && Object.keys(body).some((k) => k !== "resolved_at")) return Response.json({ message: "EVENT_LOCKED" }, { status: 400 });
+    for (const r of out) Object.assign(r, body);
+  }
+  if (method === "DELETE") {
+    tables[name] = tables[name].filter((r) => !out.includes(r));
+    if (name === "events") tables.facts = tables.facts.filter((f) => !out.some((e) => e.id === f.event_id));
+  }
+  const [column, direction] = (url.searchParams.get("order") ?? "").split(".");
+  if (column) out = [...out].sort((a, b) => String(a[column]).localeCompare(String(b[column])) * (direction === "desc" ? -1 : 1));
+  if (url.searchParams.get("limit")) out = out.slice(0, Number(url.searchParams.get("limit")));
+  const single = (new Headers(init?.headers).get("accept") ?? "").includes("vnd.pgrst.object+json");
+  if (single && out.length !== 1) return Response.json({ code: "PGRST116", message: "no single row" }, { status: 406 });
+  return Response.json(single ? out[0] : out, { status: method === "POST" ? 201 : 200 });
+}
+
+process.env.NEXT_PUBLIC_SUPABASE_URL = "http://database.invalid";
+process.env.SUPABASE_SECRET_KEY = "unit-test";
+process.env.OPENROUTER_BASE_URL = "http://model.invalid";
+process.env.OPENROUTER_API_KEY = "standin";
+globalThis.fetch = async (input, init) => {
+  const url = new URL(input instanceof Request ? input.url : String(input));
+  if (url.hostname === "database.invalid") return database(url, init);
+  const { messages } = JSON.parse(String(init?.body));
+  asked = { system: messages[0].content, user: messages[1].content };
+  return Response.json({ choices: [{ message: { content: JSON.stringify(answer) } }] });
+};
+
+const { handlers } = await import("@/lib/server/rpc");
+
+const person = (role: Profile["role"], name: string) => ({ id: randomUUID(), role, name, email: "x@example.invalid", timezone: "America/Phoenix" }) as unknown as Profile;
+const USER = person("agent", "Diane Cole");
+const VA = person("va", "Patrick Hale");
+const PROJECT = randomUUID();
+const CHECKS = { pii: true, fair_housing: true, type_match: true };
+const as = (profile: Profile) => (name: string, args: Row) => handlers[name]({ profile }, args) as Promise<Row>;
+const [user, va] = [as(USER), as(VA)];
+
+/** Adds a conversation and waits until it has been read. facts and settles are what the model makes of it. */
+async function add(who: typeof user, title: string, source: string, facts: Row[], settles: string[] = []): Promise<string> {
+  answer = { summary: "A summary.", settles, speakers: {}, facts: facts.map((f) => ({ lines: [1], confidence: 0.9, change_type: "new", ...f })) };
+  const { id } = await who("createEvent", { project_id: PROJECT, title, source, event_type: source, text: "Diane: some words that are long enough to be read", occurred_at: "2026-12-23T20:00:00-07:00" });
+  for (let i = 0; i < 200 && ["processing", "extracting"].includes(tables.events.find((e) => e.id === id)?.status); i += 1) await new Promise((r) => setTimeout(r, 5));
+  // The tickets open just after the conversation is ready. The last thing a read writes is its line in the log.
+  for (let i = 0; i < 200 && !tables.audit_log.some((a) => a.action === "event.extract" && a.object_id === id); i += 1) await new Promise((r) => setTimeout(r, 5));
+  assert.equal(tables.events.find((e) => e.id === id)?.status, "ready");
+  return id;
+}
+const factOf = (event: string, at = 0) => tables.facts.filter((f) => f.event_id === event)[at];
+const threadOf = (task: Row) => tables.task_messages.filter((m) => m.task_id === task.id).map((m) => m.body);
+async function submit(event: string, declined: string[] = []) {
+  for (const f of tables.facts.filter((x) => x.event_id === event)) await va("setVerdict", { fact_id: f.id, verdict: declined.includes(f.id) ? "declined" : "approved" });
+  await va("submitEvent", { event_id: event, checks: CHECKS });
+}
+
+beforeEach(() => {
+  tables = {
+    profiles: [USER, VA] as unknown as Row[],
+    assignments: [{ agent_id: USER.id, va_id: VA.id }],
+    projects: [{ id: PROJECT, agent_id: USER.id, client_name: "Connie Alvarado", deal_type: "seller", area: null, budget: null, archived_at: null, created_at: "2026-12-01T00:00:00Z" }],
+    events: [], transcript_lines: [], facts: [], tasks: [], task_messages: [], audit_log: [], share_links: [], files: [], watches: [], client_contacts: [],
+  };
+});
+
+/* ---------- A request in a note ---------- */
+
+const ASKED = { section: "next_steps", tag: "Request", subject: "Diane", statement: "Diane asked for three recent sales near Tulsa St by Thursday, December 24.", follow_up_date: "2026-12-24" };
+const SALES = { title: "Pull three recent sales near Tulsa St", description: "Send them to Diane by Thursday, December 24.", category: "Research", est_minutes: 40 };
+
+test("the model is told who wrote a note, and what a request to the assistant is", async () => {
+  await add(va, "Note on Gil", "note", []);
+  assert.match(asked.user, /^Written by: Patrick, the agent's assistant$/m);
+  assert.match(asked.system, /tag "Request", no subject/);
+  await add(user, "My note", "note", []);
+  assert.match(asked.user, /^Written by: Diane, the agent, for the assistant$/m);
+  await add(user, "Texts", "text_upload", []);
+  assert.doesNotMatch(asked.user, /Written by/);
+});
+
+test("what the User asked the VA for opens a ticket with its day, and is not a promise", async () => {
+  const event = await add(va, "Note on Gil", "note", [{ ...ASKED, suggested_task: SALES }]);
+  const [ticket] = await va("vaTasks", { agent_id: USER.id }) as unknown as Row[];
+  assert.deepEqual([ticket.status, ticket.requested_via, ticket.title, ticket.promised, ticket.is_request], ["received", "auto", SALES.title, "2026-12-24", true]);
+  // No name on it, so no screen can read it as "Diane promised".
+  assert.deepEqual([factOf(event).tag, factOf(event).subject], ["Request", null]);
+  assert.deepEqual(threadOf(ticket), ['Diane asked for this in "Note on Gil".']);
+  await submit(event);
+  assert.deepEqual(tables.tasks.map((t) => t.status), ["received"]);
+});
+
+test("a request never goes without a task, and only a note can hold one", async () => {
+  const event = await add(user, "My note", "note", [ASKED]);
+  assert.deepEqual([tables.tasks[0].title, tables.tasks[0].status], ["Diane asked for three recent sales near Tulsa St by Thursday, December 24", "received"]);
+  await submit(event);
+  assert.equal(tables.tasks.length, 1);
+  tables.tasks = [];
+  // The same answer for a conversation: somebody else's words open nothing.
+  const talk = await add(user, "Texts", "text_upload", [{ ...ASKED, suggested_task: SALES }]);
+  assert.deepEqual([factOf(talk).tag, tables.tasks.length], ["Other", 0]);
+});
+
+/* ---------- A promise made anew, and one that was dropped ---------- */
+
+const COMPS = { section: "next_steps", tag: "User", subject: "Diane", statement: "Diane will send comps for a $489,000 list price by Monday, December 28.", follow_up_date: "2026-12-28", suggested_task: { title: "Pull comps for the Ivanhoe house", description: "Three sales near a $489,000 list price. Deliver by Monday, December 28.", category: "Research" } };
+const CLEANERS = { section: "next_steps", tag: "User", subject: "Diane", statement: "Diane will send two house cleaners.", suggested_task: { title: "Find two house cleaners", description: "With prices.", category: "Other" } };
+const NEW_COMPS = { section: "next_steps", tag: "User", subject: "Diane", statement: "Diane will send comps for a $479,000 list price by Tuesday, December 29.", follow_up_date: "2026-12-29", change_type: "changed" };
+
+/** The first conversation, and the one after which the comps moved and the cleaners are off. */
+async function connie(over: Row = {}) {
+  const first = await add(user, "First meeting", "text_upload", [COMPS, CLEANERS]);
+  const [comps, cleaners] = tables.tasks;
+  const [old, off] = [factOf(first), factOf(first, 1)];
+  const second = await add(user, "Connie called", "text_upload", [{ ...NEW_COMPS, supersedes_id: old.id, ...over }], [old.id, off.id]);
+  return { first, second, comps, cleaners, old, off };
+}
+const LINE = 'After "Connie called": Diane will send comps for a $479,000 list price by Tuesday, December 29.';
+
+test("a promise made anew keeps its ticket: the day moves, one line says why, and no second one opens", async () => {
+  const { first, second, comps, cleaners, old } = await connie({ suggested_task: { ...COMPS.suggested_task, description: "Three sales near a $479,000 list price." } });
+  assert.equal(tables.tasks.length, 2);
+  assert.equal(comps.description, `${LINE}\n\nThree sales near a $489,000 list price. Deliver by Tuesday, December 29.`);
+  assert.deepEqual(threadOf(comps), ['Diane promised this in "First meeting".', LINE]);
+  assert.deepEqual(threadOf(cleaners).at(-1), '"Connie called" may have changed this. Check it first.');
+
+  // Every list knows both: the new day, and which of the two may be off.
+  const home = (await user("listProjects", {}) as unknown as Row[])[0].with_assistant;
+  const mine = (await user("getProject", { project_id: PROJECT })).tasks;
+  const theirs = await va("vaTasks", { agent_id: USER.id }) as unknown as Row[];
+  for (const list of [home, mine, theirs]) {
+    const by = (id: string) => list.find((t: Row) => t.id === id);
+    assert.deepEqual([by(comps.id).promised, by(comps.id).maybe_dropped], ["2026-12-29", null]);
+    assert.deepEqual([by(cleaners.id).promised, by(cleaners.id).maybe_dropped], [null, "Connie called"]);
+  }
+
+  // The first conversation is checked last or first, nothing opens twice, and the VA's text for the new promise wins.
+  await submit(first);
+  assert.equal(tables.tasks.length, 2);
+  await submit(second);
+  assert.deepEqual(tables.tasks.map((t) => t.status), ["received", "cancelled"]);
+  assert.equal(comps.description, `${LINE}\n\nThree sales near a $479,000 list price.`);
+  assert.ok(old.resolved_at);
+});
+
+test("a new promise without a task or a day of its own keeps both from the old one", async () => {
+  const statement = "Diane will use $479,000 for the comps.";
+  const { second, comps } = await connie({ statement, follow_up_date: null });
+  const note = factOf(second);
+  assert.deepEqual([note.follow_up_date, note.suggested_task.title], ["2026-12-28", COMPS.suggested_task.title]);
+  assert.equal(comps.description, `After "Connie called": ${statement}\n\n${COMPS.suggested_task.description}`);
+  await submit(second);
+  assert.equal(comps.status, "received");
+});
+
+test("a new promise the model did not tie to the old one still finds its ticket", async () => {
+  const { comps, second } = await connie({ supersedes_id: undefined, suggested_task: { ...COMPS.suggested_task, title: "Update the comps for the Ivanhoe house" } });
+  assert.equal(tables.tasks.length, 2);
+  assert.equal(comps.origin_fact_id, factOf(second).id);
+  assert.ok(comps.description.startsWith(LINE));
+});
+
+test("a third conversation changes the promise once more, on the same ticket", async () => {
+  const { second, comps } = await connie();
+  await add(user, "Ray called", "text_upload", [{ ...NEW_COMPS, statement: "Diane will send comps by Wednesday, December 30.", follow_up_date: "2026-12-30", supersedes_id: factOf(second).id }]);
+  // The replaced note is no longer offered to the model as something that stands.
+  assert.doesNotMatch(asked.user, /by Monday, December 28/);
+  assert.equal(tables.tasks.length, 2);
+  assert.equal(comps.description, 'After "Ray called": Diane will send comps by Wednesday, December 30.\n\nThree sales near a $489,000 list price. Deliver by Wednesday, December 30.');
+});
+
+test("when the new note is declined or its conversation deleted, the ticket is as it was", async () => {
+  for (const back of ["decline", "delete"]) {
+    for (const name of ["events", "facts", "tasks", "task_messages", "audit_log"]) tables[name] = [];
+    const { second, comps, cleaners, old } = await connie();
+    if (back === "delete") await va("deleteEvent", { event_id: second });
+    else {
+      await va("updateEventMeta", { event_id: second, settles: [] });
+      await submit(second, [factOf(second).id]);
+    }
+    assert.deepEqual([comps.origin_fact_id, comps.title, comps.description, comps.status], [old.id, COMPS.suggested_task.title, COMPS.suggested_task.description, "received"]);
+    assert.equal(threadOf(comps).at(-1), 'Patrick checked "Connie called". This stands as it was.');
+    if (back === "decline") {
+      assert.equal(threadOf(cleaners).at(-1), 'Patrick checked "Connie called". This is still needed.');
+      assert.equal((await va("vaTasks", { agent_id: USER.id }) as unknown as Row[]).find((t) => t.id === cleaners.id)?.maybe_dropped, null);
+    }
+  }
+});
+
+test("a promise the client's news dropped says so until the User answers", async () => {
+  const { cleaners } = await connie();
+  const doubt = async () => (await va("vaTasks", { agent_id: USER.id }) as unknown as Row[]).find((t) => t.id === cleaners.id)?.maybe_dropped;
+  assert.equal(await doubt(), "Connie called");
+  await user("sendTaskMessage", { task_id: cleaners.id, body: "Still need these." });
+  assert.equal(await doubt(), null);
+});
+
+test("a corrected day moves in the line too, a corrected sentence takes its place, and Undo brings it back", async () => {
+  const { second, comps } = await connie();
+  const before = comps.description;
+  await user("correctFact", { fact_id: factOf(second).id, follow_up_date: "2026-12-30" });
+  assert.match(comps.description, /^After "Connie called": Diane will send comps for a \$479,000 list price by Wednesday, December 30\.\n\n[^]*Deliver by Wednesday, December 30\.$/);
+  await user("correctFact", { fact_id: factOf(second).id, undo: true });
+  assert.equal(comps.description, before);
+  await user("correctFact", { fact_id: factOf(second).id, statement: "Diane will send comps for a $475,000 list price by Tuesday, December 29." });
+  assert.match(comps.description, /^Corrected by Diane: Diane will send comps for a \$475,000/);
+  await user("correctFact", { fact_id: factOf(second).id, undo: true });
+  assert.equal(comps.description, before);
+  // The VA's new day is in the line as well.
+  await va("setVerdict", { ...{ fact_id: factOf(second).id, day_only: true }, follow_up_date: "2026-12-31" });
+  assert.match(comps.description, /^After "Connie called": .* by Tuesday, December 29\. Due Thursday, December 31\.\n\n[^]*Deliver by Thursday, December 31\.$/);
+});

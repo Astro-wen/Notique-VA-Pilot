@@ -19,6 +19,7 @@ function passes(row: Row, column: string, expr: string): boolean {
   if (expr.startsWith("eq.")) return value === expr.slice(3);
   if (expr.startsWith("neq.")) return value !== null && value !== expr.slice(4);
   if (expr.startsWith("gte.")) return value !== null && value >= expr.slice(4);
+  if (expr.startsWith("gt.")) return value !== null && value > expr.slice(3);
   if (expr.startsWith("in.(")) return value !== null && expr.slice(4, -1).split(",").map((v) => v.replace(/^"|"$/g, "")).includes(value);
   throw new Error(`unknown filter ${column}=${expr}`);
 }
@@ -85,6 +86,9 @@ beforeEach(() => {
     files: [],
     audit_log: [],
     watches: [],
+    share_links: [],
+    client_contacts: [],
+    transcript_lines: [],
   };
   stored.clear();
 });
@@ -183,7 +187,8 @@ test("a corrected day replaces the old one on the note and everywhere on the tic
     const open = promise();
     assert.deepEqual(await user("correctFact", { fact_id: NOTE, ...sent }), { ok: true, changed: true, requests: 1 });
     assert.deepEqual([note().statement, note().follow_up_date], [MOVED, "2026-12-30"]);
-    assert.equal(open.title, "Comps by Wednesday, December 30");
+    // The title names a weekday only, so it stays as it was written. The first line says which day counts.
+    assert.equal(open.title, "Comps by Friday");
     assert.equal(open.description, "Jarvis changed the day from Friday, December 25 to Wednesday, December 30.\n\nPull three to five sales and send them by Wednesday, December 30.");
     assert.equal(tables.task_messages.at(-1)?.body, "Jarvis changed the day from Friday, December 25 to Wednesday, December 30.");
     assert.equal((await va("taskTimer", { task_id: open.id, action: "add", minutes: 1 })).promised, "2026-12-30");
@@ -220,7 +225,7 @@ test("new words and a new day in one correction, and the submit keeps the one da
   assert.equal(open.description, text);
   await va("setVerdict", { fact_id: NOTE, verdict: "approved" });
   await va("submitEvent", { event_id: EVENT, checks: { pii: true, fair_housing: true, type_match: true } });
-  assert.deepEqual([open.title, open.description], ["Comps by Wednesday, December 30", text]);
+  assert.deepEqual([open.title, open.description], ["Comps by Friday", text]);
 });
 
 test("a correction that leaves the date alone leaves the day alone", async () => {
@@ -364,4 +369,103 @@ test("on time is counted against the first ETA the User was given", async () => 
   assert.equal(await rate(), 100);
   await again("2026-01-01T17:00:00Z", "2099-03-01T17:00:00Z");
   assert.equal(await rate(), 0);
+});
+
+const checks = { pii: true, fair_housing: true, type_match: true };
+const DAY_ONLY = { fact_id: NOTE, day_only: true };
+
+test("a VA's edit in between does not hide the date the ticket still names", async () => {
+  // Path 1: the ticket says December 25, the VA moved the note to December 28 before that reached tickets, the User picks December 30.
+  const open = promise();
+  Object.assign(note(), { statement: "Jarvis will send Dana three comps by Monday, December 28.", follow_up_date: "2026-12-28", verdict: "edited", verified_by: VA.id });
+  await user("correctFact", { fact_id: NOTE, follow_up_date: "2026-12-30" });
+  const text = "Jarvis changed the day from Monday, December 28 to Wednesday, December 30.\n\nPull three to five sales and send them by Wednesday, December 30.";
+  assert.deepEqual([open.description, note().suggested_task.description], [text, "Pull three to five sales and send them by Wednesday, December 30."]);
+  await va("submitEvent", { event_id: EVENT, checks });
+  assert.equal(open.description, text);
+
+  // Path 2: the ticket writes the day as 12/25, or only as a weekday. The weekday stays.
+  const [slash, weekday] = [promise(), ticket("in_progress", { description: "Send by Friday to Dana." })];
+  tables.tasks.push(weekday);
+  tables.events[0].status = "in_review";
+  tables.audit_log = [];
+  slash.description = "Send by 12/25.";
+  await user("correctFact", { fact_id: NOTE, follow_up_date: "2026-12-30" });
+  const line = "Jarvis changed the day from Friday, December 25 to Wednesday, December 30.\n\n";
+  assert.deepEqual([slash.description, weekday.description], [`${line}Send by 12/30.`, `${line}Send by Friday to Dana.`]);
+});
+
+test("a day the VA changes moves the ticket too, unless the request was typed anew", async () => {
+  const open = promise();
+  const task = note().suggested_task;
+  await va("setVerdict", { fact_id: NOTE, verdict: "edited", statement: "Jarvis will send Dana three comps by Monday, December 28.", follow_up_date: "2026-12-28", suggested_task: task });
+  const text = "Pull three to five sales and send them by Monday, December 28.";
+  assert.deepEqual([open.description, note().suggested_task.description, tables.task_messages.at(-1)?.body], [text, text, "Patrick set the day to Monday, December 28."]);
+  await va("submitEvent", { event_id: EVENT, checks });
+  assert.equal(open.description, text);
+
+  const again = promise();
+  tables.events[0].status = "in_review";
+  const typed = { ...task, description: "Five sales, by December 25 if you can." };
+  await va("setVerdict", { fact_id: NOTE, verdict: "edited", statement: PROMISE, follow_up_date: "2026-12-28", suggested_task: typed });
+  assert.equal(note().suggested_task.description, typed.description);
+  assert.equal(again.description, "Pull three to five sales and send them by Friday, December 25.");
+});
+
+test("the first line of a ticket never names a day the VA has moved since", async () => {
+  const open = promise();
+  await user("correctFact", { fact_id: NOTE, follow_up_date: "2026-12-30" });
+  await va("setVerdict", { ...DAY_ONLY, follow_up_date: "2027-01-04" });
+  assert.equal(open.description, "Pull three to five sales and send them by Monday, January 4.");
+  // Taken back to the User's own correction, the line is there again.
+  await va("setVerdict", { fact_id: NOTE, verdict: "pending" });
+  assert.equal(open.description, "Jarvis changed the day from Friday, December 25 to Wednesday, December 30.\n\nPull three to five sales and send them by Wednesday, December 30.");
+});
+
+test("approving keeps the day the VA just set on a note the User corrected", async () => {
+  const words = "Jarvis will send Dana four comps.";
+  Object.assign(note(), { statement: "Jarvis will send Dana comps.", ai_statement: "Jarvis will send Dana comps.", follow_up_date: null });
+  await user("correctFact", { fact_id: NOTE, statement: words });
+  // As the screen sends it now, without day_only.
+  const set = () => va("setVerdict", { fact_id: NOTE, verdict: "edited", from: "edited", statement: words, follow_up_date: "2026-12-30" });
+  await set();
+  assert.equal((await va("setVerdict", { fact_id: NOTE, verdict: "approved" })).follow_up_date, "2026-12-30");
+  // Without any hurry: Undo, Set the day again, Approve.
+  assert.equal((await va("setVerdict", { fact_id: NOTE, verdict: "pending" })).follow_up_date, null);
+  await va("setVerdict", { ...DAY_ONLY, follow_up_date: "2026-12-30" });
+  assert.deepEqual([(await va("setVerdict", { fact_id: NOTE, verdict: "approved" })).follow_up_date, note().statement], ["2026-12-30", words]);
+});
+
+test("setting only the day leaves who decided the note, and the User can still undo", async () => {
+  Object.assign(note(), { statement: "Jarvis will send Dana comps.", ai_statement: "Jarvis will send Dana comps.", follow_up_date: null });
+  await va("setVerdict", { ...DAY_ONLY, follow_up_date: "2026-12-29" });
+  assert.deepEqual([note().verdict, note().verified_by, note().follow_up_date], ["pending", null, "2026-12-29"]);
+  note().follow_up_date = null;
+  await user("correctFact", { fact_id: NOTE, statement: "Jarvis will send Dana four comps." });
+  const at = note().verified_at;
+  const saved = await va("setVerdict", { ...DAY_ONLY, follow_up_date: "2026-12-30" });
+  assert.deepEqual([saved.verified_by, saved.verified_at, saved.verdict, saved.confirmed_by_user], [USER.id, at, "edited", true]);
+  await user("correctFact", { fact_id: NOTE, undo: true });
+  // The words go back. The day was set by the VA, not by the correction.
+  assert.deepEqual([note().statement, note().follow_up_date], ["Jarvis will send Dana comps.", "2026-12-30"]);
+  await assert.rejects(va("setVerdict", { ...DAY_ONLY }), { message: "Choose a date." });
+});
+
+test("the User and their VA see what a note said before the correction", async () => {
+  const seen = async () => {
+    const mine = (await user("getProject", { project_id: PROJECT })).facts[0];
+    const theirs = (await va("getEvent", { event_id: EVENT })).facts[0];
+    assert.deepEqual([mine.corrected_from, mine.corrected_from_day], [theirs.corrected_from, theirs.corrected_from_day]);
+    return [mine.corrected_from, mine.corrected_from_day];
+  };
+  assert.deepEqual(await seen(), [undefined, undefined]);
+  await user("correctFact", { fact_id: NOTE, statement: RIGHT });
+  // Corrected twice, it is still the first wording, which is what the summary was written from.
+  await user("correctFact", { fact_id: NOTE, statement: "Dana's budget is $960,000.", follow_up_date: "2026-12-28" });
+  assert.deepEqual(await seen(), [WRONG, "2026-12-24"]);
+  await user("correctFact", { fact_id: NOTE, undo: true });
+  assert.deepEqual(await seen(), [WRONG, "2026-12-24"]);
+  // The VA's wording is not the User's correction.
+  await va("setVerdict", { fact_id: NOTE, verdict: "edited", statement: "Dana can pay $950,000." });
+  assert.deepEqual(await seen(), [undefined, undefined]);
 });

@@ -8,10 +8,12 @@ import { Card, Empty, ErrorNote, Fold, PageHeader, SectionTitle, Spinner, cx } f
 const HEADING: Record<WorkGroupKey, string> = {
   tickets: "Tickets due",
   conversations: "Conversations to verify",
+  failed: "Could not be prepared",
   checkins: "Check in with",
   dates: "Coming up",
   quiet: "Gone quiet",
   senders: "Who are these senders?",
+  escalated: "Escalated",
 };
 
 /** Rows of a group shown before "Show more". */
