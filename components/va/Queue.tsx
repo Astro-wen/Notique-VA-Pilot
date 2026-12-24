@@ -1,5 +1,5 @@
 "use client";
-import { useCallback, useEffect, useState } from "react";
+import { useCallback, useEffect, useMemo, useState } from "react";
 import { Check, Clock, FileAudio, FileText, Loader2, MessageSquareText, NotebookPen, Plus, Trash2 } from "lucide-react";
 import { rpc } from "@/lib/client/api";
 import { CHANNEL_LABEL, SOURCE_LABEL, TASK_STATUS_LABEL, ago, dateTime, remaining, taskNo } from "@/lib/client/format";
@@ -182,7 +182,15 @@ function NotReady({ group, rows, nav, reload, onDelete, className }: { group: Gr
 // Conversation, received, due, notes, and the button. The two narrow widths drop what matters least.
 const ROW = "grid grid-cols-[minmax(0,1fr)_auto] items-center gap-x-4 gap-y-1 px-4 md:grid-cols-[minmax(0,1fr)_9.5rem_6.5rem_5.5rem] xl:grid-cols-[minmax(0,1fr)_5.5rem_9.5rem_6.5rem_5.5rem]";
 
-function ToVerify({ rows, nav, tz, preparing }: { rows: QueueEvent[]; nav: VaNav; tz: string; preparing: number }) {
+const time = (iso: string | null) => (iso ? Date.parse(iso) || 0 : Number.MAX_SAFE_INTEGER);
+
+/** Earliest deadline first. Conversations due at the same time keep one order, the one that came in first on top, so no row changes place between two refreshes. */
+function byDeadline(a: QueueEvent, b: QueueEvent): number {
+  return time(a.due_at) - time(b.due_at) || time(a.created_at) - time(b.created_at) || a.id.localeCompare(b.id);
+}
+
+function ToVerify({ rows: unsorted, nav, tz, preparing }: { rows: QueueEvent[]; nav: VaNav; tz: string; preparing: number }) {
+  const rows = useMemo(() => [...unsorted].sort(byDeadline), [unsorted]);
   const { list, gone } = useLiveRows(rows, eventId);
   // The conversation the VA has just dealt with shows its result for a moment, then leaves.
   const [done, setDone] = useState<HandledConversation | null>(() => (handled && handled.row.agent_id === nav.agent.id && !rows.some((r) => r.id === handled?.row.id) ? handled : null));
@@ -233,8 +241,8 @@ function ToVerify({ rows, nav, tz, preparing }: { rows: QueueEvent[]; nav: VaNav
   });
   if (done) {
     const e = done.row;
-    // It stands where it stood, by its deadline.
-    const at = list.filter((l) => (l.row.due_at ?? "") < (e.due_at ?? "")).length;
+    // It stands where it stood.
+    const at = list.filter((l) => byDeadline(l.row, e) < 0).length;
     items.splice(
       at,
       0,
