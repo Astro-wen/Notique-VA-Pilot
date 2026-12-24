@@ -48,7 +48,7 @@ const UNDO_MS = 8000;
 
 /* The call is held back instead: the row hides at once, a toast offers Undo, and the call goes out when the
    offer ends. What is held is kept outside the screen, so leaving a page and coming back shows the same list. */
-const held = new Map<string, { timer: number; commit: () => void }>();
+const held = new Map<string, { timer: number; commit: () => Promise<void> }>();
 let heldKeys: string[] = [];
 const NONE_HELD: string[] = [];
 const heldListeners = new Set<() => void>();
@@ -65,11 +65,22 @@ function watchHeld(listener: () => void) {
   };
 }
 
+/** Sends what is held under keys that start with `prefix` now, and waits for it. For a step that must not run ahead of them. */
+export function commitHeld(prefix: string): Promise<void> {
+  const entries = Array.from(held.entries()).filter(([key]) => key.startsWith(prefix));
+  return Promise.all(
+    entries.map(([, entry]) => {
+      window.clearTimeout(entry.timer);
+      return entry.commit();
+    }),
+  ).then(() => undefined);
+}
+
 /**
- * `hidden` lists the keys whose rows are hidden for now. `hold(key, message, commit)` hides one, says
- * `message` with Undo beside it, and runs `commit` when Undo is no longer on offer. `commit` should end
- * once the screen has the new list, because the row is shown again when it ends: gone for good by then,
- * or back because the call failed.
+ * `hidden` lists the keys whose rows are hidden. `hold(key, message, commit)` hides one, says `message`
+ * with Undo beside it, and runs `commit` when Undo is no longer on offer. A row whose call went through
+ * stays hidden: it is gone, whichever screen still has it in an older list. A row whose call failed is
+ * shown again, and the failure is said.
  */
 export function useHeld(): { hidden: string[]; hold: (key: string, message: string, commit: () => Promise<unknown>) => void } {
   const toast = useToast();
@@ -84,7 +95,7 @@ export function useHeld(): { hidden: string[]; hold: (key: string, message: stri
     const flush = () => {
       for (const entry of Array.from(held.values())) {
         window.clearTimeout(entry.timer);
-        entry.commit();
+        void entry.commit();
       }
     };
     window.addEventListener("pagehide", flush);
@@ -95,14 +106,18 @@ export function useHeld(): { hidden: string[]; hold: (key: string, message: stri
     (key: string, message: string, commit: () => Promise<unknown>) => {
       if (held.has(key)) return;
       const show = () => setHeldKeys(heldKeys.filter((k) => k !== key));
-      const run = () => {
-        if (!held.delete(key)) return;
-        commit()
-          .catch((err: Error) => toast(err.message, { tone: "error" }))
-          .finally(show);
+      const run = (): Promise<void> => {
+        if (!held.delete(key)) return Promise.resolve();
+        return commit().then(
+          () => undefined,
+          (err: Error) => {
+            toast(err.message, { tone: "error" });
+            show();
+          },
+        );
       };
       // A press on Undo in the toast's last moment still counts.
-      const timer = window.setTimeout(run, UNDO_MS + motionMs("--motion-toast-exit") + 100);
+      const timer = window.setTimeout(() => void run(), UNDO_MS + motionMs("--motion-toast-exit") + 100);
       held.set(key, { timer, commit: run });
       setHeldKeys([...heldKeys, key]);
       toast(message, {

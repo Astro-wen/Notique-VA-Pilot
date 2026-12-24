@@ -161,7 +161,7 @@ function NotReady({ group, rows, nav, reload, onDelete, className }: { group: Gr
                 </Badge>
               ) : (
                 <div className="flex items-center gap-1.5">
-                  <Button size="sm" variant={group === "failed" ? "primary" : "outline"} busy={!!busy[e.id]} onClick={() => act(group === "failed" ? "retryEvent" : "reopenEvent", e.id)}>
+                  <Button size="sm" busy={!!busy[e.id]} onClick={() => act(group === "failed" ? "retryEvent" : "reopenEvent", e.id)}>
                     {group === "failed" ? "Try again" : "Return to queue"}
                   </Button>
                   <IconButton label={`Delete ${e.title}`} disabled={!!busy[e.id]} onClick={() => onDelete(e)}>
@@ -319,7 +319,8 @@ export function Queue({ nav }: { nav: VaNav }) {
     <div className="mx-auto max-w-6xl">
       <div className="flex flex-wrap items-center justify-between gap-3">
         <h1 className="text-xl font-semibold">Queue</h1>
-        <Button data-tour="add-conversation" variant="primary" icon={<Plus className="h-4 w-4" />} onClick={() => setAdd("audio")}>
+        {/* The dark button on this page is the first conversation to verify. */}
+        <Button data-tour="add-conversation" icon={<Plus className="h-4 w-4" />} onClick={() => setAdd("audio")}>
           Add conversation
         </Button>
       </div>

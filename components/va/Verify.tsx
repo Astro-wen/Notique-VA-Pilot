@@ -4,8 +4,9 @@ import { ArrowLeft, Check, CircleHelp, Flag, Pencil, Plus, Quote, RotateCcw, Sea
 import { rpc } from "@/lib/client/api";
 import { SOURCE_LABEL, clock, dateTime, plainDate, remaining, followUpText } from "@/lib/client/format";
 import { SECTIONS, SECTION_TAGS, TASK_SECTIONS, TASK_CATEGORIES, type EventChecks, type EventDetail, type Fact, type Section, type SuggestedTask, type Verdict } from "@/lib/types";
-import { Badge, Button, ErrorNote, Field, IconButton, Input, Kbd, Modal, Select, Spinner, Textarea, composing, cx, isTyping, useBackGuard, useToast } from "../ui";
+import { Badge, Button, ErrorNote, Field, IconButton, Input, Kbd, Modal, Select, Spinner, Textarea, composing, cx, isTyping, useBackGuard } from "../ui";
 import type { VaNav } from "./Console";
+import { commitHeld, useHeld } from "./live";
 import { conversationHandled } from "./Queue";
 import { Coach, TOURS } from "../Coach";
 
@@ -54,7 +55,6 @@ const BULK_UNDO_MS = 8000;
 
 const calm = () => typeof window !== "undefined" && window.matchMedia("(prefers-reduced-motion: reduce)").matches;
 
-
 interface Draft {
   section: Section;
   tag: string;
@@ -86,7 +86,7 @@ const SUBJECT_LABEL: Partial<Record<Section, string>> = { people: "Person", prop
  * Earlier open questions, concerns and next steps for this client. The VA ticks the ones this
  * conversation answers or makes no longer true; Submit retires them and withdraws their suggestions.
  */
-function SettlesPanel({ items, settles, readOnly, onChange }: { items: NonNullable<EventDetail["openItems"]>; settles: string[]; readOnly: boolean; onChange: (next: string[]) => void }) {
+function SettlesPanel({ items, settles, readOnly, problem, onChange }: { items: NonNullable<EventDetail["openItems"]>; settles: string[]; readOnly: boolean; problem?: string; onChange: (next: string[]) => void }) {
   const picked = new Set(settles);
   const [open, setOpen] = useState(settles.length > 0);
   // The AI's picks first, then by section. The order is set once, so nothing moves while the VA ticks.
@@ -107,6 +107,11 @@ function SettlesPanel({ items, settles, readOnly, onChange }: { items: NonNullab
         </span>
         <span className="text-xs text-accent">{open ? "Hide" : "Show"}</span>
       </button>
+      {problem ? (
+        <p role="alert" className="border-t border-line px-4 py-2 text-[13px] text-bad">
+          {problem}
+        </p>
+      ) : null}
       {open ? (
         <ul className="divide-y divide-line border-t border-line">
           {sorted.map((it) => (
@@ -136,7 +141,8 @@ function SettlesPanel({ items, settles, readOnly, onChange }: { items: NonNullab
 }
 
 export function Verify({ nav, eventId }: { nav: VaNav; eventId: string }) {
-  const toast = useToast();
+  // A note the VA removed stays out of sight while Undo is on offer. It is deleted when the offer ends.
+  const { hidden, hold } = useHeld();
   const [detail, setDetail] = useState<EventDetail | null>(null);
   const [error, setError] = useState<string | null>(null);
   const [focusId, setFocusId] = useState<string | null>(null);
@@ -158,6 +164,9 @@ export function Verify({ nav, eventId }: { nav: VaNav; eventId: string }) {
   const [checksHelp, setChecksHelp] = useState(false);
   // The edit form opens on the wording. Section, follow up and request wait behind one button.
   const [more, setMore] = useState(false);
+  const moreByHand = useRef(false);
+  // A note that was just added, to bring into view once it is on the page.
+  const reveal = useRef<string | null>(null);
   // What went wrong, said where the hand was: on a note (by its id), or in the place named here.
   const [problems, setProblems] = useState<Record<string, string>>({});
   const say = useCallback((where: string, message: string | null) => {
@@ -288,8 +297,26 @@ export function Verify({ nav, eventId }: { nav: VaNav; eventId: string }) {
 
   const facts = useMemo(() => {
     const order = SECTIONS.map((s) => s.key);
-    return [...(detail?.facts ?? [])].sort((a, b) => order.indexOf(a.section) - order.indexOf(b.section) || a.position - b.position || a.created_at.localeCompare(b.created_at));
-  }, [detail?.facts]);
+    return (detail?.facts ?? [])
+      .filter((f) => !hidden.includes(`fact:${f.id}`))
+      .sort((a, b) => order.indexOf(a.section) - order.indexOf(b.section) || a.position - b.position || a.created_at.localeCompare(b.created_at));
+  }, [detail?.facts, hidden]);
+
+  useEffect(() => {
+    const el = reveal.current ? document.getElementById(`fact-${reveal.current}`) : null;
+    if (!el) return;
+    reveal.current = null;
+    el.scrollIntoView({ block: "nearest", behavior: calm() ? "auto" : "smooth" });
+  }, [facts]);
+
+  // The rest of the edit form was asked for: the hand moves into it, and Save stays in view.
+  useEffect(() => {
+    if (!more || !moreByHand.current) return;
+    moreByHand.current = false;
+    const form = document.querySelector<HTMLElement>("[data-editing] select")?.closest<HTMLElement>("[data-editing]");
+    form?.querySelector<HTMLElement>("select")?.focus({ preventScroll: true });
+    form?.scrollIntoView({ block: "nearest", behavior: calm() ? "auto" : "smooth" });
+  }, [more]);
   const pending = facts.filter((f) => f.verdict === "pending").length;
   // Undecided notes the AI itself rated high confidence. They can be approved together.
   const confident = facts.filter(isConfident).length;
@@ -441,10 +468,13 @@ export function Verify({ nav, eventId }: { nav: VaNav; eventId: string }) {
     checksRef.current = next;
     setDetail((d) => (d ? { ...d, event: { ...d.event, checks: next } } : d));
     checkQueue.current = checkQueue.current.then(() =>
-      rpc("updateEventMeta", { event_id: eventId, checks: next }).catch((err) => {
-        toast((err as Error).message, { tone: "error" });
-        load();
-      }),
+      rpc("updateEventMeta", { event_id: eventId, checks: next }).then(
+        () => say("checks", null),
+        (err) => {
+          say("checks", (err as Error).message);
+          load();
+        },
+      ),
     );
   }
 
@@ -477,10 +507,12 @@ export function Verify({ nav, eventId }: { nav: VaNav; eventId: string }) {
     if (name.trim()) next[raw] = name.trim();
     else delete next[raw];
     setDetail({ ...detail, event: { ...detail.event, speaker_map: next } });
+    say("speakers", null);
     try {
       await rpc("updateEventMeta", { event_id: eventId, speaker_map: next });
     } catch (err) {
-      toast((err as Error).message, { tone: "error" });
+      say("speakers", (err as Error).message);
+      load();
     }
   }
 
@@ -498,7 +530,7 @@ export function Verify({ nav, eventId }: { nav: VaNav; eventId: string }) {
       setSelected([]);
       setFocusId(fact.id);
       // The new note is shown where it landed.
-      window.setTimeout(() => document.getElementById(`fact-${fact.id}`)?.scrollIntoView({ block: "nearest", behavior: calm() ? "auto" : "smooth" }), 0);
+      reveal.current = fact.id;
     } catch (err) {
       say("adding", (err as Error).message);
     } finally {
@@ -506,15 +538,17 @@ export function Verify({ nav, eventId }: { nav: VaNav; eventId: string }) {
     }
   }
 
-  async function removeFact(fact: Fact) {
-    if (!detail) return;
-    setDetail({ ...detail, facts: detail.facts.filter((f) => f.id !== fact.id) });
-    try {
+  /** Takes a note the VA added off the list at once. Undo is offered, and the note is deleted when the offer ends. */
+  function removeFact(fact: Fact) {
+    if (!detail || readOnly) return;
+    say(fact.id, null);
+    // The hand moves to the note that takes its place.
+    const at = facts.findIndex((f) => f.id === fact.id);
+    setFocusId((facts[at + 1] ?? facts[at - 1])?.id ?? null);
+    hold(`fact:${fact.id}`, "Note removed.", async () => {
       await rpc("deleteFact", { fact_id: fact.id });
-    } catch (err) {
-      toast((err as Error).message, { tone: "error" });
-      load();
-    }
+      setDetail((d) => (d ? { ...d, facts: d.facts.filter((f) => f.id !== fact.id) } : d));
+    });
   }
 
   async function submit() {
@@ -529,6 +563,8 @@ export function Verify({ nav, eventId }: { nav: VaNav; eventId: string }) {
         await rpc("updateEventMeta", { event_id: eventId, add_ms: ms }).catch(() => {});
       }
       await checkQueue.current;
+      // A note that was removed a moment ago must be gone before the rest is submitted.
+      await commitHeld("fact:");
       const res = await rpc<{ suggested_tasks: number; accepted: number }>("submitEvent", { event_id: eventId, checks: checksRef.current ?? undefined });
       // The queue shows this conversation leaving, with what came of it.
       leave(`Submitted. ${plural(res.accepted, "note")} verified${res.suggested_tasks ? `, ${plural(res.suggested_tasks, "request")} suggested to ${first}` : ""}.`);
@@ -608,12 +644,13 @@ export function Verify({ nav, eventId }: { nav: VaNav; eventId: string }) {
 
   async function reopen() {
     setBusy(true);
+    say("reopen", null);
     try {
       await rpc("reopenEvent", { event_id: eventId });
       await load();
       nav.refreshCounts();
     } catch (err) {
-      toast((err as Error).message, { tone: "error" });
+      say("reopen", (err as Error).message);
     } finally {
       setBusy(false);
     }
@@ -628,12 +665,22 @@ export function Verify({ nav, eventId }: { nav: VaNav; eventId: string }) {
 
   /** Submit was pressed. Whatever still stands in the way says so itself. */
   function askSubmit() {
-    if (readOnly || pending > 0) return;
+    if (readOnly) return;
+    // The S key with notes still open: the first of them comes into the hand.
+    const open = facts.find((f) => f.verdict === "pending");
+    if (open) {
+      setFocusId(open.id);
+      document.getElementById(`fact-${open.id}`)?.scrollIntoView({ block: "nearest", behavior: calm() ? "auto" : "smooth" });
+      return;
+    }
     if (editId || summaryDraft !== null || adding) return openEdit();
     if (!checksDone) {
       setNudge(true);
       window.setTimeout(() => setNudge(false), 2200);
-      document.getElementById("verify-checks")?.scrollIntoView({ block: "nearest" });
+      const row = document.getElementById("verify-checks");
+      row?.scrollIntoView({ block: "nearest" });
+      // The hand goes to the first check still open, so the keyboard can tick it.
+      row?.querySelector<HTMLInputElement>("input[type=checkbox]:not(:checked)")?.focus();
       return;
     }
     say("submit", null);
@@ -777,6 +824,11 @@ export function Verify({ nav, eventId }: { nav: VaNav; eventId: string }) {
             ) : (
               <span className="text-ink-3">It can no longer be reopened.</span>
             )}
+            {problems.reopen ? (
+              <span role="alert" className="w-full text-bad">
+                {problems.reopen}
+              </span>
+            ) : null}
           </div>
         ) : event.status === "escalated" ? (
           <div className="mt-3 flex flex-wrap items-center gap-3 rounded-lg bg-warn-soft px-3 py-2 text-[13px] text-warn">
@@ -785,11 +837,16 @@ export function Verify({ nav, eventId }: { nav: VaNav; eventId: string }) {
             <Button size="sm" busy={busy} onClick={reopen}>
               Return to queue
             </Button>
+            {problems.reopen ? (
+              <span role="alert" className="w-full text-bad">
+                {problems.reopen}
+              </span>
+            ) : null}
           </div>
         ) : event.status === "failed" || event.status === "processing" || event.status === "extracting" ? (
           <ErrorNote className="mt-3" message={event.status === "failed" ? event.error ?? "This conversation could not be prepared. Try again from the queue." : "This conversation is still being prepared. It shows in the queue when it is ready."} />
         ) : (
-          <div data-tour="checks" id="verify-checks" className={cx("-mx-2 mt-2 rounded-lg px-2 py-1", nudge && "flash ring-2 ring-warn")}>
+          <div data-tour="checks" id="verify-checks" className={cx("-mx-2 mt-2 rounded-lg px-2 py-1", nudge && !checksDone && "flash ring-2 ring-warn")}>
             <div className="flex flex-wrap items-center gap-x-5 gap-y-1.5 text-[13px]">
               <span className={cx("font-semibold", checksDone ? "text-ok" : "text-ink")}>Confirm before you submit</span>
               {CHECKS.map((c) => (
@@ -801,6 +858,11 @@ export function Verify({ nav, eventId }: { nav: VaNav; eventId: string }) {
               <button className="text-accent hover:underline" aria-expanded={checksHelp} onClick={() => setChecksHelp((o) => !o)}>
                 {checksHelp ? "Hide what they mean" : "What they mean"}
               </button>
+              {problems.checks ? (
+                <span role="alert" className="text-bad">
+                  {problems.checks}
+                </span>
+              ) : null}
             </div>
             {checksHelp ? (
               <dl className="mt-2 grid gap-x-5 gap-y-1.5 text-xs sm:grid-cols-2 xl:grid-cols-4">
@@ -858,6 +920,11 @@ export function Verify({ nav, eventId }: { nav: VaNav; eventId: string }) {
                     </button>
                   ),
                 )}
+                {problems.speakers ? (
+                  <span role="alert" className="text-[13px] text-bad">
+                    {problems.speakers}
+                  </span>
+                ) : null}
               </div>
             ) : null}
             {detail.audioUrl ? <audio ref={audioRef} controls preload="metadata" src={detail.audioUrl} className="h-9 w-full" /> : null}
@@ -1170,7 +1237,15 @@ export function Verify({ nav, eventId }: { nav: VaNav; eventId: string }) {
                               ) : null}
                               <div className="flex flex-wrap items-center gap-2">
                                 {more ? null : (
-                                  <Button size="sm" variant="ghost" className="-ml-2" onClick={() => setMore(true)}>
+                                  <Button
+                                    size="sm"
+                                    variant="ghost"
+                                    className="-ml-2"
+                                    onClick={() => {
+                                      moreByHand.current = true;
+                                      setMore(true);
+                                    }}
+                                  >
                                     {canTask ? "Change section, follow up or request" : "Change section or follow up"}
                                   </Button>
                                 )}
@@ -1226,13 +1301,14 @@ export function Verify({ nav, eventId }: { nav: VaNav; eventId: string }) {
                                   </div>
                                 ) : (
                                   <div className="mt-3 flex flex-wrap gap-2">
+                                    {/* One dark button in the list: the next step on the note in hand. */}
                                     {unsure ? (
-                                      <Button size="sm" variant="primary" icon={<Pencil className="h-3.5 w-3.5" />} onClick={() => startEdit(f)} title="The AI was not sure about this one. Read the quote and fix the wording.">
+                                      <Button size="sm" variant={focused ? "primary" : "outline"} icon={<Pencil className="h-3.5 w-3.5" />} onClick={() => startEdit(f)} title="The AI was not sure about this one. Read the quote and fix the wording.">
                                         Edit and approve {focused ? <Key>E</Key> : null}
                                       </Button>
                                     ) : (
                                       <>
-                                        <Button size="sm" variant="primary" icon={<Check className="h-3.5 w-3.5" />} onClick={() => decide(f, "approved")}>
+                                        <Button size="sm" variant={focused ? "primary" : "outline"} icon={<Check className="h-3.5 w-3.5" />} onClick={() => decide(f, "approved")}>
                                           Approve {focused ? <Key>A</Key> : null}
                                         </Button>
                                         <Button size="sm" icon={<Pencil className="h-3.5 w-3.5" />} onClick={() => startEdit(f)}>
@@ -1264,13 +1340,17 @@ export function Verify({ nav, eventId }: { nav: VaNav; eventId: string }) {
                 items={detail.openItems}
                 settles={event.settles ?? []}
                 readOnly={readOnly}
+                problem={problems.settles}
                 onChange={(next) => {
                   setDetail((d) => (d ? { ...d, event: { ...d.event, settles: next } } : d));
                   settleQueue.current = settleQueue.current.then(() =>
-                    rpc("updateEventMeta", { event_id: eventId, settles: next }).catch((err) => {
-                      toast((err as Error).message, { tone: "error" });
-                      load();
-                    }),
+                    rpc("updateEventMeta", { event_id: eventId, settles: next }).then(
+                      () => say("settles", null),
+                      (err) => {
+                        say("settles", (err as Error).message);
+                        load();
+                      },
+                    ),
                   );
                 }}
               />
@@ -1302,18 +1382,21 @@ export function Verify({ nav, eventId }: { nav: VaNav; eventId: string }) {
                 <Button data-tour="approve-confident" onClick={approveConfident}>
                   Approve {plural(confident, "high confidence note")}
                 </Button>
-              ) : problems.bulk ? (
+              ) : null}
+              {problems.bulk && !bulk ? (
                 <span role="alert" className="text-[13px] text-bad">
                   {problems.bulk}
                 </span>
               ) : null}
-              {/* What still stands between the VA and Submit, next to Submit. */}
-              <div className={cx("flex-1 whitespace-nowrap text-right text-[13px] tabular-nums", pending === 0 && !checksDone ? "font-medium text-warn" : "text-ink-3")}>
-                {pending > 0 ? `${facts.length - pending} of ${facts.length} decided` : !checksDone ? `${plural(checksLeft, "check")} left to confirm` : facts.length ? `All ${facts.length} decided` : ""}
+              {/* What still stands between the VA and Submit, next to Submit. On a narrow column the two move to their own line together. */}
+              <div className="ml-auto flex items-center gap-3">
+                <span className={cx("whitespace-nowrap text-[13px] tabular-nums", pending === 0 && !checksDone ? "font-medium text-warn" : "text-ink-3")}>
+                  {pending > 0 ? `${facts.length - pending} of ${facts.length} decided` : !checksDone ? `${plural(checksLeft, "check")} left to confirm` : facts.length ? `All ${facts.length} decided` : ""}
+                </span>
+                <Button data-tour="submit" variant="primary" disabled={pending > 0} className={!checksDone && pending === 0 ? "opacity-60" : undefined} onClick={askSubmit}>
+                  Submit
+                </Button>
               </div>
-              <Button data-tour="submit" variant="primary" disabled={pending > 0} className={!checksDone && pending === 0 ? "opacity-60" : undefined} onClick={askSubmit}>
-                Submit
-              </Button>
             </div>
           ) : null}
         </section>
