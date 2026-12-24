@@ -37,6 +37,41 @@ interface Props {
   tz?: string | null;
   /** What the empty field says, for the user. */
   placeholder?: string;
+  /** The line that already stands above the request, as the ticket keeps it. The thread does not say it again. */
+  above?: string | null;
+}
+
+/** What is typed and not sent yet: a message, and as the VA also what the user said elsewhere. */
+interface Unsent {
+  send: string;
+  log: string;
+}
+const NOTHING: Unsent = { send: "", log: "" };
+/* Kept on the device for each request, so looking at another one in the middle of a sentence costs nothing. */
+const UNSENT_KEY = "notique.unsent";
+const UNSENT_MS = 14 * 24 * 3600 * 1000;
+function allUnsent(): Record<string, Unsent & { at: number }> {
+  try {
+    const kept = JSON.parse(window.localStorage.getItem(UNSENT_KEY) ?? "{}") as Record<string, Unsent & { at: number }>;
+    return Object.fromEntries(Object.entries(kept).filter(([, x]) => typeof x?.send === "string" && typeof x.log === "string" && Date.now() - x.at < UNSENT_MS));
+  } catch {
+    return {};
+  }
+}
+function readUnsent(key: string): Unsent {
+  const { send, log } = allUnsent()[key] ?? NOTHING;
+  return { send, log };
+}
+function keepUnsent(key: string, words: Unsent) {
+  const all = allUnsent();
+  delete all[key];
+  if (words.send.trim() || words.log.trim()) all[key] = { ...words, at: Date.now() };
+  try {
+    if (Object.keys(all).length) window.localStorage.setItem(UNSENT_KEY, JSON.stringify(all));
+    else window.localStorage.removeItem(UNSENT_KEY);
+  } catch {
+    /* Storage can be full or switched off. Then the words last as long as the page. */
+  }
 }
 
 /** A message on its way: on screen from the moment Send is pressed. */
@@ -99,8 +134,14 @@ function SendingNote() {
   return <>{useDelayedBusy(true) ? "Sending" : "\u00a0"}</>;
 }
 
-/** Conversation between the user and the VA on one task. */
-export function TaskThread({ taskId, messages, viewer, otherName, disabled, canAsk, onSent, tz, placeholder }: Props) {
+/** Conversation between the user and the VA on one task. Another task in the same place is another thread, with its own words in the box. */
+export function TaskThread(props: Props) {
+  const { me } = useSession();
+  const key = `${me?.profile.id ?? ""}:${props.taskId}`;
+  return <Thread key={key} unsentKey={key} {...props} />;
+}
+
+function Thread({ unsentKey, taskId, messages, viewer, otherName, disabled, canAsk, onSent, tz, placeholder, above }: Props & { unsentKey: string }) {
   const { me } = useSession();
   const toast = useToast();
   const rootRef = useRef<HTMLDivElement>(null);
@@ -120,14 +161,20 @@ export function TaskThread({ taskId, messages, viewer, otherName, disabled, canA
   };
   // The user's card shows the time and the delivered work itself. The lines that only repeat them stay out,
   // except a delivery that something was said about since.
-  let shown = flow ? messages.filter((m) => !(m.sender_role === "system" && ETA_LINE.test(m.body))) : messages;
+  const repeat = above ? [...messages].reverse().find((m) => m.sender_role === "system" && m.body.trim() === above) : undefined;
+  let shown = messages.filter((m) => m !== repeat && !(flow && m.sender_role === "system" && ETA_LINE.test(m.body)));
   const end = shown[shown.length - 1];
   if (flow && end?.sender_role === "system" && DELIVERED_LINE.test(end.body)) shown = shown.slice(0, -1);
   // Each mode keeps its own text, so words typed as the VA never get filed as the user's reply, or the reverse.
-  const [bodies, setBodies] = useState<{ send: string; log: string }>({ send: "", log: "" });
-  const [mode, setMode] = useState<"send" | "log">("send");
+  const [bodies, setBodies] = useState<Unsent>(() => readUnsent(unsentKey));
+  // Someone who was only writing down what the user said comes back to those words.
+  const [mode, setMode] = useState<"send" | "log">(() => (viewer === "va" && bodies.log.trim() && !bodies.send.trim() ? "log" : "send"));
   const body = bodies[mode];
-  const setBody = (next: string) => setBodies((b) => ({ ...b, [mode]: next }));
+  const write = (words: Unsent) => {
+    setBodies(words);
+    keepUnsent(unsentKey, words);
+  };
+  const setBody = (next: string) => write({ ...bodies, [mode]: next });
   const [channel, setChannel] = useState("text");
   const [outgoing, setOutgoing] = useState<Outgoing[]>([]);
   const [error, setError] = useState<string | null>(null);
@@ -150,7 +197,10 @@ export function TaskThread({ taskId, messages, viewer, otherName, disabled, canA
 
   /** The card was closed, or is on its way out, so nothing said in it would be read. */
   const closed = () => !rootRef.current || !!rootRef.current.closest("[inert]");
-  function sayNotSent(text: string, call: () => Promise<unknown>) {
+  function sayNotSent(text: string, call: () => Promise<unknown>, box: keyof Unsent) {
+    // The words wait in the box for next time.
+    const kept = readUnsent(unsentKey);
+    if (!kept[box].trim()) keepUnsent(unsentKey, { ...kept, [box]: text });
     const start = text.length > 60 ? `${text.slice(0, 60).trimEnd()}...` : text;
     toast(`Not sent: "${start}"`, {
       tone: "error",
@@ -159,10 +209,12 @@ export function TaskThread({ taskId, messages, viewer, otherName, disabled, canA
         run: () =>
           void call().then(
             () => {
+              const now = readUnsent(unsentKey);
+              if (now[box] === text) keepUnsent(unsentKey, { ...now, [box]: "" });
               toast("Sent.");
               onSent();
             },
-            () => sayNotSent(text, call),
+            () => sayNotSent(text, call, box),
           ),
       },
     });
@@ -188,10 +240,11 @@ export function TaskThread({ taskId, messages, viewer, otherName, disabled, canA
       if (log) setMode("send");
       onSent();
     } catch (err) {
-      if (closed()) return sayNotSent(text, call);
+      if (closed()) return sayNotSent(text, call, sentMode);
       // Nothing typed is lost: the words go back into the field they came from.
       setOutgoing((list) => list.filter((o) => o.key !== key));
-      setBodies((b) => ({ ...b, [sentMode]: b[sentMode].trim() ? `${text}\n${b[sentMode]}` : text }));
+      const now = readUnsent(unsentKey);
+      write({ ...now, [sentMode]: now[sentMode].trim() ? `${text}\n${now[sentMode]}` : text });
       setError(`Not sent. ${(err as Error).message}`);
     }
   }
@@ -279,12 +332,12 @@ export function TaskThread({ taskId, messages, viewer, otherName, disabled, canA
           ) : null}
           {flow ? (
             <div ref={composerRef} className="flex items-end gap-2">
-              <Textarea rows={1} aria-label={placeholder ?? `Message ${otherName}`} className="min-h-9 resize-none !py-1.5 pointer-coarse:min-h-11 pointer-coarse:!py-2" value={body} onChange={(e) => setBody(e.target.value)} placeholder={placeholder ?? `Message ${otherName}`} onKeyDown={onKeyDown} />
+              <Textarea data-kept rows={1} aria-label={placeholder ?? `Message ${otherName}`} className="min-h-9 resize-none !py-1.5 pointer-coarse:min-h-11 pointer-coarse:!py-2" value={body} onChange={(e) => setBody(e.target.value)} placeholder={placeholder ?? `Message ${otherName}`} onKeyDown={onKeyDown} />
               {sendButton}
             </div>
           ) : (
             <>
-              <Textarea rows={2} value={body} onChange={(e) => setBody(e.target.value)} aria-label={wording} placeholder={wording} onKeyDown={onKeyDown} />
+              <Textarea data-kept rows={2} value={body} onChange={(e) => setBody(e.target.value)} aria-label={wording} placeholder={wording} onKeyDown={onKeyDown} />
               <div className="mt-2 flex items-center justify-end gap-2">
                 {mode === "send" && canAsk ? (
                   <Button size="sm" onClick={() => send(true)} disabled={!body.trim()}>

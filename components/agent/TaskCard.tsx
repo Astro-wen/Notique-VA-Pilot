@@ -1,7 +1,7 @@
 "use client";
 import { useEffect, useRef, useState } from "react";
 import { rpc } from "@/lib/client/api";
-import { FEEDBACK_LABEL, MAYBE_DROPPED, correctionForTicket, correctionForUser, dateTime, expected, taskState } from "@/lib/client/format";
+import { FEEDBACK_LABEL, MAYBE_DROPPED, correctionForTicket, correctionForUser, dateTime, expected, requestParts, taskState } from "@/lib/client/format";
 import type { FileRow, Task, TaskDetail } from "@/lib/types";
 import { AddFile, FileItem, TextPreview, isShortText } from "../FileList";
 import { TaskThread, Linked, useGrow } from "../TaskThread";
@@ -331,6 +331,7 @@ export function TaskCard({ taskId, row, vaName, tz, preview, startEditing, onClo
         viewer={preview ? "va" : "agent"}
         otherName={preview ? "User" : vaName}
         tz={tz}
+        above={requestParts(task.description).change}
         placeholder={answerFirst ? `Answer ${vaName}` : undefined}
         disabled={preview ? "Reply from the ticket." : task.status === "cancelled" ? "This request was cancelled." : null}
         onSent={() => {

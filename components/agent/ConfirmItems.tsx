@@ -3,10 +3,9 @@ import { useState } from "react";
 import { ApiError, rpc } from "@/lib/client/api";
 import type { Fact } from "@/lib/types";
 import { FactRow } from "../DealFacts";
-import { AnswerRow, EditInPlace, useAnswered } from "../InPlace";
+import { AnswerRow, useAnswered } from "../InPlace";
 import { Button, Fold } from "../ui";
-
-const MAX = 400;
+import { FixNote, useFixes, type Correction } from "./FixNote";
 
 /**
  * Notes the assistant could not settle from the conversation. The user confirms, fixes or rejects each one, where it stands.
@@ -15,9 +14,8 @@ const MAX = 400;
 export function ConfirmItems({ items, tz, lead, preview, onChanged }: { items: Fact[]; tz: string; lead?: boolean; preview?: boolean; onChanged: () => Promise<unknown> | void }) {
   const answered = useAnswered(items);
   const [busy, setBusy] = useState<string | null>(null);
-  // What is being typed, by item. It lives here, so a refresh of the page behind never wipes it.
   const [fixing, setFixing] = useState<string | null>(null);
-  const [drafts, setDrafts] = useState<Record<string, string>>({});
+  const fixes = useFixes(tz);
   const [errors, setErrors] = useState<Record<string, string>>({});
   const waiting = answered.open.length;
 
@@ -29,16 +27,19 @@ export function ConfirmItems({ items, tz, lead, preview, onChanged }: { items: F
       return next;
     });
 
-  async function answer(fact: Fact, kind: "yes" | "fix" | "no", statement?: string) {
+  async function answer(fact: Fact, kind: "yes" | "fix" | "no", fixed?: Correction) {
     // One answer at a time. The other buttons are not greyed for the moment it takes: that would only flicker.
     if (busy) return;
     setBusy(`${fact.id}:${kind}`);
     fail(fact.id, null);
     answered.hold(fact);
     try {
-      await rpc("answerFact", { fact_id: fact.id, answer: kind, statement });
+      await rpc("answerFact", { fact_id: fact.id, answer: kind, ...fixed });
       await onChanged();
-      if (kind === "fix") setFixing(null);
+      if (kind === "fix") {
+        setFixing(null);
+        fixes.drop(fact.id);
+      }
       answered.settle(fact.id, kind === "no" ? "Removed." : "Added.", async () => {
         await rpc("answerFact", { fact_id: fact.id, answer: "undo" });
         await onChanged();
@@ -54,9 +55,9 @@ export function ConfirmItems({ items, tz, lead, preview, onChanged }: { items: F
   }
 
   function saveFix(fact: Fact) {
-    const value = (drafts[fact.id] ?? fact.statement).trim();
-    if (!value) return fail(fact.id, "Write what is true.");
-    void answer(fact, "fix", value);
+    const missing = fixes.missing(fact);
+    if (missing) return fail(fact.id, missing);
+    void answer(fact, "fix", fixes.result(fact));
   }
 
   return (
@@ -73,21 +74,17 @@ export function ConfirmItems({ items, tz, lead, preview, onChanged }: { items: F
                 <div className="pb-3">
                   {fixing === f.id && !preview ? (
                     <div className="pt-3">
-                      <EditInPlace
+                      <FixNote
+                        fact={f}
+                        fixes={fixes}
                         label="What is true"
-                        value={drafts[f.id] ?? f.statement}
-                        original={f.statement}
-                        max={MAX}
                         busy={busy === `${f.id}:fix`}
                         error={errors[f.id]}
-                        onChange={(text) => {
-                          setDrafts((d) => ({ ...d, [f.id]: text }));
-                          fail(f.id, null);
-                        }}
+                        onTyped={() => fail(f.id, null)}
                         onSave={() => saveFix(f)}
                         onCancel={() => {
                           setFixing(null);
-                          setDrafts((d) => ({ ...d, [f.id]: f.statement }));
+                          fixes.drop(f.id);
                           fail(f.id, null);
                         }}
                       />
