@@ -28,7 +28,7 @@ import { contactHandlers, projectContacts } from "./contacts";
 import { citesUser } from "./mail/clean";
 import { mailHandlers } from "./mail/handlers";
 import { doubtLine, doubtsOn } from "./doubt";
-import { afterLine, changeLine, corrected as correctedNote, correctionIn, correctionLine, dayNamed, lineAfterCorrection, lineAfterMove, longDay, moveDay, sameWork, withCorrection, withoutCorrection, type Changed } from "./work";
+import { afterLine, changeLine, corrected as correctedNote, correctionIn, correctionLine, cutTitle, cutWords, daySet, isDaySet, lineWithoutDay, sameWork, withCorrection, withoutCorrection, type Changed } from "./work";
 import { byVerify, datedWork, dayOf, dueCounts, earlyWork, isRequest, localDay, promisedDay, worklistHandlers, type TicketNote } from "./worklist";
 import { pendingSenderCount, syncAllMailboxes } from "./mail/sync";
 import type {
@@ -321,8 +321,6 @@ function pauseTimerPatch(task: Task): Record<string, unknown> {
 interface Correction extends Changed {
   /** The note as it stood before the User first corrected it. */
   was?: { statement: string; follow_up_date?: string | null };
-  /** The note's day when they corrected it, whether they changed it or not. Absent when the record does not say. */
-  day?: string | null;
   by: string;
   at: string;
 }
@@ -348,7 +346,7 @@ async function userCorrections(factIds: string[]): Promise<Map<string, Correctio
       // The first of the corrections that stand on each other is the one with nothing standing before it.
       const first = rows.find((x, n) => n >= at && x.object_id === r.object_id && fixes(x) && !x.detail?.standing)?.detail;
       const was = typeof first?.before_statement === "string" ? { statement: first.before_statement as string, ...("before_follow_up_date" in first ? { follow_up_date: first.before_follow_up_date as string | null } : {}) } : undefined;
-      found.set(r.object_id, { ...kept(d), ...("due" in d ? { day: d.due } : "before_follow_up_date" in d ? { day: d.before_follow_up_date } : {}), ...(was ? { was } : {}), by: r.actor_id, at: r.at });
+      found.set(r.object_id, { ...kept(d), ...(was ? { was } : {}), by: r.actor_id, at: r.at });
     }
   }
   return found;
@@ -363,6 +361,19 @@ async function withCorrectedFrom<T extends Fact>(facts: T[]): Promise<T[]> {
   });
 }
 
+/**
+ * The day a note goes back to when a VA takes a decision back. Undefined means that it keeps the one it has.
+ * A day the VA saved by itself, with "Set the day", is no part of the decision and stays. Otherwise it is the day the
+ * User set, when they set one, and else the day the note had before the decision changed it.
+ */
+async function dayBefore(factId: string, corrected: Correction | null): Promise<string | null | undefined> {
+  const rows = (q(await db().from("audit_log").select("detail,at").eq("action", "fact.day").eq("object_id", factId).order("at", { ascending: false }).limit(200)) as { detail: { day: string | null; before: string | null; only?: boolean }; at: string }[]).filter((r) => r.detail && (!corrected || Date.parse(r.at) >= Date.parse(corrected.at)));
+  const alone = rows.find((r) => r.detail.only);
+  if (alone) return alone.detail.day;
+  if (corrected && "due" in corrected) return corrected.due ?? null;
+  return rows.at(-1)?.detail.before;
+}
+
 type TicketText = { title: string; description: string };
 /** What a correction does to one ticket, kept in the audit log so Undo can put back exactly what was there. */
 interface Carried {
@@ -372,43 +383,30 @@ interface Carried {
   after: TicketText;
 }
 
-/** A move of a note's day: every day the note had, and the one it has now. */
-interface MovedDay {
-  from: string[];
-  to: string;
-}
-type Dated = { statement: string; follow_up_date: string | null; ai_statement?: string | null };
-
 /**
- * The day a change moves: from what the note said before to what it says now. Null when it names no two different days.
- * The day of the note's first wording counts as well. A change in between may have left it standing on the ticket.
+ * What a change of a note does to every open ticket and suggestion made from it. Only the first line of the text
+ * changes, never the words under it or the title: they stay as they were written. The newest line replaces the one before.
  */
-function movedDay(before: Dated, now: { statement: string; follow_up_date: string | null }, said: string): MovedDay | null {
-  const to = now.follow_up_date === before.follow_up_date && !before.follow_up_date ? dayNamed(now.statement, said) : now.follow_up_date;
-  const had = [before.follow_up_date ?? dayNamed(before.statement, said), before.ai_statement ? dayNamed(before.ai_statement, said) : null];
-  const from = Array.from(new Set(had.filter((day): day is string => !!day && day !== to)));
-  return to && from.length ? { from, to } : null;
-}
-
-/** The task a note asks for, with its deadline on the new day. */
-function movedTask(task: SuggestedTask | null, day: MovedDay | null): SuggestedTask | null {
-  return task && day ? { ...task, title: moveDay(task.title, day.from, day.to).slice(0, 140), description: moveDay(task.description, day.from, day.to).slice(0, 600) } : task;
+async function planCorrection(factId: string, line: (now: string | null) => string | null): Promise<Carried[]> {
+  const open = q(await db().from("tasks").select("id,status,title,description").eq("origin_fact_id", factId).in("status", ["received", "in_progress", "waiting", "suggested"])) as (TicketText & { id: string; status: string })[];
+  return open.flatMap(({ id, status, title, description }) => {
+    const after = { title, description: withCorrection(description, line(correctionIn(description))) };
+    return after.description === description ? [] : [{ id, status, before: { title, description }, after }];
+  });
 }
 
 /**
- * What a change of a note does to every open ticket and suggestion made from it: a correction by the User becomes the
- * first line of the text, and a deadline the ticket names moves with the day. Without a line the correction is taken away.
- * line can also be worked out from the first line the ticket has now.
- * earlier is what the correction being undone had done: a ticket nobody has touched since gets its old text back.
+ * What taking a correction back does to those tickets. One that nobody has touched since gets back what it said before,
+ * any other only its first line. A day the assistant set after the correction stands, and so does the line that says it.
  */
-async function planCorrection(factId: string, line: string | null | ((now: string | null) => string | null), day: MovedDay | null, earlier: Carried[] = []): Promise<Carried[]> {
+async function planUndo(factId: string, standing: string | null, earlier: Carried[] = []): Promise<Carried[]> {
   const open = q(await db().from("tasks").select("id,status,title,description").eq("origin_fact_id", factId).in("status", ["received", "in_progress", "waiting", "suggested"])) as (TicketText & { id: string; status: string })[];
   return open.flatMap(({ id, status, title, description }) => {
     const was = earlier.find((c) => c.id === id);
-    const move = (text: string) => (day ? moveDay(text, day.from, day.to) : text);
-    // Taking a correction back leaves the line the ticket had before it.
-    const top = typeof line === "function" ? line(correctionIn(description)) : line ?? (was ? correctionIn(was.before.description) : null);
-    const after = was && was.after.title === title && was.after.description === description ? was.before : { title: move(title).slice(0, 140), description: withCorrection(move(withoutCorrection(description)), top) };
+    const line = correctionIn(description);
+    const untouched = was && was.after.title === title && was.after.description === description;
+    const top = isDaySet(line) ? line : (was ? correctionIn(was.before.description) : null) ?? standing;
+    const after = untouched ? was.before : { title, description: withCorrection(description, top) };
     return after.title === title && after.description === description ? [] : [{ id, status, before: { title, description }, after }];
   });
 }
@@ -616,7 +614,7 @@ async function followPromises(event: { id: string; title: string; project_id: st
   const works = notes.filter((f) => (f.section === "next_steps" ? isWork(f.tag) : ["questions", "risks"].includes(f.section)));
   const ids = Array.from(new Set([...works.map((f) => f.supersedes_id), ...settles].filter(Boolean))) as string[];
   if (works.length === 0 || ids.length === 0) return [];
-  const before = q(await db().from("facts").select("id,section,tag,statement,ai_statement,suggested_task,supersedes_id,follow_up_date").eq("project_id", event.project_id).in("id", ids)) as (NoteOfWork & { ai_statement: string | null })[];
+  const before = q(await db().from("facts").select("id,section,tag,statement,suggested_task,supersedes_id,follow_up_date").eq("project_id", event.project_id).in("id", ids)) as NoteOfWork[];
   const tickets = q(await db().from("tasks").select("id,status,title,description,category,est_minutes,origin_fact_id").in("origin_fact_id", ids).in("status", OPEN_WORK)) as Task[];
   // Once a conversation is submitted its notes are locked, and only the ticket can still change.
   const locked = event.status === "submitted";
@@ -631,19 +629,17 @@ async function followPromises(event: { id: string; title: string; project_id: st
     if (!note) continue;
     // A new promise that names no day keeps the day of the old one, as long as it is still ahead.
     const kept = !note.follow_up_date && !locked && old.follow_up_date && old.follow_up_date >= said ? old.follow_up_date : null;
-    const day = movedDay(old, { statement: note.statement, follow_up_date: note.follow_up_date ?? kept }, said);
     const line = afterLine(event.title, note.statement, note.follow_up_date !== old.follow_up_date ? note.follow_up_date : null);
-    const move = (text: string) => (day ? moveDay(text, day.from, day.to) : text);
     for (const t of mine) {
-      const after = { title: move(t.title).slice(0, 140), description: withCorrection(move(withoutCorrection(t.description)), line) };
-      const taken = wrote(await db().from("tasks").update({ origin_fact_id: note.id, ...after }).eq("id", t.id).eq("origin_fact_id", old.id).select("id")) as { id: string }[];
+      const after = { title: t.title, description: withCorrection(t.description, line) };
+      const taken = wrote(await db().from("tasks").update({ origin_fact_id: note.id, description: after.description }).eq("id", t.id).eq("origin_fact_id", old.id).select("id")) as { id: string }[];
       if (taken.length === 0) continue;
       await systemMessage(t.id, line);
       await audit(null, "task.follow", "task", t.id, { event_id: event.id, from: old.id, to: note.id, before: { title: t.title, description: t.description }, after });
     }
     if (!locked) {
       // Without a task the submit would take the ticket for one the VA called off.
-      const task = note.suggested_task ?? movedTask(old.suggested_task ?? { title: mine[0].title, description: withoutCorrection(mine[0].description), category: mine[0].category, est_minutes: mine[0].est_minutes }, day);
+      const task = note.suggested_task ?? old.suggested_task ?? { title: mine[0].title, description: withoutCorrection(mine[0].description), category: mine[0].category, est_minutes: mine[0].est_minutes };
       const patch = { ...(kept ? { follow_up_date: kept } : {}), ...(note.suggested_task ? {} : { suggested_task: task }), ...(note.supersedes_id ? {} : { supersedes_id: old.id }) };
       if (Object.keys(patch).length) wrote(await db().from("facts").update(patch).eq("id", note.id).select("id"));
     }
@@ -661,12 +657,10 @@ async function letGo(factIds: string[], said: string): Promise<void> {
   for (const t of tickets) {
     const d = rows.find((r) => r.object_id === t.id && r.detail?.to === t.origin_fact_id)?.detail;
     if (!d) continue;
-    const [old] = q(await db().from("facts").select("id,follow_up_date").eq("id", d.from)) as { id: string; follow_up_date: string | null }[];
+    const [old] = q(await db().from("facts").select("id").eq("id", d.from)) as { id: string }[];
     if (!old) continue;
-    const [now] = q(await db().from("facts").select("id,follow_up_date").eq("id", d.to)) as { id: string; follow_up_date: string | null }[];
-    const move = (text: string) => (now?.follow_up_date && old.follow_up_date ? moveDay(text, now.follow_up_date, old.follow_up_date) : text);
     const same = t.title === d.after.title && t.description === d.after.description;
-    const text = same ? d.before : { title: move(t.title).slice(0, 140), description: withCorrection(move(withoutCorrection(t.description)), correctionIn(d.before.description)) };
+    const text = same ? d.before : { title: t.title, description: withCorrection(t.description, correctionIn(d.before.description)) };
     wrote(await db().from("tasks").update({ origin_fact_id: old.id, ...text }).eq("id", t.id).eq("origin_fact_id", t.origin_fact_id).select("id"));
     await systemMessage(t.id, said);
   }
@@ -674,6 +668,19 @@ async function letGo(factIds: string[], said: string): Promise<void> {
 
 /** What the thread of a ticket says when a later conversation turns out not to change it. */
 const standsAsItWas = (p: Profile, title: string) => `${p.name.split(" ")[0]} checked "${title}". This stands as it was.`;
+
+/** Keeps what the product wrote into a ticket, so a later submit can tell whether a person has edited it since. */
+const wroteTicket = (t: { id: string; title: string; description: string }) => audit(null, "task.open", "task", t.id, { title: t.title, description: withoutCorrection(t.description) });
+
+/** The tickets nobody has edited: title and text are still what the product wrote. One without a record counts as edited. */
+async function untouched(tickets: { id: string; title: string; description: string }[]): Promise<Set<string>> {
+  if (tickets.length === 0) return new Set();
+  const rows = q(await db().from("audit_log").select("object_id,detail,at").eq("action", "task.open").in("object_id", tickets.map((t) => t.id)).order("at", { ascending: false }).limit(1000)) as { object_id: string; detail: TicketText | null }[];
+  return new Set(tickets.filter((t) => {
+    const d = rows.find((r) => r.object_id === t.id)?.detail;
+    return !!d && d.title === t.title && d.description === withoutCorrection(t.description);
+  }).map((t) => t.id));
+}
 
 /** How many tickets one conversation may open on its own. Anything beyond that waits for one tap from the user. */
 const AUTO_TICKET_LIMIT = 6;
@@ -721,6 +728,7 @@ async function openActionItems(event: any, facts: ActionSource[], userName: stri
       logDetail("ticket not opened", ins.error);
       continue;
     }
+    await wroteTicket(ins.data as Task);
     if (auto.has(f)) {
       opened += 1;
       underway.push({ title: t.title, category: t.category || "Research", description: t.description });
@@ -1041,7 +1049,7 @@ async function runWatch(watch: Watch, actor: Profile | null): Promise<Watch> {
       const task = wrote(
         await db()
           .from("tasks")
-          .insert({ project_id: project.id, agent_id: project.agent_id, title: `Follow up: ${watch.condition}`.slice(0, 140), description, category: "Follow-up draft", status: "received", requested_via: "watch", assigned_at: now, created_by: actor?.id ?? null })
+          .insert({ project_id: project.id, agent_id: project.agent_id, title: cutTitle(`Follow up: ${watch.condition}`), description, category: "Follow-up draft", status: "received", requested_via: "watch", assigned_at: now, created_by: actor?.id ?? null })
           .select("*")
           .single(),
       ) as Task;
@@ -2261,30 +2269,27 @@ export const handlers: Record<string, Handler> = {
       patch.verified_by = p.id;
       patch.verified_at = new Date().toISOString();
     }
-    // The day the User set comes back with their wording when the VA takes a decision back. An approval keeps the day the note has.
-    if (verdict === "pending" && corrected && "day" in corrected) patch.follow_up_date = corrected.day ?? null;
-    if ("follow_up_date" in args) patch.follow_up_date = typeof args.follow_up_date === "string" && /^\d{4}-\d{2}-\d{2}$/.test(args.follow_up_date) ? args.follow_up_date : null;
+    // An approval keeps the day the note has.
+    if (!dayOnly && verdict === "pending") {
+      const day = await dayBefore(fact.id, corrected);
+      if (day !== undefined) patch.follow_up_date = day;
+    }
+    if ("follow_up_date" in args) patch.follow_up_date = typeof args.follow_up_date === "string" && dayOf(args.follow_up_date) !== null ? args.follow_up_date : null;
     if ("follow_up_condition" in args) patch.follow_up_condition = optStr(args.follow_up_condition, 160);
     if ("suggested_task" in args) {
       const st = args.suggested_task;
       patch.suggested_task =
         st && typeof st === "object" && typeof st.title === "string" && st.title.trim()
           ? {
-              title: st.title.trim().slice(0, 140),
-              description: String(st.description ?? "").trim().slice(0, 600),
+              title: cutTitle(st.title),
+              description: cutWords(String(st.description ?? ""), 600),
               category: String(st.category ?? "Research").slice(0, 40),
               est_minutes: Number.isFinite(Number(st.est_minutes)) && Number(st.est_minutes) > 0 ? Math.round(Number(st.est_minutes)) : null,
             }
           : null;
     }
-    // A new day moves on the work asked for with it, unless the VA wrote that text anew.
     const today = "follow_up_date" in patch ? (patch.follow_up_date as string | null) : (fact.follow_up_date ?? null);
-    const had = fact.suggested_task as SuggestedTask | null;
-    const wants = ("suggested_task" in patch ? patch.suggested_task : had) as SuggestedTask | null;
-    const retyped = "suggested_task" in patch && (wants?.title !== had?.title || (wants?.description ?? "") !== (had?.description ?? ""));
-    const agent = today !== (fact.follow_up_date ?? null) ? (q(await db().from("profiles").select("name,timezone").eq("id", event.agent_id).single()) as { name: string; timezone: string }) : null;
-    const moved = agent && !retyped ? movedDay(fact, { statement: (patch.statement as string | undefined) ?? fact.statement, follow_up_date: today }, userDay(event.occurred_at, agent.timezone)) : null;
-    if (moved && wants) patch.suggested_task = movedTask(wants, moved);
+    const dayMoved = today !== (fact.follow_up_date ?? null);
     // The screen says which decision it saw. If another window changed it since, refuse instead of overwriting.
     const expected = typeof args.from === "string" ? args.from : null;
     if (expected && fact.verdict !== expected) throw new RpcError(NOTE_CHANGED, 409);
@@ -2300,13 +2305,15 @@ export const handlers: Record<string, Handler> = {
     const rows = wrote(await write.select("*")) as any[];
     if (rows.length === 0) throw new RpcError(NOTE_CHANGED, 409);
     const row = rows[0];
-    if (agent && today) {
-      const standing = (await userCorrections([fact.id])).get(fact.id);
-      const users = standing && standing.statement === row.statement && standing.day === today ? changeLine(agent.name, standing) : null;
-      const plan = await planCorrection(fact.id, (line) => (users ? lineAfterCorrection(line, users, { statement: row.statement, due: today }) : lineAfterMove(line, { statement: row.statement, due: today })), moved);
-      for (const t of plan) wrote(await db().from("tasks").update(t.after).eq("id", t.id).select("id"));
-      const open = q(await db().from("tasks").select("id").eq("origin_fact_id", fact.id).in("status", ["received", "in_progress", "waiting"])) as { id: string }[];
-      for (const t of open) await systemMessage(t.id, `${p.name.split(" ")[0]} set the day to ${longDay(today)}.`);
+    if (dayMoved || (dayOnly && "follow_up_date" in args)) await audit(p, "fact.day", "fact", fact.id, { day: today, before: fact.follow_up_date ?? null, only: dayOnly });
+    if (dayMoved) {
+      const standing = today ? (await userCorrections([fact.id])).get(fact.id) : undefined;
+      const said = today ? daySet(p.name, today) : `${p.name.split(" ")[0]} removed the day.`;
+      // Back on the day the User set, with their words: then the line is theirs again.
+      const users = standing && "due" in standing && standing.due === today && standing.statement === row.statement ? changeLine((await nameMap([event.agent_id]))[event.agent_id], standing) : null;
+      for (const t of await planCorrection(fact.id, (line) => (today ? users ?? said : lineWithoutDay(line)))) wrote(await db().from("tasks").update({ description: t.after.description }).eq("id", t.id).select("id"));
+      const open = q(await db().from("tasks").select("id").eq("origin_fact_id", fact.id).in("status", OPEN_WORK)) as { id: string }[];
+      for (const t of open) await systemMessage(t.id, said);
     }
     return withDecider(row, await nameMap([row.verified_by]), event.agent_id);
   },
@@ -2438,7 +2445,11 @@ export const handlers: Record<string, Handler> = {
         const existing = q(await db().from("tasks").select("id,origin_fact_id,status,requested_via,eta,title,description").in("origin_fact_id", withTask.map((f) => f.id))) as any[];
         const have = new Set(existing.map((e) => e.origin_fact_id));
         // The VA's wording wins over the AI's while nobody has started on the work.
-        for (const t of existing.filter((e) => e.status === "suggested" || (e.status === "received" && e.requested_via === "auto" && !e.eta))) {
+        const open = existing.filter((e) => e.status === "suggested" || (e.status === "received" && e.requested_via === "auto" && !e.eta));
+        const asWritten = await untouched(open);
+        for (const t of open) {
+          // A person wrote what it says now, and that is worth more than the note.
+          if (!asWritten.has(t.id)) continue;
           const f = withTask.find((x) => x.id === t.origin_fact_id);
           if (!f) continue;
           // The User's correction stays on top, whatever the text under it becomes.
@@ -2447,7 +2458,9 @@ export const handlers: Record<string, Handler> = {
           const line = was?.startsWith('After "') ? afterLine(event.title, f.statement, f.follow_up_date) : was;
           const text = f.suggested_task.description || (line ? "" : f.statement);
           if (f.suggested_task.title !== t.title || text !== withCorrection(t.description, null) || line !== was) {
-            await db().from("tasks").update({ title: f.suggested_task.title, description: withCorrection(text, line), category: f.suggested_task.category || "Research" }).eq("id", t.id).eq("status", t.status);
+            const now = { title: f.suggested_task.title, description: withCorrection(text, line) };
+            const done = wrote(await db().from("tasks").update({ ...now, category: f.suggested_task.category || "Research" }).eq("id", t.id).eq("status", t.status).eq("title", t.title).select("id")) as { id: string }[];
+            if (done.length) await wroteTicket({ id: t.id, ...now });
           }
         }
         // A promise that was made anew in a later conversation has its ticket there.
@@ -2593,7 +2606,7 @@ export const handlers: Record<string, Handler> = {
       if (Array.isArray(d.resolved) && d.resolved.length) await db().from("facts").update({ resolved_at: null }).in("id", d.resolved);
       const standing = d.standing ?? null;
       const line = standing ? changeLine(p.name, standing) : null;
-      if (d.answer === "fix") await carryCorrection(await planCorrection(fact.id, line, null, d.tickets), line ?? `${p.name.split(" ")[0]} took the correction back.`);
+      if (d.answer === "fix") await carryCorrection(await planUndo(fact.id, line, d.tickets), line ?? `${p.name.split(" ")[0]} took the correction back.`);
       await audit(p, "fact.answer_undo", "fact", fact.id, { standing });
       return { ok: true };
     }
@@ -2613,9 +2626,7 @@ export const handlers: Record<string, Handler> = {
     const dismissed: string[] = [];
     const created: string[] = [];
     const line = verdict === "edited" ? correctionLine(p.name, statement) : null;
-    const said = userDay(event.occurred_at, p.timezone);
-    const day = line ? movedDay({ statement: fact.statement, follow_up_date: null }, { statement, follow_up_date: null }, said) : null;
-    const tickets = line ? await planCorrection(fact.id, line, day) : [];
+    const tickets = line ? await planCorrection(fact.id, () => line) : [];
     if (verdict !== "declined") {
       if (line) await carryCorrection(tickets, line);
       if (fact.supersedes_id) {
@@ -2629,7 +2640,7 @@ export const handlers: Record<string, Handler> = {
       if (fact.suggested_task && TASK_SECTIONS.includes(fact.section)) {
         const have = q(await db().from("tasks").select("id").eq("origin_fact_id", fact.id).limit(1)) as any[];
         if (have.length === 0) {
-          const task = movedTask(fact.suggested_task, day) as SuggestedTask;
+          const task = fact.suggested_task as SuggestedTask;
           const ins = await db()
             .from("tasks")
             .insert({
@@ -2669,8 +2680,8 @@ export const handlers: Record<string, Handler> = {
   /**
    * The user corrects a note from a conversation the assistant has not checked yet, mainly a number or a date.
    * The new wording counts as decided by the user. The assistant sees it while checking and can still change it.
-   * follow_up_date (a day, or null for none) can be corrected with it or on its own. The sentence and the day always
-   * agree afterwards, see corrected() in work.ts, and so do the tickets opened from the note.
+   * follow_up_date (a day, or null for none) can be corrected with it or on its own. Both are stored as they were sent:
+   * nothing is read out of the sentence. The tickets opened from the note say it in their first line.
    * requests: how many tickets the assistant already has that now carry the correction.
    */
   async correctFact(ctx, args) {
@@ -2702,8 +2713,7 @@ export const handlers: Record<string, Handler> = {
       if (back.length === 0) throw new RpcError(NOTE_CHANGED, 409);
       const standing = d.standing ?? null;
       const line = standing ? changeLine(p.name, standing) : null;
-      const day = movedDay(fact, { statement: d.before_statement, follow_up_date: restored }, userDay(event.occurred_at, p.timezone));
-      const requests = await carryCorrection(await planCorrection(fact.id, line && ((was) => lineAfterCorrection(was, line, { statement: d.before_statement, due: restored })), day, d.tickets), line ?? `${p.name.split(" ")[0]} took the correction back.`);
+      const requests = await carryCorrection(await planUndo(fact.id, line, d.tickets), line ?? `${p.name.split(" ")[0]} took the correction back.`);
       await audit(p, "fact.correct_undo", "fact", fact.id, { standing });
       return { ok: true, requests };
     }
@@ -2712,14 +2722,12 @@ export const handlers: Record<string, Handler> = {
     if (sent && (typeof sent !== "string" || !/^\d{4}-\d{2}-\d{2}$/.test(sent) || dayOf(sent) === null)) throw new RpcError("Choose a date.");
     const earlier = (await userCorrections([fact.id])).get(fact.id);
     const standing = earlier && earlier.statement === fact.statement ? kept(earlier) : null;
-    const said = userDay(event.occurred_at, p.timezone);
     // The day can be corrected on its own.
-    const now = correctedNote(fact, { statement: sent !== undefined && args.statement === undefined ? fact.statement : str(args.statement, "The wording", 400), due: sent }, said, standing);
+    const now = correctedNote(fact, { statement: sent !== undefined && args.statement === undefined ? fact.statement : str(args.statement, "The wording", 400), due: sent }, standing);
     if (!now) return { ok: true, changed: false, requests: 0 };
-    const day = movedDay(fact, now, said);
     const saved = await db()
       .from("facts")
-      .update({ statement: now.statement, follow_up_date: now.follow_up_date, ...(day && fact.suggested_task ? { suggested_task: movedTask(fact.suggested_task, day) } : {}), verdict: "edited", verified_by: p.id, verified_at: new Date().toISOString() })
+      .update({ statement: now.statement, follow_up_date: now.follow_up_date, verdict: "edited", verified_by: p.id, verified_at: new Date().toISOString() })
       .eq("id", fact.id)
       .eq("statement", fact.statement)
       .eq("verdict", fact.verdict)
@@ -2728,12 +2736,11 @@ export const handlers: Record<string, Handler> = {
     if (saved.error?.message.includes("EVENT_LOCKED")) throw new RpcError(NOTE_CHANGED, 409);
     if ((wrote(saved) as any[]).length === 0) throw new RpcError(NOTE_CHANGED, 409);
     const line = changeLine(p.name, now);
-    const tickets = await planCorrection(fact.id, (was) => lineAfterCorrection(was, line, { statement: now.statement, due: now.follow_up_date }), day);
+    const tickets = await planCorrection(fact.id, () => line);
     await audit(p, "fact.correct", "fact", fact.id, {
       ...kept(now),
       standing,
       tickets,
-      ...(day && fact.suggested_task ? { before_suggested_task: fact.suggested_task } : {}),
       before_statement: fact.statement,
       before_follow_up_date: fact.follow_up_date ?? null,
       before_verdict: fact.verdict,
