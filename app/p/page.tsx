@@ -8,9 +8,9 @@ import { PROFILE_GROUPS, SECTION_TAGS, type Fact, type Section, type ShareView }
 import { tagLabel } from "@/components/DealFacts";
 import { Badge, Button, Empty, Logo, Spinner, useLoad } from "@/components/ui";
 
-/** A date written out, the way a letter would. */
-function longDate(iso: string): string {
-  return new Intl.DateTimeFormat("en-US", { month: "long", day: "numeric", year: "numeric" }).format(new Date(iso));
+/** A date written out, the way a letter would, on the calendar of the person who shared the page. */
+function longDate(iso: string, tz: string): string {
+  return new Intl.DateTimeFormat("en-US", { timeZone: tz, month: "long", day: "numeric", year: "numeric" }).format(new Date(iso));
 }
 
 /** Reading order inside a section: must haves before nice to haves, and what a home is before what was thought of it. */
@@ -76,6 +76,7 @@ function Shared() {
   useEffect(() => {
     if (name) document.title = name;
   }, [name]);
+  const tz = view?.timezone || "America/Los_Angeles";
   const agent = view?.agentName.split(" ")[0] ?? "";
 
   return (
@@ -108,7 +109,7 @@ function Shared() {
                 {view.lastVerified ? (
                   <p className="flex items-center gap-1.5 text-ok">
                     <BadgeCheck className="h-4 w-4 shrink-0" aria-hidden />
-                    Verified by {view.lastVerified.by.split(" ")[0]} on {longDate(view.lastVerified.at)}
+                    Verified by {view.lastVerified.by.split(" ")[0]} on {longDate(view.lastVerified.at, tz)}
                   </p>
                 ) : null}
                 <p className="text-ink-3">Prepared for {view.agentName}</p>
@@ -156,14 +157,14 @@ function Shared() {
                     {view.events.map((e) => (
                       <li key={e.id} className="flex flex-wrap items-baseline justify-between gap-x-4 py-2.5">
                         <span className="text-sm [overflow-wrap:anywhere]">{e.title}</span>
-                        <span className="text-[13px] tabular-nums text-ink-3">{dateOnly(e.occurred_at)}</span>
+                        <span className="text-[13px] tabular-nums text-ink-3">{dateOnly(e.occurred_at, tz)}</span>
                       </li>
                     ))}
                   </ul>
                 </section>
               ) : null}
             </article>
-            <p className="px-5 py-6 text-center text-xs tabular-nums text-ink-3">This page is available until {longDate(view.expires_at)}.</p>
+            <p className="px-5 py-6 text-center text-xs tabular-nums text-ink-3">This page is available until {longDate(view.expires_at, tz)}.</p>
           </>
         ) : null}
       </main>
