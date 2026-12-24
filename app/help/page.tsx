@@ -1,8 +1,7 @@
 "use client";
 import { useId, useState } from "react";
-import { useRouter } from "next/navigation";
 import { ArrowLeft, ChevronDown } from "lucide-react";
-import { Authed, homeFor, useSession } from "@/components/Session";
+import { Authed, useLeave, useSession } from "@/components/Session";
 import { Button, Card, cx, Fold, Logo } from "@/components/ui";
 
 type QA = [question: string, answer: string];
@@ -105,7 +104,7 @@ function Question({ q, a }: { q: string; a: string }) {
 }
 
 function Help() {
-  const router = useRouter();
+  const leave = useLeave();
   const { me } = useSession();
   const role = me?.profile.role ?? "agent";
   const assistant = me?.assistant?.trim().split(/\s+/)[0] || null;
@@ -114,8 +113,8 @@ function Help() {
     <div className="min-h-screen">
       <header className="flex h-14 items-center gap-3 border-b border-line bg-white px-4">
         <Logo />
-        <Button size="sm" className="ml-auto" icon={<ArrowLeft className="h-3.5 w-3.5" />} onClick={() => router.push(homeFor(role))}>
-          Back to work
+        <Button size="sm" className="ml-auto" icon={<ArrowLeft className="h-3.5 w-3.5" />} onClick={leave}>
+          Back
         </Button>
       </header>
       <main className="mx-auto max-w-2xl px-4 py-6 pb-16">

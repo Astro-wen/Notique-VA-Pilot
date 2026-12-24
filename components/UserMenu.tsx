@@ -1,6 +1,7 @@
 "use client";
 import { useEffect, useRef, useState } from "react";
 import Link from "next/link";
+import { usePathname } from "next/navigation";
 import { CircleHelp, GraduationCap, LogOut, Settings2, Workflow } from "lucide-react";
 import { useSession } from "./Session";
 import { replayTours } from "./Coach";
@@ -15,6 +16,7 @@ export function UserMenu() {
   const button = useRef<HTMLButtonElement>(null);
   const list = useRef<HTMLDivElement>(null);
   const profile = me?.profile;
+  const pathname = usePathname();
 
   useEffect(() => {
     if (!open) return;
@@ -82,7 +84,7 @@ export function UserMenu() {
             >
               <GraduationCap className={icon} aria-hidden /> Replay tour
             </button>
-            {profile.role === "admin" ? (
+            {profile.role === "admin" && pathname !== "/admin" ? (
               <Link role="menuitem" className={item} href="/admin" onClick={() => setOpen(false)}>
                 <Settings2 className={icon} aria-hidden /> Admin
               </Link>

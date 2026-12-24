@@ -1,7 +1,7 @@
 "use client";
 import { createContext, useCallback, useContext, useEffect, useRef, useState } from "react";
 import { useRouter } from "next/navigation";
-import { rpc, supabase, ApiError } from "@/lib/client/api";
+import { rpc, supabase, ApiError, SESSION_REFUSED } from "@/lib/client/api";
 import type { MeResult, Role } from "@/lib/types";
 import { Button, Logo, Spinner, useDelayedBusy } from "./ui";
 
@@ -39,8 +39,10 @@ export function SessionProvider({ children }: { children: React.ReactNode }) {
   const hasMe = useRef(false);
   // True from the moment the person presses Sign out, so the sign-out that follows is not read as a session running out.
   const leaving = useRef(false);
+  // True while the session is being looked at, so one look does not start another.
+  const checking = useRef(false);
 
-  const refresh = useCallback(async () => {
+  const check = useCallback(async () => {
     const stored = await supabase().auth.getSession();
     const session = stored.data.session;
     if (!session) {
@@ -102,6 +104,25 @@ export function SessionProvider({ children }: { children: React.ReactNode }) {
     }
   }, []);
 
+  const refresh = useCallback(async () => {
+    checking.current = true;
+    try {
+      await check();
+    } finally {
+      checking.current = false;
+    }
+  }, [check]);
+
+  useEffect(() => {
+    // A session can end while a screen is open. The next request is then turned down, and the person
+    // should be asked to sign in again, not left reading an error.
+    const refused = () => {
+      if (hasMe.current && !checking.current) refresh();
+    };
+    window.addEventListener(SESSION_REFUSED, refused);
+    return () => window.removeEventListener(SESSION_REFUSED, refused);
+  }, [refresh]);
+
   useEffect(() => {
     refresh();
     const sub = supabase().auth.onAuthStateChange((event) => {
@@ -152,6 +173,20 @@ export function afterSignIn(role: Role): string {
   // Only a plain path into this product, never an address that could lead somewhere else.
   const match = /^\/([a-z]+)(\?[\w\-=&%.~+]*)?$/.exec(next);
   return match && SCREENS[role].includes(match[1]) ? next : homeFor(role);
+}
+
+/* The screen the person was on before this one, known only while they move inside the product. A fresh page load starts over. */
+let screenNow: string | null = null;
+let screenBefore: string | null = null;
+
+/** For Help and How it works: goes back to the screen the person came from, or home when they arrived here directly. */
+export function useLeave(): () => void {
+  const router = useRouter();
+  const { me } = useSession();
+  return () => {
+    if (screenBefore && screenBefore !== window.location.pathname) router.back();
+    else router.push(homeFor(me?.profile.role ?? "agent"));
+  };
 }
 
 /** The wait before a screen shows. A quick check shows nothing at all. */
@@ -206,9 +241,19 @@ export function Authed({ roles, children }: { roles: Role[]; children: React.Rea
   const allowed = !!role && roles.includes(role);
 
   useEffect(() => {
+    const here = window.location.pathname;
+    if (screenNow === here) return;
+    screenBefore = screenNow;
+    screenNow = here;
+  }, []);
+
+  useEffect(() => {
     // Someone who pressed Sign out starts fresh. Anyone else comes back to the screen they were on.
-    if (status === "anon") router.replace(signedOut === "left" ? "/login" : signInPath());
-    else if (status === "ready" && role && !allowed) router.replace(homeFor(role));
+    if (status === "anon") {
+      // Signing in replaces this screen in the browser's history, so there is nothing to go back to.
+      screenNow = screenBefore = null;
+      router.replace(signedOut === "left" ? "/login" : signInPath());
+    } else if (status === "ready" && role && !allowed) router.replace(homeFor(role));
   }, [status, role, allowed, signedOut, router]);
 
   if (status === "error") return <SessionProblem />;

@@ -133,7 +133,7 @@ function SignInDetails({ email, password, passwordLabel }: { email: string; pass
           </div>
         ))}
       </dl>
-      <Button className="mt-3" autoFocus icon={copied ? <Check className="h-4 w-4" /> : <Copy className="h-4 w-4" />} onClick={copy}>
+      <Button variant="primary" className="mt-3" autoFocus icon={copied ? <Check className="h-4 w-4" /> : <Copy className="h-4 w-4" />} onClick={copy}>
         {copied ? "Copied" : "Copy sign-in details"}
       </Button>
     </div>
@@ -181,7 +181,8 @@ function AddDialog({ open, onClose, people, onCreated }: { open: boolean; onClos
     setBusy(true);
     let created: Profile;
     try {
-      created = await rpc<Profile>("adminCreateUser", { name, email, role, company, timezone, password });
+      // Company and time zone belong to a User. Nothing in the product reads them for a VA or an admin.
+      created = await rpc<Profile>("adminCreateUser", { name, email, role, password, ...(role === "agent" ? { company, timezone } : {}) });
     } catch (err) {
       setFailed((err as Error).message);
       setBusy(false);
@@ -209,9 +210,7 @@ function AddDialog({ open, onClose, people, onCreated }: { open: boolean; onClos
       title={done ? `Send ${first(done.name)} the sign-in details` : "Add person"}
       footer={
         done ? (
-          <Button variant="primary" onClick={onClose}>
-            Done
-          </Button>
+          <Button onClick={onClose}>Done</Button>
         ) : (
           <>
             <Button onClick={onClose}>Cancel</Button>
@@ -243,14 +242,16 @@ function AddDialog({ open, onClose, people, onCreated }: { open: boolean; onClos
           <Field label="Email" error={emailTaken ?? (tried ? missing.email : null)}>
             <Input type="email" inputMode="email" autoCapitalize="none" spellCheck={false} value={email} onChange={(e) => setEmail(e.target.value)} autoComplete="off" />
           </Field>
-          <div className="grid gap-4 sm:grid-cols-2 sm:gap-3">
-            <Field label="Company" hint="Optional">
-              <Input value={company} onChange={(e) => setCompany(e.target.value)} autoComplete="off" />
-            </Field>
-            <Field label="Time zone" hint={role === "agent" ? "Their 9:00 AM deadlines follow it." : undefined}>
-              <ZoneSelect value={timezone} onChange={setTimezone} />
-            </Field>
-          </div>
+          {role === "agent" ? (
+            <div className="grid gap-4 sm:grid-cols-2 sm:gap-3">
+              <Field label="Company" hint="Optional">
+                <Input value={company} onChange={(e) => setCompany(e.target.value)} autoComplete="off" />
+              </Field>
+              <Field label="Time zone" hint="Their 9:00 AM deadlines follow it.">
+                <ZoneSelect value={timezone} onChange={setTimezone} />
+              </Field>
+            </div>
+          ) : null}
           <Field label="Temporary password" hint="At least 8 characters." error={tried ? missing.password : null}>
             <Input className="font-mono" value={password} onChange={(e) => setPassword(e.target.value)} autoComplete="off" autoCapitalize="none" spellCheck={false} />
           </Field>
@@ -304,6 +305,8 @@ function EditDialog({ open, onClose, user, self, reach, onSaved }: { open: boole
 
   const isUser = user.role === "agent";
   const newRole = role !== user.role;
+  // Company and time zone belong to a User, also to someone who is being made one here.
+  const userFields = role === "agent";
   const texts = uses(notify, "sms") || uses(brief, "sms");
   const missing = {
     name: !name.trim() ? "Enter a name." : null,
@@ -322,8 +325,8 @@ function EditDialog({ open, onClose, user, self, reach, onSaved }: { open: boole
     try {
       let contact = user.contact ?? null;
       if (isUser && !newRole) contact = await rpc("adminSetContact", { user_id: user.id, phone, notify, brief });
-      await rpc("adminUpdateUser", { user_id: user.id, name, company, timezone, ...(newRole ? { role } : {}) });
-      onSaved({ ...user, name: name.trim(), company: company.trim() || null, timezone, role, contact: newRole ? null : contact, assigned_agent_ids: newRole ? [] : user.assigned_agent_ids });
+      await rpc("adminUpdateUser", { user_id: user.id, name, ...(userFields ? { company, timezone } : {}), ...(newRole ? { role } : {}) });
+      onSaved({ ...user, name: name.trim(), company: userFields ? company.trim() || null : user.company, timezone: userFields ? timezone : user.timezone, role, contact: newRole ? null : contact, assigned_agent_ids: newRole ? [] : user.assigned_agent_ids });
       onClose();
     } catch (err) {
       setFailed((err as Error).message);
@@ -349,14 +352,16 @@ function EditDialog({ open, onClose, user, self, reach, onSaved }: { open: boole
         <Field label="Name" error={tried ? missing.name : null}>
           <Input value={name} onChange={(e) => setName(e.target.value)} autoComplete="off" />
         </Field>
-        <div className="grid gap-4 sm:grid-cols-2 sm:gap-3">
-          <Field label="Company" hint="Optional">
-            <Input value={company} onChange={(e) => setCompany(e.target.value)} autoComplete="off" />
-          </Field>
-          <Field label="Time zone" hint={isUser ? "Their 9:00 AM deadlines follow it." : undefined}>
-            <ZoneSelect value={timezone} onChange={setTimezone} />
-          </Field>
-        </div>
+        {userFields ? (
+          <div className="grid gap-4 sm:grid-cols-2 sm:gap-3">
+            <Field label="Company" hint="Optional">
+              <Input value={company} onChange={(e) => setCompany(e.target.value)} autoComplete="off" />
+            </Field>
+            <Field label="Time zone" hint="Their 9:00 AM deadlines follow it.">
+              <ZoneSelect value={timezone} onChange={setTimezone} />
+            </Field>
+          </div>
+        ) : null}
         {isUser && !newRole ? (
           <div className="space-y-4 border-t border-line pt-4">
             <div>
@@ -438,9 +443,7 @@ function ResetDialog({ open, onClose, user }: { open: boolean; onClose: () => vo
       title={done ? `Send ${first(user.name)} the new password` : `Reset password for ${user.name}`}
       footer={
         done ? (
-          <Button variant="primary" onClick={onClose}>
-            Done
-          </Button>
+          <Button onClick={onClose}>Done</Button>
         ) : (
           <>
             <Button onClick={onClose}>Cancel</Button>
@@ -521,8 +524,8 @@ function Cell({ label, children }: { label: string; children: React.ReactNode })
 
 // The last column is a fixed width, so the headings line up with the rows under them.
 const USER_COLS = "sm:grid-cols-[minmax(0,1.5fr)_minmax(0,1fr)_6.5rem_minmax(0,1fr)_12rem]";
-const VA_COLS = "sm:grid-cols-[minmax(0,1.5fr)_minmax(0,2fr)_6.5rem_12rem]";
-const ADMIN_COLS = "sm:grid-cols-[minmax(0,1.5fr)_6.5rem_12rem]";
+const VA_COLS = "sm:grid-cols-[minmax(0,1.5fr)_minmax(0,2.5fr)_12rem]";
+const ADMIN_COLS = "sm:grid-cols-[minmax(0,1fr)_12rem]";
 const ROW = "grid grid-cols-1 items-center gap-x-4 gap-y-1 px-4 py-3";
 const HEAD = "hidden border-b border-line px-4 py-2 text-xs font-medium text-ink-3 sm:grid sm:gap-x-4";
 
@@ -590,7 +593,7 @@ function AdminPage() {
       <div className="truncate font-medium">
         {u.name}
         {u.id === myId ? <span className="font-normal text-ink-3"> (you)</span> : null}
-        {u.company ? <span className="font-normal text-ink-3">, {u.company}</span> : null}
+        {u.role === "agent" && u.company ? <span className="font-normal text-ink-3">, {u.company}</span> : null}
       </div>
       <div className="truncate text-[13px] text-ink-3">{u.email}</div>
     </div>
@@ -678,7 +681,6 @@ function AdminPage() {
                     <div className={cx(HEAD, VA_COLS)}>
                       <span>Name</span>
                       <span>Serves</span>
-                      <span>Time zone</span>
                       <span />
                     </div>
                     <ul className="divide-y divide-line">
@@ -687,10 +689,7 @@ function AdminPage() {
                         return row(
                           u,
                           VA_COLS,
-                          <>
-                            <Cell label="Serves">{serving.length ? names(serving) : <Badge tone="warn">Serves no one yet</Badge>}</Cell>
-                            <Cell label="Time zone">{zoneName(u.timezone)}</Cell>
-                          </>,
+                          <Cell label="Serves">{serving.length ? names(serving) : <Badge tone="warn">Serves no one yet</Badge>}</Cell>,
                         );
                       })}
                     </ul>
@@ -740,7 +739,7 @@ function AdminPage() {
 
             <h2 className="mt-8 text-[15px] font-semibold">Admins</h2>
             <Card className="mt-2 overflow-hidden">
-              <ul className="divide-y divide-line">{admins.map((u) => row(u, ADMIN_COLS, <Cell label="Time zone">{zoneName(u.timezone)}</Cell>))}</ul>
+              <ul className="divide-y divide-line">{admins.map((u) => row(u, ADMIN_COLS, null))}</ul>
             </Card>
           </>
         ) : null}

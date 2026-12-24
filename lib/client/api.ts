@@ -17,6 +17,9 @@ export class ApiError extends Error {
   }
 }
 
+/** Sent on the window when a request comes back 401. */
+export const SESSION_REFUSED = "notique:session-refused";
+
 export async function rpc<T = unknown>(fn: string, args: Record<string, unknown> = {}): Promise<T> {
   const session = (await supabase().auth.getSession()).data.session;
   let res: Response;
@@ -34,6 +37,8 @@ export async function rpc<T = unknown>(fn: string, args: Record<string, unknown>
   }
   const body = (await res.json().catch(() => null)) as { data?: T; error?: string } | null;
   if (!res.ok || !body) {
+    // The server no longer accepts this session. The session keeper hears it and decides what the person sees.
+    if (res.status === 401 && typeof window !== "undefined") window.dispatchEvent(new Event(SESSION_REFUSED));
     throw new ApiError(body?.error ?? "Something went wrong. Try again in a moment.", res.status);
   }
   return body.data as T;
