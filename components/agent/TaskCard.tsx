@@ -6,10 +6,7 @@ import type { FileRow, Task, TaskDetail } from "@/lib/types";
 import { AddFile, FileItem, TextPreview, isShortText } from "../FileList";
 import { TaskThread, Linked, useGrow } from "../TaskThread";
 import { useSession } from "../Session";
-import { Badge, Button, ErrorNote, Field, Modal, Select, Spinner, Textarea, composing, cx, useDelayedBusy, useLoad, useToast, type Tone } from "../ui";
-
-/** The states as the User reads them where the assistant is not named. With a name at hand, use taskState. */
-export const AGENT_STATUS: Record<string, { label: string; tone: Tone }> = Object.fromEntries(["suggested", "received", "in_progress", "waiting", "delivered", "cancelled"].map((s) => [s, taskState(s, "user")]));
+import { Badge, Button, ErrorNote, Field, Modal, Select, Spinner, Textarea, composing, cx, useDelayedBusy, useLoad, useToast } from "../ui";
 
 /** A heading inside the card: plain words, one size down from the title. */
 const label = "text-[13px] font-semibold text-ink-2";
