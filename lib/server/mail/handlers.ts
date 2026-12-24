@@ -4,9 +4,10 @@
  */
 import { randomUUID } from "node:crypto";
 import type { Profile } from "@/lib/types";
-import { addContact, notSetUp } from "../contacts";
+import { addContact } from "../contacts";
 import type { KitHandler, ServerKit } from "../kit";
 import type { Ctx } from "../rpc";
+import { NOT_SET_UP, logDetail } from "../log";
 import { db } from "../supabase";
 import { MAIL, normalizeEmail, senderKey } from "./model";
 import { mailStatus, syncMailbox, takeMailLock } from "./sync";
@@ -34,12 +35,18 @@ export function mailHandlers(kit: ServerKit): Record<string, KitHandler> {
     return { p, agentId };
   }
 
+  /** The mail tables could not be read, which is what a missing migration looks like. */
+  function notSetUp(): Error {
+    logDetail("mail", "the mail tables could not be read. Is the client contacts and email migration applied?");
+    return new kit.RpcError(NOT_SET_UP, 503);
+  }
+
   function mailboxNotSaved(): Error {
-    return new kit.RpcError("The mailbox could not be updated. Try again.", 500);
+    return new kit.RpcError("That was not saved. Try again.", 500);
   }
 
   function senderNotSaved(): Error {
-    return new kit.RpcError("The sender could not be updated. Try again.", 500);
+    return new kit.RpcError("That was not saved. Try again.", 500);
   }
 
   function senderGone(): Error {
@@ -61,7 +68,7 @@ export function mailHandlers(kit: ServerKit): Record<string, KitHandler> {
       const deadlineAt = Date.now() + CHECK_BUDGET_MS;
       const { p, agentId } = await staffFor(ctx, args);
       if (args.provider !== undefined && args.provider !== null && args.provider !== "practice") {
-        throw new kit.RpcError("That kind of mailbox is not available yet.", 400);
+        throw new kit.RpcError("This mailbox cannot be connected yet.", 400);
       }
 
       // One small read of each new table. A read that asks for a count only would not report a missing table.
@@ -71,16 +78,16 @@ export function mailHandlers(kit: ServerKit): Record<string, KitHandler> {
         db().from("mail_senders").select("sender_key").limit(1),
         db().from("client_contacts").select("id").limit(1),
       ]);
-      if (tables.some((res) => res.error)) throw notSetUp(kit);
+      if (tables.some((res) => res.error)) throw notSetUp();
       const row = tables[0].data as { agent_id: string; status: string } | null;
 
       const found = await db().from("profiles").select("id,role,email").eq("id", agentId).maybeSingle();
       if (found.error) throw mailboxNotSaved();
       const target = found.data as { id: string; role: string; email: string | null } | null;
       if (!target) throw new kit.RpcError("User not found.", 404);
-      if (target.role !== "agent") throw new kit.RpcError("Mailboxes are for user accounts.", 400);
+      if (target.role !== "agent") throw new kit.RpcError("Only a User can have a mailbox.", 400);
       const address = normalizeEmail(target.email);
-      if (!address) throw new kit.RpcError("This user has no valid email address.", 400);
+      if (!address) throw new kit.RpcError("Add an email address for this User first.", 400);
 
       if (!row) {
         const added = await db().from("mailboxes").insert({ agent_id: agentId, provider: "practice", address, status: "on", connected_by: p.id });
@@ -100,7 +107,7 @@ export function mailHandlers(kit: ServerKit): Record<string, KitHandler> {
     async disconnectMailbox(ctx, args) {
       const { p, agentId } = await staffFor(ctx, args);
       const found = await db().from("mailboxes").select("agent_id").eq("agent_id", agentId).maybeSingle();
-      if (found.error) throw notSetUp(kit);
+      if (found.error) throw notSetUp();
       if (!found.data) throw new kit.RpcError("No mailbox is connected.", 400);
 
       // The row, its connect date, the ledger and every filed conversation stay. A running check stops before its next conversation.
@@ -116,15 +123,15 @@ export function mailHandlers(kit: ServerKit): Record<string, KitHandler> {
     async checkMail(ctx, args) {
       const { agentId } = await staffFor(ctx, args);
       const found = await db().from("mailboxes").select("status,sync_started_at,last_sync_at").eq("agent_id", agentId).maybeSingle();
-      if (found.error) throw notSetUp(kit);
+      if (found.error) throw notSetUp();
       const row = found.data as { status: string; sync_started_at: string | null; last_sync_at: string | null } | null;
       if (!row || row.status !== "on") throw new kit.RpcError("Connect a mailbox first.", 400);
 
       const now = Date.now();
-      const busy = new kit.RpcError("Email is being checked right now.", 409);
+      const busy = new kit.RpcError("Email is already being checked.", 409);
       if (row.sync_started_at && now - Date.parse(row.sync_started_at) < MAIL.SYNC_LOCK_MS) throw busy;
       if (row.last_sync_at && now - Date.parse(row.last_sync_at) < MAIL.CHECK_COOLDOWN_MS) {
-        throw new kit.RpcError("Email was checked a moment ago. Try again in a minute.", 429);
+        throw new kit.RpcError("Try again in a minute.", 429);
       }
       // The lock is one atomic update, so two presses at the same moment can never both start a check.
       if (!(await takeMailLock(agentId))) throw busy;
@@ -134,13 +141,13 @@ export function mailHandlers(kit: ServerKit): Record<string, KitHandler> {
 
     async resolveMailSender(ctx, args) {
       const { p, agentId } = await staffFor(ctx, args);
-      if (args.action !== "add" && args.action !== "dismiss") throw new kit.RpcError("Unknown request.", 400);
+      if (args.action !== "add" && args.action !== "dismiss") throw new kit.RpcError("That did not work. Try again.", 400);
       const email = normalizeEmail(args.email);
       const key = email ? senderKey(agentId, email) : null;
 
       // The first read of a new table. An error here means the migration has not been applied.
       const found = await db().from("mail_senders").select("sender_key,state,name").eq("agent_id", agentId).eq("sender_key", key ?? "").maybeSingle();
-      if (found.error) throw notSetUp(kit);
+      if (found.error) throw notSetUp();
       const sender = found.data as { sender_key: string; state: string; name: string | null } | null;
       if (!email || !key || !sender || sender.state !== "suggested") throw senderGone();
 
@@ -161,8 +168,8 @@ export function mailHandlers(kit: ServerKit): Record<string, KitHandler> {
 
       if (typeof args.project_id !== "string" || !args.project_id.trim()) throw new kit.RpcError("Choose a client.", 400);
       const project = await kit.loadProject(p, args.project_id);
-      if (project.agent_id !== agentId) throw new kit.RpcError("Choose one of this user's clients.", 400);
-      if (project.archived_at) throw new kit.RpcError("That project is archived. Choose another client.", 400);
+      if (project.agent_id !== agentId) throw new kit.RpcError("Choose another client.", 400);
+      if (project.archived_at) throw new kit.RpcError("Choose another client.", 400);
 
       // Confirming a sender is nothing more than putting the address on the card.
       // The mail is then filed through the ordinary exact address match, whole threads together.

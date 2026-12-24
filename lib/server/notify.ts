@@ -1,3 +1,5 @@
+import { logDetail } from "./log";
+
 /**
  * Outbound messages to users: email through Resend, text through Twilio.
  * Each channel works only when its keys are set in Vercel. Nothing here is called with AI text that a VA has not seen.
@@ -25,10 +27,16 @@ export function normalizePhone(raw: string): string | null {
   return null;
 }
 
+/** Logs why a message did not go out. Only codes: what the service wrote can hold the address or the number. */
+function notSent(what: string, detail: string): Error {
+  logDetail(`${what} not sent`, detail);
+  return new Error(`The ${what} was not sent.`);
+}
+
 export async function sendEmail(to: string, subject: string, text: string): Promise<void> {
   const key = process.env.RESEND_API_KEY;
   const from = process.env.EMAIL_FROM;
-  if (!key || !from) throw new Error("Email is not set up. Add RESEND_API_KEY and EMAIL_FROM in Vercel.");
+  if (!key || !from) throw notSent("email", "RESEND_API_KEY or EMAIL_FROM is not set");
   const res = await fetch("https://api.resend.com/emails", {
     method: "POST",
     signal: AbortSignal.timeout(20000),
@@ -37,7 +45,7 @@ export async function sendEmail(to: string, subject: string, text: string): Prom
   });
   if (!res.ok) {
     const body = await res.json().catch(() => ({}));
-    throw new Error(`Email was not accepted: ${body?.message ?? res.statusText}`);
+    throw notSent("email", `refused with ${res.status} ${body?.name ?? ""}`);
   }
 }
 
@@ -45,7 +53,7 @@ export async function sendSms(to: string, body: string): Promise<void> {
   const sid = process.env.TWILIO_ACCOUNT_SID;
   const token = process.env.TWILIO_AUTH_TOKEN;
   const from = process.env.TWILIO_FROM;
-  if (!sid || !token || !from) throw new Error("Text messages are not set up. Add the three TWILIO variables in Vercel.");
+  if (!sid || !token || !from) throw notSent("text", "a TWILIO variable is not set");
   const form = new URLSearchParams({ To: to, Body: body.slice(0, 1500) });
   // TWILIO_FROM is either a phone number or a Messaging Service SID.
   if (from.startsWith("MG")) form.set("MessagingServiceSid", from);
@@ -58,6 +66,6 @@ export async function sendSms(to: string, body: string): Promise<void> {
   });
   if (!res.ok) {
     const out = await res.json().catch(() => ({}));
-    throw new Error(`Text was not accepted: ${out?.message ?? res.statusText}`);
+    throw notSent("text", `refused with ${res.status}, code ${out?.code ?? "none"}`);
   }
 }

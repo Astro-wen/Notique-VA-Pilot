@@ -9,6 +9,7 @@ import {
   buildWorklist,
   clientsInHand,
   datesInText,
+  daysLate,
   dayOf,
   dayReason,
   dayText,
@@ -19,7 +20,8 @@ import {
   placeConversation,
   placeTicket,
   quietDays,
-  spanText,
+  placeCheckin,
+  promisedDay,
 } from "@/lib/server/worklist";
 import type { ClientIn, ConversationIn, NoteIn, SenderIn, TicketIn, WorklistInput, WorkUser } from "@/lib/server/worklist";
 
@@ -80,13 +82,11 @@ test("dayText names the day, with the year only when it is far away", () => {
   assert.equal(dayText(dayOf("2027-07-15") as number, TODAY), "Thu, Jul 15, 2027");
 });
 
-test("spanText uses the largest unit that fits", () => {
-  assert.equal(spanText(20 * 1000), "1 minute");
-  assert.equal(spanText(40 * 60000), "40 minutes");
-  assert.equal(spanText(60 * 60000), "1 hour");
-  assert.equal(spanText(23.9 * 3600000), "23 hours");
-  assert.equal(spanText(26 * 3600000), "1 day");
-  assert.equal(spanText(8 * 86400000), "8 days");
+test("daysLate counts calendar days where the user is, from 24 hours on", () => {
+  assert.equal(daysLate(la(22, 17), NOW, LA), 0);
+  assert.equal(daysLate(la(22, 13, 40), NOW, LA), 1);
+  // 26 hours late, over two midnights.
+  assert.equal(daysLate(la(21, 23), la(23, 1), LA), 2);
 });
 
 test("dueText says how late or how soon, in the user's own time", () => {
@@ -147,7 +147,54 @@ test("datesInText reads nothing vaguer than a month and a day", () => {
 
 test("a ticket past its ETA is overdue and comes first", () => {
   const placed = placeTicket(ticket({ eta: la(22, 17).toISOString() }), NOW, LA, "Jarvis");
-  assert.deepEqual(placed, { group: "tickets", rank: 0, at: la(22, 17).getTime(), reason: "Overdue by 20 hours", tone: "late", when: "Tue, Dec 22, 5:00 PM PST" });
+  assert.deepEqual(placed, { group: "tickets", rank: 0, at: la(22, 17).getTime(), reason: "Overdue by 20 hours", tone: "late", when: "Tue, Dec 22, 5:00 PM PST", late: 0 });
+});
+
+test("late tickets run from the most days to the fewest, whether the day was promised or set", () => {
+  const list = buildWorklist(
+    input({
+      tickets: [
+        ticket({ id: "hours", eta: la(22, 17).toISOString() }),
+        ticket({ id: "promised-1", status: "received", promised: "2026-12-22" }),
+        ticket({ id: "eta-3", eta: la(20, 17).toISOString() }),
+        ticket({ id: "promised-3", status: "received", promised: "2026-12-20" }),
+        ticket({ id: "eta-2", eta: la(21, 20).toISOString() }),
+      ],
+    }),
+    NOW,
+  );
+  assert.deepEqual(group(list, "tickets").items.map((i) => [i.key, i.reason]), [
+    ["ticket:eta-3", "Overdue by 3 days"],
+    ["ticket:promised-3", "Overdue by 3 days"],
+    // 42 hours: yesterday's yesterday on the calendar.
+    ["ticket:eta-2", "Overdue by 2 days"],
+    ["ticket:promised-1", "Overdue by 1 day"],
+    ["ticket:hours", "Overdue by 20 hours"],
+  ]);
+});
+
+test("only a promise to the client that still stands gives a promised day", () => {
+  const from = { section: "next_steps", verdict: "pending", follow_up_date: "2026-12-28" };
+  assert.equal(promisedDay(from), "2026-12-28");
+  assert.equal(promisedDay({ ...from, verdict: "declined" }), null);
+  assert.equal(promisedDay({ ...from, section: "questions" }), null);
+  assert.equal(promisedDay(null), null);
+});
+
+test("a check-in is listed until it is done on the user's today", () => {
+  assert.deepEqual(placeCheckin(4, la(21, 9), NOW, LA), { group: "checkins", rank: 0, at: -4, reason: "4 things to ask", tone: "plain", when: "Last check-in Mon, Dec 21" });
+  assert.deepEqual([placeCheckin(1, la(22, 9), NOW, LA)?.reason, placeCheckin(1, la(22, 9), NOW, LA)?.when], ["1 thing to ask", "Last check-in yesterday"]);
+  assert.equal(placeCheckin(1, null, NOW, LA)?.when, null);
+  assert.equal(placeCheckin(0, null, NOW, LA), null);
+  assert.equal(placeCheckin(4, la(23, 8), NOW, LA), null);
+  // Done at 11:30 PM on December 22 in Los Angeles, which was already today in Denver.
+  assert.equal(placeCheckin(4, la(22, 23, 30), NOW, DENVER), null);
+
+  const list = buildWorklist(input({ checkins: [{ user_id: JARVIS.id, count: 2, last_at: null }, { user_id: MORGAN.id, count: 5, last_at: null }] }), NOW);
+  assert.deepEqual(group(list, "checkins").items.map((i) => [i.key, i.kind, i.title, i.project_id, i.client, i.open]), [
+    [`checkin:${MORGAN.id}`, "checkin", "Morgan Bailey", null, null, { to: "checkin" }],
+    [`checkin:${JARVIS.id}`, "checkin", "Jarvis Reed", null, null, { to: "checkin" }],
+  ]);
 });
 
 test("a ticket with an ETA later today is due today", () => {
@@ -200,12 +247,12 @@ test("a ticket without an ETA is listed, and the promised day stands in for the 
 
   // A suggestion the user sent on two days later was opened when it was sent, not when it was suggested.
   const sent = placeTicket(ticket({ status: "received", assigned_at: la(22, 9).toISOString() }), NOW, LA, "Jarvis");
-  assert.deepEqual({ at: sent?.at, when: sent?.when }, { at: la(22, 9).getTime(), when: "Opened Tue, Dec 22" });
+  assert.deepEqual({ at: sent?.at, when: sent?.when }, { at: la(22, 9).getTime(), when: "Opened yesterday" });
 });
 
 test("a ticket waiting on the user is listed only once its ETA is today or past, after the others", () => {
   const stuck = placeTicket(ticket({ status: "waiting", eta: la(15, 17).toISOString() }), NOW, LA, "Jarvis");
-  assert.deepEqual({ group: stuck?.group, rank: stuck?.rank, reason: stuck?.reason, tone: stuck?.tone }, { group: "tickets", rank: 3, reason: "Overdue by 7 days, waiting on Jarvis", tone: "waiting" });
+  assert.deepEqual({ group: stuck?.group, rank: stuck?.rank, reason: stuck?.reason, tone: stuck?.tone }, { group: "tickets", rank: 3, reason: "Overdue by 8 days, waiting on Jarvis", tone: "waiting" });
   assert.equal(placeTicket(ticket({ status: "waiting", eta: la(23, 17).toISOString() }), NOW, LA, "Jarvis")?.reason, "Due today, waiting on Jarvis");
   assert.equal(placeTicket(ticket({ status: "waiting" }), NOW, LA, "Jarvis"), null);
   assert.equal(placeTicket(ticket({ status: "waiting", promised: "2026-12-20" }), NOW, LA, "Jarvis"), null);
@@ -234,8 +281,12 @@ test("a conversation that could not be prepared comes after the ones to verify",
   assert.deepEqual(failed, { group: "conversations", rank: 2, at: la(21, 10).getTime(), reason: "Could not be prepared", tone: "plain", when: "Added Mon, Dec 21" });
 });
 
-test("a conversation that is being prepared, escalated or submitted is left out", () => {
-  for (const status of ["processing", "extracting", "escalated", "submitted"]) assert.equal(placeConversation(conversation({ status }), NOW, LA), null);
+test("an escalated conversation comes last and says who it waits on", () => {
+  assert.deepEqual(placeConversation(conversation({ status: "escalated", created_at: la(22, 10).toISOString() }), NOW, LA), { group: "conversations", rank: 3, at: la(22, 10).getTime(), reason: "Escalated, waiting on your Notique lead", tone: "waiting", when: "Added yesterday" });
+});
+
+test("a conversation that is being prepared or submitted is left out", () => {
+  for (const status of ["processing", "extracting", "submitted"]) assert.equal(placeConversation(conversation({ status }), NOW, LA), null);
 });
 
 /* ---------- Notes ---------- */
@@ -307,7 +358,7 @@ test("a client with something in hand is not quiet", () => {
 
 test("the groups come in the order the VA works them, even when empty", () => {
   const list = buildWorklist(input({ clients: [] }), NOW);
-  assert.deepEqual(list.groups.map((g) => g.key), ["tickets", "conversations", "dates", "quiet", "senders"]);
+  assert.deepEqual(list.groups.map((g) => g.key), ["tickets", "conversations", "checkins", "dates", "quiet", "senders"]);
   assert.ok(list.groups.every((g) => g.items.length === 0 && g.total === 0));
 });
 
@@ -376,6 +427,7 @@ test("conversations to verify open the conversation, and one that could not be p
     ["conversation:late", { to: "conversation", event_id: "late" }],
     ["conversation:tomorrow", { to: "conversation", event_id: "tomorrow" }],
     ["conversation:failed", { to: "queue" }],
+    ["conversation:escalated", { to: "conversation", event_id: "escalated" }],
   ]);
 });
 
