@@ -365,7 +365,7 @@ export function TaskCard({ taskId, row, vaName, tz, preview, startEditing, onClo
         {task.changed_since.map((c) => (
           <li key={`${c.at}${c.statement}`} className="[overflow-wrap:anywhere]">
             {c.statement}{" "}
-            {c.checked ? null : <span className="ml-1 whitespace-nowrap text-[13px] text-ink-3">Not checked yet</span>}
+            {c.by_user || !c.checked ? <span className="ml-1 whitespace-nowrap text-[13px] text-ink-3">{c.by_user ? "Corrected by you" : "Not checked yet"}</span> : null}
           </li>
         ))}
       </ul>

@@ -3,7 +3,7 @@ import assert from "node:assert/strict";
 import { amountParts } from "@/lib/client/amounts";
 import type { ChangedSince } from "@/lib/types";
 
-const change = (before: string | null, statement: string): ChangedSince => ({ before, statement, at: "2026-12-24T18:00:00Z", checked: false });
+const change = (before: string | null, statement: string): ChangedSince => ({ before, statement, at: "2026-12-24T18:00:00Z", checked: false, by_user: false });
 /** ~old~new, as the screen shows it. */
 const read = (text: string, ...changes: ChangedSince[]) => amountParts(text, changes).map((p) => (p.now ? `~${p.text}~${p.now}` : p.text)).join("");
 const PRICE = change("The Whitfields want to list at $615,000.", "The Whitfields will list at $599,000.");
