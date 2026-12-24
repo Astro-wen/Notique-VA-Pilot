@@ -3,7 +3,7 @@
  * the ticket and the User's request show this beside them: a corrected price, a requirement that moved.
  */
 import type { ChangedSince } from "@/lib/types";
-import { addresses, samePlace } from "./work";
+import { addresses, samePlace, withoutCorrection } from "./work";
 
 /** The most that is sent with a ticket. */
 const MOST = 5;
@@ -27,6 +27,8 @@ export interface ChangeNote {
 /** What a User corrected on a note, and when. was is what the note said first. */
 export interface NoteFix {
   at: string;
+  /** What the User wrote. The assistant may have changed it since. */
+  statement?: string;
   was?: { statement: string };
 }
 
@@ -37,26 +39,67 @@ const plain = (text: string) => text.replace(/\s+/g, " ").replace(/[.\s]+$/, "")
 /** Price and budget, criteria, properties and dates. A list price or an offer that was agreed is filed as a decision. */
 const MATTERS = ["budget", "decisions", "needs", "properties", "timeline"];
 
-/** Work that rests on the price, the criteria and the homes of a deal, by its title. */
-const DEAL_WORK = /\b(?:comps?|comparables?|comparisons?|sales?|sold|cma|valuation|pric(?:e|ing)|list(?:ing)?|brochure|flyer|net sheet|offers?|counter|shortlist|homes|budget|mortgage|loan|lender|pre-?approval|financing|terms|contract|closing|market)\b/i;
 const MONEY = /\$\s?\d|\b\d[\d,.]*\s?(?:k|percent)\b|\d\s?%/i;
+const tidy = (amount: string) => amount.replace(/[\s,]|\.$/g, "").toLowerCase();
+const amounts = (text: string) => (text.match(/\$\s?\d[\d,.]*\s?k?\b|\b\d[\d.]*\s?%/gi) ?? []).map(tidy);
 
-const amounts = (text: string) => (text.match(/\$\s?\d[\d,.]*\s?k?\b|\b\d[\d.]*\s?%/gi) ?? []).map((a) => a.replace(/[\s,]|\.$/g, "").toLowerCase());
+/** What a change is about. */
+type Topic = "price" | "approval" | "loan" | "criteria" | "home" | "dates" | "open house" | "other";
 
-const COMMON = new Set("about after also been before both client date does each find from have into just make more must need needs next only other over same send should some than that their them then there they this those three through week weeks well were what when where which will with within would your want wants".split(" "));
-const words = (text: string) => new Set((text.toLowerCase().match(/[\p{L}\p{N}]{4,}/gu) ?? []).map((w) => w.replace(/s$/, "")).filter((w) => !COMMON.has(w)));
+const OPEN_HOUSE = /\bopen house\b/i;
+/** A down payment is said behind an amount or in front of "payment". "Goes down to $479,000" is a price. */
+const DOWN = /\bdown[ -]payment\b|(?:\$\s?\d[\d,.]*\s?k?|\d\s?%|\bpercent)\s+down\b(?!\s+to\b)/i;
+const LOAN = /\b(?:loans?|mortgages?|pay-?off|owe[sd]?|balance|lender|refinanc\w*|financing|rate|gift|cash)\b/i;
+const PRICE = /\b(?:pric(?:e|es|ed|ing)|list(?:ed|ing)?|asking|offers?|offered|budget|ceiling)\b/i;
+
+function topicOf(n: { section: string; tag: string | null; statement: string }): Topic {
+  if (OPEN_HOUSE.test(n.statement)) return "open house";
+  if (n.section === "needs") return "criteria";
+  if (n.section === "properties") return "home";
+  if (/\bpre-?approv|\bqualif(?:y|ies|ied)\b/i.test(n.statement)) return "approval";
+  if (LOAN.test(n.statement) || DOWN.test(n.statement) || n.tag === "Financing") return "loan";
+  if (n.section === "budget" || (MONEY.test(n.statement) && PRICE.test(n.statement))) return "price";
+  return n.section === "timeline" || /\b(?:clos(?:e|es|ing)|lease)\b/i.test(n.statement) ? "dates" : "other";
+}
+
+/** What work rests on, by the words of its title. A title can hold more than one kind. */
+const RESTS_ON: [work: RegExp, on: Topic[]][] = [
+  // What similar homes sold for.
+  [/\b(?:comps?|comparables?|sales?|sold|cma|valuation|pric(?:e|es|ing)|market)\b/i, ["price", "criteria", "home"]],
+  // A search among homes.
+  [/\b(?:shortlist|homes|houses|condos|townhomes|townhouses|listings|comparisons?|side by side|budget)\b/i, ["price", "approval", "criteria", "home"]],
+  // What the public is shown.
+  [/\b(?:brochure|flyer|listing|open house)\b/i, ["price", "home", "dates", "open house"]],
+  // Getting a home ready to list, or moving. It rests on the days.
+  [/\b(?:signs?|lockbox|photos?|photographer|stag(?:er|ing)|movers?|moving)\b/i, ["dates"]],
+  // The money and the papers of the deal.
+  [/\b(?:net sheet|proceeds|offers?|counter|mortgage|loan|lender|pre-?approval|financing|payments?|terms|contract|agreement|closing)\b/i, ["price", "approval", "loan", "home", "dates", "other"]],
+];
+const restsOn = (title: string): Set<Topic> => new Set(RESTS_ON.flatMap(([work, on]) => (work.test(title) ? on : [])));
+
+const COMMON = new Set("about after also been before both client date does each find from have home house into just make more must need needs next only open other over property same send should some street than that their them then there they this those three through week weeks well were what when where which will with within would your want wants monday tuesday wednesday thursday friday saturday sunday january february march april june july august september october november december".split(" "));
+const words = (text: string) => new Set((text.replace(/\bopen house\b/gi, "openhouse").toLowerCase().match(/[\p{L}\p{N}]{4,}/gu) ?? []).filter((w) => !COMMON.has(w)).map((w) => w.replace(/s$/, "")).filter((w) => !COMMON.has(w)));
 
 /**
- * Whether a change shares something with a request. A request for comparables, a brochure or a shortlist rests on every
- * price, criterion, home and date. Any other request shares a change of money when it names one of its figures, and any
- * other change when both use a word that is not somebody's name: a request for cleaners does not list the list price,
- * not even when both name the address.
+ * Whether a change shares something with a request. Three ways, any of them is enough:
+ * 1. The request names an amount that the change names, old or new.
+ * 2. The work rests on that kind of thing, by its title: sales prices rest on prices, criteria and homes, and not on
+ *    a loan balance or an open house.
+ * 3. The change is not about money, and both use a word that is no name, address, weekday, month or common word, or
+ *    it is about a home whose address the request names. A house that both speak of is not enough: a request for the
+ *    photographer lists the open house only when it speaks of the open house.
  */
-function shares(request: { title: string; text: string }, change: string, names: string[]): boolean {
-  if (DEAL_WORK.test(request.title)) return true;
-  if (MONEY.test(change)) return amounts(change).some((a) => amounts(request.text).includes(a));
-  const known = words(names.join(" "));
-  const mine = words(`${request.title} ${request.text}`);
+function shares(request: { title: string; text: string; words: string }, note: ChangeNote, before: string | null, names: string[]): boolean {
+  const change = `${note.statement} ${before ?? ""}`;
+  const named = amounts(request.text);
+  if (amounts(change).some((a) => named.includes(a))) return true;
+  const topic = topicOf(note);
+  if (restsOn(request.title).has(topic)) return true;
+  if (MONEY.test(change)) return false;
+  const [here, there] = [addresses(request.words), addresses(`${change} ${note.subject ?? ""}`)];
+  if (topic === "home" && here.some((x) => there.some((y) => samePlace(x, y)))) return true;
+  const known = words([...names, ...[...here, ...there].map((x) => x.street)].join(" "));
+  const mine = words(request.words);
   return [...words(change)].some((w) => mine.has(w) && !known.has(w));
 }
 
@@ -67,32 +110,60 @@ const DAY = /\b(?:Jan|Feb|Mar|Apr|May|Jun|Jul|Aug|Sep|Oct|Nov|Dec)[a-z]*\.?\s+\d
 const FIGURES: [kind: string, says: RegExp, figure: RegExp][] = [
   ["hoa", /\bhoa\b|\bdues\b/i, MONEY],
   ["rate", /\brate\b/i, MONEY],
-  ["down", /\bdown payment\b|\bdown\b/i, MONEY],
+  ["down", DOWN, MONEY],
   ["approval", /\bpre-?approv/i, MONEY],
   ["monthly", /\bmonthly\b|\b(?:a|per) month\b/i, MONEY],
   ["offer", /\boffer/i, MONEY],
-  ["budget", /\bbudget\b|\bceiling\b|\bup to\b|\bat most\b|\bcan (?:pay|spend|afford)\b/i, MONEY],
+  ["budget", /\bbudget\b|\bceiling\b|(?<!\b(?:go|goes|going|went|gone|moves|moved|comes|came)\s)\bup to\b|\bat most\b|\bnot go (?:over|above)\b|\bcan (?:pay|spend|afford)\b/i, MONEY],
   ["list", /\blist(?:ed|ing)?\b|\basking\b|\bpriced?\b/i, MONEY],
-  ["open house", /\bopen house\b/i, DAY],
+  ["open house", OPEN_HOUSE, DAY],
   ["closing", /\bclos(?:e|es|ing)\b/i, DAY],
   ["lease", /\blease\b/i, DAY],
 ];
 const figureOf = (text: string) => FIGURES.find(([, says, figure]) => says.test(text) && figure.test(text))?.[0] ?? null;
+/** Money that is none of the above. A deal can have several of these, so they only keep two notes apart. */
+const OTHER_MONEY = /\b(?:loans?|mortgages?|pay-?off|owe[sd]?|balance|deposit|earnest|repairs?|credits?|commissions?|fees?|tax(?:es)?|gift|net|proceeds|costs?|sold|rent)\b/i;
+
+const placesOf = (n: ChangeNote) => addresses(`${n.statement} ${n.subject ?? ""}`);
 
 /** Two notes that give the same kind of figure for the same thing: two list prices of one home. */
 function sameFigure(a: ChangeNote, b: ChangeNote): boolean {
   const kind = figureOf(a.statement);
   if (!kind || kind !== figureOf(b.statement)) return false;
-  const [here, there] = [a, b].map((n) => addresses(`${n.statement} ${n.subject ?? ""}`));
-  if (here.length && there.length) return here.some((x) => there.some((y) => samePlace(x, y)));
+  const [here, there] = [placesOf(a), placesOf(b)];
+  // An offer on 14 Elm St and an offer on "the Pearl place" are two offers.
+  if (here.length || there.length) return here.some((x) => there.some((y) => samePlace(x, y)));
   // Two homes named without an address are told apart by the name they were given.
   if (a.section === "properties" && b.section === "properties" && a.subject && b.subject) return [...words(a.subject)].some((w) => words(b.subject as string).has(w));
   return true;
 }
 
+/** The amounts a sentence says now, without the ones it left: "$80,000 down, up from $60,000". */
+const amountsNow = (text: string) => amounts(text.replace(/\b(?:from|instead of|not|than|was)\s+(?:about\s+)?(?:\$\s?\d[\d,.]*\s?k?\b|\d[\d.]*\s?%)/gi, " "));
+
+/**
+ * Two notes that tell one change in different words: "The list price is $479,000." and "Connie decided to drop to
+ * $479,000 this week." They name the same amount for the same kind of figure. A sentence that does not say which
+ * kind is taken for the same only with a large amount, and never when the two name different addresses.
+ */
+function sameAmount(a: ChangeNote, b: ChangeNote): boolean {
+  const [now, then] = [amountsNow(a.statement), amountsNow(b.statement)];
+  const both = now.filter((x) => then.includes(x));
+  if (both.length === 0) return false;
+  const [here, there] = [placesOf(a), placesOf(b)];
+  if (here.length && there.length && !here.some((x) => there.some((y) => samePlace(x, y)))) return false;
+  const [one, two] = [a, b].map((n) => figureOf(n.statement) ?? (OTHER_MONEY.test(n.statement) ? "other" : null));
+  if (one && two) return one === two && one !== "other";
+  const large = both.some((x) => x.startsWith("$") && (x.endsWith("k") ? 1000 : 1) * Number(x.replace(/[$k]/g, "")) >= 10000);
+  return large && one !== "other" && two !== "other";
+}
+
+/** Whether a change that is listed already tells this one. */
+const sameChange = (a: ChangeNote, b: ChangeNote) => plain(a.statement) === plain(b.statement) || (!!a.supersedes_id && a.supersedes_id === b.supersedes_id) || sameFigure(a, b) || sameAmount(a, b);
+
 /**
  * The sentences that stand now, of notes that replaced an older one, or that the User corrected, after the ticket was
- * opened and before it was delivered. The newest first. Promises are left out: their tickets say it in the first line.
+ * opened and before it was delivered. Each change once, the newest first. Promises are left out: their tickets say it in the first line.
  * before is what was said until then, where a note carries that. names are the people whose names say nothing about the work.
  */
 export function changedSince(
@@ -109,14 +180,14 @@ export function changedSince(
   const counts = (n: ChangeNote) => n.verdict !== "declined" && n.verdict !== "insufficient";
   const replaced = new Set(notes.filter(counts).map((n) => n.supersedes_id));
   const firstLine = plain(task.description.split("\n")[0]);
-  const found: { note: ChangeNote; before: string | null; at: string; fixed: boolean }[] = [];
+  const found: { note: ChangeNote; before: string | null; at: string; fixed: boolean; byUser: boolean }[] = [];
   for (const n of notes) {
     // Of a chain only the newest still stands.
     if (!counts(n) || n.resolved_at || replaced.has(n.id) || n.section === "people") continue;
     if (firstLine.includes(plain(n.statement))) continue;
     const fix = fixes.get(n.id);
     if (fix?.was && during(fix.at) && plain(fix.was.statement) !== plain(n.statement)) {
-      if (MATTERS.includes(n.section)) found.push({ note: n, before: fix.was.statement, at: fix.at, fixed: true });
+      if (MATTERS.includes(n.section)) found.push({ note: n, before: fix.was.statement, at: fix.at, fixed: true, byUser: fix.statement === undefined || plain(fix.statement) === plain(n.statement) });
       continue;
     }
     if (!n.supersedes_id || !during(n.created_at)) continue;
@@ -124,16 +195,16 @@ export function changedSince(
     if (!MATTERS.includes((old ?? n).section)) continue;
     // What the assistant threw out was never said.
     const said = old && !counts(old) ? null : n.changed_from ?? old?.statement ?? null;
-    found.push({ note: n, before: said, at: n.created_at, fixed: false });
+    found.push({ note: n, before: said, at: n.created_at, fixed: false, byUser: false });
   }
   const newest = (a: { at: string }, b: { at: string }) => Date.parse(b.at) - Date.parse(a.at);
   const kept: typeof found = [];
   // Of two list prices the one the User corrected counts, else the newest.
-  for (const c of found.sort((a, b) => Number(b.fixed) - Number(a.fixed) || newest(a, b))) if (!kept.some((k) => sameFigure(k.note, c.note))) kept.push(c);
-  const request = { title: task.title, text: `${task.title} ${task.description}` };
+  for (const c of found.sort((a, b) => Number(b.fixed) - Number(a.fixed) || newest(a, b))) if (!kept.some((k) => sameChange(k.note, c.note))) kept.push(c);
+  const request = { title: task.title, text: `${task.title} ${task.description}`, words: `${task.title}. ${withoutCorrection(task.description)}` };
   return kept
-    .filter((c) => shares(request, `${c.note.statement} ${c.before ?? ""}`, names))
+    .filter((c) => shares(request, c.note, c.before, names))
     .sort(newest)
     .slice(0, MOST)
-    .map((c) => ({ statement: c.note.statement, before: c.before, at: c.at, checked: c.note.checked }));
+    .map((c) => ({ statement: c.note.statement, before: c.before, at: c.at, checked: c.note.checked, by_user: c.byUser }));
 }

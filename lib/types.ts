@@ -285,6 +285,8 @@ export interface ChangedSince {
   at: string;
   /** False while nobody has checked the conversation it comes from. */
   checked: boolean;
+  /** The User corrected it herself and her words stand. Then it is "Corrected by you" and never "Not checked yet". */
+  by_user: boolean;
 }
 
 /** Messages by a User that are new for the VA, until a VA opens the ticket (sawMessages) or writes on it. */
