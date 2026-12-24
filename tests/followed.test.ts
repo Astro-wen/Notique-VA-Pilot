@@ -275,6 +275,31 @@ test("D2: when the new note is declined, the day she had set in Edit request is 
   }
 });
 
+test("P5: a declined promise unticks the earlier one, and Submit leaves its ticket open", async () => {
+  const first = await add(user, "First meeting", "text_upload", [{ ...COMPS, statement: "Diane will send comps by Wednesday, December 30.", follow_up_date: "2026-12-30" }]);
+  await submit(first);
+  const [ticket, old] = [tables.tasks[0], factOf(first)];
+  const second = await add(user, "Silas called", "text_upload", [{ ...NEW_COMPS, statement: "Diane will send comps by Tuesday, January 12.", follow_up_date: "2027-01-12", supersedes_id: old.id }], [old.id]);
+  const ticked = async () => (await va("getEvent", { event_id: second })).event.settles;
+  assert.deepEqual(await ticked(), [old.id]);
+  const fact_id = factOf(second).id;
+  assert.deepEqual([(await va("setVerdict", { fact_id, verdict: "declined" })).settles, await ticked()], [[], []]);
+  // Taken back, the row is ticked again. An approval says what is ticked too.
+  assert.deepEqual([(await va("setVerdict", { fact_id, verdict: "pending" })).settles, await ticked()], [[old.id], [old.id]]);
+  assert.deepEqual((await va("setVerdict", { fact_id, verdict: "approved" })).settles, [old.id]);
+  await submit(second, [fact_id]);
+  assert.deepEqual([ticket.status, old.resolved_at, await lists(ticket.id)], ["received", null, all("2026-12-30", false)]);
+  assert.deepEqual((await user("getProject", { project_id: PROJECT })).facts.map((f: Row) => [f.id, f.follow_up_date]), [[old.id, "2026-12-30"]]);
+});
+
+test("P5: ticked again by hand, the earlier promise is settled", async () => {
+  const { second, old, comps } = await connie();
+  await va("setVerdict", { fact_id: factOf(second).id, verdict: "declined" });
+  await va("updateEventMeta", { event_id: second, settles: [old.id] });
+  await va("submitEvent", { event_id: second, checks: CHECKS });
+  assert.deepEqual([comps.status, !!old.resolved_at], ["cancelled", true]);
+});
+
 test("a new promise without a task keeps the one of the old promise, and has no day without one", async () => {
   const statement = "Diane will use $479,000 for the comps.";
   const { second, comps } = await connie({ statement, follow_up_date: null });

@@ -785,6 +785,43 @@ async function letGo(factIds: string[], said: string): Promise<void> {
   }
 }
 
+/**
+ * The earlier notes that these replace. A note the VA threw out does not stand between two others: what replaces it
+ * replaces the one before it.
+ */
+async function earlierNotes(notes: { id?: string; supersedes_id: string | null }[]): Promise<string[]> {
+  const found = new Set<string>();
+  for (let next = notes; next.length; ) {
+    const ids = next.map((n) => n.supersedes_id).filter((id): id is string => !!id && !found.has(id));
+    ids.forEach((id) => found.add(id));
+    next = ids.length ? (q(await db().from("facts").select("id,supersedes_id").in("id", ids).eq("verdict", "declined")) as typeof notes) : [];
+  }
+  return [...found];
+}
+
+/**
+ * A note the VA declines answers nothing, so the earlier notes it replaces are unticked under "Did this answer any
+ * earlier questions?". The VA can tick them again. Taking the decline back ticks what it had unticked.
+ * Answers what is ticked now.
+ */
+async function untickReplaced(p: Profile, event: { id: string; settles?: unknown }, fact: { id: string; supersedes_id: string | null }, declined: boolean): Promise<string[]> {
+  const ticked = (Array.isArray(event.settles) ? event.settles : []) as string[];
+  let next = ticked;
+  if (declined) {
+    // Another note of this conversation may replace the same one.
+    const others = q(await db().from("facts").select("supersedes_id").eq("event_id", event.id).neq("id", fact.id).neq("verdict", "declined").not("supersedes_id", "is", null)) as { supersedes_id: string }[];
+    const kept = new Set(others.map((f) => f.supersedes_id));
+    const off = (await earlierNotes([fact])).filter((id) => ticked.includes(id) && !kept.has(id));
+    next = ticked.filter((id) => !off.includes(id));
+    await audit(p, "fact.untick", "fact", fact.id, { ids: off });
+  } else {
+    const [last] = q(await db().from("audit_log").select("detail").eq("action", "fact.untick").eq("object_id", fact.id).order("at", { ascending: false }).limit(1)) as { detail: { ids?: string[] } | null }[];
+    next = [...ticked, ...(last?.detail?.ids ?? []).filter((id) => !ticked.includes(id))];
+  }
+  if (next.length !== ticked.length) wrote(await db().from("events").update({ settles: next }).eq("id", event.id).in("status", ["ready", "in_review"]).select("id"));
+  return next;
+}
+
 /** What the thread of a ticket says when a later conversation turns out not to change it. */
 const standsAsItWas = (p: Profile, title: string) => `${p.name.split(" ")[0]} checked "${title}". This stands as it was.`;
 
@@ -2443,8 +2480,11 @@ export const handlers: Record<string, Handler> = {
     return { approved: rows.length };
   },
 
-  /** The VA decides on a note. With day_only, or when nothing but the day is sent, only the day changes and no decision is made. */
-  async setVerdict(ctx, sent): Promise<Fact> {
+  /**
+   * The VA decides on a note. With day_only, or when nothing but the day is sent, only the day changes and no decision is made.
+   * settles: the earlier notes ticked for this conversation now. A decline unticks what the declined note replaced.
+   */
+  async setVerdict(ctx, sent): Promise<Fact & { settles: string[] }> {
     const p = staff(ctx);
     const args = { ...sent };
     const fact = q(await db().from("facts").select("*").eq("id", uid(args.fact_id, "Note", NOTE_GONE)).maybeSingle()) as any;
@@ -2538,7 +2578,9 @@ export const handlers: Record<string, Handler> = {
       const open = q(await db().from("tasks").select("id").eq("origin_fact_id", fact.id).in("status", OPEN_WORK)) as { id: string }[];
       for (const t of open) await systemMessage(t.id, said);
     }
-    return withDecider(row, await nameMap([row.verified_by]), event.agent_id);
+    const fell = row.verdict === "declined";
+    const settles = fell !== (fact.verdict === "declined") ? await untickReplaced(p, event, fact, fell) : ((event.settles ?? []) as string[]);
+    return { ...withDecider(row, await nameMap([row.verified_by]), event.agent_id), settles };
   },
 
   async addFact(ctx, args): Promise<Fact> {
