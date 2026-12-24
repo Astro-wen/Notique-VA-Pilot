@@ -17,7 +17,7 @@ function signInProblem(err: { name?: string; status?: number; message?: string }
 
 export default function LoginPage() {
   const router = useRouter();
-  const { status, me, refresh, error: sessionError, problem, signedOut } = useSession();
+  const { status, me, refresh, problem, signedOut } = useSession();
   const [email, setEmail] = useState("");
   const [password, setPassword] = useState("");
   const [busy, setBusy] = useState(false);
@@ -54,10 +54,10 @@ export default function LoginPage() {
   }
 
   // The password was right but the account could not be opened.
-  const accountError = status === "error" ? (problem === "offline" ? OFFLINE : problem === "account" ? "This account is not ready yet. Ask your Notique contact to finish setting it up." : sessionError) : null;
+  const accountError = status === "error" ? (problem === "offline" ? OFFLINE : problem === "account" ? "This account is not ready yet. Ask your Notique contact." : "Notique is not available right now. Try again in a few minutes.") : null;
   const shown = error ?? accountError;
   // What is known before anyone presses anything. A failed try says the same, so then this steps aside.
-  const notice = shown ? null : site?.trouble === "offline" ? OFFLINE : site?.trouble === "down" ? "Notique is not available right now. Try again in a few minutes." : signedOut === "ended" ? "You were signed out. Sign in again to continue." : null;
+  const notice = shown ? null : site?.trouble === "offline" ? OFFLINE : site?.trouble === "down" ? "Notique is not available right now. Try again in a few minutes." : signedOut === "ended" ? "You were signed out. Sign in again." : null;
 
   return (
     <main className="mx-auto min-h-screen w-full max-w-sm px-4 pb-10 pt-[14vh]">
@@ -97,7 +97,7 @@ export default function LoginPage() {
           </Button>
         </form>
       </Card>
-      <p className="mt-4 px-1 text-[13px] text-ink-2">Forgot your password? Ask your assistant or your Notique contact for a new one.</p>
+      <p className="mt-4 px-1 text-[13px] text-ink-2">Forgot your password? Ask your Notique contact.</p>
     </main>
   );
 }

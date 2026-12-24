@@ -3,6 +3,7 @@ import { createContext, useCallback, useContext, useEffect, useRef, useState } f
 import { useRouter } from "next/navigation";
 import { rpc, supabase, ApiError, SESSION_REFUSED } from "@/lib/client/api";
 import type { MeResult, Role } from "@/lib/types";
+import { commitHeld } from "./va/live";
 import { Button, Logo, Spinner, useDelayedBusy } from "./ui";
 
 interface SessionState {
@@ -27,7 +28,7 @@ export function neverArrived(err: { name?: string; status?: number; message?: st
 }
 
 /** The same words the rest of the product uses when a request cannot leave the device. */
-export const OFFLINE = "You appear to be offline. Check your connection and try again.";
+export const OFFLINE = "You are offline. Check your connection.";
 
 export function SessionProvider({ children }: { children: React.ReactNode }) {
   const [status, setStatus] = useState<SessionState["status"]>("loading");
@@ -139,6 +140,8 @@ export function SessionProvider({ children }: { children: React.ReactNode }) {
   const signOut = useCallback(async () => {
     leaving.current = true;
     setSignedOut("left");
+    // A removal that still offers Undo goes out first, while there is a session to send it with. A slow one does not hold the person here.
+    await Promise.race([commitHeld("").catch(() => {}), new Promise((done) => window.setTimeout(done, 2000))]);
     // Local scope clears this browser's session even when the network request fails.
     await supabase().auth.signOut({ scope: "local" }).catch(() => {});
     hasMe.current = false;
@@ -197,7 +200,7 @@ export function SessionLoading() {
 
 /** Shown in place of a screen when the account could not be loaded. Says what happened and what to do. */
 export function SessionProblem() {
-  const { error, problem, refresh, signOut } = useSession();
+  const { problem, refresh, signOut } = useSession();
   const [busy, setBusy] = useState(false);
   const retry = useCallback(async () => {
     setBusy(true);
@@ -211,8 +214,8 @@ export function SessionProblem() {
     return () => window.removeEventListener("online", retry);
   }, [problem, retry]);
 
-  const title = problem === "offline" ? "You appear to be offline" : problem === "account" ? "This account is not ready yet" : "Notique did not load";
-  const body = problem === "offline" ? "Check your connection. This screen loads on its own once you are back online." : problem === "account" ? "Ask your Notique contact to finish setting it up, then sign in again." : (error ?? "Try again in a moment.");
+  const title = problem === "offline" ? "You are offline" : problem === "account" ? "This account is not ready yet" : "Notique did not load";
+  const body = problem === "offline" ? "Check your connection." : problem === "account" ? "Ask your Notique contact." : "Try again in a moment.";
   return (
     <main className="mx-auto flex min-h-screen w-full max-w-sm flex-col px-6 pt-[16vh]" role="alert">
       <Logo className="text-lg" />
