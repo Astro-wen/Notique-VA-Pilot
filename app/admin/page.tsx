@@ -7,7 +7,7 @@ import { phoneText } from "@/lib/client/format";
 import type { AdminUser, Profile, ReachChannel, Role } from "@/lib/types";
 import { Authed, useSession } from "@/components/Session";
 import { UserMenu } from "@/components/UserMenu";
-import { Badge, Button, Card, composing, cx, ErrorNote, Field, Fold, IconButton, Input, Logo, Modal, PageHeader, SectionTitle, Select, Spinner, useDelayedBusy, useLoad } from "@/components/ui";
+import { Badge, Button, Card, composing, cx, ErrorNote, Field, Fold, IconButton, Input, Logo, Modal, PageHeader, SectionTitle, Select, Spinner, useLoad } from "@/components/ui";
 
 /* ---------- Words ---------- */
 
@@ -565,7 +565,6 @@ const HEAD = "hidden border-b border-line px-4 py-2 text-xs font-medium text-ink
 function AdminPage() {
   const { me } = useSession();
   const { data, setData, error, loading, reload } = useLoad(() => rpc<AdminUser[]>("adminListUsers"), []);
-  const slow = useDelayedBusy(loading && !data);
   const reach = useLoad(() => rpc<Reach>("reachStatus"), []);
   const add = useDialog<true>();
   const edit = useDialog<AdminUser>();
@@ -665,7 +664,7 @@ function AdminPage() {
           }
         />
         {error && !data ? <ErrorNote className="mt-4" message={error} onRetry={() => reload()} /> : null}
-        {slow ? <Spinner /> : null}
+        {loading && !data ? <Spinner /> : null}
 
         {data ? (
           <>
