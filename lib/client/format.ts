@@ -68,26 +68,49 @@ export function dayName(ymd: string): string {
   return new Intl.DateTimeFormat("en-US", { timeZone: "UTC", weekday: "short", month: "short", day: "numeric", ...(far ? { year: "numeric" } : {}) }).format(new Date(at));
 }
 
+/** What kind of day a promise or a request has, as the server tells it. Without a kind it is the day the work is due by. */
+export interface DayKind {
+  day_kind?: "by" | "before" | "for" | null;
+  /** The time of the thing being arranged, "10 AM". */
+  day_time?: string | null;
+}
+
+/**
+ * A day in words: "Promised for Wed, Dec 30", "Promised before Sun, Dec 27". The day of a showing or a shoot is no
+ * deadline, so it is "For Thu, Jan 7 at 10 AM" whoever promised it. `shown` is the day where a screen writes it another way.
+ */
+export function dayWords(what: "Promised" | "Needed" | "Due", day: string, { day_kind, day_time }: DayKind, shown = dayName(day)): string {
+  if (day_kind === "for") return `For ${dayName(day)}${day_time ? ` at ${day_time}` : ""}`;
+  if (day_kind === "before") return `${what} before ${shown}`;
+  return `${{ Promised: "Promised for", Needed: "Needed by", Due: "Due" }[what]} ${shown}`;
+}
+
+/** The day line under a note: "Due Dec 30, 2026". With `moved` it says that this is the day now. */
+export const noteDay = (note: DayKind & { follow_up_date: string | null }, moved = false): string =>
+  !note.follow_up_date ? "" : moved ? `Now ${lower(dayWords("Due", note.follow_up_date, note))}` : dayWords("Due", note.follow_up_date, note, plainDate(note.follow_up_date));
+
+const lower = (text: string) => text.charAt(0).toLowerCase() + text.slice(1);
+
 /**
  * When a request will be there, as the User reads it: the time the assistant gave, or else the day the User
  * promised their client, or named when they asked for the work in a note. Null when neither is known.
  * A day that was changed says "Now", because the title keeps the words it was opened with.
  */
-export function expected(t: { eta: string | null; promised?: string | null; is_request?: boolean; description?: string }, tz?: string | null): { text: string; late: boolean } | null {
+export function expected(t: { eta: string | null; promised?: string | null; is_request?: boolean; description?: string } & DayKind, tz?: string | null): { text: string; late: boolean } | null {
   if (t.eta) return { text: `${isPast(t.eta) ? "Was expected" : "Expected"} ${inSentence(dateTime(t.eta, tz))}`, late: isPast(t.eta) };
   if (!t.promised) return null;
-  const what = t.is_request ? "Needed by" : "Promised for";
   const late = t.promised < dayKey(new Date(), safeTz(tz));
   // A day that has passed says so in words, like the time above.
-  const start = late ? `Was ${what.toLowerCase()}` : dayMoved(t.description ?? "", t.promised) ? `Now ${what.toLowerCase()}` : what;
-  return { text: `${start} ${dayName(t.promised)}`, late };
+  const words = dayWords(t.is_request ? "Needed" : "Promised", t.promised, late ? { day_kind: t.day_kind } : t);
+  return { text: late ? `Was ${lower(words)}` : dayMoved(t.description ?? "", t.promised) ? `Now ${lower(words)}` : words, late };
 }
 
 /** On a request that a later conversation may have made unnecessary. */
 export const MAYBE_DROPPED = "May no longer be needed";
 
 /** Over the changes on a request, and on its card in a list. Null while the list cannot tell whether she promised it or asked for it. */
-export function changedSinceWords(t: { requested_via?: string | null; is_request?: boolean; promised?: string | null }): string | null {
+export function changedSinceWords(t: { status?: string; requested_via?: string | null; is_request?: boolean; promised?: string | null }): string | null {
+  if (t.status === "suggested") return "Changed since this was suggested";
   if (!t.is_request && (t.promised || t.requested_via === "auto")) return "Changed since you promised this";
   return t.is_request || t.requested_via !== undefined ? "Changed since you asked" : null;
 }
