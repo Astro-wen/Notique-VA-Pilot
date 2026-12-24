@@ -250,6 +250,14 @@ test("the fourth check: an hour only for a deadline of this work, and the plain 
     ["Diane will wait for the seller's answer by 5 PM on Monday, December 28.", "by"],
     ["Diane will expect the counter by 5 PM on Monday, December 28.", "by"],
     ["Diane will present the offer Connie signed by Monday, December 28 at 5 PM.", "by"],
+    // Q7 of the sixth check: she checks that somebody else is there by an hour.
+    ["Diane will confirm the movers arrive by 8 AM on Monday, December 28.", "by"],
+    ["Diane will confirm the closing funds arrive by 2 PM on Monday, December 28.", "by"],
+    ["Diane will check the inspector arrives by 9 AM on Monday, December 28.", "by"],
+    ["Diane will text Connie the inspector gets there by 9 AM on Monday, December 28.", "by"],
+    ["Diane will email Connie the offer expires by 5 PM on Monday, December 28.", "by"],
+    ["Diane will watch for the counter by 5 PM on Monday, December 28.", "by"],
+    ["Diane will look for the seller's answer by 5 PM on Monday, December 28.", "by"],
     // The deadline of this work keeps its hour.
     ["Diane will send the list to Connie by 5 PM on Monday, December 28.", "by 5 PM"],
     ["Diane will send the list to the lender by Monday, December 28 at 5 PM.", "by 5 PM"],

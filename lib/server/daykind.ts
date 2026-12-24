@@ -94,7 +94,7 @@ function kindAt(statement: string, from: number, to: number): DayKind | null {
 }
 
 /** What she passes on or waits for carries somebody else's hour: "tell Connie the offer expires by 5 PM", "wait for the seller's answer by". */
-const PASSED_ON = /\b(?:tell|let|remind|wait|expect|present|inform|notify|warn)\b/i;
+const PASSED_ON = /\b(?:tell|let|remind|wait|expect|present|inform|notify|warn|confirm|check|verify|ensure|make\s+sure|watch|look)\b|\b(?:arrives?|expires?|gets?\s+there|lands?|comes?|decides?|responds?|answers|signs|closes|ends|funds)\s+(?:by|before|no\s+later\s+than)\b/i;
 /** The hour of a deadline, as the sentence writes it: "by noon Thursday", "by Thursday, December 24 at 3 PM". */
 function hourAt(statement: string, from: number, to: number): string | null {
   const before = statement.slice(sentenceStart(statement.slice(0, from)), from);

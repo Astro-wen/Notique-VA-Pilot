@@ -361,6 +361,41 @@ test("a note the VA marks as the User's promise keeps the ticket of the promise 
   assert.equal(factOf(third).suggested_task, null);
 });
 
+test("Add ticket on a note that replaces a promise starts from the ticket of that promise", async () => {
+  // What a checker met: the editor fills in the note's sentence, and the ticket lost its instruction.
+  const { second, comps } = await connie();
+  const note = factOf(second);
+  await va("setVerdict", { fact_id: note.id, verdict: "approved", suggested_task: null });
+  assert.equal(factOf(second).suggested_task, null);
+  const filled = { title: "Send comps for a $479,000 list price", description: note.statement, category: "Research", est_minutes: null };
+  const saved = await va("setVerdict", { fact_id: note.id, verdict: "approved", suggested_task: filled });
+  assert.deepEqual([saved.suggested_task.title, saved.suggested_task.description], [comps.title, COMPS.suggested_task.description]);
+  await va("submitEvent", { event_id: second, checks: CHECKS });
+  assert.deepEqual([comps.status, comps.title, comps.description], ["received", COMPS.suggested_task.title, `${LINE}\n\n${COMPS.suggested_task.description}`]);
+});
+
+test("words the VA wrote for the ticket stay, and a label taken back takes the task with it", async () => {
+  const statement = "The comps are with Diane until Tuesday, December 29.";
+  const { second, old } = await connie({ tag: "Other", subject: "Diane", statement });
+  const note = factOf(second);
+  const form = { fact_id: note.id, verdict: "edited", statement, subject: "Diane" };
+  // Her label, with a task the VA wrote: kept as written.
+  const own = { title: "Refresh the comps", description: "Use $479,000.", category: "Research", est_minutes: null };
+  assert.equal((await va("setVerdict", { ...form, tag: "User", suggested_task: own })).suggested_task.title, own.title);
+  // Unticked, then the label set again: the note already was hers, so nothing is added.
+  assert.equal((await va("setVerdict", { ...form, tag: "User", suggested_task: null })).suggested_task, null);
+  assert.equal((await va("setVerdict", { ...form, tag: "User", suggested_task: null })).suggested_task, null);
+  // Back to somebody else and to hers again: the ticket of the older promise. Back once more, with the task as the form still holds it: off.
+  await va("setVerdict", { ...form, tag: "Other", suggested_task: null });
+  const given = (await va("setVerdict", { ...form, tag: "User", suggested_task: null })).suggested_task;
+  assert.equal(given.title, COMPS.suggested_task.title);
+  assert.equal((await va("setVerdict", { ...form, tag: "Other", suggested_task: given })).suggested_task, null);
+  // Moved into next steps in the same save, the tie to the older promise is cut, and no task comes with the label.
+  const third = await add(user, "Connie wrote", "text_upload", [{ section: "timeline", statement: "The comps go out on Wednesday, December 30.", supersedes_id: old.id }]);
+  const moved = await va("setVerdict", { fact_id: factOf(third).id, verdict: "edited", statement: "The comps go out on Wednesday, December 30.", section: "next_steps", tag: "User", subject: "Diane", suggested_task: null });
+  assert.deepEqual([moved.supersedes_id, moved.suggested_task], [null, null]);
+});
+
 test("a new promise the model did not tie to the old one still finds its ticket", async () => {
   const { comps, second } = await connie({ supersedes_id: undefined, suggested_task: { ...COMPS.suggested_task, title: "Update the comps for the Ivanhoe house" } });
   assert.equal(tables.tasks.length, 2);

@@ -116,7 +116,10 @@ const ROLE = `(?:the|a|an)\\s+(?:${W}\\s+){0,3}?(?:agent|inspector|photographer|
 const WHO = `(?:${ROLE}|${NAME}(?:\\s+${NAME}){0,2})`;
 // "For Bettina Kroll" and "with Dr. Lee" are left out on purpose: "for Open House" and "with Photo Day" are written the same way.
 const TAIL = `(?:\\s+(?:of|at|for)\\s+${PLACE}|\\s+to\\s+${ROLE})`;
-const ASK = `(?:${cap("ask|call|email|text|contact|message")})\\s+${WHO}`;
+const ASK_VERB = `(?:${cap("ask|call|email|text|contact|message")})`;
+const ASK = `${ASK_VERB}\\s+${WHO}`;
+/** The one who holds the thing: the cleaner is written "about the showing", and it is not hers to move. */
+const HOLDER = `(?:the|a|an)\\s+(?:${W}\\s+){0,3}?(?:agent|inspector|appraiser)`;
 const MSG = `(?:${cap("draft|write|send|prepare")})\\s+(?:a|an|the)\\s+(?:(?:short|brief|quick)\\s+)?(?:message|text|email|note|(?:booking\\s+)?request)`;
 /** Behind somebody who is asked "for" or "about" a thing, only what is asked of the other side of a home: a vendor is booked for a photo shoot that is not his to move. */
 const THING_OF_A_HOME = "(?:showings?|(?:home\\s+|pre-?listing\\s+)?inspections?|appraisals?)";
@@ -134,10 +137,11 @@ const ASKED_FOR = new RegExp(
     [
       core(THING, true),
       `${ASK}\\s+(?:to|and)\\s+${core(THING, true)}`,
-      `${ASK}\\s+(?:for|about)\\s+${core(THING_OF_A_HOME, false)}`,
+      `${ASK}\\s+for\\s+${core(THING_OF_A_HOME, false)}`,
+      `${ASK_VERB}\\s+${HOLDER}\\s+about\\s+${core(THING_OF_A_HOME, false)}`,
       `${MSG}\\s+to\\s+${WHO}\\s+(?:asking\\s+(?:him|her|them)\\s+to|to)\\s+${core(THING, true)}`,
-      `${MSG}\\s+to\\s+${WHO}\\s+(?:confirming|requesting)\\s+${core(THING, false)}`,
-      `${MSG}\\s+to\\s+${WHO}\\s+(?:for|about)\\s+${core(THING_OF_A_HOME, false)}`,
+      `${MSG}\\s+to\\s+${WHO}\\s+(?:confirming|requesting|for)\\s+${core(THING_OF_A_HOME, false)}`,
+      `${MSG}\\s+to\\s+${HOLDER}\\s+about\\s+${core(THING_OF_A_HOME, false)}`,
       `${MSG}\\s+(?:for|confirming|requesting)\\s+${core(THING, false)}`,
       `(?:${cap("draft|write|send|prepare")})\\s+${core(THING, false)}\\s+(?:booking\\s+)?requests?`,
     ].join("|") +
@@ -153,10 +157,12 @@ const DO = new RegExp(
 const NOT_ITS_OWN = /\b(?:that|which|who|whose|if|whether|when|while|once|until|unless|because|since|not|is|are|was|were|be|been|am|needs?|wants?|must|has|have|had|asked|expects?|will|would|should|can|could|may|might|due|good|valid|extension)\b|n['\u2019]t\b|\bto\s+(?!(?:the|a|an|her|his|their|my|our|your|its|all|both|each|every|him|them|us|me|you|everyone)\b|\d|\p{Lu})\p{Ll}/u;
 const BY_WORD = /(?:^|\s)(?:by|due|no later than)\s+(?:on\s+)?(?:(?:this|next)\s+)?$/i;
 /** What she sends on herself: "so I can send them to Rosalie by", "for me to send by". */
-const HER_OWN = /(?:\bso\s+(?:that\s+)?(?:I|we)\s+can\s+send|\bfor\s+(?:me|us)\s+to\s+(?:review\s+and\s+)?send)(?:\s+(?!(?:before|after|when|once|if|that|which|who|so|because|until|while|and|or|but)\b)[\p{L}\d'\u2019.$-]+){0,7}$/u;
+const HER_OWN = /(?:\bso\s+(?:that\s+)?(?:I|we)\s+can\s+send|\bfor\s+(?:me|us)\s+to\s+(?:review\s+and\s+)?send)(?:\s+(?!(?:before|after|when|once|if|that|which|who|so|because|until|while|and|or|but|with|for|about|asking|requesting|offering|confirming|calling|saying|telling|reminding|stating|proposing|inviting)\b)[\p{L}\d'\u2019.$-]+){0,7}$/u;
 /** "The papers the seller promised by": what somebody else did by a day. */
 const DONE_BY = /(?:\p{L}+ed|sold|sent|paid|made|done|given|taken|written|built|bought|left|met|held|set|put|drawn|shown)$/iu;
-const NO_OBJ = "(?:with|for|about|of|from|on|in|at|that|which|who|available|before|after|until|if|when|while|because|so|but|to|by|due)";
+const NO_OBJ = "(?:with|for|about|of|from|on|in|at|that|which|who|available|before|after|until|if|when|while|because|so|but|to|by|due|asking|requesting|offering|confirming|calling|saying|telling|reminding|stating|proposing|inviting)";
+/** What a letter asks of somebody else carries that person's deadline: "a text requesting her signature by". */
+const ASKS = /\b(?:asking|requesting|offering|confirming|calling|saying|telling|reminding|stating|proposing|inviting)\b/i;
 const OBJ = `(?!${NO_OBJ}\\b)[\\p{L}\\d'\u2019.$#-]+`;
 const WHOM = `(?:me|us|him|her|them|${NAME}(?:\\s+(?:and\\s+)?${NAME}){0,3}|(?:the|her|his|their)\\s+(?:${OBJ}\\s+){0,2}?${OBJ})`;
 /**
@@ -164,12 +170,10 @@ const WHOM = `(?:me|us|him|her|them|${NAME}(?:\\s+(?:and\\s+)?${NAME}){0,3}|(?:t
  * "Send Connie the HOA documents". A thing with a deadline of its own in front of "by" is none: "a plan for listing",
  * "the offer with a closing", "three rentals available".
  */
-const SENT = new RegExp(
-  `(?:^|\\b(?:and|then)\\s+)(?:Please\\s+)?(?:${cap("send|email|e-mail|text|mail|deliver|forward|share|return|submit|upload|post|finish|complete|print")})` +
-    `(?:\\s+(?:it|them|this|these|that|everything|all|both)(?:\\s+(?:back|over))?|(?:\\s+${NAME}(?:\\s+and\\s+${NAME})?)?\\s+(?:the|a|an|her|his|their|my|our|\\d+|two|three|four|five)\\s+(?:${OBJ}\\s+){0,4}?${OBJ})?` +
-    `(?:\\s+to\\s+${WHOM})?\\s*$`,
-  "u",
-);
+const SEND = `(?:${cap("send|email|e-mail|text|mail|deliver|forward|share|return|submit|upload|post|finish|complete|print")})`;
+const WHAT = `(?:\\s+(?:it|them|this|these|that|everything|all|both)(?:\\s+(?:back|over))?|(?:\\s+${NAME}(?:\\s+and\\s+${NAME})?)?\\s+(?:the|a|an|her|his|their|my|our|\\d+|two|three|four|five)\\s+(?:${OBJ}\\s+){0,4}?${OBJ})`;
+// Behind "and" the verb needs what is sent or to whom: "for signature and return by" is the client's deadline.
+const SENT = new RegExp(`(?:^(?:Please\\s+)?${SEND}${WHAT}?(?:\\s+to\\s+${WHOM})?|\\b(?:and|then)\\s+${SEND}(?:${WHAT}(?:\\s+to\\s+${WHOM})?|\\s+to\\s+${WHOM}))\\s*$`, "u");
 /**
  * Whether the words in front of a date, from the start of its sentence, make it the deadline of this very work:
  * "Send the list to Connie by", "Deliver by", "Due". Somebody else's deadline is not: "The lender needs the form by",
@@ -185,7 +189,7 @@ function itsDeadline(before: string): boolean {
     if (!clause) return /^\s*due\b/i.test(word[0]);
     if (HER_OWN.test(clause)) return DO.test(clause);
     const last = clause.split(/[,;:]/).at(-1) ?? "";
-    return DO.test(clause) && SENT.test(clause) && !NOT_ITS_OWN.test(clause) && !DONE_BY.test(clause) && (last === clause || /^\s*(?:and|then|or)\s/.test(last));
+    return DO.test(clause) && SENT.test(clause) && !NOT_ITS_OWN.test(clause) && !ASKS.test(clause) && !DONE_BY.test(clause) && (last === clause || /^\s*(?:and|then|or)\s/.test(last));
   });
 }
 /** The sentence a date stands in begins at the last point with a capital behind it, also behind "Ct." or "St.": "near 88 Dahlia Ct. Deliver by". */
@@ -200,7 +204,7 @@ const lastSentence = (before: string) => {
  */
 const BEHIND = new RegExp(`^(?:\\s*$|\\s*[.!?)](?:\\s|$)|\\s*\\n|,?\\s+(?:for\\s+(?:me|us|${NAME})(?![\\p{L}'\u2019-])|and\\s+(?!(?:before|after|when)\\b)\\p{Ll}|then\\s+\\p{Ll}|with\\s+(?:the|a|an|her|his|their)\\b|so\\s+(?:that\\s+)?(?:I|we|${NAME})(?![\\p{L}'\u2019-])))`, "u");
 /** A time or a part of the day still standing behind the date, in its sentence: the old hour would stay beside the new day. */
-const TIME_LEFT = /\b(?:\d{1,2}(?::\d\d)?\s*[ap]\.?m\b|noon|midnight|morning|afternoon|evening|tonight|any\s+time|anytime|between|o['\u2019]clock|at\s+\d{1,2}\b)/i;
+const TIME_LEFT = /\b(?:\d{1,2}(?::\d\d)?\s*[ap]\.?m\b|\d{1,2}:\d\d\b|noon|midnight|morning|afternoon|evening|tonight|any\s+time|anytime|between|o['\u2019]clock|at\s+\d{1,2}\b)/i;
 const restOfSentence = (text: string, at: number) => text.slice(at).split(/[.!?](?:\s|$)|\n/)[0];
 /** Any deadline, whoever it belongs to. A change of another note strikes none. */
 const ANY_DEADLINE = /\b(?:by|due|until|no later than)\s+(?:on\s+)?(?:(?:this|next)\s+)?$/i;
@@ -209,6 +213,26 @@ const PLAIN = new Set("this that with from have will they them their there been 
 /** The word that carries a date: the last one in front of it that says something. "The open house is on" and "flyer for the open house on" have the same one, "the final walkthrough on" has another. */
 const carrier = (before: string) => (before.match(/\p{L}{4,}/gu) ?? []).map((w) => w.toLowerCase()).filter((w) => !PLAIN.has(w)).at(-1);
 const houseNumbers = (text: string) => new Set(text.match(/\b\d{1,6}(?=\s+\p{Lu})/gu) ?? []);
+/** What a sentence says of the thing its date belongs to, in small letters: "the sale closing", "the first showing". A name is written large. */
+const saidOf = (before: string) => (before.match(/(?<![\p{L}'\u2019-])\p{Ll}{4,}(?![\p{L}'\u2019-])/gu) ?? []).filter((w) => !PLAIN.has(w));
+const owners = (before: string) => (before.match(/\p{Lu}[\p{L}-]+(?=['\u2019]s\b)/gu) ?? []).map((w) => w.toLowerCase());
+const LITTLE = new Set("the a an her his their our my this that for of on at in to and with new next".split(" "));
+/**
+ * Whether a corrected note and an instruction speak of the same thing in front of their date. The same word carries
+ * it, every word the note says of it stands in the instruction, and the instruction puts no other word or owner in
+ * front: "the sale closing" is not "the purchase closing", "the home inspection" not "the sewer inspection".
+ */
+function sameThing(note: string, instruction: string): boolean {
+  const word = carrier(instruction);
+  if (!word || word !== carrier(note)) return false;
+  const has = (text: string, w: string) => new RegExp(`(?<![\\p{L}'\u2019-])${w}(?![\\p{L}-])`, "iu").test(text);
+  if (!saidOf(note).every((w) => has(instruction, w))) return false;
+  const front = new RegExp(`([\\p{L}'\u2019-]+)\\s+${word}(?![\\p{L}-])`, "giu");
+  const last = [...instruction.matchAll(front)].at(-1)?.[1].toLowerCase();
+  if (last && !LITTLE.has(last) && !has(note, last.replace(/['\u2019]s$/, ""))) return false;
+  const [theirs, mine] = [owners(note), owners(instruction)];
+  return !(theirs.length && mine.length && !mine.every((w) => theirs.includes(w)));
+}
 
 /** Where the sentence in front of a date begins. The point behind "St." ends none. */
 function sentenceStart(prior: string): number {
@@ -276,10 +300,10 @@ function dayMarks(text: string, facts: Correction[], own: Correction[], today: s
       // The same thing: the same word carries the date in both, and they do not name two addresses.
       const was = move.fact.before ?? "";
       const at = (saidDays(was, today) ?? []).find((x) => x.day === move.day);
-      const word = carrier(before);
-      if (!at || !word || word !== carrier(was.slice(0, at.start))) return [];
-      const [mine, theirs] = [houseNumbers(sentenceAt(text, d.start)), houseNumbers(`${was} ${move.fact.statement}`)];
-      if (mine.size && theirs.size && ![...mine].some((n) => theirs.has(n))) return [];
+      if (!at || !sameThing(was.slice(0, at.start), before)) return [];
+      // A note about one address strikes nothing in a text that does not name it.
+      const [mine, all, theirs] = [houseNumbers(sentenceAt(text, d.start)), houseNumbers(text), houseNumbers(`${was} ${move.fact.statement}`)];
+      if (theirs.size && ![...(mine.size ? mine : all)].some((n) => theirs.has(n))) return [];
       return TIME_LEFT.test(restOfSentence(text, d.end)) ? [] : [{ start: d.start, end: d.end, now: move.now }];
     }
     if (!BEHIND.test(text.slice(d.end)) || TIME_LEFT.test(restOfSentence(text, d.end))) return [];

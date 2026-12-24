@@ -83,7 +83,7 @@ const RESTS_ON: [work: RegExp, on: Topic[]][] = [
   // What similar homes sold for.
   [/\b(?:comps?|comparables?|(?<!\bfor\s)sales?|sold|cma|valuation|pric(?:e|es|ing)|market)\b/i, ["price", "list price", "criteria", "home"]],
   // A search among homes.
-  [/\b(?:shortlist|homes|houses|condos|townhomes|townhouses|listings|comparisons?|side by side|budget)\b/i, ["price", "approval", "criteria", "home"]],
+  [/\b(?:shortlist|homes|houses|condos|townhomes|townhouses|listings|compar(?:e|ing|isons?)|side by side|budget)\b/i, ["price", "approval", "criteria", "home"]],
   // What the public is shown.
   [/\b(?:brochure|flyer|listing(?!(?<!\b(?:the|a|an|this|that|her|his|their|your|our|my|mls|new|active|pending|current)\s+listing)\s+(?:what|which|the|all|every|each|out|a|an)\b)|open house)\b/i, ["price", "list price", "home", "dates", "open house"]],
   // Getting a home ready to list, or moving. It rests on the days.
@@ -128,7 +128,9 @@ function shares(request: { title: string; text: string; words: string }, note: C
   // The request names its home, and the change is filed under another house number: comps for 88 Dahlia Ct and the roof, filed under 2417 Newton St.
   // An address in the sentence itself may be a buyer's, a place or a comparison, and a home called by a name may be this one: those are listed.
   // Only the title says which home the request is for: an address in its text may be a comp or a print shop.
-  const [home, filed] = [request.title, (note.subject ?? "").replace(OFFICE, " ")].map((text) => [...new Set([...text.matchAll(FULL)].map((m) => m[1]))]);
+  // And only at its start or behind "for" and "of": "comps near 90 Dahlia Ct" and "print it at 400 Main St" name another place.
+  const numbers = (text: string, title: boolean) => [...new Set([...text.matchAll(FULL)].filter((m) => !title || /(?:^|\b(?:for|of)\s+)$/i.test(text.slice(0, m.index))).map((m) => m[1]))];
+  const [home, filed] = [numbers(request.title, true), numbers((note.subject ?? "").replace(OFFICE, " "), false)];
   if (home.length === 1 && filed.length > 0 && !filed.includes(home[0]) && !same) return false;
   // A search names no home, and the change is a step in the sale of a named one.
   if (!here.length && there.length > 0 && topic === "home" && SEARCH.test(request.title) && STEP.test(change) && !STEP.test(request.title)) return false;

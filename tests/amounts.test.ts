@@ -175,6 +175,19 @@ test("M1 to M3 and the fourth check: only the deadline of this work, or the day 
     "Get the keys to 14 Elm St. Connie moves in by Saturday, January 2.",
     "Draft a short text to Connie about the inspection objection due Saturday, January 2.",
     "Summarize the offers with responses by Saturday, January 2.",
+    // Q2 of the sixth check: what a letter asks of somebody else, by that person's day.
+    "Draft a text for me to send Connie asking for her pay stubs by Saturday, January 2.",
+    "Email Connie the disclosure packet for signature and return by Saturday, January 2.",
+    "Draft the offer for 14 Elm St so I can send Tom an offer with a closing by Saturday, January 2.",
+    "Send Connie a text requesting her signature by Saturday, January 2.",
+    "Send the seller a letter offering closing by Saturday, January 2.",
+    "Send Connie a letter confirming possession by Saturday, January 2.",
+    "Draft a letter requesting the tenants sign and return the form by Saturday, January 2.",
+    "Draft a message for us to send the agents calling for offers by Saturday, January 2.",
+    // Q3: somebody is written to about an event that is not theirs.
+    "Text Maria Lopez about the showing at 88 Dahlia Ct on Saturday, January 2. She cleans before it.",
+    "Draft a message to Rosa Diaz confirming the final walkthrough on Saturday, January 2 and asking for a cleaning before it.",
+    "Email the stager about the appraisal of 88 Dahlia Ct on Saturday, January 2.",
     // P2 and P6: a looser time, or words about the old day, behind the date.
     "Book the photographer for 88 Dahlia Ct for Saturday, January 2 at 10 and send me his name.",
     "Ask the listing agent for a showing of 14 Elm St on Saturday, January 2 after 1 PM.",
@@ -262,6 +275,18 @@ test("N2 of the fourth check: a day she corrected in another note strikes the sa
   assert.equal(read("The buyers do the final walkthrough on Friday, January 15.", close), "The buyers do the final walkthrough on Friday, January 15.");
   const loan = [fact("The loan closing is on Friday, January 15.", "The loan closing is on Friday, January 22.")];
   assert.equal(read("The loan rate lock ends on Friday, January 15.", loan), "The loan rate lock ends on Friday, January 15.");
+  // Q4 of the sixth check: two things with the same last word on one day.
+  const still = (text: string, was: string, is: string) => assert.equal(read(text, [fact(was, is)]), text);
+  still("Checklist for the purchase closing on Friday, January 15.", "The sale closing is on Friday, January 15.", "The sale closing is on Wednesday, January 20.");
+  still("Write a checklist for the sewer inspection on Thursday, January 7.", "The home inspection is on Thursday, January 7.", "The home inspection is on Monday, January 11.");
+  still("Send tips for the drone photos on Thursday, January 7.", "The photos are on Thursday, January 7.", "The photos are on Monday, January 11.");
+  still("Remind Connie that the inspection deadline is on Monday, January 4 at 5 PM.", "The offer deadline is on Monday, January 4 at 5 PM.", "The offer deadline is on Tuesday, January 5 at 5 PM.");
+  still("Prepare notes for Diane's meeting with the lender on Monday, January 4.", "Connie's meeting with the lender is on Monday, January 4.", "Connie's meeting with the lender is on Tuesday, January 5.");
+  still("Confirm the second showing on Monday, January 4.", "The first showing is on Monday, January 4.", "The first showing is on Tuesday, January 5.");
+  still("The buyer signs on Monday, January 4.", "Connie signs on Monday, January 4.", "Connie signs on Tuesday, January 5.");
+  still("Create a flyer for the open house on Saturday, January 2.", "The open house at 14 Elm St is on Saturday, January 2.", "The open house at 14 Elm St is on Saturday, January 9.");
+  still("Meet the appraiser for the appraisal on Thursday, January 7 at 9 AM, arrive 1:30.", "The appraisal is on Thursday, January 7 at 9 AM.", "The appraisal is on Monday, January 11 at 9 AM.");
+  assert.equal(read("Checklist for the sale closing on Friday, January 15.", [fact("The sale closing is on Friday, January 15.", "The sale closing is on Wednesday, January 20.")]), "Checklist for the sale closing on ~Friday, January 15~Wednesday, January 20.");
   const hours = [fact("The open house is on Saturday, January 2 at 1 PM.", "The open house is on Saturday, January 9 at 11 AM.")];
   assert.equal(read("Flyer for the open house on Saturday, January 2, 1 to 3 PM.", hours), "Flyer for the open house on Saturday, January 2, 1 to 3 PM.");
   // Another thing on the same day.
