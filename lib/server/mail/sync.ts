@@ -237,6 +237,13 @@ async function tokenMoved(agentId: string, token: string | null): Promise<boolea
   return (row?.recheck_token ?? null) !== token;
 }
 
+/** True while the mailbox is connected. False when it was disconnected, or is gone. */
+async function mailboxOn(agentId: string): Promise<boolean> {
+  const res = await db().from("mailboxes").select("status").eq("agent_id", agentId).maybeSingle();
+  if (res.error) throw new StepError("read the mailbox", res.error);
+  return (res.data as { status: string } | null)?.status === "on";
+}
+
 /** Ends a check whose lock is still held: the lock is freed and the outcome is written, whatever happened. */
 async function finish(check: Check, lastError: string | null): Promise<void> {
   try {
@@ -276,8 +283,11 @@ export async function syncMailbox(
     if (options.startDelayMs && options.startDelayMs > 0) await sleep(options.startDelayMs);
     for (let passes = 1; ; passes += 1) {
       const pass = await runPass(kit, check);
-      // The mailbox was disconnected. There is nothing more to do.
-      if (pass.stopped) break;
+      // The mailbox was disconnected. There is nothing more to do, and nobody this check had listed still waits.
+      if (pass.stopped) {
+        check.fresh.clear();
+        break;
+      }
       if (passes < MAIL.MAX_PASSES && Date.now() < check.deadlineAt - MAIL.MIN_PASS_MS) {
         // Mail that was left because its address changed cards is filed by one more pass, on the card that holds it now.
         // A sender added before this update lands makes it miss, and the check looks once more.
@@ -641,9 +651,7 @@ async function fileGroups(kit: ServerKit, run: Run, groups: Candidate[][]): Prom
       check.complete = false;
       throw new ReadsFailed();
     }
-    const now = await db().from("mailboxes").select("status").eq("agent_id", check.agentId).maybeSingle();
-    if (now.error) throw new StepError("read the mailbox", now.error);
-    if ((now.data as { status: string } | null)?.status !== "on") {
+    if (!(await mailboxOn(check.agentId))) {
       check.complete = false;
       return { off: true, changed };
     }
@@ -687,7 +695,9 @@ async function fileGroups(kit: ServerKit, run: Run, groups: Candidate[][]): Prom
     if (outcome === "failed") check.failedReads += 1;
     else if (outcome === "read") check.failedReads = 0;
   }
-  return { off: false, changed };
+  // A disconnect during the last read is noticed here, so the result never counts senders that Disconnect removed.
+  const off = groups.length > 0 && !(await mailboxOn(check.agentId));
+  return { off, changed };
 }
 
 /**
@@ -797,6 +807,16 @@ async function runPass(kit: ServerKit, check: Check): Promise<{ stopped: boolean
     }
   }
   await writeTally(check, tally, fullLook);
+
+  // Disconnect turns the mailbox off and then clears the waiting list, once. A pass that was still looking through
+  // the mailbox at that moment has just written senders back. So the mailbox is looked at again after the write,
+  // never before it: if it is off, the list is cleared here, and if Disconnect comes later, its own clearing does it.
+  if (!(await mailboxOn(agentId))) {
+    const cleared = await db().from("mail_senders").delete().eq("agent_id", agentId).eq("state", "suggested");
+    if (cleared.error) throw new StepError("clear the waiting senders", cleared.error);
+    check.complete = false;
+    return { stopped: true, token, changed: false };
+  }
 
   const filing = await fileGroups(kit, run, groupCandidates(candidates));
   return { stopped: filing.off, token, changed: filing.changed };

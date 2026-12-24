@@ -1607,3 +1607,79 @@ test("an address that left its card during a check is no longer named from the c
   // His filed mail is in the ledger, so he is not listed as a sender who waits for a client either.
   assert.deepEqual(rowsOf("mail_senders"), []);
 });
+
+/* ------------------------------------------------------------------ */
+/* Disconnect while a check runs                                       */
+/* ------------------------------------------------------------------ */
+
+test("a check that is still looking when the mailbox is disconnected leaves no waiting sender behind", async () => {
+  connect();
+  // Nobody is on a card, so this check has nothing to file. Its last read before it writes the waiting list is the ledger.
+  // Disconnect lands right there: the mailbox goes off and the waiting list is cleared, as disconnectMailbox does it.
+  let played = 0;
+  beforeRequest = (method, table) => {
+    if (method !== "GET" || table !== "mail_messages" || played > 0) return;
+    played += 1;
+    mailbox().status = "off";
+    tables.set("mail_senders", rowsOf("mail_senders").filter((s) => s.state !== "suggested"));
+  };
+  const result = await check();
+  beforeRequest = null;
+  assert.equal(played, 1);
+
+  // Without the second look at the mailbox, the five day one senders would be written back here and stay.
+  assert.deepEqual(rowsOf("mail_senders"), []);
+  assert.deepEqual(result, { ok: true, busy: false, filed: 0, conversations: 0, suggested: 0, complete: false });
+  assert.deepEqual([mailbox().status, mailbox().sync_started_at, mailbox().last_error], ["off", null, null]);
+  assert.deepEqual(mailbox().last_result, { filed: 0, conversations: 0, suggested: 0, complete: false });
+  const status = (await handlers.mailStatus(by(VA), { agent_id: USER.id })) as MailStatus;
+  assert.deepEqual([status.mailbox?.status, status.senders], ["off", []]);
+  assert.equal(await pendingSenderCount(USER.id), 0);
+  for (const key of ["dana", "evan", "natalie", "margaret", "victor"]) assert.ok(!everythingStored().includes(PEOPLE[key].email), key);
+});
+
+test("a fingerprint of a sender who is not a client survives a disconnect during a check, and nothing else of anyone does", async () => {
+  connect();
+  put("mail_senders", { agent_id: USER.id, sender_key: senderKey(USER.id, PEOPLE.victor.email), state: "dismissed", decided_by: VA.id, decided_at: T0 });
+  beforeRequest = (method, table) => {
+    if (method !== "GET" || table !== "mail_messages" || mailbox().status === "off") return;
+    mailbox().status = "off";
+    tables.set("mail_senders", rowsOf("mail_senders").filter((s) => s.state !== "suggested"));
+  };
+  await check();
+  beforeRequest = null;
+  assert.deepEqual(rowsOf("mail_senders").map((s) => [s.state, s.email, s.name]), [["dismissed", null, null]]);
+});
+
+test("Disconnect pressed while a conversation is being read leaves no waiting sender, and the result counts none", async () => {
+  connect();
+  onCard(DANA, "dana");
+  let off: MailStatus | null = null;
+  duringRead = async () => {
+    // The waiting list was written before this read began. The real handler clears it.
+    assert.equal(rowsOf("mail_senders").filter((s) => s.state === "suggested").length, 4);
+    off = (await handlers.disconnectMailbox(by(VA), { agent_id: USER.id })) as MailStatus;
+  };
+  const result = await check();
+  assert.deepEqual([off!.mailbox?.status, off!.senders], ["off", []]);
+  assert.deepEqual(rowsOf("mail_senders"), []);
+  // The conversation that was being read stays. The senders the check had listed are gone, so it reports none.
+  assert.deepEqual(result, { ok: true, busy: false, filed: 3, conversations: 1, suggested: 0, complete: true });
+  assert.deepEqual(mailbox().last_result, { filed: 3, conversations: 1, suggested: 0, complete: true });
+  assert.equal(mailbox().sync_started_at, null);
+});
+
+test("when the waiting list cannot be cleared after a disconnect, the check ends with its fixed sentence", async () => {
+  const logged = quietLog();
+  connect();
+  beforeRequest = (method, table) => {
+    if (method !== "GET" || table !== "mail_messages" || mailbox().status === "off") return;
+    mailbox().status = "off";
+    broken.set("DELETE mail_senders", "57014");
+  };
+  const result = await check();
+  beforeRequest = null;
+  assert.deepEqual([result.ok, result.complete], [false, false]);
+  assert.equal(mailbox().last_error, "The check stopped early.");
+  assert.deepEqual(logged(), [["mail check failed", { error: "StepError", step: "clear the waiting senders", code: "57014" }]]);
+});
