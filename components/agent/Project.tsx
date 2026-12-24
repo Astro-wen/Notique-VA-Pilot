@@ -9,7 +9,7 @@ import { ContactsDialog, ContactsLine } from "../ClientContacts";
 import { DealFacts, FactRow } from "../DealFacts";
 import { ConfirmItems } from "./ConfirmItems";
 import { AnswerRow, useAnswered, type Answered } from "../InPlace";
-import type { Correction } from "./FixNote";
+import { useFixes, type Correction } from "./FixNote";
 import { Latest, Summary } from "./Latest";
 import { AddFile, FileItem, useStanding } from "../FileList";
 import { Badge, Button, Card, Empty, ErrorNote, Fold, SectionTitle, Spinner, Tabs, cx, useBackCloses, useLoad, useToast } from "../ui";
@@ -332,6 +332,9 @@ export function AgentProject({ projectId, preview, onBack, openRequest, onReques
   const [contactsOpen, setContactsOpen] = useState(false);
 
   const [settled, setSettled] = useState<Settled | null>(null);
+  // What she is typing into a Fix box stays while she looks at another tab.
+  const fixes = useFixes(data?.agent.timezone);
+  const answers = useFixes(data?.agent.timezone);
 
   // Closing the request takes it out of the address. The person stays on Requests, where it was.
   const shownProject = useRef(projectId);
@@ -461,7 +464,11 @@ export function AgentProject({ projectId, preview, onBack, openRequest, onReques
       <Tabs
         className="mt-3"
         value={tab}
-        onChange={setTab}
+        onChange={(to) => {
+          fixes.tidy();
+          answers.tidy();
+          setTab(to);
+        }}
         tabs={[
           { key: "status", label: "Deal status", tour: "tab-status" },
           { key: "timeline", label: "Conversations", tour: "tab-timeline" },
@@ -491,7 +498,7 @@ export function AgentProject({ projectId, preview, onBack, openRequest, onReques
 
       {tab === "status" ? (
         <div className="mt-4 space-y-4">
-          <ConfirmItems items={toConfirm} tz={tz} lead={!waiting.length && !toReview.length} preview={preview} onChanged={() => reload(true)} />
+          <ConfirmItems items={toConfirm} tz={tz} fixes={answers} lead={!waiting.length && !toReview.length} preview={preview} onChanged={() => reload(true)} />
           {/* Without any notes yet, the empty page below says the same. */}
           {reading > 0 && data.facts.length ? (
             <div className="flex items-start gap-2 rounded-xl bg-accent-soft px-3.5 py-2.5 text-[13px] text-[#2f55cc]">
@@ -504,7 +511,7 @@ export function AgentProject({ projectId, preview, onBack, openRequest, onReques
               We could not read {data.failedUploads.length === 1 ? `"${data.failedUploads[0].title}"` : `${data.failedUploads.length} files`}. {who} will try again.
             </p>
           ) : null}
-          {latest ? <Latest event={latest} facts={data.facts} due={latest.due_at ?? data.pendingDue} who={who} verifiedBy={data.lastVerified?.by.split(" ")[0]} tz={tz} onCorrect={preview ? undefined : correct} /> : null}
+          {latest ? <Latest event={latest} facts={data.facts} due={latest.due_at ?? data.pendingDue} who={who} verifiedBy={data.lastVerified?.by.split(" ")[0]} tz={tz} fixes={fixes} onCorrect={preview ? undefined : correct} /> : null}
           {data.watches?.length ? (
             <Card className="px-4 pb-1 pt-3">
               <h2 className="text-[15px] font-semibold">{who} is watching for</h2>

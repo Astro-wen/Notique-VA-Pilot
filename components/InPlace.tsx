@@ -1,6 +1,7 @@
 "use client";
 import { useCallback, useEffect, useRef, useState } from "react";
 import { Check } from "lucide-react";
+import { useGrow } from "./TaskThread";
 import { Button, Fold, Textarea, composing, cx, useBackGuard } from "./ui";
 
 /* Lists that are answered where they stand. An answered row gives way to one line that says what
@@ -167,9 +168,12 @@ export function EditInPlace({ label, value, original, onChange, onSave, onCancel
   const [blocked, setBlocked] = useState(false);
   const changed = value.trim() !== original.trim() || !!alsoChanged;
   useBackGuard(changed, () => setBlocked(true));
+  // As tall as its sentence: the end of it is often what is wrong.
+  const box = useRef<HTMLDivElement>(null);
+  useGrow(box, value, 600);
   const note = error ?? (blocked && changed ? "This change is not saved yet. Save it or cancel." : null);
   return (
-    <div>
+    <div ref={box}>
       <Textarea
         autoFocus
         aria-label={label}

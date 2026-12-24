@@ -5,7 +5,7 @@ import { useRouter, useSearchParams } from "next/navigation";
 import { ChevronRight, Plus } from "lucide-react";
 import { rpc } from "@/lib/client/api";
 import { agoWords, byWhen, dueOrder, expected, isPast } from "@/lib/client/format";
-import type { Project, ProjectListItem } from "@/lib/types";
+import type { Project, ProjectListItem, TaskDetail } from "@/lib/types";
 import { AddEventDialog } from "@/components/AddEventDialog";
 import { Authed, useSession } from "@/components/Session";
 import { useAnswered } from "@/components/InPlace";
@@ -100,6 +100,30 @@ const count = (n: number, one: string, many: string) => (n === 1 ? `1 ${one}` : 
 /** Requests shown before "Show all". */
 const WITH_SHOWN = 3;
 
+type HomeRow = NonNullable<ProjectListItem["with_assistant"]>[number];
+
+/**
+ * The text of the shown requests with a promised day: its first line tells whether that day was changed. The list does
+ * not carry it, so each request is read once for each day it has. Without an answer the row says the day as before.
+ */
+function useFirstLines(rows: HomeRow[]): (row: HomeRow) => string | undefined {
+  const [texts, setTexts] = useState<Record<string, string>>({});
+  const asked = useRef(new Set<string>());
+  const key = (t: HomeRow) => `${t.id} ${t.promised}`;
+  const unread = rows.filter((t) => t.promised && !t.eta && t.description === undefined).map(key).join(",");
+  useEffect(() => {
+    for (const one of unread ? unread.split(",") : []) {
+      if (asked.current.has(one)) continue;
+      asked.current.add(one);
+      rpc<TaskDetail>("getTask", { task_id: one.split(" ")[0] }).then(
+        ({ task }) => setTexts((all) => ({ ...all, [one]: task.description })),
+        () => asked.current.delete(one),
+      );
+    }
+  }, [unread]);
+  return (t) => t.description ?? texts[key(t)];
+}
+
 const row = "btn flex w-full items-center gap-3 px-4 py-3 text-left hover:bg-page";
 
 function AgentApp() {
@@ -142,6 +166,7 @@ function AgentApp() {
   const asked = new Set(doubts.open.map((d) => d.id));
   const withVa = requests.filter((t) => !asked.has(t.id));
   const withShown = allWith || withVa.length <= WITH_SHOWN + 1 ? withVa : withVa.slice(0, WITH_SHOWN);
+  const firstLine = useFirstLines(projectId ? [] : withShown);
 
   return (
     <div className="min-h-screen">
@@ -226,7 +251,7 @@ function AgentApp() {
                     <Card className="mt-2 overflow-hidden">
                       <ul className="divide-y divide-line">
                         {withShown.map((t) => {
-                          const when = expected(t, tz);
+                          const when = expected({ ...t, description: firstLine(t) }, tz);
                           return (
                           <Fold as="li" key={t.id} open enter={sent.includes(t.id)}>
                             <button className={row} onClick={() => router.push(`/agent?project=${t.project_id}&request=${t.id}`)}>

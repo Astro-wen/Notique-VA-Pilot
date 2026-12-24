@@ -2,18 +2,18 @@
 import { useEffect, useRef, useState } from "react";
 import { BadgeCheck } from "lucide-react";
 import { byWhen, dateOnly, inSentence, isPast, plainDate, toLocalInput } from "@/lib/client/format";
-import { figureParts, hasFigures, namesDay, withoutRepeats } from "@/lib/client/figures";
+import { figureParts, hasFigures, namesDay, rewordedSince, withoutRepeats } from "@/lib/client/figures";
 import type { EventRow, Fact } from "@/lib/types";
 import { Button, Card, Fold } from "../ui";
-import { FixNote, useFixes, type Correction } from "./FixNote";
+import { FixNote, type Correction, type Fixes } from "./FixNote";
 
 /** A list longer than this starts with its first rows and opens the rest on demand. */
 const SHOW = 6;
 /** How long Undo stays next to a correction, the same as the line under an answered item. */
 const UNDO_MS = 8000;
-/** The summary of a conversation, as it was written. A note put right after that does not change it, so one line says so. */
+/** The summary of a conversation, as it was written. A note whose words were put right after that does not change it, so one line says so. */
 export function Summary({ text, notes, className }: { text: string; notes: Fact[]; className?: string }) {
-  const corrected = notes.some((f) => !!f.corrected_from && !f.summary_newer);
+  const corrected = notes.some((f) => rewordedSince(f));
   return (
     <div className={className}>
       <p className="text-sm text-ink-2">{text}</p>
@@ -36,6 +36,7 @@ export function Latest({
   who,
   verifiedBy,
   tz,
+  fixes,
   onCorrect,
 }: {
   event: EventRow;
@@ -44,6 +45,7 @@ export function Latest({
   who: string;
   verifiedBy?: string | null;
   tz: string;
+  fixes: Fixes;
   /**
    * Saves the correction, or with null takes the last one back, and resolves once the page shows it.
    * `requests` is how many open requests carry the correction too. Throws with a sentence for the person.
@@ -51,8 +53,6 @@ export function Latest({
   onCorrect?: (fact: Fact, to: Correction | null) => Promise<{ requests?: number }>;
 }) {
   const [all, setAll] = useState(false);
-  const [fixing, setFixing] = useState<string | null>(null);
-  const fixes = useFixes(tz);
   // Notes whose correction also went to an open request.
   const [passedOn, setPassedOn] = useState<string[]>([]);
   const [busy, setBusy] = useState<string | null>(null);
@@ -68,7 +68,7 @@ export function Latest({
   const fresh = event.status !== "submitted";
   const notes = fresh ? facts.filter((f) => f.event_id === event.id && f.unverified) : [];
   // A note the User corrected, or is correcting, never leaves the list.
-  const stays = (f: Fact) => !!f.confirmed_by_user || fixing === f.id;
+  const stays = (f: Fact) => !!f.confirmed_by_user || fixes.open === f.id;
   const rows = withoutRepeats(
     notes.filter((f) => stays(f) || (f.section !== "questions" && f.section !== "people" && (hasFigures(f.statement) || !!f.follow_up_date))),
     stays,
@@ -89,14 +89,9 @@ export function Latest({
     setRecent((ids) => ids.filter((x) => x !== id));
   };
 
-  const stopFixing = (id: string) => {
-    setFixing(null);
-    fixes.drop(id);
-  };
-
   async function save(fact: Fact) {
     if (!onCorrect || busy) return;
-    if (fixes.same(fact)) return stopFixing(fact.id);
+    if (fixes.same(fact)) return fixes.stop(fact.id);
     const missing = fixes.missing(fact);
     if (missing) return fail(fact.id, missing);
     setBusy(fact.id);
@@ -104,7 +99,7 @@ export function Latest({
     try {
       const { requests } = await onCorrect(fact, fixes.result(fact));
       setPassedOn((ids) => (requests ? [...ids.filter((x) => x !== fact.id), fact.id] : ids.filter((x) => x !== fact.id)));
-      stopFixing(fact.id);
+      fixes.stop(fact.id);
       setRecent((ids) => [...ids.filter((x) => x !== fact.id), fact.id]);
       window.clearTimeout(timers.current[fact.id]);
       timers.current[fact.id] = window.setTimeout(() => forget(fact.id), UNDO_MS);
@@ -143,7 +138,7 @@ export function Latest({
           <ul className="mt-0.5 divide-y divide-line">
             {shown.map((f) => (
               <li key={f.id} className="py-2.5">
-                {fixing === f.id && onCorrect ? (
+                {fixes.open === f.id && onCorrect ? (
                   <FixNote
                     fact={f}
                     fixes={fixes}
@@ -153,7 +148,7 @@ export function Latest({
                     onTyped={() => fail(f.id, null)}
                     onSave={() => void save(f)}
                     onCancel={() => {
-                      stopFixing(f.id);
+                      fixes.stop(f.id);
                       fail(f.id, null);
                     }}
                   />
@@ -182,7 +177,7 @@ export function Latest({
                             // One save at a time. The row being saved shows it.
                             if (busy) return;
                             fail(f.id, null);
-                            setFixing(f.id);
+                            fixes.start(f.id);
                           }}
                         >
                           Fix

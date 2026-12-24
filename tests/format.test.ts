@@ -1,6 +1,6 @@
 import test, { mock } from "node:test";
 import assert from "node:assert/strict";
-import { FEEDBACK_LABEL, SOURCE_LABEL, TASK_STATUS_LABEL, ago, agoWords, byWhen, correctionForTicket, correctionForUser, dateTime, followUpText, fromLocalInput, inSentence, projectLine, remaining, spanWords, taskState, toLocalInput } from "@/lib/client/format";
+import { FEEDBACK_LABEL, SOURCE_LABEL, TASK_STATUS_LABEL, ago, agoWords, byWhen, correctionForTicket, correctionForUser, dateTime, expected, followUpText, fromLocalInput, inSentence, projectLine, remaining, saidAbove, spanWords, taskState, toLocalInput } from "@/lib/client/format";
 
 const LA = "America/Los_Angeles";
 // Wednesday, December 23, 2026, 10:00 AM in Los Angeles.
@@ -139,4 +139,36 @@ test("the User reads their own change of day as theirs, and the ticket keeps the
   const read = correctionForUser(kept);
   assert.equal(read, "You changed the day from Friday, December 25 to Wednesday, December 30.\n\nPull three to five sales.");
   assert.equal(correctionForTicket(read, kept), kept);
+});
+
+test("R2: a request whose day was changed says so in its day line", () => {
+  const day = (description: string, promised: string | null = "2026-12-27", more = {}) => expected({ eta: null, promised, description, ...more }, LA)?.text;
+  const REQUEST = "Ask for a second showing on Saturday, December 26 at 11 AM.";
+  assert.equal(day(REQUEST), "Promised for Sun, Dec 27");
+  assert.equal(day(`Ruth changed the day from Saturday, December 26 to Sunday, December 27.\n\n${REQUEST}`), "Now promised for Sun, Dec 27");
+  assert.equal(day(`Patrick set the day to Wednesday, December 30.\n\n${REQUEST}`, "2026-12-30", { is_request: true }), "Now needed by Wed, Dec 30");
+  assert.equal(day(`After "Denise called": Ruth will set up the second showing for Sunday, December 27 at 2 PM.\n\n${REQUEST}`), "Now promised for Sun, Dec 27");
+  assert.equal(day(`Corrected by Ruth: The comps go out soon. Due Sunday, December 27.\n\n${REQUEST}`), "Now promised for Sun, Dec 27");
+  // Something else was corrected, or there is no day any more.
+  assert.equal(day(`Corrected by Ruth: They can pay $485,000.\n\n${REQUEST}`), "Promised for Sun, Dec 27");
+  assert.equal(day(`Ruth changed the day from Saturday, December 26 to Sunday, December 27.\n\n${REQUEST}`, null), undefined);
+});
+
+test("R7 and H8: the history does not repeat what stands above it", () => {
+  const above = ["Ruth changed the day from Saturday, December 26 to Sunday, December 27.", "The price is $579,000."];
+  assert.equal(saidAbove("Ruth changed the day from Saturday, December 26 to Sunday, December 27.", above), true);
+  assert.equal(saidAbove("Corrected by Ruth: The price is $579,000.", above), true);
+  assert.equal(saidAbove('After "Tom called": The price is $579,000.', above), true);
+  assert.equal(saidAbove("Corrected by Ruth: The price is $585,000.", above), false);
+  assert.equal(saidAbove('Ruth promised this in "Tom called".', above), false);
+});
+
+test("a day she set herself reads You, and goes back to the ticket as it was", () => {
+  const kept = "Ruth set the day to Tuesday, December 29.\n\nFind a stager.";
+  const read = correctionForUser(kept, "Ruth Kowalski");
+  assert.equal(read, "You set the day to Tuesday, December 29.\n\nFind a stager.");
+  assert.equal(correctionForTicket(read, kept), kept);
+  const his = "Patrick set the day to Tuesday, December 29.\n\nFind a stager.";
+  assert.equal(correctionForUser(his, "Ruth Kowalski"), his);
+  assert.equal(correctionForTicket(read, "Find a stager."), read);
 });

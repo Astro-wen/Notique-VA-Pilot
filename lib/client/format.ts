@@ -1,3 +1,5 @@
+import { namesDay } from "./figures";
+
 const DEFAULT_TZ = "America/Los_Angeles";
 
 function safeTz(tz?: string | null): string {
@@ -68,11 +70,13 @@ export function dayName(ymd: string): string {
 /**
  * When a request will be there, as the User reads it: the time the assistant gave, or else the day the User
  * promised their client, or named when they asked for the work in a note. Null when neither is known.
+ * A day that was changed says "Now", because the title keeps the words it was opened with.
  */
-export function expected(t: { eta: string | null; promised?: string | null; is_request?: boolean }, tz?: string | null): { text: string; late: boolean } | null {
+export function expected(t: { eta: string | null; promised?: string | null; is_request?: boolean; description?: string }, tz?: string | null): { text: string; late: boolean } | null {
   if (t.eta) return { text: `${isPast(t.eta) ? "Was expected" : "Expected"} ${inSentence(dateTime(t.eta, tz))}`, late: isPast(t.eta) };
   if (!t.promised) return null;
-  return { text: `${t.is_request ? "Needed by" : "Promised for"} ${dayName(t.promised)}`, late: t.promised < dayKey(new Date(), safeTz(tz)) };
+  const what = t.is_request ? "Needed by" : "Promised for";
+  return { text: `${dayMoved(t.description ?? "", t.promised) ? `Now ${what.toLowerCase()}` : what} ${dayName(t.promised)}`, late: t.promised < dayKey(new Date(), safeTz(tz)) };
 }
 
 /** On a request that a later conversation may have made unnecessary. */
@@ -257,8 +261,14 @@ const CORRECTIONS: [ticket: RegExp, user: string][] = [
   [/^[^\s:]{1,60} changed the day from /, "You changed the day from "],
 ];
 
-/** The same text for the User who made the correction: "You corrected this: Dana's budget is $950,000." */
-export function correctionForUser(text: string): string {
+/** A day set where there was none. The User and the assistant can both do that, so only the name says who did. */
+const DAY_SET = / set the day to /;
+const YOU_SET = "You set the day to ";
+
+/** The same text for the User who made the correction: "You corrected this: Dana's budget is $950,000." `me` is the User's name. */
+export function correctionForUser(text: string, me?: string | null): string {
+  const mine = me ? `${me.split(" ")[0]} set the day to ` : null;
+  if (mine && text.startsWith(mine)) return YOU_SET + text.slice(mine.length);
   for (const [ticket, user] of CORRECTIONS) if (ticket.test(text)) return text.replace(ticket, () => user);
   return text;
 }
@@ -269,6 +279,8 @@ export function correctionForTicket(text: string, was: string): string {
     const start = ticket.exec(was)?.[0];
     if (start && text.startsWith(user)) return start + text.slice(user.length);
   }
+  const by = was.split(DAY_SET)[0];
+  if (/^[^\s:]{1,60}$/.test(by) && by !== was && text.startsWith(YOU_SET)) return `${by} set the day to ${text.slice(YOU_SET.length)}`;
   return text;
 }
 
@@ -281,6 +293,19 @@ export function requestParts(text: string): { change: string | null; request: st
   const first = end < 0 ? text : text.slice(0, end);
   if (!CHANGE_LINES.some((line) => line.test(first))) return { change: null, request: text };
   return { change: first.trim(), request: end < 0 ? "" : text.slice(end + 1).trim() };
+}
+
+/** Whether the first line of a request tells of its day: a changed day, or newer words of the User or a conversation that name it. */
+function dayMoved(text: string, day: string): boolean {
+  const { change } = requestParts(text);
+  // Read from the day itself, a date without a year is that day.
+  return !!change && (/^[^\s:]{1,60} (?:changed the day from|set the day to) /.test(change) || namesDay(change, day, day));
+}
+
+/** Whether a line of the history says again what already stands above it: the first line of the request, or a change listed under it. */
+export function saidAbove(body: string, above: string[]): boolean {
+  const line = body.trim();
+  return above.includes(line) || (!!requestParts(line).change && above.some((said) => line.endsWith(`: ${said.trim()}`)));
 }
 
 /** Requests that begin with getting something: "Pull comps" asks for comps. */
