@@ -1,10 +1,14 @@
 "use client";
 import { useEffect, useId, useRef, useState } from "react";
-import { Mail, Pencil, Phone, X } from "lucide-react";
+import { Mail, Pencil, Phone, Trash2 } from "lucide-react";
 import { rpc } from "@/lib/client/api";
 import { phoneText } from "@/lib/client/format";
 import type { ClientContact, ContactKind } from "@/lib/types";
-import { Button, IconButton, Input, Modal, composing } from "./ui";
+import { AnswerRow, useAnswered } from "./InPlace";
+import { Button, IconButton, Input, Modal, composing, useToast } from "./ui";
+
+/** A removal goes to the server once the line with Undo has left. That line stays for 8 seconds, see InPlace. */
+const REMOVE_MS = 8050;
 
 const KINDS: { kind: ContactKind; label: string; field: string; placeholder: string; inputMode: "email" | "tel" }[] = [
   { kind: "email", label: "Email", field: "Email address", placeholder: "name@example.com", inputMode: "email" },
@@ -100,14 +104,21 @@ export function ContactsLine({ contacts, canEdit, onEdit }: { contacts: ClientCo
 }
 
 /**
- * Add and remove contacts one at a time. Every change is saved the moment it is made. What is typed stays
- * in the field until it is saved: closing the dialog keeps it, and so does a save that fails.
+ * Add and remove contacts one at a time. What is typed stays in the field until it is saved: closing the
+ * dialog keeps it, and so does a save that fails. A removal waits while Undo shows, and goes out at once when
+ * the dialog closes, the page is left, or another contact is added.
  */
 export function ContactsDialog({ open, onClose, projectId, contacts, onChanged }: { open: boolean; onClose: () => void; projectId: string; contacts: ClientContact[]; onChanged: () => void }) {
   const labelId = useId();
   const [list, setList] = useState<ClientContact[]>(contacts);
-  // Rows that were removed here. A row leaves at once and comes back only when its call fails.
+  const toast = useToast();
+  // Rows whose removal was sent. One comes back only when its call fails.
   const [gone, setGone] = useState<string[]>([]);
+  const answered = useAnswered(list.filter((c) => !gone.includes(c.id)));
+  // Removals that still wait for Undo.
+  const waiting = useRef(new Map<string, { timer: number; contact: ClientContact }>());
+  const isOpen = useRef(open);
+  isOpen.current = open;
   const [draft, setDraft] = useState<Draft>(EMPTY);
   const [adding, setAdding] = useState<Record<ContactKind, boolean>>({ email: false, phone: false });
   // What went wrong, shown under the field it belongs to.
@@ -166,6 +177,8 @@ export function ContactsDialog({ open, onClose, projectId, contacts, onChanged }
     }
     setAdding((a) => ({ ...a, [kind]: true }));
     setProblem((e) => ({ ...e, [kind]: null }));
+    // What was removed is really gone first, so the same address can be typed again and a full card has room.
+    sendRemovals();
     try {
       took(await inOrder(() => rpc<ClientContact[]>("addClientContact", { project_id: projectId, kind, value, person: draft[kind].person.trim() || null })));
       setDraft((d) => ({ ...d, [kind]: EMPTY[kind] }));
@@ -180,21 +193,57 @@ export function ContactsDialog({ open, onClose, projectId, contacts, onChanged }
     }
   }
 
-  async function remove(c: ClientContact, button: HTMLButtonElement) {
+  function remove(c: ClientContact, button: HTMLButtonElement) {
     // The button leaves with its row. The keyboard focus moves to the row that takes its place, so it stays in the dialog.
     if (document.activeElement === button) {
       const row = button.closest("li");
       const near = (row?.nextElementSibling ?? row?.previousElementSibling)?.querySelector<HTMLButtonElement>("button");
       (near ?? valueInput[c.kind].current)?.focus();
     }
+    setProblem((e) => (e[c.kind] ? { ...e, [c.kind]: null } : e));
+    answered.hold(c);
+    answered.settle(c.id, `Removed ${shown(c)}.`, async () => {
+      window.clearTimeout(waiting.current.get(c.id)?.timer);
+      waiting.current.delete(c.id);
+    });
+    waiting.current.set(c.id, { contact: c, timer: window.setTimeout(() => void sendRemoval(c), REMOVE_MS) });
+  }
+
+  async function sendRemoval(c: ClientContact) {
+    window.clearTimeout(waiting.current.get(c.id)?.timer);
+    waiting.current.delete(c.id);
     setGone((ids) => [...ids, c.id]);
     try {
-      took(await inOrder(() => rpc<ClientContact[]>("removeClientContact", { project_id: projectId, contact_id: c.id })));
+      took(await inOrder(() => rpc<ClientContact[]>("removeClientContact", { project_id: c.project_id, contact_id: c.id }, { keepalive: true })));
     } catch (err) {
       setGone((ids) => ids.filter((id) => id !== c.id));
-      setProblem((e) => ({ ...e, [c.kind]: (err as Error).message }));
+      answered.release(c.id);
+      if (isOpen.current) setProblem((e) => ({ ...e, [c.kind]: (err as Error).message }));
+      else toast(`${shown(c)} was not removed. ${(err as Error).message}`, { tone: "error" });
     }
   }
+
+  /** Sends every removal that still waits. Its line stays a moment longer, without Undo. */
+  function sendRemovals() {
+    for (const { contact } of Array.from(waiting.current.values())) {
+      answered.settle(contact.id, `Removed ${shown(contact)}.`);
+      void sendRemoval(contact);
+    }
+  }
+  const leave = useRef(sendRemovals);
+  leave.current = sendRemovals;
+  // Leaving loses no removal: not by closing the dialog, not by going to another screen, not by closing the tab.
+  useEffect(() => {
+    if (!open) leave.current();
+  }, [open]);
+  useEffect(() => {
+    const now = () => leave.current();
+    window.addEventListener("pagehide", now);
+    return () => {
+      window.removeEventListener("pagehide", now);
+      now();
+    };
+  }, []);
 
   async function done() {
     // An address that was typed but not added yet is saved on the way out, so Done never throws it away.
@@ -221,7 +270,7 @@ export function ContactsDialog({ open, onClose, projectId, contacts, onChanged }
     >
       <div className="space-y-5">
         {KINDS.map((k) => {
-          const rows = list.filter((c) => c.kind === k.kind && !gone.includes(c.id));
+          const rows = answered.list.filter((c) => c.kind === k.kind);
           const set = (part: Partial<Draft[ContactKind]>) => {
             setDraft((d) => ({ ...d, [k.kind]: { ...d[k.kind], ...part } }));
             setProblem((e) => (e[k.kind] ? { ...e, [k.kind]: null } : e));
@@ -240,17 +289,21 @@ export function ContactsDialog({ open, onClose, projectId, contacts, onChanged }
               {rows.length ? (
                 <ul className="mb-1.5">
                   {rows.map((c) => (
-                    <li key={c.id} className="flex items-start gap-2 text-sm">
-                      <span className="flex h-8 shrink-0 items-center text-ink-3">
-                        <KindIcon kind={c.kind} />
-                      </span>
-                      <span className="min-w-0 flex-1 break-words py-1.5">
-                        <ContactText contact={c} dimPerson />
-                      </span>
-                      <IconButton label={`Remove ${shown(c)}`} onClick={(e) => remove(c, e.currentTarget)}>
-                        <X className="h-4 w-4" />
-                      </IconButton>
-                    </li>
+                    <AnswerRow key={c.id} as="li" answered={answered} row={c} receiptClassName="!py-1.5">
+                      {() => (
+                        <div className="flex items-start gap-2 text-sm">
+                          <span className="flex h-8 shrink-0 items-center text-ink-3">
+                            <KindIcon kind={c.kind} />
+                          </span>
+                          <span className="min-w-0 flex-1 break-words py-1.5">
+                            <ContactText contact={c} dimPerson />
+                          </span>
+                          <IconButton label={`Remove ${shown(c)}`} onClick={(e) => remove(c, e.currentTarget)}>
+                            <Trash2 className="h-4 w-4" />
+                          </IconButton>
+                        </div>
+                      )}
+                    </AnswerRow>
                   ))}
                 </ul>
               ) : null}
