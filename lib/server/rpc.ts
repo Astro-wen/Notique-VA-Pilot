@@ -20,11 +20,12 @@ import {
 } from "./pipeline";
 import type { ServerKit } from "./kit";
 import { CHECK_FAILED, DRAFT_FAILED, FILE_MISSING, NOT_FINISHED, NOT_SET_UP, NO_SPEECH, NO_TEXT, UNAVAILABLE, conversationProblem, draftProblem, logDetail, watchProblem } from "./log";
+import { checkinItems, checkinRows } from "./checkin";
 import { contactHandlers, projectContacts } from "./contacts";
 import { citesUser } from "./mail/clean";
 import { mailHandlers } from "./mail/handlers";
 import { correctionIn, correctionLine, sameWork, withCorrection } from "./work";
-import { dayOf, promisedDay, worklistHandlers, type PromiseNote } from "./worklist";
+import { dayOf, localDay, promisedDay, worklistHandlers, type PromiseNote } from "./worklist";
 import { pendingSenderCount, syncAllMailboxes } from "./mail/sync";
 import type {
   AdminUser,
@@ -855,7 +856,7 @@ async function runWatch(watch: Watch, actor: Profile | null): Promise<Watch> {
         new Promise<string>((resolve) => setTimeout(() => resolve(""), 45000)),
       ]);
       // The user can read this ticket, so it only says what happened. The unreviewed finding and draft stay on the watch for the VA.
-      const description = `Something your assistant was watching for has happened: ${watch.condition}\n\nThey are checking the details and preparing a follow-up you can send to your client.`.slice(0, 2000);
+      const description = `This happened: ${watch.condition.replace(/[.\s]+$/, "")}. ${await assistantOf({ agent_id: project.agent_id, project_id: project.id }, "Your assistant")} is preparing a follow-up.`.slice(0, 2000);
       const task = wrote(
         await db()
           .from("tasks")
@@ -934,6 +935,12 @@ async function loadWatch(p: Profile, watchId: unknown): Promise<Watch> {
 
 const SITE = () => `https://${process.env.VERCEL_PROJECT_PRODUCTION_URL || "notiqueva.vercel.app"}`;
 
+/** Opens the request itself, not the list it is in. */
+const requestLink = (task: Task) => `${SITE()}/agent?project=${task.project_id}&request=${task.id}`;
+
+/** A title as a sentence of its own. */
+const ended = (title: string) => (/[.!?]$/.test(title) ? title : `${title}.`);
+
 async function contactPrefs(agentId: string): Promise<ContactPrefs> {
   const res = await db().from("contact_prefs").select("phone,notify,brief").eq("agent_id", agentId).maybeSingle();
   return (res.data as ContactPrefs | null) ?? { phone: null, notify: "off", brief: "off" };
@@ -1007,15 +1014,20 @@ export async function sendMorningBriefs(): Promise<{ sent: number; skipped: numb
         skipped += 1;
         continue;
       }
-      const agent = q(await db().from("profiles").select("name").eq("id", row.agent_id).single()) as { name: string };
+      const agent = q(await db().from("profiles").select("name,timezone").eq("id", row.agent_id).single()) as { name: string; timezone: string };
+      const assistant = await assistantOf({ agent_id: row.agent_id, project_id: "" }, "Your assistant");
       const projects = q(await db().from("projects").select("id,client_name").eq("agent_id", row.agent_id)) as { id: string; client_name: string }[];
       const pname = (id: string) => projects.find((x) => x.id === id)?.client_name ?? "";
-      const tasks = q(await db().from("tasks").select("title,status,project_id,agent_feedback,delivered_at,eta").eq("agent_id", row.agent_id).in("status", ["suggested", "waiting", "delivered", "in_progress"]).order("created_at", { ascending: false }).limit(200)) as any[];
+      const tasks = q(await db().from("tasks").select("title,status,project_id,agent_feedback,delivered_at,eta,origin_fact_id").eq("agent_id", row.agent_id).in("status", ["suggested", "waiting", "delivered", "received", "in_progress"]).order("created_at", { ascending: false }).limit(200)) as any[];
       const ready = tasks.filter((t) => t.status === "delivered" && !t.agent_feedback && daysSince(t.delivered_at) <= 7);
       const waiting = tasks.filter((t) => t.status === "waiting");
       const suggested = tasks.filter((t) => t.status === "suggested");
-      const dueToday = tasks.filter((t) => t.status === "in_progress" && t.eta && new Date(t.eta).getTime() - Date.now() < 24 * 3600 * 1000);
-      const today = new Date().toISOString().slice(0, 10);
+      // Today is the user's day. A ticket with no ETA is due on the day that was promised, as on every screen.
+      const todayDay = localDay(new Date(), agent.timezone);
+      const today = new Date(todayDay * 86400000).toISOString().slice(0, 10);
+      const underway = tasks.filter((t) => t.status === "received" || t.status === "in_progress");
+      const promised = await promisedDays(underway.filter((t) => !t.eta));
+      const dueToday = underway.filter((t) => (t.eta ? localDay(new Date(t.eta), agent.timezone) === todayDay : promised.get(t.origin_fact_id ?? "") === today));
       const submitted = q(await db().from("events").select("id").eq("agent_id", row.agent_id).eq("status", "submitted")) as { id: string }[];
       const followUps = submitted.length
         ? (q(await db().from("facts").select("statement,project_id,follow_up_date").in("event_id", submitted.map((e) => e.id).slice(0, 300)).in("verdict", ["approved", "edited"]).is("resolved_at", null).lte("follow_up_date", today).not("follow_up_date", "is", null).limit(5)) as any[])
@@ -1028,16 +1040,16 @@ export async function sendMorningBriefs(): Promise<{ sent: number; skipped: numb
       for (const f of followUps) lines.push(`Follow up today: ${f.statement}${pname(f.project_id) ? ` (${pname(f.project_id)})` : ""}`);
       for (const f of unsure.slice(0, 2)) lines.push(`Can you confirm: ${f.statement}${pname(f.project_id) ? ` (${pname(f.project_id)})` : ""}`);
       for (const t of ready.slice(0, 3)) lines.push(`Ready for you: ${item(t)}`);
-      for (const t of waiting.slice(0, 3)) lines.push(`Your assistant needs an answer: ${item(t)}`);
+      for (const t of waiting.slice(0, 3)) lines.push(`${assistant} needs your answer: ${item(t)}`);
       for (const t of dueToday.slice(0, 2)) lines.push(`Coming today: ${item(t)}`);
-      for (const t of suggested.slice(0, 3)) lines.push(`Suggested, say the word and your assistant takes it: ${item(t)}`);
+      for (const t of suggested.slice(0, 3)) lines.push(`Should ${assistant === "Your assistant" ? "your assistant" : assistant} do this? ${item(t)}`);
       if (lines.length === 0) {
         skipped += 1;
         continue;
       }
       const top = lines.slice(0, 6);
       const body = [`Good morning ${agent.name.split(" ")[0]}. ${top.length === 1 ? "One thing" : `${top.length} things`} for today:`, ...top.map((l, i) => `${i + 1}. ${l}`), `Open Notique: ${SITE()}/agent`].join("\n");
-      const out = await reachUser(row.agent_id, "brief", row.brief, "Your Notique brief for today", body, null);
+      const out = await reachUser(row.agent_id, "brief", row.brief, `Today: ${top.length === 1 ? "1 thing" : `${top.length} things`}`, body, null);
       if (out.sent.length) sent += 1;
       else skipped += 1;
     } catch {
@@ -1112,33 +1124,16 @@ function daysSince(iso: string | null | undefined): number {
 
 async function buildCheckin(p: Profile, agentId: string): Promise<CheckinResult> {
   const agent = q(await db().from("profiles").select("name,timezone").eq("id", agentId).single()) as { name: string; timezone: string };
-  const projects = q(await db().from("projects").select("id,client_name").eq("agent_id", agentId)) as { id: string; client_name: string }[];
-  const pname = (id: string) => projects.find((x) => x.id === id)?.client_name ?? "";
-  const tasks = q(await db().from("tasks").select("*").eq("agent_id", agentId).in("status", ["suggested", "waiting", "delivered"]).order("created_at", { ascending: false }).limit(400)) as Task[];
-  const items: CheckinItem[] = [];
-  for (const t of tasks) {
-    const base = { id: t.id, project_id: t.project_id, project_name: pname(t.project_id), title: t.title, task_id: t.id, task_number: t.number };
-    if (t.status === "waiting") items.push({ ...base, kind: "waiting", days: daysSince(t.assigned_at ?? t.created_at) });
-    else if (t.status === "suggested") items.push({ ...base, kind: "suggested", days: daysSince(t.created_at) });
-    else if (t.status === "delivered" && !t.agent_feedback && daysSince(t.delivered_at) <= 14) items.push({ ...base, kind: "unreviewed", days: daysSince(t.delivered_at) });
-  }
+  const items = checkinItems(await checkinRows([agentId], (error) => {
+    logDetail("check-in", error);
+    return new RpcError("That did not load. Try again.", 500);
+  }), agentId, new Date());
   // What the VA asked on each ticket that waits, so the check-in can put the question itself in front of the user.
   const waitingIds = items.filter((it) => it.kind === "waiting").map((it) => it.id);
   if (waitingIds.length) {
     const asked = ((await db().from("task_messages").select("task_id,body").in("task_id", waitingIds).eq("sender_role", "va").order("created_at", { ascending: false }).limit(200)).data ?? []) as { task_id: string; body: string }[];
     for (const it of items) if (it.kind === "waiting") it.question = asked.find((m) => m.task_id === it.id)?.body ?? null;
   }
-  // Open questions for the client that the user has not marked as answered.
-  const submitted = q(await db().from("events").select("id").eq("agent_id", agentId).eq("status", "submitted")) as { id: string }[];
-  if (submitted.length) {
-    const questions = q(
-      await db().from("facts").select("id,project_id,statement,created_at").in("event_id", submitted.map((e) => e.id).slice(0, 300)).eq("section", "questions").in("verdict", ["approved", "edited"]).is("resolved_at", null).order("created_at", { ascending: true }).limit(40),
-    ) as { id: string; project_id: string; statement: string; created_at: string }[];
-    for (const f of questions) items.push({ kind: "question", id: f.id, project_id: f.project_id, project_name: pname(f.project_id), title: f.statement, days: daysSince(f.created_at), task_id: null, task_number: null });
-  }
-  const order = { waiting: 0, suggested: 1, unreviewed: 2, question: 3 } as const;
-  items.sort((a, b) => order[a.kind] - order[b.kind] || b.days - a.days);
-
   const logs = ((await db().from("audit_log").select("actor_id,detail,at").eq("action", "checkin.sent").eq("object_id", agentId).order("at", { ascending: false }).limit(8)).data ?? []) as { actor_id: string | null; detail: { channel?: string; count?: number; note?: string | null } | null; at: string }[];
   const names = await nameMap(logs.map((l) => l.actor_id));
   const history = logs.map((l) => ({ at: l.at, by: (l.actor_id && names[l.actor_id]) || "VA", channel: l.detail?.channel ?? "text", count: l.detail?.count ?? 0, note: l.detail?.note ?? null }));
@@ -1160,12 +1155,13 @@ async function buildCheckin(p: Profile, agentId: string): Promise<CheckinResult>
     const who = it.project_name ? ` (${it.project_name})` : "";
     const stale = it.days >= 2 ? ` Open ${it.days} days.` : "";
     if (it.kind === "waiting") return `${i + 1}. I need your answer to finish: ${it.title}${who}.${stale}`;
+    if (it.kind === "confirm") return `${i + 1}. Is this right: ${it.title}${who}`;
     if (it.kind === "suggested") return `${i + 1}. Suggested follow-up: ${it.title}${who}.${stale}${it.days >= 1 ? " Want me to take it?" : ""}`;
     if (it.kind === "unreviewed") return `${i + 1}. I delivered: ${it.title}${who}. Did you get to use it?`;
     return `${i + 1}. Still open with the client: ${it.title}${who}.${it.days >= 2 ? " Have you asked, or should I draft the message?" : ""}`;
   };
   const message = top.length
-    ? [`Hi ${first}, ${mine} here with today's check-in.`, ...top.map(line), items.length > top.length ? `Plus ${items.length - top.length} more in Notique.` : "", "Reply with the numbers you want me to handle, or tell me what is already done."].filter(Boolean).join("\n")
+    ? [`Hi ${first}, ${mine} here with today's check-in.`, ...top.map(line), items.length > top.length ? `Plus ${items.length - top.length} more in Notique.` : "", "Which should I do?"].filter(Boolean).join("\n")
     : "";
   const reach = await reachFor(agentId).catch(() => null);
   return { items, message, last, history, doneToday, reach: { email: !!reach?.email, sms: !!reach?.sms, emailTo: reach?.emailTo ?? null, smsTo: reach?.smsTo ?? null } };
@@ -2328,14 +2324,17 @@ export const handlers: Record<string, Handler> = {
       if (Array.isArray(d.created) && d.created.length) await db().from("tasks").delete().in("id", d.created).eq("status", "suggested");
       if (Array.isArray(d.dismissed) && d.dismissed.length) await db().from("tasks").update({ status: "suggested" }).in("id", d.dismissed).eq("status", "dismissed");
       if (Array.isArray(d.resolved) && d.resolved.length) await db().from("facts").update({ resolved_at: null }).in("id", d.resolved);
-      if (d.answer === "fix") await carryCorrection(fact.id, null, `${p.name.split(" ")[0]} took the correction back.`);
-      await audit(p, "fact.answer_undo", "fact", fact.id);
+      const standing = d.standing ?? null;
+      const line = standing ? correctionLine(p.name, standing.statement, standing.due) : null;
+      if (d.answer === "fix") await carryCorrection(fact.id, line, line ?? `${p.name.split(" ")[0]} took the correction back.`);
+      await audit(p, "fact.answer_undo", "fact", fact.id, { standing });
       return { ok: true };
     }
 
     if (!["yes", "fix", "no"].includes(answer)) throw new RpcError(DID_NOT_WORK);
     if (fact.verdict !== "insufficient" || fact.resolved_at) throw new RpcError(gone, 409);
     const statement = answer === "fix" ? str(args.statement, "The wording", 400) : (fact.statement as string);
+    const standing = (await userCorrections([fact.id])).get(fact.id) ?? null;
     const verdict = answer === "no" ? "declined" : statement !== fact.statement ? "edited" : "approved";
     const rows = wrote(
       await db().from("facts").update({ verdict, statement, verified_by: p.id, verified_at: now }).eq("id", fact.id).eq("verdict", "insufficient").is("resolved_at", null).select("id"),
@@ -2384,6 +2383,7 @@ export const handlers: Record<string, Handler> = {
       answer,
       verdict,
       statement,
+      standing,
       before_statement: fact.statement,
       before_verified_by: fact.verified_by ?? null,
       before_verified_at: fact.verified_at ?? null,
@@ -2407,11 +2407,11 @@ export const handlers: Record<string, Handler> = {
     if (!fact) throw new RpcError(NOTE_GONE, 404);
     await loadProject(p, fact.project_id);
     const event = q(await db().from("events").select("status").eq("id", fact.event_id).maybeSingle()) as { status: string } | null;
-        if (!event || !["ready", "in_review"].includes(event.status) || !["pending", "approved", "edited"].includes(fact.verdict) || fact.resolved_at) throw new RpcError(NOTE_CHANGED, 409);
+    if (!event || !["ready", "in_review"].includes(event.status) || !["pending", "approved", "edited"].includes(fact.verdict) || fact.resolved_at) throw new RpcError(NOTE_CHANGED, 409);
 
     if (args.undo) {
-      const log = ((await db().from("audit_log").select("detail").eq("action", "fact.correct").eq("object_id", fact.id).order("at", { ascending: false }).limit(1)).data ?? []) as { detail: any }[];
-      const d = log[0]?.detail;
+      const log = ((await db().from("audit_log").select("action,detail").in("action", ["fact.correct", "fact.correct_undo"]).eq("object_id", fact.id).order("at", { ascending: false }).limit(1)).data ?? []) as { action: string; detail: any }[];
+      const d = log[0]?.action === "fact.correct" ? log[0].detail : null;
       // Only the user's own correction, and only while nobody has changed the note since.
       if (!d || fact.verified_by !== p.id || fact.statement !== d.statement) throw new RpcError("This correction can no longer be undone.", 409);
       const back = wrote(
@@ -2636,7 +2636,7 @@ export const handlers: Record<string, Handler> = {
 
     if (senderRole === "va" && args.ask === true && task.status === "in_progress") {
       wrote(await db().from("tasks").update({ status: "waiting", ...pauseTimerPatch(task) }).eq("id", task.id).eq("status", "in_progress").select("id"));
-      notifyLater(task.agent_id, "question", "Your assistant has a question", `${p.name.split(" ")[0]} needs your answer to keep going on: ${task.title}. ${SITE()}/agent?project=${task.project_id}`, p);
+      notifyLater(task.agent_id, "question", `${p.name.split(" ")[0]} has a question`, `${p.name.split(" ")[0]} needs your answer: ${ended(task.title)} ${requestLink(task)}`, p);
     } else if (senderRole === "agent" && task.status === "waiting") {
       wrote(await db().from("tasks").update({ status: "in_progress" }).eq("id", task.id).eq("status", "waiting").select("id"));
     }
@@ -2663,7 +2663,7 @@ export const handlers: Record<string, Handler> = {
     }
     await systemMessage(task.id, `${p.name} delivered ${sent.length === 1 ? "the work" : `${sent.length} items`}.`);
     await audit(p, "task.deliver", "task", task.id, { files: sent.length });
-    notifyLater(task.agent_id, "delivered", "Your assistant delivered something", `Ready for you in Notique: ${task.title}. Review it before anything goes to your client. ${SITE()}/agent?project=${task.project_id}`, p);
+    notifyLater(task.agent_id, "delivered", `${p.name.split(" ")[0]} finished: ${task.title}`, `${task.title.replace(/[.\s]+$/, "")} is ready. ${requestLink(task)}`, p);
     return (await decorateTasks([row]))[0];
   },
 
