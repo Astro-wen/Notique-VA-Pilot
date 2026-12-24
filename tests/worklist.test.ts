@@ -205,7 +205,8 @@ test("a ticket waiting on the user is listed only once its ETA is today or past,
   assert.equal(placeTicket(ticket({ status: "waiting", eta: la(23, 17).toISOString() }), NOW, LA, "Jarvis")?.reason, "Due today, waiting on Jarvis");
   assert.equal(placeTicket(ticket({ status: "waiting" }), NOW, LA, "Jarvis"), null);
   assert.equal(placeTicket(ticket({ status: "waiting", promised: "2026-12-20" }), NOW, LA, "Jarvis"), null);
-  assert.equal(placeTicket(ticket({ status: "waiting", eta: la(26, 17).toISOString() }), NOW, LA, "Jarvis")?.group, "dates");
+  const ahead = placeTicket(ticket({ status: "waiting", eta: la(26, 17).toISOString() }), NOW, LA, "Jarvis");
+  assert.deepEqual({ group: ahead?.group, reason: ahead?.reason, tone: ahead?.tone }, { group: "dates", reason: "Due in 3 days, waiting on Jarvis", tone: "waiting" });
 });
 
 test("a ticket that is not open is never listed", () => {

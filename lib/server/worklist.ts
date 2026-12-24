@@ -219,6 +219,7 @@ export interface Placed {
  * the promised day stands in for the ETA: after that day the ticket is overdue by whole days, on it it is due today.
  * Waiting on the user: listed only once its ETA is today or past, after the tickets the VA can work on.
  * An ETA after today and within SOON_DAYS is coming up. A later one is not on the list.
+ * Wherever a waiting ticket is listed, the row says who it waits on.
  */
 export function placeTicket(t: TicketIn, now: Date, tz: string, userFirst: string): Placed | null {
   if (!OPEN_TICKET.includes(t.status)) return null;
@@ -229,8 +230,9 @@ export function placeTicket(t: TicketIn, now: Date, tz: string, userFirst: strin
   if (eta && !Number.isNaN(eta.getTime())) {
     const day = localDay(eta, tz);
     const due = dueText(eta, now, tz);
-    if (day > today) return day - today <= SOON_DAYS ? { group: "dates", rank: 0, at: eta.getTime(), ...due } : null;
-    if (waiting) return { group: "tickets", rank: 3, at: eta.getTime(), reason: `${due.reason}, waiting on ${userFirst}`, tone: "waiting", when: due.when };
+    const held = { reason: `${due.reason}, waiting on ${userFirst}`, tone: "waiting" as const, when: due.when };
+    if (day > today) return day - today <= SOON_DAYS ? { group: "dates", rank: 0, at: eta.getTime(), ...(waiting ? held : due) } : null;
+    if (waiting) return { group: "tickets", rank: 3, at: eta.getTime(), ...held };
     return { group: "tickets", rank: due.tone === "late" ? 0 : 1, at: eta.getTime(), ...due };
   }
 
