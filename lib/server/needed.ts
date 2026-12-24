@@ -17,6 +17,7 @@ export const NEEDED_BY = "task.needed_by";
 
 interface NeededRow {
   object_id: string;
+  at: string;
   detail: { needed_by?: string | null; follows_note?: boolean } | null;
 }
 
@@ -29,7 +30,12 @@ export function ticketDay(note: TicketNote | null | undefined, set: string | nul
 
 /** The days set on these tickets themselves, by ticket. Null means that the day was taken away. */
 export async function daysSet(taskIds: string[], fail: (error: unknown) => Error): Promise<Map<string, string | null>> {
-  const found = new Map<string, string | null>();
+  return new Map([...(await daysSetAt(taskIds, fail))].map(([id, set]) => [id, set.day]));
+}
+
+/** The same with when each of them was set. */
+export async function daysSetAt(taskIds: string[], fail: (error: unknown) => Error): Promise<Map<string, { day: string | null; at: string }>> {
+  const found = new Map<string, { day: string | null; at: string }>();
   // The ids travel in the address of the request, so a long list is read in parts.
   for (let i = 0; i < taskIds.length; i += 150) {
     const res = await db().from("audit_log").select("object_id,detail,at").eq("action", NEEDED_BY).in("object_id", taskIds.slice(i, i + 150)).order("at", { ascending: false }).limit(1000);
@@ -38,7 +44,7 @@ export async function daysSet(taskIds: string[], fail: (error: unknown) => Error
     for (const r of (res.data ?? []) as NeededRow[]) {
       if (seen.has(r.object_id)) continue;
       seen.add(r.object_id);
-      if (!r.detail?.follows_note) found.set(r.object_id, r.detail?.needed_by ?? null);
+      if (!r.detail?.follows_note) found.set(r.object_id, { day: r.detail?.needed_by ?? null, at: r.at });
     }
   }
   return found;
