@@ -237,7 +237,7 @@ export function Checkin({ nav }: { nav: VaNav }) {
           {history ? <Card className="mt-4 max-w-md p-4">{history}</Card> : null}
         </>
       ) : (
-        <div className="mt-4 grid items-start gap-4 lg:grid-cols-[minmax(0,1fr)_380px]">
+        <div className="mt-4 grid grid-cols-1 items-start gap-4 lg:grid-cols-[minmax(0,1fr)_380px]">
           <div className="space-y-5">
             {KINDS.map((kind) => {
               const rows = items.filter((it) => it.kind === kind);

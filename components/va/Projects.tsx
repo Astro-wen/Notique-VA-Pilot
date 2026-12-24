@@ -112,18 +112,16 @@ export function ProjectList({ nav }: { nav: VaNav }) {
           <Empty icon={<FolderKanban className="h-5 w-5" />} title="No projects yet" body={`Create one for each of ${first}'s clients.`} action={<Button onClick={() => setCreate(true)}>New project</Button>} />
         </Card>
       ) : (
-        <div className="mt-5 grid gap-3 sm:grid-cols-2 lg:grid-cols-3">
+        <div className="mt-5 grid grid-cols-1 gap-3 sm:grid-cols-2 xl:grid-cols-3">
           {(data ?? []).map((p) => {
             const talks = p.event_count + p.pending_events;
             return (
               <button key={p.id} onClick={() => nav.go("project", { id: p.id })} className="btn rounded-xl border border-line bg-white p-4 text-left hover:bg-[#fafafa]">
-                <div className="flex items-start justify-between gap-2">
-                  <div className="min-w-0">
-                    <div className="truncate text-[15px] font-semibold">{p.client_name}</div>
-                    <div className="truncate text-[13px] text-ink-3">{projectLine(p)}</div>
-                  </div>
+                <div className="flex items-center justify-between gap-2">
+                  <div className="min-w-0 truncate text-[15px] font-semibold">{p.client_name}</div>
                   {p.pending_events ? <Badge tone="warn">{p.pending_events} to verify</Badge> : null}
                 </div>
+                <div className="truncate text-[13px] text-ink-3">{projectLine(p)}</div>
                 <div className="mt-3 text-[13px] tabular-nums text-ink-2">
                   {p.open_tasks ? `${p.open_tasks} open ${p.open_tasks === 1 ? "ticket" : "tickets"}` : "No open tickets"}
                   {p.needs_answer ? <span className="text-warn">{`, ${p.needs_answer} waiting on ${first}`}</span> : null}
@@ -339,7 +337,7 @@ export function ProjectView({ nav, projectId, tab, taskId }: { nav: VaNav; proje
         </Card>
       ) : null}
       {current === "tickets" && data.tasks.length > 0 ? (
-        <div className="mt-4 grid gap-4 lg:grid-cols-[320px_minmax(0,1fr)]">
+        <div className="mt-4 grid grid-cols-1 gap-4 lg:grid-cols-[320px_minmax(0,1fr)]">
           <div className={cx("min-w-0 space-y-4", selected && "hidden lg:block")}>
             <Button size="sm" icon={<Plus className="h-3.5 w-3.5" />} onClick={() => setDialog("ticket")}>
               Log a request from {first}
@@ -400,7 +398,7 @@ export function ProjectView({ nav, projectId, tab, taskId }: { nav: VaNav; proje
       ) : null}
 
       {current === "profile" ? (
-        <div className="mt-4 grid gap-4 lg:grid-cols-[minmax(0,1fr)_320px]">
+        <div className="mt-4 grid grid-cols-1 gap-4 lg:grid-cols-[minmax(0,1fr)_320px]">
           <div className="space-y-4">
             <div className="flex flex-wrap items-center gap-x-2 gap-y-1">
               <p className="mr-auto text-[13px] tabular-nums text-ink-3">{data.lastVerified ? `Last verified ${dateTime(data.lastVerified.at, tz)} by ${data.lastVerified.by}` : null}</p>

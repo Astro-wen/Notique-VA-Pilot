@@ -75,7 +75,7 @@ export function Watches({ projectId, watches, tz, userFirst, onChanged, onOpenTi
   }
 
   return (
-    <div className="mt-4 grid gap-4 lg:grid-cols-[minmax(0,1fr)_360px]">
+    <div className="mt-4 grid grid-cols-1 gap-4 lg:grid-cols-[minmax(0,1fr)_360px]">
       <div className="space-y-2">
         {watches.length === 0 ? (
           <Card>
@@ -99,8 +99,8 @@ export function Watches({ projectId, watches, tz, userFirst, onChanged, onOpenTi
               <p className="mt-2 text-[15px] font-semibold">{w.condition}</p>
               {w.note ? <p className="mt-0.5 text-[13px] text-ink-3">{w.note}</p> : null}
               {w.last_result?.error ? (
-                <p role="alert" className="mt-2 text-[13px] text-bad">
-                  The last check did not work. {w.last_result.error}
+                <p role="alert" className="mt-2 text-[13px] text-bad" title={w.last_result.error}>
+                  The last check did not work. {w.status === "active" ? "Check now tries again." : "Resume it to try again."}
                 </p>
               ) : null}
               {w.last_result?.summary ? <p className="mt-2 text-sm text-ink-2">{w.last_result.summary}</p> : null}
