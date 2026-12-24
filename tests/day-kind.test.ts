@@ -1,0 +1,66 @@
+import assert from "node:assert/strict";
+import { test } from "node:test";
+import { dayKind } from "@/lib/server/daykind";
+
+const kind = (statement: string, day: string) => { const k = dayKind(statement, day); return k.day_time ? `${k.day_kind} ${k.day_time}` : k.day_kind; };
+const check = (day: string, cases: [string, string][]) => { for (const [statement, want] of cases) assert.equal(kind(statement, day), want, statement); };
+
+test("DATES-8 A: the cases of the decision", () => {
+  check("2027-01-07", [
+    ["Gloria will have Patrick book the photographer for the Cholla St house on Thursday, January 7 at 10 AM.", "for 10 AM"],
+    ["Diane will book the inspector and send Connie the confirmation on Thursday, January 7.", "by"],
+    ["Diane will book the photographer, due on January 7.", "by"],
+  ]);
+  check("2027-01-09", [
+    ["Diane will set up a showing of the Wolcott bungalow on Saturday, January 9 at 11 AM.", "for 11 AM"],
+    ["Morgan will tour homes with Marcus on Saturday, January 9 at 10 AM.", "by"],
+  ]);
+  check("2026-12-27", [["Morgan will have the two companies ready before Sunday, December 27.", "before"]]);
+});
+
+test("B8: a day behind a second piece of work is a deadline", () => {
+  check("2027-01-07", [
+    ["Diane will schedule the showing and call Connie on Thursday, January 7.", "by"],
+    ["Diane will order the yard sign and drop it off on January 7.", "by"],
+    ["Diane will book the inspector, and Patrick will send Connie the confirmation on January 7.", "by"],
+    // Two people, or two things to arrange, are not a second piece of work.
+    ["Diane will book the inspector and the photographer for January 7.", "for"],
+    ["Diane will call the inspector and book him for January 7.", "for"],
+  ]);
+});
+
+test("B9: set up, line up and move, and what may stand in front of the date", () => {
+  check("2027-01-07", [
+    ["Diane will book the photographer for the morning of Thursday, January 7.", "for"],
+    ["Diane will line up the photographer for January 7.", "for"],
+    ["Diane will move the photographer to January 7.", "for"],
+    ["Diane will reschedule the showing from January 5 to January 7 at 10:30 a.m.", "for 10:30 a.m."],
+    ["Diane will book the photographer for next Thursday, January 7.", "for"],
+    ["Diane will book the photographer for 10 AM Thursday, January 7.", "for"],
+    ["Diane will have the shoot set up for Thursday at noon.", "for noon"],
+    // Only behind on or for, or to.
+    ["Diane will book movers, January 7.", "by"],
+  ]);
+});
+
+test("a deadline stays one, whatever is arranged", () => {
+  check("2027-01-07", [
+    ["Diane will book the photographer by Thursday, January 7.", "by"],
+    ["Diane will book the photographer by 5 PM on Thursday, January 7.", "by"],
+    ["Diane will book the photographer on or before January 7.", "by"],
+    ["Diane will book the photographer before noon on January 7.", "by"],
+    ["Diane will book the photographer before January 7.", "before"],
+    ["Diane will send the schedule for January 7.", "by"],
+    ["Diane will book the photographer. The offer is due on January 7.", "by"],
+    ["Diane will book the photographer. Connie is away on January 7.", "by"],
+    ["Diane will book the photographer for Thursday, January 14.", "by"],
+    ["Diane will book the photographer.", "by"],
+  ]);
+});
+
+test("the time is only what stands directly behind the date, as it is written", () => {
+  const time = (behind: string) => dayKind(`Diane will book the photographer for January 7${behind}`, "2027-01-07").day_time;
+  assert.deepEqual([" at 10 AM.", " at 2, if it is dry.", ", 2027 at 1:30 pm.", ", 9 AM.", " at 10 a.m.", " at noon."].map(time), ["10 AM", "2", "1:30 pm", "9 AM", "10 a.m.", "noon"]);
+  // An address, a span and two choices are no one time.
+  for (const behind of [".", " at 10 Elm St.", " at 905 Glenmoor Ct.", " at 2 to 4 PM.", " at 10 or 11 AM.", " at 10-11 AM.", " at 10 AM to noon.", " with Dan at 10 AM."]) assert.equal(time(behind), null, behind);
+});
