@@ -97,12 +97,12 @@ export function HowItWorks({ role }: { role: "agent" | "va" | "admin" }) {
   const { me } = useSession();
   const assistant = me?.assistant?.trim().split(/\s+/)[0] || null;
   const { flow, daily } = role === "agent" ? { flow: userParts(assistant), daily: [] } : staffParts(role === "va");
-  let n = 0;
+  // The steps count on from one part to the next.
+  const starts = flow.map((_, i) => 1 + flow.slice(0, i).reduce((sum, part) => sum + part.steps.length, 0));
   return (
     <div className="max-w-2xl">
       {flow.map((part, i) => {
-        const start = n + 1;
-        n += part.steps.length;
+        const start = starts[i];
         return (
           <section key={i} className="mt-6 first:mt-0">
             <h2 className="text-[15px] font-semibold">{part.who}</h2>
