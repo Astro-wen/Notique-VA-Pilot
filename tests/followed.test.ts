@@ -1360,3 +1360,51 @@ test("a newer note about the User under somebody else's label calls no ticket of
   const list = await va("vaTasks", { agent_id: USER.id }) as unknown as Row[];
   assert.equal(list.find((t) => t.id === comps.id)?.maybe_dropped, "Second call");
 });
+
+test("once the older conversation is submitted the ticket is the truth, not the note the VA rewrote there", async () => {
+  // W3 of the ninth check: the User edited the ticket after the VA's words had reached it.
+  const statement = "The comps are with Diane until Tuesday, December 29.";
+  const first = await add(user, "First meeting", "text_upload", [COMPS]);
+  const [comps] = tables.tasks;
+  const old = factOf(first);
+  await va("setVerdict", { fact_id: old.id, verdict: "edited", statement: old.statement, tag: "User", subject: "Diane", suggested_task: { ...COMPS.suggested_task, description: "Skip Ballard. Fremont only.", est_minutes: null } });
+  await va("submitEvent", { event_id: first, checks: CHECKS });
+  await user("updateTask", { task_id: comps.id, title: comps.title, description: "Only ranch homes, with photos." });
+  const second = await add(user, "Connie called", "text_upload", [{ section: "next_steps", tag: "Other", subject: "Diane", statement, supersedes_id: old.id }]);
+  const saved = await va("setVerdict", { fact_id: factOf(second).id, verdict: "edited", statement, tag: "User", subject: "Diane", suggested_task: null });
+  assert.equal(saved.suggested_task.description, "Only ranch homes, with photos.");
+});
+
+test("a spared ticket is always asked about, and a note thrown out in its own conversation is withdrawn in its own words", async () => {
+  const doubt = async (t: Row) => (await va("vaTasks", { agent_id: USER.id }) as unknown as Row[]).find((x) => x.id === t.id)?.maybe_dropped ?? null;
+  const newer = (old: Row, statement: string, subject: string | null = "Diane") => ({ section: "next_steps", tag: "Other", subject, statement, supersedes_id: old.id });
+  // W4 of the ninth check: declined and submitted, then reopened and approved.
+  const first = await add(user, "First meeting", "text_upload", [COMPS, CLEANERS]);
+  const [comps, cleaners] = tables.tasks;
+  await submit(first);
+  const second = await add(user, "Connie called", "text_upload", [newer(factOf(first), "Diane will also be sending the comps for a $479,000 list price by Wednesday, December 30."), newer(factOf(first, 1), "Diane will find out about the cleaners by Wednesday, December 30.", null)]);
+  await submit(second, [factOf(second).id, factOf(second, 1).id]);
+  assert.deepEqual([comps.status, await doubt(comps)], ["received", null]);
+  await va("reopenEvent", { event_id: second });
+  await submit(second);
+  // The second note has no subject and begins with her name: spared as well.
+  assert.deepEqual([comps.status, await doubt(comps), cleaners.status, await doubt(cleaners)], ["received", "Connie called", "received", "Connie called"]);
+  // Her own answer stands through another check of the conversation.
+  await user("keepTask", { task_id: comps.id });
+  await va("reopenEvent", { event_id: second });
+  await submit(second);
+  assert.deepEqual([comps.status, await doubt(comps)], ["received", null]);
+});
+
+test("the promise itself thrown out after a newer note spared its ticket: cancelled as not promised", async () => {
+  // W5 of the ninth check.
+  const first = await add(user, "First meeting", "text_upload", [COMPS]);
+  const [comps] = tables.tasks;
+  const second = await add(user, "Connie called", "text_upload", [{ section: "next_steps", tag: "Other", subject: "Diane", statement: "Diane will know by Wednesday, December 30 whether the comps hold.", supersedes_id: factOf(first).id }]);
+  await submit(second);
+  assert.equal(comps.status, "received");
+  await submit(first, [factOf(first).id]);
+  assert.equal(comps.status, "cancelled");
+  assert.equal(threadOf(comps).at(-1), "Patrick cancelled this. It was not promised.");
+});
+

@@ -451,7 +451,7 @@ const GIVEN =
 const MADE =
   "(?:flyers?|brochures?|postcards?|mailers?|newsletters?|invitations?|CMA|comps|comparables|net\\s+sheets?|sign-?in\\s+sheets?|summary|summaries|checklists?|shortlists?|lists?|spreadsheets?|presentations?|packets?|write-?ups?|descriptions?|itinerar(?:y|ies)|timelines?|drafts?|emails?|letters?|(?:Facebook|Instagram|LinkedIn|social(?:\\s+media)?|blog)\\s+posts?|ads?|offers?|counter(?:\\s*-?offers?)?|addend(?:um|a)|amendments?|contracts?|disclosures?|paperwork)";
 /** No word of another clause, of somebody else, or of a state between "have" and "ready". */
-const PLAIN_WORD = "(?!(?:once|when|after|before|as|while|that|which|who|if|unless|until|and|but|or|because|so|from|by|off|free|access|will|is|are|was|were|has|have|had|gets?|not|no|none|nobody|trouble|getting|only)\\b|(?!(?:sellers?|buyers?|clients?|today|tomorrow|week|month|year|weekend)(?:['\u2019]s|s['\u2019])\\s)\\p{Ll}[\\p{L}-]*(?:['\u2019]s|s['\u2019])(?=\\s))[^\\s.,;!?]+";
+const PLAIN_WORD = "(?!(?:once|when|after|before|as|while|that|which|who|if|unless|until|and|but|or|because|so|from|by|off|free|access|will|is|are|was|were|has|have|had|gets?|not|no|none|nobody|trouble|getting|only|answer|response|reply|decision|signature|approval|attorney|lawyer|agent|inspector|accountant|lender|appraiser)\\b|(?!(?:sellers?|buyers?|clients?|today|tomorrow|week|month|year|weekend)(?:['\u2019]s|s['\u2019])\\s)\\p{Ll}[\\p{L}-]*(?:['\u2019]s|s['\u2019])(?=\\s))[^\\s.,;!?]+";
 /** Behind "by" a time, not a person: "done by her broker" is somebody else's work. */
 const BY_WHEN =
   "(?:\\d|noon|midnight|tomorrow|tonight|today|next|this|then|the\\s+end|end\\s+of|close\\s+of|(?:EOD|eod|COB|cob)\\b|early|late|mid|[Mm]on|[Tt]ue|[Ww]ed|[Tt]hu|[Ff]ri|[Ss]at|[Ss]un|[Jj]an|[Ff]eb|[Mm]ar|[Aa]pr|[Mm]ay|[Jj]un|[Jj]ul|[Aa]ug|[Ss]ep|[Oo]ct|[Nn]ov|[Dd]ec|the\\s+weekend|the\\s+time|the\\s+(?:\\p{L}+\\s+)?(?:open\\s+house|showing|closing|appointment|meeting|inspection|walk-?through))";
@@ -462,7 +462,7 @@ const BY_WHEN =
  */
 const MADE_READY =
   `(?:(?:the|a|an|her|his|their|my|our|this|that|these|those|all|both|some|\\d+|two|three|four|five|six)\\s+)?(?:${PLAIN_WORD}\\s+){0,4}?${MADE}(?:\\s+and\\s+(?:(?:the|a|an|her|his|their|my|our)\\s+)?(?:${PLAIN_WORD}\\s+){0,2}?${MADE})?(?:\\s+(?:for|of|on|about|to|at)\\s+(?:${PLAIN_WORD}\\s+){0,7}?${PLAIN_WORD})?` +
-  `\\s+(?:\\p{Ll}+ed\\s+and\\s+)?(?:ready|done|finished|printed|drafted|prepared|written|sent(?!\\s+(?:over|back)\\b)|mailed|delivered|posted|uploaded|updated|pulled|ordered|put\\s+together)\\b(?!\\s+to\\s+\\p{Ll})(?!(?:\\s+[^\\s.,;!?]+){0,4}?\\s+(?:from\\b|only\\s+if\\b|unless\\b|by\\s+(?!${BY_WHEN})))`;
+  `\\s+(?:\\p{Ll}+ed\\s+and\\s+)?(?:ready|done|finished|printed|drafted|prepared|written|sent(?!\\s+(?:over|back|in|right)\\b)|mailed|delivered|posted|uploaded|updated|pulled|ordered|put\\s+together)\\b(?!\\s+to\\s+\\p{Ll})(?!(?:\\s+[^\\s.,;!?]+){0,4}?\\s+(?:from\\b|only\\s+if\\b|unless\\b|by\\s+(?!${BY_WHEN})))`;
 const NO_WORK =
   `(?!\\s+(?:(?:also|probably|likely|most\\s+likely|hopefully|still|then|now|soon|already|only|just)\\s+)?(?:not|no\\s+longer|never|be|nothing|know|find\\s+out|(?:likely|probably)\\s+(?:not|never)|need|receive|hear|get(?!\\s+${HELPER}\\s+to\\s)|have(?!\\s+${HELPER}\\s+${GIVEN}|\\s+(?:her|his|the|their|my)\\s+(?:assistant|VA)\\s+${AMBIG}\\s+(?:(?:two|three|four|five|six|new|more)\\s+)?\\p{Ll}{3,}s\\b|\\s+${MADE_READY})|(?:to\\s+)?(?:wait|hold\\s+off|stop|skip|miss))\\b)`;
 

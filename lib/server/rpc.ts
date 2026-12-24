@@ -28,7 +28,7 @@ import { contactHandlers, projectContacts } from "./contacts";
 import { citesUser } from "./mail/clean";
 import { clockTime } from "./mail/dates";
 import { mailHandlers } from "./mail/handlers";
-import { doubtLine, doubtsOn, keepLine } from "./doubt";
+import { doubtLine, doubtsOn, keepLine, keptByUser } from "./doubt";
 import { changedSince, type ChangeNote, type ChangeTask } from "./changes";
 import { namesDay } from "./daykind";
 import { BY_HAND, NEEDED_BY, actsIn, chainOf, dayKinds, daysSet, hangsOn, logRows, noteKinds, ticketDay, type Act, type LogRow, type PromiseRow, type TicketDay } from "./needed";
@@ -2795,13 +2795,14 @@ export const handlers: Record<string, Handler> = {
       if (tie && wanted && !fact.suggested_task && (patch.section ?? fact.section) === "next_steps" && isWork(("tag" in patch ? patch.tag : fact.tag) as string | null)) {
         const first = sent ? ((await nameMap([event.agent_id]))[event.agent_id] ?? "").split(" ")[0] : "";
         const filled = sent ? { text: sent.description.trim() === String(fact.statement).trim(), title: sent.title.trim() === titleFrom(String(fact.statement), first) } : null;
-        const [old] = !filled || filled.text || filled.title ? (q(await db().from("facts").select("section,tag,suggested_task").eq("id", tie)) as { section: string; tag: string | null; suggested_task: SuggestedTask | null }[]) : [];
+        const [old] = !filled || filled.text || filled.title ? (q(await db().from("facts").select("section,tag,suggested_task,event_id").eq("id", tie)) as { section: string; tag: string | null; suggested_task: SuggestedTask | null; event_id: string }[]) : [];
         const [open] = old?.section === "next_steps" && isWork(old.tag) ? (q(await db().from("tasks").select("title,description,category,est_minutes").in("origin_fact_id", [tie, fact.id]).in("status", OPEN_WORK).limit(1)) as Task[]) : [];
         // Two notes of one conversation that replace the same promise: one of them has the ticket. Only a note that can carry it at submit counts.
         const beside = open ? (q(await db().from("facts").select("id,section,tag,verdict,suggested_task").eq("event_id", fact.event_id).eq("supersedes_id", tie)) as { id: string; section: string; tag: string | null; verdict: string; suggested_task: unknown }[]) : [];
         if (open && !beside.some((o) => o.id !== fact.id && !!o.suggested_task && o.section === "next_steps" && isWork(o.tag) && !["declined", "insufficient"].includes(o.verdict))) {
-          // Words the VA gave the older note in this same check are not on the ticket yet.
-          const own = (await rewrittenTasks([tie])).has(tie) && old?.suggested_task ? old.suggested_task : { title: open.title, description: withoutCorrection(open.description), category: open.category, est_minutes: open.est_minutes };
+          // Words the VA gave the older note are not on the ticket while its conversation is unchecked. After that the ticket is the truth.
+          const unchecked = old?.suggested_task && (await rewrittenTasks([tie])).has(tie) ? (q(await db().from("events").select("status").eq("id", old.event_id)) as { status: string }[])[0]?.status !== "submitted" : false;
+          const own = unchecked && old?.suggested_task ? old.suggested_task : { title: open.title, description: withoutCorrection(open.description), category: open.category, est_minutes: open.est_minutes };
           copied = !sent || (!!filled && filled.text && filled.title && sent.category === "Research");
           patch.suggested_task = sent && filled ? { title: filled.title ? own.title : sent.title, description: filled.text ? own.description : sent.description, category: sent.category === "Research" ? own.category : sent.category, est_minutes: sent.est_minutes ?? own.est_minutes } : own;
         }
@@ -2952,11 +2953,18 @@ export const handlers: Record<string, Handler> = {
         // Not when the note that replaces the promise speaks of the User herself under another label: it may be her own
         // promise in other words. That ticket stays in doubt, and she says whether she still needs it.
         const about = ((await nameMap([event.agent_id]))[event.agent_id] ?? "").split(" ")[0].toLowerCase();
-        const spared = new Set(accepted.filter((f) => about && f.supersedes_id && f.section === "next_steps" && !isWork(f.tag) && !f.suggested_task && String(f.subject ?? "").trim().split(/\s+/)[0].toLowerCase() === about).map((f) => f.supersedes_id as string));
-        const off = supersededIds.filter((id) => !spared.has(id));
+        const spared = new Set(accepted.filter((f) => about && f.supersedes_id && f.section === "next_steps" && !isWork(f.tag) && !f.suggested_task && (String(f.subject ?? "").trim() || String(f.statement ?? "")).trim().split(/\s+/)[0].toLowerCase() === about).map((f) => f.supersedes_id as string));
+        // A note of this very conversation that the VA threw out is withdrawn below, in its own words.
+        const off = supersededIds.filter((id) => !spared.has(id) && !declined.some((f) => f.id === id));
         const stale = off.length ? (wrote(await db().from("tasks").update({ status: "cancelled" }).in("origin_fact_id", off).eq("status", "received").eq("requested_via", "auto").is("eta", null).select("id")) as { id: string }[]) : [];
         cancelled.push(...stale.map((x) => x.id));
         for (const t of stale) await systemMessage(t.id, `Cancelled. "${event.title}" made this unnecessary.`);
+        // A spared ticket is always asked about: an earlier check of this conversation may have settled the doubt.
+        const kept = spared.size ? (q(await db().from("tasks").select("id").in("origin_fact_id", [...spared]).eq("status", "received").eq("requested_via", "auto").is("eta", null)) as { id: string }[]).map((t) => t.id) : [];
+        if (kept.length) {
+          const [asked, hers] = await Promise.all([doubtsOn(kept), keptByUser(kept)]);
+          for (const id of kept) if (!asked.has(id) && !hers.has(id)) await systemMessage(id, doubtLine(event.title));
+        }
       }
 
       // A ticket this conversation had put in doubt, and that the VA did not count as settled, is still needed. One that
