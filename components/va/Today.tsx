@@ -2,6 +2,7 @@
 import { useCallback, useEffect, useLayoutEffect, useRef, useState } from "react";
 import { Check } from "lucide-react";
 import { rpc } from "@/lib/client/api";
+import { MAYBE_DROPPED } from "@/lib/client/format";
 import type { AgentSummary, WorkGroup, WorkGroupKey, WorkItem, Worklist } from "@/lib/types";
 import { Card, Empty, ErrorNote, Fold, PageHeader, SectionTitle, Spinner, cx } from "../ui";
 
@@ -77,7 +78,7 @@ function WorkRow({ item, who, onOpen }: { item: WorkItem; who: string | null; on
       </span>
       <span className="flex shrink-0 flex-wrap items-baseline gap-x-2 sm:block sm:text-right">
         <span className={cx("block text-[13px] font-medium tabular-nums", item.tone === "late" ? "text-bad" : item.tone === "today" ? "text-ink" : "text-ink-2")}>{item.reason}</span>
-        {item.maybe_dropped ? <span className="block text-xs text-warn">May no longer be needed</span> : null}
+        {item.maybe_dropped ? <span className="block text-xs text-warn">{MAYBE_DROPPED}</span> : null}
         {item.when ? <span className="block text-xs tabular-nums text-ink-3">{item.when}</span> : null}
       </span>
     </button>

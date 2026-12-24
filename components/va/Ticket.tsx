@@ -10,7 +10,7 @@ import { Badge, Button, ErrorNote, Field, Fold, IconButton, Input, Modal, Select
 import type { VaNav } from "./Console";
 import { DraftPanel, type DraftFile } from "./DraftPanel";
 import { commitHeld, useHeld } from "./live";
-import { MinutesField, Swap, heading, openDue, promisedDay, promisedFor, rowH, rowHSmall, useFlash } from "./ticketBits";
+import { MinutesField, Swap, byDay, heading, openDue, promisedDay, promisedFor, rowH, rowHSmall, useFlash } from "./ticketBits";
 
 /** A timer that has run longer than this was most likely forgotten, so the VA says how long the work took. */
 const LONG_RUN_MS = 4 * 3600 * 1000;
@@ -459,11 +459,11 @@ export function Ticket({ nav, taskId, onChanged }: { nav: VaNav; taskId: string;
                 ) : task.eta ? (
                   `${first} sees ${inSentence(dateTime(task.eta, tz, true))}`
                 ) : promised ? (
-                  <span className={cx(promised.group === "overdue" && "font-medium text-bad", promised.group === "today" && "font-medium text-warn")}>{`Promised for ${promised.day}${promised.late ? `, overdue by ${promised.late}` : ""}`}</span>
+                  <span className={cx(promised.group === "overdue" && "font-medium text-bad", promised.group === "today" && "font-medium text-warn")}>{`${byDay(task)} ${promised.day}${promised.late ? `, overdue by ${promised.late}` : ""}`}</span>
                 ) : (
                   "Set this first."
                 )}
-                {tooLate ? <span className="font-medium text-warn">{`. Promised for ${tooLate.day}`}</span> : null}
+                {tooLate ? <span className="font-medium text-warn">{`. ${byDay(task)} ${tooLate.day}`}</span> : null}
               </p>
             </div>
             <div>

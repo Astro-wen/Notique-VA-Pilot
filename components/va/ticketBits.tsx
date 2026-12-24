@@ -81,6 +81,9 @@ const ymd = (tz: string) => {
   }
 };
 
+/** What the User asked for is no promise to the client. */
+export const byDay = (task: Task) => (task.is_request ? "Needed by" : "Promised for");
+
 /** The day the User promised the client, for a ticket with no ETA yet. */
 export const promisedDay = (task: Task, tz: string) => (task.eta ? null : promisedFor(task, tz));
 
@@ -113,7 +116,7 @@ export function openDue(task: Task, tz: string, userFirst: string): { group: Due
     const promised = promisedDay(task, tz);
     if (!promised) return { group: "new", text: "No ETA yet", tone: "plain" };
     if (promised.late) return { group: "overdue", text: `Overdue by ${promised.late}`, tone: "bad" };
-    return promised.group === "today" ? { group: "today", text: "Due today", tone: "warn" } : { group: "later", text: `Promised for ${promised.day}`, tone: "plain" };
+    return promised.group === "today" ? { group: "today", text: "Due today", tone: "warn" } : { group: "later", text: `${byDay(task)} ${promised.day}`, tone: "plain" };
   }
   const when = dateTime(task.eta, tz);
   if (new Date(task.eta).getTime() < Date.now()) return { group: "overdue", text: remaining(task.eta, tz)?.text ?? "Overdue", tone: "bad" };

@@ -439,7 +439,7 @@ export function Verify({ nav, eventId }: { nav: VaNav; eventId: string }) {
   const written = event?.summary ?? "";
   const holds = useMemo(() => {
     if (!event || readOnly || ownSummary || !written) return written;
-    const notes = facts.filter((f) => f.verdict !== "declined").map((f) => ({ statement: f.statement, corrected: !!f.corrected_from, before: f.corrected_from, quotes: f.evidence.map((e) => e.quote).join(" ") }));
+    const notes = facts.filter((f) => f.verdict !== "declined").map((f) => ({ statement: f.statement, corrected: !!f.corrected_from, before: f.corrected_from, day: f.follow_up_date, day_before: f.corrected_from_day, quotes: f.evidence.map((e) => e.quote).join(" ") }));
     return summaryAfterCorrection(written, notes, toLocalInput(event.occurred_at, tz).slice(0, 10));
   }, [event, facts, written, readOnly, ownSummary, tz]);
   const summary = holds || written;
