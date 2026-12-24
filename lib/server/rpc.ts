@@ -30,6 +30,7 @@ import { clockTime } from "./mail/dates";
 import { mailHandlers } from "./mail/handlers";
 import { doubtLine, doubtsOn, keepLine } from "./doubt";
 import { changedSince, type ChangeNote, type ChangeTask } from "./changes";
+import { namesDay } from "./daykind";
 import { BY_HAND, NEEDED_BY, actsIn, chainOf, dayKinds, daysSet, hangsOn, logRows, noteKinds, ticketDay, type Act, type LogRow, type PromiseRow, type TicketDay } from "./needed";
 import { afterLine, changeLine, corrected as correctedNote, correctionIn, cutTitle, cutWords, dayChanged, dayRemoved, daySet, kept, sameWork, withCorrection, withoutCorrection, type Changed } from "./work";
 import { byVerify, checkBy, datedWork, dayOf, dueCounts, earlyWork, localDay, promisedDay, worklistHandlers, type TicketNote } from "./worklist";
@@ -3306,8 +3307,10 @@ export const handlers: Record<string, Handler> = {
     const note = notes.find((n) => n.id === task.origin_fact_id);
     const opened = notes.find((n) => n.id === held?.first) ?? note;
     const before = opened?.corrected_from ?? (opened && note && opened.id !== note.id ? opened.statement : null);
-    const said = before && note ? { before, statement: note.statement } : null;
-    return { task: { ...(await decorateTasks([task]))[0], corrected: said, ...(isStaff(p) ? { new_message: asNew(fresh) } : {}), changed_since: (await changesOn([task])).get(task.id) ?? [] }, project, messages, files: await decorateFiles(files), contextEvents: events, ...(draft !== undefined ? { draft } : {}) };
+    const [shown] = await decorateTasks([task]);
+    // Only when the newer sentence writes out the day the ticket has now. Another date in it is no day of this work.
+    const said = before && note && (opened?.corrected_from || (shown.promised && namesDay(note.statement, shown.promised))) ? { before, statement: note.statement, day: shown.promised ?? null } : null;
+    return { task: { ...shown, corrected: said, ...(isStaff(p) ? { new_message: asNew(fresh) } : {}), changed_since: (await changesOn([task])).get(task.id) ?? [] }, project, messages, files: await decorateFiles(files), contextEvents: events, ...(draft !== undefined ? { draft } : {}) };
   },
 
   /**

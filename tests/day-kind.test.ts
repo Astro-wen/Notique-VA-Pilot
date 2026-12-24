@@ -110,3 +110,49 @@ test("R2 to R5: more ways to say before, to arrange, and to do a second thing", 
   ]);
   check("2027-01-08", [["Diane will send the list before the inspection deadline of January 8.", "before"]]);
 });
+
+test("A1: the hour of an appointment the work comes after is not the hour of the work", () => {
+  check("2026-12-28", [
+    ["Diane will call Connie after the inspection on Monday, December 28 at 9 AM.", "by"],
+    ["Diane will send the offer after the showing at 3 PM on Monday, December 28.", "by"],
+    ["After the inspection on Monday, December 28 at 9 AM, Diane will send Connie the repair list.", "by"],
+    ["Diane will follow up with the buyers' agent once the showing is done on Monday, December 28 at 5:30 PM.", "by"],
+    ["Diane will ask Connie about the walkthrough on Monday, December 28 at 4 PM.", "by"],
+    // A deadline behind it has its own hour.
+    ["After the inspection, Diane will send Connie the repair list by 5 PM on Monday, December 28.", "by 5 PM"],
+    ["Diane will tour homes with Connie on Monday, December 28 at 10 AM.", "by 10 AM"],
+  ]);
+});
+
+test("A4: a showing or an inspection is arranged only when it is the thing asked for", () => {
+  check("2026-12-28", [
+    ["Diane will request an extension of the inspection deadline on Monday, December 28.", "by"],
+    ["Diane will request a price change after the open house on Monday, December 28.", "by"],
+    ["Diane will request repairs from the inspection on Monday, December 28.", "by"],
+    ["Diane will request feedback on the showings on Monday, December 28.", "by"],
+    ["Diane will request the HOA documents and the inspection summary on Monday, December 28.", "by"],
+    ["Diane will make a list for the meeting on Monday, December 28.", "by"],
+    ["Diane will make brochures for the open house on Monday, December 28.", "by"],
+    ["Diane will confirm that the seller got the appraisal on Monday, December 28.", "by"],
+    ["Diane will request the inspection report for Monday, December 28.", "by"],
+    ["Diane will request a second showing for Monday, December 28 at 4 PM.", "for 4 PM"],
+    ["Diane will confirm the final walkthrough for Monday, December 28 at 9 AM.", "for 9 AM"],
+  ]);
+});
+
+test("A5: before a thing on a day, with or without on", () => {
+  check("2027-01-10", [
+    ["Diane will send the brochure before the open house Sunday, January 10 at 1 PM.", "before"],
+    ["Diane will send the brochure ahead of the showing on Sunday, January 10 at 10 AM.", "before"],
+    ["Diane will send the brochure before the business meeting on Sunday, January 10 at 10 AM.", "before"],
+    ["Diane will send the brochure before the start of the open house on Sunday, January 10 at 10 AM.", "before"],
+    ["Diane will send the brochure before the night closing on Sunday, January 10 at 6 PM.", "before"],
+    ["Diane will send the brochure before the open house this Sunday, January 10.", "before"],
+    // A time of that day is the deadline that day.
+    ["Diane will send the brochure before lunch on Sunday, January 10.", "by"],
+    ["Diane will send the brochure before the end of the day on Sunday, January 10.", "by"],
+    ["Diane will send the brochure before close of business Sunday, January 10.", "by"],
+    // A second piece of work ends what it comes before.
+    ["Diane will send the brochure before the weekend and call Connie on Sunday, January 10.", "by"],
+  ]);
+});

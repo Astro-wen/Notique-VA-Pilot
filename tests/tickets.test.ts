@@ -344,3 +344,42 @@ test("the User's answer clears a doubt, and a later conversation can raise it ag
   // Said by the VA in the thread, it is not the User's answer.
   assert.equal(doubtsIn([raised, line(keepLine("Helen Park"), "va")]).size, 1);
 });
+
+test("A2: a change on the home of the request is listed, whatever the change calls it", () => {
+  const title = "Write the listing brochure for 88 Dahlia Court";
+  const home = { section: "properties" as const };
+  for (const [now, was, over] of [
+    ["The roof was replaced in 2019.", "The roof was replaced in 2015.", { ...home, subject: "Roof" }],
+    ["The solar panels are owned.", "The solar panels are leased.", home],
+    ["The house has 4 bedrooms.", "The house has 3 bedrooms.", home],
+    ["The Dahlia house is 2,140 square feet.", "The Dahlia house is 1,900 square feet.", { ...home, subject: "Dahlia house" }],
+    ["The house is listed at $479,000.", "The house is listed at $489,000.", home],
+  ] as [string, string, Partial<ChangeNote>][]) assert.equal(listedOn(changed([now, was, over]), title).length, 1, now);
+  assert.equal(listedOn(changed(["The Elm house is listed at $455,000.", "The Elm house is listed at $465,000.", home]), "Compare 14 Elm St and 55 Alder Ct side by side").length, 1);
+  // Another home, by its address or by its name.
+  assert.deepEqual(listedOn(changed(["The Ballard condo is listed at $425,000.", "The Ballard condo is listed at $435,000.", home]), "Pull comparable sales for 88 Dahlia Court"), []);
+  assert.deepEqual(listedOn(changed(["2417 Newton St has a new roof.", "2417 Newton St has an old roof.", home]), title), []);
+});
+
+test("A7: the listing is a listing, a text listing what to bring is none", () => {
+  const price = changed(["The list price is $479,000.", "The list price is $489,000."]);
+  for (const title of ["Put the listing out on Zillow", "Get the listing out to the brokers", "Update the MLS listing all fields"]) assert.equal(listedOn(price, title).length, 1, title);
+  assert.deepEqual(listedOn(price, "Draft the text listing what Rosalie should bring"), []);
+});
+
+test("the last check: homes for sale are a search, another home stays out, and a showing quotes the price of its home", () => {
+  const home = { section: "properties" as const };
+  // H4, by the title the model wrote.
+  const list = changed(["Nadine and Owen Farrell will list 1650 Xavier St at $565,000.", "Nadine and Owen Farrell will list 1650 Xavier St at $559,000."]);
+  assert.deepEqual(listedOn(list, "Build a shortlist of three homes for sale in Sunnyside"), []);
+  assert.equal(listedOn(list, "Pull recent sales near 1650 Xavier St").length, 1);
+  // A change about another named home, whatever words the two share.
+  const inspection = changed(["The pre-listing inspection of 1650 Xavier St is being moved to Tuesday, January 12 at 2 PM.", "The pre-listing inspection of 1650 Xavier St is on Friday, January 8 at 9 AM.", { section: "timeline" }]);
+  assert.deepEqual(listedOn(inspection, "Ask the listing agent for a showing of 4127 Vallejo St"), []);
+  assert.deepEqual(listedOn(inspection, "Build a shortlist of three homes for sale in Sunnyside"), []);
+  assert.equal(listedOn(inspection, "Move the pre-listing inspection of 1650 Xavier St").length, 1);
+  // What the VA met: the price of the very condo the showing is for.
+  const maple = changed(["The Maple St condo is listed at $405,000.", "The Maple St condo is listed at $415,000.", home]);
+  for (const title of ["Request a showing of the Maple St condo", "Get the HOA documents for the Maple St condo"]) assert.equal(listedOn(maple, title).length, 1, title);
+  for (const title of ["Request a showing of the Ballard Ave condo", "Find two house cleaners for the Maple St condo"]) assert.deepEqual(listedOn(maple, title), [], title);
+});

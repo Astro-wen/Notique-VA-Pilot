@@ -431,9 +431,14 @@ export const isWork = (tag: string | null | undefined) => tag === "User" || tag 
  * What comes behind "Helen will" when no work is promised: something is left out, stopped or waited for.
  * "Will have Paolo move the showing" and "will get Paolo to move it" are work she gives out, so they are none of these.
  */
-const SOMEBODY = "(?!(?:Mon|Tues|Wednes|Thurs|Fri|Satur|Sun)day\\b|(?:Jan|Feb|Mar|Apr|May|Jun|Jul|Aug|Sep|Oct|Nov|Dec)[a-z]*\\b)\\p{Lu}\\p{Ll}+(?!['\\u2019\\p{L}-])";
+const NO_NAME = "(?:(?:Mon|Tues|Wednes|Thurs|Fri|Satur|Sun)day|January|February|March|July|August|September|October|November|December|Jan|Feb|Mar|Apr|Jun|Jul|Aug|Sept?|Oct|Nov|Dec)";
+/** April, May and June are also people. As a month they have something of a month behind them: "will have June free". */
+const A_MONTH = "(?:April|May|June)\\s+(?:free|open|off|numbers|figures|data|stats|sales|rent|available|booked|ready|dates|calendar|\\d)";
+const SOMEBODY = `(?!${NO_NAME}\\b|${A_MONTH})\\p{Lu}\\p{L}+(?:-\\p{Lu}\\p{L}+)?(?!['\\u2019\\p{L}-])`;
+/** Who she gives the work to: one or two names, or her assistant. */
+const HELPER = `(?:${SOMEBODY}(?:\\s+${SOMEBODY})?|(?:her|his|the|their)\\s+(?:assistant|VA)(?!['\\u2019\\p{L}]))`;
 const NO_WORK =
-  `(?!\\s+(?:not|no\\s+longer|never|be|nothing|(?:likely|probably)\\s+(?:not|never)|need|receive|hear|get(?!\\s+${SOMEBODY}\\s+to\\s)|have(?!\\s+${SOMEBODY}(?:\\s+${SOMEBODY})?\\s+\\p{Ll})|(?:to\\s+)?(?:wait|hold\\s+off|stop|skip|miss))\\b)`;
+  `(?!\\s+(?:not|no\\s+longer|never|be|nothing|(?:likely|probably)\\s+(?:not|never)|need|receive|hear|get(?!\\s+${HELPER}\\s+to\\s)|have(?!\\s+${HELPER}\\s+\\p{Ll})|(?:to\\s+)?(?:wait|hold\\s+off|stop|skip|miss))\\b)`;
 
 /**
  * Whether a promise the model filed under somebody else is the User's own. user is her whole name. Only a sentence
@@ -842,6 +847,7 @@ Rules:
 5. You may use what the client said about their own household and plans when it explains a requirement, for example a downstairs bedroom for a parent. Never recommend, rank, or rule out a neighborhood, building, or school by who lives there, and never describe an area by race, color, religion, national origin, sex, disability, family status, or age.
 12. A message that asks somebody to bring, sign, send, or do something for a meeting, a showing, or another appointment names its day, time, and place exactly as the verified facts give them, so nobody has to ask which one: "Here is what to bring on Sunday, December 27 at 1 PM to 1187 Fenton Street: ...". Use only the parts the facts give, and leave the others out.
 13. The day the request is promised for or needed by is when the agent wants this draft. It is never a deadline for the person who reads the message, so it stays out of the text unless the request itself says to ask that person for something by a day. A text that is meant to be passed on is written to the person who finally reads it: "Rosa, you would move out by January 31", never "Rosa moves out by January 31".
+14. When "details" begins with a line "Corrected by <name>: ...", "After "...": ..." or "<name> changed the day from ... to ...", that line is newer than the text under it and is the truth. Use its day, time, amount, and names wherever the text under it says otherwise, and write the draft as if the older value had never been said. Do not list the difference in "gaps".
 6. No pressure tactics and no promises about the market.
 Return only JSON: {"draft": "...", "gaps": ["..."]}`;
 

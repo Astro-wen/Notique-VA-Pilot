@@ -93,19 +93,33 @@ const sentenceAt = (text: string, at: number) => {
 export interface Correction {
   before: string | null | undefined;
   statement: string;
+  /** The day the request has now, YYYY-MM-DD. It tells which date is the new one when the newer sentence names several that are new. */
+  day?: string | null;
+  /** The day was moved by hand, so the time went with the old day. */
+  whole?: boolean;
 }
+
+/** At the head of a request: "You changed the day from Saturday, January 2 to Sunday, January 3." */
+const BY_HAND = /^[^\s:]{1,60} changed the day from ([^\n]+?) to ([^\n]+?)\.(?=\n|$)/;
 
 /**
  * Each day, with its time, that the User moved: the two sentences of a correction name one date each, and the older
  * one stands once in the text. A sentence that already says the new day is left as it is.
  */
 function dayMarks(text: string, corrections: Correction[], today: string): Mark[] {
-  const moves = new Map<string, { day: string; time: string; to: string; now: string } | null>();
-  for (const c of corrections) {
-    const [was, is] = [saidDays(c.before ?? "", today), saidDays(c.statement, today)];
-    if (was?.length !== 1 || is?.length !== 1 || (was[0].day === is[0].day && (!was[0].time || was[0].time === is[0].time))) continue;
-    const move = { day: was[0].day, time: was[0].time, to: `${is[0].day} ${is[0].time}`, now: c.statement.slice(is[0].start, is[0].end) };
+  const moves = new Map<string, { day: string; time: string; to: string; now: string; whole?: boolean } | null>();
+  const hand = BY_HAND.exec(text);
+  // The line of a day moved by hand comes last and gives way: her sentence says more, the time too.
+  for (const c of hand ? [...corrections, { before: hand[1], statement: hand[2], whole: true } as Correction] : corrections) {
+    const [wasAll, isAll] = [saidDays(c.before ?? "", today) ?? [], saidDays(c.statement, today) ?? []];
+    // A sentence names more dates than its own: "to January 7 at 2 PM because of a doctor's appointment on January 5". The one that went, and the one that came.
+    const went = wasAll.length > 1 ? wasAll.filter((d) => !isAll.some((x) => x.day === d.day)) : wasAll;
+    const came = isAll.length > 1 ? isAll.filter((d) => !wasAll.some((x) => x.day === d.day)) : isAll;
+    const [was, is] = [went, came.length > 1 && c.day ? came.filter((d) => d.day === c.day) : came];
+    if (was.length !== 1 || is.length !== 1 || (was[0].day === is[0].day && (!was[0].time || was[0].time === is[0].time))) continue;
+    const move = { day: was[0].day, time: was[0].time, to: `${is[0].day} ${is[0].time}`, now: c.statement.slice(is[0].start, is[0].end), whole: c.whole };
     const other = moves.get(move.day);
+    if (c.whole && other !== undefined) continue;
     // Two corrections that leave the same day for two others tell nothing for certain.
     moves.set(move.day, other === null || (other && other.to !== move.to) ? null : move);
   }
@@ -116,7 +130,7 @@ function dayMarks(text: string, corrections: Correction[], today: string): Mark[
     const here = days.filter((d) => d.day === move.day && !days.some((x) => (x.day === move.day ? `${x.day} ${x.time}` === move.to : move.to.startsWith(x.day)) && sentenceAt(text, x.start) === sentenceAt(text, d.start)));
     const [d] = here;
     // Another time on that day may be another thing.
-    if (here.length !== 1 || (d.time && d.time !== move.time) || (!d.time && move.to.startsWith(move.day))) return [];
+    if (here.length !== 1 || (!move.whole && d.time && d.time !== move.time) || (!d.time && move.to.startsWith(move.day))) return [];
     return [{ start: d.start, end: d.end, now: move.now }];
   });
 }

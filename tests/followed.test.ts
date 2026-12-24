@@ -475,7 +475,7 @@ test("DATES-8 E: the ticket says which note of its own the User corrected, also 
   const corrected = async (who: typeof user) => (await who("getTask", { task_id: tables.tasks[0].id })).task.corrected;
   assert.equal(await corrected(va), null);
   await user("correctFact", { fact_id: factOf(event).id, statement: now, follow_up_date: "2027-01-08" });
-  assert.deepEqual([await corrected(va), await corrected(user)], [{ before, statement: now }, { before, statement: now }]);
+  assert.deepEqual([await corrected(va), await corrected(user)], [{ before, statement: now, day: "2027-01-08" }, { before, statement: now, day: "2027-01-08" }]);
 });
 
 test("the day the User needs a request by is on every list, also when the VA logs it for her", async () => {

@@ -26,7 +26,7 @@ const TO_ARRANGE = new RegExp(
     `|\\b${ARRANGING}\\s+(?:a|an|the|her|his|their|your|[A-Z])` +
     `|^${ARRANGE}\\s+(?!for\\b|on\\b|to\\b|of\\b)` +
     // "request a showing", "confirm the inspection", "make an appointment", "put the open house on the calendar".
-    `|\\b(?:will|to|and|or|then|also|her|him|them)\\s+(?:request|confirm|make|put)\\s+(?:[^\\s.,;]+\\s+){0,5}?(?:showings?|visit|inspection|appointment|walk-?through|open\\s+house|meeting|shoot|appraisal)\\b`,
+    `|\\b(?:will|to|and|or|then|also|her|him|them)\\s+(?:request|confirm|make|put)\\s+(?:(?:a|an|the|another|her|his|their)\\s+)?(?:(?:first|second|third|final|private|virtual|new|next|follow-up)\\s+)?(?:showings?|visit|inspection|appointment|walk-?through|open\\s+house|meeting|shoot|appraisal)\\b(?!\\s+(?:reports?|deadline|summary|times?|results?|dates?|window|period|contingency|notes?|feedback|list|requests?)\\b)`,
   "gu",
 );
 
@@ -42,11 +42,16 @@ const DEADLINE = new RegExp(`\\b(?:by|until|due|no later than|not later than|on 
 /** "before 5 PM on Thursday" is a time on that day, so the day itself is still in it. */
 const TIME_BEFORE = new RegExp(`\\bbefore\\s+${CLOCK},?\\s+(?:on\\s+)?$`, "i");
 /** Directly in front of the date, or with the thing it is before in between: "before Sunday's meeting, Sunday, December 27", "before the showing on". */
-const SAME_DAY = "(?![^.!?]*\\b(?:lunch|dinner|breakfast|noon|midnight|end|close|start|morning|afternoon|evening|night|business)\\b)";
-const BEFORE = new RegExp(`\\bbefore\\s+(?:(?:(?:this|next)\\s+)?|${SAME_DAY}(?:[^\\s.!?;,]+\\s+){1,5}(?:on|of)\\s+|${SAME_DAY}(?:[^\\s.!?;,]+\\s+){0,3}[^\\s.!?;,]+,\\s+)$`, "i");
+/** A time of the day itself is no thing the work comes before: "before lunch on Friday" is due on Friday. */
+const SAME_DAY = "(?![^.!?]*\\b(?:lunch|dinner|breakfast|noon|midnight|(?:end|close|start)\\s+of\\s+(?:the\\s+)?(?:business\\s+)?day|close\\s+of\\s+business|business\\s+hours)\\b)";
+/** A word of the thing it comes before. A second piece of work ends it. */
+const OF_IT = "(?!(?:and|then|will|to)\\b)[^\\s.!?;,]+";
+const BEFORE = new RegExp(`\\b(?:before|ahead\\s+of)\\s+(?:${SAME_DAY}(?:${OF_IT}\\s+){0,7}|${SAME_DAY}(?:${OF_IT}\\s+){0,3}${OF_IT},\\s+)$`, "i");
 const ON = new RegExp(`(?:\\b(?:on|for)\\s+${BETWEEN}|\\b${PART})$`, "i");
 /** Papers are ordered and a sign is moved on a day. That is her own work that day, unless a time makes it an appointment. */
 const THING_ON = new RegExp(`\\b(?:documents?|docs|papers?|search|signs?|docusign|alerts?|reports?|lockbox|survey|certificate|packet|utilities)\\b[^.!?]*\\bon\\s+${BETWEEN}$`, "i");
+/** The date belongs to something the work hangs on, with no deadline word between it and the date. */
+const OF_ANOTHER = /\b(?:after|following|once|when|while|since|from|about|whether|if|because|as soon as|until after)\b(?![^]*\b(?:by|before|until|no later than|due)\s)/i;
 /** The hour in front of the date: "by noon Thursday", "before 5 PM on Friday". */
 const HOUR_FIRST = /\b(?:by|before|until|no later than|at)\s+(noon|midnight|(?:1[0-2]|[1-9])(?::[0-5]\d)?\s*(?:[ap]\.m\.|[ap]m))\s*,?\s+(?:on\s+)?(?:(?:this|next)\s+)?$/i;
 const TO = new RegExp(`\\b(?:re-?schedul|mov)(?:e|ed|ing)\\b[^.!?]*\\sto\\s+${BETWEEN}$`, "i");
@@ -87,7 +92,10 @@ function kindAt(statement: string, from: number, to: number): DayKind | null {
 
 /** The hour a mention of the day gives, as the sentence writes it: "by noon Thursday", "on Saturday, January 9 at 10 AM". */
 function hourAt(statement: string, from: number, to: number): string | null {
-  return HOUR_FIRST.exec(statement.slice(sentenceStart(statement.slice(0, from)), from))?.[1] ?? timeBehind(statement.slice(to));
+  const before = statement.slice(sentenceStart(statement.slice(0, from)), from);
+  // "Call Connie after the inspection on Monday at 9 AM": the hour is the inspection's. A deadline behind it has its own hour.
+  if (OF_ANOTHER.test(before)) return null;
+  return HOUR_FIRST.exec(before)?.[1] ?? timeBehind(statement.slice(to));
 }
 
 /** Whether the sentence writes this very day out, month and date. A weekday alone does not count. */
