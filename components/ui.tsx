@@ -102,7 +102,9 @@ export function Button({ variant = "outline", size = "md", busy, icon, className
   const working = !!busy || spin;
   const { pressed, keys } = useKeyPress(rest, !!disabled || working);
   const base = "btn inline-flex items-center justify-center gap-1.5 whitespace-nowrap font-medium select-none";
-  const sizes = { sm: "h-8 px-3 text-[13px] rounded-md pointer-coarse:h-11 pointer-coarse:text-[15px]", md: "h-9 px-4 text-sm rounded-md", lg: "h-11 px-6 text-sm rounded-md" }[size];
+  // A finger gets 44px and 15px text at every size. The sizes differ in their padding only.
+  const touch = "pointer-coarse:h-11 pointer-coarse:text-[15px]";
+  const sizes = { sm: "h-8 px-3 text-[13px] rounded-md", md: "h-9 px-4 text-sm rounded-md", lg: "h-11 px-6 text-sm rounded-md" }[size];
   const variants = {
     // The border has the button's own colour. It is there so black and outlined buttons are the same width.
     primary: "bg-ink text-white border border-transparent hover:bg-[#2a2a2a]",
@@ -118,7 +120,7 @@ export function Button({ variant = "outline", size = "md", busy, icon, className
   return (
     <button
       type={type ?? "button"}
-      className={cx(base, variant !== "link" && "btn-press", sizes, variants, dim, className)}
+      className={cx(base, variant !== "link" && "btn-press", sizes, touch, variants, dim, className)}
       // A disabled button loses the focus, so one that is working stays enabled and takes no clicks.
       disabled={disabled && !working}
       aria-disabled={working || undefined}
