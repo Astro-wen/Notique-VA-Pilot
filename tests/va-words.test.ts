@@ -1,6 +1,8 @@
 import test from "node:test";
 import assert from "node:assert/strict";
-import { afterSwitch, dayLine, isCarried, missedDay, notesIn, openGaps, openListLabel, proofOf, quotesFor, relativeDay, settlesAfter, summaryIsOlder, tickedRows, titleFrom, toDo, workName } from "@/components/va/words";
+import { profileNote } from "@/components/dealNote";
+import type { Fact } from "@/lib/types";
+import { afterSwitch, dayLine, isCarried, missedDay, notesIn, openGaps, openListLabel, proofOf, quotesFor, relativeDay, settlesAfter, shownOf, submittedLine, summaryIsOlder, tickedRows, titleFrom, toDo, workName } from "@/components/va/words";
 
 const PRUITT =
   "Linda called me last night after dinner. She has a new client, Joan Pruitt, who wants a condo in Edmonds, two bedrooms and no stairs, up to $520,000. Joan can go out on Saturday, January 2. Linda wants me to make a list of four condos and send it to her by Monday. She also asked me to find out if the Harbor Pointe building allows small dogs.";
@@ -13,8 +15,10 @@ test("a long quote is cut to the sentence that carries the note", () => {
 
 test("a sentence that only shares the client or the street with the note is left out", () => {
   const desmond = "Morgan told Desmond she will send him a net sheet by tonight. She asked me to pull the tax record for the house, today if I can. She will also book a cleaner for the January 12 open house. Desmond wants to know if the HOA allows a sign in the front yard.";
-  assert.equal(proofOf(desmond, "Morgan will send Desmond a net sheet by tonight, Thursday, December 24."), "Morgan told Desmond she will send him a net sheet by tonight. ...");
-  assert.equal(proofOf(desmond, "Does the HOA allow a sign in the front yard of 1188 Lowell Blvd? Desmond asked."), "... Desmond wants to know if the HOA allows a sign in the front yard.");
+  // The screen says who the client is: his name is in every other sentence and proves nothing.
+  const client = { own: ["Morgan Bailey", "Desmond Hale"], lines: [] };
+  assert.equal(proofOf(desmond, "Morgan will send Desmond a net sheet by tonight, Thursday, December 24.", client), "Morgan told Desmond she will send him a net sheet by tonight. ...");
+  assert.equal(proofOf(desmond, "Does the HOA allow a sign in the front yard of 1188 Lowell Blvd? Desmond asked.", client), "... Desmond wants to know if the HOA allows a sign in the front yard.");
   const astrid = "Astrid called back about the listing. They now want to list 318 Yarrow St at $479,000, not $489,000. They do not need the house cleaners any more, her sister will do the cleaning.";
   assert.equal(proofOf(astrid, "Astrid's sister will do the cleaning at 318 Yarrow St, so the Novaks no longer need house cleaners."), "... They do not need the house cleaners any more, her sister will do the cleaning.");
 });
@@ -213,4 +217,59 @@ test("a suggested task is asked as one question in a check-in", () => {
   // A title that names no work is not bent into a question.
   assert.equal(toDo("HOA minutes"), null);
   assert.equal(toDo("Ask the lender for the closing disclosure"), null);
+});
+
+/* The passage under two notes of Bettina's texts, as the database holds it. */
+const PHOTOS = "They have a dog named Biscuit and two kids, so showings only after 4 on weekdays. The photographer comes on Thursday, January 7, 10ish. Tom checked his calendar and said 10 it is.";
+const NOTED = { own: ["Morgan Bailey", "Bettina Rowe"], lines: [{ speaker: "Note", text: PHOTOS }] };
+
+test("I7: both sentences that prove the photos at 10 stand under the note", () => {
+  const statement = "The photos are set for Thursday, January 7 at 10 AM, and Tom confirmed the time.";
+  assert.equal(proofOf(PHOTOS, statement, NOTED), "... The photographer comes on Thursday, January 7, 10ish. Tom checked his calendar and said 10 it is.");
+  assert.equal(isCarried({ statement, evidence: [{ speaker: "Note", quote: PHOTOS }] }, NOTED), true);
+  // Without the sentence about Tom the note is not clear.
+  assert.equal(isCarried({ statement, evidence: [{ speaker: "Note", quote: PHOTOS.replace(/ Tom checked.*/, "") }] }, NOTED), false);
+});
+
+test("I7: sentences apart from each other keep the dots between them, and the client's name brings in none", () => {
+  const passage = "Astrid called about the house again this morning. The list price should be $479,000 for the house. She will water the plants. Her brother Nils agreed to 479,000 as well. Astrid has a cold.";
+  const context = { own: ["Morgan Bailey", "Astrid Novak"], lines: [{ speaker: "Note", text: passage }] };
+  assert.equal(proofOf(passage, "Astrid wants to list 318 Yarrow St at a list price of $479,000.", context), "... The list price should be $479,000 for the house. ... Her brother Nils agreed to 479,000 as well. ...");
+});
+
+test("I7: a long passage with no clear sentence is cut, and what is judged is what is shown", () => {
+  const filler = "We talked for a while about the weather and the traffic on the way there. ".repeat(8);
+  const passage = `${filler}The roof was done by Elena. ${filler}`;
+  const context = { own: [], lines: [{ speaker: "Note", text: passage }] };
+  const shown = shownOf(passage, "The neighbor is called Elena.", context);
+  assert.ok(shown.length < 420 && shown.includes("The roof was done by Elena."), shown);
+  assert.equal(shownOf("Send it Monday. Thanks.", "Send it Monday."), "Send it Monday. Thanks.");
+});
+
+test("P4: a date worked out from next weekend is not clear", () => {
+  const quote = "Tom is the co-seller and wants everything in writing. Greta asked what list price Morgan will recommend to them for 57 Marlow Ct. Morgan did not know yet. Her sister Ida visits next weekend, so no showings then.";
+  const context = { own: ["Morgan Bailey", "Greta Lind"], lines: [{ speaker: "Note", text: quote }] };
+  const clear = (statement: string, q = quote) => isCarried({ statement, evidence: [{ speaker: "Note", quote: q }] }, context);
+  assert.equal(clear("No showings the weekend of Saturday, December 26, because Greta's sister Ida visits."), false);
+  assert.equal(clear("Ida: Greta's sister, visiting the weekend of Saturday, December 26."), false);
+  assert.equal(clear("No showings while Greta's sister Ida visits."), true);
+  assert.equal(clear("The walk through is on Tuesday, December 29.", "Let's do the walk through next Tuesday"), false);
+  assert.equal(clear("The walk through is on Tuesday, December 29.", "Let's do the walk through Tuesday next door"), true);
+});
+
+test("P5: after Submit the line says who really has the notes", () => {
+  assert.equal(submittedLine("Morgan", "Lionel Park", 3, 1), "Morgan has the notes for Lionel Park.");
+  assert.equal(submittedLine("Morgan", "Lionel Park", 0, 1), "Morgan has 1 note to confirm.");
+  assert.equal(submittedLine("Morgan", "Lionel Park", 0, 2), "Morgan has 2 notes to confirm.");
+  assert.equal(submittedLine("Morgan", "Lionel Park", 0, 0), "Submitted. No notes for Morgan.");
+});
+
+test("M6: the copied deal status has the real date and no brackets", () => {
+  const day = new Date();
+  const note = (section: string, tag: string, statement: string) => ({ section, tag, subject: "Morgan", statement, follow_up_date: null, follow_up_condition: null }) as Fact;
+  const text = profileNote("Colleen Ward", [note("budget", "Financing", "About $88,000 is still owed."), note("next_steps", "User", "Morgan will meet Colleen at 1187 Fenton Street.")], { at: day.toISOString(), by: "Mateo Vargas" }, "America/Denver");
+  const said = new Intl.DateTimeFormat("en-US", { timeZone: "America/Denver", weekday: "short", month: "short", day: "numeric" }).format(day);
+  assert.equal(text.split("\n")[1], `Verified by Mateo Vargas, ${said}`);
+  assert.ok(text.includes("1. About $88,000 is still owed.") && text.includes("1. Morgan will meet Colleen"), text);
+  assert.doesNotMatch(text, /[[\]]|Today/);
 });

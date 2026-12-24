@@ -1,0 +1,29 @@
+/* The deal status as text, for "Copy deal status". */
+import { dayName, plainDate, toLocalInput } from "@/lib/client/format";
+import { PROFILE_GROUPS, SECTION_TAGS, type Fact, type Section } from "@/lib/types";
+
+/** Items in reading order inside a section: by label, so must-haves come before nice-to-haves and the user's promises first. */
+export function ordered(rows: Fact[], sections: Section[]): Fact[] {
+  const rank = (f: Fact) => {
+    const tags = SECTION_TAGS[f.section] ?? [];
+    const t = f.tag ? tags.indexOf(f.tag) : -1;
+    return sections.indexOf(f.section) * 100 + (t === -1 ? 50 : f.section === "needs" ? [0, 2, 1][t] : t);
+  };
+  return [...rows].sort((a, b) => rank(a) - rank(b));
+}
+
+/** It is pasted and read on another day, so it has the date and never "Today". */
+export function profileNote(clientName: string, facts: Fact[], verified: { at: string; by: string } | null, tz?: string): string {
+  const lines: string[] = [`${clientName}: deal status`];
+  if (verified) lines.push(`Verified by ${verified.by}, ${dayName(toLocalInput(verified.at, tz).slice(0, 10))}`);
+  for (const g of PROFILE_GROUPS) {
+    const rows = ordered(facts.filter((f) => g.sections.includes(f.section)), g.sections);
+    if (rows.length === 0) continue;
+    lines.push("", `${g.label}:`);
+    rows.forEach((f, i) => {
+      const follow = f.follow_up_date ? ` (follow up ${plainDate(f.follow_up_date)})` : f.follow_up_condition ? ` (follow up when ${f.follow_up_condition})` : "";
+      lines.push(`${i + 1}. ${f.statement}${follow}${f.unverified ? " (unverified)" : ""}`);
+    });
+  }
+  return lines.join("\n");
+}
