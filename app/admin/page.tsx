@@ -630,10 +630,10 @@ function AdminPage() {
 
         {data ? (
           <>
-            <div data-tour="admin-edit">
+            <div>
               <h2 className="mt-6 text-[15px] font-semibold">Users</h2>
               {off ? <p className="mt-2 rounded-lg bg-warn-soft px-3 py-2.5 text-[13px] text-warn">{off}</p> : null}
-              <Card className="mt-2 overflow-hidden">
+              <Card data-tour="admin-edit" className="mt-2 overflow-hidden">
                 {agents.length === 0 ? (
                   <p className="px-4 py-3 text-[13px] text-ink-3">No Users yet.</p>
                 ) : (
