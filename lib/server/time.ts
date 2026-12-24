@@ -67,13 +67,6 @@ export function nextBusinessDayNine(from: Date, tz: string): Date {
   return new Date(target.getTime() - offsetAtTarget * 60000);
 }
 
-export function startOfWeekUtc(now: Date): Date {
-  const d = new Date(Date.UTC(now.getUTCFullYear(), now.getUTCMonth(), now.getUTCDate()));
-  const day = (d.getUTCDay() + 6) % 7;
-  d.setUTCDate(d.getUTCDate() - day);
-  return d;
-}
-
 /** Monday 00:00 of the current week in the given time zone. */
 export function startOfWeekIn(now: Date, tz: string): Date {
   const timeZone = safeZone(tz);

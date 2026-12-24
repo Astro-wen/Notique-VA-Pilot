@@ -1,5 +1,7 @@
 import { CHECK_FAILED, DRAFT_FAILED, NOT_FINISHED, NOT_SET_UP, logDetail } from "./log";
 import { SECTION_KEYS, SECTION_TAGS, TASK_SECTIONS, type Section, type SuggestedTask } from "@/lib/types";
+import { localParts } from "./mail/dates";
+import { dayNamed, longDay } from "./work";
 
 /** Work with a service that did not succeed. The message is one of the plain sentences in log.ts, so it may be stored and shown. */
 export class PipelineError extends Error {}
@@ -305,7 +307,7 @@ Return one JSON object with this exact shape:
       "change_type": "new" | "changed",
       "changed_from": "<the earlier value only, at most five words, such as $900,000 or two bedrooms; omit when the change is not a value>",
       "supersedes_id": "<id of the earlier fact this replaces, answers, or settles; only when one is listed>",
-      "follow_up_date": "<YYYY-MM-DD, only when the lines you cite themselves name the day; work it out from the event date. null when they name no day, even if one seems likely>",
+      "follow_up_date": "<YYYY-MM-DD, only when the lines you cite themselves name the day. Words such as tomorrow, Friday, next Tuesday, and the 29th name the day; work it out from the event date. null when they name no day, even if one seems likely>",
       "follow_up_condition": "<the condition someone said they are waiting on, in a few words, if any>",
       "suggested_task": { "title": "...", "description": "...", "category": "Research" | "Listing shortlist" | "Comparison table" | "Follow-up draft" | "Meeting brief" | "Document prep" | "Other", "est_minutes": <integer> }
     }
@@ -326,7 +328,7 @@ next_steps: a promise someone made to do something. One fact per promise. Tag "U
 
 Rules:
 1. Every fact must cite at least one line number that exists in the transcript. Cite the fewest lines that prove it, usually one and at most three. Never cite a line that does not support the statement on its own, such as a transition or an acknowledgement.
-2. Keep amounts, dates, addresses, and conditions exactly as said. Keep qualifiers such as "if", "unless", "about". In a statement or the summary write a date the way people say it (Friday, December 18), never as 2026-12-18.
+2. Keep amounts, dates, addresses, and conditions exactly as said. Keep qualifiers such as "if", "unless", "about". In a statement or the summary write a date the way people say it (Friday, December 18), never as 2026-12-18. When someone says tomorrow, Friday, or next Tuesday, work out the real date from the event date and write it with the time that was said ("Tuesday, December 29 at 2 PM"), never only "next Tuesday". The summary follows this too.
 3. Write down what the client said about their household, family, work, health, and plans when it bears on the deal: why they are moving, who decides, who pays, what the home has to do for them, when. Record only what was said. Never guess at or infer a personal characteristic, financial ability, or intent that nobody stated.
 4. Use change_type "changed" only when the transcript itself or the earlier facts show a different earlier value.
 5. Calibrate confidence honestly. Use 0.9 or above only when a speaker states the fact directly and unambiguously. Use 0.7 to 0.85 when you combined two lines, paraphrased loosely, or resolved a pronoun or a spoken number. Use 0.4 to 0.6 when the wording is hedged ("might", "maybe", "not decided"), the speaker is unclear, or a number might belong to another topic. Do not give every fact the same score.
@@ -341,10 +343,22 @@ Rules:
 9. Omit optional fields that do not apply. Do not add commentary outside the JSON.
 10. If something that matters for the deal came up but was left unsettled or never asked (which school, which lender, a deadline, who else decides), record it in "questions", citing the line where it came up.
 11. The agent reads every fact. Refer to the agent by the first name given above, never as "the agent", for example "Sarah will send three comparable sales this week".
-12. When this conversation settles, answers, or replaces an earlier fact, set supersedes_id on the new fact to that earlier fact's id, so the old line is retired and the agent never sees two versions side by side. This covers: an offer amount or plan that changed; a decision that was reversed; an open question that now has an answer; a risk that turned out not to be one; a requirement that changed. An answer is never itself an open question: file it where it belongs and point supersedes_id at the question it answers. Example: earlier question "Are the solar panels owned or leased?"; the client now says they are owned, so write a properties fact "The solar panels at 14 Maple St are owned and come with the house" with supersedes_id set to that question. Use each earlier id at most once as supersedes_id.
+12. When this conversation settles, answers, or replaces an earlier fact, set supersedes_id on the new fact to that earlier fact's id, so the old line is retired and the agent never sees two versions side by side. This covers: an offer amount or plan that changed; a decision that was reversed; an open question that now has an answer; a risk that turned out not to be one; a requirement that changed. An answer is never itself an open question: file it where it belongs and point supersedes_id at the question it answers. Example: earlier question "Are the solar panels owned or leased?"; the client now says they are owned, so write a properties fact "The solar panels at 14 Maple St are owned and come with the house" with supersedes_id set to that question. When a price or a date changes, do the same for every other earlier fact that repeats the old figure in passing, such as a fact about a person that also names the old list price: write that fact again with the new figure and its own supersedes_id. Use each earlier id at most once as supersedes_id.
 13. Do not restate an earlier fact. If this conversation only repeats or confirms something already listed above, leave it out. Write a fact only when it is new or changes an earlier one (then use supersedes_id).
 14. Also list in "settles" every earlier open question, risk, or commitment (by id) that this conversation answers, completes, or shows is no longer a concern, including the ones you already used as supersedes_id. Good news is not a risk: write it where it belongs ("Confirmed: no special assessment is planned") and settle the old risk. Leave "settles" empty when nothing earlier is settled.
 15. Transcripts of recordings contain mishearings. When a word is clearly a mishearing of a real estate term or a name used elsewhere in the conversation, write the correct term.`;
+
+/** The calendar day of an instant where the User is, as YYYY-MM-DD: the day their screens show for it. */
+export function userDay(at: string | Date, timezone: string): string {
+  const p = localParts(new Date(at), timezone);
+  return `${p.year}-${String(p.month).padStart(2, "0")}-${String(p.day).padStart(2, "0")}`;
+}
+
+/** The event's day in words and the two weeks after it, so no weekday has to be worked out. */
+function dayList(ymd: string): string {
+  const day = (n: number) => longDay(new Date(Date.parse(ymd) + n * 86400000).toISOString().slice(0, 10));
+  return `The event date is ${day(0)}. The days after it: ${Array.from({ length: 14 }, (_, i) => day(i + 1)).join("; ")}.`;
+}
 
 const TAGS: Partial<Record<Section, string[]>> = SECTION_TAGS;
 
@@ -353,6 +367,8 @@ export async function extractFacts(input: {
   eventTitle: string;
   eventType: string;
   occurredAt: string;
+  /** The time zone of the User. The day of the conversation is the day it was where they are. */
+  timezone: string;
   project: { client_name: string; deal_type: string; area: string | null; budget: string | null };
   priorFacts: { id: string; section: string; statement: string }[];
   /** First name of the agent who owns the project, so facts never say "the agent". */
@@ -371,11 +387,13 @@ export async function extractFacts(input: {
   const prior = input.priorFacts.length
     ? input.priorFacts.map((f) => `${f.id} | ${f.section} | ${f.statement}`).join("\n")
     : "None yet.";
+  const eventDay = userDay(input.occurredAt, input.timezone);
   const user = `Agent: ${input.agentName ?? "not known"}
 Client: ${input.project.client_name}${input.project.deal_type === "other" ? "" : ` (${input.project.deal_type})`}
 Area: ${input.project.area ?? "not set"}
 Budget on file: ${input.project.budget ?? "not set"}
-Event: ${input.eventTitle} (${input.eventType}), ${input.occurredAt.slice(0, 10)}
+Event: ${input.eventTitle} (${input.eventType}), ${eventDay}
+${dayList(eventDay)}
 
 Earlier facts for this client (id | section | statement):
 ${prior}
@@ -412,7 +430,7 @@ ${transcript}`;
     const subject = ["people", "properties", "next_steps"].includes(section) && typeof f.subject === "string" && f.subject.trim() ? f.subject.trim().slice(0, 80) : null;
     // Work for the assistant never hangs on a promise the client made.
     const allowTask = TASK_SECTIONS.includes(section) && !(section === "next_steps" && tag !== "User");
-    const date = typeof f.follow_up_date === "string" && /^\d{4}-\d{2}-\d{2}$/.test(f.follow_up_date) ? f.follow_up_date : null;
+    const date = typeof f.follow_up_date === "string" && /^\d{4}-\d{2}-\d{2}$/.test(f.follow_up_date) ? f.follow_up_date : section === "next_steps" ? dayNamed(statement, eventDay) : null;
     const supersedes = typeof f.supersedes_id === "string" && priorIds.has(f.supersedes_id) ? f.supersedes_id : null;
     const changed = f.change_type === "changed";
     facts.push({
@@ -549,13 +567,13 @@ function searchCount(usage: unknown, depth = 0): number {
 }
 
 /** Asks a model with live web search whether the condition holds right now. */
-export async function checkCondition(condition: string): Promise<WatchResult> {
+export async function checkCondition(condition: string, timezone: string): Promise<WatchResult> {
   const key = process.env.OPENROUTER_API_KEY;
   if (!key) throw failed("check of a watch", "OPENROUTER_API_KEY is not set", NOT_SET_UP);
   const configured = (process.env.OPENROUTER_WATCH_MODEL ?? process.env.OPENROUTER_MODEL ?? "").split(",").map((m) => m.trim()).filter(Boolean);
   const model = configured[0] ?? DEFAULT_MODELS[0];
   const messages = [
-    { role: "system", content: WATCH_PROMPT.replace("{today}", new Date().toISOString().slice(0, 10)) },
+    { role: "system", content: WATCH_PROMPT.replace("{today}", userDay(new Date(), timezone)) },
     { role: "user", content: `Condition to check: ${condition.slice(0, 500)}` },
   ];
   // The server tool is the current interface. The plugin form is kept as a fallback for accounts or models that reject it.

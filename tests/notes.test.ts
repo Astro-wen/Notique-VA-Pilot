@@ -18,6 +18,7 @@ function passes(row: Row, column: string, expr: string): boolean {
   if (expr === "is.null") return value === null;
   if (expr.startsWith("eq.")) return value === expr.slice(3);
   if (expr.startsWith("neq.")) return value !== null && value !== expr.slice(4);
+  if (expr.startsWith("gte.")) return value !== null && value >= expr.slice(4);
   if (expr.startsWith("in.(")) return value !== null && expr.slice(4, -1).split(",").map((v) => v.replace(/^"|"$/g, "")).includes(value);
   throw new Error(`unknown filter ${column}=${expr}`);
 }
@@ -46,7 +47,15 @@ function database(url: URL, init: RequestInit | undefined): Response {
 
 process.env.NEXT_PUBLIC_SUPABASE_URL = BASE;
 process.env.SUPABASE_SECRET_KEY = "unit-test";
-globalThis.fetch = async (input, init) => database(new URL(input instanceof Request ? input.url : String(input)), init);
+/** What is in file storage, by path. */
+const stored = new Map<string, unknown>();
+globalThis.fetch = async (input, init) => {
+  const url = new URL(input instanceof Request ? input.url : String(input));
+  if (!url.pathname.startsWith("/storage/v1/object")) return database(url, init);
+  if (init?.method === "DELETE") for (const path of JSON.parse(String(init.body)).prefixes) stored.delete(path);
+  else stored.set(decodeURIComponent(url.pathname.split("/").slice(5).join("/")), init?.body);
+  return Response.json({ Key: "x", Id: "x" });
+};
 
 const { handlers, checksFor, tickChecks } = await import("@/lib/server/rpc");
 
@@ -75,7 +84,9 @@ beforeEach(() => {
     task_drafts: [],
     files: [],
     audit_log: [],
+    watches: [],
   };
+  stored.clear();
 });
 
 test("a VA who approves or undoes a corrected note keeps the User's wording", async () => {
@@ -281,4 +292,76 @@ test("a ticket carries the day promised by its note, until the note is declined"
 test("a VA who does not serve the User is refused", async () => {
   tables.assignments = [];
   for (const [name, args] of [["setVerdict", { fact_id: NOTE, verdict: "declined" }], ["taskTimer", { task_id: tables.tasks[0].id, action: "set", minutes: 1 }], ["submitEvent", { event_id: EVENT }]] as [string, Row][]) await assert.rejects(va(name, args), { status: 403, message: "This User is not assigned to you." });
+});
+
+test("undoing the VA's edit brings back the day the User set", async () => {
+  promise();
+  await user("correctFact", { fact_id: NOTE, follow_up_date: "2026-12-30" });
+  await va("setVerdict", { fact_id: NOTE, verdict: "edited", statement: "Send comps.", follow_up_date: "2027-01-08" });
+  const undone = await va("setVerdict", { fact_id: NOTE, verdict: "pending" });
+  assert.deepEqual([undone.statement, undone.follow_up_date, undone.confirmed_by_user], [MOVED, "2026-12-30", true]);
+
+  // A correction of the words alone keeps the day the note had then.
+  promise();
+  tables.audit_log = [];
+  await user("correctFact", { fact_id: NOTE, statement: "Jarvis will send Dana five comps by Friday, December 25." });
+  await va("setVerdict", { fact_id: NOTE, verdict: "edited", statement: "Send comps.", follow_up_date: "2027-01-08" });
+  assert.equal((await va("setVerdict", { fact_id: NOTE, verdict: "pending" })).follow_up_date, "2026-12-25");
+});
+
+test("a watch that had happened comes back as happened, with its ticket", async () => {
+  const watch: Row = { id: randomUUID(), project_id: PROJECT, agent_id: USER.id, condition: "Rates under 6%", status: "met", met_at: "2026-12-20T10:00:00Z", task_id: "t", last_result: { met: true } };
+  tables.watches = [watch];
+  await va("updateWatch", { watch_id: watch.id, status: "closed" });
+  assert.equal((await va("updateWatch", { watch_id: watch.id, status: "met" })).status, "met");
+  assert.deepEqual([watch.status, watch.met_at, watch.task_id], ["met", "2026-12-20T10:00:00Z", "t"]);
+  // Only a watch that did happen can go back to it.
+  Object.assign(watch, { status: "closed", met_at: null });
+  assert.equal((await va("updateWatch", { watch_id: watch.id, status: "met" })).status, "closed");
+});
+
+test("saving the draft again replaces the file that is not sent yet, and a sent file stays", async () => {
+  const task = Object.assign(tables.tasks[0], { status: "in_progress", requested_via: "auto" });
+  tables.task_drafts = [{ task_id: task.id, status: "ready", body: "Sunday January 4", gaps: [], updated_at: "2026-12-24T10:00:00Z", edited_at: null }];
+  const draft = async () => (await va("getTask", { task_id: task.id })).draft.saved_file;
+  assert.equal(await draft(), null);
+  tables.files.push({ id: randomUUID(), task_id: task.id, project_id: PROJECT, kind: "deliverable", status: "draft", name: "photo.pdf", path: "a/b/c-photo.pdf", created_at: "2026-12-24T09:00:00Z" });
+
+  const first = await va("saveTextDeliverable", { task_id: task.id, text: "Sunday January 4", name: "Photographer" });
+  assert.deepEqual(await draft(), { id: first.id, newer_draft: false });
+  assert.deepEqual((await va("saveDraftText", { task_id: task.id, body: "Monday January 4" })).saved_file, { id: first.id, newer_draft: true });
+  assert.deepEqual(await draft(), { id: first.id, newer_draft: true });
+
+  const second = await va("saveTextDeliverable", { task_id: task.id, text: "Monday January 4", name: "Photographer" });
+  assert.equal(second.id, first.id);
+  assert.deepEqual(tables.files.map((f) => f.name), ["photo.pdf", "Photographer.txt"]);
+  assert.deepEqual([...stored.keys()], [second.path]);
+  assert.equal(String(stored.get(second.path)), "Monday January 4");
+  assert.deepEqual(await draft(), { id: first.id, newer_draft: false });
+
+  tables.files[1].status = "delivered";
+  const third = await va("saveTextDeliverable", { task_id: task.id, text: "Tuesday January 5", name: "Photographer" });
+  assert.notEqual(third.id, first.id);
+  assert.deepEqual(tables.files.map((f) => f.status), ["draft", "delivered", "draft"]);
+  assert.equal(stored.size, 2);
+});
+
+test("on time is counted against the first ETA the User was given", async () => {
+  const task = Object.assign(tables.tasks[0], { status: "in_progress", eta: "2026-12-18T17:00:00Z", delivered_at: null });
+  const rate = async () => (await va("vaQc", { agent_id: USER.id, range: "all" })).onTimeRate;
+  await va("setTaskEta", { task_id: task.id, eta: "2099-01-01T17:00:00Z" });
+  tables.files = [{ id: randomUUID(), task_id: task.id, kind: "deliverable", status: "draft" }];
+  tables.tasks = [task];
+  await va("deliverTask", { task_id: task.id });
+  assert.equal(await rate(), 0);
+  // The User asks for changes: the next ETA is a new promise, and moving that one does not count either.
+  const again = async (...etas: string[]) => {
+    await user("setTaskFeedback", { task_id: task.id, feedback: "revision_requested" });
+    for (const eta of etas) await va("setTaskEta", { task_id: task.id, eta });
+    await va("deliverTask", { task_id: task.id });
+  };
+  await again("2099-02-01T17:00:00Z");
+  assert.equal(await rate(), 100);
+  await again("2026-01-01T17:00:00Z", "2099-03-01T17:00:00Z");
+  assert.equal(await rate(), 0);
 });

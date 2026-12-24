@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
-import { checkinItems, type CheckinRows } from "@/lib/server/checkin";
+import { askAboutNote, checkinItems, type CheckinRows } from "@/lib/server/checkin";
 import { conversationProblem, draftProblem, watchProblem } from "@/lib/server/log";
 import { withoutSource } from "@/lib/server/pipeline";
 import { isHoliday, nextBusinessDayNine } from "@/lib/server/time";
@@ -85,4 +85,10 @@ test("the check-in asks for open answers first, then follow-ups", () => {
     notes: [note("question", "approved", 9), note("unsure", "insufficient", 3), note("theirs", "insufficient", 3, "someone else")],
   };
   assert.deepEqual(checkinItems(rows, "u", now).map((i) => [i.kind, i.id]), [["confirm", "unsure"], ["waiting", "asked"], ["suggested", "idea"], ["unreviewed", "done"], ["question", "question"]]);
+});
+
+test("a note is put to the User as something noted", () => {
+  assert.equal(askAboutNote("Caleb Ortiz", "A fenced yard for a dog."), 'I noted this about Caleb: "A fenced yard for a dog." Is that still right?');
+  assert.equal(askAboutNote("Denise and Ray Kowalski", 'Ray said "no HOA"'), "I noted this about Denise and Ray Kowalski: \"Ray said 'no HOA'.\" Is that still right?");
+  assert.equal(askAboutNote("", "Cash?"), 'I noted this about your client: "Cash?" Is that still right?');
 });
