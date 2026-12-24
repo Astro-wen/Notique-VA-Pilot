@@ -5,7 +5,7 @@
  *
  * The acts by hand are read from the audit log. So is the day of a ticket, which has no column: the newest entry counts.
  */
-import { dayKind, type DayKind } from "./daykind";
+import { dayKind, namesDay, type DayKind } from "./daykind";
 import { db } from "./supabase";
 import { afterLine, changeLine, dayChanged, daySet, kept, lineWithoutDay, type Changed } from "./work";
 import { isRequest, promisedDay, type TicketNote } from "./worklist";
@@ -56,17 +56,19 @@ export interface Hangs {
   note: string | null;
   day: string | null;
   line: string | null;
-  /** What that day is. Null without a day. One set by hand is always "by". */
+  /** What that day is. Null without a day. One set by hand is "by", unless the sentence of the note names that very day. */
   kind: DayKind | null;
 }
 
 const SET_BY_HAND: DayKind = { day_kind: "by", day_time: null };
+/** A day set by hand is a deadline. When her corrected sentence writes that day out, the sentence says what it is. */
+const kindOf = (statement: string | undefined, day: string, hand: boolean): DayKind => (statement === undefined || (hand && !namesDay(statement, day)) ? SET_BY_HAND : dayKind(statement, day));
 
 /** The ticket of this chain, oldest note first, after these acts, oldest act first. */
 export function hangsOn(chain: ChainNote[], acts: Act[]): Hangs {
   const { hand, ...on } = decide(chain, acts);
   const statement = chain.find((n) => n.id === on.note)?.statement;
-  return { ...on, kind: !on.day ? null : hand || statement === undefined ? SET_BY_HAND : dayKind(statement, on.day) };
+  return { ...on, kind: !on.day ? null : kindOf(statement, on.day, hand) };
 }
 
 function decide(chain: ChainNote[], acts: Act[]): Omit<Hangs, "kind"> & { hand: boolean } {
@@ -218,7 +220,7 @@ export async function noteKinds(notes: { id: string; statement: string; follow_u
   const dated = notes.filter((n) => n.follow_up_date);
   const { acts } = actsIn(await logRows(BY_HAND, dated.map((n) => n.id), fail), {});
   const byHand = new Set(acts.filter((a) => a.day !== undefined).map((a) => a.note));
-  return new Map(dated.map((n) => [n.id, byHand.has(n.id) ? SET_BY_HAND : dayKind(n.statement, n.follow_up_date as string)]));
+  return new Map(dated.map((n) => [n.id, kindOf(n.statement, n.follow_up_date as string, byHand.has(n.id))]));
 }
 
 /** What a day kept for the ticket makes of the day its note has. set is undefined when the ticket goes by its note. */

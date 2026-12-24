@@ -364,3 +364,17 @@ test("DATES-8 C, B3: a kept box does not bring back a day that has moved since",
   const moved = box(B, FRI, comps("by January 4."));
   assert.equal(dayToSave(again(moved, "2027-01-04", comps("by January 4."))), undefined);
 });
+
+test("a weekday she writes anew with no date beside it is asked about", () => {
+  // Seen live: "next week" became "by Monday", the old day stayed and nothing was asked.
+  assert.equal(day("Diane will send Connie the list by Monday.", "Diane will send Connie the list next week.", "2026-12-30"), null);
+  assert.equal(day("Diane will send Connie the list by Fri.", "Diane will send Connie the list next week.", "2026-12-30"), null);
+  // The weekday was there before, or it has its date: as it was.
+  assert.equal(day("Diane will send Connie the short list by Friday.", "Diane will send Connie the list by Friday.", "2026-12-25"), undefined);
+  assert.equal(day("Diane will send Connie the short list by Wednesday, December 30.", "Diane will send Connie the list by Wednesday, December 30.", "2026-12-30"), undefined);
+  // A note without a day: she is asked as well.
+  assert.equal(day("Diane will send Connie the list before next Tuesday.", "Diane will send Connie the list.", null), null);
+  // A weekday that is no deadline, and a date that says more, ask nothing.
+  assert.equal(day("Diane will send Connie the list next week. They toured last Monday.", "Diane will send Connie the list next week.", "2026-12-30"), undefined);
+  assert.equal(day("Diane sat with Connie on Sunday and will send the list.", "Diane will send Connie the list.", null), undefined);
+});

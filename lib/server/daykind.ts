@@ -38,7 +38,8 @@ const BETWEEN = `(?:(?:this|next|coming)\\s+|(?:the\\s+)?(?:early\\s+|late\\s+)?
 const DEADLINE = new RegExp(`\\b(?:by|until|due|no later than|not later than|on or before|not before)\\s+(?:on\\s+|(?:the\\s+)?end of (?:the\\s+)?(?:business\\s+)?day,?\\s+|${BETWEEN})*$`, "i");
 /** "before 5 PM on Thursday" is a time on that day, so the day itself is still in it. */
 const TIME_BEFORE = new RegExp(`\\bbefore\\s+${CLOCK},?\\s+(?:on\\s+)?$`, "i");
-const BEFORE = /\bbefore\s+(?:(?:this|next)\s+)?$/i;
+/** Directly in front of the date, or with the thing it is before in between: "before Sunday's meeting, Sunday, December 27", "before the showing on". */
+const BEFORE = /\bbefore\s+(?:(?:(?:this|next)\s+)?|(?:(?:the|her|his|their|our)\s+|(?:Mon|Tues|Wednes|Thurs|Fri|Satur|Sun)day['\u2019]s\s+)(?!lunch|dinner|breakfast|end|close|start|morning|afternoon|evening|night)[a-z]+(?:,\s*|\s+on\s+))$/i;
 const ON = new RegExp(`\\b(?:on|for)\\s+${BETWEEN}$`, "i");
 const TO = new RegExp(`\\b(?:re-?schedul|mov)(?:e|ed|ing)\\b[^.!?]*\\sto\\s+${BETWEEN}$`, "i");
 
@@ -71,6 +72,11 @@ function kindAt(statement: string, from: number, to: number): DayKind | null {
   if (!arrange) return null;
   if (MORE_WORK.test(before.slice(arrange.index + arrange[0].length))) return BY;
   return { day_kind: "for", day_time: timeBehind(statement.slice(to)) };
+}
+
+/** Whether the sentence writes this very day out, month and date. A weekday alone does not count. */
+export function namesDay(statement: string, ymd: string): boolean {
+  return dayForm(ymd).test(statement);
 }
 
 /** The kind of this day in this sentence. A deadline anywhere in it wins, and so does everything that is not certain. */

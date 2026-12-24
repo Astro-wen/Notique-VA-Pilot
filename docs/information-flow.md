@@ -13,7 +13,11 @@ Built on branch `claude/email-source`, not yet on `main`. In the tables below th
 - **Daily worklist:** Today in the VA console, across all of the VA's Users: tickets due, conversations to verify, check-ins, dates coming up, clients gone quiet, senders that need a client.
 - **Numbers and dates:** the User sees them under each conversation and fixes one in place.
 - **Days:** the day stored with a promise or a request is the truth, and every screen shows it. The product never reads a day out of a sentence and never writes one into a sentence, a summary or a ticket. When it cannot tell, it asks the User or the VA.
-- **Requests:** a request can carry the day it is needed by. A ticket lists what has changed for the client since it was opened, and its own words stay as written.
+- **Requests:** a request can carry the day it is needed by. A ticket lists what has changed for the client since it was opened, and its own words stay as written. An older amount it names, or a day the User corrected, is shown struck through with the new one behind it.
+- **One promise, one ticket:** a promise made anew in a later conversation keeps its ticket. The ticket hangs on the newest note that still stands, so a note the VA declines, the User calls not true, or a deleted conversation gives it back to the one before. One function decides the note, the day and the first line.
+- **Messages:** what a User writes on a request shows first on the VA's Today, and on the ticket's row, until a VA replies, changes the ETA or the day, delivers, or marks it as needing no reply. Opening the ticket clears nothing. The number waiting stands beside Today on every VA screen.
+- **What a day is:** a day is kept as the sentence gives it, and every screen says what it is: "Promised for" a deadline, "Promised before" a day the work has to be done before, "For Thu, Jan 7 at 10 AM" the day of a shoot or a showing being arranged.
+- **Who contacts the client:** a request never tells the assistant to contact the client. When the model writes one that does, "Prepare it for <first name> to send." is added.
 
 Decision 1 is settled for email only: mail from a client or a stranger never opens a ticket by itself. Only what the User wrote can. It is still open for recordings.
 

@@ -87,6 +87,11 @@ test("DATES-8 A: the note that decided the day says what the day is, and a day s
   // Her new words with the same day: the note still decides.
   const words: Act = { at: hour(3), by: "Diane Cole", note: "shoot", changed: { statement: "Diane will book the photographer for Thursday, January 7 at 1 PM." } };
   assert.deepEqual(kind([{ ...jan7, statement: words.changed?.statement ?? "" }], words), { day_kind: "for", day_time: "1 PM" });
+  // She moves the shoot in Fix. Her sentence writes the new day out, so the sentence says what the day is.
+  const moved = { ...jan7, day: "2027-01-08", statement: "Diane will book the photographer for Friday, January 8 at 1 PM." };
+  assert.deepEqual(kind([moved], edit(3, "2027-01-08", "2027-01-07")), { day_kind: "for", day_time: "1 PM" });
+  // A day picked by hand that the sentence does not write out is a deadline, also when the weekday fits.
+  assert.deepEqual(kind([{ ...jan7, day: "2027-01-14" }], edit(3, "2027-01-14", "2027-01-07")), by);
 });
 
 test("the log gives the acts that count: what was taken back is gone, and an older format still reads", () => {

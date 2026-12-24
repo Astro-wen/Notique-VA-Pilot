@@ -64,3 +64,15 @@ test("the time is only what stands directly behind the date, as it is written", 
   // An address, a span and two choices are no one time.
   for (const behind of [".", " at 10 Elm St.", " at 905 Glenmoor Ct.", " at 2 to 4 PM.", " at 10 or 11 AM.", " at 10-11 AM.", " at 10 AM to noon.", " with Dan at 10 AM."]) assert.equal(time(behind), null, behind);
 });
+
+test("a day with the thing it is before in between is a day to be done before", () => {
+  check("2026-12-27", [
+    ["Morgan will have the two companies ready before Sunday's meeting, Sunday, December 27.", "before"],
+    ["Morgan will have the two companies ready before the meeting on Sunday, December 27.", "before"],
+    ["Morgan will send Colleen the list before their flight on December 27.", "before"],
+    // A time of that day is still that day.
+    ["Morgan will call Colleen before the end of the day on Sunday, December 27.", "by"],
+    ["Morgan will call Colleen before the lunch on Sunday, December 27.", "by"],
+    ["Morgan will call Colleen before noon on Sunday, December 27.", "by"],
+  ]);
+});

@@ -277,6 +277,14 @@ function named(m: Mention, due: string, said: string, today: string): boolean {
   return month === Number(due.slice(5, 7)) && Number(g.date ?? g.d) === Number(due.slice(8)) && (!year || due.slice(0, 4).endsWith(year));
 }
 
+/** The weekdays a sentence gives as a deadline with no date beside them ("by Monday", "before next Friday"), by their first three letters. */
+function loneWeekdays(text: string, dated: Mention[]): string[] {
+  return [...text.matchAll(/\b(?:(?:[Mm]on|[Tt]ues|[Ww]ednes|[Tt]hurs|[Ff]ri|[Ss]atur|[Ss]un)day|(?:Mon|Tues?|Wed|Thu(?:rs?)?|Fri)(?![a-z]))\b/g)]
+    .filter((w) => /\b(?:by|until|due|before|no\s+later\s+than)\s+(?:(?:this|next|coming|the\s+end\s+of(?:\s+the)?\s+day)\s+)*$/i.test(text.slice(0, w.index)))
+    .filter((w) => !dated.some((m) => w.index >= m.start && w.index < m.start + m.match[0].length))
+    .map((w) => w[0].slice(0, 3).toLowerCase());
+}
+
 /** The sentence and its day, as they stood when the box opened or when she last picked a day by hand. */
 export interface Base {
   text: string;
@@ -302,19 +310,23 @@ export function dayAfterCorrection(base: Base, after: string, said: string, toda
       return { key: m.key, is, odd, rank: odd || (is !== due && !m.due) ? 0 : m.rank };
     });
   const was = read(first);
-  const now = read(mentions(after, today, due));
+  const later = mentions(after, today, due);
+  const now = read(later);
+  // A weekday she wrote anew as the deadline with no date beside it, "by Monday": when no date says more, only she can say which day.
+  const lone = new Set(loneWeekdays(base.text, first));
+  const asks = loneWeekdays(after, later).some((w) => !lone.has(w));
   // She wrote something that cannot be read as one day.
   if (now.some((m) => m.odd && !before.has(m.key))) return null;
   const names = (list: typeof now) => new Set(list.map((m) => `${m.is} ${m.rank}`));
   const [old, here] = [names(was), names(now)];
-  if (old.size === here.size && [...here].every((x) => old.has(x))) return undefined;
+  if (old.size === here.size && [...here].every((x) => old.has(x))) return asks ? null : undefined;
   const top = (list: typeof now) => {
     const rank = Math.max(0, ...list.map((m) => m.rank));
     return { rank, days: new Set(rank ? list.filter((m) => m.rank === rank).map((m) => m.is) : []) };
   };
   const [then, next] = [top(was), top(now)];
   if (due && next.days.has(due) && (next.days.size === 1 || next.days.size === then.days.size)) return undefined;
-  if (!next.days.size) return due ? null : undefined;
+  if (!next.days.size) return due || asks ? null : undefined;
   // A sentence that never named the due day does not start to decide it.
   if (next.days.size > 1 || !due || !was.some((m) => m.is === due) || now.some((m) => m.odd)) return null;
   const [one] = [...next.days];
