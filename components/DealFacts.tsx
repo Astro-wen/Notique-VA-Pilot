@@ -3,7 +3,8 @@ import { useState } from "react";
 import { BadgeCheck, CalendarClock, Check, ChevronDown, CircleDashed, Quote } from "lucide-react";
 import { saysAgain } from "@/lib/client/figures";
 import { clock, dateOnly, dayName, followUpText, inSentence, oldDay, plainDate } from "@/lib/client/format";
-import { OPEN_SECTIONS, PROFILE_GROUPS, SECTION_TAGS, type Fact, type Section } from "@/lib/types";
+import { OPEN_SECTIONS, PROFILE_GROUPS, type Fact } from "@/lib/types";
+import { ordered } from "./dealNote";
 import { AnswerRow, useAnswered } from "./InPlace";
 import { Badge, Button, Fold, cx } from "./ui";
 
@@ -126,16 +127,6 @@ export function FactRow({ fact, tz, action, asUser, userName, sourced, mixed = t
 
 /** Work the User asked for is done once its ticket is delivered. A promise still has to reach the client. */
 const isDelivered = (f: Fact) => f.tag === "Request" && !!f.work_delivered_at;
-
-/** Items in reading order inside a section: by label, so must-haves come before nice-to-haves and the user's promises first. */
-function ordered(rows: Fact[], sections: Section[]): Fact[] {
-  const rank = (f: Fact) => {
-    const tags = SECTION_TAGS[f.section] ?? [];
-    const t = f.tag ? tags.indexOf(f.tag) : -1;
-    return sections.indexOf(f.section) * 100 + (t === -1 ? 50 : f.section === "needs" ? [0, 2, 1][t] : t);
-  };
-  return [...rows].sort((a, b) => rank(a) - rank(b));
-}
 
 /**
  * The client profile grouped by section. Shared by the VA profile, the user view, and the share page.
@@ -314,20 +305,4 @@ export function DealFacts({
       })}
     </div>
   );
-}
-
-export function profileNote(clientName: string, facts: Fact[], verified: { at: string; by: string } | null, tz?: string, userName?: string): string {
-  const lines: string[] = [`${clientName}: deal status`];
-  if (verified) lines.push(`Verified by ${verified.by} on ${dateOnly(verified.at, tz)}`);
-  for (const g of PROFILE_GROUPS) {
-    const rows = ordered(facts.filter((f) => g.sections.includes(f.section)), g.sections);
-    if (rows.length === 0) continue;
-    lines.push("", `${g.label}:`);
-    rows.forEach((f, i) => {
-      const label = tagLabel(f, false, userName);
-      const follow = f.follow_up_date ? ` (follow up ${plainDate(f.follow_up_date)})` : f.follow_up_condition ? ` (follow up when ${f.follow_up_condition})` : "";
-      lines.push(`${i + 1}. ${label ? `[${label}] ` : ""}${f.statement}${follow}${f.unverified ? " (unverified)" : ""}`);
-    });
-  }
-  return lines.join("\n");
 }

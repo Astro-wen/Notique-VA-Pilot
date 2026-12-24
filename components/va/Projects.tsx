@@ -6,7 +6,8 @@ import { MAYBE_DROPPED, FEEDBACK_LABEL, SOURCE_LABEL, agoWords, dateOnly, dateTi
 import type { EventRow, Fact, Project, ProjectDetail, ProjectListItem, ShareLink, Task } from "@/lib/types";
 import { AddEventDialog } from "../AddEventDialog";
 import { ContactsDialog, ContactsLine } from "../ClientContacts";
-import { DealFacts, FactRow, profileNote } from "../DealFacts";
+import { DealFacts, FactRow } from "../DealFacts";
+import { profileNote } from "../dealNote";
 import { AddFile, FileItem } from "../FileList";
 import { AnswerRow, useAnswered } from "../InPlace";
 import { Badge, Button, Card, Empty, ErrorNote, Field, Fold, IconButton, Input, Modal, PageHeader, SectionTitle, Select, Spinner, Tabs, composing, cx, useLoad, useToast, type Tone } from "../ui";
@@ -446,7 +447,7 @@ export function ProjectView({ nav, projectId, tab, taskId }: { nav: VaNav; proje
               <p className="mr-auto text-[13px] tabular-nums text-ink-3">{data.lastVerified ? `Last verified ${inSentence(dateTime(data.lastVerified.at, tz))} by ${data.lastVerified.by}` : null}</p>
               {/* The two stay together when the line is too narrow for all three. */}
               <div className="-ml-3 flex flex-wrap items-center gap-x-2 lg:ml-0">
-                <CopyButton variant="ghost" label="Copy deal status" disabled={data.facts.length === 0} text={() => profileNote(project.client_name, data.facts, data.lastVerified, tz, first)} />
+                <CopyButton variant="ghost" label="Copy deal status" disabled={data.facts.length === 0} text={() => profileNote(project.client_name, data.facts, data.lastVerified, tz)} />
                 <Button size="sm" variant="ghost" icon={<Link2 className="h-3.5 w-3.5" />} onClick={() => setDialog("share")}>
                   Share link
                   {data.shareLink ? <Badge tone="ok">On</Badge> : null}
