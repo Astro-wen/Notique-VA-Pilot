@@ -453,7 +453,7 @@ export function Sources({ nav }: { nav: VaNav }) {
                 .pop();
               return (
                 <Card key={s.title} className="flex flex-col p-4">
-                  <div className="flex items-center gap-3">
+                  <div className="flex items-start gap-3">
                     <div className="flex h-10 w-10 shrink-0 items-center justify-center rounded-lg bg-page text-ink-2">{s.icon}</div>
                     <div className="min-w-0 flex-1">
                       <div className="font-semibold">{s.title}</div>

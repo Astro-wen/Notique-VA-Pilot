@@ -167,7 +167,7 @@ export function MailCard({ mail, nav, week }: { mail: MailState; nav: VaNav; wee
 
   return (
     <Card className={cx("flex flex-col p-4", !box && "border-dashed")}>
-      <div className="flex items-center gap-3">
+      <div className="flex items-start gap-3">
         <div className={cx("flex h-10 w-10 shrink-0 items-center justify-center rounded-lg bg-page", box ? "text-ink-2" : "text-ink-3")}>
           <Mail className="h-5 w-5" />
         </div>
