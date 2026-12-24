@@ -1,3 +1,5 @@
+import { namesDay } from "./figures";
+
 const DEFAULT_TZ = "America/Los_Angeles";
 
 function safeTz(tz?: string | null): string {
@@ -68,11 +70,13 @@ export function dayName(ymd: string): string {
 /**
  * When a request will be there, as the User reads it: the time the assistant gave, or else the day the User
  * promised their client, or named when they asked for the work in a note. Null when neither is known.
+ * A day that was changed says "Now", because the title keeps the words it was opened with.
  */
-export function expected(t: { eta: string | null; promised?: string | null; is_request?: boolean }, tz?: string | null): { text: string; late: boolean } | null {
+export function expected(t: { eta: string | null; promised?: string | null; is_request?: boolean; description?: string }, tz?: string | null): { text: string; late: boolean } | null {
   if (t.eta) return { text: `${isPast(t.eta) ? "Was expected" : "Expected"} ${inSentence(dateTime(t.eta, tz))}`, late: isPast(t.eta) };
   if (!t.promised) return null;
-  return { text: `${t.is_request ? "Needed by" : "Promised for"} ${dayName(t.promised)}`, late: t.promised < dayKey(new Date(), safeTz(tz)) };
+  const what = t.is_request ? "Needed by" : "Promised for";
+  return { text: `${dayMoved(t.description ?? "", t.promised) ? `Now ${what.toLowerCase()}` : what} ${dayName(t.promised)}`, late: t.promised < dayKey(new Date(), safeTz(tz)) };
 }
 
 /** On a request that a later conversation may have made unnecessary. */
@@ -281,6 +285,19 @@ export function requestParts(text: string): { change: string | null; request: st
   const first = end < 0 ? text : text.slice(0, end);
   if (!CHANGE_LINES.some((line) => line.test(first))) return { change: null, request: text };
   return { change: first.trim(), request: end < 0 ? "" : text.slice(end + 1).trim() };
+}
+
+/** Whether the first line of a request tells of its day: a changed day, or newer words of the User or a conversation that name it. */
+function dayMoved(text: string, day: string): boolean {
+  const { change } = requestParts(text);
+  // Read from the day itself, a date without a year is that day.
+  return !!change && (/^[^\s:]{1,60} (?:changed the day from|set the day to) /.test(change) || namesDay(change, day, day));
+}
+
+/** Whether a line of the history says again what already stands above it: the first line of the request, or a change listed under it. */
+export function saidAbove(body: string, above: string[]): boolean {
+  const line = body.trim();
+  return above.includes(line) || (!!requestParts(line).change && above.some((said) => line.endsWith(`: ${said.trim()}`)));
 }
 
 /** Requests that begin with getting something: "Pull comps" asks for comps. */

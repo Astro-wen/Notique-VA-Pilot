@@ -85,16 +85,24 @@ function meaning(figure: string): { needs: string[]; tells: string[] } {
   return { needs, tells: day ? [...needs, day] : needs };
 }
 
-/** Leaves out a note when every figure in it is already in a note above. `keep` names the notes that always stay. */
-export function withoutRepeats<T extends { statement: string }>(notes: T[], keep: (note: T) => boolean): T[] {
+/**
+ * Leaves out a note when every figure in it is already in a note above. `keep` names the notes that always stay.
+ * So do a promise, a request and any note with a day: this list is where its day is put right.
+ */
+export function withoutRepeats<T extends { statement: string; section?: string; follow_up_date?: string | null }>(notes: T[], keep: (note: T) => boolean): T[] {
   const told = new Set<string>();
   return notes.filter((note) => {
     const figures = figureParts(note.statement).filter((p) => p.figure).map((p) => meaning(p.text));
     const repeats = figures.length > 0 && figures.every((f) => f.needs.every((x) => told.has(x)));
-    if (repeats && !keep(note)) return false;
+    if (repeats && note.section !== "next_steps" && !note.follow_up_date && !keep(note)) return false;
     figures.forEach((f) => f.tells.forEach((x) => told.add(x)));
     return true;
   });
+}
+
+/** Whether the words of a note were corrected after the summary of its conversation was written. A day that moved beside them is not in the words. */
+export function rewordedSince(note: { statement: string; corrected_from?: string; summary_newer?: boolean }): boolean {
+  return !!note.corrected_from && note.corrected_from.trim() !== note.statement.trim() && !note.summary_newer;
 }
 
 /* ---------- the days a sentence names, in the box she is editing ---------- */
@@ -117,7 +125,13 @@ const NAMED = new RegExp(
   ].join("|"),
   "gi",
 );
-/** "1/2 acre", "3 1/2 baths" and "a 1/4 point" are no dates. */
+/** A slash date without a year counts only behind one of these. "The 3/2 in Oak Park" and "a 2/1 buydown" are no dates. */
+const DATE_NEXT = /\b(?:by|on|before|until|due|no\s+later\s+than)\s+$/i;
+/** A date behind one of these is not the day the work is due. */
+const NOT_DUE = /\b(?:not|after|instead\s+of|from|than)\s+(?:(?:by|on|before|until|the)\s+)?$/i;
+/** A date without a year further ahead than this is more likely one that has just passed. */
+const FAR_DAYS = 300;
+/** "by 1/2 mile" is no date. */
 const FRACTION = /^[\s-]*(?:an?\s+)?(?:acres?|baths?|bathrooms?|miles?|points?|percent|inch(?:es)?|hours?|years?|of)\b|^%/i;
 
 interface Mention {
@@ -127,6 +141,8 @@ interface Mention {
   key: string;
   /** YYYY-MM-DD. Null when it is unclear: no such day, or a weekday that does not fit the date. */
   day: string | null;
+  /** It can be taken as the due day. */
+  due: boolean;
 }
 
 /** The dates a sentence names, in order. A date without a year is `due` when it can be, or else the next such date from today on. */
@@ -136,13 +152,15 @@ function mentions(text: string, today: string, due?: string | null): Mention[] {
     const g = match.groups ?? {};
     const start = match.index ?? 0;
     const key = match[0].toLowerCase().replace(/[\s,.]+/g, " ").trim();
+    const head = text.slice(0, start);
+    const denied = NOT_DUE.test(head);
     if (g.rel) {
-      found.push({ match, start, key, day: plus(today, /^tom/i.test(g.rel) ? 1 : 0) });
+      found.push({ match, start, key, day: plus(today, /^tom/i.test(g.rel) ? 1 : 0), due: !denied });
       continue;
     }
     // "Dana may 5 times out of ten" is not a date.
-    if (g.month === "may" && !g.dow && !/\b(?:by|on|than|until|before|after)\s+$/i.test(text.slice(0, start))) continue;
-    if (g.m && !g.y && !g.dow && (FRACTION.test(text.slice(start + match[0].length)) || /\d\s+$/.test(text.slice(0, start)))) continue;
+    if (g.month === "may" && !g.dow && !/\b(?:by|on|than|until|before|after)\s+$/i.test(head)) continue;
+    if (g.m && !g.y && !g.dow && (!DATE_NEXT.test(head) || FRACTION.test(text.slice(start + match[0].length)))) continue;
     const month = g.month ? MONTH_NAMES.findIndex((m) => m.slice(0, 3).toLowerCase() === g.month.slice(0, 3).toLowerCase()) + 1 : Number(g.m);
     if (month < 1 || month > 12) continue;
     const end = `-${String(month).padStart(2, "0")}-${(g.date ?? g.d).padStart(2, "0")}`;
@@ -155,7 +173,8 @@ function mentions(text: string, today: string, due?: string | null): Mention[] {
     else if (due?.endsWith(end) && fits(due)) day = due;
     // February 29 can be a few years away.
     else for (let y = Number(today.slice(0, 4)), n = 0; n < 8 && !day; y += 1, n += 1) if (exists(real(y)) && real(y) >= today) day = real(y);
-    found.push({ match, start, key, day: day && fits(day) ? day : null });
+    const clear = !!day && fits(day);
+    found.push({ match, start, key, day: clear ? day! : null, due: clear && !denied && day! >= today && (!!said || day! <= plus(today, FAR_DAYS)) });
   }
   return found;
 }
@@ -178,43 +197,51 @@ function named(m: Mention, due: string, said: string, today: string): boolean {
   return month === Number(due.slice(5, 7)) && Number(g.date ?? g.d) === Number(due.slice(8)) && (!year || due.slice(0, 4).endsWith(year));
 }
 
+/** The sentence and its day, as they stood when the box opened or when she last picked a day by hand. */
+export interface Base {
+  text: string;
+  /** YYYY-MM-DD, or empty. */
+  day: string;
+}
+
 /**
- * What a changed sentence does to the Due field beside it. Undefined: nothing. A day: the sentence named the due day
- * and names this one now. Null: it named the due day and no longer names one clear day, so she is asked.
+ * What a changed sentence does to the Due field beside it, by the dates it named before and names now.
+ * Undefined: nothing. A day: it named the due day, and now one other that can be due. Null: only she can say.
  * `said` is the day of the conversation and `today` the day she types, both in the User's time zone.
  */
-export function dayAfterCorrection(before: string, after: string, due: string | null, said: string, today: string): string | null | undefined {
-  if (!due) return undefined;
-  const was = mentions(before, today, due);
-  const old = was.filter((m) => named(m, due, said, today));
-  if (!old.length) return undefined;
-  const now = mentions(after, today, due);
-  if (now.some((m) => m.day === due || old.some((o) => o.key === m.key))) return undefined;
-  const fresh = now.filter((m) => !was.some((w) => w.key === m.key || (!!m.day && w.day === m.day)));
-  const [first] = fresh;
-  return first?.day && first.day >= today && fresh.every((m) => m.day === first.day) ? first.day : null;
+export function dayAfterCorrection(base: Base, after: string, said: string, today: string): string | null | undefined {
+  const due = base.day || null;
+  // An old "tomorrow", or a date saved with the wrong weekday, stands for the due day as long as it is there.
+  const before = new Map(mentions(base.text, today, due).map((m) => [m.key, due && named(m, due, said, today) ? due : (m.day ?? m.key)]));
+  const now = mentions(after, today, due).map((m) => ({ ...m, is: before.get(m.key) ?? m.day ?? m.key }));
+  const old = new Set(before.values());
+  const names = new Set(now.map((m) => m.is));
+  const same = [...names].filter((x) => old.has(x)).length;
+  if (same === old.size && same === names.size) return undefined;
+  if (!due || !old.has(due)) return null;
+  if (names.has(due)) return names.size === old.size ? undefined : null;
+  const can = new Set(now.filter((m) => m.due).map((m) => m.is));
+  return can.size === 1 ? [...can][0] : null;
 }
 
 /** What people said, word for word. */
 const QUOTED = /"[^"]*(?:"|$)|“[^”]*(?:”|$)|(?<!\w)['‘](?:[^'’]|['’](?=\w))*['’](?!\w)/g;
 
 /**
- * The first place outside quotation marks where the sentence says "by" or "no later than" one of the days in `from`.
- * `says` is those words, and `changed` the whole sentence with that one date put on `to`, in the form it was written in.
+ * The sentence with its deadline `from` put on `to`, in the form it was written in, and what it says there now.
+ * Null unless exactly one date is `from`, directly behind "by" or "no later than", outside quotation marks.
  */
-export function deadlineIn(text: string, from: (string | null | undefined)[], to: string, said: string, today: string): { says: string; changed: string } | null {
-  const quotes = [...text.matchAll(QUOTED)].map((q) => [q.index, q.index + q[0].length]);
-  for (const m of mentions(text, today)) {
-    const by = /\b(?:by|no\s+later\s+than)\s+$/i.exec(text.slice(0, m.start));
-    if (!by || m.day === to || !from.some((day) => day && named(m, day, said, today)) || quotes.some(([a, b]) => m.start > a && m.start < b)) continue;
-    const end = m.start + m.match[0].length;
-    return { says: text.slice(by.index, end), changed: text.slice(0, m.start) + inForm(m.match, to) + text.slice(end) };
-  }
-  return null;
+export function deadlineMoved(text: string, from: string, to: string, said: string, today: string): { text: string; says: string } | null {
+  const [m, second] = mentions(text, today, from).filter((x) => named(x, from, said, today));
+  if (!m || second || from === to) return null;
+  const by = /\b(?:by|no\s+later\s+than)\s+$/i.exec(text.slice(0, m.start));
+  if (!by || [...text.matchAll(QUOTED)].some((q) => m.start > q.index && m.start < q.index + q[0].length)) return null;
+  const date = inForm(m.match, to);
+  return { text: text.slice(0, m.start) + date + text.slice(m.start + m.match[0].length), says: by[0] + date };
 }
 
 /** "Wednesday, December 30" */
-export const fullDay = (day: string) => `${DAY_NAMES[weekday(day)]}, ${MONTH_NAMES[Number(day.slice(5, 7)) - 1]} ${Number(day.slice(8))}`;
+const fullDay = (day: string) => `${DAY_NAMES[weekday(day)]}, ${MONTH_NAMES[Number(day.slice(5, 7)) - 1]} ${Number(day.slice(8))}`;
 
 /** Another day, written the way this one was. "Tomorrow" becomes the full date. */
 function inForm(match: RegExpMatchArray, day: string): string {
@@ -228,4 +255,64 @@ function inForm(match: RegExpMatchArray, day: string): string {
   const short = g.month.length <= 4 && !/^(?:may|june|july)$/i.test(g.month);
   const nth = !g.nth ? "" : d % 10 === 1 && d !== 11 ? "st" : d % 10 === 2 && d !== 12 ? "nd" : d % 10 === 3 && d !== 13 ? "rd" : "th";
   return `${dow}${short ? month.slice(0, 3) + g.dot : month} ${d}${nth}${g.year ? `${g.year.replace(/\d+/, "")}${y}` : ""}`;
+}
+
+/* ---------- the Fix box ---------- */
+
+/** What stands in the Fix box of one note: the sentence and its day, two things she controls. */
+export interface Fix extends Base {
+  base: Base;
+  /** The words changed which days they name. Only she can say when it is due now. */
+  asked: boolean;
+  /** The words moved Due. */
+  moved: boolean;
+  /** The last real day that stood in Due, for the date in the sentence that follows it. */
+  last: string;
+  /** Her own sentence and its day, before the date in it followed the picked day, and what it says there now. */
+  hers: (Base & { says: string }) | null;
+  /** She put her words back, so they stay hers while the box is open. */
+  kept: boolean;
+}
+
+export function openFix(text: string, day: string | null | undefined): Fix {
+  const base = { text, day: day ?? "" };
+  return { ...base, base, asked: false, moved: false, last: base.day, hers: null, kept: false };
+}
+
+/** She types. `datable` is a note that has a day, or a promise or request that can have one. */
+export function typeFix(fix: Fix, text: string, datable: boolean, said: string, today: string): Fix {
+  const to = datable ? dayAfterCorrection(fix.base, text, said, today) : undefined;
+  const next = { ...fix, text, hers: null };
+  if (to === null) return { ...next, day: "", last: "", asked: true, moved: false };
+  if (to) return { ...next, day: to, last: to, asked: false, moved: true };
+  return fix.asked || fix.moved ? { ...next, day: fix.base.day, last: fix.base.day, asked: false, moved: false } : next;
+}
+
+/** A day a note can have. While a year is being typed it reads as year 2 or 20. */
+const usable = (day: string) => day >= "2000" && day < "2100" && !Number.isNaN(at(day)) && plus(day, 0) === day;
+
+/** She picks a day by hand, or takes it away. A deadline in the sentence that was the old day follows. */
+export function pickFix(fix: Fix, day: string, said: string, today: string): Fix {
+  const next = { ...fix, day, asked: false, moved: false };
+  if (!day) return { ...next, base: { text: fix.text, day } };
+  if (!usable(day)) return next;
+  // Worked out from her own words each time, so passing through other days leaves no trace.
+  const own = fix.hers ?? { text: fix.text, day: fix.last };
+  const moved = !fix.kept && own.day ? deadlineMoved(own.text, own.day, day, said, today) : null;
+  const text = moved?.text ?? own.text;
+  return { ...next, text, last: day, base: { text, day }, hers: moved && { text: own.text, day: own.day, says: moved.says } };
+}
+
+/** "Keep my words": her sentence comes back beside the day she picked. */
+export function keepWords(fix: Fix): Fix {
+  if (!fix.hers) return fix;
+  const { text } = fix.hers;
+  return { ...fix, text, base: { text, day: fix.day }, hers: null, kept: true };
+}
+
+/** Why it cannot be saved yet, or null. */
+export function missingInFix(fix: Fix): string | null {
+  if (!fix.text.trim()) return "Write what is right.";
+  if (fix.asked) return "Set the day it is due.";
+  return fix.day && !usable(fix.day) ? "Choose a date." : null;
 }

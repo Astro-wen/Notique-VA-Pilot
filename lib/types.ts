@@ -281,6 +281,8 @@ export interface ChangedSince {
   /** What was said before: a whole sentence, or a short value such as "$900,000". Null when the note does not carry it. */
   before: string | null;
   at: string;
+  /** False while nobody has checked the conversation it comes from. */
+  checked: boolean;
 }
 
 export interface TaskMessage {

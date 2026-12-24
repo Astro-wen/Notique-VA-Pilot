@@ -93,16 +93,22 @@ export function correctionLine(name: string | null | undefined, statement: strin
   return `Corrected by ${first}: ${/[.!?]$/.test(said) ? said : `${said}.`} ${due ? `Due ${longDay(due)}.` : "No due date."}`;
 }
 
-/** What a User changed on a note. due is there only when they set the day, day_from only when the day is all they changed. */
+/** What a User changed on a note. due is there only when they set the day (null: took it away), day_from only when the day is all they changed. */
 export interface Changed {
   statement: string;
   due?: string | null;
   day_from?: string;
 }
 
-/** The first line of a ticket for a correction: "Carol changed the day from Friday, December 25 to Wednesday, December 30." */
-export function changeLine(name: string | null | undefined, c: Changed): string {
-  if (c.day_from && c.due) return `${firstOf(name) || "User"} changed the day from ${longDay(c.day_from)} to ${longDay(c.due)}.`;
+/** "Carol changed the day from Friday, December 25 to Wednesday, December 30." */
+export const dayChanged = (name: string | null | undefined, from: string, to: string) => `${firstOf(name) || "User"} changed the day from ${longDay(from)} to ${longDay(to)}.`;
+
+/** What the thread says when the day is taken away. The first line of the ticket goes with it. */
+export const dayRemoved = (name: string | null | undefined) => `${firstOf(name) || "User"} removed the day.`;
+
+/** The first line of a ticket for a correction. Null when all that was done is taking the day away: then no line tells it. */
+export function changeLine(name: string | null | undefined, c: Changed): string | null {
+  if (c.day_from && "due" in c) return c.due ? dayChanged(name, c.day_from, c.due) : null;
   return correctionLine(name, c.statement, c.due);
 }
 
@@ -119,16 +125,16 @@ export function corrected(note: { statement: string; follow_up_date: string | nu
   // Once the User has set the day, every later correction names it too.
   const day = moved || (standing && "due" in standing) ? { due } : {};
   // Changing the day twice reads as one change, from the first day to the last.
-  const onlyDay = moved && old && due && (!standing || standing.day_from) && sameButDay(note.statement, statement, old, due);
   const from = standing?.day_from ?? old;
-  return { statement, follow_up_date: due, ...day, ...(onlyDay && from && from !== due ? { day_from: from } : {}) };
+  const onlyDay = moved && from && (!standing || standing.day_from) && (statement === note.statement || (old && due && sameButDay(note.statement, statement, old, due)));
+  return { statement, follow_up_date: due, ...day, ...(onlyDay && from !== due ? { day_from: from } : {}) };
 }
 
 /** What the thread and the first line of a ticket say when the VA sets its day. */
 export const daySet = (name: string, day: string) => `${firstOf(name) || "Your assistant"} set the day to ${longDay(day)}.`;
 
-/** True for that line. */
-export const isDaySet = (line: string | null) => !!line && /^[^\s:]{1,60} set the day to /.test(line);
+/** True for a first line that tells a change of the day and nothing else. */
+export const isDayLine = (line: string | null) => !!line && DAY_LINE.test(line);
 
 /** The first line of a ticket once its note has no day any more: a line about a day goes, and so does a due day behind another line. */
 export function lineWithoutDay(line: string | null): string | null {
@@ -178,12 +184,12 @@ const KIND = "Street|St|Avenue|Ave|Court|Ct|Road|Rd|Drive|Dr|Lane|Ln|Place|Pl|Bo
 /** "1840 S Field Ct", "55 Alder", "Alder Court". A number alone, such as "3 recent sales", is not an address. */
 const ADDRESS = new RegExp(`\\b(?:(\\d{1,6})\\s+)?((?:(?:[NSEW]{1,2}|North|South|East|West)\\.?\\s+)?(?:(?:[A-Z][A-Za-z']+|\\d+(?:st|nd|rd|th))\\s+){1,3}(?:${KIND})\\b|(?:[A-Z][a-z']+))`, "g");
 
-interface Address {
+export interface Address {
   number: string | null;
   street: string;
 }
 
-function addresses(text: string): Address[] {
+export function addresses(text: string): Address[] {
   const found: Address[] = [];
   for (const m of text.matchAll(ADDRESS)) {
     const words = m[2].toLowerCase().replace(/\./g, "").split(/\s+/);
@@ -198,7 +204,7 @@ function addresses(text: string): Address[] {
   return found;
 }
 
-const samePlace = (a: Address, b: Address) => a.street === b.street && (!a.number || !b.number || a.number === b.number);
+export const samePlace = (a: Address, b: Address) => a.street === b.street && (!a.number || !b.number || a.number === b.number);
 
 export interface Work {
   title: string;

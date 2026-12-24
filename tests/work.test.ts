@@ -169,6 +169,15 @@ test("an open question is put to the User as a question", () => {
   assert.match(askAboutNote("Grace Lin", "May is when she moves."), /^I noted this about Grace: /);
 });
 
+test("N3: a question that talks about the User by name is quoted to her", () => {
+  assert.equal(askAboutNote("Gil Reyes", "What list price will Diane recommend when she calls Gil on Monday, December 28?", true, "Diane Cole"), 'An open question about Gil: "What list price will Diane recommend when she calls Gil on Monday, December 28?" Do you know yet?');
+  assert.equal(askAboutNote("Gil Reyes", "Whether Diane's lender agrees.", true, "Diane Cole"), 'An open question about Gil: "Whether Diane\'s lender agrees?" Do you know yet?');
+  assert.equal(askAboutNote("Gil Reyes", "Is the roof new?", true, "Diane Cole"), "A question about Gil: is the roof new?");
+  assert.equal(askAboutNote("Gil Reyes", "Diane likes the yard.", false, "Diane Cole"), 'I noted this about Gil: "Diane likes the yard." Is that still right?');
+  const rows: CheckinRows = { tasks: [], projects: [{ id: "p", client_name: "Gil Reyes" }], notes: [{ id: "n", project_id: "p", agent_id: "u", verdict: "approved", statement: "What will Diane recommend?", created_at: "2026-12-24T00:00:00Z", verified_at: null }] };
+  assert.match(checkinItems(rows, "u", new Date("2026-12-24T20:00:00Z"), "UTC", "Diane Cole")[0].ask ?? "", /^An open question about Gil: "/);
+});
+
 test("an item says when a check-in last asked about it, by the User's day", () => {
   const now = new Date("2026-12-24T20:00:00Z");
   const items = ["today", "last night", "never"].map((id) => ({ id })) as Parameters<typeof markAsked>[0];

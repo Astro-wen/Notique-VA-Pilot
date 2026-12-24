@@ -312,7 +312,7 @@ def main():
         page.fill("textarea", "Jarvis will send Dana the list tomorrow.")
         check("Tomorrow moves the day", page.input_value("input[type=date]") == "2026-12-15", page.input_value("input[type=date]"))
         page.fill("textarea", "Jarvis will send Dana the list by December 18, not Thursday, December 17.")
-        check("While the due day is still named, Due stays", page.input_value("input[type=date]") == "2026-12-17", page.input_value("input[type=date]"))
+        check("Two days in the sentence ask which one it is", "When is it due?" in text() and page.locator("button:has-text('Keep Thu, Dec 17')").count() == 1 and page.input_value("input[type=date]") == "", page.input_value("input[type=date]"))
         for words in ("by next Tuesday", "after Monday", "by Friday"):
             page.fill("textarea", f"Jarvis will send Dana the list {words}.")
             check(f"A day that is not a full date is asked for: {words}", "When is it due?" in text() and page.input_value("input[type=date]") == "")
@@ -327,21 +327,33 @@ def main():
         check("Her words are saved as she typed them, with the day beside them", c.get("statement") == "Jarvis will send Dana the list tomorrow." and c.get("follow_up_date") == "2026-12-15", str(c))
         undo("Corrected by you")
 
-        # The day picked by hand, with the sentence left alone
+        # Only the day is changed. The sentence follows, and Save saves.
+        page.click("button[aria-label^='Fix: Jarvis will send Dana']")
+        page.fill("input[type=date]", "2026-12-19")
+        check("A date that is not a deadline in the sentence stays, and nothing is asked", page.input_value("textarea").endswith("list on Thursday, December 17.") and "The sentence now says" not in text() and "When is it due?" not in text(), page.input_value("textarea"))
+        page.click("button:has-text('Cancel')")
         page.click("button[aria-label^='Fix: Jarvis will send Dana']")
         page.fill("textarea", "Jarvis will send Dana the list by Thursday, December 17.")
         page.fill("input[type=date]", "2026-12-19")
-        calls = len(S["calls"])
-        page.click("button:has-text('Save')")
-        check("Another day by hand asks about the date in the sentence and saves nothing yet", 'The sentence says "by Thursday, December 17".' in text() and not any(f == "correctFact" for f, _ in S["calls"][calls:]))
-        page.click("button:has-text('Change it to Saturday, December 19')")
-        check("Only that date changes, in the box", page.input_value("textarea") == "Jarvis will send Dana the list by Saturday, December 19.", page.input_value("textarea"))
-        page.fill("input[type=date]", "2026-12-21")
-        page.click("button:has-text('Keep the sentence')")
+        page.locator("p", has_text='The sentence now says "by Saturday, December 19".').wait_for()
+        check("Another day by hand moves the deadline in the sentence, in the box", page.input_value("textarea") == "Jarvis will send Dana the list by Saturday, December 19.", page.input_value("textarea"))
+        page.click("button:has-text('Requests')")
+        page.click("button:has-text('Deal status')")
+        check("A look at another tab keeps what is being typed", page.input_value("textarea") == "Jarvis will send Dana the list by Saturday, December 19." and page.input_value("input[type=date]") == "2026-12-19")
         page.click("button:has-text('Save')")
         receipt("Corrected by you").wait_for()
         c = last_call("correctFact") or {}
-        check("Keeping the sentence saves both as they stand", c.get("statement", "").endswith("by Saturday, December 19.") and c.get("follow_up_date") == "2026-12-21", str(c))
+        check("Save saves both", c.get("statement", "").endswith("by Saturday, December 19.") and c.get("follow_up_date") == "2026-12-19", str(c))
+        undo("Corrected by you")
+        page.click("button[aria-label^='Fix: Jarvis will send Dana']")
+        page.fill("textarea", "Jarvis will send Dana the list by Thursday, December 17.")
+        page.fill("input[type=date]", "2026-12-21")
+        page.click("button:has-text('Keep my words')")
+        check("Keep my words puts her sentence back", page.input_value("textarea").endswith("by Thursday, December 17.") and page.input_value("input[type=date]") == "2026-12-21", page.input_value("textarea"))
+        page.click("button:has-text('Save')")
+        receipt("Corrected by you").wait_for()
+        c = last_call("correctFact") or {}
+        check("Her words and the picked day are saved as they stand", c.get("statement", "").endswith("by Thursday, December 17.") and c.get("follow_up_date") == "2026-12-21", str(c))
         undo("Corrected by you")
 
         # The same correction once more, seen from the request that came from the note
