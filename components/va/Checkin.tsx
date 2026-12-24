@@ -57,8 +57,8 @@ export function Checkin({ nav }: { nav: VaNav }) {
   const toast = useToast();
   const { me } = useSession();
   const { data, setData, error, loading, reload } = useLoad(() => rpc<CheckinResult>("vaCheckin", { agent_id: nav.agent.id }), [nav.agent.id]);
-  const [message, setMessage] = useState("");
-  // Once the VA has changed the words, nothing rewrites them without a way back.
+  // What the VA wrote. Once they have changed the words, nothing rewrites them without a way back.
+  const [typed, setTyped] = useState("");
   const [touched, setTouched] = useState(false);
   const [ask, setAsk] = useState<string | null>(null);
   const [undo, setUndo] = useState<{ text: string; ask: string | null } | null>(null);
@@ -79,23 +79,20 @@ export function Checkin({ nav }: { nav: VaNav }) {
   const items = data?.items ?? [];
   const picked = items.find((it) => keyOf(it) === ask) ?? items.find((it) => !leaving.includes(keyOf(it))) ?? null;
   const pickedKey = picked ? keyOf(picked) : null;
-  const suggested = picked ? compose(picked, first, mine) : "";
+  // Until the VA edits it, the message follows the item it asks about.
+  const message = touched ? typed : picked ? compose(picked, first, mine) : "";
 
   // A new user starts clean, or with what was being written for them earlier today.
   useEffect(() => {
     const kept = readDraft(nav.agent.id);
     setTouched(!!kept);
-    setMessage(kept?.text ?? "");
+    setTyped(kept?.text ?? "");
     setAsk(kept?.ask ?? null);
     setUndo(null);
     setFail(null);
     setSent(null);
     setLeaving([]);
   }, [nav.agent.id]);
-  // Until the VA edits it, the message follows the item it asks about.
-  useEffect(() => {
-    if (!touched) setMessage(suggested);
-  }, [suggested, touched]);
 
   if (error && !data) return <ErrorNote message={error} onRetry={() => reload()} />;
   if (loading && !data) return <Spinner />;
@@ -103,7 +100,7 @@ export function Checkin({ nav }: { nav: VaNav }) {
 
   function edit(next: string) {
     setTouched(true);
-    setMessage(next);
+    setTyped(next);
     setUndo(null);
     setSent(null);
     keepDraft(nav.agent.id, { text: next, ask: pickedKey });
@@ -123,7 +120,7 @@ export function Checkin({ nav }: { nav: VaNav }) {
     if (!undo) return;
     setAsk(undo.ask);
     setTouched(true);
-    setMessage(undo.text);
+    setTyped(undo.text);
     keepDraft(nav.agent.id, { text: undo.text, ask: undo.ask });
     setUndo(null);
   }
@@ -139,6 +136,7 @@ export function Checkin({ nav }: { nav: VaNav }) {
       setData(next);
       nav.refreshCounts();
       flash("log");
+      keepDraft(forUser, null);
     } catch (err) {
       setFail({ at: "log", message: (err as Error).message });
     } finally {
@@ -159,6 +157,7 @@ export function Checkin({ nav }: { nav: VaNav }) {
       setData(next);
       nav.refreshCounts();
       setSent(`Sent to ${first} by ${via === "sms" ? "text" : "email"}, ${to}. Logged for today.`);
+      keepDraft(forUser, null);
     } catch (err) {
       // Nothing went out. The words stay in the box, ready to copy.
       const known = (err as { status?: number }).status === 502;
@@ -328,12 +327,12 @@ export function Checkin({ nav }: { nav: VaNav }) {
               <div>
                 <div className="flex flex-wrap items-center gap-2">
                   {data.reach.sms ? (
-                    <Button size="sm" variant="primary" icon={<Send className="h-3.5 w-3.5" />} busy={busy === "sms"} disabled={!message.trim() || busy === "email"} onClick={() => send("sms")}>
+                    <Button size="sm" variant="primary" icon={<Send className="h-3.5 w-3.5" />} busy={busy === "sms"} disabled={!message.trim() || busy === "email" || !!sent} onClick={() => send("sms")}>
                       Text {first}
                     </Button>
                   ) : null}
                   {data.reach.email ? (
-                    <Button size="sm" variant={data.reach.sms ? "outline" : "primary"} icon={<Send className="h-3.5 w-3.5" />} busy={busy === "email"} disabled={!message.trim() || busy === "sms"} onClick={() => send("email")}>
+                    <Button size="sm" variant={data.reach.sms ? "outline" : "primary"} icon={<Send className="h-3.5 w-3.5" />} busy={busy === "email"} disabled={!message.trim() || busy === "sms" || !!sent} onClick={() => send("email")}>
                       Email {first}
                     </Button>
                   ) : null}
