@@ -591,3 +591,17 @@ test("a ticket that may no longer be needed says so on Today", () => {
   const list = buildWorklist(input({ tickets: [ticket({ id: "a", eta: la(23, 15).toISOString(), maybe_dropped: "Connie called" }), ticket({ id: "b", eta: la(23, 16).toISOString() })] }), NOW);
   assert.deepEqual(group(list, "tickets").items.map((i) => i.maybe_dropped), ["Connie called", null]);
 });
+
+test("rows due at the same moment stand on Today as they do in Queue and Tickets", () => {
+  // The ids run the other way than the numbers and the times they came in.
+  const due = la(23, 15).toISOString();
+  const tickets = [ticket({ id: "a", number: 30, eta: due }), ticket({ id: "b", number: 4, eta: due }), ticket({ id: "c", number: 12, eta: due })];
+  const promised = [ticket({ id: "d", number: 9, promised: "2026-12-26" }), ticket({ id: "e", number: 8, promised: "2026-12-26" })];
+  const conversations = [conversation({ id: "a", created_at: la(23, 11).toISOString() }), conversation({ id: "b", created_at: la(23, 8).toISOString() }), conversation({ id: "c", created_at: la(23, 10).toISOString() }), conversation({ id: "d", created_at: la(23, 8).toISOString() })];
+  const today = buildWorklist(input({ tickets: [...tickets, ...promised], conversations }), NOW);
+  const ids = (key: string) => group(today, key).items.map((i) => i.key.split(":")[1]);
+  assert.deepEqual(ids("tickets"), ["b", "c", "a"]);
+  assert.deepEqual(ids("dates"), ["e", "d"]);
+  assert.deepEqual(ids("conversations"), ["b", "d", "c", "a"]);
+  assert.deepEqual(ids("conversations"), [...conversations].sort(byVerify(LA)).map((e) => e.id));
+});

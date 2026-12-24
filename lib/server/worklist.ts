@@ -439,10 +439,17 @@ interface Ranked {
   rank: number;
   late: number;
   at: number;
+  tie: Tie;
+}
+
+/** What decides between two rows due at the same moment, as in the full lists: a ticket's number, or when a conversation came in. */
+interface Tie {
+  number?: number;
+  created_at?: string;
 }
 
 function cut(key: WorkGroupKey, rows: Ranked[]): WorkGroup {
-  const sorted = [...rows].sort((a, b) => a.rank - b.rank || b.late - a.late || a.at - b.at || a.item.key.localeCompare(b.item.key));
+  const sorted = [...rows].sort((a, b) => a.rank - b.rank || b.late - a.late || a.at - b.at || (a.tie.number ?? 0) - (b.tie.number ?? 0) || (a.tie.created_at ?? "").localeCompare(b.tie.created_at ?? "") || a.item.key.localeCompare(b.item.key));
   const view = FULL_LIST[key];
   const items = sorted.slice(0, view ? GROUP_CAP : undefined).map((r) => r.item);
   const users = new Map<string, { user_id: string; user_name: string; total: number; hidden: number }>();
@@ -465,20 +472,20 @@ export function buildWorklist(input: WorklistInput, now: Date): Worklist {
     project_id: projectId,
     client: (projectId && clients.get(projectId)?.client_name) || null,
   });
-  const add = (placed: Placed, item: Omit<WorkItem, "reason" | "tone" | "when">) => rows[placed.group].push({ rank: placed.rank, late: placed.late ?? 0, at: placed.at, item: { ...item, reason: placed.reason, tone: placed.tone, when: placed.when } });
+  const add = (placed: Placed, item: Omit<WorkItem, "reason" | "tone" | "when">, tie: Tie = {}) => rows[placed.group].push({ rank: placed.rank, late: placed.late ?? 0, at: placed.at, tie, item: { ...item, reason: placed.reason, tone: placed.tone, when: placed.when } });
 
   for (const t of input.tickets) {
     const user = users.get(t.agent_id);
     if (!user) continue;
     const placed = placeTicket(t, now, user.timezone, user.name.split(" ")[0] || "the User");
-    if (placed) add(placed, { key: `ticket:${t.id}`, kind: "ticket", ...whose(t.agent_id, t.project_id), title: t.title, maybe_dropped: t.maybe_dropped ?? null, open: { to: "ticket", project_id: t.project_id, task_id: t.id } });
+    if (placed) add(placed, { key: `ticket:${t.id}`, kind: "ticket", ...whose(t.agent_id, t.project_id), title: t.title, maybe_dropped: t.maybe_dropped ?? null, open: { to: "ticket", project_id: t.project_id, task_id: t.id } }, { number: t.number });
   }
 
   for (const e of input.conversations) {
     const user = users.get(e.agent_id);
     if (!user) continue;
     const placed = placeConversation(e, now, user.timezone);
-    if (placed) add(placed, { key: `conversation:${e.id}`, kind: "conversation", ...whose(e.agent_id, e.project_id), title: e.title || "Conversation", open: e.status === "failed" ? { to: "queue" } : { to: "conversation", event_id: e.id } });
+    if (placed) add(placed, { key: `conversation:${e.id}`, kind: "conversation", ...whose(e.agent_id, e.project_id), title: e.title || "Conversation", open: e.status === "failed" ? { to: "queue" } : { to: "conversation", event_id: e.id } }, { created_at: e.created_at });
   }
 
   for (const user of input.users) {
