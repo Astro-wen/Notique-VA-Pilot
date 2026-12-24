@@ -698,7 +698,6 @@ export function AgentProject({ projectId, preview, onBack, openRequest, onReques
         onCreated={(e) => {
           if (e.project_id !== projectId) return window.location.assign(`/agent?project=${e.project_id}`);
           reload(true);
-          toast(e.status === "failed" ? `We could not read it. ${who} will try again.` : "Received. The notes show here in a few minutes.", e.status === "failed" ? { tone: "error" } : undefined);
         }}
       />
     </div>

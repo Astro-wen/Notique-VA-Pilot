@@ -328,7 +328,6 @@ function AgentApp() {
         }}
         onCreated={(e) => {
           reload(true);
-          toast(e.status === "failed" ? `We could not read it. ${who} will try again.` : "Received. The notes show here in a few minutes.", e.status === "failed" ? { tone: "error" } : undefined);
           router.push(`/agent?project=${e.project_id}`);
         }}
       />
