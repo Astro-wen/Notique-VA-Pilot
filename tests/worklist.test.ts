@@ -284,7 +284,7 @@ test("a ticket that is not open is never listed", () => {
 
 test("a conversation to verify is listed by its due time, overdue first", () => {
   const late = placeConversation(conversation({ status: "in_review", due_at: la(21, 9).toISOString() }), NOW, LA);
-  assert.deepEqual(late, { group: "conversations", rank: 0, at: la(21, 9).getTime(), reason: "Overdue by 2 days", tone: "late", when: "Mon, Dec 21, 9:00 AM PST" });
+  assert.deepEqual(late, { group: "conversations", rank: -1, at: la(21, 9).getTime(), reason: "Overdue by 2 days", tone: "late", when: "Mon, Dec 21, 9:00 AM PST" });
   const next = placeConversation(conversation({}), NOW, LA);
   assert.deepEqual({ rank: next?.rank, reason: next?.reason, when: next?.when }, { rank: 0, reason: "Due tomorrow", when: "Thu, Dec 24, 9:00 AM PST" });
   assert.deepEqual(placeConversation(conversation({ due_at: null }), NOW, LA), { group: "conversations", rank: 1, at: la(23, 8).getTime(), reason: "Ready to verify", tone: "plain", when: null });
@@ -580,7 +580,7 @@ test("work due before the check brings its conversation forward, and the row say
   assert.equal(earlyWork(late, [{ day: "2026-12-24", what: "request" }], new Date("2026-12-25T05:30:00Z"), "America/Phoenix")?.text, "Has a request for today");
 
   const others = [conversation({ id: "tomorrow" }), conversation({ id: "overdue", due_at: la(22, 9).toISOString() }), gil, conversation({ id: "undated", due_at: null })];
-  assert.deepEqual([...others].sort(byVerify(LA)).map((e) => e.id), ["overdue", "gil", "tomorrow", "undated"]);
+  assert.deepEqual([...others].sort(byVerify(LA, NOW)).map((e) => e.id), ["overdue", "gil", "tomorrow", "undated"]);
   assert.deepEqual(group(buildWorklist(input({ conversations: others }), NOW), "conversations").items.map((i) => i.key.split(":")[1]), ["overdue", "gil", "tomorrow", "undated"]);
   // One whose check is overdue says that.
   assert.equal(placeConversation({ ...late, due_at: la(23, 9).toISOString(), early: { day: "2026-12-22", what: "promise", text: "" } }, NOW, LA)?.tone, "late");
@@ -670,7 +670,7 @@ test("rows due at the same moment stand on Today as they do in Queue and Tickets
   assert.deepEqual(ids("tickets"), ["b", "c", "a"]);
   assert.deepEqual(ids("dates"), ["e", "d"]);
   assert.deepEqual(ids("conversations"), ["b", "d", "c", "a"]);
-  assert.deepEqual(ids("conversations"), [...conversations].sort(byVerify(LA)).map((e) => e.id));
+  assert.deepEqual(ids("conversations"), [...conversations].sort(byVerify(LA, NOW)).map((e) => e.id));
 });
 
 test("the count above the Queue goes by the day the Queue is sorted by", () => {
@@ -719,4 +719,24 @@ test("I5: work promised for today with an ETA of tomorrow is due today, and a mi
   assert.deepEqual(ids("dates"), ["tomorrow"]);
   // An ETA before the promised day still leads.
   assert.equal(placeTicket(ticket({ eta: la(23, 15).toISOString(), promised: "2026-12-28" }), NOW, LA, "Jarvis")?.reason, "Due today");
+});
+
+test("I6: conversations due within two hours come before those that hold a promise for today, in the queue and on Today", () => {
+  // 7:30 AM. Due at 9:00 AM today, and due on Monday with a promise for today inside.
+  const now = la(23, 7, 30);
+  const early = { day: "2026-12-23", what: "promise" as const, text: "Has a promise for today" };
+  const list = [
+    conversation({ id: "promise", due_at: la(28, 9).toISOString(), early }),
+    conversation({ id: "noon", due_at: la(23, 12).toISOString() }),
+    conversation({ id: "nine", due_at: la(23, 9).toISOString() }),
+    conversation({ id: "late", due_at: la(22, 9).toISOString() }),
+    // Its own check decides now, so the row says the time and not the promise.
+    conversation({ id: "both", due_at: la(23, 9, 10).toISOString(), early: { ...early, day: "2026-12-22", text: "Has a promise for yesterday" } }),
+  ];
+  const order = ["late", "nine", "both", "promise", "noon"];
+  assert.deepEqual([...list].sort(byVerify(LA, now)).map((e) => e.id), order);
+  const rows = group(buildWorklist(input({ conversations: list }), now), "conversations").items;
+  assert.deepEqual(rows.map((i) => i.key.split(":")[1]), order);
+  assert.deepEqual(rows.map((i) => i.reason), ["Overdue by 22 hours", "Due today", "Due today", "Has a promise for today", "Due today"]);
+  assert.equal(dueCounts(list, now, LA).dueSoon, 2);
 });
