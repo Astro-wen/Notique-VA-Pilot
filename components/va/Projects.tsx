@@ -232,6 +232,7 @@ export function TicketRow({ task, active, onClick, tz, userFirst, showProject, p
             </span>
           )}
         </span>
+        {task.maybe_dropped ? <span className="block text-xs text-warn">May no longer be needed</span> : null}
       </span>
       {showProject && !plain ? <span className={cx("mt-0.5 hidden shrink-0 text-[13px] tabular-nums sm:block", tone)}>{due.text}</span> : null}
     </button>

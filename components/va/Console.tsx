@@ -134,6 +134,12 @@ export function Console() {
   }
 
   const nav: VaNav | null = agent ? { agent, go, refreshCounts } : null;
+  /** Opens the full list of one User, from a long group on Today. */
+  function openList(to: "tasks" | "queue" | "sources", userId: string) {
+    if (userId !== agentId) serve(userId);
+    go(to, { agent: userId, ...(to === "sources" ? { focus: "senders" } : {}) });
+  }
+
   const focus = view === "event";
   // A conversation goes back to where it was opened: Today, a ticket, or else the queue.
   const goBack = () => {
@@ -242,7 +248,7 @@ export function Console() {
           ) : view === "queue" ? (
             <Queue nav={nav} />
           ) : (
-            <Today viewerId={me?.profile.id ?? ""} users={agents} onOpen={openWork} />
+            <Today viewerId={me?.profile.id ?? ""} users={agents} onOpen={openWork} onList={openList} />
           )}
         </main>
       </div>

@@ -2,7 +2,7 @@
 import { useCallback, useEffect, useLayoutEffect, useRef, useState } from "react";
 import { Check } from "lucide-react";
 import { rpc } from "@/lib/client/api";
-import type { AgentSummary, WorkGroupKey, WorkItem, Worklist } from "@/lib/types";
+import type { AgentSummary, WorkGroup, WorkGroupKey, WorkItem, Worklist } from "@/lib/types";
 import { Card, Empty, ErrorNote, Fold, PageHeader, SectionTitle, Spinner, cx } from "../ui";
 
 const HEADING: Record<WorkGroupKey, string> = {
@@ -21,11 +21,16 @@ const FIRST = 5;
 
 /** A row on screen. One that was handled stays for a moment so it is seen leaving. */
 type Row = { item: WorkItem; gone?: boolean; fresh?: boolean };
-type Shown = { key: WorkGroupKey; rows: Row[]; total: number; fresh?: boolean }[];
+type Shown = { key: WorkGroupKey; rows: Row[]; total: number; more: WorkGroup["more"]; fresh?: boolean }[];
 
 // The last list this person saw, and the groups they had opened in full. Coming back to Today shows it at once,
 // as they left it, and whatever was handled since is seen leaving. `scroll` is how far down they were.
 let kept: { who: string; list: Worklist; open: WorkGroupKey[]; scroll?: number } | null = null;
+
+/** Remembers how far down Today was, for the way back. */
+const markPlace = () => {
+  if (kept) kept = { ...kept, scroll: window.scrollY };
+};
 
 /** The rows of a group that are on screen: the first `limit` that are still open, and the handled ones leaving among them. */
 function onScreen(rows: Row[], limit: number): Row[] {
@@ -52,7 +57,7 @@ function merge(before: Shown | null, list: Worklist, limit: (key: WorkGroupKey) 
     old.forEach((r, at) => {
       if (!has.has(r.item.key) && at < limit(g.key)) rows.splice(Math.min(at, rows.length), 0, { item: r.item, gone: true });
     });
-    return { key: g.key, rows, total: g.total, fresh: before !== null && old.length === 0 && g.items.length > 0 };
+    return { key: g.key, rows, total: g.total, more: g.more, fresh: before !== null && old.length === 0 && g.items.length > 0 };
   });
 }
 
@@ -72,6 +77,7 @@ function WorkRow({ item, who, onOpen }: { item: WorkItem; who: string | null; on
       </span>
       <span className="flex shrink-0 flex-wrap items-baseline gap-x-2 sm:block sm:text-right">
         <span className={cx("block text-[13px] font-medium tabular-nums", item.tone === "late" ? "text-bad" : item.tone === "today" ? "text-ink" : "text-ink-2")}>{item.reason}</span>
+        {item.maybe_dropped ? <span className="block text-xs text-warn">May no longer be needed</span> : null}
         {item.when ? <span className="block text-xs tabular-nums text-ink-3">{item.when}</span> : null}
       </span>
     </button>
@@ -79,7 +85,7 @@ function WorkRow({ item, who, onOpen }: { item: WorkItem; who: string | null; on
 }
 
 /** The VA's list for the day, across every User they serve. */
-export function Today({ viewerId, users, onOpen }: { viewerId: string; users: AgentSummary[]; onOpen: (item: WorkItem) => void }) {
+export function Today({ viewerId, users, onOpen, onList }: { viewerId: string; users: AgentSummary[]; onOpen: (item: WorkItem) => void; onList: (view: NonNullable<WorkGroup["more"]>["view"], userId: string) => void }) {
   const mine = kept?.who === viewerId ? kept : null;
   const [shown, setShown] = useState<Shown | null>(() => (mine ? merge(null, mine.list, (key) => (mine.open.includes(key) ? Infinity : FIRST)) : null));
   const [error, setError] = useState<string | null>(null);
@@ -123,8 +129,14 @@ export function Today({ viewerId, users, onOpen }: { viewerId: string; users: Ag
   }, [viewerId]);
 
   function openRow(item: WorkItem) {
-    if (kept) kept = { ...kept, scroll: window.scrollY };
+    markPlace();
     onOpen(item);
+  }
+
+  /** The rest of a long group is on the page that lists it, for one User at a time. */
+  function openList(view: NonNullable<WorkGroup["more"]>["view"], userId: string) {
+    markPlace();
+    onList(view, userId);
   }
 
   const drop = (group: WorkGroupKey, key: string) => setShown((now) => now?.map((g) => (g.key === group ? { ...g, rows: g.rows.filter((r) => !(r.gone && r.item.key === key)) } : g)) ?? null);
@@ -138,12 +150,13 @@ export function Today({ viewerId, users, onOpen }: { viewerId: string; users: Ag
 
   // A first name is enough to tell the users apart, unless two of them share it.
   const first = (name: string) => name.split(" ")[0];
-  const label = (item: WorkItem) => (item.kind === "checkin" || users.length < 2 ? null : users.filter((u) => first(u.name) === first(item.user_name)).length > 1 ? item.user_name : first(item.user_name));
+  const short = (name: string) => (users.filter((u) => first(u.name) === first(name)).length > 1 ? name : first(name));
+  const label = (item: WorkItem) => (item.kind === "checkin" || users.length < 2 ? null : short(item.user_name));
 
   const left = (g: Shown[number]) => g.rows.filter((r) => !r.gone).length;
   const leaving = (shown ?? []).some((g) => g.rows.some((r) => r.gone));
   const allDone = shown !== null && shown.every((g) => left(g) === 0);
-  const nothingDue = shown !== null && !allDone && shown.every((g) => !["tickets", "conversations", "checkins"].includes(g.key) || left(g) === 0);
+  const nothingDue = shown !== null && !allDone && shown.every((g) => !["tickets", "conversations", "failed", "checkins"].includes(g.key) || left(g) === 0);
 
   return (
     <div className="mx-auto max-w-6xl">
@@ -158,8 +171,6 @@ export function Today({ viewerId, users, onOpen }: { viewerId: string; users: Ag
           const limit = open.includes(g.key) ? Infinity : FIRST;
           const rows = onScreen(g.rows, limit);
           const held = left(g) - rows.filter((r) => !r.gone).length;
-          // The server sends the first rows of a long group. The rest are counted, not listed.
-          const beyond = Math.max(0, g.total - left(g));
           return (
             <Fold key={g.key} open={left(g) > 0} enter={g.fresh}>
               <section aria-label={HEADING[g.key]} className="pt-5">
@@ -174,9 +185,13 @@ export function Today({ viewerId, users, onOpen }: { viewerId: string; users: Ag
                     <button type="button" className="btn w-full px-4 py-2.5 text-left text-[13px] font-medium text-accent !-outline-offset-2 hover:bg-[#fafafa]" onClick={() => showAll(g.key)}>
                       Show {held} more
                     </button>
-                  ) : beyond > 0 ? (
-                    <p className="px-4 py-2.5 text-[13px] tabular-nums text-ink-3">{beyond} more</p>
-                  ) : null}
+                  ) : (
+                    g.more?.users.map((u) => (
+                      <button key={u.user_id} type="button" className="btn w-full px-4 py-2.5 text-left text-[13px] font-medium tabular-nums text-accent !-outline-offset-2 hover:bg-[#fafafa]" onClick={() => g.more && openList(g.more.view, u.user_id)}>
+                        Show {u.hidden} more{users.length < 2 ? "" : ` for ${short(u.user_name)}`}
+                      </button>
+                    ))
+                  )}
                 </Card>
               </section>
             </Fold>
