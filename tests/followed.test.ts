@@ -648,6 +648,13 @@ test("A2: whichever of three falls, and in any order, the ticket is on the newes
   assert.deepEqual([top(b.ticket), b.notes[2].supersedes_id], [says("Ray called", JAN4[0]), b.notes[0].id]);
   await submit(b.events[2], [b.notes[2].id]);
   assert.deepEqual([state(b.ticket), await days(b.ticket, b.events[0])], [[b.notes[0].id, COMPS.suggested_task.title, TASK_TEXT, "received"], ["2026-12-25"]]);
+  // Once the third one is submitted its note is locked, and the database refuses the delete. Nothing is half done.
+  clean();
+  const d = await moves(3);
+  await submit(d.events[2]);
+  const before = state(d.ticket);
+  await assert.rejects(va("deleteEvent", { event_id: d.events[1] }), { message: '"Ray called" changed a note from this conversation. Reopen "Ray called" first.' });
+  assert.deepEqual([state(d.ticket), tables.events.length], [before, 3]);
   // The last one first, and each decline taken back.
   clean();
   const c = await moves(3);

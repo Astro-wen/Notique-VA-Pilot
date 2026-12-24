@@ -945,18 +945,15 @@ async function untickReplaced(p: Profile, event: { id: string; settles?: unknown
 
 /**
  * The conversation of these notes is about to be deleted. What replaced them replaces the notes before them from now on.
- * A note that is locked cannot be pointed at another one. When it was accepted, the note before is closed instead.
+ * A note that is locked cannot be pointed at another one, so its conversation has to be opened first.
  */
-async function skipOver(notes: { id: string; supersedes_id: string | null }[]): Promise<void> {
-  const [ids, now] = [notes.map((f) => f.id), new Date().toISOString()];
-  const newer = ids.length ? (q(await db().from("facts").select("id,supersedes_id,verdict").in("supersedes_id", ids)) as { id: string; supersedes_id: string; verdict: string }[]) : [];
-  for (const f of newer.filter((x) => !ids.includes(x.id))) {
-    const before = notes.find((n) => n.id === f.supersedes_id)?.supersedes_id;
-    if (!before) continue;
-    const saved = await db().from("facts").update({ supersedes_id: before }).eq("id", f.id).select("id");
-    if (!saved.error?.message.includes("EVENT_LOCKED")) wrote(saved);
-    else if (["approved", "edited"].includes(f.verdict)) wrote(await db().from("facts").update({ resolved_at: now }).in("id", await earlierNotes([{ supersedes_id: before }])).is("resolved_at", null).select("id"));
-  }
+async function newerNotesOf(notes: { id: string }[]): Promise<{ id: string; supersedes_id: string }[]> {
+  if (notes.length === 0) return [];
+  const ids = notes.map((f) => f.id);
+  const newer = (q(await db().from("facts").select("id,supersedes_id,event_id").in("supersedes_id", ids)) as { id: string; supersedes_id: string; event_id: string }[]).filter((f) => !ids.includes(f.id));
+  const [locked] = newer.length ? (q(await db().from("events").select("title").in("id", newer.map((f) => f.event_id)).in("status", ["submitted", "escalated"])) as { title: string }[]) : [];
+  if (locked) throw new RpcError(`"${locked.title}" changed a note from this conversation. Reopen "${locked.title}" first.`, 409);
+  return newer;
 }
 
 const TASK_WORDS = ["title", "description", "category"] as const;
@@ -2441,9 +2438,10 @@ export const handlers: Record<string, Handler> = {
     if (event.status === "submitted") throw new RpcError("Reopen this conversation before you delete it.");
     // Its notes fall. A ticket goes back to the newest note of its promise that stands, and without one it is withdrawn.
     const notes = q(await db().from("facts").select("id,tag,supersedes_id").eq("event_id", event.id)) as { id: string; tag: string | null; supersedes_id: string | null }[];
+    const newer = await newerNotesOf(notes);
     await settleNotes(event.project_id, notes.map((f) => f.id), { said: standsAsItWas(p, event.title), gone: notes.map((f) => f.id) });
     await withdraw(p.name.split(" ")[0], notes);
-    await skipOver(notes);
+    for (const f of newer) wrote(await db().from("facts").update({ supersedes_id: notes.find((n) => n.id === f.supersedes_id)?.supersedes_id ?? null }).eq("id", f.id).select("id"));
     const paths = [event.audio_path, event.source_path].filter(Boolean) as string[];
     if (paths.length) await db().storage.from(BUCKET).remove(paths);
     wrote(await db().from("events").delete().eq("id", event.id).select("id"));
