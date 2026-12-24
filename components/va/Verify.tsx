@@ -451,11 +451,15 @@ export function Verify({ nav, eventId }: { nav: VaNav; eventId: string }) {
         say(fact.id, (err as Error).message);
         // Another window got there first, or the conversation was submitted: show what is true now.
         if ((err as { status?: number }).status === 409 || /already submitted/.test((err as Error).message)) {
-          const old = extra.from_statement ?? seen.current[fact.id]?.from_statement;
+          const old = { ...(seen.current[fact.id] ?? seenOf(before)), ...extra } as Seen;
           await load();
-          const now = seen.current[fact.id]?.from_statement;
+          const now = seen.current[fact.id];
           // An open edit covers the note, so the new wording is said beside it.
-          if (typeof extra.statement === "string" && now && now !== old) say(fact.id, `This note now says "${now}" Check it again.`);
+          if (typeof extra.statement === "string" && now) {
+            const words = now.from_statement !== old.from_statement ? `This note now says "${now.from_statement.replace(/\.$/, "")}."` : "";
+            const day = now.from_follow_up_date !== old.from_follow_up_date ? (now.from_follow_up_date ? `The follow up is now ${plainDate(now.from_follow_up_date)}.` : "The follow up date was removed.") : "";
+            if (words || day) say(fact.id, [words, day, "Check it again."].filter(Boolean).join(" "));
+          }
         }
         return false;
       }
@@ -1241,7 +1245,7 @@ export function Verify({ nav, eventId }: { nav: VaNav; eventId: string }) {
                         </div>
                       ) : null;
                       const problem = problems[f.id] ? (
-                        <span role="alert" className="text-[13px] text-bad">
+                        <span role="alert" className="block text-[13px] text-bad">
                           {problems[f.id]}
                         </span>
                       ) : null;
@@ -1345,6 +1349,7 @@ export function Verify({ nav, eventId }: { nav: VaNav; eventId: string }) {
                                   ) : null}
                                 </>
                               ) : null}
+                              {problem}
                               <div className="flex flex-wrap items-center gap-2">
                                 {more ? null : (
                                   <Button
@@ -1359,7 +1364,7 @@ export function Verify({ nav, eventId }: { nav: VaNav; eventId: string }) {
                                     {canTask ? "Change section, follow up or request" : "Change section or follow up"}
                                   </Button>
                                 )}
-                                <span className="min-w-0 flex-1 text-right">{problem}</span>
+                                <span className="flex-1" />
                                 <Button size="sm" onClick={cancelEdit}>
                                   Cancel
                                 </Button>
