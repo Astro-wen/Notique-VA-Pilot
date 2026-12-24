@@ -141,7 +141,7 @@ export function Console() {
           {agents.length > 0 && agent ? (
             <label data-tour="agent-select" className="flex items-center gap-2 text-[13px] text-ink-3">
               <span className="hidden sm:inline">Serving user</span>
-              <Select aria-label="Serving user" className="!h-8 !w-auto max-w-56 font-medium text-ink" value={agent.id} onChange={(e) => chooseAgent(e.target.value)}>
+              <Select aria-label="Serving user" className="!h-8 !w-auto max-w-56 font-medium text-ink sm:max-w-72" value={agent.id} onChange={(e) => chooseAgent(e.target.value)}>
                 {agents.map((a) => (
                   <option key={a.id} value={a.id}>
                     {a.name}
@@ -166,7 +166,7 @@ export function Console() {
                 <button key={n.key} data-tour={`nav-${n.key}`} onClick={() => go(n.key)} aria-current={active ? "page" : undefined} className={cx("flex h-9 shrink-0 items-center gap-2.5 rounded-md px-2.5 text-sm", n.apart && "mt-4", active ? "bg-accent-soft font-semibold text-[#2f55cc]" : "text-ink-2 hover:bg-page")}>
                   {n.icon}
                   <span className="flex-1 text-left">{n.label}</span>
-                  {count ? <span className={cx("rounded-full px-1.5 text-xs", active ? "bg-accent text-white" : "bg-[#e7e9ec] text-ink-2")}>{count}</span> : null}
+                  {count ? <span className={cx("rounded-full px-1.5 text-xs tabular-nums", active ? "bg-accent text-white" : "bg-[#e7e9ec] text-ink-2")}>{count}</span> : null}
                 </button>
               );
             })}
@@ -184,7 +184,7 @@ export function Console() {
               <Empty
                 icon={<Inbox className="h-5 w-5" />}
                 title="No users assigned yet"
-                body={me?.profile.role === "admin" ? "Add a user account in Admin, then come back here." : "Ask your admin to assign you to a user. Once they do, the user's queue shows up here."}
+                body={me?.profile.role === "admin" ? "Add a user account in Admin." : "Ask your admin to assign you to a user."}
                 action={
                   me?.profile.role === "admin" ? (
                     <Link href="/admin" className="inline-flex h-9 items-center rounded-md bg-ink px-4 text-sm font-medium text-white">
@@ -213,7 +213,6 @@ export function Console() {
           ) : view === "how" ? (
             <div>
               <h1 className="text-xl font-semibold">How Notique works</h1>
-              <p className="mt-1 max-w-3xl text-[13px] text-ink-2">One conversation goes in at step 1. A finished follow-up comes out at step 6. Click any step to see who does what and where you and the user hand off.</p>
               <div className="mt-4">
                 <HowItWorks role="va" />
               </div>

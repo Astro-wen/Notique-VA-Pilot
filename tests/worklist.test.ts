@@ -166,20 +166,31 @@ test("a ticket due in the next days is coming up, and a later one is not on the 
   assert.equal(placeTicket(ticket({ eta: la(23 + SOON_DAYS + 1, 12).toISOString() }), NOW, LA, "Jarvis"), null);
 });
 
+test("a promised day is judged on the user's calendar", () => {
+  // At 11:30 PM on December 23 in Los Angeles it is already December 24 in Denver.
+  const late = la(23, 23, 30);
+  const promised = ticket({ status: "received", promised: "2026-12-23" });
+  assert.equal(placeTicket(promised, late, LA, "Jarvis")?.reason, "Due today");
+  assert.equal(placeTicket({ ...promised, agent_id: MORGAN.id }, late, DENVER, "Morgan")?.reason, "Overdue by 1 day");
+});
+
 test("whether an ETA is today depends on where the user is", () => {
   const eta = la(23, 23, 30).toISOString();
   assert.equal(placeTicket(ticket({ eta }), NOW, LA, "Jarvis")?.group, "tickets");
   assert.equal(placeTicket(ticket({ eta, agent_id: MORGAN.id }), NOW, DENVER, "Morgan")?.group, "dates");
 });
 
-test("a ticket without an ETA is listed, and the promised day says how pressing it is", () => {
+test("a ticket without an ETA is listed, and the promised day stands in for the ETA", () => {
   const late = placeTicket(ticket({ status: "received", promised: "2026-12-21" }), NOW, LA, "Jarvis");
-  assert.deepEqual({ group: late?.group, rank: late?.rank, reason: late?.reason, tone: late?.tone, when: late?.when }, { group: "tickets", rank: 0, reason: "No ETA yet", tone: "late", when: "Promised for Mon, Dec 21" });
+  assert.deepEqual({ group: late?.group, rank: late?.rank, reason: late?.reason, tone: late?.tone, when: late?.when }, { group: "tickets", rank: 0, reason: "Overdue by 2 days", tone: "late", when: "Promised for Mon, Dec 21" });
   // The promise runs to the end of that day in the user's time zone.
   assert.equal(late?.at, la(22, 0).getTime());
 
+  const yesterday = placeTicket(ticket({ status: "received", promised: "2026-12-22" }), NOW, LA, "Jarvis");
+  assert.deepEqual({ rank: yesterday?.rank, reason: yesterday?.reason, when: yesterday?.when }, { rank: 0, reason: "Overdue by 1 day", when: "Promised for Tue, Dec 22" });
+
   const today = placeTicket(ticket({ status: "received", promised: "2026-12-23" }), NOW, LA, "Jarvis");
-  assert.deepEqual({ rank: today?.rank, tone: today?.tone, when: today?.when }, { rank: 1, tone: "today", when: "Promised for today" });
+  assert.deepEqual({ rank: today?.rank, reason: today?.reason, tone: today?.tone, when: today?.when }, { rank: 1, reason: "Due today", tone: "today", when: "Promised for today" });
 
   const ahead = placeTicket(ticket({ status: "received", promised: "2026-12-29" }), NOW, LA, "Jarvis");
   assert.deepEqual({ group: ahead?.group, rank: ahead?.rank, tone: ahead?.tone, when: ahead?.when }, { group: "tickets", rank: 2, tone: "plain", when: "Promised for Tue, Dec 29" });

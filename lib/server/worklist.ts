@@ -216,7 +216,7 @@ export interface Placed {
  * Where an open ticket goes. A ticket is open while it is received, in progress or waiting on the user.
  * Overdue: its ETA has passed. Due today: its ETA falls on the user's today.
  * No ETA: it still needs one, so it is listed however new it is. When it was opened from a promise to the client,
- * the promised day decides how pressing it is.
+ * the promised day stands in for the ETA: after that day the ticket is overdue by whole days, on it it is due today.
  * Waiting on the user: listed only once its ETA is today or past, after the tickets the VA can work on.
  * An ETA after today and within SOON_DAYS is coming up. A later one is not on the list.
  */
@@ -240,7 +240,9 @@ export function placeTicket(t: TicketIn, now: Date, tz: string, userFirst: strin
     // The promise runs to the end of that day, so it sorts after anything due earlier on the same day.
     const end = new Date((promised + 1) * DAY_MS);
     const at = zonedInstant(end.getUTCFullYear(), end.getUTCMonth() + 1, end.getUTCDate(), 0, 0, tz).getTime();
-    return { group: "tickets", rank: promised < today ? 0 : 1, at, reason: "No ETA yet", tone: promised < today ? "late" : "today", when: `Promised for ${promised === today ? "today" : dayText(promised, today)}` };
+    const late = today - promised;
+    if (late === 0) return { group: "tickets", rank: 1, at, reason: "Due today", tone: "today", when: "Promised for today" };
+    return { group: "tickets", rank: 0, at, reason: `Overdue by ${late === 1 ? "1 day" : `${late} days`}`, tone: "late", when: `Promised for ${dayText(promised, today)}` };
   }
   const opened = new Date(t.created_at);
   const openedDay = localDay(opened, tz);
@@ -481,6 +483,8 @@ export function worklistHandlers(kit: ServerKit): Record<string, KitHandler> {
           .in("verdict", ["approved", "edited"])
           .is("resolved_at", null)
           .or(`follow_up_date.gte.${ymd(firstDay)},and(section.eq.timeline,or(${monthFilter}))`)
+          // The nearest days first, so a read that comes back full has kept the ones that come up soonest.
+          .order("follow_up_date", { ascending: true, nullsFirst: false })
           .limit(ROWS),
         db().from("watches").select("project_id").in("agent_id", ids).eq("status", "active").limit(ROWS),
         db().from("mail_senders").select("agent_id,email,name,message_count,last_sent_at").in("agent_id", ids).eq("state", "suggested").order("last_sent_at", { ascending: false }).limit(ROWS),
