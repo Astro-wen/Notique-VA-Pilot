@@ -4,7 +4,7 @@ import { Check, FileText, ImagePlus, Link2, Pause, Pencil, Play, Send, X } from 
 import { rpc, uploadFile } from "@/lib/client/api";
 import { CHANNEL_LABEL, FEEDBACK_LABEL, clock, dateOnly, dateTime, inSentence, minutes, remaining, taskNo, taskState, toLocalInput, tzAbbr } from "@/lib/client/format";
 import { TASK_CATEGORIES, type FileRow, type Task, type TaskDetail } from "@/lib/types";
-import { AddFile, FileItem } from "../FileList";
+import { AddFile, FileItem, fileTitle } from "../FileList";
 import { TaskThread, Linked } from "../TaskThread";
 import { Badge, Button, ErrorNote, Field, Fold, IconButton, Input, Modal, Select, Spinner, Textarea, cx, useLoad, useNow, useToast } from "../ui";
 import type { VaNav } from "./Console";
@@ -178,7 +178,7 @@ function FileLine({ file }: { file: FileRow }) {
   return (
     <li className="flex items-center gap-2.5 rounded-lg bg-page px-3 py-2 text-ink">
       <Icon className="h-4 w-4 shrink-0 text-ink-3" aria-hidden />
-      <span className="min-w-0 truncate font-medium">{file.name}</span>
+      <span className="min-w-0 truncate font-medium">{fileTitle(file)}</span>
     </li>
   );
 }
@@ -596,7 +596,7 @@ export function Ticket({ nav, taskId, onChanged }: { nav: VaNav; taskId: string;
       {open ? (
         <div className="sticky bottom-0 -mx-4 flex items-center justify-between gap-3 border-t border-line bg-white px-4 py-3">
           <span className="min-w-0 truncate text-[13px] tabular-nums text-ink-3">
-            {task.status === "received" ? "Set an ETA to start." : deliverables.length === 0 ? (task.status === "waiting" ? `Waiting on ${first}'s answer.` : "Nothing to deliver yet.") : deliverables.length === 1 ? `Ready for ${first}: ${deliverables[0].name}` : `${deliverables.length} ${things} ready for ${first}.`}
+            {task.status === "received" ? "Set an ETA to start." : deliverables.length === 0 ? (task.status === "waiting" ? `Waiting on ${first}'s answer.` : "Nothing to deliver yet.") : deliverables.length === 1 ? `Ready for ${first}: ${fileTitle(deliverables[0])}` : `${deliverables.length} ${things} ready for ${first}.`}
           </span>
           <Button data-tour="ticket-deliver" variant={deliverables.length ? "primary" : "outline"} icon={<Send className="h-4 w-4" />} disabled={task.status === "received" || deliverables.length === 0} onClick={() => {
               setTypedMinutes(null);
