@@ -1,12 +1,12 @@
 "use client";
 import { useEffect, useRef, useState } from "react";
 import { rpc } from "@/lib/client/api";
-import { FEEDBACK_LABEL, MAYBE_DROPPED, correctionForTicket, correctionForUser, dateTime, expected, requestParts, taskState } from "@/lib/client/format";
+import { FEEDBACK_LABEL, MAYBE_DROPPED, correctionForTicket, correctionForUser, dateTime, dayName, expected, requestParts, taskState } from "@/lib/client/format";
 import type { FileRow, Task, TaskDetail } from "@/lib/types";
 import { AddFile, FileItem, TextPreview, isShortText } from "../FileList";
 import { TaskThread, Linked, useGrow } from "../TaskThread";
 import { useSession } from "../Session";
-import { Badge, Button, ErrorNote, Field, Modal, Select, Spinner, Textarea, composing, cx, useLoad, useToast } from "../ui";
+import { Badge, Button, ErrorNote, Field, Input, Modal, Select, Spinner, Textarea, composing, cx, useLoad, useToast } from "../ui";
 
 /** A heading inside the card: plain words, one size down from the title. */
 const label = "text-[13px] font-semibold text-ink-2";
@@ -17,6 +17,12 @@ export function TaskFormDialog({ open, onClose, projectId, task, onSaved, projec
   const assistant = me?.assistant?.split(" ")[0];
   const [title, setTitle] = useState("");
   const [description, setDescription] = useState("");
+  // The day is optional. Its field opens on demand, or when the request has one.
+  const [needed, setNeeded] = useState("");
+  const [dated, setDated] = useState(false);
+  const was = task?.promised ?? "";
+  // The field has just been asked for, so the hand goes there.
+  const [byHand, setByHand] = useState(false);
   const [busy, setBusy] = useState(false);
   const [locked, setLocked] = useState<string | null>(null);
   const [pid, setPid] = useState(projectId);
@@ -29,6 +35,9 @@ export function TaskFormDialog({ open, onClose, projectId, task, onSaved, projec
     setPid(projectId || (projects?.length === 1 ? projects[0].id : ""));
     setTitle(task?.title ?? "");
     setDescription(correctionForUser(task?.description ?? ""));
+    setNeeded(was);
+    setDated(!!was);
+    setByHand(false);
     setLocked(null);
     setMissing({});
     setFailed(null);
@@ -50,7 +59,7 @@ export function TaskFormDialog({ open, onClose, projectId, task, onSaved, projec
     setFailed(null);
     setBusy(true);
     try {
-      const saved = task ? await rpc<Task>("updateTask", { task_id: task.id, title, description: details() }) : await rpc<Task>("createTask", { project_id: pid, title, description });
+      const saved = task ? await rpc<Task>("updateTask", { task_id: task.id, title, description: details(), ...(needed !== was ? { needed_by: needed || null } : {}) }) : await rpc<Task>("createTask", { project_id: pid, title, description, ...(needed ? { needed_by: needed } : {}) });
       onSaved(saved);
       onClose();
     } catch (err) {
@@ -64,7 +73,7 @@ export function TaskFormDialog({ open, onClose, projectId, task, onSaved, projec
   const canMessage = !!task && !!locked && !/delivered|cancelled|dismissed/.test(locked);
   async function sendAsMessage() {
     if (!task) return;
-    const parts = [title.trim() !== task.title ? `New title: ${title.trim()}` : "", details().trim() !== task.description.trim() ? details().trim() || "Leave out the details." : ""].filter(Boolean);
+    const parts = [title.trim() !== task.title ? `New title: ${title.trim()}` : "", details().trim() !== task.description.trim() ? details().trim() || "Leave out the details." : "", needed !== was ? (needed ? `Needed by ${dayName(needed)}` : "No day it is needed by.") : ""].filter(Boolean);
     if (!parts.length) {
       onClose();
       return;
@@ -143,6 +152,29 @@ export function TaskFormDialog({ open, onClose, projectId, task, onSaved, projec
         <Field label="Details (optional)">
           <Textarea rows={4} maxLength={2000} value={description} onChange={(e) => setDescription(e.target.value)} placeholder="What it should cover, tone, anything to avoid" />
         </Field>
+        {dated ? (
+          <div className="flex items-end gap-3">
+            <Field label={task && was && !task.is_request ? "Promised for" : "Needed by"}>
+              <Input type="date" className="!w-44 tabular-nums" autoFocus={byHand} value={needed} onChange={(e) => setNeeded(e.target.value)} />
+            </Field>
+            {needed ? (
+              <Button variant="ghost" className="pointer-coarse:!h-11" onClick={() => setNeeded("")}>
+                Clear
+              </Button>
+            ) : null}
+          </div>
+        ) : (
+          <Button
+            variant="link"
+            size="sm"
+            onClick={() => {
+              setByHand(true);
+              setDated(true);
+            }}
+          >
+            Add a day you need it by
+          </Button>
+        )}
         {failed ? <ErrorNote message={failed} /> : null}
       </div>
     </Modal>

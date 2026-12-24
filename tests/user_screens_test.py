@@ -80,7 +80,7 @@ def visible_tasks():
 
 def promised(t):
     """The day the user promised, read from the note the request came from, as on the server."""
-    return next((f["follow_up_date"] for f in S["facts"] if f["id"] == t["origin_fact_id"]), None)
+    return t.get("needed_by") or next((f["follow_up_date"] for f in S["facts"] if f["id"] == t["origin_fact_id"]), None)
 
 
 def handle(fn, a):
@@ -95,7 +95,7 @@ def handle(fn, a):
         ts = visible_tasks()
         return [dict(PROJECT, event_count=2, pending_events=1, verify_due="2026-12-15T17:00:00+00:00", open_tasks=len(ts), to_review=0, needs_answer=0,
                      suggested=sum(t["status"] == "suggested" for t in ts), in_progress=sum(t["status"] == "received" for t in ts),
-                     with_assistant=[{"id": t["id"], "title": t["title"], "eta": None, "status": t["status"], "sent_at": NOW, "promised": promised(t), "maybe_dropped": t.get("maybe_dropped")} for t in ts if t["status"] == "received"],
+                     with_assistant=[{"id": t["id"], "title": t["title"], "eta": None, "status": t["status"], "sent_at": NOW, "promised": promised(t), "is_request": bool(t.get("is_request")), "maybe_dropped": t.get("maybe_dropped")} for t in ts if t["status"] == "received"],
                      failed_events=0, to_confirm=len(S["confirm"]), last_activity=NOW)]
     if fn == "getProject":
         return {"project": PROJECT, "agent": {"id": UID, "name": "Jarvis Lin", "timezone": "America/Los_Angeles"}, "va": {"id": "va1", "name": "VA1"},
@@ -133,7 +133,7 @@ def handle(fn, a):
                 f["follow_up_date"] = a["follow_up_date"]
         return {"ok": True, "changed": True, "requests": requests}
     if fn == "createTask":
-        t = dict(task(4, "received", "in_app", a["title"]), description=a.get("description") or "")
+        t = dict(task(4, "received", "in_app", a["title"]), description=a.get("description") or "", needed_by=a.get("needed_by"), is_request=True)
         S["tasks"].append(t)
         return t
     if fn == "cancelTask":
@@ -232,9 +232,13 @@ def main():
         page.wait_for_selector("[data-modal] textarea")
         check("With one client, a new request is already for that client", page.locator("[data-modal] select").input_value() == PID)
         page.locator("[data-modal] textarea").first.fill("Find a sitter for Saturday's showings")
+        check("A new request does not ask for a day", page.locator("[data-modal] input[type=date]").count() == 0)
+        page.click("[data-modal] button:has-text('Add a day you need it by')")
+        page.fill("[data-modal] input[type=date]", "2026-12-18")
         page.click("[data-modal] button:has-text('Send to VA1')")
         page.wait_for_selector("[data-tour='home-with'] li >> text=Find a sitter")
         first = page.locator("[data-tour='home-with'] li").first.inner_text()
+        check("The day she needs it by goes with it and shows on its row", (last_call("createTask") or {}).get("needed_by") == "2026-12-18" and "needed by Fri, Dec 18" in first, first)
         check("A request sent from home stays in view, at the top", last_call("createTask") is not None and "Find a sitter" in first and "project=" not in page.url, first)
         S["tasks"] = [t for t in S["tasks"] if not t["title"].startswith("Find a sitter")]
         page.locator("button:has-text('Dana Whitfield (run test)')").first.click()
