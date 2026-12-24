@@ -210,7 +210,7 @@ test("notSetUp is a 503 with the sentence shown to the person", () => {
   const err = notSetUp(kit);
   assert.ok(err instanceof FakeRpcError);
   assert.equal(err.status, 503);
-  assert.equal(err.message, "Email and client contacts are not set up yet. Ask your admin to run the client contacts and email migration in Supabase.");
+  assert.equal(err.message, "Contacts are not available yet.");
 });
 
 test("a wrong kind, a bad address and a bad number are refused before the database is asked", async () => {
@@ -270,8 +270,8 @@ test("the same value twice on one card is refused, or handed back when the calle
 
 test("the thirteenth contact is refused", async () => {
   for (let i = 0; i < MAX_CONTACTS_PER_PROJECT; i++) seed(DANA, "email", `person${i}@fernmail.example`);
-  await refused(addContact(kit, VA, DANA, { kind: "email", value: DANA_EMAIL }), 400, "A project can hold up to 12 contacts.");
-  await refused(addContact(kit, VA, DANA, { kind: "phone", value: "310 555 0123" }), 400, "A project can hold up to 12 contacts.");
+  await refused(addContact(kit, VA, DANA, { kind: "email", value: DANA_EMAIL }), 400, "Remove a contact before you add another.");
+  await refused(addContact(kit, VA, DANA, { kind: "phone", value: "310 555 0123" }), 400, "Remove a contact before you add another.");
   assert.equal(sent("POST", "client_contacts"), 0);
   // A full card still answers for a value it already holds.
   const held = await addContact(kit, VA, DANA, { kind: "email", value: "person3@fernmail.example" }, { allowExisting: true });
@@ -370,13 +370,13 @@ test("a value someone else put on this card a moment ago is not saved twice", as
 
 test("a write that fails gives one plain sentence and leaves no audit entry", async () => {
   broken.add("POST client_contacts");
-  await refused(addContact(kit, VA, DANA, { kind: "email", value: DANA_EMAIL }), 500, "The contact could not be saved. Try again.");
+  await refused(addContact(kit, VA, DANA, { kind: "email", value: DANA_EMAIL }), 500, "That was not saved. Try again.");
   broken.clear();
 
   // The move from an archived card can fail too.
   seed(ELLIS, "phone", DANA_PHONE);
   broken.add("PATCH client_contacts");
-  await refused(addContact(kit, VA, DANA, { kind: "phone", value: DANA_PHONE }), 500, "The contact could not be saved. Try again.");
+  await refused(addContact(kit, VA, DANA, { kind: "phone", value: DANA_PHONE }), 500, "That was not saved. Try again.");
   assert.equal(contactRows()[0].project_id, ELLIS.id);
   assert.deepEqual(audits, []);
 });
@@ -384,7 +384,7 @@ test("a write that fails gives one plain sentence and leaves no audit entry", as
 test("before the migration the list is null and every change answers with the 503", async () => {
   tables.delete("client_contacts");
   tables.delete("mailboxes");
-  const notYet = "Email and client contacts are not set up yet. Ask your admin to run the client contacts and email migration in Supabase.";
+  const notYet = "Contacts are not available yet.";
   assert.equal(await projectContacts(DANA.id), null);
   await refused(addContact(kit, VA, DANA, { kind: "email", value: DANA_EMAIL }), 503, notYet);
 
@@ -436,8 +436,8 @@ test("removeClientContact takes one contact off the card and answers with the re
   const phone = seed(DANA, "phone", DANA_PHONE);
   const elsewhere = seed(MERCER, "email", "evan.mercer@mercer-home.example");
 
-  await refused(handlers.removeClientContact({ profile: VA }, { project_id: DANA.id, contact_id: "not-an-id" }), 400, "Contact not found.");
-  await refused(handlers.removeClientContact({ profile: VA }, { project_id: DANA.id }), 400, "Contact not found.");
+  await refused(handlers.removeClientContact({ profile: VA }, { project_id: DANA.id, contact_id: "not-an-id" }), 400, "This contact was already removed.");
+  await refused(handlers.removeClientContact({ profile: VA }, { project_id: DANA.id }), 400, "This contact was already removed.");
   assert.equal(sent("DELETE", "client_contacts"), 0);
 
   const left = (await handlers.removeClientContact({ profile: VA }, { project_id: DANA.id, contact_id: email.id })) as ClientContact[];
@@ -459,7 +459,7 @@ test("two adds at the same moment cannot leave a card with more than 12 contacts
   for (let i = 0; i < MAX_CONTACTS_PER_PROJECT - 1; i++) seed(DANA, "email", `person${i}@fernmail.example`);
   // Somebody else's add lands after this request read the card and before it writes: both saw eleven.
   beforeInsert = () => void seed(DANA, "phone", "+14155550199");
-  await refused(addContact(kit, VA, DANA, { kind: "email", value: DANA_EMAIL, person: "Dana Whitfield" }), 400, "A project can hold up to 12 contacts.");
+  await refused(addContact(kit, VA, DANA, { kind: "email", value: DANA_EMAIL, person: "Dana Whitfield" }), 400, "Remove a contact before you add another.");
 
   // The card rests at twelve. The row this request wrote is taken back, the other person's stays.
   const onDana = contactRows().filter((c) => c.project_id === DANA.id);
@@ -488,7 +488,7 @@ test("a value moved from an archived card goes back there when the card filled u
   const old = seed(ELLIS, "email", "margaret.ellis@fernmail.example", "M. Ellis");
   old.created_at = "2026-12-01T09:00:00.000Z";
   beforeInsert = () => void seed(DANA, "phone", "+14155550199");
-  await refused(addContact(kit, VA, DANA, { kind: "email", value: "margaret.ellis@fernmail.example", person: "Margaret Ellis" }), 400, "A project can hold up to 12 contacts.");
+  await refused(addContact(kit, VA, DANA, { kind: "email", value: "margaret.ellis@fernmail.example", person: "Margaret Ellis" }), 400, "Remove a contact before you add another.");
 
   assert.equal(contactRows().filter((c) => c.project_id === DANA.id).length, MAX_CONTACTS_PER_PROJECT);
   // The archived card has its contact back exactly as it was.

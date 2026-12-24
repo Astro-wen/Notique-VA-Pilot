@@ -6,6 +6,7 @@ import { db } from "./supabase";
 import { normalizePhone } from "./notify";
 import { cleanPerson, normalizeEmail, oneLine } from "./mail/model";
 import { phoneText } from "@/lib/client/format";
+import { logDetail } from "./log";
 import type { KitHandler, ServerKit } from "./kit";
 import type { ClientContact, ContactKind, Profile, Project } from "@/lib/types";
 
@@ -16,13 +17,14 @@ const COLUMNS = "id,project_id,kind,value,person,created_at";
 
 const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
 
-/** The 503 every new handler throws when the migration has not been applied. */
+/** The 503 every contact handler throws when the table cannot be read, which is what a missing migration looks like. */
 export function notSetUp(kit: ServerKit): Error {
-  return new kit.RpcError("Email and client contacts are not set up yet. Ask your admin to run the client contacts and email migration in Supabase.", 503);
+  logDetail("contacts", "client_contacts could not be read. Is the client contacts migration applied?");
+  return new kit.RpcError("Contacts are not available yet.", 503);
 }
 
 function notSaved(kit: ServerKit): Error {
-  return new kit.RpcError("The contact could not be saved. Try again.", 500);
+  return new kit.RpcError("That was not saved. Try again.", 500);
 }
 
 /** A contact as a person reads it in a sentence: a phone number the way every screen writes it, an address as it is. */
@@ -44,7 +46,7 @@ export async function projectContacts(projectId: string): Promise<ClientContact[
 }
 
 function cardFull(kit: ServerKit): Error {
-  return new kit.RpcError(`A project can hold up to ${MAX_CONTACTS_PER_PROJECT} contacts.`, 400);
+  return new kit.RpcError("Remove a contact before you add another.", 400);
 }
 
 /**
@@ -101,7 +103,7 @@ export async function addContact(
     const connected = mailbox.error ? null : (mailbox.data as { address: string | null } | null);
     if (value === normalizeEmail(profile?.email) || value === (connected?.address ?? null)) {
       if (actor.id === project.agent_id) throw new kit.RpcError("That is your own address. Add the client's address.", 400);
-      const firstName = oneLine(profile?.name, 60).split(" ")[0] || "this user";
+      const firstName = oneLine(profile?.name, 60).split(" ")[0] || "this User";
       throw new kit.RpcError(`That is ${firstName}'s own address. Add the client's address.`, 400);
     }
   }
@@ -190,7 +192,7 @@ export function contactHandlers(kit: ServerKit): Record<string, KitHandler> {
       const p = kit.me(ctx);
       const project = await kit.loadProject(p, args.project_id);
       const contactId = typeof args.contact_id === "string" ? args.contact_id.trim() : "";
-      if (!UUID.test(contactId)) throw new kit.RpcError("Contact not found.", 400);
+      if (!UUID.test(contactId)) throw new kit.RpcError("This contact was already removed.", 400);
       // Mail already filed stays where it is. Later mail from that address no longer matches.
       const res = await db().from("client_contacts").delete().eq("id", contactId).eq("project_id", project.id).select("id,kind");
       if (res.error) throw notSetUp(kit);

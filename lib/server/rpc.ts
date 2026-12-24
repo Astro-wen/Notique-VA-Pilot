@@ -19,14 +19,19 @@ import {
   type RawLine,
 } from "./pipeline";
 import type { ServerKit } from "./kit";
+import { CHECK_FAILED, DRAFT_FAILED, FILE_MISSING, NOT_FINISHED, NOT_SET_UP, NO_SPEECH, NO_TEXT, UNAVAILABLE, conversationProblem, draftProblem, logDetail, watchProblem } from "./log";
+import { checkinItems, checkinRows } from "./checkin";
 import { contactHandlers, projectContacts } from "./contacts";
 import { citesUser } from "./mail/clean";
 import { mailHandlers } from "./mail/handlers";
-import { worklistHandlers } from "./worklist";
+import { correctionIn, correctionLine, sameWork, withCorrection } from "./work";
+import { dayOf, localDay, promisedDay, worklistHandlers, type PromiseNote } from "./worklist";
 import { pendingSenderCount, syncAllMailboxes } from "./mail/sync";
 import type {
   AdminUser,
   AgentSummary,
+  CheckKey,
+  EventChecks,
   EventDetail,
   EventRow,
   EventSource,
@@ -75,14 +80,36 @@ type Handler = (ctx: Ctx, args: any) => Promise<unknown>;
 /* Helpers                                                             */
 /* ------------------------------------------------------------------ */
 
-function q<T>(res: { data: T | null; error: { message: string } | null }): T {
+type DbAnswer<T> = { data: T | null; error: { message: string } | null };
+
+/** The rows of a read. What the database said goes to the log. */
+function q<T>(res: DbAnswer<T>): T {
   if (res.error) {
-    // Raised by the facts_guard trigger when a conversation was submitted while this change was on its way.
-    if (res.error.message.includes("EVENT_LOCKED")) throw new RpcError("This conversation was just submitted, so the change was not saved. Reopen it to make changes.", 409);
-    throw new RpcError(`Database error: ${res.error.message}`, 500);
+    logDetail("read failed", res.error);
+    throw new RpcError("That did not load. Try again.", 500);
   }
   return res.data as T;
 }
+
+/** The rows of a write. */
+function wrote<T>(res: DbAnswer<T>): T {
+  if (res.error) {
+    // Raised by the facts_guard trigger when a conversation was submitted while this change was on its way.
+    if (res.error.message.includes("EVENT_LOCKED")) throw new RpcError(SUBMITTED, 409);
+    logDetail("write failed", res.error);
+    throw new RpcError(NOT_SAVED, 500);
+  }
+  return res.data as T;
+}
+
+const NOT_SAVED = "That was not saved. Try again.";
+const DID_NOT_WORK = "That did not work. Try again.";
+const SUBMITTED = "This was already submitted. Reopen it to make changes.";
+const NOTE_GONE = "This note no longer exists.";
+const NOTE_CHANGED = "Someone just changed this note. Check it again.";
+const CONVERSATION_CHANGED = "Someone just changed this conversation. Reload the page.";
+const JUST_CHANGED = "This just changed. Reload the page.";
+const UPLOAD_FAILED = "The file did not upload. Try again.";
 
 function me(ctx: Ctx): Profile {
   if (!ctx.profile) throw new RpcError("Please sign in again.", 401);
@@ -117,6 +144,11 @@ function longText(v: unknown, label: string, max: number): string {
   return v.trim();
 }
 
+/** The same for text that may be left out. */
+function optLongText(v: unknown, label: string, max: number): string {
+  return typeof v === "string" && v.trim() ? longText(v, label, max) : "";
+}
+
 function optStr(v: unknown, max = 500): string | null {
   return typeof v === "string" && v.trim() ? v.trim().slice(0, max) : null;
 }
@@ -124,8 +156,8 @@ function optStr(v: unknown, max = 500): string | null {
 const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
 
 /** A record id from the client. Anything that is not a UUID is treated as not found instead of reaching the database. */
-function uid(v: unknown, label: string): string {
-  if (typeof v !== "string" || !UUID.test(v.trim())) throw new RpcError(`${label} not found.`, 404);
+function uid(v: unknown, label: string, gone = `${label} not found.`): string {
+  if (typeof v !== "string" || !UUID.test(v.trim())) throw new RpcError(gone, 404);
   return v.trim();
 }
 
@@ -161,11 +193,11 @@ function enoughText(text: string): boolean {
 async function assertAgentAccess(p: Profile, agentId: string): Promise<void> {
   if (p.role === "admin") return;
   if (p.role === "agent") {
-    if (p.id !== agentId) throw new RpcError("You do not have access to this user.", 403);
+    if (p.id !== agentId) throw new RpcError("You do not have access to this User.", 403);
     return;
   }
   const rows = q(await db().from("assignments").select("agent_id").eq("va_id", p.id).eq("agent_id", agentId));
-  if (!rows || (rows as any[]).length === 0) throw new RpcError("This user is not assigned to you.", 403);
+  if (!rows || (rows as any[]).length === 0) throw new RpcError("This User is not assigned to you.", 403);
 }
 
 async function loadProject(p: Profile, projectId: unknown): Promise<Project> {
@@ -177,19 +209,26 @@ async function loadProject(p: Profile, projectId: unknown): Promise<Project> {
 }
 
 async function loadEvent(p: Profile, eventId: unknown): Promise<EventRow & { raw_text: string | null; stt_id: string | null; source_path: string | null }> {
-  const id = uid(eventId, "Event");
+  const gone = "This conversation no longer exists.";
+  const id = uid(eventId, "Conversation", gone);
   const row = q(await db().from("events").select("*").eq("id", id).maybeSingle()) as any;
-  if (!row) throw new RpcError("Event not found.", 404);
+  if (!row) throw new RpcError(gone, 404);
   await assertAgentAccess(p, row.agent_id);
   return row;
 }
 
 async function loadTask(p: Profile, taskId: unknown): Promise<Task> {
-  const id = uid(taskId, "Task");
+  const gone = `This ${p.role === "agent" ? "request" : "ticket"} no longer exists.`;
+  const id = uid(taskId, "Ticket", gone);
   const row = q(await db().from("tasks").select("*").eq("id", id).maybeSingle()) as Task | null;
-  if (!row) throw new RpcError("This request was not found. It may have been removed.", 404);
+  if (!row) throw new RpcError(gone, 404);
   await assertAgentAccess(p, row.agent_id);
   return row;
+}
+
+/** A note as the console reads it, with who decided it. */
+function withDecider(f: any, names: Record<string, string>, userId: string): Fact {
+  return { ...f, confidence: f.confidence === null ? null : Number(f.confidence), verified_by_name: f.verified_by ? names[f.verified_by] ?? null : null, confirmed_by_user: !!f.verified_by && f.verified_by === userId };
 }
 
 async function audit(p: Profile | null, action: string, type: string, id: string, detail?: unknown) {
@@ -203,10 +242,96 @@ async function nameMap(ids: (string | null | undefined)[]): Promise<Record<strin
   return Object.fromEntries(rows.map((r) => [r.id, r.name]));
 }
 
+/** The first name of the assistant who serves this user, or the given words when there is none. */
+async function assistantOf(row: { agent_id?: string; project_id: string }, otherwise: string): Promise<string> {
+  const agentId = row.agent_id ?? (q(await db().from("projects").select("agent_id").eq("id", row.project_id).maybeSingle()) as { agent_id: string } | null)?.agent_id;
+  if (!agentId) return otherwise;
+  const links = q(await db().from("assignments").select("va_id").eq("agent_id", agentId).limit(1)) as { va_id: string }[];
+  const name = links[0] ? (await nameMap([links[0].va_id]))[links[0].va_id] : null;
+  return name?.trim().split(" ")[0] || otherwise;
+}
+
+/** The screens look for the word delivered, cancelled or dismissed in this sentence. */
+function alreadyClosed(p: Profile, task: Task): string {
+  return `This ${p.role === "agent" ? "request" : "ticket"} was already ${task.status}.`;
+}
+
+function accountNotCreated(error: unknown): RpcError {
+  logDetail("account not created", error);
+  return new RpcError("The account was not created. Check the email and try again.");
+}
+
+const CHECK_KEYS: CheckKey[] = ["consent", "pii", "fair_housing", "type_match"];
+
+/** The checks a conversation needs. Only a recording asks for everyone's consent. */
+export function checksFor(source: EventSource): CheckKey[] {
+  return CHECK_KEYS.filter((k) => k !== "consent" || source === "recording" || source === "voice_memo");
+}
+
+/** The stored checks with the ticks a screen sent. Whoever changes a tick is remembered, and nobody else is. */
+export function tickChecks(before: EventChecks | null, sent: unknown, personId: string): EventChecks {
+  const next: EventChecks = { ...(before ?? {}) };
+  const by = { ...(before?.by ?? {}) };
+  const given = (sent && typeof sent === "object" ? sent : {}) as Record<string, unknown>;
+  for (const key of CHECK_KEYS) {
+    const on = given[key];
+    if (typeof on !== "boolean" || on === !!next[key]) continue;
+    next[key] = on;
+    if (on) by[key] = personId;
+    else delete by[key];
+  }
+  if (Object.keys(by).length) next.by = by;
+  else delete next.by;
+  return next;
+}
+
 function pauseTimerPatch(task: Task): Record<string, unknown> {
   if (!task.timer_started_at) return {};
   const add = Math.max(0, Date.now() - new Date(task.timer_started_at).getTime());
   return { logged_ms: Number(task.logged_ms) + Math.min(add, 12 * 3600 * 1000), timer_started_at: null };
+}
+
+/** A User's own wording for a note, while it still stands. due is there only when the User changed the day. */
+interface Correction {
+  statement: string;
+  due?: string | null;
+  by: string;
+  at: string;
+}
+
+/** The corrections of these notes by their User that still stand, by note. Read from the audit log, which outlives a VA's decision. */
+async function userCorrections(factIds: string[]): Promise<Map<string, Correction>> {
+  const found = new Map<string, Correction>();
+  if (factIds.length === 0) return found;
+  const rows = q(
+    await db().from("audit_log").select("object_id,actor_id,action,detail,at").in("action", ["fact.correct", "fact.correct_undo", "fact.answer", "fact.answer_undo"]).in("object_id", factIds).order("at", { ascending: false }).limit(1000),
+  ) as { object_id: string; actor_id: string; action: string; detail: any; at: string }[];
+  const seen = new Set<string>();
+  for (const r of rows) {
+    if (seen.has(r.object_id)) continue;
+    seen.add(r.object_id);
+    // Taking back a second correction leaves the first one standing.
+    const d = r.action === "fact.correct" || (r.action === "fact.answer" && r.detail?.answer === "fix") ? r.detail : r.detail?.standing;
+    if (typeof d?.statement === "string") found.set(r.object_id, { statement: d.statement, ...("due" in d ? { due: d.due } : {}), by: r.actor_id, at: r.at });
+  }
+  return found;
+}
+
+/**
+ * Brings a User's correction to every ticket and suggestion opened from the note: as the first line of its text and
+ * in its thread. Without a line the correction is taken away again. Answers how many the assistant already has.
+ */
+async function carryCorrection(factId: string, line: string | null, said: string): Promise<number> {
+  const open = q(await db().from("tasks").select("id,status,description").eq("origin_fact_id", factId).in("status", ["received", "in_progress", "waiting", "suggested"])) as { id: string; status: string; description: string }[];
+  let withAssistant = 0;
+  for (const t of open) {
+    const description = withCorrection(t.description, line);
+    if (description === t.description) continue;
+    wrote(await db().from("tasks").update({ description }).eq("id", t.id).select("id"));
+    await systemMessage(t.id, said);
+    if (t.status !== "suggested") withAssistant += 1;
+  }
+  return withAssistant;
 }
 
 async function systemMessage(taskId: string, body: string) {
@@ -216,10 +341,10 @@ async function systemMessage(taskId: string, body: string) {
 function stripEvent(e: any, forAgent = false, withUnverified = false): EventRow {
   const { raw_text: _r, stt_id: _s, source_path: _p, submitted_by: _b, created_by: _c, ...rest } = e;
   void _r; void _s; void _p; void _b; void _c;
-  if (!forAgent) return rest as EventRow;
+  if (!forAgent) return { ...rest, error: conversationProblem(rest.error) } as EventRow;
   // Internal review data stays on the VA side. The AI summary shows before verification only where the caller asks for it.
   const showSummary = rest.status === "submitted" || (withUnverified && (rest.status === "ready" || rest.status === "in_review"));
-  return { ...rest, settles: [], summary: showSummary ? rest.summary : null, checks: {}, review_ms: 0, escalation_note: null, audio_path: null, speaker_map: {}, error: rest.status === "failed" ? rest.error : null } as EventRow;
+  return { ...rest, settles: [], summary: showSummary ? rest.summary : null, checks: {}, review_ms: 0, escalation_note: null, audio_path: null, speaker_map: {}, error: rest.status === "failed" ? conversationProblem(rest.error) : null } as EventRow;
 }
 
 /**
@@ -260,20 +385,21 @@ async function fetchLines(eventId: string): Promise<any[]> {
 /* ------------------------------------------------------------------ */
 
 async function setEventStatus(id: string, status: string, extra: Record<string, unknown> = {}) {
-  q(await db().from("events").update({ status, status_changed_at: new Date().toISOString(), ...extra }).eq("id", id).select("id"));
+  wrote(await db().from("events").update({ status, status_changed_at: new Date().toISOString(), ...extra }).eq("id", id).select("id"));
 }
 
 async function failEvent(id: string, err: unknown) {
-  const message = err instanceof PipelineError || err instanceof RpcError ? err.message : `Processing failed: ${(err as Error)?.message ?? "unknown error"}`;
+  logDetail(`conversation ${id} failed`, err);
+  const message = err instanceof PipelineError ? conversationProblem(err.message) : NOT_FINISHED;
   // Only work that is still in flight can fail. A late error from a second worker must not undo a finished event.
-  q(await db().from("events").update({ status: "failed", status_changed_at: new Date().toISOString(), error: message.slice(0, 500) }).eq("id", id).in("status", ["processing", "extracting"]).select("id"));
+  wrote(await db().from("events").update({ status: "failed", status_changed_at: new Date().toISOString(), error: message }).eq("id", id).in("status", ["processing", "extracting"]).select("id"));
 }
 
 async function insertLines(eventId: string, lines: RawLine[]) {
   await db().from("transcript_lines").delete().eq("event_id", eventId);
   const rows = lines.map((l, idx) => ({ event_id: eventId, idx, start_ms: l.start_ms, speaker: l.speaker.slice(0, 60), text: l.text }));
   for (let i = 0; i < rows.length; i += 500) {
-    q(await db().from("transcript_lines").insert(rows.slice(i, i + 500)).select("id"));
+    wrote(await db().from("transcript_lines").insert(rows.slice(i, i + 500)).select("id"));
   }
 }
 
@@ -281,7 +407,7 @@ async function runExtraction(eventId: string) {
   const event = q(await db().from("events").select("*").eq("id", eventId).single()) as any;
   const project = q(await db().from("projects").select("*").eq("id", event.project_id).single()) as Project;
   const lines = await fetchLines(eventId);
-  if (lines.length === 0) throw new PipelineError("No readable text was found in this upload.");
+  if (lines.length === 0) throw new PipelineError(NO_TEXT);
 
   // Earlier conversations count whether or not the VA has checked them yet, so a second upload does not repeat the first.
   const earlier = q(await db().from("events").select("id").eq("project_id", project.id).in("status", ["submitted", "ready", "in_review"]).neq("id", eventId)) as { id: string }[];
@@ -349,10 +475,10 @@ async function runExtraction(eventId: string) {
       position,
     };
   });
-  const inserted = rows.length ? (q(await db().from("facts").insert(rows).select("id,section,tag,statement,suggested_task,position,evidence")) as ActionSource[]) : [];
+  const inserted = rows.length ? (wrote(await db().from("facts").insert(rows).select("id,section,tag,statement,suggested_task,position,evidence")) as ActionSource[]) : [];
 
   const speakerMap = { ...(result.speakers ?? {}), ...(event.speaker_map ?? {}) };
-  const ready = q(
+  const ready = wrote(
     await db()
       .from("events")
       .update({ status: "ready", status_changed_at: new Date().toISOString(), summary: result.summary || null, speaker_map: speakerMap, error: null, ...(result.settles.length ? { settles: result.settles } : {}) })
@@ -366,7 +492,7 @@ async function runExtraction(eventId: string) {
   const overtaken = Array.from(new Set([...result.facts.map((f) => f.supersedes_id).filter(Boolean), ...result.settles])) as string[];
   if (ready.length && overtaken.length) {
     const open = q(await db().from("tasks").select("id").in("origin_fact_id", overtaken).in("status", ["received", "in_progress", "waiting"])) as { id: string }[];
-    for (const t of open) await systemMessage(t.id, `A later conversation, "${event.title}", may make this unnecessary. Worth a check before more work goes in.`);
+    for (const t of open) await systemMessage(t.id, `"${event.title}" may have changed this. Check it first.`);
   }
   await audit(null, "event.extract", "event", eventId, { model: lastModelUsed, facts: rows.length, tickets_opened: work.opened, suggested: work.suggested });
 }
@@ -385,11 +511,20 @@ const AUTO_TICKET_LIMIT = 6;
 async function openActionItems(event: any, facts: ActionSource[], userName: string | null): Promise<{ opened: number; suggested: number }> {
   let opened = 0;
   let suggested = 0;
-  for (const f of facts) {
-    const t = f.suggested_task;
-    if (!t?.title || !TASK_SECTIONS.includes(f.section as Section)) continue;
-    const ownWords = event.source !== "email" || citesUser(f.evidence, userName);
-    const auto = f.section === "next_steps" && f.tag === "User" && ownWords && opened < AUTO_TICKET_LIMIT;
+  const work = facts.filter((f) => f.suggested_task?.title && TASK_SECTIONS.includes(f.section as Section));
+  const promised = (f: ActionSource) => f.section === "next_steps" && f.tag === "User" && (event.source !== "email" || citesUser(f.evidence, userName));
+  const auto = new Set(work.filter(promised).slice(0, AUTO_TICKET_LIMIT));
+  // The model is told not to suggest work that was already asked for, and does it anyway.
+  const underway = q(await db().from("tasks").select("title,category,description").eq("project_id", event.project_id).in("status", ["received", "in_progress", "waiting"])) as { title: string; category: string; description: string }[];
+  // The promises first, so a suggestion can be compared with the tickets this conversation opened itself.
+  for (const f of [...work.filter((x) => auto.has(x)), ...work.filter((x) => !auto.has(x))]) {
+    const t = f.suggested_task as SuggestedTask;
+    // A promise over the limit is still a promise, so it is always kept.
+    if (!promised(f) && underway.some((u) => sameWork(t, u))) {
+      // Taken off the note as well, or the submit would suggest it again.
+      await db().from("facts").update({ suggested_task: null }).eq("id", f.id);
+      continue;
+    }
     const ins = await db()
       .from("tasks")
       .insert({
@@ -399,17 +534,18 @@ async function openActionItems(event: any, facts: ActionSource[], userName: stri
         description: t.description || f.statement,
         category: t.category || "Research",
         est_minutes: t.est_minutes ?? null,
-        status: auto ? "received" : "suggested",
-        ...(auto ? { requested_via: "auto", assigned_at: new Date().toISOString() } : {}),
+        status: auto.has(f) ? "received" : "suggested",
+        ...(auto.has(f) ? { requested_via: "auto", assigned_at: new Date().toISOString() } : {}),
         origin_fact_id: f.id,
         origin_event_id: event.id,
       })
       .select("*")
       .single();
     if (ins.error || !ins.data) continue;
-    if (auto) {
+    if (auto.has(f)) {
       opened += 1;
-      await systemMessage((ins.data as Task).id, `Opened automatically from "${event.title}", where this was promised to the client. It can be cancelled if it is not needed.`);
+      underway.push({ title: t.title, category: t.category || "Research", description: t.description });
+      await systemMessage((ins.data as Task).id, `${userName?.split(" ")[0] || "The User"} promised this in "${event.title}".`);
     } else suggested += 1;
   }
   return { opened, suggested };
@@ -417,7 +553,7 @@ async function openActionItems(event: any, facts: ActionSource[], userName: stri
 
 async function processText(eventId: string, text: string) {
   const lines = parseTranscriptText(text);
-  if (lines.length === 0) throw new PipelineError("No readable text was found in this upload.");
+  if (lines.length === 0) throw new PipelineError(NO_TEXT);
   await insertLines(eventId, lines);
   await runExtraction(eventId);
 }
@@ -430,11 +566,11 @@ async function ingestSource(eventId: string, src: { imagePaths?: string[]; fileP
     body = await transcribeScreenshots(urls);
   } else if (src.filePath) {
     const dl = await db().storage.from(BUCKET).download(src.filePath);
-    if (dl.error || !dl.data) throw new PipelineError(`Could not read the uploaded file: ${dl.error?.message ?? "unknown error"}`);
+    if (dl.error || !dl.data) throw new Error(`the uploaded file could not be read: ${dl.error?.message ?? "no detail"}`);
     const buffer = Buffer.from(await dl.data.arrayBuffer());
     body = /\.docx$/i.test(src.filePath) ? await docxToText(buffer) : buffer.toString("utf8");
   }
-  q(await db().from("events").update({ raw_text: body.slice(0, 400000) }).eq("id", eventId).select("id"));
+  wrote(await db().from("events").update({ raw_text: body.slice(0, 400000) }).eq("id", eventId).select("id"));
   await processText(eventId, body);
 }
 
@@ -456,7 +592,10 @@ function inBackground(eventId: string, work: () => Promise<void>) {
 
 async function signedUrl(path: string, seconds: number, download?: string): Promise<string> {
   const res = await db().storage.from(BUCKET).createSignedUrl(path, seconds, download ? { download } : undefined);
-  if (res.error || !res.data) throw new RpcError(`Could not open file: ${res.error?.message ?? "unknown error"}`, 500);
+  if (res.error || !res.data) {
+    logDetail("file link failed", res.error);
+    throw new RpcError("The file did not open. Try again.", 500);
+  }
   return res.data.signedUrl;
 }
 
@@ -493,18 +632,18 @@ async function startAudio(eventId: string, audioPath: string) {
 async function advanceEvent(event: any): Promise<void> {
   if (event.status === "processing" && !event.stt_id) {
     if (Date.now() - new Date(event.status_changed_at).getTime() > 5 * 60 * 1000) {
-      await failEvent(event.id, new PipelineError("Transcription did not start. Press Retry."));
+      await failEvent(event.id, new Error("the transcription did not start within 5 minutes"));
     }
     return;
   }
   if (event.status === "processing" && event.stt_id) {
     const stt = await getTranscription(event.stt_id);
     if (stt.status === "error") {
-      await failEvent(event.id, new PipelineError(`Transcription failed: ${stt.error ?? "unknown error"}`));
+      await failEvent(event.id, new Error(`the transcription failed: ${stt.error ?? "no detail"}`));
       return;
     }
     if (stt.status !== "completed") return;
-    const claimed = q(
+    const claimed = wrote(
       await db()
         .from("events")
         .update({ status: "extracting", status_changed_at: new Date().toISOString(), duration_sec: stt.durationSec ?? event.duration_sec })
@@ -514,7 +653,7 @@ async function advanceEvent(event: any): Promise<void> {
     ) as any[];
     if (claimed.length === 0) return;
     try {
-      if (!stt.lines || stt.lines.length === 0) throw new PipelineError("The recording did not contain any speech we could transcribe.");
+      if (!stt.lines || stt.lines.length === 0) throw new PipelineError(NO_SPEECH);
       await insertLines(event.id, stt.lines);
       await runExtraction(event.id);
     } catch (err) {
@@ -525,7 +664,7 @@ async function advanceEvent(event: any): Promise<void> {
   if (event.status === "extracting") {
     const age = Date.now() - new Date(event.status_changed_at).getTime();
     if (age < 4 * 60 * 1000) return;
-    const claimed = q(
+    const claimed = wrote(
       await db()
         .from("events")
         .update({ status_changed_at: new Date().toISOString() })
@@ -542,8 +681,8 @@ async function advanceEvent(event: any): Promise<void> {
       } else if (event.raw_text) {
         await processText(event.id, event.raw_text);
       } else {
-        // The background read never finished. Fail it so Retry can pick it up again.
-        throw new PipelineError("Reading this upload did not finish. Press Retry.");
+        // The background read never finished. Fail it so it can be tried again.
+        throw new Error("the background read never finished");
       }
     } catch (err) {
       await failEvent(event.id, err);
@@ -583,7 +722,8 @@ async function projectList(agentId: string): Promise<ProjectListItem[]> {
   if (projects.length === 0) return [];
   const ids = projects.map((p) => p.id);
   const events = q(await db().from("events").select("id,project_id,status,source,occurred_at,due_at").in("project_id", ids)) as any[];
-  const tasks = q(await db().from("tasks").select("id,project_id,status,agent_feedback,title,eta,assigned_at").in("project_id", ids)) as any[];
+  const tasks = q(await db().from("tasks").select("id,project_id,status,agent_feedback,title,eta,assigned_at,origin_fact_id").in("project_id", ids)) as any[];
+  const promised = await promisedDays(tasks.filter((t) => ["received", "in_progress"].includes(t.status) && !t.eta));
   const submittedIds = events.filter((e) => e.status === "submitted").map((e) => e.id);
   const toConfirm = submittedIds.length
     ? (q(await db().from("facts").select("project_id").in("event_id", submittedIds).eq("verdict", "insufficient").is("resolved_at", null)) as { project_id: string }[])
@@ -603,13 +743,28 @@ async function projectList(agentId: string): Promise<ProjectListItem[]> {
       in_progress: tasks.filter((t) => t.project_id === p.id && ["received", "in_progress"].includes(t.status)).length,
       with_assistant: tasks
         .filter((t) => t.project_id === p.id && ["received", "in_progress"].includes(t.status))
-        .map((t) => ({ id: t.id, title: t.title, eta: t.eta ?? null, status: t.status, sent_at: t.assigned_at ?? null })),
+        .map((t) => ({ id: t.id, title: t.title, eta: t.eta ?? null, status: t.status, sent_at: t.assigned_at ?? null, promised: promised.get(t.origin_fact_id ?? "") ?? null })),
       // A failed email is left out: nobody uploaded it, and the VA still sees it in the queue.
       failed_events: ev.filter((e) => e.status === "failed" && e.source !== "email").length,
       to_confirm: toConfirm.filter((f) => f.project_id === p.id).length,
       last_activity: last,
     };
   });
+}
+
+/** The day the user promised the client, by the note a ticket was opened from. */
+async function promisedDays(tasks: { origin_fact_id: string | null }[]): Promise<Map<string, string>> {
+  const ids = Array.from(new Set(tasks.map((t) => t.origin_fact_id).filter(Boolean))) as string[];
+  const found = new Map<string, string>();
+  // The ids travel in the address of the request, so a long list is read in parts.
+  for (let i = 0; i < ids.length; i += 150) {
+    const rows = q(await db().from("facts").select("id,section,verdict,follow_up_date").in("id", ids.slice(i, i + 150)).not("follow_up_date", "is", null)) as (PromiseNote & { id: string })[];
+    for (const f of rows) {
+      const day = promisedDay(f);
+      if (day) found.set(f.id, day);
+    }
+  }
+  return found;
 }
 
 async function decorateTasks(tasks: Task[]): Promise<Task[]> {
@@ -620,8 +775,10 @@ async function decorateTasks(tasks: Task[]): Promise<Task[]> {
   const projects = q(await db().from("projects").select("id,client_name").in("id", projectIds)) as any[];
   const eventIds = Array.from(new Set(tasks.map((t) => t.origin_event_id).filter(Boolean))) as string[];
   const events = eventIds.length ? (q(await db().from("events").select("id,title").in("id", eventIds)) as any[]) : [];
+  const promised = await promisedDays(tasks);
   return tasks.map((t) => ({
     ...t,
+    promised: promised.get(t.origin_fact_id ?? "") ?? null,
     logged_ms: Number(t.logged_ms),
     project_name: projects.find((p) => p.id === t.project_id)?.client_name ?? "",
     origin_event_title: events.find((e) => e.id === t.origin_event_id)?.title ?? null,
@@ -651,14 +808,19 @@ async function recentTwin<T>(table: string, match: Record<string, unknown>): Pro
 async function projectWatches(projectId: string, forAgent: boolean): Promise<Watch[] | null> {
   const res = await db().from("watches").select("*").eq("project_id", projectId).neq("status", "closed").order("created_at", { ascending: false });
   if (res.error) return null;
-  const rows = (res.data ?? []) as Watch[];
-  // Users see what is being watched and whether it happened, not the working notes.
+  const rows = ((res.data ?? []) as Watch[]).map(plainWatch);
   // Users see what is being watched and whether it happened. The finding, sources, notes and draft are unreviewed and stay with the VA.
   return forAgent ? rows.filter((w) => w.status !== "paused").map((w) => ({ ...w, note: null, last_result: null })) : rows;
 }
 
-function watchesMissing(): RpcError {
-  return new RpcError("Watches are not set up yet. Ask your admin to run the watches migration in Supabase.", 503);
+/** A watch with a reason a person can read when its last check did not work. */
+function plainWatch(w: Watch): Watch {
+  return w.last_result?.error ? { ...w, last_result: { ...w.last_result, error: watchProblem(w.last_result.error) ?? undefined } } : w;
+}
+
+function watchesMissing(error: unknown): RpcError {
+  logDetail("watches", error);
+  return new RpcError(NOT_SET_UP, 503);
 }
 
 /**
@@ -672,15 +834,15 @@ async function runWatch(watch: Watch, actor: Profile | null): Promise<Watch> {
     const r = await checkCondition(watch.condition);
     result = { met: r.met, summary: r.summary, sources: r.sources };
   } catch (err) {
-    const message = err instanceof Error ? err.message : "The check could not run.";
-    const failed = { met: false, summary: watch.last_result?.summary ?? "", sources: watch.last_result?.sources ?? [], error: message };
-    const kept = q(await db().from("watches").update({ last_checked_at: now, last_result: failed }).eq("id", watch.id).eq("status", watch.status).select("*")) as Watch[];
+    logDetail(`check of watch ${watch.id} failed`, err);
+    const failed = { met: false, summary: watch.last_result?.summary ?? "", sources: watch.last_result?.sources ?? [], error: watchProblem(err instanceof Error ? err.message : null) ?? CHECK_FAILED };
+    const kept = wrote(await db().from("watches").update({ last_checked_at: now, last_result: failed }).eq("id", watch.id).eq("status", watch.status).select("*")) as Watch[];
     return kept[0] ?? watch;
   }
   const patch: Record<string, unknown> = { last_checked_at: now, last_result: result };
   if (result.met && watch.status === "active") {
     // Claim it first so two checks running together cannot open two tickets.
-    const claimed = q(await db().from("watches").update({ ...patch, status: "met", met_at: now }).eq("id", watch.id).eq("status", "active").select("*")) as Watch[];
+    const claimed = wrote(await db().from("watches").update({ ...patch, status: "met", met_at: now }).eq("id", watch.id).eq("status", "active").select("*")) as Watch[];
     if (claimed.length === 0) return q(await db().from("watches").select("*").eq("id", watch.id).single()) as Watch;
     try {
       const project = q(await db().from("projects").select("*").eq("id", watch.project_id).single()) as Project;
@@ -694,17 +856,17 @@ async function runWatch(watch: Watch, actor: Profile | null): Promise<Watch> {
         new Promise<string>((resolve) => setTimeout(() => resolve(""), 45000)),
       ]);
       // The user can read this ticket, so it only says what happened. The unreviewed finding and draft stay on the watch for the VA.
-      const description = `Something your assistant was watching for has happened: ${watch.condition}\n\nThey are checking the details and preparing a follow-up you can send to your client.`.slice(0, 2000);
-      const task = q(
+      const description = `This happened: ${watch.condition.replace(/[.\s]+$/, "")}. ${await assistantOf({ agent_id: project.agent_id, project_id: project.id }, "Your assistant")} is preparing a follow-up.`.slice(0, 2000);
+      const task = wrote(
         await db()
           .from("tasks")
           .insert({ project_id: project.id, agent_id: project.agent_id, title: `Follow up: ${watch.condition}`.slice(0, 140), description, category: "Follow-up draft", status: "received", requested_via: "watch", assigned_at: now, created_by: actor?.id ?? null })
           .select("*")
           .single(),
       ) as Task;
-      await systemMessage(task.id, "Opened automatically because a watched condition was met.");
+      await systemMessage(task.id, "Something you were watching for happened.");
       await audit(actor, "watch.met", "watch", watch.id, { task_id: task.id });
-      return q(await db().from("watches").update({ task_id: task.id, last_result: { ...result, draft } }).eq("id", watch.id).select("*").single()) as Watch;
+      return wrote(await db().from("watches").update({ task_id: task.id, last_result: { ...result, draft } }).eq("id", watch.id).select("*").single()) as Watch;
     } catch (err) {
       // Without a ticket nobody would act on it. Put the watch back so the next check tries again.
       await db().from("watches").update({ status: "active", met_at: null }).eq("id", watch.id).eq("status", "met").is("task_id", null);
@@ -712,7 +874,7 @@ async function runWatch(watch: Watch, actor: Profile | null): Promise<Watch> {
     }
   }
   // A slow check must not overwrite the state of a watch that was changed or met in the meantime.
-  const saved = q(await db().from("watches").update(patch).eq("id", watch.id).eq("status", watch.status).select("*")) as Watch[];
+  const saved = wrote(await db().from("watches").update(patch).eq("id", watch.id).eq("status", watch.status).select("*")) as Watch[];
   return saved[0] ?? (q(await db().from("watches").select("*").eq("id", watch.id).single()) as Watch);
 }
 
@@ -749,7 +911,7 @@ export async function reconcileEvents(budgetMs = 120000): Promise<{ advanced: nu
     try {
       // A recording that has been processing for more than a day is not coming back. Fail it so Retry can pick it up.
       if (event.status === "processing" && Date.now() - new Date(event.status_changed_at).getTime() > 24 * 3600 * 1000) {
-        await failEvent(event.id, new PipelineError("Transcription did not finish. Press Retry."));
+        await failEvent(event.id, new Error("the transcription did not finish within a day"));
       } else {
         await advanceEvent(event);
       }
@@ -762,9 +924,9 @@ export async function reconcileEvents(budgetMs = 120000): Promise<{ advanced: nu
 }
 
 async function loadWatch(p: Profile, watchId: unknown): Promise<Watch> {
-  const res = await db().from("watches").select("*").eq("id", uid(watchId, "Watch")).maybeSingle();
-  if (res.error) throw watchesMissing();
-  if (!res.data) throw new RpcError("Watch not found.", 404);
+  const res = await db().from("watches").select("*").eq("id", uid(watchId, "Watch", "This watch no longer exists.")).maybeSingle();
+  if (res.error) throw watchesMissing(res.error);
+  if (!res.data) throw new RpcError("This watch no longer exists.", 404);
   await assertAgentAccess(p, (res.data as Watch).agent_id);
   return res.data as Watch;
 }
@@ -772,6 +934,12 @@ async function loadWatch(p: Profile, watchId: unknown): Promise<Watch> {
 /* ---------- Reaching the user ---------- */
 
 const SITE = () => `https://${process.env.VERCEL_PROJECT_PRODUCTION_URL || "notiqueva.vercel.app"}`;
+
+/** Opens the request itself, not the list it is in. */
+const requestLink = (task: Task) => `${SITE()}/agent?project=${task.project_id}&request=${task.id}`;
+
+/** A title as a sentence of its own. */
+const ended = (title: string) => (/[.!?]$/.test(title) ? title : `${title}.`);
 
 async function contactPrefs(agentId: string): Promise<ContactPrefs> {
   const res = await db().from("contact_prefs").select("phone,notify,brief").eq("agent_id", agentId).maybeSingle();
@@ -846,15 +1014,20 @@ export async function sendMorningBriefs(): Promise<{ sent: number; skipped: numb
         skipped += 1;
         continue;
       }
-      const agent = q(await db().from("profiles").select("name").eq("id", row.agent_id).single()) as { name: string };
+      const agent = q(await db().from("profiles").select("name,timezone").eq("id", row.agent_id).single()) as { name: string; timezone: string };
+      const assistant = await assistantOf({ agent_id: row.agent_id, project_id: "" }, "Your assistant");
       const projects = q(await db().from("projects").select("id,client_name").eq("agent_id", row.agent_id)) as { id: string; client_name: string }[];
       const pname = (id: string) => projects.find((x) => x.id === id)?.client_name ?? "";
-      const tasks = q(await db().from("tasks").select("title,status,project_id,agent_feedback,delivered_at,eta").eq("agent_id", row.agent_id).in("status", ["suggested", "waiting", "delivered", "in_progress"]).order("created_at", { ascending: false }).limit(200)) as any[];
+      const tasks = q(await db().from("tasks").select("title,status,project_id,agent_feedback,delivered_at,eta,origin_fact_id").eq("agent_id", row.agent_id).in("status", ["suggested", "waiting", "delivered", "received", "in_progress"]).order("created_at", { ascending: false }).limit(200)) as any[];
       const ready = tasks.filter((t) => t.status === "delivered" && !t.agent_feedback && daysSince(t.delivered_at) <= 7);
       const waiting = tasks.filter((t) => t.status === "waiting");
       const suggested = tasks.filter((t) => t.status === "suggested");
-      const dueToday = tasks.filter((t) => t.status === "in_progress" && t.eta && new Date(t.eta).getTime() - Date.now() < 24 * 3600 * 1000);
-      const today = new Date().toISOString().slice(0, 10);
+      // Today is the user's day. A ticket with no ETA is due on the day that was promised, as on every screen.
+      const todayDay = localDay(new Date(), agent.timezone);
+      const today = new Date(todayDay * 86400000).toISOString().slice(0, 10);
+      const underway = tasks.filter((t) => t.status === "received" || t.status === "in_progress");
+      const promised = await promisedDays(underway.filter((t) => !t.eta));
+      const dueToday = underway.filter((t) => (t.eta ? localDay(new Date(t.eta), agent.timezone) === todayDay : promised.get(t.origin_fact_id ?? "") === today));
       const submitted = q(await db().from("events").select("id").eq("agent_id", row.agent_id).eq("status", "submitted")) as { id: string }[];
       const followUps = submitted.length
         ? (q(await db().from("facts").select("statement,project_id,follow_up_date").in("event_id", submitted.map((e) => e.id).slice(0, 300)).in("verdict", ["approved", "edited"]).is("resolved_at", null).lte("follow_up_date", today).not("follow_up_date", "is", null).limit(5)) as any[])
@@ -867,16 +1040,16 @@ export async function sendMorningBriefs(): Promise<{ sent: number; skipped: numb
       for (const f of followUps) lines.push(`Follow up today: ${f.statement}${pname(f.project_id) ? ` (${pname(f.project_id)})` : ""}`);
       for (const f of unsure.slice(0, 2)) lines.push(`Can you confirm: ${f.statement}${pname(f.project_id) ? ` (${pname(f.project_id)})` : ""}`);
       for (const t of ready.slice(0, 3)) lines.push(`Ready for you: ${item(t)}`);
-      for (const t of waiting.slice(0, 3)) lines.push(`Your assistant needs an answer: ${item(t)}`);
+      for (const t of waiting.slice(0, 3)) lines.push(`${assistant} needs your answer: ${item(t)}`);
       for (const t of dueToday.slice(0, 2)) lines.push(`Coming today: ${item(t)}`);
-      for (const t of suggested.slice(0, 3)) lines.push(`Suggested, say the word and your assistant takes it: ${item(t)}`);
+      for (const t of suggested.slice(0, 3)) lines.push(`Should ${assistant === "Your assistant" ? "your assistant" : assistant} do this? ${item(t)}`);
       if (lines.length === 0) {
         skipped += 1;
         continue;
       }
       const top = lines.slice(0, 6);
       const body = [`Good morning ${agent.name.split(" ")[0]}. ${top.length === 1 ? "One thing" : `${top.length} things`} for today:`, ...top.map((l, i) => `${i + 1}. ${l}`), `Open Notique: ${SITE()}/agent`].join("\n");
-      const out = await reachUser(row.agent_id, "brief", row.brief, "Your Notique brief for today", body, null);
+      const out = await reachUser(row.agent_id, "brief", row.brief, `Today: ${top.length === 1 ? "1 thing" : `${top.length} things`}`, body, null);
       if (out.sent.length) sent += 1;
       else skipped += 1;
     } catch {
@@ -892,7 +1065,8 @@ async function loadDraft(taskId: string): Promise<TaskDraft | null | undefined> 
   const res = await db().from("task_drafts").select("*").eq("task_id", taskId).maybeSingle();
   // undefined: the table is not there yet, so the feature stays hidden.
   if (res.error) return undefined;
-  return (res.data as TaskDraft | null) ?? null;
+  const draft = res.data as TaskDraft | null;
+  return draft ? { ...draft, error: draftProblem(draft.error) } : null;
 }
 
 async function writeDraft(task: Task, instructions: string | null): Promise<void> {
@@ -913,7 +1087,7 @@ async function writeDraft(task: Task, instructions: string | null): Promise<void
       description: task.description,
       category: task.category,
       clientName: project.client_name,
-      dealType: project.deal_type,
+      dealType: project.deal_type === "other" ? null : project.deal_type,
       area: project.area,
       budget: project.budget,
       facts: facts.map((f) => `${f.section}: ${f.statement}`),
@@ -924,7 +1098,8 @@ async function writeDraft(task: Task, instructions: string | null): Promise<void
     // Only the run that started last may write, so a slow older run cannot replace a newer draft.
     await db().from("task_drafts").update({ status: "ready", body: out.body, gaps: out.gaps, sources: out.sources, model: out.model, error: null, edited_at: null, updated_at: new Date().toISOString() }).eq("task_id", task.id).eq("updated_at", started);
   } catch (err) {
-    await db().from("task_drafts").update({ status: "failed", error: ((err as Error).message || "The draft could not be written.").slice(0, 300), updated_at: new Date().toISOString() }).eq("task_id", task.id).eq("updated_at", started);
+    logDetail(`draft for ticket ${task.id} failed`, err);
+    await db().from("task_drafts").update({ status: "failed", error: draftProblem((err as Error)?.message) ?? DRAFT_FAILED, updated_at: new Date().toISOString() }).eq("task_id", task.id).eq("updated_at", started);
   }
 }
 
@@ -949,33 +1124,16 @@ function daysSince(iso: string | null | undefined): number {
 
 async function buildCheckin(p: Profile, agentId: string): Promise<CheckinResult> {
   const agent = q(await db().from("profiles").select("name,timezone").eq("id", agentId).single()) as { name: string; timezone: string };
-  const projects = q(await db().from("projects").select("id,client_name").eq("agent_id", agentId)) as { id: string; client_name: string }[];
-  const pname = (id: string) => projects.find((x) => x.id === id)?.client_name ?? "";
-  const tasks = q(await db().from("tasks").select("*").eq("agent_id", agentId).in("status", ["suggested", "waiting", "delivered"]).order("created_at", { ascending: false }).limit(400)) as Task[];
-  const items: CheckinItem[] = [];
-  for (const t of tasks) {
-    const base = { id: t.id, project_id: t.project_id, project_name: pname(t.project_id), title: t.title, task_id: t.id, task_number: t.number };
-    if (t.status === "waiting") items.push({ ...base, kind: "waiting", days: daysSince(t.assigned_at ?? t.created_at) });
-    else if (t.status === "suggested") items.push({ ...base, kind: "suggested", days: daysSince(t.created_at) });
-    else if (t.status === "delivered" && !t.agent_feedback && daysSince(t.delivered_at) <= 14) items.push({ ...base, kind: "unreviewed", days: daysSince(t.delivered_at) });
-  }
+  const items = checkinItems(await checkinRows([agentId], (error) => {
+    logDetail("check-in", error);
+    return new RpcError("That did not load. Try again.", 500);
+  }), agentId, new Date());
   // What the VA asked on each ticket that waits, so the check-in can put the question itself in front of the user.
   const waitingIds = items.filter((it) => it.kind === "waiting").map((it) => it.id);
   if (waitingIds.length) {
     const asked = ((await db().from("task_messages").select("task_id,body").in("task_id", waitingIds).eq("sender_role", "va").order("created_at", { ascending: false }).limit(200)).data ?? []) as { task_id: string; body: string }[];
     for (const it of items) if (it.kind === "waiting") it.question = asked.find((m) => m.task_id === it.id)?.body ?? null;
   }
-  // Open questions for the client that the user has not marked as answered.
-  const submitted = q(await db().from("events").select("id").eq("agent_id", agentId).eq("status", "submitted")) as { id: string }[];
-  if (submitted.length) {
-    const questions = q(
-      await db().from("facts").select("id,project_id,statement,created_at").in("event_id", submitted.map((e) => e.id).slice(0, 300)).eq("section", "questions").in("verdict", ["approved", "edited"]).is("resolved_at", null).order("created_at", { ascending: true }).limit(40),
-    ) as { id: string; project_id: string; statement: string; created_at: string }[];
-    for (const f of questions) items.push({ kind: "question", id: f.id, project_id: f.project_id, project_name: pname(f.project_id), title: f.statement, days: daysSince(f.created_at), task_id: null, task_number: null });
-  }
-  const order = { waiting: 0, suggested: 1, unreviewed: 2, question: 3 } as const;
-  items.sort((a, b) => order[a.kind] - order[b.kind] || b.days - a.days);
-
   const logs = ((await db().from("audit_log").select("actor_id,detail,at").eq("action", "checkin.sent").eq("object_id", agentId).order("at", { ascending: false }).limit(8)).data ?? []) as { actor_id: string | null; detail: { channel?: string; count?: number; note?: string | null } | null; at: string }[];
   const names = await nameMap(logs.map((l) => l.actor_id));
   const history = logs.map((l) => ({ at: l.at, by: (l.actor_id && names[l.actor_id]) || "VA", channel: l.detail?.channel ?? "text", count: l.detail?.count ?? 0, note: l.detail?.note ?? null }));
@@ -997,12 +1155,13 @@ async function buildCheckin(p: Profile, agentId: string): Promise<CheckinResult>
     const who = it.project_name ? ` (${it.project_name})` : "";
     const stale = it.days >= 2 ? ` Open ${it.days} days.` : "";
     if (it.kind === "waiting") return `${i + 1}. I need your answer to finish: ${it.title}${who}.${stale}`;
+    if (it.kind === "confirm") return `${i + 1}. Is this right: ${it.title}${who}`;
     if (it.kind === "suggested") return `${i + 1}. Suggested follow-up: ${it.title}${who}.${stale}${it.days >= 1 ? " Want me to take it?" : ""}`;
     if (it.kind === "unreviewed") return `${i + 1}. I delivered: ${it.title}${who}. Did you get to use it?`;
     return `${i + 1}. Still open with the client: ${it.title}${who}.${it.days >= 2 ? " Have you asked, or should I draft the message?" : ""}`;
   };
   const message = top.length
-    ? [`Hi ${first}, ${mine} here with today's check-in.`, ...top.map(line), items.length > top.length ? `Plus ${items.length - top.length} more in Notique.` : "", "Reply with the numbers you want me to handle, or tell me what is already done."].filter(Boolean).join("\n")
+    ? [`Hi ${first}, ${mine} here with today's check-in.`, ...top.map(line), items.length > top.length ? `Plus ${items.length - top.length} more in Notique.` : "", "Which should I do?"].filter(Boolean).join("\n")
     : "";
   const reach = await reachFor(agentId).catch(() => null);
   return { items, message, last, history, doneToday, reach: { email: !!reach?.email, sms: !!reach?.sms, emailTo: reach?.emailTo ?? null, smsTo: reach?.smsTo ?? null } };
@@ -1182,24 +1341,29 @@ export const handlers: Record<string, Handler> = {
   async setupStatus() {
     const res = await db().from("profiles").select("id", { count: "exact", head: true });
     if (res.error) {
-      return { needsSetup: false, ready: false, problem: `The database is not ready: ${res.error.message}. Run the SQL in supabase/migrations first.` };
+      logDetail("setup status", res.error);
+      return { needsSetup: false, ready: false, problem: UNAVAILABLE };
     }
     return { needsSetup: (res.count ?? 0) === 0, ready: true, problem: null };
   },
 
   async setupAdmin(_ctx, args) {
     const existing = await db().from("profiles").select("id", { count: "exact", head: true });
-    if (existing.error) throw new RpcError(`The database is not ready: ${existing.error.message}`, 500);
+    if (existing.error) {
+      logDetail("setup", existing.error);
+      throw new RpcError(UNAVAILABLE, 500);
+    }
     if ((existing.count ?? 0) > 0) throw new RpcError("Setup is already complete. Ask an admin to create your account.", 403);
     const email = str(args.email, "Email", 200).toLowerCase();
     const name = str(args.name, "Name", 80);
     const pw = password(args.password, "Password");
     const created = await db().auth.admin.createUser({ email, password: pw, email_confirm: true });
-    if (created.error || !created.data.user) throw new RpcError(created.error?.message ?? "Could not create the account.");
+    if (created.error || !created.data.user) throw accountNotCreated(created.error);
     const inserted = await db().from("profiles").insert({ id: created.data.user.id, email, name, role: "admin", timezone: args.timezone ? timezone(args.timezone) : "America/Los_Angeles" }).select("id");
     if (inserted.error) {
       await db().auth.admin.deleteUser(created.data.user.id);
-      throw new RpcError(`Database error: ${inserted.error.message}`, 500);
+      logDetail("profile not saved", inserted.error);
+      throw new RpcError(NOT_SAVED, 500);
     }
     return { ok: true };
   },
@@ -1216,13 +1380,13 @@ export const handlers: Record<string, Handler> = {
 
   async completeOnboarding(ctx) {
     const p = me(ctx);
-    q(await db().from("profiles").update({ onboarded_at: new Date().toISOString() }).eq("id", p.id).select("id"));
+    wrote(await db().from("profiles").update({ onboarded_at: new Date().toISOString() }).eq("id", p.id).select("id"));
     return { ok: true };
   },
 
   async restartOnboarding(ctx) {
     const p = me(ctx);
-    q(await db().from("profiles").update({ onboarded_at: null }).eq("id", p.id).select("id"));
+    wrote(await db().from("profiles").update({ onboarded_at: null }).eq("id", p.id).select("id"));
     return { ok: true };
   },
 
@@ -1244,12 +1408,12 @@ export const handlers: Record<string, Handler> = {
     const email = str(args.email, "Email", 200).toLowerCase();
     const name = str(args.name, "Name", 80);
     const role = str(args.role, "Role", 10);
-    if (!["admin", "va", "agent"].includes(role)) throw new RpcError("Role must be Admin, VA, or Agent.");
+    if (!["admin", "va", "agent"].includes(role)) throw new RpcError("Choose User, VA or Admin.");
     const pw = password(args.password, "Temporary password");
     const created = await db().auth.admin.createUser({ email, password: pw, email_confirm: true });
     if (created.error || !created.data.user) {
-      const msg = created.error?.message ?? "Could not create the account.";
-      throw new RpcError(/already/i.test(msg) ? "An account with this email already exists." : msg);
+      if (/already/i.test(created.error?.message ?? "")) throw new RpcError("An account with this email already exists.");
+      throw accountNotCreated(created.error);
     }
     const insert = await db()
       .from("profiles")
@@ -1258,7 +1422,8 @@ export const handlers: Record<string, Handler> = {
       .single();
     if (insert.error) {
       await db().auth.admin.deleteUser(created.data.user.id);
-      throw new RpcError(`Database error: ${insert.error.message}`, 500);
+      logDetail("profile not saved", insert.error);
+      throw new RpcError(NOT_SAVED, 500);
     }
     await audit(p, "user.create", "profile", created.data.user.id, { role });
     return insert.data;
@@ -1272,15 +1437,18 @@ export const handlers: Record<string, Handler> = {
     if ("company" in args) patch.company = optStr(args.company, 120);
     if (typeof args.timezone === "string") patch.timezone = timezone(args.timezone);
     if (typeof args.role === "string") {
-      if (!["admin", "va", "agent"].includes(args.role)) throw new RpcError("Role must be Admin, VA, or User.");
+      if (!["admin", "va", "agent"].includes(args.role)) throw new RpcError("Choose User, VA or Admin.");
       const current = q(await db().from("profiles").select("role").eq("id", id).maybeSingle()) as { role: string } | null;
       if (!current) throw new RpcError("Account not found.", 404);
       if (current.role !== args.role) {
         if (id === me(ctx).id) throw new RpcError("You cannot change your own role.");
         if (current.role === "agent") {
           const owned = await db().from("projects").select("id", { count: "exact", head: true }).eq("agent_id", id);
-      if (owned.error) throw new RpcError("Could not check whether this account owns projects. Nothing was deleted. Try again.", 500);
-          if ((owned.count ?? 0) > 0) throw new RpcError("This user already has projects, so the role cannot be changed. Create a separate VA account instead.");
+          if (owned.error) {
+            logDetail("role change", owned.error);
+            throw new RpcError("The role was not changed. Try again.", 500);
+          }
+          if ((owned.count ?? 0) > 0) throw new RpcError("This User has projects. Create a separate VA account instead.");
         }
         // Old assignments no longer make sense under the new role.
         await db().from("assignments").delete().or(`va_id.eq.${id},agent_id.eq.${id}`);
@@ -1288,7 +1456,7 @@ export const handlers: Record<string, Handler> = {
       }
     }
     if (Object.keys(patch).length === 0) return { ok: true };
-    q(await db().from("profiles").update(patch).eq("id", id).select("id"));
+    wrote(await db().from("profiles").update(patch).eq("id", id).select("id"));
     return { ok: true };
   },
 
@@ -1307,7 +1475,8 @@ export const handlers: Record<string, Handler> = {
           const out = await extractFacts({ lines, eventTitle: event.title, eventType: event.event_type, occurredAt: event.occurred_at, project, priorFacts: [], model });
           return { model, ms: Date.now() - started, summary: out.summary, speakers: out.speakers, facts: out.facts.map((f) => ({ section: f.section, statement: f.statement, confidence: f.confidence, lines: f.lineIdx.map((i) => i + 1), task: f.suggested_task?.title ?? null })) };
         } catch (err) {
-          return { model, ms: Date.now() - started, error: (err as Error).message };
+          logDetail(`compare ${model}`, err);
+          return { model, ms: Date.now() - started, error: NOT_FINISHED };
         }
       }),
     );
@@ -1322,15 +1491,24 @@ export const handlers: Record<string, Handler> = {
     if (!target) throw new RpcError("Account not found.", 404);
     if (target.role === "agent") {
       const owned = await db().from("projects").select("id", { count: "exact", head: true }).eq("agent_id", id);
-      if ((owned.count ?? 0) > 0) throw new RpcError(`${target.name} has ${owned.count} ${owned.count === 1 ? "project" : "projects"}. Deleting the account would delete their client data, so it is blocked. Reset the password instead to cut off access.`);
+      // Removing the profile removes its projects with it. A count that could not be read must never be taken for none.
+      if (owned.error || owned.count === null) {
+        logDetail("account not deleted", owned.error);
+        throw new RpcError("The account was not deleted. Try again.", 500);
+      }
+      if (owned.count > 0) throw new RpcError(`${target.name} has ${owned.count} ${owned.count === 1 ? "project" : "projects"}, so the account cannot be deleted. Reset the password instead.`);
     }
     // People who verified events or handled tickets are referenced by that history and cannot be removed.
     const removed = await db().from("profiles").delete().eq("id", id).select("id");
     if (removed.error) {
-      throw new RpcError(`${target.name} has work history in the system (verified events, tickets, or files), so the account cannot be deleted. Remove their assignments and reset the password to cut off access.`);
+      logDetail("account not deleted", removed.error);
+      throw new RpcError(`${target.name} has done work here, so the account cannot be deleted. Reset the password instead.`);
     }
     const auth = await db().auth.admin.deleteUser(id);
-    if (auth.error) throw new RpcError(`The profile was removed but the login could not be deleted: ${auth.error.message}`, 500);
+    if (auth.error) {
+      logDetail("sign in not deleted", auth.error);
+      throw new RpcError("The account was only partly deleted. Try again.", 500);
+    }
     await audit(p, "user.delete", "profile", id, { name: target.name, role: target.role });
     return { ok: true };
   },
@@ -1340,7 +1518,10 @@ export const handlers: Record<string, Handler> = {
     const id = str(args.user_id, "User");
     const pw = password(args.password, "New password");
     const res = await db().auth.admin.updateUserById(id, { password: pw });
-    if (res.error) throw new RpcError(res.error.message);
+    if (res.error) {
+      logDetail("password not changed", res.error);
+      throw new RpcError("The password was not changed. Try again.");
+    }
     await audit(p, "user.reset_password", "profile", id);
     return { ok: true };
   },
@@ -1349,13 +1530,13 @@ export const handlers: Record<string, Handler> = {
     const p = admin(ctx);
     const va_id = uid(args.va_id, "VA");
     const agent_id = uid(args.agent_id, "User");
-    if (typeof args.on !== "boolean") throw new RpcError("Say whether to add or remove the assignment.");
+    if (typeof args.on !== "boolean") throw new RpcError(NOT_SAVED);
     const pair = q(await db().from("profiles").select("id,role").in("id", [va_id, agent_id])) as { id: string; role: string }[];
-    if (pair.find((x) => x.id === va_id)?.role === "agent" || pair.find((x) => x.id === agent_id)?.role !== "agent") throw new RpcError("Assign a VA or admin to a user account.");
+    if (pair.find((x) => x.id === va_id)?.role === "agent" || pair.find((x) => x.id === agent_id)?.role !== "agent") throw new RpcError(NOT_SAVED);
     if (args.on) {
-      q(await db().from("assignments").upsert({ va_id, agent_id }).select("va_id"));
+      wrote(await db().from("assignments").upsert({ va_id, agent_id }).select("va_id"));
     } else {
-      q(await db().from("assignments").delete().eq("va_id", va_id).eq("agent_id", agent_id).select("va_id"));
+      wrote(await db().from("assignments").delete().eq("va_id", va_id).eq("agent_id", agent_id).select("va_id"));
     }
     await audit(p, args.on ? "assignment.add" : "assignment.remove", "profile", va_id, { agent_id });
     return { ok: true };
@@ -1365,19 +1546,19 @@ export const handlers: Record<string, Handler> = {
 
   async listProjects(ctx, args): Promise<ProjectListItem[]> {
     const p = me(ctx);
-    const agentId = p.role === "agent" ? p.id : str(args.agent_id, "Agent");
+    const agentId = p.role === "agent" ? p.id : str(args.agent_id, "User");
     await assertAgentAccess(p, agentId);
     return projectList(agentId);
   },
 
   async createProject(ctx, args): Promise<Project> {
     const p = me(ctx);
-    const agentId = p.role === "agent" ? p.id : str(args.agent_id, "Agent");
+    const agentId = p.role === "agent" ? p.id : str(args.agent_id, "User");
     await assertAgentAccess(p, agentId);
-    const deal = ["buyer", "seller", "other"].includes(args.deal_type) ? args.deal_type : "buyer";
+    const deal = ["buyer", "seller", "other"].includes(args.deal_type) ? args.deal_type : "other";
     const twinProject = await recentTwin<Project>("projects", { agent_id: agentId, client_name: str(args.client_name, "Client name", 80), created_by: p.id });
     if (twinProject) return twinProject;
-    const row = q(
+    const row = wrote(
       await db()
         .from("projects")
         .insert({ agent_id: agentId, client_name: str(args.client_name, "Client name", 80), deal_type: deal, area: optStr(args.area, 120), budget: optStr(args.budget, 60), created_by: p.id })
@@ -1397,7 +1578,7 @@ export const handlers: Record<string, Handler> = {
     if ("budget" in args) patch.budget = optStr(args.budget, 60);
     if (["buyer", "seller", "other"].includes(args.deal_type)) patch.deal_type = args.deal_type;
     if (args.archive === true) patch.archived_at = new Date().toISOString();
-    return q(await db().from("projects").update(patch).eq("id", project.id).select("*").single()) as Project;
+    return wrote(await db().from("projects").update(patch).eq("id", project.id).select("*").single()) as Project;
   },
 
   async getProject(ctx, args): Promise<ProjectDetail> {
@@ -1414,25 +1595,28 @@ export const handlers: Record<string, Handler> = {
   async createUpload(ctx, args) {
     const p = me(ctx);
     const project = await loadProject(p, args.project_id);
-    if (typeof args.name !== "string" || !args.name.trim()) throw new RpcError("File name is required.");
+    if (typeof args.name !== "string" || !args.name.trim()) throw new RpcError(UPLOAD_FAILED);
     // Keep the end of the name, which carries the extension the reader depends on.
     const safe = args.name.trim().replace(/[^A-Za-z0-9._-]+/g, "_").slice(-80) || "file";
     const path = `${project.agent_id}/${project.id}/${randomUUID()}-${safe}`;
     const res = await db().storage.from(BUCKET).createSignedUploadUrl(path);
-    if (res.error || !res.data) throw new RpcError(`Could not prepare the upload: ${res.error?.message ?? "storage is not ready"}`, 500);
+    if (res.error || !res.data) {
+      logDetail("upload did not start", res.error);
+      throw new RpcError("The upload did not start. Try again.", 500);
+    }
     return { path, token: res.data.token };
   },
 
   async addFile(ctx, args): Promise<FileRow> {
     const p = me(ctx);
     const project = await loadProject(p, args.project_id);
-    const kind = str(args.kind, "Kind", 20);
-    if (!["project", "attachment", "deliverable"].includes(kind)) throw new RpcError("Unknown file kind.");
-    if (kind === "deliverable" && !isStaff(p)) throw new RpcError("Only the VA can add deliverables.", 403);
+    const kind = optStr(args.kind, 20) ?? "";
+    if (!["project", "attachment", "deliverable"].includes(kind)) throw new RpcError(UPLOAD_FAILED);
+    if (kind === "deliverable" && !isStaff(p)) throw new RpcError("Only the VA can add finished work.", 403);
     const path = optStr(args.path, 400);
     const url = optStr(args.url, 1000);
     if (!path && !url) throw new RpcError("Add a file or a link.");
-    if (path && !ownKey(path, `${project.agent_id}/${project.id}/`)) throw new RpcError("Invalid file path.");
+    if (path && !ownKey(path, `${project.agent_id}/${project.id}/`)) throw new RpcError(UPLOAD_FAILED);
     if (url) {
       let ok = false;
       try {
@@ -1441,27 +1625,27 @@ export const handlers: Record<string, Handler> = {
       } catch {
         ok = false;
       }
-      if (!ok) throw new RpcError("Enter a full link that starts with http or https.");
+      if (!ok) throw new RpcError("Paste the whole address.");
     }
     let taskId: string | null = null;
     if (args.task_id) {
       const task = await loadTask(p, args.task_id);
-      if (task.project_id !== project.id) throw new RpcError("That task belongs to a different project.");
-      if (kind === "deliverable" && !["received", "in_progress", "waiting"].includes(task.status)) throw new RpcError(`This ticket was ${task.status === "cancelled" ? "cancelled" : task.status === "delivered" ? "already delivered" : "closed"}, so files can no longer be added. The screen now shows the latest.`, 409);
+      if (task.project_id !== project.id) throw new RpcError("That ticket is for another client.");
+      if (kind === "deliverable" && !["received", "in_progress", "waiting"].includes(task.status)) throw new RpcError("This ticket is closed, so files cannot be added.", 409);
       taskId = task.id;
     }
     let eventId: string | null = null;
     if (args.event_id) {
       const event = await loadEvent(p, args.event_id);
-      if (event.project_id !== project.id) throw new RpcError("That conversation belongs to a different project.");
+      if (event.project_id !== project.id) throw new RpcError("That conversation is for another client.");
       eventId = event.id;
     }
     if (path) {
       const usedFile = q(await db().from("files").select("id").eq("path", path).limit(1)) as any[];
       const usedEvent = q(await db().from("events").select("id").or(`audio_path.eq.${path},source_path.eq.${path}`).limit(1)) as any[];
-      if (usedFile.length || usedEvent.length) throw new RpcError("That file is already attached. Upload it again to add another copy.");
+      if (usedFile.length || usedEvent.length) throw new RpcError("That file is already here.");
     }
-    const row = q(
+    const row = wrote(
       await db()
         .from("files")
         .insert({
@@ -1488,14 +1672,14 @@ export const handlers: Record<string, Handler> = {
   async deleteFile(ctx, args) {
     const p = me(ctx);
     const row = q(await db().from("files").select("*").eq("id", str(args.file_id, "File")).maybeSingle()) as any;
-    if (!row) throw new RpcError("File not found.", 404);
+    if (!row) throw new RpcError("This file no longer exists.", 404);
     await loadProject(p, row.project_id);
     if (row.kind === "deliverable" && row.status === "delivered") throw new RpcError("Delivered files cannot be removed.");
     if (p.role === "agent" && row.uploaded_by !== p.id) throw new RpcError("You can only remove files you uploaded.", 403);
     let del = db().from("files").delete().eq("id", row.id);
     if (row.kind === "deliverable") del = del.eq("status", "draft");
-    const gone = q(await del.select("id")) as any[];
-    if (gone.length === 0) throw new RpcError("This file was just delivered or removed, so it was not deleted.", 409);
+    const gone = wrote(await del.select("id")) as any[];
+    if (gone.length === 0) throw new RpcError("This file was already delivered or removed.", 409);
     if (row.path) {
       const others = q(await db().from("files").select("id").eq("path", row.path).limit(1)) as any[];
       const events = q(await db().from("events").select("id").or(`audio_path.eq.${row.path},source_path.eq.${row.path}`).limit(1)) as any[];
@@ -1507,9 +1691,9 @@ export const handlers: Record<string, Handler> = {
   async fileUrl(ctx, args) {
     const p = me(ctx);
     const row = q(await db().from("files").select("*").eq("id", str(args.file_id, "File")).maybeSingle()) as any;
-    if (!row) throw new RpcError("File not found.", 404);
+    if (!row) throw new RpcError("This file no longer exists.", 404);
     await loadProject(p, row.project_id);
-    if (p.role === "agent" && row.kind === "deliverable" && row.status === "draft") throw new RpcError("File not found.", 404);
+    if (p.role === "agent" && row.kind === "deliverable" && row.status === "draft") throw new RpcError("This file no longer exists.", 404);
     if (row.url) return { url: row.url };
     return { url: await signedUrl(row.path, 3600, args.download ? row.name : undefined) };
   },
@@ -1527,7 +1711,7 @@ export const handlers: Record<string, Handler> = {
     const imagePaths: string[] = Array.isArray(args.image_paths) ? args.image_paths.filter((x: unknown) => typeof x === "string").slice(0, 8) : [];
     const text = typeof args.text === "string" ? args.text.slice(0, 400000) : "";
     for (const path of [audioPath, filePath, ...imagePaths]) {
-      if (path && !ownKey(path, prefix)) throw new RpcError("Invalid file path.");
+      if (path && !ownKey(path, prefix)) throw new RpcError(UPLOAD_FAILED);
     }
     if (!audioPath && !filePath && imagePaths.length === 0 && !enoughText(text)) {
       throw new RpcError("Add a recording, a file, or at least a few sentences of text.");
@@ -1544,7 +1728,7 @@ export const handlers: Record<string, Handler> = {
     const occurred = optStr(args.occurred_at, 40);
     const occurredAt = occurred && !Number.isNaN(Date.parse(occurred)) ? new Date(occurred).toISOString() : new Date().toISOString();
     const now = new Date();
-    const event = q(
+    const event = wrote(
       await db()
         .from("events")
         .insert({
@@ -1618,9 +1802,9 @@ export const handlers: Record<string, Handler> = {
   async retryEvent(ctx, args) {
     const p = staff(ctx);
     const event = await loadEvent(p, args.event_id);
-    if (event.status !== "failed") throw new RpcError("Only failed events can be retried.");
+    if (event.status !== "failed") throw new RpcError("This conversation is already being prepared.");
     // Claim the retry so two clicks, or two people, cannot process the same upload twice.
-    const claimed = q(await db().from("events").update({ status: "extracting", status_changed_at: new Date().toISOString(), error: null }).eq("id", event.id).eq("status", "failed").select("id")) as any[];
+    const claimed = wrote(await db().from("events").update({ status: "extracting", status_changed_at: new Date().toISOString(), error: null }).eq("id", event.id).eq("status", "failed").select("id")) as any[];
     if (claimed.length === 0) return stripEvent(q(await db().from("events").select("*").eq("id", event.id).single()));
     try {
       const lines = q(await db().from("transcript_lines").select("id").eq("event_id", event.id).limit(1)) as any[];
@@ -1639,7 +1823,7 @@ export const handlers: Record<string, Handler> = {
         await setEventStatus(event.id, "extracting", { error: null });
         await ingestSource(event.id, images.length ? { imagePaths: images } : { filePath: event.source_path });
       } else {
-        throw new PipelineError("There is nothing to retry. Delete this event and upload the source again.");
+        throw new PipelineError(FILE_MISSING);
       }
     } catch (err) {
       await failEvent(event.id, err);
@@ -1650,17 +1834,17 @@ export const handlers: Record<string, Handler> = {
   async deleteEvent(ctx, args) {
     const p = staff(ctx);
     const event = await loadEvent(p, args.event_id);
-    if (event.status === "submitted") throw new RpcError("Submitted events cannot be deleted. Reopen it first if it needs changes.");
+    if (event.status === "submitted") throw new RpcError("Reopen this conversation before you delete it.");
     const paths = [event.audio_path, event.source_path].filter(Boolean) as string[];
     if (paths.length) await db().storage.from(BUCKET).remove(paths);
-    q(await db().from("events").delete().eq("id", event.id).select("id"));
+    wrote(await db().from("events").delete().eq("id", event.id).select("id"));
     await audit(p, "event.delete", "event", event.id, { title: event.title });
     return { ok: true };
   },
 
   async vaQueue(ctx, args): Promise<QueueResult> {
     const p = staff(ctx);
-    const agentId = str(args.agent_id, "Agent");
+    const agentId = str(args.agent_id, "User");
     await assertAgentAccess(p, agentId);
     const agents = await agentSummaries(p);
     const agent = agents.find((a) => a.id === agentId);
@@ -1729,10 +1913,10 @@ export const handlers: Record<string, Handler> = {
     }
     const project = q(await db().from("projects").select("*").eq("id", event.project_id).single()) as Project;
     const lines = await fetchLines(event.id);
-    const facts = (q(await db().from("facts").select("*").eq("event_id", event.id).order("position").order("created_at")) as any[]).map((f) => ({
-      ...f,
-      confidence: f.confidence === null ? null : Number(f.confidence),
-    }));
+    const factRows = q(await db().from("facts").select("*").eq("event_id", event.id).order("position").order("created_at")) as any[];
+    const names = await nameMap([...factRows.map((f) => f.verified_by), ...Object.values(event.checks?.by ?? {})]);
+    const facts = factRows.map((f) => withDecider(f, names, event.agent_id));
+    const tickedBy = Object.fromEntries(Object.entries(event.checks?.by ?? {}).flatMap(([key, id]) => (names[id] ? [[key, names[id].split(" ")[0]]] : [])));
     // Same order as the queue list: by deadline, then the one that came in first. "4 of 5" must be the row's place in that list.
     const queue = q(
       await db()
@@ -1756,7 +1940,7 @@ export const handlers: Record<string, Handler> = {
     const canReopen = event.status === "submitted" && !!event.submitted_at && Date.now() - new Date(event.submitted_at).getTime() < 24 * 3600 * 1000;
     const openItems = await openItemsFor(event);
     return {
-      event: { ...stripEvent(event), review_ms: Number(event.review_ms) },
+      event: { ...stripEvent(event), checks: { ...event.checks, by: tickedBy }, review_ms: Number(event.review_ms) },
       project,
       lines,
       facts,
@@ -1773,14 +1957,10 @@ export const handlers: Record<string, Handler> = {
     const patch: Record<string, unknown> = {};
     const locked = event.status === "submitted";
     if (locked && (args.checks || args.speaker_map || args.settles || typeof args.title === "string" || typeof args.summary === "string")) {
-      throw new RpcError("This conversation was already submitted, so the screen now shows it as read only. Reopen it to make changes.");
+      throw new RpcError(SUBMITTED);
     }
     if (args.checks && typeof args.checks === "object") {
-      const next = { ...(event.checks ?? {}) } as Record<string, boolean>;
-      for (const key of ["consent", "pii", "fair_housing", "type_match"]) {
-        if (typeof args.checks[key] === "boolean") next[key] = args.checks[key];
-      }
-      patch.checks = next;
+      patch.checks = tickChecks(event.checks, args.checks, p.id);
     }
     if (args.speaker_map && typeof args.speaker_map === "object") {
       const next: Record<string, string> = {};
@@ -1801,8 +1981,8 @@ export const handlers: Record<string, Handler> = {
     }
     if (Object.keys(patch).length === 0) return { ok: true };
     // The condition is part of the write, so an edit that arrives after a submit cannot change what was published.
-    const saved = q(await db().from("events").update(patch).eq("id", event.id).eq("status", event.status).select("id")) as any[];
-    if (saved.length === 0 && Object.keys(patch).some((k) => k !== "review_ms")) throw new RpcError("This conversation just changed, so the edit was not saved. Reload it.", 409);
+    const saved = wrote(await db().from("events").update(patch).eq("id", event.id).eq("status", event.status).select("id")) as any[];
+    if (saved.length === 0 && Object.keys(patch).some((k) => k !== "review_ms")) throw new RpcError(CONVERSATION_CHANGED, 409);
     return { ok: true };
   },
 
@@ -1810,8 +1990,8 @@ export const handlers: Record<string, Handler> = {
   async approveConfident(ctx, args): Promise<{ approved: number }> {
     const p = staff(ctx);
     const event = await loadEvent(p, args.event_id);
-    if (!["ready", "in_review"].includes(event.status)) throw new RpcError("This conversation is not open for checking. The screen now shows the latest.", 409);
-    const rows = q(
+    if (!["ready", "in_review"].includes(event.status)) throw new RpcError("This conversation is not open for checking.", 409);
+    const rows = wrote(
       await db().from("facts").update({ verdict: "approved", verified_by: p.id, verified_at: new Date().toISOString() }).eq("event_id", event.id).eq("verdict", "pending").eq("origin", "ai").gte("confidence", 0.8).select("id"),
     ) as { id: string }[];
     await audit(p, "event.approve_confident", "event", event.id, { count: rows.length });
@@ -1820,12 +2000,12 @@ export const handlers: Record<string, Handler> = {
 
   async setVerdict(ctx, args): Promise<Fact> {
     const p = staff(ctx);
-    const fact = q(await db().from("facts").select("*").eq("id", str(args.fact_id, "Fact")).maybeSingle()) as any;
-    if (!fact) throw new RpcError("This item no longer exists.", 404);
+    const fact = q(await db().from("facts").select("*").eq("id", uid(args.fact_id, "Note", NOTE_GONE)).maybeSingle()) as any;
+    if (!fact) throw new RpcError(NOTE_GONE, 404);
     const event = await loadEvent(p, fact.event_id);
-    if (event.status === "submitted") throw new RpcError("This conversation was already submitted, so the screen now shows it as read only. Reopen it to make changes.");
-    const verdict = str(args.verdict, "Verdict", 20) as Verdict;
-    if (!["pending", "approved", "edited", "declined", "insufficient"].includes(verdict)) throw new RpcError("Unknown verdict.");
+    if (event.status === "submitted") throw new RpcError(SUBMITTED);
+    const verdict = (optStr(args.verdict, 20) ?? "") as Verdict;
+    if (!["pending", "approved", "edited", "declined", "insufficient"].includes(verdict)) throw new RpcError(DID_NOT_WORK);
     const patch: Record<string, unknown> = { verdict };
     if (typeof args.section === "string") {
       if (!SECTION_KEYS.includes(args.section)) throw new RpcError("Choose a section.");
@@ -1840,19 +2020,19 @@ export const handlers: Record<string, Handler> = {
       patch.tag = typeof args.tag === "string" && allowed.includes(args.tag) ? args.tag : null;
     }
     if ("subject" in args) patch.subject = optStr(args.subject, 80);
-    if (verdict === "approved" && fact.origin === "ai" && fact.confidence !== null && Number(fact.confidence) < 0.6) {
-      throw new RpcError("Low confidence items cannot be approved as written. Edit the wording, decline it, or mark it insufficient.");
+    // What the User wrote themselves is the wording to approve or to go back to, not the first reading.
+    const corrected = fact.origin === "ai" && (verdict === "approved" || verdict === "pending") ? (await userCorrections([fact.id])).get(fact.id) ?? (fact.verified_by === event.agent_id ? { statement: fact.statement as string, by: event.agent_id, at: fact.verified_at as string } : null) : null;
+    const proposed = corrected?.statement ?? (fact.origin === "ai" && fact.ai_statement ? fact.ai_statement : fact.statement);
+    if (verdict === "approved" && !corrected && fact.origin === "ai" && fact.confidence !== null && Number(fact.confidence) < 0.6) {
+      throw new RpcError("Fix the wording before you approve this note.");
     }
     if (verdict === "edited") {
-      patch.statement = str(args.statement, "Statement", 400);
+      patch.statement = str(args.statement, "The wording", 400);
     }
-    if (verdict === "approved" && fact.origin === "ai" && fact.ai_statement) {
-      patch.statement = fact.ai_statement;
-    }
+    if (verdict === "approved" || verdict === "pending") patch.statement = proposed;
     if (verdict === "pending") {
-      patch.statement = fact.origin === "ai" && fact.ai_statement ? fact.ai_statement : fact.statement;
-      patch.verified_by = null;
-      patch.verified_at = null;
+      patch.verified_by = corrected?.by ?? null;
+      patch.verified_at = corrected?.at ?? null;
     } else {
       patch.verified_by = p.id;
       patch.verified_at = new Date().toISOString();
@@ -1873,35 +2053,35 @@ export const handlers: Record<string, Handler> = {
     }
     // The screen says which decision it saw. If another window changed it since, refuse instead of overwriting.
     const expected = typeof args.from === "string" ? args.from : null;
-    if (expected && fact.verdict !== expected) throw new RpcError("This item was just changed in another window. The screen now shows the latest.", 409);
+    if (expected && fact.verdict !== expected) throw new RpcError(NOTE_CHANGED, 409);
     let write = db().from("facts").update(patch).eq("id", fact.id);
     if (expected) write = write.eq("verdict", expected);
-    const rows = q(await write.select("*")) as any[];
-    if (rows.length === 0) throw new RpcError("This item was just changed in another window. The screen now shows the latest.", 409);
+    const rows = wrote(await write.select("*")) as any[];
+    if (rows.length === 0) throw new RpcError(NOTE_CHANGED, 409);
     const row = rows[0];
-    return { ...row, confidence: row.confidence === null ? null : Number(row.confidence) };
+    return withDecider(row, await nameMap([row.verified_by]), event.agent_id);
   },
 
   async addFact(ctx, args): Promise<Fact> {
     const p = staff(ctx);
     const event = await loadEvent(p, args.event_id);
-    if (event.status === "submitted") throw new RpcError("This conversation was already submitted, so the screen now shows it as read only. Reopen it to make changes.");
+    if (event.status === "submitted") throw new RpcError(SUBMITTED);
     const section = str(args.section, "Section", 20) as Section;
     if (!SECTION_KEYS.includes(section)) throw new RpcError("Choose a section.");
     const tag = typeof args.tag === "string" && (SECTION_TAGS[section] ?? []).includes(args.tag) ? args.tag : null;
     const lineIds: string[] = Array.isArray(args.line_ids) ? args.line_ids.slice(0, 4) : [];
-    if (lineIds.length === 0) throw new RpcError("Select the transcript lines that support this fact first.");
+    if (lineIds.length === 0) throw new RpcError("Tick the lines that say this first.");
     const lines = q(await db().from("transcript_lines").select("*").eq("event_id", event.id).in("id", lineIds).order("idx")) as any[];
-    if (lines.length === 0) throw new RpcError("Select the transcript lines that support this fact first.");
+    if (lines.length === 0) throw new RpcError("Tick the lines that say this first.");
     const evidence: Evidence[] = lines.map((l) => ({ line_id: l.id, idx: l.idx, start_ms: l.start_ms, speaker: l.speaker, quote: l.text }));
-    const row = q(
+    const row = wrote(
       await db()
         .from("facts")
         .insert({
           event_id: event.id,
           project_id: event.project_id,
           section,
-          statement: str(args.statement, "Statement", 400),
+          statement: str(args.statement, "The wording", 400),
           tag,
           subject: optStr(args.subject, 80),
           verdict: "approved",
@@ -1914,17 +2094,17 @@ export const handlers: Record<string, Handler> = {
         .select("*")
         .single(),
     ) as any;
-    return { ...row, confidence: null };
+    return withDecider({ ...row, confidence: null }, { [p.id]: p.name }, event.agent_id);
   },
 
   async deleteFact(ctx, args) {
     const p = staff(ctx);
-    const fact = q(await db().from("facts").select("*").eq("id", str(args.fact_id, "Fact")).maybeSingle()) as any;
+    const fact = q(await db().from("facts").select("*").eq("id", uid(args.fact_id, "Note", NOTE_GONE)).maybeSingle()) as any;
     if (!fact) return { ok: true };
     const event = await loadEvent(p, fact.event_id);
     if (event.status === "submitted") throw new RpcError("This conversation was already submitted.", 409);
-    if (fact.origin !== "va") throw new RpcError("AI drafts cannot be deleted. Decline it instead.");
-    q(await db().from("facts").delete().eq("id", fact.id).select("id"));
+    if (fact.origin !== "va") throw new RpcError("Decline this note instead.");
+    wrote(await db().from("facts").delete().eq("id", fact.id).select("id"));
     return { ok: true };
   },
 
@@ -1932,21 +2112,17 @@ export const handlers: Record<string, Handler> = {
     const p = staff(ctx);
     const event = await loadEvent(p, args.event_id);
     if (event.status === "submitted") throw new RpcError("This conversation was already submitted.", 409);
-    if (!["ready", "in_review"].includes(event.status)) throw new RpcError("This conversation is not ready to submit yet.");
+    if (!["ready", "in_review"].includes(event.status)) throw new RpcError("This conversation is still being prepared.");
     // The screen sends the checks it shows, so a tick still on its way cannot block or change the submit.
-    const checks = { ...(event.checks ?? {}) } as Record<string, boolean>;
-    if (args.checks && typeof args.checks === "object") {
-      for (const key of ["consent", "pii", "fair_housing", "type_match"]) if (typeof args.checks[key] === "boolean") checks[key] = args.checks[key];
-    }
-    const missing = (["consent", "pii", "fair_housing", "type_match"] as const).filter((k) => !checks[k]);
-    if (missing.length) throw new RpcError("Confirm all four checks at the top of the page before submitting.");
+    const checks = tickChecks(event.checks, args.checks, p.id);
+    if (checksFor(event.source).some((k) => !checks[k])) throw new RpcError("Tick every check first.");
     const precheck = q(await db().from("facts").select("verdict").eq("event_id", event.id)) as any[];
     const waiting = precheck.filter((f) => f.verdict === "pending").length;
-    if (waiting) throw new RpcError(`${waiting} ${waiting === 1 ? "item still needs" : "items still need"} a decision.`);
+    if (waiting) throw new RpcError(`${waiting} ${waiting === 1 ? "note still needs" : "notes still need"} a decision.`);
 
     const now = new Date().toISOString();
     // Claim the event first so a double click or a second VA cannot submit it twice.
-    const claimed = q(
+    const claimed = wrote(
       await db()
         .from("events")
         .update({ status: "submitted", status_changed_at: now, submitted_at: now, submitted_by: p.id, checks })
@@ -1969,7 +2145,7 @@ export const handlers: Record<string, Handler> = {
       // From here the facts are frozen by the database, so this read is the version being published.
       const facts = q(await db().from("facts").select("*").eq("event_id", event.id)) as any[];
       const pending = facts.filter((f) => f.verdict === "pending").length;
-      if (pending) throw new RpcError("An item changed while you were submitting. Check the list and submit again.", 409);
+      if (pending) throw new RpcError("A note changed while you were submitting. Check the list and submit again.", 409);
       const accepted = facts.filter((f) => f.verdict === "approved" || f.verdict === "edited");
 
       // The AI's guesses at what this settles only count where the VA could see and untick them.
@@ -1977,24 +2153,24 @@ export const handlers: Record<string, Handler> = {
       const supersededIds = Array.from(new Set([...accepted.map((f) => f.supersedes_id).filter(Boolean), ...(Array.isArray(event.settles) ? event.settles : []).filter((id: string) => offered.has(id))]));
       if (supersededIds.length) {
         // Only the facts and suggestions this submit actually changes are recorded, so a reopen can put back exactly those.
-        const r = q(await db().from("facts").update({ resolved_at: now }).in("id", supersededIds).is("resolved_at", null).select("id")) as { id: string }[];
+        const r = wrote(await db().from("facts").update({ resolved_at: now }).in("id", supersededIds).is("resolved_at", null).select("id")) as { id: string }[];
         resolved.push(...r.map((x) => x.id));
         // A suggestion that came from a fact which is no longer true should not stay in the agent's list.
-        const d = q(await db().from("tasks").update({ status: "dismissed" }).in("origin_fact_id", supersededIds).eq("status", "suggested").select("id")) as { id: string }[];
+        const d = wrote(await db().from("tasks").update({ status: "dismissed" }).in("origin_fact_id", supersededIds).eq("status", "suggested").select("id")) as { id: string }[];
         dismissed.push(...d.map((x) => x.id));
         // A ticket that opened on its own from a promise that no longer stands, and that nobody started, is called off too.
-        const stale = q(await db().from("tasks").update({ status: "cancelled" }).in("origin_fact_id", supersededIds).eq("status", "received").eq("requested_via", "auto").is("eta", null).select("id")) as { id: string }[];
-        for (const t of stale) await systemMessage(t.id, `Cancelled: the later conversation "${event.title}" made this unnecessary.`);
+        const stale = wrote(await db().from("tasks").update({ status: "cancelled" }).in("origin_fact_id", supersededIds).eq("status", "received").eq("requested_via", "auto").is("eta", null).select("id")) as { id: string }[];
+        for (const t of stale) await systemMessage(t.id, `Cancelled. "${event.title}" made this unnecessary.`);
       }
 
       // Work the AI opened or suggested from a note the VA threw out, or took the task off, is withdrawn.
       const who = p.name.split(" ")[0];
       const withdrawn = [...facts.filter((f) => f.verdict === "declined").map((f) => f.id), ...accepted.filter((f) => !f.suggested_task).map((f) => f.id)];
       if (withdrawn.length) {
-        const d = q(await db().from("tasks").update({ status: "dismissed" }).in("origin_fact_id", withdrawn).eq("status", "suggested").select("id")) as { id: string }[];
+        const d = wrote(await db().from("tasks").update({ status: "dismissed" }).in("origin_fact_id", withdrawn).eq("status", "suggested").select("id")) as { id: string }[];
         dismissed.push(...d.map((x) => x.id));
-        const c = q(await db().from("tasks").update({ status: "cancelled" }).in("origin_fact_id", withdrawn).eq("status", "received").eq("requested_via", "auto").is("eta", null).select("id")) as { id: string }[];
-        for (const t of c) await systemMessage(t.id, `${who} cancelled this while checking the conversation: it was not actually promised.`);
+        const c = wrote(await db().from("tasks").update({ status: "cancelled" }).in("origin_fact_id", withdrawn).eq("status", "received").eq("requested_via", "auto").is("eta", null).select("id")) as { id: string }[];
+        for (const t of c) await systemMessage(t.id, `${who} cancelled this. It was not promised.`);
       }
 
       const withTask = accepted.filter((f) => f.suggested_task && TASK_SECTIONS.includes(f.section));
@@ -2004,18 +2180,27 @@ export const handlers: Record<string, Handler> = {
         // The VA's wording wins over the AI's while nobody has started on the work.
         for (const t of existing.filter((e) => e.status === "suggested" || (e.status === "received" && e.requested_via === "auto" && !e.eta))) {
           const f = withTask.find((x) => x.id === t.origin_fact_id);
-          if (f && (f.suggested_task.title !== t.title || (f.suggested_task.description || f.statement) !== t.description)) {
-            await db().from("tasks").update({ title: f.suggested_task.title, description: f.suggested_task.description || f.statement, category: f.suggested_task.category || "Research" }).eq("id", t.id).eq("status", t.status);
+          if (!f) continue;
+          // The User's correction stays on top, whatever the text under it becomes.
+          const line = correctionIn(t.description);
+          const text = f.suggested_task.description || (line ? "" : f.statement);
+          if (f.suggested_task.title !== t.title || text !== withCorrection(t.description, null)) {
+            await db().from("tasks").update({ title: f.suggested_task.title, description: withCorrection(text, line), category: f.suggested_task.category || "Research" }).eq("id", t.id).eq("status", t.status);
           }
         }
-        for (const f of withTask.filter((x) => !have.has(x.id))) {
+        const fresh = withTask.filter((x) => !have.has(x.id));
+        const corrections = await userCorrections(fresh.map((f) => f.id));
+        const userName = corrections.size ? (await nameMap([event.agent_id]))[event.agent_id] : null;
+        for (const f of fresh) {
+          const c = corrections.get(f.id);
+          const line = c && c.statement === f.statement ? correctionLine(userName, c.statement, c.due) : null;
           const ins = await db()
             .from("tasks")
             .insert({
               project_id: event.project_id,
               agent_id: event.agent_id,
               title: f.suggested_task.title,
-              description: f.suggested_task.description || f.statement,
+              description: withCorrection(f.suggested_task.description || (line ? "" : f.statement), line),
               category: f.suggested_task.category || "Research",
               est_minutes: f.suggested_task.est_minutes ?? null,
               status: "suggested",
@@ -2026,7 +2211,10 @@ export const handlers: Record<string, Handler> = {
             .select("id")
             .single();
           // 23505: another submit already suggested this follow-up. That is the outcome we want, not an error.
-          if (ins.error && ins.error.code !== "23505") throw new RpcError(`Database error: ${ins.error.message}`, 500);
+          if (ins.error && ins.error.code !== "23505") {
+            logDetail("suggestion not saved", ins.error);
+            throw new RpcError(NOT_SAVED, 500);
+          }
           if (ins.data) createdIds.push((ins.data as { id: string }).id);
         }
       }
@@ -2043,9 +2231,9 @@ export const handlers: Record<string, Handler> = {
   async escalateEvent(ctx, args) {
     const p = staff(ctx);
     const event = await loadEvent(p, args.event_id);
-    if (!["ready", "in_review"].includes(event.status)) throw new RpcError("Only events that are ready for review can be escalated.");
-    const moved = q(await db().from("events").update({ status: "escalated", status_changed_at: new Date().toISOString(), escalation_note: str(args.note, "Reason", 400) }).eq("id", event.id).in("status", ["ready", "in_review"]).select("id")) as any[];
-    if (moved.length === 0) throw new RpcError("This conversation just changed. Reload it.", 409);
+    if (!["ready", "in_review"].includes(event.status)) throw new RpcError("This conversation cannot be escalated now.");
+    const moved = wrote(await db().from("events").update({ status: "escalated", status_changed_at: new Date().toISOString(), escalation_note: str(args.note, "Reason", 400) }).eq("id", event.id).in("status", ["ready", "in_review"]).select("id")) as any[];
+    if (moved.length === 0) throw new RpcError(CONVERSATION_CHANGED, 409);
     await audit(p, "event.escalate", "event", event.id);
     return { ok: true };
   },
@@ -2057,13 +2245,13 @@ export const handlers: Record<string, Handler> = {
       await setEventStatus(event.id, "in_review", { escalation_note: null });
       return { ok: true };
     }
-    if (event.status !== "submitted") throw new RpcError("Only submitted events can be reopened.");
+    if (event.status !== "submitted") throw new RpcError("This conversation is already open.");
     if (!event.submitted_at || Date.now() - new Date(event.submitted_at).getTime() > 24 * 3600 * 1000) {
-      throw new RpcError("Events can be reopened for 24 hours after they are submitted.");
+      throw new RpcError("The 24 hours to reopen this have passed.");
     }
     // Undo what the submit did: bring back facts this event replaced, and withdraw suggestions nobody has acted on.
-    const taken = q(await db().from("events").update({ status: "in_review", status_changed_at: new Date().toISOString(), submitted_at: null, submitted_by: null }).eq("id", event.id).eq("status", "submitted").select("id")) as any[];
-    if (taken.length === 0) throw new RpcError("This conversation just changed. Reload it.", 409);
+    const taken = wrote(await db().from("events").update({ status: "in_review", status_changed_at: new Date().toISOString(), submitted_at: null, submitted_by: null }).eq("id", event.id).eq("status", "submitted").select("id")) as any[];
+    if (taken.length === 0) throw new RpcError(CONVERSATION_CHANGED, 409);
     const log = ((await db().from("audit_log").select("detail").eq("action", "event.submit").eq("object_id", event.id).order("at", { ascending: false }).limit(1)).data ?? []) as { detail: { resolved?: string[]; dismissed?: string[] } | null }[];
     const record = log[0]?.detail;
     let restore: string[];
@@ -2080,43 +2268,43 @@ export const handlers: Record<string, Handler> = {
       const otherEvents = others.length ? (q(await db().from("events").select("id").in("id", Array.from(new Set(others.map((o) => o.event_id)))).eq("status", "submitted")) as { id: string }[]).map((e) => e.id) : [];
       const keep = new Set(others.filter((o) => otherEvents.includes(o.event_id)).map((o) => o.supersedes_id));
       const back = restore.filter((id) => !keep.has(id));
-      if (back.length) q(await db().from("facts").update({ resolved_at: null }).in("id", back).select("id"));
+      if (back.length) wrote(await db().from("facts").update({ resolved_at: null }).in("id", back).select("id"));
     }
     if (Array.isArray(record?.dismissed) && record.dismissed.length) {
-      q(await db().from("tasks").update({ status: "suggested" }).in("id", record.dismissed).eq("status", "dismissed").select("id"));
+      wrote(await db().from("tasks").update({ status: "suggested" }).in("id", record.dismissed).eq("status", "dismissed").select("id"));
     }
-    q(await db().from("tasks").delete().eq("origin_event_id", event.id).eq("status", "suggested").select("id"));
+    wrote(await db().from("tasks").delete().eq("origin_event_id", event.id).eq("status", "suggested").select("id"));
     await audit(p, "event.reopen", "event", event.id);
     return { ok: true };
   },
 
   async resolveFact(ctx, args) {
     const p = me(ctx);
-    const fact = q(await db().from("facts").select("*").eq("id", uid(args.fact_id, "Item")).maybeSingle()) as any;
-    if (!fact) throw new RpcError("This item no longer exists.", 404);
+    const fact = q(await db().from("facts").select("*").eq("id", uid(args.fact_id, "Note", NOTE_GONE)).maybeSingle()) as any;
+    if (!fact) throw new RpcError(NOTE_GONE, 404);
     await loadProject(p, fact.project_id);
     // Only verified open items can be closed, and only from the sections that offer it.
     const ev = q(await db().from("events").select("status").eq("id", fact.event_id).maybeSingle()) as { status: string } | null;
     // The VA may also close an item left for the user once they learn the answer another way.
     const leftForUser = fact.verdict === "insufficient" && p.role !== "agent";
     const closable = ["approved", "edited"].includes(fact.verdict) && ["questions", "next_steps", "risks"].includes(fact.section);
-    if (ev?.status !== "submitted" || !(leftForUser || closable)) throw new RpcError("This item cannot be marked resolved.");
-    q(await db().from("facts").update({ resolved_at: args.undo ? null : new Date().toISOString() }).eq("id", fact.id).select("id"));
+    if (ev?.status !== "submitted" || !(leftForUser || closable)) throw new RpcError("This note cannot be marked done.");
+    wrote(await db().from("facts").update({ resolved_at: args.undo ? null : new Date().toISOString() }).eq("id", fact.id).select("id"));
     return { ok: true };
   },
 
   /** The user confirms, corrects or rejects an item the VA could not settle from the conversation. */
   async answerFact(ctx, args) {
     const p = me(ctx);
-    if (p.role !== "agent") throw new RpcError("Only the user can answer this. To change it yourself, reopen the conversation.", 403);
-    const fact = q(await db().from("facts").select("*").eq("id", uid(args.fact_id, "Item")).maybeSingle()) as any;
-    if (!fact) throw new RpcError("This item no longer exists.", 404);
+    if (p.role !== "agent") throw new RpcError("Only the User can answer this. Reopen the conversation to change it yourself.", 403);
+    const fact = q(await db().from("facts").select("*").eq("id", uid(args.fact_id, "Note", NOTE_GONE)).maybeSingle()) as any;
+    if (!fact) throw new RpcError(NOTE_GONE, 404);
     await loadProject(p, fact.project_id);
     const event = q(await db().from("events").select("id,status").eq("id", fact.event_id).maybeSingle()) as { id: string; status: string } | null;
-    if (event?.status !== "submitted") throw new RpcError("Your assistant is checking this conversation again. Try again once it is verified.", 409);
-    const answer = str(args.answer, "Answer", 10);
+    if (event?.status !== "submitted") throw new RpcError(`${await assistantOf(fact, "Your assistant")} is checking this conversation again. Try again later.`, 409);
+    const answer = optStr(args.answer, 10) ?? "";
     const now = new Date().toISOString();
-    const gone = "This item was already answered. The screen now shows the latest.";
+    const gone = "This was already answered.";
 
     if (answer === "undo") {
       const late = !fact.verified_at || Date.now() - new Date(fact.verified_at).getTime() > 15 * 60 * 1000;
@@ -2124,7 +2312,7 @@ export const handlers: Record<string, Handler> = {
       const log = ((await db().from("audit_log").select("detail").eq("action", "fact.answer").eq("object_id", fact.id).order("at", { ascending: false }).limit(1)).data ?? []) as { detail: any }[];
       const d = log[0]?.detail;
       if (!d) throw new RpcError("This answer can no longer be undone.", 409);
-      const back = q(
+      const back = wrote(
         await db()
           .from("facts")
           .update({ verdict: "insufficient", statement: d.before_statement ?? fact.statement, verified_by: d.before_verified_by ?? null, verified_at: d.before_verified_at ?? null })
@@ -2136,15 +2324,19 @@ export const handlers: Record<string, Handler> = {
       if (Array.isArray(d.created) && d.created.length) await db().from("tasks").delete().in("id", d.created).eq("status", "suggested");
       if (Array.isArray(d.dismissed) && d.dismissed.length) await db().from("tasks").update({ status: "suggested" }).in("id", d.dismissed).eq("status", "dismissed");
       if (Array.isArray(d.resolved) && d.resolved.length) await db().from("facts").update({ resolved_at: null }).in("id", d.resolved);
-      await audit(p, "fact.answer_undo", "fact", fact.id);
+      const standing = d.standing ?? null;
+      const line = standing ? correctionLine(p.name, standing.statement, standing.due) : null;
+      if (d.answer === "fix") await carryCorrection(fact.id, line, line ?? `${p.name.split(" ")[0]} took the correction back.`);
+      await audit(p, "fact.answer_undo", "fact", fact.id, { standing });
       return { ok: true };
     }
 
-    if (!["yes", "fix", "no"].includes(answer)) throw new RpcError("Unknown answer.");
+    if (!["yes", "fix", "no"].includes(answer)) throw new RpcError(DID_NOT_WORK);
     if (fact.verdict !== "insufficient" || fact.resolved_at) throw new RpcError(gone, 409);
-    const statement = answer === "fix" ? str(args.statement, "Wording", 400) : (fact.statement as string);
+    const statement = answer === "fix" ? str(args.statement, "The wording", 400) : (fact.statement as string);
+    const standing = (await userCorrections([fact.id])).get(fact.id) ?? null;
     const verdict = answer === "no" ? "declined" : statement !== fact.statement ? "edited" : "approved";
-    const rows = q(
+    const rows = wrote(
       await db().from("facts").update({ verdict, statement, verified_by: p.id, verified_at: now }).eq("id", fact.id).eq("verdict", "insufficient").is("resolved_at", null).select("id"),
     ) as any[];
     if (rows.length === 0) throw new RpcError(gone, 409);
@@ -2153,12 +2345,14 @@ export const handlers: Record<string, Handler> = {
     const resolved: string[] = [];
     const dismissed: string[] = [];
     const created: string[] = [];
+    const line = verdict === "edited" ? correctionLine(p.name, statement) : null;
     if (verdict !== "declined") {
+      if (line) await carryCorrection(fact.id, line, line);
       if (fact.supersedes_id) {
-        const r = q(await db().from("facts").update({ resolved_at: now }).eq("id", fact.supersedes_id).is("resolved_at", null).select("id")) as { id: string }[];
+        const r = wrote(await db().from("facts").update({ resolved_at: now }).eq("id", fact.supersedes_id).is("resolved_at", null).select("id")) as { id: string }[];
         resolved.push(...r.map((x) => x.id));
         if (r.length) {
-          const t = q(await db().from("tasks").update({ status: "dismissed" }).eq("origin_fact_id", fact.supersedes_id).eq("status", "suggested").select("id")) as { id: string }[];
+          const t = wrote(await db().from("tasks").update({ status: "dismissed" }).eq("origin_fact_id", fact.supersedes_id).eq("status", "suggested").select("id")) as { id: string }[];
           dismissed.push(...t.map((x) => x.id));
         }
       }
@@ -2171,7 +2365,7 @@ export const handlers: Record<string, Handler> = {
               project_id: fact.project_id,
               agent_id: p.id,
               title: fact.suggested_task.title,
-              description: fact.suggested_task.description || statement,
+              description: withCorrection(fact.suggested_task.description || (line ? "" : statement), line),
               category: fact.suggested_task.category || "Research",
               est_minutes: fact.suggested_task.est_minutes ?? null,
               status: "suggested",
@@ -2188,6 +2382,8 @@ export const handlers: Record<string, Handler> = {
     await audit(p, "fact.answer", "fact", fact.id, {
       answer,
       verdict,
+      statement,
+      standing,
       before_statement: fact.statement,
       before_verified_by: fact.verified_by ?? null,
       before_verified_at: fact.verified_at ?? null,
@@ -2201,42 +2397,73 @@ export const handlers: Record<string, Handler> = {
   /**
    * The user corrects a note from a conversation the assistant has not checked yet, mainly a number or a date.
    * The new wording counts as decided by the user. The assistant sees it while checking and can still change it.
+   * follow_up_date (a day, or null for none) can be corrected with it or on its own.
+   * requests: how many tickets the assistant already has that now carry the correction.
    */
   async correctFact(ctx, args) {
     const p = me(ctx);
-    if (p.role !== "agent") throw new RpcError("Only the user can correct a note here.", 403);
-    const fact = q(await db().from("facts").select("*").eq("id", uid(args.fact_id, "Note")).maybeSingle()) as any;
-    if (!fact) throw new RpcError("This note no longer exists.", 404);
+    if (p.role !== "agent") throw new RpcError("Only the User can correct a note here.", 403);
+    const fact = q(await db().from("facts").select("*").eq("id", uid(args.fact_id, "Note", NOTE_GONE)).maybeSingle()) as any;
+    if (!fact) throw new RpcError(NOTE_GONE, 404);
     await loadProject(p, fact.project_id);
     const event = q(await db().from("events").select("status").eq("id", fact.event_id).maybeSingle()) as { status: string } | null;
-    const moved = "This note was just checked or changed. The screen now shows the latest.";
-    if (!event || !["ready", "in_review"].includes(event.status) || !["pending", "approved", "edited"].includes(fact.verdict) || fact.resolved_at) throw new RpcError(moved, 409);
+    if (!event || !["ready", "in_review"].includes(event.status) || !["pending", "approved", "edited"].includes(fact.verdict) || fact.resolved_at) throw new RpcError(NOTE_CHANGED, 409);
 
     if (args.undo) {
-      const log = ((await db().from("audit_log").select("detail").eq("action", "fact.correct").eq("object_id", fact.id).order("at", { ascending: false }).limit(1)).data ?? []) as { detail: any }[];
-      const d = log[0]?.detail;
+      const log = ((await db().from("audit_log").select("action,detail").in("action", ["fact.correct", "fact.correct_undo"]).eq("object_id", fact.id).order("at", { ascending: false }).limit(1)).data ?? []) as { action: string; detail: any }[];
+      const d = log[0]?.action === "fact.correct" ? log[0].detail : null;
       // Only the user's own correction, and only while nobody has changed the note since.
       if (!d || fact.verified_by !== p.id || fact.statement !== d.statement) throw new RpcError("This correction can no longer be undone.", 409);
-      const back = q(
+      const back = wrote(
         await db()
           .from("facts")
-          .update({ statement: d.before_statement, verdict: d.before_verdict, verified_by: d.before_verified_by ?? null, verified_at: d.before_verified_at ?? null })
+          .update({ statement: d.before_statement, verdict: d.before_verdict, verified_by: d.before_verified_by ?? null, verified_at: d.before_verified_at ?? null, ...("before_follow_up_date" in d ? { follow_up_date: d.before_follow_up_date } : {}) })
           .eq("id", fact.id)
           .eq("statement", fact.statement)
           .eq("verified_by", p.id)
           .select("id"),
       ) as any[];
-      if (back.length === 0) throw new RpcError(moved, 409);
-      await audit(p, "fact.correct_undo", "fact", fact.id);
-      return { ok: true };
+      if (back.length === 0) throw new RpcError(NOTE_CHANGED, 409);
+      const standing = d.standing ?? null;
+      const line = standing ? correctionLine(p.name, standing.statement, standing.due) : null;
+      const requests = await carryCorrection(fact.id, line, line ?? `${p.name.split(" ")[0]} took the correction back.`);
+      await audit(p, "fact.correct_undo", "fact", fact.id, { standing });
+      return { ok: true, requests };
     }
 
-    const statement = str(args.statement, "Wording", 400);
-    if (statement === fact.statement) return { ok: true, changed: false };
-    const rows = q(await db().from("facts").update({ statement, verdict: "edited", verified_by: p.id, verified_at: new Date().toISOString() }).eq("id", fact.id).eq("statement", fact.statement).select("id")) as any[];
-    if (rows.length === 0) throw new RpcError(moved, 409);
-    await audit(p, "fact.correct", "fact", fact.id, { statement, before_statement: fact.statement, before_verdict: fact.verdict, before_verified_by: fact.verified_by ?? null, before_verified_at: fact.verified_at ?? null });
-    return { ok: true, changed: true };
+    const hasDue = "follow_up_date" in args;
+    // The day can be corrected on its own.
+    const statement = hasDue && args.statement === undefined ? (fact.statement as string) : str(args.statement, "The wording", 400);
+    const due = hasDue ? args.follow_up_date || null : fact.follow_up_date;
+    if (hasDue && due !== null && (typeof due !== "string" || !/^\d{4}-\d{2}-\d{2}$/.test(due) || dayOf(due) === null)) throw new RpcError("Choose a date.");
+    const moved = due !== fact.follow_up_date;
+    if (statement === fact.statement && !moved) return { ok: true, changed: false, requests: 0 };
+    const earlier = (await userCorrections([fact.id])).get(fact.id);
+    const standing = earlier && earlier.statement === fact.statement ? { statement: fact.statement, ...("due" in earlier ? { due: earlier.due } : {}) } : null;
+    const saved = await db()
+      .from("facts")
+      .update({ statement, follow_up_date: due, verdict: "edited", verified_by: p.id, verified_at: new Date().toISOString() })
+      .eq("id", fact.id)
+      .eq("statement", fact.statement)
+      .eq("verdict", fact.verdict)
+      .select("id");
+    // Submitted while this was on its way. Reopening is not the User's to do.
+    if (saved.error?.message.includes("EVENT_LOCKED")) throw new RpcError(NOTE_CHANGED, 409);
+    if ((wrote(saved) as any[]).length === 0) throw new RpcError(NOTE_CHANGED, 409);
+    // Once the User has set the day, every later correction names it too.
+    const day = moved || (standing && "due" in standing) ? { due } : {};
+    await audit(p, "fact.correct", "fact", fact.id, {
+      statement,
+      ...day,
+      standing,
+      before_statement: fact.statement,
+      before_follow_up_date: fact.follow_up_date ?? null,
+      before_verdict: fact.verdict,
+      before_verified_by: fact.verified_by ?? null,
+      before_verified_at: fact.verified_at ?? null,
+    });
+    const line = correctionLine(p.name, statement, "due" in day ? day.due : undefined);
+    return { ok: true, changed: true, requests: await carryCorrection(fact.id, line, line) };
   },
 
   /* ---------- tasks ---------- */
@@ -2244,7 +2471,7 @@ export const handlers: Record<string, Handler> = {
   async getTask(ctx, args): Promise<TaskDetail> {
     const p = me(ctx);
     const task = await loadTask(p, args.task_id);
-    if (p.role === "agent" && task.status === "dismissed") throw new RpcError("Task not found.", 404);
+    if (p.role === "agent" && task.status === "dismissed") throw new RpcError("This request no longer exists.", 404);
     const project = q(await db().from("projects").select("*").eq("id", task.project_id).single()) as Project;
     const rawMessages = q(await db().from("task_messages").select("*").eq("task_id", task.id).order("created_at")) as TaskMessage[];
     const names = await nameMap(rawMessages.map((m) => m.sender_id));
@@ -2269,18 +2496,19 @@ export const handlers: Record<string, Handler> = {
     const p = me(ctx);
     const project = await loadProject(p, args.project_id);
     const staffUser = isStaff(p);
-    const via = staffUser ? str(args.requested_via, "How the user asked for this", 20) : "in_app";
-    if (!["in_app", "text", "email", "call"].includes(via)) throw new RpcError("Choose how the user asked for this.");
+    const via = staffUser ? str(args.requested_via, "How the User asked for this", 20) : "in_app";
+    if (!["in_app", "text", "email", "call"].includes(via)) throw new RpcError("Choose how the User asked for this.");
+    const details = optLongText(args.description, "Details", 2000);
     const twinTask = await recentTwin<Task>("tasks", { project_id: project.id, title: str(args.title, "Title", 140), created_by: p.id, status: "received" });
-    if (twinTask && twinTask.description === longText(args.description, "Details", 2000)) return (await decorateTasks([twinTask]))[0];
-    const row = q(
+    if (twinTask && twinTask.description === details) return (await decorateTasks([twinTask]))[0];
+    const row = wrote(
       await db()
         .from("tasks")
         .insert({
           project_id: project.id,
           agent_id: project.agent_id,
           title: str(args.title, "Title", 140),
-          description: longText(args.description, "Details", 2000),
+          description: details,
           category: optStr(args.category, 40) ?? "Other",
           est_minutes: Number.isFinite(Number(args.est_minutes)) && Number(args.est_minutes) > 0 ? Math.round(Number(args.est_minutes)) : null,
           status: "received",
@@ -2298,14 +2526,14 @@ export const handlers: Record<string, Handler> = {
   async updateTask(ctx, args): Promise<Task> {
     const p = me(ctx);
     const task = await loadTask(p, args.task_id);
-    if (["delivered", "cancelled", "dismissed"].includes(task.status)) throw new RpcError(p.role === "agent" ? `This request was already ${task.status} and can no longer be changed.` : "This ticket can no longer be edited.", 409);
-    if (p.role === "agent" && !["suggested", "received"].includes(task.status)) throw new RpcError("Your assistant has already started on this request, so it can no longer be edited.", 409);
+    if (["delivered", "cancelled", "dismissed"].includes(task.status)) throw new RpcError(alreadyClosed(p, task), 409);
+    if (p.role === "agent" && !["suggested", "received"].includes(task.status)) throw new RpcError(`${await assistantOf(task, "Your assistant")} has already started on this.`, 409);
     const patch: Record<string, unknown> = {};
     if (typeof args.title === "string") patch.title = str(args.title, "Title", 140);
-    if (typeof args.description === "string") patch.description = longText(args.description, "Details", 2000);
+    if (typeof args.description === "string") patch.description = optLongText(args.description, "Details", 2000);
     if (typeof args.category === "string") patch.category = str(args.category, "Category", 40);
     if ("est_minutes" in args) patch.est_minutes = Number.isFinite(Number(args.est_minutes)) && Number(args.est_minutes) > 0 ? Math.round(Number(args.est_minutes)) : null;
-    const row = q(await db().from("tasks").update(patch).eq("id", task.id).select("*").single()) as Task;
+    const row = wrote(await db().from("tasks").update(patch).eq("id", task.id).select("*").single()) as Task;
     return (await decorateTasks([row]))[0];
   },
 
@@ -2313,8 +2541,8 @@ export const handlers: Record<string, Handler> = {
     const p = me(ctx);
     const task = await loadTask(p, args.task_id);
     if (task.status !== "suggested") throw new RpcError("This suggestion was already sent or dismissed.", 409);
-    const via = isStaff(p) ? str(args.requested_via, "How the user approved this", 20) : "in_app";
-    const rows = q(await db().from("tasks").update({ status: "received", assigned_at: new Date().toISOString(), requested_via: via }).eq("id", task.id).eq("status", "suggested").select("*")) as Task[];
+    const via = isStaff(p) ? str(args.requested_via, "How the User approved this", 20) : "in_app";
+    const rows = wrote(await db().from("tasks").update({ status: "received", assigned_at: new Date().toISOString(), requested_via: via }).eq("id", task.id).eq("status", "suggested").select("*")) as Task[];
     if (rows.length === 0) throw new RpcError("This suggestion was already sent or dismissed.", 409);
     const row = rows[0];
     await audit(p, "task.assign", "task", task.id, { via });
@@ -2326,21 +2554,21 @@ export const handlers: Record<string, Handler> = {
     const task = await loadTask(p, args.task_id);
     if (args.undo) {
       if (task.status !== "dismissed") return { ok: true };
-      q(await db().from("tasks").update({ status: "suggested" }).eq("id", task.id).select("id"));
+      wrote(await db().from("tasks").update({ status: "suggested" }).eq("id", task.id).select("id"));
       return { ok: true };
     }
-    if (task.status !== "suggested") throw new RpcError("Only suggestions can be dismissed.");
-    const gone = q(await db().from("tasks").update({ status: "dismissed" }).eq("id", task.id).eq("status", "suggested").select("id")) as any[];
-    if (gone.length === 0) throw new RpcError("This suggestion was just sent to the assistant, so it was not dismissed.", 409);
+    if (task.status !== "suggested") throw new RpcError("This suggestion was already sent.");
+    const gone = wrote(await db().from("tasks").update({ status: "dismissed" }).eq("id", task.id).eq("status", "suggested").select("id")) as any[];
+    if (gone.length === 0) throw new RpcError(`This was already sent to ${await assistantOf(task, "your assistant")}.`, 409);
     return { ok: true };
   },
 
   async cancelTask(ctx, args) {
     const p = me(ctx);
     const task = await loadTask(p, args.task_id);
-    if (["delivered", "cancelled", "dismissed"].includes(task.status)) throw new RpcError(`This request was already ${task.status}.`, 409);
-    const done = q(await db().from("tasks").update({ status: "cancelled", ...pauseTimerPatch(task) }).eq("id", task.id).eq("status", task.status).select("id")) as any[];
-    if (done.length === 0) throw new RpcError("This request just changed. Reload it and try again.", 409);
+    if (["delivered", "cancelled", "dismissed"].includes(task.status)) throw new RpcError(alreadyClosed(p, task), 409);
+    const done = wrote(await db().from("tasks").update({ status: "cancelled", ...pauseTimerPatch(task) }).eq("id", task.id).eq("status", task.status).select("id")) as any[];
+    if (done.length === 0) throw new RpcError(JUST_CHANGED, 409);
     await systemMessage(task.id, `${p.name.split(" ")[0]} cancelled this request.`);
     await audit(p, "task.cancel", "task", task.id);
     return { ok: true };
@@ -2349,15 +2577,15 @@ export const handlers: Record<string, Handler> = {
   async setTaskEta(ctx, args): Promise<Task> {
     const p = staff(ctx);
     const task = await loadTask(p, args.task_id);
-    if (!["received", "in_progress", "waiting"].includes(task.status)) throw new RpcError("An ETA can only be set on open tasks.");
+    if (!["received", "in_progress", "waiting"].includes(task.status)) throw new RpcError("This ticket is closed, so the ETA cannot change.");
     const eta = str(args.eta, "ETA", 40);
     if (Number.isNaN(Date.parse(eta))) throw new RpcError("Enter a valid date and time.");
     const patch: Record<string, unknown> = { eta: new Date(eta).toISOString() };
     if (task.status === "received") patch.status = "in_progress";
-    const rows = q(await db().from("tasks").update(patch).eq("id", task.id).eq("status", task.status).select("*")) as Task[];
-    if (rows.length === 0) throw new RpcError("This ticket just changed. Reload it and try again.", 409);
+    const rows = wrote(await db().from("tasks").update(patch).eq("id", task.id).eq("status", task.status).select("*")) as Task[];
+    if (rows.length === 0) throw new RpcError(JUST_CHANGED, 409);
     const row = rows[0];
-    await systemMessage(task.id, task.eta ? "The delivery time was updated." : "A delivery time was set.");
+    await systemMessage(task.id, task.eta ? "ETA changed." : "ETA set.");
     return (await decorateTasks([row]))[0];
   },
 
@@ -2366,7 +2594,7 @@ export const handlers: Record<string, Handler> = {
     const task = await loadTask(p, args.task_id);
     let patch: Record<string, unknown>;
     if (args.action === "start") {
-      if (!["in_progress", "waiting"].includes(task.status)) throw new RpcError(task.status === "received" ? "Set an ETA before you start the timer." : "The timer only runs while a task is in progress.");
+      if (!["in_progress", "waiting"].includes(task.status)) throw new RpcError(task.status === "received" ? "Set an ETA before you start the timer." : "Start the timer when the ticket is in progress.");
       patch = task.timer_started_at ? {} : { timer_started_at: new Date().toISOString() };
       if (task.status === "waiting") patch.status = "in_progress";
     } else if (args.action === "add") {
@@ -2375,12 +2603,19 @@ export const handlers: Record<string, Handler> = {
       if (!Number.isFinite(minutes) || minutes < 1 || minutes > 600) throw new RpcError("Enter the minutes you worked, between 1 and 600.");
       if (["cancelled", "dismissed", "suggested"].includes(task.status)) throw new RpcError("Time can only be added to an open or delivered ticket.");
       patch = { logged_ms: Number(task.logged_ms) + minutes * 60 * 1000 };
+    } else if (args.action === "set") {
+      // The time as the VA corrects it. It replaces what was logged, a running timer included.
+      const minutes = typeof args.minutes === "number" || (typeof args.minutes === "string" && args.minutes.trim()) ? Math.round(Number(args.minutes)) : NaN;
+      if (!Number.isFinite(minutes) || minutes < 0 || minutes > 6000) throw new RpcError("Enter the minutes you worked, between 0 and 6000.");
+      if (["cancelled", "dismissed", "suggested"].includes(task.status)) throw new RpcError("Time can only be changed on an open or delivered ticket.");
+      patch = { logged_ms: minutes * 60 * 1000, timer_started_at: null };
     } else {
       patch = pauseTimerPatch(task);
     }
     if (Object.keys(patch).length === 0) return (await decorateTasks([task]))[0];
-    const rows = q(await db().from("tasks").update(patch).eq("id", task.id).eq("status", task.status).select("*")) as Task[];
-    if (rows.length === 0) throw new RpcError("This ticket just changed. Reload it and try again.", 409);
+    const rows = wrote(await db().from("tasks").update(patch).eq("id", task.id).eq("status", task.status).select("*")) as Task[];
+    if (rows.length === 0) throw new RpcError(JUST_CHANGED, 409);
+    if (args.action === "set") await audit(p, "task.time_set", "task", task.id, { before_ms: Number(task.logged_ms), before_timer_started_at: task.timer_started_at, after_ms: patch.logged_ms });
     return (await decorateTasks([rows[0]]))[0];
   },
 
@@ -2392,18 +2627,18 @@ export const handlers: Record<string, Handler> = {
     const staffUser = isStaff(p);
     const onBehalf = staffUser && args.as_agent === true;
     const channel = onBehalf ? str(args.channel, "Channel", 10) : staffUser && typeof args.channel === "string" ? args.channel : "in_app";
-    if (!["in_app", "text", "email", "call"].includes(channel)) throw new RpcError("Choose a channel.");
-    if (onBehalf && channel === "in_app") throw new RpcError("Choose where the user replied: text, email, or call.");
+    if (!["in_app", "text", "email", "call"].includes(channel)) throw new RpcError("Choose how they replied.");
+    if (onBehalf && channel === "in_app") throw new RpcError("Choose how they replied.");
     const senderRole = !staffUser || onBehalf ? "agent" : "va";
-    const row = q(
+    const row = wrote(
       await db().from("task_messages").insert({ task_id: task.id, sender_id: onBehalf ? null : p.id, sender_role: senderRole, channel, body }).select("*").single(),
     ) as any;
 
     if (senderRole === "va" && args.ask === true && task.status === "in_progress") {
-      q(await db().from("tasks").update({ status: "waiting", ...pauseTimerPatch(task) }).eq("id", task.id).eq("status", "in_progress").select("id"));
-      notifyLater(task.agent_id, "question", "Your assistant has a question", `${p.name.split(" ")[0]} needs your answer to keep going on: ${task.title}. ${SITE()}/agent?project=${task.project_id}`, p);
+      wrote(await db().from("tasks").update({ status: "waiting", ...pauseTimerPatch(task) }).eq("id", task.id).eq("status", "in_progress").select("id"));
+      notifyLater(task.agent_id, "question", `${p.name.split(" ")[0]} has a question`, `${p.name.split(" ")[0]} needs your answer: ${ended(task.title)} ${requestLink(task)}`, p);
     } else if (senderRole === "agent" && task.status === "waiting") {
-      q(await db().from("tasks").update({ status: "in_progress" }).eq("id", task.id).eq("status", "waiting").select("id"));
+      wrote(await db().from("tasks").update({ status: "in_progress" }).eq("id", task.id).eq("status", "waiting").select("id"));
     }
     return { ...row, sender_name: onBehalf ? undefined : p.name };
   },
@@ -2411,40 +2646,40 @@ export const handlers: Record<string, Handler> = {
   async deliverTask(ctx, args): Promise<Task> {
     const p = staff(ctx);
     const task = await loadTask(p, args.task_id);
-    if (!["in_progress", "waiting"].includes(task.status)) throw new RpcError(task.status === "received" ? "Set an ETA before delivering." : "This task cannot be delivered in its current state.");
+    if (!["in_progress", "waiting"].includes(task.status)) throw new RpcError(task.status === "received" ? "Set an ETA before delivering." : "This ticket is not open, so it cannot be delivered.");
     const files = q(await db().from("files").select("id").eq("task_id", task.id).eq("kind", "deliverable")) as any[];
-    if (files.length === 0) throw new RpcError("Add at least one deliverable before marking this delivered.");
+    if (files.length === 0) throw new RpcError("Add a file or a link before you deliver this.");
     // Close the ticket first, on the state we read. Files are published only if that worked.
-    const closed = q(
+    const closed = wrote(
       await db().from("tasks").update({ status: "delivered", delivered_at: new Date().toISOString(), agent_feedback: null, ...pauseTimerPatch(task) }).eq("id", task.id).eq("status", task.status).select("*"),
     ) as Task[];
-    if (closed.length === 0) throw new RpcError("This ticket just changed. Reload it and try again.", 409);
+    if (closed.length === 0) throw new RpcError(JUST_CHANGED, 409);
     const row = closed[0];
-    const sent = q(await db().from("files").update({ status: "delivered" }).eq("task_id", task.id).eq("kind", "deliverable").select("id")) as any[];
+    const sent = wrote(await db().from("files").update({ status: "delivered" }).eq("task_id", task.id).eq("kind", "deliverable").select("id")) as any[];
     if (sent.length === 0) {
       // The last deliverable was removed while this was running. Put the ticket back.
       await db().from("tasks").update({ status: task.status, delivered_at: null }).eq("id", task.id).eq("status", "delivered");
-      throw new RpcError("The deliverable was removed. Add one and deliver again.", 409);
+      throw new RpcError("The last file was removed. Add one and deliver again.", 409);
     }
     await systemMessage(task.id, `${p.name} delivered ${sent.length === 1 ? "the work" : `${sent.length} items`}.`);
     await audit(p, "task.deliver", "task", task.id, { files: sent.length });
-    notifyLater(task.agent_id, "delivered", "Your assistant delivered something", `Ready for you in Notique: ${task.title}. Review it before anything goes to your client. ${SITE()}/agent?project=${task.project_id}`, p);
+    notifyLater(task.agent_id, "delivered", `${p.name.split(" ")[0]} finished: ${task.title}`, `${task.title.replace(/[.\s]+$/, "")} is ready. ${requestLink(task)}`, p);
     return (await decorateTasks([row]))[0];
   },
 
   async setTaskFeedback(ctx, args): Promise<Task> {
     const p = me(ctx);
     const task = await loadTask(p, args.task_id);
-    if (task.status !== "delivered") throw new RpcError("Feedback can be recorded after delivery.");
+    if (task.status !== "delivered") throw new RpcError(`This ${p.role === "agent" ? "request" : "ticket"} is not delivered yet.`);
     const feedback = str(args.feedback, "Feedback", 30);
-    if (!["used_as_is", "edited", "not_used", "revision_requested"].includes(feedback)) throw new RpcError("Unknown feedback option.");
+    if (!["used_as_is", "edited", "not_used", "revision_requested"].includes(feedback)) throw new RpcError(DID_NOT_WORK);
     const patch: Record<string, unknown> = { agent_feedback: feedback };
     if (feedback === "revision_requested") {
       patch.status = "in_progress";
       patch.delivered_at = null;
     }
-    const rows = q(await db().from("tasks").update(patch).eq("id", task.id).eq("status", "delivered").select("*")) as Task[];
-    if (rows.length === 0) throw new RpcError("This request just changed. Reload it and try again.", 409);
+    const rows = wrote(await db().from("tasks").update(patch).eq("id", task.id).eq("status", "delivered").select("*")) as Task[];
+    if (rows.length === 0) throw new RpcError(JUST_CHANGED, 409);
     const row = rows[0];
     if (feedback === "revision_requested") {
       await systemMessage(task.id, `${p.name.split(" ")[0]} asked for changes.`);
@@ -2458,7 +2693,7 @@ export const handlers: Record<string, Handler> = {
 
   async vaTasks(ctx, args): Promise<Task[]> {
     const p = staff(ctx);
-    const agentId = str(args.agent_id, "Agent");
+    const agentId = str(args.agent_id, "User");
     await assertAgentAccess(p, agentId);
     const rows = q(await db().from("tasks").select("*").eq("agent_id", agentId).neq("status", "dismissed").order("created_at", { ascending: false }).limit(200)) as Task[];
     return decorateTasks(rows);
@@ -2466,7 +2701,7 @@ export const handlers: Record<string, Handler> = {
 
   async vaCounts(ctx, args) {
     const p = staff(ctx);
-    const agentId = str(args.agent_id, "Agent");
+    const agentId = str(args.agent_id, "User");
     await assertAgentAccess(p, agentId);
     const ev = await db().from("events").select("id", { count: "exact", head: true }).eq("agent_id", agentId).in("status", ["ready", "in_review"]);
     const tk = await db().from("tasks").select("id", { count: "exact", head: true }).eq("agent_id", agentId).in("status", ["received", "in_progress", "waiting"]);
@@ -2486,7 +2721,7 @@ export const handlers: Record<string, Handler> = {
     const p = admin(ctx);
     const agentId = uid(args.user_id, "Account");
     const target = q(await db().from("profiles").select("role").eq("id", agentId).maybeSingle()) as { role: string } | null;
-    if (target?.role !== "agent") throw new RpcError("Contact settings are for user accounts.");
+    if (target?.role !== "agent") throw new RpcError("Only a User has contact settings.");
     const options = ["off", "email", "sms", "both"];
     const notify = options.includes(args.notify) ? args.notify : "off";
     const brief = options.includes(args.brief) ? args.brief : "off";
@@ -2495,7 +2730,10 @@ export const handlers: Record<string, Handler> = {
     if (raw && !phone) throw new RpcError("Enter the mobile number with area code, for example 310 555 0123.");
     if (!phone && [notify, brief].some((v) => v === "sms" || v === "both")) throw new RpcError("Add a mobile number before turning on texts.");
     const res = await db().from("contact_prefs").upsert({ agent_id: agentId, phone, notify, brief, updated_at: new Date().toISOString() }).select("phone,notify,brief").single();
-    if (res.error) throw new RpcError("Contact settings are not set up yet. Run the drafts and notifications migration in Supabase.", 503);
+    if (res.error) {
+      logDetail("contact settings", res.error);
+      throw new RpcError(NOT_SET_UP, 503);
+    }
     await audit(p, "contact.update", "profile", agentId, { notify, brief, has_phone: !!phone });
     return res.data as ContactPrefs;
   },
@@ -2506,10 +2744,10 @@ export const handlers: Record<string, Handler> = {
     const agentId = uid(args.agent_id, "User");
     await assertAgentAccess(p, agentId);
     const channel = ["email", "sms", "both"].includes(args.channel) ? (args.channel as ReachChannel) : null;
-    if (!channel) throw new RpcError("Choose email, text, or both.");
+    if (!channel) throw new RpcError("Choose email, text or both.");
     const body = longText(args.message, "Message", 1500);
     const delivery = await reachUser(agentId, "checkin", channel, `Check-in from ${p.name.split(" ")[0]} at Notique`, body, p);
-    if (delivery.sent.length === 0) throw new RpcError("The message could not be sent. Copy it and send it yourself, then mark the check-in done.", 502);
+    if (delivery.sent.length === 0) throw new RpcError("The message was not sent. Copy it and send it yourself.", 502);
     const current = await buildCheckin(p, agentId);
     await db().from("audit_log").insert({ actor_id: p.id, action: "checkin.sent", object_type: "agent", object_id: agentId, detail: { channel: delivery.sent.includes("sms") ? "text" : "email", count: current.items.length, note: "Sent from Notique" } });
     return { ...(await buildCheckin(p, agentId)), delivery };
@@ -2520,19 +2758,19 @@ export const handlers: Record<string, Handler> = {
   async saveDraftText(ctx, args) {
     const p = staff(ctx);
     const task = await loadTask(p, args.task_id);
-    if (typeof args.body !== "string") throw new RpcError("Nothing to save.");
+    if (typeof args.body !== "string") throw new RpcError(NOT_SAVED);
     // Also when the last attempt to write it failed: what the VA types then is still theirs to keep.
-    const rows = q(await db().from("task_drafts").update({ body: args.body.slice(0, 20000), edited_at: new Date().toISOString() }).eq("task_id", task.id).in("status", ["ready", "failed"]).select("task_id")) as any[];
-    if (rows.length === 0) throw new RpcError("The draft is being rewritten right now, so this edit was not saved.", 409);
+    const rows = wrote(await db().from("task_drafts").update({ body: args.body.slice(0, 20000), edited_at: new Date().toISOString() }).eq("task_id", task.id).in("status", ["ready", "failed"]).select("task_id")) as any[];
+    if (rows.length === 0) throw new RpcError("The draft is being written again, so this was not saved.", 409);
     return { ok: true };
   },
 
   async redraftTask(ctx, args): Promise<TaskDraft | null> {
     const p = staff(ctx);
     const task = await loadTask(p, args.task_id);
-    if (!["received", "in_progress", "waiting"].includes(task.status)) throw new RpcError("Drafts are only written for open tickets.");
+    if (!["received", "in_progress", "waiting"].includes(task.status)) throw new RpcError("This ticket is closed.");
     const existing = await loadDraft(task.id);
-    if (existing === undefined) throw new RpcError("AI drafts are not set up yet. Run the drafts and notifications migration in Supabase.", 503);
+    if (existing === undefined) throw new RpcError(NOT_SET_UP, 503);
     await writeDraft(task, optStr(args.instructions, 400));
     return (await loadDraft(task.id)) ?? null;
   },
@@ -2541,13 +2779,16 @@ export const handlers: Record<string, Handler> = {
   async saveTextDeliverable(ctx, args): Promise<FileRow> {
     const p = staff(ctx);
     const task = await loadTask(p, args.task_id);
-    if (!["received", "in_progress", "waiting"].includes(task.status)) throw new RpcError("This ticket is closed. Reload it before adding files.", 409);
+    if (!["received", "in_progress", "waiting"].includes(task.status)) throw new RpcError("This ticket is closed.", 409);
     const text = longText(args.text, "Text", 20000);
     const name = (optStr(args.name, 120) ?? task.title).replace(/[\\/:*?"<>|]+/g, " ").trim().slice(0, 100) || "Deliverable";
     const path = `${task.agent_id}/${task.project_id}/${randomUUID()}-deliverable.txt`;
     const up = await db().storage.from(BUCKET).upload(path, Buffer.from(text, "utf8"), { contentType: "text/plain; charset=utf-8" });
-    if (up.error) throw new RpcError(`Could not save the text: ${up.error.message}`, 500);
-    const row = q(
+    if (up.error) {
+      logDetail("draft not saved", up.error);
+      throw new RpcError("The draft was not saved. Try again.", 500);
+    }
+    const row = wrote(
       await db()
         .from("files")
         .insert({ project_id: task.project_id, task_id: task.id, kind: "deliverable", status: "draft", name: `${name}.txt`, path, size: Buffer.byteLength(text, "utf8"), mime: "text/plain", uploaded_by: p.id, uploaded_role: "va" })
@@ -2572,7 +2813,7 @@ export const handlers: Record<string, Handler> = {
     const channel = ["text", "email", "call"].includes(args.channel) ? args.channel : "text";
     const current = await buildCheckin(p, agentId);
     const logged = await db().from("audit_log").insert({ actor_id: p.id, action: "checkin.sent", object_type: "agent", object_id: agentId, detail: { channel, count: current.items.length, note: optStr(args.note, 300) } });
-    if (logged.error) throw new RpcError("The check-in could not be logged. Try again.", 500);
+    if (logged.error) throw new RpcError(NOT_SAVED, 500);
     return buildCheckin(p, agentId);
   },
 
@@ -2588,7 +2829,7 @@ export const handlers: Record<string, Handler> = {
       .insert({ project_id: project.id, agent_id: project.agent_id, condition: str(args.condition, "What to watch for", 300), note: optStr(args.note, 500), created_by: p.id })
       .select("*")
       .single();
-    if (res.error) throw watchesMissing();
+    if (res.error) throw watchesMissing(res.error);
     await audit(p, "watch.create", "watch", (res.data as Watch).id);
     return res.data as Watch;
   },
@@ -2605,20 +2846,20 @@ export const handlers: Record<string, Handler> = {
       if (args.status === "active" && watch.status === "met") Object.assign(patch, { met_at: null, task_id: null });
     }
     if (Object.keys(patch).length === 0) return watch;
-    return q(await db().from("watches").update(patch).eq("id", watch.id).select("*").single()) as Watch;
+    return wrote(await db().from("watches").update(patch).eq("id", watch.id).select("*").single()) as Watch;
   },
 
   /** Runs the check now instead of waiting for the daily run. */
   async checkWatch(ctx, args): Promise<Watch> {
     const p = staff(ctx);
     const watch = await loadWatch(p, args.watch_id);
-    if (watch.status !== "active") throw new RpcError("Only an active watch can be checked. Resume it first.");
-    return runWatch(watch, p);
+    if (watch.status !== "active") throw new RpcError("Resume this watch before you check it.");
+    return plainWatch(await runWatch(watch, p));
   },
 
   async vaQc(ctx, args): Promise<QcResult> {
     const p = staff(ctx);
-    const agentId = str(args.agent_id, "Agent");
+    const agentId = str(args.agent_id, "User");
     await assertAgentAccess(p, agentId);
     const since = args.range === "all" ? "1970-01-01T00:00:00Z" : startOfWeekUtc(new Date()).toISOString();
     const events = q(await db().from("events").select("id,review_ms").eq("agent_id", agentId).eq("status", "submitted").gte("submitted_at", since)) as any[];
@@ -2649,9 +2890,9 @@ export const handlers: Record<string, Handler> = {
   async createShareLink(ctx, args) {
     const p = staff(ctx);
     const project = await loadProject(p, args.project_id);
-    q(await db().from("share_links").update({ revoked_at: new Date().toISOString() }).eq("project_id", project.id).is("revoked_at", null).select("id"));
+    wrote(await db().from("share_links").update({ revoked_at: new Date().toISOString() }).eq("project_id", project.id).is("revoked_at", null).select("id"));
     const token = randomBytes(24).toString("hex");
-    const row = q(
+    const row = wrote(
       await db()
         .from("share_links")
         .insert({ project_id: project.id, token, created_by: p.id, expires_at: new Date(Date.now() + 14 * 24 * 3600 * 1000).toISOString() })
@@ -2665,7 +2906,7 @@ export const handlers: Record<string, Handler> = {
   async revokeShareLink(ctx, args) {
     const p = staff(ctx);
     const project = await loadProject(p, args.project_id);
-    q(await db().from("share_links").update({ revoked_at: new Date().toISOString() }).eq("project_id", project.id).is("revoked_at", null).select("id"));
+    wrote(await db().from("share_links").update({ revoked_at: new Date().toISOString() }).eq("project_id", project.id).is("revoked_at", null).select("id"));
     await audit(p, "share.revoke", "project", project.id);
     return { ok: true };
   },
@@ -2707,6 +2948,7 @@ export const handlers: Record<string, Handler> = {
       ),
       events: detail.events.map((e) => ({ id: e.id, title: e.title, source: e.source, occurred_at: e.occurred_at }) as EventRow),
       lastVerified: detail.lastVerified ? { at: detail.lastVerified.at, by: detail.lastVerified.by.split(" ")[0] } : null,
+      timezone: detail.agent.timezone,
       expires_at: link.expires_at,
     };
   },

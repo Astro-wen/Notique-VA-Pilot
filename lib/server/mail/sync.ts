@@ -7,6 +7,7 @@
 import { randomUUID } from "node:crypto";
 import type { MailCheckResult, MailSender, MailStatus } from "@/lib/types";
 import type { ServerKit } from "../kit";
+import { NOT_SET_UP } from "../log";
 import { ConfigError, db } from "../supabase";
 import { nextBusinessDayNine } from "../time";
 import { mailLines, mailTitle, partyLabel } from "./clean";
@@ -35,13 +36,8 @@ const IGNORED_LABELS = ["DRAFT", "SPAM", "TRASH"];
 // A message id is put into a filter list when the ledger is read, so one that could break out of the list is left alone.
 const SAFE_ID = /^[\w.:@+=/-]+$/;
 
-const LAST_ERROR = {
-  auth: "The mailbox refused the connection.",
-  unreachable: "The mailbox could not be reached.",
-  reads: "Reading email failed twice in a row. The rest waits for the next check.",
-  config: "Email is not set up on this server.",
-  other: "The check stopped early.",
-};
+/** What the Email card says about a check that stopped. Why it stopped is in the log. Trying again cannot help a missing setting. */
+const NOT_CHECKED = "Email was not checked. Try again.";
 
 /** A database step of the check that failed. It carries the step and the error code, never a row or a message. */
 class StepError extends Error {
@@ -160,14 +156,7 @@ function resultOf(check: Check): MailCheckResult {
 
 /** The sentence the Email card shows for a check that stopped. */
 function sentenceFor(err: unknown): string {
-  if (err instanceof McpError) {
-    if (err.kind === "auth") return LAST_ERROR.auth;
-    if (err.kind === "network" || err.kind === "protocol") return LAST_ERROR.unreachable;
-    return LAST_ERROR.other;
-  }
-  if (err instanceof ReadsFailed) return LAST_ERROR.reads;
-  if (err instanceof ConfigError) return LAST_ERROR.config;
-  return LAST_ERROR.other;
+  return err instanceof ConfigError ? NOT_SET_UP : NOT_CHECKED;
 }
 
 /**
@@ -885,7 +874,7 @@ function checkResult(raw: unknown): MailCheckResult | null {
   return { filed, conversations, suggested, complete };
 }
 
-/** What the Data sources page shows. available is false when the tables are missing. Never throws. */
+/** What the page of email and uploads shows. available is false when the tables are missing. Never throws. */
 export async function mailStatus(agentId: string): Promise<MailStatus> {
   const unavailable: MailStatus = { available: false, mailbox: null, senders: [], projects_with_email: 0, projects_total: 0 };
   try {
@@ -934,7 +923,8 @@ export async function mailStatus(agentId: string): Promise<MailStatus> {
             last_sync_at: row.last_sync_at,
             // A check that started longer ago than the lock lasts is dead, not running.
             syncing: Boolean(row.sync_started_at) && now - time(row.sync_started_at) < MAIL.SYNC_LOCK_MS,
-            last_error: row.last_error,
+            // A row from before these sentences still holds another one.
+            last_error: row.last_error && row.last_error !== NOT_SET_UP ? NOT_CHECKED : row.last_error,
             last_result: checkResult(row.last_result),
             check_again_at: again > now ? new Date(again).toISOString() : null,
           }

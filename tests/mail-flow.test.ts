@@ -474,7 +474,7 @@ function quietLog(): () => unknown[][] {
   return () => logged.mock.calls.map((call) => call.arguments as unknown[]).filter((args) => args[0] === "mail check failed");
 }
 
-const NOT_SET_UP = "Email and client contacts are not set up yet. Ask your admin to run the client contacts and email migration in Supabase.";
+const NOT_SET_UP = "This is not set up yet. Tell your admin.";
 const MAIL_TABLES = ["mailboxes", "mail_messages", "mail_senders", "client_contacts"];
 
 beforeEach(() => {
@@ -1064,7 +1064,7 @@ test("when the lines cannot be written, the conversation and the claims are take
   assert.equal(rowsOf("events").length + rowsOf("mail_messages").length + rowsOf("transcript_lines").length, 0);
   assert.equal(reads.length, 0);
   const row = mailbox();
-  assert.deepEqual([row.sync_started_at, row.last_sync_at, row.last_error], [null, DAY_ONE.toISOString(), "The check stopped early."]);
+  assert.deepEqual([row.sync_started_at, row.last_sync_at, row.last_error], [null, DAY_ONE.toISOString(), "Email was not checked. Try again."]);
   // What is logged names the kind of error and nothing a mail server or a database wrote.
   assert.equal(logged().length, 1);
   const said = JSON.stringify(logged()[0]);
@@ -1085,7 +1085,7 @@ test("when a claim cannot be written, the claims of that batch are taken back", 
   const result = await check();
   assert.deepEqual([result.ok, result.conversations], [false, 0]);
   assert.equal(rowsOf("mail_messages").length + rowsOf("events").length, 0);
-  assert.equal(mailbox().last_error, "The check stopped early.");
+  assert.equal(mailbox().last_error, "Email was not checked. Try again.");
 });
 
 test("two failed reads in a row end the check and leave the rest unclaimed", async () => {
@@ -1097,7 +1097,7 @@ test("two failed reads in a row end the check and leave the rest unclaimed", asy
   };
   const result = await check();
   assert.deepEqual(result, { ok: false, busy: false, filed: 7, conversations: 2, suggested: 0, complete: false });
-  assert.equal(mailbox().last_error, "Reading email failed twice in a row. The rest waits for the next check.");
+  assert.equal(mailbox().last_error, "Email was not checked. Try again.");
   // The two conversations show as failed and keep their lines, so Retry reads them. Their mail stays filed.
   assert.deepEqual(rowsOf("events").map((e) => e.status), ["failed", "failed"]);
   assert.ok(rowsOf("events").every((e) => linesOf(e.id).length > 0));
@@ -1175,12 +1175,12 @@ test("a failed check says why in a fixed sentence and logs no detail", async () 
 
   mailMode = "refuse";
   assert.deepEqual(await check(), { ok: false, busy: false, filed: 0, conversations: 0, suggested: 0, complete: false });
-  assert.equal(mailbox().last_error, "The mailbox refused the connection.");
+  assert.equal(mailbox().last_error, "Email was not checked. Try again.");
   assert.deepEqual(logged()[0], ["mail check failed", { error: "McpError", kind: "auth", status: 401, code: null }]);
 
   mailMode = "down";
   assert.equal((await check()).ok, false);
-  assert.equal(mailbox().last_error, "The mailbox could not be reached.");
+  assert.equal(mailbox().last_error, "Email was not checked. Try again.");
   assert.deepEqual(logged()[1], ["mail check failed", { error: "McpError", kind: "network", status: null, code: null }]);
 
   // With no signing key the server cannot sign in to the practice mailbox at all.
@@ -1192,7 +1192,7 @@ test("a failed check says why in a fixed sentence and logs no detail", async () 
   } finally {
     process.env.SUPABASE_SECRET_KEY = key;
   }
-  assert.equal(mailbox().last_error, "Email is not set up on this server.");
+  assert.equal(mailbox().last_error, NOT_SET_UP);
   assert.deepEqual(logged()[2], ["mail check failed", { error: "ConfigError" }]);
 
   // Every failure still ends the check: the lock is free and the time is written.
@@ -1337,13 +1337,13 @@ test("mail actions are for the VA team, and only for a user they serve", async (
 });
 
 test("connectMailbox writes one row, starts a check and answers at once", async () => {
-  await refused(handlers.connectMailbox(by(VA), { agent_id: USER.id, provider: "gmail" }), 400, "That kind of mailbox is not available yet.");
-  await refused(handlers.connectMailbox(by(VA), { agent_id: VA.id }), 400, "Mailboxes are for user accounts.");
+  await refused(handlers.connectMailbox(by(VA), { agent_id: USER.id, provider: "gmail" }), 400, "This mailbox cannot be connected yet.");
+  await refused(handlers.connectMailbox(by(VA), { agent_id: VA.id }), 400, "Only a User can have a mailbox.");
   await refused(handlers.connectMailbox(by(VA), { agent_id: randomUUID() }), 404, "User not found.");
   const profile = rowsOf("profiles").find((p) => p.id === USER.id);
   assert.ok(profile);
   profile.email = "not an address";
-  await refused(handlers.connectMailbox(by(VA), { agent_id: USER.id }), 400, "This user has no valid email address.");
+  await refused(handlers.connectMailbox(by(VA), { agent_id: USER.id }), 400, "Add an email address for this User first.");
   profile.email = USER.email;
   assert.equal(rowsOf("mailboxes").length, 0);
 
@@ -1397,9 +1397,9 @@ test("disconnect keeps the row and the connect date, and no waiting sender stays
 test("checkMail refuses in a fixed order and lets one press through", async () => {
   await refused(handlers.checkMail(by(VA), { agent_id: USER.id }), 400, "Connect a mailbox first.");
   connect(USER, { sync_started_at: DAY_ONE.toISOString(), last_sync_at: DAY_ONE.toISOString() });
-  await refused(handlers.checkMail(by(VA), { agent_id: USER.id }), 409, "Email is being checked right now.");
+  await refused(handlers.checkMail(by(VA), { agent_id: USER.id }), 409, "Email is already being checked.");
   mailbox().sync_started_at = null;
-  await refused(handlers.checkMail(by(VA), { agent_id: USER.id }), 429, "Email was checked a moment ago. Try again in a minute.");
+  await refused(handlers.checkMail(by(VA), { agent_id: USER.id }), 429, "Try again in a minute.");
   assert.equal(jobs.length, 0);
 
   mock.timers.setTime(DAY_ONE.getTime() + MAIL.CHECK_COOLDOWN_MS);
@@ -1410,7 +1410,7 @@ test("checkMail refuses in a fixed order and lets one press through", async () =
   assert.deepEqual([went.length, stopped.length, jobs.length], [1, 1, 1]);
   assert.equal(((went[0] as PromiseFulfilledResult<unknown>).value as MailStatus).mailbox?.syncing, true);
   const reason = (stopped[0] as PromiseRejectedResult).reason as FakeRpcError;
-  assert.deepEqual([reason.status, reason.message], [409, "Email is being checked right now."]);
+  assert.deepEqual([reason.status, reason.message], [409, "Email is already being checked."]);
   await settle();
   assert.deepEqual([mailbox().sync_started_at, rowsOf("mail_senders").length], [null, 5]);
 });
@@ -1421,7 +1421,7 @@ test("Not a client keeps a fingerprint only, and the sender never comes back", a
   audits = [];
   await refused(handlers.resolveMailSender(by(VA), { agent_id: USER.id, email: "nobody@nowhere.example", action: "dismiss" }), 404, "This sender is no longer waiting.");
   await refused(handlers.resolveMailSender(by(VA), { agent_id: USER.id, email: "not an address", action: "dismiss" }), 404, "This sender is no longer waiting.");
-  await refused(handlers.resolveMailSender(by(VA), { agent_id: USER.id, email: PEOPLE.victor.email, action: "keep" }), 400, "Unknown request.");
+  await refused(handlers.resolveMailSender(by(VA), { agent_id: USER.id, email: PEOPLE.victor.email, action: "keep" }), 400, "That did not work. Try again.");
 
   const status = (await handlers.resolveMailSender(by(VA), { agent_id: USER.id, email: PEOPLE.victor.email, action: "dismiss" })) as MailStatus;
   assert.ok(!status.senders.some((s) => s.email === PEOPLE.victor.email));
@@ -1448,8 +1448,8 @@ test("Add to client puts the address on the card and the next check files the ma
   audits = [];
   const add = (extra: Row) => handlers.resolveMailSender(by(VA), { agent_id: USER.id, email: PEOPLE.dana.email, action: "add", ...extra });
   await refused(add({}), 400, "Choose a client.");
-  await refused(add({ project_id: RILEYS_CARD.id }), 400, "Choose one of this user's clients.");
-  await refused(add({ project_id: OLD_CARD.id }), 400, "That project is archived. Choose another client.");
+  await refused(add({ project_id: RILEYS_CARD.id }), 400, "Choose another client.");
+  await refused(add({ project_id: OLD_CARD.id }), 400, "Choose another client.");
   await refused(add({ project_id: randomUUID() }), 404, "Project not found.");
   assert.equal(rowsOf("client_contacts").length, 0);
   assert.equal(mailbox().recheck_token, null);
@@ -1680,7 +1680,7 @@ test("when the waiting list cannot be cleared after a disconnect, the check ends
   const result = await check();
   beforeRequest = null;
   assert.deepEqual([result.ok, result.complete], [false, false]);
-  assert.equal(mailbox().last_error, "The check stopped early.");
+  assert.equal(mailbox().last_error, "Email was not checked. Try again.");
   assert.deepEqual(logged(), [["mail check failed", { error: "StepError", step: "clear the waiting senders", code: "57014" }]]);
 });
 
