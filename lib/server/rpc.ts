@@ -23,7 +23,7 @@ import {
 import type { ServerKit } from "./kit";
 import { ZONES } from "@/lib/client/zones";
 import { CHECK_FAILED, DRAFT_FAILED, FILE_MISSING, NOT_FINISHED, NOT_SET_UP, NO_SPEECH, NO_TEXT, UNAVAILABLE, conversationProblem, draftProblem, logDetail, watchProblem } from "./log";
-import { KNOWN, checkinItems, checkinRows, markAsked, withoutGreeting } from "./checkin";
+import { KNOWN, checkinItems, checkinRows, markAsked, questionOn } from "./checkin";
 import { contactHandlers, projectContacts } from "./contacts";
 import { citesUser } from "./mail/clean";
 import { clockTime } from "./mail/dates";
@@ -1733,7 +1733,7 @@ async function buildCheckin(p: Profile, agentId: string): Promise<CheckinResult>
   const waitingIds = items.filter((it) => it.kind === "waiting").map((it) => it.id);
   if (waitingIds.length) {
     const asked = ((await db().from("task_messages").select("task_id,body").in("task_id", waitingIds).eq("sender_role", "va").order("created_at", { ascending: false }).limit(200)).data ?? []) as { task_id: string; body: string }[];
-    for (const it of items) if (it.kind === "waiting") it.question = withoutGreeting(asked.find((m) => m.task_id === it.id)?.body ?? "", agent.name) || null;
+    for (const it of items) if (it.kind === "waiting") it.question = questionOn(asked.find((m) => m.task_id === it.id)?.body ?? "", agent.name) || null;
   }
   const logs = ((await db().from("audit_log").select("actor_id,detail,at").eq("action", "checkin.sent").eq("object_id", agentId).order("at", { ascending: false }).limit(60)).data ?? []) as { actor_id: string | null; detail: { channel?: string; count?: number; note?: string | null; asked?: { id: string; title: string }[] } | null; at: string }[];
   const shown = logs.slice(0, 8);

@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
-import { askAboutNote, askAboutWork, checkinItems, markAsked, withoutGreeting, type CheckinRows } from "@/lib/server/checkin";
+import { askAboutNote, askAboutWork, checkinItems, markAsked, questionOn, withoutGreeting, type CheckinRows } from "@/lib/server/checkin";
 import { conversationProblem, draftProblem, watchProblem } from "@/lib/server/log";
 import { dayFor, withoutSource } from "@/lib/server/pipeline";
 import { conversationTitle } from "@/lib/server/rpc";
@@ -197,6 +197,19 @@ test("N3, I2: the User is addressed as you where that is certain, else the note 
   assert.equal(askAboutNote("Diane Alvarado", "Diane will sign on Monday.", false, "Diane Cole"), 'I noted this about Diane: "Diane will sign on Monday." Is that still right?');
   const rows: CheckinRows = { tasks: [], projects: [{ id: "p", client_name: "Gil Reyes" }], notes: [{ id: "n", project_id: "p", agent_id: "u", verdict: "approved", statement: "What will Diane recommend?", created_at: "2026-12-24T00:00:00Z", verified_at: null }] };
   assert.equal(checkinItems(rows, "u", new Date("2026-12-24T20:00:00Z"), "UTC", "Diane Cole")[0].ask, "A question about Gil: what will you recommend?");
+});
+
+test("I2, round eight: the User is you behind a semicolon, a comma or and, and no capital stands behind the colon", () => {
+  const morgan = (client: string, note: string) => askAboutNote(client, note, false, "Morgan Bailey");
+  assert.equal(morgan("Colleen Barrett", "Colleen and Dale will not accept less than $460,000 for 1187 Fenton Street; Morgan will keep this private."), 'I noted this about Colleen: "Colleen and Dale will not accept less than $460,000 for 1187 Fenton Street; you will keep this private." Is that still right?');
+  assert.equal(morgan("Colleen Barrett", "Dale signs on Monday, and Morgan Bailey will send the form."), 'I noted this about Colleen: "Dale signs on Monday, and you will send the form." Is that still right?');
+  assert.equal(morgan("Colleen Barrett", "On Sunday, Morgan will meet Dale."), 'I noted this about Colleen: "On Sunday, you will meet Dale." Is that still right?');
+  assert.equal(morgan("Colleen Barrett", "Morgan will send the list, and Morgan will call Dale."), "About Colleen: you said you would send the list, and you will call Dale. Is that still right?");
+  // Somebody is left in doubt: the note stays as it was written.
+  for (const note of ["Dale told Morgan the price; Morgan will keep it private.", "Dale agrees; Morgan will call when she lands.", "Dale agrees; Morgan Park will call."]) assert.equal(morgan("Colleen Barrett", note), `I noted this about Colleen: "${note}" Is that still right?`);
+  assert.equal(questionOn("Morgan, do you want the 30 year rate or the 15 year rate?", "Morgan Bailey"), "do you want the 30 year rate or the 15 year rate?");
+  assert.equal(questionOn("Do you want it? I can ask.", "Morgan Bailey"), "do you want it? I can ask.");
+  assert.deepEqual(["The dock needs work. Do you want it?", "Dennis wants 30 years?", ""].map((x) => questionOn(x, "Morgan Bailey")), ["The dock needs work. Do you want it?", "Dennis wants 30 years?", ""]);
 });
 
 test("I2: finished work is named by its file, never by the title of its task", () => {
