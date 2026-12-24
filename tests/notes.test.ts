@@ -19,6 +19,7 @@ function passes(row: Row, column: string, expr: string): boolean {
   if (expr.startsWith("eq.")) return value === expr.slice(3);
   if (expr.startsWith("neq.")) return value !== null && value !== expr.slice(4);
   if (expr.startsWith("gte.")) return value !== null && value >= expr.slice(4);
+  if (expr.startsWith("gt.")) return value !== null && value > expr.slice(3);
   if (expr.startsWith("in.(")) return value !== null && expr.slice(4, -1).split(",").map((v) => v.replace(/^"|"$/g, "")).includes(value);
   throw new Error(`unknown filter ${column}=${expr}`);
 }
@@ -85,6 +86,9 @@ beforeEach(() => {
     files: [],
     audit_log: [],
     watches: [],
+    share_links: [],
+    client_contacts: [],
+    transcript_lines: [],
   };
   stored.clear();
 });
@@ -445,4 +449,23 @@ test("setting only the day leaves who decided the note, and the User can still u
   // The words go back. The day was set by the VA, not by the correction.
   assert.deepEqual([note().statement, note().follow_up_date], ["Jarvis will send Dana comps.", "2026-12-30"]);
   await assert.rejects(va("setVerdict", { ...DAY_ONLY }), { message: "Choose a date." });
+});
+
+test("the User and their VA see what a note said before the correction", async () => {
+  const seen = async () => {
+    const mine = (await user("getProject", { project_id: PROJECT })).facts[0];
+    const theirs = (await va("getEvent", { event_id: EVENT })).facts[0];
+    assert.deepEqual([mine.corrected_from, mine.corrected_from_day], [theirs.corrected_from, theirs.corrected_from_day]);
+    return [mine.corrected_from, mine.corrected_from_day];
+  };
+  assert.deepEqual(await seen(), [undefined, undefined]);
+  await user("correctFact", { fact_id: NOTE, statement: RIGHT });
+  // Corrected twice, it is still the first wording, which is what the summary was written from.
+  await user("correctFact", { fact_id: NOTE, statement: "Dana's budget is $960,000.", follow_up_date: "2026-12-28" });
+  assert.deepEqual(await seen(), [WRONG, "2026-12-24"]);
+  await user("correctFact", { fact_id: NOTE, undo: true });
+  assert.deepEqual(await seen(), [WRONG, "2026-12-24"]);
+  // The VA's wording is not the User's correction.
+  await va("setVerdict", { fact_id: NOTE, verdict: "edited", statement: "Dana can pay $950,000." });
+  assert.deepEqual(await seen(), [undefined, undefined]);
 });

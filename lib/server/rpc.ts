@@ -316,6 +316,8 @@ function pauseTimerPatch(task: Task): Record<string, unknown> {
 
 /** A User's own wording for a note, while it still stands. due is there only when the User changed the day. */
 interface Correction extends Changed {
+  /** The note as it stood before the User first corrected it. */
+  was?: { statement: string; follow_up_date?: string | null };
   /** The note's day when they corrected it, whether they changed it or not. Absent when the record does not say. */
   day?: string | null;
   by: string;
@@ -328,19 +330,34 @@ const kept = (d: any): Changed => ({ statement: d.statement, ...("due" in d ? { 
 /** The corrections of these notes by their User that still stand, by note. Read from the audit log, which outlives a VA's decision. */
 async function userCorrections(factIds: string[]): Promise<Map<string, Correction>> {
   const found = new Map<string, Correction>();
-  if (factIds.length === 0) return found;
-  const rows = q(
-    await db().from("audit_log").select("object_id,actor_id,action,detail,at").in("action", ["fact.correct", "fact.correct_undo", "fact.answer", "fact.answer_undo"]).in("object_id", factIds).order("at", { ascending: false }).limit(1000),
-  ) as { object_id: string; actor_id: string; action: string; detail: any; at: string }[];
-  const seen = new Set<string>();
-  for (const r of rows) {
-    if (seen.has(r.object_id)) continue;
-    seen.add(r.object_id);
-    // Taking back a second correction leaves the first one standing.
-    const d = r.action === "fact.correct" || (r.action === "fact.answer" && r.detail?.answer === "fix") ? r.detail : r.detail?.standing;
-    if (typeof d?.statement === "string") found.set(r.object_id, { ...kept(d), ...("due" in d ? { day: d.due } : "before_follow_up_date" in d ? { day: d.before_follow_up_date } : {}), by: r.actor_id, at: r.at });
+  const actions = ["fact.correct", "fact.correct_undo", "fact.answer", "fact.answer_undo"];
+  // The ids travel in the address of the request, so a long list is read in parts.
+  for (let i = 0; i < factIds.length; i += 100) {
+    const rows = q(await db().from("audit_log").select("object_id,actor_id,action,detail,at").in("action", actions).in("object_id", factIds.slice(i, i + 100)).order("at", { ascending: false }).limit(1000)) as { object_id: string; actor_id: string; action: string; detail: any; at: string }[];
+    const fixes = (r: (typeof rows)[number]) => r.action === "fact.correct" || (r.action === "fact.answer" && r.detail?.answer === "fix");
+    const seen = new Set<string>();
+    for (const [at, r] of rows.entries()) {
+      if (seen.has(r.object_id)) continue;
+      seen.add(r.object_id);
+      // Taking back a second correction leaves the first one standing.
+      const d = fixes(r) ? r.detail : r.detail?.standing;
+      if (typeof d?.statement !== "string") continue;
+      // The first of the corrections that stand on each other is the one with nothing standing before it.
+      const first = rows.find((x, n) => n >= at && x.object_id === r.object_id && fixes(x) && !x.detail?.standing)?.detail;
+      const was = typeof first?.before_statement === "string" ? { statement: first.before_statement as string, ...("before_follow_up_date" in first ? { follow_up_date: first.before_follow_up_date as string | null } : {}) } : undefined;
+      found.set(r.object_id, { ...kept(d), ...("due" in d ? { day: d.due } : "before_follow_up_date" in d ? { day: d.before_follow_up_date } : {}), ...(was ? { was } : {}), by: r.actor_id, at: r.at });
+    }
   }
   return found;
+}
+
+/** The notes with what each of them said before its User corrected it, while the User's own wording is what it says now. */
+async function withCorrectedFrom<T extends Fact>(facts: T[]): Promise<T[]> {
+  const corrections = await userCorrections(facts.map((f) => f.id));
+  return facts.map((f) => {
+    const c = corrections.get(f.id);
+    return c?.was && c.statement === f.statement ? { ...f, corrected_from: c.was.statement, ...("follow_up_date" in c.was ? { corrected_from_day: c.was.follow_up_date } : {}) } : f;
+  });
 }
 
 type TicketText = { title: string; description: string };
@@ -1666,8 +1683,8 @@ export const handlers: Record<string, Handler> = {
     const project = await loadProject(p, args.project_id);
     const asUser = p.role === "agent" || args.as_agent === true;
     const detail = await buildProject(project, asUser, asUser);
-    // Contacts are read here and not in buildProject, which the public share page also uses.
-    return { ...detail, contacts: await projectContacts(project.id) };
+    // Contacts and what a note said before a correction are read here and not in buildProject, which the public share page also uses.
+    return { ...detail, facts: await withCorrectedFrom(detail.facts), contacts: await projectContacts(project.id) };
   },
 
   /* ---------- uploads and files ---------- */
@@ -1995,7 +2012,7 @@ export const handlers: Record<string, Handler> = {
     const lines = await fetchLines(event.id);
     const factRows = q(await db().from("facts").select("*").eq("event_id", event.id).order("position").order("created_at")) as any[];
     const names = await nameMap([...factRows.map((f) => f.verified_by), ...Object.values(event.checks?.by ?? {})]);
-    const facts = factRows.map((f) => withDecider(f, names, event.agent_id));
+    const facts = await withCorrectedFrom(factRows.map((f) => withDecider(f, names, event.agent_id)));
     const tickedBy = Object.fromEntries(Object.entries(event.checks?.by ?? {}).flatMap(([key, id]) => (names[id] ? [[key, names[id].split(" ")[0]]] : [])));
     // Same order as the queue list: by deadline, then the one that came in first. "4 of 5" must be the row's place in that list.
     const queue = q(
