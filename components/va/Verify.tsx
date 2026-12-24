@@ -10,7 +10,7 @@ import { useSession } from "../Session";
 import type { VaNav } from "./Console";
 import { commitHeld, guardLeaving, useHeld } from "./live";
 import { conversationHandled } from "./Queue";
-import { proofOf, titleFrom } from "./words";
+import { proofOf, quotesFor, summaryIsOlder, tickedRows, titleFrom } from "./words";
 
 const CHECKS: { key: CheckKey; label: string }[] = [
   { key: "consent", label: "Everyone agreed to be recorded" },
@@ -103,10 +103,17 @@ function toDraft(f: Fact): Draft {
   };
 }
 
-/** One quote under a note: the sentence or two that carry the note, with the rest of a long one a press away. */
+/** What the server says to a day it cannot keep. In the edit form it stands under the field. */
+const NO_DATE = "Choose a date.";
+
+/** A passage longer than this is folded to its first lines. */
+const LONG = 480;
+
+/** One quote under a note: the sentence that carries the note, or else the passage. The rest of a long one is a press away. */
 function QuoteLine({ ev, note, speaker, onJump }: { ev: Evidence; note: string; speaker: string; onJump: () => void }) {
   const [whole, setWhole] = useState(false);
   const proof = useMemo(() => proofOf(ev.quote, note), [ev.quote, note]);
+  const folded = !proof && ev.quote.length > LONG;
   return (
     <div className="rounded-lg bg-page text-[13px] text-ink-2">
       <button onClick={onJump} className="flex w-full gap-2 rounded-lg px-2.5 py-2 text-left hover:bg-accent-soft" title="Show in transcript">
@@ -114,10 +121,10 @@ function QuoteLine({ ev, note, speaker, onJump }: { ev: Evidence; note: string; 
         <span className="min-w-0">
           <span className="font-medium text-ink">{speaker}</span>
           {ev.start_ms !== null ? <span className="ml-1.5 font-mono text-xs text-ink-3">{clock(ev.start_ms)}</span> : null}
-          <span className="block">{whole || !proof ? ev.quote : proof}</span>
+          <span className={folded && !whole ? "line-clamp-4" : "block"}>{whole || !proof ? ev.quote : proof}</span>
         </span>
       </button>
-      {proof ? (
+      {proof || folded ? (
         <button className="mb-1.5 ml-[1.875rem] rounded font-medium text-accent hover:underline pointer-coarse:min-h-11" aria-expanded={whole} onClick={() => setWhole((w) => !w)}>
           {whole ? "Show less" : "Show all"}
         </button>
@@ -136,8 +143,8 @@ const SUBJECT_LABEL: Partial<Record<Section, string>> = { people: "Person", prop
  * conversation answers or makes no longer true; Submit retires them and withdraws their suggestions.
  */
 function SettlesPanel({ items, settles, readOnly, problem, onChange }: { items: NonNullable<EventDetail["openItems"]>; settles: string[]; readOnly: boolean; problem?: string; onChange: (next: string[]) => void }) {
-  const picked = new Set(settles);
-  const [open, setOpen] = useState(settles.length > 0);
+  const picked = new Set(tickedRows(settles, items));
+  const [open, setOpen] = useState(picked.size > 0);
   // The AI's picks first, then by section. The order is set once, so nothing moves while the VA ticks.
   const [order] = useState(() => {
     const first = new Set(settles);
@@ -442,7 +449,7 @@ export function Verify({ nav, eventId }: { nav: VaNav; eventId: string }) {
   const byUser = (f: Fact) => !!event && isCorrectedBy(f, event.agent_id);
   const summary = event?.summary ?? "";
   // The summary stands as it was written. Only the VA changes its words.
-  const olderThanCorrection = !!summary && !ownSummary && facts.some((f) => !!f.corrected_from && !f.summary_newer && f.verdict !== "declined");
+  const olderThanCorrection = !!summary && !ownSummary && summaryIsOlder(facts);
 
   /* The transcript follows the note in hand: its lines are marked there and brought into view,
      so the note and what was said can be read side by side without a click. */
@@ -595,6 +602,12 @@ export function Verify({ nav, eventId }: { nav: VaNav; eventId: string }) {
     if (canTask && draft.withTask && !draft.task.title.trim()) {
       setMore(true);
       return say(fact.id, "Give the ticket a title, or untick it.");
+    }
+    // A day that is half typed, or too far off, reads as no day. It must not take the day away.
+    const picked = document.querySelector<HTMLInputElement>('[data-editing] input[type="date"]');
+    if (picked && !picked.validity.valid) {
+      picked.focus();
+      return say(fact.id, NO_DATE);
     }
     const text = draft.statement.trim();
     // Nothing changed in the wording: the note is approved as it was prepared, or as the User corrected it.
@@ -1391,7 +1404,7 @@ export function Verify({ nav, eventId }: { nav: VaNav; eventId: string }) {
                       const unsure = isUnsure(f) && !isReworded(f) && !done;
                       const quotes = f.evidence.length ? (
                         <div className="space-y-1.5">
-                          {f.evidence.map((ev) => (
+                          {quotesFor(f.evidence, f.statement).map((ev) => (
                             <QuoteLine key={ev.line_id} ev={ev} note={f.statement} speaker={nameOf(ev.speaker)} onJump={() => jump(ev.line_id, ev.start_ms)} />
                           ))}
                         </div>
@@ -1465,9 +1478,21 @@ export function Verify({ nav, eventId }: { nav: VaNav; eventId: string }) {
                                     ) : null}
                                   </div>
                                   <div className="grid gap-3 sm:grid-cols-2">
-                                    <Field label="Follow up on">
-                                      <Input type="date" value={draft.follow_up_date} onChange={(e) => setDraft({ ...draft, follow_up_date: e.target.value })} />
-                                    </Field>
+                                    <div>
+                                      <Field label="Follow up on">
+                                        <Input
+                                          type="date"
+                                          min="2000-01-01"
+                                          max="2099-12-31"
+                                          value={draft.follow_up_date}
+                                          onChange={(e) => {
+                                            if (problems[f.id] === NO_DATE) say(f.id, null);
+                                            setDraft({ ...draft, follow_up_date: e.target.value });
+                                          }}
+                                        />
+                                      </Field>
+                                      {problems[f.id] === NO_DATE ? <div className="mt-1">{problem}</div> : null}
+                                    </div>
                                     <Field label="Or follow up when">
                                       <Input placeholder="Lender sends pre-approval" value={draft.follow_up_condition} onChange={(e) => setDraft({ ...draft, follow_up_condition: e.target.value })} />
                                     </Field>
@@ -1502,7 +1527,7 @@ export function Verify({ nav, eventId }: { nav: VaNav; eventId: string }) {
                                   ) : null}
                                 </>
                               ) : null}
-                              {problem}
+                              {more && problems[f.id] === NO_DATE ? null : problem}
                               <div className="flex flex-wrap items-center gap-2 bg-white lg:sticky lg:-bottom-3 lg:-mb-3.5 lg:pb-3.5 lg:pt-2">
                                 {more ? null : (
                                   <Button

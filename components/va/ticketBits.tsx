@@ -4,6 +4,7 @@ import { Check, ClipboardCopy } from "lucide-react";
 import { dateTime, inSentence, remaining, spanWords, toLocalInput } from "@/lib/client/format";
 import type { Task } from "@/lib/types";
 import { Button, Input, composing, cx } from "../ui";
+import { dayLine } from "./words";
 
 /** A label inside a card. A section of the page itself is a SectionTitle. */
 export const heading = "text-[13px] font-semibold text-ink";
@@ -92,8 +93,7 @@ export function promisedFor(task: Task, tz: string): { group: "overdue" | "today
   if (!task.promised) return null;
   const at = Date.parse(task.promised);
   const today = Date.parse(ymd(tz));
-  const sameYear = task.promised.slice(0, 4) === ymd(tz).slice(0, 4);
-  const day = at === today ? "today" : new Intl.DateTimeFormat("en-US", { timeZone: "UTC", weekday: "short", month: "short", day: "numeric", ...(sameYear ? {} : { year: "numeric" }) }).format(at);
+  const day = dayLine(task.promised, ymd(tz));
   return { group: at < today ? "overdue" : at === today ? "today" : "later", day, late: at < today ? spanWords(at, today, "UTC") : null };
 }
 

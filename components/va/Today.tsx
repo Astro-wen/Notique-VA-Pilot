@@ -5,6 +5,7 @@ import { rpc } from "@/lib/client/api";
 import { MAYBE_DROPPED } from "@/lib/client/format";
 import type { AgentSummary, WorkGroup, WorkGroupKey, WorkItem, Worklist } from "@/lib/types";
 import { Card, Empty, ErrorNote, Fold, PageHeader, SectionTitle, Spinner, cx } from "../ui";
+import { openListLabel } from "./words";
 
 const HEADING: Record<WorkGroupKey, string> = {
   tickets: "Tickets due",
@@ -191,7 +192,7 @@ export function Today({ viewerId, users, onOpen, onList }: { viewerId: string; u
                   ) : (
                     g.more?.users.map((u) => (
                       <button key={u.user_id} type="button" className="btn w-full px-4 py-2.5 text-left text-[13px] font-medium tabular-nums text-accent !-outline-offset-2 hover:bg-[#fafafa]" onClick={() => g.more && openList(g.more.view, u.user_id)}>
-                        Show {u.hidden} more{users.length < 2 ? "" : ` for ${short(u.user_name)}`}
+                        {openListLabel(g.more?.view ?? "tasks", short(u.user_name))}
                       </button>
                     ))
                   )}

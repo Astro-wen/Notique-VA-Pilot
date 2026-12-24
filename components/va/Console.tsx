@@ -20,6 +20,7 @@ import { Qc } from "./Qc";
 import { Checkin } from "./Checkin";
 import { AgentPreview } from "./AgentPreview";
 import { Today } from "./Today";
+import { afterSwitch } from "./words";
 
 export type VaView = "today" | "queue" | "event" | "projects" | "project" | "tasks" | "checkin" | "sources" | "qc" | "how" | "preview";
 
@@ -119,7 +120,7 @@ export function Console() {
     if (mustStay()) return;
     serve(id);
     refresh();
-    go(view === "event" ? "queue" : view === "project" || view === "preview" ? "projects" : view, { agent: id });
+    go(afterSwitch(view, !!params.get("task")), { agent: id });
   }
 
   /** Opens the place where the work of a Today row is done, serving the User the row belongs to. */
