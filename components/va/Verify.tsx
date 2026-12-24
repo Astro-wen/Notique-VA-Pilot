@@ -1010,6 +1010,8 @@ export function Verify({ nav, eventId }: { nav: VaNav; eventId: string }) {
   if (!detail || !event) return <Spinner label="Opening conversation" />;
 
   const due = remaining(event.due_at, tz);
+  // The same one day as in the Queue and on Today.
+  const by = detail.verify_by;
   const needle = search.trim().toLowerCase();
   const matches = needle ? detail.lines.filter((l) => l.text.toLowerCase().includes(needle)).length : 0;
   const count = (...of: Verdict[]) => facts.filter((f) => of.includes(f.verdict)).length;
@@ -1063,7 +1065,14 @@ export function Verify({ nav, eventId }: { nav: VaNav; eventId: string }) {
               {!readOnly && detail.position.total > 0 ? `, ${detail.position.index} of ${detail.position.total} in queue` : ""}
             </div>
           </div>
-          {!readOnly && due ? <Badge tone={due.tone === "late" ? "bad" : due.tone === "soon" ? "warn" : "neutral"}>{due.tone === "late" ? due.text : `Due ${inSentence(dateTime(event.due_at, tz))}`}</Badge> : null}
+          {!readOnly && by?.reason ? (
+            <>
+              <span className="text-[13px] tabular-nums text-ink-2">{by.reason}</span>
+              <Badge tone={by.tone === "late" ? "bad" : by.tone === "today" ? "warn" : "neutral"}>{by.text}</Badge>
+            </>
+          ) : !readOnly && due ? (
+            <Badge tone={due.tone === "late" ? "bad" : due.tone === "soon" ? "warn" : "neutral"}>{due.tone === "late" ? due.text : (by?.text ?? `Verify by ${inSentence(dateTime(event.due_at, tz))}`)}</Badge>
+          ) : null}
           {!readOnly ? (
             <Badge>
               <Timer className="h-3 w-3" />

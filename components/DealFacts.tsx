@@ -1,6 +1,6 @@
 "use client";
 import { useState } from "react";
-import { BadgeCheck, CalendarClock, ChevronDown, CircleDashed, Quote } from "lucide-react";
+import { BadgeCheck, CalendarClock, Check, ChevronDown, CircleDashed, Quote } from "lucide-react";
 import { clock, dateOnly, followUpText, inSentence, plainDate } from "@/lib/client/format";
 import { OPEN_SECTIONS, PROFILE_GROUPS, SECTION_TAGS, type Fact, type Section } from "@/lib/types";
 import { AnswerRow, useAnswered } from "./InPlace";
@@ -33,9 +33,9 @@ export function tagLabel(fact: Fact, asUser?: boolean, user?: string | null): st
  * `sourced` is for a note under a heading that already names its conversation: only the quote is left to open.
  * The User reads "Unverified" on a note only with `mixed`, when others beside it are checked, and never "Verified".
  */
-export function FactRow({ fact, tz, action, asUser, sourced, mixed = true }: { fact: Fact; tz?: string; action?: React.ReactNode; asUser?: boolean; sourced?: boolean; mixed?: boolean }) {
+export function FactRow({ fact, tz, action, asUser, userName, sourced, mixed = true }: { fact: Fact; tz?: string; action?: React.ReactNode; asUser?: boolean; userName?: string; sourced?: boolean; mixed?: boolean }) {
   const [open, setOpen] = useState(false);
-  const label = tagLabel(fact, asUser);
+  const label = tagLabel(fact, asUser, userName);
   const user = fact.verified_by_name?.split(" ")[0] ?? "User";
   const when = fact.event_occurred_at ? dateOnly(fact.event_occurred_at, tz) : "";
   return (
@@ -111,6 +111,9 @@ export function FactRow({ fact, tz, action, asUser, sourced, mixed = true }: { f
   );
 }
 
+/** Work the User asked for is done once its ticket is delivered. A promise still has to reach the client. */
+const isDelivered = (f: Fact) => f.tag === "Request" && !!f.work_delivered_at;
+
 /** Items in reading order inside a section: by label, so must-haves come before nice-to-haves and the user's promises first. */
 function ordered(rows: Fact[], sections: Section[]): Fact[] {
   const rank = (f: Fact) => {
@@ -133,6 +136,7 @@ export function DealFacts({
   onResolve,
   resolveInPlace,
   asUser,
+  userName,
   collapsible,
   mixed,
 }: {
@@ -142,6 +146,8 @@ export function DealFacts({
   /** Closes the item, or with `undo` opens it again, and resolves once the page shows it. Throws with a sentence for the person. */
   resolveInPlace?: (fact: Fact, undo: boolean) => Promise<unknown>;
   asUser?: boolean;
+  /** The User's name, for the VA: "Morgan asked". */
+  userName?: string;
   collapsible?: boolean;
   mixed?: boolean;
 }) {
@@ -223,10 +229,16 @@ export function DealFacts({
                           fact={f}
                           tz={tz}
                           asUser={asUser}
+                          userName={userName}
                           sourced={!!source}
                           mixed={mixed}
                           action={
-                            canClose ? (
+                            !asUser && isDelivered(f) ? (
+                              <span className="inline-flex min-h-8 items-center gap-1.5 text-[13px] tabular-nums text-ok">
+                                <Check className="h-3.5 w-3.5" aria-hidden />
+                                Delivered {inSentence(dateOnly(f.work_delivered_at, tz))}
+                              </span>
+                            ) : canClose ? (
                               <Button size="sm" busy={busy === f.id} disabled={held} onClick={() => void close(f)}>
                                 {say}
                               </Button>
@@ -286,7 +298,7 @@ export function DealFacts({
   );
 }
 
-export function profileNote(clientName: string, facts: Fact[], verified: { at: string; by: string } | null, tz?: string): string {
+export function profileNote(clientName: string, facts: Fact[], verified: { at: string; by: string } | null, tz?: string, userName?: string): string {
   const lines: string[] = [`${clientName}: deal status`];
   if (verified) lines.push(`Verified by ${verified.by} on ${dateOnly(verified.at, tz)}`);
   for (const g of PROFILE_GROUPS) {
@@ -294,7 +306,7 @@ export function profileNote(clientName: string, facts: Fact[], verified: { at: s
     if (rows.length === 0) continue;
     lines.push("", `${g.label}:`);
     rows.forEach((f, i) => {
-      const label = tagLabel(f);
+      const label = tagLabel(f, false, userName);
       const follow = f.follow_up_date ? ` (follow up ${plainDate(f.follow_up_date)})` : f.follow_up_condition ? ` (follow up when ${f.follow_up_condition})` : "";
       lines.push(`${i + 1}. ${label ? `[${label}] ` : ""}${f.statement}${follow}${f.unverified ? " (unverified)" : ""}`);
     });
