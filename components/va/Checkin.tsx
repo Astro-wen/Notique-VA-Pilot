@@ -235,7 +235,14 @@ export function Checkin({ nav }: { nav: VaNav }) {
 
   return (
     <div className="mx-auto max-w-6xl">
-      <PageHeader title="Daily check-in" right={data.doneToday ? <Badge tone="ok">Done today</Badge> : items.length ? <Badge tone="warn">Not done today</Badge> : null} />
+      <PageHeader
+        title={
+          <span className="flex flex-wrap items-center gap-2">
+            Daily check-in
+            {data.doneToday ? <Badge tone="ok">Done today</Badge> : items.length ? <Badge tone="warn">Not done today</Badge> : null}
+          </span>
+        }
+      />
 
       {answered.list.length === 0 ? (
         <>
@@ -311,7 +318,7 @@ export function Checkin({ nav }: { nav: VaNav }) {
                                 ) : null}
                               </div>
                             </Fold>
-                            )}
+                          )}
                         </AnswerRow>
                       );
                     })}
