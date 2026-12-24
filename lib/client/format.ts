@@ -86,9 +86,10 @@ export function expected(t: { eta: string | null; promised?: string | null; is_r
 /** On a request that a later conversation may have made unnecessary. */
 export const MAYBE_DROPPED = "May no longer be needed";
 
-/** Over the changes on a request, and on its card in a list when it has any. */
-export function changedSinceWords(t: { requested_via?: string | null; is_request?: boolean }): string {
-  return t.requested_via === "auto" && !t.is_request ? "Changed since you promised this" : "Changed since you asked";
+/** Over the changes on a request, and on its card in a list. Null while the list cannot tell whether she promised it or asked for it. */
+export function changedSinceWords(t: { requested_via?: string | null; is_request?: boolean; promised?: string | null }): string | null {
+  if (!t.is_request && (t.promised || t.requested_via === "auto")) return "Changed since you promised this";
+  return t.is_request || t.requested_via !== undefined ? "Changed since you asked" : null;
 }
 
 /** For a list sorted by when the work is due: the given time, then the promised day, which lasts until it ends. */
