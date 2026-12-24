@@ -2,7 +2,7 @@
 import { useEffect, useLayoutEffect, useRef, useState } from "react";
 import { Send } from "lucide-react";
 import { rpc } from "@/lib/client/api";
-import { CHANNEL_LABEL, dateTime } from "@/lib/client/format";
+import { CHANNEL_LABEL, dateTime, inSentence } from "@/lib/client/format";
 import type { TaskMessage } from "@/lib/types";
 import { Button, Select, Textarea, composing, cx, useDelayedBusy, useToast } from "./ui";
 import { useZone } from "./FileList";
@@ -236,7 +236,7 @@ export function TaskThread({ taskId, messages, viewer, otherName, disabled, canA
           const via = m.channel === "call" ? "phone" : (CHANNEL_LABEL[m.channel]?.toLowerCase() ?? m.channel);
           const who = logged ? (viewer === "va" ? `${otherName}, logged from ${via}, ` : `By ${via}, noted by ${otherName}, `) : mine ? "" : `${m.sender_name?.split(" ")[0] ?? otherName}, `;
           return (
-            <Bubble key={m.id} mine={mine} meta={`${who}${at}`}>
+            <Bubble key={m.id} mine={mine} meta={who ? `${who}${inSentence(at)}` : at}>
               <Linked text={m.body} dark={mine} />
             </Bubble>
           );

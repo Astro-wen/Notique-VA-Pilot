@@ -2,7 +2,7 @@
 import { useEffect, useLayoutEffect, useRef, useState } from "react";
 import { Check, Copy, Download, ExternalLink, FileText, Link2, Share, Trash2, Upload } from "lucide-react";
 import { openFile, rpc, uploadFile } from "@/lib/client/api";
-import { dateTime, fileSize } from "@/lib/client/format";
+import { dateTime, fileSize, inSentence } from "@/lib/client/format";
 import type { FileRow } from "@/lib/types";
 import { Badge, Button, Field, Fold, IconButton, Input, Modal, composing, cx, useToast } from "./ui";
 import { useSession } from "./Session";
@@ -67,7 +67,7 @@ export function FileItem({ file, canDelete, onDeleted, tz, plain, onUsed }: { fi
           <div className="flex h-8 w-8 shrink-0 items-center justify-center rounded-md bg-page text-ink-3">{file.url ? <Link2 className="h-4 w-4" /> : <FileText className="h-4 w-4" />}</div>
           <button type="button" className="btn group min-w-0 flex-1 text-left" onClick={() => open(false)}>
             <div className="line-clamp-2 text-sm font-medium text-ink [overflow-wrap:anywhere] group-hover:text-accent">{name}</div>
-            <div className="truncate text-xs tabular-nums text-ink-3">{[file.uploaded_by_name?.split(" ")[0], dateTime(file.created_at, zone), big ? fileSize(file.size) : ""].filter(Boolean).join(", ")}</div>
+            <div className="truncate text-xs tabular-nums text-ink-3">{[file.uploaded_by_name?.split(" ")[0], file.uploaded_by_name ? inSentence(dateTime(file.created_at, zone)) : dateTime(file.created_at, zone), big ? fileSize(file.size) : ""].filter(Boolean).join(", ")}</div>
             {file.note ? <div className="line-clamp-2 text-xs text-ink-2">{file.note}</div> : null}
           </button>
           {file.kind === "deliverable" && file.status === "draft" ? <Badge tone="warn">Not sent yet</Badge> : null}

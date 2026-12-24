@@ -263,6 +263,9 @@ export function AddEventDialog({ open, onClose, projects, agentId, defaultProjec
     if (problem) formRef.current?.querySelector(`[data-where="${problem.where}"]`)?.scrollIntoView({ block: "nearest", behavior: "smooth" });
   }, [problem]);
 
+  /** Something under this problem was just changed, so it has been heard. */
+  const fixed = (where: Problem["where"]) => setProblem((p) => (p?.where === where ? null : p));
+
   function reset(keepClient: boolean) {
     setKind(firstKind);
     if (!keepClient) {
@@ -601,7 +604,10 @@ export function AddEventDialog({ open, onClose, projects, agentId, defaultProjec
     <>
       <div data-where="client">
         <Field label="Client" error={fieldError("client")}>
-          <Select value={projectId} onChange={(e) => setProjectId(e.target.value)}>
+          <Select value={projectId} onChange={(e) => {
+              setProjectId(e.target.value);
+              fixed("client");
+            }}>
             <option value="" disabled>
               Choose a client
             </option>
@@ -618,7 +624,10 @@ export function AddEventDialog({ open, onClose, projects, agentId, defaultProjec
       {projectId === "new" ? (
         <div data-where="name">
           <Field label="Client name" error={fieldError("name")}>
-            <Input value={newClient} onChange={(e) => setNewClient(e.target.value)} placeholder="Michael and Jenny Chen" maxLength={120} />
+            <Input value={newClient} onChange={(e) => {
+                setNewClient(e.target.value);
+                fixed("name");
+              }} placeholder="Michael and Jenny Chen" maxLength={120} />
           </Field>
         </div>
       ) : null}
@@ -709,6 +718,8 @@ export function AddEventDialog({ open, onClose, projects, agentId, defaultProjec
       onChange={(e) => {
         setText(e.target.value);
         setRestored(false);
+        fixed("text");
+        fixed("file");
       }}
       placeholder={kind === "texts" ? "Michael: Can we see the Maple St house again Saturday?" : kind === "note" ? "What was said, what was decided, and what happens next" : "Paste the full text here"}
     />

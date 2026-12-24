@@ -1,6 +1,6 @@
 "use client";
 import Link from "next/link";
-import { Card, cx } from "./ui";
+import { Card, cx, SectionTitle } from "./ui";
 import { useSession } from "./Session";
 
 interface Step {
@@ -69,7 +69,7 @@ export function HowItWorks({ role }: { role: "agent" | "va" | "admin" }) {
       </Card>
       {daily.length ? (
         <section className="mt-6">
-          <h2 className="text-[15px] font-semibold">Every day</h2>
+          <SectionTitle>Every day</SectionTitle>
           <Card className="mt-2">
             <ul className="divide-y divide-line">
               {daily.map((step) => (

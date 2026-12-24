@@ -2,7 +2,7 @@
 import { ArrowLeft } from "lucide-react";
 import { Authed, useLeave, useSession } from "@/components/Session";
 import { HowItWorks } from "@/components/HowItWorks";
-import { Button, Logo } from "@/components/ui";
+import { Button, Logo, PageHeader } from "@/components/ui";
 
 function How() {
   const leave = useLeave();
@@ -17,7 +17,7 @@ function How() {
         </Button>
       </header>
       <main className="mx-auto max-w-2xl px-4 py-6 pb-16">
-        <h1 className="text-xl font-semibold">How Notique works</h1>
+        <PageHeader title="How Notique works" />
         <div className="mt-5">
           <HowItWorks role={role} />
         </div>
