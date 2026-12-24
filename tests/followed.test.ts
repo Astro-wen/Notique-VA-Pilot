@@ -103,7 +103,7 @@ beforeEach(() => {
     profiles: [USER, VA] as unknown as Row[],
     assignments: [{ agent_id: USER.id, va_id: VA.id }],
     projects: [{ id: PROJECT, agent_id: USER.id, client_name: "Connie Alvarado", deal_type: "seller", area: null, budget: null, archived_at: null, created_at: "2026-12-01T00:00:00Z" }],
-    events: [], transcript_lines: [], facts: [], tasks: [], task_messages: [], audit_log: [], share_links: [], files: [], watches: [], client_contacts: [],
+    events: [], transcript_lines: [], facts: [], tasks: [], task_messages: [], audit_log: [], share_links: [], task_drafts: [], files: [], watches: [], client_contacts: [],
   };
 });
 
@@ -114,7 +114,9 @@ const SALES = { title: "Pull three recent sales near Tulsa St", description: "Se
 
 test("the model is told who wrote a note, and what a request to the assistant is", async () => {
   await add(va, "Note on Gil", "note", []);
-  assert.match(asked.user, /^Written by: Patrick, the agent's assistant$/m);
+  assert.match(asked.user, /^Written by: the assistant$/m);
+  // J10: the User reads the summary, and a name the model does not know it cannot put there.
+  assert.doesNotMatch(asked.user, /Patrick/);
   assert.match(asked.system, /tag "Request", no subject/);
   await add(user, "My note", "note", []);
   assert.match(asked.user, /^Written by: Diane, the agent, for the assistant$/m);
@@ -166,7 +168,7 @@ const LINE = 'After "Connie called": Diane will send comps for a $479,000 list p
 test("a promise made anew keeps its ticket: the day moves, one line says why, and no second one opens", async () => {
   const { first, second, comps, cleaners, old } = await connie({ suggested_task: { ...COMPS.suggested_task, description: "Three sales near a $479,000 list price." } });
   assert.equal(tables.tasks.length, 2);
-  assert.equal(comps.description, `${LINE}\n\n${COMPS.suggested_task.description}`);
+  assert.equal(comps.description, `${LINE}\n\nThree sales near a $479,000 list price.`);
   assert.deepEqual(threadOf(comps), ['Diane promised this in "First meeting".', LINE]);
   assert.deepEqual(threadOf(cleaners).at(-1), '"Connie called" may have changed this. Check it first.');
 
@@ -190,11 +192,94 @@ test("a promise made anew keeps its ticket: the day moves, one line says why, an
   assert.ok(old.resolved_at);
 });
 
-test("a new promise without a task or a day of its own keeps both from the old one", async () => {
+/* R1 and R2: Ruth's showing, promised for Saturday and moved to Sunday. */
+const SATURDAY = { ...COMPS, statement: "Diane will set up a second showing of the Wolcott bungalow for Saturday, December 26 at 11 AM.", follow_up_date: "2026-12-26", suggested_task: { title: "Draft showing request for the Wolcott bungalow on Saturday, December 26 at 11 AM", description: "A two line text to the listing agent asking for a second showing Saturday, December 26 at 11 AM.", category: "Follow-up draft" } };
+const SUNDAY = { ...COMPS, change_type: "changed", statement: "Diane will set up the second showing of the Wolcott bungalow for Sunday, December 27 at 2 PM, since Tom has to work Saturday.", suggested_task: { title: "Draft the showing request for the Wolcott bungalow", description: "Two lines to the listing agent, asking for Sunday at 2 PM.", category: "Follow-up draft" } };
+const RUTH = `After "Tom called": ${SUNDAY.statement}`;
+async function ruth(between: (ticket: Row) => unknown = () => {}, day: string | null = "2026-12-27") {
+  const first = await add(user, "First meeting", "text_upload", [SATURDAY]);
+  const [ticket] = tables.tasks;
+  await between(ticket);
+  const second = await add(user, "Tom called", "text_upload", [{ ...SUNDAY, follow_up_date: day, supersedes_id: factOf(first).id }]);
+  assert.equal(tables.tasks.length, 1);
+  return { first, second, ticket };
+}
+const clean = () => { for (const name of ["events", "facts", "tasks", "task_messages", "audit_log", "files", "task_drafts"]) tables[name] = []; };
+
+test("R1 and D5: a new promise has the day it was given, never the one of the old promise", async () => {
+  const { second, ticket } = await ruth();
+  assert.deepEqual([factOf(second).follow_up_date, await lists(ticket.id)], ["2026-12-27", all("2026-12-27", false)]);
+  // No day, one before the conversation or one too far ahead: then nobody is told Saturday, and the VA is asked.
+  for (const day of [null, "2026-12-22", "2028-01-05"]) {
+    clean();
+    const none = await ruth(undefined, day);
+    assert.deepEqual([factOf(none.second).follow_up_date, await lists(none.ticket.id)], [null, all(null, false)]);
+  }
+  // Neither does a day she had set on the request before that conversation.
+  clean();
+  const moved = await ruth((t) => user("updateTask", { task_id: t.id, needed_by: DAY }), null);
+  assert.deepEqual(await lists(moved.ticket.id), all(null, false));
+});
+
+test("R2: a ticket nobody touched takes the words of the new promise, and gives them back", async () => {
+  const { first, second, ticket } = await ruth();
+  assert.deepEqual([ticket.title, ticket.description], [SUNDAY.suggested_task.title, `${RUTH}\n\n${SUNDAY.suggested_task.description}`]);
+  // It still counts as nobody's edit: the VA's wording reaches it at submit.
+  await va("setVerdict", { fact_id: factOf(second).id, verdict: "approved", suggested_task: { ...SUNDAY.suggested_task, title: "Draft the showing request" } });
+  await va("submitEvent", { event_id: second, checks: CHECKS });
+  assert.equal(ticket.title, "Draft the showing request");
+  await va("reopenEvent", { event_id: second });
+  await submit(second, [factOf(second).id]);
+  assert.deepEqual([ticket.title, ticket.description, ticket.origin_fact_id], [SATURDAY.suggested_task.title, SATURDAY.suggested_task.description, factOf(first).id]);
+  // Back with its first note, that one's wording reaches it too.
+  await va("setVerdict", { fact_id: factOf(first).id, verdict: "approved", suggested_task: { ...SATURDAY.suggested_task, title: "Ask for the showing" } });
+  await va("submitEvent", { event_id: first, checks: CHECKS });
+  assert.equal(ticket.title, "Ask for the showing");
+});
+
+test("R2: once a person has edited the ticket or work has begun, its words stay", async () => {
+  const touched: [string, (t: Row) => unknown][] = [
+    ["edited", (t) => user("updateTask", { task_id: t.id, title: "Ask for Wolcott" })],
+    ["started", (t) => Object.assign(t, { status: "in_progress" })],
+    ["drafted", (t) => tables.task_drafts.push({ task_id: t.id, status: "ready" })],
+    ["a file", (t) => tables.files.push({ id: randomUUID(), task_id: t.id })],
+    ["a message", (t) => user("sendTaskMessage", { task_id: t.id, body: "Before noon please." })],
+  ];
+  for (const [what, act] of touched) {
+    clean();
+    const { second, ticket } = await ruth(act);
+    const title = what === "edited" ? "Ask for Wolcott" : SATURDAY.suggested_task.title;
+    assert.deepEqual([ticket.title, ticket.description], [title, `${RUTH}\n\n${SATURDAY.suggested_task.description}`], what);
+    await va("deleteEvent", { event_id: second });
+    assert.deepEqual([ticket.title, ticket.description], [title, SATURDAY.suggested_task.description], what);
+  }
+});
+
+test("D2: when the new note is declined, the day she had set in Edit request is back", async () => {
+  for (const locked of [false, true]) {
+    clean();
+    const first = await add(user, "First meeting", "text_upload", [COMPS]);
+    const [ticket] = tables.tasks;
+    if (locked) await submit(first);
+    await user("updateTask", { task_id: ticket.id, needed_by: "2027-01-04" });
+    const before = ticket.description;
+    const second = await add(user, "Owen called", "text_upload", [{ ...NEW_COMPS, follow_up_date: "2026-12-30", supersedes_id: factOf(first).id }]);
+    assert.deepEqual(await lists(ticket.id), all("2026-12-30", false));
+    await submit(second, [factOf(second).id]);
+    assert.deepEqual([ticket.description, threadOf(ticket).at(-1), await lists(ticket.id)], [before, 'Patrick checked "Owen called". This stands as it was.', all("2027-01-04", false)]);
+    // Set again while the new note was open, the newest of her days stands.
+    const third = await add(user, "Ray called", "text_upload", [{ ...NEW_COMPS, follow_up_date: "2026-12-30", supersedes_id: factOf(first).id }]);
+    await user("updateTask", { task_id: ticket.id, needed_by: "2027-01-08" });
+    await va("deleteEvent", { event_id: third });
+    assert.deepEqual([ticket.description.split("\n")[0], await lists(ticket.id)], ["Diane changed the day from Wednesday, December 30 to Friday, January 8.", all("2027-01-08", false)]);
+  }
+});
+
+test("a new promise without a task keeps the one of the old promise, and has no day without one", async () => {
   const statement = "Diane will use $479,000 for the comps.";
   const { second, comps } = await connie({ statement, follow_up_date: null });
   const note = factOf(second);
-  assert.deepEqual([note.follow_up_date, note.suggested_task.title], ["2026-12-28", COMPS.suggested_task.title]);
+  assert.deepEqual([note.follow_up_date, note.suggested_task.title], [null, COMPS.suggested_task.title]);
   assert.equal(comps.description, `After "Connie called": ${statement}\n\n${COMPS.suggested_task.description}`);
   await submit(second);
   assert.equal(comps.status, "received");
@@ -287,9 +372,9 @@ test("January promised in December is stored in January", async () => {
 });
 
 test("another person's deadline in a new promise is nobody's day", async () => {
-  // A5: the old day stays, because the new sentence only names when Connie closes.
+  // A5: the new sentence only names when Connie closes. No day, so the VA is asked.
   const { second, comps } = await connie({ statement: "Diane will send comps so Connie can close by January 29.", follow_up_date: null });
-  assert.equal(factOf(second).follow_up_date, "2026-12-28");
+  assert.equal(factOf(second).follow_up_date, null);
   assert.equal(comps.description, `After "Connie called": Diane will send comps so Connie can close by January 29.\n\n${COMPS.suggested_task.description}`);
 });
 
@@ -354,14 +439,21 @@ test("the newest of the two counts: a day set on the ticket, or a new day of its
 
 test("a ticket says what changed for the client since it was opened, and its words stay", async () => {
   const PRICE = { section: "budget", statement: "The list price is $489,000." };
-  const first = await add(user, "First meeting", "text_upload", [PRICE, CLEANERS]);
-  const [ticket] = tables.tasks;
-  const changes = async (who: typeof user) => (await who("getTask", { task_id: ticket.id })).task.changed_since.map((c: Row) => [c.statement, c.before]);
+  const LIKED = { section: "properties", tag: "Liked", subject: "55 Alder Ct", statement: "Connie likes 55 Alder Ct." };
+  const first = await add(user, "First meeting", "text_upload", [PRICE, LIKED, COMPS, CLEANERS]);
+  const [ticket, cleaners] = tables.tasks;
+  const changes = async (who: typeof user) => (await who("getTask", { task_id: ticket.id })).task.changed_since.map((c: Row) => [c.statement, c.before, c.checked]);
   assert.deepEqual(await changes(user), []);
   await user("correctFact", { fact_id: factOf(first).id, statement: "The list price is $479,000." });
-  await add(user, "Connie called", "text_upload", [{ section: "properties", tag: "Ruled out", subject: "55 Alder", statement: "Connie ruled out 55 Alder." }]);
-  for (const who of [user, va]) assert.deepEqual(await changes(who), [["Connie ruled out 55 Alder.", null], ["The list price is $479,000.", "The list price is $489,000."]]);
-  assert.equal(ticket.description, CLEANERS.suggested_task.description);
+  const second = await add(user, "Connie called", "text_upload", [{ section: "properties", tag: "Ruled out", subject: "55 Alder Ct", statement: "Connie ruled out 55 Alder Ct.", supersedes_id: factOf(first, 1).id }, { section: "properties", tag: "Ruled out", subject: "9 Elm St", statement: "Connie ruled out 9 Elm St." }]);
+  const price = ["The list price is $479,000.", "The list price is $489,000."];
+  for (const who of [user, va]) assert.deepEqual(await changes(who), [["Connie ruled out 55 Alder Ct.", LIKED.statement, false], [...price, false]]);
+  // D11: once its conversation is checked, a change says so.
+  await submit(second);
+  assert.deepEqual((await changes(user)).map((c: Row) => c[2]), [true, false]);
+  assert.equal(ticket.description, COMPS.suggested_task.description);
+  // K3: the cleaners do not read the list price.
+  assert.deepEqual((await user("getTask", { task_id: cleaners.id })).task.changed_since, []);
 });
 
 /* ---------- Still needed ---------- */
@@ -397,4 +489,8 @@ test("a note added without a title is not called by its first sentence", async (
   await add(user, "Diane: some words that are long enough to be read", "note", []);
   assert.equal(tables.events[0].title, "Note about Connie Alvarado");
   assert.match(asked.system, /The summary of a note by the assistant never names the assistant/);
+  // K6: the next ones can be told apart, and one that was sent twice is still one.
+  const more = async (text: string) => (await user("createEvent", { project_id: PROJECT, source: "note", event_type: "note", text, occurred_at: "2026-12-24T06:46:00-07:00" })).title;
+  assert.deepEqual([await more("A second note about the yard."), await more("A second note about the yard."), await more("A third note about the roof.")], ["Note about Connie Alvarado, Dec 24", "Note about Connie Alvarado, Dec 24", "Note about Connie Alvarado, Dec 24, 6:46 AM"]);
+  assert.equal(tables.events.length, 3);
 });

@@ -113,7 +113,7 @@ function model(init: RequestInit | undefined): Response {
   const facts = answer.map((note) => ({
     section: "next_steps",
     tag: note.tag,
-    subject: "Jarvis",
+    subject: note.tag === "User" ? "Jarvis" : "Dana",
     statement: `${note.title}.`,
     lines: note.lines,
     confidence: 0.9,
