@@ -253,6 +253,9 @@ export function workName(ticket: string): string {
 /** The ticked rows under "Did this answer any earlier questions?". A note this conversation replaces is no row there, so it is not counted. */
 export const tickedRows = (settles: string[], rows: { id: string }[]): string[] => settles.filter((id) => rows.some((r) => r.id === id));
 
+/** The ticks on the screen after a decision: what the server changed on the ones it was sent with (`before`) is changed here, and a tick made meanwhile stays. */
+export const settlesAfter = (now: string[], before: string[], answer: string[]): string[] => [...now.filter((id) => answer.includes(id) || !before.includes(id)), ...answer.filter((id) => !before.includes(id) && !now.includes(id))];
+
 /** The summary may still say what the User has corrected: the words of a note changed, not only its day, and nobody rewrote the summary since. */
 export const summaryIsOlder = (notes: Pick<Fact, "statement" | "verdict" | "corrected_from" | "summary_newer">[]): boolean =>
   notes.some((f) => !!f.corrected_from && f.corrected_from !== f.statement && !f.summary_newer && f.verdict !== "declined");

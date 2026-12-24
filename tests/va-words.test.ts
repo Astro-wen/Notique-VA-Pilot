@@ -1,6 +1,6 @@
 import test from "node:test";
 import assert from "node:assert/strict";
-import { afterSwitch, dayLine, isCarried, missedDay, notesIn, openGaps, openListLabel, proofOf, quotesFor, relativeDay, summaryIsOlder, tickedRows, titleFrom, workName } from "@/components/va/words";
+import { afterSwitch, dayLine, isCarried, missedDay, notesIn, openGaps, openListLabel, proofOf, quotesFor, relativeDay, settlesAfter, summaryIsOlder, tickedRows, titleFrom, workName } from "@/components/va/words";
 
 const PRUITT =
   "Linda called me last night after dinner. She has a new client, Joan Pruitt, who wants a condo in Edmonds, two bedrooms and no stairs, up to $520,000. Joan can go out on Saturday, January 2. Linda wants me to make a list of four condos and send it to her by Monday. She also asked me to find out if the Harbor Pointe building allows small dogs.";
@@ -194,4 +194,12 @@ test("I5: a ticket promised for today with an ETA of tomorrow goes by today", ()
   assert.equal(missedDay({ ...net, eta: "2026-12-25T00:00:00Z" }, "America/Denver"), null);
   assert.equal(missedDay({ ...net, status: "delivered" }, "America/Denver"), null);
   assert.equal(missedDay({ ...net, eta: null }, "America/Denver"), null);
+});
+
+test("P5: declining the newer promise unticks the earlier one, and what the VA ticks stands", () => {
+  assert.deepEqual(settlesAfter(["comps", "roof"], ["comps", "roof"], ["roof"]), ["roof"]);
+  // Taken back: ticked again.
+  assert.deepEqual(settlesAfter(["roof"], ["roof"], ["roof", "comps"]), ["roof", "comps"]);
+  // Ticked by hand while the answer was on its way.
+  assert.deepEqual(settlesAfter(["comps", "dogs"], ["comps"], []), ["dogs"]);
 });

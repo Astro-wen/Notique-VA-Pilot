@@ -10,7 +10,7 @@ import { useSession } from "../Session";
 import type { VaNav } from "./Console";
 import { commitHeld, guardLeaving, useHeld } from "./live";
 import { conversationHandled } from "./Queue";
-import { isCarried, proofOf, quotesFor, relativeDay, summaryIsOlder, tickedRows, titleFrom, type NoteContext } from "./words";
+import { isCarried, proofOf, quotesFor, relativeDay, settlesAfter, summaryIsOlder, tickedRows, titleFrom, type NoteContext } from "./words";
 
 const CHECKS: { key: CheckKey; label: string }[] = [
   { key: "consent", label: "Everyone agreed to be recorded" },
@@ -477,6 +477,10 @@ export function Verify({ nav, eventId }: { nav: VaNav; eventId: string }) {
     // Only the transcript moves. The page and the list of notes stay where they are.
     box.scrollTo({ top: box.scrollTop + top - frame.top - Math.max(12, (frame.height - (bottom - top)) / 3), behavior: calm() ? "auto" : "smooth" });
   }, [proofKey, linesReady]);
+  const settlesRef = useRef<string[]>([]);
+  useEffect(() => {
+    settlesRef.current = event?.settles ?? [];
+  });
   const speakerMap = event?.speaker_map ?? {};
   const nameOf = (raw: string) => speakerMap[raw] || raw;
   const speakers = useMemo(() => Array.from(new Set((detail?.lines ?? []).map((l) => l.speaker))).slice(0, 8), [detail?.lines]);
@@ -538,7 +542,12 @@ export function Verify({ nav, eventId }: { nav: VaNav; eventId: string }) {
     const prior = saving.current[fact.id] ?? Promise.resolve();
     const mine = prior.then(async () => {
       try {
-        const saved = await rpc<Fact>("setVerdict", { fact_id: fact.id, verdict, from: before.verdict, ...(seen.current[fact.id] ?? seenOf(before)), ...extra });
+        // What was ticked by hand a moment ago reaches the server first.
+        await settleQueue.current;
+        const ticked = settlesRef.current;
+        const { settles, ...saved } = await rpc<Fact & { settles?: string[] }>("setVerdict", { fact_id: fact.id, verdict, from: before.verdict, ...(seen.current[fact.id] ?? seenOf(before)), ...extra });
+        // A declined note answers nothing, so the server has unticked the note it replaced. What the VA ticked meanwhile stands.
+        if (settles) setDetail((d) => (d ? { ...d, event: { ...d.event, settles: settlesAfter(d.event.settles ?? [], ticked, settles) } } : d));
         if (event && isCorrectedBy(saved, event.agent_id)) corrected.current[saved.id] = saved.statement;
         seen.current[saved.id] = seenOf(saved);
         // This VA's own save changed the note under an edit that was already open.
