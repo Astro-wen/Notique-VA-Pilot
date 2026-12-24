@@ -162,3 +162,13 @@ test("R7 and H8: the history does not repeat what stands above it", () => {
   assert.equal(saidAbove("Corrected by Ruth: The price is $585,000.", above), false);
   assert.equal(saidAbove('Ruth promised this in "Tom called".', above), false);
 });
+
+test("a day she set herself reads You, and goes back to the ticket as it was", () => {
+  const kept = "Ruth set the day to Tuesday, December 29.\n\nFind a stager.";
+  const read = correctionForUser(kept, "Ruth Kowalski");
+  assert.equal(read, "You set the day to Tuesday, December 29.\n\nFind a stager.");
+  assert.equal(correctionForTicket(read, kept), kept);
+  const his = "Patrick set the day to Tuesday, December 29.\n\nFind a stager.";
+  assert.equal(correctionForUser(his, "Ruth Kowalski"), his);
+  assert.equal(correctionForTicket(read, "Find a stager."), read);
+});
