@@ -1,6 +1,7 @@
 "use client";
 import { createContext, useCallback, useContext, useEffect, useId, useLayoutEffect, useRef, useState } from "react";
 import { AlertCircle, Loader2, X } from "lucide-react";
+import { ApiError } from "@/lib/client/api";
 
 export function cx(...parts: (string | false | null | undefined)[]): string {
   return parts.filter(Boolean).join(" ");
@@ -95,15 +96,16 @@ type ButtonProps = React.ButtonHTMLAttributes<HTMLButtonElement> & {
   icon?: React.ReactNode;
 };
 
-export function Button({ variant = "outline", size = "md", busy, icon, className, children, disabled, type, ...rest }: ButtonProps) {
+export function Button({ variant = "outline", size = "md", busy, icon, className, children, disabled, type, onClick, ...rest }: ButtonProps) {
   const spin = useDelayedBusy(!!busy);
   // Busy takes no clicks from the first moment, and for as long as the spinner shows.
   const working = !!busy || spin;
   const { pressed, keys } = useKeyPress(rest, !!disabled || working);
   const base = "btn inline-flex items-center justify-center gap-1.5 whitespace-nowrap font-medium select-none";
-  const sizes = { sm: "h-8 px-3 text-[13px] rounded-md", md: "h-9 px-4 text-sm rounded-md", lg: "h-11 px-6 text-sm rounded-md" }[size];
+  const sizes = { sm: "h-8 px-3 text-[13px] rounded-md pointer-coarse:h-11 pointer-coarse:text-[15px]", md: "h-9 px-4 text-sm rounded-md", lg: "h-11 px-6 text-sm rounded-md" }[size];
   const variants = {
-    primary: "bg-ink text-white hover:bg-[#2a2a2a]",
+    // The border has the button's own colour. It is there so black and outlined buttons are the same width.
+    primary: "bg-ink text-white border border-transparent hover:bg-[#2a2a2a]",
     outline: "bg-white text-ink border border-line-strong hover:bg-[#f7f7f7]",
     ghost: "text-ink-2 hover:bg-black/5",
     danger: "bg-white text-bad border border-[#e2a9a3] hover:bg-bad-soft",
@@ -117,11 +119,22 @@ export function Button({ variant = "outline", size = "md", busy, icon, className
     <button
       type={type ?? "button"}
       className={cx(base, variant !== "link" && "btn-press", sizes, variants, dim, className)}
-      disabled={disabled || working}
+      // A disabled button loses the focus, so one that is working stays enabled and takes no clicks.
+      disabled={disabled && !working}
+      aria-disabled={working || undefined}
       aria-busy={working || undefined}
       data-pressed={pressed || undefined}
       {...rest}
       {...keys}
+      // This also holds back Enter in a form, which arrives as a click on its submit button.
+      onClick={(e) => {
+        if (working) {
+          e.preventDefault();
+          e.stopPropagation();
+          return;
+        }
+        onClick?.(e);
+      }}
     >
       {icon && spin ? (
         <span className="relative inline-flex">
@@ -171,7 +184,8 @@ export function Badge({ tone = "neutral", children, className }: { tone?: Tone; 
     ok: "bg-ok-soft text-ok",
     warn: "bg-warn-soft text-warn",
     bad: "bg-bad-soft text-bad",
-    dark: "bg-ink text-white",
+    // No black chips. The name goes once no screen passes it.
+    dark: "bg-[#eef0f2] text-ink-2",
   };
   return <span className={cx("inline-flex min-h-[22px] max-w-full items-center gap-1 rounded-full px-2 py-0.5 text-xs font-medium tabular-nums whitespace-nowrap", tones[tone], className)}>{children}</span>;
 }
@@ -190,18 +204,36 @@ export function Card({ className, children, ...rest }: React.HTMLAttributes<HTML
   );
 }
 
-export function SectionTitle({ children, right, className }: { children: React.ReactNode; right?: React.ReactNode; className?: string }) {
+/**
+ * The title of a page. It sits in a row as tall as a button, so it is at the same height on every page, with or
+ * without buttons in `right`. Keep it outside the part that loads.
+ */
+export function PageHeader({ title, right, className }: { title: React.ReactNode; right?: React.ReactNode; className?: string }) {
+  return (
+    <div className={cx("flex min-h-9 items-center justify-between gap-3 pointer-coarse:min-h-11", className)}>
+      <h1 className="min-w-0 text-xl font-semibold [overflow-wrap:anywhere]">{title}</h1>
+      {right ? <div className="flex shrink-0 items-center gap-2">{right}</div> : null}
+    </div>
+  );
+}
+
+/** The title of a section of a page. `count` stands beside it. Like in Tabs, a zero is not shown. */
+export function SectionTitle({ children, count, right, className }: { children: React.ReactNode; count?: number; right?: React.ReactNode; className?: string }) {
   return (
     <div className={cx("flex items-center justify-between gap-3", className)}>
-      <h2 className="text-[15px] font-semibold">{children}</h2>
+      <h2 className="text-[15px] font-semibold">
+        {children}
+        {count ? <span className="ml-1.5 font-normal tabular-nums text-ink-3">{count}</span> : null}
+      </h2>
       {right}
     </div>
   );
 }
 
+/** For a part of a page that is loading. It stays unseen for the first moment, so quick work shows no spinner at all. */
 export function Spinner({ label = "Loading" }: { label?: string }) {
   return (
-    <div className="flex items-center justify-center gap-2 py-16 text-ink-3" role="status">
+    <div className="late flex items-center justify-center gap-2 py-16 text-ink-3" role="status">
       <Loader2 className="h-4 w-4 animate-spin" aria-hidden />
       <span>{label}</span>
     </div>
@@ -225,7 +257,7 @@ export function ErrorNote({ message, onRetry, className }: { message: string; on
       <AlertCircle className="mt-0.5 h-4 w-4 shrink-0" aria-hidden />
       <div className="flex-1">{message}</div>
       {onRetry ? (
-        <button className="font-medium underline" onClick={onRetry}>
+        <button type="button" className="btn rounded-sm font-medium underline" onClick={onRetry}>
           Try again
         </button>
       ) : null}
@@ -235,9 +267,9 @@ export function ErrorNote({ message, onRetry, className }: { message: string; on
 
 /* ---------- Fold ---------- */
 
-/** How long a row takes to leave or arrive: the fade and the fold, one after the other. */
+/** How long a row takes to leave or arrive: the fade and the fold, together. */
 function foldMs(): number {
-  return motionMs("--motion-list-exit") + motionMs("--motion-list-collapse");
+  return Math.max(motionMs("--motion-list-exit"), motionMs("--motion-list-collapse"));
 }
 
 /**
@@ -293,7 +325,7 @@ function FoldBox({ as: Tag, closing, enter, className, children }: { as: "div" |
 }
 
 /**
- * Wraps a row so the list is seen getting shorter. When `open` turns false the row fades, its place folds,
+ * Wraps a row so the list is seen getting shorter. When `open` turns false the row fades while its place folds,
  * then `onGone` runs and it is gone. Nothing moves on first render: `enter` is for a row added live, which
  * plays the reverse. The row's padding goes inside, not in `className`, or that much height stays behind.
  * Lists spaced with space-y, divide-y or a flex column gap close without a jump. A grid gap closes at the end.
@@ -328,7 +360,7 @@ export function Field({ label, hint, error, children, className }: { label: stri
     <label className={cx("block", className)}>
       <span className="mb-1 block text-[13px] font-medium text-ink-2">{label}</span>
       {children}
-      {error ? <span className="mt-1 block text-xs text-bad">{error}</span> : hint ? <span className="mt-1 block text-xs text-ink-3">{hint}</span> : null}
+      {error ? <span className="mt-1 block text-[13px] text-bad">{error}</span> : hint ? <span className="mt-1 block text-xs text-ink-3">{hint}</span> : null}
     </label>
   );
 }
@@ -384,7 +416,7 @@ export function Tabs<T extends string>({ tabs, value, onChange, className }: { t
             data-tour={t.tour}
             aria-selected={active}
             onClick={() => onChange(t.key)}
-            className={cx("-mb-px flex h-10 shrink-0 items-center gap-1.5 border-b-2 text-sm", active ? "border-ink font-semibold text-ink" : "border-transparent text-ink-3 hover:text-ink")}
+            className={cx("-mb-px flex h-10 pointer-coarse:h-11 shrink-0 items-center gap-1.5 border-b-2 text-sm", active ? "border-ink font-semibold text-ink" : "border-transparent text-ink-3 hover:text-ink")}
           >
             {t.label}
             {typeof t.count === "number" && t.count > 0 ? <span className={cx("rounded-full px-1.5 text-xs tabular-nums", active ? "bg-ink text-white" : "bg-[#e7e9ec] text-ink-2")}>{t.count}</span> : null}
@@ -633,11 +665,12 @@ export function Modal({ open, onClose, title, children, footer, wide }: { open: 
         {askDiscard ? (
           <div className="flex flex-wrap items-center gap-2 border-b border-line bg-warn-soft px-5 py-2.5 text-[13px] text-warn">
             <span className="flex-1">Leave without saving? What you typed here will be lost.</span>
-            <button className="font-semibold underline underline-offset-2" onClick={() => setAskDiscard(false)}>
+            <button type="button" className="btn rounded-sm font-semibold underline underline-offset-2" onClick={() => setAskDiscard(false)}>
               Keep editing
             </button>
             <button
-              className="font-semibold underline underline-offset-2"
+              type="button"
+              className="btn ml-2 rounded-sm font-semibold underline underline-offset-2"
               onClick={() => {
                 setAskDiscard(false);
                 onClose();
@@ -676,16 +709,28 @@ const ToastContext = createContext<(message: string, options?: { tone?: "info" |
 export function ToastProvider({ children }: { children: React.ReactNode }) {
   const [toasts, setToasts] = useState<Toast[]>([]);
   const counter = useRef(0);
+  // The toasts still standing, oldest first, known at once and not only after the next render.
+  const standing = useRef<Toast[]>([]);
   // A toast plays its exit, then goes.
   const dismiss = useCallback((id: number) => {
+    standing.current = standing.current.filter((t) => t.id !== id);
     setToasts((list) => list.map((t) => (t.id === id ? { ...t, closing: true } : t)));
     window.setTimeout(() => setToasts((list) => list.filter((t) => t.id !== id)), motionMs("--motion-toast-exit"));
   }, []);
   const push = useCallback(
     (message: string, options?: { tone?: "info" | "error"; action?: Toast["action"] }) => {
+      // The same message twice in a row (a double tap) shows once. With an Undo in either, each stands for
+      // something of its own, so both show.
+      if (!options?.action && standing.current.some((t) => t.message === message && !t.action)) return;
       const id = ++counter.current;
-      // The same message twice in a row (a double tap) shows once. One that is already leaving does not count.
-      setToasts((list) => (list.some((t) => t.message === message && !t.closing) ? list : [...list.slice(-2), { id, message, tone: options?.tone ?? "info", action: options?.action }]));
+      const toast: Toast = { id, message, tone: options?.tone ?? "info", action: options?.action };
+      // Three at a time. The oldest one without an Undo makes room. An Undo is never cut short.
+      if (standing.current.length >= 3) {
+        const oldest = standing.current.find((t) => !t.action);
+        if (oldest) dismiss(oldest.id);
+      }
+      standing.current = [...standing.current, toast];
+      setToasts((list) => [...list, toast]);
       window.setTimeout(() => dismiss(id), options?.action ? 8000 : options?.tone === "error" ? 7000 : 3500);
     },
     [dismiss],
@@ -699,7 +744,8 @@ export function ToastProvider({ children }: { children: React.ReactNode }) {
             <span>{t.message}</span>
             {t.action ? (
               <button
-                className="font-semibold underline underline-offset-2"
+                type="button"
+                className="btn rounded-sm font-semibold underline underline-offset-2"
                 onClick={() => {
                   if (t.closing) return;
                   t.action?.run();
@@ -740,7 +786,9 @@ export function useLoad<T>(loader: () => Promise<T>, deps: unknown[], options?: 
       setError(null);
     } catch (err) {
       if (mine !== seq.current) return;
-      if (!quiet) setError((err as Error).message);
+      // Only the server's own answers are written for people. Anything else is a fault in the page.
+      if (!(err instanceof ApiError)) console.error(err);
+      if (!quiet) setError(err instanceof ApiError ? err.message : "That did not work. Try again in a moment.");
     } finally {
       if (mine === seq.current) setLoading(false);
     }

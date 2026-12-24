@@ -57,28 +57,55 @@ export function plainDate(ymd: string | null | undefined): string {
   return new Intl.DateTimeFormat("en-US", { month: "short", day: "numeric", year: "numeric", timeZone: "UTC" }).format(new Date(Date.UTC(y, m - 1, d)));
 }
 
-/** "in 3h 20m", "overdue by 45m". */
-export function remaining(iso: string | null | undefined): { text: string; tone: "ok" | "soon" | "late" } | null {
-  if (!iso) return null;
-  const diff = new Date(iso).getTime() - Date.now();
-  const abs = Math.abs(diff);
-  const mins = Math.round(abs / 60000);
-  const h = Math.floor(mins / 60);
-  const d = Math.floor(h / 24);
-  const span = d >= 2 ? `${d}d` : h >= 1 ? `${h}h ${mins % 60}m` : `${Math.max(1, mins)}m`;
-  if (diff < 0) return { text: `Overdue by ${span}`, tone: "late" };
-  return { text: `${span} left`, tone: diff < 2 * 3600 * 1000 ? "soon" : "ok" };
+const some = (n: number, unit: string) => `${n} ${unit}${n === 1 ? "" : "s"}`;
+
+/** How far apart two moments are, in one unit. From 24 hours on it counts calendar days in the given time zone. */
+function span(from: number, to: number, tz?: string | null): { n: number; unit: "minute" | "hour" | "day" } {
+  const [early, late] = from < to ? [from, to] : [to, from];
+  const mins = Math.floor((late - early) / 60000);
+  if (mins < 60) return { n: Math.max(1, mins), unit: "minute" };
+  if (mins < 60 * 24) return { n: Math.floor(mins / 60), unit: "hour" };
+  const zone = safeTz(tz);
+  const day = (at: number) => Date.parse(dayKey(new Date(at), zone));
+  return { n: Math.max(1, Math.round((day(late) - day(early)) / 86400000)), unit: "day" };
 }
 
-export function ago(iso: string | null | undefined): string {
+/** "40 minutes", "10 hours", "2 days": the time between two moments, in milliseconds. The one way to say a length of time. */
+export function spanWords(from: number, to: number, timeZone?: string | null): string {
+  const { n, unit } = span(from, to, timeZone);
+  return some(n, unit);
+}
+
+/** "7 hours left", "Overdue by 1 day". Pass the time zone of the User the work is for. */
+export function remaining(iso: string | null | undefined, timeZone?: string | null): { text: string; tone: "ok" | "soon" | "late" } | null {
+  if (!iso) return null;
+  const now = Date.now();
+  const at = new Date(iso).getTime();
+  const length = spanWords(now, at, timeZone);
+  if (at < now) return { text: `Overdue by ${length}`, tone: "late" };
+  return { text: `${length} left`, tone: at - now < 2 * 3600 * 1000 ? "soon" : "ok" };
+}
+
+/** "5 days ago". `short` gives "5d ago", for a narrow column only. */
+export function ago(iso: string | null | undefined, options: { short?: boolean; timeZone?: string | null } = {}): string {
   if (!iso) return "";
-  const mins = Math.round((Date.now() - new Date(iso).getTime()) / 60000);
-  if (mins < 1) return "Just now";
-  if (mins < 60) return `${mins}m ago`;
-  const h = Math.floor(mins / 60);
-  if (h < 24) return `${h}h ago`;
-  const d = Math.floor(h / 24);
-  return d < 30 ? `${d}d ago` : dateOnly(iso);
+  const now = Date.now();
+  const at = new Date(iso).getTime();
+  if (now - at < 60000) return "Just now";
+  const { n, unit } = span(at, now, options.timeZone);
+  if (unit === "day" && n >= 30) return dateOnly(iso, options.timeZone);
+  return options.short ? `${n}${unit[0]} ago` : `${some(n, unit)} ago`;
+}
+
+/** The same as `ago`, the way it is said inside a sentence: "just now", "yesterday", "5 days ago". */
+export function agoWords(iso: string | null | undefined, timeZone?: string | null): string {
+  const text = ago(iso, { timeZone });
+  return text === "1 day ago" ? "yesterday" : inSentence(text);
+}
+
+/** A day or a time that sits inside a sentence: "today", "yesterday at 3:00 PM", "just now". Dates stay as they are. */
+export function inSentence(text: string): string {
+  return text.replace(/^(Today|Tomorrow|Yesterday)\b( (?=\d))?/, (_, day: string, time?: string) => day.toLowerCase() + (time ? " at " : "")).replace(/^Just now\b/, "just now");
 }
 
 export function clock(ms: number | null | undefined): string {
@@ -123,32 +150,55 @@ export const SOURCE_LABEL: Record<string, string> = {
   recording: "Recording",
   transcript_upload: "Transcript",
   text_upload: "Text messages",
-  crm: "CRM note",
+  crm: "Note",
   voice_memo: "Voice memo",
-  note: "Written note",
+  note: "Note",
   email: "Email",
 };
 
 export const CHANNEL_LABEL: Record<string, string> = { in_app: "In app", text: "Text", email: "Email", call: "Call", watch: "Watch", auto: "Automatic" };
 
-export const TASK_STATUS_LABEL: Record<string, string> = {
-  suggested: "Suggested",
-  received: "Received",
-  in_progress: "In progress",
-  waiting: "Waiting on user",
-  delivered: "Delivered",
-  cancelled: "Cancelled",
-  dismissed: "Dismissed",
-};
+export type StateTone = "neutral" | "accent" | "ok" | "warn" | "bad";
+
+/**
+ * What the state of a ticket is called and the tone of its badge, for the person who reads it. `name` is the
+ * first name of the other one: the User when the VA reads it, the assistant when the User does.
+ */
+export function taskState(status: string, viewer: "va" | "user", name?: string | null): { label: string; tone: StateTone } {
+  const forVa = viewer === "va";
+  switch (status) {
+    case "suggested":
+      return { label: "Suggested follow-up", tone: "neutral" };
+    case "received":
+      return { label: forVa ? "New" : `Sent to ${name || "your assistant"}`, tone: "accent" };
+    case "in_progress":
+      return { label: "In progress", tone: "neutral" };
+    case "waiting":
+      return { label: forVa ? `Waiting on ${name || "User"}` : "Needs your answer", tone: "warn" };
+    case "delivered":
+      return { label: "Delivered", tone: "ok" };
+    case "cancelled":
+      return { label: "Cancelled", tone: "neutral" };
+    case "dismissed":
+      return { label: "Dismissed", tone: "neutral" };
+    default:
+      return { label: status, tone: "neutral" };
+  }
+}
+
+/** The states as the VA reads them where nobody is named. With a name at hand, use taskState. */
+export const TASK_STATUS_LABEL: Record<string, string> = Object.fromEntries(
+  ["suggested", "received", "in_progress", "waiting", "delivered", "cancelled", "dismissed"].map((status) => [status, taskState(status, "va").label]),
+);
 
 export const FEEDBACK_LABEL: Record<string, string> = {
   used_as_is: "Used as is",
-  edited: "Edited before sending",
+  edited: "Edited it",
   not_used: "Not used",
-  revision_requested: "Revision requested",
+  revision_requested: "Asked for changes",
 };
 
-const DEAL_LABEL: Record<string, string> = { buyer: "Buyer", seller: "Seller", other: "Other" };
+const DEAL_LABEL: Record<string, string> = { buyer: "Buyer", seller: "Seller", other: "" };
 
 export function projectLine(p: { deal_type: string; area: string | null; budget: string | null }): string {
   return [DEAL_LABEL[p.deal_type] ?? p.deal_type, p.area, p.budget].filter(Boolean).join(", ")
@@ -162,6 +212,11 @@ export function isPast(iso: string | null | undefined): boolean {
 /** "Follow up on Nov 20, or sooner after the HOA documents arrive" in plain words. */
 export function followUpText(dateText: string | null, condition: string | null): string {
   const cond = (condition ?? "").replace(/^once:?\s*/i, "").trim();
+  // "depends on the condo in Edmonds" does not go after "when". It is a sentence of its own.
+  if (/^(depends|depending|waiting|needs)\b/i.test(cond)) {
+    const own = cond[0].toUpperCase() + cond.slice(1);
+    return dateText ? `Follow up on ${dateText}. ${own}` : own;
+  }
   const when = cond ? (/^(when|after|if|once|before|as soon as)\b/i.test(cond) ? cond : `when ${cond}`) : "";
   if (dateText && when) return `Follow up on ${dateText}, or sooner ${when}`;
   if (dateText) return `Follow up on ${dateText}`;

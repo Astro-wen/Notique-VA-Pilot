@@ -5,9 +5,17 @@ import { SUPABASE_PUBLISHABLE_KEY, SUPABASE_URL } from "@/lib/config";
 let client: SupabaseClient | null = null;
 
 export function supabase(): SupabaseClient {
-  if (!client) client = createClient(SUPABASE_URL, SUPABASE_PUBLISHABLE_KEY);
+  if (!client) {
+    client = createClient(SUPABASE_URL, SUPABASE_PUBLISHABLE_KEY);
+    client.auth.onAuthStateChange((_event, session) => {
+      token = session?.access_token ?? null;
+    });
+  }
   return client;
 }
+
+/** The access token as last seen, for a call that cannot wait for the session to be read. */
+let token: string | null = null;
 
 export class ApiError extends Error {
   status: number;
@@ -20,28 +28,41 @@ export class ApiError extends Error {
 /** Sent on the window when a request comes back 401. */
 export const SESSION_REFUSED = "notique:session-refused";
 
-export async function rpc<T = unknown>(fn: string, args: Record<string, unknown> = {}): Promise<T> {
-  const session = (await supabase().auth.getSession()).data.session;
+/** What a person reads when a request never reached the server. */
+export const OFFLINE = "You are offline. Check your connection.";
+
+/** Browsers refuse a bigger keepalive request. */
+const KEEPALIVE_BYTES = 60_000;
+
+/**
+ * Calls the server. `keepalive` is for a call made while the page closes: it leaves at once, with the token
+ * already in memory, and the browser finishes it after the page is gone.
+ */
+export async function rpc<T = unknown>(fn: string, args: Record<string, unknown> = {}, options: { keepalive?: boolean } = {}): Promise<T> {
+  const body = JSON.stringify({ fn, args });
+  // Nothing may be awaited before the request leaves, or a closing page never sends it.
+  const access = (options.keepalive && token) || (await supabase().auth.getSession()).data.session?.access_token;
   let res: Response;
   try {
     res = await fetch("/api/rpc", {
       method: "POST",
       headers: {
         "content-type": "application/json",
-        ...(session ? { authorization: `Bearer ${session.access_token}` } : {}),
+        ...(access ? { authorization: `Bearer ${access}` } : {}),
       },
-      body: JSON.stringify({ fn, args }),
+      body,
+      keepalive: !!options.keepalive && new Blob([body]).size < KEEPALIVE_BYTES,
     });
   } catch {
-    throw new ApiError("You appear to be offline. Check your connection and try again.", 0);
+    throw new ApiError(OFFLINE, 0);
   }
-  const body = (await res.json().catch(() => null)) as { data?: T; error?: string } | null;
-  if (!res.ok || !body) {
+  const answer = (await res.json().catch(() => null)) as { data?: T; error?: string } | null;
+  if (!res.ok || !answer) {
     // The server no longer accepts this session. The session keeper hears it and decides what the person sees.
     if (res.status === 401 && typeof window !== "undefined") window.dispatchEvent(new Event(SESSION_REFUSED));
-    throw new ApiError(body?.error ?? "Something went wrong. Try again in a moment.", res.status);
+    throw new ApiError(answer?.error ?? "That did not work. Try again in a moment.", res.status);
   }
-  return body.data as T;
+  return answer.data as T;
 }
 
 /** Storage rejects bigger files. The Supabase Free plan is fixed at 50 MB; raise NEXT_PUBLIC_MAX_UPLOAD_MB after upgrading. */
@@ -52,11 +73,12 @@ export const MAX_UPLOAD_BYTES = MAX_UPLOAD_MB * 1024 * 1024;
 export function uploadProblem(file: File): string | null {
   if (file.size === 0) return `"${file.name}" is empty.`;
   if (file.size <= MAX_UPLOAD_BYTES) return null;
-  const mb = Math.round(file.size / 1024 / 1024);
-  const audio = /^audio\/|^video\//.test(file.type) || /\.(wav|m4a|mp3|mp4|aac|caf|aiff?)$/i.test(file.name);
-  return audio
-    ? `"${file.name}" is ${mb} MB and the limit is ${MAX_UPLOAD_MB} MB. Save or export it as M4A or MP3 instead of WAV (an hour of M4A is about 30 MB), or split a long recording into two parts.`
-    : `"${file.name}" is ${mb} MB and the limit is ${MAX_UPLOAD_MB} MB.`;
+  // Rounded up, so a file just over the limit never reads as exactly the limit.
+  const said = `"${file.name}" is ${Math.ceil(file.size / 1024 / 1024)} MB. The most is ${MAX_UPLOAD_MB} MB.`;
+  // Already small for its length, so another format would not help.
+  if (/\.(m4a|mp3|aac)$/i.test(file.name)) return `${said} Split it into two parts.`;
+  const audio = /^audio\/|^video\//.test(file.type) || /\.(wav|mp4|caf|aiff?)$/i.test(file.name);
+  return audio ? `${said} Save it as an M4A.` : said;
 }
 
 /** Uploads straight to storage with a signed URL, so large recordings never pass through the app server. */
@@ -66,8 +88,9 @@ export async function uploadFile(projectId: string, file: File): Promise<{ path:
   const { path, token } = await rpc<{ path: string; token: string }>("createUpload", { project_id: projectId, name: file.name });
   const res = await supabase().storage.from("files").uploadToSignedUrl(path, token, file, { contentType: file.type || undefined });
   if (res.error) {
+    console.error(res.error);
     const big = /exceed|too large|maximum allowed size|413/i.test(res.error.message);
-    throw new ApiError(big ? `"${file.name}" is larger than storage allows. Export it as M4A or MP3 and try again.` : `The upload did not finish (${res.error.message}). Check your connection and try again.`, big ? 413 : 500);
+    throw new ApiError(big ? `"${file.name}" is too big. The most is ${MAX_UPLOAD_MB} MB.` : "The upload did not finish. Check your connection and try again.", big ? 413 : 500);
   }
   return { path, name: file.name, size: file.size, mime: file.type };
 }
