@@ -270,6 +270,8 @@ export interface Task {
   maybe_dropped?: string | null;
   /** The day the user promised the client, or needs it by, as YYYY-MM-DD. It is the due day while there is no ETA. */
   promised?: string | null;
+  /** VA lists and getTask: what the User wrote on it that no VA has seen yet. Null when there is nothing new. Never sent to the User. */
+  new_message?: NewMessage | null;
   /** getTask only: what changed for the client since this was opened and before it was delivered, newest first, five at most. */
   changed_since?: ChangedSince[];
 }
@@ -285,6 +287,17 @@ export interface ChangedSince {
   checked: boolean;
 }
 
+/** Messages by a User that are new for the VA, until a VA opens the ticket (sawMessages) or writes on it. */
+export interface NewMessage {
+  /** When the first of them was written. */
+  since: string;
+  /** When the last of them was written. */
+  at: string;
+  count: number;
+  /** The first line of the last one, cut at a whole word. */
+  text: string;
+}
+
 export interface TaskMessage {
   id: string;
   task_id: string;
@@ -294,6 +307,8 @@ export interface TaskMessage {
   channel: "in_app" | "text" | "email" | "call";
   body: string;
   created_at: string;
+  /** getTask for the VA only: no VA has seen this message of the User yet. */
+  is_new?: boolean;
 }
 
 export interface FileRow {
@@ -524,8 +539,8 @@ export interface TaskDraft {
 /** What a row is about. Other sources can add kinds later. */
 export type WorkKind = "ticket" | "conversation" | "checkin" | "note" | "client" | "sender";
 
-/** The parts of the list, in the order they are shown. conversations are the ones that can be verified now, failed the ones that could not be prepared. */
-export type WorkGroupKey = "tickets" | "conversations" | "failed" | "checkins" | "dates" | "quiet" | "senders" | "escalated";
+/** The parts of the list, in the order they are shown. messages are tickets a User wrote on. conversations are the ones that can be verified now, failed the ones that could not be prepared. */
+export type WorkGroupKey = "messages" | "tickets" | "conversations" | "failed" | "checkins" | "dates" | "quiet" | "senders" | "escalated";
 
 /** How pressing a row is: overdue, due today, waiting on the user, or none of these. */
 export type WorkTone = "late" | "today" | "waiting" | "plain";
@@ -558,6 +573,8 @@ export interface WorkItem {
   /** The date behind the reason, in words, in the user's time zone. */
   when: string | null;
   open: WorkTarget;
+  /** Tickets only: what the User wrote on it that no VA has seen yet. The rows of the group messages always have it. */
+  new_message?: NewMessage | null;
   /** Tickets only: the title of a later conversation after which this may no longer be needed. */
   maybe_dropped?: string | null;
 }

@@ -33,6 +33,7 @@ import { changedSince, type ChangeNote } from "./changes";
 import { NEEDED_BY, daysSet, daysSetAt, ticketDay, type TicketDay } from "./needed";
 import { afterLine, changeLine, corrected as correctedNote, correctionIn, cutTitle, cutWords, dayChanged, dayRemoved, daySet, isDayLine, lineWithoutDay, sameWork, withCorrection, withoutCorrection, type Changed } from "./work";
 import { byVerify, checkBy, datedWork, dayOf, dueCounts, earlyWork, localDay, worklistHandlers, type TicketNote } from "./worklist";
+import { SEEN, asNew, newMessagesOn } from "./unread";
 import { pendingSenderCount, syncAllMailboxes } from "./mail/sync";
 import type {
   ChangedSince,
@@ -1149,6 +1150,13 @@ async function decorateTasks(tasks: Task[]): Promise<Task[]> {
   }));
 }
 
+/** Tickets with what the User wrote on them that no VA has seen yet. For the VA's lists only. */
+async function withNewMessages(tasks: Task[], viewer: Profile): Promise<Task[]> {
+  const open = tasks.filter((t) => t.status === "delivered" || OPEN_WORK.includes(t.status));
+  const found = await newMessagesOn(open.map((t) => t.id), viewer.id, unread);
+  return tasks.map((t) => ({ ...t, new_message: asNew(found.get(t.id)) }));
+}
+
 async function decorateFiles(files: any[]): Promise<FileRow[]> {
   const names = await nameMap(files.map((f) => f.uploaded_by));
   return files.map((f) => ({ ...f, uploaded_by_name: f.uploaded_by ? names[f.uploaded_by] ?? null : null }));
@@ -2002,7 +2010,7 @@ export const handlers: Record<string, Handler> = {
     const asUser = p.role === "agent" || args.as_agent === true;
     const detail = await buildProject(project, asUser, asUser);
     // Contacts and what a note said before a correction are read here and not in buildProject, which the public share page also uses.
-    return { ...detail, facts: await withCorrectedFrom(detail.facts), contacts: await projectContacts(project.id) };
+    return { ...detail, tasks: asUser ? detail.tasks : await withNewMessages(detail.tasks, p), facts: await withCorrectedFrom(detail.facts), contacts: await projectContacts(project.id) };
   },
 
   /* ---------- uploads and files ---------- */
@@ -2319,7 +2327,7 @@ export const handlers: Record<string, Handler> = {
       agent,
       events,
       processing,
-      ticketsDue: await decorateTasks(openTasks.slice(0, 12)),
+      ticketsDue: await withNewMessages(await decorateTasks(openTasks.slice(0, 12)), p),
       stats: {
         ...dueCounts(events, today, agent.timezone),
         verifiedThisWeek: verified.count ?? 0,
@@ -2988,7 +2996,10 @@ export const handlers: Record<string, Handler> = {
     const project = q(await db().from("projects").select("*").eq("id", task.project_id).single()) as Project;
     const rawMessages = q(await db().from("task_messages").select("*").eq("task_id", task.id).order("created_at")) as TaskMessage[];
     const names = await nameMap(rawMessages.map((m) => m.sender_id));
-    const messages = rawMessages.map((m) => ({ ...m, sender_name: m.sender_id ? names[m.sender_id] ?? undefined : undefined }));
+    // For the VA: which messages no VA has seen yet. The screen says that they were seen with sawMessages.
+    const fresh = isStaff(p) && !["cancelled", "dismissed"].includes(task.status) ? (await newMessagesOn([task.id], p.id, unread)).get(task.id) ?? [] : [];
+    const isNew = new Set(fresh.map((m) => m.id));
+    const messages = rawMessages.map((m) => ({ ...m, sender_name: m.sender_id ? names[m.sender_id] ?? undefined : undefined, ...(isNew.has(m.id) ? { is_new: true } : {}) }));
     let files = q(await db().from("files").select("*").eq("task_id", task.id).order("created_at")) as any[];
     if (p.role === "agent") files = files.filter((f) => !(f.kind === "deliverable" && f.status === "draft"));
     const events = q(await db().from("events").select("id,title,occurred_at").eq("project_id", task.project_id).eq("status", "submitted").order("occurred_at", { ascending: false }).limit(6)) as any[];
@@ -3002,7 +3013,24 @@ export const handlers: Record<string, Handler> = {
         draft = await loadDraft(task.id);
       }
     }
-    return { task: { ...(await decorateTasks([task]))[0], changed_since: await changesFor(task, project.client_name) }, project, messages, files: await decorateFiles(files), contextEvents: events, ...(draft !== undefined ? { draft } : {}) };
+    return { task: { ...(await decorateTasks([task]))[0], ...(isStaff(p) ? { new_message: asNew(fresh) } : {}), changed_since: await changesFor(task, project.client_name) }, project, messages, files: await decorateFiles(files), contextEvents: events, ...(draft !== undefined ? { draft } : {}) };
+  },
+
+  /**
+   * The ticket was opened: what the User wrote on it is no longer new. message_id is the last message on the screen, so
+   * one that arrived since stays new. Asked by the ticket screen. Nothing is written when nothing is new.
+   */
+  async sawMessages(ctx, args): Promise<{ ok: true }> {
+    const p = staff(ctx);
+    const task = await loadTask(p, args.task_id);
+    const fresh = (await newMessagesOn([task.id], p.id, unread)).get(task.id) ?? [];
+    if (fresh.length === 0) return { ok: true };
+    const last = uid(args.message_id, "Message");
+    const [shown] = q(await db().from("task_messages").select("created_at").eq("id", last).eq("task_id", task.id)) as { created_at: string }[];
+    if (!shown) throw new RpcError("Message not found.", 404);
+    if (Date.parse(shown.created_at) < Date.parse(fresh[0].created_at)) return { ok: true };
+    wrote(await db().from("audit_log").insert({ actor_id: p.id, action: SEEN, object_type: "task", object_id: task.id, detail: { up_to: shown.created_at, role: p.role } }).select("id"));
+    return { ok: true };
   },
 
   /** needed_by (a day, or null) is when the User needs it. Every list sends it as `promised`, with is_request true. */
@@ -3240,7 +3268,7 @@ export const handlers: Record<string, Handler> = {
     const agentId = str(args.agent_id, "User");
     await assertAgentAccess(p, agentId);
     const rows = q(await db().from("tasks").select("*").eq("agent_id", agentId).neq("status", "dismissed").order("created_at", { ascending: false }).limit(200)) as Task[];
-    return decorateTasks(rows);
+    return withNewMessages(await decorateTasks(rows), p);
   },
 
   async vaCounts(ctx, args) {

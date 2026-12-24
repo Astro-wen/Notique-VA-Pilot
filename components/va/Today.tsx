@@ -8,6 +8,7 @@ import { Card, Empty, ErrorNote, Fold, PageHeader, SectionTitle, Spinner, cx } f
 import { openListLabel } from "./words";
 
 const HEADING: Record<WorkGroupKey, string> = {
+  messages: "New messages",
   tickets: "Tickets due",
   conversations: "Conversations to verify",
   failed: "Could not be prepared",

@@ -1,10 +1,11 @@
-import type { EarlyWork, Profile, WorkGroup, WorkGroupKey, WorkItem, WorkTone, Worklist, VerifyBy } from "@/lib/types";
+import type { EarlyWork, NewMessage, Profile, WorkGroup, WorkGroupKey, WorkItem, WorkTone, Worklist, VerifyBy } from "@/lib/types";
 import type { KitHandler, ServerKit } from "./kit";
 import { checkinItems, checkinRows } from "./checkin";
 import { clockTime, localParts, zonedInstant } from "./mail/dates";
 import { doubtsOn } from "./doubt";
 import { daysSet, ticketDay } from "./needed";
 import { logDetail } from "./log";
+import { asNew, newMessagesOn } from "./unread";
 import { db } from "./supabase";
 import { spanWords } from "@/lib/client/format";
 
@@ -21,7 +22,7 @@ export const DORMANT_DAYS = 60;
 export const GROUP_CAP = 30;
 /** That screen. The other groups are listed nowhere else, so they are sent whole. */
 const FULL_LIST: Partial<Record<WorkGroupKey, "tasks" | "queue" | "sources">> = { tickets: "tasks", conversations: "queue", failed: "queue", escalated: "queue", senders: "sources" };
-const GROUPS: WorkGroupKey[] = ["tickets", "conversations", "failed", "checkins", "dates", "quiet", "senders", "escalated"];
+const GROUPS: WorkGroupKey[] = ["messages", "tickets", "conversations", "failed", "checkins", "dates", "quiet", "senders", "escalated"];
 
 const DAY_MS = 86400000;
 const OPEN_TICKET = ["received", "in_progress", "waiting"];
@@ -56,6 +57,8 @@ export interface TicketIn {
   is_request?: boolean;
   /** The later conversation after which it may no longer be needed. */
   maybe_dropped?: string | null;
+  /** What the User wrote on it that no VA has seen yet. A delivered ticket is given only when it has this. */
+  new_message?: NewMessage | null;
 }
 
 export interface ConversationIn {
@@ -327,6 +330,14 @@ export function placeTicket(t: TicketIn, now: Date, tz: string, userFirst: strin
   };
 }
 
+/** A ticket the User wrote on, until a VA has seen it. The newest message first. The ticket keeps its own row as well. */
+export function placeMessage(m: NewMessage, now: Date, tz: string): Placed {
+  const at = new Date(m.at);
+  const [day, today] = [localDay(at, tz), localDay(now, tz)];
+  const words = dayWords(day, today);
+  return { group: "messages", rank: 0, at: -at.getTime(), reason: m.count > 1 ? `${m.count} new messages` : "New message", tone: "today", when: `${words[0].toUpperCase()}${words.slice(1)}, ${timeText(at, tz)}` };
+}
+
 /**
  * The first work in a conversation that is due before the day the conversation has to be verified by, or null.
  * A day from before the conversation was added is an old story and not work.
@@ -515,7 +526,7 @@ export function buildWorklist(input: WorklistInput, now: Date): Worklist {
   const users = new Map(input.users.map((u) => [u.id, u]));
   const clients = new Map(input.clients.map((c) => [c.id, c]));
   const tzOf = (userId: string) => users.get(userId)?.timezone ?? "America/Los_Angeles";
-  const rows: Record<WorkGroupKey, Ranked[]> = { tickets: [], conversations: [], failed: [], checkins: [], dates: [], quiet: [], senders: [], escalated: [] };
+  const rows: Record<WorkGroupKey, Ranked[]> = { messages: [], tickets: [], conversations: [], failed: [], checkins: [], dates: [], quiet: [], senders: [], escalated: [] };
   const whose = (userId: string, projectId: string | null) => ({
     user_id: userId,
     user_name: users.get(userId)?.name ?? "",
@@ -528,7 +539,9 @@ export function buildWorklist(input: WorklistInput, now: Date): Worklist {
     const user = users.get(t.agent_id);
     if (!user) continue;
     const placed = placeTicket(t, now, user.timezone, user.name.split(" ")[0] || "the User");
-    if (placed) add(placed, { key: `ticket:${t.id}`, kind: "ticket", ...whose(t.agent_id, t.project_id), title: t.title, maybe_dropped: t.maybe_dropped ?? null, open: { to: "ticket", project_id: t.project_id, task_id: t.id } }, { number: t.number });
+    const row = { kind: "ticket" as const, ...whose(t.agent_id, t.project_id), title: t.title, maybe_dropped: t.maybe_dropped ?? null, new_message: t.new_message ?? null, open: { to: "ticket" as const, project_id: t.project_id, task_id: t.id } };
+    if (placed) add(placed, { key: `ticket:${t.id}`, ...row }, { number: t.number });
+    if (t.new_message) add(placeMessage(t.new_message, now, user.timezone), { key: `message:${t.id}`, ...row }, { number: t.number });
   }
 
   for (const e of input.conversations) {
@@ -682,7 +695,7 @@ export function worklistHandlers(kit: ServerKit): Record<string, KitHandler> {
       const ymd = (day: number) => new Date(day * DAY_MS).toISOString().slice(0, 10);
       const monthFilter = monthsBetween(firstDay, lastDay).map((m) => `statement.ilike.*${m}*`).join(",");
 
-      const [clientRes, ticketRes, ticketActivityRes, conversationRes, conversationActivityRes, messageRes, noteRes, watchRes, senderRes, asked, checkedRes, dated] = await Promise.all([
+      const [clientRes, ticketRes, ticketActivityRes, conversationRes, conversationActivityRes, messageRes, noteRes, watchRes, senderRes, asked, checkedRes, dated, writtenRes] = await Promise.all([
         db().from("projects").select("id,agent_id,client_name,created_at,archived_at").in("agent_id", ids).order("created_at", { ascending: false }).limit(ROWS),
         db().from("tasks").select("id,number,project_id,agent_id,title,status,eta,created_at,assigned_at,note:facts(section,tag,verdict,follow_up_date)").in("agent_id", ids).in("status", OPEN_TICKET).order("created_at", { ascending: true }).limit(ROWS),
         db().from("tasks").select("project_id,created_at,assigned_at,delivered_at").in("agent_id", ids).or(`created_at.gte.${since},assigned_at.gte.${since},delivered_at.gte.${since}`).order("created_at", { ascending: false }).limit(ROWS),
@@ -709,18 +722,24 @@ export function worklistHandlers(kit: ServerKit): Record<string, KitHandler> {
         // Every check-in is on record, newest first. One is all that counts, and a day's worth reaches every user.
         db().from("audit_log").select("object_id,at").eq("action", "checkin.sent").in("object_id", ids).order("at", { ascending: false }).limit(ROWS),
         datedWork(ids),
+        // Tickets their User has written on, also delivered ones. Which messages are new is worked out below.
+        db().from("task_messages").select("task_id,tasks!inner(id,number,project_id,agent_id,title,status,eta,created_at,assigned_at)").in("tasks.agent_id", ids).in("tasks.status", [...OPEN_TICKET, "delivered"]).eq("sender_role", "agent").not("sender_id", "is", null).order("created_at", { ascending: false }).limit(ROWS),
       ]);
 
       const clients = rows<ClientIn>(clientRes);
       const ticketRows = rows<Omit<TicketIn, "promised" | "is_request"> & { note: TicketNote | TicketNote[] | null }>(ticketRes);
-      const set = await daysSet(ticketRows.map((t) => t.id), (error) => {
-        logDetail("worklist days", error);
+      const failed = (error: unknown) => {
+        logDetail("worklist tickets", error);
         return new kit.RpcError("The list did not load. Try again.", 500);
-      });
+      };
+      type Written = Omit<TicketIn, "promised">;
+      const written = new Map(rows<{ task_id: string; tasks: Written | Written[] }>(writtenRes).map((m) => [m.task_id, Array.isArray(m.tasks) ? m.tasks[0] : m.tasks]));
+      const [set, unread] = await Promise.all([daysSet(ticketRows.map((t) => t.id), failed), newMessagesOn([...written.keys()], p.id, failed)]);
       const tickets = ticketRows.map(({ note, ...t }): TicketIn => {
         const { day, request } = ticketDay(Array.isArray(note) ? note[0] : note, set.get(t.id));
-        return { ...t, promised: day, is_request: request };
+        return { ...t, promised: day, is_request: request, new_message: asNew(unread.get(t.id)) };
       });
+      const delivered = [...written.values()].filter((t) => t.status === "delivered" && unread.has(t.id)).map((t): TicketIn => ({ ...t, promised: null, new_message: asNew(unread.get(t.id)) }));
       const doubts = await doubtsOn(tickets.map((t) => t.id));
       for (const t of tickets) t.maybe_dropped = doubts.get(t.id) ?? null;
       const zone = new Map(users.map((u) => [u.id, u.timezone]));
@@ -767,7 +786,7 @@ export function worklistHandlers(kit: ServerKit): Record<string, KitHandler> {
       const checked = rows<{ object_id: string; at: string }>(checkedRes);
       const checkins = users.map((u) => ({ user_id: u.id, count: checkinItems(asked, u.id, now, u.timezone).length, last_at: checked.find((c) => c.object_id === u.id)?.at ?? null }));
 
-      return buildWorklist({ users, clients, tickets, conversations, notes, watched: rows<{ project_id: string }>(watchRes).map((w) => w.project_id), lastActivity, activityComplete, senders, checkins }, now);
+      return buildWorklist({ users, clients, tickets: [...tickets, ...delivered], conversations, notes, watched: rows<{ project_id: string }>(watchRes).map((w) => w.project_id), lastActivity, activityComplete, senders, checkins }, now);
     },
   };
 }
