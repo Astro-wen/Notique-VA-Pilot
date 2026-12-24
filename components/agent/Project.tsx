@@ -385,7 +385,7 @@ export function AgentProject({ projectId, preview, onBack, openRequest, suggesti
   }, [pendingCount, preview, projectId, reload]);
 
   // Requests that a later conversation may have made unnecessary. Only the user can say.
-  const doubts = useAnswered<Doubt>((data?.tasks ?? []).filter((t) => t.maybe_dropped).map(({ id, title }) => ({ id, title })));
+  const doubts = useAnswered<Doubt>((data?.tasks ?? []).filter((t) => t.maybe_dropped).map(({ id, title, maybe_dropped }) => ({ id, title, after: maybe_dropped })));
 
   if (error && !data) return <ErrorNote message={error} onRetry={() => reload()} />;
   if (loading && !data) return <Spinner />;

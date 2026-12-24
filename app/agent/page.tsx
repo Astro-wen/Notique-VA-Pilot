@@ -161,7 +161,7 @@ function AgentApp() {
   const place = (id: string) => (sent.includes(id) ? sent.indexOf(id) : sent.length);
   const requests = (data ?? []).flatMap((p) => (p.with_assistant ?? []).map((t) => ({ ...t, project_id: p.id, client: p.client_name }))).sort((a, b) => place(a.id) - place(b.id) || dueOrder(a, tz).localeCompare(dueOrder(b, tz)));
   // One that may be off is a question to her, so it is asked above and joins the others once she keeps it.
-  const doubts = useAnswered<Doubt>(requests.filter((t) => t.maybe_dropped).map(({ id, title, client, project_id }) => ({ id, title, client, project_id })));
+  const doubts = useAnswered<Doubt>(requests.filter((t) => t.maybe_dropped).map(({ id, title, maybe_dropped, client, project_id }) => ({ id, title, after: maybe_dropped, client, project_id })));
   const asked = new Set(doubts.open.map((d) => d.id));
   const withVa = requests.filter((t) => !asked.has(t.id));
   const withShown = allWith || withVa.length <= WITH_SHOWN + 1 ? withVa : withVa.slice(0, WITH_SHOWN);
@@ -195,11 +195,12 @@ function AgentApp() {
             {data ? (
               <>
                 <ZoneCard />
-                {/* The one thing the user comes to do has one place: right under the title, on the first day and on a busy one. */}
-                <h1 className="text-xl font-semibold">{data.length === 0 ? (va ? `Tell ${va} about a client` : "Start with your first client") : waiting.length || doubts.open.length ? "Waiting on you" : "Nothing is waiting on you"}</h1>
-                <Button data-tour="add-conversation" variant="primary" size="lg" className="mt-3 w-full sm:w-auto" icon={<Plus className="h-4 w-4" />} onClick={() => setAdd(true)}>
+                {/* The one thing the user comes to do is at the top. Below it the heading is followed by what waits. */}
+                {data.length === 0 ? <h1 className="mb-3 text-xl font-semibold">{va ? `Tell ${va} about a client` : "Start with your first client"}</h1> : null}
+                <Button data-tour="add-conversation" variant="primary" size="lg" className="w-full sm:w-auto" icon={<Plus className="h-4 w-4" />} onClick={() => setAdd(true)}>
                   Add conversation
                 </Button>
+                {data.length ? <h1 className="mt-5 text-xl font-semibold">{waiting.length || doubts.open.length ? "Waiting on you" : "Nothing is waiting on you"}</h1> : null}
               </>
             ) : null}
             {data && data.length ? (
