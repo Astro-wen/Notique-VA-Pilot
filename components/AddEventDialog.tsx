@@ -2,7 +2,7 @@
 import { useEffect, useId, useRef, useState } from "react";
 import { AlertCircle, Check, ChevronRight, FileAudio, FileText, MessageSquareText, NotebookPen, Paperclip, Upload, X } from "lucide-react";
 import { ApiError, MAX_UPLOAD_MB, rpc, supabase, uploadProblem } from "@/lib/client/api";
-import { fileSize, toLocalInput } from "@/lib/client/format";
+import { dateTime, fileSize, toLocalInput } from "@/lib/client/format";
 import { SUPABASE_PUBLISHABLE_KEY, SUPABASE_URL } from "@/lib/config";
 import type { EventRow, EventSource, Project } from "@/lib/types";
 import { Button, ErrorNote, Field, IconButton, Input, Modal, Select, Textarea, cx } from "./ui";
@@ -10,13 +10,13 @@ import { useSession } from "./Session";
 
 export type AddKind = "audio" | "transcript" | "texts" | "note" | "files";
 
-/** `label` and `hint` are what staff read. `name` and `plain` are what the user reads. */
-const KINDS: { key: AddKind; label: string; hint: string; name: string; plain: string; icon: React.ReactNode }[] = [
-  { key: "audio", label: "Recording", hint: "Audio or video of a meeting, call, or voice memo", name: "Recording", plain: "A meeting, a call or a voice memo", icon: <FileAudio className="h-4 w-4" /> },
-  { key: "transcript", label: "Transcript", hint: "A .vtt, .txt, or .docx file, or pasted text", name: "Transcript", plain: "A conversation that is already written out", icon: <FileText className="h-4 w-4" /> },
-  { key: "texts", label: "Text messages", hint: "Screenshots or a pasted thread", name: "Text messages", plain: "Screenshots, or the messages pasted in", icon: <MessageSquareText className="h-4 w-4" /> },
-  { key: "note", label: "Written note", hint: "A debrief or CRM note typed after the fact", name: "Note", plain: "What was said, in your own words", icon: <NotebookPen className="h-4 w-4" /> },
-  { key: "files", label: "Reference files", hint: "Showing schedules, listing sheets, flyers, anything kept for reference. Stored on the project as is. Not turned into facts.", name: "Document or photo", plain: "A listing sheet, a schedule, a flyer", icon: <Paperclip className="h-4 w-4" /> },
+/** `label` is what staff read. `name` and `plain` are what the user reads. */
+const KINDS: { key: AddKind; label: string; name: string; plain: string; icon: React.ReactNode }[] = [
+  { key: "audio", label: "Recording", name: "Recording", plain: "A meeting, a call or a voice memo", icon: <FileAudio className="h-4 w-4" /> },
+  { key: "transcript", label: "Transcript", name: "Email or transcript", plain: "Pasted in, or as a file", icon: <FileText className="h-4 w-4" /> },
+  { key: "texts", label: "Text messages", name: "Text messages", plain: "Screenshots, or the messages pasted in", icon: <MessageSquareText className="h-4 w-4" /> },
+  { key: "note", label: "Written note", name: "Note", plain: "What was said, in your own words", icon: <NotebookPen className="h-4 w-4" /> },
+  { key: "files", label: "Reference files", name: "Document or photo", plain: "A listing sheet, a schedule, a flyer", icon: <Paperclip className="h-4 w-4" /> },
 ];
 /** The user's list starts with what they add most. */
 const USER_ORDER: AddKind[] = ["audio", "texts", "note", "transcript", "files"];
@@ -174,6 +174,23 @@ const startOfToday = () => {
 };
 const DAY = 24 * 3600 * 1000;
 
+/** When the assistant will have checked it, as it reads inside a sentence: "9:00 AM tomorrow", "9:00 AM on Monday". */
+function dueText(iso: string | null | undefined, tz?: string | null): string {
+  if (!iso) return "9:00 AM the next business day";
+  try {
+    const at = new Date(iso);
+    const zone = tz || undefined;
+    const dayOf = (d: Date) => new Intl.DateTimeFormat("en-CA", { timeZone: zone }).format(d);
+    const time = new Intl.DateTimeFormat("en-US", { timeZone: zone, hour: "numeric", minute: "2-digit" }).format(at);
+    if (dayOf(at) === dayOf(new Date())) return `${time} today`;
+    if (dayOf(at) === dayOf(new Date(Date.now() + DAY))) return `${time} tomorrow`;
+    // The check is due the next business day, so the weekday alone says which day.
+    return at.getTime() - Date.now() < 6 * DAY ? `${time} on ${new Intl.DateTimeFormat("en-US", { timeZone: zone, weekday: "long" }).format(at)}` : dateTime(iso, tz);
+  } catch {
+    return dateTime(iso, tz);
+  }
+}
+
 /** A file name as a title: without the ending, with spaces. Empty when the phone made the name up. */
 function spokenName(file: File | undefined): string {
   const name = (file?.name ?? "").replace(/\.[^.]+$/, "").replace(/[_-]+/g, " ").replace(/\s+/g, " ").trim();
@@ -234,7 +251,7 @@ export function AddEventDialog({ open, onClose, projects, agentId, defaultProjec
   const [problem, setProblem] = useState<Problem | null>(null);
   const [outcome, setOutcome] = useState<Outcome | null>(null);
   const fileRef = useRef<HTMLInputElement>(null);
-  const problemRef = useRef<HTMLDivElement>(null);
+  const formRef = useRef<HTMLDivElement>(null);
   const stopRef = useRef<AbortController | null>(null);
   // What already reached storage, so another try never sends it twice.
   const sent = useRef<{ pid: string; up: Map<File, Uploaded>; filed: Set<File> }>({ pid: "", up: new Map(), filed: new Set() });
@@ -243,7 +260,7 @@ export function AddEventDialog({ open, onClose, projects, agentId, defaultProjec
 
   // Bring a new problem into view once, so on a phone the button never looks like it did nothing.
   useEffect(() => {
-    if (problem) problemRef.current?.scrollIntoView({ block: "nearest", behavior: "smooth" });
+    if (problem) formRef.current?.querySelector(`[data-where="${problem.where}"]`)?.scrollIntoView({ block: "nearest", behavior: "smooth" });
   }, [problem]);
 
   function reset(keepClient: boolean) {
@@ -347,7 +364,7 @@ export function AddEventDialog({ open, onClose, projects, agentId, defaultProjec
     const all = Array.from(list);
     if (fileRef.current) fileRef.current.value = "";
     // Say right away when a file cannot go through, instead of after a long upload.
-    const bad = all.map(uploadProblem).find(Boolean);
+    const bad = all.map(fileTrouble).find(Boolean);
     const good = all.filter((f) => !uploadProblem(f));
     setProblem(bad ? { where: "file", message: bad } : null);
     if (good.length === 0) return;
@@ -379,30 +396,60 @@ export function AddEventDialog({ open, onClose, projects, agentId, defaultProjec
 
   const clientName = () => (projectId === "new" ? newClient.trim() : (projects.find((p) => p.id === projectId)?.client_name ?? made?.client_name ?? "your client"));
 
+  /** The user reads plain words about a file that cannot go, never formats or limits to work out. */
+  function fileTrouble(file: File): string | null {
+    const said = uploadProblem(file);
+    if (!said || !user) return said;
+    if (file.size === 0) return `"${file.name}" is empty. Choose another one.`;
+    return `"${file.name}" is too large to send here: ${Math.round(file.size / 1024 / 1024)} MB, and the most is ${MAX_UPLOAD_MB} MB. Ask ${assistant} for another way to get it in.`;
+  }
+
+  /** What is missing, in the order of the screen, so the first thing to fix is the first thing said. */
+  function missing(): { problem: Problem | null; at: Date | null } {
+    if (!kind) return { problem: null, at: null };
+    const say = (where: Problem["where"], message: string): Problem => ({ where, message });
+    const who = !projectId
+      ? say("client", user ? "Choose a client." : "Choose which client this is about.")
+      : projectId === "new" && !newClient.trim()
+        ? say("name", user ? "Enter the client's name." : "Enter the client name for the new project.")
+        : null;
+    const empty = files.find((f) => f.size === 0);
+    const enough = text.trim().length >= 20 || (/[\u3040-\u30ff\u3400-\u9fff\uac00-\ud7af]/.test(text) && text.trim().length >= 6);
+    const what = empty
+      ? say("file", `"${empty.name}" is empty. Remove it and try again.`)
+      : kind === "files"
+        ? files.length === 0
+          ? say("file", "Choose at least one photo or file.")
+          : null
+        : kind === "audio"
+          ? files.length === 0
+            ? say("file", user ? "Choose the recording." : "Choose a recording to upload.")
+            : null
+          : files.length || enough
+            ? null
+            : text.trim()
+              ? say("text", user ? "Add a little more: a few sentences about what was said." : "This is too short to verify. Write a few sentences about what was said (at least 20 characters).")
+              : kind === "note"
+                ? say("text", "Write the note first.")
+                : say("file", kind === "texts" ? (user ? "Add screenshots or paste the messages." : "Add screenshots or paste the thread.") : user ? "Choose the file or paste the text." : "Add a file or paste the text.");
+    if (kind === "files") return { problem: user ? (what ?? who) : (who ?? what), at: null };
+    const named = !user && !title.trim() ? say("title", "Give this a short title, for example Second showing recap.") : null;
+    const at = occurred();
+    const time = !at
+      ? say("when", user ? "Enter the day and time." : "Enter when the conversation happened.")
+      : at.getTime() > Date.now() + 5 * 60000
+        ? say("when", user ? "That time has not happened yet." : "The conversation time cannot be in the future.")
+        : null;
+    return { problem: user ? (what ?? who ?? time) : (who ?? named ?? time ?? what), at };
+  }
+
   async function submit() {
     if (!kind || busy || phase !== "form") return;
-    setProblem(null);
     const fail = (where: Problem["where"], message: string) => setProblem({ where, message });
-    if (!projectId) return fail("client", user ? "Choose a client." : "Choose which client this is about.");
-    if (projectId === "new" && !newClient.trim()) return fail("name", user ? "Enter the client's name." : "Enter the client name for the new project.");
-    const empty = files.find((f) => f.size === 0);
-    if (empty) return fail("file", `"${empty.name}" is empty. Remove it and try again.`);
-    let at: Date | null = null;
-    if (kind === "files") {
-      if (files.length === 0) return fail("file", "Choose at least one photo or file.");
-    } else {
-      if (kind === "audio" && files.length === 0) return fail("file", user ? "Choose the recording." : "Choose a recording to upload.");
-      const enough = text.trim().length >= 20 || (/[\u3040-\u30ff\u3400-\u9fff\uac00-\ud7af]/.test(text) && text.trim().length >= 6);
-      if (kind !== "audio" && files.length === 0 && !enough) {
-        if (text.trim()) return fail("text", user ? "Add a little more: a few sentences about what was said." : "This is too short to verify. Write a few sentences about what was said (at least 20 characters).");
-        if (kind === "note") return fail("text", "Write the note first.");
-        return fail("file", kind === "texts" ? (user ? "Add screenshots or paste the messages." : "Add screenshots or paste the thread.") : user ? "Choose the file or paste the text." : "Add a file or paste the text.");
-      }
-      if (!user && !title.trim()) return fail("title", "Give this a short title, for example Second showing recap.");
-      at = occurred();
-      if (!at) return fail("when", user ? "Enter the day and time." : "Enter when the conversation happened.");
-      if (at.getTime() > Date.now() + 5 * 60000) return fail("when", user ? "That time has not happened yet." : "The conversation time cannot be in the future.");
-    }
+    const check = missing();
+    setProblem(check.problem);
+    if (check.problem) return;
+    const at = check.at;
 
     const stop = new AbortController();
     stopRef.current = stop;
@@ -413,10 +460,23 @@ export function AddEventDialog({ open, onClose, projects, agentId, defaultProjec
       setProgress({ sent: 0, total, at: 1, of: files.length, waiting: false, finishing: false });
       setPhase("sending");
     }
+    // With a file on its way, a call that never reached us waits for the connection and goes again, like the upload itself.
+    const steady = async <T,>(call: () => Promise<T>): Promise<T> => {
+      for (let tries = 0; ; tries += 1) {
+        try {
+          return await call();
+        } catch (err) {
+          if (!files.length || (err as ApiError).status !== 0 || tries >= 3 || stop.signal.aborted) throw err;
+          setProgress((p) => (p ? { ...p, waiting: true } : p));
+          await whenBack(stop.signal, 1500 * (tries + 1));
+          setProgress((p) => (p ? { ...p, waiting: false } : p));
+        }
+      }
+    };
     try {
       let pid = projectId;
       if (pid === "new") {
-        const project = await rpc<Project>("createProject", { agent_id: agentId, client_name: newClient.trim() });
+        const project = await steady(() => rpc<Project>("createProject", { agent_id: agentId, client_name: newClient.trim() }));
         onProjectCreated?.(project);
         pid = project.id;
         setMade(project);
@@ -446,7 +506,7 @@ export function AddEventDialog({ open, onClose, projects, agentId, defaultProjec
         show(file.size);
         uploaded.push(up);
         if (kind === "files" && !sent.current.filed.has(file)) {
-          await rpc("addFile", { project_id: pid, kind: "project", name: up.name, path: up.path, size: up.size, mime: up.mime, note: title.trim() || undefined });
+          await steady(() => rpc("addFile", { project_id: pid, kind: "project", name: up.name, path: up.path, size: up.size, mime: up.mime, note: title.trim() || undefined }));
           sent.current.filed.add(file);
         }
       }
@@ -471,7 +531,7 @@ export function AddEventDialog({ open, onClose, projects, agentId, defaultProjec
         }
         // From here it cannot be stopped half way.
         setProgress((p) => (p ? { ...p, sent: p.total, finishing: true } : p));
-        event = await rpc<EventRow>("createEvent", args);
+        event = await steady(() => rpc<EventRow>("createEvent", args));
       }
       writeDraft(null);
       hasDraft.current = false;
@@ -489,7 +549,10 @@ export function AddEventDialog({ open, onClose, projects, agentId, defaultProjec
       if (sent.current.filed.size) setFiles((list) => list.filter((f) => !sent.current.filed.has(f)));
       setPhase("form");
       // Stopped by hand: back to the form with everything in place, and nothing to explain.
-      if (!stop.signal.aborted) fail("send", err instanceof Dropped ? "It did not go through. Check your connection and try again." : (err as Error).message);
+      if (!stop.signal.aborted) {
+        const big = user && (err as ApiError).status === 413 ? files.find((f) => !sent.current.up.has(f)) : undefined;
+        fail("send", big ? `"${big.name}" is too large to send here. Ask ${assistant} for another way to get it in.` : err instanceof Dropped ? "It did not go through. Check your connection and try again." : (err as Error).message);
+      }
     } finally {
       setBusy(false);
       setProgress(null);
@@ -501,12 +564,19 @@ export function AddEventDialog({ open, onClose, projects, agentId, defaultProjec
     if (result?.event) onCreated(result.event);
     else if (result?.files) onFilesAdded?.(result.files.pid, result.files.count);
   }
-  /** Leaving on purpose: what is typed here is not kept. Anything sent earlier in this sitting still counts. */
+  /** Leaving with Cancel: what is typed here is not kept. Anything sent earlier in this sitting still counts. */
   function leave() {
     if (hasDraft.current) writeDraft(null);
     hasDraft.current = false;
     tell(outcome);
     onClose();
+  }
+  /** Closed with the X, Escape or a tap outside, which can be a slip: a note of some length waits on the device for next time. */
+  function dismiss() {
+    if (text.trim().length >= 20) {
+      tell(outcome);
+      onClose();
+    } else leave();
   }
   /** Leaving after it went through: the page behind learns about it now. */
   function finish() {
@@ -527,75 +597,75 @@ export function AddEventDialog({ open, onClose, projects, agentId, defaultProjec
 
   const clientFields = (
     <>
-      <Field label="Client" error={fieldError("client")}>
-        <Select value={projectId} onChange={(e) => setProjectId(e.target.value)}>
-          <option value="" disabled>
-            Choose a client
-          </option>
-          {projects.map((p) => (
-            <option key={p.id} value={p.id}>
-              {p.client_name}
+      <div data-where="client">
+        <Field label="Client" error={fieldError("client")}>
+          <Select value={projectId} onChange={(e) => setProjectId(e.target.value)}>
+            <option value="" disabled>
+              Choose a client
             </option>
-          ))}
-          {made && !projects.some((p) => p.id === made.id) ? <option value={made.id}>{made.client_name}</option> : null}
-          <option value="new">New client</option>
-        </Select>
-      </Field>
-      {projectId === "new" ? (
-        <Field label="Client name" error={fieldError("name")}>
-          <Input value={newClient} onChange={(e) => setNewClient(e.target.value)} placeholder="Michael and Jenny Chen" maxLength={120} />
+            {projects.map((p) => (
+              <option key={p.id} value={p.id}>
+                {p.client_name}
+              </option>
+            ))}
+            {made && !projects.some((p) => p.id === made.id) ? <option value={made.id}>{made.client_name}</option> : null}
+            <option value="new">New client</option>
+          </Select>
         </Field>
+      </div>
+      {projectId === "new" ? (
+        <div data-where="name">
+          <Field label="Client name" error={fieldError("name")}>
+            <Input value={newClient} onChange={(e) => setNewClient(e.target.value)} placeholder="Michael and Jenny Chen" maxLength={120} />
+          </Field>
+        </div>
       ) : null}
     </>
   );
 
   const many = kind ? MOST[kind] > 1 : false;
+  const browse = () => fileRef.current?.click();
+  const drop = {
+    onDragOver: (e: React.DragEvent) => e.preventDefault(),
+    onDrop: (e: React.DragEvent) => {
+      e.preventDefault();
+      pick(e.dataTransfer.files);
+    },
+  };
   const picker =
     kind && kind !== "note" ? (
-      <div>
+      <div data-where="file">
         <input ref={fileRef} type="file" hidden accept={ACCEPT[kind]} multiple={many} onChange={(e) => pick(e.target.files)} />
         {user && files.length ? (
-          <ul className="mb-2 space-y-2">
+          <ul className="space-y-2" {...drop}>
             {files.map((f) => (
-              <li key={`${f.name}:${f.size}:${f.lastModified}`} className="flex items-center gap-3 rounded-lg border border-line bg-white py-1.5 pl-3 pr-1.5">
+              <li key={`${f.name}:${f.size}:${f.lastModified}`} className="flex items-center gap-3 rounded-lg border border-line bg-white py-2 pl-3 pr-2">
                 <div className="min-w-0 flex-1">
                   <div className="line-clamp-2 text-sm font-medium text-ink [overflow-wrap:anywhere]">{f.name}</div>
                   <div className="text-xs tabular-nums text-ink-3">{fileSize(f.size)}</div>
                 </div>
-                <IconButton label={`Remove ${f.name}`} onClick={() => setFiles((list) => list.filter((x) => x !== f))}>
-                  <X className="h-4 w-4" />
-                </IconButton>
+                {many ? (
+                  <IconButton label={`Remove ${f.name}`} onClick={() => setFiles((list) => list.filter((x) => x !== f))}>
+                    <X className="h-4 w-4" />
+                  </IconButton>
+                ) : (
+                  <Button size="sm" onClick={browse}>
+                    Change
+                  </Button>
+                )}
               </li>
             ))}
           </ul>
         ) : null}
         {user ? (
-          files.length >= MOST[kind] && many ? null : (
-            <button
-              type="button"
-              onClick={() => fileRef.current?.click()}
-              onDragOver={(e) => e.preventDefault()}
-              onDrop={(e) => {
-                e.preventDefault();
-                pick(e.dataTransfer.files);
-              }}
-              className={cx("btn btn-press flex w-full items-center justify-center gap-2 rounded-lg border border-dashed border-line-strong px-4 text-sm font-medium text-ink hover:bg-[#eceef1]", files.length ? "h-11" : "h-20 bg-page")}
-            >
+          files.length && (!many || files.length >= MOST[kind]) ? null : (
+            <button type="button" onClick={browse} {...drop} className={cx("btn btn-press flex w-full items-center justify-center gap-2 rounded-lg border border-dashed border-line-strong px-4 text-sm font-medium text-ink hover:bg-[#eceef1]", files.length ? "mt-2 h-11" : "h-20 bg-page")}>
               <Upload className="h-4 w-4 text-ink-3" />
-              {files.length ? (many ? "Add more" : "Choose a different one") : kind === "audio" ? "Choose the recording" : kind === "texts" ? "Choose screenshots" : kind === "files" ? "Choose photos or files" : "Choose the file"}
+              {files.length ? "Add more" : kind === "audio" ? "Choose the recording" : kind === "texts" ? "Choose screenshots" : kind === "files" ? "Choose photos or files" : "Choose the file"}
             </button>
           )
         ) : (
-          <button
-            type="button"
-            onClick={() => fileRef.current?.click()}
-            onDragOver={(e) => e.preventDefault()}
-            onDrop={(e) => {
-              e.preventDefault();
-              pick(e.dataTransfer.files);
-            }}
-            className="flex w-full flex-col items-center gap-1 rounded-lg border border-dashed border-line-strong bg-page px-4 py-6 text-[13px] text-ink-2 hover:bg-[#eceef1]"
-          >
+          <button type="button" onClick={browse} {...drop} className="flex w-full flex-col items-center gap-1 rounded-lg border border-dashed border-line-strong bg-page px-4 py-6 text-[13px] text-ink-2 hover:bg-[#eceef1]">
             <Upload className="h-5 w-5 text-ink-3" />
             {files.length ? (
               <span className="font-medium text-ink [overflow-wrap:anywhere]">{files.map((f) => f.name).join(", ")}</span>
@@ -604,19 +674,17 @@ export function AddEventDialog({ open, onClose, projects, agentId, defaultProjec
                 <span className="font-medium text-ink">Choose {kind === "texts" ? "screenshots" : kind === "files" ? "photos or files" : "a file"}</span> or drop here
               </span>
             )}
-            <span className="text-xs text-ink-3">{kind === "audio" ? `M4A, MP3, WAV or MP4, up to ${MAX_UPLOAD_MB} MB` : kind === "transcript" ? "VTT, TXT, or DOCX" : kind === "files" ? "Up to 10 at a time. Your assistant sees them on the project" : "Up to 8 images of a text thread"}</span>
+            <span className="text-xs tabular-nums text-ink-3">{kind === "audio" ? `M4A, MP3, WAV or MP4, up to ${MAX_UPLOAD_MB} MB` : kind === "transcript" ? "VTT, TXT, or DOCX" : kind === "files" ? "Up to 10 at a time. Kept as they are. No notes are made from them." : "Up to 8 images of a text thread"}</span>
           </button>
         )}
         {note("file")}
-        {kind === "audio" && user ? (
+        {kind === "audio" && user && !files.length ? (
           <div className="mt-1">
             <Button size="sm" variant="link" aria-expanded={help} onClick={() => setHelp((v) => !v)}>
               Recorded with Voice Memos on your iPhone?
             </Button>
             {help ? <p className="mt-1 text-[13px] text-ink-2">Open the recording in Voice Memos, tap Share, then Save to Files. Come back here and choose it.</p> : null}
           </div>
-        ) : kind === "audio" ? (
-          <p className="mt-1.5 text-xs text-ink-3">From iPhone Voice Memos: tap Share on the memo, choose Save to Files, then pick it here.</p>
         ) : null}
       </div>
     ) : null;
@@ -625,23 +693,59 @@ export function AddEventDialog({ open, onClose, projects, agentId, defaultProjec
     kind === "audio" ? (
       <label className="flex min-h-9 items-center gap-2.5 text-sm text-ink-2 pointer-coarse:min-h-11">
         <input type="checkbox" className="h-4 w-4 shrink-0 accent-[#0d0d0d] pointer-coarse:h-5 pointer-coarse:w-5" checked={memo} onChange={(e) => setMemo(e.target.checked)} />
-        {user ? "Just me talking after the meeting" : "This is the user talking alone after the meeting (voice memo)"}
+        {user ? "Just me talking after the meeting" : "The user talking alone after the meeting"}
       </label>
     ) : null;
 
+  const wordsBox = (label?: string) => (
+    <Textarea
+      aria-label={label}
+      rows={user && kind !== "note" ? 4 : 6}
+      value={text}
+      onChange={(e) => {
+        setText(e.target.value);
+        setRestored(false);
+      }}
+      placeholder={kind === "texts" ? "Michael: Can we see the Maple St house again Saturday?" : kind === "note" ? "What was said, what was decided, and what happens next" : "Paste the full text here"}
+    />
+  );
   const words =
     kind && kind !== "audio" && kind !== "files" && files.length === 0 ? (
-      <Field label={kind === "note" ? "Note" : kind === "texts" && user ? "Or paste the messages" : "Or paste the text"} error={fieldError("text")}>
-        <Textarea
-          rows={user && kind !== "note" ? 4 : 6}
-          value={text}
-          onChange={(e) => {
-            setText(e.target.value);
-            setRestored(false);
-          }}
-          placeholder={kind === "texts" ? "Michael: Can we see the Maple St house again Saturday?" : kind === "note" ? "What was said, what was decided, and what happens next" : "Paste the full text here"}
-        />
-      </Field>
+      <div data-where="text">
+        {user && kind === "note" ? (
+          // The heading already says Note.
+          <>
+            {wordsBox("Note")}
+            {note("text")}
+          </>
+        ) : (
+          <Field label={kind === "note" ? "Note" : kind === "texts" && user ? "Or paste the messages" : "Or paste the text"} error={fieldError("text")}>
+            {wordsBox()}
+          </Field>
+        )}
+      </div>
+    ) : null;
+
+  const kept = restored ? (
+    <p className="flex flex-wrap items-baseline gap-x-3 text-[13px] text-ink-2">
+      What you wrote earlier is still here.
+      <Button
+        size="sm"
+        variant="link"
+        onClick={() => {
+          setText("");
+          setRestored(false);
+        }}
+      >
+        Clear it
+      </Button>
+    </p>
+  ) : null;
+  const sendTrouble =
+    problem?.where === "send" ? (
+      <div data-where="send">
+        <ErrorNote message={problem.message} />
+      </div>
     ) : null;
 
   const body =
@@ -649,12 +753,12 @@ export function AddEventDialog({ open, onClose, projects, agentId, defaultProjec
       <div className="py-6 text-center" role="status">
         <div className={cx("mx-auto flex h-12 w-12 items-center justify-center rounded-full", failedRead ? "bg-warn-soft text-warn" : "bg-ok-soft text-ok")}>{failedRead ? <AlertCircle className="h-6 w-6" aria-hidden /> : <Check className="h-6 w-6" aria-hidden />}</div>
         <h3 className="mt-4 text-[19px] font-semibold">{failedRead ? "We could not read it" : `${Assistant} has it`}</h3>
-        <p className="mx-auto mt-1.5 max-w-xs text-sm text-ink-2">
+        <p className="mx-auto mt-1.5 max-w-xs text-sm tabular-nums text-ink-2 [overflow-wrap:anywhere]">
           {failedRead
             ? `${Assistant} sees it and will try again. If it was the wrong file, add the right one.`
             : outcome.files
               ? `${outcome.files.count === 1 ? "It is" : "They are"} in the files for ${outcome.client}.`
-              : `The notes show under ${outcome.client} in a few minutes. ${Assistant} checks them by 9:00 AM the next business day.`}
+              : `The notes show under ${outcome.client} in a few minutes. ${Assistant} checks them by ${dueText(outcome.event?.due_at, me?.profile.timezone)}.`}
         </p>
       </div>
     ) : phase === "sending" && progress ? (
@@ -664,7 +768,7 @@ export function AddEventDialog({ open, onClose, projects, agentId, defaultProjec
           <div className="h-full rounded-full bg-ink transition-[width] duration-300 ease-out" style={{ width: `${pct}%` }} />
         </div>
         <p className="mt-3 text-sm tabular-nums text-ink-2">{progress.waiting ? "The connection dropped. Trying again." : progress.finishing ? "Almost done" : `${pct}%${progress.of > 1 ? `, ${progress.at} of ${progress.of}` : ""}`}</p>
-        {progress.finishing ? null : <p className="mt-1 text-[13px] text-ink-3">Keep this screen open until it finishes.</p>}
+        {progress.finishing && !progress.waiting ? null : <p className="mt-1 text-[13px] text-ink-3">Keep this screen open until it finishes.</p>}
       </div>
     ) : user && !kind ? (
       <ul className="-mx-2 -my-1">
@@ -685,8 +789,8 @@ export function AddEventDialog({ open, onClose, projects, agentId, defaultProjec
         })}
       </ul>
     ) : user && kind ? (
-      <div className="space-y-4">
-        {restored ? <p className="text-[13px] text-ink-2">What you wrote earlier is still here.</p> : null}
+      <div ref={formRef} className="space-y-4">
+        {kept}
         {kind === "note" ? words : picker}
         {memoBox}
         {kind === "note" ? null : words}
@@ -696,7 +800,7 @@ export function AddEventDialog({ open, onClose, projects, agentId, defaultProjec
             <Input value={title} onChange={(e) => setTitle(e.target.value)} maxLength={120} placeholder="Saturday showing schedule" />
           </Field>
         ) : (
-          <div>
+          <div data-where="when">
             <div id={whenId} className="mb-1 text-[13px] font-medium text-ink-2">
               When was it?
             </div>
@@ -711,39 +815,37 @@ export function AddEventDialog({ open, onClose, projects, agentId, defaultProjec
             {note("when")}
           </div>
         )}
-        {problem?.where === "send" ? (
-          <div ref={problemRef}>
-            <ErrorNote message={problem.message} />
-          </div>
-        ) : null}
+        {sendTrouble}
       </div>
     ) : current ? (
-      <div className="space-y-4">
-        <div className="grid grid-cols-2 gap-2 sm:grid-cols-5" role="radiogroup" aria-label="Source type">
+      <div ref={formRef} className="space-y-4">
+        <div className="flex flex-wrap gap-2" role="radiogroup" aria-label="Source type">
           {KINDS.map((k) => (
-            <button key={k.key} type="button" role="radio" aria-checked={kind === k.key} onClick={() => choose(k.key)} className={cx("flex h-11 items-center justify-center gap-1.5 rounded-lg border px-1 text-[13px] font-medium leading-tight", kind === k.key ? "border-accent bg-accent-soft text-[#2f55cc]" : "border-line text-ink-2 hover:bg-page")}>
-              {k.icon}
+            <button key={k.key} type="button" role="radio" aria-checked={kind === k.key} onClick={() => choose(k.key)} className={cx("btn h-9 rounded-md border px-3 text-[13px] font-medium", kind === k.key ? "border-accent bg-accent-soft text-[#2f55cc]" : "border-line text-ink-2 hover:bg-page")}>
               {k.label}
             </button>
           ))}
         </div>
-        <p className="text-[13px] text-ink-3">{current.hint}</p>
-        {restored ? <p className="text-[13px] text-ink-2">What you wrote earlier is still here.</p> : null}
+        {kept}
 
         <div className="grid gap-4 sm:grid-cols-2">
           {clientFields}
           {kind === "files" ? (
-            <Field label="Note" hint="Optional, for example Saturday showing schedule.">
-              <Input value={title} onChange={(e) => setTitle(e.target.value)} maxLength={120} />
+            <Field label="Note (optional)">
+              <Input value={title} onChange={(e) => setTitle(e.target.value)} maxLength={120} placeholder="Saturday showing schedule" />
             </Field>
           ) : (
             <>
-              <Field label="Title" error={fieldError("title")}>
-                <Input value={title} onChange={(e) => setTitle(e.target.value)} placeholder="Second showing recap" maxLength={120} />
-              </Field>
-              <Field label="When it happened" error={fieldError("when")}>
-                <Input type="datetime-local" value={when} max={toLocalInput(null)} onChange={(e) => setWhen(e.target.value)} />
-              </Field>
+              <div data-where="title">
+                <Field label="Title" error={fieldError("title")}>
+                  <Input value={title} onChange={(e) => setTitle(e.target.value)} placeholder="Second showing recap" maxLength={120} />
+                </Field>
+              </div>
+              <div data-where="when">
+                <Field label="When it happened" error={fieldError("when")}>
+                  <Input type="datetime-local" value={when} max={toLocalInput(null)} onChange={(e) => setWhen(e.target.value)} />
+                </Field>
+              </div>
             </>
           )}
         </div>
@@ -751,11 +853,7 @@ export function AddEventDialog({ open, onClose, projects, agentId, defaultProjec
         {picker}
         {memoBox}
         {words}
-        {problem?.where === "send" ? (
-          <div ref={problemRef}>
-            <ErrorNote message={problem.message} />
-          </div>
-        ) : null}
+        {sendTrouble}
       </div>
     ) : null;
 
@@ -775,7 +873,8 @@ export function AddEventDialog({ open, onClose, projects, agentId, defaultProjec
         </Button>
       </>
     ) : phase === "sending" ? (
-      <Button disabled={!!progress?.finishing} onClick={() => stopRef.current?.abort()}>
+      // The last step cannot be stopped half way, unless it is only waiting for the connection.
+      <Button disabled={!!progress?.finishing && !progress.waiting} onClick={() => stopRef.current?.abort()}>
         Cancel
       </Button>
     ) : user && !kind ? undefined : (
@@ -796,7 +895,7 @@ export function AddEventDialog({ open, onClose, projects, agentId, defaultProjec
     );
 
   return (
-    <Modal open={open} onClose={phase === "done" ? finish : busy ? () => {} : leave} title={user && kind && phase === "form" ? (current?.name ?? heading!) : (heading ?? "Add a conversation")} wide={!user} footer={footer}>
+    <Modal open={open} onClose={phase === "done" ? finish : busy ? () => {} : dismiss} title={user && kind && phase === "form" ? (current?.name ?? heading!) : (heading ?? "Add a conversation")} wide={!user} footer={footer}>
       {body}
     </Modal>
   );
