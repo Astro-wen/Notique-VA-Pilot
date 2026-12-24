@@ -1,6 +1,6 @@
 import test from "node:test";
 import assert from "node:assert/strict";
-import { afterSwitch, dayLine, isCarried, notesIn, openGaps, openListLabel, proofOf, quotesFor, relativeDay, summaryIsOlder, tickedRows, titleFrom, workName } from "@/components/va/words";
+import { afterSwitch, dayLine, isCarried, missedDay, notesIn, openGaps, openListLabel, proofOf, quotesFor, relativeDay, summaryIsOlder, tickedRows, titleFrom, workName } from "@/components/va/words";
 
 const PRUITT =
   "Linda called me last night after dinner. She has a new client, Joan Pruitt, who wants a condo in Edmonds, two bedrooms and no stairs, up to $520,000. Joan can go out on Saturday, January 2. Linda wants me to make a list of four condos and send it to her by Monday. She also asked me to find out if the Harbor Pointe building allows small dogs.";
@@ -185,4 +185,13 @@ test("I9: the finished work is named for what it is", () => {
     ["Ask the lender for the closing disclosure", "Ask the lender for the closing disclosure"],
   ];
   for (const [title, name] of names) assert.equal(workName(title), name);
+});
+
+test("I5: a ticket promised for today with an ETA of tomorrow goes by today", () => {
+  const net = { status: "in_progress" as const, promised: "2026-12-24", eta: "2026-12-26T00:00:00Z" };
+  assert.equal(missedDay(net, "America/Denver"), "2026-12-24");
+  // 5 PM today in Denver is after midnight in UTC, and in time.
+  assert.equal(missedDay({ ...net, eta: "2026-12-25T00:00:00Z" }, "America/Denver"), null);
+  assert.equal(missedDay({ ...net, status: "delivered" }, "America/Denver"), null);
+  assert.equal(missedDay({ ...net, eta: null }, "America/Denver"), null);
 });

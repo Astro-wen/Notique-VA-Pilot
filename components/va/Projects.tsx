@@ -225,6 +225,7 @@ export function TicketRow({ task, active, onClick, tz, userFirst, showProject, p
       <span className="mt-0.5 w-12 shrink-0 font-mono text-xs tabular-nums text-ink-3">{taskNo(task.number)}</span>
       <span className="min-w-0 flex-1">
         <span className={cx("text-sm font-medium", showProject ? "block sm:truncate" : "line-clamp-3")}>{task.title}</span>
+        {task.new_message ? <span className="block text-xs font-medium text-warn">New message from {userFirst}</span> : null}
         <span className="block truncate text-xs tabular-nums text-ink-3">
           {showProject ? task.project_name : null}
           {plain ? null : (

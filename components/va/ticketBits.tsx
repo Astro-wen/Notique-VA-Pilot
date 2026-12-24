@@ -4,7 +4,7 @@ import { Check, ClipboardCopy } from "lucide-react";
 import { dateTime, inSentence, remaining, spanWords, toLocalInput } from "@/lib/client/format";
 import type { Task } from "@/lib/types";
 import { Button, Input, composing, cx } from "../ui";
-import { dayLine } from "./words";
+import { dayLine, missedDay } from "./words";
 
 /** A label inside a card. A section of the page itself is a SectionTitle. */
 export const heading = "text-[13px] font-semibold text-ink";
@@ -99,7 +99,7 @@ export function promisedFor(task: Task, tz: string): { group: "overdue" | "today
 
 /** "Promised for today", on an open ticket whose ETA comes after the day the User gave. Null when it is in time. */
 export function afterPromise(task: Task, tz: string, eta = task.eta): string | null {
-  if (!eta || !task.promised || !["received", "in_progress", "waiting"].includes(task.status) || toLocalInput(eta, tz).slice(0, 10) <= task.promised) return null;
+  if (!missedDay(task, tz, eta)) return null;
   return `${byDay(task)} ${promisedFor(task, tz)?.day}`;
 }
 
@@ -126,6 +126,8 @@ export function openDue(task: Task, tz: string, userFirst: string): { group: Due
   }
   const when = dateTime(task.eta, tz);
   if (new Date(task.eta).getTime() < Date.now()) return { group: "overdue", text: remaining(task.eta, tz)?.text ?? "Overdue", tone: "bad" };
+  // The ETA is still ahead, so it is said plainly. The day it misses stands beside it in colour.
+  if (missedDay(task, tz)) return { group: promisedFor(task, tz)?.group ?? "later", text: `Due ${inSentence(when)}`, tone: "plain" };
   return when.startsWith("Today") ? { group: "today", text: `Due ${inSentence(when)}`, tone: "warn" } : { group: "later", text: `Due ${inSentence(when)}`, tone: "plain" };
 }
 
@@ -133,13 +135,16 @@ export function openDue(task: Task, tz: string, userFirst: string): { group: Due
 export const DUE_ORDER: DueGroup[] = ["overdue", "today", "new", "later", "waiting"];
 
 /** A promise runs to the end of its day, so it sorts after an ETA on the same day. Once missed it is late by the whole day, so it sorts before. */
-const dueAt = (task: Task, late: boolean) => (task.eta ? new Date(task.eta).getTime() : task.promised ? Date.parse(task.promised) + (late ? 8 : 36) * 3600 * 1000 : 0);
+const dueAt = (task: Task, tz: string, late: boolean) => {
+  const day = task.eta ? missedDay(task, tz) : task.promised;
+  return day ? Date.parse(day) + (late ? 8 : 36) * 3600 * 1000 : task.eta ? new Date(task.eta).getTime() : 0;
+};
 
 export function byDue(tz: string, userFirst: string) {
   return (a: Task, b: Task) => {
     const ga = DUE_ORDER.indexOf(ticketDue(a, tz, userFirst).group as DueGroup);
     const gb = DUE_ORDER.indexOf(ticketDue(b, tz, userFirst).group as DueGroup);
-    return ga - gb || dueAt(a, ga === 0) - dueAt(b, gb === 0) || a.number - b.number;
+    return ga - gb || dueAt(a, tz, ga === 0) - dueAt(b, tz, gb === 0) || a.number - b.number;
   };
 }
 

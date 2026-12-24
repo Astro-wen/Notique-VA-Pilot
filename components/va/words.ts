@@ -1,7 +1,8 @@
 /* What the VA's screens read out of a text: the sentence behind a note,
    the title for a ticket, and which lines of a first draft are still to fill in. Pure functions. */
 import { cutTitle } from "@/lib/server/work";
-import type { Fact } from "@/lib/types";
+import { toLocalInput } from "@/lib/client/format";
+import type { Fact, Task } from "@/lib/types";
 
 const COMMON = new Set("the and for are was has had his her him she its you our not but can who how why any all may did per about after also been before being both could does each from have here into just more need needs once only other over said some such than that their them then there these they this those want wants were what when where whether which while will with would your".split(" "));
 
@@ -262,6 +263,10 @@ export function dayLine(ymd: string, today: string): string {
   const far = Math.abs(Date.parse(ymd) - Date.parse(today)) > 180 * 86400000;
   return new Intl.DateTimeFormat("en-US", { timeZone: "UTC", weekday: "short", month: "short", day: "numeric", ...(far ? { year: "numeric" } : {}) }).format(Date.parse(ymd));
 }
+
+/** The day the User gave, on an open ticket whose ETA comes after it. That day comes first then, so the ticket is listed by it, as on Today. */
+export const missedDay = (task: Pick<Task, "eta" | "promised" | "status">, tz: string, eta = task.eta): string | null =>
+  eta && task.promised && ["received", "in_progress", "waiting"].includes(task.status) && toLocalInput(eta, tz).slice(0, 10) > task.promised ? task.promised : null;
 
 /** Where the console goes when another User is chosen. What is open belongs to one User, so it gives way to the list it came from. */
 export function afterSwitch<V extends string>(view: V, ticketOpen: boolean): V | "queue" | "tasks" | "projects" {
