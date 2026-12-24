@@ -209,6 +209,10 @@ export interface Fact {
   verified_by_name?: string | null;
   /** The user corrected or confirmed this note themselves. */
   confirmed_by_user?: boolean;
+  /** What the note said before the user corrected it. Only while the user's own wording stands, and only for that user and their VA. */
+  corrected_from?: string;
+  /** The day it had then, YYYY-MM-DD or null. */
+  corrected_from_day?: string | null;
 }
 
 export type TaskStatus =
