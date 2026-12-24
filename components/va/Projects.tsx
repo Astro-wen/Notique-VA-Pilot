@@ -405,8 +405,8 @@ export function ProjectView({ nav, projectId, tab, taskId }: { nav: VaNav; proje
                   </div>
                 );
               }
-              // A folded group opens by itself for the ticket that is on screen.
-              const isOpen = shown[g.key] ?? g.rows.some((t) => t.id === taskId);
+              // A folded group opens by itself for the ticket that is on screen, and for one with a new message.
+              const isOpen = shown[g.key] ?? g.rows.some((t) => t.id === taskId || !!t.new_message);
               return (
                 <div key={g.key}>
                   <button className={"btn flex items-center gap-1 rounded py-0.5 text-[15px] font-semibold hover:text-accent"} aria-expanded={isOpen} onClick={() => setShown((v) => ({ ...v, [g.key]: !isOpen }))}>

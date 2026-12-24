@@ -5,6 +5,7 @@ import { rpc, uploadFile } from "@/lib/client/api";
 import { CHANNEL_LABEL, FEEDBACK_LABEL, clock, dateOnly, dateTime, fromLocalInput, inSentence, minutes, remaining, taskNo, taskState, toLocalInput, tzAbbr } from "@/lib/client/format";
 import { TASK_CATEGORIES, type FileRow, type Task, type TaskDetail } from "@/lib/types";
 import { AddFile, FileItem, fileTitle } from "../FileList";
+import { Amounts } from "../Amounts";
 import { TaskThread, Linked } from "../TaskThread";
 import { Badge, Button, ErrorNote, Field, Fold, IconButton, Input, Modal, Select, Spinner, Textarea, cx, useLoad, useNow, useToast } from "../ui";
 import type { VaNav } from "./Console";
@@ -470,9 +471,11 @@ export function Ticket({ nav, taskId, onChanged }: { nav: VaNav; taskId: string;
             </Button>
           ) : null}
         </div>
-        <h2 className="mt-2 break-words text-lg font-semibold [overflow-wrap:anywhere]">{task.title}</h2>
+        <h2 className="mt-2 break-words text-lg font-semibold [overflow-wrap:anywhere]">
+          <Amounts text={task.title} changes={changed} />
+        </h2>
         <p className="mt-1 whitespace-pre-wrap break-words text-sm text-ink-2 [overflow-wrap:anywhere]">
-          <Linked text={task.description} />
+          <Amounts text={task.description} changes={changed} />
         </p>
         {origin || asked || task.requested_via === "watch" ? (
           <p className="mt-1.5 text-[13px] text-ink-3">
@@ -502,7 +505,7 @@ export function Ticket({ nav, taskId, onChanged }: { nav: VaNav; taskId: string;
       </div>
 
       <Fold open={wrote.length > 0} enter={arrived.current}>
-        <div className="flex flex-wrap items-end justify-between gap-x-4 gap-y-2 rounded-lg bg-warn-soft px-3 py-2.5">
+        <div className="flex flex-wrap items-center justify-between gap-x-4 gap-y-2 rounded-lg bg-warn-soft px-3 py-2.5">
           <div className="min-w-0 flex-1 basis-60 space-y-2">
             {wrote.map((m) => (
               <div key={m.id}>
