@@ -307,7 +307,7 @@ Return one JSON object with this exact shape:
       "change_type": "new" | "changed",
       "changed_from": "<the earlier value only, at most five words, such as $900,000 or two bedrooms; omit when the change is not a value>",
       "supersedes_id": "<id of the earlier fact this replaces, answers, or settles; only when one is listed>",
-      "follow_up_date": "<YYYY-MM-DD, only when the lines you cite themselves name the day. Words such as tomorrow, Friday, next Tuesday, and the 29th name the day; work it out from the event date. null when they name no day, even if one seems likely>",
+      "follow_up_date": "<YYYY-MM-DD, only when the lines you cite themselves name the day. Words such as tomorrow, Friday, next Tuesday, and the 29th name the day; work it out from the event date. null when they name no day, even if one seems likely. When a promise is made anew for another day, give the new day, never the one it was moved from: for 'Saturday is off, the showing moved to Sunday' it is that Sunday>",
       "follow_up_condition": "<the condition someone said they are waiting on, in a few words, if any>",
       "suggested_task": { "title": "...", "description": "...", "category": "Research" | "Listing shortlist" | "Comparison table" | "Follow-up draft" | "Meeting brief" | "Document prep" | "Other", "est_minutes": <integer> }
     }
@@ -339,16 +339,17 @@ Rules:
    b. Put a suggested_task on a question or a risk when research would answer it or reduce it.
    c. Never put a suggested_task on a promise the client made. When the cited lines name a day, use follow_up_date there so the agent is reminded.
    d. Do not suggest work that is already in the list of requested or suggested work above, and do not suggest the same work on two facts. One exception: when this conversation changes a promise the agent made earlier (a new scope, a new property, a new area), put a suggested_task for the updated work on the new fact even though the old work is in the list, so the new promise is never left without work.
-   e. Write title and description in the agent's own voice as an instruction to the assistant ("Pull three comparable sales near 14 Maple St from the last four months", "Find out whether..."), never "the agent" in the third person. The description says what to include. Never write a source line such as "Source: call with Dana". Do not repeat a date that will already have passed.
+   e. The title names the work and never a day or a time, because the day is stored and shown beside it: "Draft the showing request for the Wolcott bungalow", not "Draft the showing request for the Wolcott bungalow on Saturday, December 26 at 11 AM".
+   f. Write title and description in the agent's own voice as an instruction to the assistant ("Pull three comparable sales near 14 Maple St from the last four months", "Find out whether..."), never "the agent" in the third person. The description says what to include. Never write a source line such as "Source: call with Dana". Do not repeat a date that will already have passed.
 8. If the event contains nothing relevant, return an empty facts array.
 9. Omit optional fields that do not apply. Do not add commentary outside the JSON.
 10. If something that matters for the deal came up but was left unsettled or never asked (which school, which lender, a deadline, who else decides), record it in "questions", citing the line where it came up.
 11. The agent reads every fact. Refer to the agent by the first name given above, never as "the agent", for example "Sarah will send three comparable sales this week".
-12. When this conversation settles, answers, or replaces an earlier fact, set supersedes_id on the new fact to that earlier fact's id, so the old line is retired and the agent never sees two versions side by side. This covers: an offer amount or plan that changed; a decision that was reversed; an open question that now has an answer; a risk that turned out not to be one; a requirement that changed. An answer is never itself an open question: file it where it belongs and point supersedes_id at the question it answers. Example: earlier question "Are the solar panels owned or leased?"; the client now says they are owned, so write a properties fact "The solar panels at 14 Maple St are owned and come with the house" with supersedes_id set to that question. When a price or a date changes, do the same for every other earlier fact that repeats the old figure in passing, such as a fact about a person that also names the old list price: write that fact again with the new figure and its own supersedes_id. Use each earlier id at most once as supersedes_id. A promise that moves to another day, or changes its price, number or scope, is still a promise: write it again in full as a next_steps fact with everything that holds now and supersedes_id set to the earlier promise, even when only the day changed.
+12. When this conversation settles, answers, or replaces an earlier fact, set supersedes_id on the new fact to that earlier fact's id, so the old line is retired and the agent never sees two versions side by side. This covers: an offer amount or plan that changed; a decision that was reversed; an open question that now has an answer; a risk that turned out not to be one; a requirement that changed. An answer is never itself an open question: file it where it belongs and point supersedes_id at the question it answers. Example: earlier question "Are the solar panels owned or leased?"; the client now says they are owned, so write a properties fact "The solar panels at 14 Maple St are owned and come with the house" with supersedes_id set to that question. When a price or a date changes, do the same for every other earlier fact that repeats the old figure in passing, such as a fact about a person that also names the old list price: write that fact again with the new figure and its own supersedes_id. Use each earlier id at most once as supersedes_id. A promise that moves to another day, or changes its price, number or scope, is still a promise: write it again in full as a next_steps fact with everything that holds now, supersedes_id set to the earlier promise, and follow_up_date set to the new day, even when only the day changed. When the new promise names no day, leave follow_up_date out: never carry the old day over.
 13. Do not restate an earlier fact. If this conversation only repeats or confirms something already listed above, leave it out. Write a fact only when it is new or changes an earlier one (then use supersedes_id).
 14. Also list in "settles" every earlier open question, risk, or commitment (by id) that this conversation answers, completes, or shows is no longer a concern, including the ones you already used as supersedes_id. Good news is not a risk: write it where it belongs ("Confirmed: no special assessment is planned") and settle the old risk. A promise is listed here without a new fact only when it was kept or called off, never when it only moved or changed. Leave "settles" empty when nothing earlier is settled.
 15. Transcripts of recordings contain mishearings. When a word is clearly a mishearing of a real estate term or a name used elsewhere in the conversation, write the correct term.
-16. Notes. A "Written by" line above the transcript means that one person wrote this down for themselves or for the assistant; it is not a conversation. In a note by the assistant, "I" and "me" are the assistant, and whoever asked, wants or needs something from "me" is the agent, unless the note says it was the client. In a note by the agent, "I" is the agent. When the assistant's note says the agent asked the assistant for something ("She asked me to pull the tax record by Friday"), or the agent's own note asks for something ("Order a yard sign", "I need the tax record by Friday"), that is a request to the assistant and not a promise to a client. Write one next_steps fact for each request: tag "Request", no subject, a statement such as "Sarah asked for the tax record by Friday, December 18", always a suggested_task, and follow_up_date when a day is named. Never tag a request "User" and never file it as a question. What the note says the agent promised the client stays a promise with tag "User". The summary of a note by the assistant never names the assistant: it says what the agent asked for or what happened.`;
+16. Notes. A "Written by" line above the transcript means that one person wrote this down for themselves or for the assistant; it is not a conversation. In a note by the assistant, "I" and "me" are the assistant, and whoever asked, wants or needs something from "me" is the agent, unless the note says it was the client. In a note by the agent, "I" is the agent. When the assistant's note says the agent asked the assistant for something ("She asked me to pull the tax record by Friday"), or the agent's own note asks for something ("Order a yard sign", "I need the tax record by Friday"), that is a request to the assistant and not a promise to a client. Write one next_steps fact for each request: tag "Request", no subject, a statement such as "Sarah asked for the tax record by Friday, December 18", always a suggested_task, and follow_up_date when a day is named. Never tag a request "User" and never file it as a question. What the note says the agent promised the client stays a promise with tag "User". The summary of a note by the assistant never names the assistant and never says who told whom: it says what the agent asked for or what happened. Good: "Sarah asked for the tax record of 14 Maple St by Friday, December 18." Bad: "Sarah called the assistant about 14 Maple St."`;
 
 /** How far ahead a day in a conversation can be. */
 const DAYS_AHEAD = 366;
@@ -390,6 +391,19 @@ function dayList(ymd: string): string {
 /** A promise the User made or a request they gave: both are work for the assistant, and open a ticket by themselves. */
 export const isWork = (tag: string | null | undefined) => tag === "User" || tag === "Request";
 
+/**
+ * Whether a promise is the User's own, by its subject or by how its sentence starts: "Helen will ...", "Helen promised ...".
+ * A client with the same first name, or a sentence about what somebody else will do, leaves it as the model filed it.
+ */
+export function promisedBy(user: string | null | undefined, client: string, subject: unknown, statement: string): boolean {
+  const words = (text: unknown) => (typeof text === "string" ? text.toLowerCase().split(/[^\p{L}\p{N}'-]+/u).filter(Boolean) : []);
+  const [first] = words(user);
+  if (!first || words(client).includes(first)) return false;
+  // "Helen will ...", "Helen Park promised ...", "Helen and Owen will ...".
+  const [who] = words(/^(\p{Lu}[\p{L}'-]*(?:\s+(?:and\s+)?\p{Lu}[\p{L}'-]*){0,3})\s+(?:will|promised)\b/u.exec(statement)?.[1]);
+  return (who ?? words(subject)[0]) === first;
+}
+
 const TAGS: Partial<Record<Section, string[]>> = SECTION_TAGS;
 
 export async function extractFacts(input: {
@@ -425,7 +439,7 @@ Client: ${input.project.client_name}${input.project.deal_type === "other" ? "" :
 Area: ${input.project.area ?? "not set"}
 Budget on file: ${input.project.budget ?? "not set"}
 Event: ${input.eventTitle} (${input.eventType}), ${eventDay}
-${dayList(eventDay)}${input.writtenBy ? `\nWritten by: ${[input.writtenBy.name, input.writtenBy.role === "agent" ? "the agent, for the assistant" : "the agent's assistant"].filter(Boolean).join(", ")}` : ""}
+${dayList(eventDay)}${input.writtenBy ? `\nWritten by: ${input.writtenBy.role === "agent" ? [input.writtenBy.name, "the agent, for the assistant"].filter(Boolean).join(", ") : "the assistant"}` : ""}
 
 Earlier facts for this client (id | section | statement):
 ${prior}
@@ -461,8 +475,11 @@ ${transcript}`;
     const said = tags ? tags.find((t) => t.toLowerCase() === rawTag) ?? (section === "next_steps" ? "Other" : null) : null;
     // Only a note by the User or the VA can ask the assistant for work. Nobody else's words open a ticket.
     const request = section === "next_steps" && said === "Request";
-    const tag = request && !input.writtenBy ? "Other" : said;
-    const subject = !request && ["people", "properties", "next_steps"].includes(section) && typeof f.subject === "string" && f.subject.trim() ? f.subject.trim().slice(0, 80) : null;
+    const told = request && !input.writtenBy ? "Other" : said;
+    // The model sometimes files the User's own promise under somebody else. Then no work would open for it.
+    const own = section === "next_steps" && !request && told !== "User" && promisedBy(input.agentName, input.project.client_name, f.subject, statement);
+    const tag = own ? "User" : told;
+    const subject = own ? (input.agentName as string) : !request && ["people", "properties", "next_steps"].includes(section) && typeof f.subject === "string" && f.subject.trim() ? f.subject.trim().slice(0, 80) : null;
     // Work for the assistant never hangs on a promise the client made.
     const allowTask = TASK_SECTIONS.includes(section) && !(section === "next_steps" && !isWork(tag));
     const date = dayFor(f.follow_up_date, eventDay);
@@ -492,7 +509,7 @@ ${transcript}`;
               category: String(st.category ?? "Research").slice(0, 40),
               est_minutes: Number.isFinite(Number(st.est_minutes)) ? Math.max(5, Math.round(Number(st.est_minutes))) : null,
             }
-          : tag === "Request"
+          : tag === "Request" || own
             ? { title: cutTitle(statement.replace(/[.\s]+$/, "")), description: cutWords(statement, 600), category: "Other", est_minutes: null }
             : null,
     });
@@ -694,7 +711,7 @@ Rules:
 1. Use only the facts given about this client and deal. A fact marked (unverified) came from AI notes nobody has checked yet: you may use it, and list it in "gaps" as something to confirm. Never invent addresses, prices, listings, names, dates, or numbers.
 2. Where something is needed that you do not have, write a bracketed placeholder in the text, for example [ADD: three comparable sales near Maple St], and list it in "gaps".
 3. Write the deliverable itself, ready to edit: an email or message in the agent's voice, a checklist, a comparison outline, a call script, or a short research brief, whichever the request calls for. For research (sales, listings, rules, numbers), write the finished brief the assistant will hand to the agent: headings and rows for the findings, with [ADD: ...] where the assistant must fill in what they look up. Never write a message asking the agent, the client, or anyone else to gather the information.
-7. Sign messages with the agent's first name given as "agent". Never write [ADD: agent name]. Research carries no signature.
+7. End every email and message with the name given as "signed_by", exactly as it is written there. Never sign with a role such as "agent" or "the agent". When "signed_by" is null, sign with [ADD: your name]. Research carries no signature.
 9. Unless the draft is an email or a message, its first line is a short title that names the result, not the task, for example "Three recent sales near 1840 S Field Ct". No date, no "Deliver to" line.
 10. The draft holds only what the agent or their client will read. Anything meant for the assistant, such as what to check, how to search, or that something is unverified, goes in "gaps", never in "draft".
 8. "gaps" lists only what this request needs looked up or confirmed. Do not add items from other topics in the deal profile.
@@ -702,6 +719,9 @@ Rules:
 5. You may use what the client said about their own household and plans when it explains a requirement, for example a downstairs bedroom for a parent. Never recommend, rank, or rule out a neighborhood, building, or school by who lives there, and never describe an area by race, color, religion, national origin, sex, disability, family status, or age.
 6. No pressure tactics and no promises about the market.
 Return only JSON: {"draft": "...", "gaps": ["..."]}`;
+
+/** A draft in which no message is signed with a role: a line that says only "agent" becomes the User's name. */
+export const signed = (draft: string, name: string | null | undefined) => draft.replace(/^[ \t]*\[?(?:(?:the|your)[ \t]+)?(?:real estate[ \t]+)?agent\]?[.,]?[ \t]*$/gim, () => name?.trim() || "[ADD: your name]");
 
 /** Drafts a ticket's deliverable from the deal profile. */
 export async function draftDeliverable(input: { title: string; description: string; category: string; clientName: string; dealType: string | null; area: string | null; budget: string | null; facts: string[]; thread: string[]; instructions?: string | null; agentName?: string | null }): Promise<DraftResult> {
@@ -711,7 +731,7 @@ export async function draftDeliverable(input: { title: string; description: stri
       role: "user",
       content: JSON.stringify({
         request: { title: input.title, details: input.description, category: input.category },
-        agent: input.agentName ?? null,
+        signed_by: input.agentName ?? null,
         client: { name: input.clientName, ...(input.dealType ? { deal: input.dealType } : {}), area: input.area, budget: input.budget },
         verified_facts: input.facts.slice(0, 40),
         messages_on_this_ticket: input.thread.slice(-8),
@@ -719,7 +739,7 @@ export async function draftDeliverable(input: { title: string; description: stri
       }),
     },
   ])) as { draft?: unknown; gaps?: unknown } | null;
-  const body = typeof raw?.draft === "string" ? raw.draft.trim().slice(0, 6000) : "";
+  const body = typeof raw?.draft === "string" ? signed(raw.draft, input.agentName).trim().slice(0, 6000) : "";
   if (!body) throw failed("draft", "the model did not return a draft", DRAFT_FAILED);
   const gaps = Array.isArray(raw?.gaps) ? raw.gaps.filter((g): g is string => typeof g === "string" && !!g.trim()).map((g) => cutItems(g, 400)).slice(0, 10) : [];
   return { body, gaps, sources: [], model: lastModelUsed };
