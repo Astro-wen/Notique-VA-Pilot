@@ -58,7 +58,7 @@ export interface TicketIn {
   is_request?: boolean;
   /** The later conversation after which it may no longer be needed. */
   maybe_dropped?: string | null;
-  /** What the User wrote on it that no VA has seen yet. A delivered ticket is given only when it has this. */
+  /** What the User wrote on it that still waits for a VA. A delivered ticket is given only when it has this. */
   new_message?: NewMessage | null;
   /** How many changes the ticket lists. */
   changed_count?: number;
@@ -335,7 +335,7 @@ export function placeTicket(t: TicketIn, now: Date, tz: string, userFirst: strin
   };
 }
 
-/** A ticket the User wrote on, until a VA has seen it. The newest message first. The ticket keeps its own row as well. */
+/** A ticket the User wrote on, until a VA has answered. The newest message first. The ticket keeps its own row as well. */
 export function placeMessage(m: NewMessage, now: Date, tz: string): Placed {
   const at = new Date(m.at);
   const [day, today] = [localDay(at, tz), localDay(now, tz)];
@@ -690,6 +690,18 @@ export function worklistHandlers(kit: ServerKit, changesOn: (tasks: ChangeTask[]
   }
 
   return {
+    /** How many messages of all the VA's Users wait: what the rows under "New messages" on Today add up to. Cheap enough to ask on every screen. */
+    async vaMessages(ctx): Promise<{ waiting: number }> {
+      const ids = (await usersServed(kit.staff(ctx))).map((u) => u.id);
+      if (ids.length === 0) return { waiting: 0 };
+      const written = rows<{ task_id: string }>(await db().from("task_messages").select("task_id,tasks!inner(agent_id,status)").in("tasks.agent_id", ids).in("tasks.status", [...OPEN_TICKET, "delivered"]).eq("sender_role", "agent").not("sender_id", "is", null).order("created_at", { ascending: false }).limit(ROWS));
+      const waiting = await newMessagesOn([...new Set(written.map((m) => m.task_id))], (error) => {
+        logDetail("waiting messages", error);
+        return new kit.RpcError("The number of messages did not load. Try again.", 500);
+      });
+      return { waiting: [...waiting.values()].reduce((sum, list) => sum + list.length, 0) };
+    },
+
     /**
      * Everything the VA has to do, across every user they serve. One request.
      * The number of queries is fixed: each one covers all the users at once and is bounded by a status or by time.
@@ -738,7 +750,7 @@ export function worklistHandlers(kit: ServerKit, changesOn: (tasks: ChangeTask[]
         // Every check-in is on record, newest first. One is all that counts, and a day's worth reaches every user.
         db().from("audit_log").select("object_id,at").eq("action", "checkin.sent").in("object_id", ids).order("at", { ascending: false }).limit(ROWS),
         datedWork(ids),
-        // Tickets their User has written on, also delivered ones. Which messages are new is worked out below.
+        // Tickets their User has written on, also delivered ones. Which messages still wait is worked out below.
         db().from("task_messages").select("task_id,tasks!inner(id,number,project_id,agent_id,title,description,status,eta,created_at,assigned_at,delivered_at)").in("tasks.agent_id", ids).in("tasks.status", [...OPEN_TICKET, "delivered"]).eq("sender_role", "agent").not("sender_id", "is", null).order("created_at", { ascending: false }).limit(ROWS),
       ]);
 
@@ -750,7 +762,7 @@ export function worklistHandlers(kit: ServerKit, changesOn: (tasks: ChangeTask[]
       };
       type Written = Omit<TicketIn, "promised"> & { description: string; delivered_at: string | null };
       const written = new Map(rows<{ task_id: string; tasks: Written | Written[] }>(writtenRes).map((m) => [m.task_id, Array.isArray(m.tasks) ? m.tasks[0] : m.tasks]));
-      const [set, unread] = await Promise.all([daysSet(ticketRows.map((t) => t.id), failed), newMessagesOn([...written.keys()], p.id, failed)]);
+      const [set, unread] = await Promise.all([daysSet(ticketRows.map((t) => t.id), failed), newMessagesOn([...written.keys()], failed)]);
       // A delivered ticket is on the list only for a message the User wrote since.
       const answered = [...written.values()].filter((t) => t.status === "delivered" && unread.has(t.id));
       const changes = await changesOn([...ticketRows, ...answered]);
