@@ -218,16 +218,39 @@ function sentences(text: string): string[] {
   return found.filter(Boolean);
 }
 
+/** The numbers in a text by their leading digits, so "212", "$212K" and "$212,000" are one. */
+const numbers = (text: string) => (text.match(/\d[\d,]*(?:\.\d+)?/g) ?? []).map((n) => n.replace(/[,.]/g, "").replace(/^(\d+?)0+$/, "$1"));
+const names = (text: string) => (text.match(new RegExp(`\\b(?:${DAY}|${MONTH})\\b`, "g")) ?? []).map((n) => n.slice(0, 3));
+
+const size = (n: string) => Number(`${n[0]}.${n.slice(1) || 0}`);
+
+/** Whether this figure is what the note said before: the one spoken in its quotes that the new wording took the place of. */
+function replaced(figure: string, statement: string, quotes: string): boolean {
+  if (kindOf(figure) === "date") return names(figure).some((n) => names(quotes).includes(n)) || numbers(figure).some((n) => numbers(quotes).includes(n));
+  const spoken = numbers(quotes);
+  // Several numbers can stand in one quote. A wrong one was close to the right one: 212 for 221, not 765.
+  return numbers(statement).some((now) => !spoken.includes(now) && numbers(figure).includes([...spoken].sort((a, b) => Math.abs(size(a) - size(now)) - Math.abs(size(b) - size(now)))[0]));
+}
+
 /**
  * A summary was written before the User corrected a note of the same conversation. This leaves out the sentences
- * the correction made untrue: those with a figure, of a kind that a corrected note has, that no note holds any more.
+ * the correction made untrue. The old wording of the note is not at hand. What gives it away is a figure in the
+ * summary that no note holds any more, and that was said where the corrected note comes from.
  */
-export function summaryAfterCorrection(summary: string, notes: { statement: string; corrected: boolean }[]): string {
+export function summaryAfterCorrection(summary: string, notes: { statement: string; corrected: boolean; quotes: string }[]): string {
   const figures = (text: string) => figureParts(text).filter((p) => p.figure).map((p) => p.text);
-  const corrected = notes.filter((n) => n.corrected);
-  if (!corrected.length) return summary;
-  const kinds = new Set(corrected.flatMap((n) => figures(n.statement).map(kindOf)));
   const told = new Set(notes.flatMap((n) => figures(n.statement).flatMap((f) => meaning(f).tells)));
-  const kept = sentences(summary).filter((s) => figures(s).every((f) => (kinds.size > 0 && !kinds.has(kindOf(f))) || meaning(f).needs.every((x) => told.has(x))));
-  return kept.join(" ");
+  const orphans = figures(summary).filter((f) => !meaning(f).needs.every((x) => told.has(x)));
+  const untrue = new Set<string>();
+  for (const n of notes) {
+    if (!n.corrected) continue;
+    for (const kind of new Set(figures(n.statement).map(kindOf))) {
+      const same = orphans.filter((f) => kindOf(f) === kind);
+      const found = same.filter((f) => replaced(f, n.statement, n.quotes));
+      // "By tomorrow" names no figure to look for. Then every date nobody stands behind goes.
+      const silent = kind === "date" ? !names(n.quotes).length : !numbers(n.quotes).length;
+      for (const f of found.length || !silent ? found : same) untrue.add(f);
+    }
+  }
+  return untrue.size ? sentences(summary).filter((s) => !figures(s).some((f) => untrue.has(f))).join(" ") : summary;
 }

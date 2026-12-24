@@ -90,7 +90,7 @@ function KindLine({ project, line, onSaved }: { project: Project; line: string; 
   }
   return (
     <div className="text-[13px]">
-      <button className={cx("btn inline-flex items-center gap-1 text-left pointer-coarse:min-h-11", picked ? "text-ink-3" : "font-medium text-accent")} aria-expanded={open} onClick={() => setOpen((v) => !v)}>
+      <button className={cx("btn inline-flex items-center gap-1 text-left pointer-coarse:min-h-11", picked ? "text-ink-3" : "font-medium text-accent pointer-coarse:text-[15px]")} aria-expanded={open} onClick={() => setOpen((v) => !v)}>
         {known ? line : other ? "Other" : "Buyer or seller?"}
         <ChevronDown className={cx("h-3.5 w-3.5 shrink-0 transition-transform", open && "rotate-180")} aria-hidden />
       </button>

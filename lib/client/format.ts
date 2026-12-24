@@ -248,19 +248,25 @@ export function projectLine(p: { deal_type: string; area: string | null; budget:
   return [DEAL_LABEL[p.deal_type] ?? p.deal_type, p.area, p.budget].filter(Boolean).join(", ")
 }
 
-/** How a User's correction starts on a ticket. The server writes it for the VA, by name. */
-const CORRECTED_BY = /^Corrected by [^\n:]{1,60}: /;
-const YOU_CORRECTED = "You corrected this: ";
+/** How a User's correction starts on a ticket. The server writes it for the VA, by name. Each has its words for the User who made it. */
+const CORRECTIONS: [ticket: RegExp, user: string][] = [
+  [/^Corrected by [^\n:]{1,60}: /, "You corrected this: "],
+  [/^[^\s:]{1,60} changed the day from /, "You changed the day from "],
+];
 
 /** The same text for the User who made the correction: "You corrected this: Dana's budget is $950,000." */
 export function correctionForUser(text: string): string {
-  return text.replace(CORRECTED_BY, () => YOU_CORRECTED);
+  for (const [ticket, user] of CORRECTIONS) if (ticket.test(text)) return text.replace(ticket, () => user);
+  return text;
 }
 
 /** Puts the User's edit of that text back the way the ticket keeps it, where `was` is the ticket's own text. */
 export function correctionForTicket(text: string, was: string): string {
-  const start = CORRECTED_BY.exec(was)?.[0];
-  return start && text.startsWith(YOU_CORRECTED) ? start + text.slice(YOU_CORRECTED.length) : text;
+  for (const [ticket, user] of CORRECTIONS) {
+    const start = ticket.exec(was)?.[0];
+    if (start && text.startsWith(user)) return start + text.slice(user.length);
+  }
+  return text;
 }
 
 /** True once the given time has passed. Re-evaluated whenever the screen re-renders after a refresh. */

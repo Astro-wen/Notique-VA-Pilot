@@ -16,6 +16,8 @@ PID = "b608a951-0000-4000-8000-000000000001"
 UID = "a7082b6f-0000-4000-8000-000000000002"
 EV1, EV2 = "e0000001-0000-4000-8000-000000000001", "e0000002-0000-4000-8000-000000000002"
 NOW = "2026-12-14T17:10:28.245+00:00"
+HOLDS = "Dana asked Jarvis to add Irvine to the home search."
+SUMMARY = HOLDS + " He will send the list on Thursday, December 17."
 
 
 def fact(i, section, tag, subject, statement, unverified=False, due=None, task=None):
@@ -36,7 +38,7 @@ def task(i, status, via, title):
         "description": "Details for " + title, "category": "Research", "status": status, "origin_fact_id": None, "origin_event_id": EV2,
         "requested_via": via, "eta": None, "est_minutes": 60, "logged_ms": 0, "timer_started_at": None, "assigned_at": NOW if status != "suggested" else None,
         "delivered_at": None, "agent_feedback": None, "created_by": None, "created_at": NOW, "project_name": "Dana Whitfield (run test)",
-        "origin_event_title": "Texts: add Irvine to the list", "message_count": 0,
+        "origin_event_title": "Texts: add Irvine to the list", "message_count": 0, "promised": None,
     }
 
 
@@ -68,12 +70,17 @@ ME = {"profile": {"id": UID, "email": "jarvis@example.test", "name": "Jarvis Lin
 
 def event(eid, title, status):
     return {"id": eid, "project_id": PID, "agent_id": UID, "title": title, "event_type": "text", "source": "text_upload", "occurred_at": NOW, "duration_sec": None, "status": status,
-            "status_changed_at": NOW, "error": None, "due_at": "2026-12-15T17:00:00+00:00", "audio_path": None, "source_name": None, "summary": "Dana asked Jarvis to add Irvine to the home search.",
+            "status_changed_at": NOW, "error": None, "due_at": "2026-12-15T17:00:00+00:00", "audio_path": None, "source_name": None, "summary": SUMMARY,
             "checks": {}, "speaker_map": {}, "review_ms": 0, "escalation_note": None, "submitted_at": NOW if status == "submitted" else None, "created_at": NOW, "settles": []}
 
 
 def visible_tasks():
     return [t for t in S["tasks"] if t["status"] not in ("dismissed", "cancelled")]
+
+
+def promised(t):
+    """The day the user promised, read from the note the request came from, as on the server."""
+    return next((f["follow_up_date"] for f in S["facts"] if f["id"] == t["origin_fact_id"]), None)
 
 
 def handle(fn, a):
@@ -85,12 +92,12 @@ def handle(fn, a):
         ts = visible_tasks()
         return [dict(PROJECT, event_count=2, pending_events=1, verify_due="2026-12-15T17:00:00+00:00", open_tasks=len(ts), to_review=0, needs_answer=0,
                      suggested=sum(t["status"] == "suggested" for t in ts), in_progress=sum(t["status"] == "received" for t in ts),
-                     with_assistant=[{"id": t["id"], "title": t["title"], "eta": None, "status": t["status"], "sent_at": NOW} for t in ts if t["status"] == "received"],
+                     with_assistant=[{"id": t["id"], "title": t["title"], "eta": None, "status": t["status"], "sent_at": NOW, "promised": promised(t)} for t in ts if t["status"] == "received"],
                      failed_events=0, to_confirm=len(S["confirm"]), last_activity=NOW)]
     if fn == "getProject":
         return {"project": PROJECT, "agent": {"id": UID, "name": "Jarvis Lin", "timezone": "America/Los_Angeles"}, "va": {"id": "va1", "name": "VA1"},
                 "events": [event(EV2, "Texts: add Irvine to the list", "ready"), event(EV1, "Office meeting", "submitted")], "processingEvents": 0,
-                "facts": [f for f in S["facts"] if not f["resolved_at"]], "historyFacts": [], "needsInput": S["confirm"], "userDeclined": [], "tasks": visible_tasks(), "files": [],
+                "facts": [f for f in S["facts"] if not f["resolved_at"]], "historyFacts": [], "needsInput": S["confirm"], "userDeclined": [], "tasks": [dict(t, promised=promised(t)) for t in visible_tasks()], "files": [],
                 "shareLink": None, "pendingEvents": 1, "pendingDue": "2026-12-15T17:00:00+00:00", "pendingList": [], "lastVerified": {"at": NOW, "by": "Aaron Wen"}, "watches": [], "failedUploads": []}
     if fn == "pollProject":
         return {"working": 0, "changed": False}
@@ -166,8 +173,12 @@ def main():
         errors = []
         page.on("pageerror", lambda e: errors.append(str(e)))
 
+        broken = {"listProjects"}
+
         def rpc_route(route):
             body = json.loads(route.request.post_data or "{}")
+            if body.get("fn") in broken:
+                return route.fulfill(status=500, content_type="application/json", body=json.dumps({"error": "Something went wrong. Try again in a moment."}))
             route.fulfill(status=200, content_type="application/json", body=json.dumps({"data": handle(body.get("fn"), body.get("args") or {})}))
 
         page.route("**/api/rpc", rpc_route)
@@ -183,14 +194,26 @@ def main():
             receipt(words).locator("button:has-text('Undo')").click()
             receipt(words).wait_for(state="detached")
 
+        groups = page.locator("section h3 button")
+
+        def open_groups():
+            while page.locator("section h3 button[aria-expanded=false]").count():
+                page.locator("section h3 button[aria-expanded=false]").first.click()
+
         # 1. Home
         page.goto(f"{BASE}/agent")
+        page.wait_for_selector("main [role=alert]")
+        check("A home that cannot load says so and offers another try", page.locator("main button:has-text('Try again')").count() == 1, page.inner_text("main"))
+        broken.clear()
+        page.click("main button:has-text('Try again')")
         page.wait_for_selector("text=Dana Whitfield (run test)")
         if page.locator("button:has-text('Skip tour')").count():
             page.click("button:has-text('Skip tour')")
         t = text()
         check("Home lists what waits on the user: 1 note to confirm and 1 suggestion", "1 note to confirm" in t and "1 suggested follow-up" in t, t[:300])
         check("Home shows the requests already with the assistant", "Build the Tustin and Irvine shortlist" in t)
+        first = page.locator("[data-tour='home-with'] li").first.inner_text()
+        check("The request with a promised day comes first and names the day", "Build the Tustin" in first and "promised for Thu, Dec 17" in first, first)
         row = page.locator("[data-tour='home-with'] button", has_text="Build the Tustin and Irvine shortlist")
         row.click()
         page.wait_for_selector("[data-modal] >> text=Build the Tustin and Irvine shortlist")
@@ -202,7 +225,7 @@ def main():
         page.click("button:has-text('All projects')")
         page.click("button:has-text('New request')")
         page.wait_for_selector("[data-modal] textarea")
-        page.locator("[data-modal] select").select_option(PID)
+        check("With one client, a new request is already for that client", page.locator("[data-modal] select").input_value() == PID)
         page.locator("[data-modal] textarea").first.fill("Find a sitter for Saturday's showings")
         page.click("[data-modal] button:has-text('Send to VA1')")
         page.wait_for_selector("[data-tour='home-with'] li >> text=Find a sitter")
@@ -216,12 +239,16 @@ def main():
             page.click("button:has-text('Skip tour')")
 
         # 2. Deal status
+        closed = groups.count() and groups.evaluate_all("(all) => all.every((b) => b.getAttribute('aria-expanded') === 'false')")
+        check("The groups of notes start closed", closed)
+        open_groups()
+        page.wait_for_timeout(600)
         t = text()
         check("The newest conversation says when the assistant checks its notes", "VA1 will check the notes by 9:00 AM tomorrow." in t)
         top = page.locator("[data-tour='waiting']").inner_text()
         check("The top list holds what needs the user and not the requests that opened on their own", "1 suggested follow-up" in top and "opened" not in top and "request" not in top.lower(), top)
         check("The note to confirm is asked on the page itself", "Would Dana consider a condo" in page.locator("#to-confirm").inner_text())
-        check("Notes carry both marks once each: Unverified and Verified", t.count("Unverified") == 2 and "Verified by Aaron" in t, str(t.count("Unverified")))
+        check("With checked and unchecked notes side by side, only the unchecked ones are marked", t.count("Unverified") == 2 and "Verified by" not in t, str(t.count("Unverified")))
         check("Labels show: Must have, Ruled out, You promised, Dana promised", all(x in t for x in ("Must have", "Ruled out", "You promised", "Dana promised")))
         done_buttons = page.locator("button:has-text('Mark done')").count()
         check("Mark done is offered on verified promises only (2 of 3)", done_buttons == 2, f"{done_buttons} buttons")
@@ -230,6 +257,7 @@ def main():
         page.click("button:has-text('Yes, correct')")
         receipt("Added.").wait_for()
         check("Yes, correct sends the answer", (last_call("answerFact") or {}).get("answer") == "yes")
+        open_groups()
         check("The confirmed item moves into the profile as Confirmed by you", "Confirmed by you" in text() and page.locator("#to-confirm").count() == 0)
         undo("Added.")
         page.wait_for_selector("#to-confirm")
@@ -241,6 +269,7 @@ def main():
         receipt("Added.").wait_for()
         c = last_call("answerFact") or {}
         check("Fix sends the corrected wording", c.get("answer") == "fix" and c.get("statement") == "Dana would consider a condo only in Irvine.")
+        open_groups()
         check("The corrected wording shows in the profile", "Dana would consider a condo only in Irvine." in text())
         undo("Added.")
         page.wait_for_selector("#to-confirm")
@@ -250,20 +279,32 @@ def main():
         check("Not true removes the item and says so", (last_call("answerFact") or {}).get("answer") == "no" and "Would Dana consider a condo" not in text())
 
         # A date put right in the newest conversation
-        summary = "Dana asked Jarvis to add Irvine to the home search."
-        before = summary in text()
+        before = SUMMARY in text()
         page.click("button[aria-label^='Fix: Jarvis will send Dana']")
         page.fill("textarea", "Jarvis will send Dana the Tustin and Irvine list on Friday, December 18.")
-        page.fill("input[type=date]", "2026-12-18")
+        check("The day under the words follows them", page.input_value("input[type=date]") == "2026-12-18", page.input_value("input[type=date]"))
         page.click("button:has-text('Save')")
         receipt("Corrected by you").wait_for()
         c = last_call("correctFact") or {}
         check("A corrected date sends the wording and the day", c.get("statement", "").endswith("Friday, December 18.") and c.get("follow_up_date") == "2026-12-18", str(c))
         check("The correction says the assistant has it, for the request made from the note", "Corrected by you. VA1 has the change." in text())
-        page.locator("p", has_text=summary).wait_for(state="detached")
-        check("The summary that still says the old day is gone", before and summary not in text())
+        check("The new day stands under the note and in the promises", text().count("Due Dec 18, 2026") == 2 and "Dec 17" not in text(), str(text().count("Due Dec 18, 2026")))
+        page.locator("p", has_text=SUMMARY).wait_for(state="detached")
+        check("The summary stays, without the sentence that says the old day", before and HOLDS in text() and "December 17" not in text())
         undo("Corrected by you")
-        check("Undo brings the old day and the summary back", (last_call("correctFact") or {}).get("undo") is True and "Thursday, December 17" in text() and summary in text())
+        check("Undo brings the old day and the summary back", (last_call("correctFact") or {}).get("undo") is True and "Thursday, December 17" in text() and SUMMARY in text())
+
+        # The same correction once more, seen from the request that came from the note
+        page.click("button[aria-label^='Fix: Jarvis will send Dana']")
+        page.fill("textarea", "Jarvis will send Dana the Tustin and Irvine list on Friday, December 18.")
+        page.click("button:has-text('Save')")
+        receipt("Corrected by you").wait_for()
+        page.click("button:has-text('Requests')")
+        auto = page.locator("[data-tour='auto-opened']")
+        auto.wait_for()
+        check("The request shows the new day too", "Promised for Fri, Dec 18" in auto.inner_text(), auto.inner_text())
+        page.click("button:has-text('Deal status')")
+        open_groups()
 
         # 4. Mark done
         page.locator("button:has-text('Mark done')").first.click()

@@ -15,14 +15,14 @@ const MAX = 400;
 
 export interface Correction {
   statement: string;
-  /** Only when the day was changed. Null takes it off the note. */
+  /** The day that stood beside the words when they were saved. Null takes it off the note. */
   follow_up_date?: string | null;
 }
 
 /** The summary as it still holds. It was written before the User put a note right, and stays so until the assistant has checked it. */
 export function summaryOf(event: EventRow, notes: Fact[]): string {
   if (!event.summary || event.status === "submitted") return event.summary ?? "";
-  return summaryAfterCorrection(event.summary, notes.map((f) => ({ statement: f.statement, corrected: !!f.confirmed_by_user })));
+  return summaryAfterCorrection(event.summary, notes.map((f) => ({ statement: f.statement, corrected: !!f.confirmed_by_user, quotes: f.evidence.map((e) => e.quote).join(" ") })));
 }
 
 /**
@@ -152,7 +152,7 @@ export function Latest({
     setBusy(fact.id);
     fail(fact.id, null);
     try {
-      const { requests } = await onCorrect(fact, { statement: text, ...(newDay ? { follow_up_date: day || null } : {}) });
+      const { requests } = await onCorrect(fact, { statement: text, ...(day || fact.follow_up_date ? { follow_up_date: day || null } : {}) });
       setPassedOn((ids) => (requests ? [...ids.filter((x) => x !== fact.id), fact.id] : ids.filter((x) => x !== fact.id)));
       stopFixing(fact.id);
       setRecent((ids) => [...ids.filter((x) => x !== fact.id), fact.id]);
