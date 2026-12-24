@@ -126,6 +126,7 @@ export function Console() {
     if (to.to === "ticket") go("project", { id: to.project_id, tab: "tickets", task: to.task_id, from: "today", ...whose });
     else if (to.to === "client") go("project", { id: to.project_id, tab: "profile", from: "today", ...whose });
     else if (to.to === "conversation") go("event", { id: to.event_id, from: "today", ...whose });
+    else if (to.to === "checkin") go("checkin", whose);
     else if (to.to === "sources") go("sources", { focus: "senders", ...whose });
     else go("queue", whose);
   }

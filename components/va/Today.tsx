@@ -8,6 +8,7 @@ import { Card, Empty, ErrorNote, Fold, PageHeader, SectionTitle, Spinner, cx } f
 const HEADING: Record<WorkGroupKey, string> = {
   tickets: "Tickets due",
   conversations: "Conversations to verify",
+  checkins: "Check in with",
   dates: "Coming up",
   quiet: "Gone quiet",
   senders: "Who are these senders?",
@@ -135,12 +136,12 @@ export function Today({ viewerId, users, onOpen }: { viewerId: string; users: Ag
 
   // A first name is enough to tell the users apart, unless two of them share it.
   const first = (name: string) => name.split(" ")[0];
-  const label = (item: WorkItem) => (users.length < 2 ? null : users.filter((u) => first(u.name) === first(item.user_name)).length > 1 ? item.user_name : first(item.user_name));
+  const label = (item: WorkItem) => (item.kind === "checkin" || users.length < 2 ? null : users.filter((u) => first(u.name) === first(item.user_name)).length > 1 ? item.user_name : first(item.user_name));
 
   const left = (g: Shown[number]) => g.rows.filter((r) => !r.gone).length;
   const leaving = (shown ?? []).some((g) => g.rows.some((r) => r.gone));
   const allDone = shown !== null && shown.every((g) => left(g) === 0);
-  const nothingDue = shown !== null && !allDone && shown.every((g) => (g.key !== "tickets" && g.key !== "conversations") || left(g) === 0);
+  const nothingDue = shown !== null && !allDone && shown.every((g) => !["tickets", "conversations", "checkins"].includes(g.key) || left(g) === 0);
 
   return (
     <div className="mx-auto max-w-6xl">
