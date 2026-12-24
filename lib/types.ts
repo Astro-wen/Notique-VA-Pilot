@@ -290,6 +290,8 @@ export interface Task {
   new_message?: NewMessage | null;
   /** getTask only: what changed for the client since this was opened and before it was delivered, newest first, five at most. */
   changed_since?: ChangedSince[];
+  /** getTask only: the note this was opened from, when the User corrected it and her words stand. The ticket keeps its own words. */
+  corrected?: { before: string; statement: string } | null;
   /** Lists (getProject, vaTasks, vaQueue): how many changes changed_since would hold. */
   changed_count?: number;
 }

@@ -4,7 +4,7 @@ import { Check, FileText, ImagePlus, Link2, Pause, Pencil, Play, Send, Trash2 } 
 import { amountParts } from "@/lib/client/amounts";
 import { rpc, uploadFile } from "@/lib/client/api";
 import { CHANNEL_LABEL, FEEDBACK_LABEL, clock, dateOnly, dateTime, fromLocalInput, inSentence, minutes, remaining, taskNo, taskState, toLocalInput, tzAbbr } from "@/lib/client/format";
-import { TASK_CATEGORIES, type Fact, type FileRow, type Task, type TaskDetail, type TaskMessage } from "@/lib/types";
+import { TASK_CATEGORIES, type FileRow, type Task, type TaskDetail, type TaskMessage } from "@/lib/types";
 import { AddFile, FileItem, fileTitle } from "../FileList";
 import { Amounts } from "../Amounts";
 import { TaskThread, Linked } from "../TaskThread";
@@ -252,7 +252,7 @@ function FileLine({ file }: { file: FileRow }) {
   );
 }
 
-export function Ticket({ nav, taskId, notes, onChanged }: { nav: VaNav; taskId: string; /** The notes of the client. The one this ticket came from tells what the User corrected. */ notes: Fact[]; onChanged: () => void }) {
+export function Ticket({ nav, taskId, onChanged }: { nav: VaNav; taskId: string; onChanged: () => void }) {
   const { data, error, loading, reload } = useLoad(() => rpc<TaskDetail>("getTask", { task_id: taskId }), [taskId], { refreshMs: 15000 });
   const [eta, setEta] = useState("");
   const [busy, setBusy] = useState<string | null>(null);
@@ -381,7 +381,7 @@ export function Ticket({ nav, taskId, notes, onChanged }: { nav: VaNav; taskId: 
   const firstLine = task.description.split("\n")[0].trim();
   const history = data.messages.filter((m) => m.sender_role !== "system" || m.body.trim() !== firstLine);
   const changed = task.changed_since ?? [];
-  const corrected = notes.filter((f) => f.id === task.origin_fact_id && f.corrected_from).map((f) => ({ before: f.corrected_from, statement: f.statement }));
+  const corrected = task.corrected ? [task.corrected] : [];
   if (waiting) wroteLast.current = data.messages.filter((m) => m.is_new);
   const wrote = wroteLast.current;
   const things = deliverables.some((f) => f.url) ? "items" : "files";

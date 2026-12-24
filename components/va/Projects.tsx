@@ -428,7 +428,7 @@ export function ProjectView({ nav, projectId, tab, taskId }: { nav: VaNav; proje
                 <button className="mb-3 text-[13px] text-accent lg:hidden" onClick={() => setTab("tickets")}>
                   Back to all tickets
                 </button>
-                <Ticket key={selected.id} nav={nav} taskId={selected.id} notes={[...data.facts, ...(data.historyFacts ?? [])]} onChanged={() => reload(true)} />
+                <Ticket key={selected.id} nav={nav} taskId={selected.id} onChanged={() => reload(true)} />
                 <div className="h-4" />
               </Card>
             ) : (

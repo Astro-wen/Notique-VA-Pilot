@@ -468,6 +468,16 @@ test("DATES-8 A: every list, the ticket, the client page and Verify say what the
   assert.equal((await user("getProject", { project_id: PROJECT })).facts[0].day_kind, "before");
 });
 
+test("DATES-8 E: the ticket says which note of its own the User corrected, also before the VA has checked it", async () => {
+  const before = "Diane will have Patrick book the stager on Thursday, January 7 at 10 AM.";
+  const now = "Diane will have Patrick book the stager on Friday, January 8 at 11 AM.";
+  const event = await add(user, "First meeting", "text_upload", [{ ...COMPS, statement: before, follow_up_date: "2027-01-07" }]);
+  const corrected = async (who: typeof user) => (await who("getTask", { task_id: tables.tasks[0].id })).task.corrected;
+  assert.equal(await corrected(va), null);
+  await user("correctFact", { fact_id: factOf(event).id, statement: now, follow_up_date: "2027-01-08" });
+  assert.deepEqual([await corrected(va), await corrected(user)], [{ before, statement: now }, { before, statement: now }]);
+});
+
 test("the day the User needs a request by is on every list, also when the VA logs it for her", async () => {
   for (const [who, via] of [[user, undefined], [va, "text"]] as [typeof user, string | undefined][]) {
     const ask = { project_id: PROJECT, title: `Sign rider ${via ?? "in the app"}`, requested_via: via };

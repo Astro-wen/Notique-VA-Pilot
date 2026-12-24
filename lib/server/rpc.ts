@@ -3297,7 +3297,8 @@ export const handlers: Record<string, Handler> = {
         draft = await loadDraft(task.id);
       }
     }
-    return { task: { ...(await decorateTasks([task]))[0], ...(isStaff(p) ? { new_message: asNew(fresh) } : {}), changed_since: (await changesOn([task])).get(task.id) ?? [] }, project, messages, files: await decorateFiles(files), contextEvents: events, ...(draft !== undefined ? { draft } : {}) };
+    const [note] = task.origin_fact_id ? await withCorrectedFrom(q(await db().from("facts").select("id,event_id,statement").eq("id", task.origin_fact_id)) as Fact[]) : [];
+    return { task: { ...(await decorateTasks([task]))[0], corrected: note?.corrected_from ? { before: note.corrected_from, statement: note.statement } : null, ...(isStaff(p) ? { new_message: asNew(fresh) } : {}), changed_since: (await changesOn([task])).get(task.id) ?? [] }, project, messages, files: await decorateFiles(files), contextEvents: events, ...(draft !== undefined ? { draft } : {}) };
   },
 
   /**
