@@ -373,7 +373,7 @@ export function Ticket({ nav, taskId, onChanged }: { nav: VaNav; taskId: string;
               </>
             ) : (
               <>
-                {asked ?? (task.requested_via === "auto" ? `${first} promised this in` : "From")}
+                {asked ?? (task.requested_via === "auto" ? `${first} ${task.is_request ? "asked for" : "promised"} this in` : "From")}
                 {origin ? (
                   <>
                     {asked ? ", after " : " "}

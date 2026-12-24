@@ -54,14 +54,17 @@ const isReworded = (f: Fact) => f.origin === "ai" && !!f.ai_statement && f.ai_st
 /** The User corrected the note, its wording or only its day, and no VA has decided on it since. A plain yes from the User is no correction. */
 const isCorrectedBy = (f: Fact, userId: string) => f.verified_by === userId && (isReworded(f) || f.verdict === "edited" || f.verdict === "pending");
 
-/** The User promised something and the note names no day for it, so its ticket would have none either. */
-const lacksDay = (f: Fact) => f.section === "next_steps" && f.tag === "User" && !f.follow_up_date && !f.follow_up_condition && ["pending", "approved", "edited"].includes(f.verdict);
+/** The User asked the assistant for this. It is no promise to the client. */
+const isRequest = (f: Fact) => f.section === "next_steps" && f.tag === "Request";
+
+/** The User promised or asked for something and the note names no day for it, so its ticket would have none either. */
+const lacksDay = (f: Fact) => f.section === "next_steps" && (f.tag === "User" || isRequest(f)) && !f.follow_up_date && !f.follow_up_condition && ["pending", "approved", "edited"].includes(f.verdict);
 
 /** The notes one press of the bulk button approves: undecided, prepared from the transcript, and clear. A promise with no day is no part of it, or nobody would set the day. */
-const isConfident = (f: Fact) => f.verdict === "pending" && f.origin === "ai" && f.confidence !== null && f.confidence >= 0.8 && !lacksDay(f);
+const isConfident = (f: Fact) => f.verdict === "pending" && f.origin === "ai" && f.confidence !== null && f.confidence >= 0.8 && (isRequest(f) || !lacksDay(f));
 
 /** The User promised or asked for something by a day, and no ticket comes from it. What a client promised is not the VA's work. */
-const lacksTicket = (f: Fact, userFirst: string) => f.section === "next_steps" && !!f.follow_up_date && !f.suggested_task && (f.tag === "User" || (!!f.subject && firstName(f.subject) === userFirst)) && ["pending", "approved", "edited"].includes(f.verdict);
+const lacksTicket = (f: Fact, userFirst: string) => f.section === "next_steps" && !f.suggested_task && (isRequest(f) || (!!f.follow_up_date && (f.tag === "User" || (!!f.subject && firstName(f.subject) === userFirst)))) && ["pending", "approved", "edited"].includes(f.verdict);
 
 /** What a decision was made on: the server refuses it when the User has corrected the note since. */
 interface Seen {
@@ -124,6 +127,8 @@ function QuoteLine({ ev, note, speaker, onJump }: { ev: Evidence; note: string; 
   );
 }
 
+/** The kinds of a note under Promises, in the words of its label. */
+const promiseKind = (tag: string, first: string) => (tag === "Request" ? `${first} asked` : `${tag === "User" ? first : tag} promised`);
 const OPEN_LABEL: Record<string, string> = { questions: "Open question", risks: "Risk", next_steps: "Promise" };
 const SUBJECT_LABEL: Partial<Record<Section, string>> = { people: "Person", properties: "Property", next_steps: "Who promised" };
 
@@ -407,7 +412,10 @@ export function Verify({ nav, eventId }: { nav: VaNav; eventId: string }) {
     card?.scrollIntoView({ block: tall ? "start" : "nearest", behavior: calm() ? "auto" : "smooth" });
     if (!toTicket.current) return;
     toTicket.current = false;
-    card?.querySelector<HTMLInputElement>("[data-ticket-title]")?.focus();
+    const title = card?.querySelector<HTMLInputElement>("[data-ticket-title]");
+    title?.focus({ preventScroll: true });
+    // The bar with Save lies over the end of the form, so the ticket stands in the middle.
+    title?.scrollIntoView({ block: "center", behavior: "auto" });
   }, [editId]);
 
   // The rest of the edit form was asked for: the hand moves into it, and Save stays in view.
@@ -601,7 +609,7 @@ export function Verify({ nav, eventId }: { nav: VaNav; eventId: string }) {
       ...(draft.section !== fact.section ? { section: draft.section } : {}),
       statement: text,
       tag: (SECTION_TAGS[draft.section] ?? []).includes(draft.tag) ? draft.tag : null,
-      subject: SUBJECT_LABEL[draft.section] ? draft.subject.trim() || null : null,
+      subject: SUBJECT_LABEL[draft.section] && !(draft.section === "next_steps" && draft.tag === "Request") ? draft.subject.trim() || null : null,
       follow_up_date: draft.follow_up_date || null,
       follow_up_condition: draft.follow_up_condition || null,
       suggested_task: canTask && draft.withTask ? draft.task : null,
@@ -833,11 +841,14 @@ export function Verify({ nav, eventId }: { nav: VaNav; eventId: string }) {
       document.getElementById(`fact-${next.id}`)?.scrollIntoView({ block: "nearest", behavior: calm() ? "auto" : "smooth" });
     }
     bulkRun.current = Promise.all(ids.map((id) => saving.current[id]))
-      .then(() => rpc<{ approved: number }>("approveConfident", { event_id: eventId }))
+      // Each of the counted notes is approved by itself. Those left out are not touched.
+      .then(() => Promise.allSettled(ids.map((id) => rpc<Fact>("setVerdict", { fact_id: id, verdict: "approved", from: "pending", ...seen.current[id] }))))
       .then(
-        async (res) => {
+        async (all) => {
+          const failed = all.flatMap((r) => (r.status === "rejected" ? [r.reason as Error & { status?: number }] : []));
+          if (failed.length === all.length) throw failed[0];
           // Another window decided some of them first: show what is true now.
-          if (res.approved !== ids.length) await load();
+          if (failed.length) await load();
           return true;
         },
         async (err: Error) => {
@@ -1395,7 +1406,7 @@ export function Verify({ nav, eventId }: { nav: VaNav; eventId: string }) {
                           <div className="mb-2 flex flex-wrap items-center gap-1.5 empty:hidden">
                             {f.origin === "va" ? <Badge>{addedBy(f)}</Badge> : f.change_type === "changed" ? <Badge tone="warn" className="!whitespace-normal">Changed{f.changed_from ? ` from ${f.changed_from}` : ""}</Badge> : null}
                             {unsure ? <Badge tone="warn">Check closely</Badge> : null}
-                            {f.section === "next_steps" && f.tag ? <Badge tone={f.tag === "User" ? "accent" : "neutral"}>{f.tag === "User" ? `${f.subject || first} promised` : `${f.subject || f.tag} promised`}</Badge> : f.tag ? <Badge>{f.tag}</Badge> : null}
+                            {f.section === "next_steps" && f.tag ? <Badge tone={f.tag === "User" || isRequest(f) ? "accent" : "neutral"}>{f.subject && !isRequest(f) ? `${f.subject} promised` : promiseKind(f.tag, first)}</Badge> : f.tag ? <Badge>{f.tag}</Badge> : null}
                             {f.subject && f.section !== "next_steps" ? <Badge>{f.subject}</Badge> : null}
                           </div>
 
@@ -1427,18 +1438,18 @@ export function Verify({ nav, eventId }: { nav: VaNav; eventId: string }) {
                                       </Select>
                                     </Field>
                                     {SECTION_TAGS[draft.section] ? (
-                                      <Field label={draft.section === "next_steps" ? "Promised by" : "Label"}>
+                                      <Field label="Label">
                                         <Select value={draft.tag} onChange={(e) => setDraft({ ...draft, tag: e.target.value })}>
                                           <option value="">None</option>
                                           {(SECTION_TAGS[draft.section] ?? []).map((t) => (
                                             <option key={t} value={t}>
-                                              {draft.section === "next_steps" && t === "User" ? first : t}
+                                              {draft.section === "next_steps" ? promiseKind(t, first) : t}
                                             </option>
                                           ))}
                                         </Select>
                                       </Field>
                                     ) : null}
-                                    {SUBJECT_LABEL[draft.section] ? (
+                                    {SUBJECT_LABEL[draft.section] && !(draft.section === "next_steps" && draft.tag === "Request") ? (
                                       <Field label={SUBJECT_LABEL[draft.section] ?? ""}>
                                         <Input maxLength={80} value={draft.subject} onChange={(e) => setDraft({ ...draft, subject: e.target.value })} />
                                       </Field>
@@ -1522,7 +1533,7 @@ export function Verify({ nav, eventId }: { nav: VaNav; eventId: string }) {
                                     <Input
                                       autoFocus
                                       type="date"
-                                      aria-label="Day promised"
+                                      aria-label="Day"
                                       className="!h-8 !w-auto tabular-nums pointer-coarse:!h-11"
                                       max="2099-12-31"
                                       value={day.value}
