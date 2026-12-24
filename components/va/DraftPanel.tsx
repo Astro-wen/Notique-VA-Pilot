@@ -270,7 +270,8 @@ export function DraftPanel({ taskId, title, deliverables, next, draft, open, use
         </div>
       ) : null}
       {!writing && byHand && !rewriteFailed ? (
-        <p role="alert" className="mt-2 text-[13px] text-bad">
+        // Grey once the VA writes it by hand: it keeps its line, so the box does not move under the typing.
+        <p role="alert" className={cx("mt-2 text-[13px]", text.trim() ? "text-ink-3" : "text-bad")}>
           The draft could not be written.
         </p>
       ) : null}
@@ -353,11 +354,13 @@ export function DraftPanel({ taskId, title, deliverables, next, draft, open, use
             </Button>
           )}
           {editable && !rewrite ? (
-            <div className="ml-auto flex min-w-0 flex-1 basis-80 items-center justify-end gap-2">
-              <label htmlFor={`file-name-${taskId}`} className="shrink-0 text-[13px] text-ink-2">
-                File name
-              </label>
-              <Input id={`file-name-${taskId}`} className={cx(rowH, "min-w-0 max-w-80 flex-1")} maxLength={100} value={fileName ?? nameFrom(text, title)} disabled={sameAsSaved} onChange={(e) => setFileName(e.target.value)} />
+            <div className="ml-auto flex min-w-0 flex-1 basis-80 flex-wrap items-center justify-end gap-2">
+              <div className="flex min-w-0 flex-1 basis-60 items-center justify-end gap-2">
+                <label htmlFor={`file-name-${taskId}`} className="shrink-0 text-[13px] text-ink-2">
+                  File name
+                </label>
+                <Input id={`file-name-${taskId}`} className={cx(rowH, "min-w-0 flex-1 xl:max-w-80")} maxLength={100} value={fileName ?? nameFrom(text, title)} disabled={sameAsSaved} onChange={(e) => setFileName(e.target.value)} />
+              </div>
               <Button className={cx(rowH, "shrink-0")} variant={next ? "primary" : "outline"} busy={busy === "save"} disabled={sameAsSaved} onClick={save}>
                 <Swap a="Save to deliverables" b="Saved to deliverables" second={flashed === "save" || sameAsSaved} />
               </Button>
