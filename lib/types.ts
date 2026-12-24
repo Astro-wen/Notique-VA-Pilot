@@ -270,8 +270,12 @@ export interface Task {
   maybe_dropped?: string | null;
   /** The day the user promised the client, or needs it by, as YYYY-MM-DD. It is the due day while there is no ETA. */
   promised?: string | null;
+  /** VA lists and getTask: what the User wrote on it that no VA has seen yet. Null when there is nothing new. Never sent to the User. */
+  new_message?: NewMessage | null;
   /** getTask only: what changed for the client since this was opened and before it was delivered, newest first, five at most. */
   changed_since?: ChangedSince[];
+  /** Lists (getProject, vaTasks, vaQueue): how many changes changed_since would hold. */
+  changed_count?: number;
 }
 
 /** A note of the client that replaced or corrected an older one. The ticket's own words are not changed by it. */
@@ -283,6 +287,19 @@ export interface ChangedSince {
   at: string;
   /** False while nobody has checked the conversation it comes from. */
   checked: boolean;
+  /** The User corrected it herself and her words stand. Then it is "Corrected by you" and never "Not checked yet". */
+  by_user: boolean;
+}
+
+/** Messages by a User that are new for the VA, until a VA opens the ticket (sawMessages) or writes on it. */
+export interface NewMessage {
+  /** When the first of them was written. */
+  since: string;
+  /** When the last of them was written. */
+  at: string;
+  count: number;
+  /** The first line of the last one, cut at a whole word. */
+  text: string;
 }
 
 export interface TaskMessage {
@@ -294,6 +311,8 @@ export interface TaskMessage {
   channel: "in_app" | "text" | "email" | "call";
   body: string;
   created_at: string;
+  /** getTask for the VA only: no VA has seen this message of the User yet. */
+  is_new?: boolean;
 }
 
 export interface FileRow {
@@ -432,7 +451,7 @@ export interface CheckinItem {
   task_number: number | null;
   /** Waiting items only: the VA's latest message on the ticket, which is the question the user has not answered yet. */
   question?: string | null;
-  /** Notes only (confirm and question): what to put to the user, in a sentence that can be sent as it is. */
+  /** Notes (confirm and question) and finished work (unreviewed): what to put to the user, in a sentence that can be sent as it is. */
   ask?: string | null;
   /** When a logged check-in last asked about this. */
   asked_at?: string | null;
@@ -496,7 +515,7 @@ export interface ProjectListItem extends Project {
   /** Requests the VA is working on, not waiting on the user. */
   in_progress?: number;
   /** Requests the assistant has, for the list across clients on the home screen. */
-  with_assistant?: { id: string; title: string; eta: string | null; status: string; sent_at: string | null; /** The promised day, YYYY-MM-DD, which stands in for a missing eta. */ promised?: string | null; /** Something the user asked the assistant for, and not a promise to a client. */ is_request?: boolean; /** The line of its text that says what changed, or nothing. */ description?: string; /** The title of a later conversation after which this may no longer be needed. */ maybe_dropped?: string | null }[];
+  with_assistant?: { id: string; title: string; eta: string | null; status: string; sent_at: string | null; /** The promised day, YYYY-MM-DD, which stands in for a missing eta. */ promised?: string | null; /** Something the user asked the assistant for, and not a promise to a client. */ is_request?: boolean; /** The line of its text that says what changed, or nothing. */ description?: string; /** The title of a later conversation after which this may no longer be needed. */ maybe_dropped?: string | null; /** How many changes "Changed since ..." lists for it. */ changed_count?: number }[];
   /** Uploads that could not be read. */
   failed_events?: number;
   to_confirm?: number;
@@ -524,8 +543,8 @@ export interface TaskDraft {
 /** What a row is about. Other sources can add kinds later. */
 export type WorkKind = "ticket" | "conversation" | "checkin" | "note" | "client" | "sender";
 
-/** The parts of the list, in the order they are shown. conversations are the ones that can be verified now, failed the ones that could not be prepared. */
-export type WorkGroupKey = "tickets" | "conversations" | "failed" | "checkins" | "dates" | "quiet" | "senders" | "escalated";
+/** The parts of the list, in the order they are shown. messages are tickets a User wrote on. conversations are the ones that can be verified now, failed the ones that could not be prepared. */
+export type WorkGroupKey = "messages" | "tickets" | "conversations" | "failed" | "checkins" | "dates" | "quiet" | "senders" | "escalated";
 
 /** How pressing a row is: overdue, due today, waiting on the user, or none of these. */
 export type WorkTone = "late" | "today" | "waiting" | "plain";
@@ -558,6 +577,10 @@ export interface WorkItem {
   /** The date behind the reason, in words, in the user's time zone. */
   when: string | null;
   open: WorkTarget;
+  /** Tickets only: what the User wrote on it that no VA has seen yet. The rows of the group messages always have it. */
+  new_message?: NewMessage | null;
+  /** Tickets only: how many changes "Changed since ..." lists for it. */
+  changed_count?: number;
   /** Tickets only: the title of a later conversation after which this may no longer be needed. */
   maybe_dropped?: string | null;
 }

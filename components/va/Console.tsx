@@ -128,7 +128,7 @@ export function Console() {
     if (item.user_id !== agentId) serve(item.user_id);
     const to = item.open;
     const whose = { agent: item.user_id };
-    if (to.to === "ticket") go("project", { id: to.project_id, tab: "tickets", task: to.task_id, from: "today", ...whose });
+    if (to.to === "ticket") go("project", { id: to.project_id, tab: "tickets", task: to.task_id, from: "today", at: item.key.startsWith("message:") ? "thread" : undefined, ...whose });
     else if (to.to === "client") go("project", { id: to.project_id, tab: "profile", from: "today", ...whose });
     else if (to.to === "conversation") go("event", { id: to.event_id, from: "today", ...whose });
     else if (to.to === "checkin") go("checkin", whose);

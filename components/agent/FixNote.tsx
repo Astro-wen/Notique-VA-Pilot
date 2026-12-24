@@ -1,5 +1,5 @@
 "use client";
-import { useRef, useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import { dayName, toLocalInput } from "@/lib/client/format";
 import { keepWords, missingInFix, openFix, pickFix, typeFix, type Fix } from "@/lib/client/figures";
 import type { Fact } from "@/lib/types";
@@ -39,13 +39,38 @@ export interface Fixes {
   result: (f: Fact) => Correction;
 }
 
+interface Kept {
+  open: string | null;
+  fixes: Record<string, Fix>;
+}
+const keptKey = (list: string) => `notique.fixes.${list}`;
+function readKept(list: string): Kept {
+  try {
+    const { open, fixes } = JSON.parse(window.sessionStorage.getItem(keptKey(list)) ?? "null") as Kept;
+    // A box nothing was typed in does not open again.
+    return { open: open && fixes[open] ? open : null, fixes };
+  } catch {
+    return { open: null, fixes: {} };
+  }
+}
+function keep(list: string, kept: Kept) {
+  try {
+    if (Object.keys(kept.fixes).length) window.sessionStorage.setItem(keptKey(list), JSON.stringify(kept));
+    else window.sessionStorage.removeItem(keptKey(list));
+  } catch {
+    /* Storage can be full or switched off. Then the words last as long as the page. */
+  }
+}
+
 /**
- * What is being typed into the Fix boxes of a list, by note. It lives with the page, so neither a refresh behind nor
- * a look at another tab wipes it. When the sentence and the day follow each other is decided in lib/client/figures.ts.
+ * What is being typed into the Fix boxes of a list, by note. Kept for the session under the name of the list, so
+ * neither a refresh behind, another tab nor a look at another client wipes it. When the sentence and the day follow each other is decided in lib/client/figures.ts.
  */
-export function useFixes(tz?: string | null): Fixes {
-  const [open, setOpen] = useState<string | null>(null);
-  const [fixes, setFixes] = useState<Record<string, Fix>>({});
+export function useFixes(list: string, tz?: string | null): Fixes {
+  const [kept] = useState(() => readKept(list));
+  const [open, setOpen] = useState<string | null>(kept.open);
+  const [fixes, setFixes] = useState<Record<string, Fix>>(kept.fixes);
+  useEffect(() => keep(list, { open, fixes }), [list, open, fixes]);
   const saved = (f: Fact) => openFix(f.statement, f.follow_up_date);
   const of = (f: Fact) => fixes[f.id] ?? saved(f);
   const change = (f: Fact, to: (fix: Fix) => Fix) => setFixes((all) => ({ ...all, [f.id]: to(all[f.id] ?? saved(f)) }));

@@ -1,7 +1,8 @@
 /* What the VA's screens read out of a text: the sentence behind a note,
    the title for a ticket, and which lines of a first draft are still to fill in. Pure functions. */
 import { cutTitle } from "@/lib/server/work";
-import type { Fact } from "@/lib/types";
+import { toLocalInput } from "@/lib/client/format";
+import type { Fact, Task } from "@/lib/types";
 
 const COMMON = new Set("the and for are was has had his her him she its you our not but can who how why any all may did per about after also been before being both could does each from have here into just more need needs once only other over said some such than that their them then there these they this those want wants were what when where whether which while will with would your".split(" "));
 
@@ -77,10 +78,104 @@ export function proofOf(quote: string, note: string): string | null {
   return `${at > 0 ? "... " : ""}${all[at]}${at < all.length - 1 ? " ..." : ""}`;
 }
 
-/** The quotes to show under a note: the first one, and each other one that has a sentence which proves something of the note. */
+/** The quotes to show under a note: the first one, and each other one that proves something the quotes before it do not. A name counts as well, and a line that agrees to the time always stands. */
 export function quotesFor<T extends { quote: string }>(evidence: T[], note: string): T[] {
   const said = points(note);
-  return evidence.filter((ev, i) => i === 0 || sentences(ev.quote).some((s) => held(said, s) >= ENOUGH));
+  const names = capitals(note);
+  const shown: T[] = [];
+  for (const ev of evidence) {
+    const before = shown.map((s) => s.quote).join("\n");
+    const adds = held(said, ev.quote, before) > 0 || names.some((n) => holdsWord(ev.quote, n) && !holdsWord(before, n)) || noteTimes(note).some((t) => clockTimes(ev.quote).some((q) => sameTime(t, q)));
+    if (!shown.length || adds || sentences(ev.quote).some((s) => held(said, s) >= ENOUGH)) shown.push(ev);
+  }
+  return shown;
+}
+
+/* ---------- Which notes are clear ---------- */
+
+/** A word that is only right on the day it was said. */
+const RELATIVE = /\b(?:tomorrow|tonight|today|yesterday|this (?:morning|afternoon|evening|weekend)|next (?:week|weekend))\b/i;
+
+/** The first such word in a text, as it is written there. Null when it has none. */
+export const relativeDay = (text: string): string | null => text.match(RELATIVE)?.[0] ?? null;
+
+const bareName = (word: string) => word.replace(/['’]s?$/, "").toLowerCase();
+/** Whether a text has this word, also as "Biscuit's" or "the Novaks". */
+const holdsWord = (text: string, word: string) => (text.match(/[\p{L}][\p{L}'’-]*/gu) ?? []).some((w) => bareName(w) === word || bareName(w) === `${word}s` || `${bareName(w)}s` === word);
+
+/** The words of a text that start with a capital inside a sentence, where only a name does. */
+function capitals(text: string): string[] {
+  return Array.from(text.matchAll(/(?<=[\p{L}\d,'’)]\s+)\p{Lu}\p{Ll}[\p{L}'’-]*/gu)).map((m) => bareName(m[0]));
+}
+
+const NO_PERSON = new RegExp(`^(?:${MONTH}|(?:Mon|Tues|Wednes|Thurs|Fri|Satur|Sun)days?|Mrs?\\.?|Ms\\.?|Dr\\.?|I)$`);
+const STREET = /^(?:St|Street|Ave|Avenue|Blvd|Boulevard|Rd|Road|Ct|Court|Ln|Lane|Dr|Drive|Pl|Place|Way|Ter|Terrace|Cir|Circle|Pkwy|Hwy)$/;
+
+/** The people and pets a note names, each with all the words of the name. `known` has the words that are names: the first word of a sentence is one only when it is there. */
+function peopleIn(note: string, known: Set<string>): string[][] {
+  const found: string[][] = [];
+  for (const m of note.matchAll(/\p{Lu}[\p{L}-]*(?:\.(?=\s+\p{Lu}))?(?:\s+\p{Lu}[\p{L}-]*)*/gu)) {
+    const before = note.slice(0, m.index);
+    const run = m[0].split(/\s+/);
+    // A street, a house with its number, a town and "the Zuni house" are places. "The Webbs" are people.
+    if (run.some((w) => STREET.test(w)) || /\d\s+$/.test(before) || /\b(?:in|near)\s+$/i.test(before) || (/\bthe\s+$/i.test(before) && !/s$/.test(m[0]))) continue;
+    const starts = /(?:^|[.!?:;]\s+|["“(])$/.test(before);
+    const words = run.filter((w, i) => !NO_PERSON.test(w) && !/^\p{Lu}+$/u.test(w) && (i > 0 || !starts || known.has(bareName(w)))).map(bareName);
+    if (words.length) found.push(words);
+  }
+  return found;
+}
+
+/** What a note is checked against: its own people, who need no quote, and every line of the conversation, which tells what is a name. */
+export interface NoteContext {
+  /** The User's and the client's names. */
+  own: string[];
+  /** The transcript, and the names of its speakers. */
+  lines: { speaker: string; text: string }[];
+}
+
+const MONEY = /\$\s?(\d[\d,]*(?:\.\d+)?)\s?(k|m|thousand|million)?\b/gi;
+const NUMBER = /(?<![\d.,])(\d[\d,]*(?:\.\d+)?)\s?(k|m|thousand|million)?\b/gi;
+const worth = (m: RegExpMatchArray) => Math.round(Number(m[1].replace(/,/g, "")) * (/^k|^t/i.test(m[2] ?? "") ? 1000 : /^m/i.test(m[2] ?? "") ? 1000000 : 1));
+
+type Clock = { hour: number; minute: number; half: string | null };
+const HOURS = "one two three four five six seven eight nine ten eleven twelve".split(" ");
+const sameTime = (a: Clock, b: Clock) => a.hour === b.hour && a.minute === b.minute && (!a.half || !b.half || a.half === b.half);
+const NOON = (text: string): Clock[] => [...(/\bnoon\b/i.test(text) ? [{ hour: 12, minute: 0, half: "p" }] : []), ...(/\bmidnight\b/i.test(text) ? [{ hour: 12, minute: 0, half: "a" }] : [])];
+/** The clock times a note gives. */
+function noteTimes(note: string): Clock[] {
+  return [...NOON(note), ...Array.from(note.matchAll(/(?<![\d$.,/:])(\d{1,2})(?::(\d{2})(?:\s?([ap])\.?m\b)?|\s?([ap])\.?m\b)/gi)).map((m) => ({ hour: Number(m[1]), minute: Number(m[2] ?? 0), half: (m[3] ?? m[4])?.toLowerCase() ?? null }))];
+}
+/** The times people say: "10 AM", "10ish?", "10 it is", "after four". A number of anything else is no time. */
+function clockTimes(quote: string): Clock[] {
+  const text = quote.replace(new RegExp(`\\b(?:${HOURS.join("|")})\\b`, "gi"), (w) => String(HOURS.indexOf(w.toLowerCase()) + 1));
+  const said = NOON(text);
+  for (const m of text.matchAll(/(?<![\d$.,/:])(\d{1,2})(?::(\d{2}))?(?:\s?([ap])\.?\s?m\b\.?|\s?(ish\b|o['’]?clock\b))?(?![\d/%:]|[.,]\d)/gi)) {
+    const [before, after] = [text.slice(0, m.index), text.slice(m.index + m[0].length)];
+    const plainly = m[2] || m[3] || m[4];
+    const meant = /\b(?:at|by|around|after|before|until|till|from|between)\s+$/i.test(before) && !/^\s*(?:k\b|percent|minutes?|min\b|hours?|days?|weeks?|months?|years?|homes?|houses?|people)/i.test(after);
+    const agreed = /^\s*(?:it is\b|works\b|is (?:fine|good|perfect)\b|[?!.]|$)/i.test(after) && !new RegExp(`${MONTH}\\s+$`).test(before);
+    if (plainly || meant || agreed) said.push({ hour: Number(m[1]), minute: Number(m[2] ?? 0), half: m[3]?.toLowerCase() ?? null });
+  }
+  return said;
+}
+
+/**
+ * Whether the quotes under a note carry it: every amount of money, every clock time and every person or pet in it is
+ * found there, and no word in it goes out of date. The speaker stands beside each quote, so that name is found as well.
+ */
+export function isCarried(note: Pick<Fact, "statement"> & { evidence: { speaker: string; quote: string }[] }, context: NoteContext): boolean {
+  if (relativeDay(note.statement)) return false;
+  const quotes = quotesFor(note.evidence, note.statement);
+  const text = quotes.map((q) => q.quote).join("\n");
+  const numbers = Array.from(text.matchAll(NUMBER)).map(worth);
+  if (Array.from(note.statement.matchAll(MONEY)).some((m) => !numbers.includes(worth(m)))) return false;
+  const times = quotes.flatMap((q) => clockTimes(q.quote));
+  if (noteTimes(note.statement).some((t) => !times.some((q) => sameTime(t, q)))) return false;
+  const speakers = context.lines.map((l) => l.speaker);
+  const known = new Set([...context.lines.flatMap((l) => capitals(l.text)), ...speakers.flatMap((s) => s.split(/\s+/).map(bareName))]);
+  const found = `${text}\n${quotes.map((q) => q.speaker).join("\n")}\n${context.own.join("\n")}`;
+  return peopleIn(note.statement, known).every((words) => words.some((w) => holdsWord(found, w)));
 }
 
 /** A first title for a ticket from a note: "Morgan will send Ruth a pricing summary by Friday." becomes "Send Ruth a pricing summary". */
@@ -134,10 +229,32 @@ export function openGaps(gaps: string[], text: string, first: FirstNotes): strin
   });
 }
 
+/* ---------- The name of the finished work ---------- */
+
+/** What a request tells the assistant to do, and for whom. The work itself is what follows. */
+const MAKE = /^(?:draft|write|prepare|create|make|build|compile|find|get|pull|gather|collect|look up|research|request|order|book|schedule|check|confirm|compare|estimate|calculate|update|revise|rewrite|review|summarize|list|shortlist|send|share)\s+/i;
+const FOR_WHOM = /^(?:me|(?:\p{Lu}\p{Ll}+\s+){0,1}\p{Lu}\p{Ll}+)\s+(?=(?:a|an|the|some|\p{Ll}+)\s)/u;
+
+/** A name for the file from the title of its ticket: "Draft the prep checklist text for Bettina" gives "Prep checklist text for Bettina". */
+export function workName(ticket: string): string {
+  const title = ticket.trim();
+  const verb = title.match(MAKE)?.[0] ?? "";
+  let rest = title.slice(verb.length);
+  if (/^(?:send|get|find|make|write)\b/i.test(verb)) rest = rest.replace(FOR_WHOM, "");
+  // "Check whether the garage needs a permit" and "Compare the offer with a listing" lose their sense without the verb.
+  if (!verb || /^(?:with|if|whether|that|to|for|of|on|in|at|about|and|or|up|out|him|her|them|me|us|who|what|which|when|where|how|why)\b/i.test(rest)) return title;
+  if ((/^compare/i.test(verb) && /\b(?:with|to|against)\b/i.test(rest)) || (/^(?:check|confirm)/i.test(verb) && /\b(?:is|are|was|has|have)\b/i.test(rest))) return title;
+  rest = rest.replace(/^(?:a|an|the|some)\s+(?=\S)/i, "");
+  return rest ? rest.charAt(0).toUpperCase() + rest.slice(1) : title;
+}
+
 /* ---------- Small rules of the screens ---------- */
 
 /** The ticked rows under "Did this answer any earlier questions?". A note this conversation replaces is no row there, so it is not counted. */
 export const tickedRows = (settles: string[], rows: { id: string }[]): string[] => settles.filter((id) => rows.some((r) => r.id === id));
+
+/** The ticks on the screen after a decision: what the server changed on the ones it was sent with (`before`) is changed here, and a tick made meanwhile stays. */
+export const settlesAfter = (now: string[], before: string[], answer: string[]): string[] => [...now.filter((id) => answer.includes(id) || !before.includes(id)), ...answer.filter((id) => !before.includes(id) && !now.includes(id))];
 
 /** The summary may still say what the User has corrected: the words of a note changed, not only its day, and nobody rewrote the summary since. */
 export const summaryIsOlder = (notes: Pick<Fact, "statement" | "verdict" | "corrected_from" | "summary_newer">[]): boolean =>
@@ -149,6 +266,10 @@ export function dayLine(ymd: string, today: string): string {
   const far = Math.abs(Date.parse(ymd) - Date.parse(today)) > 180 * 86400000;
   return new Intl.DateTimeFormat("en-US", { timeZone: "UTC", weekday: "short", month: "short", day: "numeric", ...(far ? { year: "numeric" } : {}) }).format(Date.parse(ymd));
 }
+
+/** The day the User gave, on an open ticket whose ETA comes after it. That day comes first then, so the ticket is listed by it, as on Today. */
+export const missedDay = (task: Pick<Task, "eta" | "promised" | "status">, tz: string, eta = task.eta): string | null =>
+  eta && task.promised && ["received", "in_progress", "waiting"].includes(task.status) && toLocalInput(eta, tz).slice(0, 10) > task.promised ? task.promised : null;
 
 /** Where the console goes when another User is chosen. What is open belongs to one User, so it gives way to the list it came from. */
 export function afterSwitch<V extends string>(view: V, ticketOpen: boolean): V | "queue" | "tasks" | "projects" {

@@ -10,7 +10,7 @@ import { useSession } from "../Session";
 import type { VaNav } from "./Console";
 import { commitHeld, guardLeaving, useHeld } from "./live";
 import { conversationHandled } from "./Queue";
-import { proofOf, quotesFor, summaryIsOlder, tickedRows, titleFrom } from "./words";
+import { isCarried, proofOf, quotesFor, relativeDay, settlesAfter, summaryIsOlder, tickedRows, titleFrom, type NoteContext } from "./words";
 
 const CHECKS: { key: CheckKey; label: string }[] = [
   { key: "consent", label: "Everyone agreed to be recorded" },
@@ -59,8 +59,8 @@ const isRequest = (f: Fact) => f.section === "next_steps" && f.tag === "Request"
 /** The User promised or asked for something and the note names no day for it, so its ticket would have none either. */
 const lacksDay = (f: Fact) => f.section === "next_steps" && (f.tag === "User" || isRequest(f)) && !f.follow_up_date && !f.follow_up_condition && ["pending", "approved", "edited"].includes(f.verdict);
 
-/** The notes one press of the bulk button approves: undecided, prepared from the transcript, and clear. A promise with no day is no part of it, or nobody would set the day. */
-const isConfident = (f: Fact) => f.verdict === "pending" && f.origin === "ai" && f.confidence !== null && f.confidence >= 0.8 && !lacksDay(f);
+/** The notes one press of the bulk button approves: undecided, prepared from the transcript, and clear. A promise with no day is no part of it, or nobody would set the day. Nor is a note its quotes do not carry. */
+const isConfident = (f: Fact, context: NoteContext) => f.verdict === "pending" && f.origin === "ai" && f.confidence !== null && f.confidence >= 0.8 && !lacksDay(f) && isCarried(f, context);
 
 /** The User promised or asked for something by a day, and no ticket comes from it. What a client promised is not the VA's work. */
 const lacksTicket = (f: Fact, userFirst: string) => f.section === "next_steps" && !f.suggested_task && (isRequest(f) || (!!f.follow_up_date && (f.tag === "User" || (!!f.subject && firstName(f.subject) === userFirst)))) && ["pending", "approved", "edited"].includes(f.verdict);
@@ -440,7 +440,9 @@ export function Verify({ nav, eventId }: { nav: VaNav; eventId: string }) {
   }, [more]);
   const pending = facts.filter((f) => f.verdict === "pending").length;
   // Undecided notes that are clear. They can be approved together.
-  const confident = facts.filter(isConfident).length;
+  const context = useMemo<NoteContext>(() => ({ own: [nav.agent.name, detail?.project.client_name ?? ""], lines: detail?.lines ?? [] }), [nav.agent.name, detail?.project.client_name, detail?.lines]);
+  const clear = useMemo(() => facts.filter((f) => isConfident(f, context)).map((f) => f.id), [facts, context]);
+  const confident = clear.length;
   const checks = event?.checks ?? {};
   const shownChecks = CHECKS.filter((c) => c.key !== "consent" || (event && isRecorded(event.source)));
   const checksLeft = shownChecks.filter((c) => !checks[c.key]).length;
@@ -475,6 +477,10 @@ export function Verify({ nav, eventId }: { nav: VaNav; eventId: string }) {
     // Only the transcript moves. The page and the list of notes stay where they are.
     box.scrollTo({ top: box.scrollTop + top - frame.top - Math.max(12, (frame.height - (bottom - top)) / 3), behavior: calm() ? "auto" : "smooth" });
   }, [proofKey, linesReady]);
+  const settlesRef = useRef<string[]>([]);
+  useEffect(() => {
+    settlesRef.current = event?.settles ?? [];
+  });
   const speakerMap = event?.speaker_map ?? {};
   const nameOf = (raw: string) => speakerMap[raw] || raw;
   const speakers = useMemo(() => Array.from(new Set((detail?.lines ?? []).map((l) => l.speaker))).slice(0, 8), [detail?.lines]);
@@ -536,7 +542,12 @@ export function Verify({ nav, eventId }: { nav: VaNav; eventId: string }) {
     const prior = saving.current[fact.id] ?? Promise.resolve();
     const mine = prior.then(async () => {
       try {
-        const saved = await rpc<Fact>("setVerdict", { fact_id: fact.id, verdict, from: before.verdict, ...(seen.current[fact.id] ?? seenOf(before)), ...extra });
+        // What was ticked by hand a moment ago reaches the server first.
+        await settleQueue.current;
+        const ticked = settlesRef.current;
+        const { settles, ...saved } = await rpc<Fact & { settles?: string[] }>("setVerdict", { fact_id: fact.id, verdict, from: before.verdict, ...(seen.current[fact.id] ?? seenOf(before)), ...extra });
+        // A declined note answers nothing, so the server has unticked the note it replaced. What the VA ticked meanwhile stands.
+        if (settles) setDetail((d) => (d ? { ...d, event: { ...d.event, settles: settlesAfter(d.event.settles ?? [], ticked, settles) } } : d));
         if (event && isCorrectedBy(saved, event.agent_id)) corrected.current[saved.id] = saved.statement;
         seen.current[saved.id] = seenOf(saved);
         // This VA's own save changed the note under an edit that was already open.
@@ -806,7 +817,7 @@ export function Verify({ nav, eventId }: { nav: VaNav; eventId: string }) {
       const res = await rpc<{ suggested_tasks: number; accepted: number }>("submitEvent", { event_id: eventId, checks: checksRef.current ?? undefined });
       const asked = facts.filter((f) => f.verdict === "insufficient").length;
       const verified = res.accepted ? `${plural(res.accepted, "note")} verified` : "No notes verified";
-      leave(`Submitted. ${verified}${asked ? `, ${asked} for ${first} to confirm` : ""}.`, { message: `Sent to ${first}. ${verified} for ${detail.project.client_name}.`, reopen: true });
+      leave(`Submitted. ${verified}${asked ? `, ${asked} for ${first} to confirm` : ""}.`, { message: `${first} has the notes for ${detail.project.client_name}.`, reopen: true });
     } catch (err) {
       say("submit", (err as Error).message);
     } finally {
@@ -816,7 +827,7 @@ export function Verify({ nav, eventId }: { nav: VaNav; eventId: string }) {
 
   /**
    * Back to where the conversation was opened. The queue shows it leaving the list with `result` on it.
-   * Today and a ticket have no such row, so there a toast says it.
+   * Today and a ticket have no such row, so there a toast says it. Who has the notes now is said everywhere.
    */
   function leave(result: string, elsewhere: { message: string; reopen?: boolean }) {
     if (!detail || !event) return;
@@ -834,13 +845,14 @@ export function Verify({ nav, eventId }: { nav: VaNav; eventId: string }) {
       toast(elsewhere.message, elsewhere.reopen ? { action: { label: "Reopen", run: () => void again() } } : undefined);
     } else {
       conversationHandled({ row: { ...event, project_name: detail.project.client_name, fact_count: facts.length, resolved_count: facts.length - pending, line_count: detail.lines.length }, result });
+      if (elsewhere.reopen) toast(elsewhere.message);
     }
     nav.go("queue");
   }
 
   /** Approves every undecided note that is clear, in one step. Undo is offered in the same place. */
   function approveConfident() {
-    const ids = facts.filter(isConfident).map((f) => f.id);
+    const ids = clear;
     if (readOnly || ids.length === 0) return;
     say("bulk", null);
     for (const id of ids) say(id, null);
@@ -1033,6 +1045,9 @@ export function Verify({ nav, eventId }: { nav: VaNav; eventId: string }) {
   const toConfirm = count("insufficient");
   // The summary was written before these words were corrected.
   const changed = facts.some((f) => isReworded(f) && (f.verdict === "approved" || f.verdict === "edited"));
+
+  // The User reads the summary on another day, when "tomorrow" is wrong.
+  const passing = relativeDay(summary);
 
   /** What a decided note says: what was decided, and by whom when it was not this VA. */
   const outcome = (f: Fact): string => {
@@ -1786,9 +1801,10 @@ export function Verify({ nav, eventId }: { nav: VaNav; eventId: string }) {
           <p>{verified ? `${first} will see ${plural(verified, "verified note")}.` : `${first} will see no verified notes.`}</p>
           {toConfirm ? <p>{`${plural(toConfirm, "note goes", "notes go")} to ${first} to confirm.`}</p> : null}
         </div>
-        {summary && (declined || changed) ? (
+        {summary && (declined || changed || passing) ? (
           <div className="mt-4 text-sm">
-            <p className="text-ink">{declined ? "Check that the summary does not mention what you declined." : "Check that the summary still matches the notes."}</p>
+            {declined || changed ? <p className="text-ink">{declined ? "Check that the summary does not mention what you declined." : "Check that the summary still matches the notes."}</p> : null}
+            {passing ? <p className="text-ink">{`The summary says "${passing.toLowerCase()}". ${first} may read it on another day.`}</p> : null}
             <p className="mt-1.5 text-[13px] text-ink-2">{summary}</p>
           </div>
         ) : null}

@@ -1,6 +1,7 @@
 import test, { mock } from "node:test";
 import assert from "node:assert/strict";
-import { FEEDBACK_LABEL, SOURCE_LABEL, TASK_STATUS_LABEL, ago, agoWords, byWhen, correctionForTicket, correctionForUser, dateTime, expected, followUpText, fromLocalInput, inSentence, projectLine, remaining, saidAbove, spanWords, taskState, toLocalInput } from "@/lib/client/format";
+import type { Fact } from "@/lib/types";
+import { FEEDBACK_LABEL, SOURCE_LABEL, TASK_STATUS_LABEL, ago, agoWords, byWhen, correctionForTicket, correctionForUser, dateTime, expected, followUpText, oldDay, fromLocalInput, inSentence, projectLine, remaining, saidAbove, spanWords, taskState, toLocalInput } from "@/lib/client/format";
 
 const LA = "America/Los_Angeles";
 // Wednesday, December 23, 2026, 10:00 AM in Los Angeles.
@@ -152,6 +153,39 @@ test("R2: a request whose day was changed says so in its day line", () => {
   // Something else was corrected, or there is no day any more.
   assert.equal(day(`Corrected by Ruth: They can pay $485,000.\n\n${REQUEST}`), "Promised for Sun, Dec 27");
   assert.equal(day(`Ruth changed the day from Saturday, December 26 to Sunday, December 27.\n\n${REQUEST}`, null), undefined);
+});
+
+test("G11: a day that has passed says so", () => {
+  const day = (more = {}) => expected({ eta: null, promised: "2020-12-21", description: "Pull comps.", ...more }, LA);
+  assert.deepEqual(day(), { text: "Was promised for Mon, Dec 21, 2020", late: true });
+  assert.equal(day({ is_request: true })?.text, "Was needed by Mon, Dec 21, 2020");
+  assert.equal(day({ description: "Ruth changed the day from Friday, December 18 to Monday, December 21.\n\nPull comps." })?.text, "Was promised for Mon, Dec 21, 2020");
+});
+
+test("G6: the sentence of a promise no longer stands by the day it had", () => {
+  const note = (statement: string, due: string | null, more = {}) => ({ section: "next_steps", statement, follow_up_date: due, event_occurred_at: "2026-12-24T18:00:00Z", ...more }) as Fact;
+  const old = (f: Fact, change?: string) => {
+    const at = oldDay(f, change, LA);
+    return at && f.statement.slice(at.start, at.end);
+  };
+  const GLORIA = "Gloria will send the Whitfields sales prices of similar homes by Monday, December 28.";
+  assert.equal(old(note(GLORIA, "2026-12-30", { corrected_from: GLORIA, corrected_from_day: "2026-12-28" })), "Monday, December 28");
+  // Moved in Edit request, or by the assistant.
+  assert.equal(old(note(GLORIA, "2026-12-30"), "Gloria changed the day from Monday, December 28 to Wednesday, December 30."), "Monday, December 28");
+  assert.equal(old(note(GLORIA, "2026-12-30"), "Patrick set the day to Wednesday, December 30."), "Monday, December 28");
+  assert.equal(old(note("Gloria will send the list on December 28.", "2026-12-26"), "Gloria changed the day from Monday, December 28 to Saturday, December 26."), "December 28");
+  assert.equal(old(note("Gloria will send the list tomorrow.", "2026-12-30", { corrected_from: "Gloria will send the list tomorrow.", corrected_from_day: "2026-12-25" })), "tomorrow");
+  for (const f of [
+    note(GLORIA, "2026-12-28"),
+    note(GLORIA, null),
+    note("Gloria will send the list by December 28, for the tour on January 4.", "2026-12-30"),
+    // Another day than the due one: the shoot, a closing, a tour that was.
+    note("Gloria will have Patrick book the photographer on Thursday, January 7 at 10 AM.", "2026-12-30", { corrected_from: "x", corrected_from_day: null }),
+    note("Gloria will send comps so they can close by January 29.", "2026-12-30", { corrected_from: "x", corrected_from_day: "2026-12-28" }),
+    note("Gloria will send notes on the tour of December 28.", "2026-12-30"),
+    note("Gloria will send the list by tomorrow.", "2026-12-30", { corrected_from: GLORIA, corrected_from_day: "2026-12-25" }),
+    note("The closing is by Monday, December 28.", "2026-12-30", { section: "timeline" }),
+  ]) assert.equal(old(f), null, f.statement);
 });
 
 test("R7 and H8: the history does not repeat what stands above it", () => {

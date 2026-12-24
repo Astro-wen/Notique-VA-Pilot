@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
-import { askAboutNote, checkinItems, markAsked, type CheckinRows } from "@/lib/server/checkin";
+import { askAboutNote, askAboutWork, checkinItems, markAsked, withoutGreeting, type CheckinRows } from "@/lib/server/checkin";
 import { conversationProblem, draftProblem, watchProblem } from "@/lib/server/log";
 import { dayFor, withoutSource } from "@/lib/server/pipeline";
 import { conversationTitle } from "@/lib/server/rpc";
@@ -169,13 +169,47 @@ test("an open question is put to the User as a question", () => {
   assert.match(askAboutNote("Grace Lin", "May is when she moves."), /^I noted this about Grace: /);
 });
 
-test("N3: a question that talks about the User by name is quoted to her", () => {
-  assert.equal(askAboutNote("Gil Reyes", "What list price will Diane recommend when she calls Gil on Monday, December 28?", true, "Diane Cole"), 'An open question about Gil: "What list price will Diane recommend when she calls Gil on Monday, December 28?" Do you know yet?');
-  assert.equal(askAboutNote("Gil Reyes", "Whether Diane's lender agrees.", true, "Diane Cole"), 'An open question about Gil: "Whether Diane\'s lender agrees?" Do you know yet?');
-  assert.equal(askAboutNote("Gil Reyes", "Is the roof new?", true, "Diane Cole"), "A question about Gil: is the roof new?");
-  assert.equal(askAboutNote("Gil Reyes", "Diane likes the yard.", false, "Diane Cole"), 'I noted this about Gil: "Diane likes the yard." Is that still right?');
+test("N3, I2: the User is addressed as you where that is certain, else the note is quoted to her", () => {
+  const morgan = (client: string, note: string, question = false) => askAboutNote(client, note, question, "Morgan Bailey");
+  // Her own promise.
+  assert.equal(morgan("Nadine Brooks", "Morgan will send the brochure by Friday, December 25, for the tour on December 28."), "About Nadine: you said you would send the brochure by Friday, December 25, for the tour on December 28. Is that still right?");
+  assert.equal(morgan("Nadine Brooks", "Morgan Bailey will send Morgan's brochure"), "About Nadine: you said you would send your brochure. Is that still right?");
+  // An open question.
+  assert.equal(morgan("Silas Renner", "What list price will Morgan recommend to Silas for 88 Juniper Ct.?", true), "A question about Silas: what list price will you recommend to Silas for 88 Juniper Ct.?");
+  assert.equal(morgan("Dennis and Ama Okoye", "Morgan, do you want the 30 year rate or the 15 year rate?"), "A question about Dennis and Ama Okoye: do you want the 30 year rate or the 15 year rate?");
+  assert.equal(morgan("Nora Vance", "Her sister Elena will see the condo with her next weekend. Elena does not pay."), 'I noted this about Nora: "Her sister Elena will see the condo with her next weekend. Elena does not pay." Is that still right?');
+  const gil = (note: string, question = true) => askAboutNote("Gil Reyes", note, question, "Diane Cole");
+  assert.equal(gil("Whether Diane's lender agrees."), "A question about Gil: whether your lender agrees?");
+  assert.equal(gil("Does Diane need the survey?"), "A question about Gil: do you need the survey?");
+  assert.equal(gil("When does Diane Cole want the keys, and has Diane signed?"), "A question about Gil: when do you want the keys, and have you signed?");
+  assert.equal(gil("Is Diane free on Monday?"), "A question about Gil: are you free on Monday?");
+  for (const verb of ["would", "should", "can", "could", "did"]) assert.equal(gil(`What ${verb} Diane send?`), `A question about Gil: what ${verb} you send?`);
+  assert.equal(gil("Does the piano stay? The stager wants it out."), "A question about Gil: does the piano stay? The stager wants it out.");
+  assert.equal(gil("Is the roof new?"), "A question about Gil: is the roof new?");
+  // Where her name still stands, or a "she" would be left without it, the words are quoted.
+  assert.equal(gil("What list price will Diane recommend when she calls Gil on Monday, December 28?"), 'An open question about Gil: "What list price will Diane recommend when she calls Gil on Monday, December 28?" Do you know yet?');
+  assert.equal(gil("Will the seller let Diane in?"), 'An open question about Gil: "Will the seller let Diane in?" Do you know yet?');
+  assert.equal(gil("Will Diane Park send the estimate?"), 'An open question about Gil: "Will Diane Park send the estimate?" Do you know yet?');
+  assert.equal(gil("Who is Diane?"), 'An open question about Gil: "Who is Diane?" Do you know yet?');
+  assert.equal(gil("Diane likes the yard.", false), 'I noted this about Gil: "Diane likes the yard." Is that still right?');
+  assert.equal(gil("Diane Park will send the estimate.", false), 'I noted this about Gil: "Diane Park will send the estimate." Is that still right?');
+  assert.equal(gil("Diane will call Gil when she lands.", false), 'I noted this about Gil: "Diane will call Gil when she lands." Is that still right?');
+  assert.equal(askAboutNote("Diane Alvarado", "Diane will sign on Monday.", false, "Diane Cole"), 'I noted this about Diane: "Diane will sign on Monday." Is that still right?');
   const rows: CheckinRows = { tasks: [], projects: [{ id: "p", client_name: "Gil Reyes" }], notes: [{ id: "n", project_id: "p", agent_id: "u", verdict: "approved", statement: "What will Diane recommend?", created_at: "2026-12-24T00:00:00Z", verified_at: null }] };
-  assert.match(checkinItems(rows, "u", new Date("2026-12-24T20:00:00Z"), "UTC", "Diane Cole")[0].ask ?? "", /^An open question about Gil: "/);
+  assert.equal(checkinItems(rows, "u", new Date("2026-12-24T20:00:00Z"), "UTC", "Diane Cole")[0].ask, "A question about Gil: what will you recommend?");
+});
+
+test("I2: finished work is named by its file, never by the title of its task", () => {
+  const file = (name: string, over: object = {}) => ({ name, kind: "deliverable", status: "delivered", created_at: "2026-12-24T00:00:00Z", ...over });
+  assert.equal(askAboutWork("Bettina Rowe (ivy)", [file("Pre-photo prep checklist.txt"), file("notes.pdf", { kind: "attachment" }), file("Old.txt", { status: "draft" })]), '"Pre-photo prep checklist" for Bettina is ready in Notique. Did it work for you?');
+  assert.equal(askAboutWork("Bettina Rowe", [file("One.pdf"), file("Two.pdf", { created_at: "2026-12-24T01:00:00Z" })]), '"Two" and one more file for Bettina are ready in Notique. Did they work for you?');
+  // Files that were saved under the title of their task.
+  assert.equal(askAboutWork("Bettina Rowe (ivy)", [file("Draft the pre-photo prep checklist text for Bettina.txt")], "Draft the pre-photo prep checklist text for Bettina"), '"Pre-photo prep checklist text for Bettina" is ready in Notique. Did it work for you?');
+  assert.equal(askAboutWork("Pat Moss", [file("List three storage units near Lakewood.txt")]), '"Three storage units near Lakewood" for Pat is ready in Notique. Did it work for you?');
+  assert.equal(askAboutWork("Caleb Ortiz", [file("Ask the listing agent for the video.txt")], "Ask the listing agent for the video"), "The work I sent you for Caleb is in Notique. Did it work for you?");
+  assert.equal(askAboutWork("Bettina Rowe", null), "The work I sent you for Bettina is in Notique. Did it work for you?");
+  assert.equal(withoutGreeting("Hi Morgan, do you want the 30 year rate?", "Morgan Bailey"), "Do you want the 30 year rate?");
+  assert.equal(withoutGreeting("Morgan's rate?", "Morgan Bailey"), "Morgan's rate?");
 });
 
 test("an item says when a check-in last asked about it, by the User's day", () => {

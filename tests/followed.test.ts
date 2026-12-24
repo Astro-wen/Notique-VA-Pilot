@@ -484,6 +484,49 @@ test("a ticket says what changed for the client since it was opened, and its wor
   assert.deepEqual((await user("getTask", { task_id: cleaners.id })).task.changed_since, []);
 });
 
+test("CS: every list says how many changes a request has, the same as the request lists", async () => {
+  const first = await add(user, "First meeting", "text_upload", [{ section: "budget", statement: "The list price is $489,000." }, COMPS, CLEANERS]);
+  const [comps, cleaners] = tables.tasks;
+  const counts = async () => {
+    const lists = [(await user("listProjects", {}) as unknown as Row[])[0].with_assistant, (await user("getProject", { project_id: PROJECT })).tasks, (await va("getProject", { project_id: PROJECT })).tasks, await va("vaTasks", { agent_id: USER.id })] as Row[][];
+    return lists.map((list) => [comps, cleaners].map((t) => list.find((x) => x.id === t.id)?.changed_count));
+  };
+  assert.deepEqual(await counts(), Array(4).fill([0, 0]));
+  await user("correctFact", { fact_id: factOf(first).id, statement: "The list price is $479,000." });
+  assert.deepEqual(await counts(), Array(4).fill([1, 0]));
+  const [change] = (await user("getTask", { task_id: comps.id })).task.changed_since;
+  assert.deepEqual([change.checked, change.by_user], [false, true]);
+});
+
+test("I1: a message of the User is new in every list of the VA until the ticket is opened, and the User never sees that", async () => {
+  await add(user, "First meeting", "text_upload", [COMPS, CLEANERS]);
+  const [comps, cleaners] = tables.tasks;
+  const words = "I need this today by 3 please.";
+  const lists = async () => {
+    const all = [await va("vaTasks", { agent_id: USER.id }), (await va("getProject", { project_id: PROJECT })).tasks] as Row[][];
+    return all.map((list) => [comps, cleaners].map((t) => list.find((x) => x.id === t.id)?.new_message?.text ?? null));
+  };
+  assert.deepEqual(await lists(), Array(2).fill([null, null]));
+  const { id } = await user("sendTaskMessage", { task_id: comps.id, body: words });
+  assert.deepEqual(await lists(), Array(2).fill([words, null]));
+  const open = async () => (await va("getTask", { task_id: comps.id })).messages.filter((m: Row) => m.is_new).map((m: Row) => m.body);
+  // Reading the ticket alone changes nothing. The screen says when it was shown.
+  assert.deepEqual([await open(), await open()], [[words], [words]]);
+  const hers = await user("getTask", { task_id: comps.id });
+  assert.ok(!("new_message" in hers.task) && hers.messages.every((m: Row) => !("is_new" in m)));
+  assert.ok((await user("getProject", { project_id: PROJECT })).tasks.every((t: Row) => !("new_message" in t)));
+  await assert.rejects(user("sawMessages", { task_id: comps.id, message_id: id }), { status: 403 });
+  // A second message arrives while the first is on the screen.
+  await user("sendTaskMessage", { task_id: comps.id, body: "Or 4 at the latest." });
+  await va("sawMessages", { task_id: comps.id, message_id: id });
+  assert.deepEqual(await open(), ["Or 4 at the latest."]);
+  // Writing on it counts as well, and seen twice is written once.
+  await va("sendTaskMessage", { task_id: comps.id, body: "You will have it by 3." });
+  assert.deepEqual([await open(), await lists()], [[], Array(2).fill([null, null])]);
+  await va("sawMessages", { task_id: comps.id, message_id: id });
+  assert.equal(tables.audit_log.filter((a) => a.action === "task.seen").length, 1);
+});
+
 /* ---------- Still needed ---------- */
 
 test("the User says that she still needs it, once, and every list drops the doubt", async () => {
@@ -752,4 +795,56 @@ test("rule 8: a promise that fell settles nothing after a reopen either", async 
   await va("reopenEvent", { event_id: second });
   await submit(second, [note.id]);
   assert.deepEqual([ticket.status, old.resolved_at, await days(ticket)], ["received", null, ["2026-12-25"]]);
+});
+
+test("G2: a later conversation is told what the User corrected, the newest wording only", async () => {
+  const first = await add(user, "Texts", "text_upload", [{ section: "budget", tag: "Financing", statement: "They still owe about $392,000." }, { section: "motivation", statement: "They want a condo in Tucson." }]);
+  const loan = tables.facts.find((f) => f.event_id === first && f.section === "budget")?.id;
+  await user("correctFact", { fact_id: loan, statement: "They still owe about $397,000." });
+  await add(user, "More texts", "text_upload", []);
+  assert.match(asked.user, /Corrected by the agent:\n- now: They still owe about \$397,000\. \| before: They still owe about \$392,000\.\n\n/);
+  // Once a later conversation replaced it, the correction is history.
+  await add(user, "Bank called", "text_upload", [{ section: "budget", tag: "Financing", statement: "They still owe about $395,000.", supersedes_id: loan }]);
+  await add(user, "Even more texts", "text_upload", []);
+  assert.match(asked.user, /Corrected by the agent:\nNone\.\n/);
+});
+
+test("G4: a request the User typed can be put in doubt, and stays so until she answers", async () => {
+  const flyer = await user("createTask", { project_id: PROJECT, title: "Write a one page flyer for the open house" });
+  const sales = await user("createTask", { project_id: PROJECT, title: "Pull three recent sales" });
+  const doubt = async (id: string) => ((await user("getProject", { project_id: PROJECT })).tasks as Row[]).find((t) => t.id === id)?.maybe_dropped ?? null;
+  const event = await add(user, "Rosa texted", "text_upload", [{ section: "decisions", statement: "There will be no open house." }], [flyer.id, "made up"]);
+  assert.match(asked.user, new RegExp(`^${flyer.id} \\| Write a one page flyer for the open house$`, "m"));
+  assert.deepEqual([await doubt(flyer.id), await doubt(sales.id)], ["Rosa texted", null]);
+  // The conversation keeps ids of notes only, and the VA is not asked about a request in Verify.
+  assert.ok(!(tables.events.find((e) => e.id === event)?.settles ?? []).includes(flyer.id));
+  await submit(event);
+  assert.equal(await doubt(flyer.id), "Rosa texted");
+  await user("keepTask", { task_id: flyer.id });
+  assert.equal(await doubt(flyer.id), null);
+});
+
+test("G9: buyer or seller is filled in once, and never over an answer", async () => {
+  const deal = () => tables.projects[0].deal_type;
+  tables.projects[0].deal_type = "other";
+  const say = async (title: string, value: unknown) => {
+    const add2 = add(user, title, "text_upload", []);
+    answer = { ...answer, deal: value };
+    await add2;
+  };
+  await say("One", "landlord");
+  assert.equal(deal(), "other");
+  await say("Two", "seller");
+  assert.equal(deal(), "seller");
+  await say("Three", "buyer");
+  assert.equal(deal(), "seller");
+});
+
+test("G10: the second conversation with one title has its day behind it, and sent twice it is one", async () => {
+  const title = "Texts with Dan and Rosa Whitfield";
+  const send = (text: string) => user("createEvent", { project_id: PROJECT, title, source: "text_upload", event_type: "messages", text, occurred_at: "2026-12-24T14:36:00Z" });
+  const [one, two] = [await send("Dan: we are ready to list the house"), await send("Rosa: we would rather list at $599,000")];
+  assert.deepEqual([one.title, two.title], [title, `${title}, Dec 24`]);
+  assert.equal((await send("Rosa: we would rather list at $599,000")).id, two.id);
+  assert.equal((await send("Rosa: one more thing, the painters are late")).title, `${title}, Dec 24, 7:36 AM`);
 });

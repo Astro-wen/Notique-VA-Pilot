@@ -22,6 +22,8 @@ export interface CheckinTask {
   created_at: string;
   assigned_at: string | null;
   delivered_at: string | null;
+  /** Its files. Only finished work that was delivered is named to the User. */
+  files?: { name: string; kind: string; status: string; created_at: string }[] | null;
 }
 
 export interface CheckinNote {
@@ -54,27 +56,101 @@ const ASKS = /^(would|will|is|are|was|were|can|could|do|does|did|has|have|had|sh
 /** How a quoted question ends. It asks for the answer already. */
 export const KNOWN = "Do you know yet?";
 
+const escaped = (text: string) => text.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
+
+/** The User's name in a sentence: the first name, with their own last name behind it or no other name. */
+function nameIn(user: string): { first: string; name: string } | null {
+  const [first, ...last] = user.trim().split(/\s+/).filter(Boolean);
+  return first ? { first, name: `${escaped(first)}(?:\\s+${escaped(last.join(" ") || first)})?(?![\\p{L}\\p{N}-]|\\s+\\p{Lu})` } : null;
+}
+
+const YOU: Record<string, string> = { does: "do", has: "have", is: "are" };
+
+/**
+ * The sentence said to the User, as far as that is certain: "What will Diane recommend?" becomes "What will you
+ * recommend?", "Diane's lender" becomes "your lender". Null when it still talks about them after that.
+ */
+function toYou(text: string, user: string): string | null {
+  const it = nameIn(user);
+  if (!it) return text;
+  const out = text
+    .replace(new RegExp(`(?<![\\p{L}\\p{N}-])${escaped(it.first)}(?:\\s+${escaped(user.trim().split(/\s+/).slice(1).join(" ") || it.first)})?['’]s(?![\\p{L}\\p{N}])`, "gu"), (_m, at: number) => (at === 0 ? "Your" : "your"))
+    .replace(new RegExp(`(?<![\\p{L}\\p{N}])([Ww]ill|[Ww]ould|[Ss]hould|[Cc]an|[Cc]ould|[Dd]id)\\s+${it.name}`, "gu"), "$1 you")
+    // "Is Diane" with nothing behind it asks who Diane is.
+    .replace(new RegExp(`(?<![\\p{L}\\p{N}])([Dd]oes|[Hh]as|[Ii]s)\\s+${it.name}(?=\\s+\\p{L})`, "gu"), (_m, verb: string) => {
+      const said = YOU[verb.toLowerCase()];
+      return `${/^\p{Lu}/u.test(verb) ? said[0].toUpperCase() + said.slice(1) : said} you`;
+    });
+  if (out.split(/[^\p{L}\p{N}]+/u).includes(it.first)) return null;
+  // Behind "you", a "she" that meant the User would be somebody else.
+  return out !== text && /\b(?:she|he|herself|himself)\b/i.test(out) ? null : out;
+}
+
+/** A question without the User's name in front: "Morgan, do you want the 30 year rate?" */
+export function withoutGreeting(text: string, user: string): string {
+  const it = nameIn(user);
+  const rest = it ? text.trim().replace(new RegExp(`^(?:(?:hi|hey|hello)\\s+)?${escaped(it.first)}\\s*[,:]\\s*(?=\\S)`, "iu"), "") : text.trim();
+  return rest === text.trim() ? rest : rest[0].toUpperCase() + rest.slice(1);
+}
+
 /**
  * Puts a note to the User. Something noted: I noted this about Caleb: "A fenced yard for a dog." Is that still right?
- * An open question is asked as one: A question about Grace: would she take a one bedroom with a den?
- * One that talks about the User by name is quoted, because it was not written to them: An open question about Gil:
- * "What list price will Diane recommend?" Do you know yet?
+ * Their own promise: About Nadine: you said you would send the brochure by Friday, December 25. Is that still right?
+ * An open question is asked as one: A question about Silas: what list price will you recommend?
+ * One that still talks about the User by name is quoted, because it was not written to them.
  */
 export function askAboutNote(client: string, note: string, question = false, user = ""): string {
   const who = shortName(client) || "your client";
-  const text = note.trim();
-  const first = user.trim().split(/\s+/)[0];
-  if (first && (question || text.endsWith("?")) && text.split(/[^\p{L}\p{N}]+/u).includes(first)) {
+  const text = withoutGreeting(note, user);
+  const it = nameIn(user);
+  // A client with the same first name may be the one the sentence is about.
+  const shared = !!it && client.split(/[^\p{L}\p{N}]+/u).includes(it.first);
+  const promise = it && !shared && !text.endsWith("?") ? new RegExp(`^${it.name}\\s+will\\s+(?=\\p{L})`, "u").exec(text) : null;
+  if (promise) {
+    const rest = toYou(text.slice(promise[0].length), user);
+    if (rest && !/\b(?:she|he|herself|himself)\b/i.test(rest)) return `About ${who}: you said you would ${/[.!?]$/.test(rest) ? rest : `${rest}.`} Is that still right?`;
+  }
+  const asks = question || text.endsWith("?");
+  const mine = asks && !shared ? toYou(text, user) : it && text.split(/[^\p{L}\p{N}]+/u).includes(it.first) ? null : text;
+  if (asks && mine === null) {
     const said = text.replace(/"/g, "'").replace(/[.\s]+$/, "");
     return `An open question about ${who}: "${/[!?]$/.test(said) ? said : `${said}${ASKS.test(said) ? "?" : "."}`}" ${KNOWN}`;
   }
-  if (text.endsWith("?") || (question && ASKS.test(text))) {
-    const asked = text.replace(/[.?\s]+$/, "");
-    return `A question about ${who}: ${ASKS.test(asked) ? asked[0].toLowerCase() + asked.slice(1) : asked}?`;
+  const put = asks && mine !== null ? mine : text;
+  if (put.endsWith("?") || (question && ASKS.test(put))) {
+    // "88 Juniper Ct.?" keeps the stop that belongs to it.
+    const asked = put.replace(put.endsWith("?") ? /[?\s]+$/ : /[.\s]+$/, "");
+    return `A question about ${who}: ${ASKS.test(asked) ? asked[0].toLowerCase() + asked.slice(1) : asked}${put.includes("?") && !put.endsWith("?") ? "." : "?"}`;
   }
-  if (question) return `Still open about ${who}: ${/[.!]$/.test(text) ? text : `${text}.`}`;
+  if (question) return `Still open about ${who}: ${/[.!]$/.test(put) ? put : `${put}.`}`;
   const said = text.replace(/"/g, "'");
   return `I noted this about ${who}: "${/[.!?]$/.test(said) ? said : `${said}.`}" Is that still right?`;
+}
+
+/** How a task starts that is named by what comes out of it: "Draft the prep text" is the prep text. */
+const ORDER_TO = /^(?:draft|write|prepare|pull|find|make|create|build|list|get|compile|put together)\s+(?:(?:the|a|an)\s+)?(?=\S)/i;
+
+/**
+ * Asks whether finished work was of use. It names the file and never the title of the task, which is an order. A file
+ * that was saved under that title is called by what it is, or by nothing.
+ */
+export function askAboutWork(client: string, files: CheckinTask["files"], title = ""): string {
+  const who = shortName(client) || "your client";
+  const names = (files ?? [])
+    .filter((f) => f.kind === "deliverable" && f.status === "delivered")
+    .sort((a, b) => b.created_at.localeCompare(a.created_at))
+    .map((f) => f.name.replace(/\.[a-z0-9]{2,5}$/i, "").replace(/"/g, "'").trim())
+    .filter(Boolean)
+    .map((name) => {
+      const rest = name.replace(ORDER_TO, "");
+      if (rest !== name) return rest[0].toUpperCase() + rest.slice(1);
+      return name.toLowerCase() === title.trim().replace(/"/g, "'").toLowerCase() ? "" : name;
+    });
+  // A name that has the client in it is not told them twice.
+  const forWho = names[0]?.split(/[^\p{L}\p{N}]+/u).includes(who) ? "" : ` for ${who}`;
+  if (!names[0]) return `The work I sent you for ${who} is in Notique. Did it work for you?`;
+  if (names.length === 1) return `"${names[0]}"${forWho} is ready in Notique. Did it work for you?`;
+  return `"${names[0]}" and ${names.length === 2 ? "one more file" : `${names.length - 1} more files`}${forWho} are ready in Notique. Did they work for you?`;
 }
 
 /** Writes on each item when a check-in last asked about it. The check-ins come newest first. "Today" is the User's day. */
@@ -99,7 +175,7 @@ export function checkinItems(rows: CheckinRows, userId: string, now: Date, tz: s
     const base = { id: t.id, project_id: t.project_id, project_name: client.get(t.project_id) ?? "", title: t.title, task_id: t.id, task_number: t.number };
     if (t.status === "waiting") items.push({ ...base, kind: "waiting", days: daysSince(t.assigned_at ?? t.created_at) });
     else if (t.status === "suggested") items.push({ ...base, kind: "suggested", days: daysSince(t.created_at) });
-    else if (t.status === "delivered" && !t.agent_feedback && daysSince(t.delivered_at) <= UNREVIEWED_DAYS) items.push({ ...base, kind: "unreviewed", days: daysSince(t.delivered_at) });
+    else if (t.status === "delivered" && !t.agent_feedback && daysSince(t.delivered_at) <= UNREVIEWED_DAYS) items.push({ ...base, kind: "unreviewed", ask: askAboutWork(base.project_name, t.files, t.title), days: daysSince(t.delivered_at) });
   }
   for (const n of rows.notes) {
     if (n.agent_id !== userId) continue;
@@ -116,7 +192,7 @@ export async function checkinRows(userIds: string[], fail: (error: unknown) => E
   const [tasks, notes, projects] = await Promise.all([
     db()
       .from("tasks")
-      .select("id,number,project_id,agent_id,title,status,agent_feedback,created_at,assigned_at,delivered_at")
+      .select("id,number,project_id,agent_id,title,status,agent_feedback,created_at,assigned_at,delivered_at,files(name,kind,status,created_at)")
       .in("agent_id", userIds)
       // Delivered work is read only while it can still come up.
       .or(`status.in.(waiting,suggested),and(status.eq.delivered,agent_feedback.is.null,delivered_at.gte.${new Date(Date.now() - (UNREVIEWED_DAYS + 1) * 86400000).toISOString().slice(0, 19)}Z)`)
