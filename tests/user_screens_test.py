@@ -319,7 +319,8 @@ def main():
         check("Promises are the first group", groups.first.inner_text().startswith("Promises"), groups.first.inner_text())
         check("The note to confirm is asked on the page itself", "Would Dana consider a condo" in page.locator("#to-confirm").inner_text())
         check("With checked and unchecked notes side by side, only the unchecked ones are marked", t.count("Unverified") == 2 and "Verified by" not in t, str(t.count("Unverified")))
-        check("Notes carry no labels", not any(x in t for x in ("Must have", "Ruled out", "You promised", "Dana promised", "Open question")))
+        check("Under Criteria a note says how firm it is, in the line with its date", t.count("Must have") == 2 and page.locator("#section-needs span:text-is('Must have')").count() == 2 and t.count("Must have") == page.locator("#section-needs").inner_text().count("Must have"), str(t.count("Must have")))
+        check("No other note carries a label", not any(x in t for x in ("Ruled out", "You promised", "Dana promised", "Open question")))
         done_buttons = page.locator("button:visible", has_text="Mark done").count()
         check("Mark done is offered on verified promises only (2 of 3)", done_buttons == 2, f"{done_buttons} buttons")
 

@@ -4,6 +4,7 @@ import { BadgeCheck, CalendarClock, Check, ChevronDown, CircleDashed, Quote } fr
 import { saysAgain } from "@/lib/client/figures";
 import { clock, dateOnly, dayUnder, inSentence, oldDay } from "@/lib/client/format";
 import { OPEN_SECTIONS, PROFILE_GROUPS, type Fact } from "@/lib/types";
+import { criterion } from "./criterion";
 import { ordered } from "./dealNote";
 import { AnswerRow, useAnswered } from "./InPlace";
 import { Badge, Button, Fold, cx } from "./ui";
@@ -35,11 +36,12 @@ export function tagLabel(fact: Fact, user?: string | null): string | null {
 /**
  * `sourced` is for a note under a heading that already names its conversation: only the quote is left to open.
  * The User reads "Unverified" on a note only with `mixed`, when others beside it are checked, and never "Verified".
- * She reads no label either: the sentence says it. The VA reads a mark only on a note that is not simply verified, and none on one the User said is not true.
+ * She reads no label either: the sentence says it. Only under Criteria she reads how firm a note is, beside its date. The VA reads a mark only on a note that is not simply verified, and none on one the User said is not true.
  */
 export function FactRow({ fact, tz, action, asUser, userName, sourced, mixed = true, change, confirm, lineAction }: { fact: Fact; tz?: string; action?: React.ReactNode; /** On a phone this stands at the end of the date line, in place of `action`. */ lineAction?: React.ReactNode; asUser?: boolean; userName?: string; sourced?: boolean; mixed?: boolean; /** The line of its request that says what changed, for the User. */ change?: string | null; /** The User is asked about this note: the question stands above it, and the ways to answer above its source. */ confirm?: { question?: React.ReactNode; field?: React.ReactNode; buttons?: React.ReactNode } }) {
   const [open, setOpen] = useState(false);
   const label = asUser ? null : tagLabel(fact, userName);
+  const firm = asUser ? criterion(fact) : null;
   const user = fact.verified_by_name?.split(" ")[0] ?? "User";
   const when = fact.event_occurred_at ? dateOnly(fact.event_occurred_at, tz) : "";
   const old = asUser && !fact.follow_up_condition ? oldDay(fact, change, tz) : null;
@@ -110,7 +112,7 @@ export function FactRow({ fact, tz, action, asUser, userName, sourced, mixed = t
           </p>
         ) : null}
         {confirm?.field ? <div className="mt-2.5">{confirm.field}</div> : null}
-        {confirm?.buttons || lineAction || opens || mark || (fact.event_title && !sourced) ? (
+        {confirm?.buttons || lineAction || opens || firm || mark || (fact.event_title && !sourced) ? (
           <div className={cx("flex flex-wrap items-center gap-x-3", confirm ? "mt-2.5" : asUser ? "mt-1 gap-y-1.5" : "mt-2 gap-y-1.5")}>
             {confirm?.buttons}
             {asUser ? (
@@ -134,6 +136,7 @@ export function FactRow({ fact, tz, action, asUser, userName, sourced, mixed = t
                 {when ? <span className="shrink-0 tabular-nums text-ink-3">{when}</span> : null}
               </span>
             ) : null}
+            {firm ? <span className="text-[13px] text-ink-2 pointer-coarse:text-sm">{firm}</span> : null}
             {mark}
             {lineAction ? <span className="ml-auto sm:hidden">{lineAction}</span> : null}
           </div>
