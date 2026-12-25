@@ -3845,3 +3845,62 @@ test("d52: a draft is given what the User answered to the questions of the clien
   await user("answerFact", { fact_id: q1.id, answer: "undo" });
   assert.deepEqual(await facts(), []);
 });
+
+test("d34 d41: what the User typed over a checked deadline stays in Coming up, hers and the VA's, until it is settled and after", async () => {
+  const [[, old], [ymd, words]] = [soonDay(4), soonDay(3)];
+  const first = await add(user, "Money", "text_upload", [{ section: "timeline", tag: "Deadline", statement: `The financing contingency ends on ${old}.` }]);
+  await submit(first);
+  const f = factOf(first);
+  const hers = async () => (await herCard()).coming.map((c: Row) => [c.day, c.text]);
+  const dates = async () => (await va("vaWorklist", {})).groups.find((g: Row) => g.key === "dates").items.map((i: Row) => [i.title, i.open.note ?? null]);
+  for (const said of [`the financing contingency ends ${words.split(", ")[1].toLowerCase()}`, `It's ${Number(ymd.slice(5, 7))}/${ymd.slice(8)}`]) {
+    await user("answerFact", { fact_id: f.id, answer: "not_right", from_statement: f.statement, statement: said });
+    await va("vaOpened", { project_id: PROJECT, place: "note", note_id: f.id });
+    assert.deepEqual([await hers(), await dates()], [[[ymd, said]], [[`Diane said: ${said}`, f.id]]]);
+    await user("answerFact", { fact_id: f.id, answer: "undo" });
+  }
+  const said = `the financing contingency ends ${words.split(", ")[1].toLowerCase()}`;
+  await user("answerFact", { fact_id: f.id, answer: "not_right", from_statement: f.statement });
+  assert.deepEqual([await hers(), await dates()], [[], []]);
+  await user("answerFact", { fact_id: f.id, answer: "undo" });
+  await user("answerFact", { fact_id: f.id, answer: "not_right", from_statement: f.statement, statement: said });
+  // Without the day it is read from the words, and with it the same.
+  await va("settleAnswer", { fact_id: f.id, from_statement: f.statement, statement: said });
+  assert.deepEqual([await hers(), await dates()], [[[ymd, said]], [[said, null]]]);
+});
+
+test("d4: a moved day the VA asks about stays in Coming up, unverified, and goes when she answers no", async () => {
+  const [[, old], [ymd, moved]] = [soonDay(2), soonDay(4)];
+  const first = await add(user, "Inspection", "text_upload", [{ section: "timeline", tag: "Appointment", statement: `The inspection is ${old}.` }]);
+  await submit(first);
+  const second = await add(user, "Moved", "text_upload", [{ section: "timeline", tag: "Appointment", statement: `The inspection is ${moved}.`, change_type: "changed", supersedes_id: factOf(first).id }]);
+  const { id } = factOf(second);
+  const coming = async () => (await herCard()).coming.map((c: Row) => [c.day, c.unverified]);
+  assert.deepEqual(await coming(), [[ymd, true]]);
+  await va("setVerdict", { fact_id: id, verdict: "insufficient" });
+  assert.deepEqual(await coming(), [[ymd, true]]);
+  await va("submitEvent", { event_id: second, checks: CHECKS });
+  assert.deepEqual(await coming(), [[ymd, true]]);
+  await user("answerFact", { fact_id: id, answer: "yes" });
+  assert.deepEqual(await coming(), [[ymd, false]]);
+  await user("answerFact", { fact_id: id, answer: "undo" });
+  assert.deepEqual(await coming(), [[ymd, true]]);
+  await user("answerFact", { fact_id: id, answer: "no" });
+  assert.equal((await coming()).some(([day]: [string]) => day === ymd), false);
+});
+
+test("d40: only a day that was put on a promise after the submit says that it can be changed, and it can", async () => {
+  const [[ymd], [other]] = [soonDay(4), soonDay(5)];
+  const first = await add(user, "Walk", "text_upload", [{ section: "next_steps", tag: "User", subject: "Diane", statement: "Diane will come by the house." }, { section: "next_steps", tag: "User", subject: "Diane", statement: "Diane will call.", follow_up_date: other }]);
+  await submit(first);
+  const open = factOf(first);
+  const put = (follow_up_date: string | null) => va("setVerdict", { fact_id: open.id, day_only: true, from_follow_up_date: open.follow_up_date ?? null, follow_up_date });
+  const late = async (who = va) => (await who("getProject", { project_id: PROJECT })).facts.map((f: Row) => [f.follow_up_date ?? null, f.late_day ?? false]);
+  assert.deepEqual(await late(), [[null, false], [other, false]]);
+  await put(ymd);
+  assert.deepEqual(await late(), [[ymd, true], [other, false]]);
+  await put(other);
+  assert.deepEqual([await late(), await late(user)], [[[other, true], [other, false]], [[other, false], [other, false]]]);
+  await put(null);
+  assert.deepEqual(await late(), [[null, false], [other, false]]);
+});

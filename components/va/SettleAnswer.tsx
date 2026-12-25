@@ -1,6 +1,8 @@
 "use client";
 import { useState } from "react";
 import { rpc } from "@/lib/client/api";
+import { oneDay } from "@/lib/client/figures";
+import { toLocalInput } from "@/lib/client/format";
 import type { Fact } from "@/lib/types";
 import { Button, Field, Input, Textarea } from "../ui";
 
@@ -9,15 +11,18 @@ import { Button, Field, Input, Textarea } from "../ui";
  * A question is only done with, and what is said about the client is only approved. A verified note she said is not right is kept as it was, corrected or removed.
  * `checking` is set while its conversation is open again, and the note is settled there.
  */
-export function SettleAnswer({ fact, checking, busy, onDone, onSaved }: { fact: Fact; checking?: () => void; busy: boolean; onDone: () => void; /** Resolves once the page shows it. */ onSaved: () => Promise<unknown> }) {
-  const [draft, setDraft] = useState<{ statement: string; day: string } | null>(null);
+export function SettleAnswer({ fact, tz, checking, busy, onDone, onSaved }: { fact: Fact; tz: string; checking?: () => void; busy: boolean; onDone: () => void; /** Resolves once the page shows it. */ onSaved: () => Promise<unknown> }) {
+  const [draft, setDraft] = useState<{ statement: string; /** Null until the VA chooses one. */ day: string | null } | null>(null);
   const [saving, setSaving] = useState(false);
   const [failed, setFailed] = useState<string | null>(null);
   const promise = fact.section === "next_steps";
   // A verified note, with what is right in her words where she gave them.
   const wrong = fact.answer?.not_right;
-  const day = (fact.answer?.day !== undefined ? fact.answer.day : fact.follow_up_date) ?? "";
-  const dated = promise || (wrong && !!(day || fact.follow_up_date));
+  const given = fact.answer?.day;
+  // The day the words name is stored with them, so that it stays among what comes up. A promise is asked for its own day.
+  const named = draft && !promise && !(given !== undefined && draft.statement === fact.answer?.text) ? oneDay(draft.statement, toLocalInput(fact.answer?.at ?? null, tz).slice(0, 10)) : null;
+  const day = draft?.day ?? named ?? (given !== undefined ? given : fact.follow_up_date) ?? "";
+  const dated = promise || !!named || !!draft?.day || (wrong && !!(given || fact.follow_up_date));
 
   async function save(changes: { statement?: string; follow_up_date?: string | null; remove?: boolean }) {
     setSaving(true);
@@ -43,13 +48,13 @@ export function SettleAnswer({ fact, checking, busy, onDone, onSaved }: { fact: 
           className="space-y-2.5"
           onSubmit={(e) => {
             e.preventDefault();
-            void save({ statement: draft.statement, ...(dated ? { follow_up_date: draft.day || null } : {}) });
+            void save({ statement: draft.statement, ...(dated ? { follow_up_date: day || null } : {}) });
           }}
         >
           <Textarea autoFocus rows={2} maxLength={400} aria-label="Note" value={draft.statement} onChange={(e) => setDraft({ ...draft, statement: e.target.value })} />
           {dated ? (
             <Field label={promise ? "Follow up on" : "Day"}>
-              <Input type="date" className="!w-44 tabular-nums" min="2000-01-01" max="2099-12-31" value={draft.day} onChange={(e) => setDraft({ ...draft, day: e.target.value })} />
+              <Input type="date" className="!w-44 tabular-nums" min="2000-01-01" max="2099-12-31" value={day} onChange={(e) => setDraft({ ...draft, day: e.target.value })} />
             </Field>
           ) : null}
           <div className="flex gap-2">
@@ -68,7 +73,7 @@ export function SettleAnswer({ fact, checking, busy, onDone, onSaved }: { fact: 
               <Button size="sm" busy={saving} disabled={busy} onClick={() => void save({})}>
                 {wrong ? "Keep" : "Approve"}
               </Button>
-              <Button size="sm" disabled={busy || saving} onClick={() => setDraft({ statement: wrong === "words" ? fact.answer?.text ?? "" : fact.statement, day })}>
+              <Button size="sm" disabled={busy || saving} onClick={() => setDraft({ statement: wrong === "words" ? fact.answer?.text ?? "" : fact.statement, day: null })}>
                 Edit
               </Button>
               {wrong ? (

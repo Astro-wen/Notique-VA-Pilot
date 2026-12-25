@@ -16,12 +16,13 @@ import { db } from "./supabase";
 import { deliveredSince, doneSince, type Finished } from "./done";
 import { leadAnswers } from "./escalation";
 import { vasInOrder } from "./assistant";
+import { correctedNotes } from "./correctedNotes";
 import { DAILY_LATE } from "./service";
 import { firstName } from "@/lib/client/who";
 import { practiceMailAllowed } from "./mail/practice/allowed";
 import { dayText as dayIn, missesDay, spanWords, tzAbbr, wantedText } from "@/lib/client/format";
 import type { AmountPart } from "@/lib/client/amounts";
-import { STREET_NEXT } from "@/lib/client/figures";
+import { CALLED_OFF, HAPPENED, STREET_NEXT, WEEK_OF, writtenDates } from "@/lib/client/figures";
 import { standsAt } from "@/lib/ticketOrder";
 import { CLOSED, FINISHED, OPEN_CONVERSATION, OPEN_WORK } from "@/lib/tickets";
 
@@ -129,6 +130,12 @@ export interface NoteIn {
   said_at: string;
   /** The status of every ticket opened from this note. */
   tickets: string[];
+  /** A person typed these words, so "december 29" and "12/29" are read as well. */
+  typed?: boolean;
+  /** Somebody took the day off its suggested ticket. */
+  day_off?: boolean;
+  /** The User's own words on a checked note, until the VA has settled it. */
+  said?: boolean;
 }
 
 export interface ClientIn {
@@ -288,17 +295,17 @@ export function namesMore(text: string): boolean {
   return days.size > 1 || years.size > 1 || BESIDE.test(text) || SLASHED.test(text);
 }
 
-/** The sections whose words are read for a day. Left out: a question, a promise (it has a day of its own), and the ones that say who somebody is, why they move, what they wish for and what may go wrong. Their days are mostly not days to be ready for. */
-const DAY_SECTIONS = ["timeline", "properties", "decisions", "budget"];
+/** The sections whose words are read for a day. Left out: a question, and the ones that say who somebody is, why they move, what they wish for and what may go wrong. Their days are mostly not days to be ready for. */
+const DAY_SECTIONS = ["timeline", "properties", "decisions", "budget", "next_steps"];
 const DATE = "(?:[A-Z][a-z]+day,?\\s+)?(?:Jan|Feb|Mar|Apr|May|Jun|Jul|Aug|Sep|Oct|Nov|Dec)[a-z]*\\.?\\s+\\d";
 /** "the week of January 4", "Monday, December 28 or Tuesday", "the January 2 showing is cancelled", "the photos move off January 14". */
-const NO_ONE_DAY = [/\bweek(?:end)?\s+(?:of|starting|beginning)\b/i, /\bor\s+(?:Mon|Tues|Wednes|Thurs|Fri|Satur|Sun)day\b/, /\b(?:cancel|call(?:ed|s|ing)? off|postpone|no longer\b|does(?: not|n't) work\b)/i, new RegExp(`\\b(?:not(?: on| by)?|instead of|[Mm]ov(?:e|es|ed|ing)\\s(?:[^.]*\\s)?(?:off|from))\\s+${DATE}`)];
+const NO_ONE_DAY = [WEEK_OF, /\bor\s+(?:Mon|Tues|Wednes|Thurs|Fri|Satur|Sun)day\b/, CALLED_OFF, new RegExp(`\\b[Pp]ostpone(?!d to ${DATE})`), /\b(?:not|never|\w+n't|cannot|may|might|could|if)\b[^.]*\bpostponed to\b/i, new RegExp(`\\b[Nn]o\\s+(?:showing|inspection)s?\\s+on\\s+${DATE}`), new RegExp(`\\b[Rr]eject\\w*\\s+the\\s+(?:[\\w ]*\\bdate\\s+of\\s+)?${DATE}`), new RegExp(`\\b(?:not(?: on| by)?|instead of|[Mm]ov(?:e|es|ed|ing)\\s(?:[^.]*\\s)?(?:off|from))\\s+${DATE}`)];
 /** Outside Timeline a day is often one something happened on, or a guess: "the roof was replaced December 28", "around January 5". */
-const NOT_AHEAD = [/\b(?:ago|since|last year|every year|birthday|anniversary)\b/i, /(?<!\bbe )\b(?:built|bought|purchased|sold|replaced|installed|remodeled|renovated|repaired|painted|passed|married|divorced|died|born)\b/i, new RegExp(`\\b(?:around|about|roughly|sometime)\\s+${DATE}`)];
+const NOT_AHEAD = [/\b(?:ago|since|last year|every year|birthday|anniversary)\b/i, HAPPENED, new RegExp(`\\b(?:around|about|roughly|sometime)\\s+${DATE}`)];
 
 /** What asks the database for the notes that can come up between two days: one with such a day, or one whose words may name one. */
 export const comingFilter = (from: number, to: number): string =>
-  `follow_up_date.gte.${new Date(from * DAY_MS).toISOString().slice(0, 10)},and(section.in.(${DAY_SECTIONS.join(",")}),or(${monthsBetween(from, to).map((m) => `statement.imatch."${m}[a-z]*[.]?[[:space:]]+[0-9]"`).join(",")}))`;
+  `follow_up_date.gte.${new Date(from * DAY_MS).toISOString().slice(0, 10)},and(section.in.(${DAY_SECTIONS.join(",")}),or(${monthsBetween(from, to).flatMap((m) => [`statement.imatch."${m}[a-z]*[.]?[[:space:]]+[0-9]"`, `statement.imatch."[[:<:]]0?${MONTHS.indexOf(m) + 1}/[0-9]"`]).join(",")}))`;
 
 /* ------------------------------------------------------------------ */
 /* The rules                                                           */
@@ -511,6 +518,7 @@ export function placeCheckin(count: number, last: Date | null, now: Date, tz: st
  * The day a note comes up, or null when it does not. The notes given here are verified and still open.
  * A note comes up when its day falls from today to SOON_DAYS ahead on the user's calendar.
  * The day is the note's follow-up date. Without one the words of a note in DAY_SECTIONS are read, when they name exactly one day.
+ * A promise is read by its words like the others, unless they only say that something will be asked, or somebody took its day off.
  * A note with an open ticket is left to the ticket, and one whose ticket was delivered is done.
  * A day that has passed is not coming up, so it is not listed.
  */
@@ -520,12 +528,13 @@ export function noteDay(n: NoteIn, now: Date, tz: string): number | null {
   const near = (day: number) => day >= today && day - today <= SOON_DAYS;
   const dated = dayOf(n.follow_up_date);
   if (dated !== null) return near(dated) ? dated : null;
-  if (!DAY_SECTIONS.includes(n.section)) return null;
+  if (!DAY_SECTIONS.includes(n.section) || (n.section === "next_steps" && (n.day_off || /\b(?:whether|if)\b/i.test(n.statement)))) return null;
+  const words = n.typed ? writtenDates(n.statement) : n.statement;
   const said = new Date(n.said_at);
   if (Number.isNaN(said.getTime())) return null;
   // "The closing moved from December 28 to January 15" names two days, and which one counts is not for us to guess.
-  if (namesMore(n.statement) || [...NO_ONE_DAY, ...(n.section === "timeline" ? [] : NOT_AHEAD)].some((words) => words.test(n.statement))) return null;
-  const [day] = datesInText(n.statement, localParts(said, tz));
+  if (namesMore(words) || [...NO_ONE_DAY, ...(n.section === "timeline" ? [] : NOT_AHEAD)].some((not) => not.test(words))) return null;
+  const [day] = datesInText(words, localParts(said, tz));
   return day !== undefined && near(day) ? day : null;
 }
 
@@ -665,7 +674,7 @@ export function buildWorklist(input: WorklistInput, now: Date): Worklist {
     const start = new Date(day * DAY_MS);
     add(
       { group: "dates", rank: 0, day, at: zonedInstant(start.getUTCFullYear(), start.getUTCMonth() + 1, start.getUTCDate(), 0, 0, user.timezone).getTime(), ...dayReason(day, today), when: dayText(day, today) },
-      { key: `note:${n.id}`, kind: "note", ...whose(n.agent_id, n.project_id), title: n.statement, open: { to: "client", project_id: n.project_id } },
+      { key: `note:${n.id}`, kind: "note", ...whose(n.agent_id, n.project_id), title: n.said ? `${user.name.split(" ")[0] || "the User"} said: ${n.statement}` : n.statement, open: { to: "client", project_id: n.project_id, ...(n.said ? { note: n.id } : {}) } },
     );
   }
 
@@ -866,7 +875,7 @@ export function worklistHandlers(kit: ServerKit, changesOn: (tasks: ChangeTask[]
       const firstDay = Math.min(...todays);
       const lastDay = Math.max(...todays) + SOON_DAYS;
 
-      const [clientRes, ticketRes, ticketActivityRes, conversationRes, conversationActivityRes, messageRes, noteRes, watchRes, senderRes, asked, checkedRes, dated, writtenRes, news, forAdmin, unopenedNews] = await Promise.all([
+      const [clientRes, ticketRes, ticketActivityRes, conversationRes, conversationActivityRes, messageRes, noteRes, watchRes, senderRes, asked, checkedRes, dated, writtenRes, news, forAdmin, unopenedNews, putRight] = await Promise.all([
         ofUsers(ids, (part) => db().from("projects").select("id,agent_id,client_name,created_at,archived_at,is_own").in("agent_id", part).order("id")),
         ofUsers(ids, (part) => db().from("tasks").select("id,number,project_id,agent_id,title,description,status,eta,requested_via,created_at,assigned_at,delivered_at,origin_fact_id,note:facts(section,tag,verdict,follow_up_date)").in("agent_id", part).in("status", OPEN_WORK).order("id")),
         ofUsers(ids, (part) => db().from("tasks").select("project_id,created_at,assigned_at,delivered_at").in("agent_id", part).or(`created_at.gte.${since},assigned_at.gte.${since},delivered_at.gte.${since}`).order("id")),
@@ -875,7 +884,7 @@ export function worklistHandlers(kit: ServerKit, changesOn: (tasks: ChangeTask[]
         ofUsers(ids, (part) => db().from("task_messages").select("created_at,tasks!inner(project_id,agent_id)").in("tasks.agent_id", part).gte("created_at", since).order("id")),
         ofUsers(ids, (part) => db()
           .from("facts")
-          .select("id,project_id,section,statement,follow_up_date,events!inner(agent_id,status,occurred_at),tasks(id,status)")
+          .select("id,project_id,section,statement,follow_up_date,verdict,verified_by,events!inner(agent_id,status,occurred_at),tasks(id,status)")
           .in("events.agent_id", part)
           .eq("events.status", "submitted")
           .in("verdict", ["approved", "edited"])
@@ -902,6 +911,10 @@ export function worklistHandlers(kit: ServerKit, changesOn: (tasks: ChangeTask[]
           logDetail("worklist news", error);
           return new kit.RpcError("The list did not load. Try again.", 500);
         }) : [],
+        correctedNotes("events.agent_id", ids, (error) => {
+          logDetail("worklist corrected notes", error);
+          return new kit.RpcError("The list did not load. Try again.", 500);
+        }),
       ]);
 
       const clients = rows<ClientIn>(clientRes);
@@ -915,7 +928,8 @@ export function worklistHandlers(kit: ServerKit, changesOn: (tasks: ChangeTask[]
       // A promise is read through its whole chain: the newest note that stands has the row or the ticket, and the day is the
       // one of the ticket. An open ticket has its own row, so here that is the day of a suggestion.
       type Heard = { agent_id: string; occurred_at: string };
-      const noteRows = rows<Omit<NoteIn, "agent_id" | "said_at" | "tickets"> & { events: Heard | Heard[]; tasks: { id: string; status: string }[] | null }>(noteRes);
+      const verified = rows<Omit<NoteIn, "agent_id" | "said_at" | "tickets"> & { verdict: string; verified_by: string | null; events: Heard | Heard[]; tasks: { id: string; status: string }[] | null; said_at?: string }>(noteRes);
+      const noteRows = [...verified, ...putRight];
       const suggested = (tasks: { id: string; status: string }[] | null) => tasks?.find((t) => t.status === "suggested")?.id ?? "";
       // The mail tables arrive with a later migration. Without them, and where practice mail is off, there are no senders.
       let senders = senderRes.error || !practiceMailAllowed() ? [] : ((senderRes.data ?? []) as SenderIn[]);
@@ -947,10 +961,11 @@ export function worklistHandlers(kit: ServerKit, changesOn: (tasks: ChangeTask[]
       const delivered = answered.map((t): TicketIn => ({ ...t, promised: null, new_message: asNew(unread.get(t.id)), waits_since: unread.get(t.id)?.[0].created_at ?? null, title_parts: titles.get(t.id) }));
       const zone = new Map(users.map((u) => [u.id, u.timezone]));
       const conversations = rows<ConversationIn>(conversationRes).map((e) => ({ ...e, early: earlyWork(e, dated.get(e.id) ?? [], now, zone.get(e.agent_id) ?? "America/Los_Angeles"), back_from: answers.get(e.id)?.by ?? null }));
-      const notes = noteRows.flatMap(({ events, tasks, ...n }): NoteIn[] => {
+      const notes = noteRows.flatMap(({ events, tasks, verdict, verified_by, said_at, ...n }): NoteIn[] => {
         const heard = Array.isArray(events) ? events[0] : events;
-        if (moved.has(suggested(tasks))) n.follow_up_date = moved.get(suggested(tasks)) ?? null;
-        return heard && !replaced.has(n.id) ? [{ ...n, agent_id: heard.agent_id, said_at: heard.occurred_at, tickets: (tasks ?? []).map((t) => t.status) }] : [];
+        const set = moved.has(suggested(tasks));
+        if (set) n.follow_up_date = moved.get(suggested(tasks)) ?? null;
+        return heard && !replaced.has(n.id) ? [{ ...n, agent_id: heard.agent_id, said_at: said_at ?? heard.occurred_at, said: !!said_at, typed: !!said_at || verdict === "edited" || verified_by === heard.agent_id, day_off: set && !n.follow_up_date, tickets: (tasks ?? []).map((t) => t.status) }] : [];
       });
 
       // The last thing that happened on each client, from three bounded reads.
@@ -973,7 +988,7 @@ export function worklistHandlers(kit: ServerKit, changesOn: (tasks: ChangeTask[]
       for (const e of conversationActivity) seen(e.project_id, e.occurred_at);
       for (const m of messages) seen((Array.isArray(m.tasks) ? m.tasks[0] : m.tasks)?.project_id, m.created_at);
       // A read that came back full may have left out the activity that shows a client is not quiet.
-      const activityComplete = [clients, tickets, conversations, noteRows, ticketActivity, conversationActivity, messages].every((list) => list.length < MOST);
+      const activityComplete = [clients, tickets, conversations, verified, ticketActivity, conversationActivity, messages].every((list) => list.length < MOST);
 
       if (contacts) {
         // A sender whose address was put on a card a moment ago no longer waits, as on the Email page.

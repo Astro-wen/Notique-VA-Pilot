@@ -231,6 +231,40 @@ export function saidDays(text: string, today: string): SaidDay[] | null {
   return all.some((d) => !d) ? null : (all as SaidDay[]);
 }
 
+/** A slash date in words a person typed. "1/2 acre", "the 3/2 in Oak Park" and "a 2/1 buydown" are none. */
+const TYPED_SLASH = /(?<![\d/.$])(?<!\b(?:an?|the)\s+)(\d{1,2})\/(\d{1,2})(?:\/(\d{4}|\d{2}))?(?![\d/%])/gi;
+/** Another date or number behind it, "12/28 or 29", or a verb: "12/29 works". */
+const TYPED_ON = /^\s*[-\u2013&/]\s*\d|^\s+(?:to|or|and|is|was|will|works?)\b/i;
+
+/** Words a person typed, with their dates written as a note writes them: "december 29", "DEC 29" and "12/29" become "December 29", "Dec 29" and "December 29". */
+export function writtenDates(typed: string): string {
+  const capital = (word: string) => word[0].toUpperCase() + word.slice(1).toLowerCase();
+  return typed
+    .replace(TYPED_SLASH, (all: string, m: string, d: string, y: string | undefined, at: number) => {
+      const tail = typed.slice(at + all.length);
+      if (!MONTH_NAMES[Number(m) - 1] || !Number(d) || Number(d) > 31 || FRACTION.test(tail) || (!y && !DATE_ENDS.test(tail) && !TYPED_ON.test(tail))) return all;
+      return `${MONTH_NAMES[Number(m) - 1]} ${Number(d)}${y ? `, ${y.length === 2 ? `20${y}` : y}` : ""}`;
+    })
+    .replace(new RegExp(`\\b${MONTH}(?=\\.?\\s+\\d{1,2}(?!\\d))`, "gi"), (month: string, at: number, all: string) => {
+      // "It may 2 weeks later" is no date.
+      const tail = all.slice(at + month.length).replace(/^\s+\d+(?:st|nd|rd|th)?/i, "");
+      return month === "may" && !DATE_ENDS.test(tail) && !TYPED_ON.test(tail) ? month : capital(month);
+    })
+    .replace(new RegExp(`\\b${DAY}\\b`, "gi"), capital);
+}
+
+/** Outside a list of days ahead: a stretch of days, a thing that is off, and what happened already. */
+export const WEEK_OF = /\bweek(?:end)?\s+(?:of|starting|beginning)\b/i;
+export const CALLED_OFF = /\b(?:cancel|call(?:ed|s|ing)? off|no longer\b|does(?: not|n't) work\b|(?:fell|falls|fallen) through\b)/i;
+export const HAPPENED = /(?<!\bbe )\b(?:built|bought|purchased|sold|replaced|installed|remodeled|renovated|repaired|painted|passed|married|divorced|died|born)\b/i;
+
+/** The one day ahead that words name, YYYY-MM-DD, to be put in the Day field beside them. Null when they name none, several or one that is off. said: the day they were typed. */
+export function oneDay(words: string, said: string): string | null {
+  if ([WEEK_OF, CALLED_OFF, HAPPENED].some((not) => not.test(words))) return null;
+  const all = mentions(writtenDates(words), said).filter((m) => m.rank > 0);
+  return all.length > 0 && all.every((m) => m.due && m.day === all[0].day) ? all[0].day : null;
+}
+
 /** True when the sentence itself carries this very day, so a line under it need not. */
 export function namesDay(text: string, day: string, today: string): boolean {
   return mentions(text, today).some((m) => m.day === day);

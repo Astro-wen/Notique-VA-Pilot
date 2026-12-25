@@ -27,6 +27,7 @@ import { checkBy,
 } from "@/lib/server/worklist";
 import { afterPromise, byDue, openDue } from "@/components/va/due";
 import { laterThanPromised } from "@/components/va/promisedHour";
+import { oneDay, writtenDates } from "@/lib/client/figures";
 import { expected } from "@/lib/client/format";
 import type { Task } from "@/lib/types";
 import type { News } from "@/lib/server/news";
@@ -376,13 +377,12 @@ test("words that name more than one day give none", () => {
   for (const statement of ["Closing is December 28 at 2 PM.", "The offer expires December 28. December 28 is firm."]) assert.notEqual(day(statement), null, statement);
 });
 
-test("U33: words are read for the homes, the decisions and the money too, and never for who somebody is, why they move, a question or a promise", () => {
+test("U33: words are read for the homes, the decisions and the money too, and never for who somebody is, why they move or a question", () => {
   const day = (section: string, statement: string) => noteDay(note({ section, statement }), NOW, LA);
   assert.equal(day("properties", "The inspection at 118 Fern St is Tuesday, December 29 at 10 AM."), TODAY + 6);
   assert.equal(day("properties", "The seller moved the inspection from Tuesday to Wednesday, December 30 at 2 PM."), TODAY + 7);
   assert.equal(day("decisions", "They will decide by December 28."), TODAY + 5);
   assert.equal(day("budget", "The approval letter runs out December 28."), TODAY + 5);
-  assert.equal(day("next_steps", "Jarvis will call on December 28."), null);
   assert.equal(day("people", "Ida: Greta's sister, visiting on Saturday, December 26."), null);
   assert.equal(day("questions", "Which Wednesday does Nora mean by next Wednesday, said on Wednesday, December 23?"), null);
   assert.equal(day("motivation", "Their second child is due December 28."), null);
@@ -962,4 +962,55 @@ test("A21: what no VA has opened for more than a day is late on an admin's list,
   assert.ok(late.every((i) => i.va === "Tess" && i.tone === "late"));
   // The VA's own list has no such group.
   assert.ok(!buildWorklist({ ...given, admin: undefined }, NOW).groups.some((g) => g.key === "late"));
+});
+
+/* ---------- Which days are read from a note (round 29, wave 4) ---------- */
+
+test("d34: words a person typed are read in any letter case, and with a plain 12/28", () => {
+  const day = (statement: string, typed = true) => noteDay(note({ section: "timeline", statement, typed }), NOW, LA);
+  for (const statement of ["the financing contingency ends december 28", "It ends DEC 28.", "It's 12/28", "12/28", "it's 12/28 at 2pm", "12/28 works", "closing is 12/28/26", "moved to monday, 12/28.", "the inspection is december 28th at 2 pm"]) assert.equal(day(statement), TODAY + 5, statement);
+  for (const statement of ["12/28 or 12/29", "12/28 or 29", "december 28 or tuesday", "12/28-12/30", "it's not 12/28", "not december 28", "the week of december 28", "canceled, it was 12/28", "He put 12/28% down", "It is 12/28 of a mile"]) assert.equal(day(statement), null, statement);
+  // What the model wrote is read as it always was.
+  assert.equal(day("The payment moved to 12/28", false), null);
+});
+
+test("d34: a home, a share and a loan are no typed date", () => {
+  const read = (statement: string) => writtenDates(statement);
+  for (const statement of ["The 3/2 in Oak Park", "It is a 3/2.", "1/2 acre", "a 2/1 buydown", "a 5/1 ARM", "3/2 homes only", "50/50", "24/7", "It may 2 weeks later"]) assert.equal(read(statement), statement);
+  assert.equal(read("sept 3, 12/28 and 1/4/27"), "Sept 3, December 28 and January 4, 2027");
+});
+
+test("d34: the Day field beside the words is offered with the one day they name", () => {
+  const day = (words: string) => oneDay(words, "2026-12-25");
+  for (const words of ["the financing contingency ends december 29", "It's 12/29", "It ends December 29, not December 30.", "Moved from December 28 to December 29."]) assert.equal(day(words), "2026-12-29", words);
+  assert.equal(day("it ends tomorrow"), "2026-12-26");
+  for (const words of ["It is not agreed yet.", "December 29 or 30", "12/29 or 12/30", "the week of december 28", "It was canceled, not 12/29", "The roof was replaced June 3.", "Tuesday", "Friday, December 29"]) assert.equal(day(words), null, words);
+});
+
+test("d36: a promise without a stored day is read by its words, with the same limits", () => {
+  const day = (statement: string, more = {}) => noteDay(note({ section: "next_steps", statement, ...more }), NOW, LA);
+  assert.equal(day("Morgan will meet Greta at 57 Marlow Ct on Sunday, December 27 at 1 PM."), TODAY + 4);
+  for (const statement of ["Sam will call Viola the week starting Monday, December 28.", "Morgan will draft it by December 28 for the open house on December 30.", "Morgan will ask the seller whether they can close by December 29.", "Morgan will book the photographer for January 7."]) assert.equal(day(statement), null, statement);
+  // Its ticket has the row, and a day somebody took off does not come back out of the words.
+  assert.equal(day("Morgan will send it by December 28.", { tickets: ["received"] }), null);
+  assert.equal(day("Morgan will send it by December 28.", { tickets: ["suggested"], day_off: true }), null);
+});
+
+test("d43: postponed to one day counts like moved to, and a day that is off does not count", () => {
+  const day = (statement: string) => noteDay(note({ section: "properties", statement }), NOW, LA);
+  assert.equal(day("The showing was postponed to Wednesday, December 30."), TODAY + 7);
+  assert.equal(day("There is no doubt about the inspection on December 28."), TODAY + 5);
+  for (const statement of [
+    "The inspection on December 29 fell through.",
+    "There is no showing on December 29.",
+    "There is no inspection on Tuesday, December 29.",
+    "They rejected the December 28 closing date.",
+    "They rejected the closing date of December 28.",
+    "The showing on December 28 was postponed.",
+    "The showing was not postponed to December 30.",
+    "The closing was postponed from December 28 to December 30.",
+    // Left out though something happens then: the words do not say it for certain.
+    "The buyer canceled the first inspection; the new one is December 29.",
+    "The house was sold as is. The inspection is Tuesday, December 29.",
+  ]) assert.equal(day(statement), null, statement);
 });
