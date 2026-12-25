@@ -60,9 +60,10 @@ export function dateOnly(iso: string | null | undefined, tz?: string | null): st
   const key = dayKey(d, zone);
   if (key === dayKey(new Date(), zone)) return "Today";
   if (key === dayKey(new Date(Date.now() - 86400000), zone)) return "Yesterday";
-  return new Intl.DateTimeFormat("en-US", { timeZone: zone, weekday: "short", month: "short", day: "numeric", year: "numeric" }).format(d);
+  return dayText(key, dayKey(new Date(), zone));
 }
 
+/** "Dec 25, 2026", with the year whatever the day: for what is read on another day, the copied note and the shared page. */
 export function plainDate(ymd: string | null | undefined): string {
   if (!ymd) return "";
   const [y, m, d] = ymd.split("-").map(Number);
@@ -91,9 +92,9 @@ export function dayWords(what: "Promised" | "Needed" | "Due", day: string, { day
   return `${{ Promised: "Promised for", Needed: "Needed by", Due: "Due" }[what]} ${shown}${day_time ? ` at ${day_time}` : ""}`;
 }
 
-/** The day line under a note: "Due Dec 30, 2026". With `moved` it says that this is the day now. */
-export const noteDay = (note: DayKind & { follow_up_date: string | null }, moved = false): string =>
-  !note.follow_up_date ? "" : moved ? `Now ${lower(dayWords("Due", note.follow_up_date, note))}` : dayWords("Due", note.follow_up_date, note, plainDate(note.follow_up_date));
+/** The day line under a note: "Due Wed, Dec 30". With `moved` it says that this is the day now. `shown` is as in dayWords. */
+export const noteDay = (note: DayKind & { follow_up_date: string | null }, moved = false, shown?: string): string =>
+  !note.follow_up_date ? "" : moved ? `Now ${lower(dayWords("Due", note.follow_up_date, note))}` : dayWords("Due", note.follow_up_date, note, shown);
 
 const lower = (text: string) => text.charAt(0).toLowerCase() + text.slice(1);
 
@@ -395,4 +396,15 @@ export function followUpText(dateText: string | null, condition: string | null):
   if (dateText && when) return `Follow up on ${dateText}, or sooner ${when}`;
   if (dateText) return `Follow up on ${dateText}`;
   return when ? `Follow up ${when}` : "";
+}
+
+/**
+ * The line about the day under a note, or nothing when the sentence names that day itself. A day that was `moved` and one
+ * with a condition always have their line. `shown` writes a day another way, for a page that is read later.
+ */
+export function dayUnder(note: Fact, tz?: string | null, moved = false, shown: (ymd: string) => string = dayName): string {
+  const day = note.follow_up_date;
+  if (!day || note.follow_up_condition) return followUpText(day ? shown(day) : null, note.follow_up_condition);
+  if (!moved && note.event_occurred_at && namesDay(note.statement, day, toLocalInput(note.event_occurred_at, tz).slice(0, 10))) return "";
+  return moved || note.section === "next_steps" ? noteDay(note, moved, shown(day)) : followUpText(shown(day), null);
 }

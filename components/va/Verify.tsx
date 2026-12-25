@@ -4,7 +4,7 @@ import { useSearchParams } from "next/navigation";
 import { ArrowLeft, Check, CircleHelp, Flag, Loader2, MessageSquare, Pencil, Plus, Quote, RotateCcw, Search, Timer, Trash2, X } from "lucide-react";
 import { rpc } from "@/lib/client/api";
 import { attends } from "@/lib/server/daykind";
-import { SOURCE_LABEL, clock, dateTime, dayName, followUpText, inSentence, noteDay, plainDate, remaining, toLocalInput } from "@/lib/client/format";
+import { SOURCE_LABEL, clock, dateTime, dayName, followUpText, inSentence, noteDay, remaining, toLocalInput } from "@/lib/client/format";
 import { SECTIONS, SECTION_TAGS, TASK_SECTIONS, TASK_CATEGORIES, type CheckKey, type EventChecks, type EventDetail, type EventSource, type Evidence, type Fact, type Section, type SuggestedTask, type Verdict } from "@/lib/types";
 import { Badge, Button, ErrorNote, Field, IconButton, Input, Kbd, Modal, Select, Spinner, Textarea, composing, cx, isTyping, useBackGuard, useToast } from "../ui";
 import { useSession } from "../Session";
@@ -569,7 +569,7 @@ export function Verify({ nav, eventId }: { nav: VaNav; eventId: string }) {
           // An open edit covers the note, so the new wording is said beside it.
           if (typeof extra.statement === "string" && now) {
             const words = now.from_statement !== old.from_statement ? `This note now says "${now.from_statement.replace(/\.$/, "")}."` : "";
-            const day = now.from_follow_up_date !== old.from_follow_up_date ? (now.from_follow_up_date ? `The follow up is now ${plainDate(now.from_follow_up_date)}.` : "The follow up date was removed.") : "";
+            const day = now.from_follow_up_date !== old.from_follow_up_date ? (now.from_follow_up_date ? `The follow up is now ${dayName(now.from_follow_up_date)}.` : "The follow up date was removed.") : "";
             if (words || day) say(fact.id, [words, day, "Check it again."].filter(Boolean).join(" "));
           }
         }
@@ -1506,7 +1506,7 @@ export function Verify({ nav, eventId }: { nav: VaNav; eventId: string }) {
                             {f.origin === "va" ? <Badge>{addedBy(f)}</Badge> : f.change_type === "changed" ? <Badge tone="warn" className="!whitespace-normal">Changed{f.changed_from ? ` from ${f.changed_from}` : ""}</Badge> : null}
                             {unsure ? <Badge tone="warn">Check closely</Badge> : null}
                             {f.section === "next_steps" && f.tag ? <Badge tone={f.tag === "User" || isRequest(f) ? "accent" : "neutral"}>{f.subject && !isRequest(f) ? `${f.subject} promised` : promiseKind(f.tag, first)}</Badge> : f.tag ? <Badge>{f.tag}</Badge> : null}
-                            {f.subject && f.section !== "next_steps" ? <Badge>{f.subject}</Badge> : null}
+                            {f.subject && f.section !== "next_steps" && !f.statement.toLowerCase().startsWith(f.subject.toLowerCase()) ? <Badge>{f.subject}</Badge> : null}
                           </div>
 
                           {editing ? (
@@ -1635,7 +1635,7 @@ export function Verify({ nav, eventId }: { nav: VaNav; eventId: string }) {
                               {isReworded(f) && f.verdict !== "declined" ? <p className="mt-1 text-[13px] text-ink-3">{byUser(f) && !done ? `Corrected by ${first}. ` : ""}Before: {f.ai_statement}</p> : null}
                               {f.follow_up_date || f.follow_up_condition ? (
                                 <p className="mt-1.5 text-[13px] tabular-nums text-ink-2">
-                                  {f.section === "next_steps" && f.follow_up_date && !f.follow_up_condition ? noteDay(f) : followUpText(f.follow_up_date ? plainDate(f.follow_up_date) : null, f.follow_up_condition)}
+                                  {f.section === "next_steps" && f.follow_up_date && !f.follow_up_condition ? noteDay(f) : followUpText(f.follow_up_date ? dayName(f.follow_up_date) : null, f.follow_up_condition)}
                                 </p>
                               ) : null}
                               {!readOnly && lacksDay(f) ? (

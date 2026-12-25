@@ -591,7 +591,7 @@ export function AgentProject({ projectId, preview, onBack, openRequest, suggesti
               </ul>
             </Card>
           ) : null}
-          {data.facts.length === 0 ? (
+          {data.facts.length === 0 && !data.userAnswered?.length ? (
             (toConfirm.length || data.events.length) && reading <= 0 ? null : (
               <Card>
                 <Empty
@@ -602,7 +602,7 @@ export function AgentProject({ projectId, preview, onBack, openRequest, suggesti
               </Card>
             )
           ) : (
-            <DealFacts facts={data.facts} tz={tz} resolveInPlace={preview ? undefined : resolve} asUser collapsible mixed={mixed} changes={changes} />
+            <DealFacts facts={data.facts} tz={tz} resolveInPlace={preview ? undefined : resolve} asUser collapsible mixed={mixed} changes={changes} replies={data.userAnswered} />
           )}
         </div>
       ) : null}

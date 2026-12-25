@@ -1,6 +1,7 @@
 "use client";
 import { useEffect, useRef, useState } from "react";
 import { ApiError, rpc } from "@/lib/client/api";
+import { wantsWords } from "@/lib/client/asked";
 import { dayName } from "@/lib/client/format";
 import type { Fact } from "@/lib/types";
 import { FactRow } from "../DealFacts";
@@ -9,8 +10,7 @@ import { useGrow } from "../TaskThread";
 import { Button, Fold, Textarea, composing } from "../ui";
 import { FixNote, type Correction, type Fixes } from "./FixNote";
 
-/** A question gets her own words. Yes would answer nothing. */
-const isQuestion = (f: Fact) => f.section === "questions" || !!f.question;
+const isQuestion = (f: Fact) => wantsWords(f, f.question);
 
 /* What she is writing survives a look at another page. It is kept for the session, by note. */
 const KEPT = "notique.answers";
@@ -41,7 +41,7 @@ function AnswerBox({ label, value, invalid, onChange, onSend }: { label: string;
     if (invalid && !box.current?.querySelector("textarea")?.value.trim()) box.current?.querySelector("textarea")?.focus();
   }, [invalid]);
   return (
-    <div ref={box} className="mb-2">
+    <div ref={box}>
       <Textarea
         data-kept
         rows={1}
@@ -160,9 +160,9 @@ export function ConfirmItems({ items, who, tz, fixes, lead, preview, onChanged }
           {answered.list.map((f) => (
             <AnswerRow key={f.id} answered={answered} row={f}>
               {(held) => (
-                <div className="pb-3">
+                <div>
                   {fixes.open === f.id && !preview ? (
-                    <div className="pt-3">
+                    <div className="py-3">
                       <FixNote
                         fact={f}
                         fixes={fixes}
@@ -179,41 +179,44 @@ export function ConfirmItems({ items, who, tz, fixes, lead, preview, onChanged }
                     </div>
                   ) : (
                     <>
-                      <FactRow fact={f} tz={tz} asUser />
-                      {f.question ? (
-                        <p className="-mt-0.5 pb-3 text-[15px] leading-snug [overflow-wrap:anywhere]">
-                          <span className="text-ink-2">{who} asks:</span> {f.question}
-                        </p>
-                      ) : null}
-                      {isQuestion(f) && !preview ? (
-                        <AnswerBox label={`Your answer: ${f.question ?? f.statement}`} value={words[f.id] ?? ""} invalid={!!errors[f.id]} onChange={(text) => write(f, text)} onSend={() => void reply(f)} />
-                      ) : null}
-                      {preview ? null : (
-                        <div className="flex flex-wrap gap-2">
-                          <Button size="sm" variant={lead && answered.open[0]?.id === f.id ? "primary" : "outline"} busy={busy === `${f.id}:yes` || busy === `${f.id}:answer`} onClick={() => void (isQuestion(f) ? reply(f) : answer(f, "yes"))}>
-                            {isQuestion(f) ? "Send answer" : "Yes, correct"}
-                          </Button>
-                          {f.section === "questions" ? null : (
-                            <>
-                              <Button
-                                size="sm"
-                                onClick={() => {
-                                  if (held || busy) return;
-                                  fail(f.id, null);
-                                  fixes.start(f.id);
-                                }}
-                              >
-                                Fix
+                      <FactRow
+                        fact={f}
+                        tz={tz}
+                        asUser
+                        confirm={{
+                          question: f.question ? `${who} asks: ${f.question}` : null,
+                          field:
+                            isQuestion(f) && !preview ? (
+                              <AnswerBox label={`Your answer: ${f.question ?? f.statement}`} value={words[f.id] ?? ""} invalid={!!errors[f.id]} onChange={(text) => write(f, text)} onSend={() => void reply(f)} />
+                            ) : null,
+                          buttons: preview ? null : (
+                            <span className="flex flex-wrap gap-2">
+                              <Button size="sm" variant={lead && answered.open[0]?.id === f.id ? "primary" : "outline"} busy={busy === `${f.id}:yes` || busy === `${f.id}:answer`} onClick={() => void (isQuestion(f) ? reply(f) : answer(f, "yes"))}>
+                                {isQuestion(f) ? "Send answer" : "Yes, correct"}
                               </Button>
-                              <Button size="sm" variant="ghost" busy={busy === `${f.id}:no`} onClick={() => void answer(f, "no")}>
-                                Not true
-                              </Button>
-                            </>
-                          )}
-                        </div>
-                      )}
+                              {isQuestion(f) ? null : (
+                                <>
+                                  <Button
+                                    size="sm"
+                                    onClick={() => {
+                                      if (held || busy) return;
+                                      fail(f.id, null);
+                                      fixes.start(f.id);
+                                    }}
+                                  >
+                                    Fix
+                                  </Button>
+                                  <Button size="sm" variant="ghost" busy={busy === `${f.id}:no`} onClick={() => void answer(f, "no")}>
+                                    Not true
+                                  </Button>
+                                </>
+                              )}
+                            </span>
+                          ),
+                        }}
+                      />
                       {errors[f.id] ? (
-                        <p role="alert" className="mt-2 text-[13px] text-bad">
+                        <p role="alert" className="pb-3 text-[13px] text-bad pointer-coarse:text-sm">
                           {errors[f.id]}
                         </p>
                       ) : null}

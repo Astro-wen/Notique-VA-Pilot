@@ -838,10 +838,11 @@ test("an answer closes the question in every list, is kept as her own words, and
   assert.equal((await va("getEvent", { event_id: EVENT })).facts.find((f: Row) => f.id === NOTE).answer.text, words);
   const page = await va("getProject", { project_id: PROJECT });
   assert.deepEqual([page.needsInput, page.userAnswered.map((f: Row) => [f.id, f.answer.text])], [[], [[NOTE, words]]]);
-  // Her words are for the VA. The page made for somebody else does not have them, and neither does her own list of notes.
+  // The page made for somebody else does not have her words, and nothing on hers says that the note is verified.
   tables.share_links.push({ id: randomUUID(), token: "t", project_id: PROJECT, revoked_at: null, expires_at: "2099-01-01T00:00:00Z" });
   assert.equal(JSON.stringify(await handlers.shareView({ profile: null } as never, { token: "t" })).includes("$500"), false);
-  assert.equal(JSON.stringify(await user("getProject", { project_id: PROJECT })).includes("$500"), false);
+  const hers = await user("getProject", { project_id: PROJECT });
+  assert.deepEqual([hers.facts, hers.needsInput, hers.userAnswered.map((f: Row) => [f.statement, f.answer.text])], [[], [], [[GARAGE, words]]]);
   await assert.rejects(user("answerFact", { fact_id: NOTE, answer: "answer", words: "Again" }), { status: 409 });
 
   await user("answerFact", { fact_id: NOTE, answer: "undo" });
@@ -873,6 +874,67 @@ test("a question on a statement: the answer moves no day, no ticket and no promi
   assert.equal((await va("getEvent", { event_id: EVENT })).facts[0].question, null);
   await user("answerFact", { fact_id: NOTE, answer: "undo" });
   assert.equal((await user("getProject", { project_id: PROJECT })).needsInput[0].question, "Is that before closing costs?");
+});
+
+test("a price she answered a question on stays on her page with her words, also while the VA has the conversation open again", async () => {
+  Object.assign(note(), { section: "decisions", tag: null, statement: "The house is asking $785,000.", follow_up_date: null, suggested_task: null });
+  tables.tasks = [];
+  await va("setVerdict", { fact_id: NOTE, verdict: "insufficient" });
+  await va("setQuestion", { fact_id: NOTE, question: "Do I use 785?" });
+  await va("submitEvent", { event_id: EVENT, checks: CHECKED });
+  await user("answerFact", { fact_id: NOTE, answer: "answer", words: "Use 785.", asked: "Do I use 785?" });
+  const mine = async () => {
+    const page = await user("getProject", { project_id: PROJECT, as_agent: true });
+    return [page.facts.length, page.needsInput.length, page.userAnswered.map((f: Row) => [f.section, f.statement, f.verdict, f.answer.text])];
+  };
+  const kept = [0, 0, [["decisions", "The house is asking $785,000.", "insufficient", "Use 785."]]];
+  assert.deepEqual(await mine(), kept);
+  await va("reopenEvent", { event_id: EVENT });
+  assert.deepEqual(await mine(), kept);
+  // Once the VA has settled the note it stands as a note again, and only once.
+  await va("setVerdict", { fact_id: NOTE, verdict: "edited", statement: "The house is asking $785,000." });
+  await va("submitEvent", { event_id: EVENT, checks: CHECKED });
+  const after = await user("getProject", { project_id: PROJECT, as_agent: true });
+  assert.deepEqual([after.facts.map((f: Row) => f.statement), after.userAnswered], [["The house is asking $785,000."], []]);
+});
+
+test("a price she answered on gives way to the newer note that replaces it, an answered question stays", async () => {
+  const NEWER = randomUUID();
+  Object.assign(note(), { section: "decisions", tag: null, statement: "The house is asking $785,000.", follow_up_date: null, suggested_task: null, verdict: "insufficient", resolved_at: "2026-12-24T09:00:00Z" });
+  tables.tasks = [];
+  tables.events[0].status = "submitted";
+  tables.audit_log.push({ actor_id: USER.id, action: "fact.answer", object_type: "fact", object_id: NOTE, detail: { answer: "answer", words: "Use 785.", question: null }, at: "2026-12-24T09:00:00Z" });
+  tables.facts.push({ ...note(), id: NEWER, statement: "The house is asking $770,000.", verdict: "approved", resolved_at: null, supersedes_id: NOTE });
+  const mine = async () => (await user("getProject", { project_id: PROJECT })).userAnswered.length;
+  assert.equal(await mine(), 0);
+  Object.assign(note(), { section: "questions" });
+  assert.equal(await mine(), 1);
+});
+
+test("a question of the notes is put to her as you, and the VA reads it as it was noted", async () => {
+  openQuestion();
+  const asked = "Which Wednesday does Jarvis mean by next Wednesday, said on Wednesday, December 23?";
+  Object.assign(note(), { statement: asked, ai_statement: asked, verdict: "insufficient" });
+  tables.events[0].status = "submitted";
+  const [hers, theirs] = [await user("getProject", { project_id: PROJECT }), await va("getProject", { project_id: PROJECT })];
+  assert.equal(hers.needsInput[0].statement, "Which Wednesday do you mean by next Wednesday, said on Wednesday, December 23?");
+  assert.equal(theirs.needsInput[0].statement, asked);
+});
+
+test("until the VA has checked a later conversation, an old promise keeps its old day on the VA's page and the shared one", async () => {
+  const LATER = randomUUID();
+  Object.assign(note(), { statement: "Jarvis will send five homes by Tuesday, December 29.", verdict: "approved", follow_up_date: "2026-12-29", created_at: "2026-12-24T04:00:00Z" });
+  tables.events[0].status = "submitted";
+  tables.events.push({ ...tables.events[0], id: randomUUID(), status: "ready", title: "Second call", occurred_at: "2026-12-25T04:00:00Z" });
+  tables.facts.push({ ...note(), id: LATER, event_id: tables.events[1].id, statement: "Jarvis will send five homes by Wednesday, December 30.", verdict: "pending", follow_up_date: "2026-12-30", supersedes_id: NOTE, created_at: "2026-12-25T04:00:00Z" });
+  // The one ticket of the promise hangs on the newer note.
+  const [open] = (tables.tasks = [ticket("received", { origin_fact_id: LATER })]);
+  tables.audit_log.push({ actor_id: null, action: "task.follow", object_type: "task", object_id: open.id, detail: { from: NOTE, to: LATER, before: {}, after: {} }, at: "2026-12-25T04:00:00Z" });
+  tables.share_links.push({ id: randomUUID(), token: "t", project_id: PROJECT, revoked_at: null, expires_at: "2099-01-01T00:00:00Z" });
+  const days = (facts: Row[]) => facts.map((f) => [f.id, f.follow_up_date]);
+  assert.deepEqual(days((await va("getProject", { project_id: PROJECT })).facts), [[NOTE, "2026-12-29"]]);
+  assert.deepEqual(days((await handlers.shareView({ profile: null } as never, { token: "t" }) as Row).facts), [[NOTE, "2026-12-29"]]);
+  assert.deepEqual(days((await user("getProject", { project_id: PROJECT, as_agent: true })).facts), [[LATER, "2026-12-30"]]);
 });
 
 test("a VA who opens the conversation again puts the answer into the note, or asks once more", async () => {

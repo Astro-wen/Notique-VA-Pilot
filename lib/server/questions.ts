@@ -59,9 +59,6 @@ export async function readOnNotes(ids: string[], fail: (error: unknown) => Error
   return onNotes(rows);
 }
 
-/** The User gets a box for her words: an open question, or a note the VA wrote a question on. */
-export const wantsWords = (note: { section: string }, question: string | null | undefined) => note.section === "questions" || !!question;
-
 const asked = (line: string) => (/[.?!]$/.test(line) ? line : `${line}?`);
 
 /** The check-in puts the VA's own question behind the note, in place of "Is that still right?". */

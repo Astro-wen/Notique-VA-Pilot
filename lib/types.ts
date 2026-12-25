@@ -230,7 +230,7 @@ export interface Fact {
   summary_newer?: boolean;
   /** What the assistant asks the User on this note, in one line. Only until it is answered. */
   question?: string | null;
-  /** Staff only: what the User answered in their own words, and the question that was put with the note then. */
+  /** What the User answered in their own words, and the question that was put with the note then. */
   answer?: { text: string; question: string | null; at: string } | null;
   /** Client page, promises and requests only: when its ticket was delivered. Null while it is not. */
   work_delivered_at?: string | null;
@@ -515,7 +515,7 @@ export interface ProjectDetail {
   needsInput: Fact[];
   /** VA view only: items the user said are not right. */
   userDeclined?: Fact[];
-  /** VA view only: notes the user answered in their own words, newest first. */
+  /** Notes the user answered in their own words, newest first. They are closed and nothing in them is verified, so they are not among `facts`. */
   userAnswered?: Fact[];
   tasks: Task[];
   files: FileRow[];

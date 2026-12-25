@@ -1,7 +1,7 @@
 import test, { mock } from "node:test";
 import assert from "node:assert/strict";
 import type { Fact } from "@/lib/types";
-import { FEEDBACK_LABEL, SOURCE_LABEL, TASK_STATUS_LABEL, ago, agoWords, byWhen, changedSinceWords, correctionForTicket, correctionForUser, dateTime, dayName, dayText, expected, followUpText, noteDay, oldDay, fromLocalInput, inSentence, projectLine, remaining, saidAbove, spanWords, taskState, toLocalInput } from "@/lib/client/format";
+import { FEEDBACK_LABEL, SOURCE_LABEL, TASK_STATUS_LABEL, ago, agoWords, byWhen, changedSinceWords, correctionForTicket, correctionForUser, dateTime, dayName, dayText, dayUnder, expected, followUpText, noteDay, oldDay, plainDate, fromLocalInput, inSentence, projectLine, remaining, saidAbove, spanWords, taskState, toLocalInput } from "@/lib/client/format";
 
 const LA = "America/Los_Angeles";
 // Wednesday, December 23, 2026, 10:00 AM in Los Angeles.
@@ -47,7 +47,7 @@ test("how long ago, in full and short", () => {
   assert.equal(ago(at(-5 * 24 * HOUR)), "5 days ago");
   assert.equal(ago(at(-5 * 24 * HOUR), { short: true }), "5d ago");
   assert.equal(ago(at(-3 * HOUR), { short: true }), "3h ago");
-  assert.equal(ago(at(-40 * 24 * HOUR)), "Fri, Nov 13, 2026");
+  assert.equal(ago(at(-40 * 24 * HOUR)), "Fri, Nov 13");
   assert.equal(ago(null), "");
 });
 
@@ -261,7 +261,7 @@ test("DATES-8 A: a day line says what kind of day it is", () => {
   assert.equal(line(sunday, "2026-12-20"), "Was promised before Sun, Dec 20");
   assert.equal(line({ day_kind: "by", day_time: null }), "Promised for Thu, Jan 7");
   const note = (more: object) => noteDay({ follow_up_date: "2027-01-07", ...more });
-  assert.deepEqual([note(shoot), note(sunday), note({}), noteDay({ follow_up_date: null })], ["For Thu, Jan 7 at 10 AM", "Due before Jan 7, 2027", "Due Jan 7, 2027", ""]);
+  assert.deepEqual([note(shoot), note(sunday), note({}), noteDay({ follow_up_date: null })], ["For Thu, Jan 7 at 10 AM", "Due before Thu, Jan 7", "Due Thu, Jan 7", ""]);
   assert.deepEqual([shoot, sunday, {}].map((k) => noteDay({ follow_up_date: "2027-01-07", ...k }, true)), ["Now for Thu, Jan 7 at 10 AM", "Now due before Thu, Jan 7", "Now due Thu, Jan 7"]);
 });
 
@@ -273,4 +273,16 @@ test("G3: a suggestion was neither promised nor asked for", () => {
 test("P2: a day that was moved and moved back is not new", () => {
   const line = (day_moved?: boolean) => expected({ eta: null, promised: "2026-12-25", description: "Morgan changed the day from Wednesday, December 30 to Friday, December 25.\n\nPull comps.", day_moved }, LA)?.text;
   assert.deepEqual([line(false), line(true), line()], ["Promised for Fri, Dec 25", "Now promised for Fri, Dec 25", "Now promised for Fri, Dec 25"]);
+});
+
+test("the line under a note tells its day only when the sentence does not", () => {
+  const note = (more: object) => ({ section: "next_steps", statement: "Betty will send three recent sales by Wednesday, December 30.", follow_up_date: "2026-12-30", follow_up_condition: null, event_occurred_at: "2026-12-23T20:00:00Z", ...more }) as unknown as Fact;
+  assert.equal(dayUnder(note({}), LA), "");
+  assert.equal(dayUnder(note({ statement: "Betty will send three recent sales." }), LA), "Due Wed, Dec 30");
+  assert.equal(dayUnder(note({ statement: "Betty will send three recent sales." }), LA, false, plainDate), "Due Dec 30, 2026");
+  assert.equal(dayUnder(note({ follow_up_date: "2026-12-31" }), LA), "Due Thu, Dec 31");
+  assert.equal(dayUnder(note({}), LA, true), "Now due Wed, Dec 30");
+  assert.equal(dayUnder(note({ follow_up_condition: "the lender calls" }), LA), "Follow up on Wed, Dec 30, or sooner when the lender calls");
+  assert.equal(dayUnder(note({ section: "timeline", statement: "They want to move soon." }), LA), "Follow up on Wed, Dec 30");
+  assert.equal(dayUnder(note({ follow_up_date: null }), LA), "");
 });

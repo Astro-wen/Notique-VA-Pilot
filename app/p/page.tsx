@@ -3,7 +3,7 @@ import { Suspense, useEffect } from "react";
 import { useSearchParams } from "next/navigation";
 import { BadgeCheck } from "lucide-react";
 import { rpc } from "@/lib/client/api";
-import { dateOnly, followUpText, noteDay, plainDate, projectLine } from "@/lib/client/format";
+import { dayUnder, plainDate, projectLine } from "@/lib/client/format";
 import { PROFILE_GROUPS, SECTION_TAGS, type Fact, type Section, type ShareView } from "@/lib/types";
 import { tagLabel } from "@/components/DealFacts";
 import { Badge, Button, Empty, Logo, Spinner, useLoad } from "@/components/ui";
@@ -28,7 +28,7 @@ function ordered(rows: Fact[], sections: Section[]): Fact[] {
 const QUIET = new Set(["Budget", "Financing", "Detail", "Other"]);
 
 /** One checked statement. Someone outside reads the statement itself, not who filed it or where it came from. */
-function Statement({ fact, agent, plain }: { fact: Fact; agent: string; plain?: boolean }) {
+function Statement({ fact, agent, tz, plain }: { fact: Fact; agent: string; tz: string; plain?: boolean }) {
   const who = fact.section === "next_steps" ? (fact.tag === "User" ? fact.subject || agent : fact.subject) : null;
   const label = plain
     ? null
@@ -42,7 +42,7 @@ function Statement({ fact, agent, plain }: { fact: Fact; agent: string; plain?: 
         : fact.tag && !QUIET.has(fact.tag)
           ? fact.tag
           : null;
-  const due = fact.section === "next_steps" && fact.follow_up_date && !fact.follow_up_condition ? noteDay(fact) : followUpText(fact.follow_up_date ? plainDate(fact.follow_up_date) : null, fact.follow_up_condition);
+  const due = dayUnder(fact, tz, false, plainDate);
   const before = fact.change_type === "changed" && fact.changed_from ? `Before: ${fact.changed_from}` : "";
   return (
     <li className="py-3">
@@ -141,7 +141,7 @@ function Shared() {
                         {b.title ? <h3 className="text-[13px] font-semibold text-ink-2">{b.title}</h3> : null}
                         <ul className="divide-y divide-line">
                           {b.rows.map((f) => (
-                            <Statement key={f.id} fact={f} agent={agent} plain={g.key === "needs" && !!b.title} />
+                            <Statement tz={tz} key={f.id} fact={f} agent={agent} plain={g.key === "needs" && !!b.title} />
                           ))}
                         </ul>
                       </div>
@@ -157,7 +157,7 @@ function Shared() {
                     {view.events.map((e) => (
                       <li key={e.id} className="flex flex-wrap items-baseline justify-between gap-x-4 py-2.5">
                         <span className="text-sm [overflow-wrap:anywhere]">{e.title}</span>
-                        <span className="text-[13px] tabular-nums text-ink-3">{dateOnly(e.occurred_at, tz)}</span>
+                        <span className="text-[13px] tabular-nums text-ink-3">{longDate(e.occurred_at, tz)}</span>
                       </li>
                     ))}
                   </ul>

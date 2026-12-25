@@ -21,7 +21,7 @@ export function profileNote(clientName: string, facts: Fact[], verified: { at: s
     if (rows.length === 0) continue;
     lines.push("", `${g.label}:`);
     rows.forEach((f, i) => {
-      const follow = f.follow_up_date && f.section === "next_steps" && !f.follow_up_condition ? ` (${noteDay(f).replace(/^[A-Z]/, (c) => c.toLowerCase())})` : f.follow_up_date ? ` (follow up ${plainDate(f.follow_up_date)})` : f.follow_up_condition ? ` (follow up when ${f.follow_up_condition})` : "";
+      const follow = f.follow_up_date && f.section === "next_steps" && !f.follow_up_condition ? ` (${noteDay(f, false, plainDate(f.follow_up_date)).replace(/^[A-Z]/, (c) => c.toLowerCase())})` : f.follow_up_date ? ` (follow up ${plainDate(f.follow_up_date)})` : f.follow_up_condition ? ` (follow up when ${f.follow_up_condition})` : "";
       lines.push(`${i + 1}. ${f.statement}${follow}${f.unverified ? " (unverified)" : ""}`);
     });
   }

@@ -25,7 +25,7 @@ import type { ServerKit } from "./kit";
 import { ZONES } from "@/lib/client/zones";
 import { FINISHED, FINISHED_SHOWN } from "@/lib/tickets";
 import { CHECK_FAILED, DRAFT_FAILED, FILE_MISSING, NOT_FINISHED, NOT_SET_UP, NO_SPEECH, NO_TEXT, UNAVAILABLE, conversationProblem, draftProblem, logDetail, watchProblem } from "./log";
-import { KNOWN, checkinItems, checkinRows, markAsked, questionOn, shortName, withoutGreeting } from "./checkin";
+import { KNOWN, checkinItems, checkinRows, markAsked, questionOn, questionToUser, shortName, withoutGreeting } from "./checkin";
 import { contactHandlers, projectContacts } from "./contacts";
 import { DEAL_TYPES, dealForModel } from "./deal";
 import { passwordHandlers } from "./password";
@@ -41,7 +41,8 @@ import { BY_HAND, NEEDED_BY, actsIn, chainOf, dayKinds, daysSet, hangsOn, logRow
 import { afterLine, changeLine, corrected as correctedNote, correctionIn, cutTitle, cutWords, dayChanged, dayRemoved, daySet, kept, longDay, sameWork, titleFrom, withCorrection, withoutCorrection, type Changed } from "./work";
 import { byVerify, checkBy, datedWork, dayOf, dueCounts, earlyWork, localDay, promisedDay, worklistHandlers, type TicketNote } from "./worklist";
 import { ANSWERED, asNew, firstWords, newMessagesOn, questionIn, type Said } from "./unread";
-import { ANSWER_MAX, ASK, QUESTION_MAX, askWith, readOnNotes, wantsWords } from "./questions";
+import { ANSWER_MAX, ASK, QUESTION_MAX, askWith, readOnNotes } from "./questions";
+import { wantsWords } from "@/lib/client/asked";
 import { pendingSenderCount, syncAllMailboxes } from "./mail/sync";
 import { practiceMailAllowed } from "./mail/practice/allowed";
 import type {
@@ -2082,6 +2083,10 @@ async function buildCheckin(p: Profile, agentId: string): Promise<CheckinResult>
   return { items, answers, message, last, history, doneToday, reach: { email: !!reach?.email, sms: !!reach?.sms, emailTo: reach?.emailTo ?? null, smsTo: reach?.smsTo ?? null } };
 }
 
+const byAnswer = (notes: Fact[]) => [...notes].sort((a, b) => (b.answer?.at ?? "").localeCompare(a.answer?.at ?? ""));
+/** Those of these closed notes that the User answered in her own words, with the answer, the newest first. */
+const answeredOf = (closed: Fact[], on: Awaited<ReturnType<typeof readOnNotes>>) => byAnswer(closed.flatMap((f) => (on.get(f.id)?.answer ? [{ ...f, answer: on.get(f.id)?.answer }] : [])));
+
 async function buildProject(project: Project, forAgent: boolean, withUnverified = false): Promise<ProjectDetail> {
   const agentRow = q(await db().from("profiles").select("id,name,timezone").eq("id", project.agent_id).single()) as any;
   const assistant = await herAssistant(project.agent_id);
@@ -2130,11 +2135,12 @@ async function buildProject(project: Project, forAgent: boolean, withUnverified 
     needsInput = decorated.filter((f) => !f.resolved_at && f.verdict === "insufficient");
     // So the VA knows which of those the user said were wrong.
     userDeclined = forAgent ? [] : decorated.filter((f) => f.verdict === "declined" && f.confirmed_by_user);
-    // The VA's question goes with the note. What the User answered closes the note, and is the VA's to read.
-    const closed = forAgent ? [] : decorated.filter((f) => f.resolved_at && f.verdict === "insufficient");
+    // The VA's question goes with the note. What the User answered takes the note off the lists of what waits, and
+    // both of them still read it with her answer.
+    const closed = decorated.filter((f) => f.resolved_at && f.verdict === "insufficient");
     const on = await readOnNotes([...needsInput, ...closed].map((f) => f.id), unread);
     needsInput = needsInput.map((f) => ({ ...f, question: on.get(f.id)?.question ?? null }));
-    userAnswered = closed.flatMap((f) => (on.get(f.id)?.answer ? [{ ...f, answer: on.get(f.id)?.answer }] : [])).sort((a, b) => (b.answer?.at ?? "").localeCompare(a.answer?.at ?? ""));
+    userAnswered = answeredOf(closed, on);
   }
 
   // AI notes from conversations the VA has not submitted yet. Shown to the user at once, marked unverified.
@@ -2146,11 +2152,17 @@ async function buildProject(project: Project, forAgent: boolean, withUnverified 
         .select("*")
         .eq("project_id", project.id)
         .in("event_id", unchecked.map((e) => e.id))
-        .in("verdict", ["pending", "approved", "edited"])
-        .is("resolved_at", null)
+        .in("verdict", ["pending", "approved", "edited", "insufficient"])
         .order("position", { ascending: true }),
     ) as any[];
-    const drafts: Fact[] = rows.map((r) => {
+    // What she answered stays on her page while the VA has its conversation open again.
+    const closed = forAgent ? rows.filter((r) => r.resolved_at && r.verdict === "insufficient") : [];
+    if (closed.length) {
+      const on = await readOnNotes(closed.map((r) => r.id), unread);
+      const again = answeredOf(closed.map((r) => ({ ...r, evidence: r.evidence ?? [], confidence: null, ai_statement: null, verified_by_name: null, event_title: unchecked.find((e) => e.id === r.event_id)?.title, event_occurred_at: unchecked.find((e) => e.id === r.event_id)?.occurred_at }) as Fact), on);
+      userAnswered = byAnswer([...userAnswered, ...again]);
+    }
+    const drafts: Fact[] = rows.filter((r) => !r.resolved_at && r.verdict !== "insufficient").map((r) => {
       const ev = unchecked.find((e) => e.id === r.event_id);
       const speakers = (ev?.speaker_map ?? {}) as Record<string, string>;
       return {
@@ -2176,6 +2188,15 @@ async function buildProject(project: Project, forAgent: boolean, withUnverified 
     facts = [...drafts.filter((f) => !replaced.has(f.id)).sort((a, b) => (b.event_occurred_at ?? "").localeCompare(a.event_occurred_at ?? "")), ...facts.filter((f) => !replaced.has(f.id))];
   }
 
+  if (forAgent) {
+    // A price or a decision a newer note has replaced is history. A question and its answer stay as they were.
+    const newer = new Set([...facts, ...historyFacts].map((f) => f.supersedes_id));
+    userAnswered = userAnswered.filter((f) => f.section === "questions" || !newer.has(f.id));
+    // A question of the notes speaks about her by name. She reads it as one put to her.
+    const toHer = (f: Fact): Fact => (f.section === "questions" ? { ...f, statement: questionToUser(project.client_name, f.statement, agentRow.name) } : f);
+    [needsInput, userAnswered] = [needsInput.map(toHer), userAnswered.map(toHer)];
+  }
+
   const hidden = forAgent ? ["dismissed", "cancelled"] : ["dismissed"];
   const taskRows = (q(await db().from("tasks").select("*").eq("project_id", project.id).order("created_at", { ascending: false })) as Task[]).filter(
     (t) => !hidden.includes(t.status),
@@ -2189,7 +2210,10 @@ async function buildProject(project: Project, forAgent: boolean, withUnverified 
   const now = new Set(tasks.map((t) => t.origin_fact_id));
   const over = new Set(held.filter((h) => facts.some((f) => f.id === h.task.origin_fact_id)).flatMap((h) => [...h.notes].filter((id) => !now.has(id))));
   facts = facts.filter((f) => !over.has(f.id));
-  [facts, historyFacts, needsInput] = (await Promise.all([facts, historyFacts, needsInput].map(withDayKind))).map((list) => withTicketDay(list, tasks, held).map(withDelivery));
+  // Where the page waits for the VA to check a later conversation, a promise keeps its old words, and with them its old day.
+  const known = new Set([...facts, ...historyFacts, ...needsInput, ...userAnswered].map((f) => f.id));
+  const said = withUnverified ? held : held.filter((h) => !h.task.origin_fact_id || known.has(h.task.origin_fact_id));
+  [facts, historyFacts, needsInput, userAnswered] = (await Promise.all([facts, historyFacts, needsInput, userAnswered].map(withDayKind))).map((list) => withTicketDay(list, tasks, said).map(withDelivery));
 
   let fileRows = q(await db().from("files").select("*").eq("project_id", project.id).order("created_at", { ascending: false })) as any[];
   if (forAgent) fileRows = fileRows.filter((f) => !(f.kind === "deliverable" && f.status === "draft") && f.kind !== "source");

@@ -138,6 +138,14 @@ export function askAboutNote(client: string, note: string, question = false, use
   return `I noted this about ${who}: "${/[.!?]$/.test(said) ? said : `${said}.`}" Is that still right?`;
 }
 
+/** A question of the notes as the User reads it on their own page, in the words the check-in uses: "Which Wednesday do you mean?" */
+export function questionToUser(client: string, note: string, user: string): string {
+  const text = withoutGreeting(note, user);
+  const it = nameIn(user);
+  // A client with the same first name may be the one it is about.
+  return it && client.split(/[^\p{L}\p{N}]+/u).includes(it.first) ? text : (toYou(text, user) ?? text);
+}
+
 /** How a task starts that is named by what comes out of it: "Draft the prep text" is the prep text. */
 const ORDER_TO = /^(?:draft|write|prepare|pull|find|make|create|build|list|get|compile|put together)\s+(?:(?:the|a|an)\s+)?(?=\S)/i;
 
