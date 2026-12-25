@@ -308,6 +308,8 @@ test("agreeing to meet, to show or to visit is an appointment and no promise of 
     "Open house on Sunday, December 27 at 1 PM.",
     "Home inspection is set for Monday, December 28 at 9 AM.",
     "Meeting with Ina about the offer on Saturday, December 26 at noon.",
+    "Tour of three homes on Saturday, December 26, still at 10 AM, which Ina promised.",
+    "Home inspection is set for Monday, December 28 at 9 AM, which Dale needs to attend.",
   ]) assert.ok(attends(yes), yes);
   // Other work in the sentence, or another sense of the word: it stays a promise with its ticket.
   for (const no of [
@@ -336,6 +338,12 @@ test("agreeing to meet, to show or to visit is an appointment and no promise of 
     "Meeting with Ina on Saturday, January 2, with the comps.",
     "Inspection report for 14 Elm St by Friday, January 1.",
     "Tour schedule for Saturday, January 2.",
+    // anew A2: the work hangs on the appointment, and sales are nothing to visit.
+    "Tour of the Pier Road townhouse on Saturday, for which Hal promised the disclosures by Friday.",
+    "Tour of the condo on Saturday, Hal to email the address.",
+    "Open house on Sunday that Hal still has to advertise.",
+    "Showing of the condo on Saturday, once Hal gets the lockbox code.",
+    "Barbara will show Dale the sales near his house.",
   ]) assert.equal(attends(no), false, no);
   check("2026-12-26", [
     ["Barbara will meet Carl and Joan at the rambler on 104th Ave NE on Saturday, December 26 at 11 AM.", "for 11 AM"],
