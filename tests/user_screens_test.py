@@ -315,12 +315,12 @@ def main():
         page.wait_for_timeout(600)
         t = text()
         check("The newest conversation says when the assistant checks its notes", "VA1 will check the notes by 9:00 AM tomorrow." in t)
-        top = page.locator("[data-tour='waiting']").inner_text()
-        check("The top list holds what needs the user and not the requests that opened on their own", "1 suggested follow-up" in top and "opened" not in top and "request" not in top.lower(), top)
+        check("A suggestion alone opens no Waiting on you. It stands as one quiet line", page.locator("[data-tour='waiting']").count() == 0 and "Waiting on you" not in t and page.locator("p:has-text('1 suggested follow-up') button:has-text('See')").count() == 1)
+        check("Promises are the first group", groups.first.inner_text().startswith("Promises"), groups.first.inner_text())
         check("The note to confirm is asked on the page itself", "Would Dana consider a condo" in page.locator("#to-confirm").inner_text())
         check("With checked and unchecked notes side by side, only the unchecked ones are marked", t.count("Unverified") == 2 and "Verified by" not in t, str(t.count("Unverified")))
-        check("Labels show: Must have, Ruled out, and no label for a promise whose sentence says who made it", all(x in t for x in ("Must have", "Ruled out")) and not any(x in t for x in ("You promised", "Dana promised")))
-        done_buttons = page.locator("button:has-text('Mark done')").count()
+        check("Notes carry no labels", not any(x in t for x in ("Must have", "Ruled out", "You promised", "Dana promised", "Open question")))
+        done_buttons = page.locator("button:visible", has_text="Mark done").count()
         check("Mark done is offered on verified promises only (2 of 3)", done_buttons == 2, f"{done_buttons} buttons")
 
         # 3. A question gets an answer in the user's own words
@@ -486,10 +486,10 @@ def main():
         open_groups()
 
         # 4. Mark done
-        page.locator("button:has-text('Mark done')").first.click()
+        page.locator("button:visible", has_text="Mark done").first.click()
         receipt("Marked done.").wait_for()
         page.wait_for_timeout(600)  # the handled row fades and folds away before it is gone
-        check("Mark done closes a promise", last_call("resolveFact") is not None and page.locator("button:has-text('Mark done')").count() == 1)
+        check("Mark done closes a promise", last_call("resolveFact") is not None and page.locator("button:visible", has_text="Mark done").count() == 1)
 
         # 5. Requests
         page.click("button:has-text('Requests')")

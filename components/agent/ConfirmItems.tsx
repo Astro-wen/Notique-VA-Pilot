@@ -66,7 +66,7 @@ function AnswerBox({ label, value, invalid, onChange, onSend }: { label: string;
 /**
  * Notes the assistant could not settle from the conversation. The user confirms, fixes or rejects each one, where it stands.
  * One that is a question is answered in her own words.
- * With `lead` the first answer is the one dark button of the page. Without it something above comes first.
+ * With `lead` the first "Send answer" is the one dark button of the page. Without it something above comes first.
  */
 export function ConfirmItems({ items, who, tz, fixes, lead, preview, onChanged }: { items: Fact[]; /** The assistant's first name, or "Your assistant". */ who: string; tz: string; fixes: Fixes; lead?: boolean; preview?: boolean; onChanged: () => Promise<unknown> | void }) {
   const answered = useAnswered(items);
@@ -152,9 +152,9 @@ export function ConfirmItems({ items, who, tz, fixes, lead, preview, onChanged }
   return (
     <Fold open={answered.live} onGone={answered.sweep}>
       {/* The id is there only while something is still open. */}
-      <div id={waiting ? "to-confirm" : undefined} className="scroll-mt-20 rounded-xl border border-[#f0d9a8] bg-white px-4 pt-3">
+      <div id={waiting ? "to-confirm" : undefined} className="scroll-mt-20 rounded-xl border border-[#f0d9a8] bg-white px-4">
         <Fold open={waiting > 0}>
-          <h2 className="text-[15px] font-semibold">{onlyQuestions ? "Can you answer?" : "Can you confirm?"}</h2>
+          <h2 className="pt-3 text-[15px] font-semibold">{onlyQuestions ? "Can you answer?" : "Can you confirm?"}</h2>
         </Fold>
         <div className="divide-y divide-line">
           {answered.list.map((f) => (
@@ -191,7 +191,7 @@ export function ConfirmItems({ items, who, tz, fixes, lead, preview, onChanged }
                             ) : null,
                           buttons: preview ? null : (
                             <span className="flex flex-wrap gap-2">
-                              <Button size="sm" variant={lead && answered.open[0]?.id === f.id ? "primary" : "outline"} busy={busy === `${f.id}:yes` || busy === `${f.id}:answer`} onClick={() => void (isQuestion(f) ? reply(f) : answer(f, "yes"))}>
+                              <Button size="sm" variant={lead && isQuestion(f) && answered.open.find(isQuestion)?.id === f.id ? "primary" : "outline"} busy={busy === `${f.id}:yes` || busy === `${f.id}:answer`} onClick={() => void (isQuestion(f) ? reply(f) : answer(f, "yes"))}>
                                 {isQuestion(f) ? "Send answer" : "Yes, correct"}
                               </Button>
                               {isQuestion(f) ? null : (

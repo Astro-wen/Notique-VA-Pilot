@@ -59,12 +59,21 @@ const KINDS = [
 /** The line under the client's name. Tapping it opens the choice between buyer and seller right there. */
 function KindLine({ project, line, onSaved }: { project: Project; line: string; onSaved: () => Promise<unknown> }) {
   const [open, setOpen] = useState(false);
+  // The contacts stand beside this line when there is room. The choice opens under the row they share then.
+  const [shared, setShared] = useState(true);
+  const row = useRef<HTMLDivElement>(null);
   const [busy, setBusy] = useState<string | null>(null);
   const [failed, setFailed] = useState<string | null>(null);
   // The question stands until it has an answer, and Other is one.
   const picked = project.deal_type === "other" ? null : project.deal_type;
   const other = picked === "neither";
   const known = picked !== null && !other;
+  function toggle() {
+    const at = row.current;
+    const last = at?.parentElement?.lastElementChild as HTMLElement | null | undefined;
+    if (!open && at && last) setShared(last.offsetTop < at.offsetTop + at.offsetHeight);
+    setOpen(!open);
+  }
   async function pick(value: string) {
     if (busy) return;
     if (value === picked) return setOpen(false);
@@ -82,22 +91,24 @@ function KindLine({ project, line, onSaved }: { project: Project; line: string; 
   }
   return (
     <>
-      <div className="text-[13px]">
-        <button className={cx("btn inline-flex items-center gap-1 text-left pointer-coarse:min-h-11", picked ? "text-ink-3" : "font-medium text-accent pointer-coarse:text-[15px]")} aria-expanded={open} onClick={() => setOpen((v) => !v)}>
+      <div ref={row} className="text-[13px] pointer-coarse:text-sm">
+        <button className={cx("btn inline-flex items-center gap-1 text-left pointer-coarse:min-h-11", picked ? "text-ink-3" : "font-medium text-accent pointer-coarse:text-[15px]")} aria-expanded={open} onClick={toggle}>
           {known ? line : other ? "Other" : "Buyer or seller?"}
           <ChevronDown className={cx("h-3.5 w-3.5 shrink-0 transition-transform", open && "rotate-180")} aria-hidden />
         </button>
         {!known && line ? <span className="ml-2 text-ink-3">{line}</span> : null}
       </div>
-      {/* The choice opens under the whole row, which the contacts share. */}
-      <Fold open={open} enter className="order-last basis-full">
-        <div className="py-2 text-[13px]">
-          <div className="flex gap-2" role="group" aria-label="Buyer or seller">
-            {KINDS.map((k) => (
-              <Button key={k.value} size="sm" busy={busy === k.value} aria-pressed={picked === k.value} className={picked === k.value ? "!border-accent !text-accent" : undefined} onClick={() => void pick(k.value)}>
-                {k.label}
-              </Button>
-            ))}
+      <Fold open={open} enter className={cx("basis-full", shared && "order-last")}>
+        <div className="py-2 text-[13px] pointer-coarse:text-sm">
+          <div role="radiogroup" aria-label="Buyer or seller" className="inline-flex rounded-md border border-line-strong bg-white p-0.5">
+            {KINDS.map((k) => {
+              const on = (busy ?? picked) === k.value;
+              return (
+                <button key={k.value} type="button" role="radio" aria-checked={on} className={cx("btn h-8 rounded px-3.5 text-sm pointer-coarse:h-10", on ? "bg-accent-soft text-[#2f55cc]" : "text-ink-2 hover:bg-black/5")} onClick={() => void pick(k.value)}>
+                  {k.label}
+                </button>
+              );
+            })}
           </div>
           {failed ? (
             <p role="alert" className="mt-1.5 text-bad">
@@ -362,6 +373,11 @@ export function AgentProject({ projectId, preview, onBack, openRequest, atNotes,
     return answer;
   };
 
+  const rename = async (name: string) => {
+    await rpc("updateProject", { project_id: projectId, client_name: name });
+    await reload(true);
+  };
+
   const firstOf = (list: Task[]) => () => {
     setTab("tasks");
     if (list.length === 1) setTaskId(list[0].id);
@@ -374,15 +390,6 @@ export function AgentProject({ projectId, preview, onBack, openRequest, atNotes,
   const toConfirm = data.needsInput ?? [];
   if (waiting.length) attention.push({ text: `${who} has ${waiting.length === 1 ? "a question" : `${waiting.length} questions`}`, action: "Answer", go: firstOf(waiting), primary: true });
   if (toReview.length) attention.push({ text: `${toReview.length} finished ${toReview.length === 1 ? "request" : "requests"}`, action: "Review", go: firstOf(toReview), primary: !waiting.length });
-  if (suggested.length)
-    attention.push({
-      text: `${suggested.length} suggested ${suggested.length === 1 ? "follow-up" : "follow-ups"}`,
-      action: "See",
-      go: () => {
-        setIdeasFirst(true);
-        setTab("tasks");
-      },
-    });
 
   // What the first line of its request says about a promise.
   const changes = new Map(data.tasks.filter((t) => t.origin_fact_id).map((t) => [t.origin_fact_id as string, requestParts(t.description).change]));
@@ -392,12 +399,12 @@ export function AgentProject({ projectId, preview, onBack, openRequest, atNotes,
   const openTask = taskId ? data.tasks.find((t) => t.id === taskId) ?? null : null;
   const line = projectLine(data.facts.some((f) => f.section === "budget") ? { ...data.project, budget: null } : data.project);
 
-  // The newest conversation that added something to the profile, not a call where nothing came up.
+  // The newest conversation. A checked one where nothing came up is passed over. One nobody has checked yet says why it gave no notes.
   const withNotes = new Set([...data.facts, ...(data.historyFacts ?? [])].map((f) => f.event_id));
   const recent = data.events.filter((e) => e.summary).sort((a, b) => b.occurred_at.localeCompare(a.occurred_at));
-  const latest = recent.find((e) => withNotes.has(e.id)) ?? recent[0];
+  const latest = recent.find((e) => withNotes.has(e.id) || e.status === "ready" || e.status === "in_review") ?? recent[0];
   // Nothing is checked yet, and the newest conversation says when it will be. Then the single notes need not say it.
-  const mixed = !latest || latest.status === "submitted" || data.facts.some((f) => !f.unverified);
+  const mixed = !latest || latest.status === "submitted" || !withNotes.has(latest.id) || data.facts.some((f) => !f.unverified);
 
   const unread =
     !preview && data.failedUploads?.length ? (
@@ -409,7 +416,7 @@ export function AgentProject({ projectId, preview, onBack, openRequest, atNotes,
   return (
     <div>
       {onBack ? (
-        <button className="btn -ml-1 inline-flex h-8 items-center rounded-md pr-2 text-[13px] font-medium text-accent hover:underline" onClick={onBack}>
+        <button className="btn -ml-1 inline-flex h-8 items-center rounded-md pr-2 text-[13px] font-medium text-accent hover:underline pointer-coarse:text-sm" onClick={onBack}>
           <ChevronLeft className="h-4 w-4" aria-hidden />
           All clients
         </button>
@@ -418,7 +425,7 @@ export function AgentProject({ projectId, preview, onBack, openRequest, atNotes,
         <div className="min-w-0 grow basis-64">
           <h1 className="text-xl font-semibold">{data.project.client_name}</h1>
           <div className="flex flex-wrap items-center gap-x-4">
-            {preview ? line ? <p className="text-[13px] text-ink-3">{line}</p> : null : <KindLine key={projectId} project={data.project} line={line} onSaved={() => reload(true)} />}
+            {preview ? line ? <p className="text-[13px] text-ink-3 pointer-coarse:text-sm">{line}</p> : null : <KindLine key={projectId} project={data.project} line={line} onSaved={() => reload(true)} />}
             <ContactsLine contacts={data.contacts} client={data.project.client_name} canEdit={!preview} onEdit={() => setContactsOpen(true)} user={!preview} />
           </div>
         </div>
@@ -476,13 +483,29 @@ export function AgentProject({ projectId, preview, onBack, openRequest, atNotes,
           <ConfirmItems items={toConfirm} who={who} tz={tz} fixes={answers} lead={!waiting.length && !toReview.length} preview={preview} onChanged={() => reload(true)} />
           {/* Without any notes yet, the empty page below says the same. */}
           {reading > 0 && data.facts.length ? (
-            <div className="flex items-start gap-2 rounded-xl bg-accent-soft px-3.5 py-2.5 text-[13px] text-[#2f55cc]">
+            <div className="flex items-start gap-2 rounded-xl bg-accent-soft px-3.5 py-2.5 text-[13px] text-[#2f55cc] pointer-coarse:text-sm">
               <Clock className="mt-0.5 h-4 w-4 shrink-0" aria-hidden />
               <span>{reading === 1 ? "Reading your new conversation." : `Reading ${reading} new conversations.`} The notes show here in a few minutes.</span>
             </div>
           ) : null}
           {unread}
           {latest ? <Latest event={latest} facts={data.facts} due={latest.due_at ?? data.pendingDue} who={who} verifiedBy={data.lastVerified ? data.lastVerified.by.split(" ")[0] || "your assistant" : null} tz={tz} fixes={fixes} changes={changes} onCorrect={preview ? undefined : correct} /> : null}
+          {!preview && suggested.length ? (
+            // Quiet, as on home: a suggestion waits for nobody.
+            <p className="flex items-center justify-between gap-3 px-4 text-[13px] tabular-nums text-ink-2 pointer-coarse:text-sm">
+              {suggested.length === 1 ? "1 suggested follow-up" : `${suggested.length} suggested follow-ups`}
+              <Button
+                variant="link"
+                size="sm"
+                onClick={() => {
+                  setIdeasFirst(true);
+                  setTab("tasks");
+                }}
+              >
+                See
+              </Button>
+            </p>
+          ) : null}
           {data.watches?.length ? (
             <Card className="px-4 pb-1 pt-3">
               <h2 className="text-[15px] font-semibold">{who} is watching for</h2>
@@ -491,7 +514,7 @@ export function AgentProject({ projectId, preview, onBack, openRequest, atNotes,
                   <li key={w.id} className="py-2.5 text-sm">
                     <div className="flex flex-wrap items-center gap-x-2 gap-y-1">
                       <span className="tabular-nums">{w.condition}</span>
-                      {w.status === "met" ? <Badge tone="ok">Happened {inSentence(dateOnly(w.met_at, tz))}</Badge> : null}
+                      {w.status === "met" ? <Badge tone="ok" className="pointer-coarse:text-[13px]">Happened {inSentence(dateOnly(w.met_at, tz))}</Badge> : null}
                     </div>
                   </li>
                 ))}
@@ -521,9 +544,9 @@ export function AgentProject({ projectId, preview, onBack, openRequest, atNotes,
             <Card key={e.id} className="p-3.5">
               <div className="flex items-start justify-between gap-2">
                 <div className="min-w-0 font-medium [overflow-wrap:anywhere]">{e.title}</div>
-                <Badge>Being read</Badge>
+                <Badge className="pointer-coarse:text-[13px]">Being read</Badge>
               </div>
-              <div className="mt-0.5 text-xs tabular-nums text-ink-3 pointer-coarse:text-[13px]">
+              <div className="mt-0.5 text-xs tabular-nums text-ink-3 pointer-coarse:text-sm">
                 {SOURCE_LABEL[e.source] ?? "Conversation"}, {inSentence(dateTime(e.occurred_at, tz))}
               </div>
             </Card>
@@ -541,9 +564,9 @@ export function AgentProject({ projectId, preview, onBack, openRequest, atNotes,
                 <Card className="p-3.5">
                   <div className="flex items-start justify-between gap-2">
                     <div className="min-w-0 font-medium [overflow-wrap:anywhere]">{e.title}</div>
-                    {e.status === "submitted" ? <Badge tone="ok">Verified</Badge> : null}
+                    {e.status === "submitted" ? <Badge tone="ok" className="pointer-coarse:text-[13px]">Verified</Badge> : null}
                   </div>
-                  <div className="mt-0.5 text-xs tabular-nums text-ink-3 pointer-coarse:text-[13px]">
+                  <div className="mt-0.5 text-xs tabular-nums text-ink-3 pointer-coarse:text-sm">
                     {SOURCE_LABEL[e.source]}
                     {", "}
                     {inSentence(dateTime(e.occurred_at, tz))}
@@ -553,7 +576,7 @@ export function AgentProject({ projectId, preview, onBack, openRequest, atNotes,
                   {e.status === "escalated" ? (
                     <p className="mt-2 text-sm text-ink-2">Notique is checking this conversation.</p>
                   ) : (
-                    <div className="mt-2 flex items-center justify-between gap-3 pointer-coarse:-mb-2 pointer-coarse:mt-1">
+                    <div className="mt-1 -mb-1.5 flex min-h-8 items-center justify-between gap-3 pointer-coarse:-mb-2 pointer-coarse:min-h-11">
                       {facts.length ? (
                         <Button variant="link" size="sm" aria-expanded={open} onClick={() => setOpenEvent(open ? null : e.id)}>
                           {open ? "Hide notes" : `Show ${facts.length === 1 ? "1 note" : `${facts.length} notes`}`}
@@ -640,7 +663,7 @@ export function AgentProject({ projectId, preview, onBack, openRequest, atNotes,
         onSettled={(id, text, undo) => setSettled({ id, text, undo })}
       />
       <WrongClientDialog event={misfiled} canDelete={!!misfiled?.by_user} onClose={() => setMisfiled(null)} onMoved={(e, client) => left(e.id, `Moved to ${client}.`)} onDeleted={(e) => left(e.id, "Conversation deleted.")} />
-      {!preview && data.contacts ? <ContactsDialog open={contactsOpen} onClose={() => setContactsOpen(false)} projectId={projectId} client={data.project.client_name} contacts={data.contacts} onChanged={() => reload(true)} /> : null}
+      {!preview && data.contacts ? <ContactsDialog open={contactsOpen} onClose={() => setContactsOpen(false)} projectId={projectId} client={data.project.client_name} contacts={data.contacts} onChanged={() => reload(true)} onRename={rename} /> : null}
       <TaskFormDialog
         open={newTask}
         onClose={() => setNewTask(false)}

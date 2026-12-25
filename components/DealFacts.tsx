@@ -20,31 +20,26 @@ const TAG_TONE: Record<string, "neutral" | "ok" | "accent" | "bad" | "warn"> = {
   Deadline: "warn",
 };
 
-/** Labels that tell the User nothing: the heading above says the same, or they say only that it is something else. */
-const QUIET = new Set(["Budget", "Financing", "Detail", "Other"]);
-
-/** The short label on an item. Commitments say who made the promise, and work asked of the assistant who asked. `user` is the User's name, for the VA. */
-export function tagLabel(fact: Fact, asUser?: boolean, user?: string | null): string | null {
+/** The short label on an item, for the VA. Commitments say who made the promise, and work asked of the assistant who asked. `user` is the User's name. */
+export function tagLabel(fact: Fact, user?: string | null): string | null {
   if (fact.section === "next_steps") {
-    if (fact.tag === "Request") return asUser ? "You asked" : `${user?.split(" ")[0] || "User"} asked`;
-    // "Morgan will send the list" says itself who promised.
-    if (asUser && fact.subject && fact.statement.toLowerCase().startsWith(fact.subject.toLowerCase())) return null;
-    if (fact.tag === "User") return asUser ? "You promised" : `${fact.subject || "User"} promised`;
+    if (fact.tag === "Request") return `${user?.split(" ")[0] || "User"} asked`;
+    if (fact.tag === "User") return `${fact.subject || "User"} promised`;
     if (fact.tag === "Client") return `${fact.subject || "Client"} promised`;
     return fact.subject ? `${fact.subject} promised` : null;
   }
-  if (fact.section === "questions") return fact.answer || (asUser && fact.statement.trim().endsWith("?")) ? null : "Open question";
-  return asUser && fact.tag && QUIET.has(fact.tag) ? null : (fact.tag ?? null);
+  if (fact.section === "questions") return fact.answer ? null : "Open question";
+  return fact.tag ?? null;
 }
 
 /**
  * `sourced` is for a note under a heading that already names its conversation: only the quote is left to open.
  * The User reads "Unverified" on a note only with `mixed`, when others beside it are checked, and never "Verified".
- * The VA reads a mark only on a note that is not simply verified, and none on one the User said is not true.
+ * She reads no label either: the sentence says it. The VA reads a mark only on a note that is not simply verified, and none on one the User said is not true.
  */
-export function FactRow({ fact, tz, action, asUser, userName, sourced, mixed = true, change, confirm }: { fact: Fact; tz?: string; action?: React.ReactNode; asUser?: boolean; userName?: string; sourced?: boolean; mixed?: boolean; /** The line of its request that says what changed, for the User. */ change?: string | null; /** The User is asked about this note: the question stands above it, and the ways to answer above its source. */ confirm?: { question?: React.ReactNode; field?: React.ReactNode; buttons?: React.ReactNode } }) {
+export function FactRow({ fact, tz, action, asUser, userName, sourced, mixed = true, change, confirm, lineAction }: { fact: Fact; tz?: string; action?: React.ReactNode; /** On a phone this stands at the end of the date line, in place of `action`. */ lineAction?: React.ReactNode; asUser?: boolean; userName?: string; sourced?: boolean; mixed?: boolean; /** The line of its request that says what changed, for the User. */ change?: string | null; /** The User is asked about this note: the question stands above it, and the ways to answer above its source. */ confirm?: { question?: React.ReactNode; field?: React.ReactNode; buttons?: React.ReactNode } }) {
   const [open, setOpen] = useState(false);
-  const label = confirm ? null : tagLabel(fact, asUser, userName);
+  const label = asUser ? null : tagLabel(fact, userName);
   const user = fact.verified_by_name?.split(" ")[0] ?? "User";
   const when = fact.event_occurred_at ? dateOnly(fact.event_occurred_at, tz) : "";
   const old = asUser && !fact.follow_up_condition ? oldDay(fact, change, tz) : null;
@@ -102,7 +97,7 @@ export function FactRow({ fact, tz, action, asUser, userName, sourced, mixed = t
           <div className="mt-1.5 flex flex-wrap gap-1.5">
             {label ? <Badge tone={TAG_TONE[fact.tag ?? ""] ?? (fact.section === "next_steps" && (fact.tag === "User" || fact.tag === "Request") ? "accent" : "neutral")}>{label}</Badge> : null}
             {changed ? (
-              <Badge tone="warn" className="!whitespace-normal">
+              <Badge tone="warn" className="!whitespace-normal pointer-coarse:text-[13px]">
                 {fact.changed_from ? `Changed from ${fact.changed_from}` : "Updated"}
               </Badge>
             ) : null}
@@ -115,12 +110,12 @@ export function FactRow({ fact, tz, action, asUser, userName, sourced, mixed = t
           </p>
         ) : null}
         {confirm?.field ? <div className="mt-2.5">{confirm.field}</div> : null}
-        {confirm?.buttons || opens || mark || (fact.event_title && !sourced) ? (
+        {confirm?.buttons || lineAction || opens || mark || (fact.event_title && !sourced) ? (
           <div className={cx("flex flex-wrap items-center gap-x-3", confirm ? "mt-2.5" : asUser ? "mt-1 gap-y-1.5" : "mt-2 gap-y-1.5")}>
             {confirm?.buttons}
             {asUser ? (
               opens ? (
-                <button onClick={() => setOpen((v) => !v)} aria-expanded={open} aria-label={sourced || !when ? undefined : `${when}, source`} className={cx("btn -mx-1 inline-flex h-7 items-center gap-1 rounded-md px-1 text-[13px] tabular-nums text-ink-3 hover:text-ink pointer-coarse:h-11", confirm ? "pointer-coarse:-my-1" : "pointer-coarse:-my-2")}>
+                <button onClick={() => setOpen((v) => !v)} aria-expanded={open} aria-label={sourced || !when ? undefined : `${when}, source`} className={cx("btn -mx-1 inline-flex h-7 items-center gap-1 rounded-md px-1 text-[13px] tabular-nums text-ink-3 hover:text-ink pointer-coarse:h-11 pointer-coarse:text-sm", confirm ? "pointer-coarse:-my-1" : "pointer-coarse:-my-2")}>
                   {sourced || !when ? "Quote" : when}
                   {chevron}
                 </button>
@@ -140,6 +135,7 @@ export function FactRow({ fact, tz, action, asUser, userName, sourced, mixed = t
               </span>
             ) : null}
             {mark}
+            {lineAction ? <span className="ml-auto sm:hidden">{lineAction}</span> : null}
           </div>
         ) : null}
         <Fold open={open} enter>
@@ -156,13 +152,16 @@ export function FactRow({ fact, tz, action, asUser, userName, sourced, mixed = t
           </div>
         </Fold>
       </div>
-      {action ? <div className="mt-2.5 shrink-0 sm:mt-0">{action}</div> : null}
+      {action ? <div className={cx("mt-2.5 shrink-0 sm:mt-0", !!lineAction && "hidden sm:block")}>{action}</div> : null}
     </div>
   );
 }
 
 /** Work the User asked for is done once its ticket is delivered. A promise still has to reach the client. */
 const isDelivered = (f: Fact) => f.tag === "Request" && !!f.work_delivered_at;
+
+/** What she promised comes first for the User. The rest keeps its order. */
+const USER_GROUPS = [...PROFILE_GROUPS].sort((a, b) => Number(b.key === "next_steps") - Number(a.key === "next_steps"));
 
 /**
  * The client profile grouped by section. Shared by the VA profile, the user view, and the share page.
@@ -223,7 +222,7 @@ export function DealFacts({
 
   return (
     <div className={collapsible ? "divide-y divide-line overflow-hidden rounded-xl border border-line bg-white" : "space-y-4"}>
-      {PROFILE_GROUPS.map((g) => {
+      {(asUser ? USER_GROUPS : PROFILE_GROUPS).map((g) => {
         const rows = ordered(answered.list.filter((f) => g.sections.includes(f.section)), g.sections);
         if (rows.length === 0) return null;
         const count = rows.filter((f) => unanswered.has(f.id)).length;
@@ -245,7 +244,7 @@ export function DealFacts({
         const one = !asUser && rows.length > 1 && rows.every((f) => f.event_id === rows[0].event_id) ? rows[0] : null;
         const notes = blocks.map((b, i) => (
           <div key={b.title ?? i} className={cx(b.title && "pt-3")}>
-            {b.title ? <div className="text-[13px] font-semibold text-ink">{b.title}</div> : null}
+            {b.title ? <div className="text-[13px] font-semibold text-ink pointer-coarse:text-sm">{b.title}</div> : null}
             <div className="divide-y divide-line">
               {b.rows.map((f) => {
                 const canClose = !f.unverified && !f.answer && OPEN_SECTIONS.includes(f.section);
@@ -263,6 +262,13 @@ export function DealFacts({
                           sourced={!!one}
                           mixed={mixed}
                           change={changes?.get(f.id)}
+                          lineAction={
+                            asUser && canClose ? (
+                              <Button variant="link" size="sm" className="!text-ink-2" busy={busy === f.id} disabled={held} onClick={() => void close(f)}>
+                                {say}
+                              </Button>
+                            ) : null
+                          }
                           action={
                             !asUser && isDelivered(f) ? (
                               <span className="inline-flex min-h-8 items-center gap-1.5 text-[13px] tabular-nums text-ok">
@@ -278,7 +284,7 @@ export function DealFacts({
                         />
                         {f.answer && settle ? settle(f, { busy: held || busy === f.id, close: () => void close(f) }) : null}
                         {failed?.id === f.id ? (
-                          <p role="alert" className="-mt-1 pb-3 text-[13px] text-bad">
+                          <p role="alert" className="-mt-1 pb-3 text-[13px] text-bad pointer-coarse:text-sm">
                             {failed.message}
                           </p>
                         ) : null}

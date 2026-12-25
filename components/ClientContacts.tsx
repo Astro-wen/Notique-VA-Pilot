@@ -5,7 +5,7 @@ import { rpc } from "@/lib/client/api";
 import { phoneText } from "@/lib/client/format";
 import type { ClientContact, ContactKind } from "@/lib/types";
 import { AnswerRow, useAnswered } from "./InPlace";
-import { Button, IconButton, Input, Modal, composing, useToast } from "./ui";
+import { Button, Field, IconButton, Input, Modal, composing, useToast } from "./ui";
 
 /** A removal goes to the server once the line with Undo has left. That line stays for 8 seconds, see InPlace. */
 const REMOVE_MS = 8050;
@@ -18,6 +18,10 @@ const KINDS: { kind: ContactKind; label: string; field: string; placeholder: str
 type Draft = Record<ContactKind, { value: string; person: string }>;
 const EMPTY: Draft = { email: { value: "", person: "" }, phone: { value: "", person: "" } };
 const NO_ERROR: Record<ContactKind, string | null> = { email: null, phone: null };
+
+// Whether the dialog should open on the email field, set by the link that was pressed. Every screen that shows the
+// line also shows the dialog, so the two agree without each screen passing it along.
+let toEmail = false;
 
 /** The address as saved, the number the way people read it. */
 function shown(c: ClientContact): string {
@@ -55,7 +59,12 @@ export function ContactsLine({ contacts, client, canEdit, onEdit, user }: { cont
   if (!last && !canEdit) return null;
   if (!last)
     return (
-      <Button variant="link" size="sm" className="pointer-coarse:!h-11" onClick={onEdit}>
+      <Button variant="link" size="sm" className="pointer-coarse:!h-11"
+        onClick={() => {
+          toEmail = true;
+          onEdit();
+        }}
+      >
         Add email or phone
       </Button>
     );
@@ -73,7 +82,7 @@ export function ContactsLine({ contacts, client, canEdit, onEdit, user }: { cont
     </>
   );
   return (
-    <div className="mt-0.5 flex min-w-0 flex-wrap items-center gap-x-3 gap-y-0.5 text-[13px] text-ink-3 pointer-coarse:mt-0 pointer-coarse:gap-y-0">
+    <div className="mt-0.5 flex min-w-0 flex-wrap items-center gap-x-3 gap-y-0.5 text-[13px] text-ink-3 pointer-coarse:mt-0 pointer-coarse:text-sm pointer-coarse:gap-y-0">
       {contacts.slice(0, -1).map((c) => (
         <span key={c.id} className={item}>
           {content(c)}
@@ -84,7 +93,7 @@ export function ContactsLine({ contacts, client, canEdit, onEdit, user }: { cont
         {content(last)}
         {canEdit ? (
           // It looks like an IconButton, pulled in so the line stays as tall as its text.
-          <Button variant="ghost" size="sm" aria-label="Edit contacts" title="Edit contacts" className="-my-1.5 w-8 shrink-0 pointer-coarse:my-0 pointer-coarse:w-11 !px-0 !text-ink-3 hover:!text-ink" onClick={onEdit}>
+          <Button variant="ghost" size="sm" aria-label={user ? "Edit client" : "Edit contacts"} title={user ? "Edit client" : "Edit contacts"} className="-my-1.5 w-8 shrink-0 pointer-coarse:my-0 pointer-coarse:w-11 !px-0 !text-ink-3 hover:!text-ink" onClick={onEdit}>
             <Pencil className="h-3.5 w-3.5" />
           </Button>
         ) : null}
@@ -98,7 +107,7 @@ export function ContactsLine({ contacts, client, canEdit, onEdit, user }: { cont
  * dialog keeps it, and so does a save that fails. A removal waits while Undo shows, and goes out at once when
  * the dialog closes, the page is left, or another contact is added.
  */
-export function ContactsDialog({ open, onClose, projectId, client, contacts, onChanged }: { open: boolean; onClose: () => void; projectId: string; client: string; contacts: ClientContact[]; onChanged: () => void }) {
+export function ContactsDialog({ open, onClose, projectId, client, contacts, onChanged, onRename }: { open: boolean; onClose: () => void; projectId: string; client: string; contacts: ClientContact[]; onChanged: () => void; /** For the User, who has no other place to correct the name. Saves it, and resolves once the page shows it. */ onRename?: (name: string) => Promise<unknown> }) {
   const labelId = useId();
   const [list, setList] = useState<ClientContact[]>(contacts);
   const toast = useToast();
@@ -114,6 +123,12 @@ export function ContactsDialog({ open, onClose, projectId, client, contacts, onC
   // What went wrong, shown under the field it belongs to.
   const [problem, setProblem] = useState(NO_ERROR);
   const [closing, setClosing] = useState(false);
+  const [name, setName] = useState(client);
+  // As it was when the dialog opened: the assistant may change it meanwhile, and an untouched field must not undo that.
+  const [before, setBefore] = useState(client);
+  const [nameProblem, setNameProblem] = useState<string | null>(null);
+  const nameInput = useRef<HTMLInputElement>(null);
+  const renamed = !!onRename && name.trim() !== before;
   const emailInput = useRef<HTMLInputElement>(null);
   const phoneInput = useRef<HTMLInputElement>(null);
   const valueInput = { email: emailInput, phone: phoneInput };
@@ -130,6 +145,12 @@ export function ContactsDialog({ open, onClose, projectId, client, contacts, onC
     // Opened again before the page behind has reloaded: what the last call returned is the newer list.
     setList(latest.current?.over === contacts ? latest.current.list : contacts);
     setProblem(NO_ERROR);
+    setName(client);
+    setBefore(client);
+    setNameProblem(null);
+    // The dialog itself puts the focus in its first field, for the User the name. "Add email or phone" means the email.
+    if (toEmail) emailInput.current?.focus();
+    toEmail = false;
     // Not on every background refresh of the project, which would wipe what is being typed.
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [open, projectId]);
@@ -233,6 +254,8 @@ export function ContactsDialog({ open, onClose, projectId, client, contacts, onC
   }, []);
 
   async function done() {
+    if (closing) return;
+    if (renamed && !(await rename())) return;
     // An address that was typed but not added yet is saved on the way out, so Done never throws it away.
     const typed = KINDS.filter((k) => draft[k.kind].value.trim());
     if (!typed.length) return onClose();
@@ -243,6 +266,20 @@ export function ContactsDialog({ open, onClose, projectId, client, contacts, onC
     if (saved) onClose();
   }
 
+  async function rename(): Promise<boolean> {
+    let failed = name.trim() ? null : "Enter the client name.";
+    if (!failed) {
+      setClosing(true);
+      setNameProblem(null);
+      failed = await onRename!(name.trim()).then(() => null, (err: Error) => err.message);
+      setClosing(false);
+    }
+    setNameProblem(failed);
+    if (failed) nameInput.current?.focus();
+    else setBefore(name.trim());
+    return !failed;
+  }
+
   /** One of this kind is saved already, so another one may follow. */
   const more = (kind: ContactKind) => answered.list.some((c) => c.kind === kind);
 
@@ -250,16 +287,37 @@ export function ContactsDialog({ open, onClose, projectId, client, contacts, onC
     <Modal
       open={open}
       onClose={onClose}
-      title="Client contacts"
+      title={onRename ? "Edit client" : "Client contacts"}
       footer={
         // With something typed, the one button saves it and closes. That is the whole of adding a contact.
         // It also shows that the first contact of a kind, sent with Enter, is on its way.
         <Button variant="primary" busy={closing || KINDS.some((k) => adding[k.kind] && !more(k.kind))} onClick={done}>
-          {KINDS.some((k) => draft[k.kind].value.trim()) ? "Save" : "Done"}
+          {renamed || KINDS.some((k) => draft[k.kind].value.trim()) ? "Save" : "Done"}
         </Button>
       }
     >
       <div className="space-y-5">
+        {onRename ? (
+          <Field label="Client name" error={nameProblem}>
+            <Input
+              ref={nameInput}
+              value={name}
+              maxLength={80}
+              autoComplete="off"
+              enterKeyHint="done"
+              aria-invalid={nameProblem ? true : undefined}
+              onChange={(e) => {
+                setName(e.target.value);
+                setNameProblem(null);
+              }}
+              onKeyDown={(e) => {
+                if (e.key !== "Enter" || composing(e)) return;
+                e.preventDefault();
+                void done();
+              }}
+            />
+          </Field>
+        ) : null}
         {KINDS.map((k) => {
           const rows = answered.list.filter((c) => c.kind === k.kind);
           const set = (part: Partial<Draft[ContactKind]>) => {

@@ -1533,6 +1533,21 @@ test("G9: buyer or seller is filled in once, and never over an answer", async ()
   }
 });
 
+test("the User corrects the name of her own client, by the rules the VA has", async () => {
+  const before = tables.projects[0].client_name;
+  for (const who of [user, va]) {
+    assert.equal((await who("updateProject", { project_id: PROJECT, client_name: "  Rosalind Vega " })).client_name, "Rosalind Vega");
+    assert.equal(tables.projects[0].deal_type, (await who("updateProject", { project_id: PROJECT, client_name: before })).deal_type);
+    await assert.rejects(who("updateProject", { project_id: PROJECT, client_name: "  " }), /Client name/);
+    assert.equal(tables.projects[0].client_name, before);
+  }
+  const other: Record<string, string> = { ...tables.projects[0], id: "99999999-9999-4999-8999-999999999999", agent_id: "88888888-8888-4888-8888-888888888888" };
+  tables.projects.push(other);
+  await assert.rejects(user("updateProject", { project_id: other.id, client_name: "Mine now" }));
+  assert.equal(other.client_name, before);
+  tables.projects.pop();
+});
+
 test("a client's kind is stored as it was answered, by the User and by the VA", async () => {
   for (const [who, more] of [[user, {}], [va, { agent_id: USER.id }]] as const) {
     for (const kind of ["buyer", "seller", "both", "neither", "other"]) {

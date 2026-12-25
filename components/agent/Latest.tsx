@@ -18,7 +18,7 @@ export function Summary({ text, notes, className }: { text: string; notes: Fact[
     <div className={className}>
       <p className="text-sm text-ink-2">{text}</p>
       <Fold open={corrected}>
-        <p className="pt-1 text-[13px] text-ink-3">Written before your correction.</p>
+        <p className="pt-1 text-[13px] text-ink-3 pointer-coarse:text-sm">Written before your correction.</p>
       </Fold>
     </div>
   );
@@ -132,12 +132,12 @@ export function Latest({
 
   return (
     <Card className="p-4">
-      <p className="text-[13px] tabular-nums text-ink-3">Latest conversation, {inSentence(dateOnly(event.occurred_at, tz))}</p>
+      <p className="text-[13px] tabular-nums text-ink-3 pointer-coarse:text-sm">Latest conversation, {inSentence(dateOnly(event.occurred_at, tz))}</p>
       <h2 className="mt-0.5 text-[15px] font-semibold leading-snug">{event.title}</h2>
       {event.summary ? <Summary className="mt-1.5" text={event.summary} notes={facts.filter((f) => f.event_id === event.id)} /> : null}
       {rows.length ? (
         <div>
-          <h3 className="mt-4 text-[13px] font-semibold">Numbers and dates</h3>
+          <h3 className="mt-4 text-[13px] font-semibold pointer-coarse:text-sm">Numbers and dates</h3>
           <ul className="mt-0.5 divide-y divide-line">
             {shown.map((f) => {
               const old = oldDay(f, changes?.get(f.id), tz);
@@ -193,13 +193,13 @@ export function Latest({
                         </Button>
                       ) : null}
                     </div>
-                    {f.change_type === "changed" && f.changed_from && !saysAgain(f) ? <p className="mt-0.5 text-[13px] tabular-nums text-warn">Changed from {f.changed_from}</p> : null}
+                    {f.change_type === "changed" && f.changed_from && !saysAgain(f) ? <p className="mt-0.5 text-[13px] tabular-nums text-warn pointer-coarse:text-sm">Changed from {f.changed_from}</p> : null}
                     {old ? (
-                      <p className="mt-0.5 text-[13px] tabular-nums text-ink">{noteDay(f, true)}</p>
-                    ) : f.follow_up_date && (f.confirmed_by_user || !namesDay(f.statement, f.follow_up_date, said)) ? <p className="mt-0.5 text-[13px] tabular-nums text-ink-2">{noteDay(f)}</p> : null}
+                      <p className="mt-0.5 text-[13px] tabular-nums text-ink pointer-coarse:text-sm">{noteDay(f, true)}</p>
+                    ) : f.follow_up_date && (f.confirmed_by_user || !namesDay(f.statement, f.follow_up_date, said)) ? <p className="mt-0.5 text-[13px] tabular-nums text-ink-2 pointer-coarse:text-sm">{noteDay(f)}</p> : null}
                     {/* Arrives softly when the correction was made just now. One that was already there is simply there. */}
                     <Fold open={!!f.confirmed_by_user} enter={recent.includes(f.id)}>
-                      <p className="flex items-center gap-1.5 pt-1 text-[13px] text-ok" role={recent.includes(f.id) ? "status" : undefined}>
+                      <p className="flex items-center gap-1.5 pt-1 text-[13px] text-ok pointer-coarse:text-sm" role={recent.includes(f.id) ? "status" : undefined}>
                         <BadgeCheck className="h-4 w-4 shrink-0" aria-hidden />
                         <span>{passedOn.includes(f.id) ? `Corrected by you. ${who} has the change.` : "Corrected by you"}</span>
                         {onCorrect && recent.includes(f.id) ? (
@@ -210,7 +210,7 @@ export function Latest({
                       </p>
                     </Fold>
                     {errors[f.id] ? (
-                      <p role="alert" className="mt-1 text-[13px] text-bad">
+                      <p role="alert" className="mt-1 text-[13px] text-bad pointer-coarse:text-sm">
                         {errors[f.id]}
                       </p>
                     ) : null}
@@ -228,15 +228,16 @@ export function Latest({
         </div>
       ) : null}
       {fresh ? (
-        isPast(due) ? (
-          <p className="mt-3 text-[13px] text-warn">{who} is late checking the notes.</p>
+        // Without a note there is nothing to say about checking them.
+        !facts.some((f) => f.event_id === event.id) ? null : isPast(due) ? (
+          <p className="mt-3 text-[13px] text-warn pointer-coarse:text-sm">{who} is late checking the notes.</p>
         ) : (
-          <p className="mt-3 text-[13px] tabular-nums text-ink-2">
+          <p className="mt-3 text-[13px] tabular-nums text-ink-2 pointer-coarse:text-sm">
             {who} will check the notes by {byWhen(due, tz)}.
           </p>
         )
       ) : verifiedBy ? (
-        <p className="mt-3 flex items-center gap-1.5 text-[13px] text-ok">
+        <p className="mt-3 flex items-center gap-1.5 text-[13px] text-ok pointer-coarse:text-sm">
           <BadgeCheck className="h-4 w-4 shrink-0" aria-hidden />
           Verified by {verifiedBy}
         </p>
