@@ -362,7 +362,7 @@ export function TaskCard({ taskId, row, corrected, vaName, tz, preview, onClose,
   const amounts = (text: string) =>
     task ? <Amounts text={text} changes={task.changed_since} corrected={[...(corrected ?? []).map((c) => ({ ...c, day: task.promised })), ...(task.corrected ? [task.corrected] : [])]} hand={task} /> : null;
   // What was written for the assistant stays with the assistant. Of that text she reads the line that says what changed.
-  const words = !task ? "" : forHerToRead(task) ? task.description.trim() : (requestParts(task.description).change ?? "");
+  const words = !task ? "" : forHerToRead(task) ? task.description.trim() : suggested ? "" : (requestParts(task.description).change ?? "");
   const origin = task && !suggested ? originLine(task) : null;
   const request =
     words || origin ? (

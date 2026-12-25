@@ -256,17 +256,17 @@ def main():
         moved.update(day_kind=None, day_time=None)
         other.update(maybe_dropped=None)
         S.pop("question")
-        # What the assistant wrote, cancelled and finished is named on home, and one tap opens it
-        S["news"] = [{"kind": "wrote", "id": other["id"], "text": "The county sent two rates."}, {"kind": "cancelled", "id": moved["id"], "text": "Order the sign"}] + [{"kind": "ready", "id": f"{n}-{moved['id']}", "text": f"Email number {n}"} for n in range(1, 6)]
+        # What another VA wrote and cancelled carries her name on home, finished work is named, and one tap opens it
+        S["news"] = [{"kind": "wrote", "id": other["id"], "text": "The county sent two rates.", "by": "Bea"}, {"kind": "cancelled", "id": moved["id"], "text": "Order the sign", "by": "Bea"}] + [{"kind": "ready", "id": f"{n}-{moved['id']}", "text": f"Email number {n}"} for n in range(1, 6)]
         page.goto(f"{BASE}/agent")
-        page.wait_for_selector("text=VA1 wrote")
+        page.wait_for_selector("text=Bea wrote")
         wait = page.inner_text("[data-tour='home-waiting']")
-        check("Home says what VA1 wrote and cancelled, and names finished work", all(x in wait for x in ("The county sent two rates.", "VA1 cancelled: Order the sign", "Ready: Email number 1", "Ready: Email number 3", "Show all 5")) and "Email number 4" not in wait, wait)
+        check("Home says what Bea wrote and cancelled, and names finished work", all(x in wait for x in ("The county sent two rates.", "Bea cancelled: Order the sign", "Ready: Email number 1", "Ready: Email number 3", "Show all 5")) and "Email number 4" not in wait, wait)
         page.click("text=Show all 5")
         check("Show all shows the rest", "Ready: Email number 5" in page.inner_text("[data-tour='home-waiting']"))
-        page.click("[data-tour='home-waiting'] button:has-text('VA1 wrote')")
+        page.click("[data-tour='home-waiting'] button:has-text('Bea wrote')")
         page.wait_for_selector("[data-modal] >> text=Look up property tax rates")
-        check("One tap on what VA1 wrote opens that request", "request=t0000001" in page.url)
+        check("One tap on what Bea wrote opens that request", "request=t0000001" in page.url)
         S.pop("news")
         moved.update(title=moved["title"] + " up to $790,000", description=f"Jarvis changed the day from Wednesday, December 16 to Thursday, December 17.\n\n{words} up to $790,000", changed_since=[{"statement": "Dana can pay $815,000.", "before": "Dana can pay $790,000.", "at": NOW, "checked": False, "by_user": False}, {"statement": "Dana wants a yard.", "before": None, "at": NOW, "checked": False, "by_user": True}])
         page.goto(f"{BASE}/agent")
