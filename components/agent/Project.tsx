@@ -539,7 +539,7 @@ export function AgentProject({ projectId, preview, onBack, openRequest, atNotes,
 
       {tab === "timeline" ? (
         <div className="mt-4 space-y-2">
-          {unread}
+          {unread ? <div className="pb-2">{unread}</div> : null}
           {data.pendingList?.map((e) => (
             <Card key={e.id} className="p-3.5">
               <div className="flex items-start justify-between gap-2">
