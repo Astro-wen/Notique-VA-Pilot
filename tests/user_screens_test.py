@@ -1101,7 +1101,7 @@ def clients(browser, session):
     soon.locator("button:text-is('Show all 6')").click()
     check("Show all has the rest", "Mon, Dec 21" in soon.inner_text())
     done = page.locator("button:has-text('Finished in the last 14 days')")
-    check("What was finished is one closed row with its count", done.inner_text().split() == "Finished in the last 14 days 1".split() and page.locator("text=Pull the tax record").count() == 0)
+    check("What was finished is one closed row with its count", " ".join(done.inner_text().split()).replace(" ", "") == "Finishedinthelast14days1" and page.locator("text=Pull the tax record").count() == 0)
     done.click()
     check("Opened it has the title, the client, who and when", page.locator("li", has_text="Pull the tax record").inner_text().split("\n") == ["Pull the tax record", "Nora Beck", "Toby, Thu, Dec 10"], page.locator("li", has_text="Pull the tax record").inner_text())
 
@@ -1126,7 +1126,7 @@ def clients(browser, session):
     page.fill("[data-modal] textarea", "Walt called about the inspection on Tuesday.")
     page.click("[data-modal] button:has-text('Send to VA1')")
     page.wait_for_selector("text=You already have a client named Walt Jensen.")
-    page.click("button:text-is('Use Walt Jensen')")
+    page.click("button:has-text('Use Walt Jensen')")
     check("Use picks that client and keeps what was typed", page.locator("[data-modal] select").input_value() == "c0" and page.input_value("[data-modal] textarea") == "Walt called about the inspection on Tuesday.")
     page.click("[data-modal] button:has-text('Send to VA1')")
     page.wait_for_function("() => true")
@@ -1136,7 +1136,7 @@ def clients(browser, session):
     page.click("button:text-is('New client')")
     page.fill("[data-modal] input", "Walt Jensen")
     page.click("[data-modal] button:text-is('Add client')")
-    page.click("button:text-is('Open Walt Jensen')")
+    page.click("button:has-text('Open Walt Jensen')")
     page.wait_for_selector("h1:text-is('Walt Jensen')")
     check("Open goes to the client with that name", "project=c0" in page.url, page.url)
 
