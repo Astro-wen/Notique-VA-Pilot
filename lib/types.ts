@@ -90,6 +90,8 @@ export interface EventRow {
   escalation_note: string | null;
   submitted_at: string | null;
   created_at: string;
+  /** On her own page: the User added it herself. */
+  by_user?: boolean;
 }
 
 export interface TranscriptLine {

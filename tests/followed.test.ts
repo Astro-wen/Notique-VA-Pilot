@@ -92,7 +92,7 @@ globalThis.fetch = async (input, init) => {
   return Response.json({ choices: [{ message: { content: JSON.stringify(answer) } }] });
 };
 
-const { handlers, runDueWatches, sendMorningBriefs } = await import("@/lib/server/rpc");
+const { handlers, runDueWatches, sendMorningBriefs, titleOnClient } = await import("@/lib/server/rpc");
 
 const person = (role: Profile["role"], name: string) => ({ id: randomUUID(), role, name, email: "x@example.invalid", timezone: "America/Phoenix" }) as unknown as Profile;
 const USER = person("agent", "Diane Cole");
@@ -971,6 +971,163 @@ test("B11: a note that stands again has its ticket back", async () => {
   await va("setVerdict", { fact_id: c.notes[0].id, verdict: "declined" });
   await va("setVerdict", { fact_id: c.notes[0].id, verdict: "approved" });
   assert.equal(c.ticket.status, "dismissed");
+});
+
+/* ---------- A conversation added to the wrong client ---------- */
+
+const GIL = randomUUID();
+const gil = () => { if (!tables.projects.some((r) => r.id === GIL)) tables.projects.push({ id: GIL, agent_id: USER.id, client_name: "Gil Navarro", deal_type: "buyer", area: "Laurelhurst", budget: null, archived_at: null, created_at: "2026-12-02T00:00:00Z" }); };
+const eventOf = (id: string) => tables.events.find((e) => e.id === id) as Row;
+/** Moves a conversation and waits until it has been read on its new client. facts is what the model makes of it there. */
+async function move(who: typeof user, event: string, to: Row, facts: Row[] = []) {
+  answer = { summary: "Read again.", settles: [], speakers: {}, facts: facts.map((f) => ({ lines: [1], confidence: 0.9, change_type: "new", ...f })) };
+  const reads = () => tables.audit_log.filter((a) => a.action === "event.extract" && a.object_id === event).length;
+  const before = reads();
+  const moved = await who("moveEvent", { event_id: event, ...to });
+  for (let i = 0; i < 200 && reads() === before; i += 1) await new Promise((r) => setTimeout(r, 5));
+  assert.equal(reads(), before + 1);
+  return moved;
+}
+const snapshot = () => JSON.stringify([tables.events, tables.facts, tables.tasks, tables.projects, tables.task_messages]);
+
+test("move: a conversation is read again under the right client, and nothing of it stays on the wrong one", async () => {
+  gil();
+  const event = await add(user, "Texts with Connie Alvarado", "text_upload", [COMPS, CLEANERS]);
+  tables.task_drafts.push({ task_id: tables.tasks[0].id, status: "ready", edited_at: null });
+  Object.assign(eventOf(event), { checks: { pii: true }, speaker_map: { A: "Connie" } });
+  const old = [...tables.facts, ...tables.tasks].map((r) => r.id);
+  assert.deepEqual(await move(user, event, { project_id: GIL }, [CLEANERS]), { project_id: GIL, client_name: "Gil Navarro" });
+  // The model had the facts of the right client beside it, and the title the app made names him.
+  assert.match(asked.user, /^Client: Gil Navarro/m);
+  assert.doesNotMatch(asked.user, /Connie/);
+  const row = eventOf(event);
+  assert.deepEqual([row.project_id, row.title, row.status, row.summary, row.checks, row.speaker_map], [GIL, "Texts with Gil Navarro", "ready", "Read again.", {}, {}]);
+  assert.ok([...tables.facts, ...tables.tasks].every((r) => r.project_id === GIL && !old.includes(r.id)));
+  const [connies, gils] = [await user("getProject", { project_id: PROJECT }), await user("getProject", { project_id: GIL })];
+  assert.deepEqual([connies.events.length, connies.facts.length, connies.tasks.length], [0, 0, 0]);
+  assert.deepEqual([gils.events.map((e: Row) => [e.id, e.by_user]), gils.facts.length, gils.tasks.map((t: Row) => t.title)], [[[event, true]], 1, [CLEANERS.suggested_task.title]]);
+  const log = tables.audit_log.filter((a) => a.action === "event.move");
+  assert.deepEqual(log.map((a) => [a.actor_id, a.object_id, a.detail]), [[USER.id, event, { from: PROJECT, to: GIL, title: "Texts with Connie Alvarado" }]]);
+});
+
+test("move: to a new client by name, and only to another open client of the same User", async () => {
+  gil();
+  const event = await add(va, "Saturday call", "text_upload", [COMPS]);
+  const elsewhere = randomUUID();
+  tables.projects.push({ id: elsewhere, agent_id: randomUUID(), client_name: "Not hers", archived_at: null });
+  const before = snapshot();
+  await assert.rejects(user("moveEvent", { event_id: event, project_id: elsewhere }), { message: "You do not have access to this User." });
+  await assert.rejects(user("moveEvent", { event_id: event, project_id: PROJECT }), { message: "Choose another client." });
+  await assert.rejects(user("moveEvent", { event_id: event }), { status: 400 });
+  // The VA serves both Users, and still a client of one never takes a conversation of the other.
+  tables.assignments.push({ agent_id: tables.projects.at(-1)?.agent_id, va_id: VA.id });
+  await assert.rejects(va("moveEvent", { event_id: event, project_id: elsewhere }), { message: "Choose another client." });
+  tables.projects[1].archived_at = "2026-12-20T00:00:00Z";
+  await assert.rejects(va("moveEvent", { event_id: event, project_id: GIL }), { message: "Choose another client." });
+  tables.projects[1].archived_at = null;
+  assert.equal(snapshot(), before);
+  const moved = await move(va, event, { client_name: "Ona Reyes" }, [COMPS]);
+  const made = tables.projects.at(-1) as Row;
+  assert.deepEqual([made.client_name, made.agent_id, moved.project_id, eventOf(event).project_id, eventOf(event).title], ["Ona Reyes", USER.id, made.id, made.id, "Saturday call"]);
+  assert.deepEqual(tables.tasks.map((t) => t.project_id), [made.id]);
+});
+
+test("move and delete: work that has begun refuses both, and nothing changes", async () => {
+  const begun: [string, (t: Row) => unknown][] = [
+    ["in progress", (t) => Object.assign(t, { status: "in_progress" })],
+    ["waiting", (t) => Object.assign(t, { status: "waiting" })],
+    ["delivered", (t) => Object.assign(t, { status: "delivered" })],
+    ["an ETA", (t) => Object.assign(t, { eta: "2026-12-28T17:00:00Z" })],
+    ["logged time", (t) => Object.assign(t, { logged_ms: 1000 })],
+    ["an edited draft", (t) => tables.task_drafts.push({ task_id: t.id, status: "ready", edited_at: "2026-12-24T17:00:00Z" })],
+    ["a file", (t) => tables.files.push({ id: randomUUID(), task_id: t.id })],
+    ["a message", (t) => user("sendTaskMessage", { task_id: t.id, body: "Before noon please." })],
+  ];
+  for (const [what, act] of begun) {
+    clean();
+    gil();
+    const event = await add(user, "First meeting", "text_upload", [COMPS]);
+    await act(tables.tasks[0]);
+    const before = snapshot();
+    const why = (verb: string) => ({ status: 409, message: `Work on "Pull comps for the Ivanhoe house" has started, so this conversation cannot be ${verb}.` });
+    await assert.rejects(user("moveEvent", { event_id: event, project_id: GIL }), why("moved"), what);
+    await assert.rejects(va("moveEvent", { event_id: event, client_name: "Ona Reyes" }), why("moved"), what);
+    await assert.rejects(user("deleteEvent", { event_id: event }), why("deleted"), what);
+    assert.equal(snapshot(), before, what);
+  }
+  // Once she cancels that request, the conversation can go. What was written there goes with it.
+  await user("cancelTask", { task_id: tables.tasks[0].id });
+  const [kept] = tables.tasks;
+  await move(user, tables.events[0].id, { project_id: GIL });
+  assert.deepEqual(tables.tasks.map((t) => [t.id, t.project_id, t.status]), [[kept.id, GIL, "cancelled"]]);
+});
+
+test("move: a submitted conversation is the VA's to move, and what its submit did is taken back", async () => {
+  gil();
+  const first = await add(user, "First meeting", "text_upload", [COMPS, CLEANERS]);
+  await submit(first);
+  const [comps, cleaners] = tables.tasks;
+  // It answers one promise and drops the other.
+  const second = await add(user, "Gil called", "text_upload", [{ ...NEW_COMPS, supersedes_id: factOf(first).id }], [factOf(first).id, factOf(first, 1).id]);
+  await submit(second);
+  assert.deepEqual([comps.origin_fact_id, cleaners.status, !!factOf(first).resolved_at], [factOf(second).id, "cancelled", true]);
+  Object.assign(eventOf(second), { submitted_at: "2026-11-01T00:00:00Z", due_at: "2026-11-02T17:00:00Z" });
+  const before = snapshot();
+  await assert.rejects(user("moveEvent", { event_id: second, project_id: GIL }), { status: 403, message: "Ask Patrick to move it." });
+  await assert.rejects(user("deleteEvent", { event_id: second }), { status: 403, message: "Ask Patrick to delete it." });
+  await assert.rejects(va("moveEvent", { event_id: first, project_id: GIL }), { message: '"Gil called" changed a note from this conversation. Reopen "Gil called" first.' });
+  assert.equal(snapshot(), before);
+  await move(va, second, { project_id: GIL }, [NEW_COMPS]);
+  assert.deepEqual([comps.origin_fact_id, comps.description, comps.project_id, cleaners.status], [factOf(first).id, COMPS.suggested_task.description, PROJECT, "received"]);
+  assert.deepEqual([factOf(first).resolved_at, factOf(first, 1).resolved_at], [null, null]);
+  assert.deepEqual(threadOf(cleaners).at(-1), 'Patrick checked "Gil called". This stands as it was.');
+  const row = eventOf(second);
+  assert.deepEqual([row.project_id, row.status, row.submitted_at, row.submitted_by, row.due_at > "2026-12"], [GIL, "ready", null, null, true]);
+  assert.deepEqual((await user("getProject", { project_id: PROJECT })).tasks.map((t: Row) => [t.id, t.maybe_dropped]).sort(), [[comps.id, null], [cleaners.id, null]].sort());
+});
+
+test("move: a promise a later conversation made anew stays there with its ticket", async () => {
+  gil();
+  const { events: [first, second], ticket, notes: [, note] } = await moves(2);
+  await move(user, first, { project_id: GIL }, [promised(...DEC25)]);
+  assert.deepEqual([ticket.project_id, ticket.origin_fact_id, ticket.origin_event_id, ticket.status, note.supersedes_id], [PROJECT, note.id, second, "received", null]);
+  assert.deepEqual(tables.tasks.map((t) => t.project_id), [PROJECT, GIL]);
+  // The User cannot reopen, so she reads whom to ask.
+  await submit(second);
+  await add(user, "Ray called", "text_upload", [promised(...JAN4, { supersedes_id: note.id, suggested_task: undefined })]);
+  eventOf(second).status = "ready";
+  tables.events.at(-1)!.status = "submitted";
+  await assert.rejects(user("moveEvent", { event_id: second, project_id: GIL }), { message: '"Ray called" changed a note from this conversation. Ask Patrick to move it.' });
+});
+
+test("move: a doubt it had raised is over, and one that is read or held by the VA waits", async () => {
+  gil();
+  const { second, cleaners } = await connie();
+  await move(user, second, { project_id: GIL });
+  assert.equal(threadOf(cleaners).at(-1), 'Diane checked "Connie called". This is still needed.');
+  eventOf(second).status = "extracting";
+  await assert.rejects(user("moveEvent", { event_id: second, project_id: PROJECT }), { message: "This conversation is still being read. Try again in a few minutes." });
+  eventOf(second).status = "escalated";
+  await assert.rejects(user("moveEvent", { event_id: second, project_id: PROJECT }), { message: "Ask Patrick to move it." });
+  // One that failed is read as Try again reads it.
+  Object.assign(eventOf(second), { status: "failed", error: "x" });
+  await move(va, second, { project_id: PROJECT });
+  assert.deepEqual([eventOf(second).status, eventOf(second).error], ["ready", null]);
+});
+
+test("delete: the User deletes a conversation she added, with the work nobody has begun", async () => {
+  const hers = await add(user, "First meeting", "text_upload", [COMPS, CLEANERS]);
+  const his = await add(va, "Call with Connie", "text_upload", []);
+  await assert.rejects(user("deleteEvent", { event_id: his }), { status: 403, message: "Ask Patrick to delete it." });
+  assert.deepEqual((await user("getProject", { project_id: PROJECT })).events.map((e: Row) => [e.id, e.by_user]).sort(), [[hers, true], [his, false]].sort());
+  await user("deleteEvent", { event_id: hers });
+  assert.deepEqual([tables.events.map((e) => e.id), tables.facts, tables.tasks], [[his], [], []]);
+  assert.deepEqual(tables.audit_log.filter((a) => a.action === "event.delete").map((a) => [a.actor_id, a.object_id]), [[USER.id, hers]]);
+});
+
+test("a title the app made takes the name of the new client, and any other stays", () => {
+  for (const made of ["Texts with", "Recording with", "Conversation with", "Voice memo about", "Note about", "Email to"]) assert.equal(titleOnClient(`${made} Dan Whitfield, Dec 24`, "Dan Whitfield", "Ona Reyes"), `${made} Ona Reyes, Dec 24`);
+  for (const own of ["Dan Whitfield called", "Texts with Daniel", "Call about Dan Whitfield"]) assert.equal(titleOnClient(own, "Dan Whitfield", "Ona Reyes"), own);
 });
 
 test("A2: whichever of three falls, and in any order, the ticket is on the newest that stands", async () => {

@@ -1023,12 +1023,12 @@ async function untickReplaced(p: Profile, event: { id: string; settles?: unknown
  * The conversation of these notes is about to be deleted. What replaced them replaces the notes before them from now on.
  * A note that is locked cannot be pointed at another one, so its conversation has to be opened first.
  */
-async function newerNotesOf(notes: { id: string }[]): Promise<{ id: string; supersedes_id: string }[]> {
+async function newerNotesOf(notes: { id: string }[], ask = ""): Promise<{ id: string; supersedes_id: string }[]> {
   if (notes.length === 0) return [];
   const ids = notes.map((f) => f.id);
   const newer = (q(await db().from("facts").select("id,supersedes_id,event_id").in("supersedes_id", ids)) as { id: string; supersedes_id: string; event_id: string }[]).filter((f) => !ids.includes(f.id));
   const [locked] = newer.length ? (q(await db().from("events").select("title").in("id", newer.map((f) => f.event_id)).in("status", ["submitted", "escalated"])) as { title: string }[]) : [];
-  if (locked) throw new RpcError(`"${locked.title}" changed a note from this conversation. Reopen "${locked.title}" first.`, 409);
+  if (locked) throw new RpcError(`"${locked.title}" changed a note from this conversation. ${ask || `Reopen "${locked.title}" first.`}`, 409);
   return newer;
 }
 
@@ -1036,6 +1036,8 @@ const TASK_WORDS = ["title", "description", "category"] as const;
 
 /** What the thread of a ticket says when a later conversation turns out not to change it. */
 const standsAsItWas = (p: Profile, title: string) => `${p.name.split(" ")[0]} checked "${title}". This stands as it was.`;
+
+const stillNeeded = (p: Profile, title: string) => `${p.name.split(" ")[0]} checked "${title}". This is still needed.`;
 
 /** Keeps what the product wrote into a ticket, so a later change can tell whether a person has edited it since. va: the words are the VA's. */
 const wroteTicket = (t: { id: string; title: string; description: string }, va = false) => audit(null, "task.open", "task", t.id, { title: t.title, description: withoutCorrection(t.description), ...(va ? { va } : {}) });
@@ -1279,6 +1281,133 @@ async function advanceEvent(event: any): Promise<void> {
       await failEvent(event.id, err);
     }
   }
+}
+
+/** Reads a conversation from what is stored of it: its lines, else its recording, its text or its file. */
+async function readAgain(event: { id: string; audio_path: string | null; raw_text: string | null; source_path: string | null }): Promise<void> {
+  const lines = q(await db().from("transcript_lines").select("id").eq("event_id", event.id).limit(1)) as any[];
+  if (lines.length) {
+    await setEventStatus(event.id, "extracting", { error: null });
+    await runExtraction(event.id);
+  } else if (event.audio_path) {
+    await startAudio(event.id, event.audio_path);
+  } else if (event.raw_text) {
+    await setEventStatus(event.id, "extracting", { error: null });
+    await processText(event.id, event.raw_text);
+  } else if (event.source_path) {
+    // A screenshot thread or an uploaded file that could not be read the first time.
+    const kept = await screenshotsOf(event.id);
+    const images = kept.length ? kept : /\.(png|jpe?g|webp|gif|heic)$/i.test(event.source_path) ? [event.source_path] : [];
+    await setEventStatus(event.id, "extracting", { error: null });
+    await ingestSource(event.id, images.length ? { imagePaths: images } : { filePath: event.source_path });
+  } else {
+    throw new PipelineError(FILE_MISSING);
+  }
+}
+
+/** The screenshots a conversation was read from. Its own row names only the first. */
+async function screenshotsOf(eventId: string): Promise<string[]> {
+  const made = (await db().from("audit_log").select("detail").eq("action", "event.create").eq("object_id", eventId).limit(1)).data as { detail: { image_paths?: string[] } | null }[] | null;
+  return made?.[0]?.detail?.image_paths ?? [];
+}
+
+/** Takes back what the submit of a conversation did to the notes and the tickets of its client. */
+async function takeSubmitBack(event: { id: string; project_id: string }, said: string): Promise<void> {
+  const log = ((await db().from("audit_log").select("detail").eq("action", "event.submit").eq("object_id", event.id).order("at", { ascending: false }).limit(1)).data ?? []) as { detail: { resolved?: string[]; dismissed?: string[]; cancelled?: string[] } | null }[];
+  const record = log[0]?.detail;
+  let restore: string[];
+  if (Array.isArray(record?.resolved)) {
+    restore = record.resolved;
+  } else {
+    // Submitted before this bookkeeping existed: fall back to the facts this event's accepted items replaced.
+    const mine = q(await db().from("facts").select("supersedes_id").eq("event_id", event.id).in("verdict", ["approved", "edited"]).not("supersedes_id", "is", null)) as { supersedes_id: string }[];
+    restore = mine.map((f) => f.supersedes_id);
+  }
+  if (restore.length) {
+    // Leave a fact resolved when another submitted conversation also replaced it.
+    const others = q(await db().from("facts").select("supersedes_id,event_id").in("supersedes_id", restore).neq("event_id", event.id).in("verdict", ["approved", "edited"])) as { supersedes_id: string; event_id: string }[];
+    const otherEvents = others.length ? (q(await db().from("events").select("id").in("id", Array.from(new Set(others.map((o) => o.event_id)))).eq("status", "submitted")) as { id: string }[]).map((e) => e.id) : [];
+    const keep = new Set(others.filter((o) => otherEvents.includes(o.event_id)).map((o) => o.supersedes_id));
+    const back = restore.filter((id) => !keep.has(id));
+    if (back.length) wrote(await db().from("facts").update({ resolved_at: null }).in("id", back).select("id"));
+  }
+  if (Array.isArray(record?.dismissed) && record.dismissed.length) {
+    wrote(await db().from("tasks").update({ status: "suggested" }).in("id", record.dismissed).eq("status", "dismissed").select("id"));
+  }
+  if (record?.cancelled?.length) {
+    const again = wrote(await db().from("tasks").update({ status: "received" }).in("id", record.cancelled).eq("status", "cancelled").select("id")) as { id: string }[];
+    for (const t of again) await systemMessage(t.id, said);
+  }
+  wrote(await db().from("tasks").delete().eq("origin_event_id", event.id).eq("status", "suggested").select("id"));
+  const notes = q(await db().from("facts").select("id").eq("event_id", event.id)) as { id: string }[];
+  await settleNotes(event.project_id, notes.map((f) => f.id));
+}
+
+/* ---------- A conversation that leaves its client ---------- */
+
+type OldNote = { id: string; tag: string | null; supersedes_id: string | null };
+/** What becomes of the tickets of a conversation that leaves its client. */
+interface Leaving {
+  /** Nobody has begun on these. */
+  gone: string[];
+  /** Cancelled after somebody had begun. What was written there belongs to the conversation. */
+  history: Task[];
+  /** A later conversation of the same client made the promise anew, so its ticket stays there. */
+  staying: { id: string; event_id: string }[];
+}
+
+/** The tickets a person has done something on: an ETA, logged time, a draft they edited, a message or a file. */
+async function begunOn(tickets: Task[]): Promise<Set<string>> {
+  if (tickets.length === 0) return new Set();
+  const ids = tickets.map((t) => t.id);
+  const [drafts, files, messages] = await Promise.all([
+    db().from("task_drafts").select("task_id").in("task_id", ids).not("edited_at", "is", null),
+    db().from("files").select("task_id").in("task_id", ids),
+    db().from("task_messages").select("task_id").in("task_id", ids).neq("sender_role", "system"),
+  ]);
+  const touched = [...q(drafts), ...q(files), ...q(messages)] as { task_id: string }[];
+  return new Set([...touched.map((r) => r.task_id), ...tickets.filter((t) => ["in_progress", "waiting", "delivered"].includes(t.status) || t.eta || Number(t.logged_ms) > 0).map((t) => t.id)]);
+}
+
+/** Refuses when somebody has begun on a ticket that came from this conversation. Changes nothing. */
+async function ticketsLeaving(event: { id: string; project_id: string }, notes: OldNote[], what: "moved" | "deleted"): Promise<Leaving> {
+  const mine = new Set(notes.map((n) => n.id));
+  const all = q(await db().from("tasks").select("*").eq("project_id", event.project_id)) as Task[];
+  const held = await heldBy(all.filter((t) => t.origin_event_id === event.id || (t.origin_fact_id && mine.has(t.origin_fact_id))));
+  const others = Array.from(new Set(held.flatMap((h) => [...h.notes]))).filter((id) => !mine.has(id));
+  const standing = others.length ? (q(await db().from("facts").select("id,event_id,created_at").in("id", others).neq("verdict", "declined").order("created_at", { ascending: true })) as { id: string; event_id: string }[]) : [];
+  const begun = await begunOn(held.map((h) => h.task));
+  const out: Leaving = { gone: [], history: [], staying: [] };
+  for (const { task: t, notes: chain } of held) {
+    const home = standing.findLast((n) => chain.has(n.id));
+    // It came from an earlier conversation and goes back to it.
+    if (home && t.origin_event_id !== event.id) continue;
+    const closed = t.status === "cancelled" || t.status === "dismissed";
+    if (begun.has(t.id) && !closed) throw new RpcError(`Work on "${t.title}" has started, so this conversation cannot be ${what}.`, 409);
+    if (home) out.staying.push({ id: t.id, event_id: home.event_id });
+    else if (begun.has(t.id)) out.history.push(t);
+    else out.gone.push(t.id);
+  }
+  return out;
+}
+
+/** The notes of a conversation let go of the notes and the tickets of its client. */
+async function letGo(p: Profile, event: { id: string; project_id: string; title: string }, notes: OldNote[], newer: { id: string; supersedes_id: string }[], leaving: Leaving): Promise<void> {
+  const ids = notes.map((n) => n.id);
+  await settleNotes(event.project_id, ids, { said: standsAsItWas(p, event.title), gone: ids });
+  for (const t of leaving.staying) wrote(await db().from("tasks").update({ origin_event_id: t.event_id }).eq("id", t.id).select("id"));
+  // Work that began a moment ago stays.
+  if (leaving.gone.length) wrote(await db().from("tasks").delete().in("id", leaving.gone).in("status", ["suggested", "received", "cancelled", "dismissed"]).is("eta", null).select("id"));
+  for (const f of newer) wrote(await db().from("facts").update({ supersedes_id: notes.find((n) => n.id === f.supersedes_id)?.supersedes_id ?? null }).eq("id", f.id).select("id"));
+  // What it had put in doubt is needed after all.
+  const open = q(await db().from("tasks").select("id").eq("project_id", event.project_id).in("status", OPEN_WORK)) as { id: string }[];
+  for (const [id, title] of await doubtsOn(open.map((t) => t.id))) if (title === event.title) await systemMessage(id, stillNeeded(p, event.title));
+}
+
+/** The app names a conversation after its client. On another client it takes that name instead. */
+export function titleOnClient(title: string, from: string, to: string): string {
+  const made = /^(?:Texts with|Recording with|Conversation with|Voice memo about|Note about|Email to) /.exec(title)?.[0];
+  return made && title.startsWith(made + from) ? (made + to + title.slice(made.length + from.length)).slice(0, 120) : title;
 }
 
 /* ------------------------------------------------------------------ */
@@ -2082,7 +2211,7 @@ async function buildProject(project: Project, forAgent: boolean, withUnverified 
     project,
     agent: agentRow,
     va: assistant ? { id: assistant.id, name: assistant.name ?? "Your assistant" } : null,
-    events: forAgent ? rawEvents.filter((e) => e.status === "submitted" || (withUnverified && (e.status === "ready" || e.status === "in_review"))).map((e) => stripEvent(e, true, withUnverified)) : allEvents,
+    events: forAgent ? rawEvents.filter((e) => e.status === "submitted" || (withUnverified && (e.status === "ready" || e.status === "in_review"))).map((e) => ({ ...stripEvent(e, true, withUnverified), by_user: e.created_by === project.agent_id })) : allEvents,
     processingEvents: allEvents.filter((e) => e.status === "processing" || e.status === "extracting").length,
     facts,
     historyFacts,
@@ -2628,45 +2757,91 @@ export const handlers: Record<string, Handler> = {
     const claimed = wrote(await db().from("events").update({ status: "extracting", status_changed_at: new Date().toISOString(), error: null }).eq("id", event.id).eq("status", "failed").select("id")) as any[];
     if (claimed.length === 0) return stripEvent(q(await db().from("events").select("*").eq("id", event.id).single()));
     try {
-      const lines = q(await db().from("transcript_lines").select("id").eq("event_id", event.id).limit(1)) as any[];
-      if (lines.length) {
-        await setEventStatus(event.id, "extracting", { error: null });
-        await runExtraction(event.id);
-      } else if (event.audio_path) {
-        await startAudio(event.id, event.audio_path);
-      } else if (event.raw_text) {
-        await setEventStatus(event.id, "extracting", { error: null });
-        await processText(event.id, event.raw_text);
-      } else if (event.source_path) {
-        // A screenshot thread or an uploaded file that could not be read the first time.
-        const made = (await db().from("audit_log").select("detail").eq("action", "event.create").eq("object_id", event.id).limit(1)).data as { detail: { image_paths?: string[] } | null }[] | null;
-        const images = made?.[0]?.detail?.image_paths ?? (/\.(png|jpe?g|webp|gif|heic)$/i.test(event.source_path) ? [event.source_path] : []);
-        await setEventStatus(event.id, "extracting", { error: null });
-        await ingestSource(event.id, images.length ? { imagePaths: images } : { filePath: event.source_path });
-      } else {
-        throw new PipelineError(FILE_MISSING);
-      }
+      await readAgain(event);
     } catch (err) {
       await failEvent(event.id, err);
     }
     return stripEvent(q(await db().from("events").select("*").eq("id", event.id).single()));
   },
 
+  /** The VA deletes any conversation that is open. The User deletes one she added, with the work nobody has begun. */
   async deleteEvent(ctx, args) {
-    const p = staff(ctx);
+    const p = me(ctx);
     const event = await loadEvent(p, args.event_id);
+    const hers = p.role === "agent";
+    const ask = hers ? `Ask ${await assistantOf(event, "your assistant")} to delete it.` : "";
+    if (hers && ((event as any).created_by !== p.id || event.status === "submitted")) throw new RpcError(ask, 403);
     if (event.status === "submitted") throw new RpcError("Reopen this conversation before you delete it.");
     // Its notes fall. A ticket goes back to the newest note of its promise that stands, and without one it is withdrawn.
-    const notes = q(await db().from("facts").select("id,tag,supersedes_id").eq("event_id", event.id)) as { id: string; tag: string | null; supersedes_id: string | null }[];
-    const newer = await newerNotesOf(notes);
-    await settleNotes(event.project_id, notes.map((f) => f.id), { said: standsAsItWas(p, event.title), gone: notes.map((f) => f.id) });
-    await withdraw(p.name.split(" ")[0], notes);
-    for (const f of newer) wrote(await db().from("facts").update({ supersedes_id: notes.find((n) => n.id === f.supersedes_id)?.supersedes_id ?? null }).eq("id", f.id).select("id"));
-    const paths = [event.audio_path, event.source_path].filter(Boolean) as string[];
+    const notes = q(await db().from("facts").select("id,tag,supersedes_id").eq("event_id", event.id)) as OldNote[];
+    const leaving = hers ? await ticketsLeaving(event, notes, "deleted") : { gone: [], history: [], staying: [] };
+    await letGo(p, event, notes, await newerNotesOf(notes, ask), leaving);
+    if (!hers) await withdraw(p.name.split(" ")[0], notes);
+    const paths = Array.from(new Set([event.audio_path, event.source_path, ...(await screenshotsOf(event.id))].filter(Boolean))) as string[];
     if (paths.length) await db().storage.from(BUCKET).remove(paths);
     wrote(await db().from("events").delete().eq("id", event.id).select("id"));
     await audit(p, "event.delete", "event", event.id, { title: event.title });
     return { ok: true };
+  },
+
+  /**
+   * A conversation that was added to the wrong client goes to another client of the same User, or to a new one, and is
+   * read again there. Its notes, and the tickets nobody has begun, stay behind and are gone.
+   */
+  async moveEvent(ctx, args): Promise<{ project_id: string; client_name: string }> {
+    const p = me(ctx);
+    const event = await loadEvent(p, args.event_id);
+    const ask = p.role === "agent" ? `Ask ${await assistantOf(event, "your assistant")} to move it.` : "";
+    if (ask && ["submitted", "escalated"].includes(event.status)) throw new RpcError(ask, 403);
+    if (["processing", "extracting"].includes(event.status)) throw new RpcError("This conversation is still being read. Try again in a few minutes.", 409);
+    const from = q(await db().from("projects").select("*").eq("id", event.project_id).single()) as Project;
+    const chosen = args.project_id ? await loadProject(p, args.project_id) : null;
+    const name = chosen ? "" : str(args.client_name, "Client name", 80);
+    if (chosen && (chosen.id === from.id || chosen.agent_id !== event.agent_id || chosen.archived_at)) throw new RpcError("Choose another client.");
+    const notes = q(await db().from("facts").select("id,tag,supersedes_id").eq("event_id", event.id)) as OldNote[];
+    const leaving = await ticketsLeaving(event, notes, "moved");
+    const newer = await newerNotesOf(notes, ask);
+    const to = chosen ?? ((await handlers.createProject(ctx, { agent_id: event.agent_id, client_name: name })) as Project);
+    const now = new Date();
+    // Claimed first, so two people, or a double click, cannot move it twice.
+    const claimed = wrote(await db().from("events").update({ status: "extracting", status_changed_at: now.toISOString(), error: null }).eq("id", event.id).eq("status", event.status).eq("project_id", from.id).select("id")) as { id: string }[];
+    if (claimed.length === 0) throw new RpcError(CONVERSATION_CHANGED, 409);
+    try {
+      if (event.status === "submitted") await takeSubmitBack(event, standsAsItWas(p, event.title));
+      await letGo(p, event, notes, newer, leaving);
+      for (const t of leaving.history) {
+        wrote(await db().from("tasks").update({ project_id: to.id, status: t.status }).eq("id", t.id).select("id"));
+        wrote(await db().from("files").update({ project_id: to.id }).eq("task_id", t.id).select("id"));
+      }
+      wrote(await db().from("facts").delete().eq("event_id", event.id).select("id"));
+      const { timezone } = q(await db().from("profiles").select("timezone").eq("id", event.agent_id).single()) as { timezone: string };
+      const called = titleOnClient(event.title, from.client_name, to.client_name);
+      wrote(
+        await db()
+          .from("events")
+          .update({
+            project_id: to.id,
+            title: await titleWithDay(to.id, called, event.occurred_at, timezone),
+            summary: null,
+            settles: [],
+            checks: {},
+            speaker_map: {},
+            escalation_note: null,
+            submitted_at: null,
+            submitted_by: null,
+            ...(event.status === "submitted" ? { due_at: nextBusinessDayNine(now, timezone).toISOString() } : {}),
+          })
+          .eq("id", event.id)
+          .select("id"),
+      );
+      await audit(p, "event.move", "event", event.id, { from: from.id, to: to.id, title: event.title });
+    } catch (err) {
+      // It shows as failed, and Try again reads it where it is.
+      await failEvent(event.id, err).catch(() => {});
+      throw err;
+    }
+    inBackground(event.id, () => readAgain(event));
+    return { project_id: to.id, client_name: to.client_name };
   },
 
   async vaQueue(ctx, args): Promise<QueueResult> {
@@ -3112,7 +3287,7 @@ export const handlers: Record<string, Handler> = {
       // came from no note was never put to the VA, so the User is still asked.
       const inProject = q(await db().from("tasks").select("id,origin_fact_id").eq("project_id", event.project_id).in("status", OPEN_WORK)) as { id: string; origin_fact_id: string | null }[];
       const doubts = await doubtsOn(inProject.map((t) => t.id));
-      for (const t of inProject) if (t.origin_fact_id && doubts.get(t.id) === event.title && !supersededIds.includes(t.origin_fact_id)) await systemMessage(t.id, `${p.name.split(" ")[0]} checked "${event.title}". This is still needed.`);
+      for (const t of inProject) if (t.origin_fact_id && doubts.get(t.id) === event.title && !supersededIds.includes(t.origin_fact_id)) await systemMessage(t.id, stillNeeded(p, event.title));
 
       // Work the AI opened or suggested from a note the VA threw out, or took the task off, is withdrawn.
       const gone = await withdraw(p.name.split(" ")[0], [...declined, ...accepted.filter((f) => !f.suggested_task)]);
@@ -3211,34 +3386,7 @@ export const handlers: Record<string, Handler> = {
     // Undo what the submit did: bring back facts this event replaced, and withdraw suggestions nobody has acted on.
     const taken = wrote(await db().from("events").update({ status: "in_review", status_changed_at: new Date().toISOString(), submitted_at: null, submitted_by: null }).eq("id", event.id).eq("status", "submitted").select("id")) as any[];
     if (taken.length === 0) throw new RpcError(CONVERSATION_CHANGED, 409);
-    const log = ((await db().from("audit_log").select("detail").eq("action", "event.submit").eq("object_id", event.id).order("at", { ascending: false }).limit(1)).data ?? []) as { detail: { resolved?: string[]; dismissed?: string[]; cancelled?: string[] } | null }[];
-    const record = log[0]?.detail;
-    let restore: string[];
-    if (Array.isArray(record?.resolved)) {
-      restore = record.resolved;
-    } else {
-      // Submitted before this bookkeeping existed: fall back to the facts this event's accepted items replaced.
-      const mine = q(await db().from("facts").select("supersedes_id").eq("event_id", event.id).in("verdict", ["approved", "edited"]).not("supersedes_id", "is", null)) as { supersedes_id: string }[];
-      restore = mine.map((f) => f.supersedes_id);
-    }
-    if (restore.length) {
-      // Leave a fact resolved when another submitted conversation also replaced it.
-      const others = q(await db().from("facts").select("supersedes_id,event_id").in("supersedes_id", restore).neq("event_id", event.id).in("verdict", ["approved", "edited"])) as { supersedes_id: string; event_id: string }[];
-      const otherEvents = others.length ? (q(await db().from("events").select("id").in("id", Array.from(new Set(others.map((o) => o.event_id)))).eq("status", "submitted")) as { id: string }[]).map((e) => e.id) : [];
-      const keep = new Set(others.filter((o) => otherEvents.includes(o.event_id)).map((o) => o.supersedes_id));
-      const back = restore.filter((id) => !keep.has(id));
-      if (back.length) wrote(await db().from("facts").update({ resolved_at: null }).in("id", back).select("id"));
-    }
-    if (Array.isArray(record?.dismissed) && record.dismissed.length) {
-      wrote(await db().from("tasks").update({ status: "suggested" }).in("id", record.dismissed).eq("status", "dismissed").select("id"));
-    }
-    if (record?.cancelled?.length) {
-      const again = wrote(await db().from("tasks").update({ status: "received" }).in("id", record.cancelled).eq("status", "cancelled").select("id")) as { id: string }[];
-      for (const t of again) await systemMessage(t.id, openAgain(p, event.title));
-    }
-    wrote(await db().from("tasks").delete().eq("origin_event_id", event.id).eq("status", "suggested").select("id"));
-    const notes = q(await db().from("facts").select("id").eq("event_id", event.id)) as { id: string }[];
-    await settleNotes(event.project_id, notes.map((f) => f.id));
+    await takeSubmitBack(event, openAgain(p, event.title));
     await audit(p, "event.reopen", "event", event.id);
     return { ok: true };
   },
