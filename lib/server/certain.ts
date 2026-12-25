@@ -54,6 +54,28 @@ export function saidOn(text: string, said: string): string {
 /** "To sign tonight, Friday, December 18" keeps the date alone, because "tonight" is wrong a day later. So does "by Monday, Monday, December 21". */
 export const withoutPassing = (text: string) => text.replace(new RegExp(`(?<=\\S\\s)(?:tonight|today|tomorrow),\\s+(?=(?:${DAY}),?\\s+(?:${MONTH})\\s+\\d)|\\b(${DAY}),\\s+(?=\\1,?\\s+(?:${MONTH})\\s+\\d)`, "g"), "");
 
+/**
+ * "Moved from Thursday to Friday, December 18" with the date of that Thursday. Only a day that is still to come by the
+ * words around it, only within the six days after the conversation, and only when a line about the same thing names
+ * that date and no other for this weekday. In every other case two dates are possible and the words stay. lines are the
+ * notes and what was said, names are words that say nothing about the thing: the client and the User.
+ */
+export function dated(text: string, said: string, lines: string[], names: string): string {
+  const plain = (t: string) => words(t.replace(new RegExp(`\\b(?:${DAY}|${MONTH})\\b(?:\\s+\\d{1,2}\\b)?`, "g"), " "));
+  const none = plain(names);
+  // Behind these words the day is still to come. "On Monday" alone can be the last one.
+  const ahead = `\\b(?:by|for|until)\\s+|\\bmoved\\b[^.;]*?\\b(?:from|to)\\s+|\\bwill\\b(?:(?!\\b(?:since|because|after|when|while|who|that|which|as|if|was|were|did|had)\\b)[^.;])*?\\b(?:on|a|the)\\s+`;
+  const bare = new RegExp(`(?<=${ahead})(${DAY})\\b(?!['’-]|,?\\s+(?:(?:${MONTH})\\s+\\d|(?:(?:and|or|through)\\s+)?(?:${DAY})|morning|afternoon|evening|night))(?!(?<!\\bfrom\\s+(?:${DAY}))\\s+to\\s+(?:${DAY}))`, "g");
+  return text.replace(bare, (day: string, _: string, at: number) => {
+    const next = [1, 2, 3, 4, 5, 6].map((n) => addDays(said, n)).find((d) => weekday(d) === day);
+    // People mean two different days by "next Monday".
+    if (!next || lines.some((l) => new RegExp(`\\bnext\\s+${day}\\b`, "i").test(l))) return day;
+    const about = plain(text.slice(0, at + day.length).split(/[.!?;]\s/).at(-1) + text.slice(at + day.length).split(/[.!?;](?:\s|$)/)[0]).filter((w) => !none.includes(w));
+    const named = lines.filter((l) => plain(l).some((w) => about.includes(w))).flatMap((l) => [...l.matchAll(DATE)].flatMap((m) => daysOf(m, said))).filter((d) => weekday(d) === day);
+    return named.length && named.every((d) => d === next) ? `${day}, ${YEAR[Number(next.slice(5, 7)) - 1]} ${Number(next.slice(8))}` : day;
+  });
+}
+
 const money = (text: string) =>
   [...text.matchAll(/\$\s?(\d[\d,]*(?:\.\d+)?)\s*(k|m|thousand|million)?\b/gi)].map((m) => Math.round(Number(m[1].replace(/,/g, "")) * (/^(?:k|thousand)$/i.test(m[2] ?? "") ? 1e3 : m[2] ? 1e6 : 1)));
 
@@ -151,22 +173,37 @@ const PUBLIC = "(?:the\\s+)?(?:county|city|town|state|school|district|assessor|r
 const PAPER = "(?:(?!\\b(?:that|whether|for|about|to)\\b)[^.,;:()])*\\b(?:letter|records?|listing(?!\\s+(?:agent|office|broker))|MLS|contract|documents?|disclosures?|reports?|statement|website|site|page|survey|deed|lease|photos?|copy|notes?)\\b";
 /** Who is outside and named: the lender, "Walter Brandt". */
 const WHO = "the\\s+(?:lender|clients?|buyers?|sellers?|photographer|inspector|listing\\s+agent)|\\p{Lu}[\\p{L}-]+(?:\\s+\\p{Lu}[\\p{L}-]+)?";
+const OFFICE = "(?:(?:title|escrow|mortgage|insurance|management|closing)\\s+(?:company|office|officer|agent|attorney|contact)|loan\\s+officer|credit\\s+union|property\\s+manager|lender|bank|attorney|lawyer|contractor|appraiser|insurer|HOA)";
+/** One or two of them: "Dale and Connie", "the title company or closing contact". */
+const WHOM = `(?:(?:the|her|his|their)\\s+${OFFICE}|${WHO})(?:\\s+(?:and|or)\\s+(?:(?:(?:the|her|his|their)\\s+)?${OFFICE}|${WHO}))?`;
+
+/** "The closing date of Friday, January 29 is not confirmed." Null when it is more than one thing, or not certain whether it is one or many. */
+function notConfirmed(thing: string): string | null {
+  if (/\b(?:and|or|that|which|who|whether|if|before|after|against)\b/i.test(thing) || new RegExp(`,\\s+(?!(?:${MONTH})\\s+\\d|\\d{4}\\b)`).test(thing)) return null;
+  const head = thing.split(/\s+(?:of|for|on|at|in|to|from|about|near|by|under|over|between|as)\b/)[0].split(/\s+/).at(-1) as string;
+  if (!/^\p{L}{3,}$/u.test(head) || /^(?:people|children|feet|men|women|gas)$/i.test(head)) return null;
+  return `${thing[0].toUpperCase()}${thing.slice(1)} ${/[^su]s$/.test(head) && !/is$/.test(head) ? "are" : "is"} not confirmed`;
+}
+
 /**
  * What is missing, without telling the assistant to reach somebody outside. "Confirm with Walter Brandt that the shed
  * stays" becomes "Whether the shed stays", and "(look it up or ask the listing office for it)" loses its last part.
- * "Confirm the showing on Saturday with Simone Achterberg" and "Confirm with Simone the showing" lose the name when
- * people, the client and the notes about people, holds it. The User herself and a public office may be asked.
+ * "Confirm with Simone the showing" loses the name when people, the client and the notes about people, holds it, and
+ * "Confirm the payoff with a current statement from the lender" says "The payoff is not confirmed." The User herself
+ * and a public office may be asked.
  */
 export function onlyMissing(gap: string, name: string | null | undefined, people = ""): string {
   const first = name?.trim().split(/\s+/)[0];
   const not = `(?!${PUBLIC}|${PAPER}${first ? `|${esc(first)}(?!\\p{L})` : ""})`;
-  const known = (who: string) => /^the\s/.test(who) || who.split(/\s+/).every((w) => w !== first && new RegExp(`(?<!\\p{L})${esc(w)}(?!\\p{L})`, "u").test(people));
+  const known = (who: string) => who.split(/\s+(?:and|or)\s+/).every((one) => /^\p{Ll}|^HOA$/u.test(one) || one.split(/\s+/).every((w) => w !== first && new RegExp(`(?<!\\p{L})${esc(w)}(?!\\p{L})`, "u").test(people)));
   return gap
     // The list is no form to fill: "Doug's email address: [ADD: Doug's email address]". Only here: in a draft its last line is a gap.
     .replace(/\s*:\s*\[ADD\b[^\]]*\](?=[.\s]*$)/, "")
+    .replace(new RegExp(`(?<=^|[.]\\s+)(?:Confirm|Check|Verify)\\s+((?:the|her|his|their)\\s+(?:(?!\\b(?:is|are|was|were|be|has|have|had|can|will|listed|with)\\b)[^;.()])+?)\\s+with\\s+(?:an?\\s+(?:[\\p{L}-]+\\s+){0,3}?(?:statement|letter|quote|document|confirmation|figure)\\s+from\\s+)?(${WHOM})(?:\\s+\\((?:currently\\s+)?(?:unverified|not\\s+(?:yet\\s+)?verified)\\))?(?=[.;]|$)`, "gu"), (all, thing: string, who: string) => (known(who) && notConfirmed(thing)) || all)
     // "Confirm that the home is listed with Doug Renfro" says something else, so no verb may stand in between.
-    .replace(new RegExp(`(?<=^|[.]\\s+)((?:Confirm|Check|Verify)\\s+(?:the|each|her|his|their)\\s+(?:(?!\\b(?:is|are|was|were|be|has|have|had|can|will|listed|with)\\b)[^;.()])+?)\\s+with\\s+(${WHO})(?=\\s*(?:\\(|[.,;]|$)|\\s+before\\b)`, "gu"), (all, thing: string, who: string) => (known(who) ? thing : all))
-    .replace(new RegExp(`(?<=^|[.]\\s+)(Confirm|Check|Verify)\\s+with\\s+(${WHO})(?=\\s+(?:the|each|her|his|their|an?|what|which|when|where|how)\\s)`, "gu"), (all, verb: string, who: string) => (known(who) ? verb : all))
+    .replace(new RegExp(`(?<=^|[.]\\s+)((?:Confirm|Check|Verify)\\s+(?:the|each|her|his|their)\\s+(?:(?!\\b(?:is|are|was|were|be|has|have|had|can|will|listed|with)\\b)[^;.()])+?)\\s+with\\s+(${WHO}(?:\\s+and\\s+(?:${WHO}))?)(?=\\s*(?:\\(|[.,;]|$)|\\s+before\\b)`, "gu"), (all, thing: string, who: string) => (known(who) ? thing : all))
+    .replace(new RegExp(`(?<=^|[.,]\\s+|\\b(?:and|then)\\s+)([Cc]onfirm|[Cc]heck|[Vv]erify)\\s+with\\s+(${WHO}(?:\\s+and\\s+(?:${WHO}))?)(?:(?=\\s+(?:the|each|her|his|their|an?|what|which|when|where|how)\\s)|(?<!^[^,]*)(?=\\s+(?:that|whether)\\s)|:(?=\\s+(?!(?:is|are|was|were|do|does|did|has|have|can|could|will|would)\\b)[\\p{Ll}\\d$][^?:]*$))`, "gu"), (all, verb: string, who: string) => (known(who) ? verb : all))
+    .replace(new RegExp(`(?<=^|[.]\\s+)Ask\\s+(${WHO}(?:\\s+and\\s+(?:${WHO}))?)\\s+for\\s+the\\s+((?:(?!\\b(?:and|or|that|which|so|before|after|by|if|when|until|to)\\b)[^;.,:()?])+)(?=[.;]|$)`, "gu"), (all, who: string, thing: string) => (known(who) ? `The ${thing}` : all))
     // "Confirm the payoff with the lender or a current statement" keeps the statement.
     .replace(/^((?:Confirm|Check|Verify)\s[^;.]+?\swith)\s+the\s+(?:lender|clients?|buyers?|sellers?|photographer|inspector|listing\s+agent)\s+or\s+(?=(?:an?|the|public|county)\s)/, "$1 ")
     .replace(new RegExp(`^(?:Confirm|Check|Verify)\\s+with\\s+${not}[^.,;:()]{2,60}?\\s+(?:that|whether)\\s+(?=\\S)`, "u"), "Whether ")
@@ -193,9 +230,13 @@ const inFigures = (given: string) =>
     .replace(new RegExp(`\\b(${NUMBER})\\s+((?:full\\s+)?(?:bath(?:room)?s?\\s+)?)(?:and|plus|,)\\s*(?:a|one|1)\\s+half(?=[\\s-]+bath|[\\s.,;]|$)`, "gi"), (all, n: string) => `${all} (${numberOf(n)}.5 bath)`)
     // "A bath and a half", "one full bath and a powder room", "a half bath and two full baths".
     .replace(/\ba\s+(?:full\s+)?bath(?:room)?\s+and\s+a\s+half\b(?![\s-]+bath)/gi, "$& (1.5 bath)")
+    // "3 beds, bath and a half in Fairmont", and not "the bath and a half acre".
+    .replace(/(?<=(?:^|[,;:.!?+\n]|\b(?:and|with|plus|need|want|beds?|bedrooms?|brs?|bds?)\b)\s*)bath\s+and\s+a\s+half\b(?=\s*(?:[.,;:!?)\n]|$)|\s+(?:in|at|on|near|for|with|please|minimum|min)\b)/gi, "$& (1.5 bath)")
     .replace(new RegExp(`\\b(${NUMBER}|an?)[\\s-]+(?:full\\b|(?:full\\s+)?${BATH})[^.\\n]{0,40}?\\b${HALF}`, "gi"), (all, n: string) => `${all} (${/^an?$/i.test(n) ? 1 : numberOf(n)}.5 bath)`)
     .replace(new RegExp(`\\b${HALF}[^.\\n]{0,20}?\\b(${NUMBER}|an?)[\\s-]+(?:full\\b|(?:full\\s+)?${BATH})`, "gi"), (all, n: string) => `${all} (${/^an?$/i.test(n) ? 1 : numberOf(n)}.5 bath)`)
     .replace(/\b(?:an?|one|1)\s+half[\s-]+bath/gi, "(0.5 bath) $&")
+    // "4br2ba", "4bd2.5ba": no space ends the word for the beds.
+    .replace(/(?<![\d/.$])(\d{1,2})\s?(?:brm?s?|bdr?m?s?|beds?)(\d(?:\.\d)?)\s?(?:ba(?:s|ths?)?|bths?)\b/gi, "$1 bed $2 bath")
     .replace(/(?<![\d/.$])([1-9])\s?(?:b\s?[/,]?|[/x×])\s?([1-9](?:\.\d)?)(?:\s?\/\s?([1-9]))?(?:\s?b\b|(?![\d/]))/gi, (_, beds: string, baths: string, cars?: string) => `${beds} bed ${baths} bath${cars ? ` ${cars} car` : ""}`)
     .replace(new RegExp(`\\b(${NUMBER}|an?)\\s+((?:${BED}|${BATH})[^.\\n]{0,30}?\\b(?:plus|and)\\s+(?:one|another)\\b)`, "gi"), (all, n: string, rest: string) => `${all} (${(/^an?$/i.test(n) ? 1 : numberOf(n)) + 1} ${rest.startsWith("ba") ? "bath" : "bed"})`)
     .replace(/\b(second|third|fourth|fifth|sixth)\s+(?=bed|bath|car\b)/gi, (all, n: string) => `${all}(${["second", "third", "fourth", "fifth", "sixth"].indexOf(n.toLowerCase()) + 2}) `)
@@ -230,9 +271,9 @@ const KINDS: [RegExp, RegExp][] = [
 
 const LONG: Record<string, number> = { day: 1, week: 7, month: 30, quarter: 90, year: 360 };
 const TENS: Record<string, number> = { a: 1, an: 1, last: 1, past: 1, previous: 1, half: 0.5, fifteen: 15, eighteen: 18, twenty: 20, "twenty-four": 24, "twenty four": 24, this: 1, thirty: 30, sixty: 60, ninety: 90 };
-/** Every stretch of time that was said, in days: "a year", "12 months", "half a year", "the past year", "this month", "in 2026". Not "$1,900 a month", and not "built in 2019". */
-const spansSaid = (said: string) => [
-  ...(/(?<!\b(?:built|replaced|redone|done|remodeled|renovated|updated|installed|bought|born)\s+(?:\S+\s+)?)\b(?:in|during|for|from|of|only)\s+20\d\d\b|\b20\d\d\s+(?:sales?|comps)\b/i.test(said) ? [LONG.year] : []),
+/** Every stretch of time that was said, in days: "a year", "12 months", "half a year", "the past year", "this month", "in 2026". Not "$1,900 a month", and not "built in 2026". A year is one only when it is the year of the conversation or the one before it. */
+const spansSaid = (said: string, year: number) => [
+  ...(new RegExp(String.raw`(?<!\b(?:built|replaced|redone|done|remodeled|renovated|updated|installed|bought|born)\s+(?:\S+\s+)?)\b(?:in|during|for|from|of|only)\s+(?:${year}|${year - 1})\b|\b(?:${year}|${year - 1})\s+(?:sales?|comps)\b`, "i").test(said) ? [LONG.year] : []),
   ...[...said.replace(/\ba\s+(year|month)\s+and\s+a\s+half\b/gi, "1.5 $1s").matchAll(new RegExp(`(?<!\\d\\s)\\b(\\d+(?:\\.\\d)?|${COUNT.slice(1).join("|")}|${Object.keys(TENS).reverse().join("|")})[\\s-]+(?:an?\\s+|full\\s+)?(day|week|month|quarter|year)s?\\b`, "gi"))].map((m) => (TENS[m[1].toLowerCase()] ?? numberOf(m[1])) * LONG[m[2].toLowerCase()]),
 ];
 
@@ -255,10 +296,12 @@ const NEEDS_FIGURE = new RegExp(`(?:\\bat\\s+(?:least|most)|\\bup\\s+to|\\bthan|
 const TURNED = /\b(?:not|no|never|without|whether|instead\s+of|nor|exclud\w*|avoid\w*|skip\w*|omit\w*|ignor\w*|drop\w*|remov\w*|(?:leav\w+|left|rul\w+|tak\w+)(?:\s+\S+){0,3}?\s+(?:out|off)|except|unless|compare[ds]?|versus|vs|than)\b|n['’]t\b/i;
 const OR_BEHIND = /^[ \t]*(?:[\p{L}'’-]+[ \t]+){1,3}(?:(?:or|instead\s+of|versus|vs|compared|rather\s+than)\b|(?<!\b(?:that|which|who)\s+(?:\S+\s+)?)(?:(?:(?:is|are|was|were|do|does|did|will|would|should|can|could|must|need)\s+(?:(?:all|both|also)\s+)?)?(?:out|off|not|never|no|excluded)\b(?!\s+of\b)|\p{L}+n['’]t\b))/iu;
 
+const THIS_YEAR = () => new Date().getFullYear();
+
 /** The text without what nobody said, the figures and limits that were taken out, and those that still stand in it, because no whole sentence would be left. */
-function sorted(text: string, given: string): { text: string; gone: string[]; left: string[] } {
+function sorted(text: string, given: string, year: number): { text: string; gone: string[]; left: string[] } {
   const said = inFigures(given);
-  const spans = spansSaid(said);
+  const spans = spansSaid(said, year);
   const gone: string[] = [];
   const left: string[] = [];
   const cut = text.replace(LIMIT, (all: string, before: string, n: string | undefined, unit: string | undefined, after: string, at: number, whole: string) => {
@@ -307,16 +350,17 @@ function sorted(text: string, given: string): { text: string; gone: string[]; le
 /**
  * A text without what nobody said about a home and without a limit nobody set. "A three-bedroom house" is "a house"
  * when no line gives the bedrooms, and "three sales from the last six months" is "three sales" when nobody named the
- * six months. Where no whole sentence would be left, it stays as the model wrote it. given is everything the model was told.
+ * six months. Where no whole sentence would be left, it stays as the model wrote it. given is everything the model was told,
+ * and year the one it was told in.
  */
-export function onlySaid(text: string, given: string): string {
-  return sorted(text, given).text;
+export function onlySaid(text: string, given: string, year = THIS_YEAR()): string {
+  return sorted(text, given, year).text;
 }
 
 /** The figures and limits that onlySaid takes out of a text, and roomsToFill out of its title. They never go without a word to the VA. */
-export function takenOut(text: string, given: string): string[] {
+export function takenOut(text: string, given: string, year = THIS_YEAR()): string[] {
   const said = inFigures(given);
-  const { text: rest, gone } = sorted(text, given);
+  const { text: rest, gone } = sorted(text, given, year);
   rest.split("\n").filter(isTitle).forEach((line) => shortTitle(line, said, gone));
   return [...new Set(gone)];
 }
@@ -326,10 +370,10 @@ const ROOMS = new RegExp(`(?<![\\d.$/])\\b(${NUMBER})[ \\t]+(bedrooms?|bathrooms
 const RANGE = new RegExp(`\\b${NUMBER}\\s*(?:to|or|and|[-–])\\s*$`, "i");
 
 /** The figures and limits in a text that nobody said and that onlySaid and roomsToFill leave in it: "three bedrooms", "from the last six months". */
-export function stillUnsaid(text: string, given: string): string[] {
+export function stillUnsaid(text: string, given: string, year = THIS_YEAR()): string[] {
   const said = inFigures(given);
   const plain = text.replace(/\[[^\]]*\]/g, "[]");
-  return [...new Set([...sorted(plain, given).left, ...[...plain.matchAll(ROOMS)].filter((m) => !figureSaid(m[1], m[2], said)).map((m) => m[0])])];
+  return [...new Set([...sorted(plain, given, year).left, ...[...plain.matchAll(ROOMS)].filter((m) => !figureSaid(m[1], m[2], said)).map((m) => m[0])])];
 }
 
 /** The line at the head of a draft that names it, or the subject of an email. */
@@ -425,7 +469,7 @@ const OTHERS = /(?<!\bthe\s)\bagents?\b|\b(?:offices?|broker\w*|realty|agency|le
  * the User. around is everything the reader sees with the text: when it names somebody else who could be meant, or a home
  * that somebody else may have listed, nothing is replaced. Never for a message, a note or a summary.
  */
-const ABOUT_A_HOME = "\\b(?:showings?|tours?|offers?|open\\s+house|lockbox|keys|availab\\w+|for\\s+sale|on\\s+the\\s+market|under\\s+contract|pending)\\b";
+const ABOUT_A_HOME = "\\b(?:square\\s+foot(?:age)?|property\\s+tax(?:es)?|lot\\s+size|year\\s+(?:it\\s+was\\s+)?built|showings?|tours?|offers?|open\\s+house|lockbox|keys|availab\\w+|for\\s+sale|on\\s+the\\s+market|under\\s+contract|pending)\\b";
 /** What points at a home somebody else has listed: a street address or a fact of a listing. Then "the agent" can be the one who lists it. */
 const A_LISTING = /\b\d{1,5}\s+(?:[NSEW]\.?\s+)?(?!(?:Bed|Bath|Condo|Home|House|Sale)[a-z]*\b)(?:\p{Lu}\p{Ll}+|\d+(?:st|nd|rd|th))\b|\b(?:(?:[Aa]sking|[Ll]ist)\s+price|HOA|dues|[Aa]ctive|[Ff]loor\s?plans?|[Dd]isclosures?|[Ll]isting(?!\s+(?:month|appointment|presentation|agreement|shortlist|search)))\b/u;
 const SELLS = "(?:(?:has|had|is|was|also)\\b|(?:sold|sent|called|wrote|bought|took|closed|helped|worked|works|posted)\\b|(?:handle|represent|show|manage)(?:s|d|ed)\\b)";
@@ -436,6 +480,11 @@ export function herName(text: string, first: string | null | undefined, around =
   // What the model calls "the agent's notes" is what it was given, and that is hers.
   if (OTHERS.test(around)) return text;
   text = text.replace(/\b[Tt]he agent(?=['’]s\s+notes\b)/g, first);
+  // "So the agent can see how the five were chosen": the work is done for her, beside a listing too. Not "Ask Carla for it so the agent can review it", and not a visit to the home.
+  text = text.replace(/\b(so(?:\s+that)?) the agent(?=\s+can\s+(?:send|review|see(?!\s+(?:it|(?:(?:the|her|his|their)\s+)?(?:\d|(?:home|house|condo|unit|property|place|townhouse)\b))))\b)/g, (all, so: string, at: number) => {
+    const before = text.slice(0, at).split(/[.!?;\n]/).at(-1) as string;
+    return /\b[Aa]sks?\s+\p{Lu}/u.test(before) || new RegExp(ABOUT_A_HOME, "i").test(before) ? all : `${so} ${first}`;
+  });
   if (A_LISTING.test(around)) return text;
   const does = "(?:send|review|share|use|pick|choose|decide|text|email|call|pass|forward|give|show|recommend|quote|answer|talk|ask|meet|fill|supply|tell)";
   const she = new RegExp(`(?<!\\b(?:whether|if|ask|asks|asking|confirms?|that|when|which|whom|who|where)\\s)\\b([Tt])he agent(?=\\s+(?:(?:can|could|may|will|wants?\\s+to|needs?\\s+to|has\\s+to|(?<=\\b(?:for|[Rr]eminds?|wants?|needs?)\\s+[Tt]he agent\\s+)to)\\s+(?:then\\s+|also\\s+)?${does}\\b|knows\\b))`, "g");
@@ -445,6 +494,9 @@ export function herName(text: string, first: string | null | undefined, around =
     // "Confirm the $340,000 price ceiling with the agent", and never what the listing agent has: a time for a showing, the lockbox, whether the home is still for sale.
     .replace(new RegExp(`((?:^|[.;,]\\s+|\\b(?:and|then)\\s+)(?:confirm|check|verify|review|discuss)\\s+(?:(?:(?!${ABOUT_A_HOME})[^.;])+?\\s)??with\\s+)the agent(?=\\s*(?:[.,;)]|$)|\\s+(?:the|her|his|(?:that|which)(?!\\s+${SELLS})|whether|what|when|before|after|by|so|if|unless|until|first|again|and\\s+then|because|since|about)\\b(?![^.;]*${ABOUT_A_HOME}))`, "gi"), (_, lead: string) => lead + first);
 }
+
+/** The line of a draft that says what it is for names her. Every other line of a draft can be a letter to somebody else. */
+export const herPurpose = (body: string, first: string | null | undefined) => body.replace(/^[ \t]*Purpose:.*$/gm, (line) => herName(line, first, body));
 
 const NOTES = "(?:(?:verified|given|known|client|deal)\\s+)*(?:facts?|notes?|(?:deal|client)\\s+profile|profile)(?:\\s+(?:provided|given)\\b)?";
 /** "In the notes from the survey" are somebody's own notes. */

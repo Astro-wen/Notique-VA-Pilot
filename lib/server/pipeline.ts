@@ -1,6 +1,6 @@
 import { CHECK_FAILED, DRAFT_FAILED, NOT_FINISHED, NOT_SET_UP, logDetail } from "./log";
 import { SECTION_KEYS, SECTION_TAGS, TASK_SECTIONS, type Section, type SuggestedTask } from "@/lib/types";
-import { CLOSELY, asNotes, askedFor, daysInDoubt, endsWithHer, herName, ofClient, onceEach, oneName, onePlace, onlyMissing, onlyPromised, onlySaid, ordersContact, plainly, roomsToFill, saidOn, stillUnsaid, takenOut, toCheck, withoutAmount, withoutGuessedNames, withoutPassing, withoutWeekday, workedOut } from "./certain";
+import { CLOSELY, asNotes, askedFor, dated, daysInDoubt, endsWithHer, herName, herPurpose, ofClient, onceEach, oneName, onePlace, onlyMissing, onlyPromised, onlySaid, ordersContact, plainly, roomsToFill, saidOn, stillUnsaid, takenOut, toCheck, withoutAmount, withoutGuessedNames, withoutPassing, withoutWeekday, workedOut } from "./certain";
 import { attends } from "./daykind";
 import { dealForModel } from "./deal";
 import { citesUser } from "./mail/clean";
@@ -566,10 +566,15 @@ ${transcript}`;
   const given = [transcript, prior, ...(input.corrections ?? []).map((c) => c.now), input.project.client_name, input.project.budget ?? "", input.eventTitle, input.agentFullName ?? "", ...(input.openRequests ?? [])].join("\n");
   const asCalled = withoutGuessedNames(rawFacts.filter((f) => f.section === "people" && typeof f.subject === "string").map((f) => f.subject as string), input.project.client_name, given);
   // The words of a task: only what somebody said, and the User by her name where nobody else in it could be "the agent".
-  const plain = (text: string) => onlySaid(withoutPassing(asCalled(text)), given);
+  const year = Number(eventDay.slice(0, 4));
+  const plain = (text: string) => onlySaid(withoutPassing(asCalled(text)), given, year);
+  // Who somebody is, and what happened, name a day with its date where only one is possible.
+  const lines = [...rawFacts.map((f) => String(f.statement ?? "")), ...input.priorFacts.map((f) => f.statement), ...input.lines.map((l) => l.text)];
+  const withDates = (text: string) => dated(text, eventDay, lines, `${input.project.client_name} ${input.agentFullName ?? input.agentName ?? ""}`);
   for (const f of rawFacts) {
     const section = String(f.section ?? "") as Section;
-    const statement = withoutPassing(saidOn(asCalled(String(f.statement ?? "").trim()), eventDay));
+    const wording = withoutPassing(saidOn(asCalled(String(f.statement ?? "").trim()), eventDay));
+    const statement = section === "people" ? withDates(wording) : wording;
     if (!SECTION_KEYS.includes(section) || statement.length < 3) continue;
     const lineIdx = (Array.isArray(f.lines) ? f.lines : [])
       .map((n) => Number(n) - 1)
@@ -603,7 +608,7 @@ ${transcript}`;
     const task = asked && { title: herName(asked.title, input.agentName, work), description: herName(asked.description, input.agentName, work) };
     const wrote = asked ? `${st?.title}. ${st?.description ?? ""}` : "";
     // A day or an amount that is certainly not as it was said, or a figure that was taken out of the work: the VA looks at the note closely.
-    const doubt = daysInDoubt(statement, eventDay, date) || (!!task && daysInDoubt(work, eventDay, date)) || workedOut(statement, given) || (!!task && stillUnsaid(work, given).length + takenOut(wrote, given).length > 0);
+    const doubt = daysInDoubt(statement, eventDay, date) || (!!task && daysInDoubt(work, eventDay, date)) || workedOut(statement, given) || (!!task && stillUnsaid(work, given, year).length + takenOut(wrote, given, year).length > 0);
     facts.push({
       section,
       statement: cutWords(statement, 400),
@@ -644,7 +649,7 @@ ${transcript}`;
   const named = Array.isArray(raw?.settles) ? Array.from(new Set((raw.settles as unknown[]).filter((x): x is string => typeof x === "string"))) : [];
   return {
     facts: trimFacts(onceEach(facts)),
-    summary: typeof raw?.summary === "string" ? cutWords(withoutPassing(asCalled(raw.summary)), 600) : "",
+    summary: typeof raw?.summary === "string" ? cutWords(withDates(withoutPassing(asCalled(raw.summary))), 600) : "",
     speakers,
     settles: named.filter((id) => priorIds.has(id)).slice(0, 30),
     dropped: named.filter((id) => loose.some((x) => x.id === id)).slice(0, 30),
@@ -921,7 +926,7 @@ export async function draftDeliverable(input: { title: string; description: stri
   ])) as { draft?: unknown; gaps?: unknown } | null;
   const given = [input.title, input.description, input.instructions ?? "", input.area ?? "", input.budget ?? "", ...input.facts, ...input.thread].join("\n");
   const written = typeof raw?.draft === "string" ? asNotes(oneName(signed(endsWithHer(raw.draft, input.agentName, input.company), input.agentName), input.agentName, input.category, input)) : "";
-  const whole = plainly(written, null);
+  const whole = herPurpose(plainly(written, null), input.agentName);
   const body = onePlace(roomsToFill(onlySaid(whole, given), given)).trim().slice(0, 6000);
   if (!body) throw failed("draft", "the model did not return a draft", DRAFT_FAILED);
   const people = [input.clientName, ...input.facts.filter((f) => f.startsWith("people:"))].join("\n");
