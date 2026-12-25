@@ -374,12 +374,12 @@ const OTHERS = /(?<!\bthe\s)\bagents?\b|\b(?:offices?|broker\w*|lenders?|insur\w
 export function herName(text: string, first: string | null | undefined, around = text): string {
   if (!first || OTHERS.test(around)) return text;
   const does = "(?:send|review|share|use|pick|choose|decide|text|email|call|pass|forward|give|show|recommend|quote|answer|talk|ask|meet|fill|supply|tell)";
-  const she = new RegExp(`(?<!\\b(?:whether|if|ask|asks|asking|confirms?|that|when|which|whom|who|where)\\s)\\b([Tt])he agent(?=\\s+(?:(?:can|could|may|will|wants?\\s+to|needs?\\s+to|has\\s+to|to)\\s+(?:then\\s+|also\\s+)?${does}\\b)|['’]s\\s+notes\\b)`, "g");
+  const she = new RegExp(`(?<!\\b(?:whether|if|ask|asks|asking|confirms?|that|when|which|whom|who|where)\\s)\\b([Tt])he agent(?=\\s+(?:(?:can|could|may|will|wants?\\s+to|needs?\\s+to|has\\s+to|to)\\s+(?:then\\s+|also\\s+)?${does}\\b|knows\\b)|['’]s\\s+notes\\b)`, "g");
   return text
     // "Carla Dunn has the keys. The agent will call", "Ask Carla for a time so the agent can show it": then it may be Carla.
     .replace(she, (all, t: string, at: number) => ((t === "T" ? /(?<!\d\s)\b\p{Lu}\p{Ll}+\s+\p{Lu}\p{Ll}+/u : /\b[Aa]sks?\s+\p{Lu}[^.!?]*$/u).test(text.slice(0, at)) ? all : first))
     // "Confirm the $340,000 price ceiling with the agent", and never a time for a showing, which the listing agent has.
-    .replace(/((?:^|[.;]\s+|\band\s+)(?:confirm|check|verify|review|discuss)\b(?:(?!\b(?:showings?|tour|disclosures?|offers?)\b)[^.;])*\swith\s+)the agent(?=\s*(?:[.,;)]|$))/gi, `$1${first.replace(/\$/g, "$$$$")}`);
+    .replace(/((?:^|[.;]\s+|\band\s+)(?:confirm|check|verify|review|discuss)\s+(?:(?:(?!\b(?:showings?|tour|disclosures?|offers?)\b)[^.;])+\s)?with\s+)the agent(?=\s*(?:[.,;)]|$)|\s+(?:the|her|his|that|which|whether|what|when)\b(?![^.;]*\b(?:showings?|tour|disclosures?|offers?)\b))/gi, (_, lead: string) => lead + first);
 }
 
 const NOTES = "(?:(?:verified|given|known|client|deal)\\s+)*(?:facts?|notes?|(?:deal|client)\\s+profile|profile)(?:\\s+(?:provided|given)\\b)?";
@@ -389,6 +389,7 @@ export function plainly(text: string, first: string | null | undefined): string 
   return herName(text, first)
     // What the model was given are notes for a person. "The facts about the roof" are its own words.
     .replace(/\b([Tt])he\s+(?:(?:verified|given|known)[\s_]+)?facts\b(?!:|\s+(?:about|of|on|behind)\b)/g, "$1he notes")
+    .replace(/\brequest\s+and\s+facts\b/g, "request and the notes")
     .replace(/\b(un)?verified[\s_]+facts\b/gi, (_, un?: string) => (un ? "unverified notes" : "notes"))
     .replace(new RegExp(`,?\\s+(?:since|as|because)\\s+(?:the\\s+${NOTES}\\s+(?:do|does)\\s*(?:not|n['’]t)|[^.;,]{0,60}\\bin\\s+the\\s+${NOTES})\\b[^.;,]*`, "gi"), "")
     .replace(new RegExp(`\\bnot\\s+(?:(?:given|stated|listed|named|mentioned|shown|included|provided)\\s+)?in\\s+(?:the|her|his)\\s+${NOTES}\\b`, "gi"), "not known yet")

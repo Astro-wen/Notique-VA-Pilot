@@ -284,7 +284,10 @@ test("she is called by her name, and somebody else's agent is not her", () => {
   assert.equal(herName("for the agent to send to the photographer", "Barbara"), "for Barbara to send to the photographer");
   assert.equal(herName("Confirm the $340,000 price ceiling and the one-level requirement with the agent.", "Marian"), "Confirm the $340,000 price ceiling and the one-level requirement with Marian.");
   assert.equal(herName("The search area is not known yet. The agent needs to supply it before listings are searched.", "Marian"), "The search area is not known yet. Marian needs to supply it before listings are searched.");
+  assert.equal(herName("Confirm with the agent the spring listing month Harlan wants before the bracketed timing is filled in (the spring timeline is unverified).", "Marian"), "Confirm with Marian the spring listing month Harlan wants before the bracketed timing is filled in (the spring timeline is unverified).");
+  assert.equal(herName("If no document mentions the washer, write that in each of the three rows so the agent knows the answer is not in the paperwork.", "Marian"), "If no document mentions the washer, write that in each of the three rows so Marian knows the answer is not in the paperwork.");
   for (const same of [
+    "Confirm with the agent whether the showing is still on.",
     "Ask whether the agent will share the comps.",
     "Write to the agent for 12 Elm St.",
     "The listing agent can send it.",
@@ -324,6 +327,7 @@ test("the list to check speaks to a person", () => {
   says("Confirm the target date. It came from unverified notes.", "Confirm the target date. It is unverified.");
   says("Confirm the rate lock with the letter. This came from unchecked AI notes.", "Confirm the rate lock with the letter. This is unverified.");
   says("Confirm the $460,000 floor. It appears in the request but not in the verified facts.", "Confirm the $460,000 floor. It appears in the request but not in the notes.");
+  says("Confirm the search area, since the request and facts do not name one.", "Confirm the search area, since the request and the notes do not name one.");
   says("The client profile lists no area.", "The client's notes list no area.");
   says("The bank's address, which is not in the facts provided.", "The bank's address, which is not known yet.");
   says("Confirm that Theo wants three choices sent to him, since this comes from AI notes not yet checked", "Confirm that Theo wants three choices sent to him");
