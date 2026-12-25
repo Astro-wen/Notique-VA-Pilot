@@ -1058,6 +1058,54 @@ async function main() {
       const gone = await admin.from("projects").delete().in("id", ids);
       if (gone.error) throw new Error(gone.error.message);
     });
+
+    await step(31, "A conversation on the wrong client is moved, read again there, and nothing of it stays behind", async (check) => {
+      const [wrong, right] = [await call(user, "createProject", { client_name: "Rhoda Quill" }), await call(user, "createProject", { client_name: "Abel Moreno" })];
+      const first = user.name.split(" ")[0];
+      const made = await call(user, "createEvent", { project_id: wrong.id, title: "Texts with Rhoda Quill", source: "text_upload", text: `Abel: We need a fenced yard.\n${first}: I will send three homes by Wednesday.` });
+      const settled = async (id) => {
+        for (let i = 0; i < 80; i += 1) {
+          const { data } = await admin.from("events").select("*").eq("id", id).single();
+          // The tickets open just after the conversation is ready.
+          if (!["processing", "extracting"].includes(data.status) && (data.status !== "ready" || (await admin.from("tasks").select("id").eq("origin_event_id", id)).data.length)) return data;
+          await sleep(100);
+        }
+        throw new Error("The conversation was not read within 8 seconds.");
+      };
+      const pages = async () => {
+        const both = [];
+        for (const card of [wrong, right]) for (const page of [await call(user, "getProject", { project_id: card.id, as_agent: true }), await call(va, "getProject", { project_id: card.id })]) both.push([page.events.length, page.tasks.length]);
+        return both;
+      };
+      await settled(made.id);
+      const before = await pages();
+      check("it stands on the wrong client, for the user and for the VA", () => assert.deepEqual(before, [[1, 1], [1, 1], [0, 0], [0, 0]]));
+      const [ticket] = (await call(va, "getProject", { project_id: wrong.id })).tasks;
+      await call(va, "setTaskEta", { task_id: ticket.id, eta: new Date(Date.now() + 86400000).toISOString() });
+      const refused = await rpc(user, "moveEvent", { event_id: made.id, project_id: right.id });
+      check("work that has begun holds it there", () => assert.equal(refusal(refused), `409 Work on "${ticket.title}" has started, so this conversation cannot be moved.`));
+      const cleared = await admin.from("tasks").update({ eta: null, status: "received" }).eq("id", ticket.id);
+      if (cleared.error) throw new Error(cleared.error.message);
+      // Submitted, its notes are locked by the database, and only the VA can move it.
+      const open = await call(va, "getEvent", { event_id: made.id });
+      for (const f of open.facts) await call(va, "setVerdict", { fact_id: f.id, verdict: "approved" });
+      await call(va, "submitEvent", { event_id: made.id, checks: { consent: true, pii: true, fair_housing: true, type_match: true } });
+      const hers = await rpc(user, "moveEvent", { event_id: made.id, project_id: right.id });
+      check("once it is submitted she asks the VA", () => assert.equal(refusal(hers), `403 Ask ${va.name.split(" ")[0]} to move it.`));
+      const moved = await rpc(va, "moveEvent", { event_id: made.id, project_id: right.id });
+      check("the VA moves it", () => assert.equal(moved.status, 200, moved.error ?? ""));
+      const row = await settled(made.id);
+      check("it was read again there, under the name of that client", () => assert.deepEqual([row.project_id, row.status, row.title, row.submitted_at], [right.id, "ready", "Texts with Abel Moreno", null]));
+      const after = await pages();
+      check("both client pages say so", () => assert.deepEqual(after, [[0, 0], [0, 0], [1, 1], [1, 1]]));
+      const old = await admin.from("facts").select("id").eq("project_id", wrong.id);
+      check("no note is left on the wrong client", () => assert.deepEqual(old.data, []));
+      const deleted = await rpc(user, "deleteEvent", { event_id: made.id });
+      const last = await pages();
+      check("she deletes what she added, and its work goes too", () => assert.deepEqual([deleted.status, last], [200, [[0, 0], [0, 0], [0, 0], [0, 0]]]));
+      const gone = await admin.from("projects").delete().in("id", [wrong.id, right.id]);
+      if (gone.error) throw new Error(gone.error.message);
+    });
   } finally {
     if (app) await app.stop();
     await standin.close();

@@ -14,6 +14,7 @@ import { useFixes, type Correction } from "./FixNote";
 import { Latest, Summary } from "./Latest";
 import { AddFile, FileItem, useStanding } from "../FileList";
 import { Badge, Button, Card, Empty, ErrorNote, Fold, SectionTitle, Spinner, Tabs, cx, useBackCloses, useLoad, useToast } from "../ui";
+import { WrongClientDialog } from "../WrongClient";
 import { StillNeeded, type Doubt } from "./StillNeeded";
 import { CancelRequestDialog, TaskCard, TaskFormDialog } from "./TaskCard";
 
@@ -367,6 +368,14 @@ export function AgentProject({ projectId, preview, onBack, openRequest, suggesti
   const [add, setAdd] = useState(false);
   const [openEvent, setOpenEvent] = useState<string | null>(null);
   const [contactsOpen, setContactsOpen] = useState(false);
+  const [misfiled, setMisfiled] = useState<EventRow | null>(null);
+  // A conversation that was moved or deleted folds away before the list drops it.
+  const [leftId, setLeftId] = useState<string | null>(null);
+  const left = (id: string, said: string) => {
+    setMisfiled(null);
+    setLeftId(id);
+    toast(said);
+  };
 
   const [ideasFirst, setIdeasFirst] = useState(!!suggestions && !openRequest);
   const [settled, setSettled] = useState<Settled | null>(null);
@@ -634,7 +643,8 @@ export function AgentProject({ projectId, preview, onBack, openRequest, suggesti
                   const facts = [...data.facts, ...(data.historyFacts ?? [])].filter((f) => f.event_id === e.id);
                   const open = openEvent === e.id;
                   return (
-                    <Card key={e.id} className="p-3.5">
+                    <Fold key={e.id} open={leftId !== e.id} onGone={() => void reload(true).finally(() => setLeftId(null))}>
+                    <Card className="p-3.5">
                       <div className="flex items-start justify-between gap-2">
                         <div className="min-w-0">
                           <div className="font-medium">{e.title}</div>
@@ -661,13 +671,20 @@ export function AgentProject({ projectId, preview, onBack, openRequest, suggesti
                           ))}
                         </ul>
                       ) : null}
-                      {facts.length ? (
-                        <Button variant="link" size="sm" className="mt-2" aria-expanded={open} onClick={() => setOpenEvent(open ? null : e.id)}>
-                          {open ? "Show less" : facts.length > 3 ? `Show all ${facts.length} notes` : "Show sources"}
-                        </Button>
-                      ) : (
-                        <p className="mt-2 text-[13px] text-ink-3">No new notes.</p>
-                      )}
+                      <div className="mt-2 flex items-center justify-between gap-3 pointer-coarse:-mb-2 pointer-coarse:mt-1">
+                        {facts.length ? (
+                          <Button variant="link" size="sm" aria-expanded={open} onClick={() => setOpenEvent(open ? null : e.id)}>
+                            {open ? "Show less" : facts.length > 3 ? `Show all ${facts.length} notes` : "Show sources"}
+                          </Button>
+                        ) : (
+                          <p className="text-[13px] text-ink-3">No new notes.</p>
+                        )}
+                        {!preview && (e.status === "ready" || e.status === "in_review") ? (
+                          <Button variant="ghost" size="sm" className="-mr-3 !font-normal !text-ink-3" onClick={() => setMisfiled(e)}>
+                            Wrong client
+                          </Button>
+                        ) : null}
+                      </div>
                       {open ? (
                         <div className="mt-1 divide-y divide-line">
                           {facts.map((f) => (
@@ -676,6 +693,7 @@ export function AgentProject({ projectId, preview, onBack, openRequest, suggesti
                         </div>
                       ) : null}
                     </Card>
+                    </Fold>
                   );
                 })}
               </div>
@@ -745,6 +763,7 @@ export function AgentProject({ projectId, preview, onBack, openRequest, suggesti
         onChanged={() => reload(true)}
         onSettled={(id, text, undo) => setSettled({ id, text, undo })}
       />
+      <WrongClientDialog event={misfiled} canDelete={!!misfiled?.by_user} onClose={() => setMisfiled(null)} onMoved={(e, client) => left(e.id, `Moved to ${client}.`)} onDeleted={(e) => left(e.id, "Conversation deleted.")} />
       {!preview && data.contacts ? <ContactsDialog open={contactsOpen} onClose={() => setContactsOpen(false)} projectId={projectId} client={data.project.client_name} contacts={data.contacts} onChanged={() => reload(true)} /> : null}
       <TaskFormDialog
         open={newTask}

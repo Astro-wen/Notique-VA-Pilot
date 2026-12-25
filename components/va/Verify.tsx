@@ -10,6 +10,7 @@ import { Badge, Button, ErrorNote, Field, IconButton, Input, Kbd, Modal, Select,
 import { useSession } from "../Session";
 import type { VaNav } from "./Console";
 import { commitHeld, guardLeaving, useHeld } from "./live";
+import { WrongClientDialog } from "../WrongClient";
 import { conversationHandled } from "./Queue";
 import { daysNamed, isCarried, quotesFor, relativeDay, settlesAfter, shownOf, submittedLine, summaryIsOlder, tickedRows, titleFrom, type NoteContext } from "./words";
 
@@ -212,6 +213,7 @@ export function Verify({ nav, eventId }: { nav: VaNav; eventId: string }) {
   const [hot, setHot] = useState<string | null>(null);
   const [confirm, setConfirm] = useState(false);
   const [escalate, setEscalate] = useState<string | null>(null);
+  const [misfiled, setMisfiled] = useState(false);
   // The notes the bulk button has just approved, while Undo for them is on offer.
   const [bulk, setBulk] = useState<{ ids: string[]; undoing: boolean } | null>(null);
   const bulkRun = useRef<Promise<boolean>>(Promise.resolve(true));
@@ -884,6 +886,13 @@ export function Verify({ nav, eventId }: { nav: VaNav; eventId: string }) {
     nav.go("queue");
   }
 
+  /** The conversation is on another client now, or deleted. */
+  function gone(said: string) {
+    toast(said);
+    nav.refreshCounts();
+    nav.go("queue");
+  }
+
   /** Approves every undecided note that is clear, in one step. Undo is offered in the same place. */
   function approveConfident() {
     const ids = clear;
@@ -1154,6 +1163,11 @@ export function Verify({ nav, eventId }: { nav: VaNav; eventId: string }) {
               <Timer className="h-3 w-3" />
               <span className="hidden sm:inline">Review time </span>{clock(event.review_ms + elapsed)}
             </Badge>
+          ) : null}
+          {!preparing ? (
+            <Button size="sm" variant="ghost" onClick={() => (quiet ? setMisfiled(true) : openEdit())}>
+              Wrong client
+            </Button>
           ) : null}
           <IconButton label="Keyboard shortcuts" onClick={() => setShowKeys(true)}>
             <CircleHelp className="h-4 w-4" />
@@ -1955,7 +1969,7 @@ export function Verify({ nav, eventId }: { nav: VaNav; eventId: string }) {
       >
         <p className="text-sm text-ink-2">{first} will not see this conversation.</p>
         <div className="mt-3 flex flex-wrap gap-2">
-          {[...(isRecorded(event.source) ? ["Not everyone agreed to be recorded", "The recording is too poor to check"] : []), "Wrong client", "Bank, card or SSN numbers in it"].map((r) => (
+          {[...(isRecorded(event.source) ? ["Not everyone agreed to be recorded", "The recording is too poor to check"] : []), "Bank, card or SSN numbers in it"].map((r) => (
             <button
               key={r}
               onClick={() => {
@@ -1979,6 +1993,14 @@ export function Verify({ nav, eventId }: { nav: VaNav; eventId: string }) {
           />
         </Field>
       </Modal>
+
+      <WrongClientDialog
+        event={misfiled ? event : null}
+        canDelete={event.status !== "submitted"}
+        onClose={() => setMisfiled(false)}
+        onMoved={(_, client) => gone(`Moved to ${client}.`)}
+        onDeleted={() => gone("Conversation deleted.")}
+      />
 
       <Modal open={showKeys} onClose={() => setShowKeys(false)} title="Keyboard shortcuts">
         <dl className="space-y-2 text-sm">

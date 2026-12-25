@@ -1,11 +1,12 @@
 "use client";
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
-import { Check, Clock, Loader2, Plus, Trash2 } from "lucide-react";
+import { ArrowRightLeft, Check, Clock, Loader2, Plus, Trash2 } from "lucide-react";
 import { rpc } from "@/lib/client/api";
 import { SOURCE_LABEL, ago, agoWords, dateTime, fromLocalInput, remaining } from "@/lib/client/format";
 import type { EventRow, QueueEvent, QueueResult, Task, VerifyBy } from "@/lib/types";
 import { AddEventDialog } from "../AddEventDialog";
 import { Badge, Button, Card, Empty, ErrorNote, Fold, IconButton, PageHeader, SectionTitle, Spinner, cx, useLoad, useToast } from "../ui";
+import { WrongClientDialog } from "../WrongClient";
 import type { VaNav } from "./Console";
 import { HeldRow } from "./HeldRow";
 import { useHeld, useLiveRows } from "./live";
@@ -155,6 +156,8 @@ function NotReady({ group, rows, nav, reload, deletes, className }: { group: Gro
   // What went wrong with a row's own button, shown on that row.
   const [problem, setProblem] = useState<Record<string, string>>({});
   const [retried, setRetried] = useState<Record<string, boolean>>({});
+  const [misfiled, setMisfiled] = useState<QueueEvent | null>(null);
+  const toast = useToast();
   if (list.length === 0) return null;
 
   async function act(fn: "retryEvent" | "reopenEvent", id: string) {
@@ -217,6 +220,9 @@ function NotReady({ group, rows, nav, reload, deletes, className }: { group: Gro
                   <Button size="sm" busy={!!busy[e.id]} onClick={() => act(group === "failed" ? "retryEvent" : "reopenEvent", e.id)}>
                     {group === "failed" ? "Try again" : "Reopen"}
                   </Button>
+                  <IconButton label={`Move ${e.title} to another client`} disabled={!!busy[e.id]} onClick={() => setMisfiled(e)}>
+                    <ArrowRightLeft className="h-4 w-4" />
+                  </IconButton>
                   <IconButton label={`Delete ${e.title}`} disabled={!!busy[e.id]} onClick={() => deletes.remove(e)}>
                     <Trash2 className="h-4 w-4" />
                   </IconButton>
@@ -226,6 +232,16 @@ function NotReady({ group, rows, nav, reload, deletes, className }: { group: Gro
           </HeldRow>
         ))}
       </ul>
+      <WrongClientDialog
+        event={misfiled}
+        onClose={() => setMisfiled(null)}
+        onMoved={(_, client) => {
+          setMisfiled(null);
+          toast(`Moved to ${client}.`);
+          nav.refreshCounts();
+          void reload();
+        }}
+      />
     </Card>
   );
 }
