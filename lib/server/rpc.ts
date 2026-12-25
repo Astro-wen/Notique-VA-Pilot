@@ -2237,7 +2237,7 @@ export const handlers: Record<string, Handler> = {
         logDetail("account not deleted", owned.error);
         throw new RpcError("The account was not deleted. Try again.", 500);
       }
-      if (owned.count > 0) throw new RpcError(`${target.name} has ${owned.count} ${owned.count === 1 ? "project" : "projects"}, so the account cannot be deleted. Reset the password instead.`);
+      if (owned.count > 0) throw new RpcError(`${target.name} has ${owned.count} ${owned.count === 1 ? "client" : "clients"}, so the account cannot be deleted. Reset the password instead.`);
     }
     // People who verified events or handled tickets are referenced by that history and cannot be removed.
     const removed = await db().from("profiles").delete().eq("id", id).select("id");
