@@ -13,11 +13,14 @@ export function OpenQuestions({ taskId, tz, userFirst, onOpen }: { taskId: strin
   const [open, setOpen] = useState(false);
   const listId = useId();
   const rows = data?.questions ?? [];
+  const answered = rows.filter((q) => q.state === "answered").length;
+  const waiting = rows.length - answered;
+  const count = (n: number, what: string) => `${n} ${what}${n === 1 ? "" : "s"}`;
   return (
     <Fold open={rows.length > 0} enter>
       <div>
         <button className="btn -ml-1 inline-flex min-h-7 items-center gap-1 rounded-md px-1 text-[13px] font-medium tabular-nums text-ink hover:bg-page" aria-expanded={open} aria-controls={listId} onClick={() => setOpen((v) => !v)}>
-          {rows.length === 1 ? "1 open question" : `${rows.length} open questions`}
+          {waiting ? `${count(waiting, "open question")}${answered ? `, ${answered} answered` : ""}` : `${count(answered, "question")} answered`}
           <ChevronDown className={cx("h-4 w-4 shrink-0 text-ink-3 transition-transform", open && "rotate-180")} aria-hidden />
         </button>
         <div id={listId}>

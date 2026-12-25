@@ -797,8 +797,8 @@ test("Tickets says it whenever the User reads that an ETA misses her day", (t) =
     const task = { ...ticket({ eta: eta.toISOString(), promised: "2026-12-30" }), ...over } as unknown as Task;
     return [expected(task, LA)?.late, afterPromise(task, LA), openDue(task, LA, "Jarvis").text, !!laterThanPromised(task, LA, task.eta)];
   };
-  assert.deepEqual(said(la(30, 12), { day_kind: "before" }), [true, "Promised before Wed, Dec 30", "Due Wed, Dec 30, 12:00 PM", true]);
-  assert.deepEqual(said(la(30, 17), { day_time: "noon" }), [true, "Promised for Wed, Dec 30 at noon", "Due Wed, Dec 30, 5:00 PM", true]);
+  assert.deepEqual(said(la(30, 12), { day_kind: "before" }), [true, "Promised before Wed, Dec 30", "ETA Wed, Dec 30, 12:00 PM", true]);
+  assert.deepEqual(said(la(30, 17), { day_time: "noon" }), [true, "Promised for Wed, Dec 30 at noon", "ETA Wed, Dec 30, 5:00 PM", true]);
   assert.deepEqual(said(la(30, 12), { day_time: "noon" }), [false, null, "Due Wed, Dec 30, 12:00 PM", false]);
   assert.deepEqual(said(la(30, 17), { day_time: "10 AM", day_kind: "for" }), [false, null, "Due Wed, Dec 30, 5:00 PM", false]);
 });
