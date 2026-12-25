@@ -25,7 +25,7 @@ import {
 import { UUID, type ServerKit } from "./kit";
 import { ZONES } from "@/lib/client/zones";
 import { passwordProblem } from "@/lib/password";
-import { FINISHED_SHOWN, OPEN_WORK, byFinished, joinTickets } from "@/lib/tickets";
+import { BEING_CHECKED, CLOSED, FINISHED_SHOWN, OPEN_CONVERSATION, OPEN_WORK, byFinished, joinTickets } from "@/lib/tickets";
 import { CHECK_FAILED, DRAFT_FAILED, FILE_MISSING, NOT_FINISHED, NOT_SET_UP, NO_SPEECH, NO_TEXT, UNAVAILABLE, conversationProblem, draftProblem, logDetail, watchProblem } from "./log";
 import { checkinItems, checkinRows, markAsked, questionOn, questionToUser, withoutGreeting } from "./checkin";
 import { contactHandlers, projectContacts } from "./contacts";
@@ -1536,7 +1536,7 @@ async function projectList(agentId: string, forHer: boolean): Promise<ProjectLis
     return {
       ...p,
       event_count: ev.filter((e) => e.status === "submitted").length,
-      pending_events: ev.filter((e) => ["processing", "extracting", "ready", "in_review"].includes(e.status)).length,
+      pending_events: ev.filter((e) => BEING_CHECKED.includes(e.status)).length,
       open_tasks: tasks.filter((t) => t.project_id === p.id && OPEN_WORK.includes(t.status)).length,
       needs_answer: tasks.filter((t) => t.project_id === p.id && t.status === "waiting").length,
       suggested: tasks.filter((t) => t.project_id === p.id && t.status === "suggested").length,
@@ -2429,11 +2429,11 @@ async function buildProject(project: Project, forAgent: boolean, withUnverified 
     tasks: forAgent ? tasks.map((t) => (t.status === "waiting" ? { ...t, asked_by: names[asked.find((a) => a.task.id === t.id)?.by ?? ""] ?? null } : t)) : tasks,
     files,
     shareLink: linkRes ? (q(linkRes) as any[])[0] ?? null : null,
-    pendingEvents: allEvents.filter((e) => ["processing", "extracting", "ready", "in_review"].includes(e.status)).length,
-    pendingDue: allEvents.filter((e) => ["processing", "extracting", "ready", "in_review"].includes(e.status) && e.due_at).map((e) => e.due_at as string).sort().pop() ?? null,
+    pendingEvents: allEvents.filter((e) => BEING_CHECKED.includes(e.status)).length,
+    pendingDue: allEvents.filter((e) => BEING_CHECKED.includes(e.status) && e.due_at).map((e) => e.due_at as string).sort().pop() ?? null,
     // What the user sent that is still being verified, so it shows on the timeline right away.
     pendingList: allEvents
-      .filter((e) => (withUnverified ? ["processing", "extracting"] : ["processing", "extracting", "ready", "in_review"]).includes(e.status))
+      .filter((e) => (withUnverified ? ["processing", "extracting"] : BEING_CHECKED).includes(e.status))
       .map((e) => ({ id: e.id, title: e.title, occurred_at: e.occurred_at, source: e.source, due_at: e.due_at ?? null })),
     lastVerified,
     watches,
@@ -3071,7 +3071,7 @@ export const handlers: Record<string, Handler> = {
     const weekAgo = new Date(today.getTime() - 7 * 24 * 3600 * 1000).toISOString();
     const [userRow, eventRows, projectRows, emailRows, dated] = await Promise.all([
       db().from("profiles").select("name,timezone").eq("id", agentId).eq("role", "agent").maybeSingle(),
-      db().from("events").select("*").eq("agent_id", agentId).in("status", ["processing", "extracting", "ready", "in_review", "failed", "escalated"]).order("due_at", { ascending: true }),
+      db().from("events").select("*").eq("agent_id", agentId).in("status", OPEN_CONVERSATION).order("due_at", { ascending: true }),
       db().from("projects").select("*").eq("agent_id", agentId).is("archived_at", null).order("client_name"),
       db().from("events").select("created_at").eq("agent_id", agentId).eq("source", "email").gte("created_at", weekAgo).order("created_at"),
       datedWork([agentId], replacedNotes),
@@ -4001,7 +4001,7 @@ export const handlers: Record<string, Handler> = {
   async updateTask(ctx, args): Promise<Task> {
     const p = me(ctx);
     const task = await loadTask(p, args.task_id);
-    if (["delivered", "cancelled", "dismissed"].includes(task.status)) throw new RpcError(alreadyClosed(p, task), 409);
+    if (CLOSED.includes(task.status)) throw new RpcError(alreadyClosed(p, task), 409);
     if (p.role === "agent" && !["suggested", "received"].includes(task.status)) throw new RpcError("Work on this has already started.", 409);
     const patch: Record<string, unknown> = {};
     if (typeof args.title === "string") patch.title = str(args.title, "Title", 140);
@@ -4064,7 +4064,7 @@ export const handlers: Record<string, Handler> = {
   async cancelTask(ctx, args) {
     const p = me(ctx);
     const task = await loadTask(p, args.task_id);
-    if (["delivered", "cancelled", "dismissed"].includes(task.status)) throw new RpcError(alreadyClosed(p, task), 409);
+    if (CLOSED.includes(task.status)) throw new RpcError(alreadyClosed(p, task), 409);
     const done = wrote(await db().from("tasks").update({ status: "cancelled", ...pauseTimerPatch(task) }).eq("id", task.id).eq("status", task.status).select("id")) as any[];
     if (done.length === 0) throw new RpcError(JUST_CHANGED, 409);
     await systemMessage(task.id, `${p.name.split(" ")[0]} cancelled this request.`);

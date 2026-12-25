@@ -6,7 +6,7 @@ import { backLine } from "@/lib/client/back";
 import { OPENED_LINE, forHerToRead, originLine } from "@/lib/client/origin";
 import { firstName, sendTo, sentTo } from "@/lib/client/who";
 import type { Correction } from "@/lib/client/amounts";
-import { OPEN_WORK } from "@/lib/tickets";
+import { CLOSED, OPEN_WORK } from "@/lib/tickets";
 import type { FileRow, Task, TaskDetail } from "@/lib/types";
 import { AddFile, FileItem, TextPreview, fileTitle, isShortText } from "../FileList";
 import { Amounts } from "../Amounts";
@@ -333,7 +333,7 @@ export function TaskCard({ taskId, row, corrected, vaName, tz, preview, onClose,
   const attachments = files.filter((f) => f.kind !== "deliverable");
   const canEdit = !preview && !!task && ["suggested", "received"].includes(task.status);
   const canCancel = !preview && !!task && OPEN_WORK.includes(task.status);
-  const canAttach = !preview && !!task && !["cancelled", "delivered", "dismissed"].includes(task.status);
+  const canAttach = !preview && !!task && !CLOSED.includes(task.status);
   const suggested = task?.status === "suggested";
   const delivered = task?.status === "delivered";
   // When the assistant is waiting for an answer, or the work is in, that comes first and the request itself moves down.

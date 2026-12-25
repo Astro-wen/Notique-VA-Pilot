@@ -4,7 +4,16 @@ import type { Task } from "./types";
 export const OPEN_WORK = ["received", "in_progress", "waiting"];
 
 /** A ticket that needs nothing more from anybody. */
-const FINISHED = ["delivered", "cancelled"];
+export const FINISHED = ["delivered", "cancelled"];
+
+/** The same with a suggestion that was dismissed: nothing can be done on these any more. */
+export const CLOSED = [...FINISHED, "dismissed"];
+
+/** A conversation that is being checked, from the moment it was added. */
+export const BEING_CHECKED = ["processing", "extracting", "ready", "in_review"];
+
+/** A conversation that is still in hand: also one that could not be read, or that went to Notique. */
+export const OPEN_CONVERSATION = [...BEING_CHECKED, "failed", "escalated"];
 
 /** How many finished tickets a list holds, the ones finished last. The others are always all there. */
 export const FINISHED_SHOWN = 200;

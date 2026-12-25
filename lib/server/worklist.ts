@@ -14,7 +14,7 @@ import { db } from "./supabase";
 import { practiceMailAllowed } from "./mail/practice/allowed";
 import { dayText as dayIn, missesDay, spanWords, tzAbbr, wantedText } from "@/lib/client/format";
 import { standsAt } from "@/lib/ticketOrder";
-import { OPEN_WORK } from "@/lib/tickets";
+import { CLOSED, FINISHED, OPEN_CONVERSATION, OPEN_WORK } from "@/lib/tickets";
 
 // The VA's daily worklist: one list across every user the VA serves, read from what is already stored.
 // The rules are the pure functions in the first half of this file. The handler at the end only fetches rows.
@@ -35,8 +35,6 @@ const ADMIN_GROUPS: WorkGroupKey[] = ["escalated", ...GROUPS.filter((key) => key
 
 const DAY_MS = 86400000;
 const TO_VERIFY = ["ready", "in_review"];
-/** A conversation in one of these states is still in hand, so its client is not quiet. */
-const UNFINISHED = ["processing", "extracting", "ready", "in_review", "failed", "escalated"];
 
 /* ------------------------------------------------------------------ */
 /* What the rules read                                                 */
@@ -498,7 +496,8 @@ export function quietDays(last: Date, now: Date, tz: string): number | null {
 export function clientsInHand(input: Pick<WorklistInput, "tickets" | "conversations" | "notes" | "watched">, now: Date, tzOf: (userId: string) => string): Set<string> {
   const busy = new Set<string>(input.watched);
   for (const t of input.tickets) if (OPEN_WORK.includes(t.status)) busy.add(t.project_id);
-  for (const e of input.conversations) if (e.project_id && UNFINISHED.includes(e.status)) busy.add(e.project_id);
+  // A client with a conversation still in hand is not quiet.
+  for (const e of input.conversations) if (e.project_id && OPEN_CONVERSATION.includes(e.status)) busy.add(e.project_id);
   for (const n of input.notes) {
     const day = dayOf(n.follow_up_date);
     if (day !== null && day >= localDay(now, tzOf(n.agent_id)) && !n.tickets.includes("delivered")) busy.add(n.project_id);
@@ -670,12 +669,12 @@ export async function datedWork(agentIds: string[], replacedNotes: Replaced): Pr
   if (res.error) logDetail("dated work", res.error);
   const read = (res.data ?? []) as { id: string; event_id: string; tag: string; follow_up_date: string | null; tasks: { id: string; status: string }[] | null }[];
   const replaced = await replacedNotes(read.map((f) => f.id)).catch((error) => (logDetail("dated work", error), new Set<string>()));
-  const ticketOf = (f: (typeof read)[number]) => f.tasks?.find((t) => !["delivered", "cancelled", "dismissed"].includes(t.status))?.id ?? "";
+  const ticketOf = (f: (typeof read)[number]) => f.tasks?.find((t) => !CLOSED.includes(t.status))?.id ?? "";
   const set = await daysSet(read.map(ticketOf).filter(Boolean), (error) => new Error(String((error as Error)?.message))).catch((error) => (logDetail("dated work", error), new Map<string, string | null>()));
   const found = new Map<string, DatedWork[]>();
   for (const f of read) {
     const day = set.has(ticketOf(f)) ? (set.get(ticketOf(f)) ?? null) : f.follow_up_date;
-    if (!day || replaced.has(f.id) || (f.tasks?.length && f.tasks.every((t) => ["delivered", "cancelled"].includes(t.status)))) continue;
+    if (!day || replaced.has(f.id) || (f.tasks?.length && f.tasks.every((t) => FINISHED.includes(t.status)))) continue;
     found.set(f.event_id, [...(found.get(f.event_id) ?? []), { day, what: f.tag === "Request" ? "request" : "promise" }]);
   }
   return found;
@@ -755,7 +754,7 @@ export function worklistHandlers(kit: ServerKit, changesOn: (tasks: ChangeTask[]
         db().from("projects").select("id,agent_id,client_name,created_at,archived_at").in("agent_id", ids).order("created_at", { ascending: false }).limit(ROWS),
         db().from("tasks").select("id,number,project_id,agent_id,title,description,status,eta,created_at,assigned_at,delivered_at,origin_fact_id,note:facts(section,tag,verdict,follow_up_date)").in("agent_id", ids).in("status", OPEN_WORK).order("created_at", { ascending: true }).limit(ROWS),
         db().from("tasks").select("project_id,created_at,assigned_at,delivered_at").in("agent_id", ids).or(`created_at.gte.${since},assigned_at.gte.${since},delivered_at.gte.${since}`).order("created_at", { ascending: false }).limit(ROWS),
-        db().from("events").select("id,project_id,agent_id,title,status,due_at,created_at").in("agent_id", ids).in("status", UNFINISHED).order("due_at", { ascending: true }).limit(ROWS),
+        db().from("events").select("id,project_id,agent_id,title,status,due_at,created_at").in("agent_id", ids).in("status", OPEN_CONVERSATION).order("due_at", { ascending: true }).limit(ROWS),
         db().from("events").select("project_id,occurred_at").in("agent_id", ids).gte("occurred_at", since).order("occurred_at", { ascending: false }).limit(ROWS),
         db().from("task_messages").select("created_at,tasks!inner(project_id,agent_id)").in("tasks.agent_id", ids).gte("created_at", since).order("created_at", { ascending: false }).limit(ROWS),
         db()
