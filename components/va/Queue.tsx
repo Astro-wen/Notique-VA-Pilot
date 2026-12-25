@@ -1,8 +1,8 @@
 "use client";
-import { useCallback, useEffect, useMemo, useRef, useState } from "react";
+import { useCallback, useEffect, useRef, useState } from "react";
 import { ArrowRightLeft, Check, Clock, Loader2, Plus, Trash2 } from "lucide-react";
 import { rpc } from "@/lib/client/api";
-import { SOURCE_LABEL, ago, agoWords, dateTime, fromLocalInput, remaining } from "@/lib/client/format";
+import { SOURCE_LABEL, ago, agoWords, dateTime, remaining } from "@/lib/client/format";
 import type { EventRow, QueueEvent, QueueResult, VerifyBy } from "@/lib/types";
 import { AddEventDialog } from "../AddEventDialog";
 import { Badge, Button, Card, Empty, ErrorNote, Fold, IconButton, PageHeader, SectionTitle, Spinner, cx, useLoad, useToast } from "../ui";
@@ -37,6 +37,8 @@ export interface HandledConversation {
   row: QueueEvent;
   /** What happened to it, for example "Submitted. 9 notes verified." */
   result: string;
+  /** Its place in the list to verify, counted from 1. */
+  place: number;
 }
 
 let handled: (HandledConversation & { at: number }) | null = null;
@@ -219,30 +221,7 @@ function NotReady({ group, rows, nav, reload, deletes, className }: { group: Gro
 // Conversation, received, due, notes, and the button. The two narrow widths drop what matters least.
 const ROW = "grid grid-cols-[minmax(0,1fr)_auto] items-center gap-x-4 gap-y-1 px-4 md:grid-cols-[minmax(0,1fr)_12.25rem_7.25rem_5.5rem] xl:grid-cols-[minmax(0,1fr)_5.5rem_12.25rem_7.25rem_5.5rem]";
 
-const time = (iso: string | null) => (iso ? Date.parse(iso) || 0 : Number.MAX_SAFE_INTEGER);
-
-/** When a conversation is due: by its own time, or from the morning of the day of the work inside it when that comes first. */
-const dueFrom = (e: QueueEvent, tz: string) => Math.min(time(e.due_at), e.early ? time(fromLocalInput(`${e.early.day}T00:00`, tz)?.toISOString() ?? null) : Number.MAX_SAFE_INTEGER);
-
-/** The check itself is due within two hours, or late. */
-const pressing = (e: QueueEvent, now: number) => !!e.due_at && time(e.due_at) - now < 2 * 3600 * 1000;
-
-/** The same order as on Today: due within two hours first, by that time, then the earliest. Conversations due at the same time keep one order, the one that came in first on top, so no row changes place between two refreshes. */
-function byDeadline(tz: string) {
-  const now = Date.now();
-  return (a: QueueEvent, b: QueueEvent) => {
-    const [one, two] = [pressing(a, now), pressing(b, now)];
-    if (one !== two) return one ? -1 : 1;
-    return (one ? time(a.due_at) - time(b.due_at) : dueFrom(a, tz) - dueFrom(b, tz)) || time(a.created_at) - time(b.created_at) || a.id.localeCompare(b.id);
-  };
-}
-
-function ToVerify({ rows: unsorted, nav, tz }: { rows: QueueEvent[]; nav: VaNav; tz: string }) {
-  // The order holds until the list is loaded again.
-  const [rows, order] = useMemo(() => {
-    const by = byDeadline(tz);
-    return [[...unsorted].sort(by), by] as const;
-  }, [unsorted, tz]);
+function ToVerify({ rows, nav, tz }: { rows: QueueEvent[]; nav: VaNav; tz: string }) {
   const { list, gone } = useLiveRows(rows, eventId);
   // The conversation the VA has just dealt with shows its result for a moment, then leaves.
   const [done, setDone] = useState<HandledConversation | null>(() => (handled && Date.now() - handled.at < HANDLED_MS && handled.row.agent_id === nav.agent.id && !rows.some((r) => r.id === handled?.row.id) ? handled : null));
@@ -296,9 +275,8 @@ function ToVerify({ rows: unsorted, nav, tz }: { rows: QueueEvent[]; nav: VaNav;
   if (done) {
     const e = done.row;
     // It stands where it stood.
-    const at = list.filter((l) => order(l.row, e) < 0).length;
     items.splice(
-      at,
+      done.place - 1,
       0,
       <Fold as="li" key={`done-${e.id}`} open={doneOpen} onGone={() => setDone(null)}>
         <div id={rowId(e.id)} className={cx(ROW, "scroll-mb-20 scroll-mt-20 py-3")}>
