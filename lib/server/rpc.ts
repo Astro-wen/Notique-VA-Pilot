@@ -25,6 +25,7 @@ import {
 import { UUID, type ServerKit } from "./kit";
 import { ZONES } from "@/lib/client/zones";
 import { passwordProblem } from "@/lib/password";
+import { CHECK_KEYS, checksFor } from "@/lib/checks";
 import { BEING_CHECKED, CLOSED, FINISHED_SHOWN, OPEN_CONVERSATION, OPEN_WORK, byFinished, joinTickets } from "@/lib/tickets";
 import { CHECK_FAILED, DRAFT_FAILED, FILE_MISSING, NOT_FINISHED, NOT_SET_UP, NO_SPEECH, NO_TEXT, UNAVAILABLE, conversationProblem, draftProblem, logDetail, watchProblem } from "./log";
 import { checkinItems, checkinRows, markAsked, questionOn, questionToUser, withoutGreeting } from "./checkin";
@@ -57,7 +58,6 @@ import type {
   ChangedSince,
   AdminUser,
   AgentSummary,
-  CheckKey,
   EventChecks,
   EventDetail,
   EventRow,
@@ -322,13 +322,6 @@ function alreadyClosed(p: Profile, task: Task): string {
 function accountNotCreated(error: unknown): RpcError {
   logDetail("account not created", error);
   return new RpcError("The account was not created. Check the email and try again.");
-}
-
-const CHECK_KEYS: CheckKey[] = ["consent", "pii", "fair_housing", "type_match"];
-
-/** The checks a conversation needs. Only a recording asks for everyone's consent. */
-export function checksFor(source: EventSource): CheckKey[] {
-  return CHECK_KEYS.filter((k) => k !== "consent" || source === "recording" || source === "voice_memo");
 }
 
 /** The stored checks with the ticks a screen sent. Whoever changes a tick is remembered, and nobody else is. */
@@ -4343,7 +4336,7 @@ export const handlers: Record<string, Handler> = {
     await assertAgentAccess(p, agentId);
     const channel = ["text", "email", "call"].includes(args.channel) ? args.channel : "text";
     const current = await buildCheckin(p, agentId);
-    const logged = await db().from("audit_log").insert({ actor_id: p.id, action: "checkin.sent", object_type: "agent", object_id: agentId, detail: { channel, count: current.items.length, note: optStr(args.note, 300), asked: askedIn(args, current.items) } });
+    const logged = await db().from("audit_log").insert({ actor_id: p.id, action: "checkin.sent", object_type: "agent", object_id: agentId, detail: { channel, count: current.items.length, asked: askedIn(args, current.items) } });
     if (logged.error) throw new RpcError(NOT_SAVED, 500);
     return buildCheckin(p, agentId);
   },

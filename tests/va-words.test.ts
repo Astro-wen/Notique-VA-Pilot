@@ -1,6 +1,6 @@
 import test from "node:test";
 import assert from "node:assert/strict";
-import { profileNote } from "@/components/dealNote";
+import { profileNote, underTitles } from "@/components/dealNote";
 import type { Fact } from "@/lib/types";
 import { afterSwitch, dayLine, daysNamed, etaOf, isCarried, missedDay, notesIn, openGaps, openListLabel, proofOf, quotesFor, relativeDay, settlesAfter, shownOf, submittedLine, summaryIsOlder, tabTitle, tickedRows, titleFrom, toDo, wantedText, workName } from "@/components/va/words";
 
@@ -314,4 +314,10 @@ test("A: the copied deal status says a day the way the client card does", () => 
   assert.match(profileNote("Greta Lind", [told], null, undefined, "Morgan"), /1\. The house is asking \$785,000\. Do I use 785\? Morgan answered: Use 785\.$/);
   const text = profileNote("Greta Lind", [note("for", "2027-01-07", "10 AM"), note("before", "2026-12-27"), note("by", "2026-12-30")], null);
   assert.deepEqual(text.match(/\(.*\)/g), ["(for Thu, Jan 7 at 10 AM)", "(due before Dec 27, 2026)", "(due Dec 30, 2026)"]);
+});
+
+test("notes stand under their property once, whatever its capitals, and under Other without one", () => {
+  const note = (id: string, subject: string | null) => ({ id, subject }) as Fact;
+  const blocks = underTitles([note("a", "12 Elm St"), note("b", null), note("c", "12 ELM ST "), note("d", " ")], (f) => f.subject);
+  assert.deepEqual(blocks.map((b) => [b.title, b.rows.map((f) => f.id)]), [["12 Elm St", ["a", "c"]], ["Other", ["b", "d"]]]);
 });

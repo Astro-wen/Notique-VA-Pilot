@@ -5,7 +5,7 @@ import { saysAgain } from "@/lib/client/figures";
 import { clock, dateOnly, dayUnder, inSentence, oldDay } from "@/lib/client/format";
 import { OPEN_SECTIONS, PROFILE_GROUPS, type Fact } from "@/lib/types";
 import { criterion } from "./criterion";
-import { ordered } from "./dealNote";
+import { ordered, underTitles } from "./dealNote";
 import { AnswerRow, useAnswered } from "./InPlace";
 import { Badge, Button, Fold, cx } from "./ui";
 import { AnsweredNote } from "./va/AnsweredNote";
@@ -232,15 +232,7 @@ export function DealFacts({
         const unchecked = rows.filter((f) => f.unverified && !f.confirmed_by_user).length;
         const isOpen = chosen[g.key] ?? !collapsible;
         // Properties read best one home at a time.
-        const blocks: { title: string | null; rows: Fact[] }[] = [];
-        if (g.key === "properties") {
-          for (const f of rows) {
-            const title = f.subject?.trim() || "Other";
-            const block = blocks.find((b) => b.title?.toLowerCase() === title.toLowerCase());
-            if (block) block.rows.push(f);
-            else blocks.push({ title, rows: [f] });
-          }
-        } else blocks.push({ title: null, rows });
+        const blocks = g.key === "properties" ? underTitles(rows, (f) => f.subject) : [{ title: null, rows }];
         // The user reads it once, on the note itself.
         const mark = unchecked && !asUser ? <span className="text-xs text-warn">{unchecked === rows.length ? "Unverified" : `${unchecked} unverified`}</span> : null;
         // The VA reads the name of the conversation once when every note here comes from the same one.

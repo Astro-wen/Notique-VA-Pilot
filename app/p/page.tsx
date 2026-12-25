@@ -6,7 +6,7 @@ import { rpc } from "@/lib/client/api";
 import { dayUnder, plainDate, projectLine } from "@/lib/client/format";
 import { PROFILE_GROUPS, type Fact, type ShareView } from "@/lib/types";
 import { tagLabel } from "@/components/DealFacts";
-import { ordered } from "@/components/dealNote";
+import { ordered, underTitles } from "@/components/dealNote";
 import { Badge, Button, Empty, Logo, Spinner, useLoad } from "@/components/ui";
 
 /** A date written out, the way a letter would, on the calendar of the person who shared the page. */
@@ -114,15 +114,7 @@ function Shared() {
                 if (rows.length === 0) return null;
                 // Properties read best one home at a time, and criteria by how firm they are.
                 const by = g.key === "properties" ? (f: Fact) => f.subject?.trim() ?? "" : g.key === "needs" ? (f: Fact) => f.tag ?? "" : null;
-                const blocks: { title: string | null; rows: Fact[] }[] = [];
-                if (by && rows.some((f) => by(f))) {
-                  for (const f of rows) {
-                    const title = by(f) || "Other";
-                    const block = blocks.find((b) => b.title?.toLowerCase() === title.toLowerCase());
-                    if (block) block.rows.push(f);
-                    else blocks.push({ title, rows: [f] });
-                  }
-                } else blocks.push({ title: null, rows });
+                const blocks = by && rows.some(by) ? underTitles(rows, by) : [{ title: null, rows }];
                 return (
                   <section key={g.key} className="mt-6 border-t border-line pt-5">
                     <h2 className="text-[15px] font-semibold">{g.label}</h2>

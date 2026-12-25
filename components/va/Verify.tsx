@@ -3,6 +3,7 @@ import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { useSearchParams } from "next/navigation";
 import { ArrowLeft, Check, CircleHelp, Flag, Loader2, MessageSquare, Pencil, Plus, Quote, RotateCcw, Search, Timer, Trash2, X } from "lucide-react";
 import { rpc } from "@/lib/client/api";
+import { checksFor, isRecorded } from "@/lib/checks";
 import { attends } from "@/lib/server/daykind";
 import { SOURCE_LABEL, clock, dateTime, dayName, followUpText, inSentence, noteDay, remaining, toLocalInput } from "@/lib/client/format";
 import { SECTIONS, SECTION_TAGS, TASK_SECTIONS, TASK_CATEGORIES, type CheckKey, type EventChecks, type EventDetail, type EventSource, type Evidence, type Fact, type Section, type SuggestedTask, type Verdict } from "@/lib/types";
@@ -20,9 +21,6 @@ const CHECKS: { key: CheckKey; label: string }[] = [
   { key: "fair_housing", label: "Everything here was said" },
   { key: "type_match", label: "This is the right client" },
 ];
-
-/** Only a recording needs everyone's consent. */
-const isRecorded = (source: EventSource) => source === "recording" || source === "voice_memo";
 
 /** A typed note has no speakers. What it reads as one is a word before a colon, or this stand in. */
 const isTyped = (source: EventSource) => source === "note" || source === "crm";
@@ -466,7 +464,7 @@ export function Verify({ nav, eventId }: { nav: VaNav; eventId: string }) {
   const clear = useMemo(() => facts.filter((f) => isConfident(f, context)).map((f) => f.id), [facts, context]);
   const confident = clear.length;
   const checks = event?.checks ?? {};
-  const shownChecks = CHECKS.filter((c) => c.key !== "consent" || (event && isRecorded(event.source)));
+  const shownChecks = CHECKS.filter((c) => checksFor(event?.source).includes(c.key));
   const checksLeft = shownChecks.filter((c) => !checks[c.key]).length;
   const checksDone = checksLeft === 0;
   const first = firstName(nav.agent.name);

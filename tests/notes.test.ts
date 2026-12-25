@@ -69,7 +69,8 @@ globalThis.fetch = async (input, init) => {
   return Response.json({ Key: "x", Id: "x" });
 };
 
-const { dueFollowUps, handlers, checksFor, tickChecks } = await import("@/lib/server/rpc");
+const { dueFollowUps, handlers, tickChecks } = await import("@/lib/server/rpc");
+const { checksFor } = await import("@/lib/checks");
 
 const person = (role: Profile["role"], name: string) => ({ id: randomUUID(), role, name, email: "x@example.invalid", timezone: "America/Los_Angeles" }) as unknown as Profile;
 const USER = person("agent", "Jarvis Reed");

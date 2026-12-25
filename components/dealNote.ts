@@ -12,6 +12,18 @@ export function ordered(rows: Fact[], sections: Section[]): Fact[] {
   return [...rows].sort((a, b) => rank(a) - rank(b));
 }
 
+/** Rows under the title that `by` gives them, each title where it first comes up, and "Other" for a row without one. */
+export function underTitles(rows: Fact[], by: (f: Fact) => string | null | undefined): { title: string | null; rows: Fact[] }[] {
+  const blocks: { title: string; rows: Fact[] }[] = [];
+  for (const f of rows) {
+    const title = by(f)?.trim() || "Other";
+    const block = blocks.find((b) => b.title.toLowerCase() === title.toLowerCase());
+    if (block) block.rows.push(f);
+    else blocks.push({ title, rows: [f] });
+  }
+  return blocks;
+}
+
 /** What the User was asked about a note and what she said, for a note she answered in her own words. */
 const answerText = (f: Fact, userFirst: string) => (f.answer ? `${/[.?!]$/.test(f.statement.trim()) ? "" : "."}${f.answer.question ? ` ${f.answer.question.trim()}` : ""} ${userFirst} answered: ${f.answer.text}` : "");
 
