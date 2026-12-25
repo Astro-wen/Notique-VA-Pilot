@@ -768,6 +768,7 @@ def main():
         page.click("[data-modal] button:text-is('Done')")
         check("No script errors on the page", not errors, "; ".join(errors)[:300])
         notices(browser, session)
+        clients(browser, session)
         browser.close()
     failed = [r for r in RESULTS if not r[1]]
     print(f"\n{len(RESULTS) - len(failed)} of {len(RESULTS)} passed")
@@ -1037,6 +1038,143 @@ def notices(browser, session):
         check(f"{size['width']} wide, I texted Jarvis writes it on the ticket", last_call("markTold") == {"task_id": request} and page.locator(f"button:text-is('{COPY}')").count() == 0)
         ctx.close()
     check("No script errors in the notices", not errors, "; ".join(errors)[:300])
+    ME.clear()
+    ME.update(before)
+
+
+def clients(browser, session):
+    """Many clients on home: the past ones, the search, the days that come up, what was finished, and a name that is there already."""
+    before = copy.deepcopy(ME)
+    ME.update(new_assistant="Nell")
+    errors = []
+    S.update(fresh_state())
+    names = ["Walt Jensen", "Nora Beck", "Lena Duarte", "Irene Sato", "Hugo Marchetti", "Emil Fontaine", "Dora Lindqvist", "Ben Okafor", "Adele Novak", "Kim Aoki", "Olga Ruiz"]
+    rows = [dict(PROJECT, id=f"c{i}", client_name=n, event_count=1, pending_events=0, open_tasks=0, waiting=[], with_assistant=[], failed_events=0, to_confirm=0, last_activity=NOW, coming=[], finished=[]) for i, n in enumerate(names)]
+    rows.append(dict(rows[0], id="old", client_name="Jonas Pike", archived_at=NOW))
+    days = ["2026-12-14", "2026-12-15", "2026-12-17", "2026-12-18", "2026-12-19", "2026-12-21"]
+    rows[0]["coming"] = [{"id": "f0000004-0000-4000-8000-000000000004" if i == 1 else f"n{i}", "day": d, "text": f"Something on day {i}.", "unverified": i == 2} for i, d in enumerate(days)]
+    rows[1]["finished"] = [{"id": "d1", "title": "Pull the tax record", "delivered_at": "2026-12-10T18:00:00Z", "by": "Toby"}]
+    card = {"empty": False, "archived_at": None, "client_name": "Walt Jensen"}
+
+    def answer(route):
+        body = json.loads(route.request.post_data or "{}")
+        fn, args = body.get("fn"), body.get("args") or {}
+        data = handle(fn, args)
+        if fn == "listProjects":
+            data = rows
+        if fn == "seenAssistant":
+            ME.pop("new_assistant", None)
+        if fn == "createProject":
+            return route.fulfill(status=409, content_type="application/json", body=json.dumps({"error": "You already have a client named Walt Jensen.", "client": {"id": "c0", "client_name": "Walt Jensen"}}))
+        if fn == "updateProject" and "archive" in args:
+            card["archived_at"] = NOW if args["archive"] else None
+        if fn == "getProject":
+            data = dict(data, project=dict(PROJECT, id=args["project_id"], client_name=card["client_name"], archived_at=card["archived_at"]), contacts=[], empty=card["empty"], historyFacts=[dict(fact(8, "budget", "Budget", None, "Dana will not go above $800,000."), id="earlier", evidence=[{"idx": 1, "quote": "The roof scares me.", "line_id": "l1", "speaker": "Dana", "start_ms": None}])])
+        route.fulfill(status=200, content_type="application/json", body=json.dumps({"data": data}))
+
+    ctx = browser.new_context(viewport={"width": 390, "height": 844}, is_mobile=True, has_touch=True, timezone_id="America/Los_Angeles")
+    ctx.add_init_script(f"localStorage.setItem('sb-crrrdtqdkocgwrxvxqcd-auth-token', {json.dumps(json.dumps(session))});")
+    page = ctx.new_page()
+    page.clock.set_fixed_time(NOW)
+    page.on("pageerror", lambda e: errors.append(str(e)))
+    page.route("**/api/rpc", answer)
+    page.route("**://*.supabase.co/**", lambda r: r.abort())
+    main = lambda: " ".join(page.inner_text("main").split())
+    listed = lambda: page.locator("[data-tour='project-list'] li")
+
+    page.goto(f"{BASE}/agent")
+    page.wait_for_selector("[data-tour='project-list']")
+    check("Another assistant is said at the top of home", main().startswith("Nell is your assistant now. Your clients, notes and files are all here. Got it"), main()[:200])
+    page.locator("main button:text-is('Got it')").first.click()
+    page.wait_for_selector("text=Nell is your assistant now.", state="detached")
+    check("Got it is kept with the account", last_call("seenAssistant") is not None)
+    page.reload()
+    page.wait_for_selector("[data-tour='project-list']")
+    check("Read once, it does not come back", page.locator("text=is your assistant now").count() == 0)
+    while page.locator("button:text-is('Got it'), button:text-is('Skip')").count():
+        page.locator("button:text-is('Got it'), button:text-is('Skip')").first.click()
+        page.wait_for_timeout(300)
+
+    soon = page.locator("section", has=page.locator("h2:text-is('Coming up')"))
+    said = " ".join(soon.inner_text().split())
+    check("Coming up has five days, the first ones by name", all(w in said for w in ("Today Walt Jensen Something on day 0.", "Tomorrow Walt Jensen", "Thu, Dec 17 Walt Jensen Something on day 2. Unverified", "Show all 6")) and "day 5" not in said, said)
+    soon.locator("button:text-is('Show all 6')").click()
+    check("Show all has the rest", "Mon, Dec 21" in soon.inner_text())
+    done = page.locator("button:has-text('Finished in the last 14 days')")
+    check("What was finished is one closed row with its count", done.inner_text().split() == "Finished in the last 14 days 1".split() and page.locator("text=Pull the tax record").count() == 0)
+    done.click()
+    check("Opened it has the title, the client, who and when", page.locator("li", has_text="Pull the tax record").inner_text().split("\n") == ["Pull the tax record", "Nora Beck", "Toby, Thu, Dec 10"], page.locator("li", has_text="Pull the tax record").inner_text())
+
+    check("Ten clients stand, and the past one is folded", listed().count() == 10 and "Show all 11" in main() and "Jonas Pike" not in main(), str(listed().count()))
+    page.click("button:has-text('Past clients')")
+    page.wait_for_selector("text=Jonas Pike")
+    page.fill("[aria-label='Find a client']", "ruIZ")
+    check("Find looks through all of them", listed().count() == 1 and "Olga Ruiz" in listed().first.inner_text())
+    page.fill("[aria-label='Find a client']", "pike")
+    check("Also through the past ones, and says so", "Past client" in listed().first.inner_text())
+    page.fill("[aria-label='Find a client']", "Ward")
+    check("Nobody by that name is said in one sentence", 'No client named "Ward".' in main())
+    page.fill("[aria-label='Find a client']", "")
+
+    page.click("[data-tour='add-conversation']")
+    page.click("[data-modal] button:has-text('Note')")
+    options = page.locator("[data-modal] select option").all_inner_texts()
+    people = options[1:-2]
+    check("The choice of a client goes from A to Z, without the past one", people == sorted(names), str(options))
+    page.locator("[data-modal] select").select_option("new")
+    page.locator("[data-modal] input").first.fill("walt jensen")
+    page.fill("[data-modal] textarea", "Walt called about the inspection on Tuesday.")
+    page.click("[data-modal] button:has-text('Send to VA1')")
+    page.wait_for_selector("text=You already have a client named Walt Jensen.")
+    page.click("button:text-is('Use Walt Jensen')")
+    check("Use picks that client and keeps what was typed", page.locator("[data-modal] select").input_value() == "c0" and page.input_value("[data-modal] textarea") == "Walt called about the inspection on Tuesday.")
+    page.click("[data-modal] button:has-text('Send to VA1')")
+    page.wait_for_function("() => true")
+    page.wait_for_timeout(500)
+    check("The note goes to that client", (last_call("createEvent") or {}).get("project_id") == "c0")
+    page.goto(f"{BASE}/agent")
+    page.click("button:text-is('New client')")
+    page.fill("[data-modal] input", "Walt Jensen")
+    page.click("[data-modal] button:text-is('Add client')")
+    page.click("button:text-is('Open Walt Jensen')")
+    page.wait_for_selector("h1:text-is('Walt Jensen')")
+    check("Open goes to the client with that name", "project=c0" in page.url, page.url)
+
+    page.goto(f"{BASE}/agent?project=c0&show=f0000004-0000-4000-8000-000000000004")
+    row = page.locator("#note-f0000004-0000-4000-8000-000000000004")
+    row.wait_for()
+    check("A day on home opens the client at its note", row.is_visible() and row.evaluate("(e) => { const r = e.getBoundingClientRect(); return r.top > 0 && r.bottom < innerHeight; }"))
+    page.fill("[aria-label='Find in the notes']", "MOTHER sister")
+    check("Find in the notes needs every word, in any case", page.locator("h3:text-is('People and roles')").count() == 1 and page.locator("text=moving in with Dana's sister").is_visible() and not row.is_visible())
+    page.fill("[aria-label='Find in the notes']", "roof")
+    check("It finds an earlier note by its quote, and opens it", page.locator("text=Earlier note").is_visible() and page.locator("text=The roof scares me.").is_visible())
+    page.fill("[aria-label='Find in the notes']", "lake")
+    check("Nothing found is one sentence", 'Nothing in the notes about "lake".' in main())
+    page.fill("[aria-label='Find in the notes']", "")
+    check("Emptied, the sections stand as they were", row.is_visible())
+
+    page.click("[aria-label='Edit client']")
+    page.wait_for_selector("[data-modal]")
+    check("The pencil opens Edit client with the cursor in the name", page.evaluate("document.activeElement.value") == "Walt Jensen" and page.locator("[aria-label='Edit client']").count() == 1)
+    page.click("button:text-is('Move to past clients')")
+    page.wait_for_selector("button:text-is('Move back to your clients')")
+    check("Moved to past clients, the page says so", last_call("updateProject") == {"project_id": "c0", "archive": True} and page.locator("p:text-is('Past client')").count() == 1)
+    page.wait_for_selector("[data-modal]", state="detached")
+    page.click("button:text-is('Move back to your clients')")
+    page.wait_for_selector("button:text-is('Move back to your clients')", state="detached")
+    check("Moved back, it does not", last_call("updateProject") == {"project_id": "c0", "archive": False})
+    card["empty"] = True
+    page.reload()
+    page.click("[aria-label='Edit client']")
+    page.click("button:text-is('Delete client')")
+    page.wait_for_selector("h2:text-is('Delete Walt Jensen?')")
+    check("An empty client can be deleted, and is asked about first", "This cannot be undone." in page.inner_text("[data-modal]") and last_call("deleteProject") is None)
+    page.click("[data-modal] button:text-is('Delete')")
+    page.wait_for_selector("[data-tour='project-list']")
+    check("Deleted, she is back on her list", last_call("deleteProject") == {"project_id": "c0"} and page.url == f"{BASE}/agent", page.url)
+    check("Nothing on home reaches past the side", page.evaluate("document.documentElement.scrollWidth <= innerWidth"))
+    check("No script errors with many clients", not errors, "; ".join(errors)[:300])
+    ctx.close()
     ME.clear()
     ME.update(before)
 

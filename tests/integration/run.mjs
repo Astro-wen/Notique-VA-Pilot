@@ -1267,6 +1267,56 @@ async function main() {
       const gone = await admin.from("projects").delete().eq("id", card);
       if (gone.error) throw new Error(gone.error.message);
     });
+
+    const wrote = async (query) => {
+      const res = await query;
+      if (res.error) throw new Error(res.error.message);
+      return res.data;
+    };
+    await step(34, "A client is made once by its name, moved to past clients and back, and deleted only while nothing hangs on it", async (check) => {
+      const made = await call(user, "createProject", { client_name: "Petra Lindholm" });
+      const [again, theirs] = [await rpc(user, "createProject", { client_name: " petra  LINDHOLM " }), await rpc(va, "createProject", { agent_id: user.id, client_name: "Petra Lindholm" })];
+      // The same person within 30 seconds gets the first one back only for the very same name.
+      check("the name is there already, for the User and for the VA", () => assert.deepEqual([refusal(again), refusal(theirs)], ["409 You already have a client named Petra Lindholm.", `409 ${user.name.split(" ")[0]} already has a client named Petra Lindholm.`]));
+      const hers = async () => (await call(user, "listProjects", {})).find((p) => p.id === made.id);
+      const stranger = [await rpc(other, "updateProject", { project_id: made.id, archive: true }), await rpc(other, "deleteProject", { project_id: made.id })];
+      check("another User can neither move nor delete it", () => assert.deepEqual(stranger.map((r) => r.status), [403, 403]));
+      const watch = await call(va, "createWatch", { project_id: made.id, condition: "A new listing on Fern St" });
+      await call(va, "createShareLink", { project_id: made.id });
+      const full = await rpc(user, "deleteProject", { project_id: made.id });
+      check("with a watch on it, it is not deleted", () => assert.equal(full.status, 409));
+      await call(user, "updateProject", { project_id: made.id, archive: true });
+      const past = await call(va, "getProject", { project_id: made.id });
+      check("in past clients its watch is paused and its link is off", () => assert.deepEqual([!!past.project.archived_at, past.watches.map((w) => w.status), past.shareLink], [true, ["paused"], null]));
+      const queue = await call(va, "vaQueue", { agent_id: user.id });
+      check("nobody is offered it", () => assert.ok(!queue.projects.some((p) => p.id === made.id)));
+      const listed = await hers();
+      check("her list still has it, as a past one", () => assert.ok(listed?.archived_at));
+      const task = await call(user, "createTask", { project_id: made.id, title: "Find the old survey" });
+      const back = await hers();
+      check("a request brings it back", () => assert.equal(back.archived_at, null));
+      await wrote(admin.from("tasks").delete().eq("id", task.id));
+      await call(va, "updateWatch", { watch_id: watch.id, status: "closed" });
+      const empty = await call(user, "getProject", { project_id: made.id });
+      await call(user, "deleteProject", { project_id: made.id });
+      const gone = await hers();
+      check("empty again, it can be deleted", () => assert.deepEqual([empty.empty, gone], [true, undefined]));
+    });
+
+    await step(35, "Her home has the days of the next week and what was finished", async (check) => {
+      const client = await call(user, "createProject", { client_name: "Tilda Brandt" });
+      const day = (n) => new Intl.DateTimeFormat("en-CA", { timeZone: user.timezone ?? "America/Los_Angeles" }).format(Date.now() + n * 86400000);
+      const event = await wrote(admin.from("events").insert({ project_id: client.id, agent_id: user.id, title: "Call with Tilda", event_type: "note", source: "note", status: "in_review", occurred_at: new Date().toISOString(), due_at: new Date().toISOString() }).select("id").single());
+      const note = (statement, follow_up_date) => ({ event_id: event.id, project_id: client.id, section: "next_steps", tag: "Client", statement, follow_up_date, verdict: "pending", evidence: [] });
+      await wrote(admin.from("facts").insert([note("Tilda will sign the listing.", day(2)), note("Tilda will move out.", day(30))]));
+      const of = async () => (await call(user, "listProjects", {})).find((p) => p.id === client.id);
+      const row = await of();
+      check("the note within the week stands there, unverified", () => assert.deepEqual(row.coming.map((c) => [c.day, c.text, c.unverified]), [[day(2), "Tilda will sign the listing.", true]]));
+      await call(user, "updateProject", { project_id: client.id, archive: true });
+      const past = await of();
+      check("not once the client is a past one", () => assert.deepEqual(past.coming, []));
+      await wrote(admin.from("projects").delete().eq("id", client.id));
+    });
   } finally {
     if (app) await app.stop();
     fs.rmSync(pushDir, { recursive: true, force: true });
