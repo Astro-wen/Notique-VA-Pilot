@@ -110,7 +110,7 @@ def handle(fn, a):
                      with_assistant=[{"id": t["id"], "title": t["title"], "title_parts": t.get("title_parts"), "eta": t["eta"], "status": t["status"], "promised": promised(t), "day_kind": t.get("day_kind"), "day_time": t.get("day_time"), "is_request": bool(t.get("is_request")), "seen_by": t.get("seen_by"), "description": t["description"].split("\n")[0], "maybe_dropped": t.get("maybe_dropped")} for t in ts if t["status"] == "received"],
                      failed_events=0, to_confirm=sum(f["section"] != "questions" for f in S["confirm"]), last_activity=NOW)]
     if fn == "getProject":
-        return {"project": PROJECT, "agent": {"id": UID, "name": "Jarvis Lin", "timezone": "America/Los_Angeles"}, "va": {"id": "va1", "name": "VA1"},
+        return {"project": dict(PROJECT, **S.get("own", {})), "agent": {"id": UID, "name": "Jarvis Lin", "timezone": "America/Los_Angeles"}, "va": {"id": "va1", "name": "VA1"},
                 "events": [e for e in (event(EV2, "Texts: add Irvine to the list", "ready"), dict(event(EV1, "Office meeting", "submitted"), verified_by="Aaron Wen"), *S.get("earlier", [])) if e["id"] != S.get("moved")], "processingEvents": 0,
                 "facts": [f for f in S["facts"] if not f["resolved_at"]], "historyFacts": [], "needsInput": S["confirm"], "userDeclined": [], "tasks": [dict(t, promised=promised(t)) for t in visible_tasks()], "files": [],
                 "shareLink": None, "pendingEvents": 1, "pendingDue": "2026-12-15T17:00:00+00:00", "pendingList": [], "lastVerified": {"at": NOW, "by": "Aaron Wen"}, "watches": [], "failedUploads": []}
@@ -749,6 +749,12 @@ def main():
         seen = page.locator("[data-tour='home-with'] li", has_text="Flyer for the open house")
         seen.wait_for()
         check("A request the assistant opened says so", "VA1 has seen it" in seen.inner_text(), seen.inner_text())
+        S["own"] = {"client_name": "Other requests", "is_own": True}
+        page.goto(f"{BASE}/agent?project={PID}")
+        page.wait_for_selector("h1:has-text('Other requests')")
+        check("The page of requests about no client has its requests and files, and nothing of a client", page.get_by_role("tab").all_inner_texts() == ["Requests", "Files"] and page.locator("text=Flyer for the open house").count() == 1 and page.locator("text=Latest conversation").count() == 0, text())
+        del S["own"]
+        page.goto(f"{BASE}/agent")
         page.click("[data-tour='add-conversation']")
         page.click("[data-modal] button:has-text('Note')")
         options = page.locator("[data-modal] select option").all_inner_texts()

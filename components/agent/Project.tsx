@@ -527,7 +527,7 @@ export function AgentProject({ projectId, preview, onBack, openRequest, show, on
         </Fold>
       ) : null}
 
-      {tab === "status" ? (
+      {at === "status" ? (
         <div className="mt-4 space-y-4">
           <ConfirmItems items={toConfirm} vaName={vaName} tz={tz} fixes={answers} lead={!waiting.length && !toReview.length} preview={preview} onChanged={() => reload(true)} />
           {/* Without any notes yet, the empty page below says the same. */}
@@ -588,7 +588,7 @@ export function AgentProject({ projectId, preview, onBack, openRequest, show, on
         </div>
       ) : null}
 
-      {tab === "timeline" ? (
+      {at === "timeline" ? (
         <div className="mt-4 space-y-2">
           {unread ? <div className="pb-2">{unread}</div> : null}
           {data.pendingList?.map((e) => (
