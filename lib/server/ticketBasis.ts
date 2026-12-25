@@ -7,7 +7,7 @@ import type { LogRow } from "./needed";
 import { dayForm, withoutCorrection } from "./work";
 import { datesInText } from "./worklist";
 
-/** The first draft was written, and from what. */
+/** The first draft was written, or a VA wrote on it after the request had changed, and from what. */
 export const DRAFTED = "task.draft";
 
 /** A request as the draft reads it. note is the sentence of the promise behind it. */

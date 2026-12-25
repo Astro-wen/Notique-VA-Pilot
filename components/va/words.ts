@@ -241,6 +241,9 @@ const share = (a: string, b: string) => {
 };
 const bare = (note: string) => note.replace(/^\[(?:ADD|NEEDS?):?/i, "").replace(/\]$/, "");
 
+const ASKS_TO_CHECK = /\b(?:(?:re|double[- ]?)?check(?:ed)?|confirm(?:ed)?|verify|verified|make sure|unverified|no note says|only a promise)\b/i;
+const ASKS_TO_CHECK_ALL = new RegExp(ASKS_TO_CHECK.source, "gi");
+
 /** The bracketed notes a draft was written with. `all` is false when some may have been filled in before they were seen. */
 export interface FirstNotes {
   notes: string[];
@@ -249,15 +252,18 @@ export interface FirstNotes {
 
 /**
  * The lines under "Check before you deliver" that still stand for this text. A line goes once every bracketed note it
- * speaks of is gone from the text. A line that had no note of its own goes with the last one, unless it asks to confirm something.
+ * speaks of is gone from the text. A line that had no note of its own goes with the last one. One that asks to confirm or
+ * check something stays, unless what it asks about was itself filled in.
  */
 export function openGaps(gaps: string[], text: string, first: FirstNotes): string[] {
   const now = notesIn(text);
   return gaps.filter((gap) => {
     const own = first.notes.filter((n) => share(gap, bare(n)));
+    // Filling in a note settles what a line asks to confirm only where the line speaks of nothing else.
+    if (ASKS_TO_CHECK.test(gap) && !own.some((n) => now.includes(n))) return !own.length || stems(gap.replace(ASKS_TO_CHECK_ALL, " ")).some((w) => !own.some((n) => stems(bare(n)).includes(w)));
     if (own.length) return own.some((n) => now.includes(n));
     if (first.all && !first.notes.length) return true;
-    return now.length > 0 || /\b(?:confirm|verify|unverified|no note says|only a promise)/i.test(gap);
+    return now.length > 0;
   });
 }
 

@@ -3478,6 +3478,7 @@ test("c20: a request about no client is finished once a VA wrote on it, without 
   const hers = async () => ((await user("listProjects", {})) as unknown as Row[]).find((p) => p.id === own) as Row;
   assert.deepEqual((await hers()).waiting.map((w: Row) => [w.kind, w.id]), [["ready", task.id]]);
   // Her screen says so when she reads it.
+  await user("getTask", { task_id: task.id });
   row.delivered_at = new Date().toISOString();
   await user("setTaskFeedback", { task_id: task.id, feedback: "used_as_is" });
   assert.deepEqual((await hers()).finished.map((f: Row) => [f.id, f.by]), [[task.id, "Patrick"]]);
@@ -3492,4 +3493,38 @@ test("c20: a request about no client is finished once a VA wrote on it, without 
   const other = await user("createTask", { project_id: PROJECT, title: "Homes" });
   await va("sendTaskMessage", { task_id: other.id, body: "Here they are." });
   await assert.rejects(va("deliverTask", { task_id: other.id }), /Add a file or a link/);
+});
+
+test("c44: the warning that the request changed goes once a VA has written on the draft with the change on the screen", async () => {
+  const { id } = await user("createTask", { project_id: PROJECT, title: "Order the yard sign", description: "For Friday.", needed_by: "2027-01-08" });
+  answer = { draft: "A sign for Friday.", gaps: [] };
+  await redraft(id);
+  assert.equal(await draftOf(id), false);
+  await user("updateTask", { task_id: id, needed_by: "2027-01-11" });
+  assert.equal(await draftOf(id), true);
+  // A page that did not know of the change yet: these words may be about the old day.
+  await va("saveDraftText", { task_id: id, body: "A sign for Friday, two feet wide." });
+  assert.equal(await draftOf(id), true);
+  await va("saveDraftText", { task_id: id, body: "A sign for Monday, two feet wide.", seen_change: true });
+  assert.equal(await draftOf(id), false);
+  const kept = () => tables.audit_log.filter((a) => a.action === "task.draft" && a.object_id === id).length;
+  const before = kept();
+  await va("saveDraftText", { task_id: id, body: "A sign for Monday, three feet wide.", seen_change: true });
+  assert.equal(kept(), before);
+  // The next change is a change again.
+  await user("updateTask", { task_id: id, needed_by: "2027-01-12" });
+  assert.equal(await draftOf(id), true);
+});
+
+test("c44: words of the VA that still say what the User corrected keep the warning", async () => {
+  await add(user, "Texts", "text_upload", [OFFERED, TERMS]);
+  const [ticket] = tables.tasks;
+  answer = { draft: "An offer of $485,000.", gaps: [] };
+  await redraft(ticket.id);
+  const price = tables.facts.find((f) => f.section === "budget") as Row;
+  await user("correctFact", { fact_id: price.id, statement: "Connie is comfortable offering $480,000 for the Harbor Street house." });
+  await va("saveDraftText", { task_id: ticket.id, body: "They offer $485,000 in cash.", seen_change: true });
+  assert.equal(await draftOf(ticket.id), true);
+  await va("saveDraftText", { task_id: ticket.id, body: "They offer $480,000 in cash.", seen_change: true });
+  assert.equal(await draftOf(ticket.id), false);
 });

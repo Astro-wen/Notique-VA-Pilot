@@ -2393,6 +2393,13 @@ async function basisOf(task: Task): Promise<Basis> {
   return { title: task.title, description: task.description, day: (await ticketDays([task])).get(task.id)?.day ?? null, note: note?.statement ?? null };
 }
 
+/** Whether the request says something else now than when the draft was written, or than when a VA last wrote on it with the change on the screen. */
+async function changedSinceDraft(task: Task, now: Basis, changes: ChangedSince[], body: string): Promise<boolean> {
+  const written = (await logOf([DRAFTED], [task.id])).at(-1);
+  const read = written && (written.detail?.read_at ?? written.at);
+  return !!read && (requestChanged(written.detail, now) || changes.some((c) => Date.parse(c.at) > Date.parse(read) && !written.detail?.changes?.includes(c.statement)) || (await movedDays(task, read, `${task.title}\n${withoutCorrection(task.description)}\n${body}`)).length > 0);
+}
+
 /** The notes of a client with the days they name. One that counts and that no newer one replaced stands. */
 async function datedNotes(projectId: string): Promise<DatedNote[]> {
   type Row = Omit<DatedNote, "stands"> & { verdict: string; resolved_at: string | null };
@@ -4550,9 +4557,7 @@ export const handlers: Record<string, Handler> = {
     const { note, said } = promise;
     if (draft?.body && OPEN_WORK.includes(task.status)) {
       // What the draft rests on: the request, what changed for the client, and the days it names.
-      const written = (await logOf([DRAFTED], [task.id])).at(-1);
-      const read = written && (written.detail?.read_at ?? written.at);
-      const request_changed = !!read && (requestChanged(written.detail, { title: task.title, description: task.description, day: shown.promised ?? null, note: note?.statement ?? null }) || changed_since.some((c) => Date.parse(c.at) > Date.parse(read) && !written.detail?.changes?.includes(c.statement)) || (await movedDays(task, read, `${task.title}\n${withoutCorrection(task.description)}\n${draft.body}`)).length > 0);
+      const request_changed = await changedSinceDraft(task, { title: task.title, description: task.description, day: shown.promised ?? null, note: note?.statement ?? null }, changed_since, draft.body);
       const { timezone } = q(await db().from("profiles").select("timezone").eq("id", task.agent_id).single()) as { timezone: string };
       const corrected_away = await awayOn(task, promise, shown.promised ?? null, changed_since, userDay(new Date(), timezone));
       draft = { ...draft, corrected_away, request_changed: request_changed || stillThere(draft.body, corrected_away).length > 0 };
@@ -4957,13 +4962,19 @@ export const handlers: Record<string, Handler> = {
   },
 
   /** Writes the first draft again, optionally with a short instruction from the VA. */
-  /** Keeps the VA's edits to the AI first draft, so a reload or a switch to another ticket loses nothing. */
+  /** Keeps the VA's edits to the AI first draft, so a reload or a switch to another ticket loses nothing. seen_change: the page said that the request changed, so these words are written with the change. */
   async saveDraftText(ctx, args): Promise<DraftSaved> {
     const p = staff(ctx);
     const task = await loadTask(p, args.task_id);
     if (typeof args.body !== "string") throw new RpcError(NOT_SAVED);
     // Also when the last attempt to write it failed: what the VA types then is still theirs to keep.
     const rows = wrote(await db().from("task_drafts").update({ body: args.body.slice(0, 20000), edited_at: new Date().toISOString(), edited_by: p.id }).eq("task_id", task.id).in("status", ["ready", "failed"]).or(notChangedSince(p.id, args.base)).select("*")) as TaskDraft[];
+    if (rows.length && args.seen_change === true) {
+      const read_at = new Date().toISOString();
+      const [basis, changed] = await Promise.all([basisOf(task), changesOn([task])]);
+      const changes = changed.get(task.id) ?? [];
+      if (await changedSinceDraft(task, basis, changes, args.body)) await audit(p, DRAFTED, "task", task.id, { ...basis, changes: changes.map((c) => c.statement), read_at });
+    }
     if (rows.length) return { ok: true, version: draftVersion(rows[0]), saved_file: await savedFile(rows[0]) };
     // Somebody else changed it since it was loaded. The VA chooses, with the other text at hand.
     const now = await loadDraft(task.id, p.id);

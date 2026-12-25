@@ -324,3 +324,17 @@ test("notes stand under their property once, whatever its capitals, and under Ot
   const blocks = underTitles([note("a", "12 Elm St"), note("b", null), note("c", "12 ELM ST "), note("d", " ")], (f) => f.subject);
   assert.deepEqual(blocks.map((b) => [b.title, b.rows.map((f) => f.id)]), [["12 Elm St", ["a", "c"]], ["Other", ["b", "d"]]]);
 });
+
+test("c15: a line that asks to confirm something stays when another gap that shares a word with it is filled", () => {
+  const draft = "The offer is $512,000 with a closing on February 26. Deposit: [ADD: deposit amount in the offer]. Conditions: [ADD: conditions of the offer].";
+  const lines = ["Fill in the deposit and the conditions of the offer.", "Confirm the offer price of $512,000 and the February 26 closing date against the offer paperwork before the draft goes out."];
+  const first = { notes: notesIn(draft), all: true };
+  const one = draft.replace(/\[ADD: d[^\]]*\]/, "$10,000");
+  const filled = one.replace(/\[ADD: c[^\]]*\]/, "inspection");
+  assert.deepEqual([openGaps(lines, draft, first), openGaps(lines, one, first), openGaps(lines, filled, first)], [lines, lines, [lines[1]]]);
+  assert.deepEqual(openGaps(["Check the offer for a home warranty."], filled, first), ["Check the offer for a home warranty."]);
+  // What it asks about was itself filled in, and it speaks of nothing else.
+  const name = "Hi [ADD: listing agent's name].";
+  assert.deepEqual(openGaps(["Confirm the listing agent's name"], "Hi Pat.", { notes: notesIn(name), all: true }), []);
+  assert.deepEqual(openGaps(["Confirm the listing agent's name and phone"], "Hi Pat.", { notes: notesIn(name), all: true }), ["Confirm the listing agent's name and phone"]);
+});

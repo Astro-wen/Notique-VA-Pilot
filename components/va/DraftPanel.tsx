@@ -156,16 +156,22 @@ export function DraftPanel({ taskId, title, deliverables, next, draft, open, use
   const base = useRef<string | null>(null);
   // Somebody else changed the draft under words typed here. Nothing is saved until the VA has chosen.
   const [theirs, setTheirs] = useState<{ by: string; body: string; version: string } | null>(null);
+  /** Whose newer text the VA just chose to write over. That person can have saved once more meanwhile. */
+  const over = useRef<string | null>(null);
+  const [again, setAgain] = useState(false);
+  const theirsChanged = `${theirs?.by} changed this draft${again ? " again" : ""}.`;
   const asking = useRef(false);
   function ask(changed: { by: string; body: string; version: string }) {
     asking.current = true;
     setTheirs(changed);
+    setAgain(over.current === changed.by);
     setSaveState("idle");
     if (textRef.current.trim() && stampRef.current) keep(taskId, { stamp: stampRef.current, body: textRef.current, base: base.current });
   }
   /** The box takes this text, which is what the draft says now. */
   function take(body: string, at: string, edited = true) {
     asking.current = false;
+    over.current = null;
     setTheirs(null);
     base.current = at;
     typed.current = false;
@@ -178,6 +184,9 @@ export function DraftPanel({ taskId, title, deliverables, next, draft, open, use
     setSaveState("idle");
   }
 
+  /** The warning that the request changed is on the screen. */
+  const warned = useRef(false);
+  warned.current = !!draft?.request_changed;
   // Edits go to the server about a second after typing stops, and right away when leaving.
   // One save runs at a time, so an older one can never land on top of a newer one.
   const flush = useRef(async () => {});
@@ -195,7 +204,7 @@ export function DraftPanel({ taskId, title, deliverables, next, draft, open, use
       saving.current = true;
       setSaveState("saving");
       try {
-        const answer = await rpc<DraftSaved>("saveDraftText", { task_id: job.taskId, body: job.body, base: base.current });
+        const answer = await rpc<DraftSaved>("saveDraftText", { task_id: job.taskId, body: job.body, base: base.current, ...(warned.current ? { seen_change: true } : {}) });
         if (!answer.ok) {
           // The same words from two people are no question.
           if (answer.changed.body === textRef.current) take(answer.changed.body, answer.changed.version);
@@ -207,6 +216,9 @@ export function DraftPanel({ taskId, title, deliverables, next, draft, open, use
           return;
         }
         base.current = answer.version;
+        over.current = null;
+        // These words were written with the change on the screen, so the warning goes.
+        if (warned.current) void onChanged();
         const now = answer.saved_file;
         if (now && !now.newer_draft && job.body.trim()) setFile((f) => (f?.id === now.id && f.text === null ? { ...f, text: job.body } : f));
         if (readKept(job.taskId)?.body === job.body) keep(job.taskId, null);
@@ -413,6 +425,7 @@ export function DraftPanel({ taskId, title, deliverables, next, draft, open, use
   function keepMine() {
     if (!theirs) return;
     base.current = theirs.version;
+    over.current = theirs.by;
     asking.current = false;
     setTheirs(null);
     pending.current = { taskId, body: text };
@@ -436,7 +449,7 @@ export function DraftPanel({ taskId, title, deliverables, next, draft, open, use
   async function save(quiet = false): Promise<void> {
     const fail = (message: string) => setProblem({ at: "save", message });
     setProblem(null);
-    if (theirs) return fail(`${theirs.by} changed this draft.`);
+    if (theirs) return fail(theirsChanged);
     if (!text.trim()) return fail("The draft is empty.");
     const notes = openNotes(text);
     if (notes.length) {
@@ -499,7 +512,7 @@ export function DraftPanel({ taskId, title, deliverables, next, draft, open, use
           <Fold open={!writing && !!theirs}>
             <div className="pt-2">
               <div role="alert" className="flex flex-wrap items-center gap-2 rounded-lg bg-warn-soft px-3 py-2">
-                <p className="min-w-0 flex-1 basis-40 text-[13px] font-medium text-ink">{theirs?.by} changed this draft.</p>
+                <p className="min-w-0 flex-1 basis-40 text-[13px] font-medium text-ink">{theirsChanged}</p>
                 <Button size="sm" onClick={takeTheirs}>
                   Use {theirs?.by}&apos;s text
                 </Button>

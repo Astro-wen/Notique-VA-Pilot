@@ -14,16 +14,17 @@ export function AboutUser({ user }: { user: AgentSummary }) {
   const toast = useToast();
   const { data, error, reload } = useLoad(() => rpc<UserNote | null>("userNote", { agent_id: user.id }), [user.id]);
   const [open, setOpen] = useState(false);
-  // The words typed here, with the version they were typed over. Null until somebody types.
-  const [draft, setDraft] = useState<{ body: string; seen: string | null } | null>(null);
-  /** Somebody saved while this was being typed. */
-  const [newer, setNewer] = useState<UserNote | null>(null);
+  // The words typed here, by User, with the version they were typed over. Closed by accident they are there again. newer:
+  // somebody saved while they were being typed. dropped: Cancel was pressed, so they go once the window has closed.
+  const [drafts, setDrafts] = useState<Record<string, { body: string; seen: string | null; newer?: UserNote; dropped?: true } | undefined>>({});
+  const draft = drafts[user.id];
+  const newer = draft?.newer;
+  const setDraft = (next: typeof draft) => setDrafts((all) => ({ ...all, [user.id]: next }));
   const [busy, setBusy] = useState(false);
   const [failed, setFailed] = useState<string | null>(null);
 
   function show() {
-    setDraft(null);
-    setNewer(null);
+    if (draft?.dropped) setDraft(undefined);
     setFailed(null);
     setOpen(true);
     void reload(true);
@@ -37,12 +38,12 @@ export function AboutUser({ user }: { user: AgentSummary }) {
       const res = await rpc<{ saved: boolean; note: UserNote }>("saveUserNote", { agent_id: user.id, body: draft.body, seen: draft.seen });
       if (res.saved) {
         await reload(true);
+        setDraft(undefined);
         setOpen(false);
         toast("Saved.");
       } else {
-        setNewer(res.note);
         // Once it was read, Save puts the words below in its place.
-        setDraft({ ...draft, seen: res.note.updated_at });
+        setDraft({ ...draft, seen: res.note.updated_at, newer: res.note });
       }
     } catch (err) {
       setFailed((err as Error).message);
@@ -68,7 +69,14 @@ export function AboutUser({ user }: { user: AgentSummary }) {
           footer={
             note ? (
               <>
-                <Button onClick={() => setOpen(false)}>Cancel</Button>
+                <Button
+                  onClick={() => {
+                    if (draft) setDraft({ ...draft, dropped: true });
+                    setOpen(false);
+                  }}
+                >
+                  Cancel
+                </Button>
                 <Button variant="primary" busy={busy} onClick={() => void save()}>
                   Save
                 </Button>
@@ -97,7 +105,7 @@ export function AboutUser({ user }: { user: AgentSummary }) {
                 </div>
               ) : null}
               <div>
-                <Textarea autoFocus rows={7} maxLength={4000} aria-label={`About ${first}`} value={draft?.body ?? note.body} onChange={(e) => setDraft({ body: e.target.value, seen: draft ? draft.seen : note.updated_at })} />
+                <Textarea autoFocus rows={7} maxLength={4000} aria-label={`About ${first}`} placeholder={`How ${first} likes things done`} value={draft?.body ?? note.body} onChange={(e) => setDraft({ seen: note.updated_at, ...draft, body: e.target.value })} />
                 <p className="mt-1.5 text-[13px] text-ink-3">{first} cannot see this.</p>
                 {note.updated_at ? <p className="text-[13px] tabular-nums text-ink-3">{`Last changed ${note.updated_by ? `by ${note.updated_by}, ` : ""}${dayName(toLocalInput(note.updated_at, user.timezone).slice(0, 10))}`}</p> : null}
               </div>
