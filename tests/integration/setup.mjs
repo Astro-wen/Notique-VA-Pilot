@@ -170,9 +170,10 @@ async function answers(url) {
 
 /**
  * Starts the built app as one process on PORT, with the stand in as its AI. APP_ORIGIN is left unset on purpose,
- * so the app has to find its own address, as it does on a plain local run.
+ * so the app has to find its own address, as it does on a plain local run. Without a stand in the app talks to the
+ * real model, with what `extra` holds for that (tests/journey).
  */
-export async function startApp(settings, standinUrl) {
+export async function startApp(settings, standinUrl, extra = {}) {
   if (await answers(`${APP}/api/version`)) {
     throw new Refusal(`Refusing to run: something already answers on port ${PORT}. Stop it, or set INT_PORT to a free port.`);
   }
@@ -180,7 +181,7 @@ export async function startApp(settings, standinUrl) {
   const log = fs.openSync(logPath, "w");
   const child = spawn(process.execPath, ["node_modules/next/dist/bin/next", "start", "-p", String(PORT)], {
     cwd: ROOT,
-    env: cleanEnv(settings, { NODE_ENV: "production", OPENROUTER_BASE_URL: standinUrl, OPENROUTER_API_KEY: "standin", CRON_SECRET }),
+    env: cleanEnv(settings, { NODE_ENV: "production", ...(standinUrl ? { OPENROUTER_BASE_URL: standinUrl, OPENROUTER_API_KEY: "standin" } : {}), CRON_SECRET, ...extra }),
     stdio: ["ignore", log, log],
   });
   let exited = false;
