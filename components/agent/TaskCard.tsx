@@ -285,7 +285,7 @@ export function TaskFormDialog({ open, onClose, projectId, task, onSaved, projec
  */
 function deliveryRounds(detail: TaskDetail, files: FileRow[]): { latest: FileRow[]; earlier: FileRow[] } {
   const newestFirst = [...files].sort((a, b) => b.created_at.localeCompare(a.created_at));
-  const delivered = detail.messages.filter((m) => m.sender_role === "system" && / delivered /.test(m.body)).map((m) => m.created_at).sort();
+  const delivered = detail.messages.filter((m) => m.sender_role === "system" && /^[^:"]+ delivered /.test(m.body)).map((m) => m.created_at).sort();
   const before = delivered.length > 1 ? delivered[delivered.length - 2] : null;
   if (!before) return { latest: newestFirst, earlier: [] };
   const latest = newestFirst.filter((f) => f.created_at > before);
@@ -317,7 +317,7 @@ export function CancelRequestDialog({ open, vaName, busy, error, onClose, onConf
         </>
       }
     >
-      <p className="text-sm text-ink-2">{vaName ? `${vaName} will stop working on it. ` : ""}It cannot be opened again.</p>
+      {vaName ? <p className="text-sm text-ink-2">{vaName} will stop working on it.</p> : null}
       {error ? (
         <p role="alert" className="mt-2 text-[13px] text-bad">
           {error}

@@ -3,6 +3,7 @@ import { useEffect, useId, useRef, useState } from "react";
 import { ChevronDown, FileText, ImagePlus, Link2, Pause, Pencil, Play, Send, Trash2 } from "lucide-react";
 import { rpc, uploadFile } from "@/lib/client/api";
 import { CHANNEL_LABEL, FEEDBACK_LABEL, clock, dateOnly, dateTime, fromLocalInput, inSentence, minutes, remaining, taskNo, taskState, toLocalInput, tzAbbr } from "@/lib/client/format";
+import { REASON_MAX } from "@/lib/cancelled";
 import { NONE, NO_CLIENT } from "@/lib/ownCard";
 import { CLOSED, OPEN_WORK } from "@/lib/tickets";
 import { TASK_CATEGORIES, type FileRow, type Task, type TaskDetail, type TaskMessage } from "@/lib/types";
@@ -257,6 +258,9 @@ export function Ticket({ nav, taskId, onChanged }: { nav: VaNav; taskId: string;
   const [copied, setCopied] = useState(false);
   const [flashed, flash] = useFlash();
   const [confirm, setConfirm] = useState<"deliver" | "cancel" | null>(null);
+  // Why the ticket is cancelled, for the User. A press without it says so on the field.
+  const [reason, setReason] = useState("");
+  const [noReason, setNoReason] = useState(false);
   // Minutes as typed. Null while the field shows what is logged.
   const [typedMinutes, setTypedMinutes] = useState<string | null>(null);
   // The question about a timer left running, or the correction on a closed ticket.
@@ -494,8 +498,23 @@ export function Ticket({ nav, taskId, onChanged }: { nav: VaNav; taskId: string;
           {/* A promised day with no ETA is said beside Set ETA instead. */}
           {task.eta && (due.group === "overdue" || due.group === "today") ? <Badge tone={due.tone === "bad" && task.status !== "waiting" ? "bad" : "warn"}>{afterPromise(task, tz) && due.tone !== "bad" ? afterPromise(task, tz) : due.group === "today" && etaLeft && !task.eta_older ? `${due.text}, ${etaLeft.text}` : due.text}</Badge> : null}
           {open || task.status === "suggested" ? (
-            <Button size="sm" variant="ghost" className="ml-auto" onClick={() => setConfirm("cancel")}>
+            <Button
+              size="sm"
+              variant="ghost"
+              className="ml-auto"
+              onClick={() => {
+                setReason("");
+                setNoReason(false);
+                setFail(null);
+                setConfirm("cancel");
+              }}
+            >
               Cancel ticket
+            </Button>
+          ) : null}
+          {data.can_reopen ? (
+            <Button size="sm" className="ml-auto" busy={busy === "reopen"} onClick={() => void run("reopen", "reopenTask", {})}>
+              Open again
             </Button>
           ) : null}
         </div>
@@ -555,7 +574,7 @@ export function Ticket({ nav, taskId, onChanged }: { nav: VaNav; taskId: string;
           ) : null}
           {!closed && !attachments.length ? <AddFile projectId={task.project_id} taskId={task.id} kind="attachment" label={`Add a file from ${first}`} quiet onAdded={() => reload(true)} /> : null}
         </div>
-        <Failed fail={fail} keys={["ticket", "cat"]} className="mt-2" />
+        <Failed fail={fail} keys={["ticket", "cat", "reopen"]} className="mt-2" />
       </div>
 
       <Fold open={!!waiting} enter={before.current !== null}>
@@ -872,7 +891,8 @@ export function Ticket({ nav, taskId, onChanged }: { nav: VaNav; taskId: string;
                 variant="danger"
                 busy={busy === "cancel"}
                 onClick={async () => {
-                  if (await run("cancel", "cancelTask", {})) setConfirm(null);
+                  if (open && !reason.trim()) return setNoReason(true);
+                  if (await run("cancel", "cancelTask", open ? { reason } : {})) setConfirm(null);
                 }}
               >
                 Cancel ticket
@@ -920,7 +940,13 @@ export function Ticket({ nav, taskId, onChanged }: { nav: VaNav; taskId: string;
           </div>
         ) : (
           <div className="space-y-3 text-sm text-ink-2">
-            <p>{first} will see this request as cancelled. It cannot be opened again.</p>
+            {open ? (
+              <Field label="Why?" hint={`${first} will read this.`} error={noReason && !reason.trim() ? `Write why, so ${first} knows.` : null}>
+                <Textarea rows={3} maxLength={REASON_MAX} value={reason} onChange={(e) => setReason(e.target.value)} />
+              </Field>
+            ) : (
+              <p>{first} will no longer see this suggestion.</p>
+            )}
             <Failed fail={fail} keys={["cancel"]} />
           </div>
         )}

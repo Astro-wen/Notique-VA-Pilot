@@ -180,6 +180,9 @@ async function toTell(task: Request, given: Given, said: Said[], all: Row[], fai
   return words ? { kind: words.kind as Given["kind"], at: words.created_at, sender_id: words.sent_by } : null;
 }
 
+/** The title as a sentence, and why it was cancelled in one more. */
+const about = (task: Request, given: Given) => [ended(task.title), ...(given.reason ? [ended(given.reason.replace(/\s+/g, " ").trim())] : [])].join(" ");
+
 /** Of what waits on one request, the row that still tells her something new, and what it tells. Null when none does. */
 async function onRequest(waiting: Row[], name: (id: string | null) => string): Promise<{ row: Row; thing: Thing } | null> {
   const [task] = rows<Request>(await db().from("tasks").select("id,agent_id,project_id,title,status,delivered_at,agent_feedback").eq("id", waiting[0].task_id));
@@ -204,7 +207,7 @@ async function onRequest(waiting: Row[], name: (id: string | null) => string): P
   const title = noticeTitle(kind, who);
   const thing = { kind, count: 1, by: row.sent_by, who, title, link, body: WRITTEN.includes(kind) ? row.body : task.title };
   if (kind === "delivered") return { row, thing: { ...thing, subject: `${who} finished: ${task.title}`, text: readyText(task.title, link) } };
-  return { row, thing: { ...thing, subject: title, text: GIVEN_TEXT[kind](who, ended(task.title), link) } };
+  return { row, thing: { ...thing, subject: title, text: GIVEN_TEXT[kind](who, about(task, given), link) } };
 }
 
 /** The questions a VA left for her on a conversation, as long as some of them wait. Told once, unless one was added since. */
@@ -369,7 +372,7 @@ async function stateOf(found: Row[], agentId: string, now: Date): Promise<Omit<N
 async function handText(task: Request, given: Given): Promise<string> {
   if (given.kind === "delivered") return readyText(task.title, requestLink(task));
   const { name } = await peopleOf(task.agent_id, [given.sender_id]);
-  return (given.kind === "question" ? questionText : GIVEN_TEXT[given.kind])(name(given.sender_id), ended(task.title), requestLink(task));
+  return (given.kind === "question" ? questionText : GIVEN_TEXT[given.kind])(name(given.sender_id), about(task, given), requestLink(task));
 }
 
 /** Whether she was told of what she was last given on this request. Null when there is nothing she could have missed. */

@@ -951,3 +951,36 @@ test("vr-5: a VA deletes a conversation with two open requests: she gets one not
   await call(RUTH, "deleteEvent", { event_id: two.id });
   assert.equal(tables.notifications.length, 2);
 });
+
+/* ---------- A request that a VA cancels, and opens again ---------- */
+
+test("V33: the reason stands in the text to copy, and the phone shows the title alone", async () => {
+  tables.push_devices = [];
+  const task = request("Order the yard sign");
+  await call(PATRICK, "cancelTask", { task_id: task.id, reason: "  The seller has\none already  " });
+  assert.equal(tables.task_messages.at(-1)?.body, "Patrick cancelled this request: The seller has\none already");
+  const words = (await noticeOf(task))?.words ?? "";
+  assert.match(words, /Order the yard sign\. The seller has one already\. /);
+  // Without a reason, as from a page opened before there was one.
+  const other = request("Homes");
+  await call(PATRICK, "cancelTask", { task_id: other.id });
+  assert.equal(tables.task_messages.at(-1)?.body, "Patrick cancelled this request.");
+});
+
+test("V78: cancelled and opened again, she is told that the work goes on", async () => {
+  const task = request("Homes");
+  await call(PATRICK, "cancelTask", { task_id: task.id, reason: "The sale is off." });
+  wait(2 * MINUTES);
+  await send();
+  assert.deepEqual([shown()[0].title, shown()[0].body], ["Patrick cancelled a request", "Homes"]);
+  await call(PATRICK, "reopenTask", { task_id: task.id });
+  wait(2 * MINUTES);
+  await send();
+  assert.deepEqual([shown()[1].title, shown()[1].body], ["Patrick is working on this again", "Homes"]);
+  // Both before the first one left: she hears nothing.
+  await call(PATRICK, "cancelTask", { task_id: task.id, reason: "Again." });
+  await call(PATRICK, "reopenTask", { task_id: task.id });
+  wait(2 * MINUTES);
+  await send();
+  assert.equal(pushed.length, 2);
+});

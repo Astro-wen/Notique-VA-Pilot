@@ -7,6 +7,7 @@ import { titleFrom } from "@/lib/server/work";
 import { otherDays } from "@/components/va/words";
 import { amountParts, stillThere } from "@/lib/client/amounts";
 import { expectedOpen } from "@/lib/client/format";
+import { cancelledFor } from "@/lib/cancelled";
 
 // What one conversation after another does to the work: a request in a note, a promise made anew, a promise dropped.
 // The real handlers run from createEvent to submitEvent, against a database held in memory and a model whose answer
@@ -2885,4 +2886,58 @@ test("V80: what was closed is listed for the VA and can be opened again, without
   factOf(third).supersedes_id = factOf(second).id;
   await submit(third);
   assert.deepEqual(await closed(), [PAY.statement]);
+});
+
+/* ---------- A ticket that a VA cancelled ---------- */
+
+test("V33: a VA says why, the User never does, and a suggestion that was taken back needs no reason", async () => {
+  const [one, two] = [await user("createTask", { project_id: PROJECT, title: "One" }), await user("createTask", { project_id: PROJECT, title: "Two" })];
+  await va("cancelTask", { task_id: one.id, reason: "Connie has a sign." });
+  await user("cancelTask", { task_id: two.id, reason: "Not hers to give." });
+  assert.deepEqual([threadOf(one).at(-1), threadOf(two).at(-1)], ["Patrick cancelled this request: Connie has a sign.", "Diane cancelled this request."]);
+  assert.deepEqual(cancelledFor(threadOf(one).at(-1)), { line: "Patrick cancelled this request.", reason: "Connie has a sign." });
+  assert.equal(cancelledFor(threadOf(two).at(-1)), null);
+  // Words in quotes are a title, and no line of this kind.
+  assert.equal(cancelledFor('Diane deleted "Bob cancelled this request: x"'), null);
+});
+
+test("V78: what a VA cancelled goes back to the state it had, and what the User or a note called off does not", async () => {
+  const can = async (task: Row) => !!(await va("getTask", { task_id: task.id, peek: true })).can_reopen;
+  const row = (task: Row) => tables.tasks.find((t) => t.id === task.id) as Row;
+  const mine = await user("createTask", { project_id: PROJECT, title: "Order the yard sign" });
+  assert.equal(await can(mine), false);
+  Object.assign(row(mine), { status: "waiting" });
+  await va("cancelTask", { task_id: mine.id, reason: "The sale is off." });
+  assert.equal(await can(mine), true);
+  assert.equal((await user("getTask", { task_id: mine.id })).can_reopen, undefined);
+  await assert.rejects(user("reopenTask", { task_id: mine.id }));
+  assert.equal((await va("reopenTask", { task_id: mine.id })).status, "waiting");
+  assert.deepEqual([threadOf(mine).at(-1), tables.audit_log.at(-1)?.action, tables.audit_log.at(-1)?.actor_id], ["Patrick reopened this request.", "task.reopen", VA.id]);
+  assert.equal(await can(mine), false);
+  await assert.rejects(va("reopenTask", { task_id: mine.id }), { status: 409 });
+  // The User calls it off now. It is hers.
+  await user("cancelTask", { task_id: mine.id });
+  assert.equal(await can(mine), false);
+  await assert.rejects(va("reopenTask", { task_id: mine.id }), /cannot be opened again/);
+  assert.equal(row(mine).status, "cancelled");
+  // Cancelled before the state was kept: the time that was given says it was begun.
+  const old = await user("createTask", { project_id: PROJECT, title: "Old" });
+  Object.assign(row(old), { status: "cancelled", eta: "2026-12-28T20:00:00Z" });
+  tables.audit_log.push({ actor_id: VA.id, action: "task.cancel", object_id: old.id, detail: {}, at: new Date((clock += 1000)).toISOString() });
+  assert.equal((await va("reopenTask", { task_id: old.id })).status, "in_progress");
+});
+
+test("V78: a cancelled request is news on her home until it is opened, and no news once it goes on", async () => {
+  const task = await user("createTask", { project_id: PROJECT, title: "Order the yard sign" });
+  const news = async () => (await onHome()).filter((w) => w.id === task.id).map((w) => w.kind);
+  await va("cancelTask", { task_id: task.id, reason: "One." });
+  assert.deepEqual(await news(), ["cancelled"]);
+  await va("reopenTask", { task_id: task.id });
+  assert.deepEqual(await news(), []);
+  await va("cancelTask", { task_id: task.id, reason: "Two." });
+  await user("getTask", { task_id: task.id });
+  assert.deepEqual(await news(), []);
+  await va("reopenTask", { task_id: task.id });
+  await va("cancelTask", { task_id: task.id, reason: "Three." });
+  assert.deepEqual(await news(), ["cancelled"]);
 });

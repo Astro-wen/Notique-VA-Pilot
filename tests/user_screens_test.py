@@ -515,7 +515,7 @@ def main():
         check("The Requests tab carries no number", page.locator("[role=tab][aria-selected=true]").inner_text().strip() == "Requests")
         rows.first.locator("button").click()
         page.click("[data-modal] button:has-text('Cancel request')")
-        page.wait_for_selector("[data-modal] >> text=It cannot be opened again.")
+        page.wait_for_selector("[data-modal] >> text=will stop working on it.")
         check("Cancel asks first", last_call("cancelTask") is None)
         page.locator("[data-modal] button:has-text('Cancel request')").last.click()
         page.wait_for_selector("[data-modal] >> text=Cancelled")

@@ -729,6 +729,8 @@ export interface TaskDetail {
   after_event_id?: string;
   /** For staff: the VA who opened it first, and when. Not there while no VA has. */
   va_opened?: { name: string; at: string };
+  /** For staff: a VA or an admin cancelled it, so it can be opened again. */
+  can_reopen?: true;
   /** For staff: whether the User was told of what she was last given here. Null when there is nothing she could have missed. */
   notice?: Notice | null;
 }

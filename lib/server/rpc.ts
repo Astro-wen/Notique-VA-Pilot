@@ -35,6 +35,7 @@ import { askOnRequest, checkinItems, checkinRows, markAsked, questionOn, questio
 import { contactHandlers, projectContacts } from "./contacts";
 import { accountHolds, ownCard } from "./ownCard";
 import { SEVERAL, noDraft } from "../several";
+import { REASON_MAX, cancelledLine } from "../cancelled";
 import { hourChanged, hourSaid, withHour } from "./hour";
 import { NONE, clientOf, clientSaid, clientsOnly } from "@/lib/ownCard";
 import { DEAL_TYPES, dealForModel } from "./deal";
@@ -60,7 +61,7 @@ import { DAY_LINE, afterLine, changeLine, corrected as correctedNote, correction
 import { byVerify, checkBy, datedWork, dayOf, earlyWork, localDay, promisedDay, worklistHandlers, type TicketNote } from "./worklist";
 import { ANSWERED, asNew, firstWords, newMessagesOn, questionIn, type Said } from "./unread";
 import { answersSince, marksOn, newsFrom, placeOf } from "./news";
-import { OPENED, REOPENED, firstOpened, givenOn, openedSince, unopenedOn } from "./opened";
+import { CANCELLED, OPENED, REOPENED, calledOff, firstOpened, givenOn, openedSince, unopenedOn } from "./opened";
 import { firstName, whoActed } from "@/lib/client/who";
 import { ANSWER_MAX, ASK, NOT_TRUE, QUESTION_MAX, SETTLED, askWith, readOnNotes } from "./questions";
 import { canSayNotRight, wantsWords } from "@/lib/client/asked";
@@ -690,7 +691,7 @@ async function bringBack(projectId: string, noteId: string, said: string): Promi
   if ((await ticketsOf(projectId, [noteId])).length) return;
   const closed = q(await db().from("tasks").select("*").eq("project_id", projectId).in("status", ["cancelled", "dismissed"])) as Task[];
   const mine = (await heldBy(closed)).filter((h) => h.notes.has(noteId)).map((h) => h.task);
-  const rows = await logOf([WITHDRAWN, "task.cancel", "task.dismiss"], mine.map((t) => t.id));
+  const rows = await logOf([WITHDRAWN, CANCELLED, "task.dismiss"], mine.map((t) => t.id));
   for (const t of mine) {
     if (rows.findLast((r) => r.object_id === t.id)?.action !== WITHDRAWN) continue;
     const back = wrote(await db().from("tasks").update({ status: t.status === "cancelled" ? "received" : "suggested" }).eq("id", t.id).eq("status", t.status).select("id")) as { id: string }[];
@@ -4347,7 +4348,7 @@ export const handlers: Record<string, Handler> = {
     const first = (await firstOpened([task.id], unread)).get(task.id);
     const opener = first ? (await nameMap([first.by]))[first.by ?? ""] : null;
     const opened = first && opener ? { name: firstName(opener) ?? opener, at: first.at } : null;
-    return { ...(isStaff(p) && opened ? { va_opened: opened } : {}), task: { ...shown, ...(!isStaff(p) && opened && task.status === "received" ? { seen_by: opened.name } : {}), corrected: said, ...(isStaff(p) ? { new_message: asNew(fresh) } : task.status === "waiting" ? { asked_by: names[questionIn(rawMessages as Said[])?.sender_id ?? ""] ?? null } : {}), changed_since, changed_after: after.get(task.id) ?? [] }, ...(isStaff(p) ? { notice: await noticeOn(task, given, rawMessages, unread) } : {}), project, messages, files: await decorateFiles(files), contextEvents: events, ...(after_event_id ? { after_event_id } : {}), ...(draft !== undefined ? { draft } : {}) };
+    return { ...(isStaff(p) && opened ? { va_opened: opened } : {}), ...(isStaff(p) && (await calledOff(task, unread)) ? { can_reopen: true as const } : {}), task: { ...shown, ...(!isStaff(p) && opened && task.status === "received" ? { seen_by: opened.name } : {}), corrected: said, ...(isStaff(p) ? { new_message: asNew(fresh) } : task.status === "waiting" ? { asked_by: names[questionIn(rawMessages as Said[])?.sender_id ?? ""] ?? null } : {}), changed_since, changed_after: after.get(task.id) ?? [] }, ...(isStaff(p) ? { notice: await noticeOn(task, given, rawMessages, unread) } : {}), project, messages, files: await decorateFiles(files), contextEvents: events, ...(after_event_id ? { after_event_id } : {}), ...(draft !== undefined ? { draft } : {}) };
   },
 
   /**
@@ -4488,16 +4489,34 @@ export const handlers: Record<string, Handler> = {
     return { ok: true };
   },
 
+  /** reason: why a VA or an admin cancels, for the User to read. The User gives none, and nobody asked for a suggestion. */
   async cancelTask(ctx, args) {
     const p = me(ctx);
     const task = await loadTask(p, args.task_id);
+    const asked = task.status !== "suggested";
+    const reason = isStaff(p) && asked ? optStr(args.reason, REASON_MAX) : null;
     if (CLOSED.includes(task.status)) throw new RpcError(alreadyClosed(p, task), 409);
     const done = wrote(await db().from("tasks").update({ status: "cancelled", ...pauseTimerPatch(task) }).eq("id", task.id).eq("status", task.status).select("id")) as any[];
     if (done.length === 0) throw new RpcError(JUST_CHANGED, 409);
-    await systemMessage(task.id, `${p.name.split(" ")[0]} cancelled this request.`);
-    await audit(p, "task.cancel", "task", task.id);
-    if (isStaff(p)) await notify({ agent_id: task.agent_id, kind: "cancelled", by: p.id, task_id: task.id });
+    await systemMessage(task.id, cancelledLine(p.name.split(" ")[0], reason));
+    await audit(p, CANCELLED, "task", task.id, { before: task.status, ...(reason ? { reason } : {}) });
+    if (isStaff(p) && asked) await notify({ agent_id: task.agent_id, kind: "cancelled", by: p.id, task_id: task.id });
     return { ok: true };
+  },
+
+  /** A ticket that a VA or an admin cancelled goes back to the state it had. What its User or a note called off stays so. */
+  async reopenTask(ctx, args): Promise<Task> {
+    const p = staff(ctx);
+    const task = await loadTask(p, args.task_id);
+    const off = await calledOff(task, unread);
+    if (!off) throw new RpcError(task.status === "cancelled" ? "This ticket cannot be opened again." : JUST_CHANGED, 409);
+    const rows = wrote(await db().from("tasks").update({ status: off.before }).eq("id", task.id).eq("status", "cancelled").select("*")) as Task[];
+    if (rows.length === 0) throw new RpcError(JUST_CHANGED, 409);
+    await settleTickets(await heldBy(rows), { since: off.at });
+    if (off.before !== "suggested") await systemMessage(task.id, `${p.name.split(" ")[0]} reopened this request.`);
+    await audit(p, REOPENED, "task", task.id);
+    if (off.before !== "suggested") await notify({ agent_id: task.agent_id, kind: "reopened", by: p.id, task_id: task.id });
+    return (await decorateTasks([await loadTask(p, task.id)]))[0];
   },
 
   async setTaskEta(ctx, args): Promise<Task> {

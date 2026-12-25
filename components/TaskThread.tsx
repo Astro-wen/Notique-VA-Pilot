@@ -3,6 +3,7 @@ import { useEffect, useLayoutEffect, useRef, useState } from "react";
 import { Send } from "lucide-react";
 import { rpc } from "@/lib/client/api";
 import { CHANNEL_LABEL, correctionForUser, dateTime, inSentence, saidAbove } from "@/lib/client/format";
+import { cancelledFor } from "@/lib/cancelled";
 import { whoActed } from "@/lib/client/who";
 import type { TaskMessage } from "@/lib/types";
 import { Button, Select, Textarea, composing, cx, useDelayedBusy, useToast } from "./ui";
@@ -108,13 +109,13 @@ export function useGrow(box: React.RefObject<HTMLElement | null>, text: string, 
 /** A line about the ETA in an older thread. The ticket and the user's card show the time itself. */
 const ETA_LINE = /^((A|The) delivery time was (set|updated)|ETA (set|changed))\.$/;
 /** The line a delivery writes. The delivered work itself stands above it. */
-const DELIVERED_LINE = / delivered (the work|\d+ items)\.$/;
+const DELIVERED_LINE = /^[^:"]+ delivered (the work|\d+ items)\.$/;
 
 /** The lines the system writes are worded for staff. The user reads the same fact in their own terms.
     Older threads keep the older wording, so both are matched. */
 function forUser(line: string): string {
   // A delivery keeps the whole name of who did it.
-  const body = line.replace(/^(\S+) .+ (?=delivered (?:the work|\d+ items)\.$)/, "$1 ");
+  const body = line.replace(/^(\S+) [^:"]+ (?=delivered (?:the work|\d+ items)\.$)/, "$1 ");
   let m = /^A later conversation, "(.+)", may make this unnecessary\./.exec(body) ?? /^"(.+)" may have changed this\./.exec(body);
   if (m) return `After "${m[1]}" this may no longer be needed.`;
   m = /^Cancelled: the later conversation "(.+)" made this unnecessary\.$/.exec(body) ?? /^Cancelled\. "(.+)" made this unnecessary\.$/.exec(body);
@@ -125,11 +126,11 @@ function forUser(line: string): string {
   return correctionForUser(body);
 }
 
-function Bubble({ mine, children, meta }: { mine: boolean; children: React.ReactNode; meta: React.ReactNode }) {
+function Bubble({ mine, children, meta }: { mine: boolean; children: React.ReactNode; meta?: React.ReactNode }) {
   return (
     <div className={cx("flex flex-col", mine ? "items-end" : "items-start")}>
       <div className={cx("max-w-[85%] whitespace-pre-wrap break-words rounded-2xl px-3.5 py-2 text-sm [overflow-wrap:anywhere] sm:max-w-[min(85%,36rem)]", mine ? "bg-ink text-white" : "bg-page text-ink")}>{children}</div>
-      <div className="mt-1 text-xs tabular-nums text-ink-3 pointer-coarse:text-[13px]">{meta}</div>
+      {meta ? <div className="mt-1 text-xs tabular-nums text-ink-3 pointer-coarse:text-[13px]">{meta}</div> : null}
     </div>
   );
 }
@@ -284,9 +285,14 @@ function Thread({ unsentKey, taskId, messages, viewer, otherName = "User", disab
         {shown.slice(cut).map((m) => {
           const at = dateTime(m.created_at, zone);
           if (m.sender_role === "system") {
+            // The User reads why it was cancelled as words of the one who did it.
+            const off = flow ? cancelledFor(m.body) : null;
             return (
-              <div key={m.id} className="text-center text-xs text-ink-3 pointer-coarse:text-[13px]">
-                {asYou(m.body)} <span className="whitespace-nowrap tabular-nums">{at}</span>
+              <div key={m.id} className="space-y-2">
+                <div className="text-center text-xs text-ink-3 pointer-coarse:text-[13px]">
+                  {off?.line ?? asYou(m.body)} <span className="whitespace-nowrap tabular-nums">{at}</span>
+                </div>
+                {off ? <Bubble mine={false}>{off.reason}</Bubble> : null}
               </div>
             );
           }

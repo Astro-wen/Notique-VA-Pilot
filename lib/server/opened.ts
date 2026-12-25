@@ -10,13 +10,14 @@ import { questionIn, type Said } from "./unread";
 
 /** The User opened a request with something new in it. */
 export const OPENED = "task.opened";
-const CANCELLED = "task.cancel";
-/** A VA opened a delivered request again. */
+/** Somebody cancelled a request. before: the state it had. reason: what a VA wrote to its User about it. */
+export const CANCELLED = "task.cancel";
+/** A VA opened a delivered or a cancelled request again. */
 export const REOPENED = "task.reopen";
 /** Openings are on record from this day on. Whether she saw what is older nobody can say, so it raises nothing. */
 const KNOWN_FROM = "2026-12-25T00:00:00Z";
 
-/** A line of the log about a request: one of the two above. */
+/** A line of the log about a request: one of the three above. */
 export interface Act {
   object_id: string;
   actor_id: string | null;
@@ -30,16 +31,23 @@ export interface Act {
 function unopenedIn(said: Said[], acts: Act[], userId: string): Map<string, { message: Said | null; at: string; by: string | null }> {
   const found = new Map<string, { message: Said | null; at: string; by: string | null }>();
   const read = new Map<string, number>();
-  const seenCancelled = new Set<string>();
-  for (const { object_id: id, action, detail } of acts) {
+  // The last cancelling and the last look at a cancelled request. One that was opened again since is no news.
+  const off = new Map<string, Act>();
+  const back = new Map<string, number>();
+  const seenCancelled = new Map<string, number>();
+  const later = (at: Map<string, number>, a: Act) => at.set(a.object_id, Math.max(at.get(a.object_id) ?? 0, Date.parse(a.at)));
+  for (const a of acts) {
+    const { object_id: id, action, detail } = a;
+    if (action === CANCELLED && !(Date.parse(a.at) <= Date.parse(off.get(id)?.at ?? ""))) off.set(id, a);
+    if (action === REOPENED) later(back, a);
     if (action !== OPENED) continue;
     read.set(id, Math.max(read.get(id) ?? 0, Date.parse(detail?.up_to ?? "") || 0));
-    if (detail?.cancelled) seenCancelled.add(id);
+    if (detail?.cancelled) later(seenCancelled, a);
   }
   const last = new Map<string, Said>();
   for (const m of said) if (m.sender_role !== "system" && !(Date.parse(m.created_at) <= Date.parse(last.get(m.task_id)?.created_at ?? ""))) last.set(m.task_id, m);
   for (const [id, m] of last) if (m.sender_role === "va" && m.created_at >= KNOWN_FROM && Date.parse(m.created_at) > (read.get(id) ?? 0)) found.set(id, { message: m, at: m.created_at, by: m.sender_id });
-  for (const a of acts) if (a.action === CANCELLED && a.actor_id !== userId && a.at >= KNOWN_FROM && !seenCancelled.has(a.object_id)) found.set(a.object_id, { message: null, at: a.at, by: a.actor_id });
+  for (const [id, a] of off) if (a.actor_id !== userId && a.at >= KNOWN_FROM && Date.parse(a.at) > Math.max(seenCancelled.get(id) ?? 0, back.get(id) ?? 0)) found.set(id, { message: null, at: a.at, by: a.actor_id });
   return found;
 }
 
@@ -48,7 +56,7 @@ export async function unopenedOn(taskIds: string[], userId: string, fail: (error
   const read = await inParts(taskIds, 60, async (ids) => {
     const [said, acts] = await Promise.all([
       db().from("task_messages").select("id,task_id,sender_id,sender_role,body,created_at").in("task_id", ids).in("sender_role", ["agent", "va"]).gte("created_at", KNOWN_FROM).order("created_at", { ascending: false }).limit(1000),
-      db().from("audit_log").select("object_id,actor_id,action,at,detail").in("action", [OPENED, CANCELLED]).in("object_id", ids).order("at", { ascending: false }).limit(1000),
+      db().from("audit_log").select("object_id,actor_id,action,at,detail").in("action", [OPENED, CANCELLED, REOPENED]).in("object_id", ids).order("at", { ascending: false }).limit(1000),
     ]);
     if (said.error || acts.error) throw fail(said.error ?? acts.error);
     return [{ said: said.data as Said[], acts: acts.data as Act[] }];
@@ -64,6 +72,8 @@ export interface Given {
   at: string;
   /** Who wrote it or did it, and for a question who asked it. Null for finished work. */
   sender_id: string | null;
+  /** Of a cancelled one: why. */
+  reason?: string;
 }
 
 /** messages: the thread, oldest first. act: that a VA cancelled the request or opened it again, the last of these. */
@@ -79,12 +89,28 @@ export function lastGiven(task: { status: string; delivered_at: string | null; a
 }
 
 /** What the assistant last gave her on this request, or did with it: a VA who cancelled it or opened it again. */
-export async function givenOn(task: Pick<Task, "id" | "agent_id" | "status" | "delivered_at" | "agent_feedback">, messages: Said[], fail: (error: unknown) => Error): Promise<Given | null> {
+export async function givenOn(task: Pick<Task, "id" | "agent_id" | "status" | "delivered_at" | "agent_feedback"> & { assigned_at?: string | null }, messages: Said[], fail: (error: unknown) => Error): Promise<Given | null> {
   if (!["cancelled", ...OPEN_WORK].includes(task.status)) return lastGiven(task, messages);
-  const res = await db().from("audit_log").select("actor_id,action,at").in("action", [CANCELLED, REOPENED]).eq("object_id", task.id).neq("actor_id", task.agent_id).order("at", { ascending: false }).limit(1);
+  // A suggestion that was taken back. The User never sent it, so there is nothing to say about it.
+  if (task.status === "cancelled" && task.assigned_at === null) return null;
+  const res = await db().from("audit_log").select("actor_id,action,at,detail").in("action", [CANCELLED, REOPENED]).eq("object_id", task.id).neq("actor_id", task.agent_id).order("at", { ascending: false }).limit(1);
   if (res.error) throw fail(res.error);
-  const [act] = (res.data ?? []) as { actor_id: string; action: string; at: string }[];
-  return lastGiven(task, messages, act ? { kind: act.action === REOPENED ? "reopened" : "cancelled", at: act.at, sender_id: act.actor_id } : null);
+  const [act] = (res.data ?? []) as { actor_id: string; action: string; at: string; detail: { reason?: string } | null }[];
+  return lastGiven(task, messages, act ? { kind: act.action === REOPENED ? "reopened" : "cancelled", at: act.at, sender_id: act.actor_id, ...(act.detail?.reason ? { reason: act.detail.reason } : {}) } : null);
+}
+
+/**
+ * When a VA or an admin cancelled this ticket, and the state it had. Null when it is not cancelled, when its User did it,
+ * or when it went with its note: that one comes back with the note.
+ */
+export async function calledOff(task: Pick<Task, "id" | "agent_id" | "status" | "eta" | "assigned_at">, fail: (error: unknown) => Error): Promise<{ at: string; before: string } | null> {
+  if (task.status !== "cancelled") return null;
+  const res = await db().from("audit_log").select("actor_id,action,at,detail").in("action", [CANCELLED, REOPENED, "task.withdraw"]).eq("object_id", task.id).order("at", { ascending: false }).limit(1);
+  if (res.error) throw fail(res.error);
+  const [act] = (res.data ?? []) as { actor_id: string | null; action: string; at: string; detail: { before?: string } | null }[];
+  if (act?.action !== CANCELLED || act.actor_id === task.agent_id) return null;
+  // Cancelled before the state was kept.
+  return { at: act.at, before: act.detail?.before ?? (task.assigned_at === null ? "suggested" : task.eta ? "in_progress" : "received") };
 }
 
 /**
