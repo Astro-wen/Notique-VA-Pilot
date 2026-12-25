@@ -5,7 +5,7 @@ import { rpc } from "@/lib/client/api";
 import { dateOnly } from "@/lib/client/format";
 import type { DoneItem } from "@/lib/types";
 import { RowTitle } from "../Amounts";
-import { Button, Card, ErrorNote, Fold, SectionTitle, Spinner, cx } from "../ui";
+import { Button, Card, ErrorNote, Fold, Spinner, cx } from "../ui";
 
 /** A heading that opens what is under it. */
 export function FoldedLine({ title, count, open, onToggle, children }: { title: string; count?: number; open: boolean; onToggle: () => void; children: React.ReactNode }) {
@@ -84,14 +84,14 @@ export function DoneToday({ viewerId, label, onOpen }: { viewerId: string; /** T
   };
 
   return (
-    <FoldedLine title="Done today" open={open} onToggle={() => setOpen(!open)}>
+    <FoldedLine title={week ? "Done in the last 7 days" : "Done today"} open={open} onToggle={() => setOpen(!open)}>
       {error && !items ? <ErrorNote message={error} onRetry={load} /> : !items ? <Spinner /> : null}
       {items && (!week || items.length === 0) ? items.length ? <Card className="divide-y divide-line overflow-hidden">{items.map(row)}</Card> : <p className="text-sm text-ink-2">{week ? "Nothing done in the last 7 days." : "Nothing done yet today."}</p> : null}
       {items && week
         ? days.map((d, at) => (
             <div key={d} className={cx(at > 0 && "pt-4")}>
-              <SectionTitle>{d}</SectionTitle>
-              <Card className="mt-2 divide-y divide-line overflow-hidden">{items.filter((i) => day(i) === d).map(row)}</Card>
+              <h3 className="text-[13px] font-medium text-ink-2">{d}</h3>
+              <Card className="mt-1.5 divide-y divide-line overflow-hidden">{items.filter((i) => day(i) === d).map(row)}</Card>
             </div>
           ))
         : null}

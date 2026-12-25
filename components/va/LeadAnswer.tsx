@@ -27,7 +27,8 @@ export function AnswerButton({ detail, onDone }: { detail: EventDetail; onDone: 
   }
 
   return (
-    <>
+    // The window is no part of the band it opens from, so it does not take its colour.
+    <div className="text-ink">
       <Button size="sm" onClick={() => setOpen(true)}>
         Answer
       </Button>
@@ -57,7 +58,7 @@ export function AnswerButton({ detail, onDone }: { detail: EventDetail; onDone: 
           />
         </Field>
       </Modal>
-    </>
+    </div>
   );
 }
 

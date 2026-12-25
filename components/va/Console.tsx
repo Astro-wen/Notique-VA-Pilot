@@ -213,7 +213,7 @@ export function Console() {
     else if (params.get("from") === "ticket" && params.get("project")) go("project", { id: params.get("project") ?? undefined, tab: params.get("tab") ?? "tickets", task: params.get("task") ?? undefined, from: params.get("via") ?? undefined });
     else go("queue");
   };
-  const verifyNav: VaNav | null = nav && { ...nav, go: (next, extra) => (next === "queue" ? goBack() : go(next, extra)) };
+  const verifyNav: VaNav | null = nav && { ...nav, /* What is wrong everywhere is no message that came in. */ waiting: me?.profile.role === "admin" ? 0 : waiting, go: (next, extra) => (next === "queue" ? goBack() : go(next, extra)) };
 
   // On a phone the sections are a strip that scrolls sideways. The one in use is brought into view.
   const strip = useRef<HTMLElement>(null);
