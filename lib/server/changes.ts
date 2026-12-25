@@ -257,28 +257,23 @@ function twoReplaced(a: Change, b: Change): boolean {
 /** Whether a change that is listed already tells this one. */
 const sameChange = (a: Change, b: Change) => plain(a.note.statement) === plain(b.note.statement) || (!!a.note.supersedes_id && a.note.supersedes_id === b.note.supersedes_id) || (!twoReplaced(a, b) && (sameFigure(a.note, b.note) || sameAmount(a.note, b.note)));
 
+type Found = Change & { at: string; fixed: boolean; byUser: boolean; earlier?: string[] };
+type AnyTask = Omit<ChangeTask, "id" | "project_id" | "agent_id">;
+const newest = (a: { at: string }, b: { at: string }) => Date.parse(b.at) - Date.parse(a.at);
+
 /**
- * The sentences that stand now, of notes that replaced an older one, or that the User corrected, after the ticket was
- * opened and before it was delivered. Each change once, the newest first. Promises are left out: their tickets say it in the first line.
- * before is what was said until then, where a note carries that. names are the people whose names say nothing about the work.
+ * The notes that stand now and replaced an older one, or that the User corrected, between these two times. Each change once.
+ * Promises are left out: their tickets say it in the first line. before is what was said until then, where a note carries that.
  */
-export function changedSince(
-  task: Omit<ChangeTask, "id" | "project_id" | "agent_id">,
-  notes: ChangeNote[],
-  fixes: Map<string, NoteFix>,
-  names: string[] = [],
-): ChangedSince[] {
-  const from = Date.parse(task.created_at);
-  // A delivery that was sent back is open again.
-  const to = task.status === "delivered" && task.delivered_at ? Date.parse(task.delivered_at) : Infinity;
+function changesIn(task: AnyTask, notes: ChangeNote[], fixes: Map<string, NoteFix>, from: number, to: number): Found[] {
   const during = (iso: string) => Date.parse(iso) > from && Date.parse(iso) <= to;
   const known = new Map(notes.map((n) => [n.id, n]));
   const counts = (n: ChangeNote) => n.verdict !== "declined" && n.verdict !== "insufficient";
   const replaced = new Set(notes.filter(counts).map((n) => n.supersedes_id));
   const firstLine = plain(task.description.split("\n")[0]);
-  const found: (Change & { at: string; fixed: boolean; byUser: boolean; earlier?: string[] })[] = [];
+  const found: Found[] = [];
   /**
-   * What the chain of a note said when the ticket was opened, for a note that came later: a price that changed twice is
+   * What the chain of a note said at the first of the two times, for a note that came later: a price that changed twice is
    * compared with the price the ticket names, not with the one in between. Null when no older note counts.
    */
   const atOpening = (n: ChangeNote): string | null => {
@@ -309,15 +304,38 @@ export function changedSince(
     if (!MATTERS.includes((old ?? n).section)) continue;
     found.push({ note: n, before: atOpening(n), at: n.created_at, fixed: false, byUser: false });
   }
-  const newest = (a: { at: string }, b: { at: string }) => Date.parse(b.at) - Date.parse(a.at);
-  const kept: typeof found = [];
+  const kept: Found[] = [];
   // Of two list prices the one the User corrected counts, else the newest.
-  // Back at what the ticket was opened on is no change.
+  // Back at what was said at first is no change.
   for (const c of found.filter((c) => !c.before || !saysSame(c.note, c.before)).sort((a, b) => Number(b.fixed) - Number(a.fixed) || newest(a, b))) if (!kept.some((k) => sameChange(k, c))) kept.push(c);
-  const request = { title: task.title, text: `${task.title} ${task.description}`, words: `${task.title}. ${withoutCorrection(task.description)}` };
-  return kept
-    .filter((c) => !elsewhere(request, c.note, c.before) && shares(request, c.note, c.before, names))
+  return kept;
+}
+
+const told = (changes: Found[]): ChangedSince[] =>
+  changes
     .sort(newest)
     .slice(0, MOST)
     .map((c) => ({ statement: c.note.statement, before: c.before, at: c.at, checked: c.note.checked, by_user: c.byUser, ...(c.byUser && c.earlier ? { earlier: c.earlier } : {}) }));
+
+/**
+ * What changed after the ticket was opened and before it was delivered, the newest first, where it touches the work.
+ * names are the people whose names say nothing about the work.
+ */
+export function changedSince(task: AnyTask, notes: ChangeNote[], fixes: Map<string, NoteFix>, names: string[] = []): ChangedSince[] {
+  // A delivery that was sent back is open again.
+  const to = task.status === "delivered" && task.delivered_at ? Date.parse(task.delivered_at) : Infinity;
+  const kept = changesIn(task, notes, fixes, Date.parse(task.created_at), to);
+  const request = { title: task.title, text: `${task.title} ${task.description}`, words: `${task.title}. ${withoutCorrection(task.description)}` };
+  return told(kept.filter((c) => !elsewhere(request, c.note, c.before) && shares(request, c.note, c.before, names)));
+}
+
+/** Finished work the User has not used yet. */
+export const unused = (t: { status: string; agent_feedback?: string | null }) => t.status === "delivered" && !t.agent_feedback;
+
+/**
+ * What changed after work was delivered, the newest first. Everything is told, also what may not touch this work: a
+ * change that is left out sends her client a wrong day.
+ */
+export function changedAfter(task: AnyTask, notes: ChangeNote[], fixes: Map<string, NoteFix>): ChangedSince[] {
+  return task.delivered_at ? told(changesIn(task, notes, fixes, Date.parse(task.delivered_at), Infinity)) : [];
 }

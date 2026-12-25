@@ -322,6 +322,8 @@ export interface Task {
   new_message?: NewMessage | null;
   /** getTask only: what changed for the client since this was opened and before it was delivered, newest first, five at most. */
   changed_since?: ChangedSince[];
+  /** getTask only, on finished work the User has not used yet: what changed for the client since it was delivered, newest first, five at most. */
+  changed_after?: ChangedSince[];
   /** getTask only: what the note this was opened from said then and says now, when the User corrected it or a later conversation made the promise anew. The ticket keeps its own words. */
   corrected?: { before: string; statement: string; /** The day the request has now. */ day?: string | null } | null;
   /** To the User, while it waits for her answer: who asked. Null when that person is not known any more. */
@@ -604,6 +606,8 @@ export interface WaitingRow {
   title_parts?: AmountPart[];
   /** On a question on a request: that request, for the line about a time that misses its day. */
   request?: NonNullable<ProjectListItem["with_assistant"]>[number];
+  /** On finished work: something about the client changed since it was delivered. */
+  changed?: boolean;
 }
 
 /** AI first draft of a ticket's deliverable. Staff only. */

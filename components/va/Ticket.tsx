@@ -7,6 +7,7 @@ import { CLOSED, OPEN_WORK } from "@/lib/tickets";
 import { TASK_CATEGORIES, type FileRow, type Task, type TaskDetail, type TaskMessage } from "@/lib/types";
 import { AddFile, FileItem, fileTitle } from "../FileList";
 import { Amounts } from "../Amounts";
+import { ChangedAfter } from "../ChangedAfter";
 import { TaskThread, Linked } from "../TaskThread";
 import { Badge, Button, ErrorNote, Field, Fold, IconButton, Input, Modal, Select, Spinner, Textarea, cx, useLoad, useNow, useToast } from "../ui";
 import type { VaNav } from "./Console";
@@ -745,6 +746,7 @@ export function Ticket({ nav, taskId, onChanged }: { nav: VaNav; taskId: string;
         </div>
       ) : null}
 
+      <ChangedAfter changes={task.changed_after} user={first} />
       {open && changed.length > 0 ? (
         <div className="rounded-lg bg-warn-soft px-3 py-2.5 text-[13px]">
           <h3 className="font-semibold text-ink">Changed since this ticket was opened</h3>

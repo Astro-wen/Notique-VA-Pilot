@@ -5,6 +5,7 @@ import { expectedOpen } from "@/lib/client/format";
 import { whoActed } from "@/lib/client/who";
 import type { ProjectListItem, WaitingRow } from "@/lib/types";
 import { RowTitle } from "../Amounts";
+import { CHANGED_AFTER } from "../ChangedAfter";
 import { Button, cx } from "../ui";
 
 /** Finished work of one client shown before "Show all". */
@@ -37,7 +38,7 @@ export function Waiting({ project, vaName, tz, onRequest, onNotes }: { project: 
   const lines: { key: string; words: [React.ReactNode, string?]; late?: string; go: () => void }[] = [
     ...rows.filter((r) => r.kind !== "ready").map((r) => ({ key: r.id, words: say(r), late: late(r), go: () => (r.kind === "note" ? onNotes(r.id) : onRequest(r.id)) })),
     ...(project.to_confirm ? [{ key: "confirm", words: [`${project.to_confirm} ${project.to_confirm === 1 ? "note" : "notes"} to confirm`] as [string], go: () => onNotes() }] : []),
-    ...shown.map((r) => ({ key: r.id, words: say(r), go: () => onRequest(r.id) })),
+    ...shown.map((r) => ({ key: r.id, words: say(r), late: r.changed ? CHANGED_AFTER : undefined, go: () => onRequest(r.id) })),
   ];
   return (
     <li>

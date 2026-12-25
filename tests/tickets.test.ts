@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
-import { changedSince, type ChangeNote, type NoteFix } from "@/lib/server/changes";
+import { changedAfter, changedSince, type ChangeNote, type NoteFix } from "@/lib/server/changes";
 import { doubtLine, doubtsIn, keepLine } from "@/lib/server/doubt";
 import { NEEDED_BY, actsIn, hangsOn, ticketDay, type Act, type ChainNote, type LogRow } from "@/lib/server/needed";
 
@@ -434,4 +434,27 @@ test("the last check: homes for sale are a search, another home stays out, and a
   const maple = changed(["The Maple St condo is listed at $405,000.", "The Maple St condo is listed at $415,000.", home]);
   for (const title of ["Request a showing of the Maple St condo", "Get the HOA documents for the Maple St condo"]) assert.equal(listedOn(maple, title).length, 1, title);
   for (const title of ["Request a showing of the Ballard Ave condo", "Find two house cleaners for the Maple St condo"]) assert.deepEqual(listedOn(maple, title), [], title);
+});
+
+test("U79: finished work is told every change since it was delivered, and none from before", () => {
+  const done = task({ status: "delivered", delivered_at: at(22), title: "Find the HOA dues for 118 Fern St", description: "Find the monthly dues." });
+  const after = (...notes: ChangeNote[]) => changedAfter(done, notes, new Map()).map((c) => [c.statement, c.checked]);
+  const monday = note({ section: "properties", tag: "Detail", subject: "118 Fern St", statement: "The inspection at 118 Fern St is Monday, December 28 at 10 AM." });
+  const moved = { ...monday, change_type: "changed", supersedes_id: monday.id, statement: "The inspection at 118 Fern St is moved to Tuesday, December 29 at 2 PM.", created_at: at(23), checked: false, id: "moved" };
+  const off = { ...moved, supersedes_id: "moved", statement: "The offer on 118 Fern St is off, so the inspection there is cancelled.", created_at: at(24), id: "off" };
+  assert.deepEqual(after(monday), []);
+  assert.deepEqual(after(monday, moved), [[moved.statement, false]]);
+  assert.deepEqual(after(monday, moved, { ...off, checked: true }), [[off.statement, true]]);
+  // Before it was delivered, the work could know.
+  assert.deepEqual(after(monday, { ...moved, created_at: at(21) }), []);
+  // Moved back to what it was then, thrown out, or a promise with a request of its own.
+  assert.deepEqual(after(monday, moved, { ...off, statement: monday.statement }), []);
+  assert.deepEqual(after(monday, { ...moved, verdict: "declined" }), []);
+  assert.deepEqual(after({ ...monday, section: "next_steps" }, { ...moved, section: "next_steps" }), []);
+  // The loan says nothing about the dues, and it is told all the same.
+  const loan = note({ tag: "Financing", statement: "They owe $392,000." });
+  const fixes = new Map([[loan.id, { at: at(23), statement: "They owe $397,000.", was: { statement: loan.statement } }]]);
+  assert.deepEqual(changedAfter(done, [{ ...loan, statement: "They owe $397,000." }], fixes).map((c) => [c.statement, c.by_user]), [["They owe $397,000.", true]]);
+  const many = Array.from({ length: 7 }, (_, i) => note({ section: "needs", statement: `Wish ${i}.`, supersedes_id: `gone${i}`, created_at: `2026-12-23T1${i}:00:00Z` }));
+  assert.equal(after(...many).length, 5);
 });

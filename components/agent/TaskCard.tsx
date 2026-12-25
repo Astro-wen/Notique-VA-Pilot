@@ -10,6 +10,7 @@ import { CLOSED, OPEN_WORK } from "@/lib/tickets";
 import type { FileRow, Task, TaskDetail } from "@/lib/types";
 import { AddFile, FileItem, TextPreview, fileTitle, isShortText } from "../FileList";
 import { Amounts } from "../Amounts";
+import { ChangedAfter } from "../ChangedAfter";
 import { TaskThread, useGrow } from "../TaskThread";
 import { useSession } from "../Session";
 import { Badge, Button, ErrorNote, Field, Input, Modal, Select, Spinner, Textarea, composing, cx, useLoad, useToast } from "../ui";
@@ -478,6 +479,7 @@ export function TaskCard({ taskId, row, corrected, vaName, tz, preview, onClose,
 
           {rounds && delivered ? (
             <div>
+              {task.changed_after?.length ? <div className="mb-3"><ChangedAfter changes={task.changed_after} /></div> : null}
               <div className="space-y-3">
                 {rounds.latest.map((f) => {
                   const row = <FileItem file={f} tz={tz} onUsed={() => void markUsed()} />;

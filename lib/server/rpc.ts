@@ -43,7 +43,7 @@ import { citesUser } from "./mail/clean";
 import { clockTime } from "./mail/dates";
 import { mailHandlers } from "./mail/handlers";
 import { doubtLine, doubtsOn, keepLine, keptByUser } from "./doubt";
-import { changedSince, type ChangeNote, type ChangeTask } from "./changes";
+import { changedAfter, changedSince, unused, type ChangeNote, type ChangeTask } from "./changes";
 import { attends, namesDay } from "./daykind";
 import { anotherJob, madeAnew, ownDay, settledAnew } from "./anew";
 import { dayOfAnEvent, hasItAlready, heardAbout, keepsDay, objectOf, secondJob, type Heard } from "./keptday";
@@ -408,9 +408,9 @@ async function userCorrections(factIds: string[]): Promise<Map<string, Correctio
 /**
  * What changed for the client of each ticket while it was open, by ticket, from the conversations that have been read.
  * The lists count what the ticket shows, so both come from here. Only notes that replaced another one or that the User
- * corrected can be a change, and only those are read.
+ * corrected can be a change, and only those are read. With changedAfter: what changed since each was delivered.
  */
-async function changesOn(tasks: ChangeTask[]): Promise<Map<string, ChangedSince[]>> {
+async function changesOn(tasks: ChangeTask[], since: typeof changedSince = changedSince): Promise<Map<string, ChangedSince[]>> {
   if (tasks.length === 0) return new Map();
   const [projectIds, agentIds] = [Array.from(new Set(tasks.map((t) => t.project_id))), Array.from(new Set(tasks.map((t) => t.agent_id)))];
   type Row = Omit<ChangeNote, "checked"> & { project_id: string; event_id: string };
@@ -437,7 +437,7 @@ async function changesOn(tasks: ChangeTask[]): Promise<Map<string, ChangedSince[
   for (const n of [...known.values()].sort((x, y) => Date.parse(y.created_at) - Date.parse(x.created_at) || x.id.localeCompare(y.id))) {
     if (status.has(n.event_id)) notes.set(n.project_id, [...(notes.get(n.project_id) ?? []), { ...n, checked: status.get(n.event_id) === "submitted" }]);
   }
-  return new Map(tasks.map((t) => [t.id, changedSince(t, notes.get(t.project_id) ?? [], corrections, [client.get(t.project_id) ?? "", names[t.agent_id] ?? ""])]));
+  return new Map(tasks.map((t) => [t.id, since(t, notes.get(t.project_id) ?? [], corrections, [client.get(t.project_id) ?? "", names[t.agent_id] ?? ""])]));
 }
 
 /** When something changed for each ticket: what changesOn lists, and what the User corrected on the ticket's own promise. */
@@ -1591,10 +1591,11 @@ async function projectList(agentId: string, forHer: boolean): Promise<ProjectLis
   ]);
   const [events, tasks] = [q(eventRows) as any[], q(taskRows) as any[]];
   const going = tasks.filter((t) => ["received", "in_progress"].includes(t.status));
-  const [promised, doubts, hers] = await Promise.all([
+  const [promised, doubts, hers, after] = await Promise.all([
     ticketDays(tasks.filter((t) => OPEN_WORK.includes(t.status))),
     doubtsOn(going.map((t) => t.id)),
     forHer ? waitingOnHer(agentId, projects, tasks, events.filter((e) => e.status === "submitted").map((e) => e.id)) : null,
+    forHer ? changesOn(tasks.filter(unused), changedAfter) : null,
   ]);
   const [kinds, moved, older] = await Promise.all([dayKinds(tasks, promised, unread), movedFrom(tasks, promised), etasOlder(tasks, promised)]);
   // The rows she reads the title of.
@@ -1614,7 +1615,7 @@ async function projectList(agentId: string, forHer: boolean): Promise<ProjectLis
       with_assistant: going.filter((t) => t.project_id === p.id).map(row),
       // A failed email is left out: nobody uploaded it, and the VA still sees it in the queue.
       failed_events: ev.filter((e) => e.status === "failed" && e.source !== "email").length,
-      ...(hers ? { waiting: (hers.waiting.get(p.id) ?? []).map((r) => (r.kind === "question" ? { ...r, request: row(tasks.find((t) => t.id === r.id)) } : struck.has(r.id) && r.kind !== "wrote" ? { ...r, title_parts: struck.get(r.id) } : r)), to_confirm: hers.confirm.get(p.id) ?? 0 } : {}),
+      ...(hers ? { waiting: (hers.waiting.get(p.id) ?? []).map((r) => (r.kind === "question" ? { ...r, request: row(tasks.find((t) => t.id === r.id)) } : struck.has(r.id) && r.kind !== "wrote" ? { ...r, title_parts: struck.get(r.id) } : r)).map((r) => (r.kind === "ready" && after?.get(r.id)?.length ? { ...r, changed: true } : r)), to_confirm: hers.confirm.get(p.id) ?? 0 } : {}),
       last_activity: last,
     };
   });
@@ -4116,7 +4117,7 @@ export const handlers: Record<string, Handler> = {
         draft = await loadDraft(task.id);
       }
     }
-    const [[shown], changed] = await Promise.all([decorateTasks([task]), changesOn([task])]);
+    const [[shown], changed, after] = await Promise.all([decorateTasks([task]), changesOn([task]), changesOn([task].filter(unused), changedAfter)]);
     const changed_since = changed.get(task.id) ?? [];
     // The instruction was written from the note the ticket was opened on, as it read then.
     const promise = await promiseOf(task, shown.promised ?? null);
@@ -4133,7 +4134,7 @@ export const handlers: Record<string, Handler> = {
     // The first line names a later conversation. Its title there is cut and has no double quotes, see afterLine.
     const [later] = isStaff(p) && note && note.event_id !== task.origin_event_id && /^After "/.test(task.description) ? (q(await db().from("events").select("id,title").eq("id", note.event_id)) as { id: string; title: string }[]) : [];
     const after_event_id = later && task.description.startsWith(afterLine(later.title, "")) ? later.id : null;
-    return { task: { ...shown, corrected: said, ...(isStaff(p) ? { new_message: asNew(fresh) } : task.status === "waiting" ? { asked_by: names[questionIn(rawMessages as Said[])?.sender_id ?? ""] ?? null } : {}), changed_since }, ...(isStaff(p) ? { notice: await noticeOn(task, given, unread) } : {}), project, messages, files: await decorateFiles(files), contextEvents: events, ...(after_event_id ? { after_event_id } : {}), ...(draft !== undefined ? { draft } : {}) };
+    return { task: { ...shown, corrected: said, ...(isStaff(p) ? { new_message: asNew(fresh) } : task.status === "waiting" ? { asked_by: names[questionIn(rawMessages as Said[])?.sender_id ?? ""] ?? null } : {}), changed_since, changed_after: after.get(task.id) ?? [] }, ...(isStaff(p) ? { notice: await noticeOn(task, given, unread) } : {}), project, messages, files: await decorateFiles(files), contextEvents: events, ...(after_event_id ? { after_event_id } : {}), ...(draft !== undefined ? { draft } : {}) };
   },
 
   /**
