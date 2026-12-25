@@ -15,8 +15,8 @@ const DAY_MS = 86400000;
 /** What a User did longer ago than this is no longer news, also when nobody opened it. */
 const NEWS_DAYS = 14;
 
-/** What can be opened: a ticket, a client's Deal status, where her answers are, and a client's files. */
-export type Place = "task" | "status" | "files";
+/** What can be opened: a ticket, a note she answered and a client's files. */
+export type Place = "task" | "note" | "files";
 interface Viewer {
   id: string;
   role: string;
@@ -150,8 +150,8 @@ export interface News {
   task_id?: string;
 }
 
-/** The place where a VA sees it. Opening that place is what clears it. */
-export const placeOf = (n: Pick<News, "kind" | "id" | "project_id" | "task_id">): string => (n.kind === "cancelled" || n.task_id ? `task:${n.task_id ?? n.id}` : `${n.kind === "answer" ? "status" : "files"}:${n.project_id}`);
+/** The place where a VA sees it. Opening that place is what clears it, for an answer the note itself. */
+export const placeOf = (n: Pick<News, "kind" | "id" | "project_id" | "task_id">): string => (n.kind === "cancelled" || n.task_id ? `task:${n.task_id ?? n.id}` : n.kind === "answer" ? `note:${n.id}` : `files:${n.project_id}`);
 
 /** What these Users did that has not been opened yet, newest first. */
 export async function newsFrom(userIds: string[], viewer: Viewer, fail: Fail): Promise<News[]> {

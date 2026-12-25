@@ -294,17 +294,18 @@ export function ProjectView({ nav, projectId, tab, taskId, note }: { nav: VaNav;
     return () => window.clearInterval(id);
   }, [working, projectId, reload, nav.refreshCounts]); // eslint-disable-line react-hooks/exhaustive-deps
   // What stands on this page is no longer new, also when it arrived while the page was open.
-  const place = tab === "profile" ? "status" : tab === "documents" ? "files" : taskId ? "task" : null;
-  const isNew = !!place && !!data?.unopened?.includes(`${place}:${place === "task" ? taskId : projectId}`);
+  // An answer in Deal status is opened by itself: only the note the VA came for.
+  const place = tab === "profile" ? (note ? "note" : null) : tab === "documents" ? "files" : taskId ? "task" : null;
+  const isNew = !!place && !!data?.unopened?.includes(`${place}:${place === "task" ? taskId : place === "note" ? note : projectId}`);
   useEffect(() => {
     if (!isNew) return;
-    rpc("vaOpened", { project_id: projectId, place, task_id: taskId })
+    rpc("vaOpened", { project_id: projectId, place, task_id: taskId, note_id: note })
       .then(() => {
         reload(true);
         nav.refreshCounts();
       })
       .catch(() => {});
-  }, [isNew, projectId, place, taskId, reload, nav.refreshCounts]); // eslint-disable-line react-hooks/exhaustive-deps
+  }, [isNew, projectId, place, taskId, note, reload, nav.refreshCounts]); // eslint-disable-line react-hooks/exhaustive-deps
   // Opened from an answer on Today or in Check-in: the note comes into view and is marked for a moment.
   const loaded = !!data;
   useEffect(() => {
@@ -343,6 +344,7 @@ export function ProjectView({ nav, projectId, tab, taskId, note }: { nav: VaNav;
   async function setResolved(fact: Fact, undo: boolean) {
     await rpc("resolveFact", { fact_id: fact.id, undo });
     await reload(true);
+    nav.refreshCounts();
   }
 
   async function resolveUnsure(fact: Fact) {
@@ -544,7 +546,7 @@ export function ProjectView({ nav, projectId, tab, taskId, note }: { nav: VaNav;
                 userName={first}
                 resolveInPlace={setResolved}
                 replies={replies}
-                settle={(f, { busy, close }) => <SettleAnswer fact={f} checking={data.events.find((e) => e.id === f.event_id)?.status === "submitted" ? undefined : () => nav.go("event", { id: f.event_id })} busy={busy} onDone={close} onSaved={() => reload(true)} />}
+                settle={(f, { busy, close }) => <SettleAnswer fact={f} checking={data.events.find((e) => e.id === f.event_id)?.status === "submitted" ? undefined : () => nav.go("event", { id: f.event_id })} busy={busy} onDone={close} onSaved={() => reload(true).then(nav.refreshCounts)} />}
               />
             )}
           </div>

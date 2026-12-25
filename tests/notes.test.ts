@@ -922,11 +922,15 @@ test("an answer closes the question in every list, is kept as her own words, and
   assert.deepEqual(await mine(), []);
   const [said] = (await va("vaCheckin", { agent_id: USER.id })).answers;
   assert.deepEqual([said.title, said.project_name, said.answer.text], [GARAGE, "Dana Whitfield", words]);
-  // Today has it too, until a VA has opened the client.
+  // Today has it too, until a VA has opened it.
   const today = async () => (await va("vaWorklist", {})).groups.find((g: Row) => g.key === "messages").items.map((i: Row) => [i.title, i.about, i.client]);
   assert.deepEqual(await today(), [[words, GARAGE, "Dana Whitfield"]]);
-  await va("vaOpened", { project_id: PROJECT, place: "status" });
-  assert.deepEqual(await today(), []);
+  // Each answer is news by itself: opening the other one leaves this one, and only a note of this client can be opened here.
+  await va("vaOpened", { project_id: PROJECT, place: "note", note_id: EARLIER });
+  await assert.rejects(va("vaOpened", { project_id: PROJECT, place: "note", note_id: randomUUID() }), { status: 404 });
+  assert.deepEqual([(await today()).length, (await va("vaMessages", {})).waiting, (await va("getProject", { project_id: PROJECT })).unopened.filter((x: string) => x.startsWith("note:"))], [1, 1, [`note:${NOTE}`]]);
+  await va("vaOpened", { project_id: PROJECT, place: "note", note_id: NOTE });
+  assert.deepEqual([await today(), (await va("vaMessages", {})).waiting], [[], 0]);
   assert.equal((await va("getEvent", { event_id: EVENT })).facts.find((f: Row) => f.id === NOTE).answer.text, words);
   const page = await va("getProject", { project_id: PROJECT });
   assert.deepEqual([page.needsInput, page.userAnswered.map((f: Row) => [f.id, f.answer.text])], [[], [[NOTE, words]]]);
@@ -1010,12 +1014,15 @@ test("the VA settles a note she answered from Deal status, also after the 24 hou
     return [p.facts.map((f: Row) => [f.statement, f.verdict]), p.userAnswered.map((f: Row) => f.answer.text)];
   };
   assert.deepEqual(await page(), [[], ["Use 785."]]);
+  const news = async () => (await va("vaMessages", {})).waiting;
+  assert.equal(await news(), 1);
   await assert.rejects(user("settleAnswer", { fact_id: NOTE, from_statement: PRICE }), { status: 403 });
   await assert.rejects(va("settleAnswer", { fact_id: NOTE, from_statement: "Something older" }), { status: 409 });
   await assert.rejects(va("settleAnswer", { fact_id: NOTE, from_statement: PRICE, statement: "  " }), /required/);
   const WORDS = "The house is asking $785,000, says Jarvis.";
   assert.deepEqual(await va("settleAnswer", { fact_id: NOTE, from_statement: PRICE, statement: WORDS }), { ok: true });
   assert.deepEqual(await page(), [[[WORDS, "edited"]], []]);
+  assert.equal(await news(), 0);
   // Her answer stays under it, for the VA and on her page.
   for (const as of [va, user]) assert.equal((await as("getProject", { project_id: PROJECT })).facts[0].answer.text, "Use 785.");
   // The page made for somebody else does not have it.
@@ -1045,8 +1052,10 @@ test("a question she answered leaves the VA's lists once the VA is done with it,
   assert.deepEqual([before[0], before[2]], [1, 1]);
   // A question is no statement that could be approved.
   await assert.rejects(va("settleAnswer", { fact_id: NOTE, from_statement: GARAGE }), { status: 409 });
+  assert.equal((await va("vaMessages", {})).waiting, 1);
   await va("resolveFact", { fact_id: NOTE });
   assert.deepEqual(await lists(), [0, 0, 1]);
+  assert.equal((await va("vaMessages", {})).waiting, 0);
   await va("resolveFact", { fact_id: NOTE, undo: true });
   assert.deepEqual(await lists(), before);
   assert.ok(note().resolved_at);

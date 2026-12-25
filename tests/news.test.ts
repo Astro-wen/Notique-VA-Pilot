@@ -29,7 +29,7 @@ test("a request is new until it is opened, and changed when something came after
 });
 
 test("each thing is cleared where it is seen", () => {
-  assert.deepEqual((["answer", "cancelled", "file"] as const).map((kind) => placeOf({ kind, id: "x", project_id: "p" })), ["status:p", "task:x", "files:p"]);
+  assert.deepEqual((["answer", "cancelled", "file"] as const).map((kind) => placeOf({ kind, id: "x", project_id: "p" })), ["note:x", "task:x", "files:p"]);
   // H31: a file on a request is seen on its ticket.
   assert.equal(placeOf({ kind: "file", id: "x", project_id: "p", task_id: "t" }), "task:t");
 });

@@ -716,14 +716,14 @@ export function worklistHandlers(kit: ServerKit, changesOn: (tasks: ChangeTask[]
       return { waiting: waiting.size + news.length + (escalated ? rows<{ id: string }>(escalated).length : 0) };
     },
 
-    /** Staff opened a ticket, a client's Deal status or a client's files, so what is there is no longer new. The page calls it only when something was. */
+    /** Staff opened a ticket, a note the User answered or a client's files, so what is there is no longer new. The page calls it only when something was. */
     async vaOpened(ctx, args): Promise<{ ok: true }> {
       const p = kit.staff(ctx);
       const project = await kit.loadProject(p, args.project_id);
-      const place = (["task", "status", "files"] as const).find((x) => x === args.place) ?? "status";
-      const ticket = place === "task" ? rows<{ id: string }>(await db().from("tasks").select("id").eq("project_id", project.id).eq("id", String(args.task_id)))[0] : null;
-      if (place === "task" && !ticket) throw new kit.RpcError("This ticket no longer exists.", 404);
-      await keepOpened(place, ticket?.id ?? project.id, p, (error) => {
+      const place = args.place === "task" || args.place === "note" ? args.place : "files";
+      const on = place === "files" ? project : rows<{ id: string }>(await db().from(place === "task" ? "tasks" : "facts").select("id").eq("project_id", project.id).eq("id", String(place === "task" ? args.task_id : args.note_id)))[0];
+      if (!on) throw new kit.RpcError(`This ${place === "task" ? "ticket" : "note"} no longer exists.`, 404);
+      await keepOpened(place, on.id, p, (error) => {
         logDetail("opened", error);
         return new kit.RpcError("This did not save. Try again.", 500);
       });
