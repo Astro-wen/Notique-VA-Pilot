@@ -8,7 +8,7 @@ import { hourSaid } from "@/lib/server/hour";
 import { addToRequest, fileMark, notThrough, type FilesSent } from "@/lib/client/requestFiles";
 import { firstName, sendTo, sentTo } from "@/lib/client/who";
 import type { Correction } from "@/lib/client/amounts";
-import { NONE, NO_CLIENT, clientsOnly } from "@/lib/ownCard";
+import { NONE, NO_CLIENT, currentClients } from "@/lib/ownCard";
 import { PARTS_PUT, SEVERAL } from "@/lib/several";
 import { CLOSED, OPEN_WORK } from "@/lib/tickets";
 import type { FileRow, Task, TaskDetail } from "@/lib/types";
@@ -45,7 +45,7 @@ export function TaskFormDialog({ open, onClose, projectId, task, onSaved, projec
   const [byHand, setByHand] = useState(false);
   const [busy, setBusy] = useState(false);
   const [locked, setLocked] = useState<string | null>(null);
-  const clients = clientsOnly(projects ?? []);
+  const clients = currentClients(projects ?? []).sort((a, b) => a.client_name.localeCompare(b.client_name));
   const [pid, setPid] = useState(projectId);
   // What is missing shows under its own field. What the server refused shows above the buttons.
   const [missing, setMissing] = useState<{ client?: string; title?: string }>({});

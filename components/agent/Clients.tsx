@@ -1,0 +1,77 @@
+"use client";
+import { useState } from "react";
+import { ChevronDown, ChevronRight } from "lucide-react";
+import { agoWords } from "@/lib/client/format";
+import { currentClients } from "@/lib/ownCard";
+import { hasWords } from "@/lib/client/words";
+import type { ProjectListItem } from "@/lib/types";
+import { Button, Card, Fold, Input, cx } from "../ui";
+
+/** From this many clients on they can be searched, and this many stand before "Show all". */
+const MANY = 10;
+
+/** All clients of the User, the newest first, with the past ones folded at the end. A search looks through both. */
+export function Clients({ clients, tz, onOpen }: { clients: ProjectListItem[]; tz?: string; onOpen: (id: string) => void }) {
+  const [find, setFind] = useState("");
+  const [all, setAll] = useState(false);
+  const [showPast, setShowPast] = useState(false);
+  const current = currentClients(clients);
+  const past = clients.filter((p) => p.archived_at);
+  const many = clients.length >= MANY;
+  const words = many ? find.trim() : "";
+  const found = words ? [...current, ...past].filter((p) => hasWords(p.client_name, words)) : all ? current : current.slice(0, MANY);
+  if (clients.length === 0) return <p className="mt-1 text-[13px] text-ink-2 pointer-coarse:text-sm">No clients yet.</p>;
+  const rows = (list: ProjectListItem[]) => list.map((p) => <Row key={p.id} client={p} tz={tz} marked={!!words && !!p.archived_at} onOpen={() => onOpen(p.id)} />);
+  return (
+    <>
+      {many ? <Input type="search" className="mt-2" aria-label="Find a client" placeholder="Find a client" autoComplete="off" enterKeyHint="search" value={find} onChange={(e) => setFind(e.target.value)} /> : null}
+      {words && found.length === 0 ? (
+        <p className="mt-3 text-sm text-ink-2 [overflow-wrap:anywhere]" role="status">
+          No client named &quot;{words}&quot;.
+        </p>
+      ) : (
+        <Card className="mt-2 overflow-hidden" data-tour="project-list">
+          {found.length ? <ul className="divide-y divide-line">{rows(found)}</ul> : null}
+          {!words && found.length < current.length ? (
+            <div className="border-t border-line px-4 py-1.5">
+              <Button variant="link" size="sm" onClick={() => setAll(true)}>
+                Show all {current.length}
+              </Button>
+            </div>
+          ) : null}
+          {!words && past.length ? (
+            <div className={cx(current.length > 0 && "border-t border-line")}>
+              <button className="btn flex min-h-11 w-full items-center gap-3 px-4 py-2.5 text-left hover:bg-page" aria-expanded={showPast} onClick={() => setShowPast(!showPast)}>
+                <span className="min-w-0 flex-1 text-sm font-medium pointer-coarse:text-[15px]">
+                  Past clients<span className="ml-2 text-[13px] font-normal tabular-nums text-ink-3">{past.length}</span>
+                </span>
+                <ChevronDown className={cx("h-4 w-4 shrink-0 text-ink-3 transition-transform", showPast && "rotate-180")} aria-hidden />
+              </button>
+              <Fold open={showPast} enter>
+                <ul className="divide-y divide-line border-t border-line">{rows(past)}</ul>
+              </Fold>
+            </div>
+          ) : null}
+        </Card>
+      )}
+    </>
+  );
+}
+
+function Row({ client: p, tz, marked, onOpen }: { client: ProjectListItem; tz?: string; marked: boolean; onOpen: () => void }) {
+  const small = "mt-0.5 block text-[13px] tabular-nums text-ink-3 pointer-coarse:text-sm";
+  return (
+    <li>
+      <button className="btn flex w-full items-center gap-3 px-4 py-3 text-left hover:bg-page" onClick={onOpen}>
+        <span className="min-w-0 flex-1">
+          <span className="block [overflow-wrap:anywhere] text-sm font-medium pointer-coarse:text-[15px]">{p.client_name}</span>
+          {marked ? <span className={small}>Past client</span> : null}
+          <span className={small}>{p.last_activity ? `Last conversation ${agoWords(p.last_activity, tz)}` : "No conversations yet"}</span>
+          {p.failed_events ? <span className={small}>Could not read {p.failed_events === 1 ? "a conversation" : `${p.failed_events} conversations`}</span> : null}
+          {p.suggested && !p.archived_at ? <span className={small}>{p.suggested === 1 ? "1 suggested follow-up" : `${p.suggested} suggested follow-ups`}</span> : null}
+        </span>
+        <ChevronRight className="h-4 w-4 shrink-0 text-ink-3" aria-hidden />
+      </button>
+    </li>
+  );
+}

@@ -11,6 +11,7 @@ import { fileMark } from "@/lib/client/requestFiles";
 import { SEVERAL, SEVERAL_TITLE, severalWords } from "@/lib/several";
 import type { EventRow, EventSource, Project, Task } from "@/lib/types";
 import { Button, ErrorNote, Field, IconButton, Input, Modal, Select, Textarea, cx } from "./ui";
+import { NameTaken, takenBy, type Taken } from "./NameTaken";
 import { useSession } from "./Session";
 
 type AddKind = "audio" | "transcript" | "texts" | "note" | "files";
@@ -206,6 +207,8 @@ interface Problem {
   where: "client" | "name" | "when" | "file" | "text" | "send";
   message: string;
 }
+/** From A to Z, for the choice of a client. */
+const byName = (a: { client_name: string }, b: { client_name: string }) => a.client_name.localeCompare(b.client_name);
 interface Outcome {
   event?: EventRow;
   files?: { pid: string; count: number };
@@ -232,7 +235,8 @@ export function AddEventDialog({ open, onClose, projects, agentId, defaultProjec
   const [projectId, setProjectId] = useState(defaultProjectId ?? "");
   const several = canSeveral && projectId === SEVERAL;
   const [newClient, setNewClient] = useState("");
-  const [made, setMade] = useState<Project | null>(null);
+  const [made, setMade] = useState<Pick<Project, "id" | "client_name"> | null>(null);
+  const [taken, setTaken] = useState<Taken | null>(null);
   const [title, setTitle] = useState("");
   const [when, setWhen] = useState(toLocalInput(null));
   const [day, setDay] = useState<"today" | "yesterday" | "other">("today");
@@ -260,6 +264,9 @@ export function AddEventDialog({ open, onClose, projects, agentId, defaultProjec
   useEffect(() => {
     if (problem) formRef.current?.querySelector(`[data-where="${problem.where}"]`)?.scrollIntoView({ block: "nearest", behavior: "smooth" });
   }, [problem]);
+  useEffect(() => {
+    if (taken) formRef.current?.querySelector(`[data-where="name"]`)?.scrollIntoView({ block: "nearest", behavior: "smooth" });
+  }, [taken]);
 
   /** Something under this problem was just changed, so it has been heard. */
   const fixed = (where: Problem["where"]) => setProblem((p) => (p?.where === where ? null : p));
@@ -272,6 +279,7 @@ export function AddEventDialog({ open, onClose, projects, agentId, defaultProjec
       setMade(null);
     }
     setNewClient("");
+    setTaken(null);
     setTitle("");
     setWhen(toLocalInput(null, tz));
     setDay("today");
@@ -455,6 +463,7 @@ export function AddEventDialog({ open, onClose, projects, agentId, defaultProjec
     const fail = (where: Problem["where"], message: string) => setProblem({ where, message });
     const check = missing();
     setProblem(check.problem);
+    setTaken(null);
     if (check.problem) return;
     const at = check.at;
 
@@ -572,6 +581,8 @@ export function AddEventDialog({ open, onClose, projects, agentId, defaultProjec
       setPhase("form");
       // Stopped by hand: back to the form with everything in place, and nothing to explain.
       if (!stop.signal.aborted) {
+        const same = takenBy(err);
+        if (same) return setTaken(same);
         const big = user && (err as ApiError).status === 413 ? files.find((f) => !sent.current.up.has(f)) : undefined;
         fail("send", big ? tooLarge(big) : err instanceof Dropped ? "It did not go through. Check your connection and try again." : (err as Error).message);
       }
@@ -627,12 +638,13 @@ export function AddEventDialog({ open, onClose, projects, agentId, defaultProjec
           <Field label="Client" error={fieldError("client")}>
             <Select value={projectId} onChange={(e) => {
                 setProjectId(e.target.value);
+                setTaken(null);
                 fixed("client");
               }}>
               <option value="" disabled>
                 Choose a client
               </option>
-              {projects.map((p) => (
+              {[...projects].sort(byName).map((p) => (
                 <option key={p.id} value={p.id}>
                   {p.client_name}
                 </option>
@@ -649,9 +661,19 @@ export function AddEventDialog({ open, onClose, projects, agentId, defaultProjec
           <Field label="Client name" error={fieldError("name")}>
             <Input value={newClient} onChange={(e) => {
                 setNewClient(e.target.value);
+                setTaken(null);
                 fixed("name");
               }} placeholder="Michael and Jenny Chen" maxLength={120} />
           </Field>
+          <NameTaken
+            taken={taken}
+            verb="Use"
+            onPick={(c) => {
+              setMade(c);
+              setProjectId(c.id);
+              setTaken(null);
+            }}
+          />
         </div>
       ) : null}
     </>

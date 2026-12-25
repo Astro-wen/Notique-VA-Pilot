@@ -1,0 +1,105 @@
+"use client";
+import { useState } from "react";
+import { rpc } from "@/lib/client/api";
+import type { Project } from "@/lib/types";
+import { Button, Fold, Modal, cx } from "./ui";
+
+type Client = Pick<Project, "id" | "client_name" | "archived_at">;
+
+/** The quiet button in Edit client. A client nothing hangs on is deleted, any other one moves to past clients. One that is past already moves back from its page. */
+export function PastButton({ client, empty, disabled, onPast, onDelete }: { client: Client; empty?: boolean; disabled?: boolean; onPast: () => Promise<unknown>; onDelete: () => void }) {
+  const [busy, setBusy] = useState(false);
+  if (!empty && client.archived_at) return null;
+  return (
+    <Button variant="ghost" className={cx("-ml-3 mr-auto !px-3", empty && "!text-bad")} busy={busy} disabled={disabled} onClick={() => (empty ? onDelete() : (setBusy(true), void onPast().finally(() => setBusy(false))))}>
+      {empty ? "Delete client" : "Move to past clients"}
+    </Button>
+  );
+}
+
+/** Stands under the name on the page of a past client, with the way back. */
+export function PastLine({ client, onChanged, plain }: { client: Client; onChanged: () => Promise<unknown>; /** Only says it. */ plain?: boolean }) {
+  const [busy, setBusy] = useState(false);
+  const [failed, setFailed] = useState<string | null>(null);
+  async function back() {
+    if (busy) return;
+    setBusy(true);
+    setFailed(null);
+    try {
+      await rpc("updateProject", { project_id: client.id, archive: false });
+      await onChanged();
+    } catch (err) {
+      setFailed((err as Error).message);
+    } finally {
+      setBusy(false);
+    }
+  }
+  return (
+    <Fold open={!!client.archived_at} enter>
+      <div className="pt-3">
+        <div className="flex flex-wrap items-center gap-x-3 gap-y-2 rounded-xl border border-line bg-white px-4 py-2.5">
+          <p className="mr-auto text-sm font-medium">Past client</p>
+          {plain ? null : (
+            <Button size="sm" className="pointer-coarse:!h-11" busy={busy} onClick={() => void back()}>
+              Move back to your clients
+            </Button>
+          )}
+          {failed ? (
+            <p role="alert" className="basis-full text-[13px] text-bad">
+              {failed}
+            </p>
+          ) : null}
+        </div>
+      </div>
+    </Fold>
+  );
+}
+
+/** Asks before an empty client is deleted. */
+export function DeleteClientDialog({ client, open, onClose, onDeleted }: { client: Client; open: boolean; onClose: () => void; onDeleted: () => void }) {
+  const [busy, setBusy] = useState(false);
+  const [failed, setFailed] = useState<string | null>(null);
+  const close = () => {
+    if (busy) return;
+    setFailed(null);
+    onClose();
+  };
+  async function remove() {
+    if (busy) return;
+    setBusy(true);
+    setFailed(null);
+    try {
+      await rpc("deleteProject", { project_id: client.id });
+      onClose();
+      onDeleted();
+    } catch (err) {
+      setFailed((err as Error).message);
+    } finally {
+      setBusy(false);
+    }
+  }
+  return (
+    <Modal
+      open={open}
+      onClose={close}
+      title={`Delete ${client.client_name}?`}
+      footer={
+        <>
+          <Button disabled={busy} onClick={close}>
+            Keep client
+          </Button>
+          <Button variant="danger" busy={busy} onClick={() => void remove()}>
+            Delete
+          </Button>
+        </>
+      }
+    >
+      <p className="text-sm text-ink-2">This cannot be undone.</p>
+      {failed ? (
+        <p role="alert" className="mt-3 text-[13px] text-bad">
+          {failed}
+        </p>
+      ) : null}
+    </Modal>
+  );
+}

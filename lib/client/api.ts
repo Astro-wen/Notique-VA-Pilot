@@ -20,9 +20,12 @@ let token: string | null = null;
 
 export class ApiError extends Error {
   status: number;
-  constructor(message: string, status: number) {
+  /** The client that has this name already. */
+  client?: { id: string; client_name: string };
+  constructor(message: string, status: number, client?: { id: string; client_name: string }) {
     super(message);
     this.status = status;
+    this.client = client;
   }
 }
 
@@ -60,12 +63,12 @@ export async function rpc<T = unknown>(fn: string, args: Record<string, unknown>
   } catch {
     throw new ApiError(OFFLINE, 0);
   }
-  const answer = (await res.json().catch(() => null)) as { data?: T; error?: string } | null;
+  const answer = (await res.json().catch(() => null)) as { data?: T; error?: string; client?: { id: string; client_name: string } } | null;
   if (!res.ok || !answer) {
     // The server no longer accepts this session. The session keeper hears it and decides what the person sees.
     if (res.status === 401 && typeof window !== "undefined") window.dispatchEvent(new Event(SESSION_REFUSED));
     if (res.status === 403 && answer?.error === NOT_YOURS && typeof window !== "undefined") window.dispatchEvent(new Event(USER_REFUSED));
-    throw new ApiError(answer?.error ?? "That did not work. Try again in a moment.", res.status);
+    throw new ApiError(answer?.error ?? "That did not work. Try again in a moment.", res.status, answer?.client);
   }
   return answer.data as T;
 }

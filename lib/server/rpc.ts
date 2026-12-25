@@ -37,7 +37,7 @@ import { accountHolds, ownCard } from "./ownCard";
 import { SEVERAL, noDraft, partsPut } from "../several";
 import { REASON_MAX, cancelledLine } from "../cancelled";
 import { hourChanged, hourSaid, withHour } from "./hour";
-import { NONE, clientOf, clientSaid, clientsOnly } from "@/lib/ownCard";
+import { NONE, clientOf, clientSaid, currentClients } from "@/lib/ownCard";
 import { DEAL_TYPES, dealForModel } from "./deal";
 import { passwordHandlers } from "./password";
 import { emailAddress, siteHandlers, waysFor } from "./site";
@@ -65,6 +65,9 @@ import { FEEDBACK, answersSince, marksOn, newsFrom, placeOf } from "./news";
 import { ESCALATED, LEAD_ANSWER, escalatedBy, leadAnswers } from "./escalation";
 import { CANCELLED, OPENED, REOPENED, calledOff, firstOpened, givenOn, openedSince, unopenedOn } from "./opened";
 import { firstName, whoActed } from "@/lib/client/who";
+import { clientNamed, fromPast, hasNothing, toPast } from "./pastClients";
+import { comingUp } from "./comingUp";
+import { newAssistant, noteAssistant, sawAssistant } from "./newAssistant";
 import { ANSWER_MAX, ASK, NOT_TRUE, QUESTION_MAX, SETTLED, askWith, readOnNotes } from "./questions";
 import { canSayNotRight, wantsWords } from "@/lib/client/asked";
 import { pendingSenderCount, syncAllMailboxes } from "./mail/sync";
@@ -109,9 +112,12 @@ import { OPEN_SECTIONS, SECTION_KEYS, SECTION_TAGS, TASK_SECTIONS } from "@/lib/
 
 export class RpcError extends Error {
   status: number;
-  constructor(message: string, status = 400) {
+  /** The client a name belongs to already, so the screen can offer it. */
+  client?: { id: string; client_name: string };
+  constructor(message: string, status = 400, client?: { id: string; client_name: string }) {
     super(message);
     this.status = status;
+    this.client = client;
   }
 }
 
@@ -133,6 +139,11 @@ type DbAnswer<T> = { data: T | null; error: { message: string } | null };
 function unread(error: unknown): RpcError {
   logDetail("read failed", error);
   return new RpcError("That did not load. Try again.", 500);
+}
+
+function unsaved(error: unknown): RpcError {
+  logDetail("write failed", error);
+  return new RpcError(NOT_SAVED, 500);
 }
 
 /** The rows of a read. */
@@ -273,6 +284,15 @@ async function loadClient(p: Profile, projectId: unknown): Promise<Project> {
   return project;
 }
 
+const PAST_CLIENT = "This is a past client. Move the client back first.";
+
+/** A past client is current again, by the button or because something was added. */
+async function backFromPast(p: Profile, project: Project): Promise<void> {
+  if (!project.archived_at) return;
+  await fromPast(project, unsaved);
+  await audit(p, "project.back", "project", project.id);
+}
+
 /** Where a request about no client goes. Staff say whose it is. */
 async function noClientCard(p: Profile, agentId: unknown): Promise<Project> {
   const id = p.role === "agent" ? p.id : str(agentId, "User");
@@ -346,6 +366,7 @@ async function tellAssistant(agentId: string, before: string | null): Promise<vo
     if (!now || now === before) return;
     // The one before may have been taken away first.
     const former = before ?? (q(await db().from("audit_log").select("object_id").eq("action", "assignment.remove").eq("detail->>agent_id", agentId).order("at", { ascending: false }).limit(1)) as { object_id: string }[])[0]?.object_id;
+    if (former && former !== now) await noteAssistant(agentId, now, former).catch((error) => logDetail("new assistant", error));
     if (former && former !== now) await notify({ agent_id: agentId, kind: "assistant", by: now, former });
   } catch {
     /* Why is in the log. The change itself is done. */
@@ -1662,26 +1683,43 @@ async function seenBy(tasks: Pick<Task, "id" | "status">[]): Promise<Map<string,
   return new Map([...opened].flatMap(([id, o]) => { const name = firstName(names[o.by ?? ""]); return name ? [[id, name] as const] : []; }));
 }
 
-/** forHer: the User reads it herself, so it also says what waits on her. */
+/** Finished requests stay on the User's home this long. */
+const FINISHED_DAYS = 14;
+
+/** Finished requests with an answer, which no longer stand as ready, with who delivered them. By client, the newest first. */
+async function finishedFor(tasks: Task[], standing: Set<string>): Promise<Map<string, NonNullable<ProjectListItem["finished"]>>> {
+  const done = tasks.filter((t) => t.status === "delivered" && t.agent_feedback && t.delivered_at && daysSince(t.delivered_at) <= FINISHED_DAYS && !standing.has(t.id));
+  const acts = await logOf(["task.deliver"], done.map((t) => t.id));
+  const actor = new Map(acts.map((a) => [a.object_id, a.actor_id]));
+  const names = await nameMap([...actor.values()]);
+  const found = new Map<string, NonNullable<ProjectListItem["finished"]>>();
+  for (const t of done) found.set(t.project_id, [...(found.get(t.project_id) ?? []), { id: t.id, title: t.title, delivered_at: t.delivered_at as string, by: firstName(names[actor.get(t.id) ?? ""]) }]);
+  return found;
+}
+
+/** Every client, the past ones too: the lists set those apart by archived_at. forHer: the User reads it herself, so it also says what waits on her, what comes up and what was finished. */
 async function projectList(agentId: string, forHer: boolean): Promise<ProjectListItem[]> {
-  const projects = q(await db().from("projects").select("*").eq("agent_id", agentId).is("archived_at", null).order("created_at", { ascending: false })) as Project[];
+  const projects = q(await db().from("projects").select("*").eq("agent_id", agentId).order("created_at", { ascending: false })) as Project[];
   if (projects.length === 0) return [];
   const ids = projects.map((p) => p.id);
   const [eventRows, taskRows] = await Promise.all([
-    db().from("events").select("id,project_id,status,source,occurred_at").in("project_id", ids),
+    db().from("events").select("id,project_id,status,source,occurred_at,settles").in("project_id", ids),
     db().from("tasks").select("id,project_id,agent_id,status,agent_feedback,title,description,eta,created_at,assigned_at,delivered_at,origin_fact_id").in("project_id", ids),
   ]);
   const [events, tasks] = [q(eventRows) as any[], q(taskRows) as any[]];
   const going = tasks.filter((t) => ["received", "in_progress"].includes(t.status));
-  const [promised, doubts, hers, after] = await Promise.all([
+  const settled = new Set<string>(events.filter((e) => ["ready", "in_review"].includes(e.status)).flatMap((e) => e.settles ?? []));
+  const [promised, doubts, hers, after, coming] = await Promise.all([
     ticketDays(tasks.filter((t) => OPEN_WORK.includes(t.status))),
     doubtsOn(going.map((t) => t.id)),
     forHer ? waitingOnHer(agentId, projects, tasks, events.filter((e) => e.status === "submitted").map((e) => e.id)) : null,
     forHer ? changesOn(tasks.filter(unused), changedAfter) : null,
+    forHer ? comingFor(agentId, projects.filter((p) => !p.is_own && !p.archived_at).map((p) => p.id), settled) : [],
   ]);
+  const finished = hers ? await finishedFor(tasks, new Set([...hers.waiting.values()].flat().map((r) => r.id))) : new Map<string, NonNullable<ProjectListItem["finished"]>>();
   const [kinds, moved, older, seen] = await Promise.all([dayKinds(tasks, promised, unread), movedFrom(tasks, promised), etasOlder(tasks, promised), forHer ? seenBy(going) : new Map<string, string>()]);
   // The rows she reads the title of.
-  const read = new Set([...going.map((t) => t.id), ...[...(hers?.waiting.values() ?? [])].flat().flatMap((r) => (["ready", "cancelled"].includes(r.kind) ? [r.id] : []))]);
+  const read = new Set([...going.map((t) => t.id), ...[...(hers?.waiting.values() ?? [])].flat().flatMap((r) => (["ready", "cancelled"].includes(r.kind) ? [r.id] : [])), ...[...finished.values()].flat().map((t) => t.id)]);
   const struck = hers ? await struckTitles(tasks.filter((t) => read.has(t.id)).map((t) => ({ ...t, promised: promised.get(t.id)?.day ?? null, day_kind: kinds.get(t.id)?.day_kind ?? null, day_first: moved.get(t.id) ?? null })), true) : new Map<string, AmountPart[]>();
   const row = (t: Task) => ({ id: t.id, title: t.title, eta: t.eta ?? null, status: t.status, promised: promised.get(t.id)?.day ?? null, day_kind: kinds.get(t.id)?.day_kind ?? null, day_time: kinds.get(t.id)?.day_time ?? null, day_moved: moved.has(t.id), eta_older: older.has(t.id), is_request: promised.get(t.id)?.request ?? false, description: String(t.description ?? "").split("\n")[0], maybe_dropped: doubts.get(t.id) ?? null, title_parts: struck.get(t.id), ...(seen.has(t.id) ? { seen_by: seen.get(t.id) } : {}) });
   return projects.map((p) => {
@@ -1697,10 +1735,16 @@ async function projectList(agentId: string, forHer: boolean): Promise<ProjectLis
       with_assistant: going.filter((t) => t.project_id === p.id).map(row),
       // A failed email is left out: nobody uploaded it, and the VA still sees it in the queue.
       failed_events: ev.filter((e) => e.status === "failed" && e.source !== "email").length,
-      ...(hers ? { waiting: (hers.waiting.get(p.id) ?? []).map((r) => (r.kind === "question" ? { ...r, request: row(tasks.find((t) => t.id === r.id)) } : struck.has(r.id) && r.kind !== "wrote" ? { ...r, title_parts: struck.get(r.id) } : r)).map((r) => (r.kind === "ready" && after?.get(r.id)?.length ? { ...r, changed: true } : r)), to_confirm: hers.confirm.get(p.id) ?? 0 } : {}),
+      ...(hers ? { waiting: (hers.waiting.get(p.id) ?? []).map((r) => (r.kind === "question" ? { ...r, request: row(tasks.find((t) => t.id === r.id)) } : struck.has(r.id) && r.kind !== "wrote" ? { ...r, title_parts: struck.get(r.id) } : r)).map((r) => (r.kind === "ready" && after?.get(r.id)?.length ? { ...r, changed: true } : r)), to_confirm: hers.confirm.get(p.id) ?? 0, coming: coming.filter((c) => c.project_id === p.id).map((c) => ({ id: c.id, day: c.day, text: c.text, unverified: c.unverified })), finished: (finished.get(p.id) ?? []).map((t) => ({ ...t, title_parts: struck.get(t.id) })) } : {}),
       last_activity: last,
     };
   });
+}
+
+async function comingFor(agentId: string, projectIds: string[], settled: Set<string>) {
+  if (projectIds.length === 0) return [];
+  const { timezone } = q(await db().from("profiles").select("timezone").eq("id", agentId).single()) as { timezone: string };
+  return comingUp({ id: agentId, timezone }, projectIds, settled, new Date(), { replaced: replacedNotes, daysOn: (ids) => daysSet(ids, unread), fail: unread });
 }
 
 /**
@@ -1716,7 +1760,9 @@ async function waitingOnHer(agentId: string, projects: Project[], tasks: Task[],
     unopenedOn(quiet.map((t) => t.id), agentId, unread),
     submittedIds.length ? db().from("facts").select("id,project_id,section,statement,verified_by").in("event_id", submittedIds).eq("verdict", "insufficient").is("resolved_at", null).order("created_at", { ascending: false }) : null,
   ]);
-  const unsure = notes ? (q(notes) as Pick<Fact, "id" | "project_id" | "section" | "statement" | "verified_by">[]) : [];
+  // Nobody is asked about the notes of a past client.
+  const past = new Set(projects.filter((p) => p.archived_at).map((p) => p.id));
+  const unsure = notes ? (q(notes) as Pick<Fact, "id" | "project_id" | "section" | "statement" | "verified_by">[]).filter((f) => !past.has(f.project_id)) : [];
   const [on, askers] = await Promise.all([readOnNotes(unsure.map((f) => f.id), unread), askersOf(unsure)]);
   const names = await nameMap([agentId, ...askers.values(), ...asked.map((a) => a.by), ...[...unopened.values()].map((n) => n.by)]);
   const by = (id: string | null | undefined) => firstName(names[id ?? ""]);
@@ -2155,14 +2201,15 @@ export async function sendMorningBriefs(): Promise<{ sent: number; skipped: numb
       }
       const agent = q(await db().from("profiles").select("name,timezone").eq("id", row.agent_id).single()) as { name: string; timezone: string };
       const assistant = firstName((await herAssistant(row.agent_id))?.name);
-      const projects = q(await db().from("projects").select("id,client_name,is_own").eq("agent_id", row.agent_id)) as { id: string; client_name: string; is_own: boolean }[];
+      const projects = q(await db().from("projects").select("id,client_name,is_own,archived_at").eq("agent_id", row.agent_id)) as { id: string; client_name: string; is_own: boolean; archived_at: string | null }[];
+      const past = new Set(projects.filter((x) => x.archived_at).map((x) => x.id));
       const pname = (id: string) => clientSaid(projects.find((x) => x.id === id));
       const of = () => db().from("tasks").select("id,title,status,project_id,agent_feedback,delivered_at,eta,origin_fact_id,origin_event_id,created_by").eq("agent_id", row.agent_id);
       const [going, done] = await Promise.all([
         of().in("status", ["suggested", ...OPEN_WORK]).order("created_at", { ascending: false }),
         of().eq("status", "delivered").order("delivered_at", { ascending: false }).limit(FINISHED_SHOWN),
       ]);
-      const tasks = [...(q(going) as any[]), ...(q(done) as any[])];
+      const tasks = [...(q(going) as any[]), ...(q(done) as any[])].filter((t) => !past.has(t.project_id));
       const ready = tasks.filter((t) => t.status === "delivered" && !t.agent_feedback && daysSince(t.delivered_at) <= 7);
       const waiting = tasks.filter((t) => t.status === "waiting");
       // Today is the user's day. A ticket with no ETA is due on the day that was promised, as on every screen.
@@ -2172,7 +2219,7 @@ export async function sendMorningBriefs(): Promise<{ sent: number; skipped: numb
       const promised = await ticketDays(underway);
       const older = await etasOlder(underway, promised);
       const comesToday = underway.filter((t) => (t.eta && !older.has(t.id) ? localDay(new Date(t.eta), agent.timezone) === todayDay : promised.get(t.id)?.day === today));
-      const submitted = q(await db().from("events").select("id").eq("agent_id", row.agent_id).eq("status", "submitted")) as { id: string }[];
+      const submitted = (q(await db().from("events").select("id,project_id").eq("agent_id", row.agent_id).eq("status", "submitted")) as { id: string; project_id: string }[]).filter((e) => !past.has(e.project_id));
       // What the AI suggests from a conversation no VA has checked is not told.
       const checked = new Set(submitted.map((e) => e.id));
       // Nor is a day that only the AI wrote: a person made the request, or gave it a time.
@@ -2781,14 +2828,16 @@ export const handlers: Record<string, Handler> = {
     const p = me(ctx);
     let assistant: string | null = null;
     let answered = false;
+    let given: string | null = null;
     let ways = {};
     if (p.role === "agent") {
       answered = (q(await db().from("audit_log").select("at").eq("action", "profile.timezone").eq("object_id", p.id).eq("actor_id", p.id).limit(1)) as { at: string }[]).length > 0;
       const hers = await herAssistant(p.id);
       assistant = hers?.name ?? null;
+      given = hers && (await newAssistant(p, hers.id, unread)) ? firstName(hers.name) : null;
       ways = await waysFor(p.id, hers?.id ?? null);
     }
-    return { profile: p, agents: await agentSummaries(p), assistant, ...ways, timezone_answered: answered, mail: practiceMailAllowed(), ...(p.role === "agent" ? { push_key: pushKey(), notices: await noticeWays(p.id).catch(() => ({ phone: 0, email: false, text: false })) } : {}) };
+    return { profile: p, agents: await agentSummaries(p), assistant, ...(given ? { new_assistant: given } : {}), ...ways, timezone_answered: answered, mail: practiceMailAllowed(), ...(p.role === "agent" ? { push_key: pushKey(), notices: await noticeWays(p.id).catch(() => ({ phone: 0, email: false, text: false })) } : {}) };
   },
 
   /**
@@ -2826,6 +2875,14 @@ export const handlers: Record<string, Handler> = {
     if (next !== p.timezone) wrote(await db().from("profiles").update({ timezone: next }).eq("id", p.id).select("id"));
     // This row is the answer, so a failed write must not pass for one.
     wrote(await db().from("audit_log").insert({ actor_id: p.id, action: "profile.timezone", object_type: "profile", object_id: p.id, detail: { timezone: next, before: p.timezone } }));
+    return { ok: true };
+  },
+
+  /** The User has read that somebody else is the assistant now. */
+  async seenAssistant(ctx) {
+    const p = me(ctx);
+    if (p.role !== "agent") throw new RpcError("This action is only available to Users.", 403);
+    await sawAssistant(p.id, unsaved);
     return { ok: true };
   },
 
@@ -3067,6 +3124,11 @@ export const handlers: Record<string, Handler> = {
     const deal = DEAL_TYPES.includes(args.deal_type) ? args.deal_type : "other";
     const twinProject = await recentTwin<Project>("projects", { agent_id: agentId, client_name: str(args.client_name, "Client name", 80), created_by: p.id });
     if (twinProject) return twinProject;
+    const same = await clientNamed(agentId, str(args.client_name, "Client name", 80), unread);
+    if (same) {
+      const who = p.role === "agent" ? null : firstName((await nameMap([agentId]))[agentId]);
+      throw new RpcError(`${who ? `${who} already has` : "You already have"} a client named ${same.client_name}.`, 409, same);
+    }
     const row = wrote(
       await db()
         .from("projects")
@@ -3086,8 +3148,23 @@ export const handlers: Record<string, Handler> = {
     if ("area" in args) patch.area = optStr(args.area, 120);
     if ("budget" in args) patch.budget = optStr(args.budget, 60);
     if (DEAL_TYPES.includes(args.deal_type)) patch.deal_type = args.deal_type;
-    if (args.archive === true) patch.archived_at = new Date().toISOString();
+    if (args.archive === true && !project.archived_at) {
+      await toPast(project, unsaved);
+      await audit(p, "project.past", "project", project.id);
+    }
+    if (args.archive === false) await backFromPast(p, project);
+    if (Object.keys(patch).length === 0) return q(await db().from("projects").select("*").eq("id", project.id).single()) as Project;
     return wrote(await db().from("projects").update(patch).eq("id", project.id).select("*").single()) as Project;
+  },
+
+  /** Only a client nothing hangs on. It is counted here again, because something may have been added since the screen offered this. */
+  async deleteProject(ctx, args) {
+    const p = me(ctx);
+    const project = await loadClient(p, args.project_id);
+    if (!(await hasNothing(project.id))) throw new RpcError("This client is not empty any more. Move the client to past clients.", 409);
+    wrote(await db().from("projects").delete().eq("id", project.id).select("id"));
+    await audit(p, "project.delete", "project", project.id, { client_name: project.client_name });
+    return { ok: true };
   },
 
   async getProject(ctx, args): Promise<ProjectDetail> {
@@ -3099,7 +3176,8 @@ export const handlers: Record<string, Handler> = {
     const [tasks, facts] = await Promise.all([asUser ? detail.tasks : withMarks(p, detail.tasks).then(withNewMessages), withCorrectedFrom(detail.facts)]);
     const news = allNews.filter((n) => n.project_id === project.id);
     const unopened = [...new Set([...news.map(placeOf), ...tasks.filter((t) => t.mark).map((t) => `task:${t.id}`)])];
-    return { ...detail, ...(asUser ? {} : { unopened }), tasks, facts, contacts };
+    const empty = !project.is_own && detail.events.length + detail.tasks.length + detail.files.length === 0 && contacts?.length === 0 && (await hasNothing(project.id));
+    return { ...detail, ...(asUser ? {} : { unopened }), tasks, facts, contacts, empty };
   },
 
   /* ---------- uploads and files ---------- */
@@ -3256,6 +3334,7 @@ export const handlers: Record<string, Handler> = {
     }
     title = await titleWithDay(project.id, title, occurredAt, agent.timezone);
     const now = new Date();
+    await backFromPast(p, project);
     const event = wrote(
       await db()
         .from("events")
@@ -3421,7 +3500,7 @@ export const handlers: Record<string, Handler> = {
     const from = q(await db().from("projects").select("*").eq("id", event.project_id).single()) as Project;
     const chosen = args.project_id ? await loadClient(p, args.project_id) : null;
     const name = chosen ? "" : str(args.client_name, "Client name", 80);
-    if (chosen && (chosen.id === from.id || chosen.agent_id !== event.agent_id || chosen.archived_at)) throw new RpcError("Choose another client.");
+    if (chosen && (chosen.id === from.id || chosen.agent_id !== event.agent_id)) throw new RpcError("Choose another client.");
     const notes = q(await db().from("facts").select("id,tag,supersedes_id").eq("event_id", event.id)) as OldNote[];
     const leaving = await ticketsLeaving(p, event, notes);
     const newer = await newerNotesOf(notes, ask);
@@ -3431,6 +3510,7 @@ export const handlers: Record<string, Handler> = {
     const claimed = wrote(await db().from("events").update({ status: "extracting", status_changed_at: now.toISOString(), error: null }).eq("id", event.id).eq("status", event.status).eq("project_id", from.id).select("id")) as { id: string }[];
     if (claimed.length === 0) throw new RpcError(CONVERSATION_CHANGED, 409);
     try {
+      await backFromPast(p, to);
       if (event.status === "submitted") await takeSubmitBack(event, standsAsItWas(p, event.title, "moved"));
       await letGo(p, event, notes, newer, leaving, "moved");
       for (const t of leaving.history) {
@@ -3477,7 +3557,7 @@ export const handlers: Record<string, Handler> = {
     const [userRow, eventRows, projectRows, emailRows, dated] = await Promise.all([
       db().from("profiles").select("name,timezone").eq("id", agentId).eq("role", "agent").maybeSingle(),
       db().from("events").select("*").eq("agent_id", agentId).in("status", OPEN_CONVERSATION).order("due_at", { ascending: true }),
-      db().from("projects").select("*").eq("agent_id", agentId).is("archived_at", null).order("client_name"),
+      db().from("projects").select("*").eq("agent_id", agentId).order("client_name"),
       db().from("events").select("created_at").eq("agent_id", agentId).eq("source", "email").gte("created_at", weekAgo).order("created_at"),
       datedWork([agentId], replacedNotes),
     ]);
@@ -3496,7 +3576,7 @@ export const handlers: Record<string, Handler> = {
       ...verifyDay(e, today),
       back_from: answers.get(e.id)?.by ?? null,
       review_ms: Number(e.review_ms),
-      project_name: projects.find((pr) => pr.id === e.project_id)?.client_name ?? "Archived client",
+      project_name: projects.find((pr) => pr.id === e.project_id)?.client_name ?? "",
       fact_count: facts.filter((f) => f.event_id === e.id).length,
       resolved_count: facts.filter((f) => f.event_id === e.id && f.verdict !== "pending").length,
     });
@@ -3507,7 +3587,7 @@ export const handlers: Record<string, Handler> = {
       events,
       processing,
       sources: { email: { count_week: emails.length, last_at: emails.at(-1)?.created_at ?? null } },
-      projects: clientsOnly(projects),
+      projects: currentClients(projects),
       ...beforeRelease.queue(user),
     };
   },
@@ -4454,13 +4534,15 @@ export const handlers: Record<string, Handler> = {
       if (needed !== undefined && needed !== has) await setNeededBy(p, twinTask.id, { needed_by: needed, before: has, ...(hour ? { needed_time: hour } : {}) });
       return (await decorateTasks([twinTask]))[0];
     }
+    const title = str(args.title, "Title", 140);
+    await backFromPast(p, project);
     const row = wrote(
       await db()
         .from("tasks")
         .insert({
           project_id: project.id,
           agent_id: project.agent_id,
-          title: str(args.title, "Title", 140),
+          title,
           description: details,
           category: optStr(args.category, 40) ?? "Other",
           est_minutes: Number.isFinite(Number(args.est_minutes)) && Number(args.est_minutes) > 0 ? Math.round(Number(args.est_minutes)) : null,
@@ -4519,6 +4601,7 @@ export const handlers: Record<string, Handler> = {
     if (rows.length === 0) throw new RpcError("This suggestion was already sent or dismissed.", 409);
     const row = rows[0];
     await audit(p, "task.assign", "task", task.id, { via });
+    await backFromPast(p, await loadProject(p, task.project_id));
     return (await decorateTasks([row]))[0];
   },
 
@@ -4879,6 +4962,7 @@ export const handlers: Record<string, Handler> = {
     const project = await loadClient(p, args.project_id);
     const twinWatch = await recentTwin<Watch>("watches", { project_id: project.id, condition: str(args.condition, "What to watch for", 300), created_by: p.id, status: "active" });
     if (twinWatch) return twinWatch;
+    if (project.archived_at) throw new RpcError(PAST_CLIENT, 409);
     const res = await db()
       .from("watches")
       .insert({ project_id: project.id, agent_id: project.agent_id, condition: str(args.condition, "What to watch for", 300), note: optStr(args.note, 500), created_by: p.id })
@@ -4898,6 +4982,7 @@ export const handlers: Record<string, Handler> = {
     // Undo of Remove on a watch that had happened. Its ticket and what was found are still on it.
     if (args.status === "met" && watch.status === "closed" && watch.met_at) patch.status = "met";
     if (["active", "paused", "closed"].includes(args.status)) {
+      if (args.status === "active" && (await loadProject(p, watch.project_id)).archived_at) throw new RpcError(PAST_CLIENT, 409);
       patch.status = args.status;
       // Watching again starts fresh, so the next hit opens a new ticket.
       if (args.status === "active" && watch.status === "met") Object.assign(patch, { met_at: null, task_id: null });
@@ -4949,6 +5034,7 @@ export const handlers: Record<string, Handler> = {
   async createShareLink(ctx, args) {
     const p = staff(ctx);
     const project = await loadClient(p, args.project_id);
+    if (project.archived_at) throw new RpcError(PAST_CLIENT, 409);
     wrote(await db().from("share_links").update({ revoked_at: new Date().toISOString() }).eq("project_id", project.id).is("revoked_at", null).select("id"));
     const token = randomBytes(24).toString("hex");
     const row = wrote(

@@ -1,8 +1,9 @@
 "use client";
 import { useEffect, useState } from "react";
 import { rpc } from "@/lib/client/api";
-import { clientsOnly } from "@/lib/ownCard";
+import { currentClients } from "@/lib/ownCard";
 import type { ProjectListItem } from "@/lib/types";
+import { NameTaken, takenBy, type Taken } from "./NameTaken";
 import { Button, Field, Input, Modal, Select, composing } from "./ui";
 
 interface MisfiledConversation {
@@ -19,13 +20,14 @@ interface MisfiledConversation {
  * With `deleting` it only asks whether to delete it. Where that cannot be, it says why and offers nothing.
  */
 export function WrongClientDialog({ event, canDelete, deleting = false, checker, onClose, onMoved, onDeleted }: { event: MisfiledConversation | null; canDelete?: boolean; deleting?: boolean; /** For the User: who checks a verified one again after the move. Null where nobody is assigned. */ checker?: string | null; onClose: () => void; onMoved: (event: MisfiledConversation, client: string) => void; onDeleted?: (event: MisfiledConversation) => void }) {
-  const [clients, setClients] = useState<ProjectListItem[] | null>(null);
+  const [clients, setClients] = useState<Pick<ProjectListItem, "id" | "client_name">[] | null>(null);
   const [to, setTo] = useState("");
   const [name, setName] = useState("");
   const [checked, setChecked] = useState(false);
   const [asking, setAsking] = useState(false);
   const [busy, setBusy] = useState(false);
   const [failed, setFailed] = useState<string | null>(null);
+  const [taken, setTaken] = useState<Taken | null>(null);
   // Why it cannot be deleted, null when it can, undefined while nobody knows yet.
   const [why, setWhy] = useState<string | null | undefined>(undefined);
   // How many requests a VA cancels with it.
@@ -41,10 +43,11 @@ export function WrongClientDialog({ event, canDelete, deleting = false, checker,
     setChecked(false);
     setAsking(deleting);
     setFailed(null);
+    setTaken(null);
     let here = true;
     if (deleting) return;
     rpc<ProjectListItem[]>("listProjects", { agent_id: agent }).then(
-      (rows) => here && setClients(clientsOnly(rows).filter((c) => c.id !== from).sort((a, b) => a.client_name.localeCompare(b.client_name))),
+      (rows) => here && setClients(currentClients(rows).filter((c) => c.id !== from).sort((a, b) => a.client_name.localeCompare(b.client_name))),
       (err: Error) => here && setFailed(err.message),
     );
     return () => {
@@ -76,7 +79,9 @@ export function WrongClientDialog({ event, canDelete, deleting = false, checker,
     try {
       await call();
     } catch (err) {
-      setFailed((err as Error).message);
+      const same = takenBy(err);
+      if (same) setTaken(same);
+      else setFailed((err as Error).message);
     } finally {
       setBusy(false);
     }
@@ -154,6 +159,7 @@ export function WrongClientDialog({ event, canDelete, deleting = false, checker,
             <Select value={to} onChange={(e) => {
                 setChecked(false);
                 setTo(e.target.value);
+                setTaken(null);
               }}>
               <option value="" disabled>
                 Choose a client
@@ -167,9 +173,28 @@ export function WrongClientDialog({ event, canDelete, deleting = false, checker,
             </Select>
           </Field>
           {to === "new" ? (
+            <div>
             <Field label="Client name" error={checked && !name.trim() ? "Enter the client name." : null}>
-              <Input autoFocus value={name} maxLength={80} onChange={(e) => setName(e.target.value)} onKeyDown={(e) => e.key === "Enter" && !composing(e) && move()} />
+              <Input autoFocus value={name} maxLength={80} onChange={(e) => {
+                setName(e.target.value);
+                setTaken(null);
+              }} onKeyDown={(e) => e.key === "Enter" && !composing(e) && move()} />
             </Field>
+            {/* The client it stands on already is no place to move it to. */}
+            <NameTaken
+              taken={taken}
+              verb="Use"
+              onPick={
+                taken?.client.id === from
+                  ? undefined
+                  : (c) => {
+                      setClients((list) => (list?.some((x) => x.id === c.id) ? list : [...(list ?? []), c]));
+                      setTo(c.id);
+                      setTaken(null);
+                    }
+              }
+            />
+            </div>
           ) : null}
           {checker !== undefined && event?.status === "submitted" ? <p className="text-sm text-ink-2">{checker ? `${checker} checks it again.` : "It is checked again."}</p> : null}
         </div>

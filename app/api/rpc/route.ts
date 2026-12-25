@@ -47,7 +47,7 @@ export async function POST(request: Request) {
     const data = await handler(ctx, args);
     return json({ data: data ?? null });
   } catch (err) {
-    if (err instanceof RpcError) return json({ error: err.message }, err.status);
+    if (err instanceof RpcError) return json({ error: err.message, ...(err.client ? { client: err.client } : {}) }, err.status);
     if (err instanceof ConfigError) return json({ error: err.message }, 503);
     if (err instanceof PipelineError) return json({ error: err.message }, 502);
     console.error("rpc failed", fn, err);

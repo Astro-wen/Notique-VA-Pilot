@@ -427,6 +427,8 @@ export interface MeResult {
   /** For users: the number and the address of that VA, when the admin entered them. */
   assistant_phone?: string | null;
   assistant_email?: string | null;
+  /** For users: the first name of an assistant who took over since they were last here, until they say they have read it. */
+  new_assistant?: string;
   /** For users: whether they have said which time zone their times are shown in. False for everyone else. */
   timezone_answered: boolean;
   /** Whether a mailbox can be connected on this site. Without one, no screen speaks of email. */
@@ -588,6 +590,8 @@ export interface ProjectDetail {
   failedUploads?: { id: string; title: string }[];
   /** Email addresses and phone numbers on this card. Null when the contacts table has not been created yet. */
   contacts?: ClientContact[] | null;
+  /** Nothing hangs on this client, so it can be deleted. */
+  empty?: boolean;
 }
 
 export interface ProjectListItem extends Project {
@@ -605,8 +609,21 @@ export interface ProjectListItem extends Project {
   failed_events?: number;
   /** Notes that ask the User for a yes or no. */
   to_confirm?: number;
+  /** Her notes with a day in the next week, the soonest first. Only she gets it, and what was finished. */
+  coming?: ComingUp[];
+  /** Requests finished in the last 14 days that no longer stand as ready. by: the first name of who delivered it. */
+  finished?: { id: string; title: string; title_parts?: AmountPart[]; delivered_at: string; by: string | null }[];
   pending_events: number;
   last_activity: string | null;
+}
+
+/** A note that names a day. day is YYYY-MM-DD. */
+export interface ComingUp {
+  id: string;
+  day: string;
+  text: string;
+  /** Nobody has checked it yet. */
+  unverified: boolean;
 }
 
 /**

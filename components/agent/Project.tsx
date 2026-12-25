@@ -1,6 +1,6 @@
 "use client";
 import { useEffect, useLayoutEffect, useRef, useState } from "react";
-import { ChevronDown, ChevronLeft, ChevronRight, Clock, FileText, Plus } from "lucide-react";
+import { ChevronDown, ChevronLeft, ChevronRight, Clock, FileText, Pencil, Plus } from "lucide-react";
 import { ApiError, rpc } from "@/lib/client/api";
 import { MAYBE_DROPPED, SOURCE_LABEL, dateOnly, dateTime, dueOrder, expectedOpen, inSentence, projectLine, requestParts } from "@/lib/client/format";
 import { notStarted, withBack } from "@/lib/client/back";
@@ -10,12 +10,14 @@ import { AddEventDialog } from "../AddEventDialog";
 import { RowTitle } from "../Amounts";
 import { ContactsDialog, ContactsLine } from "../ClientContacts";
 import { DealFacts, FactRow, type NotRight } from "../DealFacts";
+import { FindNotes } from "../FindNotes";
+import { DeleteClientDialog, PastButton, PastLine } from "../PastClient";
 import { ConfirmItems } from "./ConfirmItems";
 import { AnswerRow, useAnswered } from "../InPlace";
 import { useFixes, type Correction } from "./FixNote";
 import { Latest, Summary } from "./Latest";
 import { AddFile, FileItem } from "../FileList";
-import { Badge, Button, Card, Empty, ErrorNote, Fold, SectionTitle, Spinner, Tabs, cx, useBackCloses, useLoad, useToast } from "../ui";
+import { Badge, Button, Card, Empty, ErrorNote, Fold, IconButton, SectionTitle, Spinner, Tabs, cx, useBackCloses, useLoad, useToast } from "../ui";
 import { WrongClientDialog } from "../WrongClient";
 import { StillNeeded, type Doubt } from "./StillNeeded";
 import { TaskCard, TaskFormDialog, openedFromFiles } from "./TaskCard";
@@ -286,6 +288,7 @@ export function AgentProject({ projectId, preview, onBack, openRequest, show, on
   const [add, setAdd] = useState(false);
   const [openEvent, setOpenEvent] = useState<string | null>(null);
   const [contactsOpen, setContactsOpen] = useState(false);
+  const [deleting, setDeleting] = useState(false);
   const toast = useToast();
   const [misfiled, setMisfiled] = useState<EventRow | null>(null);
   // A conversation that was moved or deleted folds away before the list drops it.
@@ -303,8 +306,11 @@ export function AgentProject({ projectId, preview, onBack, openRequest, show, on
   useLayoutEffect(() => {
     if (!toNotes.current || !data) return;
     toNotes.current = false;
-    document.getElementById("to-confirm")?.scrollIntoView({ block: "start" });
-  }, [data]);
+    const note = data.needsInput?.some((f) => f.id === show) ? null : document.getElementById(`note-${show}`);
+    note?.classList.add("flash");
+    if (note) note.scrollIntoView({ block: "center" });
+    else document.getElementById("to-confirm")?.scrollIntoView({ block: "start" });
+  }, [data, show]);
   // What she is typing into a Fix box stays while she looks at another tab or another client.
   const fixes = useFixes(`${projectId}.notes`, data?.agent.timezone);
   const answers = useFixes(`${projectId}.confirm`, data?.agent.timezone);
@@ -407,6 +413,16 @@ export function AgentProject({ projectId, preview, onBack, openRequest, show, on
     await reload(true);
   };
 
+  const toPast = async () => {
+    try {
+      await rpc("updateProject", { project_id: projectId, archive: true });
+      await reload(true);
+      setContactsOpen(false);
+    } catch (err) {
+      toast((err as Error).message, { tone: "error" });
+    }
+  };
+
   const firstOf = (list: Task[]) => () => {
     setTab("tasks");
     if (list.length === 1) setTaskId(list[0].id);
@@ -470,7 +486,14 @@ export function AgentProject({ projectId, preview, onBack, openRequest, show, on
       ) : null}
       <div className="mt-1 flex flex-wrap items-start justify-between gap-x-3 gap-y-2.5">
         <div className="min-w-0 grow basis-64">
-          <h1 className="text-xl font-semibold">{data.project.client_name}</h1>
+          <div className="flex items-start gap-1">
+            <h1 className="min-w-0 text-xl font-semibold [overflow-wrap:anywhere]">{data.project.client_name}</h1>
+            {own || preview || !data.contacts ? null : (
+              <IconButton label="Edit client" className="-my-0.5 shrink-0 pointer-coarse:-my-2 pointer-coarse:h-11 pointer-coarse:w-11" onClick={() => setContactsOpen(true)}>
+                <Pencil className="h-3.5 w-3.5" />
+              </IconButton>
+            )}
+          </div>
           {own ? null : <div className="flex flex-wrap items-center gap-x-4">
             {preview ? line ? <p className="text-[13px] text-ink-3 pointer-coarse:text-sm">{line}</p> : null : <KindLine key={projectId} project={data.project} line={line} onSaved={() => reload(true)} />}
             <ContactsLine contacts={data.contacts} client={data.project.client_name} canEdit={!preview} onEdit={() => setContactsOpen(true)} user={!preview} />
@@ -488,6 +511,7 @@ export function AgentProject({ projectId, preview, onBack, openRequest, show, on
           </div>
         ) : null}
       </div>
+      <PastLine client={data.project} plain={preview} onChanged={() => reload(true)} />
 
       <Tabs
         className="mt-3"
@@ -583,7 +607,9 @@ export function AgentProject({ projectId, preview, onBack, openRequest, show, on
               </Card>
             )
           ) : (
-            <DealFacts facts={data.facts} tz={tz} resolveInPlace={preview ? undefined : resolve} asUser collapsible mixed={mixed} changes={changes} replies={data.userAnswered} notRight={preview ? undefined : notRight} />
+            <FindNotes notes={[...data.facts, ...(data.needsInput ?? []), ...(data.userAnswered ?? [])]} earlier={data.historyFacts ?? []} tz={tz} asUser>
+              <DealFacts facts={data.facts} tz={tz} resolveInPlace={preview ? undefined : resolve} asUser collapsible mixed={mixed} changes={changes} replies={data.userAnswered} notRight={preview ? undefined : notRight} at={show} />
+            </FindNotes>
           )}
         </div>
       ) : null}
@@ -715,7 +741,21 @@ export function AgentProject({ projectId, preview, onBack, openRequest, show, on
         onSettled={(id, text, undo) => setSettled({ id, text, undo })}
       />
       <WrongClientDialog event={misfiled} canDelete={!!misfiled?.by_user} checker={vaName} onClose={() => setMisfiled(null)} onMoved={(e, client) => left(e.id, `Moved to ${client}.`)} onDeleted={(e) => left(e.id, "Conversation deleted.")} />
-      {!preview && data.contacts ? <ContactsDialog open={contactsOpen} onClose={() => setContactsOpen(false)} projectId={projectId} client={data.project.client_name} contacts={data.contacts} onChanged={() => reload(true)} onRename={rename} /> : null}
+      {!preview && data.contacts ? <ContactsDialog open={contactsOpen} onClose={() => setContactsOpen(false)} projectId={projectId} client={data.project.client_name} contacts={data.contacts} onChanged={() => reload(true)} onRename={rename} past={({ busy, settle, none }) => (
+        <PastButton
+          client={data.project}
+          empty={data.empty && none}
+          disabled={busy}
+          onPast={async () => {
+            if (await settle()) await toPast();
+          }}
+          onDelete={() => {
+            setContactsOpen(false);
+            setDeleting(true);
+          }}
+        />
+      )} /> : null}
+      <DeleteClientDialog client={data.project} open={deleting} onClose={() => setDeleting(false)} onDeleted={() => onBack?.()} />
       <TaskFormDialog
         open={newTask}
         onClose={() => setNewTask(false)}

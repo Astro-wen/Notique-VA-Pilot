@@ -40,8 +40,8 @@ function tagLabel(fact: Fact, user?: string | null): string | null {
  * The User reads "Unverified" on a note only with `mixed`, when others beside it are checked, and never "Verified".
  * She reads no label either: the sentence says it. Only under Criteria she reads how firm a note is, beside its date. The VA reads a mark only on a note that is not simply verified, and none on one the User said is not true.
  */
-export function FactRow({ fact, tz, action, asUser, userName, sourced, mixed = true, change, confirm, lineAction, inside }: { fact: Fact; tz?: string; action?: React.ReactNode; /** On a phone this stands at the end of the date line, in place of `action`. */ lineAction?: React.ReactNode; /** Stands under the quote of an opened note. */ inside?: React.ReactNode; asUser?: boolean; userName?: string; sourced?: boolean; mixed?: boolean; /** The line of its request that says what changed, for the User. */ change?: string | null; /** The User is asked about this note: the question stands above it, and the ways to answer above its source. */ confirm?: { question?: React.ReactNode; field?: React.ReactNode; buttons?: React.ReactNode } }) {
-  const [open, setOpen] = useState(false);
+export function FactRow({ fact, tz, action, asUser, userName, sourced, mixed = true, change, confirm, lineAction, inside, opened = false }: { fact: Fact; /** The quote stands open from the start. */ opened?: boolean; tz?: string; action?: React.ReactNode; /** On a phone this stands at the end of the date line, in place of `action`. */ lineAction?: React.ReactNode; /** Stands under the quote of an opened note. */ inside?: React.ReactNode; asUser?: boolean; userName?: string; sourced?: boolean; mixed?: boolean; /** The line of its request that says what changed, for the User. */ change?: string | null; /** The User is asked about this note: the question stands above it, and the ways to answer above its source. */ confirm?: { question?: React.ReactNode; field?: React.ReactNode; buttons?: React.ReactNode } }) {
+  const [open, setOpen] = useState(opened);
   const label = asUser ? null : tagLabel(fact, userName);
   const firm = asUser ? criterion(fact) : null;
   const user = fact.verified_by_name?.split(" ")[0] ?? "User";
@@ -207,8 +207,11 @@ export function DealFacts({
   replies = [],
   settle,
   notRight,
+  at,
 }: {
   facts: Fact[];
+  /** The note the page was opened at. Its section stands open. */
+  at?: string | null;
   tz?: string;
   /** Closes the item, or with `undo` opens it again, and resolves once the page shows it. Throws with a sentence for the person. */
   resolveInPlace?: (fact: Fact, undo: boolean) => Promise<unknown>;
@@ -230,7 +233,9 @@ export function DealFacts({
   const questions = asUser ? replies.filter((f) => f.section === "questions") : [];
   const [busy, setBusy] = useState<string | null>(null);
   const [failed, setFailed] = useState<{ id: string; message: string } | null>(null);
-  const [chosen, setChosen] = useState<Record<string, boolean>>({});
+  // It is open without the movement of a tap, so the page can go to the note at once.
+  const [arrived] = useState(() => PROFILE_GROUPS.find((g) => g.sections.some((s) => facts.some((f) => f.id === at && f.section === s)))?.key);
+  const [chosen, setChosen] = useState<Record<string, boolean>>(arrived ? { [arrived]: true } : {});
   const unanswered = new Set(answered.open.map((f) => f.id));
   // What she said about a note that stays where it is. The note is kept as it was then, for Undo.
   const [said, setSaid] = useState<{ fact: Fact; text: string } | null>(null);
@@ -405,7 +410,7 @@ export function DealFacts({
             {collapsible ? (
               <>
                 <SectionRow label={g.label} count={count} mark={mark} open={isOpen} onToggle={() => setChosen((c) => ({ ...c, [g.key]: !isOpen }))} />
-                <Fold open={isOpen} enter>
+                <Fold open={isOpen} enter={g.key !== arrived}>
                   <div className="px-4">{notes}</div>
                 </Fold>
               </>

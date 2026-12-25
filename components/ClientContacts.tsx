@@ -91,9 +91,9 @@ export function ContactsLine({ contacts, client, canEdit, onEdit, user }: { cont
       {/* The button shares a box with the last contact, so it never wraps onto a line by itself. */}
       <span className={item}>
         {content(last)}
-        {canEdit ? (
+        {canEdit && !user ? (
           // It looks like an IconButton, pulled in so the line stays as tall as its text.
-          <Button variant="ghost" size="sm" aria-label={user ? "Edit client" : "Edit contacts"} title={user ? "Edit client" : "Edit contacts"} className="-my-1.5 w-8 shrink-0 pointer-coarse:my-0 pointer-coarse:w-11 !px-0 !text-ink-3 hover:!text-ink" onClick={onEdit}>
+          <Button variant="ghost" size="sm" aria-label="Edit contacts" title="Edit contacts" className="-my-1.5 w-8 shrink-0 pointer-coarse:my-0 pointer-coarse:w-11 !px-0 !text-ink-3 hover:!text-ink" onClick={onEdit}>
             <Pencil className="h-3.5 w-3.5" />
           </Button>
         ) : null}
@@ -107,7 +107,7 @@ export function ContactsLine({ contacts, client, canEdit, onEdit, user }: { cont
  * dialog keeps it, and so does a save that fails. A removal waits while Undo shows, and goes out at once when
  * the dialog closes, the page is left, or another contact is added.
  */
-export function ContactsDialog({ open, onClose, projectId, client, contacts, onChanged, onRename }: { open: boolean; onClose: () => void; projectId: string; client: string; contacts: ClientContact[]; onChanged: () => void; /** For the User, who has no other place to correct the name. Saves it, and resolves once the page shows it. */ onRename?: (name: string) => Promise<unknown> }) {
+export function ContactsDialog({ open, onClose, projectId, client, contacts, onChanged, onRename, past }: { open: boolean; onClose: () => void; projectId: string; client: string; contacts: ClientContact[]; onChanged: () => void; /** For the User, who has no other place to correct the name. Saves it, and resolves once the page shows it. */ onRename?: (name: string) => Promise<unknown>; /** The button beside Done. Its move is made once everything typed here is saved. */ past?: (how: { busy: boolean; settle: () => Promise<boolean>; none: boolean }) => React.ReactNode }) {
   const labelId = useId();
   const [list, setList] = useState<ClientContact[]>(contacts);
   const toast = useToast();
@@ -254,16 +254,20 @@ export function ContactsDialog({ open, onClose, projectId, client, contacts, onC
   }, []);
 
   async function done() {
-    if (closing) return;
-    if (renamed && !(await rename())) return;
+    if (!closing && (await settle())) onClose();
+  }
+
+  /** Saves everything typed here. False when something did not go through, which then stands under its field. */
+  async function settle(): Promise<boolean> {
+    if (renamed && !(await rename())) return false;
     // An address that was typed but not added yet is saved on the way out, so Done never throws it away.
     const typed = KINDS.filter((k) => draft[k.kind].value.trim());
-    if (!typed.length) return onClose();
+    if (!typed.length) return true;
     setClosing(true);
     let saved = true;
     for (const k of typed) saved = saved && (await add(k.kind));
     setClosing(false);
-    if (saved) onClose();
+    return saved;
   }
 
   async function rename(): Promise<boolean> {
@@ -291,9 +295,12 @@ export function ContactsDialog({ open, onClose, projectId, client, contacts, onC
       footer={
         // With something typed, the one button saves it and closes. That is the whole of adding a contact.
         // It also shows that the first contact of a kind, sent with Enter, is on its way.
+        <>
+        {past?.({ busy: closing, settle, none: answered.list.length === 0 })}
         <Button variant="primary" busy={closing || KINDS.some((k) => adding[k.kind] && !more(k.kind))} onClick={done}>
           {renamed || KINDS.some((k) => draft[k.kind].value.trim()) ? "Save" : "Done"}
         </Button>
+        </>
       }
     >
       <div className="space-y-5">

@@ -626,9 +626,10 @@ export function buildWorklist(input: WorklistInput, now: Date): Worklist {
     if (placed) add(placed, { key: `checkin:${user.id}`, kind: "checkin", ...whose(user.id, null), title: user.name, open: { to: "checkin" } });
   }
 
+  const past = new Set(input.clients.filter((c) => c.archived_at).map((c) => c.id));
   for (const n of input.notes) {
     const user = users.get(n.agent_id);
-    if (!user) continue;
+    if (!user || past.has(n.project_id)) continue;
     const day = noteDay(n, now, user.timezone);
     if (day === null) continue;
     const today = localDay(now, user.timezone);

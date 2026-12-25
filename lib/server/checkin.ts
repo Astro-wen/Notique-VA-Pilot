@@ -41,7 +41,7 @@ export interface CheckinNote {
 export interface CheckinRows {
   tasks: CheckinTask[];
   notes: CheckinNote[];
-  projects: { id: string; client_name: string; is_own?: boolean }[];
+  projects: { id: string; client_name: string; is_own?: boolean; archived_at?: string | null }[];
   /** What is being done already: the open tickets of the VA and the promises the User has made, by client. */
   underway?: { project_id: string; text: string }[];
 }
@@ -259,9 +259,11 @@ export function checkinItems(rows: CheckinRows, userId: string, now: Date, tz: s
   const daysSince = (iso: string | null | undefined) => (iso ? Math.max(0, localDay(now, tz) - localDay(new Date(iso), tz)) : 0);
   const client = new Map(rows.projects.map((p) => [p.id, clientOf(p)]));
   const own = new Set(rows.projects.filter((p) => p.is_own).map((p) => p.id));
+  // Nothing is raised about a past client.
+  const past = new Set(rows.projects.filter((p) => p.archived_at).map((p) => p.id));
   const items: CheckinItem[] = [];
   for (const t of rows.tasks) {
-    if (t.agent_id !== userId) continue;
+    if (t.agent_id !== userId || past.has(t.project_id)) continue;
     const base = { id: t.id, project_id: t.project_id, project_name: client.get(t.project_id) ?? "", title: t.title, task_id: t.id, ...(own.has(t.project_id) ? { no_client: true } : {}) };
     if (t.status === "waiting") items.push({ ...base, kind: "waiting", days: daysSince(t.assigned_at ?? t.created_at) });
     else if (t.status === "suggested") items.push({ ...base, kind: "suggested", days: daysSince(t.created_at) });
@@ -269,7 +271,7 @@ export function checkinItems(rows: CheckinRows, userId: string, now: Date, tz: s
     else if (t.status === "delivered" && !t.agent_feedback && daysSince(t.delivered_at) > 0 && daysSince(t.delivered_at) <= UNREVIEWED_DAYS) items.push({ ...base, kind: "unreviewed", ask: askAboutWork(own.has(t.project_id) ? null : base.project_name, t.files, t.title), days: daysSince(t.delivered_at) });
   }
   for (const n of rows.notes) {
-    if (n.agent_id !== userId) continue;
+    if (n.agent_id !== userId || past.has(n.project_id)) continue;
     const confirm = n.verdict === "insufficient";
     if (!confirm && rows.underway?.some((u) => u.project_id === n.project_id && covers(u.text, n.statement))) continue;
     // The wait for an answer began when the VA left the note for the User.
@@ -299,7 +301,7 @@ export async function checkinRows(userIds: string[], fail: (error: unknown) => E
       .or("verdict.eq.insufficient,and(section.eq.questions,verdict.in.(approved,edited))")
       .order("created_at", { ascending: true })
       .limit(ROWS),
-    db().from("projects").select("id,client_name,is_own").in("agent_id", userIds).limit(ROWS),
+    db().from("projects").select("id,client_name,is_own,archived_at").in("agent_id", userIds).limit(ROWS),
     db().from("tasks").select("project_id,title,description").in("agent_id", userIds).in("status", OPEN_WORK).order("created_at", { ascending: false }).limit(ROWS),
     db().from("facts").select("project_id,statement,events!inner(agent_id,status)").in("events.agent_id", userIds).eq("events.status", "submitted").is("resolved_at", null).eq("section", "next_steps").eq("tag", "User").in("verdict", ["approved", "edited"]).order("created_at", { ascending: false }).limit(ROWS),
   ]);

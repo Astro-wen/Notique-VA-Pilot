@@ -14,6 +14,9 @@ export const NONE = "none";
 /** Only the real clients of a list. */
 export const clientsOnly = <T extends { is_own?: boolean }>(cards: T[]): T[] => cards.filter((c) => !c.is_own);
 
+/** The clients somebody is offered or reminded of: not the past ones. */
+export const currentClients = <T extends { is_own?: boolean; archived_at?: string | null }>(cards: T[]): T[] => clientsOnly(cards).filter((c) => !c.archived_at);
+
 /** The client of a card as the VA reads it. */
 export const clientOf = (card: Pick<Project, "client_name" | "is_own"> | null | undefined): string => (card?.is_own ? NO_CLIENT : (card?.client_name ?? ""));
 

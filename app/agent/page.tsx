@@ -4,16 +4,21 @@ import Link from "next/link";
 import { useRouter, useSearchParams } from "next/navigation";
 import { ChevronRight, Plus } from "lucide-react";
 import { rpc } from "@/lib/client/api";
-import { agoWords, dueOrder, expected } from "@/lib/client/format";
+import { dueOrder, expected } from "@/lib/client/format";
 import { firstName, sentTo } from "@/lib/client/who";
 import { notStarted, withBack } from "@/lib/client/back";
-import { OWN_CARD, clientsOnly } from "@/lib/ownCard";
+import { OWN_CARD, clientsOnly, currentClients } from "@/lib/ownCard";
 import type { Project, ProjectListItem, Task } from "@/lib/types";
 import { AddEventDialog } from "@/components/AddEventDialog";
 import { RowTitle } from "@/components/Amounts";
 import { Authed, useSession } from "@/components/Session";
 import { useAnswered } from "@/components/InPlace";
 import { UserMenu } from "@/components/UserMenu";
+import { NameTaken, takenBy, type Taken } from "@/components/NameTaken";
+import { Clients } from "@/components/agent/Clients";
+import { ComingUp } from "@/components/agent/ComingUp";
+import { Finished } from "@/components/agent/Finished";
+import { NewAssistantCard } from "@/components/agent/NewAssistant";
 import { AgentProject } from "@/components/agent/Project";
 import { NoticesCard } from "@/components/agent/Notices";
 import { StillNeeded, type Doubt } from "@/components/agent/StillNeeded";
@@ -23,24 +28,31 @@ import { ZoneCard, zoneToAsk } from "@/components/agent/ZoneCard";
 import { Coach, userWelcome } from "@/components/Coach";
 import { Button, Card, ErrorNote, Field, Fold, Input, Logo, Modal, SectionTitle, Spinner, composing, cx, useLoad, useToast } from "@/components/ui";
 
-function NewProject({ open, onClose, onSaved }: { open: boolean; onClose: () => void; onSaved: (p: Project) => void }) {
+function NewProject({ open, onClose, onSaved }: { open: boolean; onClose: () => void; onSaved: (p: Pick<Project, "id">) => void }) {
   const [name, setName] = useState("");
   const [busy, setBusy] = useState(false);
   // Said next to the field it is about, and next to the button when the save itself failed.
   const [missing, setMissing] = useState(false);
   const [failed, setFailed] = useState<string | null>(null);
+  const [taken, setTaken] = useState<Taken | null>(null);
+  function done(p: Pick<Project, "id">) {
+    setName("");
+    setTaken(null);
+    onSaved(p);
+    onClose();
+  }
   async function save() {
     if (busy) return;
     if (!name.trim()) return setMissing(true);
     setBusy(true);
+    setTaken(null);
     setFailed(null);
     try {
-      const p = await rpc<Project>("createProject", { client_name: name });
-      setName("");
-      onSaved(p);
-      onClose();
+      done(await rpc<Project>("createProject", { client_name: name }));
     } catch (err) {
-      setFailed((err as Error).message);
+      const same = takenBy(err);
+      if (same) setTaken(same);
+      else setFailed((err as Error).message);
     } finally {
       setBusy(false);
     }
@@ -71,6 +83,7 @@ function NewProject({ open, onClose, onSaved }: { open: boolean; onClose: () => 
             onChange={(e) => {
               setName(e.target.value);
               setMissing(false);
+              setTaken(null);
             }}
             onKeyDown={onEnter}
             placeholder="Michael and Jenny Chen"
@@ -78,6 +91,7 @@ function NewProject({ open, onClose, onSaved }: { open: boolean; onClose: () => 
             aria-invalid={missing ? true : undefined}
           />
         </Field>
+        <NameTaken taken={taken} verb="Open" onPick={done} />
         {failed ? <ErrorNote message={failed} /> : null}
       </div>
     </Modal>
@@ -157,6 +171,7 @@ function AgentApp() {
             {loading && !data ? <Spinner /> : null}
             {data ? (
               <>
+                <NewAssistantCard />
                 <ZoneCard />
                 {/* The one thing the user comes to do is at the top. Below it the heading is followed by what waits. */}
                 {data.length === 0 ? <h1 className="mb-3 text-xl font-semibold">{va ? `Tell ${va} about a client` : "Start with your first client"}</h1> : null}
@@ -185,6 +200,8 @@ function AgentApp() {
                     </ul>
                   </Card>
                 </Fold>
+
+                <ComingUp projects={data} tz={tz} onOpen={(project, note) => router.push(`/agent?project=${project}&show=${note}`)} />
 
                 <NoticesCard />
 
@@ -236,6 +253,7 @@ function AgentApp() {
                       ) : null}
                     </Card>
                   ) : null}
+                  <Finished projects={data} tz={tz} onOpen={(project, request) => router.push(`/agent?project=${project}&request=${request}`)} />
                   {/* What is finished there has no other way in. */}
                   {own ? (
                     <Button variant="link" size="sm" className="mt-1" onClick={() => router.push(`/agent?project=${own.id}`)}>
@@ -254,27 +272,11 @@ function AgentApp() {
                   >
                     All clients
                   </SectionTitle>
-                  {clients.length ? <Card className="mt-2 overflow-hidden" data-tour="project-list">
-                    <ul className="divide-y divide-line">
-                      {clients.map((p) => (
-                        <li key={p.id}>
-                          <button className={row} onClick={() => router.push(`/agent?project=${p.id}`)}>
-                            <span className="min-w-0 flex-1">
-                              <span className="block [overflow-wrap:anywhere] text-sm font-medium pointer-coarse:text-[15px]">{p.client_name}</span>
-                              <span className="mt-0.5 block text-[13px] tabular-nums text-ink-3 pointer-coarse:text-sm">{p.last_activity ? `Last conversation ${agoWords(p.last_activity, tz)}` : "No conversations yet"}</span>
-                              {p.failed_events ? <span className="mt-0.5 block text-[13px] tabular-nums text-ink-3 pointer-coarse:text-sm">Could not read {p.failed_events === 1 ? "a conversation" : `${p.failed_events} conversations`}</span> : null}
-                              {p.suggested ? <span className="mt-0.5 block text-[13px] tabular-nums text-ink-3 pointer-coarse:text-sm">{p.suggested === 1 ? "1 suggested follow-up" : `${p.suggested} suggested follow-ups`}</span> : null}
-                            </span>
-                            <ChevronRight className="h-4 w-4 shrink-0 text-ink-3" aria-hidden />
-                          </button>
-                        </li>
-                      ))}
-                    </ul>
-                  </Card> : <p className="mt-1 text-[13px] text-ink-2 pointer-coarse:text-sm">No clients yet.</p>}
+                  <Clients clients={clients} tz={tz} onOpen={(id) => router.push(`/agent?project=${id}`)} />
                 </section>
               </>
             ) : null}
-            <Coach name="agent-home" steps={userWelcome(me)} ready={!!data && !zoneToAsk(me)} primary />
+            <Coach name="agent-home" steps={userWelcome(me)} ready={!!data && !zoneToAsk(me) && !me?.new_assistant} primary />
           </>
         )}
       </main>
@@ -302,7 +304,7 @@ function AgentApp() {
         onSeveral={() => reload(true)}
         open={add}
         onClose={() => setAdd(false)}
-        projects={clients}
+        projects={currentClients(clients)}
         onProjectCreated={() => reload(true)}
         onFilesAdded={(pid) => {
           reload(true);
