@@ -288,7 +288,7 @@ export interface Placed {
  * Waiting on the user: listed only once its due day is today or past, after the tickets the VA can work on.
  * An ETA after today and within SOON_DAYS is coming up. A later one is not on the list.
  * A new request stays on the list until a VA has opened it, whatever its day: a far one is listed under what it needs, an ETA.
- * The new ones come first there, so a long list does not cut them off.
+ * The new ones come first there, and none of them is cut off.
  * An ETA after the promised day misses the promise. The row goes by the promised day then, which comes first: it is due
  * on that day and overdue after it, whatever the ETA says. It names both. An ETA given before the day changed plays no part.
  * Wherever a waiting ticket is listed, the row says who it waits on.
@@ -530,7 +530,8 @@ interface Tie {
 function cut(key: WorkGroupKey, rows: Ranked[]): WorkGroup {
   const sorted = [...rows].sort((a, b) => a.rank - b.rank || b.late - a.late || a.day - b.day || a.at - b.at || (a.tie.number ?? 0) - (b.tie.number ?? 0) || (a.tie.created_at ?? "").localeCompare(b.tie.created_at ?? "") || a.item.key.localeCompare(b.item.key));
   const view = FULL_LIST[key];
-  const items = sorted.slice(0, view ? GROUP_CAP : undefined).map((r) => r.item);
+  // A new request is never cut off. It stands here until a VA has opened it.
+  const items = sorted.slice(0, view ? Math.max(GROUP_CAP, key === "eta" ? sorted.filter((r) => r.item.mark === "New").length : 0) : undefined).map((r) => r.item);
   const users = new Map<string, { user_id: string; user_name: string; total: number; hidden: number }>();
   for (const [at, { item }] of sorted.entries()) {
     const u = users.get(item.user_id) ?? { user_id: item.user_id, user_name: item.user_name, total: 0, hidden: 0 };

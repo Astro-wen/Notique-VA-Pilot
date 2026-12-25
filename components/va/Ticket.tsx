@@ -525,7 +525,7 @@ export function Ticket({ nav, taskId, onChanged }: { nav: VaNav; taskId: string;
             )}
           </p>
         ) : null}
-        <div className="-ml-1 mt-1.5 flex flex-wrap items-center gap-x-4 gap-y-1">
+        <div className="-ml-1 mt-1.5 flex flex-wrap items-center gap-x-4 gap-y-1 empty:hidden">
           {open ? (
             <span className="relative inline-flex items-center">
               <select
@@ -803,13 +803,13 @@ export function Ticket({ nav, taskId, onChanged }: { nav: VaNav; taskId: string;
               tz={tz}
               canAsk={open}
               disabled={task.status === "cancelled" ? "This ticket was cancelled." : null}
+              below={data.unnoticed && data.unnoticed.kind !== "delivered" ? <div className="mt-1.5 flex justify-end">{unnoticed}</div> : null}
               onSent={(answer) => {
                 reload(true);
                 onChanged();
                 if (answer?.pass_on) tell(`${first} got no notice of this.`, answer);
               }}
             />
-            {data.unnoticed && data.unnoticed.kind !== "delivered" ? <div className="mt-2">{unnoticed}</div> : null}
           </div>
         </div>
       ) : null}
