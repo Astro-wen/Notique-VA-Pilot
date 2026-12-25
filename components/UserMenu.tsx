@@ -61,7 +61,7 @@ export function UserMenu() {
   const tips = profile.role === "admin" || (profile.role === "va" && !!me?.agents?.length);
   const icon = "h-4 w-4 shrink-0 text-ink-3";
   return (
-    <div ref={ref} className="relative" data-tour="user-menu">
+    <div ref={ref} className="relative">
       <button ref={button} type="button" aria-label="Account menu" aria-haspopup="menu" aria-expanded={open} onClick={() => setOpen((v) => !v)} className="btn btn-press btn-press-icon flex h-8 w-8 items-center justify-center rounded-full bg-ink text-xs font-semibold text-white">
         {initials || "N"}
       </button>

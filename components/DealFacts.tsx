@@ -165,7 +165,6 @@ const isDelivered = (f: Fact) => f.tag === "Request" && !!f.work_delivered_at;
 export function DealFacts({
   facts,
   tz,
-  onResolve,
   resolveInPlace,
   asUser,
   userName,
@@ -176,7 +175,6 @@ export function DealFacts({
 }: {
   facts: Fact[];
   tz?: string;
-  onResolve?: (fact: Fact) => void;
   /** Closes the item, or with `undo` opens it again, and resolves once the page shows it. Throws with a sentence for the person. */
   resolveInPlace?: (fact: Fact, undo: boolean) => Promise<unknown>;
   asUser?: boolean;
@@ -239,24 +237,7 @@ export function DealFacts({
               {b.rows.map((f) => {
                 const canClose = !f.unverified && !f.answer && OPEN_SECTIONS.includes(f.section);
                 const say = f.section === "next_steps" ? "Mark done" : "Mark resolved";
-                if (!resolveInPlace)
-                  return (
-                    <FactRow
-                      key={f.id}
-                      fact={f}
-                      tz={tz}
-                      asUser={asUser}
-                      mixed={mixed}
-                      change={changes?.get(f.id)}
-                      action={
-                        onResolve && canClose ? (
-                          <Button size="sm" variant="ghost" onClick={() => onResolve(f)}>
-                            {say}
-                          </Button>
-                        ) : null
-                      }
-                    />
-                  );
+                if (!resolveInPlace) return <FactRow key={f.id} fact={f} tz={tz} asUser={asUser} mixed={mixed} change={changes?.get(f.id)} />;
                 return (
                   <AnswerRow key={f.id} answered={answered} row={f}>
                     {(held) => (

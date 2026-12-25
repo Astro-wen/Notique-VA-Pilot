@@ -208,9 +208,9 @@ export function Card({ className, children, ...rest }: React.HTMLAttributes<HTML
  * The title of a page. It sits in a row as tall as a button, so it is at the same height on every page, with or
  * without buttons in `right`. Keep it outside the part that loads.
  */
-export function PageHeader({ title, right, className }: { title: React.ReactNode; right?: React.ReactNode; className?: string }) {
+export function PageHeader({ title, right }: { title: React.ReactNode; right?: React.ReactNode }) {
   return (
-    <div className={cx("flex min-h-9 items-center justify-between gap-3 pointer-coarse:min-h-11", className)}>
+    <div className="flex min-h-9 items-center justify-between gap-3 pointer-coarse:min-h-11">
       <h1 className="min-w-0 text-xl font-semibold [overflow-wrap:anywhere]">{title}</h1>
       {right ? <div className="flex shrink-0 items-center gap-2">{right}</div> : null}
     </div>
@@ -404,7 +404,7 @@ export function Select({ className, children, ...rest }: React.SelectHTMLAttribu
 
 /* ---------- Tabs ---------- */
 
-export function Tabs<T extends string>({ tabs, value, onChange, className }: { tabs: { key: T; label: string; count?: number; tour?: string }[]; value: T; onChange: (key: T) => void; className?: string }) {
+export function Tabs<T extends string>({ tabs, value, onChange, className }: { tabs: { key: T; label: string; count?: number }[]; value: T; onChange: (key: T) => void; className?: string }) {
   return (
     <div role="tablist" className={cx("flex gap-5 overflow-x-auto border-b border-line", className)}>
       {tabs.map((t) => {
@@ -413,7 +413,6 @@ export function Tabs<T extends string>({ tabs, value, onChange, className }: { t
           <button
             key={t.key}
             role="tab"
-            data-tour={t.tour}
             aria-selected={active}
             onClick={() => onChange(t.key)}
             className={cx("-mb-px flex h-10 pointer-coarse:h-11 shrink-0 items-center gap-1.5 border-b-2 text-sm", active ? "border-ink font-semibold text-ink" : "border-transparent text-ink-3 hover:text-ink")}
@@ -848,13 +847,13 @@ export function useLoad<T>(loader: () => Promise<T>, deps: unknown[], options?: 
 }
 
 /** Ticks every second so timers re-render. */
-export function useNow(active = true, everyMs = 1000): number {
+export function useNow(active: boolean): number {
   const [now, setNow] = useState(() => Date.now());
   useEffect(() => {
     if (!active) return;
-    const id = window.setInterval(() => setNow(Date.now()), everyMs);
+    const id = window.setInterval(() => setNow(Date.now()), 1000);
     return () => window.clearInterval(id);
-  }, [active, everyMs]);
+  }, [active]);
   return now;
 }
 

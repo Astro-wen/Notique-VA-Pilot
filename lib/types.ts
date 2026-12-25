@@ -502,7 +502,6 @@ export interface CheckinResult {
   answers?: { id: string; project_id: string; project_name: string; title: string; answer: NonNullable<Fact["answer"]> }[];
   /** Whether the user knows this VA as their assistant. Another one asks without a name. */
   herAssistant: boolean;
-  last: { at: string; by: string; channel: string; count: number } | null;
   history: { at: string; by: string; channel: string; count: number; note: string | null; /** The titles of what was asked. */ asked?: string[] }[];
   doneToday: boolean;
   /** Which channels the system can send on, and whether this user agreed to them. */

@@ -381,7 +381,7 @@ export function Queue({ nav }: { nav: VaNav }) {
         error ? <ErrorNote className="mt-4" message={error} onRetry={() => reload()} /> : <Spinner />
       ) : (
         <>
-          <section className="mt-5" data-tour="queue-table">
+          <section className="mt-5">
             <SectionTitle count={data.events.length}>To verify</SectionTitle>
             <Card className="mt-2 overflow-hidden">
               <ToVerify rows={data.events} nav={nav} tz={tz} />

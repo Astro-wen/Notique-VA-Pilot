@@ -115,8 +115,8 @@ export function promisedFor(task: Task, tz: string): { group: "overdue" | "today
 }
 
 /** "Promised for today", on an open ticket whose ETA comes after the day the User gave. Null when it is in time. */
-export function afterPromise(task: Task, tz: string, eta = task.eta): string | null {
-  return missedDay(task, tz, eta) ? promisedFor(task, tz)?.text ?? null : null;
+export function afterPromise(task: Task, tz: string): string | null {
+  return missedDay(task, tz) ? promisedFor(task, tz)?.text ?? null : null;
 }
 
 /** Where an open ticket stands against its ETA, or without one against the promised day, in the User's own time. Closed tickets get a plain line. */

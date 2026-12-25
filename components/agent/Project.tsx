@@ -445,10 +445,10 @@ export function AgentProject({ projectId, preview, onBack, openRequest, atNotes,
           setTab(to);
         }}
         tabs={[
-          { key: "status", label: "Deal status", tour: "tab-status" },
-          { key: "timeline", label: "Conversations", tour: "tab-timeline" },
-          { key: "tasks", label: "Requests", tour: "tab-tasks" },
-          { key: "files", label: "Files", tour: "tab-files" },
+          { key: "status", label: "Deal status" },
+          { key: "timeline", label: "Conversations" },
+          { key: "tasks", label: "Requests" },
+          { key: "files", label: "Files" },
         ]}
       />
 

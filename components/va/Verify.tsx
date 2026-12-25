@@ -163,7 +163,7 @@ function SettlesPanel({ items, settles, readOnly, problem, onChange }: { items: 
   });
   const sorted = [...items].sort((a, b) => (order.indexOf(a.id) + 1 || 999) - (order.indexOf(b.id) + 1 || 999));
   return (
-    <section data-tour="settles" className="mt-5 rounded-xl border border-line bg-white">
+    <section className="mt-5 rounded-xl border border-line bg-white">
       <button className="flex w-full items-center gap-2 px-4 py-3 text-left" onClick={() => setOpen((o) => !o)} aria-expanded={open}>
         <span className="flex-1 text-[13px] font-semibold">
           Did this answer any earlier questions?
@@ -1240,7 +1240,7 @@ export function Verify({ nav, eventId }: { nav: VaNav; eventId: string }) {
             Being prepared. The notes show here when they are ready.
           </p>
         ) : (
-          <div data-tour="checks" id="verify-checks" className={cx("-mx-2 mt-2 rounded-lg px-2 py-1", nudge && !checksDone && "flash ring-2 ring-warn")}>
+          <div id="verify-checks" className={cx("-mx-2 mt-2 rounded-lg px-2 py-1", nudge && !checksDone && "flash ring-2 ring-warn")}>
             <div className="flex flex-wrap items-center gap-x-5 gap-y-1.5 text-[13px]">
               <span className={cx("font-semibold", checksDone ? "text-ok" : "text-ink")}>Confirm before you submit</span>
               {shownChecks.map((c) => (
@@ -1311,7 +1311,7 @@ export function Verify({ nav, eventId }: { nav: VaNav; eventId: string }) {
             ) : null}
             {detail.audioUrl ? <audio ref={audioRef} controls preload="metadata" src={detail.audioUrl} className="h-9 w-full" /> : null}
           </div>
-          <div ref={transcriptRef} data-tour="transcript" className="min-h-0 flex-1 overflow-y-auto px-2 py-2">
+          <div ref={transcriptRef} className="min-h-0 flex-1 overflow-y-auto px-2 py-2">
             {detail.lines.length === 0 && !preparing ? <p className="p-4 text-[13px] text-ink-3">This conversation has no transcript.</p> : null}
             {detail.lines.map((l) => {
               const isSelected = selected.includes(l.id);
@@ -1419,7 +1419,7 @@ export function Verify({ nav, eventId }: { nav: VaNav; eventId: string }) {
                         Clear
                       </Button>
                     ) : null}
-                    <Button data-tour="add-fact" size="sm" icon={<Plus className="h-3.5 w-3.5" />} disabled={selected.length === 0} onClick={() => setAdding({ section: "decisions", statement: "" })}>
+                    <Button size="sm" icon={<Plus className="h-3.5 w-3.5" />} disabled={selected.length === 0} onClick={() => setAdding({ section: "decisions", statement: "" })}>
                       {selected.length ? `Add note from ${plural(selected.length, "line")}` : "Add note"}
                     </Button>
                   </div>
@@ -1934,7 +1934,7 @@ export function Verify({ nav, eventId }: { nav: VaNav; eventId: string }) {
                   </Button>
                 </span>
               ) : confident > 0 ? (
-                <Button data-tour="approve-confident" onClick={approveConfident}>
+                <Button onClick={approveConfident}>
                   Approve {plural(confident, "clear note")}
                 </Button>
               ) : null}
@@ -1948,7 +1948,7 @@ export function Verify({ nav, eventId }: { nav: VaNav; eventId: string }) {
                 <span className={cx("whitespace-nowrap text-[13px] tabular-nums", bulk && "hidden xl:inline", pending === 0 && !checksDone ? "font-medium text-warn" : "text-ink-3")}>
                   {pending > 0 ? `${facts.length - pending} of ${facts.length} decided` : !checksDone ? `${plural(checksLeft, "check")} left to confirm` : facts.length ? `All ${facts.length} decided` : ""}
                 </span>
-                <Button data-tour="submit" variant={pending === 0 && quiet ? "primary" : "outline"} disabled={pending > 0} onClick={askSubmit}>
+                <Button variant={pending === 0 && quiet ? "primary" : "outline"} disabled={pending > 0} onClick={askSubmit}>
                   Submit
                 </Button>
               </div>

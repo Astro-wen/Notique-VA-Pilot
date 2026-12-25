@@ -238,7 +238,7 @@ export function Console() {
               // Today counts what everyone wrote. The others count one User's work, so on Today they are left out.
               const count = n.key === "today" ? waiting : view === "today" ? undefined : n.key === "queue" ? counts?.queue : n.key === "tasks" ? counts?.tasks : n.key === "checkin" ? counts?.checkin : n.key === "sources" ? counts?.mail : undefined;
               return (
-                <button key={n.key} data-tour={`nav-${n.key}`} onClick={() => go(n.key)} aria-current={active ? "page" : undefined} className={cx("flex h-9 shrink-0 items-center gap-2.5 rounded-md px-2.5 text-sm", n.apart && !sections[i - 1]?.apart && "mt-4", active ? "bg-accent-soft font-semibold text-[#2f55cc]" : "text-ink-2 hover:bg-page")}>
+                <button key={n.key} onClick={() => go(n.key)} aria-current={active ? "page" : undefined} className={cx("flex h-9 shrink-0 items-center gap-2.5 rounded-md px-2.5 text-sm", n.apart && !sections[i - 1]?.apart && "mt-4", active ? "bg-accent-soft font-semibold text-[#2f55cc]" : "text-ink-2 hover:bg-page")}>
                   {n.icon}
                   <span className="flex-1 whitespace-nowrap text-left">{n.label}</span>
                   {count ? <span className={cx("rounded-full px-1.5 text-xs tabular-nums", active || n.key === "today" ? "bg-accent text-white" : "bg-[#e7e9ec] text-ink-2")}>{count}</span> : null}
@@ -298,7 +298,7 @@ export function Console() {
           {sections.map((n) => {
             const active = from ? n.key === from : n.key === view || n.also?.includes(view);
             return (
-              <button key={n.key} data-tour={`nav-${n.key}`} onClick={() => go(n.key)} aria-current={active ? "page" : undefined} className={cx("flex h-14 min-w-[5.5rem] flex-1 shrink-0 flex-col items-center justify-center gap-0.5 whitespace-nowrap px-2 text-xs", active ? "font-semibold text-accent" : "text-ink-3")}>
+              <button key={n.key} onClick={() => go(n.key)} aria-current={active ? "page" : undefined} className={cx("flex h-14 min-w-[5.5rem] flex-1 shrink-0 flex-col items-center justify-center gap-0.5 whitespace-nowrap px-2 text-xs", active ? "font-semibold text-accent" : "text-ink-3")}>
                 {n.icon}
                 {n.label}
               </button>

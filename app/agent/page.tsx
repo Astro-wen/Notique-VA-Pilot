@@ -178,7 +178,7 @@ function AgentApp() {
                 <section className="mt-7" data-tour="home-with">
                   <SectionTitle
                     right={
-                      <Button data-tour="new-task" size="sm" onClick={() => setTask(true)}>
+                      <Button size="sm" onClick={() => setTask(true)}>
                         New request
                       </Button>
                     }

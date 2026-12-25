@@ -1795,12 +1795,12 @@ export async function runDueWatches(ends: number): Promise<{ checked: number; me
 }
 
 /** Daily job: moves along uploads that nobody was watching, so a finished transcription is not left waiting for someone to open a page. */
-export async function reconcileEvents(budgetMs = 120000): Promise<{ advanced: number }> {
+export async function reconcileEvents(): Promise<{ advanced: number }> {
   const started = Date.now();
   const rows = q(await db().from("events").select("*").in("status", ["processing", "extracting"]).order("status_changed_at", { ascending: true }).limit(40)) as any[];
   let advanced = 0;
   for (const event of rows) {
-    if (Date.now() - started > budgetMs) break;
+    if (Date.now() - started > 120000) break;
     try {
       // A recording that has been processing for more than a day is not coming back. Fail it so Retry can pick it up.
       if (event.status === "processing" && Date.now() - new Date(event.status_changed_at).getTime() > 24 * 3600 * 1000) {
@@ -2120,7 +2120,7 @@ async function buildCheckin(p: Profile, agentId: string): Promise<CheckinResult>
   const shown = logs.slice(0, 8);
   const names = await nameMap(shown.map((l) => l.actor_id));
   const history = shown.map((l) => ({ at: l.at, by: (l.actor_id && names[l.actor_id]) || "VA", channel: l.detail?.channel ?? "text", count: l.detail?.count ?? 0, note: l.detail?.note ?? null, asked: (l.detail?.asked ?? []).map((a) => a.title) }));
-  const last = history[0] ?? null;
+  const last = history[0];
   // "Today" is the user's calendar day, not a rolling window.
   const doneToday = !!last && userDay(last.at, agent.timezone) === userDay(new Date(), agent.timezone);
 
@@ -2130,7 +2130,7 @@ async function buildCheckin(p: Profile, agentId: string): Promise<CheckinResult>
   // She knows one assistant. Anybody else who checks in does it without a name.
   const hers = (await herAssistant(agentId))?.id === p.id;
   const reach = await reachFor(agentId).catch(() => null);
-  return { items, answers, herAssistant: hers, last, history, doneToday, reach: { email: !!reach?.email, sms: !!reach?.sms, emailTo: reach?.emailTo ?? null, smsTo: reach?.smsTo ?? null } };
+  return { items, answers, herAssistant: hers, history, doneToday, reach: { email: !!reach?.email, sms: !!reach?.sms, emailTo: reach?.emailTo ?? null, smsTo: reach?.smsTo ?? null } };
 }
 
 const byAnswer = (notes: Fact[]) => [...notes].sort((a, b) => (b.answer?.at ?? "").localeCompare(a.answer?.at ?? ""));

@@ -643,7 +643,7 @@ export function Ticket({ nav, taskId, onChanged }: { nav: VaNav; taskId: string;
               ) : (
                 <>
                   <span className="mb-1 block text-[13px] font-medium text-ink-2">Time logged</span>
-                  <div className="flex w-fit items-center gap-2" data-tour="ticket-timer">
+                  <div className="flex w-fit items-center gap-2">
                     {task.timer_started_at ? (
                       <>
                         <span className="font-mono text-lg tabular-nums">{clock(logged)}</span>
@@ -741,13 +741,13 @@ export function Ticket({ nav, taskId, onChanged }: { nav: VaNav; taskId: string;
       ) : null}
 
       {data.draft !== undefined ? (
-        <div data-tour="ticket-draft">
+        <div>
           <DraftPanel key={task.id} taskId={task.id} title={task.title} deliverables={ready.map((f) => ({ id: f.id, title: fileTitle(f) }))} next={ready.length === 0} draft={data.draft ?? null} open={open} userFirst={first} onFile={setDraftFile} onSaved={() => reload(true)} onChanged={() => reload(true)} />
         </div>
       ) : null}
 
       {deliverables.length || open ? (
-        <div data-tour="ticket-deliverables">
+        <div>
           <h3 className={heading}>Deliverables</h3>
           <div className="mt-2 space-y-2">
             {listed.map((f) => (
