@@ -360,7 +360,7 @@ export function Ticket({ nav, taskId, onChanged }: { nav: VaNav; taskId: string;
   const ready = deliverables.filter((f) => f.status === "draft");
   const stale = ready.find((f) => f.id === draftFile?.stale) ?? null;
   // The file was made from a draft that was written before the request changed.
-  const outdated = !!data.draft?.request_changed && ready.some((f) => f.id === data.draft?.saved_file?.id);
+  const outdated = !!draftFile?.outdated && ready.some((f) => f.id === data.draft?.saved_file?.id);
   // Files that were there when the ticket opened do not move. One saved or uploaded since then folds in.
   if (!known.current) known.current = new Set(listed.map((f) => f.id));
   // The badge beside it already says whom a waiting ticket waits on.

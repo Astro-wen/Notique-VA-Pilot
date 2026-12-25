@@ -83,6 +83,8 @@ const point = "relative pb-0.5 pl-5 before:absolute before:left-1.5 before:top-2
 export interface DraftFile {
   /** The file that holds older words than the draft, by id. Null when the file and the draft agree, or there is no file. */
   stale: string | null;
+  /** The request changed after the draft was written, or the draft says what the User corrected. */
+  outdated: boolean;
   /** Why the draft could not be saved just now, until the VA types again. */
   problem: string | null;
   /** Puts the words of the draft in the file. */
@@ -240,24 +242,26 @@ export function DraftPanel({ taskId, title, deliverables, next, draft, open, use
   const sameAsSaved = !!file && file.text?.trim() === text.trim() && (!file.seen || !!onTicket);
   const stale = open && onTicket && text.trim() && !sameAsSaved ? onTicket.id : null;
   const notSaved = problem?.at === "save" ? problem.message : null;
+  // The words of the User come first, whoever wrote the older ones into the draft.
+  const away = (draft?.corrected_away ?? []).map((c) => ({ ...c, found: stillThere(text, [c])[0]?.is ?? null }));
+  const old = away.filter((c) => c.found);
+  // Words that came back into the box can be older than what the server read last.
+  const outdated = !!draft?.request_changed || old.length > 0;
   const saveRef = useRef<(quiet: boolean) => Promise<void>>(async () => {});
   const tell = useRef(onFile);
   useEffect(() => {
     tell.current = onFile;
   });
   useEffect(() => {
-    tell.current({ stale, problem: notSaved, update: () => saveRef.current(true) });
-  }, [stale, notSaved]);
-  useEffect(() => () => tell.current({ stale: null, problem: null, update: async () => {} }), []);
+    tell.current({ stale, outdated, problem: notSaved, update: () => saveRef.current(true) });
+  }, [stale, outdated, notSaved]);
+  useEffect(() => () => tell.current({ stale: null, outdated: false, problem: null, update: async () => {} }), []);
 
   if (!open) return null;
   const writing = working || busy === "redraft";
   // Each line leaves once the VA has filled in what it speaks of.
   const gaps = draft?.gaps ?? [];
   const toCheck = openGaps(gaps, text, began);
-  // The words of the User come first, whoever wrote the older ones into the draft.
-  const away = (draft?.corrected_away ?? []).map((c) => ({ ...c, found: stillThere(text, [c])[0]?.is ?? null }));
-  const old = away.filter((c) => c.found);
 
   function edit(next: string) {
     dirty.current = true;
@@ -371,7 +375,7 @@ export function DraftPanel({ taskId, title, deliverables, next, draft, open, use
         </p>
       ) : null}
 
-      {!writing && draft?.request_changed && text.trim() ? <p className="mt-2 text-[13px] font-medium text-warn">The request changed after this draft was written.</p> : null}
+      {!writing && outdated && text.trim() ? <p className="mt-2 text-[13px] font-medium text-warn">The request changed after this draft was written.</p> : null}
 
       {editable || (writing && text.trim()) ? (
         <div ref={box}>
