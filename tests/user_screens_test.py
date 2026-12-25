@@ -112,7 +112,7 @@ def handle(fn, a):
     if fn == "getProject":
         return {"project": dict(PROJECT, **S.get("own", {})), "agent": {"id": UID, "name": "Jarvis Lin", "timezone": "America/Los_Angeles"}, "va": {"id": "va1", "name": "VA1"},
                 "events": [e for e in (event(EV2, "Texts: add Irvine to the list", "ready"), dict(event(EV1, "Office meeting", "submitted"), verified_by="Aaron Wen"), *S.get("earlier", [])) if e["id"] != S.get("moved")], "processingEvents": 0,
-                "facts": [f for f in S["facts"] if not f["resolved_at"]], "historyFacts": [], "needsInput": S["confirm"], "userDeclined": [], "tasks": [dict(t, promised=promised(t)) for t in visible_tasks()], "files": [],
+                "facts": [f for f in S["facts"] if not f["resolved_at"]], "historyFacts": [], "needsInput": S["confirm"], "userDeclined": [], "tasks": [dict(t, promised=promised(t)) for t in visible_tasks()], "cancelled": [t for t in S["tasks"] if t["status"] == "cancelled"], "files": S.get("files", []),
                 "shareLink": None, "pendingEvents": 1, "pendingDue": "2026-12-15T17:00:00+00:00", "pendingList": [], "lastVerified": {"at": NOW, "by": "Aaron Wen"}, "watches": [], "failedUploads": []}
     if fn == "moveEvent":
         S["moved"] = a["event_id"]
@@ -525,8 +525,9 @@ def main():
         check("The Requests tab carries no number", page.locator("[role=tab][aria-selected=true]").inner_text().strip() == "Requests")
         rows.first.locator("button").click()
         page.click("[data-modal] button:has-text('Cancel request')")
-        page.wait_for_selector("[data-modal] >> text=will stop working on it.")
+        page.wait_for_selector("[data-modal] h2:text-is('Cancel this request?')")
         check("Cancel asks first", last_call("cancelTask") is None)
+        check("Nobody has started, so nobody will stop", "will stop working on it" not in text())
         page.locator("[data-modal] button:has-text('Cancel request')").last.click()
         page.wait_for_selector("[data-modal] >> text=Cancelled")
         page.locator("[data-modal] button[aria-label='Close']").last.click()
@@ -660,7 +661,7 @@ def main():
 
         # A conversation on the wrong client
         page.click("[role=tab]:has-text('Conversations')")
-        wrong = page.locator("main button:text-is('Wrong client')")
+        wrong = page.locator("main button:text-matches('^(Wrong client|Move or delete)$')")
         wrong.first.wait_for()
         check("A verified conversation somebody else added cannot be moved by the User", wrong.count() == 1)
         S["earlier"] = [dict(event("e0000007-0000-4000-8000-000000000007", "Her own verified call", "submitted"), verified_by="Aaron Wen", by_user=True)]
@@ -668,6 +669,7 @@ def main():
         page.click("[role=tab]:has-text('Conversations')")
         page.wait_for_selector("text=Her own verified call")
         check("A verified one she added herself can", wrong.count() == 2)
+        check("The button says Delete only where it can be deleted", wrong.all_inner_texts() == ["Wrong client", "Move or delete"], str(wrong.all_inner_texts()))
         wrong.nth(1).click()
         page.wait_for_selector("[data-modal] select")
         check("The window says who checks it again", "VA1 checks it again." in page.inner_text("[data-modal]"), page.inner_text("[data-modal]"))
@@ -781,6 +783,7 @@ def main():
         check("No script errors on the page", not errors, "; ".join(errors)[:300])
         notices(browser, session)
         clients(browser, session)
+        her_requests(browser, session)
         browser.close()
     failed = [r for r in RESULTS if not r[1]]
     print(f"\n{len(RESULTS) - len(failed)} of {len(RESULTS)} passed")
@@ -1176,19 +1179,116 @@ def clients(browser, session):
     page.wait_for_selector("button:text-is('Move back to your clients')", state="detached")
     check("Moved back, it does not", last_call("updateProject") == {"project_id": "c0", "archive": False})
     card["empty"] = True
-    page.reload()
+    page.goto(f"{BASE}/agent")
+    page.locator("[data-tour='project-list'] button", has_text="Walt Jensen").click()
     page.click("[aria-label='Edit client']")
     page.click("button:text-is('Delete client')")
     page.wait_for_selector("h2:text-is('Delete Walt Jensen?')")
     check("An empty client can be deleted, and is asked about first", "This cannot be undone." in page.inner_text("[data-modal]") and last_call("deleteProject") is None)
     page.click("[data-modal] button:text-is('Delete')")
     page.wait_for_selector("[data-tour='project-list']")
+    page.wait_for_url(f"{BASE}/agent")
     check("Deleted, she is back on her list", last_call("deleteProject") == {"project_id": "c0"} and page.url == f"{BASE}/agent", page.url)
+    page.go_back()
+    page.wait_for_timeout(800)
+    check("Back does not lead to the client that is gone", page.url == f"{BASE}/agent" and page.locator("[data-tour='project-list']").count() == 1, page.url)
     check("Nothing on home reaches past the side", page.evaluate("document.documentElement.scrollWidth <= innerWidth"))
     check("No script errors with many clients", not errors, "; ".join(errors)[:300])
     ctx.close()
     ME.clear()
     ME.update(before)
+
+
+def her_requests(browser, session):
+    """What a client's page says of requests that were cancelled, written on, answered with a file or delivered, and of a client that is not there."""
+    S.update(fresh_state())
+    done = lambda i, name: {"id": f"file{i}", "project_id": PID, "task_id": S["tasks"][i]["id"], "event_id": None, "kind": "deliverable", "status": "delivered", "name": name, "path": f"a/b/{i}-deliverable.txt", "url": None, "size": 60, "mime": "text/plain", "note": None,
+                            "uploaded_by": "va1", "uploaded_role": "va", "uploaded_by_name": "VA1 Reyes", "delivered_by": "VA1 Reyes", "created_at": NOW}
+    S["tasks"] = [dict(task(i, status, "in_app", title), delivered_at=NOW if status == "delivered" else None) for i, (status, title) in enumerate((("cancelled", "Find a stager"), ("delivered", "Find the HOA dues"), ("delivered", "Email the lender")))]
+    S["files"] = [done(1, "Find the HOA dues.txt"), done(2, "Lender email.txt")]
+    cancelled, email = S["tasks"][0], S["tasks"][2]
+
+    def answer(route):
+        body = json.loads(route.request.post_data or "{}")
+        fn, args = body.get("fn"), body.get("args") or {}
+        if fn == "getProject" and args["project_id"] != PID:
+            return route.fulfill(status=404, content_type="application/json", body=json.dumps({"error": "Client not found."}))
+        data = handle(fn, args)
+        if fn == "getTask":
+            data["files"] = [f for f in S["files"] if f["task_id"] == args["task_id"]]
+            if data["task"].pop("wrote", None):
+                next(t for t in S["tasks"] if t["id"] == args["task_id"]).pop("wrote")
+        if fn == "fileUrl":
+            data = {"url": f"{BASE}/made-up.txt"}
+        if fn == "createUpload":
+            data = {"path": "a/b/photo.png", "token": "made-up"}
+        if fn == "addFile":
+            next(t for t in S["tasks"] if t["id"] == args["task_id"])["status"] = "in_progress"
+        route.fulfill(status=200, content_type="application/json", body=json.dumps({"data": data}))
+
+    ctx = browser.new_context(viewport={"width": 390, "height": 844}, is_mobile=True, has_touch=True, timezone_id="America/Los_Angeles")
+    ctx.add_init_script(f"localStorage.setItem('sb-crrrdtqdkocgwrxvxqcd-auth-token', {json.dumps(json.dumps(session))}); window.shared = []; navigator.share = async (d) => {{ window.shared.push(d); }};")
+    page = ctx.new_page()
+    page.clock.set_fixed_time(NOW)
+    page.route("**/api/rpc", answer)
+    page.route("**/made-up.txt", lambda r: r.fulfill(status=200, content_type="text/plain", body="Subject: Lender contact\n\nHi Dana,\n\nPriya can call you."))
+    page.route("**://*.supabase.co/**", lambda r: r.fulfill(status=200, content_type="application/json", body="{}") if r.request.method in ("PUT", "POST") else r.abort())
+    main = lambda: " ".join(page.inner_text("main").split())
+
+    page.goto(f"{BASE}/agent?project={PID}&request={email['id']}")
+    page.click("button:has-text('Send to Dana')")
+    page.wait_for_function("window.shared.length")
+    check("c4: the subject of an email is the title of what is shared", page.evaluate("window.shared") == [{"title": "Lender contact", "text": "Hi Dana,\n\nPriya can call you."}], str(page.evaluate("window.shared")))
+    page.goto(f"{BASE}/agent?project={PID}")
+    page.click("[role=tab]:has-text('Files')")
+    page.wait_for_selector("text=Lender email")
+    check("c22: a file named as its request says it once", main().count("Find the HOA dues") == 1 and main().count("Email the lender") == 1, main())
+
+    S["tasks"], S["files"] = [cancelled], []
+    page.goto(f"{BASE}/agent?project={PID}&request={cancelled['id']}")
+    page.click("[data-modal] button[aria-label='Close']")
+    page.wait_for_selector("[role=dialog]", state="detached")
+    check("c38: a client whose request was cancelled had some", "No open requests" in main() and "No requests yet" not in main() and "Find a stager" not in main(), main())
+    page.click("button:has-text('Cancelled')")
+    page.locator("li button", has_text="Find a stager").click()
+    page.wait_for_selector("[data-modal] h2:has-text('Find a stager')")
+    check("c57: it opens again from the folded row", (last_call("getTask") or {}).get("task_id") == cancelled["id"])
+    S["tasks"] = []
+    page.goto(f"{BASE}/agent?project={PID}")
+    page.click("[role=tab]:has-text('Requests')")
+    page.wait_for_selector("text=No requests yet")
+    check("Without any there is no folded row", "Cancelled" not in main())
+
+    S["tasks"] = [dict(task(1, "in_progress", "in_app", "Pull recent sales"), wrote="VA1"), task(2, "waiting", "in_app", "Order the yard sign")]
+    page.goto(f"{BASE}/agent?project={PID}")
+    page.click("[role=tab]:has-text('Requests')")
+    row = page.locator("li", has_text="Pull recent sales")
+    row.wait_for()
+    check("c42: a request with a message she has not opened says who wrote", "VA1 wrote" in row.inner_text(), row.inner_text())
+    row.locator("button").click()
+    page.wait_for_selector("main >> text=VA1 wrote", state="detached")
+    check("Opened, it no longer does", "Pull recent sales" in main())
+    page.click("[data-modal] button:has-text('Cancel request')")
+    page.wait_for_selector("[data-modal] >> text=VA1 will stop working on it.")
+    check("c23: cancelling work that has begun says that it stops", last_call("cancelTask") is None)
+    page.click("button:text-is('Keep request')")
+    page.wait_for_function("document.querySelectorAll('[data-modal]').length === 1")
+    page.click("[data-modal] button[aria-label='Close']")
+    page.wait_for_selector("[data-modal]", state="detached")
+    page.locator("li button", has_text="Order the yard sign").click()
+    page.set_input_files("[data-modal] input[type=file]", {"name": "photo.png", "mimeType": "image/png", "buffer": b"photo"})
+    page.wait_for_selector("[data-modal] >> text=In progress")
+    page.wait_for_timeout(500)
+    check("c46: the list behind knows that a file answered the question", last_call("addFile") is not None and "Needs your answer" not in main(), main())
+
+    page.goto(f"{BASE}/agent?project=c0000009-0000-4000-8000-000000000009")
+    page.wait_for_selector("main [role=alert]")
+    check("c61: a client that is not there offers All clients and no second try", "Client not found." in main() and page.locator("button:has-text('Try again')").count() == 0, main())
+    page.click("main button:has-text('All clients')")
+    page.wait_for_selector("[data-tour='project-list']")
+    check("All clients leads home", page.url == f"{BASE}/agent", page.url)
+    S.pop("files")
+    ctx.close()
 
 
 if __name__ == "__main__":

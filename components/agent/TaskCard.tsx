@@ -291,7 +291,7 @@ export async function openedFromFiles(file: FileRow): Promise<void> {
 }
 
 /** Asks before a request is cancelled, from the request itself and from its card in the list. */
-export function CancelRequestDialog({ open, vaName, busy, error, onClose, onConfirm }: { open: boolean; vaName: string | null; busy?: boolean; error?: string | null; onClose: () => void; onConfirm: () => void }) {
+export function CancelRequestDialog({ open, title, vaName, begun, busy, error, onClose, onConfirm }: { open: boolean; /** Of the request. */ title?: string; vaName: string | null; /** Somebody works on it. */ begun: boolean; busy?: boolean; error?: string | null; onClose: () => void; onConfirm: () => void }) {
   return (
     <Modal
       open={open}
@@ -306,7 +306,7 @@ export function CancelRequestDialog({ open, vaName, busy, error, onClose, onConf
         </>
       }
     >
-      {vaName ? <p className="text-sm text-ink-2">{vaName} will stop working on it.</p> : null}
+      <p className="text-sm text-ink-2 [overflow-wrap:anywhere]">{vaName && begun ? `${vaName} will stop working on it.` : title}</p>
       {error ? (
         <p role="alert" className="mt-2 text-[13px] text-bad">
           {error}
@@ -423,6 +423,13 @@ export function TaskCard({ taskId, row, corrected, vaName, tz, preview, onClose,
   useEffect(() => {
     if (read) void take.current();
   }, [read]);
+  // Loaded here, a message counts as read, and the row behind stops saying that it is there.
+  const unread = !preview && row?.wrote !== undefined;
+  useEffect(() => {
+    if (data && unread) onChanged();
+    // Once for each time this was loaded.
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [data, unread]);
   // When the assistant is waiting for an answer, or the work is in, that comes first and the request itself moves down.
   const answerFirst = task?.status === "waiting";
   const requestBelow = answerFirst || delivered;
@@ -645,7 +652,7 @@ export function TaskCard({ taskId, row, corrected, vaName, tz, preview, onClose,
               ) : null}
               {canAttach || canCancel || (canEdit && !suggested) ? (
                 <div className="flex flex-wrap items-start gap-x-2 gap-y-3">
-                  {canAttach ? <AddFile projectId={task.project_id} taskId={task.id} kind="attachment" onAdded={() => reload(true)} /> : null}
+                  {canAttach ? <AddFile projectId={task.project_id} taskId={task.id} kind="attachment" onAdded={() => { reload(true); onChanged(); }} /> : null}
                   {canCancel || (canEdit && !suggested) ? (
                     <div className="flex gap-2">
                       {canEdit && !suggested ? (
@@ -680,6 +687,8 @@ export function TaskCard({ taskId, row, corrected, vaName, tz, preview, onClose,
       <CancelRequestDialog
         open={confirmCancel}
         vaName={vaName}
+        title={task?.title}
+        begun={!!task && task.status !== "received"}
         busy={busy === "cancel"}
         error={problem?.key === "cancel" ? problem.message : null}
         onClose={() => setConfirmCancel(false)}

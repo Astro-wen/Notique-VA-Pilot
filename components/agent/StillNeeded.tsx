@@ -9,6 +9,8 @@ import { CancelRequestDialog } from "./TaskCard";
 export interface Doubt {
   id: string;
   title: string;
+  /** Of the request. */
+  status: string;
   /** The title of the conversation that raised the question. */
   after?: string | null;
   /** Named above the question where the list goes across clients. */
@@ -151,6 +153,8 @@ export function StillNeeded({ answered, vaName, className, preview, onOpen, onCh
       <CancelRequestDialog
         open={!!cancelling}
         vaName={vaName}
+        title={cancelling?.title}
+        begun={!!cancelling && cancelling.status !== "received"}
         busy={!!cancelling && busy === `c${cancelling.id}`}
         error={cancelling && failed?.id === cancelling.id ? failed.message : null}
         onClose={() => setCancelling(null)}

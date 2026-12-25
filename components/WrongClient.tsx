@@ -106,7 +106,7 @@ export function WrongClientDialog({ event, canDelete, deleting = false, checker,
     <Modal
       open={!!event}
       onClose={busy ? () => {} : onClose}
-      title={asking ? (why ? "This cannot be deleted" : "Delete this conversation?") : "Wrong client"}
+      title={asking ? (why ? "This cannot be deleted" : "Delete this conversation?") : checker !== undefined && canDelete ? "Move or delete" : "Wrong client"}
       footer={
         asking ? (
           <>

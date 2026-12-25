@@ -108,7 +108,13 @@ function AgentApp() {
   const params = useSearchParams();
   const toast = useToast();
   const { me } = useSession();
-  const projectId = params.get("project");
+  const address = params.get("project");
+  // Back can still reach the address of a client that was deleted. Home stands there then.
+  const [deleted, setDeleted] = useState<string | null>(null);
+  const projectId = address === deleted ? null : address;
+  useEffect(() => {
+    if (address && address === deleted) router.replace("/agent");
+  }, [address, deleted, router]);
   const { data, error, loading, reload } = useLoad(() => rpc<ProjectListItem[]>("listProjects"), [], { refreshMs: 30000 });
   // Requests sent from here on this visit, newest first. They stand at the top, so it is clear where they went.
   const [sent, setSent] = useState<string[]>([]);
@@ -139,7 +145,7 @@ function AgentApp() {
   // What she has not opened yet stands above, and joins the others once she did.
   const news = new Set(waiting.flatMap((p) => (p.waiting ?? []).map((r) => r.id)));
   // One that may be off is a question to her, so it is asked above and joins the others once she keeps it.
-  const doubts = useAnswered<Doubt>(requests.filter((t) => t.maybe_dropped).map(({ id, title, maybe_dropped, client, project_id }) => ({ id, title, after: maybe_dropped, client, project_id })));
+  const doubts = useAnswered<Doubt>(requests.filter((t) => t.maybe_dropped).map(({ id, title, status, maybe_dropped, client, project_id }) => ({ id, title, status, after: maybe_dropped, client, project_id })));
   const asked = new Set(doubts.open.map((d) => d.id));
   const withVa = requests.filter((t) => !asked.has(t.id) && !news.has(t.id));
   const withShown = allWith || withVa.length <= WITH_SHOWN + 1 ? withVa : withVa.slice(0, WITH_SHOWN);
@@ -163,6 +169,7 @@ function AgentApp() {
               router.push("/agent");
               reload(true);
             }}
+            onDeleted={() => setDeleted(projectId)}
             onRequestClosed={() => router.replace(`/agent?project=${projectId}`, { scroll: false })}
           />
         ) : (

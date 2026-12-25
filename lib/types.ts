@@ -340,6 +340,8 @@ export interface Task {
   seen_by?: string;
   /** On her client page, while it waits for her answer: what was asked, in one line, as on home. */
   question?: string;
+  /** On her client page, while a message on it is not opened: the first name of who wrote. Null when that person is not known any more. */
+  wrote?: string | null;
 }
 
 /** A note of the client that replaced or corrected an older one. The ticket's own words are not changed by it. */
@@ -576,6 +578,8 @@ export interface ProjectDetail {
   /** VA view only: what is new here until it is opened: "note:<id>", "files:<client>" and "task:<id>". */
   unopened?: string[];
   tasks: Task[];
+  /** The User's page only: her requests that were cancelled. They are not among `tasks`. */
+  cancelled?: Task[];
   files: FileRow[];
   shareLink: ShareLink | null;
   pendingEvents: number;

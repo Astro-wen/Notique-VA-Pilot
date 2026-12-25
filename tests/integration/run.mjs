@@ -1325,6 +1325,17 @@ async function main() {
       check("the day in the words about a home, and the day set later, stand there too", () => assert.deepEqual(soon.slice(1), [[day(3), home.statement], [day(4), promise.statement]]));
       const locked = [await admin.from("facts").update({ statement: "Something else." }).eq("id", promise.id), await admin.from("facts").update({ follow_up_date: day(5) }).eq("id", home.id)];
       check("everything else of a submitted note is still locked", () => assert.ok(locked.every((x) => x.error?.message.includes("EVENT_LOCKED"))));
+      const [sales, stager] = [await call(user, "createTask", { project_id: client.id, title: "Pull recent sales" }), await call(user, "createTask", { project_id: client.id, title: "Find a stager" })];
+      await call(va, "sendTaskMessage", { task_id: sales.id, body: "Two of them are old." });
+      await call(va, "cancelTask", { task_id: stager.id, reason: "Tilda has one." });
+      const page = async (who, args = {}) => await call(who, "getProject", { project_id: client.id, ...args });
+      const [seen, preview, desk] = [await page(user), await page(va, { as_agent: true }), await page(va)];
+      const said = (d) => [d.tasks.map((t) => [t.title, t.wrote]), d.cancelled?.map((t) => t.title)];
+      const vaFirst = va.name.split(" ")[0];
+      check("her page says who wrote on a request, keeps the cancelled one apart, and the preview is the same", () => assert.deepEqual([said(seen), said(preview), desk.cancelled], [[[["Pull recent sales", vaFirst]], ["Find a stager"]], said(seen), undefined]));
+      await call(user, "getTask", { task_id: sales.id });
+      const read = await page(user);
+      check("once she opened it, nobody wrote", () => assert.deepEqual(said(read), [[["Pull recent sales", undefined]], ["Find a stager"]]));
       await call(user, "updateProject", { project_id: client.id, archive: true });
       const past = await of();
       check("not once the client is a past one", () => assert.deepEqual(past.coming, []));

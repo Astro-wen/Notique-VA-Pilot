@@ -1845,6 +1845,21 @@ async function waitingOnHer(agentId: string, projects: Project[], tasks: Task[],
   return { waiting, confirm };
 }
 
+/** The requests of her client page, with who wrote on the ones that home says it of, and the ones that were cancelled. One nobody ever sent is no request of hers. */
+async function forHerPage(tasks: Task[], project: Project): Promise<{ tasks: Task[]; cancelled: Task[] }> {
+  const going = tasks.filter((t) => ["received", "in_progress"].includes(t.status) || (t.status === "delivered" && !!t.agent_feedback));
+  const [unopened, off] = await Promise.all([
+    unopenedOn(going.map((t) => t.id), project.agent_id, unread),
+    db().from("tasks").select("*").eq("project_id", project.id).eq("status", "cancelled").not("assigned_at", "is", null).order("created_at", { ascending: false }),
+  ]);
+  const cancelled = await decorateTasks(q(off) as Task[]);
+  const [names, struck] = await Promise.all([nameMap([...unopened.values()].map((n) => n.by)), struckTitles(cancelled, true)]);
+  return {
+    tasks: tasks.map((t) => (unopened.has(t.id) ? { ...t, wrote: firstName(names[unopened.get(t.id)?.by ?? ""]) } : t)),
+    cancelled: cancelled.map((t) => (struck.has(t.id) ? { ...t, title_parts: struck.get(t.id) } : t)),
+  };
+}
+
 /** Who put these notes to the User, by note: the VA who wrote the question on it, or else the one who left it open for her. */
 async function askersOf(notes: { id: string; verified_by?: string | null }[]): Promise<Map<string, string | null>> {
   const written = await logOf([ASK], notes.map((f) => f.id));
@@ -3248,12 +3263,12 @@ export const handlers: Record<string, Handler> = {
     const asUser = p.role === "agent" || args.as_agent === true;
     // Contacts and what a note said before a correction are read here and not in buildProject, which the public share page also uses.
     const [detail, contacts, allNews] = await Promise.all([buildProject(project, asUser, asUser), projectContacts(project.id), asUser ? [] : newsFrom([project.agent_id], p, unread)]);
-    const [tasks, facts, last_talk] = await Promise.all([asUser ? detail.tasks : withMarks(p, detail.tasks).then(withNewMessages), withCorrectedFrom(detail.facts), asUser ? null : lastTalk(detail.events, unread)]);
+    const [{ tasks, ...off }, facts, last_talk] = await Promise.all([asUser ? forHerPage(detail.tasks, project) : withMarks(p, detail.tasks).then(withNewMessages).then((tasks) => ({ tasks })), withCorrectedFrom(detail.facts), asUser ? null : lastTalk(detail.events, unread)]);
     const news = allNews.filter((n) => n.project_id === project.id);
     const unopened = [...new Set([...news.map(placeOf), ...tasks.filter((t) => t.mark).map((t) => `task:${t.id}`)])];
     const empty = !project.is_own && detail.events.length + detail.tasks.length + detail.files.length === 0 && contacts?.length === 0 && (await hasNothing(project.id));
     const events = asUser ? await withSummariesThatHold(detail.events, new Set(facts.filter((f) => f.corrected_from !== undefined).map((f) => f.id)), unread) : detail.events;
-    return { ...detail, events, ...(asUser ? {} : { unopened, last_talk }), tasks, facts, contacts, empty };
+    return { ...detail, events, ...(asUser ? {} : { unopened, last_talk }), ...off, tasks, facts, contacts, empty };
   },
 
   /* ---------- uploads and files ---------- */

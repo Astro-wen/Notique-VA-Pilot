@@ -4,6 +4,7 @@ import { ChevronDown, ChevronLeft, ChevronRight, Clock, FileText, Pencil, Plus }
 import { ApiError, rpc } from "@/lib/client/api";
 import { MAYBE_DROPPED, SOURCE_LABEL, dateOnly, dateTime, dueOrder, expectedOpen, inSentence, projectLine, requestParts } from "@/lib/client/format";
 import { notStarted, withBack } from "@/lib/client/back";
+import { namedAs } from "@/lib/client/finished";
 import { firstName, sendTo, sentTo, whoActed } from "@/lib/client/who";
 import type { EventRow, Fact, FileRow, Project, ProjectDetail, Task } from "@/lib/types";
 import { AddEventDialog } from "../AddEventDialog";
@@ -16,7 +17,7 @@ import { ConfirmItems } from "./ConfirmItems";
 import { AnswerRow, useAnswered } from "../InPlace";
 import { useFixes, type Correction } from "./FixNote";
 import { Latest, Summary } from "./Latest";
-import { AddFile, FileItem } from "../FileList";
+import { AddFile, FileItem, fileTitle } from "../FileList";
 import { Badge, Button, Card, Empty, ErrorNote, Fold, IconButton, SectionTitle, Spinner, Tabs, cx, useBackCloses, useLoad, useToast } from "../ui";
 import { WrongClientDialog } from "../WrongClient";
 import { StillNeeded, type Doubt } from "./StillNeeded";
@@ -41,6 +42,7 @@ function TaskRow({ task, tz, vaName, onOpen }: { task: Task; tz: string; vaName:
     <button className="btn flex w-full items-center gap-3 px-4 py-3 text-left hover:bg-page" onClick={onOpen}>
       <span className="min-w-0 flex-1">
         <span className="block text-sm font-medium pointer-coarse:text-[15px] [overflow-wrap:anywhere]"><RowTitle title={task.title} parts={task.title_parts} /></span>
+        {task.wrote !== undefined ? <span className="mt-0.5 block text-[13px] font-medium pointer-coarse:text-sm">{whoActed(task.wrote, vaName)} wrote</span> : null}
         {time ? <span className={cx("mt-0.5 block text-[13px] tabular-nums pointer-coarse:text-sm", time.late ? "text-warn" : "text-ink-2")}>{time.text}</span> : null}
         {task.maybe_dropped ? <span className="mt-0.5 block text-[13px] text-warn pointer-coarse:text-sm">{MAYBE_DROPPED}</span> : null}
       </span>
@@ -132,6 +134,7 @@ function KindLine({ project, line, onSaved }: { project: Project; line: string; 
  */
 function Requests({
   tasks,
+  cancelled,
   vaName,
   tz,
   preview,
@@ -141,6 +144,7 @@ function Requests({
   ideasFirst,
 }: {
   tasks: Task[];
+  cancelled: Task[];
   /** Her assistant's first name. */
   vaName: string | null;
   tz: string;
@@ -162,6 +166,7 @@ function Requests({
   const [busy, setBusy] = useState<string | null>(null);
   const [failed, setFailed] = useState<{ id: string; message: string } | null>(null);
   const suggestions = useRef<HTMLElement>(null);
+  const [showCancelled, setShowCancelled] = useState(false);
   useLayoutEffect(() => {
     if (ideasFirst) suggestions.current?.scrollIntoView({ block: "start" });
     // Where the list opens. After that the page is hers to scroll.
@@ -212,18 +217,18 @@ function Requests({
     }
   }
 
+  const items = (rows: Task[]) =>
+    rows.map((t) => (
+      <li key={t.id}>
+        <TaskRow task={t} tz={tz} vaName={vaName} onOpen={() => onOpen(t.id)} />
+      </li>
+    ));
   const group = (title: string, rows: Task[]) =>
     rows.length ? (
       <section>
         <SectionTitle className="mb-2">{title}</SectionTitle>
         <Card className="overflow-hidden">
-          <ul className="divide-y divide-line">
-            {rows.map((t) => (
-              <li key={t.id}>
-                <TaskRow task={t} tz={tz} vaName={vaName} onOpen={() => onOpen(t.id)} />
-              </li>
-            ))}
-          </ul>
+          <ul className="divide-y divide-line">{items(rows)}</ul>
         </Card>
       </section>
     ) : null;
@@ -239,7 +244,7 @@ function Requests({
     <div className="mt-4 space-y-5">
       {tasks.length === 0 && !ideas.live ? (
         <Card>
-          <Empty title="No requests yet" />
+          <Empty title={cancelled.length ? "No open requests" : "No requests yet"} />
         </Card>
       ) : null}
       {group("Needs your answer", asking)}
@@ -275,12 +280,36 @@ function Requests({
       </Fold>
       {group(vaName ? `With ${vaName}` : "Your requests", active)}
       {group("Delivered", delivered)}
+      {/* The same folded row as Finished on home. */}
+      {cancelled.length ? (
+        <Card className="overflow-hidden">
+          <button className="btn flex min-h-11 w-full items-center gap-3 px-4 py-2.5 text-left hover:bg-page" aria-expanded={showCancelled} onClick={() => setShowCancelled(!showCancelled)}>
+            <span className="min-w-0 flex-1 text-sm font-medium pointer-coarse:text-[15px]">
+              Cancelled<span className="ml-2 text-[13px] font-normal tabular-nums text-ink-3">{cancelled.length}</span>
+            </span>
+            <ChevronDown className={cx("h-4 w-4 shrink-0 text-ink-3 transition-transform", showCancelled && "rotate-180")} aria-hidden />
+          </button>
+          <Fold open={showCancelled} enter>
+            <ul className="divide-y divide-line border-t border-line">{items(cancelled)}</ul>
+          </Fold>
+        </Card>
+      ) : null}
     </div>
   );
 }
 
-export function AgentProject({ projectId, preview, onBack, openRequest, show, onRequestClosed }: { projectId: string; preview?: boolean; onBack?: () => void; /** The request named in the address. */ openRequest?: string | null; /** Opens the page at the notes that wait for her answer: "notes", or the id of the one she tapped, which stands on top. */ show?: string | null; /** That request was closed, so the address should drop it. */ onRequestClosed?: () => void }) {
-  const { data, error, loading, reload } = useLoad(() => rpc<ProjectDetail>("getProject", { project_id: projectId, as_agent: true }), [projectId], { refreshMs: 30000 });
+export function AgentProject({ projectId, preview, onBack, onDeleted, openRequest, show, onRequestClosed }: { projectId: string; preview?: boolean; onBack?: () => void; /** This client was deleted. */ onDeleted?: () => void; /** The request named in the address. */ openRequest?: string | null; /** Opens the page at the notes that wait for her answer: "notes", or the id of the one she tapped, which stands on top. */ show?: string | null; /** That request was closed, so the address should drop it. */ onRequestClosed?: () => void }) {
+  // There is no such client, or it is not hers. Another try would find the same.
+  const [missing, setMissing] = useState(false);
+  const { data, error, loading, reload } = useLoad(
+    () =>
+      rpc<ProjectDetail>("getProject", { project_id: projectId, as_agent: true }).catch((err) => {
+        setMissing(err instanceof ApiError && (err.status === 404 || err.status === 403));
+        throw err;
+      }),
+    [projectId],
+    { refreshMs: 30000 },
+  );
   // A request tapped on home opens right away.
   const [tab, setTab] = useState<Tab>(openRequest ? "tasks" : "status");
   const [taskId, setTaskId] = useState<string | null>(openRequest ?? null);
@@ -353,9 +382,23 @@ export function AgentProject({ projectId, preview, onBack, openRequest, show, on
   }, [pendingCount, preview, projectId, reload]);
 
   // Requests that a later conversation may have made unnecessary. Only the user can say.
-  const doubts = useAnswered<Doubt>((data?.tasks ?? []).filter((t) => t.maybe_dropped).map(({ id, title, maybe_dropped }) => ({ id, title, after: maybe_dropped })));
+  const doubts = useAnswered<Doubt>((data?.tasks ?? []).filter((t) => t.maybe_dropped).map(({ id, title, status, maybe_dropped }) => ({ id, title, status, after: maybe_dropped })));
 
-  if (error && !data) return <ErrorNote message={error} onRetry={() => reload()} />;
+  const allClients = onBack ? (
+    <button className="btn -ml-1 inline-flex h-8 items-center rounded-md pr-2 text-[13px] font-medium text-accent hover:underline pointer-coarse:text-sm" onClick={onBack}>
+      <ChevronLeft className="h-4 w-4" aria-hidden />
+      All clients
+    </button>
+  ) : null;
+  if (error && !data)
+    return missing ? (
+      <>
+        {allClients}
+        <ErrorNote className="mt-2" message={error} />
+      </>
+    ) : (
+      <ErrorNote message={error} onRetry={() => reload()} />
+    );
   if (loading && !data) return <Spinner />;
   if (!data) return null;
 
@@ -441,7 +484,7 @@ export function AgentProject({ projectId, preview, onBack, openRequest, show, on
   // The note a request came from, as she corrected it.
   const correctedNote = (task: Task | null) =>
     [...data.facts, ...(data.historyFacts ?? [])].filter((f) => f.id === task?.origin_fact_id && f.corrected_from).map((f) => ({ before: f.corrected_from, statement: f.statement }));
-  const openTask = taskId ? data.tasks.find((t) => t.id === taskId) ?? null : null;
+  const openTask = taskId ? [...data.tasks, ...(data.cancelled ?? [])].find((t) => t.id === taskId) ?? null : null;
   const line = projectLine(data.facts.some((f) => f.section === "budget") ? { ...data.project, budget: null } : data.project);
 
   // The newest conversation. A checked one where nothing came up is passed over. One nobody has checked yet says why it gave no notes.
@@ -456,6 +499,14 @@ export function AgentProject({ projectId, preview, onBack, openRequest, show, on
   const done = data.files.filter((f) => f.kind === "deliverable");
   const deliverer = (f: FileRow) => firstName(f.delivered_by) ?? (vaName ? "your assistant" : "Notique");
   const deliverers = Array.from(new Set(done.map(deliverer)));
+
+  // The request a file belongs to, once above the files that share it. One with the name of the request says it itself.
+  const requestAbove = (rows: FileRow[], i: number): string | null => {
+    const title = data.tasks.find((t) => t.id === rows[i].task_id)?.title;
+    if (!title || namedAs(fileTitle(rows[i]), title)) return null;
+    const before = rows[i - 1];
+    return before?.task_id === rows[i].task_id && !namedAs(fileTitle(before), title) ? null : title;
+  };
 
   // Finished work she opens on Files is used, as it is inside its request.
   const opened = async (file: FileRow) => {
@@ -478,12 +529,7 @@ export function AgentProject({ projectId, preview, onBack, openRequest, show, on
 
   return (
     <div>
-      {onBack ? (
-        <button className="btn -ml-1 inline-flex h-8 items-center rounded-md pr-2 text-[13px] font-medium text-accent hover:underline pointer-coarse:text-sm" onClick={onBack}>
-          <ChevronLeft className="h-4 w-4" aria-hidden />
-          All clients
-        </button>
-      ) : null}
+      {allClients}
       <div className="mt-1 flex flex-wrap items-start justify-between gap-x-3 gap-y-2.5">
         <div className="min-w-0 grow basis-64">
           <div className="flex items-start gap-1">
@@ -567,20 +613,22 @@ export function AgentProject({ projectId, preview, onBack, openRequest, show, on
           {latest ? <Latest event={latest} facts={data.facts} due={latest.due_at ?? data.pendingDue} vaName={vaName} verifiedBy={firstName(latest.verified_by) ?? (vaName ? "your assistant" : "Notique")} tz={tz} fixes={fixes} changes={changes} onCorrect={preview ? undefined : correct} /> : null}
           {/* What the assistant has not checked yet in the ones before it can be put right as well. */}
           {data.events.filter((e) => e.id !== latest?.id && (e.status === "ready" || e.status === "in_review")).map((e) => <Latest key={e.id} earlier event={e} facts={data.facts} vaName={vaName} tz={tz} fixes={fixes} changes={changes} onCorrect={preview ? undefined : correct} />)}
-          {!preview && suggested.length ? (
+          {suggested.length ? (
             // Quiet, as on home: a suggestion waits for nobody.
             <p className="flex items-center justify-between gap-3 px-4 text-[13px] tabular-nums text-ink-2 pointer-coarse:text-sm">
               {suggested.length === 1 ? "1 suggested follow-up" : `${suggested.length} suggested follow-ups`}
-              <Button
-                variant="link"
-                size="sm"
-                onClick={() => {
-                  setIdeasFirst(true);
-                  setTab("tasks");
-                }}
-              >
-                See
-              </Button>
+              {preview ? null : (
+                <Button
+                  variant="link"
+                  size="sm"
+                  onClick={() => {
+                    setIdeasFirst(true);
+                    setTab("tasks");
+                  }}
+                >
+                  See
+                </Button>
+              )}
             </p>
           ) : null}
           {data.watches?.length ? (
@@ -665,7 +713,7 @@ export function AgentProject({ projectId, preview, onBack, openRequest, show, on
                       )}
                       {!preview && (e.status === "ready" || e.status === "in_review" || (e.status === "submitted" && e.by_user)) ? (
                         <Button variant="ghost" size="sm" className="-mr-3 !font-normal !text-ink-3" onClick={() => setMisfiled(e)}>
-                          Wrong client
+                          {e.by_user ? "Move or delete" : "Wrong client"}
                         </Button>
                       ) : null}
                     </div>
@@ -687,6 +735,7 @@ export function AgentProject({ projectId, preview, onBack, openRequest, show, on
       {at === "tasks" ? (
         <Requests
           tasks={data.tasks}
+          cancelled={data.cancelled ?? []}
           vaName={vaName}
           tz={tz}
           preview={preview}
@@ -716,8 +765,7 @@ export function AgentProject({ projectId, preview, onBack, openRequest, show, on
                     <ul className="divide-y divide-line">
                       {group.rows.map((f, i) => (
                         <li key={f.id}>
-                          {/* The request a file belongs to, once above the files that share it. */}
-                          {f.task_id && group.rows[i - 1]?.task_id !== f.task_id && data.tasks.find((t) => t.id === f.task_id) ? <p className="px-4 pt-3 text-[13px] text-ink-2 pointer-coarse:text-sm">{data.tasks.find((t) => t.id === f.task_id)?.title}</p> : null}
+                          {requestAbove(group.rows, i) ? <p className="px-4 pt-3 text-[13px] text-ink-2 pointer-coarse:text-sm">{requestAbove(group.rows, i)}</p> : null}
                           <FileItem file={f} tz={tz} listed unnamed={!group.upload} canDelete={!preview && f.kind !== "deliverable" && f.uploaded_role === "agent"} onDeleted={() => reload(true)} onUsed={preview || f.kind !== "deliverable" ? undefined : () => void opened(f)} />
                         </li>
                       ))}
@@ -757,7 +805,7 @@ export function AgentProject({ projectId, preview, onBack, openRequest, show, on
           }}
         />
       )} /> : null}
-      <DeleteClientDialog client={data.project} open={deleting} onClose={() => setDeleting(false)} onDeleted={() => onBack?.()} />
+      <DeleteClientDialog client={data.project} open={deleting} onClose={() => setDeleting(false)} onDeleted={() => onDeleted?.()} />
       <TaskFormDialog
         open={newTask}
         onClose={() => setNewTask(false)}
