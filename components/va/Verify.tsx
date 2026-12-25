@@ -2041,7 +2041,8 @@ export function Verify({ nav, eventId }: { nav: VaNav; eventId: string }) {
         </div>
         {summary && (declined || changed || passing) ? (
           <div className="mt-4 text-sm">
-            {declined || changed ? <p className="text-ink">{declined ? "Check that the summary does not mention what you declined." : "Check that the summary still matches the notes."}</p> : null}
+            {declined ? <p className="text-ink">Check that the summary does not mention what you declined.</p> : null}
+            {changed ? <p className="text-ink">Check that the summary still matches the notes.</p> : null}
             {passing ? <p className="text-ink">{`The summary says "${passing.toLowerCase()}". ${first} may read it on another day.`}</p> : null}
             <p className="mt-1.5 text-[13px] text-ink-2">{summary}</p>
           </div>

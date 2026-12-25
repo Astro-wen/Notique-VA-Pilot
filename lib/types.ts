@@ -598,7 +598,7 @@ export interface ProjectDetail {
   contacts?: ClientContact[] | null;
   /** Nothing hangs on this client, so it can be deleted. */
   empty?: boolean;
-  /** VA only: the newest verified conversation. summary is null when notes were changed after it was written. */
+  /** VA only: the newest verified conversation. summary is null while it does not hold. See summaryHolds. */
   last_talk?: { event_id: string; summary: string | null } | null;
 }
 

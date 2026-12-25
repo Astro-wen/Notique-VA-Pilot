@@ -542,7 +542,8 @@ export function ProjectView({ nav, projectId, tab, taskId, note }: { nav: VaNav;
       {current === "profile" ? (
         <div className={cx("mt-4 grid grid-cols-1 gap-4", begun && "lg:grid-cols-[minmax(0,1fr)_320px]")}>
           <div className="space-y-4">
-            {lastTalk ? (
+            {/* Without its summary there is nothing to tell here. The conversation is among the ones beside this, and its notes are below. */}
+            {lastTalk && data.last_talk?.summary ? (
               <Card className="px-4 py-3">
                 {/* A newer one that nobody has verified yet is among the conversations beside this. */}
                 <SectionTitle>{data.events[0].id === lastTalk.id ? "Last conversation" : "Last verified conversation"}</SectionTitle>
@@ -550,7 +551,7 @@ export function ProjectView({ nav, projectId, tab, taskId, note }: { nav: VaNav;
                   {lastTalk.title}
                   <span className="ml-2 font-normal tabular-nums text-ink-3">{dateOnly(lastTalk.occurred_at, tz)}</span>
                 </button>
-                {data.last_talk?.summary ? <p className="mt-1 text-sm text-ink-2 [overflow-wrap:anywhere]">{data.last_talk.summary}</p> : null}
+                <p className="mt-1 text-sm text-ink-2 [overflow-wrap:anywhere]">{data.last_talk.summary}</p>
               </Card>
             ) : null}
             {begun ? (

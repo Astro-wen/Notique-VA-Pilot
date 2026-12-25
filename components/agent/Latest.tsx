@@ -29,6 +29,7 @@ export function Summary({ text, notes, className }: { text: string; notes: Fact[
  * be checked at a glance while the assistant has not been through the notes yet. With `onCorrect` a wrong
  * one is fixed where it stands: the row keeps its place and shows the new wording.
  * With `earlier` it is an older one that waits to be checked too. Only its numbers and dates are here, and nothing without them.
+ * A checked one shows its numbers and dates only when its summary is left out, and nothing when it has none.
  */
 export function Latest({
   event,
@@ -40,7 +41,7 @@ export function Latest({
   tz,
   fixes,
   changes,
-  onCorrect,
+  onCorrect: correct,
 }: {
   event: EventRow;
   earlier?: boolean;
@@ -73,9 +74,11 @@ export function Latest({
   }, []);
 
   const fresh = event.status !== "submitted";
-  const notes = fresh ? facts.filter((f) => f.event_id === event.id && f.unverified) : [];
+  // A checked note is put right among the notes below, with Not right.
+  const onCorrect = fresh ? correct : undefined;
+  const notes = fresh || !event.summary ? facts.filter((f) => f.event_id === event.id && !!f.unverified === fresh) : [];
   // A note the User corrected, or is correcting, never leaves the list.
-  const stays = (f: Fact) => !!f.confirmed_by_user || fixes.open === f.id;
+  const stays = (f: Fact) => fresh && (!!f.confirmed_by_user || fixes.open === f.id);
   const rows = withoutRepeats(
     notes.filter((f) => stays(f) || (f.section !== "questions" && f.section !== "people" && (hasFigures(f.statement) || !!f.follow_up_date))),
     stays,
@@ -134,7 +137,7 @@ export function Latest({
     }
   }
 
-  if (earlier && !rows.length) return null;
+  if ((earlier || (!fresh && !event.summary)) && !rows.length) return null;
   const day = dateOnly(event.occurred_at, tz);
   return (
     <Card className="p-4">
@@ -204,7 +207,7 @@ export function Latest({
                       <p className="mt-0.5 text-[13px] tabular-nums text-ink pointer-coarse:text-sm">{noteDay(f, true)}</p>
                     ) : f.follow_up_date && (f.confirmed_by_user || !namesDay(f.statement, f.follow_up_date, said)) ? <p className="mt-0.5 text-[13px] tabular-nums text-ink-2 pointer-coarse:text-sm">{noteDay(f)}</p> : null}
                     {/* Arrives softly when the correction was made just now. One that was already there is simply there. */}
-                    <Fold open={!!f.confirmed_by_user} enter={recent.includes(f.id)}>
+                    <Fold open={fresh && !!f.confirmed_by_user} enter={recent.includes(f.id)}>
                       <p className="flex items-center gap-1.5 pt-1 text-[13px] text-ok pointer-coarse:text-sm" role={recent.includes(f.id) ? "status" : undefined}>
                         <BadgeCheck className="h-4 w-4 shrink-0" aria-hidden />
                         <span>{vaName && passedOn.includes(f.id) ? `Corrected by you. ${vaName} has the change.` : "Corrected by you"}</span>

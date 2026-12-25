@@ -1287,6 +1287,21 @@ def her_requests(browser, session):
     page.click("main button:has-text('All clients')")
     page.wait_for_selector("[data-tour='project-list']")
     check("All clients leads home", page.url == f"{BASE}/agent", page.url)
+
+    # A checked conversation whose summary is left out, as the newest one
+    talk = "e0000008-0000-4000-8000-000000000008"
+    S["moved"] = EV2
+    S["earlier"] = [dict(event(talk, "Price call", "submitted"), occurred_at="2026-12-14T23:00:00+00:00", summary=None, verified_by="VA1")]
+    S["facts"] = [dict(fact(9, "budget", "Budget", None, "Dana can go up to $640,000."), event_id=talk)]
+    page.goto(f"{BASE}/agent?project={PID}")
+    page.wait_for_selector("h3:has-text('Numbers and dates')")
+    check("d83: without its summary a checked conversation shows its numbers and dates", "Price call Numbers and dates Dana can go up to $640,000. Verified by VA1" in main() and page.locator("button[aria-label^='Fix:']").count() == 0, main())
+    S["facts"] = [dict(fact(9, "needs", "Must have", None, "Dana wants a quiet street."), event_id=talk)]
+    page.goto(f"{BASE}/agent?project={PID}")
+    page.wait_for_selector("text=Criteria")
+    check("d12: with neither a summary nor numbers the card is left out", "Latest conversation" not in main() and "Verified by VA1" not in main(), main())
+    S.pop("earlier")
+    S.pop("moved")
     S.pop("files")
     ctx.close()
 
