@@ -742,9 +742,7 @@ export function Ticket({ nav, taskId, onChanged }: { nav: VaNav; taskId: string;
       ) : null}
 
       {data.draft !== undefined ? (
-        <div>
-          <DraftPanel key={task.id} taskId={task.id} title={task.title} deliverables={ready.map((f) => ({ id: f.id, title: fileTitle(f) }))} next={ready.length === 0} draft={data.draft ?? null} open={open} userFirst={first} onFile={setDraftFile} onSaved={() => reload(true)} onChanged={() => reload(true)} />
-        </div>
+        <DraftPanel key={task.id} taskId={task.id} title={task.title} deliverables={ready.map((f) => ({ id: f.id, title: fileTitle(f) }))} next={ready.length === 0} draft={data.draft ?? null} open={open} userFirst={first} onFile={setDraftFile} onSaved={() => reload(true)} onChanged={() => reload(true)} />
       ) : null}
 
       {deliverables.length || open ? (
