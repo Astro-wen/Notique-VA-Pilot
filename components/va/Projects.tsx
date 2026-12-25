@@ -231,7 +231,7 @@ export function TicketRow({ task, active, onClick, tz, userFirst, showProject, p
   // `plain` is for a row under a heading that already says where it stands ("Needs an ETA", "Waiting on Jarvis").
   return (
     <button onClick={onClick} aria-current={active ? "true" : undefined} className={cx("btn flex w-full items-start gap-2.5 px-4 py-2.5 text-left", active ? "bg-accent-soft" : "hover:bg-[#fafafa]")}>
-      <span className="mt-0.5 w-12 shrink-0 font-mono text-xs tabular-nums text-ink-3">{taskNo(task.number)}</span>
+      <span className="mt-0.5 w-12 shrink-0 whitespace-nowrap font-mono text-xs tabular-nums text-ink-3">{taskNo(task.number)}</span>
       <span className="min-w-0 flex-1">
         <span className="flex items-start gap-2">
           <span className={cx("min-w-0 text-sm font-medium", showProject ? "sm:truncate" : "line-clamp-3")}><RowTitle title={task.title} parts={task.title_parts} /></span>
@@ -337,6 +337,8 @@ export function ProjectView({ nav, projectId, tab, taskId, note }: { nav: VaNav;
   const due = (e: EventRow) => Date.parse(e.due_at ?? "") || Infinity;
   const toVerify = data.events.filter((e) => ["ready", "in_review"].includes(e.status)).sort((a, b) => (due(a) < due(b) ? -1 : 1))[0];
   const replies = data.userAnswered ?? [];
+  // A verified note the User said is not right is in doubt until it is settled, so it is not passed on.
+  const copied = [...data.facts, ...replies.filter((f) => !f.answer?.not_right)];
   const documents = data.files.filter((f) => f.kind === "project" || f.kind === "attachment");
   const groups: { key: string; label: string; rows: Task[]; folded?: boolean }[] = [
     { key: "open", label: "Open", rows: openTasks },
@@ -487,7 +489,7 @@ export function ProjectView({ nav, projectId, tab, taskId, note }: { nav: VaNav;
                 <p className="mr-auto text-[13px] tabular-nums text-ink-3">{data.lastVerified ? `Last verified ${inSentence(dateTime(data.lastVerified.at, tz))} by ${data.lastVerified.by}` : null}</p>
                 {/* The two stay together when the line is too narrow for all three. */}
                 <div className="-ml-3 flex flex-wrap items-center gap-x-2 lg:ml-0">
-                  {data.facts.length || replies.length ? <CopyButton variant="ghost" label="Copy deal status" text={() => profileNote(project.client_name, [...data.facts, ...replies], data.lastVerified, tz, first)} /> : null}
+                  {copied.length ? <CopyButton variant="ghost" label="Copy deal status" text={() => profileNote(project.client_name, copied, data.lastVerified, tz, first)} /> : null}
                   <Button size="sm" variant="ghost" icon={<Link2 className="h-3.5 w-3.5" />} onClick={() => setDialog("share")}>
                     Share link
                     {data.shareLink ? <Badge tone="ok">On</Badge> : null}
@@ -583,13 +585,14 @@ export function ProjectView({ nav, projectId, tab, taskId, note }: { nav: VaNav;
 
       {current === "documents" ? (
         <div className="mt-4">
-          <AddFile projectId={projectId} kind="project" allowLink onAdded={() => reload(true)} />
+          {/* A file about no client belongs to a request and is added there. */}
+          {own ? null : <AddFile projectId={projectId} kind="project" allowLink onAdded={() => reload(true)} />}
           {documents.length === 0 ? (
-            <Card className="mt-3">
+            <Card className={cx(!own && "mt-3")}>
               <Empty title="No files yet" />
             </Card>
           ) : (
-            <div className="mt-3 space-y-2">
+            <div className={cx("space-y-2", !own && "mt-3")}>
               {documents.map((f) => (
                 <FileItem key={f.id} file={f} tz={tz} canDelete onDeleted={() => reload(true)} />
               ))}
@@ -604,7 +607,7 @@ export function ProjectView({ nav, projectId, tab, taskId, note }: { nav: VaNav;
           {delivered.map((t) => (
             <div key={t.id} className="p-4">
               <div className="flex flex-wrap items-center gap-2">
-                <span className="font-mono text-xs tabular-nums text-ink-3">{taskNo(t.number)}</span>
+                <span className="whitespace-nowrap font-mono text-xs tabular-nums text-ink-3">{taskNo(t.number)}</span>
                 <button className="text-left font-medium hover:text-accent" onClick={() => setTab("tickets", { task: t.id })}>
                   <RowTitle title={t.title} parts={t.title_parts} />
                 </button>

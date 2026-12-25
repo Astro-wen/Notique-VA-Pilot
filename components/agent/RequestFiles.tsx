@@ -13,7 +13,16 @@ export function RequestFiles({ files, assistant, busy, problem, onChange, onProb
           {files.map((f, i) => (
             <li key={`${f.name}-${i}`} className="flex items-center gap-3 pl-3 text-sm">
               <span className="min-w-0 flex-1 truncate py-2">{f.name}</span>
-              <Button variant="ghost" size="sm" disabled={busy} aria-label={`Remove ${f.name}`} onClick={() => onChange(files.filter((_, j) => j !== i))}>
+              <Button
+                variant="ghost"
+                size="sm"
+                disabled={busy}
+                aria-label={`Remove ${f.name}`}
+                onClick={() => {
+                  onProblem?.(null);
+                  onChange(files.filter((_, j) => j !== i));
+                }}
+              >
                 Remove
               </Button>
             </li>
