@@ -32,13 +32,14 @@ globalThis.fetch = async (input, init) => {
     return Response.json(asked ? (asked === "eq.taken@example.invalid" ? [{ id: randomUUID() }] : []) : [profile]);
   }
   if (path === "GET /rest/v1/projects") return new Response(null, { status: 206, headers: { "content-range": "*/0" } });
-  if (path === "HEAD /rest/v1/projects") return new Response(null, { headers: { "content-range": "*/0" } });
+  if (path === "HEAD /rest/v1/projects" || path === "HEAD /rest/v1/tasks") return new Response(null, { headers: { "content-range": "*/0" } });
   if (path === "PATCH /rest/v1/profiles") {
     if (refuseProfile) return Response.json({ message: "refused" }, { status: 400 });
     profile = { ...profile, ...body };
     return Response.json([{ id: ID }]);
   }
   if (path === "DELETE /rest/v1/assignments") return new Response(null, { status: 204 });
+  if (path === "DELETE /rest/v1/contact_prefs" || path === "DELETE /rest/v1/push_devices") return Response.json([]);
   if (path === "POST /rest/v1/audit_log") {
     log.push(body);
     return new Response(null, { status: 201 });
@@ -83,7 +84,7 @@ test("a taken or wrong address changes nothing, also not the role that was sent 
   await assert.rejects(update({ email: "taken@example.invalid", role: "va" }), { message: "An account with this email already exists." });
   for (const email of ["ruth", "ruth@example"]) await assert.rejects(update({ email }), { message: "Enter an email address." });
   assert.deepEqual([signIn, profile], [OLD, { id: ID, email: OLD, role: "agent" }]);
-  assert.equal(calls.includes("DELETE /rest/v1/assignments"), false);
+  assert.equal(calls.some((c) => c.startsWith("DELETE")), false);
 });
 
 test("when the sign in service refuses, the profile keeps the old one", async () => {
@@ -92,8 +93,8 @@ test("when the sign in service refuses, the profile keeps the old one", async ()
   assert.deepEqual([profile.email, log], [OLD, []]);
 });
 
-test("a new role still takes the person off Who serves whom", async () => {
+test("a new role takes the person off Who serves whom, and their number and phones with it", async () => {
   await update({ role: "va" });
   assert.equal(profile.role, "va");
-  assert.equal(calls.includes("DELETE /rest/v1/assignments"), true);
+  assert.deepEqual(calls.filter((c) => c.startsWith("DELETE")), ["DELETE /rest/v1/assignments", "DELETE /rest/v1/contact_prefs", "DELETE /rest/v1/push_devices"]);
 });

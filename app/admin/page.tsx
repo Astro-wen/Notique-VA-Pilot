@@ -338,7 +338,7 @@ function EditDialog({ open, onClose, user, self, reach, onSaved, onDelete }: { o
   const off = notices ? notConnected(reach, { email: uses(notify, "email") || uses(brief, "email"), sms: texts }) : null;
   const phoneRefused = phoneRefusal(failed);
   const newEmail = email.trim().toLowerCase() === user.email ? null : email.trim().toLowerCase();
-  const emailRefused = failed && /email/i.test(failed) ? failed : null;
+  const emailRefused = newEmail && failed && /email/i.test(failed) ? failed : null;
   // What was refused is said about the address that was sent, not about the one being typed.
   const typeEmail = (value: string) => {
     setEmail(value);

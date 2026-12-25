@@ -60,7 +60,7 @@ import { DAY_LINE, afterLine, changeLine, corrected as correctedNote, correction
 import { byVerify, checkBy, datedWork, dayOf, earlyWork, localDay, promisedDay, worklistHandlers, type TicketNote } from "./worklist";
 import { ANSWERED, asNew, firstWords, newMessagesOn, questionIn, type Said } from "./unread";
 import { answersSince, marksOn, newsFrom, placeOf } from "./news";
-import { firstOpened, OPENED, REOPENED, givenOn, openedSince, unopenedOn } from "./opened";
+import { OPENED, REOPENED, firstOpened, givenOn, openedSince, unopenedOn } from "./opened";
 import { firstName, whoActed } from "@/lib/client/who";
 import { ANSWER_MAX, ASK, NOT_TRUE, QUESTION_MAX, SETTLED, askWith, readOnNotes } from "./questions";
 import { canSayNotRight, wantsWords } from "@/lib/client/asked";
@@ -2853,8 +2853,9 @@ export const handlers: Record<string, Handler> = {
     // Old assignments no longer make sense under the new role.
     if (patch.role) {
       await db().from("assignments").delete().or(`va_id.eq.${id},agent_id.eq.${id}`);
-      // A number given for one role is not shown to the people of the other.
+      // A number given for one role is not shown to the people of the other, and phones with notices on were a User's.
       wrote(await db().from("contact_prefs").delete().eq("agent_id", id).select("agent_id"));
+      wrote(await db().from("push_devices").delete().eq("agent_id", id).select("agent_id"));
     }
     if (before) await audit(p, "user.email", "profile", id);
     return { ok: true };
