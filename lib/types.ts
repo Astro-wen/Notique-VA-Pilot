@@ -530,8 +530,6 @@ export interface ProjectDetail {
   failedUploads?: { id: string; title: string }[];
   /** Email addresses and phone numbers on this card. Null when the contacts table has not been created yet. */
   contacts?: ClientContact[] | null;
-  /** The one phone number the client certainly gave in a conversation, as +14805550142, while the card has none. Offered, never saved by itself. */
-  phone_offer?: string | null;
 }
 
 export interface ProjectListItem extends Project {

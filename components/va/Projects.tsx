@@ -345,7 +345,7 @@ export function ProjectView({ nav, projectId, tab, taskId }: { nav: VaNav; proje
             </IconButton>
           </div>
           <p className="text-[13px] text-ink-3">{projectLine(data.facts.some((f) => f.section === "budget") ? { ...project, budget: null } : project)}</p>
-          <ContactsLine contacts={data.contacts} canEdit onEdit={() => setDialog("contacts")} offer={data.phone_offer ? { projectId, phone: data.phone_offer, onSaved: () => reload(true) } : null} />
+          <ContactsLine contacts={data.contacts} client={project.client_name} canEdit onEdit={() => setDialog("contacts")} />
         </div>
         <div className="flex flex-wrap gap-2">
           <Button size="sm" icon={<Eye className="h-3.5 w-3.5" />} onClick={() => nav.go("preview", { id: projectId, tab: current, task: taskId ?? undefined, from })}>
@@ -594,7 +594,7 @@ export function ProjectView({ nav, projectId, tab, taskId }: { nav: VaNav; proje
 
       <ProjectDialog open={dialog === "edit"} onClose={() => setDialog(null)} agentId={nav.agent.id} project={project} onSaved={() => reload(true)} />
       <ShareDialog open={dialog === "share"} onClose={() => setDialog(null)} projectId={projectId} link={data.shareLink} userFirst={first} tz={tz} onChanged={() => reload(true)} />
-      {data.contacts ? <ContactsDialog open={dialog === "contacts"} onClose={() => setDialog(null)} projectId={projectId} contacts={data.contacts} onChanged={() => reload(true)} /> : null}
+      {data.contacts ? <ContactsDialog open={dialog === "contacts"} onClose={() => setDialog(null)} projectId={projectId} client={project.client_name} contacts={data.contacts} onChanged={() => reload(true)} /> : null}
       <NewTicketDialog
         open={dialog === "ticket"}
         onClose={() => setDialog(null)}

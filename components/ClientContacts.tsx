@@ -38,10 +38,11 @@ function KindIcon({ kind }: { kind: ContactKind }) {
   return <Icon className="h-3.5 w-3.5" aria-hidden />;
 }
 
-/** The value, then whose it is in brackets. A number or a name moves to the next line whole instead of splitting at a space. */
-function ContactText({ contact, dimPerson }: { contact: ClientContact; dimPerson?: boolean }) {
+/** The value, then whose it is in brackets, unless that is the client itself. A number or a name moves to the next line whole instead of splitting at a space. */
+function ContactText({ contact, client, dimPerson }: { contact: ClientContact; client: string; dimPerson?: boolean }) {
   const whole = (text: string) => text.replace(/ /g, "\u00a0");
-  const person = contact.person ? ` (${whole(contact.person)})` : "";
+  const same = (name: string) => name.trim().replace(/\s+/g, " ").toLowerCase();
+  const person = contact.person && same(contact.person) !== same(client) ? ` (${whole(contact.person)})` : "";
   return (
     <>
       {whole(shown(contact))}
@@ -50,51 +51,18 @@ function ContactText({ contact, dimPerson }: { contact: ClientContact; dimPerson
   );
 }
 
-export interface PhoneOffer {
-  projectId: string;
-  phone: string;
-  /** Resolves once the page shows the saved number. */
-  onSaved: () => Promise<unknown> | void;
-}
-
-/** Saves the number with one tap, by the same call as the dialog. It is taken off again with the pencil, like any other. */
-function SavePhone({ projectId, phone, onSaved }: PhoneOffer) {
-  const [busy, setBusy] = useState(false);
-  const [problem, setProblem] = useState<string | null>(null);
-  async function save() {
-    setBusy(true);
-    setProblem(null);
-    try {
-      await rpc<ClientContact[]>("addClientContact", { project_id: projectId, kind: "phone", value: phone, person: null });
-      await onSaved();
-    } catch (err) {
-      setProblem((err as Error).message);
-    } finally {
-      setBusy(false);
-    }
-  }
-  return (
-    <>
-      <Button variant="link" size="sm" className="tabular-nums pointer-coarse:!h-11" busy={busy} onClick={() => void save()}>
-        Save {phoneText(phone)}
-      </Button>
-      {problem ? (
-        <p role="alert" className="w-full pb-1 text-[13px] text-bad">
-          {problem}
-        </p>
-      ) : null}
-    </>
-  );
-}
-
-/** The email addresses and phone numbers of a client, on one line under the project name. */
-export function ContactsLine({ contacts, canEdit, onEdit, reach, offer }: { contacts: ClientContact[] | null | undefined; canEdit: boolean; onEdit: () => void; /** A number calls and an address writes. */ reach?: boolean; /** The number the client gave in a conversation, while the card has none. */ offer?: PhoneOffer | null }) {
+/** The email addresses and phone numbers of a client, on one line under the name. */
+export function ContactsLine({ contacts, client, canEdit, onEdit, user }: { contacts: ClientContact[] | null | undefined; client: string; canEdit: boolean; onEdit: () => void; /** On the User's own page a number calls, an address writes, and one link adds either. */ user?: boolean }) {
   // Null before the contacts table exists, and missing in an older payload.
   if (!contacts) return null;
   const last = contacts.at(-1);
   if (!last && !canEdit) return null;
-  // What it says about a save that failed belongs to one client and one number.
-  const save = offer && canEdit ? <SavePhone key={`${offer.projectId}${offer.phone}`} {...offer} /> : null;
+  if (!last && user)
+    return (
+      <Button variant="link" size="sm" className="pointer-coarse:!h-11" onClick={onEdit}>
+        Add email or phone
+      </Button>
+    );
   if (!last)
     // One press picks the kind, so the dialog opens on the right field with the right keyboard.
     return (
@@ -114,11 +82,10 @@ export function ContactsLine({ contacts, canEdit, onEdit, reach, offer }: { cont
             Add {k.label.toLowerCase()}
           </Button>
         ))}
-        {save}
       </div>
     );
   const item = "flex min-w-0 items-start gap-1 pointer-coarse:min-h-11 pointer-coarse:items-center";
-  const content = (c: ClientContact) => (reach ? <a href={href(c)} className="btn flex min-w-0 items-start gap-1 text-accent hover:underline pointer-coarse:min-h-11 pointer-coarse:items-center">{inside(c)}</a> : inside(c));
+  const content = (c: ClientContact) => (user ? <a href={href(c)} className="btn flex min-w-0 items-start gap-1 text-accent hover:underline pointer-coarse:min-h-11 pointer-coarse:items-center">{inside(c)}</a> : inside(c));
   const inside = (c: ClientContact) => (
     <>
       <span className="mt-[3px] shrink-0 pointer-coarse:mt-0">
@@ -126,12 +93,12 @@ export function ContactsLine({ contacts, canEdit, onEdit, reach, offer }: { cont
       </span>
       {/* A long address breaks inside the line instead of pushing a phone screen sideways. */}
       <span className="min-w-0 break-words">
-        <ContactText contact={c} />
+        <ContactText contact={c} client={client} />
       </span>
     </>
   );
   return (
-    <div className="mt-0.5 flex flex-wrap items-center gap-x-3 gap-y-0.5 text-[13px] text-ink-3 pointer-coarse:mt-0 pointer-coarse:gap-y-0">
+    <div className="mt-0.5 flex min-w-0 flex-wrap items-center gap-x-3 gap-y-0.5 text-[13px] text-ink-3 pointer-coarse:mt-0 pointer-coarse:gap-y-0">
       {contacts.slice(0, -1).map((c) => (
         <span key={c.id} className={item}>
           {content(c)}
@@ -147,7 +114,6 @@ export function ContactsLine({ contacts, canEdit, onEdit, reach, offer }: { cont
           </Button>
         ) : null}
       </span>
-      {save}
     </div>
   );
 }
@@ -157,7 +123,7 @@ export function ContactsLine({ contacts, canEdit, onEdit, reach, offer }: { cont
  * dialog keeps it, and so does a save that fails. A removal waits while Undo shows, and goes out at once when
  * the dialog closes, the page is left, or another contact is added.
  */
-export function ContactsDialog({ open, onClose, projectId, contacts, onChanged }: { open: boolean; onClose: () => void; projectId: string; contacts: ClientContact[]; onChanged: () => void }) {
+export function ContactsDialog({ open, onClose, projectId, client, contacts, onChanged }: { open: boolean; onClose: () => void; projectId: string; client: string; contacts: ClientContact[]; onChanged: () => void }) {
   const labelId = useId();
   const [list, setList] = useState<ClientContact[]>(contacts);
   const toast = useToast();
@@ -305,6 +271,9 @@ export function ContactsDialog({ open, onClose, projectId, contacts, onChanged }
     if (saved) onClose();
   }
 
+  /** One of this kind is saved already, so another one may follow. */
+  const more = (kind: ContactKind) => answered.list.some((c) => c.kind === kind);
+
   return (
     <Modal
       open={open}
@@ -312,7 +281,8 @@ export function ContactsDialog({ open, onClose, projectId, contacts, onChanged }
       title="Client contacts"
       footer={
         // With something typed, the one button saves it and closes. That is the whole of adding a contact.
-        <Button variant="primary" busy={closing} onClick={done}>
+        // It also shows that the first contact of a kind, sent with Enter, is on its way.
+        <Button variant="primary" busy={closing || KINDS.some((k) => adding[k.kind] && !more(k.kind))} onClick={done}>
           {KINDS.some((k) => draft[k.kind].value.trim()) ? "Save" : "Done"}
         </Button>
       }
@@ -345,7 +315,7 @@ export function ContactsDialog({ open, onClose, projectId, contacts, onChanged }
                             <KindIcon kind={c.kind} />
                           </span>
                           <span className="min-w-0 flex-1 break-words py-1.5">
-                            <ContactText contact={c} dimPerson />
+                            <ContactText contact={c} client={client} dimPerson />
                           </span>
                           <IconButton label={`Remove ${shown(c)}`} onClick={(e) => remove(c, e.currentTarget)}>
                             <Trash2 className="h-4 w-4" />
@@ -375,9 +345,11 @@ export function ContactsDialog({ open, onClose, projectId, contacts, onChanged }
                   onKeyDown={onEnter}
                 />
                 <Input className="min-w-0 flex-1 sm:flex-[2]" aria-label="Name" placeholder="Name (optional)" maxLength={80} autoComplete="off" value={draft[k.kind].person} onChange={(e) => set({ person: e.target.value })} onKeyDown={onEnter} />
-                <Button size="sm" className="!h-9 pointer-coarse:!h-11" busy={adding[k.kind]} onClick={() => add(k.kind)}>
-                  Add
-                </Button>
+                {more(k.kind) ? (
+                  <Button size="sm" className="!h-9 pointer-coarse:!h-11" busy={adding[k.kind]} onClick={() => add(k.kind)}>
+                    Add
+                  </Button>
+                ) : null}
               </div>
               {problem[k.kind] ? (
                 <p role="alert" className="mt-1.5 text-[13px] text-bad">

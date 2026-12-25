@@ -28,7 +28,6 @@ import { CHECK_FAILED, DRAFT_FAILED, FILE_MISSING, NOT_FINISHED, NOT_SET_UP, NO_
 import { KNOWN, checkinItems, checkinRows, markAsked, questionOn, shortName, withoutGreeting } from "./checkin";
 import { contactHandlers, projectContacts } from "./contacts";
 import { DEAL_TYPES, dealForModel } from "./deal";
-import { phoneOffer } from "./clientPhone";
 import { openQuestions } from "./clientQuestions";
 import { citesUser } from "./mail/clean";
 import { clockTime } from "./mail/dates";
@@ -2329,8 +2328,7 @@ export const handlers: Record<string, Handler> = {
     const detail = await buildProject(project, asUser, asUser);
     // Contacts and what a note said before a correction are read here and not in buildProject, which the public share page also uses.
     const tasks = await withChangedCount(detail.tasks);
-    const contacts = await projectContacts(project.id);
-    return { ...detail, tasks: asUser ? tasks : await withNewMessages(tasks), facts: await withCorrectedFrom(detail.facts), contacts, phone_offer: await phoneOffer(project, contacts) };
+    return { ...detail, tasks: asUser ? tasks : await withNewMessages(tasks), facts: await withCorrectedFrom(detail.facts), contacts: await projectContacts(project.id) };
   },
 
   /* ---------- uploads and files ---------- */

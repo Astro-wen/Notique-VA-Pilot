@@ -94,14 +94,17 @@ function KindLine({ project, line, onSaved }: { project: Project; line: string; 
     }
   }
   return (
-    <div className="text-[13px]">
-      <button className={cx("btn inline-flex items-center gap-1 text-left pointer-coarse:min-h-11", picked ? "text-ink-3" : "font-medium text-accent pointer-coarse:text-[15px]")} aria-expanded={open} onClick={() => setOpen((v) => !v)}>
-        {known ? line : other ? "Other" : "Buyer or seller?"}
-        <ChevronDown className={cx("h-3.5 w-3.5 shrink-0 transition-transform", open && "rotate-180")} aria-hidden />
-      </button>
-      {!known && line ? <span className="ml-2 text-ink-3">{line}</span> : null}
-      <Fold open={open} enter>
-        <div className="py-2">
+    <>
+      <div className="text-[13px]">
+        <button className={cx("btn inline-flex items-center gap-1 text-left pointer-coarse:min-h-11", picked ? "text-ink-3" : "font-medium text-accent pointer-coarse:text-[15px]")} aria-expanded={open} onClick={() => setOpen((v) => !v)}>
+          {known ? line : other ? "Other" : "Buyer or seller?"}
+          <ChevronDown className={cx("h-3.5 w-3.5 shrink-0 transition-transform", open && "rotate-180")} aria-hidden />
+        </button>
+        {!known && line ? <span className="ml-2 text-ink-3">{line}</span> : null}
+      </div>
+      {/* The choice opens under the whole row, which the contacts share. */}
+      <Fold open={open} enter className="order-last basis-full">
+        <div className="py-2 text-[13px]">
           <div className="flex gap-2" role="group" aria-label="Buyer or seller">
             {KINDS.map((k) => (
               <Button key={k.value} size="sm" busy={busy === k.value} aria-pressed={picked === k.value} className={picked === k.value ? "!border-accent !text-accent" : undefined} onClick={() => void pick(k.value)}>
@@ -116,7 +119,7 @@ function KindLine({ project, line, onSaved }: { project: Project; line: string; 
           ) : null}
         </div>
       </Fold>
-    </div>
+    </>
   );
 }
 
@@ -493,8 +496,10 @@ export function AgentProject({ projectId, preview, onBack, openRequest, suggesti
       <div className="mt-1 flex flex-wrap items-start justify-between gap-x-3 gap-y-2.5">
         <div className="min-w-0 grow basis-64">
           <h1 className="text-xl font-semibold">{data.project.client_name}</h1>
-          {preview ? line ? <p className="text-[13px] text-ink-3">{line}</p> : null : <KindLine key={projectId} project={data.project} line={line} onSaved={() => reload(true)} />}
-          <ContactsLine contacts={data.contacts} canEdit={!preview} onEdit={() => setContactsOpen(true)} reach={!preview} offer={data.phone_offer ? { projectId, phone: data.phone_offer, onSaved: () => reload(true) } : null} />
+          <div className="flex flex-wrap items-center gap-x-4">
+            {preview ? line ? <p className="text-[13px] text-ink-3">{line}</p> : null : <KindLine key={projectId} project={data.project} line={line} onSaved={() => reload(true)} />}
+            <ContactsLine contacts={data.contacts} client={data.project.client_name} canEdit={!preview} onEdit={() => setContactsOpen(true)} user={!preview} />
+          </div>
         </div>
         {!preview ? (
           // Quiet on purpose. The one dark button on this page belongs to what waits on the user.
@@ -740,7 +745,7 @@ export function AgentProject({ projectId, preview, onBack, openRequest, suggesti
         onChanged={() => reload(true)}
         onSettled={(id, text, undo) => setSettled({ id, text, undo })}
       />
-      {!preview && data.contacts ? <ContactsDialog open={contactsOpen} onClose={() => setContactsOpen(false)} projectId={projectId} contacts={data.contacts} onChanged={() => reload(true)} /> : null}
+      {!preview && data.contacts ? <ContactsDialog open={contactsOpen} onClose={() => setContactsOpen(false)} projectId={projectId} client={data.project.client_name} contacts={data.contacts} onChanged={() => reload(true)} /> : null}
       <TaskFormDialog
         open={newTask}
         onClose={() => setNewTask(false)}
