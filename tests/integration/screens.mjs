@@ -285,7 +285,7 @@ async function main() {
       await entry.waitFor({ timeout: 15000 });
       const words = await entry.innerText();
       // The mailbox name is for the VA. The user reads only that it is an email.
-      check("the entry reads Email, without the name of the mailbox", () => assert.match(words, /Seeing the two townhomes\s+Email, [A-Z][a-z]{2} \d/));
+      check("the entry reads Email, without the name of the mailbox", () => assert.match(words, /Seeing the two townhomes\s+Email, [A-Z][a-z]{2}, [A-Z][a-z]{2} \d/));
       check("and does not claim to be verified", () => assert.doesNotMatch(words, /Verified/));
       await entry.scrollIntoViewIfNeeded();
       await fits(check, mine, "The user's conversations at 390");
