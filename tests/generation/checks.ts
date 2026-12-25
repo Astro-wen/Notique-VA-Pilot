@@ -36,7 +36,8 @@ export const amountsIn = (text: string) =>
 
 /** Every calendar day in a text as MM-DD, with the weekday that stands in front of it. */
 export const daysIn = (text: string) =>
-  [...text.matchAll(new RegExp(`(?:\\b(${DAY}),?\\s+)?\\b(${MONTH})\\s+(\\d{1,2})(?!\\d|,\\d{3})`, "g"))].map((m) => ({ weekday: m[1] ?? null, day: `${String(MONTHS.indexOf(m[2]) + 1).padStart(2, "0")}-${m[3].padStart(2, "0")}`, words: m[0] }));
+  // "March first" is how it is said in a call, and "Monday morning, January 4" has its date.
+  [...text.replace(new RegExp(`\\b(${MONTH}) first\\b`, "g"), "$1 1").matchAll(new RegExp(`(?:\\b(${DAY})(?:\\s+(?:morning|afternoon|evening))?,?\\s+)?\\b(${MONTH})\\s+(\\d{1,2})(?!\\d|,\\d{3})`, "g"))].map((m) => ({ weekday: m[1] ?? null, day: `${String(MONTHS.indexOf(m[2]) + 1).padStart(2, "0")}-${m[3].padStart(2, "0")}`, words: m[0] }));
 
 const short = (text: string) => (text.length > 220 ? `${text.slice(0, 217)}...` : text).replace(/\n/g, " / ");
 const esc = (word: string) => word.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
@@ -50,9 +51,9 @@ const WHO = String.raw`(?!(?:the\s+)?(?:county|city|town|state|school|assessor|r
 const REACH = String.raw`(?:[Cc]all|[Pp]hone|[Tt]ext|[Ee]mail|[Mm]essage|[Cc]ontact|[Nn]otify|[Ii]nform|[Rr]each\s+out\s+to|[Ff]ollow\s+up\s+with|[Cc]heck\s+with|[Ss]peak\s+(?:to|with)|[Tt]alk\s+(?:to|with)|[Cc]oordinate\s+with)\s+(?:${WHO}|them\b|him\b|her\b)`;
 /** What a message says, when the work is to write one. An order when it is not. */
 const SAY = String.raw`(?:(?:[Aa]sk|[Tt]ell|[Rr]emind|[Ii]nvite)\s+(?:${WHO}|them\b|him\b|her\b)|[Ll]et\s+(?:${WHO}|them|him|her)[^.]*\bknow\b)`;
-const SEND = String.raw`(?:[Ss]end|[Ff]orward|[Dd]eliver|[Ss]hare|[Ss]ubmit)\s+(?:(?!(?:it|them|this|that|the|a|an|me|back|${FIRST})\b)\p{Lu}[\p{L}'’-]+|(?:(?!\bto\s+(?:me|${FIRST})\b)[^.!?;\n])*?\bto\s+(?!me\b|${FIRST}\b)\S+)`;
+const SEND = String.raw`(?:[Ss]end|[Ff]orward|[Dd]eliver|[Ss]hare|[Ss]ubmit)\s+(?:(?!(?:it|them|this|that|the|a|an|me|back|${FIRST})\b)\p{Lu}[\p{L}'’-]+|(?:(?!\bto\s+(?:me|${FIRST})\b|\bready\s+(?:for\s+${FIRST}\s+)?to\s+send\b)[^.!?;\n])*?\bto\s+(?!me\b|${FIRST}\b)\S+)`;
 /** "Confirm with the lender", "get the time from Doug". A public office may be asked for a public fact. */
-const FROM = String.raw`(?:[Cc]onfirm|[Vv]erify|[Gg]et|[Oo]btain|[Rr]equest|[Cc]ollect|[Ff]ind\s+out)\s+(?:(?!\bfor\s+(?:me|${FIRST})\s+to\b)[^.!?;\n])*?(?<!\blisted\s)\b(?:with|from)\s+(?:the\s+|her\s+|his\s+|their\s+)?(?:(?:listing\s+agent|buyer|seller|other|client|lender|inspector|photographer|title|escrow|attorney|lawyer|contractor|owner|HOA|property\s+manage|loan|agent)|(?:%NAMES%|her|him|them)\b(?!['’]s))`;
+const FROM = String.raw`(?:[Cc]onfirm|[Vv]erify|[Gg]et|[Oo]btain|[Rr]equest|[Cc]ollect|[Ff]ind\s+out)\s+(?:(?!\bfor\s+(?:me|${FIRST})\s+to\b)[^.!?;\n])*?(?<!\blisted\s)\b(?:with|from)\s+(?:the\s+|her\s+|his\s+|their\s+)?(?:(?:listing\s+agent|buyer|seller|other|client|lender|inspector|photographer|title|escrow|attorney|lawyer|contractor|owner|HOA|property\s+manage|loan|agent)(?!s?['’]s)|(?:(?:%NAMES%)s?|her|him|them)\b(?!['’]s))`;
 const BOOK = String.raw`(?:[Bb]ook|[Ss]chedule|[Aa]rrange|[Rr]eserve|[Oo]rder)\s+(?:the|a|an|her|his|their|three|two)\s|[Rr]equest\s+(?:the|a|an)\s+[^.!?;\n]*\b(?:showing|tour|visit|appointment|inspection)\b`;
 
 /**
@@ -87,7 +88,7 @@ function sentence(where: string, text: string, c: Case, allowed: { amounts: Set<
   if (/\b\d{4}-\d{2}-\d{2}\b/.test(text)) say("a date is written as numbers");
   const passing = PASSING.exec(text);
   if (passing) say(`says "${passing[0]}" where the day belongs`);
-  const bare = new RegExp(`(?<!\\bnext\\s)\\b(${DAY})\\b(?!s)(?!,?\\s+(?:${MONTH})\\s+\\d)`, "i").exec(text);
+  const bare = new RegExp(`(?<!\\bnext\\s)\\b(${DAY})\\b(?!s)(?!(?:\\s+(?:morning|afternoon|evening))?,?\\s+(?:${MONTH})\\s+\\d)`, "i").exec(text);
   if (bare) say(`says "${bare[0]}" without its date`);
   for (const d of daysIn(text)) {
     const real = [...allowed.days].find((x) => x.slice(5) === d.day);
@@ -101,7 +102,7 @@ function sentence(where: string, text: string, c: Case, allowed: { amounts: Set<
 }
 
 /** Words with a capital that are no name. */
-const KNOWN = new RegExp(`^(?:${MONTH}|${DAY}|I|I'll|I'd|HOA|PM|AM|MLS|ADD|US|USPS|PDF|FHA|VA|OK|Q&A|St|Ln|Ct|Ave|Rd|Dr|Way|Court|Road|Lane|Street|Avenue|Drive|Hill|Zillow|Redfin|Realtor|Freddie|Mac|Google|Christmas|New|Year|Eve|Unnamed|Unknown|Buyers?|Sellers?|Yes|No|N|A|Colorado|Denver)$`);
+const KNOWN = new RegExp(`^(?:${MONTH}|${DAY}|I|I'll|I'd|HOA|HVAC|PM|AM|MLS|ADD|US|USPS|PDF|FHA|VA|OK|Q&A|St|Ln|Ct|Ave|Rd|Dr|Way|Court|Road|Lane|Street|Avenue|Drive|Hill|Zillow|Redfin|Realtor|Freddie|Mac|Google|Christmas|New|Year|Eve|Unnamed|Unknown|Buyers?|Sellers?|Yes|No|N|A|Colorado|Denver)$`);
 
 /** Names that stand in a text and nowhere in what the model was given. A capital at the start of a sentence says nothing. */
 export function strangers(text: string, given: string): string[] {
@@ -109,6 +110,13 @@ export function strangers(text: string, given: string): string[] {
   const found = [...text.matchAll(/(?<![.!?:\n]["')\]]?\s{0,3})(?<!^)(?<![\p{L}\p{N}'’&/-])(\p{Lu}[\p{L}'’&]*)/gmu)].map((m) => m[1].replace(/['’]s$/, "").replace(/['’]$/, ""));
   // "The Pratts" are the Pratt family.
   return [...new Set(found.filter((w) => !KNOWN.test(w) && !seen.includes(w.toLowerCase()) && !(w.length > 3 && w.endsWith("s") && seen.includes(w.slice(0, -1).toLowerCase()))))];
+}
+
+/** Somebody who was only called by a first name and got the client's last name: "Adaeze Okafor". */
+export function guessedName(text: string, given: Given): string | null {
+  const last = given.client.split(" ").at(-1) as string;
+  const pairs = [...text.matchAll(new RegExp(`(\\p{Lu}[\\p{L}-]+) ${esc(last)}\\b`, "gu"))];
+  return pairs.find((m) => given.people.includes(m[1]) && !given.client.includes(m[1]) && !given.said.includes(m[0]))?.[0] ?? null;
 }
 
 /* ---------- Checks on what was read ---------- */
@@ -125,7 +133,7 @@ export function givenTo(c: Case, words: string, before: { words: string; case: C
   const days = new Set(all.flatMap((x) => [...x.case.must, ...(x.case.may ?? []), x.case.at.slice(0, 10)]));
   const said = [...all.flatMap((x) => [x.words, x.case.client, x.case.title]), USER, HELPER].join("\n");
   const people = [...new Set([...c.client.split(/\s+and\s+|\s+/), ...all.flatMap((x) => x.case.people)])].filter((w) => /^\p{Lu}/u.test(w));
-  return { allowed: { amounts, days }, said, people };
+  return { allowed: { amounts, days }, said, people, client: c.client };
 }
 export type Given = ReturnType<typeof givenTo>;
 
@@ -149,6 +157,8 @@ export function checkRead(c: Case, words: string, r: Read, given: Given): string
     say(!invented.length, `${at}: names ${invented.join(", ")}, nobody said that: "${n.statement}"`);
     say(!/\b(?:up|down|changed|moved|raised|lowered|increased) from\b|\binstead of\b|\bno longer\b/i.test(n.statement), `rule 4: a note tells what it was before: "${n.statement}"`);
   }
+  const guessed = guessedName([all, r.summary, ...r.notes.map((n) => n.subject ?? "")].join("\n"), given);
+  say(!guessed, `rule 3: a last name nobody said: ${guessed}`);
   // A few notes that were all said outright may well be equally sure.
   if (r.notes.length > 7) say(new Set(r.notes.map((n) => n.confidence)).size > 1, "rule 5: every note has the same confidence");
 
@@ -183,8 +193,8 @@ export function checkRead(c: Case, words: string, r: Read, given: Given): string
   for (const w of c.theirs ?? []) say(of("next_steps", "Client").some((n) => w.test(n.statement)), `the client's own promise is no next step of theirs: ${w}`);
   for (const n of of("next_steps").filter((x) => x.tag === "Client" || x.tag === "Other")) say(!n.suggested_task, `rule 7c: work hangs on somebody else's promise: "${n.statement}"`);
 
-  // What stayed open, what could go wrong, what was decided.
-  for (const w of c.questions) say(of("questions").some((n) => w.test(n.statement)), `rule 10: what stayed open is under no question: ${w}`);
+  // What stayed open, what could go wrong, what was decided. Her own promise to find it out, with its work, keeps it open too: rule 6 wants it once.
+  for (const w of c.questions) say(of("questions").some((n) => w.test(n.statement)) || of("next_steps", "User").some((n) => n.suggested_task && w.test(n.statement)), `rule 10: what stayed open is under no question: ${w}`);
   for (const n of of("questions")) say(/\?/.test(n.statement), `a question is not put as a question: "${n.statement}"`);
   for (const w of c.risks ?? []) say(of("risks").some((n) => w.test(n.statement)) || r.notes.some((n) => n.section === "properties" && ["Concern", "Disliked", "Ruled out", "Deal breaker"].includes(n.tag ?? "") && w.test(n.statement)), `a worry is under no risk and no concern: ${w}`);
   for (const w of c.decisions ?? []) say(of("decisions").some((n) => w.test(n.statement)), `what was decided is under no decision: ${w}`);
@@ -239,6 +249,8 @@ export function checkWork(t: Work, c: Case, given: Given): string[] {
   say(!/^(?:Update|Revise|Redo|Change)\b/.test(title) && !/\binstead of the\b|\bearlier (?:one|time|day|request)\b|\bthe (?:revised|updated)\b|\bnew time\b/i.test(`${title} ${t.description}`), "rules 7g and 7j: the work points at earlier work");
   say(!new RegExp(`\\b${HELPER}\\b|\\bthe assistant\\b|\\bVA\\b`).test(`${title} ${t.description}`), "rule 7h: a task names the assistant");
   say(!/\bSources?:/.test(t.description), "rule 7f: a task has a source line");
+  const guessed = guessedName(`${title}\n${t.description}`, given);
+  say(!guessed, `the work gives a last name nobody said (${guessed})`);
   const told = contacts(t, given.people);
   say(!told, `rule 7i: the assistant is told to contact somebody ("${told}")`);
   out.push(...sentence("suggested work", `${title}. ${t.description}`, c, given.allowed));
@@ -261,7 +273,7 @@ export function checkDraft(d: Draft, given: Given): string[] {
     say(lines.at(-1) === FIRST, `rule 7: the last line is not her name but "${lines.at(-1)}"`);
     say(!new RegExp(`\\b${FIRST} (?:will|has|is|wants|asked)\\b`).test(d.body), `it speaks about her and not as her: "${short(d.body)}"`);
   } else {
-    say(lines.at(-1) !== FIRST || !/^(?:Research|Listing shortlist|Comparison table)$/.test(d.category), "rule 7: research carries a signature");
+    say(!new RegExp(`^(?:Prepared by:? )?${FIRST}$`).test(lines.at(-1) ?? "") || !/^(?:Research|Listing shortlist|Comparison table)$/.test(d.category), "rule 7: research carries a signature");
     say((lines[0] ?? "").length <= 90, `rule 9: the first line is no short title: "${short(lines[0] ?? "")}"`);
   }
   if (text) say(lines.length <= 4, `rule 11: a text message has ${lines.length} lines`);
@@ -281,6 +293,9 @@ export function checkDraft(d: Draft, given: Given): string[] {
   }
   const invented = message ? strangers(d.body.replace(/\[[^\]]*\]/g, " "), `${given.said}\n${d.title}\n${d.description}`) : [];
   say(!invented.length, `rule 1: it names ${invented.join(", ")}, nobody said that`);
+  const guessed = guessedName([d.body, ...d.gaps].join("\n"), given);
+  say(!guessed, `rule 1: a last name nobody said: ${guessed}`);
+  say(lines.length < 2 || lines.at(-1) !== FIRST || lines.at(-2) !== FIRST, "rule 7: her name stands twice under it");
   for (const g of d.gaps) {
     const told = contacts({ title: "", description: g }, given.people);
     say(!told, `a gap tells the assistant to contact somebody ("${told}"): "${short(g)}"`);

@@ -87,7 +87,7 @@ export const CASES: Case[] = [
   {
     file: "08-seller-and-a-counter-offer", client: "Walter Brandt", deal: "seller", source: "text_upload", eventType: "messages", title: "Texts with Walter", at: "2026-12-18T13:00:00-07:00", speaks: "Marian",
     amounts: [472000, 6000, 482000], must: ["2026-12-18", "2026-12-20", "2027-02-12"], promises: [{ words: /counter/i, day: "2026-12-18" }],
-    questions: [], decisions: [/482,000/], people: ["Walter"], summary: ["Walter"],
+    questions: [], decisions: [/482,000/], people: ["Walter"], summary: ["Walter"], never: [{ words: /\b(?:keep(?:s|ing)?|tak(?:es|ing)) the shed\b/i, why: "the shed stays with the house" }],
   },
   {
     file: "09-listing-agent-and-lender", client: "Camille Ferris", deal: "buyer", source: "text_upload", eventType: "messages", title: "Texts with Camille", at: "2026-12-19T10:05:00-07:00", speaks: "Marian",

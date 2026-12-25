@@ -1,5 +1,6 @@
 import { CHECK_FAILED, DRAFT_FAILED, NOT_FINISHED, NOT_SET_UP, logDetail } from "./log";
 import { SECTION_KEYS, SECTION_TAGS, TASK_SECTIONS, type Section, type SuggestedTask } from "@/lib/types";
+import { CLOSELY, asNotes, askedFor, daysInDoubt, ofClient, oneName, onlyMissing, ordersContact, saidOn, withoutGuessedNames, withoutWeekday, workedOut } from "./certain";
 import { dealForModel } from "./deal";
 import { citesUser } from "./mail/clean";
 import { localParts } from "./mail/dates";
@@ -351,7 +352,7 @@ next_steps: a promise someone made to do something. One fact per promise. Tag "U
 
 Rules:
 1. Every fact must cite at least one line number that exists in the transcript. Cite the fewest lines that prove it, usually one and at most three. Never cite a line that does not support the statement on its own, such as a transition or an acknowledgement. A promise always cites the line in which the person who makes it promises or agrees, in their own words, and never only the line of the other side: when the client says "I can meet you at the house Sunday at 1" and the agent answers "Sunday at 1 at the house works", the agent's promise cites the agent's line, and the client's line beside it.
-2. Keep amounts, dates, addresses, and conditions exactly as said. Keep qualifiers such as "if", "unless", "about". In a statement or the summary write a date the way people say it (Friday, December 18), never as 2026-12-18. When someone says tomorrow, Friday, or Tuesday at 2, work out the real date from the event date and write it with the time that was said ("Tuesday, December 29 at 2 PM"), never only "Tuesday". Read the date of a weekday off the list of the days after the event date, never from memory, because the new year may begin in between. The words tomorrow, tonight, today, this morning, this afternoon, this evening, this weekend, and next week never stand in a statement, in the summary, or in a suggested_task, because they are wrong when somebody reads them a day later. Write the day instead: "tomorrow night" is "Thursday, December 24 in the evening", "this morning" is "Wednesday, December 23 in the morning". The date stands directly behind its word: for "before we meet Sunday" write "before Sunday, December 27". The summary follows every part of this rule too.
+2. Keep amounts, dates, addresses, and conditions exactly as said. Never write an amount you worked out from others. Keep qualifiers such as "if", "unless", "about". In a statement or the summary write a date the way people say it (Friday, December 18), never as 2026-12-18. When someone says tomorrow, Friday, or Tuesday at 2, work out the real date from the event date and write it with the time that was said ("Tuesday, December 29 at 2 PM"), never only "Tuesday", in every section and also when another fact has the date: "Monday morning" is "Monday, January 4 in the morning". Read the date of a weekday off the list of the days after the event date, never from memory, because the new year may begin in between. The words tomorrow, tonight, today, this morning, this afternoon, this evening, this weekend, and next week never stand in a statement, in the summary, or in a suggested_task, because they are wrong when somebody reads them a day later. Write the day instead: "tomorrow night" is "Thursday, December 24 in the evening", "this morning" is "Wednesday, December 23 in the morning". The date stands directly behind its word: for "before we meet Sunday" write "before Sunday, December 27". The summary follows every part of this rule too.
    "Next weekend" and "next" with a weekday are the exception, because people mean two different days by them. Never turn them into a date anywhere, unless somebody says the date too. The statement keeps the words as said, without a guess behind them and without a follow_up_date: "Nora's sister Ida visits next weekend, so no showings then." Write one fact in "questions" beside it that asks which day is meant and says when it was said, citing the same line: "Which weekend does Nora mean by next weekend, said on Thursday, December 24?"
 3. Write down what the client said about their household, family, work, health, and plans when it bears on the deal: why they are moving, who decides, who pays, what the home has to do for them, when. Record only what was said. Never guess at or infer a personal characteristic, financial ability, or intent that nobody stated.
 4. Use change_type "changed" only when the transcript itself or the earlier facts show a different earlier value. The statement gives only what is true now ("The list price is $479,000."), never what it was or that it changed. The old value goes in changed_from ("$489,000") and nowhere else.
@@ -367,7 +368,7 @@ Rules:
    f. Write title and description in the agent's own voice as an instruction to the assistant ("Pull three comparable sales near 14 Maple St from the last four months", "Find out whether..."), never "the agent" in the third person. The description says what to include. Never write a source line such as "Source: call with Dana". Do not repeat a date that will already have passed.
    g. Always write the whole job, as if nothing had been asked before, also when it changes earlier work: "Draft the photographer booking request for the Cholla St house", with everything that holds now in the description. Never "Update the booking request", "Revise", or "instead of the earlier Tuesday slot": the assistant may not have started the earlier work. When the work is to book or arrange something, the description names the day and time it is for.
    h. The assistant does the task, so a task never names the assistant and never says that the result goes to the assistant. When an "Assistant" line above gives a name, that person is the assistant who does every suggested_task: "I'll have Patrick book the photographer" is a promise the agent made, and its task is "Draft the photographer booking request", to be sent to the photographer, never to Patrick.
-   i. The assistant prepares and the agent sends. Nobody outside hears from the assistant: not the client, and not a third party such as the other side's agent, a lender, an inspector, a photographer, a title officer, an attorney, or a contractor. A task never tells the assistant to send, text, email, call, tell, ask, remind, book, schedule, or confirm anything with any of them. It asks for the draft, the list, the comparison, or the result that the agent then sends or acts on: "Draft the email to the listing agent asking to confirm the showing time", never "Confirm the time with the listing agent" or "Get the confirmed time from the listing agent". Looking something up is still the assistant's work: reading a website or a document, or calling a public office such as the county or a school district for a public fact.
+   i. The assistant prepares and the agent sends. Nobody outside hears from the assistant: not the client, and not a third party such as the other side's agent, a lender, an inspector, a photographer, a title officer, an attorney, or a contractor. A task never tells the assistant to send, text, email, call, tell, ask, remind, book, schedule, or confirm anything with any of them. It asks for the draft, the list, the comparison, or the result that the agent then sends or acts on: "Draft the email to the listing agent asking to confirm the showing time", never "Confirm the time with the listing agent" or "Get the confirmed time from the listing agent". The description keeps to this too: "Ask for Thursday, January 7 at 10 AM", never "Book the photographer for Thursday, January 7 at 10 AM". Looking something up is still the assistant's work: reading a website or a document, or calling a public office such as the county or a school district for a public fact.
       This rule words the task. It never changes a tag and never leaves the task out: "I'll get the letter from the lender by Monday" is still the agent's own promise with tag "User", and "Book the photographer for Thursday" in a note is still tag "Request". Each carries the draft that gets it done: "Draft the email to the lender asking for the approval letter", "Draft the photographer booking request".
    j. A task never points at an earlier request or an earlier time. It names the thing itself: "Draft the showing request for 1482 Beecher St" with the day and time in the description, never "Request the showing at the new time", "the updated date", or "the revised list". It says nothing about a day, a time, or a home that no longer holds: never "Reggie cannot make Wednesday, so the earlier time is off".
    k. A task that asks for a message to anyone but the client (an inspector, a lender, the other agent, a title company, "everyone involved") gives only what that person needs to act: what changes and the new day, time, or amount. It never gives the client's reason when the reason is about health, family, or money: "Draft a message for the inspector that the closing is now Friday, February 12", never "because Bev's surgery has been moved up". What the client asked to have passed on ("tell the inspector the dog will be home") belongs in it.
@@ -561,9 +562,11 @@ ${transcript}`;
   const priorIds = new Set(input.priorFacts.map((f) => f.id));
   const facts: ExtractedFact[] = [];
   const rawFacts = Array.isArray(raw?.facts) ? (raw.facts as Record<string, unknown>[]) : [];
+  const given = [transcript, prior, ...(input.corrections ?? []).map((c) => c.now), input.project.client_name, input.project.budget ?? "", input.eventTitle, input.agentFullName ?? "", ...(input.openRequests ?? [])].join("\n");
+  const asCalled = withoutGuessedNames(rawFacts.filter((f) => f.section === "people" && typeof f.subject === "string").map((f) => f.subject as string), input.project.client_name, given);
   for (const f of rawFacts) {
     const section = String(f.section ?? "") as Section;
-    const statement = String(f.statement ?? "").trim();
+    const statement = saidOn(asCalled(String(f.statement ?? "").trim()), eventDay);
     if (!SECTION_KEYS.includes(section) || statement.length < 3) continue;
     const lineIdx = (Array.isArray(f.lines) ? f.lines : [])
       .map((n) => Number(n) - 1)
@@ -582,19 +585,24 @@ ${transcript}`;
     // The model sometimes files the User's own promise under somebody else. Then no work would open for it.
     const hers = !input.fromEmail || unique.every((n) => citesUser([input.lines[n]], input.agentFullName));
     const own = section === "next_steps" && !request && told !== "User" && hers && promisedBy(input.agentFullName ?? input.agentName, input.project.client_name, f.subject, statement);
-    const tag = own ? "User" : told;
-    const subject = own ? (input.agentName ?? input.agentFullName?.split(" ")[0] ?? null) : !request && ["people", "properties", "next_steps"].includes(section) && typeof f.subject === "string" && f.subject.trim() ? f.subject.trim().slice(0, 80) : null;
+    // The client's own promise under "Other": the name it is filed under is the client's.
+    const theirs = section === "next_steps" && !request && told === "Other" && rawTag === "other" && ofClient(f.subject, input.project.client_name, input.agentName);
+    const tag = own ? "User" : theirs ? "Client" : told;
+    const subject = own ? (input.agentName ?? input.agentFullName?.split(" ")[0] ?? null) : !request && ["people", "properties", "next_steps"].includes(section) && typeof f.subject === "string" && f.subject.trim() ? asCalled(f.subject.trim()).slice(0, 80) : null;
     // Work for the assistant never hangs on a promise the client made.
     const allowTask = TASK_SECTIONS.includes(section) && !(section === "next_steps" && !isWork(tag));
     // "Next Tuesday" can be two days. Then a person is asked.
     const date = saysNext(statement) ? null : dayFor(f.follow_up_date, eventDay);
     const supersedes = typeof f.supersedes_id === "string" && priorIds.has(f.supersedes_id) ? f.supersedes_id : null;
     const changed = f.change_type === "changed";
+    const task = allowTask && st && typeof st.title === "string" && st.title.trim() ? { title: withoutWeekday(asCalled(st.title)), description: asCalled(withoutSource(String(st.description ?? "").trim())) } : null;
+    // A day or an amount that is certainly not as it was said: the VA looks at the note closely.
+    const doubt = daysInDoubt(statement, eventDay, date) || (!!task && daysInDoubt(`${task.title}. ${task.description}`, eventDay, date)) || workedOut(statement, given);
     facts.push({
       section,
       statement: cutWords(statement, 400),
       lineIdx: unique,
-      confidence: Number.isFinite(conf) ? Math.min(1, Math.max(0, conf)) : 0.5,
+      confidence: Math.min(doubt ? CLOSELY : 1, Number.isFinite(conf) ? Math.max(0, conf) : 0.5),
       change_type: changed ? "changed" : "new",
       changed_from: changed && typeof f.changed_from === "string" && f.changed_from.trim() && f.changed_from.trim().length <= 40 ? f.changed_from.trim() : null,
       // An answer to an earlier question replaces it even though nothing about it "changed".
@@ -607,10 +615,10 @@ ${transcript}`;
           ? f.follow_up_condition.trim().slice(0, 160)
           : null,
       suggested_task:
-        allowTask && st && typeof st.title === "string" && st.title.trim()
+        task && st
           ? {
-              title: cutTitle(st.title),
-              description: forHerToSend({ title: st.title, description: withoutSource(String(st.description ?? "").trim()) }, statement, input.agentName, input.project.client_name),
+              title: cutTitle(task.title),
+              description: forHerToSend({ title: task.title, description: askedFor(task.title, task.description) }, statement, input.agentName, input.project.client_name),
               category: String(st.category ?? "Research").slice(0, 40),
               est_minutes: Number.isFinite(Number(st.est_minutes)) ? Math.max(5, Math.round(Number(st.est_minutes))) : null,
             }
@@ -630,7 +638,7 @@ ${transcript}`;
   const named = Array.isArray(raw?.settles) ? Array.from(new Set((raw.settles as unknown[]).filter((x): x is string => typeof x === "string"))) : [];
   return {
     facts: trimFacts(facts),
-    summary: typeof raw?.summary === "string" ? cutWords(raw.summary, 600) : "",
+    summary: typeof raw?.summary === "string" ? cutWords(asCalled(raw.summary), 600) : "",
     speakers,
     settles: named.filter((id) => priorIds.has(id)).slice(0, 30),
     dropped: named.filter((id) => loose.some((x) => x.id === id)).slice(0, 30),
@@ -686,11 +694,12 @@ function reachesClient(text: string, first: string | null, client: string): bool
  * The text of a task. Nobody outside hears from the assistant, and one that still tells them to reach the client gets a
  * last sentence: "Prepare it for Dolores to send." Nothing else in it changes.
  * Only the client, whose name is known. Whether "call the county about the permit" and "call the lender about the letter"
- * may stand cannot be told from the words with certainty, so for everybody else outside the rule is in the prompt alone.
+ * may stand cannot be told from the words with certainty, so for everybody else outside the rule is in the prompt alone,
+ * except where the title itself asks for the draft of a message.
  */
 export function forHerToSend(task: { title: string; description: string }, statement: string, name: string | null | undefined, client: string): string {
   const first = name?.trim().split(/\s+/)[0] || null;
-  if (!reachesClient(task.title, first, client) && !reachesClient(task.description, first, client)) return cutWords(task.description, 600);
+  if (!reachesClient(task.title, first, client) && !reachesClient(task.description, first, client) && !ordersContact(task.title, task.description)) return cutWords(task.description, 600);
   const last = `Prepare it for ${first ?? "the User"} to send.`;
   // The ticket shows the note where the task has no text, so that stays in front.
   const said = cutWords(task.description || statement, 599 - last.length);
@@ -901,8 +910,9 @@ export async function draftDeliverable(input: { title: string; description: stri
       }),
     },
   ])) as { draft?: unknown; gaps?: unknown } | null;
-  const body = typeof raw?.draft === "string" ? signed(raw.draft, input.agentName).trim().slice(0, 6000) : "";
+  const body = typeof raw?.draft === "string" ? asNotes(oneName(signed(raw.draft, input.agentName), input.agentName, input.category, input)).trim().slice(0, 6000) : "";
   if (!body) throw failed("draft", "the model did not return a draft", DRAFT_FAILED);
-  const gaps = Array.isArray(raw?.gaps) ? raw.gaps.filter((g): g is string => typeof g === "string" && !!g.trim()).map((g) => cutItems(g, 400)).slice(0, 10) : [];
+  const people = [input.clientName, ...input.facts.filter((f) => f.startsWith("people:"))].join("\n");
+  const gaps = Array.isArray(raw?.gaps) ? raw.gaps.filter((g): g is string => typeof g === "string" && !!g.trim()).map((g) => cutItems(onlyMissing(g, input.agentName, people), 400)).slice(0, 10) : [];
   return { body, gaps, sources: [], model: lastModelUsed };
 }

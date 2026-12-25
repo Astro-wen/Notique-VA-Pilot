@@ -1,7 +1,7 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
 import { CASES } from "./generation/cases";
-import { type Note, type Read, amountsIn, checkDraft, checkFollowUp, checkRead, checkWork, contacts, daysIn, givenTo, strangers } from "./generation/checks";
+import { type Note, type Read, amountsIn, checkDraft, checkFollowUp, checkRead, checkWork, contacts, daysIn, givenTo, guessedName, strangers } from "./generation/checks";
 
 // The checks of the generation test (npm run test:gen) themselves: each one has to fail on what it is there for.
 // No model is called here.
@@ -122,4 +122,25 @@ test("a note after a watch keeps to what was found", () => {
   assert.match(says("Hi Owen,\n\nThe rate is 6.10%. I will send the disclosure by Thursday, December 17."), /no day of what was found/);
   assert.match(says("Hi Owen,\n\nThe rate is 5.90%."), /5\.90%, which was not found/);
   assert.match(says("Hi Owen,\n\nThe rate is 6.10% and will rise soon.\n\n[Your Name]"), /a promise about the market/);
+});
+
+test("a last name nobody said, her name twice, and what she promised to find out", () => {
+  const mail = CASES.find((c) => c.file === "04-email-thread")!;
+  const said = "Priscilla Okafor: My sister Adaeze will let him in. My husband Emeka asks: is the washer expected to stay?";
+  const from = givenTo(mail, said, []);
+  assert.equal(guessedName("Adaeze Okafor, the seller's sister, will let him in.", from), "Adaeze Okafor");
+  assert.equal(guessedName("Priscilla Okafor and her sister Adaeze", from), null);
+  assert.match(checkDraft({ title: "Draft the email to Owen", description: "", category: "Follow-up draft", body: "Hi Owen,\n\nIt is attached.\n\nMarian\n\nMarian", gaps: [] }, given).join("\n"), /stands twice/);
+  const washer = (over: Partial<Note>) => checkRead(mail, said, { ...good(), notes: [note({ section: "next_steps", tag: "User", subject: "Marian", statement: "Marian will come back to Priscilla about whether the washer stays.", suggested_task: task("Check whether the washer stays"), ...over })] }, from).some((l) => /under no question/.test(l));
+  assert.equal(washer({}), false);
+  assert.equal(washer({ suggested_task: null }), true);
+  assert.equal(washer({ tag: "Client" }), true);
+});
+
+test("what a careful reader accepts is no failure", () => {
+  assert.deepEqual(daysIn("before March first, or Monday morning, January 4").map((d) => [d.weekday, d.day]), [[null, "03-01"], ["Monday", "01-04"]]);
+  assert.equal(contacts(task("", "Confirm the $400,000 purchase limit from the buyer's stated budget, since it is unverified."), PEOPLE), null);
+  assert.ok(contacts(task("", "Confirm the $400,000 purchase limit with the buyer."), PEOPLE));
+  assert.equal(contacts(task("Build a comparison of the condos", "Deliver it as a table ready to send to Camille."), PEOPLE), null);
+  assert.ok(contacts(task("Build a comparison of the condos", "Send it as a table to Camille."), PEOPLE));
 });
