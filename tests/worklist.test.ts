@@ -890,3 +890,9 @@ test("an admin's list has what is late with the VA it is with, the longest first
   // The VA's own list has none of it.
   assert.ok(!buildWorklist(input({}), NOW).groups.some((g) => ["late", "unserved", "finished"].includes(g.key)));
 });
+
+test("U61: a date of a past client is not coming up", () => {
+  const dated = note({ follow_up_date: "2026-12-24" });
+  const of = (archived_at: string | null) => buildWorklist(input({ clients: [client({ id: dated.project_id, archived_at })], notes: [dated] }), NOW).groups.find((g) => g.key === "dates")?.items.length ?? 0;
+  assert.deepEqual([of(null), of(la(20).toISOString())], [1, 0]);
+});

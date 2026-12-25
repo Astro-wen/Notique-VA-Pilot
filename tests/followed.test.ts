@@ -92,6 +92,8 @@ function database(url: URL, init: RequestInit | undefined): Response {
   if (method === "GET") out = out.slice(from, from + Math.min(Number(url.searchParams.get("limit") ?? 1000), 1000));
   const single = (new Headers(init?.headers).get("accept") ?? "").includes("vnd.pgrst.object+json");
   if (single && out.length !== 1) return Response.json({ code: "PGRST116", message: "no single row" }, { status: 406 });
+  // A count reads the number of rows and no row.
+  if (method === "HEAD") return new Response(null, { status: 200, headers: { "content-range": `*/${out.length}` } });
   return Response.json(single ? out[0] : out, { status: method === "POST" ? 201 : 200 });
 }
 
@@ -149,7 +151,7 @@ beforeEach(() => {
   tables = {
     profiles: [USER, VA] as unknown as Row[],
     assignments: [{ agent_id: USER.id, va_id: VA.id }],
-    projects: [{ id: PROJECT, agent_id: USER.id, client_name: "Connie Alvarado", deal_type: "seller", area: null, budget: null, archived_at: null, created_at: "2026-12-01T00:00:00Z" }],
+    projects: [{ id: PROJECT, agent_id: USER.id, client_name: "Connie Alvarado", deal_type: "seller", area: null, budget: null, archived_at: null, is_own: false, created_at: "2026-12-01T00:00:00Z" }],
     events: [], transcript_lines: [], facts: [], tasks: [], task_messages: [], audit_log: [], share_links: [], task_drafts: [], files: [], watches: [], client_contacts: [], mail_senders: [], contact_prefs: [],
   };
 });
@@ -1128,7 +1130,7 @@ test("move: a conversation is read again under the right client, and nothing of 
   assert.deepEqual(log.map((a) => [a.actor_id, a.object_id, a.detail]), [[USER.id, event, { from: PROJECT, to: GIL, title: "Texts with Connie Alvarado" }]]);
 });
 
-test("move: to a new client by name, and only to another open client of the same User", async () => {
+test("move: to a new client by name, and only to another client of the same User. A past one comes back", async () => {
   gil();
   const event = await add(va, "Saturday call", "text_upload", [COMPS]);
   const elsewhere = randomUUID();
@@ -1140,14 +1142,14 @@ test("move: to a new client by name, and only to another open client of the same
   // The VA serves both Users, and still a client of one never takes a conversation of the other.
   tables.assignments.push({ agent_id: tables.projects.at(-1)?.agent_id, va_id: VA.id });
   await assert.rejects(va("moveEvent", { event_id: event, project_id: elsewhere }), { message: "Choose another client." });
-  tables.projects[1].archived_at = "2026-12-20T00:00:00Z";
-  await assert.rejects(va("moveEvent", { event_id: event, project_id: GIL }), { message: "Choose another client." });
-  tables.projects[1].archived_at = null;
   assert.equal(snapshot(), before);
   const moved = await move(va, event, { client_name: "Ona Reyes" }, [COMPS]);
   const made = tables.projects.at(-1) as Row;
   assert.deepEqual([made.client_name, made.agent_id, moved.project_id, eventOf(event).project_id, eventOf(event).title], ["Ona Reyes", USER.id, made.id, made.id, "Saturday call"]);
   assert.deepEqual(tables.tasks.map((t) => t.project_id), [made.id]);
+  tables.projects[1].archived_at = "2026-12-20T00:00:00Z";
+  await move(va, event, { project_id: GIL }, [COMPS]);
+  assert.deepEqual([eventOf(event).project_id, tables.projects[1].archived_at], [GIL, null]);
 });
 
 test("rs-9, ru-6 and rv-5: move and delete are refused with the true reason, for the User and the VA, and nothing changes", async () => {
@@ -3078,4 +3080,138 @@ test("V68: a new draft is not written over what somebody else changed, and is it
   // While it is being written nobody saves, as before.
   row.status = "working";
   await assert.rejects(va("saveDraftText", { task_id: task.id, body: "Mine.", base: row.updated_at }), /being written again/);
+});
+
+/* ---------- Past clients, a name twice, and what comes up on the User's home ---------- */
+
+const listOf = async (who = user) => (await who("listProjects", who === user ? {} : { agent_id: USER.id })) as unknown as Row[];
+const herCard = async () => (await listOf()).find((p) => p.id === PROJECT) as Row;
+
+test("U61: a past client pauses its watches, ends its link, keeps its requests, and comes back with new work", async () => {
+  await submit(await add(user, "Texts", "text_upload", [COMPS]));
+  const open = tables.tasks.filter((t) => t.status === "received").length;
+  const watch = await va("createWatch", { project_id: PROJECT, condition: "A new listing on Tulsa St" });
+  watch.status = "active";
+  tables.watches[0].status = "active";
+  await va("createShareLink", { project_id: PROJECT });
+  await user("updateProject", { project_id: PROJECT, archive: true });
+  const at = tables.projects[0].archived_at;
+  assert.ok(at);
+  assert.deepEqual([tables.watches[0].status, !!tables.share_links[0].revoked_at], ["paused", true]);
+  // Twice is once.
+  await va("updateProject", { project_id: PROJECT, archive: true });
+  assert.equal(tables.projects[0].archived_at, at);
+  const row = await herCard();
+  assert.deepEqual([row.archived_at, row.with_assistant.length, row.coming], [at, open, []]);
+  const refused = { message: "This is a past client. Move the client back first.", status: 409 };
+  await assert.rejects(va("createWatch", { project_id: PROJECT, condition: "Another listing" }), refused);
+  await assert.rejects(va("updateWatch", { watch_id: tables.watches[0].id, status: "active" }), refused);
+  await assert.rejects(va("createShareLink", { project_id: PROJECT }), refused);
+  const queue = await va("vaQueue", { agent_id: USER.id });
+  assert.deepEqual(queue.projects, []);
+  for (const work of [
+    () => user("createTask", { project_id: PROJECT, title: "Find the deed" }),
+    () => va("createEvent", { project_id: PROJECT, title: "Call", source: "note", event_type: "note", text: "Connie called and wants to know about the deed." }),
+    () => user("updateProject", { project_id: PROJECT, archive: false }),
+  ]) {
+    tables.projects[0].archived_at = at;
+    await work();
+    assert.equal(tables.projects[0].archived_at, null);
+  }
+});
+
+test("U61: nothing about a past client is in the check-in or the morning brief", async () => {
+  const event = await add(user, "Texts", "text_upload", [{ section: "questions", tag: null, statement: "Does the washer stay?" }, { ...COMPS, follow_up_date: new Date().toISOString().slice(0, 10) }]);
+  await va("setVerdict", { fact_id: factOf(event).id, verdict: "insufficient" });
+  await va("setVerdict", { fact_id: factOf(event, 1).id, verdict: "approved" });
+  await va("submitEvent", { event_id: event, checks: CHECKS });
+  assert.equal((await herCard()).waiting.length, 1);
+  assert.match(await briefToday(), /washer/);
+  tables.projects[0].archived_at = "2026-12-20T00:00:00Z";
+  assert.equal((await herCard()).waiting.length, 0);
+  assert.equal(await briefToday(), "");
+});
+
+test("U77: a name the User has already makes no client, whoever types it, and a double tap still makes one", async () => {
+  const has = (message: string) => (err: Row) => {
+    assert.deepEqual([err.message, err.status, err.client], [message, 409, { id: PROJECT, client_name: "Connie Alvarado" }]);
+    return true;
+  };
+  await assert.rejects(user("createProject", { client_name: "  connie   ALVARADO " }), has("You already have a client named Connie Alvarado."));
+  await assert.rejects(va("createProject", { agent_id: USER.id, client_name: "Connie Alvarado" }), has("Diane already has a client named Connie Alvarado."));
+  tables.projects[0].archived_at = "2026-12-20T00:00:00Z";
+  await assert.rejects(user("createProject", { client_name: "Connie Alvarado" }), has("You already have a client named Connie Alvarado."));
+  assert.equal(tables.projects.length, 1);
+  const real = Date.now;
+  Date.now = () => clock;
+  try {
+    const [one, two] = [await user("createProject", { client_name: "Ona Reyes" }), await user("createProject", { client_name: "Ona Reyes" })];
+    assert.deepEqual([one.id === two.id, tables.projects.length], [true, 2]);
+  } finally {
+    Date.now = real;
+  }
+});
+
+test("U77: only a client nothing hangs on can be deleted", async () => {
+  const made = await user("createProject", { client_name: "Typo" });
+  Object.assign(tables.projects.at(-1) as Row, { is_own: false, archived_at: null });
+  assert.equal((await user("getProject", { project_id: made.id })).empty, true);
+  const others = as(person("agent", "Somebody Else"));
+  await assert.rejects(others("deleteProject", { project_id: made.id }), { status: 403 });
+  for (const table of ["events", "tasks", "files", "client_contacts"]) {
+    tables[table].push({ id: randomUUID(), project_id: made.id, agent_id: USER.id, status: "dismissed", kind: "source" });
+    await assert.rejects(user("deleteProject", { project_id: made.id }), { status: 409 }, table);
+    tables[table].pop();
+  }
+  await va("deleteProject", { project_id: made.id });
+  assert.deepEqual(tables.projects.map((p) => p.id), [PROJECT]);
+});
+
+test("U33: her home has the days of the next week, checked or not, and leaves out what was replaced", async () => {
+  const day = (n: number) => new Date(Date.now() - 7 * 3600e3 + n * 86400000).toISOString().slice(0, 10);
+  const due = (n: number, statement: string) => ({ section: "next_steps", tag: "Client", subject: "Connie", statement, follow_up_date: day(n) });
+  await submit(await add(user, "One", "text_upload", [due(3, "Connie will sign."), due(0, "Connie will call."), due(7, "Connie will move."), due(8, "Connie will be gone."), due(-1, "Connie was here.")]));
+  const second = await add(user, "Two", "text_upload", [due(5, "Connie will pay.")]);
+  const coming = async () => (await herCard()).coming.map((c: Row) => [c.day, c.text, c.unverified]);
+  assert.deepEqual(await coming(), [[day(0), "Connie will call.", false], [day(3), "Connie will sign.", false], [day(5), "Connie will pay.", true], [day(7), "Connie will move.", false]]);
+  // What the second conversation settled or replaced is off her page, and off this list.
+  tables.events.find((e) => e.id === second)!.settles = [tables.facts.find((f) => f.statement === "Connie will sign.")!.id];
+  factOf(second).supersedes_id = tables.facts.find((f) => f.statement === "Connie will call.")!.id;
+  assert.deepEqual((await coming()).map((c: Row) => c[1]), ["Connie will pay.", "Connie will move."]);
+  assert.equal((await listOf(va))[0].coming, undefined);
+});
+
+test("U29: what was finished in 14 days is on her home with who delivered it, never beside its Ready row", async () => {
+  const ago = (n: number) => new Date(Date.now() - n * 86400000).toISOString();
+  const [ready, used, old, fresh] = many(4, "delivered", "2026-12-01");
+  Object.assign(ready, { title: "Ready", delivered_at: ago(1), agent_feedback: null });
+  Object.assign(used, { title: "Used", delivered_at: ago(13), agent_feedback: "used_as_is" });
+  Object.assign(old, { title: "Old", delivered_at: ago(16), agent_feedback: "used_as_is" });
+  Object.assign(fresh, { title: "Fresh", delivered_at: ago(2), agent_feedback: "not_used" });
+  tables.tasks = [ready, used, old, fresh];
+  tables.audit_log.push({ id: "x", action: "task.deliver", object_id: used.id, actor_id: VA.id, at: ago(13), detail: null });
+  const row = await herCard();
+  assert.deepEqual(row.finished.map((t: Row) => [t.title, t.by]).sort(), [["Fresh", null], ["Used", "Patrick"]]);
+  assert.deepEqual(row.waiting.map((r: Row) => r.text), ["Ready"]);
+});
+
+test("U60: another assistant is said until she has read it. The first one, and one who came back, are no news", async () => {
+  const admin = as(person("admin", "Aaron"));
+  const second = person("va", "Paolo Santos");
+  tables.profiles.push(second as unknown as Row);
+  tables.assignments = [];
+  const seen = { ...USER, onboarded_at: "2026-01-01T00:00:00Z" } as Profile;
+  const card = async (who = seen) => (await as(who)("me", {})).new_assistant;
+  const give = (who: Profile, on: boolean) => admin("adminSetAssignment", { va_id: who.id, agent_id: USER.id, on });
+  await give(VA, true);
+  assert.equal(await card(), undefined);
+  await give(VA, false);
+  await give(VA, true);
+  assert.equal(await card(), undefined);
+  await give(second, true);
+  await give(VA, false);
+  assert.equal(await card(), "Paolo");
+  assert.equal(await card({ ...seen, onboarded_at: null }), undefined);
+  await as(seen)("seenAssistant", {});
+  assert.equal(await card(), undefined);
 });
