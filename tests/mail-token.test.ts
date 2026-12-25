@@ -5,7 +5,7 @@ import { MAIL } from "@/lib/server/mail/model";
 import { mailEndpoint, mintPracticeToken, ownOrigin, readPracticeToken } from "@/lib/server/mail/token";
 import { ConfigError } from "@/lib/server/supabase";
 
-const ENV_NAMES = ["SUPABASE_SECRET_KEY", "SUPABASE_SERVICE_ROLE_KEY", "APP_ORIGIN", "VERCEL_ENV", "VERCEL_PROJECT_PRODUCTION_URL", "VERCEL_URL", "PORT"];
+const ENV_NAMES = ["SUPABASE_SECRET_KEY", "APP_ORIGIN", "VERCEL_ENV", "VERCEL_PROJECT_PRODUCTION_URL", "VERCEL_URL", "PORT"];
 const before = new Map<string, string | undefined>();
 // Made fresh on every run, so no signing key is ever written down.
 const KEY = randomBytes(24).toString("hex");
@@ -144,12 +144,6 @@ test("with no signing key, mint throws and read gives null", () => {
     // An empty key is never used, so a token signed with one is worth nothing.
     assert.equal(readPracticeToken(signed({ ...WHO, iat: IAT, exp: IAT + 600 }, ""), NOW), null);
   }
-});
-
-test("the older name of the server key works too", () => {
-  delete process.env.SUPABASE_SECRET_KEY;
-  process.env.SUPABASE_SERVICE_ROLE_KEY = KEY;
-  assert.deepEqual(readPracticeToken(mintPracticeToken(WHO, NOW), NOW), { ...WHO, iat: IAT, exp: IAT + 600 });
 });
 
 test("ownOrigin: APP_ORIGIN first, then Vercel production, then the Vercel deployment, then this machine", () => {

@@ -1246,7 +1246,7 @@ async function signedUrl(path: string, seconds: number, download?: string): Prom
 
 /** Signs the callback so only the transcription service, for this one event, can trigger it. */
 export function sttToken(eventId: string): string {
-  const secret = process.env.SUPABASE_SECRET_KEY || process.env.SUPABASE_SERVICE_ROLE_KEY || "";
+  const secret = process.env.SUPABASE_SECRET_KEY || "";
   return createHmac("sha256", secret).update(`stt:${eventId}`).digest("hex").slice(0, 40);
 }
 

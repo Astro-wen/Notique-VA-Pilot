@@ -9,7 +9,7 @@ const VERSION = "pm1";
 /** The server's own secret signs the token, so there is no new secret to keep. Null when the server has none. */
 function signingKey(): string | null {
   // An empty key is never used: anyone could sign with it.
-  return process.env.SUPABASE_SECRET_KEY || process.env.SUPABASE_SERVICE_ROLE_KEY || null;
+  return process.env.SUPABASE_SECRET_KEY || null;
 }
 
 function signature(payload: string, key: string): Buffer {

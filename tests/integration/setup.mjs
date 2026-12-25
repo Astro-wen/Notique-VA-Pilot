@@ -41,7 +41,7 @@ export function localSettings() {
     );
   }
   const publishableKey = process.env.NEXT_PUBLIC_SUPABASE_PUBLISHABLE_KEY || "";
-  const secretKey = process.env.SUPABASE_SECRET_KEY || process.env.SUPABASE_SERVICE_ROLE_KEY || "";
+  const secretKey = process.env.SUPABASE_SECRET_KEY || "";
   if (!publishableKey || !secretKey) {
     throw new Refusal("Refusing to run: NEXT_PUBLIC_SUPABASE_PUBLISHABLE_KEY and SUPABASE_SECRET_KEY of the local database are needed.");
   }
