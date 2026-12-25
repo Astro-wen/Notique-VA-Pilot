@@ -33,7 +33,7 @@ const TO_ARRANGE = new RegExp(
 
 const WORK = "(?:add|ask|bring|call|check|collect|compare|confirm|create|deliver|do|draft|drop|email|file|find|finish|follow|forward|get|give|go|hand|have|help|install|let|look|mail|make|meet|message|pay|pick|post|prepare|print|publish|pull|put|remind|review|run|send|share|show|sign|submit|take|talk|tell|text|tour|update|upload|visit|walk|wire|write|report|reply|answer|present|request|list|negotiate|introduce)";
 /** Another piece of work behind the first one: "and send Connie", ", call her", "Patrick will send". */
-const MORE_WORK = new RegExp(`(?:\\b(?:and|or|then)|[,;])\\s+(?:(?:then|also|will|to)\\s+)*${WORK}\\b|(?<!\\b(?:who|that|which)\\s)\\bwill\\s+(?:also\\s+|then\\s+)?${WORK}\\b|\\b(?:before|after)\\s+[a-z]+ing\\b`, "i");
+const MORE_WORK = new RegExp(`(?:\\b(?:and|or|then)|[,;])\\s+(?:(?:then|also|will|to)\\s+)*${WORK}\\b|(?:(?<!\\b(?:who|that|which)\\s)\\bwill|['\u2019]ll)\\s+(?:also\\s+|then\\s+)?${WORK}\\b|\\b(?:before|after)\\s+[a-z]+ing\\b`, "i");
 
 const CLOCK = "(?:noon|midnight|\\d{1,2}(?::\\d{2})?(?:\\s*(?:[ap]\\.m\\.|[ap]m\\b))?)";
 /** A home somebody goes to: "the rambler", "2207 Alder Ct", "the open house". */
@@ -41,18 +41,26 @@ const PLACE = "(?:homes?|houses?|condos?|townhouses?|townhomes?|propert(?:y|ies)
 /** "Barbara will meet Carl and Joan", "Morgan will tour homes with", "Joyce will show Dale the condo". */
 const ATTENDS = new RegExp(
   "^\\s*\\p{Lu}[\\p{L}'’-]+(?:\\s+\\p{Lu}[\\p{L}'’-]+)?(?:\\s+and\\s+(?:the\\s+|her\\s+|his\\s+)?[\\p{L}'’-]+(?:\\s+\\p{Lu}[\\p{L}'’-]+)?)?\\s+(?:will|agreed\\s+to|promised\\s+to|is\\s+going\\s+to|plans\\s+to)\\s+(?:(?:also|then)\\s+)?" +
-    `(?:meet(?:\\s+(?:up\\s+)?with)?\\s+(?!(?:the|a|an|her|his|their|all|every|any)\\s+(?:\\p{L}+\\s+)?(?:deadline|price|terms?|conditions?|requirements?|request|budget|criteria|needs)\\b)\\S|be\\s+(?:there|at)\\b|attend\\s` +
+    `(?:meet(?:\\s+(?:up\\s+)?with)?\\s+(?!(?:(?:the|a|an|her|his|their|all|every|any)\\s+(?:[\\p{L}'’-]+\\s+)?|(?:\\p{Lu}[\\p{L}-]+\\s+)?\\p{Lu}[\\p{L}-]*['’]s?\\s+(?:\\p{L}+\\s+)?)(?:deadline|price|terms?|conditions?|requirements?|request|budget|criteria|needs)\\b)\\S|be\\s+(?:there|at)\\b|attend\\s` +
     `|(?:visit|tour|see|walk|show)\\s+(?!if\\b|whether\\b|how\\b|what\\b|that\\b|why\\b|about\\b|to\\b)(?:(?!\\b(?:how|what|that|why|of|about|for)\\b)[^.!?;,]){0,60}?\\b${PLACE}(?![\\p{L}\\d]))`,
   "u",
 );
 /** Something she brings along has to be made: "will meet them with the comps". What they go through together there does not count. */
-const BRINGS = /\b(?:with|bring(?:ing)?|and)\s+(?:[^.!?;,\s]+\s+){0,4}?(?:comps|comparables|lists?|sheets?|reports?|disclosures?|paperwork|papers|contracts?|offers?|CMA|packets?|summar(?:y|ies)|comparisons?|documents?|flyers?|brochures?|copies|details)\b/i;
+const BRINGS = /\b(?:with|bring(?:ing)?|and)\s+(?:[^.!?;,\s]+\s+){0,4}?(?:comps|comparables|lists?|sheets?|reports?|disclosures?|paperwork|papers|contracts?|offers?|CMA|packets?|summar(?:y|ies)|comparisons?|documents?|flyers?|brochures?|copies|details|numbers|figures|estimates?|quotes?|pricing|analysis|checklists?)\b/i;
+/** The appointment itself comes first: "Tour of the Pier Road townhouse on Saturday, January 2 at 10 AM, which Ina Frost agreed to." A tour schedule or an inspection report is a thing. */
+const MEETING = /^\s*(?:(?:the|a|an|another|first|second|third|final|private|virtual|home|house|buyer|listing)\s+)*(?:tours?|showings?|walk-?(?:\s?)through|open\s+house|inspection|meeting|visit)(?:\s+with\s+\S+|(?=\s+(?:of|at|on|for|to\s+(?:see|tour|visit)|is|was|set|scheduled|moved)\b|\s*[,.]))/i;
+/** And it still has to be arranged. */
+const TO_BE_MADE = new RegExp(`\\b(?:will|to|must|should)\\s+(?:be\\s+)?(?:${ARRANGE}\\b|${ARRANGED}|confirm|request)`, "i");
 
 /**
- * True when a promise is only to be somewhere: to meet somebody, to show or to visit a home. That is an appointment, so
+ * True when a promise is only to be somewhere: to meet somebody, to show or to visit a home, or the tour itself. That is an appointment, so
  * no work was promised. With other work in the same sentence it is a promise of work, and so it is in doubt.
  */
 export function attends(statement: string): boolean {
+  if (MEETING.test(statement)) {
+    const rest = statement.replace(MEETING, "");
+    return !BRINGS.test(rest) && !MORE_WORK.test(rest) && !TO_BE_MADE.test(rest);
+  }
   if (!ATTENDS.test(statement) || BRINGS.test(statement)) return false;
   const rest = statement.replace(/^[^.!?;,]*?\s(?:will|to)\s+(?:(?:also|then)\s+)?\S+/, "");
   return !MORE_WORK.test(rest.replace(/\b(?:and|then)\s+(?:then\s+)?(?:tour|visit|walk|see|show|talk|meet|look|go)\b/gi, " "));

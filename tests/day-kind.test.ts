@@ -301,6 +301,13 @@ test("agreeing to meet, to show or to visit is an appointment and no promise of 
     "Barbara will meet Carl to go over the offer.",
     "Barbara and Denise will visit the townhouse on Slater Ave.",
     "Morgan will be at the open house.",
+    // rv-3: the appointment comes first.
+    "Tour of the Pier Road townhouse on Saturday, January 2 at 10 AM, which Ina Frost agreed to.",
+    "Second showing of the Wolcott bungalow for Sunday, December 27 at 2 PM.",
+    "Walk through at 14 Elm St on Monday, December 28 at 9 AM.",
+    "Open house on Sunday, December 27 at 1 PM.",
+    "Home inspection is set for Monday, December 28 at 9 AM.",
+    "Meeting with Ina about the offer on Saturday, December 26 at noon.",
   ]) assert.ok(attends(yes), yes);
   // Other work in the sentence, or another sense of the word: it stays a promise with its ticket.
   for (const no of [
@@ -316,6 +323,19 @@ test("agreeing to meet, to show or to visit is an appointment and no promise of 
     "Barbara will bring the disclosures and meet Joan.",
     "Barbara will tell Carl that the stager will be there.",
     "Barbara asked for the tax record.",
+    // rs-7: she will have or bring something, and a price is nobody to meet.
+    "Barbara will meet Dale Saturday, and she'll have the numbers.",
+    "Barbara will meet Dale Saturday and she will bring the keys.",
+    "Barbara will meet Dale with the numbers on Saturday.",
+    "Barbara will meet Dale's price.",
+    "Barbara will meet Dale's asking price.",
+    "Barbara will meet the seller's price.",
+    // rv-3: an appointment with work in it, one that is still to be made, and a thing named after one.
+    "Tour of the Pier Road townhouse on Saturday, January 2 at 10 AM, and Hal will send Ina the address.",
+    "Showing of the Pier Road townhouse, which Hal will book for Saturday, January 2.",
+    "Meeting with Ina on Saturday, January 2, with the comps.",
+    "Inspection report for 14 Elm St by Friday, January 1.",
+    "Tour schedule for Saturday, January 2.",
   ]) assert.equal(attends(no), false, no);
   check("2026-12-26", [
     ["Barbara will meet Carl and Joan at the rambler on 104th Ave NE on Saturday, December 26 at 11 AM.", "for 11 AM"],
@@ -333,4 +353,8 @@ test("the hour of a deadline stands behind a word on which things she sends", ()
     ["Barbara will tell Dale that he leaves by noon on Friday, December 25.", "by"],
     ["Barbara will email Dale that they must sign by noon on Friday, December 25.", "by"],
   ]);
+});
+
+test("rv-3: the note that begins with the tour is for that day and hour", () => {
+  check("2027-01-02", [["Tour of the Pier Road townhouse on Saturday, January 2 at 10 AM, which Ina Frost agreed to.", "for 10 AM"]]);
 });
