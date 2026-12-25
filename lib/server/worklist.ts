@@ -987,7 +987,7 @@ export function worklistHandlers(kit: ServerKit, changesOn: (tasks: ChangeTask[]
       const checked = rows<{ object_id: string; at: string }>(checkedRes);
       const checkins = users.map((u) => ({ user_id: u.id, count: checkinItems(asked, u.id, now, u.timezone).length, last_at: checked.find((c) => c.object_id === u.id)?.at ?? null }));
 
-      const list = buildWorklist({ users, clients, tickets: [...tickets, ...delivered], conversations, notes, watched: rows<{ project_id: string }>(watchRes).map((w) => w.project_id), lastActivity, activityComplete, senders, checkins, news, ...(forAdmin ? { admin: true, assistants: forAdmin.assistants, unopened: { tickets: new Set(unopened?.keys()), news: unopenedNews }, finished: forAdmin.finished.map((f) => ({ ...f, title_parts: titles.get(f.id) })) } : {}) }, now);
+      const list = buildWorklist({ users, clients, tickets: [...tickets, ...delivered], conversations, notes, watched: rows<{ project_id: string }>(watchRes).map((w) => w.project_id), lastActivity, activityComplete, senders, checkins, news, ...(forAdmin ? { admin: true, assistants: forAdmin.assistants, unopened: { tickets: new Set([...(unopened ?? [])].filter(([, mark]) => mark === "New").map(([id]) => id)), news: unopenedNews }, finished: forAdmin.finished.map((f) => ({ ...f, title_parts: titles.get(f.id) })) } : {}) }, now);
       return forAdmin?.daily_late ? { ...list, daily_late: forAdmin.daily_late } : list;
     },
   };

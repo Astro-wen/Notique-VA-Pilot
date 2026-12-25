@@ -3397,3 +3397,21 @@ test("V48: the day of an open promise can be set after its conversation was subm
   await va("resolveFact", { fact_id: open.id });
   await assert.rejects(put(va, open, ymd), locked);
 });
+
+test("A21: an admin's Late has a request no VA opened, not one a VA opened that changed since", async () => {
+  const ago = (hours: number) => new Date(Date.now() - hours * 3600000).toISOString();
+  const lena = person("admin" as "va", "Lena Hart");
+  tables.profiles.push(lena as unknown as Row);
+  const [left, seen] = [await user("createTask", { project_id: PROJECT, title: "Find a sign" }), await user("createTask", { project_id: PROJECT, title: "Pull the comps" })];
+  for (const t of tables.tasks) Object.assign(t, { created_at: ago(72), assigned_at: ago(72) });
+  tables.audit_log.push(
+    { id: randomUUID(), actor_id: VA.id, action: "va.opened", object_type: "task", object_id: seen.id, at: ago(60), detail: { role: "va" } },
+    { id: randomUUID(), actor_id: null, action: "task.follow", object_type: "task", object_id: seen.id, at: ago(50), detail: { event_id: randomUUID() } },
+    // The admin's own look counts for nothing here.
+    { id: randomUUID(), actor_id: lena.id, action: "va.opened", object_type: "task", object_id: left.id, at: ago(1), detail: { role: "admin" } },
+  );
+  const { groups } = await as(lena)("vaWorklist", {});
+  const late = groups.find((g: Row) => g.key === "late")?.items ?? [];
+  assert.deepEqual(late.map((i: Row) => i.key), [`late:ticket:${left.id}`]);
+  assert.match(late[0].reason, /^Waiting since /);
+});

@@ -1296,6 +1296,8 @@ async function main() {
       const task = await call(user, "createTask", { project_id: made.id, title: "Find the old survey" });
       const back = await hers();
       check("a request brings it back", () => assert.equal(back.archived_at, null));
+      const watching = (await call(va, "getProject", { project_id: made.id })).watches.map((w) => w.status);
+      check("its watch goes on with it", () => assert.deepEqual(watching, ["active"]));
       await wrote(admin.from("tasks").delete().eq("id", task.id));
       await call(va, "updateWatch", { watch_id: watch.id, status: "closed" });
       const empty = await call(user, "getProject", { project_id: made.id });
@@ -1313,9 +1315,21 @@ async function main() {
       const of = async () => (await call(user, "listProjects", {})).find((p) => p.id === client.id);
       const row = await of();
       check("the note within the week stands there, unverified", () => assert.deepEqual(row.coming.map((c) => [c.day, c.text, c.unverified]), [[day(2), "Tilda will sign the listing.", true]]));
+      // The day in the words of a home, and one a VA puts on a promise after the submit.
+      const words = new Date(`${day(3)}T12:00:00Z`).toLocaleDateString("en-US", { timeZone: "UTC", weekday: "long", month: "long", day: "numeric" });
+      const talk = await wrote(admin.from("events").insert({ project_id: client.id, agent_id: user.id, title: "Second call", event_type: "note", source: "note", status: "in_review", occurred_at: new Date().toISOString() }).select("id").single());
+      const of2 = (section, tag, statement, verdict) => ({ event_id: talk.id, project_id: client.id, section, tag, statement, verdict, evidence: [] });
+      const [home, promise] = await wrote(admin.from("facts").insert([of2("properties", "Detail", `The inspection is ${words} at 10 AM.`, "approved"), of2("next_steps", "User", "She will come by next week.", "approved")]).select("id,statement"));
+      await wrote(admin.from("events").update({ status: "submitted", submitted_at: new Date().toISOString() }).eq("id", talk.id));
+      await call(va, "setVerdict", { fact_id: promise.id, day_only: true, from_follow_up_date: null, follow_up_date: day(4) });
+      const soon = (await of()).coming.map((c) => [c.day, c.text]);
+      check("the day in the words about a home, and the day set later, stand there too", () => assert.deepEqual(soon.slice(1), [[day(3), home.statement], [day(4), promise.statement]]));
+      const locked = [await admin.from("facts").update({ statement: "Something else." }).eq("id", promise.id), await admin.from("facts").update({ follow_up_date: day(5) }).eq("id", home.id)];
+      check("everything else of a submitted note is still locked", () => assert.ok(locked.every((x) => x.error?.message.includes("EVENT_LOCKED"))));
       await call(user, "updateProject", { project_id: client.id, archive: true });
       const past = await of();
       check("not once the client is a past one", () => assert.deepEqual(past.coming, []));
+      await wrote(admin.from("events").delete().in("id", [event.id, talk.id]));
       await wrote(admin.from("projects").delete().eq("id", client.id));
     });
 
