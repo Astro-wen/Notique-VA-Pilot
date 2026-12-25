@@ -558,7 +558,6 @@ test("the ticket follows a notice: soon, sent, the text again after four hours, 
   assert.deepEqual([sent?.state, sent?.by, sent?.words, Math.round((Date.parse(sent?.at ?? "") - Date.parse(NOON)) / MINUTES)], ["sent", "phone", null, 2]);
   wait(4 * 60 * MINUTES);
   assert.match((await noticeOf(task))?.words ?? "", /^Homes is ready in Notique/);
-  // The VA adds a file for her: that is not her opening it.
   await opens(task);
   const opened = await noticeOf(task);
   assert.deepEqual([opened?.state, opened?.at, opened?.words], ["opened", tables.audit_log.find((a) => a.action === "task.opened")?.at, null]);

@@ -8,6 +8,10 @@
 import assert from "node:assert/strict";
 import { spawnSync } from "node:child_process";
 import { randomUUID } from "node:crypto";
+import fs from "node:fs";
+import os from "node:os";
+import path from "node:path";
+import { makePhone, makeSiteKey } from "../phone.mjs";
 import { APP, applyLaterMigrations, allRows, call, createRunner, cronHeaders, ensureBuild, localSettings, makePeople, removePeople, requireMailTables, rpc, runMain, serviceClient, signIn, sleep, startApp, zoneAtTen } from "./setup.mjs";
 import { startStandin } from "./standin.mjs";
 
@@ -40,10 +44,19 @@ async function main() {
   let app = null;
   let people = null;
   const runner = createRunner();
+  // Where the stand in for the push services writes what it was sent, and reads what it answers.
+  const pushDir = fs.mkdtempSync(path.join(os.tmpdir(), "notique-int-push-"));
   const { step } = runner;
 
   try {
-    app = await startApp(settings, standin.url);
+    fs.writeFileSync(path.join(pushDir, "sent"), "");
+    fs.writeFileSync(path.join(pushDir, "answer"), "201");
+    app = await startApp(settings, standin.url, {
+      VAPID_PRIVATE_KEY: makeSiteKey(),
+      PUSH_SENT: path.join(pushDir, "sent"),
+      PUSH_ANSWER: path.join(pushDir, "answer"),
+      NODE_OPTIONS: `--import=${new URL("push-services.mjs", import.meta.url).href}`,
+    });
     const tz = zoneAtTen();
     people = await makePeople(admin, tz);
     const { va, user, other } = people;
@@ -184,6 +197,8 @@ async function main() {
         events: byAgent("events", "id"),
         tasks: byAgent("tasks", "id"),
         notifications: byAgent("notifications", "id"),
+        push_devices: byAgent("push_devices", "endpoint"),
+        job_runs: () => admin.from("job_runs").select("*").order("name"),
         watches: byAgent("watches", "id"),
         transcript_lines: () => admin.from("transcript_lines").select("*").in("event_id", list(events)).order("id"),
         facts: () => admin.from("facts").select("*").in("project_id", list(projects)).order("id"),
@@ -572,6 +587,11 @@ async function main() {
         assert.equal(cron.status, 200);
         assert.equal(body?.ok, true);
         assert.deepEqual(body?.mail, { mailboxes: 1, filed: 0, conversations: 0, suggested: 0, skipped: 0 });
+      });
+      const ran = await admin.from("job_runs").select("*").eq("name", "daily").single();
+      check("the job wrote down that it ran just now and that no step failed", () => {
+        assert.deepEqual(ran.data?.failed, []);
+        assert.ok(Date.now() - Date.parse(ran.data.ran_at) < 60000, ran.data.ran_at);
       });
       const checkedByJob = (await mailboxRow()).last_sync_at;
       check("with the secret it checked the mailbox", () => assert.ok(Date.parse(checkedByJob) > Date.parse(checkedBefore)));
@@ -1110,8 +1130,96 @@ async function main() {
       const gone = await admin.from("projects").delete().in("id", [wrong.id, right.id]);
       if (gone.error) throw new Error(gone.error.message);
     });
+
+    await step(32, "A notice reaches her phone, not in her night, once, and a dead phone is removed", async (check) => {
+      const phone = makePhone();
+      const shown = () => fs.readFileSync(path.join(pushDir, "sent"), "utf8").split("\n").filter(Boolean).map((line) => JSON.parse(line)).map((r) => ({ url: r.url, ...phone.read(Buffer.from(r.body, "base64")).notification }));
+      const write = async (query) => {
+        const res = await query;
+        if (res.error) throw new Error(res.error.message);
+        return res.data;
+      };
+      const queue = () => write(admin.from("notifications").select("kind,status,channel,recipient,send_at").eq("agent_id", user.id).order("created_at"));
+      const cutShort = () => write(admin.from("notifications").update({ send_at: new Date(Date.now() - 1000).toISOString() }).eq("agent_id", user.id).eq("status", "waiting"));
+      const job = async (headers = cronHeaders()) => {
+        const res = await fetch(`${APP}/api/cron/notices`, { headers });
+        return { status: res.status, body: await res.json() };
+      };
+      const setZone = (zone) => write(admin.from("profiles").update({ timezone: zone }).eq("id", user.id));
+
+      const before = await call(user, "me");
+      check("her page gets the public key and knows that no phone is on", () => assert.deepEqual([before.push_key.length, before.notices], [87, { phone: 0, email: false, text: false }]));
+      const { endpoint, p256dh, auth } = phone;
+      const foreign = await rpc(user, "savePushDevice", { endpoint: "https://example.com/x", p256dh, auth });
+      const byVa = await rpc(va, "savePushDevice", { endpoint, p256dh, auth });
+      check("no other address is taken, and no VA's phone", () => assert.deepEqual([foreign.status, byVa.status], [400, 403]));
+      await call(user, "savePushDevice", { endpoint, p256dh, auth });
+      for (let i = 0; i < 50 && !(await queue()).length; i += 1) await sleep(100);
+      const first = shown();
+      check("the first notice comes at once, at 10 PM", () => assert.deepEqual(first.map((n) => [n.url, n.title, n.body]), [[endpoint, "Notices are on", `${va.name.split(" ")[0]} can reach you here.`]]));
+
+      const client = await call(user, "createProject", { client_name: "Olive Marsh" });
+      const task = await call(user, "createTask", { project_id: client.id, title: "Find three homes" });
+      const notice = async () => (await call(va, "getTask", { task_id: task.id })).notice;
+      const asked = await call(va, "sendTaskMessage", { task_id: task.id, body: "With a garage?", ask: true });
+      const held = await notice();
+      check("a question in her night is held until 8:00 AM, with the text to copy", () => {
+        assert.equal(asked.pass_on, undefined);
+        assert.equal(held.state, "held");
+        assert.equal(new Intl.DateTimeFormat("en-US", { timeZone: tz, hour: "numeric", minute: "2-digit" }).format(new Date(held.at)).replace(/\s/, " "), "8:00 AM");
+        assert.match(held.words, /needs your answer: Find three homes\./);
+      });
+      await cutShort();
+      const [stranger, night] = [await job({}), await job()];
+      const stillHeld = shown().length;
+      check("the job answers only to its key, and sends nothing at night", () => assert.deepEqual([stranger.status, night.status, night.body.ok, stillHeld], [401, 200, true, 1]));
+
+      // Half a day further round the world it is 10 AM.
+      const offset = Number(tz.replace("Etc/GMT", "") || 0);
+      await setZone(`Etc/GMT${offset > 0 ? offset - 12 || "" : `+${offset + 12}`}`);
+      await cutShort();
+      const [one, two] = await Promise.all([job(), job()]);
+      const [, second, ...more] = shown();
+      check("by day two jobs at once send one notice, with his words and the request behind it", () => {
+        assert.equal(one.body.sent + two.body.sent, 1);
+        assert.deepEqual([more.length, second.title, second.body, second.navigate.endsWith(`/agent?project=${client.id}&request=${task.id}`)], [0, `${va.name.split(" ")[0]} has a question`, "With a garage?", true]);
+      });
+      const sent = await notice();
+      const ran = await write(admin.from("job_runs").select("*").eq("name", "notices").single());
+      check("the ticket says when it was sent to her phone, and the job that it ran", () => {
+        assert.deepEqual([sent.state, sent.by, sent.words], ["sent", "phone", null]);
+        assert.ok(Date.now() - Date.parse(sent.at) < 60000 && Date.now() - Date.parse(ran.ran_at) < 60000);
+        assert.deepEqual(ran.failed, []);
+      });
+      await call(user, "getTask", { task_id: task.id });
+      const opened = await notice();
+      check("then the ticket says when she opened it", () => assert.ok(opened.state === "opened" && Date.parse(opened.at) >= Date.parse(sent.at) - 1000, JSON.stringify(opened)));
+
+      fs.writeFileSync(path.join(pushDir, "answer"), "410");
+      await call(va, "cancelTask", { task_id: task.id });
+      const soon = await notice();
+      await cutShort();
+      await job();
+      const none = await notice();
+      const phones = await write(admin.from("push_devices").select("endpoint").eq("agent_id", user.id));
+      check("a phone that is gone is removed, and the ticket says that she got no notice", () => {
+        assert.deepEqual([soon.state, none.state, phones.length, shown().length], ["soon", "none", 0, 3]);
+        assert.match(none.words, /cancelled this request: Find three homes\./);
+      });
+      await call(va, "markTold", { task_id: task.id });
+      const told = await notice();
+      check("I texted her: the ticket says who and when", () => assert.deepEqual([told.state, told.who], ["hand", va.name.split(" ")[0]]));
+      const rows = await queue();
+      check("what is on record names no address of her phone", () => {
+        assert.deepEqual(rows.map((r) => [r.kind, r.status, r.channel]), [["on", "sent", "push"], ["question", "sent", "push"], ["cancelled", "failed", null], ["cancelled", "sent", "hand"]]);
+        assert.ok(rows.every((r) => r.recipient === null) && !fs.readFileSync(app.logPath, "utf8").includes(endpoint));
+      });
+      await setZone(tz);
+      await write(admin.from("projects").delete().eq("id", client.id));
+    });
   } finally {
     if (app) await app.stop();
+    fs.rmSync(pushDir, { recursive: true, force: true });
     await standin.close();
     // --keep leaves the people and their mail in the database, for a look at what a run wrote.
     if (people && !process.argv.includes("--keep")) await removePeople(admin, people);

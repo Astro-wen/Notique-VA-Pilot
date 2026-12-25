@@ -18,7 +18,8 @@ Two apps share one deployment:
    - `SUPABASE_SECRET_KEY`: Supabase > Project Settings > API keys > Secret key (starts with `sb_secret_`)
    - `ASSEMBLYAI_API_KEY`: speech to text for recordings
    - `OPENROUTER_API_KEY`: fact extraction and screenshot reading
-   - `CRON_SECRET`: a long random text. The daily job does not run without it
+   - `CRON_SECRET`: a long random text. The daily job and the notices job do not run without it
+   - `VAPID_PRIVATE_KEY`: optional, turns on notices on a User's phone. Make one with `npx web-push generate-vapid-keys` and set only the private key. It must never change afterwards
 3. **First admin.** Visit `/setup` on the deployed site and create the admin account. The page locks itself once one account exists.
 4. **People.** In `/admin`, add each VA and agent with a temporary password, then tick which agents each VA serves.
 

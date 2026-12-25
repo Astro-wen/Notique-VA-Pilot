@@ -67,14 +67,14 @@ export async function requireMailTables(admin) {
 }
 
 /**
- * Brings the local database up to the newest version of the check on submitted notes and of the check on a client's
- * kind. Only with LOCAL_DB_URL, and only on this machine. Each migration can run any number of times.
+ * Brings the local database up to the newest version of the check on submitted notes, of the check on a client's kind
+ * and of the notices. Only with LOCAL_DB_URL, and only on this machine. Each migration can run any number of times.
  */
 export function applyLaterMigrations() {
   const url = process.env.LOCAL_DB_URL;
   if (!url) return;
   if (new URL(url).hostname !== "127.0.0.1") throw new Refusal("Refusing to run: LOCAL_DB_URL does not name this machine.");
-  for (const file of ["20261224000000_user_answer_day.sql", "20261225000000_deal_type_both.sql"]) {
+  for (const file of ["20261224000000_user_answer_day.sql", "20261225000000_deal_type_both.sql", "20261226010000_notices.sql"]) {
     const done = spawnSync("psql", [url, "-v", "ON_ERROR_STOP=1", "-q", "-f", path.join(ROOT, "supabase/migrations", file), "-c", "notify pgrst, 'reload schema'"], { encoding: "utf8" });
     if (done.status !== 0) throw new Refusal(`The migration ${file} could not be applied. ${(done.stderr || done.error?.message || "").trim()}`);
   }
