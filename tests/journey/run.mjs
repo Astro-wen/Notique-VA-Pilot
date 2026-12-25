@@ -264,7 +264,7 @@ async function main() {
   /** Her request, in its own sheet. */
   const herSheet = () => phone.getByRole("dialog").first();
   /** The requests on the client's page, one row each. */
-  const herRequests = () => phone.locator("main div.rounded-xl > button").filter({ hasText: /offer|Cedar|email|summar/i });
+  const herRequests = () => phone.locator("main li > button").filter({ hasText: /offer|Cedar|email|summar/i });
 
   /** Waits until a new conversation has been read, as she sees it: the notes of the newest one are on the page. */
   async function readByModel(before) {
@@ -384,12 +384,13 @@ async function main() {
 
     await step("The VA signs in at a desk, verifies the notes and submits", async (check) => {
       desk = await signInAs("va", va, DESK, /\/va/);
-      const users = desk.getByLabel("User", { exact: true });
-      await users.waitFor();
+      await desk.getByRole("heading", { name: "Today", level: 1 }).waitFor();
       await sleep(1500);
       await shot(desk, "va-today");
       await section(/^(Queue|Conversations)/);
-      // A VA with several Users picks the one whose client this is.
+      await desk.locator('[data-tour="agent-select"]').waitFor();
+      // A VA with several Users picks the one whose client this is. With one User there is nothing to pick.
+      const users = desk.getByLabel("User", { exact: true });
       const choices = await users.locator("option").evaluateAll((all) => all.map((o) => o.value));
       for (const choice of choices.length > 1 ? choices : []) {
         if ((await users.inputValue()) !== choice) await users.selectOption(choice);
@@ -481,11 +482,11 @@ async function main() {
 
     await step("She sees the result on her phone and writes a message", async (check) => {
       await phone.goto(`${base}/agent`);
-      const row = phone.locator("main li button").filter({ hasText: CLIENT }).filter({ hasText: /finished request/ });
+      const row = phone.locator("main li button").filter({ hasText: CLIENT }).filter({ hasText: /Ready: / });
       await row.waitFor({ timeout: ARRIVES });
       await shot(phone, "user-home-finished");
+      // The row opens the finished work itself.
       await press(phone, row);
-      await press(phone, phone.locator("main").getByRole("button", { name: "Review", exact: true }));
       const line = flat(delivered.split("\n").reduce((long, l) => (l.length > long.length ? l : long), ""));
       const text = await until("the delivered text shows on her phone", SOON, async () => {
         const all = flat(await herSheet().innerText());
@@ -573,7 +574,8 @@ async function main() {
       if ((await promises.getAttribute("aria-expanded")) !== "true") await press(phone, promises);
       const status = await until("the new day shows among the promises", SOON, async () => (NEW_DAY.seen.test(await main(phone)) ? main(phone) : null));
       check("the promise is due on the new day, not the old one", () => {
-        assert.match(status, NEW_DAY.promised);
+        // The day has a line of its own only when the sentence does not name it.
+        assert.match(status.slice(status.search(/^Promises/m)), NEW_DAY.seen);
         assert.doesNotMatch(status, new RegExp(`(?:Due|Promised for) [^\\n]{0,12}${FIRST_DAY.seen.source}`));
       });
       await shot(phone, "user-deal-status-new-day");
