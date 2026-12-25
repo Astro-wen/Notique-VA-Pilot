@@ -7,21 +7,24 @@ import { Button, Input } from "../ui";
 /** The User promised or asked for something, no day is known, and the work is not delivered. */
 const lacksDay = (f: Fact) => f.section === "next_steps" && (f.tag === "User" || f.tag === "Request") && !f.follow_up_date && !f.follow_up_condition && !f.work_delivered_at;
 
-/** Under an open promise on Deal status that has no day, as in Verify. A day that was told later is put on it here, and taken back with Undo while the page is open. */
+/** Under an open promise on Deal status that has no day, as in Verify. A day that was told later is put on it here, and can be changed. Undo goes back to what stood before, while the page is open. */
 export function SetDay({ fact, onSave }: { fact: Fact; /** Saves the day, or null for none, and resolves once the page shows it. */ onSave: (fact: Fact, day: string | null) => Promise<unknown> }) {
   const [day, setDay] = useState<string | null>(null);
-  const [saved, setSaved] = useState(false);
+  /** The day before the one just saved, or null for none. */
+  const [saved, setSaved] = useState<{ before: string | null } | null>(null);
   const [busy, setBusy] = useState(false);
   const [failed, setFailed] = useState<string | null>(null);
 
-  async function save(to: string | null) {
+  async function save(to: string | null, undoing = false) {
     if (busy) return;
     if (to === "") return setFailed("Choose a day.");
+    const before = fact.follow_up_date ?? null;
+    if (to === before) return setDay(null);
     setBusy(true);
     setFailed(null);
     try {
       await onSave(fact, to);
-      setSaved(to !== null);
+      setSaved(undoing ? null : { before });
       setDay(null);
     } catch (err) {
       setFailed((err as Error).message);
@@ -30,18 +33,23 @@ export function SetDay({ fact, onSave }: { fact: Fact; /** Saves the day, or nul
     }
   }
 
-  const undo = saved && !!fact.follow_up_date;
-  if (!undo && !lacksDay(fact)) return null;
+  const undo = saved && !!fact.follow_up_date && day === null;
+  const change = !!fact.late_day && !!fact.follow_up_date && !fact.work_delivered_at;
+  if (!undo && !change && !lacksDay(fact)) return null;
   return (
     <div className="-mt-1.5 pb-3 text-[13px]">
       {undo ? (
         <p className="flex items-center gap-2 text-ink-2" role="status">
           <Check className="h-4 w-4 shrink-0 text-ok" aria-hidden />
           Day saved.
-          <Button variant="link" size="sm" busy={busy} onClick={() => void save(null)}>
+          <Button variant="link" size="sm" busy={busy} onClick={() => void save(saved.before, true)}>
             Undo
           </Button>
         </p>
+      ) : day === null && change ? (
+        <button className="font-medium text-accent hover:underline pointer-coarse:min-h-11" onClick={() => setDay(fact.follow_up_date ?? "")}>
+          Change the day
+        </button>
       ) : day === null ? (
         <p className="flex flex-wrap items-center gap-2 text-warn">
           No day yet

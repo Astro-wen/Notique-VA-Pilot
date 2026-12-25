@@ -627,6 +627,14 @@ async function lateDay(fact: Fact, args: any): Promise<boolean> {
   return (await dayHeld(fact)) === null || !!(await logOf(["fact.day"], [fact.id])).at(-1)?.detail?.late;
 }
 
+/** The promises whose day was set that way, marked for the VA's client page. */
+async function withLateDays(facts: Fact[]): Promise<Fact[]> {
+  const dated = facts.filter((f) => f.section === "next_steps" && f.follow_up_date && !f.unverified);
+  if (dated.length === 0) return facts;
+  const last = new Map((await logOf(["fact.day"], dated.map((f) => f.id))).map((r) => [r.object_id, !!r.detail?.late]));
+  return facts.map((f) => (last.get(f.id) && dated.includes(f) ? { ...f, late_day: true } : f));
+}
+
 /** The day a screen sent with a correction: a day, null for none, or undefined when it sent nothing. */
 function sentDay(args: any): string | null | undefined {
   const sent = "follow_up_date" in args ? args.follow_up_date || null : undefined;
@@ -3419,7 +3427,7 @@ export const handlers: Record<string, Handler> = {
     const asUser = p.role === "agent" || args.as_agent === true;
     // Contacts and what a note said before a correction are read here and not in buildProject, which the public share page also uses.
     const [detail, contacts, allNews] = await Promise.all([buildProject(project, asUser, asUser), projectContacts(project.id), asUser ? [] : newsFrom([project.agent_id], p, unread)]);
-    const [{ tasks, ...off }, facts, last_talk] = await Promise.all([asUser ? forHerPage(detail.tasks, project) : withMarks(p, detail.tasks).then(withNewMessages).then((tasks) => ({ tasks })), withCorrectedFrom(detail.facts), asUser ? null : lastTalk(detail.events, unread)]);
+    const [{ tasks, ...off }, facts, last_talk] = await Promise.all([asUser ? forHerPage(detail.tasks, project) : withMarks(p, detail.tasks).then(withNewMessages).then((tasks) => ({ tasks })), withCorrectedFrom(detail.facts).then((notes) => (asUser ? notes : withLateDays(notes))), asUser ? null : lastTalk(detail.events, unread)]);
     const news = allNews.filter((n) => n.project_id === project.id);
     const unopened = [...new Set([...news.map(placeOf), ...tasks.filter((t) => t.mark).map((t) => `task:${t.id}`)])];
     const empty = !project.is_own && detail.events.length + detail.tasks.length + detail.files.length === 0 && contacts?.length === 0 && (await hasNothing(project.id));
