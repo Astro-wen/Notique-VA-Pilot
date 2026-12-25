@@ -12,7 +12,10 @@ export function ChangedAfter({ changes, user }: { changes?: ChangedSince[]; /** 
         {changes.map((c) => (
           <li key={`${c.at}${c.statement}`} className="text-ink [overflow-wrap:anywhere]">
             {c.statement}
-            {c.by_user || !c.checked ? <span className="ml-1.5 whitespace-nowrap text-[13px] text-ink-2">{c.by_user ? `Corrected by ${user ?? "you"}` : "Not checked yet"}</span> : null}
+            <span className="flex flex-wrap gap-x-3 text-[13px] text-ink-2">
+              {c.event_title ? <span>{c.event_title}</span> : null}
+              {c.by_user || !c.checked ? <span>{c.by_user ? `Corrected by ${user ?? "you"}` : "Not checked yet"}</span> : null}
+            </span>
           </li>
         ))}
       </ul>

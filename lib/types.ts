@@ -347,6 +347,8 @@ export interface ChangedSince {
   by_user: boolean;
   /** With by_user: what the note said before each of her corrections. */
   earlier?: string[];
+  /** The conversation it is from. */
+  event_title?: string;
 }
 
 /** Messages by a User that wait until a VA replies, changes the ETA or the day, delivers, or says that no reply is needed (noReplyNeeded). */

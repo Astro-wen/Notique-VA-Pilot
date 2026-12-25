@@ -2743,11 +2743,11 @@ test("U79: home and the request say that something changed since finished work, 
   const [ticket] = tables.tasks;
   // Finished now, by the clock the rows of this database have.
   Object.assign(ticket, { status: "delivered", delivered_at: new Date((clock += 1000)).toISOString(), agent_feedback: null });
-  const seen = async (who = user) => [(await onHome()).filter((r) => r.kind === "ready").map((r) => !!r.changed), (await who("getTask", { task_id: ticket.id })).task.changed_after.map((c: Row) => c.statement)];
+  const seen = async (who = user) => [(await onHome()).filter((r) => r.kind === "ready").map((r) => !!r.changed), (await who("getTask", { task_id: ticket.id })).task.changed_after.map((c: Row) => `${c.event_title}: ${c.statement}`)];
   assert.deepEqual(await seen(), [[false], []]);
   const TUESDAY = "The inspection at 118 Fern St is moved to Tuesday, December 29 at 2 PM.";
   await add(user, "Connie called", "text_upload", [{ ...INSPECTION, statement: TUESDAY, supersedes_id: factOf(first).id, change_type: "changed" }]);
-  assert.deepEqual([await seen(), await seen(va)], [[[true], [TUESDAY]], [[true], [TUESDAY]]]);
+  assert.deepEqual([await seen(), await seen(va)], [[[true], [`Connie called: ${TUESDAY}`]], [[true], [`Connie called: ${TUESDAY}`]]]);
   ticket.agent_feedback = "used_as_is";
   assert.deepEqual(await seen(), [[], []]);
 });

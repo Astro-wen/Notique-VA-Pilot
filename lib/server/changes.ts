@@ -31,6 +31,8 @@ export interface ChangeNote {
   changed_from: string | null;
   supersedes_id: string | null;
   resolved_at: string | null;
+  /** The conversation it is from. */
+  event_title?: string;
   created_at: string;
   /** Whether its conversation has been checked. */
   checked: boolean;
@@ -315,7 +317,7 @@ const told = (changes: Found[]): ChangedSince[] =>
   changes
     .sort(newest)
     .slice(0, MOST)
-    .map((c) => ({ statement: c.note.statement, before: c.before, at: c.at, checked: c.note.checked, by_user: c.byUser, ...(c.byUser && c.earlier ? { earlier: c.earlier } : {}) }));
+    .map((c) => ({ statement: c.note.statement, before: c.before, at: c.at, checked: c.note.checked, by_user: c.byUser, ...(c.note.event_title ? { event_title: c.note.event_title } : {}), ...(c.byUser && c.earlier ? { earlier: c.earlier } : {}) }));
 
 /**
  * What changed after the ticket was opened and before it was delivered, the newest first, where it touches the work.

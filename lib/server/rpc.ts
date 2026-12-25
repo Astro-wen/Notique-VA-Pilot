@@ -430,13 +430,14 @@ async function changesOn(tasks: ChangeTask[], since: typeof changedSince = chang
   const eventIds = Array.from(new Set([...known.values()].map((n) => n.event_id)));
   const [corrections, events] = await Promise.all([
     userCorrections(fixed.filter((id) => known.has(id))),
-    inParts(eventIds, 100, async (ids) => q(await db().from("events").select("id,status").in("id", ids).in("status", ["submitted", "ready", "in_review"])) as { id: string; status: string }[]),
+    inParts(eventIds, 100, async (ids) => q(await db().from("events").select("id,status,title").in("id", ids).in("status", ["submitted", "ready", "in_review"])) as { id: string; status: string; title: string }[]),
   ]);
   const status = new Map(events.map((e) => [e.id, e.status]));
+  const titles = new Map(events.map((e) => [e.id, e.title]));
   const client = new Map(clients.map((c) => [c.id, c.client_name]));
   const notes = new Map<string, ChangeNote[]>();
   for (const n of [...known.values()].sort((x, y) => Date.parse(y.created_at) - Date.parse(x.created_at) || x.id.localeCompare(y.id))) {
-    if (status.has(n.event_id)) notes.set(n.project_id, [...(notes.get(n.project_id) ?? []), { ...n, checked: status.get(n.event_id) === "submitted" }]);
+    if (status.has(n.event_id)) notes.set(n.project_id, [...(notes.get(n.project_id) ?? []), { ...n, event_title: titles.get(n.event_id), checked: status.get(n.event_id) === "submitted" }]);
   }
   return new Map(tasks.map((t) => [t.id, since(t, notes.get(t.project_id) ?? [], corrections, [client.get(t.project_id) ?? "", names[t.agent_id] ?? ""])]));
 }
