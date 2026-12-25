@@ -584,7 +584,7 @@ export function Ticket({ nav, taskId, onChanged }: { nav: VaNav; taskId: string;
       {open ? (
         <div className="border-y border-line py-4">
           {/* Side by side only where the date field keeps room for the whole date and time. */}
-          <div className="grid grid-cols-1 gap-x-5 gap-y-4 min-[1100px]:grid-cols-[minmax(0,1fr)_auto]">
+          <div className="grid grid-cols-1 gap-x-5 gap-y-4 min-[1200px]:grid-cols-[minmax(0,1fr)_auto]">
             <div data-tour={task.eta ? undefined : "ticket-eta"}>
               <label htmlFor={etaId} className="mb-1 block text-[13px] font-medium text-ink-2">
                 ETA in {first}&apos;s time ({tzAbbr(tz)})
@@ -673,7 +673,7 @@ export function Ticket({ nav, taskId, onChanged }: { nav: VaNav; taskId: string;
           </div>
           <Failed fail={fail} keys={["eta", "timer", "time"]} className="mt-3" />
         </div>
-      ) : (
+      ) : task.delivered_at || task.status === "delivered" ? (
         <div className="flex flex-wrap items-center gap-x-5 gap-y-1 text-[13px] tabular-nums text-ink-2">
           {task.delivered_at ? (
             <span>
@@ -697,7 +697,7 @@ export function Ticket({ nav, taskId, onChanged }: { nav: VaNav; taskId: string;
           {task.status === "delivered" && askTime ? <div className="w-full">{timeForm}</div> : null}
           <Failed fail={fail} keys={["time"]} />
         </div>
-      )}
+      ) : null}
 
       {open || task.status === "suggested" ? <OpenQuestions taskId={task.id} tz={tz} userFirst={first} onOpen={(id) => nav.go("event", { id })} /> : null}
 
