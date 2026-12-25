@@ -8,7 +8,7 @@
 import assert from "node:assert/strict";
 import { spawnSync } from "node:child_process";
 import { randomUUID } from "node:crypto";
-import { APP, Refusal, applyLaterMigrations, allRows, call, createRunner, cronHeaders, ensureBuild, localSettings, mailTablesExist, makePeople, migrationCommands, removePeople, rpc, serviceClient, signIn, sleep, startApp, zoneAtTen } from "./setup.mjs";
+import { APP, applyLaterMigrations, allRows, call, createRunner, cronHeaders, ensureBuild, localSettings, makePeople, removePeople, requireMailTables, rpc, runMain, serviceClient, signIn, sleep, startApp, zoneAtTen } from "./setup.mjs";
 import { startStandin } from "./standin.mjs";
 
 // What components/TaskThread.tsx (Linked) turns into a link.
@@ -24,9 +24,7 @@ const PRIYA_FOOTER_WORDS = "NMLS ID 2209417";
 async function main() {
   const settings = localSettings();
   const admin = serviceClient(settings);
-  if (!(await mailTablesExist(admin))) {
-    throw new Refusal(["Refusing to run: the client contacts and email tables are missing in the local database. Apply the migration first:", ...migrationCommands().map((c) => `  ${c}`)].join("\n"));
-  }
+  await requireMailTables(admin);
   applyLaterMigrations();
 
   // The app's own modules are loaded only now, after the guard: lib/config.ts reads the database address when it is loaded.
@@ -1117,14 +1115,4 @@ async function main() {
   return runner.summary();
 }
 
-main().then(
-  (ok) => process.exit(ok ? 0 : 1),
-  (err) => {
-    if (err instanceof Refusal) {
-      console.error(err.message);
-      process.exit(2);
-    }
-    console.error(err);
-    process.exit(1);
-  },
-);
+runMain(main);

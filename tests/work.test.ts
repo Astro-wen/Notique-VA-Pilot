@@ -4,7 +4,6 @@ import { askAboutNote, askAboutWork, checkinItems, covers, markAsked, questionOn
 import { conversationProblem, draftProblem, watchProblem } from "@/lib/server/log";
 import { dayFor, withoutSource } from "@/lib/server/pipeline";
 import { conversationTitle } from "@/lib/server/rpc";
-import { isHoliday, nextBusinessDayNine } from "@/lib/server/time";
 import { afterLine, changeLine, corrected, correctionIn, correctionLine, cutItems, cutTitle, cutWords, lineWithoutDay, sameWork, withCorrection } from "@/lib/server/work";
 
 const work = (title: string, description = "", category = "Research") => ({ title, description, category });
@@ -112,16 +111,6 @@ test("a task loses the sentence that says where it came from, and only that", ()
   assert.equal(withoutSource("Send three homes.\nSources: call with Dana"), "Send three homes.");
   assert.equal(withoutSource("Find the source: county or city."), "Find the source: county or city.");
   assert.equal(withoutSource("Source: call. Then send the list."), "Source: call. Then send the list.");
-});
-
-test("work is not promised for a holiday or a weekend", () => {
-  const day = (ymd: string) => new Date(`${ymd}T00:00:00Z`);
-  for (const d of ["2027-01-01", "2026-05-25", "2026-06-19", "2026-07-04", "2026-07-03", "2026-09-07", "2026-11-26", "2026-12-25", "2027-12-31", "2027-07-05"]) assert.ok(isHoliday(day(d)), d);
-  for (const d of ["2026-12-24", "2026-05-18", "2026-09-14", "2026-11-19", "2026-11-27", "2027-01-04", "2026-07-06"]) assert.ok(!isHoliday(day(d)), d);
-  // Christmas Eve 2026 is a Thursday: Friday is Christmas Day, then the weekend.
-  const next = (iso: string) => new Date(nextBusinessDayNine(new Date(iso), "America/Los_Angeles")).toISOString();
-  assert.equal(next("2026-12-24T20:00:00Z"), "2026-12-28T17:00:00.000Z");
-  assert.equal(next("2026-12-22T20:00:00Z"), "2026-12-23T17:00:00.000Z");
 });
 
 test("a stored reason is only ever one of the plain sentences", () => {

@@ -4,10 +4,9 @@
 // Local makes and removes its own people. A site is touched through its screens only, and keeps the one client made here. Pictures: JOURNEY_SHOTS.
 import assert from "node:assert/strict";
 import fs from "node:fs";
-import { createRequire } from "node:module";
 import os from "node:os";
 import path from "node:path";
-import { APP, ROOT, Refusal, applyLaterMigrations, createRunner, ensureBuild, localSettings, makePeople, removePeople, serviceClient, sleep, startApp } from "../integration/setup.mjs";
+import { APP, ROOT, Refusal, applyLaterMigrations, createRunner, ensureBuild, loadBrowser, localSettings, makePeople, removePeople, runMain, serviceClient, sleep, startApp } from "../integration/setup.mjs";
 
 const SITE = (process.env.JOURNEY_BASE || "").trim().replace(/\/+$/, "");
 /** Every run gets a folder of its own in here. */
@@ -94,14 +93,6 @@ async function openLocal() {
 /** Site mode: two accounts that exist there, and nothing but a browser. */
 function openSite() {
   return { base: SITE, ...siteAccounts(), zone: undefined, models: null, close: async () => {} };
-}
-
-function loadBrowser() {
-  try {
-    return createRequire(import.meta.url)("playwright").chromium;
-  } catch {
-    throw new Refusal("Playwright for Node is not installed where this test can find it. Install it, or put its folder in NODE_PATH.");
-  }
 }
 
 /** A site on the internet is reached through the proxy of this shell, when there is one. */
@@ -614,14 +605,4 @@ async function main() {
   }
 }
 
-main().then(
-  (ok) => process.exit(ok ? 0 : 1),
-  (err) => {
-    if (err instanceof Refusal) {
-      console.error(err.message);
-      process.exit(2);
-    }
-    console.error(err);
-    process.exit(1);
-  },
-);
+runMain(main);

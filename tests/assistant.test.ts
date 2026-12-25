@@ -38,11 +38,14 @@ test("the first line of a request another VA set the day on goes back to the tic
 
 test("every federal holiday is skipped, also one that falls on a weekend", () => {
   const day = (ymd: string) => new Date(`${ymd}T00:00:00Z`);
-  for (const d of ["2027-01-18", "2027-02-15", "2026-10-12", "2026-11-11", "2028-11-10"]) assert.ok(isHoliday(day(d)), d);
-  for (const d of ["2027-01-11", "2027-02-08", "2026-10-05", "2026-11-12"]) assert.ok(!isHoliday(day(d)), d);
+  for (const d of ["2027-01-01", "2027-01-18", "2027-02-15", "2026-05-25", "2026-06-19", "2026-07-03", "2026-07-04", "2027-07-05", "2026-09-07", "2026-10-12", "2026-11-11", "2028-11-10", "2026-11-26", "2026-12-25", "2027-12-31"]) assert.ok(isHoliday(day(d)), d);
+  for (const d of ["2027-01-04", "2027-01-11", "2027-02-08", "2026-05-18", "2026-07-06", "2026-09-14", "2026-10-05", "2026-11-12", "2026-11-19", "2026-11-27", "2026-12-24"]) assert.ok(!isHoliday(day(d)), d);
   const next = (iso: string) => nextBusinessDayNine(new Date(iso), LA).toISOString();
   // Thanksgiving is Thursday, November 26. The Friday behind it is a working day.
   assert.equal(next("2026-11-25T20:00:00Z"), "2026-11-27T17:00:00.000Z");
+  // Christmas Eve 2026 is a Thursday: Friday is Christmas Day, then the weekend.
+  assert.equal(next("2026-12-22T20:00:00Z"), "2026-12-23T17:00:00.000Z");
+  assert.equal(next("2026-12-24T20:00:00Z"), "2026-12-28T17:00:00.000Z");
   // Christmas 2027 is a Saturday, so the Friday is off. In 2022 it was a Sunday, so the Monday was.
   assert.equal(next("2027-12-23T20:00:00Z"), "2027-12-27T17:00:00.000Z");
   assert.equal(next("2022-12-23T20:00:00Z"), "2022-12-27T17:00:00.000Z");

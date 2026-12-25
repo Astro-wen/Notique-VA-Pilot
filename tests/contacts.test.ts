@@ -2,7 +2,8 @@ import assert from "node:assert/strict";
 import { randomUUID } from "node:crypto";
 import { afterEach, beforeEach, test } from "node:test";
 import type { ServerKit } from "@/lib/server/kit";
-import type { ClientContact, Profile, Project } from "@/lib/types";
+import type { ClientContact, Project } from "@/lib/types";
+import { FakeRpcError, card, person, refused, signedIn } from "./kit";
 
 // No network and no database. The module reads and writes through the Supabase client, and here every
 // request it sends is answered from memory the way PostgREST answers. The address below can never resolve,
@@ -107,25 +108,9 @@ process.env.SUPABASE_SECRET_KEY = "unit-test";
 globalThis.fetch = standIn;
 const { MAX_CONTACTS_PER_PROJECT, addContact, contactHandlers, notSetUp, projectContacts } = await import("@/lib/server/contacts");
 
-class FakeRpcError extends Error {
-  status: number;
-  constructor(message: string, status = 400) {
-    super(message);
-    this.status = status;
-  }
-}
-
-function person(name: string, email: string, role: Profile["role"]): Profile {
-  return { id: randomUUID(), email, name, role, company: null, timezone: "America/Los_Angeles", onboarded_at: null, created_at: "2026-12-01T00:00:00.000Z" };
-}
-
-function card(owner: Profile, clientName: string, archivedAt: string | null = null): Project {
-  return { id: randomUUID(), agent_id: owner.id, client_name: clientName, deal_type: "buyer", area: null, budget: null, created_at: "2026-12-01T00:00:00.000Z", archived_at: archivedAt };
-}
-
 // The profile address is written in mixed case on purpose: it must still be recognised as the user's own.
-const USER = person("Jarvis Cole", "Jarvis.Cole@Cole-Realty.example", "agent");
-const VA = person("Mina Park", "mina.park@notique-test.example", "va");
+const USER = person("Jarvis Cole", "Jarvis.Cole@Cole-Realty.example", "agent", "America/Los_Angeles");
+const VA = person("Mina Park", "mina.park@notique-test.example", "va", "America/Los_Angeles");
 const DANA = card(USER, "Dana Whitfield");
 const MERCER = card(USER, "Evan and Natalie Mercer");
 const ELLIS = card(USER, "Margaret Ellis", "2026-12-10T00:00:00.000Z");
@@ -136,16 +121,7 @@ const DANA_PHONE = "+13105550123";
 let audits: { actor: string | null; action: string; type: string; id: string; detail: unknown }[] = [];
 
 const kit: ServerKit = {
-  RpcError: FakeRpcError,
-  me(ctx) {
-    if (!ctx.profile) throw new FakeRpcError("Please sign in again.", 401);
-    return ctx.profile;
-  },
-  staff(ctx) {
-    const p = kit.me(ctx);
-    if (p.role === "agent") throw new FakeRpcError("This action is only available to the VA team.", 403);
-    return p;
-  },
+  ...signedIn,
   async assertAgentAccess() {},
   async loadProject(_p, projectId) {
     const found = [DANA, MERCER, ELLIS].find((c) => c.id === projectId);
@@ -174,15 +150,6 @@ function seed(project: Project, kind: "email" | "phone", value: string, who: str
 
 function sent(method: string, table: string): number {
   return requests.filter((r) => r.method === method && r.table === table).length;
-}
-
-async function refused(work: Promise<unknown>, status: number, message: string): Promise<void> {
-  await assert.rejects(work, (err: unknown) => {
-    assert.ok(err instanceof FakeRpcError, `expected a refusal, got ${String(err)}`);
-    assert.equal(err.message, message);
-    assert.equal(err.status, status);
-    return true;
-  });
 }
 
 beforeEach(() => {

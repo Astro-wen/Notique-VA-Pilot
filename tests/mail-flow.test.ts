@@ -19,6 +19,7 @@ import type { RawLine } from "@/lib/server/pipeline";
 import type { Ctx } from "@/lib/server/rpc";
 import { nextBusinessDayNine } from "@/lib/server/time";
 import type { MailStatus, Profile, Project } from "@/lib/types";
+import { FakeRpcError, card, person, refused, signedIn } from "./kit";
 
 // No network and no database. Every request the modules send is answered from memory: the database the way
 // PostgREST answers, the mailbox by the practice server itself. Neither address below can ever resolve,
@@ -293,20 +294,12 @@ function mailServer(init: RequestInit | undefined, now: Date): Response {
 /* The people, the cards and the kit                                   */
 /* ------------------------------------------------------------------ */
 
-function person(name: string, email: string, role: Profile["role"]): Profile {
-  return { id: randomUUID(), email, name, role, company: null, timezone: TZ, onboarded_at: null, created_at: "2026-12-01T00:00:00.000Z" };
-}
-
-function card(owner: Profile, clientName: string, archivedAt: string | null = null): Project {
-  return { id: randomUUID(), agent_id: owner.id, client_name: clientName, deal_type: "buyer", area: null, budget: null, created_at: "2026-12-01T00:00:00.000Z", archived_at: archivedAt };
-}
-
 // The profile address is written in mixed case on purpose: the mailbox address is its lower case form.
-const USER = person("Jarvis Cole", "Jarvis.Cole@Notique-Test.example", "agent");
+const USER = person("Jarvis Cole", "Jarvis.Cole@Notique-Test.example", "agent", TZ);
 const USER_ADDRESS = "jarvis.cole@notique-test.example";
-const OTHER_USER = person("Riley Stone", "riley.stone@notique-test.example", "agent");
-const VA = person("Mina Park", "mina.park@notique-test.example", "va");
-const OTHER_VA = person("Theo Lang", "theo.lang@notique-test.example", "va");
+const OTHER_USER = person("Riley Stone", "riley.stone@notique-test.example", "agent", TZ);
+const VA = person("Mina Park", "mina.park@notique-test.example", "va", TZ);
+const OTHER_VA = person("Theo Lang", "theo.lang@notique-test.example", "va", TZ);
 const DANA = card(USER, "Dana Whitfield");
 const MERCER = card(USER, "Evan and Natalie Mercer");
 const ELLIS = card(USER, "Margaret Ellis");
@@ -320,14 +313,6 @@ const CLIENTS: [string, Project][] = [["dana", DANA], ["evan", MERCER], ["natali
 
 const WHO: PracticeIdentity = { sub: USER.id, email: USER_ADDRESS, name: USER.name, tz: TZ, t0: T0, iat: 0, exp: 0 };
 const id = (key: string) => practiceId(USER.id, key);
-
-class FakeRpcError extends Error {
-  status: number;
-  constructor(message: string, status = 400) {
-    super(message);
-    this.status = status;
-  }
-}
 
 let audits: { actor: string | null; action: string; type: string; id: string; detail: unknown }[] = [];
 /** Every paid read: the conversation and the lines it had when the read began. */
@@ -344,16 +329,7 @@ function rowsOf(table: string): Row[] {
 }
 
 const kit: ServerKit = {
-  RpcError: FakeRpcError,
-  me(ctx) {
-    if (!ctx.profile) throw new FakeRpcError("Please sign in again.", 401);
-    return ctx.profile;
-  },
-  staff(ctx) {
-    const p = kit.me(ctx);
-    if (p.role === "agent") throw new FakeRpcError("This action is only available to the VA team.", 403);
-    return p;
-  },
+  ...signedIn,
   async assertAgentAccess(p) {
     if (p.id === OTHER_VA.id) throw new FakeRpcError("This user is not assigned to you.", 403);
   },
@@ -458,15 +434,6 @@ function textReads(): string[] {
 /** Everything any table holds, as one string, to prove what was never stored. */
 function everythingStored(): string {
   return JSON.stringify([...tables.entries()]) + JSON.stringify(audits);
-}
-
-async function refused(work: Promise<unknown>, status: number, message: string): Promise<void> {
-  await assert.rejects(work, (err: unknown) => {
-    assert.ok(err instanceof FakeRpcError, `expected a refusal, got ${String(err)}`);
-    assert.equal(err.message, message);
-    assert.equal(err.status, status);
-    return true;
-  });
 }
 
 /** Silences console.error and returns what the check itself logged. Node prints its own warnings the same way; those are not ours. */

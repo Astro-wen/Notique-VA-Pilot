@@ -10,30 +10,19 @@ import assert from "node:assert/strict";
 import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
-import { createRequire } from "node:module";
-import { APP, Refusal, applyLaterMigrations, call, createRunner, ensureBuild, localSettings, mailTablesExist, makePeople, migrationCommands, removePeople, serviceClient, signIn, sleep, startApp, zoneAtTen } from "./setup.mjs";
+import { APP, applyLaterMigrations, call, createRunner, ensureBuild, loadBrowser, localSettings, makePeople, removePeople, requireMailTables, runMain, serviceClient, signIn, sleep, startApp, zoneAtTen } from "./setup.mjs";
 import { startStandin } from "./standin.mjs";
 
 const SHOTS = process.env.INT_SHOTS || path.join(os.tmpdir(), "notique-int-screens");
 const TAG = process.env.INT_SHOTS_TAG || "after";
-const TOURS = ["va-home", "va-verify", "va-ticket", "agent-home", "agent-project", "admin"];
+const TOURS = ["va", "agent-home"];
 const DESK = { width: 1440, height: 900 };
 const PHONE = { width: 390, height: 844 };
-
-function loadBrowser() {
-  try {
-    return createRequire(import.meta.url)("playwright").chromium;
-  } catch {
-    throw new Refusal("Playwright for Node is not installed where this test can find it. Install it, or put its folder in NODE_PATH.");
-  }
-}
 
 async function main() {
   const settings = localSettings();
   const admin = serviceClient(settings);
-  if (!(await mailTablesExist(admin))) {
-    throw new Refusal(["Refusing to run: the client contacts and email tables are missing in the local database. Apply the migration first:", ...migrationCommands().map((c) => `  ${c}`)].join("\n"));
-  }
+  await requireMailTables(admin);
   applyLaterMigrations();
   const chromium = loadBrowser();
   const { PRACTICE_PEOPLE } = await import("@/lib/server/mail/practice/people");
@@ -318,14 +307,4 @@ async function main() {
   return runner.summary();
 }
 
-main().then(
-  (ok) => process.exit(ok ? 0 : 1),
-  (err) => {
-    if (err instanceof Refusal) {
-      console.error(err.message);
-      process.exit(2);
-    }
-    console.error(err);
-    process.exit(1);
-  },
-);
+runMain(main);

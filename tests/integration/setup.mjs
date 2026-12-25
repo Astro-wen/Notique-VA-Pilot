@@ -3,6 +3,7 @@
 import { spawn, spawnSync } from "node:child_process";
 import { randomBytes } from "node:crypto";
 import fs from "node:fs";
+import { createRequire } from "node:module";
 import os from "node:os";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
@@ -52,10 +53,17 @@ export function serviceClient(settings) {
   return createClient(settings.url, settings.secretKey, { auth: { persistSession: false, autoRefreshToken: false } });
 }
 
-/** True when the client contacts and email tables exist. */
-export async function mailTablesExist(admin) {
+/** Refuses to run on a local database without the client contacts and email tables. */
+export async function requireMailTables(admin) {
   const res = await admin.from("client_contacts").select("id").limit(1);
-  return !res.error;
+  if (!res.error) return;
+  throw new Refusal(
+    [
+      "Refusing to run: the client contacts and email tables are missing in the local database. Apply the migration first:",
+      `  psql "$LOCAL_DB_URL" -v ON_ERROR_STOP=1 -f ${MIGRATION}`,
+      `  psql "$LOCAL_DB_URL" -c "notify pgrst, 'reload schema'"`,
+    ].join("\n"),
+  );
 }
 
 /**
@@ -70,10 +78,6 @@ export function applyLaterMigrations() {
     const done = spawnSync("psql", [url, "-v", "ON_ERROR_STOP=1", "-q", "-f", path.join(ROOT, "supabase/migrations", file), "-c", "notify pgrst, 'reload schema'"], { encoding: "utf8" });
     if (done.status !== 0) throw new Refusal(`The migration ${file} could not be applied. ${(done.stderr || done.error?.message || "").trim()}`);
   }
-}
-
-export function migrationCommands() {
-  return [`psql "$LOCAL_DB_URL" -v ON_ERROR_STOP=1 -f ${MIGRATION}`, `psql "$LOCAL_DB_URL" -c "notify pgrst, 'reload schema'"`];
 }
 
 function scriptFiles(dir) {
@@ -354,4 +358,27 @@ export function createRunner() {
       return failed.length === 0;
     },
   };
+}
+
+export function loadBrowser() {
+  try {
+    return createRequire(import.meta.url)("playwright").chromium;
+  } catch {
+    throw new Refusal("Playwright for Node is not installed where this test can find it. Install it, or put its folder in NODE_PATH.");
+  }
+}
+
+/** Runs a test and ends with 0 when all of it passed, 1 when something failed, and 2 when it refused to run. */
+export function runMain(main) {
+  main().then(
+    (ok) => process.exit(ok ? 0 : 1),
+    (err) => {
+      if (err instanceof Refusal) {
+        console.error(err.message);
+        process.exit(2);
+      }
+      console.error(err);
+      process.exit(1);
+    },
+  );
 }

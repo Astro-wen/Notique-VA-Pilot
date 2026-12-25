@@ -1,3 +1,4 @@
+import { SECTION_TAGS, type Section } from "@/lib/types";
 import type { Case } from "./cases";
 
 // What must hold for a text the model wrote, never its exact words. Every check names the rule of the product's prompt
@@ -135,11 +136,6 @@ export const WORKING = /\bthe (?:verified )?facts\b|\bnot in the (?:\w+ )?(?:not
 
 /* ---------- Checks on what was read ---------- */
 
-const TAGGED: Record<string, string[]> = {
-  needs: ["Must have", "Nice to have", "Deal breaker"], budget: ["Budget", "Financing"], people: ["Decision maker", "Pays", "Can veto", "Influences", "Lender", "Attorney", "Other agent", "Other"],
-  properties: ["Liked", "Disliked", "Concern", "Ruled out", "Detail"], timeline: ["Target", "Deadline"], next_steps: ["User", "Request", "Client", "Other"],
-};
-
 /** Everything the model was given for this conversation, and the days and amounts it may name. */
 export function givenTo(c: Case, words: string, before: { words: string; case: Case }[]) {
   const all = [{ words, case: c }, ...before];
@@ -164,7 +160,7 @@ export function checkRead(c: Case, words: string, r: Read, given: Given): string
     const at = `${n.section}${n.tag ? ` ${n.tag}` : ""}`;
     say(n.evidence.length > 0, `${at}: no line is cited: "${n.statement}"`);
     for (const e of n.evidence) say(flat(words).includes(flat(e.quote)), `${at}: the quote is not in the conversation: "${short(e.quote)}"`);
-    say(!TAGGED[n.section] || TAGGED[n.section].includes(n.tag ?? ""), `${at}: the tag is missing: "${n.statement}"`);
+    say(!(n.section in SECTION_TAGS) || SECTION_TAGS[n.section as Section]?.includes(n.tag ?? ""), `${at}: the tag is missing: "${n.statement}"`);
     out.push(...sentence(at, n.statement, c, given.allowed));
     say(!/^(?:according to|the note says|in (?:this|the) (?:conversation|note|call|text))/i.test(n.statement), `rule 17: a note talks about the note: "${n.statement}"`);
     const invented = strangers(n.statement, given.said);
