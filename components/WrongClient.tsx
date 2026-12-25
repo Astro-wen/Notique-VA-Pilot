@@ -1,6 +1,7 @@
 "use client";
 import { useEffect, useState } from "react";
 import { rpc } from "@/lib/client/api";
+import { clientsOnly } from "@/lib/ownCard";
 import type { ProjectListItem } from "@/lib/types";
 import { Button, Field, Input, Modal, Select, composing } from "./ui";
 
@@ -41,7 +42,7 @@ export function WrongClientDialog({ event, canDelete, deleting = false, checker,
     let here = true;
     if (deleting) return;
     rpc<ProjectListItem[]>("listProjects", { agent_id: agent }).then(
-      (rows) => here && setClients(rows.filter((c) => c.id !== from).sort((a, b) => a.client_name.localeCompare(b.client_name))),
+      (rows) => here && setClients(clientsOnly(rows).filter((c) => c.id !== from).sort((a, b) => a.client_name.localeCompare(b.client_name))),
       (err: Error) => here && setFailed(err.message),
     );
     return () => {

@@ -33,6 +33,8 @@ import { BEING_CHECKED, CLOSED, FINISHED_SHOWN, OPEN_CONVERSATION, OPEN_WORK, by
 import { CHECK_FAILED, DRAFT_FAILED, FILE_MISSING, NOT_FINISHED, NOT_SET_UP, NO_SPEECH, NO_TEXT, UNAVAILABLE, conversationProblem, draftProblem, logDetail, watchProblem } from "./log";
 import { askOnRequest, checkinItems, checkinRows, markAsked, questionOn, questionToUser, withoutGreeting } from "./checkin";
 import { contactHandlers, projectContacts } from "./contacts";
+import { accountHolds, ownCard } from "./ownCard";
+import { NONE, clientOf, clientSaid, clientsOnly } from "@/lib/ownCard";
 import { DEAL_TYPES, dealForModel } from "./deal";
 import { passwordHandlers } from "./password";
 import { emailAddress, siteHandlers, waysFor } from "./site";
@@ -256,6 +258,20 @@ async function loadProject(p: Profile, projectId: unknown): Promise<Project> {
   if (!row) throw new RpcError("Client not found.", 404);
   await assertAgentAccess(p, row.agent_id);
   return row;
+}
+
+/** The same for what only a client can have: a conversation, contacts, a watch, a link. The card for requests about no client is none. */
+async function loadClient(p: Profile, projectId: unknown): Promise<Project> {
+  const project = await loadProject(p, projectId);
+  if (project.is_own) throw new RpcError("Choose a client.");
+  return project;
+}
+
+/** Where a request about no client goes. Staff say whose it is. */
+async function noClientCard(p: Profile, agentId: unknown): Promise<Project> {
+  const id = p.role === "agent" ? p.id : str(agentId, "User");
+  await assertAgentAccess(p, id);
+  return ownCard(id, p.id, unread);
 }
 
 async function loadEvent(p: Profile, eventId: unknown): Promise<EventRow & { raw_text: string | null; stt_id: string | null; source_path: string | null }> {
@@ -1778,7 +1794,7 @@ async function decorateTasks(tasks: Task[]): Promise<Task[]> {
   const projectIds = Array.from(new Set(tasks.map((t) => t.project_id)));
   const eventIds = Array.from(new Set(tasks.map((t) => t.origin_event_id).filter(Boolean))) as string[];
   const [projectRows, eventRows, promised, doubts] = await Promise.all([
-    db().from("projects").select("id,client_name").in("id", projectIds),
+    db().from("projects").select("id,client_name,is_own").in("id", projectIds),
     eventIds.length ? db().from("events").select("id,title").in("id", eventIds) : null,
     ticketDays(tasks),
     doubtsOn(tasks.filter((t) => OPEN_WORK.includes(t.status)).map((t) => t.id)),
@@ -1796,7 +1812,7 @@ async function decorateTasks(tasks: Task[]): Promise<Task[]> {
     is_request: promised.get(t.id)?.request ?? false,
     maybe_dropped: doubts.get(t.id) ?? null,
     logged_ms: Number(t.logged_ms),
-    project_name: projects.find((p) => p.id === t.project_id)?.client_name ?? "",
+    project_name: clientOf(projects.find((p) => p.id === t.project_id)),
     origin_event_title: events.find((e) => e.id === t.origin_event_id)?.title ?? null,
   }));
 }
@@ -2068,8 +2084,8 @@ export async function sendMorningBriefs(): Promise<{ sent: number; skipped: numb
       }
       const agent = q(await db().from("profiles").select("name,timezone").eq("id", row.agent_id).single()) as { name: string; timezone: string };
       const assistant = firstName((await herAssistant(row.agent_id))?.name);
-      const projects = q(await db().from("projects").select("id,client_name").eq("agent_id", row.agent_id)) as { id: string; client_name: string }[];
-      const pname = (id: string) => projects.find((x) => x.id === id)?.client_name ?? "";
+      const projects = q(await db().from("projects").select("id,client_name,is_own").eq("agent_id", row.agent_id)) as { id: string; client_name: string; is_own: boolean }[];
+      const pname = (id: string) => clientSaid(projects.find((x) => x.id === id));
       const of = () => db().from("tasks").select("id,title,status,project_id,agent_feedback,delivered_at,eta,origin_fact_id,origin_event_id,created_by").eq("agent_id", row.agent_id);
       const [going, done] = await Promise.all([
         of().in("status", ["suggested", ...OPEN_WORK]).order("created_at", { ascending: false }),
@@ -2288,7 +2304,7 @@ async function writeDraft(task: Task, instructions: string | null): Promise<void
     const out = await draftDeliverable({
       ...request,
       category: task.category,
-      clientName: project.client_name,
+      clientName: clientSaid(project),
       dealType: dealForModel(project.deal_type),
       area: project.area,
       budget: project.budget,
@@ -2360,7 +2376,7 @@ async function buildCheckin(p: Profile, agentId: string): Promise<CheckinResult>
     for (const it of items) {
       const question = it.kind === "waiting" && questionOn(asked.find((m) => m.task_id === it.id)?.body ?? "", agent.name);
       // The question itself goes in the message, so a reply from the phone is enough. A very long one stays in Notique.
-      if (question && question.length <= 400) it.ask = askOnRequest(it.project_name, it.title, question);
+      if (question && question.length <= 400) it.ask = askOnRequest(it.no_client ? "" : it.project_name, it.title, question);
     }
   }
   // The VA's own question on a note is what the check-in asks.
@@ -2780,12 +2796,11 @@ export const handlers: Record<string, Handler> = {
       if (current.role !== args.role) {
         if (id === me(ctx).id) throw new RpcError("You cannot change your own role.");
         if (current.role === "agent") {
-          const owned = await db().from("projects").select("id", { count: "exact", head: true }).eq("agent_id", id);
-          if (owned.error) {
-            logDetail("role change", owned.error);
-            throw new RpcError("The role was not changed. Try again.", 500);
-          }
-          if ((owned.count ?? 0) > 0) throw new RpcError("This User has clients. Create a separate VA account instead.");
+          const has = await accountHolds(id, (error) => {
+            logDetail("role change", error);
+            return new RpcError("The role was not changed. Try again.", 500);
+          });
+          if (has.clients || has.requests) throw new RpcError(`This User has ${has.clients ? "clients" : "requests"}. Create a separate VA account instead.`);
         }
         patch.write_to = null;
         patch.role = args.role;
@@ -2857,13 +2872,13 @@ export const handlers: Record<string, Handler> = {
     const target = q(await db().from("profiles").select("id,name,role").eq("id", id).maybeSingle()) as { id: string; name: string; role: string } | null;
     if (!target) throw new RpcError("Account not found.", 404);
     if (target.role === "agent") {
-      const owned = await db().from("projects").select("id", { count: "exact", head: true }).eq("agent_id", id);
-      // Removing the profile removes its projects with it. A count that could not be read must never be taken for none.
-      if (owned.error || owned.count === null) {
-        logDetail("account not deleted", owned.error);
-        throw new RpcError("The account was not deleted. Try again.", 500);
-      }
-      if (owned.count > 0) throw new RpcError(`${target.name} has ${owned.count} ${owned.count === 1 ? "client" : "clients"}, so the account cannot be deleted. Reset the password instead.`);
+      // Removing the profile removes its projects with it.
+      const { clients, requests } = await accountHolds(id, (error) => {
+        logDetail("account not deleted", error);
+        return new RpcError("The account was not deleted. Try again.", 500);
+      });
+      const holds = clients ? `${clients} ${clients === 1 ? "client" : "clients"}` : requests ? `${requests} ${requests === 1 ? "request" : "requests"}` : null;
+      if (holds) throw new RpcError(`${target.name} has ${holds}, so the account cannot be deleted. Reset the password instead.`);
     }
     // People who verified events or handled tickets are referenced by that history and cannot be removed.
     const removed = await db().from("profiles").delete().eq("id", id).select("id");
@@ -2942,7 +2957,7 @@ export const handlers: Record<string, Handler> = {
 
   async updateProject(ctx, args): Promise<Project> {
     const p = me(ctx);
-    const project = await loadProject(p, args.project_id);
+    const project = await loadClient(p, args.project_id);
     const patch: Record<string, unknown> = {};
     if (typeof args.client_name === "string") patch.client_name = str(args.client_name, "Client name", 80);
     if ("area" in args) patch.area = optStr(args.area, 120);
@@ -3081,7 +3096,7 @@ export const handlers: Record<string, Handler> = {
 
   async createEvent(ctx, args): Promise<EventRow> {
     const p = me(ctx);
-    const project = await loadProject(p, args.project_id);
+    const project = await loadClient(p, args.project_id);
     const agent = q(await db().from("profiles").select("timezone").eq("id", project.agent_id).single()) as { timezone: string };
     const source = (["recording", "transcript_upload", "text_upload", "crm", "voice_memo", "note"].includes(args.source) ? args.source : "transcript_upload") as EventSource;
     const prefix = `${project.agent_id}/${project.id}/`;
@@ -3269,7 +3284,7 @@ export const handlers: Record<string, Handler> = {
     if (ask && (event.status === "escalated" || (event.status === "submitted" && (event as any).created_by !== p.id))) throw new RpcError(ask, 403);
     if (["processing", "extracting"].includes(event.status)) throw new RpcError("This conversation is still being read. Try again in a few minutes.", 409);
     const from = q(await db().from("projects").select("*").eq("id", event.project_id).single()) as Project;
-    const chosen = args.project_id ? await loadProject(p, args.project_id) : null;
+    const chosen = args.project_id ? await loadClient(p, args.project_id) : null;
     const name = chosen ? "" : str(args.client_name, "Client name", 80);
     if (chosen && (chosen.id === from.id || chosen.agent_id !== event.agent_id || chosen.archived_at)) throw new RpcError("Choose another client.");
     const notes = q(await db().from("facts").select("id,tag,supersedes_id").eq("event_id", event.id)) as OldNote[];
@@ -3356,7 +3371,7 @@ export const handlers: Record<string, Handler> = {
       events,
       processing,
       sources: { email: { count_week: emails.length, last_at: emails.at(-1)?.created_at ?? null } },
-      projects,
+      projects: clientsOnly(projects),
       ...beforeRelease.queue(user),
     };
   },
@@ -4269,10 +4284,10 @@ export const handlers: Record<string, Handler> = {
     return { ok: true };
   },
 
-  /** needed_by (a day, or null) is when the User needs it. Every list sends it as `promised`, with is_request true. */
+  /** project_id is "none" for a request about no client. needed_by (a day, or null) is when the User needs it. Every list sends it as `promised`, with is_request true. */
   async createTask(ctx, args): Promise<Task> {
     const p = me(ctx);
-    const project = await loadProject(p, args.project_id);
+    const project = args.project_id === NONE ? await noClientCard(p, args.agent_id) : await loadProject(p, args.project_id);
     const staffUser = isStaff(p);
     const via = staffUser ? str(args.requested_via, "How the User asked for this", 20) : "in_app";
     if (!["in_app", "text", "email", "call"].includes(via)) throw new RpcError("Choose how the User asked for this.");
@@ -4666,7 +4681,7 @@ export const handlers: Record<string, Handler> = {
 
   async createWatch(ctx, args): Promise<Watch> {
     const p = staff(ctx);
-    const project = await loadProject(p, args.project_id);
+    const project = await loadClient(p, args.project_id);
     const twinWatch = await recentTwin<Watch>("watches", { project_id: project.id, condition: str(args.condition, "What to watch for", 300), created_by: p.id, status: "active" });
     if (twinWatch) return twinWatch;
     const res = await db()
@@ -4738,7 +4753,7 @@ export const handlers: Record<string, Handler> = {
 
   async createShareLink(ctx, args) {
     const p = staff(ctx);
-    const project = await loadProject(p, args.project_id);
+    const project = await loadClient(p, args.project_id);
     wrote(await db().from("share_links").update({ revoked_at: new Date().toISOString() }).eq("project_id", project.id).is("revoked_at", null).select("id"));
     const token = randomBytes(24).toString("hex");
     const row = wrote(

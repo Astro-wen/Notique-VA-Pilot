@@ -207,7 +207,7 @@ const SUGGESTION = ["suggested", null, "object"];
 beforeEach(() => {
   tables.clear();
   tables.set("profiles", [{ id: USER_ID, name: "Jarvis Cole", email: "jarvis.cole@notique-test.example", role: "agent", timezone: TZ }]);
-  tables.set("projects", [{ id: CARD_ID, agent_id: USER_ID, client_name: "Dana Whitfield", deal_type: "buyer", area: null, budget: null, archived_at: null }]);
+  tables.set("projects", [{ id: CARD_ID, agent_id: USER_ID, client_name: "Dana Whitfield", deal_type: "buyer", area: null, budget: null, archived_at: null, is_own: false }]);
   for (const table of ["assignments", "events", "transcript_lines", "facts", "tasks", "task_messages", "audit_log"]) tables.set(table, []);
   answer = [];
   prompts = [];

@@ -6,6 +6,7 @@ import { ChevronRight, Plus } from "lucide-react";
 import { rpc } from "@/lib/client/api";
 import { agoWords, dueOrder, expected } from "@/lib/client/format";
 import { firstName, sentTo } from "@/lib/client/who";
+import { OWN_CARD, clientsOnly } from "@/lib/ownCard";
 import type { Project, ProjectListItem } from "@/lib/types";
 import { AddEventDialog } from "@/components/AddEventDialog";
 import { RowTitle } from "@/components/Amounts";
@@ -115,9 +116,11 @@ function AgentApp() {
 
   const tz = me?.profile.timezone;
   const va = firstName(me?.assistant);
+  const clients = clientsOnly(data ?? []);
+  const own = data?.find((p) => p.is_own);
   const waiting = waitingClients(data ?? []);
   const place = (id: string) => (sent.includes(id) ? sent.indexOf(id) : sent.length);
-  const requests = (data ?? []).flatMap((p) => (p.with_assistant ?? []).map((t) => ({ ...t, project_id: p.id, client: p.client_name }))).sort((a, b) => place(a.id) - place(b.id) || dueOrder(a, tz).localeCompare(dueOrder(b, tz)));
+  const requests = (data ?? []).flatMap((p) => (p.with_assistant ?? []).map((t) => ({ ...t, project_id: p.id, client: p.is_own ? "" : p.client_name }))).sort((a, b) => place(a.id) - place(b.id) || dueOrder(a, tz).localeCompare(dueOrder(b, tz)));
   // What she has not opened yet stands above, and joins the others once she did.
   const news = new Set(waiting.flatMap((p) => (p.waiting ?? []).map((r) => r.id)));
   // One that may be off is a question to her, so it is asked above and joins the others once she keeps it.
@@ -156,9 +159,16 @@ function AgentApp() {
                 <ZoneCard />
                 {/* The one thing the user comes to do is at the top. Below it the heading is followed by what waits. */}
                 {data.length === 0 ? <h1 className="mb-3 text-xl font-semibold">{va ? `Tell ${va} about a client` : "Start with your first client"}</h1> : null}
-                <Button data-tour="add-conversation" variant="primary" size="lg" className="w-full sm:w-auto" icon={<Plus className="h-4 w-4" />} onClick={() => setAdd(true)}>
-                  Add conversation
-                </Button>
+                <div className="flex flex-wrap gap-2">
+                  <Button data-tour="add-conversation" variant="primary" size="lg" className="grow sm:grow-0" icon={<Plus className="h-4 w-4" />} onClick={() => setAdd(true)}>
+                    Add conversation
+                  </Button>
+                  {data.length === 0 ? (
+                    <Button size="lg" onClick={() => setTask(true)}>
+                      New request
+                    </Button>
+                  ) : null}
+                </div>
                 {data.length ? <h1 className="mt-5 text-xl font-semibold">{waiting.length || doubts.open.length ? "Waiting on you" : "Nothing is waiting on you"}</h1> : null}
               </>
             ) : null}
@@ -201,11 +211,13 @@ function AgentApp() {
                                 <span className="block text-sm font-medium pointer-coarse:text-[15px]"><RowTitle title={t.title} parts={t.title_parts} /></span>
                                 {/* On the phone the day has a line of its own. */}
                                 <span className="mt-0.5 block text-[13px] tabular-nums text-ink-2 pointer-coarse:text-sm">
-                                  <span className="block sm:inline">
-                                    {t.client}
-                                    <span className="hidden sm:inline">, </span>
-                                  </span>
-                                  <span className={cx("block first-letter:uppercase sm:inline", when?.late && "text-warn")}>{when ? when.text[0].toLowerCase() + when.text.slice(1) : t.status === "in_progress" ? "in progress" : "not started yet"}</span>
+                                  {t.client ? (
+                                    <span className="block sm:inline">
+                                      {t.client}
+                                      <span className="hidden sm:inline">, </span>
+                                    </span>
+                                  ) : null}
+                                  <span className={cx("block first-letter:uppercase", t.client && "sm:inline", when?.late && "text-warn")}>{when ? when.text[0].toLowerCase() + when.text.slice(1) : t.status === "in_progress" ? "in progress" : "not started yet"}</span>
                                 </span>
                               </span>
                               <ChevronRight className="h-4 w-4 shrink-0 text-ink-3" aria-hidden />
@@ -223,6 +235,12 @@ function AgentApp() {
                       ) : null}
                     </Card>
                   ) : null}
+                  {/* What is finished there has no other way in. */}
+                  {own ? (
+                    <Button variant="link" size="sm" className="mt-1" onClick={() => router.push(`/agent?project=${own.id}`)}>
+                      {OWN_CARD}
+                    </Button>
+                  ) : null}
                 </section>
 
                 <section className="mt-7">
@@ -235,9 +253,9 @@ function AgentApp() {
                   >
                     All clients
                   </SectionTitle>
-                  <Card className="mt-2 overflow-hidden" data-tour="project-list">
+                  {clients.length ? <Card className="mt-2 overflow-hidden" data-tour="project-list">
                     <ul className="divide-y divide-line">
-                      {data.map((p) => (
+                      {clients.map((p) => (
                         <li key={p.id}>
                           <button className={row} onClick={() => router.push(`/agent?project=${p.id}`)}>
                             <span className="min-w-0 flex-1">
@@ -251,7 +269,7 @@ function AgentApp() {
                         </li>
                       ))}
                     </ul>
-                  </Card>
+                  </Card> : <p className="mt-1 text-[13px] text-ink-2 pointer-coarse:text-sm">No clients yet.</p>}
                 </section>
               </>
             ) : null}
@@ -282,7 +300,7 @@ function AgentApp() {
         heading="Add conversation"
         open={add}
         onClose={() => setAdd(false)}
-        projects={data ?? []}
+        projects={clients}
         onProjectCreated={() => reload(true)}
         onFilesAdded={(pid) => {
           reload(true);

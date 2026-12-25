@@ -1,4 +1,5 @@
 import type { DayWord, EarlyWork, NewMessage, Profile, TicketMark, WorkGroup, WorkGroupKey, WorkItem, WorkTone, Worklist, VerifyBy } from "@/lib/types";
+import { clientOf } from "@/lib/ownCard";
 import type { KitHandler, ServerKit } from "./kit";
 import { checkinItems, checkinRows } from "./checkin";
 import { clockTime, localParts, zonedInstant } from "./mail/dates";
@@ -115,6 +116,8 @@ export interface ClientIn {
   client_name: string;
   created_at: string;
   archived_at: string | null;
+  /** The card for what is about no client. It is no client, so it is never quiet. */
+  is_own?: boolean;
 }
 
 export interface SenderIn {
@@ -547,7 +550,7 @@ export function buildWorklist(input: WorklistInput, now: Date): Worklist {
   const whose = (userId: string, projectId: string | null) => ({
     user_id: userId,
     user_name: users.get(userId)?.name ?? "",
-    client: (projectId && clients.get(projectId)?.client_name) || null,
+    client: (projectId && clientOf(clients.get(projectId))) || null,
   });
   const add = (placed: Placed, item: Omit<WorkItem, "reason" | "tone" | "when">, tie: Tie = {}) => rows[placed.group].push({ rank: placed.rank, day: placed.day ?? 0, at: placed.at, tie, item: { ...item, reason: placed.reason, tone: placed.tone, when: placed.when } });
 
@@ -597,7 +600,7 @@ export function buildWorklist(input: WorklistInput, now: Date): Worklist {
     const busy = clientsInHand(input, now, tzOf);
     for (const c of input.clients) {
       const user = users.get(c.agent_id);
-      if (!user || c.archived_at || busy.has(c.id)) continue;
+      if (!user || c.archived_at || c.is_own || busy.has(c.id)) continue;
       const made = new Date(c.created_at).getTime();
       const last = new Date(Math.max(Number.isNaN(made) ? 0 : made, input.lastActivity.get(c.id) ?? 0));
       const days = quietDays(last, now, user.timezone);
@@ -756,7 +759,7 @@ export function worklistHandlers(kit: ServerKit, changesOn: (tasks: ChangeTask[]
       const monthFilter = monthsBetween(firstDay, lastDay).map((m) => `statement.ilike.*${m}*`).join(",");
 
       const [clientRes, ticketRes, ticketActivityRes, conversationRes, conversationActivityRes, messageRes, noteRes, watchRes, senderRes, asked, checkedRes, dated, writtenRes, news] = await Promise.all([
-        db().from("projects").select("id,agent_id,client_name,created_at,archived_at").in("agent_id", ids).order("created_at", { ascending: false }).limit(ROWS),
+        db().from("projects").select("id,agent_id,client_name,created_at,archived_at,is_own").in("agent_id", ids).order("created_at", { ascending: false }).limit(ROWS),
         db().from("tasks").select("id,number,project_id,agent_id,title,description,status,eta,created_at,assigned_at,delivered_at,origin_fact_id,note:facts(section,tag,verdict,follow_up_date)").in("agent_id", ids).in("status", OPEN_WORK).order("created_at", { ascending: true }).limit(ROWS),
         db().from("tasks").select("project_id,created_at,assigned_at,delivered_at").in("agent_id", ids).or(`created_at.gte.${since},assigned_at.gte.${since},delivered_at.gte.${since}`).order("created_at", { ascending: false }).limit(ROWS),
         db().from("events").select("id,project_id,agent_id,title,status,due_at,created_at").in("agent_id", ids).in("status", OPEN_CONVERSATION).order("due_at", { ascending: true }).limit(ROWS),

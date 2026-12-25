@@ -67,6 +67,7 @@ export async function addContact(
   input: { kind: unknown; value: unknown; person?: unknown },
   options: { allowExisting?: boolean } = {},
 ): Promise<ClientContact> {
+  if (project.is_own) throw new kit.RpcError("Choose a client.", 400);
   const kind: ContactKind | null = input.kind === "email" || input.kind === "phone" ? input.kind : null;
   if (!kind) throw new kit.RpcError("Choose email or phone.", 400);
 

@@ -8,6 +8,7 @@ const ended = (text: string) => (/[.?!]$/.test(text.trim()) ? text.trim() : `${t
 
 /** One thing the check-in asks, in a sentence that a short reply can answer. */
 function askLine(item: CheckinItem): string {
+  if (item.no_client) return item.ask ?? (item.kind === "waiting" ? `I need your answer: ${ended(item.title)}` : `Did this work for you? ${ended(item.title)}`);
   const client = item.project_name || "your client";
   if (item.kind === "suggested") {
     // "For Nora Blake, should I request two years of HOA minutes?" reads as one question. A title that names no work stays behind it.

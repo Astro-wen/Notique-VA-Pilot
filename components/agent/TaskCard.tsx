@@ -6,6 +6,7 @@ import { backLine } from "@/lib/client/back";
 import { OPENED_LINE, forHerToRead, originLine } from "@/lib/client/origin";
 import { firstName, sendTo, sentTo } from "@/lib/client/who";
 import type { Correction } from "@/lib/client/amounts";
+import { NONE, NO_CLIENT, clientsOnly } from "@/lib/ownCard";
 import { CLOSED, OPEN_WORK } from "@/lib/tickets";
 import type { FileRow, Task, TaskDetail } from "@/lib/types";
 import { AddFile, FileItem, TextPreview, fileTitle, isShortText } from "../FileList";
@@ -21,7 +22,7 @@ const FILING_NOTE = /^(Proof of request|Screenshot of the request)$/i;
 /** A heading inside the card: plain words, one size down from the title. */
 const label = "text-[13px] font-semibold text-ink-2 pointer-coarse:text-sm";
 
-export function TaskFormDialog({ open, onClose, projectId, task, onSaved, projects }: { open: boolean; onClose: () => void; projectId: string; task?: Task | null; onSaved: (task: Task) => void; projects?: { id: string; client_name: string }[] }) {
+export function TaskFormDialog({ open, onClose, projectId, task, onSaved, projects }: { open: boolean; onClose: () => void; projectId: string; task?: Task | null; onSaved: (task: Task) => void; projects?: { id: string; client_name: string; is_own?: boolean }[] }) {
   const toast = useToast();
   const { me } = useSession();
   const assistant = firstName(me?.assistant);
@@ -35,14 +36,15 @@ export function TaskFormDialog({ open, onClose, projectId, task, onSaved, projec
   const [byHand, setByHand] = useState(false);
   const [busy, setBusy] = useState(false);
   const [locked, setLocked] = useState<string | null>(null);
+  const clients = clientsOnly(projects ?? []);
   const [pid, setPid] = useState(projectId);
   // What is missing shows under its own field. What the server refused shows above the buttons.
   const [missing, setMissing] = useState<{ client?: string; title?: string }>({});
   const [failed, setFailed] = useState<string | null>(null);
   useEffect(() => {
     if (!open) return;
-    // With one client there is nothing to choose.
-    setPid(projectId || (projects?.length === 1 ? projects[0].id : ""));
+    // With one client there is nothing to choose, and with none it is about no client.
+    setPid(projectId || (clients.length === 1 ? clients[0].id : clients.length ? "" : NONE));
     setTitle(task?.title ?? "");
     setDescription(correctionForUser(task?.description ?? "", me?.profile.name));
     setNeeded(was);
@@ -136,11 +138,12 @@ export function TaskFormDialog({ open, onClose, projectId, task, onSaved, projec
               <option value="" disabled>
                 Choose a client
               </option>
-              {projects.map((p) => (
+              {clients.map((p) => (
                 <option key={p.id} value={p.id}>
                   {p.client_name}
                 </option>
               ))}
+              <option value={NONE}>{NO_CLIENT}</option>
             </Select>
           </Field>
         ) : null}
@@ -349,7 +352,8 @@ export function TaskCard({ taskId, row, corrected, vaName, tz, preview, onClose,
   // When the assistant is waiting for an answer, or the work is in, that comes first and the request itself moves down.
   const answerFirst = task?.status === "waiting";
   const requestBelow = answerFirst || delivered;
-  const client = clientFirst(data?.project.client_name ?? "");
+  // What is about no client has nobody to be sent to. She copies it.
+  const client = data?.project.is_own ? undefined : clientFirst(data?.project.client_name ?? "");
   const rounds = data && deliverables.length ? (delivered ? deliveryRounds(data, deliverables) : { latest: [], earlier: [...deliverables].reverse() }) : null;
 
   const due = task && ["suggested", "received", "in_progress", "waiting"].includes(task.status) ? expectedOpen(task, tz) : null;

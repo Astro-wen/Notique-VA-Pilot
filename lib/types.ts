@@ -32,6 +32,8 @@ export interface Project {
   budget: string | null;
   created_at: string;
   archived_at: string | null;
+  /** The User's card for requests about no client. No list shows it as a client, see lib/ownCard.ts. */
+  is_own?: boolean;
 }
 
 export type ContactKind = "email" | "phone";
@@ -510,7 +512,9 @@ export interface CheckinItem {
   kind: "suggested" | "waiting" | "confirm" | "unreviewed" | "question";
   id: string;
   project_id: string;
+  /** "No client" on a request about none. Then no_client is set, and no sentence names one. */
   project_name: string;
+  no_client?: boolean;
   title: string;
   /** Whole days this has been waiting on the user. */
   days: number;

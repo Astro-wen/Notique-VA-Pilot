@@ -2,6 +2,7 @@
 import { useEffect, useState } from "react";
 import { ArrowLeft, ChevronRight, Eye, FolderKanban, Link2, Pencil, Plus } from "lucide-react";
 import { rpc } from "@/lib/client/api";
+import { clientOf, clientsOnly } from "@/lib/ownCard";
 import { OPEN_WORK, byFinished } from "@/lib/tickets";
 import { MAYBE_DROPPED, FEEDBACK_LABEL, SOURCE_LABEL, agoWords, dateOnly, dateTime, inSentence, minutes, taskNo, projectLine } from "@/lib/client/format";
 import type { EventRow, Fact, Project, ProjectDetail, ProjectListItem, ShareLink, Task } from "@/lib/types";
@@ -113,6 +114,7 @@ function ProjectDialog({ open, onClose, agentId, project, onSaved }: { open: boo
 export function ProjectList({ nav }: { nav: VaNav }) {
   const { data, error, loading, reload } = useLoad(() => rpc<ProjectListItem[]>("listProjects", { agent_id: nav.agent.id }), [nav.agent.id]);
   const [create, setCreate] = useState(false);
+  const clients = clientsOnly(data ?? []);
   const first = nav.agent.name.split(" ")[0];
   return (
     <div className="mx-auto max-w-6xl">
@@ -128,13 +130,13 @@ export function ProjectList({ nav }: { nav: VaNav }) {
         <ErrorNote className="mt-4" message={error} onRetry={() => reload()} />
       ) : loading && !data ? (
         <Spinner />
-      ) : data && data.length === 0 ? (
+      ) : data && clients.length === 0 ? (
         <Card className="mt-4">
           <Empty icon={<FolderKanban className="h-5 w-5" />} title="No clients yet" />
         </Card>
       ) : (
         <div className="mt-4 grid grid-cols-1 gap-3 sm:grid-cols-2 xl:grid-cols-3">
-          {(data ?? []).map((p) => {
+          {clients.map((p) => {
             const talks = p.event_count + p.pending_events;
             return (
               <button key={p.id} onClick={() => nav.go("project", { id: p.id })} className="btn rounded-xl border border-line bg-white p-4 text-left hover:bg-[#fafafa]">
@@ -324,7 +326,9 @@ export function ProjectView({ nav, projectId, tab, taskId, note }: { nav: VaNav;
   const from = typeof window !== "undefined" ? new URLSearchParams(window.location.search).get("from") ?? undefined : undefined;
   const back = from === "today" ? ({ to: "today", label: "Back to Today" } as const) : from === "tasks" ? ({ to: "tasks", label: "Back to Tickets" } as const) : from === "checkin" ? ({ to: "checkin", label: "Back to Check-in" } as const) : ({ to: "projects", label: "All clients" } as const);
   const setTab = (key: string, extra?: Record<string, string | undefined>) => nav.go("project", { id: projectId, tab: key, from, ...extra });
-  const current = ["tickets", "profile", "documents", "watches", "completed"].includes(tab) ? tab : "tickets";
+  // The tickets that are about no client. There is no deal, no contact and no conversation to show for them.
+  const own = !!project.is_own;
+  const current = (own ? ["tickets", "documents", "completed"] : ["tickets", "profile", "documents", "watches", "completed"]).includes(tab) ? tab : "tickets";
   const openTasks = data.tasks.filter((t) => OPEN_WORK.includes(t.status)).sort(byDue(tz, first));
   const delivered = data.tasks.filter((t) => t.status === "delivered").sort(byFinished);
   const selected = taskId ? data.tasks.find((t) => t.id === taskId) ?? null : null;
@@ -371,21 +375,21 @@ export function ProjectView({ nav, projectId, tab, taskId, note }: { nav: VaNav;
         </IconButton>
         <div className="min-w-0 grow basis-60">
           <div className="flex items-center gap-2">
-            <h1 className="truncate text-xl font-semibold">{project.client_name}</h1>
-            <IconButton label="Edit client" onClick={() => setDialog("edit")}>
+            <h1 className="truncate text-xl font-semibold">{clientOf(project)}</h1>
+            {own ? null : <IconButton label="Edit client" onClick={() => setDialog("edit")}>
               <Pencil className="h-3.5 w-3.5" />
-            </IconButton>
+            </IconButton>}
           </div>
-          <p className="text-[13px] text-ink-3">{projectLine(data.facts.some((f) => f.section === "budget") ? { ...project, budget: null } : project)}</p>
-          <ContactsLine contacts={data.contacts} client={project.client_name} canEdit onEdit={() => setDialog("contacts")} />
+          {own ? null : <p className="text-[13px] text-ink-3">{projectLine(data.facts.some((f) => f.section === "budget") ? { ...project, budget: null } : project)}</p>}
+          {own ? null : <ContactsLine contacts={data.contacts} client={project.client_name} canEdit onEdit={() => setDialog("contacts")} />}
         </div>
         <div className="flex flex-wrap gap-2">
           <Button size="sm" icon={<Eye className="h-3.5 w-3.5" />} onClick={() => nav.go("preview", { id: projectId, tab: current, task: taskId ?? undefined, from })}>
             See what {first} sees
           </Button>
-          <Button size="sm" icon={<Plus className="h-3.5 w-3.5" />} onClick={() => setDialog("add")}>
+          {own ? null : <Button size="sm" icon={<Plus className="h-3.5 w-3.5" />} onClick={() => setDialog("add")}>
             Add conversation
-          </Button>
+          </Button>}
         </div>
       </div>
 
@@ -399,7 +403,7 @@ export function ProjectView({ nav, projectId, tab, taskId, note }: { nav: VaNav;
           { key: "documents", label: "Files" },
           { key: "watches", label: "Watches", count: (data.watches ?? []).filter((w) => w.status === "active").length },
           { key: "completed", label: "Delivered" },
-        ]}
+        ].filter((t) => !own || (t.key !== "profile" && t.key !== "watches"))}
       />
 
       {current === "watches" ? <Watches projectId={projectId} watches={data.watches} tz={tz} userFirst={first} onChanged={() => reload(true)} onOpenTicket={(id) => setTab("tickets", { task: id })} /> : null}

@@ -17,7 +17,7 @@ export function person(name: string, email: string, role: Profile["role"], timez
 }
 
 export function card(owner: Profile, clientName: string, archivedAt: string | null = null): Project {
-  return { id: randomUUID(), agent_id: owner.id, client_name: clientName, deal_type: "buyer", area: null, budget: null, created_at: "2026-12-01T00:00:00.000Z", archived_at: archivedAt };
+  return { id: randomUUID(), agent_id: owner.id, client_name: clientName, deal_type: "buyer", area: null, budget: null, created_at: "2026-12-01T00:00:00.000Z", archived_at: archivedAt, is_own: false };
 }
 
 export async function refused(work: Promise<unknown>, status: number, message: string): Promise<void> {

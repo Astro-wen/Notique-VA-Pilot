@@ -354,6 +354,9 @@ export function AgentProject({ projectId, preview, onBack, openRequest, show, on
 
   const tz = data.agent.timezone;
   const vaName = firstName(data.va?.name);
+  // What she asked for that is about no client: only requests and their files.
+  const own = !!data.project.is_own;
+  const at = own && tab !== "files" ? "tasks" : tab;
   const suggested = data.tasks.filter((t) => t.status === "suggested");
   const waiting = data.tasks.filter((t) => t.status === "waiting");
   const toReview = data.tasks.filter((t) => t.status === "delivered" && !t.agent_feedback);
@@ -467,17 +470,17 @@ export function AgentProject({ projectId, preview, onBack, openRequest, show, on
       <div className="mt-1 flex flex-wrap items-start justify-between gap-x-3 gap-y-2.5">
         <div className="min-w-0 grow basis-64">
           <h1 className="text-xl font-semibold">{data.project.client_name}</h1>
-          <div className="flex flex-wrap items-center gap-x-4">
+          {own ? null : <div className="flex flex-wrap items-center gap-x-4">
             {preview ? line ? <p className="text-[13px] text-ink-3 pointer-coarse:text-sm">{line}</p> : null : <KindLine key={projectId} project={data.project} line={line} onSaved={() => reload(true)} />}
             <ContactsLine contacts={data.contacts} client={data.project.client_name} canEdit={!preview} onEdit={() => setContactsOpen(true)} user={!preview} />
-          </div>
+          </div>}
         </div>
         {!preview ? (
           // Quiet on purpose. The one dark button on this page belongs to what waits on the user.
           <div className="flex flex-wrap gap-2">
-            <Button data-tour="add-conversation" size="sm" className="pointer-coarse:!h-11" icon={<Plus className="h-3.5 w-3.5" />} onClick={() => setAdd(true)}>
+            {own ? null : <Button data-tour="add-conversation" size="sm" className="pointer-coarse:!h-11" icon={<Plus className="h-3.5 w-3.5" />} onClick={() => setAdd(true)}>
               Add conversation
-            </Button>
+            </Button>}
             <Button size="sm" className="pointer-coarse:!h-11" onClick={() => setNewTask(true)}>
               New request
             </Button>
@@ -487,7 +490,7 @@ export function AgentProject({ projectId, preview, onBack, openRequest, show, on
 
       <Tabs
         className="mt-3"
-        value={tab}
+        value={at}
         onChange={(to) => {
           fixes.tidy();
           answers.tidy();
@@ -495,14 +498,13 @@ export function AgentProject({ projectId, preview, onBack, openRequest, show, on
           setTab(to);
         }}
         tabs={[
-          { key: "status", label: "Deal status" },
-          { key: "timeline", label: "Conversations" },
+          ...(own ? [] : [{ key: "status", label: "Deal status" }, { key: "timeline", label: "Conversations" }] as const),
           { key: "tasks", label: "Requests" },
           { key: "files", label: "Files" },
         ]}
       />
 
-      {!preview && tab === "status" ? (
+      {!preview && at === "status" ? (
         <Fold open={attention.length > 0 || doubts.live} onGone={doubts.sweep}>
         <Card data-tour="waiting" className="mt-4 px-4 pb-1 pt-3">
           <h2 className="text-[15px] font-semibold">Waiting on you</h2>
@@ -653,7 +655,7 @@ export function AgentProject({ projectId, preview, onBack, openRequest, show, on
         </div>
       ) : null}
 
-      {tab === "tasks" ? (
+      {at === "tasks" ? (
         <Requests
           tasks={data.tasks}
           vaName={vaName}
@@ -671,7 +673,7 @@ export function AgentProject({ projectId, preview, onBack, openRequest, show, on
           {(
             [
               ...deliverers.map((name) => ({ title: `Delivered by ${name}`, rows: done.filter((f) => deliverer(f) === name) })),
-              { title: "Client files", rows: data.files.filter((f) => f.kind === "project"), upload: true },
+              own ? { title: "Files you added", rows: data.files.filter((f) => f.kind === "attachment" && f.uploaded_role === "agent") } : { title: "Client files", rows: data.files.filter((f) => f.kind === "project"), upload: true },
             ] as { title: string; rows: FileRow[]; upload?: boolean }[]
           ).map((group) =>
             group.rows.length === 0 && !group.upload ? null : (
@@ -696,6 +698,7 @@ export function AgentProject({ projectId, preview, onBack, openRequest, show, on
               </section>
             ),
           )}
+          {own && !data.files.some((f) => f.kind === "deliverable" || (f.kind === "attachment" && f.uploaded_role === "agent")) ? <p className="rounded-xl border border-dashed border-line-strong bg-white px-4 py-5 text-center text-[13px] text-ink-3 pointer-coarse:text-sm">No files yet</p> : null}
         </div>
       ) : null}
 

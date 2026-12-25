@@ -2,6 +2,7 @@
 import { useState } from "react";
 import { ClipboardList, Plus } from "lucide-react";
 import { rpc } from "@/lib/client/api";
+import { clientsOnly } from "@/lib/ownCard";
 import { OPEN_WORK, byFinished, cutFinished } from "@/lib/tickets";
 import type { ProjectListItem, Task } from "@/lib/types";
 import { Button, Card, Empty, ErrorNote, PageHeader, SectionTitle, Spinner, Tabs, cx, useLoad } from "../ui";
@@ -49,7 +50,7 @@ export function TasksView({ nav }: { nav: VaNav }) {
         projectId=""
         agentId={nav.agent.id}
         tz={tz}
-        projects={(projects.data ?? []).filter((p) => !p.archived_at)}
+        projects={clientsOnly(projects.data ?? []).filter((p) => !p.archived_at)}
         userName={nav.agent.name}
         onCreated={(t) => {
           reload(true);

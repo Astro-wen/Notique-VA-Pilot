@@ -3,6 +3,7 @@ import { useEffect, useId, useRef, useState } from "react";
 import { ChevronDown, FileText, ImagePlus, Link2, Pause, Pencil, Play, Send, Trash2 } from "lucide-react";
 import { rpc, uploadFile } from "@/lib/client/api";
 import { CHANNEL_LABEL, FEEDBACK_LABEL, clock, dateOnly, dateTime, fromLocalInput, inSentence, minutes, remaining, taskNo, taskState, toLocalInput, tzAbbr } from "@/lib/client/format";
+import { NONE, NO_CLIENT } from "@/lib/ownCard";
 import { CLOSED, OPEN_WORK } from "@/lib/tickets";
 import { TASK_CATEGORIES, type FileRow, type Task, type TaskDetail, type TaskMessage } from "@/lib/types";
 import { AddFile, FileItem, fileTitle } from "../FileList";
@@ -117,13 +118,13 @@ export function NewTicketDialog({ open, onClose, projectId, agentId, tz, onCreat
     setBusy(true);
     setFailed(null);
     try {
-      const task = await rpc<Task>("createTask", { project_id: pid, title, description, category, requested_via: via, needed_by: day || null });
+      const task = await rpc<Task>("createTask", { project_id: pid, agent_id: agentId, title, description, category, requested_via: via, needed_by: day || null });
       keepRequest(scope, null);
       let lost = 0;
       for (const file of proof) {
         try {
-          const up = await uploadFile(pid, file);
-          await rpc("addFile", { project_id: pid, task_id: task.id, kind: "attachment", name: up.name, path: up.path, size: up.size, mime: up.mime, note: "Screenshot of the request" });
+          const up = await uploadFile(task.project_id, file);
+          await rpc("addFile", { project_id: task.project_id, task_id: task.id, kind: "attachment", name: up.name, path: up.path, size: up.size, mime: up.mime, note: "Screenshot of the request" });
         } catch {
           lost += 1;
         }
@@ -172,6 +173,7 @@ export function NewTicketDialog({ open, onClose, projectId, agentId, tz, onCreat
                   {p.client_name}
                 </option>
               ))}
+              <option value={NONE}>{NO_CLIENT}</option>
             </Select>
           </Field>
         ) : null}
@@ -545,7 +547,7 @@ export function Ticket({ nav, taskId, onChanged }: { nav: VaNav; taskId: string;
             </span>
           ) : null}
           {/* In a tab of its own, so what is being written here stays. */}
-          {!closed ? (
+          {!closed && !data.project.is_own ? (
             <a className="btn inline-flex min-h-7 items-center rounded-md px-1 text-[13px] text-accent hover:underline pointer-coarse:min-h-11" href={`/va?${new URLSearchParams({ view: "project", agent: nav.agent.id, id: task.project_id, tab: "profile" })}`} target="_blank" rel="noopener">
               Notes about {client}
             </a>

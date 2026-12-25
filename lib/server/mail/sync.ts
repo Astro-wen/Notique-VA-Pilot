@@ -711,7 +711,7 @@ async function runPass(kit: ServerKit, check: Check): Promise<{ stopped: boolean
 
   await tidyClaims(agentId, passStart);
 
-  const [open, contacts] = await Promise.all([db().from("projects").select("id,client_name").eq("agent_id", agentId).is("archived_at", null), emailContacts(agentId)]);
+  const [open, contacts] = await Promise.all([db().from("projects").select("id,client_name").eq("agent_id", agentId).eq("is_own", false).is("archived_at", null), emailContacts(agentId)]);
   if (open.error) throw new StepError("read the cards", open.error);
   const cards = (open.data ?? []) as CardRow[];
   const { index, book } = cardBook(cards, contacts, mailbox, user);
@@ -885,7 +885,7 @@ export async function mailStatus(agentId: string): Promise<MailStatus> {
     const [box, waiting, cards, contacts] = await Promise.all([
       db().from("mailboxes").select("status,sync_started_at,last_sync_at,last_result,last_error").eq("agent_id", agentId).maybeSingle(),
       db().from("mail_senders").select("email,name,message_count,last_sent_at,suggested_project_id").eq("agent_id", agentId).eq("state", "suggested").limit(1000),
-      db().from("projects").select("id").eq("agent_id", agentId).is("archived_at", null),
+      db().from("projects").select("id").eq("agent_id", agentId).eq("is_own", false).is("archived_at", null),
       db().from("client_contacts").select("project_id,value").eq("agent_id", agentId).eq("kind", "email"),
     ]);
     if (box.error || waiting.error || cards.error || contacts.error) return unavailable;
@@ -948,7 +948,7 @@ export async function pendingSenderCount(agentId: string): Promise<number> {
     const rows = (waiting.data ?? []) as { email: string | null }[];
     if (rows.length === 0) return 0;
     const [cards, contacts] = await Promise.all([
-      db().from("projects").select("id").eq("agent_id", agentId).is("archived_at", null),
+      db().from("projects").select("id").eq("agent_id", agentId).eq("is_own", false).is("archived_at", null),
       db().from("client_contacts").select("project_id,value").eq("agent_id", agentId).eq("kind", "email"),
     ]);
     // The list shows nobody when it cannot read these, so nobody is counted.

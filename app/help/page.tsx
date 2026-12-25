@@ -183,12 +183,12 @@ function ForVAs({ topics }: { topics: Topic[] }) {
   );
 }
 
-/** What Help does not answer goes to the assistant as a request, in the dialog of the home page. A request is about a client, so it waits for one. */
+/** What Help does not answer goes to the assistant as a request, in the dialog of the home page. */
 function Ask({ assistant }: { assistant: string }) {
   const toast = useToast();
   const { data: projects } = useLoad(() => rpc<ProjectListItem[]>("listProjects"), []);
   const [open, setOpen] = useState(false);
-  if (!projects?.length) return null;
+  if (!projects) return null;
   return (
     <>
       <p className="mt-2 flex flex-wrap items-center gap-x-1 px-1 text-sm text-ink-2">

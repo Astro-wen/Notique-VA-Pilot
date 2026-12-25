@@ -4,6 +4,7 @@
  */
 import type { CheckinItem } from "@/lib/types";
 import { OPEN_WORK } from "@/lib/tickets";
+import { clientOf } from "@/lib/ownCard";
 import { db } from "./supabase";
 import { localDay } from "./worklist";
 
@@ -40,7 +41,7 @@ export interface CheckinNote {
 export interface CheckinRows {
   tasks: CheckinTask[];
   notes: CheckinNote[];
-  projects: { id: string; client_name: string }[];
+  projects: { id: string; client_name: string; is_own?: boolean }[];
   /** What is being done already: the open tickets of the VA and the promises the User has made, by client. */
   underway?: { project_id: string; text: string }[];
 }
@@ -155,8 +156,9 @@ const ORDER_TO = /^(?:draft|write|prepare|pull|find|make|create|build|list|get|c
  * Asks whether finished work was of use. It names the file and never the title of the task, which is an order. A file
  * that was saved under that title is called by what it is, or by nothing.
  */
-export function askAboutWork(client: string, files: CheckinTask["files"], title = ""): string {
-  const who = shortName(client) || "your client";
+export function askAboutWork(client: string | null, files: CheckinTask["files"], title = ""): string {
+  // Null when it is about no client: then nobody is named.
+  const who = client === null ? "" : shortName(client) || "your client";
   const names = (files ?? [])
     .filter((f) => f.kind === "deliverable" && f.status === "delivered")
     .sort((a, b) => b.created_at.localeCompare(a.created_at))
@@ -168,8 +170,8 @@ export function askAboutWork(client: string, files: CheckinTask["files"], title 
       return name.toLowerCase() === title.trim().replace(/"/g, "'").toLowerCase() ? "" : name;
     });
   // A name that has the client in it is not told them twice.
-  const forWho = names[0]?.split(/[^\p{L}\p{N}]+/u).includes(who) ? "" : ` for ${who}`;
-  if (!names[0]) return `The work I sent you for ${who} is in Notique. Did it work for you?`;
+  const forWho = !who || names[0]?.split(/[^\p{L}\p{N}]+/u).includes(who) ? "" : ` for ${who}`;
+  if (!names[0]) return `The work I sent you${forWho} is in Notique. Did it work for you?`;
   if (names.length === 1) return `"${names[0]}"${forWho} is ready in Notique. Did it work for you?`;
   return `"${names[0]}" and ${names.length === 2 ? "one more file" : `${names.length - 1} more files`}${forWho} are ready in Notique. Did they work for you?`;
 }
@@ -219,15 +221,16 @@ export function markAsked(items: CheckinItem[], checkins: { at: string; asked: s
  */
 export function checkinItems(rows: CheckinRows, userId: string, now: Date, tz: string, user = ""): CheckinItem[] {
   const daysSince = (iso: string | null | undefined) => (iso ? Math.max(0, localDay(now, tz) - localDay(new Date(iso), tz)) : 0);
-  const client = new Map(rows.projects.map((p) => [p.id, p.client_name]));
+  const client = new Map(rows.projects.map((p) => [p.id, clientOf(p)]));
+  const own = new Set(rows.projects.filter((p) => p.is_own).map((p) => p.id));
   const items: CheckinItem[] = [];
   for (const t of rows.tasks) {
     if (t.agent_id !== userId) continue;
-    const base = { id: t.id, project_id: t.project_id, project_name: client.get(t.project_id) ?? "", title: t.title, task_id: t.id };
+    const base = { id: t.id, project_id: t.project_id, project_name: client.get(t.project_id) ?? "", title: t.title, task_id: t.id, ...(own.has(t.project_id) ? { no_client: true } : {}) };
     if (t.status === "waiting") items.push({ ...base, kind: "waiting", days: daysSince(t.assigned_at ?? t.created_at) });
     else if (t.status === "suggested") items.push({ ...base, kind: "suggested", days: daysSince(t.created_at) });
     // What came today she has not had the time to look at.
-    else if (t.status === "delivered" && !t.agent_feedback && daysSince(t.delivered_at) > 0 && daysSince(t.delivered_at) <= UNREVIEWED_DAYS) items.push({ ...base, kind: "unreviewed", ask: askAboutWork(base.project_name, t.files, t.title), days: daysSince(t.delivered_at) });
+    else if (t.status === "delivered" && !t.agent_feedback && daysSince(t.delivered_at) > 0 && daysSince(t.delivered_at) <= UNREVIEWED_DAYS) items.push({ ...base, kind: "unreviewed", ask: askAboutWork(own.has(t.project_id) ? null : base.project_name, t.files, t.title), days: daysSince(t.delivered_at) });
   }
   for (const n of rows.notes) {
     if (n.agent_id !== userId) continue;
@@ -260,7 +263,7 @@ export async function checkinRows(userIds: string[], fail: (error: unknown) => E
       .or("verdict.eq.insufficient,and(section.eq.questions,verdict.in.(approved,edited))")
       .order("created_at", { ascending: true })
       .limit(ROWS),
-    db().from("projects").select("id,client_name").in("agent_id", userIds).limit(ROWS),
+    db().from("projects").select("id,client_name,is_own").in("agent_id", userIds).limit(ROWS),
     db().from("tasks").select("project_id,title,description").in("agent_id", userIds).in("status", OPEN_WORK).order("created_at", { ascending: false }).limit(ROWS),
     db().from("facts").select("project_id,statement,events!inner(agent_id,status)").in("events.agent_id", userIds).eq("events.status", "submitted").is("resolved_at", null).eq("section", "next_steps").eq("tag", "User").in("verdict", ["approved", "edited"]).order("created_at", { ascending: false }).limit(ROWS),
   ]);
@@ -273,7 +276,7 @@ export async function checkinRows(userIds: string[], fail: (error: unknown) => E
       const heard = Array.isArray(events) ? events[0] : events;
       return heard ? [{ ...n, agent_id: heard.agent_id }] : [];
     }),
-    projects: (projects.data ?? []) as { id: string; client_name: string }[],
+    projects: (projects.data ?? []) as CheckinRows["projects"],
     underway: [
       ...((open.data ?? []) as { project_id: string; title: string; description: string | null }[]).map((t) => ({ project_id: t.project_id, text: `${t.title}. ${t.description ?? ""}` })),
       ...((promises.data ?? []) as { project_id: string; statement: string }[]).map((f) => ({ project_id: f.project_id, text: f.statement })),
