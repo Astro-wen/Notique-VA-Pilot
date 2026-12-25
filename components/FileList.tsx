@@ -22,14 +22,14 @@ export function fileTitle(file: FileRow): string {
 /** What `useHeld` keeps a waiting removal under. A ticket sends these ahead of a delivery with commitHeld("file:"). */
 const heldKey = (id: string) => `file:${id}`;
 
-/** The files that are still there: not the ones removed a moment ago, whose place shows a line with Undo. */
-export function useStanding(files: FileRow[]): FileRow[] {
-  const { hidden } = useHeld();
-  return files.filter((f) => !hidden.includes(heldKey(f.id)));
-}
+/** What a browser shows in a tab. Opening anything else saves it. */
+const seenInTab = (file: FileRow) => /^(?:image|text|audio|video)\/|pdf/i.test(file.mime ?? "") || /\.(?:pdf|png|jpe?g|gif|webp|txt|md)$/i.test(file.name);
 
-/** `plain` leaves the box out, for a row inside a card. `onUsed` runs once the file was opened or downloaded. */
-export function FileItem({ file, canDelete, onDeleted, tz, plain, onUsed }: { file: FileRow; canDelete?: boolean; onDeleted?: () => void; tz?: string | null; plain?: boolean; onUsed?: () => void }) {
+/**
+ * `plain` leaves the box out, for a row that is inside a card already. `listed` is a row of a list in a card. `unnamed`
+ * leaves out who added it. `onUsed` runs once the User has it: a file that was saved, or a link that was opened.
+ */
+export function FileItem({ file, canDelete, onDeleted, tz, plain, listed, unnamed, onUsed }: { file: FileRow; canDelete?: boolean; onDeleted?: () => void; tz?: string | null; plain?: boolean; listed?: boolean; unnamed?: boolean; onUsed?: () => void }) {
   const toast = useToast();
   const zone = useZone(tz);
   const name = fileTitle(file);
@@ -46,7 +46,7 @@ export function FileItem({ file, canDelete, onDeleted, tz, plain, onUsed }: { fi
     try {
       if (file.url) window.open(file.url, "_blank", "noopener");
       else await openFile(file.id, download);
-      onUsed?.();
+      if (download || file.url || !seenInTab(file)) onUsed?.();
     } catch (err) {
       toast((err as Error).message, { tone: "error" });
     }
@@ -65,16 +65,17 @@ export function FileItem({ file, canDelete, onDeleted, tz, plain, onUsed }: { fi
     });
   }
   const big = (file.size ?? 0) >= 1024 * 1024;
-  const box = plain ? "" : "rounded-lg border border-line bg-white px-3";
+  const box = plain ? "" : listed ? "px-4" : "rounded-lg border border-line bg-white px-3";
+  const by = unnamed ? undefined : file.uploaded_by_name?.split(" ")[0];
   return (
     <>
       <Fold open={!gone} enter={back}>
-        <div className={cx("flex items-center gap-3", box, !plain && "py-2")}>
+        <div className={cx("flex items-center gap-3", box, !plain && (listed ? "py-2.5" : "py-2"))}>
           <div className="flex h-8 w-8 shrink-0 items-center justify-center rounded-md bg-page text-ink-3">{file.url ? <Link2 className="h-4 w-4" /> : <FileText className="h-4 w-4" />}</div>
           <button type="button" className="btn group min-w-0 flex-1 text-left" onClick={() => open(false)}>
             <div className="line-clamp-2 text-sm font-medium text-ink [overflow-wrap:anywhere] group-hover:text-accent">{name}</div>
-            <div className="truncate text-xs tabular-nums text-ink-3">{[file.uploaded_by_name?.split(" ")[0], file.uploaded_by_name ? inSentence(dateTime(file.created_at, zone)) : dateTime(file.created_at, zone), big ? fileSize(file.size) : ""].filter(Boolean).join(", ")}</div>
-            {file.note ? <div className="line-clamp-2 text-xs text-ink-2">{file.note}</div> : null}
+            <div className="truncate text-xs tabular-nums text-ink-3 pointer-coarse:text-[13px]">{[by, by ? inSentence(dateTime(file.created_at, zone)) : dateTime(file.created_at, zone), big ? fileSize(file.size) : ""].filter(Boolean).join(", ")}</div>
+            {file.note ? <div className="line-clamp-2 text-xs text-ink-2 pointer-coarse:text-[13px]">{file.note}</div> : null}
           </button>
           {file.kind === "deliverable" && file.status === "draft" ? <Badge tone="warn">Not sent yet</Badge> : null}
           {file.url ? (
@@ -271,9 +272,10 @@ function textParts(text: string): { cols: boolean; text: string }[] {
 
 /**
  * Shows a delivered text in place. With `sendTo` the phone's own share sheet opens with the text in it, and
- * the person picks how it goes out. Copying is there for every browser. `onUsed` runs after either.
+ * the person picks how it goes out. Copying is there for every browser. `onUsed` runs after either. `instead` stands
+ * in its place when the text cannot be loaded.
  */
-export function TextPreview({ file, sendTo, onUsed }: { file: FileRow; sendTo?: string; onUsed?: () => void }) {
+export function TextPreview({ file, sendTo, onUsed, instead = null }: { file: FileRow; sendTo?: string; onUsed?: () => void; instead?: React.ReactNode }) {
   const toast = useToast();
   const [text, setText] = useState<string | null>(null);
   const [failed, setFailed] = useState(false);
@@ -354,7 +356,7 @@ export function TextPreview({ file, sendTo, onUsed }: { file: FileRow; sendTo?: 
     toast("The text is selected. Use Copy from your phone's menu.");
     onUsed?.();
   }
-  if (failed) return null;
+  if (failed) return instead;
   return (
     <div className="rounded-lg border border-line bg-white">
       <div ref={box} className={cx("select-text overflow-hidden whitespace-pre-wrap px-3 py-2.5 text-sm leading-relaxed text-ink [overflow-wrap:anywhere]", !all && "max-h-72")}>

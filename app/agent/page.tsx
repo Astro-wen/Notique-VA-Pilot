@@ -361,9 +361,8 @@ function AgentApp() {
         onClose={() => setAdd(false)}
         projects={data ?? []}
         onProjectCreated={() => reload(true)}
-        onFilesAdded={(pid, n) => {
+        onFilesAdded={(pid) => {
           reload(true);
-          toast(n === 1 ? "File added." : `${n} files added.`);
           router.push(`/agent?project=${pid}`);
         }}
         onCreated={(e) => {

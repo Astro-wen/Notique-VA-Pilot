@@ -748,6 +748,33 @@ test("a User with two VAs reads one name everywhere, and staff read the real one
   assert.deepEqual((await va("getTask", { task_id: open.id })).messages.map((m: Row) => m.sender_name), ["Patrick Hale", "Paolo Santos"]);
 });
 
+test("work she copied, saved or sent counts as used, and never takes the place of Edited it", async () => {
+  const work = ticket("delivered", { agent_feedback: null, delivered_at: "2026-12-24T17:00:00Z" });
+  tables.tasks = [work];
+  const waiting = async () => (await user("listProjects", {}))[0].to_review;
+  const take = () => user("setTaskFeedback", { task_id: work.id, feedback: "used_as_is" });
+  assert.equal(await waiting(), 1);
+  assert.equal((await take()).agent_feedback, "used_as_is");
+  assert.equal(await waiting(), 0);
+  // Once more is no error.
+  assert.equal((await take()).agent_feedback, "used_as_is");
+  // She had set it aside, and took it after all.
+  await user("setTaskFeedback", { task_id: work.id, feedback: "not_used" });
+  assert.equal((await take()).agent_feedback, "used_as_is");
+  // What the VA wrote down stays, whatever her screen still shows.
+  await va("setTaskFeedback", { task_id: work.id, feedback: "edited" });
+  assert.equal((await take()).agent_feedback, "edited");
+  // A VA can still correct it.
+  assert.equal((await va("setTaskFeedback", { task_id: work.id, feedback: "used_as_is" })).agent_feedback, "used_as_is");
+});
+
+test("a conversation the VA escalated stays with the User, without its notes and without the reason", async () => {
+  await va("escalateEvent", { event_id: EVENT, note: "Two people, one voice." });
+  const page = await user("getProject", { project_id: PROJECT });
+  assert.deepEqual(page.events.map((e: Row) => [e.title, e.status, e.summary, e.escalation_note]), [["Budget call", "escalated", null, null]]);
+  assert.deepEqual([page.facts, page.pendingEvents, page.processingEvents], [[], 0, 0]);
+});
+
 test("the notices name her assistant, or nobody when another VA did it", async () => {
   const second = person("va", "Paolo Santos");
   tables.profiles.push(second as unknown as Row);

@@ -1,18 +1,22 @@
 "use client";
-import { useEffect, useRef, useState } from "react";
+import { Fragment, useEffect, useRef, useState } from "react";
 import { rpc } from "@/lib/client/api";
-import { FEEDBACK_LABEL, MAYBE_DROPPED, changedSinceWords, correctionForTicket, correctionForUser, dateTime, dayName, expected, oneAssistant, requestParts, taskState } from "@/lib/client/format";
+import { MAYBE_DROPPED, changedSinceWords, correctionForTicket, correctionForUser, dateTime, dayName, expected, oneAssistant, requestParts, taskState } from "@/lib/client/format";
 import { backLine } from "@/lib/client/back";
+import { OPENED_LINE, forHerToRead, originLine } from "@/lib/client/origin";
 import type { Correction } from "@/lib/client/amounts";
 import type { FileRow, Task, TaskDetail } from "@/lib/types";
-import { AddFile, FileItem, TextPreview, isShortText } from "../FileList";
+import { AddFile, FileItem, TextPreview, fileTitle, isShortText } from "../FileList";
 import { Amounts } from "../Amounts";
 import { TaskThread, useGrow } from "../TaskThread";
 import { useSession } from "../Session";
 import { Badge, Button, ErrorNote, Field, Input, Modal, Select, Spinner, Textarea, composing, cx, useLoad, useToast } from "../ui";
 
+/** What the assistant's console writes on the picture of a text or an email that asked for something. How it was filed is not for the User. */
+const FILING_NOTE = /^(Proof of request|Screenshot of the request)$/i;
+
 /** A heading inside the card: plain words, one size down from the title. */
-const label = "text-[13px] font-semibold text-ink-2";
+const label = "text-[13px] font-semibold text-ink-2 pointer-coarse:text-sm";
 
 export function TaskFormDialog({ open, onClose, projectId, task, onSaved, projects }: { open: boolean; onClose: () => void; projectId: string; task?: Task | null; onSaved: (task: Task) => void; projects?: { id: string; client_name: string }[] }) {
   const toast = useToast();
@@ -50,6 +54,8 @@ export function TaskFormDialog({ open, onClose, projectId, task, onSaved, projec
   }, [open, task?.id]);
   const titleBox = useRef<HTMLDivElement>(null);
   useGrow(titleBox, title, 168, open);
+  // The text of a request that a conversation opened is written for the assistant. She changes its name and its day here.
+  const theirs = !!task && task.status !== "suggested" && !forHerToRead(task);
   // What the ticket keeps, whichever words its first line uses here.
   const details = () => correctionForTicket(description, task?.description ?? "");
   async function save() {
@@ -62,7 +68,7 @@ export function TaskFormDialog({ open, onClose, projectId, task, onSaved, projec
     setFailed(null);
     setBusy(true);
     try {
-      const saved = task ? await rpc<Task>("updateTask", { task_id: task.id, title, description: details(), ...(needed !== was ? { needed_by: needed || null } : {}) }) : await rpc<Task>("createTask", { project_id: pid, title, description, ...(needed ? { needed_by: needed } : {}) });
+      const saved = task ? await rpc<Task>("updateTask", { task_id: task.id, title, ...(theirs ? {} : { description: details() }), ...(needed !== was ? { needed_by: needed || null } : {}) }) : await rpc<Task>("createTask", { project_id: pid, title, description, ...(needed ? { needed_by: needed } : {}) });
       onSaved(saved);
       onClose();
     } catch (err) {
@@ -154,9 +160,11 @@ export function TaskFormDialog({ open, onClose, projectId, task, onSaved, projec
             />
           </Field>
         </div>
-        <Field label="Details (optional)">
-          <Textarea rows={4} maxLength={2000} value={description} onChange={(e) => setDescription(e.target.value)} placeholder="What it should cover, tone, anything to avoid" />
-        </Field>
+        {theirs ? null : (
+          <Field label="Details (optional)">
+            <Textarea rows={4} maxLength={2000} value={description} onChange={(e) => setDescription(e.target.value)} placeholder="What it should cover, tone, anything to avoid" />
+          </Field>
+        )}
         {dated ? (
           <div>
             <div className="flex items-end gap-3">
@@ -236,30 +244,16 @@ export function clientFirst(name: string): string {
   return name.trim().split(/\s+/).find((w) => !/^(mr|mrs|ms|dr|prof)\.?$/i.test(w)) ?? "your client";
 }
 
-/* That finished work was sent, copied or opened is kept on the device, so "Did you use it?" is still there
-   when the User comes back a day later. A new delivery starts over. */
-const takenKey = (task: Task) => `notique.taken.${task.id}.${task.delivered_at ?? ""}`;
-function wasTaken(task: Task): boolean {
-  try {
-    return window.localStorage.getItem(takenKey(task)) === "1";
-  } catch {
-    return false;
-  }
-}
-
 /**
  * One request, opened. `row` is the tapped row of the list: its title and state show while the rest loads.
  * `onSettled` is told when a suggestion was sent or dismissed here. The card is closed by then, and the list
  * puts the line (and Undo) where the row was, then loads itself again.
  */
-export function TaskCard({ taskId, row, corrected, vaName, tz, preview, startEditing, onClose, onChanged, onSettled }: { taskId: string | null; row?: Task | null; /** The note it came from, when the User corrected it. */ corrected?: Correction[]; vaName: string; tz: string; preview?: boolean; startEditing?: boolean; onClose: () => void; onChanged: () => void; onSettled?: (id: string, text: string, undo?: () => Promise<unknown>) => void }) {
+export function TaskCard({ taskId, row, corrected, vaName, tz, preview, onClose, onChanged, onSettled }: { taskId: string | null; row?: Task | null; /** The note it came from, when the User corrected it. */ corrected?: Correction[]; vaName: string; tz: string; preview?: boolean; onClose: () => void; onChanged: () => void; onSettled?: (id: string, text: string, undo?: () => Promise<unknown>) => void }) {
   const toast = useToast();
   const { me } = useSession();
   const { data: loaded, error, loading, reload } = useLoad(() => (taskId ? rpc<TaskDetail>("getTask", { task_id: taskId }) : Promise.resolve(null)), [taskId], { refreshMs: taskId ? 15000 : undefined });
   const [edit, setEdit] = useState(false);
-  useEffect(() => {
-    if (taskId && startEditing) setEdit(true);
-  }, [taskId, startEditing]);
   const [confirmCancel, setConfirmCancel] = useState(false);
   const [revision, setRevision] = useState<string | null>(null);
   const [showEarlier, setShowEarlier] = useState(false);
@@ -273,15 +267,16 @@ export function TaskCard({ taskId, row, corrected, vaName, tz, preview, startEdi
   // For a moment after the switch to another request, the last one is still loaded.
   const data = loaded && loaded.task.id === taskId ? loaded : null;
   const task = data?.task ?? (row && row.id === taskId ? row : undefined);
-  const [taken, setTaken] = useState<string | null>(null);
-  const used = !!task && (!!task.agent_feedback || taken === takenKey(task) || (!!data && wasTaken(task)));
-  function markTaken() {
-    if (!task) return;
-    setTaken(takenKey(task));
+  /** She copied, saved or sent the finished work, so it counts as used and no longer waits on her. */
+  async function markUsed() {
+    if (!task || preview || task.agent_feedback === "used_as_is" || task.agent_feedback === "edited") return;
     try {
-      window.localStorage.setItem(takenKey(task), "1");
+      // The next thing she does may be to leave for her messages.
+      await rpc("setTaskFeedback", { task_id: task.id, feedback: "used_as_is" }, { keepalive: true });
+      await reload(true);
+      onChanged();
     } catch {
-      /* Storage can be switched off. The question still shows for as long as the card is open. */
+      /* She has the work. It stays on her list until the next time she takes it. */
     }
   }
 
@@ -356,15 +351,22 @@ export function TaskCard({ taskId, row, corrected, vaName, tz, preview, startEdi
           ? task.maybe_dropped
             ? ""
             : "Not started yet"
-          : suggested && task.origin_event_title
-            ? `From "${task.origin_event_title}"`
+          : suggested
+            ? originLine(task) ?? "Suggested follow-up"
             : "";
 
-  const request = task?.description.trim() ? (
-    <p className="whitespace-pre-wrap break-words text-sm text-ink-2 [overflow-wrap:anywhere]">
-      <Amounts text={preview ? task.description : correctionForUser(oneAssistant(task.description, me?.profile.name, me?.assistant), me?.profile.name)} changes={task.changed_since} corrected={[...(corrected ?? []).map((c) => ({ ...c, day: task.promised })), ...(task.corrected ? [task.corrected] : [])]} hand={task} />
-    </p>
-  ) : null;
+  const amounts = (text: string) =>
+    task ? <Amounts text={text} changes={task.changed_since} corrected={[...(corrected ?? []).map((c) => ({ ...c, day: task.promised })), ...(task.corrected ? [task.corrected] : [])]} hand={task} /> : null;
+  // What was written for the assistant stays with the assistant. Of that text she reads the line that says what changed.
+  const words = !task ? "" : suggested || forHerToRead(task) ? task.description.trim() : (requestParts(task.description).change ?? "");
+  const origin = task && !suggested ? originLine(task) : null;
+  const request =
+    words || origin ? (
+      <div className="space-y-1 text-sm text-ink-2 [overflow-wrap:anywhere]">
+        {words ? <p className="whitespace-pre-wrap">{amounts(preview ? words : correctionForUser(oneAssistant(words, me?.profile.name, me?.assistant), me?.profile.name))}</p> : null}
+        {origin ? <p>{origin}</p> : null}
+      </div>
+    ) : null;
 
   // The words of the request stay as they were. What the client's notes say now stands under them.
   const changed = task?.changed_since?.length ? (
@@ -374,7 +376,7 @@ export function TaskCard({ taskId, row, corrected, vaName, tz, preview, startEdi
         {task.changed_since.map((c) => (
           <li key={`${c.at}${c.statement}`} className="[overflow-wrap:anywhere]">
             {c.statement}{" "}
-            {c.by_user || !c.checked ? <span className="ml-1 whitespace-nowrap text-[13px] text-ink-3">{c.by_user ? "Corrected by you" : "Not checked yet"}</span> : null}
+            {c.by_user || !c.checked ? <span className="ml-1 whitespace-nowrap text-[13px] text-ink-3 pointer-coarse:text-sm">{c.by_user ? "Corrected by you" : "Not checked yet"}</span> : null}
           </li>
         ))}
       </ul>
@@ -385,7 +387,8 @@ export function TaskCard({ taskId, row, corrected, vaName, tz, preview, startEdi
     task && data && !suggested ? (
       <TaskThread
         taskId={task.id}
-        messages={data.messages}
+        // Where it came from stands above.
+        messages={data.messages.filter((m) => m.sender_role !== "system" || !OPENED_LINE.test(m.body))}
         viewer={preview ? "va" : "agent"}
         otherName={preview ? "User" : vaName}
         tz={tz}
@@ -399,8 +402,11 @@ export function TaskCard({ taskId, row, corrected, vaName, tz, preview, startEdi
       />
     ) : null;
 
+  // Modal shows whatever it is given here, and only its type asks for a string. Old amounts in the name are struck through.
+  const title = (task ? <span className="block pr-3 [overflow-wrap:anywhere]">{amounts(task.title)}</span> : "Request") as string;
+
   return (
-    <Modal open={!!taskId} onClose={onClose} title={suggested ? "Suggested follow-up" : "Your request"} wide>
+    <Modal open={!!taskId} onClose={onClose} title={title} wide>
       {error && !data ? <ErrorNote message={error} onRetry={() => reload()} /> : null}
       {loading && !task ? <Spinner /> : null}
       {task && status ? (
@@ -410,13 +416,10 @@ export function TaskCard({ taskId, row, corrected, vaName, tz, preview, startEdi
           <div>
             <div className="flex flex-wrap items-center gap-x-2 gap-y-1">
               {suggested ? null : <Badge tone={status.tone}>{status.label}</Badge>}
-              {when ? <span className={cx("text-[13px] tabular-nums", due?.late ? "text-warn" : "text-ink-2")}>{when}</span> : null}
-              {task.maybe_dropped ? <span className="text-[13px] text-warn">{MAYBE_DROPPED}</span> : null}
+              {when ? <span className={cx("text-[13px] tabular-nums [overflow-wrap:anywhere] pointer-coarse:text-sm", due?.late ? "text-warn" : "text-ink-2")}>{when}</span> : null}
+              {task.maybe_dropped ? <span className="text-[13px] text-warn pointer-coarse:text-sm">{MAYBE_DROPPED}</span> : null}
             </div>
-            <h3 className="mt-2 text-[17px] font-semibold leading-snug [overflow-wrap:anywhere]">
-              <Amounts text={task.title} changes={task.changed_since} corrected={[...(corrected ?? []).map((c) => ({ ...c, day: task.promised })), ...(task.corrected ? [task.corrected] : [])]} hand={task} />
-            </h3>
-            {requestBelow || !request ? null : <div className="mt-1">{request}</div>}
+            {requestBelow || !request ? null : <div className="mt-2">{request}</div>}
             {requestBelow ? null : changed}
             {task.maybe_dropped && canCancel ? (
               <div className="mt-3">
@@ -461,12 +464,17 @@ export function TaskCard({ taskId, row, corrected, vaName, tz, preview, startEdi
           {rounds && delivered ? (
             <div>
               <div className="space-y-3">
-                {rounds.latest.map((f) => (
-                  <div key={f.id} className="space-y-1.5">
-                    <FileItem file={f} tz={tz} onUsed={markTaken} />
-                    {isShortText(f) ? <TextPreview file={f} sendTo={preview ? undefined : client} onUsed={markTaken} /> : null}
-                  </div>
-                ))}
+                {rounds.latest.map((f) => {
+                  const row = <FileItem file={f} tz={tz} onUsed={() => void markUsed()} />;
+                  if (!isShortText(f)) return <Fragment key={f.id}>{row}</Fragment>;
+                  return (
+                    <div key={f.id}>
+                      {/* With one text there is nothing to tell apart. */}
+                      {rounds.latest.filter(isShortText).length > 1 ? <p className="mb-1 text-sm font-medium [overflow-wrap:anywhere]">{fileTitle(f).replace(/\.(txt|md)$/i, "")}</p> : null}
+                      <TextPreview file={f} sendTo={preview ? undefined : client} onUsed={() => void markUsed()} instead={row} />
+                    </div>
+                  );
+                })}
               </div>
               {!preview ? (
                 <div className="mt-4">
@@ -475,25 +483,17 @@ export function TaskCard({ taskId, row, corrected, vaName, tz, preview, startEdi
                       Ask for changes
                     </Button>
                     {/* Read and set aside: without this, work nobody copied would wait for a review for good. */}
-                    {used ? null : (
+                    {task.agent_feedback === "not_used" ? (
+                      <span role="status" className="self-center px-3 text-sm text-ink-2">
+                        You will not use this.
+                      </span>
+                    ) : (
                       <Button size="sm" variant="ghost" busy={busy === "not_used"} onClick={() => run("not_used", "setTaskFeedback", { feedback: "not_used" })}>
-                        I will not use it
+                        I will not use this
                       </Button>
                     )}
                   </div>
-                  {used ? (
-                    <>
-                      <h4 className="mt-4 text-sm font-medium">Did you use it?</h4>
-                      <div className="mt-2 flex flex-wrap gap-2">
-                        {(["used_as_is", "edited", "not_used"] as const).map((f) => (
-                          <Button key={f} size="sm" variant={task.agent_feedback === f ? "primary" : "outline"} aria-pressed={task.agent_feedback === f} busy={busy === f} onClick={() => run(f, "setTaskFeedback", { feedback: f })}>
-                            {FEEDBACK_LABEL[f]}
-                          </Button>
-                        ))}
-                      </div>
-                    </>
-                  ) : null}
-                  {trouble("used_as_is", "edited", "not_used")}
+                  {trouble("not_used")}
                 </div>
               ) : null}
               {rounds.earlier.length ? (
@@ -540,14 +540,14 @@ export function TaskCard({ taskId, row, corrected, vaName, tz, preview, startEdi
                   <h4 className={label}>Attached</h4>
                   <div className="mt-2 space-y-2">
                     {attachments.map((f) => (
-                      <FileItem key={f.id} file={f} tz={tz} canDelete={!preview && f.uploaded_role === "agent"} onDeleted={() => reload(true)} />
+                      <FileItem key={f.id} file={FILING_NOTE.test(f.note ?? "") ? { ...f, note: null } : f} tz={tz} canDelete={!preview && f.uploaded_role === "agent"} onDeleted={() => reload(true)} />
                     ))}
                   </div>
                 </div>
               ) : null}
               {canAttach || canCancel || (canEdit && !suggested) ? (
                 <div className="flex flex-wrap items-start gap-x-2 gap-y-3">
-                  {canAttach ? <AddFile projectId={task.project_id} taskId={task.id} kind="attachment" allowLink onAdded={() => reload(true)} /> : null}
+                  {canAttach ? <AddFile projectId={task.project_id} taskId={task.id} kind="attachment" onAdded={() => reload(true)} /> : null}
                   {canCancel || (canEdit && !suggested) ? (
                     <div className="flex gap-2">
                       {canEdit && !suggested ? (
@@ -571,11 +571,7 @@ export function TaskCard({ taskId, row, corrected, vaName, tz, preview, startEdi
 
       <TaskFormDialog
         open={edit}
-        onClose={() => {
-          setEdit(false);
-          // Opened straight into the editor from a suggestion's Edit: Cancel goes back to the list, not to the card.
-          if (startEditing) onClose();
-        }}
+        onClose={() => setEdit(false)}
         projectId={task?.project_id ?? ""}
         task={task}
         onSaved={() => {

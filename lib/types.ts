@@ -276,6 +276,8 @@ export interface Task {
   assigned_at: string | null;
   delivered_at: string | null;
   agent_feedback: AgentFeedback | null;
+  /** Who wrote it. Null when the product opened it from a conversation. */
+  created_by?: string | null;
   created_at: string;
   /** Joined fields. */
   project_name?: string;

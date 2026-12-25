@@ -1,61 +1,47 @@
 "use client";
-import { useEffect, useLayoutEffect, useRef, useState, type ReactNode } from "react";
+import { useEffect, useLayoutEffect, useRef, useState } from "react";
 import { ChevronDown, ChevronLeft, ChevronRight, Clock, FileText, Plus } from "lucide-react";
 import { ApiError, rpc } from "@/lib/client/api";
-import { amountParts, type Hand } from "@/lib/client/amounts";
-import { MAYBE_DROPPED, SOURCE_LABEL, changedSinceWords, correctionForUser, dateOnly, dateTime, dueOrder, expected, inSentence, projectLine, requestParts, taskState } from "@/lib/client/format";
+import { MAYBE_DROPPED, SOURCE_LABEL, dateOnly, dateTime, dueOrder, expected, inSentence, projectLine, requestParts } from "@/lib/client/format";
 import type { EventRow, Fact, FileRow, Project, ProjectDetail, Task } from "@/lib/types";
 import { AddEventDialog } from "../AddEventDialog";
 import { ContactsDialog, ContactsLine } from "../ClientContacts";
 import { DealFacts, FactRow } from "../DealFacts";
 import { ConfirmItems } from "./ConfirmItems";
-import { AnswerRow, useAnswered, type Answered } from "../InPlace";
+import { AnswerRow, useAnswered } from "../InPlace";
 import { useFixes, type Correction } from "./FixNote";
 import { Latest, Summary } from "./Latest";
-import { AddFile, FileItem, useStanding } from "../FileList";
+import { AddFile, FileItem } from "../FileList";
 import { Badge, Button, Card, Empty, ErrorNote, Fold, SectionTitle, Spinner, Tabs, cx, useBackCloses, useLoad, useToast } from "../ui";
 import { WrongClientDialog } from "../WrongClient";
 import { StillNeeded, type Doubt } from "./StillNeeded";
-import { CancelRequestDialog, TaskCard, TaskFormDialog } from "./TaskCard";
+import { TaskCard, TaskFormDialog } from "./TaskCard";
 
 type Tab = "status" | "timeline" | "tasks" | "files";
 
-/** What the assistant's console writes on the picture of a text or an email that asked for something. */
-const FILING_NOTE = /^(Proof of request|Screenshot of the request)$/i;
-
 /** When the work was or will be there. Nothing while the assistant waits for an answer: that comes first then. */
 function taskTime(task: Task, tz: string): { text: string; late?: boolean } | null {
-  if (task.status === "suggested") return task.origin_event_title ? { text: `From "${task.origin_event_title}"` } : null;
+  if (task.status === "suggested") return null;
   if (task.status === "delivered") return { text: `Delivered ${inSentence(dateTime(task.delivered_at, tz))}` };
   const due = expected(task, tz);
   if (due) return due.late && task.status === "waiting" ? null : due;
+  if (task.status === "in_progress") return { text: "In progress" };
   return task.status === "received" && !task.maybe_dropped ? { text: "Not started yet" } : null;
 }
 
-function TaskRow({ task, tz, onOpen, children }: { task: Task; tz: string; onOpen: () => void; children?: React.ReactNode }) {
+/** The same row as on home. The heading of the group says the state. */
+function TaskRow({ task, tz, onOpen }: { task: Task; tz: string; onOpen: () => void }) {
   const time = taskTime(task, tz);
-  // The heading of the group says the state. Only work that is under way has more to say.
-  const state = task.status === "in_progress" ? taskState(task.status, "user") : null;
   return (
-    <div className="rounded-xl border border-line bg-white p-3.5">
-      <button className="btn flex w-full items-start gap-2 text-left" onClick={onOpen}>
-        <span className="min-w-0 flex-1">
-          <span className="block text-[15px] font-medium leading-snug">{task.title}</span>
-          {time ? <span className={cx("mt-0.5 block text-[13px] tabular-nums", time.late ? "text-warn" : "text-ink-3")}>{time.text}</span> : null}
-          {task.changed_count && !task.agent_feedback ? <span className="mt-0.5 block text-[13px] text-ink-3">{changedSinceWords(task)}</span> : null}
-          {task.maybe_dropped ? <span className="mt-0.5 block text-[13px] text-warn">{MAYBE_DROPPED}</span> : null}
-        </span>
-        {state ? <Badge tone={state.tone}>{state.label}</Badge> : null}
-        <ChevronRight className="mt-0.5 h-4 w-4 shrink-0 text-ink-3" aria-hidden />
-      </button>
-      {children}
-    </div>
+    <button className="btn flex w-full items-center gap-3 px-4 py-3 text-left hover:bg-page" onClick={onOpen}>
+      <span className="min-w-0 flex-1">
+        <span className="block text-sm font-medium pointer-coarse:text-[15px] [overflow-wrap:anywhere]">{task.title}</span>
+        {time ? <span className={cx("mt-0.5 block text-[13px] tabular-nums pointer-coarse:text-sm", time.late ? "text-warn" : "text-ink-2")}>{time.text}</span> : null}
+        {task.maybe_dropped ? <span className="mt-0.5 block text-[13px] text-warn pointer-coarse:text-sm">{MAYBE_DROPPED}</span> : null}
+      </span>
+      <ChevronRight className="h-4 w-4 shrink-0 text-ink-3" aria-hidden />
+    </button>
   );
-}
-
-/** The heading of a group of files. A file removed a moment ago is out of the count. */
-function FilesTitle({ files, children }: { files: FileRow[]; children: React.ReactNode }) {
-  return <SectionTitle count={useStanding(files).length}>{children}</SectionTitle>;
 }
 
 const receipt = "rounded-xl border border-line bg-white px-3.5";
@@ -125,7 +111,7 @@ function KindLine({ project, line, onSaved }: { project: Project; line: string; 
 }
 
 /**
- * The Requests tab. Sending, dismissing and cancelling answer where the finger was: the row gives way to one
+ * The Requests tab. Sending and dismissing a suggestion answer where the finger was: the row gives way to one
  * line that says what happened, with Undo where it can be undone, and the list is seen getting shorter.
  */
 function Requests({
@@ -134,8 +120,6 @@ function Requests({
   tz,
   preview,
   onOpen,
-  onEdit,
-  onNew,
   onChanged,
   settled,
   ideasFirst,
@@ -145,8 +129,6 @@ function Requests({
   tz: string;
   preview?: boolean;
   onOpen: (id: string) => void;
-  onEdit: (id: string) => void;
-  onNew: () => void;
   onChanged: () => Promise<unknown>;
   /** A suggestion that was sent or dismissed from inside the open request. */
   settled: Settled | null;
@@ -155,17 +137,13 @@ function Requests({
 }) {
   const suggested = tasks.filter((t) => t.status === "suggested");
   const soonest = (a: Task, b: Task) => dueOrder(a, tz).localeCompare(dueOrder(b, tz));
-  // Opened from what the user promised in a conversation, and not started yet: the user can still call it off.
-  const autoOpened = tasks.filter((t) => t.status === "received" && t.requested_via === "auto" && !t.is_request).sort(soonest);
   const asking = tasks.filter((t) => t.status === "waiting").sort(soonest);
-  const active = tasks.filter((t) => ["received", "in_progress"].includes(t.status) && !autoOpened.includes(t)).sort(soonest);
+  const active = tasks.filter((t) => ["received", "in_progress"].includes(t.status)).sort(soonest);
   const toReview = tasks.filter((t) => t.status === "delivered" && !t.agent_feedback);
   const delivered = tasks.filter((t) => t.status === "delivered" && t.agent_feedback);
-  const auto = useAnswered(autoOpened);
   const ideas = useAnswered(suggested);
   const [busy, setBusy] = useState<string | null>(null);
   const [failed, setFailed] = useState<{ id: string; message: string } | null>(null);
-  const [cancelling, setCancelling] = useState<Task | null>(null);
   const suggestions = useRef<HTMLElement>(null);
   useLayoutEffect(() => {
     if (ideasFirst) suggestions.current?.scrollIntoView({ block: "start" });
@@ -189,16 +167,16 @@ function Requests({
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [settled]);
 
-  async function run(list: Answered<Task>, task: Task, key: string, fn: string, done: string, undo?: () => Promise<unknown>): Promise<boolean> {
+  async function run(task: Task, key: string, fn: string, done: string, undo?: () => Promise<unknown>) {
     // One at a time. The button that was pressed shows it.
-    if (busy) return false;
+    if (busy) return;
     setBusy(key);
     setFailed(null);
-    list.hold(task);
+    ideas.hold(task);
     try {
       await rpc(fn, { task_id: task.id });
       await onChanged();
-      list.settle(
+      ideas.settle(
         task.id,
         done,
         undo &&
@@ -207,121 +185,71 @@ function Requests({
             await onChanged();
           }),
       );
-      return true;
     } catch (err) {
-      list.release(task.id);
+      ideas.release(task.id);
       setFailed({ id: task.id, message: (err as Error).message });
       // Someone else got there first. Show what is true now.
       if (err instanceof ApiError && err.status === 409) await onChanged();
-      return false;
     } finally {
       setBusy(null);
     }
   }
 
-  async function cancel() {
-    const task = cancelling;
-    // It cannot be taken back, so there is no Undo on the line.
-    if (task && (await run(auto, task, `c${task.id}`, "cancelTask", "Request cancelled."))) setCancelling(null);
-  }
-
   const group = (title: string, rows: Task[]) =>
     rows.length ? (
       <section>
-        <SectionTitle count={rows.length} className="mb-2">
-          {title}
-        </SectionTitle>
-        <div className="space-y-2">
-          {rows.map((t) => (
-            <TaskRow key={t.id} task={t} tz={tz} onOpen={() => onOpen(t.id)} />
-          ))}
-        </div>
+        <SectionTitle className="mb-2">{title}</SectionTitle>
+        <Card className="overflow-hidden">
+          <ul className="divide-y divide-line">
+            {rows.map((t) => (
+              <li key={t.id}>
+                <TaskRow task={t} tz={tz} onOpen={() => onOpen(t.id)} />
+              </li>
+            ))}
+          </ul>
+        </Card>
       </section>
     ) : null;
 
   const problem = (t: Task) =>
     failed?.id === t.id ? (
-      <p role="alert" className="mt-2 text-[13px] text-bad">
+      <p role="alert" className="px-4 pb-3 text-[13px] text-bad pointer-coarse:text-sm">
         {failed.message}
       </p>
     ) : null;
 
   return (
     <div className="mt-4 space-y-5">
-      {tasks.length === 0 && !auto.live && !ideas.live ? (
+      {tasks.length === 0 && !ideas.live ? (
         <Card>
-          <Empty title="No requests yet" action={!preview ? <Button onClick={onNew}>New request</Button> : null} />
+          <Empty title="No requests yet" />
         </Card>
       ) : null}
       {group("Needs your answer", asking)}
       {group("Ready to review", toReview)}
-      <Fold as="div" open={auto.live} onGone={auto.sweep}>
-        <section data-tour="auto-opened">
-          {auto.open.length ? (
-            <SectionTitle count={auto.open.length} className="mb-2">
-              Promised to your client
-            </SectionTitle>
-          ) : null}
-          <div className="space-y-2">
-            {auto.list.map((t) => (
-              <AnswerRow key={t.id} answered={auto} row={t} receiptClassName={receipt}>
-                {() => (
-                  <TaskRow task={t} tz={tz} onOpen={() => onOpen(t.id)}>
-                    <p className="mt-1.5 line-clamp-2 text-[13px] text-ink-2">{cardText(t.description, t)}</p>
-                    {!preview ? (
-                      <div className="mt-3 flex flex-wrap gap-2">
-                        <Button size="sm" onClick={() => onEdit(t.id)}>
-                          Edit
-                        </Button>
-                        <Button
-                          size="sm"
-                          variant="ghost"
-                          onClick={() => {
-                            setFailed(null);
-                            setCancelling(t);
-                          }}
-                        >
-                          Cancel request
-                        </Button>
-                      </div>
-                    ) : null}
-                  </TaskRow>
-                )}
-              </AnswerRow>
-            ))}
-          </div>
-        </section>
-      </Fold>
       <Fold as="div" open={ideas.live} onGone={ideas.sweep}>
         {/* Clear of the bar that stays at the top of the page. */}
         <section ref={suggestions} className="scroll-mt-[4.5rem]">
-          {ideas.open.length ? (
-            <SectionTitle count={ideas.open.length} className="mb-2">
-              Suggested follow-ups
-            </SectionTitle>
-          ) : null}
+          {ideas.open.length ? <SectionTitle className="mb-2">Suggested follow-ups</SectionTitle> : null}
           <div className="space-y-2">
             {ideas.list.map((t) => (
               <AnswerRow key={t.id} answered={ideas} row={t} receiptClassName={receipt}>
                 {() => (
-                  <TaskRow task={t} tz={tz} onOpen={() => onOpen(t.id)}>
-                    <p className="mt-1.5 line-clamp-2 text-[13px] text-ink-2">{cardText(t.description, t)}</p>
+                  <Card className="overflow-hidden">
+                    <TaskRow task={t} tz={tz} onOpen={() => onOpen(t.id)} />
                     {!preview ? (
-                      <div className="mt-3 flex flex-wrap gap-2">
+                      <div className="flex flex-wrap gap-2 px-4 pb-3">
                         {/* Outlined: several of these stand on one screen, and none of them is the one next thing. */}
-                        <Button size="sm" busy={busy === `s${t.id}`} onClick={() => void run(ideas, t, `s${t.id}`, "assignTask", `Sent to ${vaName}.`)}>
+                        <Button size="sm" busy={busy === `s${t.id}`} onClick={() => void run(t, `s${t.id}`, "assignTask", `Sent to ${vaName}.`)}>
                           Send to {vaName}
                         </Button>
-                        <Button size="sm" variant="ghost" onClick={() => onEdit(t.id)}>
-                          Edit
-                        </Button>
-                        <Button size="sm" variant="ghost" busy={busy === `d${t.id}`} onClick={() => void run(ideas, t, `d${t.id}`, "dismissTask", "Suggestion dismissed.", () => rpc("dismissTask", { task_id: t.id, undo: true }))}>
+                        <Button size="sm" variant="ghost" busy={busy === `d${t.id}`} onClick={() => void run(t, `d${t.id}`, "dismissTask", "Suggestion dismissed.", () => rpc("dismissTask", { task_id: t.id, undo: true }))}>
                           Dismiss
                         </Button>
                       </div>
                     ) : null}
                     {problem(t)}
-                  </TaskRow>
+                  </Card>
                 )}
               </AnswerRow>
             ))}
@@ -330,44 +258,20 @@ function Requests({
       </Fold>
       {group(`With ${vaName}`, active)}
       {group("Delivered", delivered)}
-      <CancelRequestDialog open={!!cancelling} vaName={vaName} busy={!!cancelling && busy === `c${cancelling.id}`} error={cancelling && failed?.id === cancelling.id ? failed.message : null} onClose={() => setCancelling(null)} onConfirm={() => void cancel()} />
     </div>
   );
 }
 
-/** Under the title of a card: the newest words of the promise when a later conversation or her correction gave it some, else the request. */
-function cardText(description: string, task: Hand): ReactNode {
-  const { change, request } = requestParts(description);
-  if (!change) return request;
-  if (!/^[^\s:]{1,60} (?:changed the day from|set the day to) /.test(change)) return correctionForUser(change);
-  // A day moved by hand: the request, and where it is certain the old day struck with the new one behind it, as in the opened request.
-  const from = description.length - description.slice(description.indexOf("\n") + 1).trimStart().length;
-  const parts = amountParts(description, null, [], undefined, task);
-  return parts.map((p, i) => {
-    const start = parts.slice(0, i).reduce((n, q) => n + q.text.length, 0);
-    const text = p.text.slice(Math.max(0, from - start));
-    if (!text) return null;
-    return p.now ? (
-      <span key={i} className="tabular-nums">
-        <s className="text-ink-3">{text}</s> {p.now}
-      </span>
-    ) : (
-      text
-    );
-  });
-}
-
 export function AgentProject({ projectId, preview, onBack, openRequest, suggestions, onRequestClosed }: { projectId: string; preview?: boolean; onBack?: () => void; /** The request named in the address. */ openRequest?: string | null; /** Opens the requests at the suggested ones. */ suggestions?: boolean; /** That request was closed, so the address should drop it. */ onRequestClosed?: () => void }) {
-  const toast = useToast();
   const { data, error, loading, reload } = useLoad(() => rpc<ProjectDetail>("getProject", { project_id: projectId, as_agent: true }), [projectId], { refreshMs: 30000 });
   // A request tapped on home opens right away.
   const [tab, setTab] = useState<Tab>(openRequest || suggestions ? "tasks" : "status");
   const [taskId, setTaskId] = useState<string | null>(openRequest ?? null);
-  const [editFirst, setEditFirst] = useState(false);
   const [newTask, setNewTask] = useState(false);
   const [add, setAdd] = useState(false);
   const [openEvent, setOpenEvent] = useState<string | null>(null);
   const [contactsOpen, setContactsOpen] = useState(false);
+  const toast = useToast();
   const [misfiled, setMisfiled] = useState<EventRow | null>(null);
   // A conversation that was moved or deleted folds away before the list drops it.
   const [leftId, setLeftId] = useState<string | null>(null);
@@ -399,7 +303,6 @@ export function AgentProject({ projectId, preview, onBack, openRequest, suggesti
 
   const closeTask = () => {
     setTaskId(null);
-    setEditFirst(false);
     if (openRequest) onRequestClosed?.();
   };
   // Opened from this page: Back closes it and stays here. One that home opened goes back to home.
@@ -410,9 +313,10 @@ export function AgentProject({ projectId, preview, onBack, openRequest, suggesti
     if (!pendingCount || preview) return;
     const id = window.setInterval(() => {
       if (document.visibilityState !== "visible") return;
-      rpc<{ changed: boolean }>("pollProject", { project_id: projectId })
+      rpc<{ working: number; changed: boolean }>("pollProject", { project_id: projectId })
         .then((r) => {
-          if (r.changed) reload(true);
+          // Nothing is being read any more: it ended between two looks.
+          if (r.changed || r.working === 0) reload(true);
         })
         .catch(() => {});
     }, 10000);
@@ -457,7 +361,7 @@ export function AgentProject({ projectId, preview, onBack, openRequest, suggesti
   };
   const who = vaName === "your assistant" ? "Your assistant" : vaName;
   // Conversations that arrived and are not notes yet.
-  const reading = data.pendingEvents - data.events.filter((e) => e.status !== "submitted").length;
+  const reading = data.pendingEvents - data.events.filter((e) => e.status === "ready" || e.status === "in_review").length;
   // What waits on the user in other places. Notes to confirm are answered right below, so they are not repeated here.
   const attention: { text: string; action: string; go: () => void; primary?: boolean }[] = [];
   const toConfirm = data.needsInput ?? [];
@@ -488,11 +392,12 @@ export function AgentProject({ projectId, preview, onBack, openRequest, suggesti
   // Nothing is checked yet, and the newest conversation says when it will be. Then the single notes need not say it.
   const mixed = !latest || latest.status === "submitted" || data.facts.some((f) => !f.unverified);
 
-  const byDay = new Map<string, EventRow[]>();
-  for (const e of data.events) {
-    const key = dateOnly(e.occurred_at, tz);
-    byDay.set(key, [...(byDay.get(key) ?? []), e]);
-  }
+  const unread =
+    !preview && data.failedUploads?.length ? (
+      <p className="text-[13px] text-ink-2 pointer-coarse:text-sm [overflow-wrap:anywhere]">
+        We could not read {data.failedUploads.length === 1 ? `"${data.failedUploads[0].title}"` : `${data.failedUploads.length} files`}. {who} will try again.
+      </p>
+    ) : null;
 
   return (
     <div>
@@ -535,7 +440,7 @@ export function AgentProject({ projectId, preview, onBack, openRequest, suggesti
         tabs={[
           { key: "status", label: "Deal status", tour: "tab-status" },
           { key: "timeline", label: "Conversations", tour: "tab-timeline" },
-          { key: "tasks", label: "Requests", count: suggested.length + waiting.length + toReview.length, tour: "tab-tasks" },
+          { key: "tasks", label: "Requests", tour: "tab-tasks" },
           { key: "files", label: "Files", tour: "tab-files" },
         ]}
       />
@@ -569,11 +474,7 @@ export function AgentProject({ projectId, preview, onBack, openRequest, suggesti
               <span>{reading === 1 ? "Reading your new conversation." : `Reading ${reading} new conversations.`} The notes show here in a few minutes.</span>
             </div>
           ) : null}
-          {!preview && data.failedUploads?.length ? (
-            <p className="text-[13px] text-ink-2 [overflow-wrap:anywhere]">
-              We could not read {data.failedUploads.length === 1 ? `"${data.failedUploads[0].title}"` : `${data.failedUploads.length} files`}. {who} will try again.
-            </p>
-          ) : null}
+          {unread}
           {latest ? <Latest event={latest} facts={data.facts} due={latest.due_at ?? data.pendingDue} who={who} verifiedBy={data.lastVerified ? data.lastVerified.by.split(" ")[0] || "your assistant" : null} tz={tz} fixes={fixes} changes={changes} onCorrect={preview ? undefined : correct} /> : null}
           {data.watches?.length ? (
             <Card className="px-4 pb-1 pt-3">
@@ -585,18 +486,17 @@ export function AgentProject({ projectId, preview, onBack, openRequest, suggesti
                       <span className="tabular-nums">{w.condition}</span>
                       {w.status === "met" ? <Badge tone="ok">Happened {inSentence(dateOnly(w.met_at, tz))}</Badge> : null}
                     </div>
-                    {w.status === "met" ? <p className="mt-0.5 text-[13px] text-ink-3">A follow-up is on its way under Requests.</p> : null}
                   </li>
                 ))}
               </ul>
             </Card>
           ) : null}
           {data.facts.length === 0 && !data.userAnswered?.length ? (
-            (toConfirm.length || data.events.length) && reading <= 0 ? null : (
+            (toConfirm.length || data.failedUploads?.length || data.events.some((e) => e.status !== "escalated")) && reading <= 0 ? null : (
               <Card>
                 <Empty
                   icon={<FileText className="h-5 w-5" />}
-                  title={reading > 1 ? `Reading ${reading} conversations` : reading === 1 ? "Reading your conversation" : "No conversations yet"}
+                  title={reading > 1 ? `Reading ${reading} conversations` : reading === 1 ? "Reading your conversation" : data.events.length ? "Notique is checking your conversation" : "No conversations yet"}
                   body={reading > 0 ? "The notes show here in a few minutes." : undefined}
                 />
               </Card>
@@ -608,97 +508,70 @@ export function AgentProject({ projectId, preview, onBack, openRequest, suggesti
       ) : null}
 
       {tab === "timeline" ? (
-        <div className="mt-4 space-y-5">
-          {data.pendingList?.length ? (
-            <div>
-              <div className="mb-2 flex items-center gap-2 text-[13px] font-semibold text-ink-2">
-                <span className="h-2 w-2 rounded-full bg-warn" />
-                Being read
+        <div className="mt-4 space-y-2">
+          {unread}
+          {data.pendingList?.map((e) => (
+            <Card key={e.id} className="p-3.5">
+              <div className="flex items-start justify-between gap-2">
+                <div className="min-w-0 font-medium [overflow-wrap:anywhere]">{e.title}</div>
+                <Badge>Being read</Badge>
               </div>
-              <div className="space-y-2">
-                {data.pendingList.map((e) => (
-                  <Card key={e.id} className="p-3.5">
-                    <div className="text-sm font-medium">{e.title}</div>
-                    <p className="mt-0.5 text-[13px] tabular-nums text-ink-3">
-                      {SOURCE_LABEL[e.source as keyof typeof SOURCE_LABEL] ?? "Conversation"}, {inSentence(dateOnly(e.occurred_at, tz))}
-                    </p>
-                  </Card>
-                ))}
+              <div className="mt-0.5 text-xs tabular-nums text-ink-3 pointer-coarse:text-[13px]">
+                {SOURCE_LABEL[e.source] ?? "Conversation"}, {inSentence(dateTime(e.occurred_at, tz))}
               </div>
-            </div>
-          ) : null}
-          {data.events.length === 0 && !data.pendingList?.length ? (
+            </Card>
+          ))}
+          {data.events.length === 0 && !data.pendingList?.length && !data.failedUploads?.length ? (
             <Card>
               <Empty title="No conversations yet" />
             </Card>
           ) : null}
-          {Array.from(byDay.entries()).map(([day, events]) => (
-            <div key={day}>
-              <div className="mb-2 flex items-center gap-2 text-[13px] font-semibold text-ink-2">
-                <span className="h-2 w-2 rounded-full bg-accent" />
-                {day}
-              </div>
-              <div className="space-y-2 border-l border-line pl-4 ml-[3px]">
-                {events.map((e) => {
-                  const facts = [...data.facts, ...(data.historyFacts ?? [])].filter((f) => f.event_id === e.id);
-                  const open = openEvent === e.id;
-                  return (
-                    <Fold key={e.id} open={leftId !== e.id} onGone={() => void reload(true).finally(() => setLeftId(null))}>
-                    <Card className="p-3.5">
-                      <div className="flex items-start justify-between gap-2">
-                        <div className="min-w-0">
-                          <div className="font-medium">{e.title}</div>
-                          <div className="text-xs tabular-nums text-ink-3">
-                            {SOURCE_LABEL[e.source]}
-                            {", "}
-                            {inSentence(dateTime(e.occurred_at, tz))}
-                            {e.duration_sec ? `, ${Math.max(1, Math.round(e.duration_sec / 60))} min` : ""}
-                          </div>
-                        </div>
-                        {e.status === "submitted" ? <Badge tone="ok">Verified</Badge> : null}
-                      </div>
-                      {e.summary ? <Summary className="mt-2" text={e.summary} notes={facts} /> : null}
-                      {facts.length && !open ? (
-                        <ul className="mt-2 space-y-1">
-                          {facts.slice(0, 3).map((f) => (
-                            <li key={f.id} className="flex gap-2 text-sm text-ink-2">
-                              <span className="mt-2 h-1 w-1 shrink-0 rounded-full bg-ink-3" />
-                              <span className={f.resolved_at ? "text-ink-3" : undefined}>
-                                {f.statement}
-                                {f.resolved_at ? " (no longer current)" : ""}
-                              </span>
-                            </li>
-                          ))}
-                        </ul>
+          {data.events.map((e) => {
+            const facts = [...data.facts, ...(data.historyFacts ?? [])].filter((f) => f.event_id === e.id);
+            const open = openEvent === e.id;
+            return (
+              <Fold key={e.id} open={leftId !== e.id} onGone={() => void reload(true).finally(() => setLeftId(null))}>
+                <Card className="p-3.5">
+                  <div className="flex items-start justify-between gap-2">
+                    <div className="min-w-0 font-medium [overflow-wrap:anywhere]">{e.title}</div>
+                    {e.status === "submitted" ? <Badge tone="ok">Verified</Badge> : null}
+                  </div>
+                  <div className="mt-0.5 text-xs tabular-nums text-ink-3 pointer-coarse:text-[13px]">
+                    {SOURCE_LABEL[e.source]}
+                    {", "}
+                    {inSentence(dateTime(e.occurred_at, tz))}
+                    {e.duration_sec ? `, ${Math.max(1, Math.round(e.duration_sec / 60))} min` : ""}
+                  </div>
+                  {e.summary ? <Summary className="mt-2" text={e.summary} notes={facts} /> : null}
+                  {e.status === "escalated" ? (
+                    <p className="mt-2 text-sm text-ink-2">Notique is checking this conversation.</p>
+                  ) : (
+                    <div className="mt-2 flex items-center justify-between gap-3 pointer-coarse:-mb-2 pointer-coarse:mt-1">
+                      {facts.length ? (
+                        <Button variant="link" size="sm" aria-expanded={open} onClick={() => setOpenEvent(open ? null : e.id)}>
+                          {open ? "Hide notes" : `Show ${facts.length === 1 ? "1 note" : `${facts.length} notes`}`}
+                        </Button>
+                      ) : (
+                        <p className="text-[13px] text-ink-3 pointer-coarse:text-sm">No new notes.</p>
+                      )}
+                      {!preview && (e.status === "ready" || e.status === "in_review") ? (
+                        <Button variant="ghost" size="sm" className="-mr-3 !font-normal !text-ink-3" onClick={() => setMisfiled(e)}>
+                          Wrong client
+                        </Button>
                       ) : null}
-                      <div className="mt-2 flex items-center justify-between gap-3 pointer-coarse:-mb-2 pointer-coarse:mt-1">
-                        {facts.length ? (
-                          <Button variant="link" size="sm" aria-expanded={open} onClick={() => setOpenEvent(open ? null : e.id)}>
-                            {open ? "Show less" : facts.length > 3 ? `Show all ${facts.length} notes` : "Show sources"}
-                          </Button>
-                        ) : (
-                          <p className="text-[13px] text-ink-3">No new notes.</p>
-                        )}
-                        {!preview && (e.status === "ready" || e.status === "in_review") ? (
-                          <Button variant="ghost" size="sm" className="-mr-3 !font-normal !text-ink-3" onClick={() => setMisfiled(e)}>
-                            Wrong client
-                          </Button>
-                        ) : null}
-                      </div>
-                      {open ? (
-                        <div className="mt-1 divide-y divide-line">
-                          {facts.map((f) => (
-                            <FactRow key={f.id} fact={f} tz={tz} asUser sourced mixed={mixed} change={changes.get(f.id)} />
-                          ))}
-                        </div>
-                      ) : null}
-                    </Card>
-                    </Fold>
-                  );
-                })}
-              </div>
-            </div>
-          ))}
+                    </div>
+                  )}
+                  {open ? (
+                    <div className="mt-1 divide-y divide-line">
+                      {facts.map((f) => (
+                        <FactRow key={f.id} fact={f} tz={tz} asUser sourced mixed={mixed} change={changes.get(f.id)} />
+                      ))}
+                    </div>
+                  ) : null}
+                </Card>
+              </Fold>
+            );
+          })}
         </div>
       ) : null}
 
@@ -709,11 +582,6 @@ export function AgentProject({ projectId, preview, onBack, openRequest, suggesti
           tz={tz}
           preview={preview}
           onOpen={setTaskId}
-          onEdit={(id) => {
-            setEditFirst(true);
-            setTaskId(id);
-          }}
-          onNew={() => setNewTask(true)}
           onChanged={() => reload(true)}
           settled={settled}
           ideasFirst={ideasFirst}
@@ -726,25 +594,27 @@ export function AgentProject({ projectId, preview, onBack, openRequest, suggesti
             [
               { title: `Delivered by ${vaName}`, rows: data.files.filter((f) => f.kind === "deliverable") },
               { title: "Client files", rows: data.files.filter((f) => f.kind === "project"), upload: true },
-              { title: "Attached to requests", rows: data.files.filter((f) => f.kind === "attachment") },
             ] as { title: string; rows: FileRow[]; upload?: boolean }[]
           ).map((group) =>
             group.rows.length === 0 && !group.upload ? null : (
               <section key={group.title}>
                 <div className="mb-2">
-                  {group.upload && !preview ? <AddFile projectId={projectId} kind="project" allowLink onAdded={() => reload(true)} title={<FilesTitle files={group.rows}>{group.title}</FilesTitle>} /> : <FilesTitle files={group.rows}>{group.title}</FilesTitle>}
+                  {group.upload && !preview ? <AddFile projectId={projectId} kind="project" allowLink onAdded={() => reload(true)} title={<SectionTitle>{group.title}</SectionTitle>} /> : <SectionTitle>{group.title}</SectionTitle>}
                 </div>
-                <div className="space-y-2">
-                  {group.rows.length === 0 ? <p className="rounded-xl border border-dashed border-line-strong bg-white px-4 py-5 text-center text-[13px] text-ink-3">No files yet</p> : null}
-                  {group.rows.map((f, i) => (
-                    <div key={f.id}>
-                    {/* The request a file belongs to, once above the files that share it. */}
-                    {f.task_id && group.rows[i - 1]?.task_id !== f.task_id && data.tasks.find((t) => t.id === f.task_id) ? <p className="mb-1 text-[13px] text-ink-2">{data.tasks.find((t) => t.id === f.task_id)?.title}</p> : null}
-                    {/* How the assistant filed it is not for the user. */}
-                    <FileItem file={FILING_NOTE.test(f.note ?? "") ? { ...f, note: null } : f} canDelete={!preview && f.kind !== "deliverable" && f.uploaded_role === "agent"} onDeleted={() => reload(true)} />
-                    </div>
-                  ))}
-                </div>
+                {group.rows.length === 0 ? <p className="rounded-xl border border-dashed border-line-strong bg-white px-4 py-5 text-center text-[13px] text-ink-3 pointer-coarse:text-sm">No files yet</p> : null}
+                {group.rows.length ? (
+                  <Card className="overflow-hidden">
+                    <ul className="divide-y divide-line">
+                      {group.rows.map((f, i) => (
+                        <li key={f.id}>
+                          {/* The request a file belongs to, once above the files that share it. */}
+                          {f.task_id && group.rows[i - 1]?.task_id !== f.task_id && data.tasks.find((t) => t.id === f.task_id) ? <p className="px-4 pt-3 text-[13px] text-ink-2 pointer-coarse:text-sm">{data.tasks.find((t) => t.id === f.task_id)?.title}</p> : null}
+                          <FileItem file={f} listed unnamed={!group.upload} canDelete={!preview && f.kind !== "deliverable" && f.uploaded_role === "agent"} onDeleted={() => reload(true)} />
+                        </li>
+                      ))}
+                    </ul>
+                  </Card>
+                ) : null}
               </section>
             ),
           )}
@@ -758,7 +628,6 @@ export function AgentProject({ projectId, preview, onBack, openRequest, suggesti
         vaName={vaName}
         tz={tz}
         preview={preview}
-        startEditing={editFirst}
         onClose={closeTask}
         onChanged={() => reload(true)}
         onSettled={(id, text, undo) => setSettled({ id, text, undo })}
@@ -771,7 +640,6 @@ export function AgentProject({ projectId, preview, onBack, openRequest, suggesti
         projectId={projectId}
         onSaved={(t) => {
           reload(true);
-          toast(`Sent to ${vaName}.`);
           setTab("tasks");
           setTaskId(t.id);
         }}
@@ -782,10 +650,9 @@ export function AgentProject({ projectId, preview, onBack, openRequest, suggesti
         onClose={() => setAdd(false)}
         projects={[data.project]}
         defaultProjectId={projectId}
-        onFilesAdded={(_pid, n) => {
+        onFilesAdded={() => {
           reload(true);
           setTab("files");
-          toast(n === 1 ? "File added." : `${n} files added.`);
         }}
         onCreated={() => reload(true)}
       />

@@ -106,12 +106,8 @@ const DELIVERED_LINE = / delivered (the work|\d+ items)\.$/;
 /** The lines the system writes are worded for staff. The user reads the same fact in their own terms.
     Older threads keep the older wording, so both are matched. */
 function forUser(body: string, assistant: string): string {
-  let m = /^Opened automatically from "(.+)", where this was promised to the client\./.exec(body);
-  if (m) return `Opened because you promised this in "${m[1]}".`;
-  m = /^\S+ (promised|asked for) this in "(.+)"\.$/.exec(body);
-  if (m) return `Opened because you ${m[1]} this in "${m[2]}".`;
   if (/^(Opened automatically because a watched condition was met|Something you were watching for happened)\.$/.test(body)) return `Opened because something ${assistant} was watching for happened.`;
-  m = /^A later conversation, "(.+)", may make this unnecessary\./.exec(body) ?? /^"(.+)" may have changed this\./.exec(body);
+  let m = /^A later conversation, "(.+)", may make this unnecessary\./.exec(body) ?? /^"(.+)" may have changed this\./.exec(body);
   if (m) return `After "${m[1]}" this may no longer be needed.`;
   m = /^Cancelled: the later conversation "(.+)" made this unnecessary\.$/.exec(body) ?? /^Cancelled\. "(.+)" made this unnecessary\.$/.exec(body);
   if (m) return `Cancelled. After "${m[1]}" this was no longer needed.`;
@@ -125,7 +121,7 @@ function Bubble({ mine, children, meta }: { mine: boolean; children: React.React
   return (
     <div className={cx("flex flex-col", mine ? "items-end" : "items-start")}>
       <div className={cx("max-w-[85%] whitespace-pre-wrap break-words rounded-2xl px-3.5 py-2 text-sm [overflow-wrap:anywhere] sm:max-w-[min(85%,36rem)]", mine ? "bg-ink text-white" : "bg-page text-ink")}>{children}</div>
-      <div className="mt-1 text-xs tabular-nums text-ink-3">{meta}</div>
+      <div className="mt-1 text-xs tabular-nums text-ink-3 pointer-coarse:text-[13px]">{meta}</div>
     </div>
   );
 }
@@ -284,7 +280,7 @@ function Thread({ unsentKey, taskId, messages, viewer, otherName, disabled, canA
           const at = dateTime(m.created_at, zone);
           if (m.sender_role === "system") {
             return (
-              <div key={m.id} className="text-center text-xs text-ink-3">
+              <div key={m.id} className="text-center text-xs text-ink-3 pointer-coarse:text-[13px]">
                 {asYou(m.body)} <span className="whitespace-nowrap tabular-nums">{at}</span>
               </div>
             );
@@ -312,7 +308,7 @@ function Thread({ unsentKey, taskId, messages, viewer, otherName, disabled, canA
 
       {disabled ? (
         said ? null : count ? (
-          <p className="mt-3 text-center text-xs text-ink-3">{disabled}</p>
+          <p className="mt-3 text-center text-xs text-ink-3 pointer-coarse:text-[13px]">{disabled}</p>
         ) : (
           <p className="text-[13px] text-ink-3">{disabled}</p>
         )

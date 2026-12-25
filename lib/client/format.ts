@@ -116,8 +116,10 @@ export function expected(t: { eta: string | null; promised?: string | null; is_r
 export const MAYBE_DROPPED = "May no longer be needed";
 
 /** Over the changes on a request, and on its card in a list. Null while the list cannot tell whether she promised it or asked for it. */
-export function changedSinceWords(t: { status?: string; requested_via?: string | null; is_request?: boolean; promised?: string | null }): string | null {
+export function changedSinceWords(t: { status?: string; requested_via?: string | null; is_request?: boolean; promised?: string | null } & Pick<DayKind, "day_kind">): string | null {
   if (t.status === "suggested") return "Changed since this was suggested";
+  // The day of a showing or an appointment is no promise of this work.
+  if (!t.is_request && t.day_kind === "for") return "Changed since this was opened";
   if (!t.is_request && (t.promised || t.requested_via === "auto")) return "Changed since you promised this";
   return t.is_request || t.requested_via !== undefined ? "Changed since you asked" : null;
 }
@@ -295,20 +297,16 @@ export function projectLine(p: { deal_type: string; area: string | null; budget:
   return [DEAL_LABEL[p.deal_type] ?? p.deal_type, p.area, p.budget].filter(Boolean).join(", ")
 }
 
-/** How a User's correction starts on a ticket. The server writes it for the VA, by name. Each has its words for the User who made it. */
-const CORRECTIONS: [ticket: RegExp, user: string][] = [
-  [/^Corrected by [^\n:]{1,60}: /, "You corrected this: "],
-  [/^[^\s:]{1,60} changed the day from /, "You changed the day from "],
-];
-
-/** A day set where there was none. The User and the assistant can both do that, so only the name says who did. */
-const DAY_SET = / set the day to /;
-const YOU_SET = "You set the day to ";
+/** How a User's correction starts on a ticket. The server writes it for the VA, by name. */
+const CORRECTED = /^Corrected by [^\n:]{1,60}: /;
+const YOU_CORRECTED = "You corrected this: ";
+/** A day set or moved. The User and the assistant can both do that, so only the name in front says who did. */
+const DAY_SAID = [" set the day to ", " changed the day from "];
 
 /** What another VA than her assistant did, as the User reads it. */
 export const NO_NAME = "Your assistant";
 /** How a line about something a VA did goes on behind the name. */
-const BY_A_VA = /^([^":\n]{1,80}?) (?=delivered (?:the work|\d+ items)\.|(?:is checking|checked) "|cancelled this(?:\.| while )|set the day to |removed the day\.)/;
+const BY_A_VA = /^([^":\n]{1,80}?) (?=delivered (?:the work|\d+ items)\.|(?:is checking|checked) "|cancelled this(?:\.| while )|set the day to |changed the day from |removed the day\.)/;
 
 /** A line of the system for the User, who knows one assistant by name. Any other VA in front of it goes without one. `me` and `assistant` are whole names. */
 export function oneAssistant(line: string, me?: string | null, assistant?: string | null): string {
@@ -317,27 +315,26 @@ export function oneAssistant(line: string, me?: string | null, assistant?: strin
   return NO_NAME + line.slice(by.length);
 }
 
-/** The same text for the User who made the correction: "You corrected this: Dana's budget is $950,000." `me` is the User's name. */
+/** The same text as the User reads it: "You corrected this: Dana's budget is $950,000." `me` is the User's name. What the assistant did keeps the assistant's name. */
 export function correctionForUser(text: string, me?: string | null): string {
-  const mine = me ? `${me.split(" ")[0]} set the day to ` : null;
-  if (mine && text.startsWith(mine)) return YOU_SET + text.slice(mine.length);
-  for (const [ticket, user] of CORRECTIONS) if (ticket.test(text)) return text.replace(ticket, () => user);
-  return text;
+  const first = me?.split(" ")[0];
+  for (const said of DAY_SAID) if (first && text.startsWith(first + said)) return `You${text.slice(first.length)}`;
+  return text.replace(CORRECTED, () => YOU_CORRECTED);
 }
 
 /** Puts the User's edit of that text back the way the ticket keeps it, where `was` is the ticket's own text. */
 export function correctionForTicket(text: string, was: string): string {
-  for (const [ticket, user] of CORRECTIONS) {
-    const start = ticket.exec(was)?.[0];
-    if (start && text.startsWith(user)) return start + text.slice(user.length);
+  const start = CORRECTED.exec(was)?.[0];
+  if (start && text.startsWith(YOU_CORRECTED)) return start + text.slice(YOU_CORRECTED.length);
+  for (const said of DAY_SAID) {
+    const by = was.split(said)[0];
+    for (const who of ["You", NO_NAME]) if (by !== was && /^[^\s:]{1,60}$/.test(by) && text.startsWith(who + said)) return by + text.slice(who.length);
   }
-  const by = was.split(DAY_SET)[0];
-  for (const said of [YOU_SET, `${NO_NAME} set the day to `]) if (/^[^\s:]{1,60}$/.test(by) && by !== was && text.startsWith(said)) return `${by} set the day to ${text.slice(said.length)}`;
   return text;
 }
 
 /** The first line of a ticket when something changed after it was opened: a correction, another day, a newer conversation. */
-const CHANGE_LINES = [...CORRECTIONS.map(([ticket]) => ticket), /^[^\s:]{1,60} set the day to /, /^After ".+?": /];
+const CHANGE_LINES = [CORRECTED, /^[^\s:]{1,60} (?:changed the day from|set the day to) /, /^After ".+?": /];
 
 /** A ticket's text in two: the line that says what changed, as the ticket keeps it, and the request itself. */
 export function requestParts(text: string): { change: string | null; request: string } {

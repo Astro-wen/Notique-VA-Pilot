@@ -1,7 +1,7 @@
 import test, { mock } from "node:test";
 import assert from "node:assert/strict";
 import type { Fact } from "@/lib/types";
-import { FEEDBACK_LABEL, SOURCE_LABEL, TASK_STATUS_LABEL, ago, agoWords, byWhen, changedSinceWords, correctionForTicket, correctionForUser, dateTime, dayName, dayText, dayUnder, expected, followUpText, noteDay, oldDay, plainDate, fromLocalInput, inSentence, projectLine, remaining, saidAbove, spanWords, taskState, toLocalInput } from "@/lib/client/format";
+import { FEEDBACK_LABEL, SOURCE_LABEL, TASK_STATUS_LABEL, ago, agoWords, byWhen, changedSinceWords, correctionForTicket, correctionForUser, dateTime, dayName, dayText, dayUnder, expected, followUpText, noteDay, oldDay, oneAssistant, plainDate, fromLocalInput, inSentence, projectLine, remaining, saidAbove, spanWords, taskState, toLocalInput } from "@/lib/client/format";
 
 const LA = "America/Los_Angeles";
 // Wednesday, December 23, 2026, 10:00 AM in Los Angeles.
@@ -169,7 +169,7 @@ test("a User reads their own correction as theirs, and an edit keeps it as the t
 
 test("the User reads their own change of day as theirs, and the ticket keeps the name", () => {
   const kept = "Carol changed the day from Friday, December 25 to Wednesday, December 30.\n\nPull three to five sales.";
-  const read = correctionForUser(kept);
+  const read = correctionForUser(kept, "Carol Winters");
   assert.equal(read, "You changed the day from Friday, December 25 to Wednesday, December 30.\n\nPull three to five sales.");
   assert.equal(correctionForTicket(read, kept), kept);
 });
@@ -193,6 +193,8 @@ test("CS: a request with changes says whether she promised it or asked for it", 
   assert.equal(changedSinceWords({ promised: "2027-01-04", is_request: true }), "Changed since you asked");
   assert.equal(changedSinceWords({ promised: null, is_request: false, requested_via: "in_app" }), "Changed since you asked");
   assert.equal(changedSinceWords({ promised: null, is_request: false }), null);
+  // The day of a showing is no promise of the work around it.
+  assert.equal(changedSinceWords({ promised: "2027-01-04", is_request: false, requested_via: "auto", day_kind: "for" }), "Changed since this was opened");
 });
 
 test("G11: a day that has passed says so", () => {
@@ -235,6 +237,19 @@ test("R7 and H8: the history does not repeat what stands above it", () => {
   assert.equal(saidAbove('After "Tom called": The price is $579,000.', above), true);
   assert.equal(saidAbove("Corrected by Ruth: The price is $585,000.", above), false);
   assert.equal(saidAbove('Ruth promised this in "Tom called".', above), false);
+});
+
+test("a day her assistant moved never reads You, and goes back to the ticket as it was", () => {
+  const read = (line: string) => correctionForUser(oneAssistant(line, "Morgan Bailey", "Patrick Reyes"), "Morgan Bailey");
+  const his = "Patrick changed the day from Friday, January 8 to Tuesday, January 5.\n\nBook the stager.";
+  assert.equal(read(his), his);
+  assert.equal(correctionForUser(his), his);
+  const another = his.replace("Patrick", "Paolo");
+  assert.equal(read(another), his.replace("Patrick", "Your assistant"));
+  assert.equal(correctionForTicket(read(another), another), another);
+  const hers = his.replace("Patrick", "Morgan");
+  assert.equal(read(hers), his.replace("Patrick", "You"));
+  assert.equal(correctionForTicket(read(hers), hers), hers);
 });
 
 test("a day she set herself reads You, and goes back to the ticket as it was", () => {

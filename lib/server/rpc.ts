@@ -2235,7 +2235,7 @@ async function buildProject(project: Project, forAgent: boolean, withUnverified 
     project,
     agent: agentRow,
     va: assistant ? { id: assistant.id, name: assistant.name ?? "Your assistant" } : null,
-    events: forAgent ? rawEvents.filter((e) => e.status === "submitted" || (withUnverified && (e.status === "ready" || e.status === "in_review"))).map((e) => ({ ...stripEvent(e, true, withUnverified), by_user: e.created_by === project.agent_id })) : allEvents,
+    events: forAgent ? rawEvents.filter((e) => e.status === "submitted" || (withUnverified && ["ready", "in_review", "escalated"].includes(e.status))).map((e) => ({ ...stripEvent(e, true, withUnverified), by_user: e.created_by === project.agent_id })) : allEvents,
     processingEvents: allEvents.filter((e) => e.status === "processing" || e.status === "extracting").length,
     facts,
     historyFacts,
@@ -3944,7 +3944,11 @@ export const handlers: Record<string, Handler> = {
       patch.status = "in_progress";
       patch.delivered_at = null;
     }
-    const rows = wrote(await db().from("tasks").update(patch).eq("id", task.id).eq("status", "delivered").select("*")) as Task[];
+    // The User's screen says this when she copies, saves or sends the work. It never takes the place of "Edited it", which somebody chose.
+    const took = p.role === "agent" && feedback === "used_as_is";
+    const write = db().from("tasks").update(patch).eq("id", task.id).eq("status", "delivered");
+    const rows = wrote(await (took ? write.or("agent_feedback.is.null,agent_feedback.neq.edited") : write).select("*")) as Task[];
+    if (rows.length === 0 && took) return (await decorateTasks([await loadTask(p, task.id)]))[0];
     if (rows.length === 0) throw new RpcError(JUST_CHANGED, 409);
     const row = rows[0];
     if (feedback === "revision_requested") {
