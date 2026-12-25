@@ -529,7 +529,7 @@ export function Ticket({ nav, taskId, onChanged }: { nav: VaNav; taskId: string;
             )}
           </p>
         ) : null}
-        {data.va_opened && !asked ? <p className="mt-0.5 text-[13px] tabular-nums text-ink-3">{data.va_opened.name} opened it {inSentence(dateTime(data.va_opened.at, tz)).replace(/, (?=\d+:)/, " at ")}.</p> : null}
+        {data.va_opened && ["in_app", "several"].includes(task.requested_via ?? "") ? <p className="mt-0.5 text-[13px] tabular-nums text-ink-3">{data.va_opened.name} opened it {inSentence(dateTime(data.va_opened.at, tz)).replace(/, (?=\d+:)/, " at ")}.</p> : null}
         <div className="-ml-1 mt-1.5 flex flex-wrap items-center gap-x-4 gap-y-1 empty:hidden">
           {open ? (
             <span className="relative inline-flex items-center">
