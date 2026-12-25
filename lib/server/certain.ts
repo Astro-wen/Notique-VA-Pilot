@@ -112,7 +112,7 @@ export function oneName(body: string, name: string | null | undefined, category:
   const end = new RegExp(`\\n\\s*${esc(first)}\\s*$`);
   let text = body.trimEnd();
   while (end.test(text) && end.test(text.replace(end, ""))) text = text.replace(end, "").trimEnd();
-  const message = /\b(?:e-?mail|text|SMS|message|letter|note|reply)\b/i.test(`${asked.title} ${asked.instructions ?? ""}`) || /\b(?:e-?mail|text|SMS|message)\b/i.test(asked.description) || /^[ \t]*(?:Subject:|(?:Hi|Hello|Dear|Good (?:morning|afternoon|evening))\b|\p{Lu}[\p{L}'’-]+(?: and \p{Lu}[\p{L}'’-]+)?,[ \t]*$)/mu.test(text);
+  const message = /\b(?:e-?mail|text|SMS|message|letter|note|reply)\b/i.test(`${asked.title} ${asked.instructions ?? ""}`) || /\b(?:e-?mail|text|SMS|message)\b/i.test(asked.description) || /^[ \t]*(?:Subject:|(?:Hi|Hello|Dear|Good (?:morning|afternoon|evening))\b|\p{Lu}[\p{L}'’-]+(?: and \p{Lu}[\p{L}'’-]+)?,(?:[ \t]*$|[ \t]+(?:here|this|these|I|we|you|your|as|thank)\b))/mu.test(text);
   return !message && /^(?:Research|Listing shortlist|Comparison table)$/.test(category) ? text.replace(new RegExp(`(?<!:[ \\t]*)\\n\\s*(?:Prepared by:?\\s+)?${esc(first)}\\s*$`), "").trimEnd() : text;
 }
 
@@ -163,7 +163,7 @@ export function onlyMissing(gap: string, name: string | null | undefined, people
     // The list is no form to fill: "Doug's email address: [ADD: Doug's email address]". Only here: in a draft its last line is a gap.
     .replace(/\s*:\s*\[ADD\b[^\]]*\](?=[.\s]*$)/, "")
     // "Confirm that the home is listed with Doug Renfro" says something else, so no verb may stand in between.
-    .replace(/^((?:Confirm|Check|Verify)\s+(?:the|each|her|his|their)\s+(?:(?!\b(?:is|are|was|were|be|has|have|had|can|will|listed|with)\b)[^;()])+?)\s+with\s+(the\s+(?:lender|clients?|buyers?|sellers?|photographer|inspector|listing\s+agent)|\p{Lu}[\p{L}-]+(?:\s+\p{Lu}[\p{L}-]+)?)(?=\s*(?:\(|[.,;]|$))/u, (all, thing: string, who: string) => (known(who) ? thing : all))
+    .replace(/(?<=^|[.]\s+)((?:Confirm|Check|Verify)\s+(?:the|each|her|his|their)\s+(?:(?!\b(?:is|are|was|were|be|has|have|had|can|will|listed|with)\b)[^;.()])+?)\s+with\s+(the\s+(?:lender|clients?|buyers?|sellers?|photographer|inspector|listing\s+agent)|\p{Lu}[\p{L}-]+(?:\s+\p{Lu}[\p{L}-]+)?)(?=\s*(?:\(|[.,;]|$)|\s+before\b)/gu, (all, thing: string, who: string) => (known(who) ? thing : all))
     // "Confirm the payoff with the lender or a current statement" keeps the statement.
     .replace(/^((?:Confirm|Check|Verify)\s[^;.]+?\swith)\s+the\s+(?:lender|clients?|buyers?|sellers?|photographer|inspector|listing\s+agent)\s+or\s+(?=(?:an?|the|public|county)\s)/, "$1 ")
     .replace(new RegExp(`^(?:Confirm|Check|Verify)\\s+with\\s+${not}[^.,;:()]{2,60}?\\s+(?:that|whether)\\s+(?=\\S)`, "u"), "Whether ")
@@ -402,11 +402,14 @@ const NOTES = "(?:(?:verified|given|known|client|deal)\\s+)*(?:facts?|notes?|(?:
 /** "In the notes from the survey" are somebody's own notes. */
 const NOT_HERS = "(?!\\s+(?:from|about|of|on|you|she|he|we|I)\\b)";
 const UNCHECKED = "(?:the\\s+|her\\s+)?(?:unverified|unchecked|AI)\\s+(?:AI\\s+)?notes\\b(?:\\s+(?:that\\s+)?(?:nobody\\s+has|not\\s+yet)\\s+checked(?:\\s+yet)?)?";
+const FACTS = /\b([Tt])he\s+(?:(?:verified|given|known)[\s_]+)?facts\b(?!:|\s+(?:about|of|on|behind)\b)/g;
+const FACTS_IN_A_DRAFT = /\b([Tt])he\s+(?:(?:verified|given|known)[\s_]+facts\b|facts\b(?=\s+(?:do|does|did|say|give|name|list|show|state|mention|include|tell|have|only|provided|given|are\s+(?:not|un\w+))\b)|(?<=\b(?:in|from|by|per)\s[Tt]he\s+)facts\b)(?!:|\s+(?:about|of|on|behind)\b)/g;
 /** What is missing, in words for a person. "Pre-photo list: not in the facts" is "Pre-photo list: not known yet". */
 export function plainly(text: string, first: string | null | undefined): string {
   return herName(text, first)
     // What the model was given are notes for a person. "The facts about the roof" are its own words.
-    .replace(/\b([Tt])he\s+(?:verified|given|known)[\s_]+facts\b(?!:|\s+(?:about|of|on|behind)\b)|\b([Tt])he\s+facts\b(?=\s+(?:do|does|did|say|give|name|list|show|state|mention|include|tell|have|only|also|provided|given|are\s+(?:not|un\w+)|for\s+(?:this|that))\b)|(?<=\b(?:in|from|by|per)\s)([Tt])he\s+facts\b(?!:|\s+(?:about|of|on|behind)\b)/g, (_, a?: string, b?: string, c?: string) => `${a ?? b ?? c}he notes`)
+    // In a letter "stick to the facts" are her words, so there only what says or holds something is meant.
+    .replace(first ? FACTS : FACTS_IN_A_DRAFT, "$1he notes")
     .replace(/\brequest\s+and\s+facts\b/g, "request and the notes")
     .replace(/\b(un)?verified[\s_]+facts\b/gi, (_, un?: string) => (un ? "unverified notes" : "notes"))
     .replace(new RegExp(`,?\\s+(?:since|as|because)\\s+(?:the\\s+${NOTES}\\s+(?:do|does)\\s*(?:not|n['’]t)|[^.;,\\d]{0,60}\\bin\\s+the\\s+${NOTES}\\b${NOT_HERS})\\b[^.;,]*`, "gi"), "")

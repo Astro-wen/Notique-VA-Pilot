@@ -442,11 +442,17 @@ test("an answer under its label and an hour in brackets stay in a draft", () => 
   const plain = { title: "Pull the sales", description: "" };
   assert.equal(oneName("Sales\n\nSeller's side:\nMarian", "Marian", "Research", plain), "Sales\n\nSeller's side:\nMarian");
   assert.equal(oneName("Sales\n\nSource: county\nMarian", "Marian", "Research", plain), "Sales\n\nSource: county");
+  // Written to somebody in its first line, so it is a message and is signed.
+  const table = "Beacon and Ferry St condos side by side\n\nIngrid, here is the comparison for you and your brother.\n\nMarian";
+  assert.equal(oneName(table, "Marian", "Comparison table", plain), table);
+  assert.equal(oneName("Homes\n\nReno, near the river\n\nMarian", "Marian", "Research", plain), "Homes\n\nReno, near the river");
   assert.equal(asNotes("[Check-in at 3 PM] [Check the price]"), "[Check-in at 3 PM] [ADD: Check the price]");
 });
 
 test("a paper to look in and a public office stay in what is missing", () => {
   for (const same of ["Confirm with the preapproval letter that the limit is $420,000.", "Confirm with the HOA website that dogs are allowed.", "Check with the listing whether the washer stays.", "Confirm with the permit office that the deck permit was closed."]) assert.equal(onlyMissing(same, "Marian"), same);
+  assert.equal(onlyMissing("Monday, December 21 is before today. Confirm the showing date and time with Camille Ferris before this email is sent.", "Marian", "Camille Ferris"), "Monday, December 21 is before today. Confirm the showing date and time before this email is sent.");
+  assert.equal(onlyMissing("Confirm the price with Marian before this email is sent.", "Marian", "Camille Ferris"), "Confirm the price with Marian before this email is sent.");
   assert.equal(onlyMissing("Confirm with Beth that the letter is ready.", "Marian"), "Whether the letter is ready.");
   assert.equal(onlyMissing("Confirm with the listing agent that the washer stays.", "Marian"), "Whether the washer stays.");
   assert.equal(onlyMissing("Confirm with the building manager that dogs are allowed.", "Marian"), "Whether dogs are allowed.");
@@ -478,6 +484,7 @@ test("what a point tells stays when the notes behind it go", () => {
     ["Confirm the earnest money, since the $9,500 is recorded only in unverified notes.", "Confirm the earnest money, since the $9,500 is unverified."],
     ["Confirm the address, which came from unverified notes.", "Confirm the address, which is unverified."],
     ["Confirm the showing day against the listing, since the facts are unverified.", "Confirm the showing day against the listing, since the notes are unverified."],
+    ["Confirm the wording for the windows, so the description matches the facts before the draft goes out.", "Confirm the wording for the windows, so the description matches the notes before the draft goes out."],
     ["The survey is not in the notes from Tom.", "The survey is not in the notes from Tom."],
   ]) assert.equal(plainly(text, "Marian"), want);
   for (const letter of ["Those are the facts.", "Stick to the facts in the disclosure.", "I am writing because the fence is in the notes from the survey."]) assert.equal(plainly(letter, null), letter);
