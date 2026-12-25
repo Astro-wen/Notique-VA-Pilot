@@ -566,7 +566,7 @@ ${transcript}`;
   const given = [transcript, prior, ...(input.corrections ?? []).map((c) => c.now), input.project.client_name, input.project.budget ?? "", input.eventTitle, input.agentFullName ?? "", ...(input.openRequests ?? [])].join("\n");
   const asCalled = withoutGuessedNames(rawFacts.filter((f) => f.section === "people" && typeof f.subject === "string").map((f) => f.subject as string), input.project.client_name, given);
   // The words of a task: only what somebody said, and the User by her name where nobody else in it could be "the agent".
-  const plain = (text: string) => onlySaid(asCalled(text), given);
+  const plain = (text: string) => onlySaid(withoutPassing(asCalled(text)), given);
   for (const f of rawFacts) {
     const section = String(f.section ?? "") as Section;
     const statement = withoutPassing(saidOn(asCalled(String(f.statement ?? "").trim()), eventDay));

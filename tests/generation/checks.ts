@@ -126,9 +126,10 @@ const COUNTS = "one|two|three|four|five|six";
 export function nobodySaid(text: string, given: string): string | null {
   const said = (words: RegExp) => words.test(given);
   for (const m of text.matchAll(new RegExp(`\\b(?:\\d|${COUNTS})[- ](bed|bath|stor|car)[a-z]*`, "gi"))) if (!said(new RegExp(m[1] === "stor" ? "stor(?:y|ies)|level|stairs" : m[1], "i"))) return m[0];
-  for (const m of text.matchAll(/\bsingle[- ]family\b|\bdetached\b|\bsteady\b/gi)) if (!said(new RegExp(m[0], "i"))) return m[0];
-  // A history is past years. A placeholder may say how wide the assistant could look.
-  for (const m of text.replace(/\[[^\]]*\]/g, " ").matchAll(/\b(?:last|past|previous)\s+(?:[\w-]+\s+){0,2}(?:days|weeks|months|years)\b/gi)) if (!said(new RegExp(m[0], "i")) && !(/^past years$/i.test(m[0]) && said(/\bhistory\b/i))) return m[0];
+  // A placeholder may ask what kind of home to look at, and say how wide to look. A history is past years.
+  const plain = text.replace(/\[[^\]]*\]/g, " ");
+  for (const m of plain.matchAll(/\bsingle[- ]family\b|\bdetached\b|\bsteady\b/gi)) if (!said(new RegExp(m[0], "i"))) return m[0];
+  for (const m of plain.matchAll(/\b(?:last|past|previous)\s+(?:[\w-]+\s+){0,2}(?:days|weeks|months|years)\b/gi)) if (!said(new RegExp(m[0], "i")) && !(/^past years$/i.test(m[0]) && said(/\bhistory\b/i))) return m[0];
   return null;
 }
 /** How the model speaks of what it was given. A person reads "not known yet". */

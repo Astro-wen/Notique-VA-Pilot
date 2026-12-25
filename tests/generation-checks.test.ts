@@ -164,7 +164,7 @@ test("what a careful reader accepts is no failure", () => {
 test("a house nobody described, a limit nobody set and words about the model's own reading are found", () => {
   const said = "Harlan: The upstairs bath leaks. No stairs please\nMarian: Three bedrooms, right?";
   for (const text of ["a two-car garage", "a single-family home", "sales in the last six months"]) assert.ok(nobodySaid(text, said), text);
-  for (const text of ["three bedrooms", "a one-story home", "2 baths", "[ADD: sales in the last six months]"]) assert.equal(nobodySaid(text, said), null, text);
+  for (const text of ["three bedrooms", "a one-story home", "2 baths", "[ADD: sales in the last six months]", "[ADD: confirm single-family only, or list other types]"]) assert.equal(nobodySaid(text, said), null, text);
   for (const text of ["The day is not in the facts.", "It comes from unverified notes.", "so the agent can send it", "the agent's notes"]) assert.match(text, WORKING);
   for (const text of ["The listing agent can send it.", "Look at the notes on each sale.", "In fact it is sold."]) assert.doesNotMatch(text, WORKING);
   const draft = { title: "Read the disclosure", description: "", category: "Research" };

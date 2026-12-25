@@ -51,8 +51,8 @@ export function saidOn(text: string, said: string): string {
   });
 }
 
-/** "To sign tonight, Friday, December 18" keeps the date alone, because "tonight" is wrong a day later. */
-export const withoutPassing = (text: string) => text.replace(new RegExp(`(?<=\\S\\s)(?:tonight|today|tomorrow),\\s+(?=(?:${DAY}),?\\s+(?:${MONTH})\\s+\\d)`, "g"), "");
+/** "To sign tonight, Friday, December 18" keeps the date alone, because "tonight" is wrong a day later. So does "by Monday, Monday, December 21". */
+export const withoutPassing = (text: string) => text.replace(new RegExp(`(?<=\\S\\s)(?:tonight|today|tomorrow),\\s+(?=(?:${DAY}),?\\s+(?:${MONTH})\\s+\\d)|\\b(${DAY}),\\s+(?=\\1,?\\s+(?:${MONTH})\\s+\\d)`, "g"), "");
 
 const money = (text: string) =>
   [...text.matchAll(/\$\s?(\d[\d,]*(?:\.\d+)?)\s*(k|m|thousand|million)?\b/gi)].map((m) => Math.round(Number(m[1].replace(/,/g, "")) * (/^(?:k|thousand)$/i.test(m[2] ?? "") ? 1e3 : m[2] ? 1e6 : 1)));
@@ -222,7 +222,7 @@ const ITEMS = new RegExp(`(\\ban?\\s+)?\\b(${ITEM}(?:(?:,[ \\t]*(?:and[ \\t]+)?|
 /** No thing that the figure describes: then there is nothing left to stand alone. */
 const NO_THING = /^(?:in|on|at|with|without|for|near|and|or|but|by|to|from|of|under|over|that|which|who|is|are|was|were|has|have|had|should|would|will|can|may|must|if|than|plus|as|so|because|behind|between|within|around|close|only)$/i;
 /** The words in front of a figure that need it: "at least", "three or", "3-". */
-const NEEDS_FIGURE = new RegExp(`(?:\\bat\\s+(?:least|most)|\\bup\\s+to|\\bthan|\\bminimum(?:\\s+of)?|\\bexactly|\\bonly|\\bor|\\b${NUMBER}\\s*(?:to|and|[-–/&+])|,)\\s*$`, "i");
+const NEEDS_FIGURE = new RegExp(`(?:\\bat\\s+(?:least|most)|\\bup\\s+to|\\bthan|\\bminimum(?:\\s+of)?|\\bexactly|\\bonly|\\bor|\\b${NUMBER}\\s*(?:to|and|[-–/&+]))\\s*$`, "i");
 /** What a sentence leaves out, asks or compares means something else without its word. */
 const TURNED = /\b(?:not|no|never|without|whether|instead\s+of|nor|exclud\w*|avoid\w*|except|unless|compared|versus|vs|than)\b|n['’]t\b/i;
 const OR_BEHIND = /^[ \t]*(?:[\p{L}'’-]+[ \t]+){1,3}(?:or|instead\s+of|versus|vs|compared|rather\s+than)\b/iu;
@@ -255,7 +255,7 @@ function sorted(text: string, given: string): { text: string; left: string[] } {
     });
     if (keep.every(Boolean)) return all;
     const front = whole.slice(0, at).split(/[.!?;\n]/).at(-1) as string;
-    if (NO_THING.test(letter + others) || NEEDS_FIGURE.test(front) || TURNED.test(front) || OR_BEHIND.test(whole.slice(at + all.length - 1))) {
+    if (NO_THING.test(letter + others) || NEEDS_FIGURE.test(front) || (!lead && /,\s*$/.test(front)) || TURNED.test(front) || OR_BEHIND.test(whole.slice(at + all.length - 1))) {
       left.push(...items.filter((item, i) => !keep[i] && new RegExp(`^${NUMBER}[- ]`, "i").test(item)));
       return all;
     }

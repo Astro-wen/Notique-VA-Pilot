@@ -113,6 +113,8 @@ test("tonight goes when its date stands behind it", () => {
   const said = "Marian will write up the counteroffer at $482,000 with no credit and the porch swing excluded, and have it ready for Walter to sign tonight, Friday, December 18.";
   assert.equal(withoutPassing(said), said.replace("tonight, ", ""));
   assert.equal(withoutPassing("Walter signs tonight."), "Walter signs tonight.");
+  assert.equal(withoutPassing("Marian will send Harlan the recent sales on his street by Monday, Monday, December 21."), "Marian will send Harlan the recent sales on his street by Monday, December 21.");
+  assert.equal(withoutPassing("Open Saturday, Sunday, December 20 is off."), "Open Saturday, Sunday, December 20 is off.");
 });
 
 test("the same sentence under two sections stands once", () => {
@@ -158,7 +160,7 @@ test("in a reading the note is marked, the words are cleaned, and a certain note
   assert.equal(sure.confidence, 0.9);
   const price = await read("$472,000 is $17,000 under the list price", { section: "properties", tag: "Detail", subject: "36 Orchard Hill Rd", statement: "The list price of 36 Orchard Hill Rd is $489,000." });
   assert.equal(price.confidence, 0.5);
-  const booking = await read("Thursday at 10 AM works for the photos", { section: "next_steps", tag: "User", subject: "Marian", statement: "Marian will book the photographer for Thursday, December 17 at 10 AM.", follow_up_date: "2026-12-17", suggested_task: { title: "Draft the photographer booking request for 1260 Sandpiper Way", description: "Book the photographer for Thursday, December 17 at 10 AM at 1260 Sandpiper Way." } });
+  const booking = await read("Thursday at 10 AM works for the photos", { section: "next_steps", tag: "User", subject: "Marian", statement: "Marian will book the photographer for Thursday, December 17 at 10 AM.", follow_up_date: "2026-12-17", suggested_task: { title: "Draft the photographer booking request for 1260 Sandpiper Way", description: "Book the photographer for tomorrow, Thursday, December 17 at 10 AM at 1260 Sandpiper Way." } });
   assert.deepEqual([booking.confidence, booking.suggested_task?.description], [0.9, "Ask to book the photographer for Thursday, December 17 at 10 AM at 1260 Sandpiper Way."]);
 });
 
@@ -175,6 +177,7 @@ test("a home has only what somebody said, and a search only the limits somebody 
   says("Include any package options for a single-family home.", "Include any package options for a home.");
   says("a typical 3-bedroom, two-bath, single-family home", "a typical home");
   says("An ideal single-family unit with an empty two-car garage", "An ideal unit with an empty garage");
+  says("Ask for a staging price for 27 Quarry Ln, a single-family house, with the address.", "Ask for a staging price for 27 Quarry Ln, a house, with the address.");
   says("Three-bedroom homes near Juniper Lane", "Homes near Juniper Lane");
   says("Find three recent sales on Juniper Lane, ideally in the last six months, that compare to it.", "Find three recent sales on Juniper Lane that compare to it.");
   says("Pull three sales near 412 Fir St from the last four months, a short list.", "Pull three sales near 412 Fir St, a short list.");
