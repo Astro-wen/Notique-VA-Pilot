@@ -38,7 +38,7 @@ The Supabase URL and publishable key are public values and live in `lib/config.t
 ```bash
 npm install
 cp .env.example .env.local   # fill in the first three keys
-npm run dev
+npm run dev                  # without the two NEXT_PUBLIC_SUPABASE values this uses the live database
 ```
 
 ## Tests
