@@ -84,7 +84,7 @@ test("a new password that is too short or too long is turned down before anythin
   await refused({ current: NOW }, 422, "Use at least 8 characters.");
   await refused({ current: NOW, password: "x".repeat(73) }, 422, "Use at most 72 characters.");
   // The sign in service counts bytes, and an accented letter is two.
-  await refused({ current: NOW, password: "\u00e9".repeat(37) }, 422, "Use at most 72 characters.");
+  await refused({ current: NOW, password: "\u00e9".repeat(37) }, 422, "This password is too long. Use a shorter one.");
   assert.deepEqual([calls, account.password], [[], NOW]);
   assert.deepEqual(await change({ current: NOW, password: "x".repeat(72) }), { ok: true });
 });
@@ -100,6 +100,7 @@ test("the current password is checked first, and only a right one is called the 
 test("an admin sets no password that is too long, and none on the own account", async () => {
   const reset = (user_id: string, password: string) => handlers.adminResetPassword({ profile: person("admin"), token: "screen" }, { user_id, password }) as Promise<unknown>;
   await assert.rejects(reset(randomUUID(), "x".repeat(73)), { message: "New password must be at most 72 characters." });
+  await assert.rejects(reset(randomUUID(), "\u00e9".repeat(37)), { message: "This password is too long. Use a shorter one." });
   await assert.rejects(reset(ID, NEXT), { status: 403, message: "Change your own password in the account menu." });
   assert.deepEqual([calls, account.password], [[], NOW]);
 });
