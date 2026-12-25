@@ -69,7 +69,7 @@ export function contacts(work: { title: string; description: string }, people: s
     for (const order of orders) {
       for (const m of text.matchAll(new RegExp(`${ORDER}(${order})`, "gu"))) {
         // "So Marian can pick and send them to Theo", "Marian will review and send it to Theo": then it is she who sends.
-        const lead = text.slice(0, m.index).split(/[.!?;\n]/).at(-1) ?? "";
+        const lead = /^\s*[.!?;\n]/.test(m[0]) ? "" : (text.slice(0, m.index).split(/[.!?;\n]/).at(-1) ?? "");
         if (!new RegExp(`\\b(?:so(?: that)? (?:I|she|${FIRST}) (?:can|may|will)|for (?:me|her|${FIRST}) to|${FIRST} (?:can|may|will))\\b`).test(lead)) return m[0].replace(/^[.!?;:,\s]+/, "").trim();
       }
     }
