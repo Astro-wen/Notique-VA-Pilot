@@ -6,18 +6,19 @@ Two apps share one deployment:
 
 | Path | Who | What |
 | --- | --- | --- |
-| `/va` | VA, Admin | Queue, event verification, projects, tickets, data sources, QC review |
-| `/agent` | Agent | Projects with Deal status, Timeline, Tasks, Files |
+| `/va` | VA, Admin | Today, Conversations, Tickets, Check-in, Clients, Quality review, and Email where a mailbox can be connected |
+| `/agent` | Agent | Clients with Deal status, Conversations, Requests, Files |
 | `/admin` | Admin | Accounts and VA to agent assignments |
-| `/p?t=...` | Anyone with the link | Read-only deal profile, expires after 14 days |
+| `/p?t=...` | Anyone with the link | Read-only deal status, expires after 14 days |
 
 ## First-time setup
 
-1. **Database.** Open the Supabase SQL editor and run `supabase/migrations/20261111000000_init.sql` once. Skip this if the Supabase GitHub integration already applied it.
-2. **Environment variables.** In Vercel, add the three required values from `.env.example`, then redeploy.
+1. **Database.** Open the Supabase SQL editor and run every file in `supabase/migrations`, in the order of their names. Skip this if the Supabase GitHub integration applies them.
+2. **Environment variables.** In Vercel, add the four required values from `.env.example`, then redeploy.
    - `SUPABASE_SECRET_KEY`: Supabase > Project Settings > API keys > Secret key (starts with `sb_secret_`)
    - `ASSEMBLYAI_API_KEY`: speech to text for recordings
    - `OPENROUTER_API_KEY`: fact extraction and screenshot reading
+   - `CRON_SECRET`: a long random text. The daily job does not run without it
 3. **First admin.** Visit `/setup` on the deployed site and create the admin account. The page locks itself once one account exists.
 4. **People.** In `/admin`, add each VA and agent with a temporary password, then tick which agents each VA serves.
 
@@ -36,12 +37,23 @@ The Supabase URL and publishable key are public values and live in `lib/config.t
 
 ```bash
 npm install
-cp .env.example .env.local   # fill in the three keys
+cp .env.example .env.local   # fill in the first three keys
 npm run dev
 ```
+
+## Tests
+
+```bash
+npm run test:unit      # no keys, no database
+npm run test:int       # needs a local database, see tests/integration/setup.mjs
+npm run test:gen       # calls the real model, which costs money
+npm run test:journey   # the real model too, see tests/journey/run.mjs
+```
+
+The click-through of the User screens is in `CLAUDE.md`.
 
 ## Limits to know about
 
 - Supabase Free caps uploads at 50 MB per file. Longer recordings need the Pro plan or a compressed file.
 - Chat and status updates refresh by polling every 15 to 30 seconds.
-- Follow Up Boss is not connected. Use Written note to bring CRM notes in and Copy profile note to take results out.
+- Follow Up Boss is not connected.
