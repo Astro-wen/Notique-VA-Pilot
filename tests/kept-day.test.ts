@@ -4,7 +4,7 @@ import { keepsDay, sameButDay } from "@/lib/server/keptday";
 
 // When a promise made anew without a day keeps the one it had. The whole way is in tests/followed.test.ts.
 const DALE = { statement: "Barbara will email Dale four homes that fit by noon on Friday, December 25.", day: "2026-12-25" };
-const keeps = (statement: string, said: string[] = ["Ok, I will only send you homes with a garage."], around: string[] = ["Connie says they all need a garage."], condition: string | null = null) => keepsDay(DALE, { statement, said, around, condition });
+const keeps = (statement: string, said: string[] = ["Ok, I will only send you homes with a garage."], around: string[] = ["Connie says they all need a garage."], condition: string | null = null, before: string[] = []) => keepsDay(DALE, { statement, said, before, around, condition });
 const PLAIN = "Barbara will email Dale four homes with a garage.";
 
 test("a detail changes no day", () => {
@@ -12,7 +12,7 @@ test("a detail changes no day", () => {
   assert.ok(keeps("Barbara will email Dale four homes with a garage by noon."));
   assert.ok(keepsDay({ statement: "Joyce will send Marlene three recent sales near the Shoreline house by noon on Friday, December 25.", day: "2026-12-25" }, {
     statement: "Joyce will send Marlene three recent sales near the Shoreline house, limited to houses with a two-car garage and showing the days on market for each, instead of all recent sales.",
-    said: ["Joyce, one more thing on those recent sales. Only houses with a two car garage please, ours has one.", "Sure, only with a two car garage."], around: ["Can you put the days on market too?"], condition: null,
+    said: ["Joyce, one more thing on those recent sales. Only houses with a two car garage please, ours has one.", "Sure, only with a two car garage."], before: [], around: ["Can you put the days on market too?"], condition: null,
   }));
   for (const statement of [PLAIN, "Barbara will email Dale five homes under $450,000 with a sun room.", "Barbara will email Dale homes that sold in the last six months.", "Barbara will email Dale the two homes at 12 May St and 1905 Elm St."]) assert.ok(keeps(statement), statement);
   for (const line of ["Connie told me today they all need a garage.", "We don't need the pool, only a garage.", "Don't worry, all of them will have a garage.", "Our house was 30 days on the market."]) assert.ok(keeps(PLAIN, [line], [line]), line);
@@ -39,12 +39,25 @@ test("a day that is moved, called off, left open or said anew does not stay", ()
   assert.ok(!keeps(PLAIN, undefined, undefined, "the lender's answer"));
 });
 
-test("only the day changed: the words of Gwen's two promises, and what is new work", () => {
-  const task = (title: string) => ({ title, description: "", category: "Research", est_minutes: null });
-  const old = { statement: "Morgan will send Gwen three recent sales near 2214 Osage St before Sunday, December 27.", suggested_task: task("Pull three recent comparable sales near 2214 Osage St") };
-  const same = (statement: string, title = "Pull three recent sales near 2214 Osage St") => sameButDay({ statement, suggested_task: task(title) }, old, []);
+test("rs-6: a weekday, a weekend, an evening or an hour in the lines of the note, or just before them, drops the day", () => {
+  for (const line of ["Ok, garage. It might be Saturday.", "Saturday then.", "You'll have it over the weekend.", "I can't make noon.", "That will take me longer though.", "Maybe tonight.", "Tomorrow then.", "Ok, 3 PM.", "Sat?"]) assert.ok(!keeps(PLAIN, [line], []), line);
+  // The client asks and she only agrees.
+  assert.ok(!keeps(PLAIN, ["Ok"], ["Can you do it Monday instead?"], null, ["Can you do it Monday instead?"]));
+  // Two lines on, a weekday may be about anything.
+  assert.ok(keeps(PLAIN, undefined, ["See you Saturday at the ball game."]));
+  // That she cannot make it, or needs longer, counts in every line beside the note.
+  for (const line of ["I can't make noon.", "I cannot make it by then.", "That will take me longer though.", "It needs a little longer.", "I won't be able to make Friday.", "I won't have it ready.", "I can't get it done by noon."]) assert.ok(!keeps(PLAIN, undefined, [line]), line);
+  for (const line of ["We can't do that price.", "I will make it a short list.", "The drive is longer than I like.", "They can't make an offer yet."]) assert.ok(keeps(PLAIN, undefined, [line]), line);
+});
+
+test("only the day changed: the words of the two promises decide, never the title of the task", () => {
+  const same = (statement: string) => sameButDay(statement, "Morgan will send Gwen three recent sales near 2214 Osage St before Sunday, December 27.");
   assert.ok(same("Morgan will send Gwen three recent sales near 2214 Osage St on Monday, January 4."));
   assert.ok(same("Morgan will send Gwen the three recent sales near 2214 Osage St by noon tomorrow."));
   for (const statement of ["Morgan will send Gwen four recent sales near 2214 Osage St on Monday, January 4.", "Morgan will send Gwen three recent sales near 1840 Field Ct on Monday, January 4.", "Morgan will send Gwen three recent sales near 2214 Osage St with a garage on Monday, January 4.", "Morgan will send Gwen recent sales near 2214 Osage St on Monday, January 4."]) assert.ok(!same(statement), statement);
-  assert.ok(!same("Morgan will send Gwen three recent sales near 2214 Osage St on Monday, January 4.", "Refresh the three recent sales near 2214 Osage St"));
+  // rs-4: Dale's shortlist, as the model wrote it both times.
+  const dale = "Ruth will email Dale four homes that fit by noon, Friday, December 25.";
+  assert.ok(sameButDay("Ruth will email Dale four homes that fit by Monday, January 4.", dale));
+  assert.ok(sameButDay("Ruth will email Dale the four homes that fit on Monday, January 4 instead of Friday.", dale));
+  assert.ok(!sameButDay("Ruth will email Dale four homes with a garage that fit by Monday, January 4.", dale));
 });

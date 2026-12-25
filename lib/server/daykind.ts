@@ -75,8 +75,8 @@ const ON = new RegExp(`(?:\\b(?:on|for)\\s+${BETWEEN}|\\b${PART})$`, "i");
 const THING_ON = new RegExp(`\\b(?:documents?|docs|papers?|search|signs?|docusign|alerts?|reports?|lockbox|survey|certificate|packet|utilities)\\b[^.!?]*\\bon\\s+${BETWEEN}$`, "i");
 /** Between "will" and the date: a clause of its own, or somebody else's deadline. The hour is then not known to be this work's. */
 const NOT_HERS = /\b(?:that|which|who|not|needs?|wants?|must|is|are|was|were|due|good|valid|extension|if|whether|from)\b|n['\u2019]t\b|\bto\s+(?!(?:the|a|an|her|his|their|my|our|your|its|all|both|each|every|him|them|us|me|you|everyone)\b|\d|[A-Z])[a-z]/;
-/** Which things she sends, "four homes that fit their needs". It says nothing about a day. */
-const WHICH_ONES = /(?<=\p{Ll}s)\s+(?:that|which)\s+(?:fit|match|suit|qualify|meet(?=\s+(?:the|their|her|his)\b))(?:\s+(?:them|him|her(?!\s+(?:needs|wants|budget|criteria|wish\s+list|search|requirements|price\s+range))|(?:the|their|her|his)\s+(?:needs|wants|budget|criteria|wish\s+list|search|requirements|price\s+range)))?(?=\s+(?:by|before|no\s+later)\b)/giu;
+/** Which things she sends, "four homes that fit their needs", "four that fit". It says nothing about a day. */
+const WHICH_ONES = /(?<=\p{Ll}s|\b(?:one|two|three|four|five|six|seven|eight|nine|ten|\d+))\s+(?:that|which)\s+(?:fit|match|suit|qualify|meet(?=\s+(?:the|their|her|his)\b))(?:\s+(?:them|him|her(?!\s+(?:needs|wants|budget|criteria|wish\s+list|search|requirements|price\s+range))|(?:the|their|her|his)\s+(?:needs|wants|budget|criteria|wish\s+list|search|requirements|price\s+range)))?(?=\s+(?:by|before|no\s+later)\b)/giu;
 /** A deadline of the work, directly in front of the date. "Until" and "not before" are none. */
 const BY_DAY = new RegExp(`\\b(?:by|no later than|not later than|on or before)\\s+(?:on\\s+|(?:this|next|coming)\\s+)*$`, "i");
 /** The hour in front of the date: "by noon Thursday", "before 5 PM on Friday". */

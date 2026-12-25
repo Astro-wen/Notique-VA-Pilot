@@ -243,11 +243,11 @@ test("a promise made anew keeps its ticket: the day moves, one line says why, an
 const SATURDAY = { ...COMPS, statement: "Diane will set up a second showing of the Wolcott bungalow for Saturday, December 26 at 11 AM.", follow_up_date: "2026-12-26", suggested_task: { title: "Draft showing request for the Wolcott bungalow on Saturday, December 26 at 11 AM", description: "A two line text to the listing agent asking for a second showing Saturday, December 26 at 11 AM.", category: "Follow-up draft" } };
 const SUNDAY = { ...COMPS, change_type: "changed", statement: "Diane will set up the second showing of the Wolcott bungalow for Sunday, December 27 at 2 PM, since Tom has to work Saturday.", suggested_task: { title: "Draft the showing request for the Wolcott bungalow", description: "Two lines to the listing agent, asking for Sunday at 2 PM.", category: "Follow-up draft" } };
 const RUTH = `After "Tom called": ${SUNDAY.statement}`;
-async function ruth(between: (ticket: Row) => unknown = () => {}, day: string | null = "2026-12-27") {
+async function ruth(between: (ticket: Row) => unknown = () => {}, day: string | null = "2026-12-27", statement = SUNDAY.statement) {
   const first = await add(user, "First meeting", "text_upload", [SATURDAY]);
   const [ticket] = tables.tasks;
   await between(ticket);
-  const second = await add(user, "Tom called", "text_upload", [{ ...SUNDAY, follow_up_date: day, supersedes_id: factOf(first).id }]);
+  const second = await add(user, "Tom called", "text_upload", [{ ...SUNDAY, statement, follow_up_date: day, supersedes_id: factOf(first).id }]);
   assert.equal(tables.tasks.length, 1);
   return { first, second, ticket };
 }
@@ -256,15 +256,19 @@ const clean = () => { for (const name of ["events", "facts", "tasks", "task_mess
 test("R1 and D5: a new promise has the day it was given, never the one of the old promise", async () => {
   const { second, ticket } = await ruth();
   assert.deepEqual([factOf(second).follow_up_date, await lists(ticket.id)], ["2026-12-27", all("2026-12-27", false)]);
-  // No day, one before the conversation or one too far ahead: then nobody is told Saturday, and the VA is asked.
+  // No day, one before the conversation or one too far ahead: then nobody is told Saturday. The sentence that writes the
+  // day out has it, and of one that does not the VA is asked.
+  const vague = SUNDAY.statement.replace("Sunday, December 27 at 2 PM", "Sunday");
   for (const day of [null, "2026-12-22", "2028-01-05"]) {
-    clean();
-    const none = await ruth(undefined, day);
-    assert.deepEqual([factOf(none.second).follow_up_date, await lists(none.ticket.id)], [null, all(null, false)]);
+    for (const [statement, has] of [[SUNDAY.statement, "2026-12-27"], [vague, null]] as const) {
+      clean();
+      const none = await ruth(undefined, day, statement);
+      assert.deepEqual([factOf(none.second).follow_up_date, await lists(none.ticket.id)], [has, all(has, false)]);
+    }
   }
   // Neither does a day she had set on the request before that conversation.
   clean();
-  const moved = await ruth((t) => user("updateTask", { task_id: t.id, needed_by: DAY }), null);
+  const moved = await ruth((t) => user("updateTask", { task_id: t.id, needed_by: DAY }), null, vague);
   assert.deepEqual(await lists(moved.ticket.id), all(null, false));
 });
 
@@ -1831,20 +1835,68 @@ test("P1: a new note the model only calls settled keeps the day as well", async 
   assert.deepEqual([tables.tasks.length, factOf(second).supersedes_id, await lists(ticket.id)], [1, old.id, all("2026-12-28", false)]);
 });
 
-test("seams-8: another day for work that was delivered is suggested, and new work still opens", async () => {
+/* rs-1: what the two texts of Dale became, with the notes the model wrote. It named no older note and settled none. */
+const SHORTLIST = { ...COMPS, statement: "Diane will email Connie four homes that fit by noon, Friday, December 25.", follow_up_date: "2026-12-25", suggested_task: { title: "Build a shortlist of four homes like the one by the park", description: "", category: "Listing shortlist" } };
+const ONLY_GARAGE = { ...COMPS, lines: [2], statement: "Diane will send Connie only homes with a garage, four that fit by noon, Friday, December 25.", follow_up_date: null, suggested_task: { title: "Build a shortlist of four homes with a garage like the one by the park", description: "Find four homes for sale similar to the one in the neighborhood by the park", category: "Listing shortlist" } };
+const TEXT_3 = "Connie: Tom says they all need a garage.\nDiane: Ok, I will only send you homes with a garage.";
+
+test("rs-1: a promise made anew that the model tied to nothing keeps its one ticket, with its day and hour", async () => {
+  for (const statement of [ONLY_GARAGE.statement, "Diane will send Connie only homes with a garage."]) {
+    clean();
+    const first = await add(user, "Texts with Connie", "text_upload", [SHORTLIST], [], TEXT_1);
+    const second = await add(user, "Texts, Dec 24", "text_upload", [{ ...ONLY_GARAGE, statement }], [], TEXT_3);
+    const [ticket] = tables.tasks;
+    for (const checked of [false, true]) {
+      if (checked) for (const event of [first, second]) await submit(event);
+      assert.deepEqual([tables.tasks.length, ticket.status, factOf(second).supersedes_id, factOf(second).follow_up_date], [1, "received", factOf(first).id, "2026-12-25"], statement);
+      assert.deepEqual([await lists(ticket.id), await kinds(second, ticket.id)], [all("2026-12-25", false), ["2026-12-25 by noon"]], statement);
+      // It says what was added.
+      assert.ok(ticket.description.startsWith(`After "Texts, Dec 24": ${statement}`), ticket.description);
+      assert.ok(threadOf(ticket).at(-1)?.startsWith(`After "Texts, Dec 24": ${statement}`));
+    }
+  }
+});
+
+test("rs-1: with two promises that fit none is taken, and the new ticket has the day its sentence names", async () => {
+  await add(user, "Texts with Connie", "text_upload", [SHORTLIST, { ...SHORTLIST, statement: "Diane will email Connie homes with a view by noon, Friday, December 25.", suggested_task: { title: "Build a shortlist of homes with a garage and a view", description: "", category: "Listing shortlist" } }], [], TEXT_1);
+  const second = await add(user, "Texts, Dec 24", "text_upload", [ONLY_GARAGE], [], TEXT_3);
+  assert.equal(tables.tasks.length, 3);
+  const ticket = tables.tasks[2];
+  assert.deepEqual([factOf(second).supersedes_id, await lists(ticket.id), await kinds(second, ticket.id)], [null, all("2026-12-25", false), ["2026-12-25 by noon"]]);
+});
+
+test("rs-1: in an email only a line of her own is a promise of hers", async () => {
+  for (const [speaker, tied] of [["Diane Cole", true], ["Ray Orton", false]] as const) {
+    clean();
+    const first = await add(user, "Texts with Connie", "text_upload", [SHORTLIST], [], TEXT_1);
+    const mail = await add(user, "Re: homes", "text_upload", [], [], TEXT_3);
+    Object.assign(tables.events.find((e) => e.id === mail) as Row, { source: "email", status: "failed" });
+    tables.transcript_lines.forEach((l) => Object.assign(l, { speaker }));
+    answer = { summary: "A summary.", settles: [], speakers: {}, facts: [{ ...ONLY_GARAGE, confidence: 0.9 }] };
+    await va("retryEvent", { event_id: mail });
+    assert.equal(factOf(mail).supersedes_id, tied ? factOf(first).id : null, speaker);
+  }
+});
+
+test("seams-8, rs-4 and sw-3: another day for work that was delivered opens and suggests nothing, and new work still opens", async () => {
   const sales = { ...COMPS, statement: "Diane will send Connie three recent sales near 2214 Osage St before Sunday, December 27.", follow_up_date: "2026-12-27", suggested_task: { title: "Pull three recent comparable sales near 2214 Osage St", description: "Before Sunday, December 27.", category: "Research" } };
   const moved = { ...sales, change_type: "changed", statement: "Diane will send Connie three recent sales near 2214 Osage St on Monday, January 4.", follow_up_date: "2027-01-04", suggested_task: { title: "Pull three recent sales near 2214 Osage St", description: "With sale price, sale date and square footage.", category: "Research" } };
-  const run = async (status: string, over: Row = {}) => {
+  const run = async (status: string, over: Row = {}, was: Row = sales) => {
     clean();
-    const first = await add(user, "First meeting", "text_upload", [sales]);
+    const first = await add(user, "First meeting", "text_upload", [was]);
     Object.assign(tables.tasks[0], { status, ...(status === "delivered" ? { delivered_at: "2026-12-24T20:00:00Z" } : {}) });
     const second = await add(user, "Connie called", "text_upload", [{ ...moved, ...over, supersedes_id: factOf(first).id }]);
     const seen = tables.tasks.map((t) => t.status);
     await submit(second);
     assert.deepEqual(tables.tasks.map((t) => t.status), seen);
+    // The new day stands on the note either way, and no screen offers a ticket for work she has.
+    const detail = await va("getEvent", { event_id: second });
+    assert.deepEqual([detail.facts[0].follow_up_date, detail.ticketed], ["2027-01-04", [detail.facts[0].id]]);
     return seen;
   };
-  assert.deepEqual(await run("delivered"), ["delivered", "suggested"]);
+  assert.deepEqual(await run("delivered"), ["delivered"]);
+  // Nor when the model calls the same work something else, as it did for Dale.
+  assert.deepEqual(await run("delivered", { statement: "Diane will email Connie four homes that fit by Monday, January 4.", suggested_task: { title: "Pull four listings that fit Connie Alvarado's search", description: "", category: "Listing shortlist" } }, SHORTLIST), ["delivered"]);
   assert.deepEqual(await run("received"), ["received"]);
   assert.deepEqual(await run("delivered", { statement: "Diane will send Connie three recent sales near 2214 Osage St with a garage on Monday, January 4." }), ["delivered", "received"]);
 });

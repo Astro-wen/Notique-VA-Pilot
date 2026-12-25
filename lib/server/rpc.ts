@@ -12,6 +12,7 @@ import {
   draftDeliverable,
   draftFollowUp,
   extractFacts,
+  type ExtractedFact,
   getTranscription,
   isWork,
   lastModelUsed,
@@ -37,6 +38,7 @@ import { mailHandlers } from "./mail/handlers";
 import { doubtLine, doubtsOn, keepLine, keptByUser } from "./doubt";
 import { changedSince, type ChangeNote, type ChangeTask } from "./changes";
 import { attends, namesDay } from "./daykind";
+import { madeAnew, ownDay } from "./anew";
 import { keepsDay, sameButDay, type Heard } from "./keptday";
 import { BY_HAND, NEEDED_BY, actsIn, chainOf, dayKinds, daysSet, hangsOn, inParts, logRows, noteKinds, ticketDay, type Act, type LogRow, type PromiseRow, type TicketDay } from "./needed";
 import { afterLine, changeLine, corrected as correctedNote, correctionIn, cutTitle, cutWords, dayChanged, dayRemoved, daySet, kept, longDay, sameWork, titleFrom, withCorrection, withoutCorrection, type Changed } from "./work";
@@ -806,9 +808,12 @@ async function runExtraction(eventId: string) {
   // What was said about each note, for a promise made anew that names no day.
   const heard = sorted.map((f): Heard => ({
     said: f.lineIdx.map((i) => lines[i].text),
+    before: f.lineIdx.filter((i) => i > 0 && !f.lineIdx.includes(i - 1)).map((i) => lines[i - 1].text),
     around: lines.filter((_, i) => !f.lineIdx.includes(i) && f.lineIdx.some((n) => i >= n - 1 && i <= n + 2)).map((l) => l.text),
     condition: f.follow_up_condition,
   }));
+  await tieAnew(event, project, agentRow?.name ?? null, sorted.map((f, i) => ({ f, heard: heard[i], speakers: f.lineIdx.map((n) => ({ speaker: lines[n].speaker })) })), prior);
+  const said = userDay(event.occurred_at, agentRow?.timezone ?? "America/Los_Angeles");
   const kept = await daysKept(event, sorted.flatMap((f, i) => (f.section === "next_steps" && !f.follow_up_date && f.supersedes_id ? [{ ...f, ...heard[i], old: f.supersedes_id }] : [])));
   const rows = sorted.map((f, position) => {
     const evidence: Evidence[] = f.lineIdx.map((i) => ({
@@ -828,7 +833,7 @@ async function runExtraction(eventId: string) {
       change_type: f.change_type,
       changed_from: f.changed_from,
       supersedes_id: f.supersedes_id,
-      follow_up_date: f.follow_up_date ?? kept.get(f.supersedes_id ?? "") ?? null,
+      follow_up_date: f.follow_up_date ?? kept.get(f.supersedes_id ?? "") ?? (f.section === "next_steps" && isWork(f.tag) ? ownDay(f.statement, said) : null),
       follow_up_condition: f.follow_up_condition,
       evidence,
       suggested_task: f.suggested_task,
@@ -868,6 +873,30 @@ async function runExtraction(eventId: string) {
     for (const t of [...open, ...loose]) await systemMessage(t.id, doubtLine(event.title));
   }
   await audit(null, "event.extract", "event", eventId, { model: lastModelUsed, facts: rows.length, tickets_opened: work.opened, suggested: work.suggested });
+}
+
+/**
+ * A promise of hers that has no day, and that the model did not tie to the older one it is, is tied to it here. From
+ * there on it is a promise made anew like every other: one ticket, with the day it had.
+ */
+async function tieAnew(event: any, project: Project, userName: string | null, notes: { f: ExtractedFact; heard: Heard; speakers: { speaker: string | null }[] }[], prior: { id: string }[]): Promise<void> {
+  const hers = notes.flatMap(({ f, heard, speakers }) => {
+    const loose = f.section === "next_steps" && f.tag === "User" && !f.follow_up_date && !f.supersedes_id && f.suggested_task && !attends(f.statement);
+    return loose && (event.source !== "email" || citesUser(speakers, userName)) ? [{ f, note: { statement: f.statement, suggested_task: f.suggested_task as SuggestedTask, ...heard } }] : [];
+  });
+  if (hers.length === 0) return;
+  // What another note of this conversation replaces is taken.
+  const free = prior.map((x) => x.id).filter((id) => !notes.some((n) => n.f.supersedes_id === id));
+  const tasks = (q(await db().from("tasks").select("*").eq("project_id", project.id).in("status", OPEN_WORK)) as Task[]).filter((t) => t.origin_fact_id && free.includes(t.origin_fact_id));
+  if (tasks.length === 0) return;
+  const [days, rows] = await Promise.all([ticketDays(tasks), db().from("facts").select("id,section,tag,statement").in("id", tasks.map((t) => t.origin_fact_id as string))]);
+  const open = (q(rows) as { id: string; section: string; tag: string | null; statement: string }[]).flatMap((o) => {
+    const t = tasks.find((x) => x.origin_fact_id === o.id) as Task;
+    return o.section === "next_steps" && o.tag === "User" ? [{ id: o.id, statement: o.statement, suggested_task: t, day: days.get(t.id)?.day ?? null }] : [];
+  });
+  const ties = hers.map(({ f, note }) => ({ f, to: madeAnew(note, open, [userName ?? "", project.client_name])?.id }));
+  // Two new promises cannot both be the same older one.
+  for (const { f, to } of ties) if (to && ties.filter((x) => x.to === to).length === 1) f.supersedes_id = to;
 }
 
 /** The newest ten of these notes that their User gave other words: what each says now and what it said before. */
@@ -1091,19 +1120,19 @@ async function startedOn(tickets: { id: string; logged_ms?: number }[]): Promise
 }
 
 /**
- * The promises whose work was delivered already and that say nothing new but another day. To send it again is hers to
- * decide, so it is suggested and opens no second ticket. A new number, home or word is new work.
+ * The promises whose work was delivered already and that say nothing new but another day. She has the work, so nothing
+ * opens or is suggested for them. Only the note stays, with the new day. A new number, home or word is new work.
  */
 async function doneBefore(projectId: string, notes: ActionSource[]): Promise<Set<string>> {
   const again = notes.filter((f) => f.section === "next_steps" && isWork(f.tag) && f.supersedes_id && f.follow_up_date && f.suggested_task);
   if (again.length === 0) return new Set();
   const ids = again.map((f) => f.supersedes_id as string);
-  const olds = q(await db().from("facts").select("id,tag,statement,suggested_task,follow_up_date").in("id", ids)) as Pick<ActionSource, "id" | "tag" | "statement" | "suggested_task" | "follow_up_date">[];
+  const olds = q(await db().from("facts").select("id,tag,statement").in("id", ids)) as Pick<ActionSource, "id" | "tag" | "statement">[];
   const held = await ticketsOf(projectId, ids);
   return new Set(again.filter((f) => {
     const old = olds.find((o) => o.id === f.supersedes_id);
     const tickets = held.filter((h) => h.notes.has(f.supersedes_id as string)).map((h) => h.task);
-    return !!old && old.tag === f.tag && old.follow_up_date !== f.follow_up_date && tickets.length > 0 && tickets.every((t) => t.status === "delivered") && sameButDay(f, old, tickets.map((t) => t.title));
+    return !!old && old.tag === f.tag && tickets.length > 0 && tickets.every((t) => t.status === "delivered") && sameButDay(f.statement, old.statement);
   }).map((f) => f.id));
 }
 
@@ -1119,10 +1148,12 @@ const AUTO_TICKET_LIMIT = 6;
 async function openActionItems(event: any, facts: ActionSource[], userName: string | null, done: Set<string>): Promise<{ opened: number; suggested: number }> {
   let opened = 0;
   let suggested = 0;
-  const work = facts.filter((f) => f.suggested_task?.title && TASK_SECTIONS.includes(f.section as Section));
+  // Off the note as well, or the submit would suggest it.
+  if (done.size) await db().from("facts").update({ suggested_task: null }).in("id", [...done]);
+  const work = facts.filter((f) => !done.has(f.id) && f.suggested_task?.title && TASK_SECTIONS.includes(f.section as Section));
   // To meet somebody or to show a home is an appointment. What could be prepared for it was promised to nobody.
   const promised = (f: ActionSource) => f.section === "next_steps" && isWork(f.tag) && (f.tag === "Request" || !attends(f.statement)) && (event.source !== "email" || citesUser(f.evidence, userName));
-  const auto = new Set(work.filter((f) => promised(f) && !done.has(f.id)).slice(0, AUTO_TICKET_LIMIT));
+  const auto = new Set(work.filter(promised).slice(0, AUTO_TICKET_LIMIT));
   // The model is told not to suggest work that was already asked for, and does it anyway.
   const underway = q(await db().from("tasks").select("title,category,description").eq("project_id", event.project_id).in("status", OPEN_WORK)) as { title: string; category: string; description: string }[];
   // The promises first, so a suggestion can be compared with the tickets this conversation opened itself.
@@ -1130,7 +1161,7 @@ async function openActionItems(event: any, facts: ActionSource[], userName: stri
     const t = f.suggested_task as SuggestedTask;
     // A promise over the limit is still a promise, so it is always kept.
     if (!promised(f) && underway.some((u) => sameWork(t, u))) {
-      // Taken off the note as well, or the submit would suggest it again.
+      // The same goes for work that is open already.
       await db().from("facts").update({ suggested_task: null }).eq("id", f.id);
       continue;
     }

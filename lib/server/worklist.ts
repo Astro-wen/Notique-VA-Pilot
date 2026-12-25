@@ -251,7 +251,7 @@ const BESIDE = new RegExp(`${WRITTEN_DATE.source}\\s*(?:-|\u2013|to|or|and|throu
 const SLASHED = /\b(?:(?:Mon|Tues|Wednes|Thurs|Fri|Satur|Sun)day|by|on|before|until|due|from|to|not|or|and),?\s+\d{1,2}\/\d{1,2}(?:\/\d{2,4})?(?![\d/])/i;
 
 /** True when a sentence names more than one day, also one that datesInText leaves out: a day long past, "December 28 or 29", "12/28". */
-function namesMore(text: string): boolean {
+export function namesMore(text: string): boolean {
   const written = [...text.matchAll(WRITTEN_DATE)];
   const [days, years] = [new Set(written.map((m) => `${m[1].slice(0, 3)} ${Number(m[2])}`)), new Set(written.flatMap((m) => m[3] ?? []))];
   return days.size > 1 || years.size > 1 || BESIDE.test(text) || SLASHED.test(text);
