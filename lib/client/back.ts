@@ -1,5 +1,5 @@
 import { backOn } from "@/lib/server/time";
-import type { DayWord } from "@/lib/types";
+import type { DayWord, Task } from "@/lib/types";
 import { dayName, toLocalInput } from "./format";
 
 /** A day in the days ahead inside a sentence: "today", "tomorrow", "Monday". */
@@ -20,4 +20,21 @@ export function backLine(assistant: string, day: string, kind: DayWord | null | 
   if (!/^\d{4}-\d{2}-\d{2}$/.test(day)) return null;
   const back = backOn(now, zone);
   return back && lastDay(day, kind) < back ? `${assistant} is back ${dayAhead(back, toLocalInput(now.toISOString(), zone).slice(0, 10))}.` : null;
+}
+
+/** Where a request stands that nobody has started: "Patrick has seen it" once a VA opened it. */
+export const notStarted = (t: Pick<Task, "seen_by">): string => (t.seen_by ? `${t.seen_by} has seen it` : "Not started yet");
+
+/**
+ * The day a request is wanted by, while no time was given for it, with what she would ask next in one sentence behind it.
+ * Of a promise whose day comes before her assistant is back: "Promised for Sat, Dec 26 at noon. Toby is back Monday."
+ * What she asked for herself said so in the form. Of any that nobody has started, that it was seen.
+ */
+export function withBack(text: string, t: Pick<Task, "status" | "eta" | "eta_older" | "promised" | "day_kind" | "is_request" | "seen_by">, assistant: string | null | undefined, tz?: string | null, now = new Date()): string {
+  if (!t.promised || (t.eta && !t.eta_older) || !["received", "in_progress"].includes(t.status)) return text;
+  const zone = tz ?? "America/Los_Angeles";
+  const ahead = t.promised >= toLocalInput(now.toISOString(), zone).slice(0, 10);
+  const back = assistant && ahead && !t.is_request ? backLine(assistant, t.promised, t.day_kind, zone, now) : null;
+  const more = back ?? (t.status === "received" && t.seen_by ? `${notStarted(t)}.` : null);
+  return more ? `${text}. ${more}` : text;
 }

@@ -98,3 +98,16 @@ export async function openedSince(task: Pick<Task, "id" | "agent_id">, at: strin
   const rows = (res.data ?? []) as { actor_id: string | null; at: string }[];
   return rows.length ? { at: rows.find((r) => r.actor_id === task.agent_id)?.at ?? null } : null;
 }
+
+/** When a VA first opened each of these tickets, and who, from the record of openings, which starts on December 25, 2026. An admin who looked is left out. */
+export async function firstOpened(taskIds: string[], fail: (error: unknown) => Error): Promise<Map<string, { at: string; by: string | null }>> {
+  type Row = { object_id: string; actor_id: string | null; at: string };
+  const rows = await inParts(taskIds, 60, async (ids) => {
+    const res = await db().from("audit_log").select("object_id,actor_id,at").eq("action", "va.opened").eq("object_type", "task").eq("detail->>role", "va").in("object_id", ids).order("at", { ascending: true }).limit(1000);
+    if (res.error) throw fail(res.error);
+    return (res.data ?? []) as Row[];
+  });
+  const first = new Map<string, { at: string; by: string | null }>();
+  for (const r of rows) if (!first.has(r.object_id)) first.set(r.object_id, { at: r.at, by: r.actor_id });
+  return first;
+}

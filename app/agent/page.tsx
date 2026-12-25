@@ -6,8 +6,9 @@ import { ChevronRight, Plus } from "lucide-react";
 import { rpc } from "@/lib/client/api";
 import { agoWords, dueOrder, expected } from "@/lib/client/format";
 import { firstName, sentTo } from "@/lib/client/who";
+import { notStarted, withBack } from "@/lib/client/back";
 import { OWN_CARD, clientsOnly } from "@/lib/ownCard";
-import type { Project, ProjectListItem } from "@/lib/types";
+import type { Project, ProjectListItem, Task } from "@/lib/types";
 import { AddEventDialog } from "@/components/AddEventDialog";
 import { RowTitle } from "@/components/Amounts";
 import { Authed, useSession } from "@/components/Session";
@@ -217,7 +218,7 @@ function AgentApp() {
                                       <span className="hidden sm:inline">, </span>
                                     </span>
                                   ) : null}
-                                  <span className={cx("block first-letter:uppercase", t.client && "sm:inline", when?.late && "text-warn")}>{when ? when.text[0].toLowerCase() + when.text.slice(1) : t.status === "in_progress" ? "in progress" : "not started yet"}</span>
+                                  <span className={cx("block first-letter:uppercase", t.client && "sm:inline", when?.late && "text-warn")}>{when ? withBack(when.text[0].toLowerCase() + when.text.slice(1), { ...t, eta: t.eta, status: t.status as Task["status"] }, va, tz) : t.status === "in_progress" ? "in progress" : t.seen_by ? notStarted(t) : "not started yet"}</span>
                                 </span>
                               </span>
                               <ChevronRight className="h-4 w-4 shrink-0 text-ink-3" aria-hidden />

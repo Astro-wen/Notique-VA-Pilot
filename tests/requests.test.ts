@@ -23,7 +23,7 @@ async function standIn(input: RequestInfo | URL, init?: RequestInit): Promise<Re
   const rows = tables.get(url.pathname.slice("/rest/v1/".length)) ?? [];
   const method = init?.method ?? "GET";
   if (broken) return answer(500, { code: "XX000", message: "down", details: null, hint: null });
-  const hit = (row: Row) => [...url.searchParams].every(([key, want]) => key === "select" || key === "order" || (want.startsWith("in.(") ? want.slice(4, -1).split(",").includes(String(row[key])) : String(row[key]) === want.slice(3)));
+  const hit = (row: Row) => [...url.searchParams].every(([key, want]) => ["select", "order", "limit"].includes(key) || (want.startsWith("in.(") ? want.slice(4, -1).split(",").includes(String(row[key])) : String(row[key]) === want.slice(3)));
   if (method === "HEAD") return answer(200, null, { "content-range": `*/${rows.filter(hit).length}` });
   if (method === "POST") {
     meanwhile?.();
@@ -167,4 +167,69 @@ test("the form says that the request went and which file did not", () => {
   assert.equal(notThrough([miss("report.pdf")], "Toby"), 'Your request was sent. "report.pdf" did not go through.');
   assert.equal(notThrough([miss("a.pdf"), miss("b.pdf")], "Toby"), "Your request was sent. 2 files did not go through.");
   assert.equal(notThrough([miss("a.pdf"), miss("tour.mp4", 413)], "Toby"), 'Your request was sent. "tour.mp4" is too big. Ask Toby how to send it.');
+});
+
+/* ---------- somebody has seen it, and an hour ---------- */
+
+const { hourChanged, hourSaid, withHour } = await import("@/lib/server/hour");
+const { firstOpened } = await import("@/lib/server/seen");
+const { NEEDED_BY, dayKinds, daysSet, actsIn } = await import("@/lib/server/needed");
+const { notStarted, withBack } = await import("@/lib/client/back");
+const { hourOf } = await import("@/lib/client/format");
+
+test("an hour is kept as a sentence writes it, and the field reads it back", () => {
+  for (const [field, words] of [["15:00", "3 PM"], ["09:30", "9:30 AM"], ["12:00", "noon"], ["12:15", "12:15 PM"], ["00:00", "12 AM"], ["00:05", "12:05 AM"]]) {
+    assert.equal(hourSaid(field), words);
+    assert.equal(hourOf(words), field);
+  }
+  assert.deepEqual([hourSaid(""), hourSaid(null), hourSaid("25:00"), hourSaid("3 PM"), hourSaid(3)], [null, null, undefined, undefined, undefined]);
+  assert.equal(withHour("Wren set the day to Friday, December 25.", "3 PM"), "Wren set the day to Friday, December 25 at 3 PM.");
+  assert.equal(withHour("Wren removed the day.", undefined), "Wren removed the day.");
+  assert.deepEqual([hourChanged("Wren Hill", "3 PM"), hourChanged("Wren Hill", null)], ["Wren set the hour to 3 PM.", "Wren removed the hour."]);
+});
+
+test("the hour goes with the day it was given to", async () => {
+  const log = (at: number, detail: Row) => ({ object_id: "t", actor_id: "u", action: NEEDED_BY, at: `2026-12-2${at}T10:00:00Z`, detail });
+  const time = async (...rows: Row[]) => {
+    // The newest first, as the database answers it.
+    tables.set("audit_log", [...rows].reverse());
+    const days = await daysSet(["t"], fail);
+    return (await dayKinds([{ id: "t", origin_fact_id: null }], new Map([["t", { day: days.get("t") ?? null }]]), fail)).get("t") ?? null;
+  };
+  const first = log(1, { needed_by: "2026-12-28", before: null, needed_time: "3 PM" });
+  assert.deepEqual(await time(first), { day_kind: "by", day_time: "3 PM" });
+  assert.deepEqual(await time(log(1, { needed_by: "2026-12-28", before: null })), { day_kind: "by", day_time: null });
+  // Another day without an hour, another hour, and no day at all.
+  assert.deepEqual(await time(first, log(2, { needed_by: "2026-12-29", before: "2026-12-28" })), { day_kind: "by", day_time: null });
+  const hour = log(2, { needed_by: "2026-12-28", before: "2026-12-28", needed_time: "5 PM", hour_only: true });
+  assert.deepEqual(await time(first, hour), { day_kind: "by", day_time: "5 PM" });
+  assert.equal(await time(first, log(2, { needed_by: null, before: "2026-12-28" })), null);
+  // A new hour is no new day, so no line of the ticket says that the day was set again.
+  assert.deepEqual(actsIn([first, hour] as never, {}).acts.map((a) => a.day), ["2026-12-28"]);
+});
+
+test("the first VA who opened a ticket is named, never an admin", async () => {
+  const row = (object_id: string, actor_id: string, role: string, at: string) => ({ action: "va.opened", object_type: "task", object_id, actor_id, at, "detail->>role": role });
+  tables.set("audit_log", [row("t", "boss", "admin", "2026-12-25T08:00:00Z"), row("t", "tess", "va", "2026-12-25T09:00:00Z"), row("t", "toby", "va", "2026-12-25T10:00:00Z"), row("x", "boss", "admin", "2026-12-25T08:00:00Z")]);
+  assert.deepEqual([...(await firstOpened(["t", "x"], fail))], [["t", { at: "2026-12-25T09:00:00Z", by: "tess" }]]);
+  assert.deepEqual([notStarted({ seen_by: "Tess" }), notStarted({})], ["Tess has seen it", "Not started yet"]);
+});
+
+test("a promise for a day before her assistant is back says when that is", () => {
+  const now = new Date("2026-12-25T17:00:00Z");
+  const t = { status: "received" as const, eta: null, promised: "2026-12-26", day_kind: "by" as const, is_request: false };
+  const line = (over: Partial<Parameters<typeof withBack>[1]> = {}, who: string | null = "Toby") => withBack("Promised for Sat, Dec 26 at noon", { ...t, ...over }, who, "America/Los_Angeles", now);
+  const alone = "Promised for Sat, Dec 26 at noon";
+  assert.equal(line(), `${alone}. Toby is back Monday.`);
+  assert.equal(line({ status: "in_progress" }), `${alone}. Toby is back Monday.`);
+  // A time was given, or it was given for another day.
+  assert.equal(line({ eta: "2026-12-26T18:00:00Z" }), alone);
+  assert.equal(line({ eta: "2026-12-24T18:00:00Z", eta_older: true }), `${alone}. Toby is back Monday.`);
+  // He is there on that day, the day has passed, she asked for it herself, it waits for her, or there is no assistant.
+  for (const over of [{ promised: "2026-12-28" }, { promised: "2026-12-24" }, { is_request: true }, { status: "waiting" as const }]) assert.equal(line(over), alone);
+  assert.equal(line({}, null), alone);
+  // Seen, and still without a time. That he is away comes first.
+  assert.equal(line({ is_request: true, seen_by: "Tess" }), `${alone}. Tess has seen it.`);
+  assert.equal(line({ seen_by: "Tess" }), `${alone}. Toby is back Monday.`);
+  assert.equal(line({ is_request: true, seen_by: "Tess", eta: "2026-12-26T18:00:00Z" }), alone);
 });

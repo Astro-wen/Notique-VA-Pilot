@@ -332,6 +332,8 @@ export interface Task {
   asked_by?: string | null;
   /** In lists, only where an amount or a day in the title has a new one: the title in parts, struck as the opened request strikes it. */
   title_parts?: AmountPart[];
+  /** To the User, while nobody has started: the first name of the VA who opened it first. */
+  seen_by?: string;
   /** On her client page, while it waits for her answer: what was asked, in one line, as on home. */
   question?: string;
 }
@@ -590,7 +592,7 @@ export interface ProjectListItem extends Project {
   /** Suggested follow-ups the user has not sent or dismissed. */
   suggested?: number;
   /** Requests the assistant has, for the list across clients on the home screen. */
-  with_assistant?: { id: string; title: string; eta: string | null; status: string; /** The promised day, YYYY-MM-DD, which stands in for a missing eta. */ promised?: string | null; /** The kind of that day, and its time, as on a Task. */ day_kind?: DayWord | null; day_time?: string | null; day_moved?: boolean; eta_older?: boolean; /** Something the user asked the assistant for, and not a promise to a client. */ is_request?: boolean; /** The line of its text that says what changed, or nothing. */ description?: string; /** The title of a later conversation after which this may no longer be needed. */ maybe_dropped?: string | null; /** As on a Task. */ title_parts?: AmountPart[]; }[];
+  with_assistant?: { id: string; title: string; eta: string | null; status: string; /** The promised day, YYYY-MM-DD, which stands in for a missing eta. */ promised?: string | null; /** The kind of that day, and its time, as on a Task. */ day_kind?: DayWord | null; day_time?: string | null; day_moved?: boolean; eta_older?: boolean; /** Something the user asked the assistant for, and not a promise to a client. */ is_request?: boolean; /** The line of its text that says what changed, or nothing. */ description?: string; /** The title of a later conversation after which this may no longer be needed. */ maybe_dropped?: string | null; /** As on a Task. */ title_parts?: AmountPart[]; seen_by?: string; }[];
   /** Uploads that could not be read. */
   failed_events?: number;
   /** Notes that ask the User for a yes or no. */
@@ -723,6 +725,8 @@ export interface TaskDetail {
   contextEvents: { id: string; title: string; occurred_at: string }[];
   /** For staff: the later conversation that the first line of the ticket names. */
   after_event_id?: string;
+  /** For staff: the VA who opened it first, and when. Not there while no VA has. */
+  va_opened?: { name: string; at: string };
   /** For staff: whether the User was told of what she was last given here. Null when there is nothing she could have missed. */
   notice?: Notice | null;
 }

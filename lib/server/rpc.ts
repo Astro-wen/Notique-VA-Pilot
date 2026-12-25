@@ -34,6 +34,7 @@ import { CHECK_FAILED, DRAFT_FAILED, FILE_MISSING, NOT_FINISHED, NOT_SET_UP, NO_
 import { askOnRequest, checkinItems, checkinRows, markAsked, questionOn, questionToUser, withoutGreeting } from "./checkin";
 import { contactHandlers, projectContacts } from "./contacts";
 import { accountHolds, ownCard } from "./ownCard";
+import { hourChanged, hourSaid, withHour } from "./hour";
 import { NONE, clientOf, clientSaid, clientsOnly } from "@/lib/ownCard";
 import { DEAL_TYPES, dealForModel } from "./deal";
 import { passwordHandlers } from "./password";
@@ -58,7 +59,7 @@ import { DAY_LINE, afterLine, changeLine, corrected as correctedNote, correction
 import { byVerify, checkBy, datedWork, dayOf, earlyWork, localDay, promisedDay, worklistHandlers, type TicketNote } from "./worklist";
 import { ANSWERED, asNew, firstWords, newMessagesOn, questionIn, type Said } from "./unread";
 import { answersSince, marksOn, newsFrom, placeOf } from "./news";
-import { OPENED, REOPENED, givenOn, openedSince, unopenedOn } from "./opened";
+import { firstOpened, OPENED, REOPENED, givenOn, openedSince, unopenedOn } from "./opened";
 import { firstName, whoActed } from "@/lib/client/who";
 import { ANSWER_MAX, ASK, NOT_TRUE, QUESTION_MAX, SETTLED, askWith, readOnNotes } from "./questions";
 import { canSayNotRight, wantsWords } from "@/lib/client/asked";
@@ -1605,6 +1606,14 @@ async function agentSummaries(p: Profile): Promise<AgentSummary[]> {
   }));
 }
 
+/** The first name of the VA who opened each of these requests first, while it is not started. */
+async function seenBy(tasks: Pick<Task, "id" | "status">[]): Promise<Map<string, string>> {
+  const opened = await firstOpened(tasks.filter((t) => t.status === "received").map((t) => t.id), unread);
+  if (opened.size === 0) return new Map();
+  const names = await nameMap([...opened.values()].map((o) => o.by));
+  return new Map([...opened].flatMap(([id, o]) => { const name = firstName(names[o.by ?? ""]); return name ? [[id, name] as const] : []; }));
+}
+
 /** forHer: the User reads it herself, so it also says what waits on her. */
 async function projectList(agentId: string, forHer: boolean): Promise<ProjectListItem[]> {
   const projects = q(await db().from("projects").select("*").eq("agent_id", agentId).is("archived_at", null).order("created_at", { ascending: false })) as Project[];
@@ -1622,11 +1631,11 @@ async function projectList(agentId: string, forHer: boolean): Promise<ProjectLis
     forHer ? waitingOnHer(agentId, projects, tasks, events.filter((e) => e.status === "submitted").map((e) => e.id)) : null,
     forHer ? changesOn(tasks.filter(unused), changedAfter) : null,
   ]);
-  const [kinds, moved, older] = await Promise.all([dayKinds(tasks, promised, unread), movedFrom(tasks, promised), etasOlder(tasks, promised)]);
+  const [kinds, moved, older, seen] = await Promise.all([dayKinds(tasks, promised, unread), movedFrom(tasks, promised), etasOlder(tasks, promised), forHer ? seenBy(going) : new Map<string, string>()]);
   // The rows she reads the title of.
   const read = new Set([...going.map((t) => t.id), ...[...(hers?.waiting.values() ?? [])].flat().flatMap((r) => (["ready", "cancelled"].includes(r.kind) ? [r.id] : []))]);
   const struck = hers ? await struckTitles(tasks.filter((t) => read.has(t.id)).map((t) => ({ ...t, promised: promised.get(t.id)?.day ?? null, day_kind: kinds.get(t.id)?.day_kind ?? null, day_first: moved.get(t.id) ?? null })), true) : new Map<string, AmountPart[]>();
-  const row = (t: Task) => ({ id: t.id, title: t.title, eta: t.eta ?? null, status: t.status, promised: promised.get(t.id)?.day ?? null, day_kind: kinds.get(t.id)?.day_kind ?? null, day_time: kinds.get(t.id)?.day_time ?? null, day_moved: moved.has(t.id), eta_older: older.has(t.id), is_request: promised.get(t.id)?.request ?? false, description: String(t.description ?? "").split("\n")[0], maybe_dropped: doubts.get(t.id) ?? null, title_parts: struck.get(t.id) });
+  const row = (t: Task) => ({ id: t.id, title: t.title, eta: t.eta ?? null, status: t.status, promised: promised.get(t.id)?.day ?? null, day_kind: kinds.get(t.id)?.day_kind ?? null, day_time: kinds.get(t.id)?.day_time ?? null, day_moved: moved.has(t.id), eta_older: older.has(t.id), is_request: promised.get(t.id)?.request ?? false, description: String(t.description ?? "").split("\n")[0], maybe_dropped: doubts.get(t.id) ?? null, title_parts: struck.get(t.id), ...(seen.has(t.id) ? { seen_by: seen.get(t.id) } : {}) });
   return projects.map((p) => {
     const ev = events.filter((e) => e.project_id === p.id);
     const last = ev.map((e) => e.occurred_at).sort().pop() ?? null;
@@ -1751,8 +1760,16 @@ async function etasOlder(tasks: { id: string; eta: string | null; status: string
 /** The day a screen sent for a ticket: a day, null for none, or undefined when it sent nothing. */
 const neededIn = (args: any) => sentDay({ ...("needed_by" in args ? { follow_up_date: args.needed_by } : {}) });
 
+/** The hour a screen sent with that day: "3 PM", null for none, or undefined when it sent nothing. */
+function neededTimeIn(args: any): string | null | undefined {
+  if (!("needed_time" in args)) return undefined;
+  const hour = hourSaid(args.needed_time);
+  if (hour === undefined) throw new RpcError("Choose an hour.");
+  return hour;
+}
+
 /** Keeps the day somebody set on a ticket, or, with nobody's name, the one settleTickets found. It has to be on record before the call answers, or it would be lost silently. */
-async function setNeededBy(p: Profile | null, taskId: string, detail: { needed_by: string | null; before?: string | null } | { follows_note: true }) {
+async function setNeededBy(p: Profile | null, taskId: string, detail: { needed_by: string | null; before?: string | null; /** Its hour, as the lists say it. */ needed_time?: string | null; /** The day is the one it had. */ hour_only?: true } | { follows_note: true }) {
   wrote(await db().from("audit_log").insert({ actor_id: p?.id ?? null, action: NEEDED_BY, object_type: "task", object_id: taskId, detail }).select("id"));
 }
 
@@ -2449,11 +2466,12 @@ async function buildProject(project: Project, forAgent: boolean, withUnverified 
   // What she answered stays on her page while the VA has its conversation open again.
   const answeredAgain = forAgent ? uncheckedRows.filter((r) => r.resolved_at && r.verdict === "insufficient") : [];
   const askers = forAgent ? await askersOf(noteRows.filter((r) => r.verdict === "insufficient" && !r.resolved_at)) : new Map<string, string | null>();
-  const [names, struck, on] = await Promise.all([
+  const [names, struck, on, seen] = await Promise.all([
     nameMap([...noteRows.map((r) => r.verified_by), ...askers.values(), ...asked.map((a) => a.by)]),
     forAgent ? struckTitles(tasks, true) : new Map<string, AmountPart[]>(),
     // The VA's question goes with the note.
     readOnNotes([...noteRows.filter((r) => r.verdict !== "declined"), ...uncheckedRows].map((r) => r.id), unread),
+    forAgent ? seenBy(tasks) : new Map<string, string>(),
   ]);
 
   // Her answer stays under the note once the VA has approved or edited it. A note she put right or confirmed since has her own last word.
@@ -2579,7 +2597,7 @@ async function buildProject(project: Project, forAgent: boolean, withUnverified 
     ...(forAgent ? {} : { closed: done }),
     tasks: forAgent
       ? tasks.map((task) => {
-          const t = struck.has(task.id) ? { ...task, title_parts: struck.get(task.id) } : task;
+          const t = { ...task, ...(struck.has(task.id) ? { title_parts: struck.get(task.id) } : {}), ...(seen.has(task.id) ? { seen_by: seen.get(task.id) } : {}) };
           if (t.status !== "waiting") return t;
           const on = asked.find((a) => a.task.id === t.id);
           return { ...t, asked_by: names[on?.by ?? ""] ?? null, question: on?.text };
@@ -4254,7 +4272,11 @@ export const handlers: Record<string, Handler> = {
     // The first line names a later conversation. Its title there is cut and has no double quotes, see afterLine.
     const [later] = isStaff(p) && note && note.event_id !== task.origin_event_id && /^After "/.test(task.description) ? (q(await db().from("events").select("id,title").eq("id", note.event_id)) as { id: string; title: string }[]) : [];
     const after_event_id = later && task.description.startsWith(afterLine(later.title, "")) ? later.id : null;
-    return { task: { ...shown, corrected: said, ...(isStaff(p) ? { new_message: asNew(fresh) } : task.status === "waiting" ? { asked_by: names[questionIn(rawMessages as Said[])?.sender_id ?? ""] ?? null } : {}), changed_since, changed_after: after.get(task.id) ?? [] }, ...(isStaff(p) ? { notice: await noticeOn(task, given, unread) } : {}), project, messages, files: await decorateFiles(files), contextEvents: events, ...(after_event_id ? { after_event_id } : {}), ...(draft !== undefined ? { draft } : {}) };
+    // Who had it first, and when: one line on the ticket, and on her request while nobody has started.
+    const first = (await firstOpened([task.id], unread)).get(task.id);
+    const opener = first ? (await nameMap([first.by]))[first.by ?? ""] : null;
+    const opened = first && opener ? { name: firstName(opener) ?? opener, at: first.at } : null;
+    return { ...(isStaff(p) && opened ? { va_opened: opened } : {}), task: { ...shown, ...(!isStaff(p) && opened && task.status === "received" ? { seen_by: opened.name } : {}), corrected: said, ...(isStaff(p) ? { new_message: asNew(fresh) } : task.status === "waiting" ? { asked_by: names[questionIn(rawMessages as Said[])?.sender_id ?? ""] ?? null } : {}), changed_since, changed_after: after.get(task.id) ?? [] }, ...(isStaff(p) ? { notice: await noticeOn(task, given, unread) } : {}), project, messages, files: await decorateFiles(files), contextEvents: events, ...(after_event_id ? { after_event_id } : {}), ...(draft !== undefined ? { draft } : {}) };
   },
 
   /**
@@ -4284,7 +4306,7 @@ export const handlers: Record<string, Handler> = {
     return { ok: true };
   },
 
-  /** project_id is "none" for a request about no client. needed_by (a day, or null) is when the User needs it. Every list sends it as `promised`, with is_request true. */
+  /** project_id is "none" for a request about no client. needed_by (a day, or null) is when the User needs it. Every list sends it as `promised`, with is_request true. needed_time ("15:00") is its hour, sent as day_time. */
   async createTask(ctx, args): Promise<Task> {
     const p = me(ctx);
     const project = args.project_id === NONE ? await noClientCard(p, args.agent_id) : await loadProject(p, args.project_id);
@@ -4293,10 +4315,11 @@ export const handlers: Record<string, Handler> = {
     if (!["in_app", "text", "email", "call"].includes(via)) throw new RpcError("Choose how the User asked for this.");
     const details = optLongText(args.description, "Details", 2000);
     const needed = neededIn(args);
+    const hour = needed ? neededTimeIn(args) : undefined;
     const twinTask = await recentTwin<Task>("tasks", { project_id: project.id, title: str(args.title, "Title", 140), created_by: p.id, status: "received" });
     if (twinTask && twinTask.description === details) {
       const has = (await ticketDays([twinTask])).get(twinTask.id)?.day ?? null;
-      if (needed !== undefined && needed !== has) await setNeededBy(p, twinTask.id, { needed_by: needed, before: has });
+      if (needed !== undefined && needed !== has) await setNeededBy(p, twinTask.id, { needed_by: needed, before: has, ...(hour ? { needed_time: hour } : {}) });
       return (await decorateTasks([twinTask]))[0];
     }
     const row = wrote(
@@ -4318,7 +4341,7 @@ export const handlers: Record<string, Handler> = {
         .single(),
     ) as Task;
     await audit(p, "task.create", "task", row.id, { via });
-    if (needed) await setNeededBy(p, row.id, { needed_by: needed, before: null });
+    if (needed) await setNeededBy(p, row.id, { needed_by: needed, before: null, ...(hour ? { needed_time: hour } : {}) });
     return (await decorateTasks([row]))[0];
   },
 
@@ -4333,16 +4356,24 @@ export const handlers: Record<string, Handler> = {
     if (typeof args.category === "string") patch.category = str(args.category, "Category", 40);
     if ("est_minutes" in args) patch.est_minutes = Number.isFinite(Number(args.est_minutes)) && Number(args.est_minutes) > 0 ? Math.round(Number(args.est_minutes)) : null;
     const needed = neededIn(args);
+    const hour = needed ? neededTimeIn(args) : undefined;
     let row = Object.keys(patch).length ? (wrote(await db().from("tasks").update(patch).eq("id", task.id).select("*").single()) as Task) : task;
     const has = needed === undefined ? null : (await ticketDays([task])).get(task.id)?.day ?? null;
     if (needed !== undefined && needed !== has) {
-      const said = needed && has ? dayChanged(p.name, has, needed) : needed ? daySet(p.name, needed) : dayRemoved(p.name);
+      const said = withHour(needed && has ? dayChanged(p.name, has, needed) : needed ? daySet(p.name, needed) : dayRemoved(p.name), hour);
       const on = await dayToNote(p, row, needed);
-      for (const t of on) await setNeededBy(p, t.id, { needed_by: needed, before: has });
+      for (const t of on) await setNeededBy(p, t.id, { needed_by: needed, before: has, ...(hour === undefined ? {} : { needed_time: hour }) });
       await settleTickets(await heldBy(on));
       await sayOn(on.filter((t) => t.status !== "suggested"), said);
       if (isStaff(p)) await audit(p, ANSWERED, "task", task.id, { by: "day", ...(await readTo(task.id, args)) });
       row = await loadTask(p, task.id);
+    } else if (needed && hour !== undefined) {
+      const [shown] = await decorateTasks([task]);
+      // What waits on the day of a showing or on the day before has no hour of its own.
+      if ((shown.day_time ?? null) !== hour && (shown.day_kind ?? "by") === "by") {
+        await setNeededBy(p, task.id, { needed_by: needed, before: has, needed_time: hour, hour_only: true });
+        if (task.status !== "suggested") await systemMessage(task.id, hourChanged(p.name, hour));
+      }
     }
     return (await decorateTasks([row]))[0];
   },

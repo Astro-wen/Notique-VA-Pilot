@@ -147,7 +147,8 @@ export function actsIn(rows: LogRow[], names: Record<string, string>): { acts: A
     const act = { at: r.at, by: names[r.actor_id ?? ""] ?? "" };
     if (r.action === NEEDED_BY) {
       // Without a name the product kept what it found. That is no act.
-      if (r.actor_id && !d.follows_note) acts.push({ ...act, note: null, ticket: r.object_id, day: d.needed_by ?? null, from: d.before ?? null });
+      // An hour given to the day it already had moves no day.
+      if (r.actor_id && !d.follows_note && !d.hour_only) acts.push({ ...act, note: null, ticket: r.object_id, day: d.needed_by ?? null, from: d.before ?? null });
       continue;
     }
     const note = r.object_id;
@@ -244,9 +245,13 @@ export async function dayKinds(tickets: { id: string; origin_fact_id: string | n
     logRows(BY_HAND, [...ids, ...dated.map((t) => t.id)], fail),
   ]);
   const { acts, arrived } = actsIn(byHand, {});
+  // The hour somebody gave with the day it has now. Set again without one, that day has the hour its sentence gives it.
+  const hours = new Map(byHand.filter((r) => r.action === NEEDED_BY).map((r) => [r.object_id, r.detail as { needed_by?: string | null; needed_time?: string | null } | null]));
   return new Map(held.map((h) => {
+    const set = hours.get(h.id);
     const now = hangsOn(chainOf(h.first, h.notes, facts, arrived), acts.filter((a) => (a.note ? h.notes.has(a.note) : a.ticket === h.id)));
-    return [h.id, (now.day === days.get(h.id)?.day && now.kind) || SET_BY_HAND];
+    const kind = (now.day === days.get(h.id)?.day && now.kind) || SET_BY_HAND;
+    return [h.id, kind.day_kind === "by" && set?.needed_time !== undefined && set.needed_by === days.get(h.id)?.day ? { ...kind, day_time: set.needed_time } : kind];
   }));
 }
 

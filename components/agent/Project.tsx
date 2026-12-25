@@ -3,6 +3,7 @@ import { useEffect, useLayoutEffect, useRef, useState } from "react";
 import { ChevronDown, ChevronLeft, ChevronRight, Clock, FileText, Plus } from "lucide-react";
 import { ApiError, rpc } from "@/lib/client/api";
 import { MAYBE_DROPPED, SOURCE_LABEL, dateOnly, dateTime, dueOrder, expectedOpen, inSentence, projectLine, requestParts } from "@/lib/client/format";
+import { notStarted, withBack } from "@/lib/client/back";
 import { firstName, sendTo, sentTo, whoActed } from "@/lib/client/who";
 import type { EventRow, Fact, FileRow, Project, ProjectDetail, Task } from "@/lib/types";
 import { AddEventDialog } from "../AddEventDialog";
@@ -22,18 +23,18 @@ import { TaskCard, TaskFormDialog, openedFromFiles } from "./TaskCard";
 type Tab = "status" | "timeline" | "tasks" | "files";
 
 /** When the work was or will be there. */
-function taskTime(task: Task, tz: string): { text: string; late?: boolean } | null {
+function taskTime(task: Task, tz: string, vaName: string | null): { text: string; late?: boolean } | null {
   if (task.status === "suggested") return null;
   if (task.status === "delivered") return { text: `Delivered ${inSentence(dateTime(task.delivered_at, tz))}` };
   const due = expectedOpen(task, tz);
-  if (due) return due;
+  if (due) return { ...due, text: withBack(due.text, task, vaName, tz) };
   if (task.status === "in_progress") return { text: "In progress" };
-  return task.status === "received" && !task.maybe_dropped ? { text: "Not started yet" } : null;
+  return task.status === "received" && !task.maybe_dropped ? { text: notStarted(task) } : null;
 }
 
 /** The same row as on home. The heading of the group says the state. */
-function TaskRow({ task, tz, onOpen }: { task: Task; tz: string; onOpen: () => void }) {
-  const time = taskTime(task, tz);
+function TaskRow({ task, tz, vaName, onOpen }: { task: Task; tz: string; vaName: string | null; onOpen: () => void }) {
+  const time = taskTime(task, tz, vaName);
   return (
     <button className="btn flex w-full items-center gap-3 px-4 py-3 text-left hover:bg-page" onClick={onOpen}>
       <span className="min-w-0 flex-1">
@@ -217,7 +218,7 @@ function Requests({
           <ul className="divide-y divide-line">
             {rows.map((t) => (
               <li key={t.id}>
-                <TaskRow task={t} tz={tz} onOpen={() => onOpen(t.id)} />
+                <TaskRow task={t} tz={tz} vaName={vaName} onOpen={() => onOpen(t.id)} />
               </li>
             ))}
           </ul>
@@ -250,7 +251,7 @@ function Requests({
               <AnswerRow key={t.id} answered={ideas} row={t} receiptClassName={receipt}>
                 {() => (
                   <Card className="overflow-hidden">
-                    <TaskRow task={t} tz={tz} onOpen={() => onOpen(t.id)} />
+                    <TaskRow task={t} tz={tz} vaName={vaName} onOpen={() => onOpen(t.id)} />
                     {!preview ? (
                       <div className="flex flex-wrap gap-2 px-4 pb-3">
                         {/* Outlined: several of these stand on one screen, and none of them is the one next thing. */}

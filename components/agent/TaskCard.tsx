@@ -1,9 +1,10 @@
 "use client";
 import { Fragment, useEffect, useRef, useState } from "react";
 import { rpc } from "@/lib/client/api";
-import { MAYBE_DROPPED, changedSinceWords, correctionForTicket, correctionForUser, dateTime, dayName, expectedOpen, inSentence, requestParts, taskState } from "@/lib/client/format";
-import { backLine } from "@/lib/client/back";
+import { MAYBE_DROPPED, changedSinceWords, correctionForTicket, correctionForUser, dateTime, dayName, expectedOpen, hourOf, inSentence, requestParts, taskState } from "@/lib/client/format";
+import { backLine, notStarted, withBack } from "@/lib/client/back";
 import { OPENED_LINE, forHerToRead, originLine } from "@/lib/client/origin";
+import { hourSaid } from "@/lib/server/hour";
 import { addToRequest, notThrough, type FilesSent } from "@/lib/client/requestFiles";
 import { firstName, sendTo, sentTo } from "@/lib/client/who";
 import type { Correction } from "@/lib/client/amounts";
@@ -34,6 +35,11 @@ export function TaskFormDialog({ open, onClose, projectId, task, onSaved, projec
   const [needed, setNeeded] = useState("");
   const [dated, setDated] = useState(false);
   const was = task?.promised ?? "";
+  // Its hour, as the field holds it. The day of a showing and the day before one keep what their sentence says.
+  const timed = !task || (task.day_kind ?? "by") === "by";
+  const wasHour = (task && timed && hourOf(task.day_time)) || "";
+  const [hour, setHour] = useState("");
+  const dayMoved = needed !== was || (!!needed && hour !== wasHour);
   // The field has just been asked for, so the hand goes there.
   const [byHand, setByHand] = useState(false);
   const [busy, setBusy] = useState(false);
@@ -60,6 +66,7 @@ export function TaskFormDialog({ open, onClose, projectId, task, onSaved, projec
     setTitle(task?.title ?? "");
     setDescription(correctionForUser(task?.description ?? "", me?.profile.name));
     setNeeded(was);
+    setHour(wasHour);
     setDated(!!was);
     setByHand(false);
     setLocked(null);
@@ -100,7 +107,7 @@ export function TaskFormDialog({ open, onClose, projectId, task, onSaved, projec
     setFailed(null);
     setBusy(true);
     try {
-      const saved = task ? await rpc<Task>("updateTask", { task_id: task.id, title, ...(theirs ? {} : { description: details() }), ...(needed !== was ? { needed_by: needed || null } : {}) }) : await rpc<Task>("createTask", { project_id: pid, title, description, ...(needed ? { needed_by: needed } : {}) });
+      const saved = task ? await rpc<Task>("updateTask", { task_id: task.id, title, ...(theirs ? {} : { description: details() }), ...(dayMoved ? { needed_by: needed || null, ...(hour || wasHour ? { needed_time: hour || null } : {}) } : {}) }) : await rpc<Task>("createTask", { project_id: pid, title, description, ...(needed ? { needed_by: needed, ...(hour ? { needed_time: hour } : {}) } : {}) });
       if (!task && files.length) return await sendFiles(saved);
       finish(saved);
     } catch (err) {
@@ -116,7 +123,7 @@ export function TaskFormDialog({ open, onClose, projectId, task, onSaved, projec
   const canMessage = !!task && !!locked && !/delivered|cancelled|dismissed/.test(locked);
   async function sendAsMessage() {
     if (!task) return;
-    const parts = [title.trim() !== task.title ? `New title: ${title.trim()}` : "", !theirs && details().trim() !== task.description.trim() ? details().trim() || "Leave out the details." : "", needed !== was ? (needed ? `Needed by ${dayName(needed)}` : "No day it is needed by.") : ""].filter(Boolean);
+    const parts = [title.trim() !== task.title ? `New title: ${title.trim()}` : "", !theirs && details().trim() !== task.description.trim() ? details().trim() || "Leave out the details." : "", dayMoved ? (needed ? `Needed by ${dayName(needed)}${hour ? ` at ${hourSaid(hour)}` : ""}` : "No day it is needed by.") : ""].filter(Boolean);
     if (!parts.length) {
       onClose();
       return;
@@ -225,16 +232,28 @@ export function TaskFormDialog({ open, onClose, projectId, task, onSaved, projec
         {task ? null : <RequestFiles files={files} assistant={assistant} busy={busy} problem={fileProblem} onChange={setFiles} onProblem={setFileProblem} />}
         {dated ? (
           <div>
-            <div className="flex items-end gap-3">
+            <div className="flex flex-wrap items-end gap-3">
               <Field label={task?.day_kind === "for" ? "Day" : task && was && !task.is_request ? (task.day_kind === "before" ? "Promised before" : "Promised for") : task?.day_kind === "before" ? "Needed before" : "Needed by"}>
                 <Input type="date" className="!w-44 tabular-nums" autoFocus={byHand} value={needed} onChange={(e) => setNeeded(e.target.value)} />
               </Field>
-              {needed ? (
-                <Button variant="ghost" className="pointer-coarse:!h-11" onClick={() => setNeeded("")}>
-                  Clear
-                </Button>
+              {needed && timed ? (
+                <Field label="Hour (optional)">
+                  <Input type="time" className="!w-32 tabular-nums" value={hour} onChange={(e) => setHour(e.target.value)} />
+                </Field>
               ) : null}
             </div>
+            {needed ? (
+              <Button
+                variant="link"
+                size="sm"
+                onClick={() => {
+                  setNeeded("");
+                  setHour("");
+                }}
+              >
+                Clear
+              </Button>
+            ) : null}
             <p role="status" className={away ? "mt-1.5 text-[13px] text-ink-2" : undefined}>
               {away}
             </p>
@@ -421,11 +440,11 @@ export function TaskCard({ taskId, row, corrected, vaName, tz, preview, onClose,
         ? `${writer}, ${inSentence(dateTime(task.delivered_at, tz))}`
         : dateTime(task.delivered_at, tz)
       : due && !suggested
-        ? due.text
+        ? withBack(due.text, task, vaName, tz)
         : task.status === "received"
           ? task.maybe_dropped
             ? ""
-            : "Not started yet"
+            : notStarted(task)
           : suggested
             ? originLine(task) ?? "Suggested follow-up"
             : "";
