@@ -284,6 +284,18 @@ export function namesMore(text: string): boolean {
   return days.size > 1 || years.size > 1 || BESIDE.test(text) || SLASHED.test(text);
 }
 
+/** The sections whose words are read for a day. Left out: a question, a promise (it has a day of its own), and the ones that say who somebody is, why they move, what they wish for and what may go wrong. Their days are mostly not days to be ready for. */
+const DAY_SECTIONS = ["timeline", "properties", "decisions", "budget"];
+const DATE = "(?:[A-Z][a-z]+day,?\\s+)?(?:Jan|Feb|Mar|Apr|May|Jun|Jul|Aug|Sep|Oct|Nov|Dec)[a-z]*\\.?\\s+\\d";
+/** "the week of January 4", "Monday, December 28 or Tuesday", "the January 2 showing is cancelled", "the photos move off January 14". */
+const NO_ONE_DAY = [/\bweek(?:end)?\s+(?:of|starting|beginning)\b/i, /\bor\s+(?:Mon|Tues|Wednes|Thurs|Fri|Satur|Sun)day\b/, /\b(?:cancel|call(?:ed|s|ing)? off|postpone|no longer\b|does(?: not|n't) work\b)/i, new RegExp(`\\b(?:not(?: on| by)?|instead of|[Mm]ov(?:e|es|ed|ing)\\s(?:[^.]*\\s)?(?:off|from))\\s+${DATE}`)];
+/** Outside Timeline a day is often one something happened on, or a guess: "the roof was replaced December 28", "around January 5". */
+const NOT_AHEAD = [/\b(?:ago|since|last year|every year|birthday|anniversary)\b/i, /(?<!\bbe )\b(?:built|bought|purchased|sold|replaced|installed|remodeled|renovated|repaired|painted|passed|married|divorced|died|born)\b/i, new RegExp(`\\b(?:around|about|roughly|sometime)\\s+${DATE}`)];
+
+/** What asks the database for the notes that can come up between two days: one with such a day, or one whose words may name one. */
+export const comingFilter = (from: number, to: number): string =>
+  `follow_up_date.gte.${new Date(from * DAY_MS).toISOString().slice(0, 10)},and(section.in.(${DAY_SECTIONS.join(",")}),or(${monthsBetween(from, to).map((m) => `statement.imatch."\\m${m}[a-z]*[.]?[[:space:]]+[0-9]"`).join(",")}))`;
+
 /* ------------------------------------------------------------------ */
 /* The rules                                                           */
 /* ------------------------------------------------------------------ */
@@ -490,7 +502,7 @@ export function placeCheckin(count: number, last: Date | null, now: Date, tz: st
 /**
  * The day a note comes up, or null when it does not. The notes given here are verified and still open.
  * A note comes up when its day falls from today to SOON_DAYS ahead on the user's calendar.
- * The day is the note's follow-up date. A timeline note has none, so its words are read when they name exactly one day.
+ * The day is the note's follow-up date. Without one the words of a note in DAY_SECTIONS are read, when they name exactly one day.
  * A note with an open ticket is left to the ticket, and one whose ticket was delivered is done.
  * A day that has passed is not coming up, so it is not listed.
  */
@@ -500,11 +512,11 @@ export function noteDay(n: NoteIn, now: Date, tz: string): number | null {
   const near = (day: number) => day >= today && day - today <= SOON_DAYS;
   const dated = dayOf(n.follow_up_date);
   if (dated !== null) return near(dated) ? dated : null;
-  if (n.section !== "timeline") return null;
+  if (!DAY_SECTIONS.includes(n.section)) return null;
   const said = new Date(n.said_at);
   if (Number.isNaN(said.getTime())) return null;
   // "The closing moved from December 28 to January 15" names two days, and which one counts is not for us to guess.
-  if (namesMore(n.statement)) return null;
+  if (namesMore(n.statement) || [...NO_ONE_DAY, ...(n.section === "timeline" ? [] : NOT_AHEAD)].some((words) => words.test(n.statement))) return null;
   const [day] = datesInText(n.statement, localParts(said, tz));
   return day !== undefined && near(day) ? day : null;
 }
@@ -691,7 +703,7 @@ export function buildWorklist(input: WorklistInput, now: Date): Worklist {
 /** The most rows one query may return. PostgREST stops at 1000 without saying so. */
 const ROWS = 1000;
 
-/** The three-letter month names a stretch of days touches, for a first pass over timeline notes. */
+/** The three-letter month names a stretch of days touches, for a first pass over the notes. */
 export function monthsBetween(from: number, to: number): string[] {
   const names = new Set<string>();
   for (let day = from; day <= to; day += 1) names.add(MONTHS[new Date(day * DAY_MS).getUTCMonth()]);
@@ -837,8 +849,6 @@ export function worklistHandlers(kit: ServerKit, changesOn: (tasks: ChangeTask[]
       const todays = users.map((u) => localDay(now, u.timezone));
       const firstDay = Math.min(...todays);
       const lastDay = Math.max(...todays) + SOON_DAYS;
-      const ymd = (day: number) => new Date(day * DAY_MS).toISOString().slice(0, 10);
-      const monthFilter = monthsBetween(firstDay, lastDay).map((m) => `statement.ilike.*${m}*`).join(",");
 
       const [clientRes, ticketRes, ticketActivityRes, conversationRes, conversationActivityRes, messageRes, noteRes, watchRes, senderRes, asked, checkedRes, dated, writtenRes, news, forAdmin] = await Promise.all([
         db().from("projects").select("id,agent_id,client_name,created_at,archived_at,is_own").in("agent_id", ids).order("created_at", { ascending: false }).limit(ROWS),
@@ -854,7 +864,7 @@ export function worklistHandlers(kit: ServerKit, changesOn: (tasks: ChangeTask[]
           .eq("events.status", "submitted")
           .in("verdict", ["approved", "edited"])
           .is("resolved_at", null)
-          .or(`follow_up_date.gte.${ymd(firstDay)},and(section.eq.timeline,or(${monthFilter}))`)
+          .or(comingFilter(firstDay, lastDay))
           // The nearest days first, so a read that comes back full has kept the ones that come up soonest.
           .order("follow_up_date", { ascending: true, nullsFirst: false })
           .limit(ROWS),

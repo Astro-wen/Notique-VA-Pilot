@@ -370,9 +370,36 @@ test("words that name more than one day give none", () => {
   for (const statement of ["Closing is December 28 at 2 PM.", "The offer expires December 28. December 28 is firm."]) assert.notEqual(day(statement), null, statement);
 });
 
-test("words are only read for timeline notes", () => {
-  assert.equal(noteDay(note({ section: "decisions", statement: "They will decide by December 28." }), NOW, LA), null);
-  assert.equal(noteDay(note({ statement: "Jarvis will call on December 28." }), NOW, LA), null);
+test("U33: words are read for the homes, the decisions and the money too, and never for who somebody is, why they move, a question or a promise", () => {
+  const day = (section: string, statement: string) => noteDay(note({ section, statement }), NOW, LA);
+  assert.equal(day("properties", "The inspection at 118 Fern St is Tuesday, December 29 at 10 AM."), TODAY + 6);
+  assert.equal(day("properties", "The seller moved the inspection from Tuesday to Wednesday, December 30 at 2 PM."), TODAY + 7);
+  assert.equal(day("decisions", "They will decide by December 28."), TODAY + 5);
+  assert.equal(day("budget", "The approval letter runs out December 28."), TODAY + 5);
+  assert.equal(day("next_steps", "Jarvis will call on December 28."), null);
+  assert.equal(day("people", "Ida: Greta's sister, visiting on Saturday, December 26."), null);
+  assert.equal(day("questions", "Which Wednesday does Nora mean by next Wednesday, said on Wednesday, December 23?"), null);
+  assert.equal(day("motivation", "Their second child is due December 28."), null);
+  assert.equal(day("risks", "The December 28 finish may slip."), null);
+  assert.equal(day("needs", "Olive hopes to move by December 28."), null);
+});
+
+test("U33: a stretch of days, a day that is off and a day something already happened are not coming up", () => {
+  const day = (statement: string, section = "properties") => noteDay(note({ section, statement }), NOW, LA);
+  for (const statement of [
+    "No showings the weekend of Saturday, December 26 while Ida visits.",
+    "The painters come the week of December 28.",
+    "The showing on Saturday, December 26 is cancelled.",
+    "The photos move off Monday, December 28 because Dale has eye surgery.",
+    "The inspection is Monday, December 28 or Tuesday.",
+    "They can see it around December 28.",
+    "The roof was replaced December 28.",
+    "They bought it on December 28, nine years ago.",
+    "Vacant since December 28.",
+    "The furnace was put in on December 28, 2017.",
+  ]) assert.equal(day(statement), null, statement);
+  assert.equal(day("The closing is the week of December 28.", "timeline"), null);
+  for (const statement of ["The roof will be replaced December 28.", "The appraisal was moved to December 28.", "The roofer starts December 28, takes three days, and costs $14,200."]) assert.equal(day(statement), TODAY + 5, statement);
 });
 
 /* ---------- Quiet clients ---------- */

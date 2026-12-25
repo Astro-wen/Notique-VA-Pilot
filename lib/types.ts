@@ -628,6 +628,8 @@ export interface ComingUp {
   text: string;
   /** Nobody has checked it yet. */
   unverified: boolean;
+  /** Her own words, on a note she corrected and the assistant has not settled. */
+  said?: boolean;
 }
 
 /**

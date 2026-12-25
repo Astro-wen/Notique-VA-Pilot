@@ -18,7 +18,7 @@ const plain = (v: unknown) => (v === null || v === undefined ? null : String(v))
 const parts = (list: string) => list.match(/(?:[^,()]|\([^()]*(?:\([^()]*\)[^()]*)*\))+/g) ?? [];
 
 function passes(row: Row, column: string, expr: string): boolean {
-  if (column === "or") return parts(expr.slice(1, -1)).some((p) => (p.startsWith("and(") ? parts(p.slice(4, -1)) : [p]).every((x) => passes(row, x.split(".")[0], x.slice(x.indexOf(".") + 1))));
+  if (column === "or") return parts(expr.slice(1, -1)).some((p) => (p.startsWith("and(") ? parts(p.slice(4, -1)) : [p]).every((x) => x.startsWith("or(") ? passes(row, "or", x.slice(2)) : passes(row, x.split(".")[0], x.slice(x.indexOf(".") + 1))));
   if (column.startsWith("events.")) return passes(tables.events.find((e) => e.id === row.event_id) ?? {}, column.slice(7), expr);
   if (expr.startsWith("not.")) return !passes(row, column, expr.slice(4));
   const [field, key] = column.split("->>");
@@ -30,6 +30,7 @@ function passes(row: Row, column: string, expr: string): boolean {
   if (expr.startsWith("lte.")) return value !== null && value <= expr.slice(4);
   if (expr.startsWith("gt.")) return value !== null && value > expr.slice(3);
   if (expr.startsWith("in.(")) return value !== null && expr.slice(4, -1).split(",").map((v) => v.replace(/^"|"$/g, "")).includes(value);
+  if (expr.startsWith("imatch.")) return value !== null && new RegExp(expr.slice(8, -1).replace("\\m", "\\b").replace("[[:space:]]", "\\s"), "i").test(value);
   if (expr.startsWith("match.")) return value !== null && new RegExp(expr.slice(6)).test(value);
   throw new Error(`unknown filter ${column}=${expr}`);
 }

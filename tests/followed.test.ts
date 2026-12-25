@@ -3302,3 +3302,41 @@ test("c25: an older question that was answered with a newer one is open again wh
   await va("deleteEvent", { event_id: second });
   assert.equal(factOf(first).resolved_at, null);
 });
+
+test("U33: a day in the words of a note about a home is on her home and on the VA's list", async () => {
+  const [ymd, words] = soonDay(3);
+  await submit(await add(user, "Inspection", "text_upload", [{ section: "properties", tag: "Detail", subject: "118 Fern St", statement: `The inspection at 118 Fern St is ${words} at 10 AM.` }]));
+  assert.deepEqual((await herCard()).coming.map((c: Row) => [c.day, c.unverified]), [[ymd, false]]);
+  const dates = (await va("vaWorklist", {})).groups.find((g: Row) => g.key === "dates").items;
+  assert.deepEqual(dates.map((i: Row) => i.title), [`The inspection at 118 Fern St is ${words} at 10 AM.`]);
+});
+
+test("U33: a note she corrected stays among what comes up with her words and their day, until the VA settles it", async () => {
+  const [[, old], [ymd, words], [, far]] = [soonDay(4), soonDay(3), soonDay(20)];
+  const first = await add(user, "Money", "text_upload", [{ section: "timeline", tag: "Deadline", statement: `The financing contingency ends on ${old}.` }]);
+  await submit(first);
+  const f = factOf(first);
+  const coming = async () => (await herCard()).coming.map((c: Row) => [c.day, c.text, c.said ?? false, c.unverified]);
+  const say = (statement?: string) => user("answerFact", { fact_id: f.id, answer: "not_right", from_statement: f.statement, statement });
+  const hers = `The financing contingency ends on ${words}.`;
+  await say(hers);
+  assert.deepEqual(await coming(), [[ymd, hers, true, false]]);
+  await user("answerFact", { fact_id: f.id, answer: "undo" });
+  assert.deepEqual((await coming()).map((c: unknown[]) => c[1]), [f.statement]);
+  // Words without a day, with two, with a far one, and none at all.
+  for (const said of ["The financing contingency is not agreed yet.", `It ends on ${words} or ${old}.`, `It ends on ${far}.`, undefined]) {
+    await say(said);
+    assert.deepEqual(await coming(), [], String(said));
+    await user("answerFact", { fact_id: f.id, answer: "undo" });
+  }
+  await say(hers);
+  await va("settleAnswer", { fact_id: f.id, from_statement: f.statement, statement: hers });
+  assert.deepEqual(await coming(), [[ymd, hers, false, false]]);
+});
+
+/** The day so many days from today in Los Angeles: as it is stored, and as a sentence says it. */
+function soonDay(n: number): [string, string] {
+  const at = new Date(Date.now() + n * 86400000);
+  const format = (locale: string, more: Intl.DateTimeFormatOptions) => at.toLocaleDateString(locale, { timeZone: "America/Los_Angeles", ...more });
+  return [format("en-CA", {}), format("en-US", { weekday: "long", month: "long", day: "numeric" })];
+}

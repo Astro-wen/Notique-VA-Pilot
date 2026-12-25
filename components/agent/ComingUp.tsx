@@ -30,7 +30,7 @@ export function ComingUp({ projects, tz, onOpen }: { projects: ProjectListItem[]
                     <span className="font-semibold text-ink">{day(n.day)}</span>
                     <span className="min-w-0 [overflow-wrap:anywhere]">{n.client}</span>
                   </span>
-                  <span className="mt-0.5 block text-sm leading-snug [overflow-wrap:anywhere] pointer-coarse:text-[15px]">{n.text}</span>
+                  <span className="mt-0.5 block text-sm leading-snug [overflow-wrap:anywhere] pointer-coarse:text-[15px]">{n.said ? `You said: ${n.text}` : n.text}</span>
                   {n.unverified ? <span className="mt-0.5 block text-[13px] text-ink-3">Unverified</span> : null}
                 </span>
                 <ChevronRight className="h-4 w-4 shrink-0 text-ink-3" aria-hidden />

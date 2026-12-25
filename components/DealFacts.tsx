@@ -234,7 +234,7 @@ export function DealFacts({
   const [busy, setBusy] = useState<string | null>(null);
   const [failed, setFailed] = useState<{ id: string; message: string } | null>(null);
   // It is open without the movement of a tap, so the page can go to the note at once.
-  const [arrived] = useState(() => PROFILE_GROUPS.find((g) => g.sections.some((s) => facts.some((f) => f.id === at && f.section === s)))?.key);
+  const [arrived] = useState(() => PROFILE_GROUPS.find((g) => g.sections.some((s) => [...facts, ...replies].some((f) => f.id === at && f.section === s)))?.key);
   const [chosen, setChosen] = useState<Record<string, boolean>>(arrived ? { [arrived]: true } : {});
   const unanswered = new Set(answered.open.map((f) => f.id));
   // What she said about a note that stays where it is. The note is kept as it was then, for Undo.
