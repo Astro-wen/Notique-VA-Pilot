@@ -4,6 +4,7 @@
  * stands. The audit log keeps when that was, under what was opened. An admin who looks clears it for herself only.
  */
 import type { TicketMark } from "@/lib/types";
+import { inParts as partsOf } from "./needed";
 import { readOnNotes, type OnNote } from "./questions";
 import { db } from "./supabase";
 import { firstWords } from "./unread";
@@ -46,10 +47,8 @@ function rowsOf<T>(res: Res, fail: Fail): T[] {
   return (res.data ?? []) as T[];
 }
 
-/** The ids travel in the address of the request, so a long list is read in parts. */
 async function inParts<T>(ids: string[], read: (ids: string[]) => PromiseLike<Res>, fail: Fail): Promise<T[]> {
-  const parts = Array.from({ length: Math.ceil(ids.length / 100) }, (_, i) => ids.slice(i * 100, i * 100 + 100));
-  return (await Promise.all(parts.map(async (part) => rowsOf<T>(await read(part), fail)))).flat();
+  return partsOf(ids, 100, async (part) => rowsOf<T>(await read(part), fail));
 }
 
 const openings = (ids: string[], fail: Fail) => inParts<OpenedRow>(ids, (part) => db().from("audit_log").select("object_type,object_id,actor_id,at,detail").eq("action", OPENED).in("object_id", part).order("at", { ascending: false }).limit(1000), fail);
