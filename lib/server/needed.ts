@@ -183,15 +183,18 @@ export function actsIn(rows: LogRow[], names: Record<string, string>): { acts: A
   return { acts, arrived };
 }
 
+/** The ids travel in the address of the request, so a long list is read in parts, side by side. */
+export async function inParts<T>(ids: string[], size: number, read: (ids: string[]) => Promise<T[]>): Promise<T[]> {
+  return (await Promise.all(Array.from({ length: Math.ceil(ids.length / size) }, (_, i) => read(ids.slice(i * size, (i + 1) * size))))).flat();
+}
+
 /** The rows of these kinds about these notes or tickets, oldest first. */
 export async function logRows(actions: string[], ids: string[], fail: (error: unknown) => Error): Promise<LogRow[]> {
-  const found: LogRow[] = [];
-  // The ids travel in the address of the request, so a long list is read in parts.
-  for (let i = 0; i < ids.length; i += 100) {
-    const res = await db().from("audit_log").select("object_id,actor_id,action,detail,at").in("action", actions).in("object_id", ids.slice(i, i + 100)).order("at", { ascending: false }).limit(1000);
+  const found = await inParts(ids, 100, async (part) => {
+    const res = await db().from("audit_log").select("object_id,actor_id,action,detail,at").in("action", actions).in("object_id", part).order("at", { ascending: false }).limit(1000);
     if (res.error) throw fail(res.error);
-    found.push(...((res.data ?? []) as LogRow[]));
-  }
+    return (res.data ?? []) as LogRow[];
+  });
   return found.sort((a, b) => (a.at < b.at ? -1 : a.at > b.at ? 1 : 0));
 }
 
@@ -232,13 +235,15 @@ export async function dayKinds(tickets: { id: string; origin_fact_id: string | n
     return { id: t.id, first: moves[0]?.from ?? t.origin_fact_id, notes: new Set([...moves.flatMap((m) => [m.from, m.to]), ...(t.origin_fact_id ? [t.origin_fact_id] : [])]) };
   });
   const ids = Array.from(new Set(held.flatMap((h) => [...h.notes])));
-  const facts: PromiseRow[] = [];
-  for (let i = 0; i < ids.length; i += 150) {
-    const res = await db().from("facts").select("id,section,statement,verdict,follow_up_date,created_at").in("id", ids.slice(i, i + 150));
-    if (res.error) throw fail(res.error);
-    facts.push(...((res.data ?? []) as PromiseRow[]));
-  }
-  const { acts, arrived } = actsIn(await logRows(BY_HAND, [...ids, ...dated.map((t) => t.id)], fail), {});
+  const [facts, byHand] = await Promise.all([
+    inParts(ids, 150, async (part) => {
+      const res = await db().from("facts").select("id,section,statement,verdict,follow_up_date,created_at").in("id", part);
+      if (res.error) throw fail(res.error);
+      return (res.data ?? []) as PromiseRow[];
+    }),
+    logRows(BY_HAND, [...ids, ...dated.map((t) => t.id)], fail),
+  ]);
+  const { acts, arrived } = actsIn(byHand, {});
   return new Map(held.map((h) => {
     const now = hangsOn(chainOf(h.first, h.notes, facts, arrived), acts.filter((a) => (a.note ? h.notes.has(a.note) : a.ticket === h.id)));
     return [h.id, (now.day === days.get(h.id)?.day && now.kind) || SET_BY_HAND];
@@ -284,16 +289,16 @@ export function ticketDay(note: TicketNote | null | undefined, set: string | nul
 /** The days kept for these tickets themselves, by ticket. Null means that the day was taken away. */
 export async function daysSet(taskIds: string[], fail: (error: unknown) => Error): Promise<Map<string, string | null>> {
   const found = new Map<string, string | null>();
-  // The ids travel in the address of the request, so a long list is read in parts.
-  for (let i = 0; i < taskIds.length; i += 150) {
-    const res = await db().from("audit_log").select("object_id,detail,at").eq("action", NEEDED_BY).in("object_id", taskIds.slice(i, i + 150)).order("at", { ascending: false }).limit(1000);
+  const rows = await inParts(taskIds, 150, async (part) => {
+    const res = await db().from("audit_log").select("object_id,detail,at").eq("action", NEEDED_BY).in("object_id", part).order("at", { ascending: false }).limit(1000);
     if (res.error) throw fail(res.error);
-    const seen = new Set<string>();
-    for (const r of (res.data ?? []) as Pick<LogRow, "object_id" | "detail">[]) {
-      if (seen.has(r.object_id)) continue;
-      seen.add(r.object_id);
-      if (!r.detail?.follows_note) found.set(r.object_id, r.detail?.needed_by ?? null);
-    }
+    return (res.data ?? []) as Pick<LogRow, "object_id" | "detail">[];
+  });
+  const seen = new Set<string>();
+  for (const r of rows) {
+    if (seen.has(r.object_id)) continue;
+    seen.add(r.object_id);
+    if (!r.detail?.follows_note) found.set(r.object_id, r.detail?.needed_by ?? null);
   }
   return found;
 }

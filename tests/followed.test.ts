@@ -74,7 +74,9 @@ function database(url: URL, init: RequestInit | undefined): Response {
   }
   const [column, direction] = (url.searchParams.get("order") ?? "").split(".");
   if (column) out = [...out].sort((a, b) => String(a[column]).localeCompare(String(b[column])) * (direction === "desc" ? -1 : 1));
-  if (url.searchParams.get("limit")) out = out.slice(0, Number(url.searchParams.get("limit")));
+  // The hosted database hands out at most 1000 rows, whatever was asked for.
+  const from = Number(url.searchParams.get("offset") ?? 0);
+  if (method === "GET") out = out.slice(from, from + Math.min(Number(url.searchParams.get("limit") ?? 1000), 1000));
   const single = (new Headers(init?.headers).get("accept") ?? "").includes("vnd.pgrst.object+json");
   if (single && out.length !== 1) return Response.json({ code: "PGRST116", message: "no single row" }, { status: 406 });
   return Response.json(single ? out[0] : out, { status: method === "POST" ? 201 : 200 });
@@ -551,6 +553,15 @@ test("another person's deadline in a new promise is nobody's day", async () => {
   assert.equal(comps.description, `After "Connie called": Diane will send comps so Connie can close by January 29.\n\n${COMPS.suggested_task.description}`);
 });
 
+test("more than a thousand notes are all counted, in the list to verify and in Quality review", async () => {
+  const event = await add(user, "Listing consult", "text_upload", [COMPS]);
+  tables.facts.push(...Array.from({ length: 1200 }, () => ({ ...factOf(event), id: randomUUID(), origin: "ai", verdict: "approved" })));
+  const [row] = (await va("vaQueue", { agent_id: USER.id })).events;
+  assert.deepEqual([row.fact_count, row.resolved_count], [1201, 1200]);
+  Object.assign(tables.events[0], { status: "submitted", submitted_at: new Date().toISOString(), review_ms: 0 });
+  assert.equal((await va("vaQc", { agent_id: USER.id, range: "all" })).verdicts.approved, 1200);
+});
+
 /* ---------- The day a request is needed by ---------- */
 
 const DAY = "2027-01-06";
@@ -570,7 +581,7 @@ async function kinds(event: string, ticket: string) {
   const note = factOf(event).id;
   const rows = [
     (await user("listProjects", {}) as unknown as Row[])[0].with_assistant.find((t: Row) => t.id === ticket),
-    ...[mine.tasks, theirs.tasks, await va("vaTasks", { agent_id: USER.id }), (await va("vaQueue", { agent_id: USER.id })).ticketsDue].map((list: Row[]) => list.find((t) => t.id === ticket)),
+    ...[mine.tasks, theirs.tasks, await va("vaTasks", { agent_id: USER.id })].map((list: Row[]) => list.find((t) => t.id === ticket)),
     (await user("getTask", { task_id: ticket })).task,
     mine.facts.find((f: Row) => f.id === note),
     (await va("getEvent", { event_id: event })).facts.find((f: Row) => f.id === note),

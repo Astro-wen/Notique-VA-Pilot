@@ -285,7 +285,6 @@ export interface Task {
   /** Joined fields. */
   project_name?: string;
   origin_event_title?: string | null;
-  message_count?: number;
   /** The day in `promised` is when the user needs this ("Needed by"), and not a day promised to a client ("Promised for"). */
   is_request?: boolean;
   /** Open tickets only: the title of a later conversation after which this may no longer be needed. */
@@ -400,7 +399,6 @@ export interface QueueEvent extends EventRow {
   project_name: string;
   fact_count: number;
   resolved_count: number;
-  line_count: number;
   /** Work in this conversation that is due before the day it has to be verified by. The list is sorted by this day then. */
   early?: EarlyWork | null;
   /** The one day it has to be verified by. */
@@ -433,12 +431,9 @@ export interface EarlyWork {
 }
 
 export interface QueueResult {
-  agent: AgentSummary;
   /** To verify, in the order to work them: the earlier of the check itself and the work inside it. */
   events: QueueEvent[];
   processing: QueueEvent[];
-  ticketsDue: Task[];
-  stats: { verifiedThisWeek: number };
   sources: { email: { count_week: number; last_at: string | null } };
   projects: Project[];
 }
@@ -554,8 +549,6 @@ export interface ProjectListItem extends Project {
   waiting?: WaitingRow[];
   /** Suggested follow-ups the user has not sent or dismissed. */
   suggested?: number;
-  /** Requests the VA is working on, not waiting on the user. */
-  in_progress?: number;
   /** Requests the assistant has, for the list across clients on the home screen. */
   with_assistant?: { id: string; title: string; eta: string | null; status: string; sent_at: string | null; /** The promised day, YYYY-MM-DD, which stands in for a missing eta. */ promised?: string | null; /** The kind of that day, and its time, as on a Task. */ day_kind?: DayWord | null; day_time?: string | null; day_moved?: boolean; eta_older?: boolean; /** Something the user asked the assistant for, and not a promise to a client. */ is_request?: boolean; /** The line of its text that says what changed, or nothing. */ description?: string; /** The title of a later conversation after which this may no longer be needed. */ maybe_dropped?: string | null; }[];
   /** Uploads that could not be read. */

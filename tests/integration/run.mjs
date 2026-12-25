@@ -901,7 +901,7 @@ async function main() {
       check("every email conversation is in the queue, marked as practice email", () => {
         const listed = [...queue.events, ...queue.processing].filter((e) => e.source === "email");
         assert.equal(listed.length, snap.events.length);
-        assert.ok(listed.every((e) => e.source_name === "Practice mailbox" && e.line_count > 0));
+        assert.ok(listed.every((e) => e.source_name === "Practice mailbox"));
       });
     });
 

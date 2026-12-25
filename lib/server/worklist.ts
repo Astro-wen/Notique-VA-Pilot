@@ -809,27 +809,36 @@ export function worklistHandlers(kit: ServerKit, changesOn: (tasks: ChangeTask[]
       };
       type Written = Omit<TicketIn, "promised"> & { description: string; delivered_at: string | null };
       const written = new Map(rows<{ task_id: string; tasks: Written | Written[] }>(writtenRes).map((m) => [m.task_id, Array.isArray(m.tasks) ? m.tasks[0] : m.tasks]));
-      const [set, unread] = await Promise.all([daysSet(ticketRows.map((t) => t.id), failed), newMessagesOn([...written.keys()], failed)]);
-      // A delivered ticket is on the list only for a message the User wrote since.
-      const answered = [...written.values()].filter((t) => t.status === "delivered" && unread.has(t.id));
-      const marks = await marksOn(ticketRows, await changesOn(ticketRows), p, failed);
-      const days = new Map(ticketRows.map((t) => [t.id, ticketDay(Array.isArray(t.note) ? t.note[0] : t.note, set.get(t.id))]));
-      const kinds = await dayKinds(ticketRows, days, failed);
-      const tickets = ticketRows.map((t): TicketIn => {
-        const { day, request } = days.get(t.id) ?? { day: null, request: false };
-        return { ...t, promised: day, ...kinds.get(t.id), is_request: request, new_message: asNew(unread.get(t.id)), mark: marks.get(t.id) ?? null };
-      });
-      const delivered = answered.map((t): TicketIn => ({ ...t, promised: null, new_message: asNew(unread.get(t.id)) }));
-      const doubts = await doubtsOn(tickets.map((t) => t.id));
-      for (const t of tickets) t.maybe_dropped = doubts.get(t.id) ?? null;
-      const zone = new Map(users.map((u) => [u.id, u.timezone]));
-      const conversations = rows<ConversationIn>(conversationRes).map((e) => ({ ...e, early: earlyWork(e, dated.get(e.id) ?? [], now, zone.get(e.agent_id) ?? "America/Los_Angeles") }));
-      type Heard = { agent_id: string; occurred_at: string };
       // A promise is read through its whole chain: the newest note that stands has the row or the ticket, and the day is the
       // one of the ticket. An open ticket has its own row, so here that is the day of a suggestion.
+      type Heard = { agent_id: string; occurred_at: string };
       const noteRows = rows<Omit<NoteIn, "agent_id" | "said_at" | "tickets"> & { events: Heard | Heard[]; tasks: { id: string; status: string }[] | null }>(noteRes);
       const suggested = (tasks: { id: string; status: string }[] | null) => tasks?.find((t) => t.status === "suggested")?.id ?? "";
-      const [replaced, moved] = await Promise.all([replacedNotes(noteRows.map((n) => n.id)), daysSet(noteRows.map((n) => suggested(n.tasks)).filter(Boolean), failed)]);
+      // The mail tables arrive with a later migration. Without them, and where practice mail is off, there are no senders.
+      let senders = senderRes.error || !practiceMailAllowed() ? [] : ((senderRes.data ?? []) as SenderIn[]);
+      const emails = [...new Set(senders.flatMap((s) => (s.email ? [s.email] : [])))].slice(0, 300);
+
+      const [{ days, kinds }, unread, marks, doubts, replaced, moved, contacts] = await Promise.all([
+        daysSet(ticketRows.map((t) => t.id), failed).then(async (set) => {
+          const days = new Map(ticketRows.map((t) => [t.id, ticketDay(Array.isArray(t.note) ? t.note[0] : t.note, set.get(t.id))]));
+          return { days, kinds: await dayKinds(ticketRows, days, failed) };
+        }),
+        newMessagesOn([...written.keys()], failed),
+        changesOn(ticketRows).then((changes) => marksOn(ticketRows, changes, p, failed)),
+        doubtsOn(ticketRows.map((t) => t.id)),
+        replacedNotes(noteRows.map((n) => n.id)),
+        daysSet(noteRows.map((n) => suggested(n.tasks)).filter(Boolean), failed),
+        emails.length ? db().from("client_contacts").select("agent_id,project_id,value").in("agent_id", ids).eq("kind", "email").in("value", emails) : null,
+      ]);
+      // A delivered ticket is on the list only for a message the User wrote since.
+      const answered = [...written.values()].filter((t) => t.status === "delivered" && unread.has(t.id));
+      const tickets = ticketRows.map((t): TicketIn => {
+        const { day, request } = days.get(t.id) ?? { day: null, request: false };
+        return { ...t, promised: day, ...kinds.get(t.id), is_request: request, new_message: asNew(unread.get(t.id)), mark: marks.get(t.id) ?? null, maybe_dropped: doubts.get(t.id) ?? null };
+      });
+      const delivered = answered.map((t): TicketIn => ({ ...t, promised: null, new_message: asNew(unread.get(t.id)) }));
+      const zone = new Map(users.map((u) => [u.id, u.timezone]));
+      const conversations = rows<ConversationIn>(conversationRes).map((e) => ({ ...e, early: earlyWork(e, dated.get(e.id) ?? [], now, zone.get(e.agent_id) ?? "America/Los_Angeles") }));
       const notes = noteRows.flatMap(({ events, tasks, ...n }): NoteIn[] => {
         const heard = Array.isArray(events) ? events[0] : events;
         if (moved.has(suggested(tasks))) n.follow_up_date = moved.get(suggested(tasks)) ?? null;
@@ -858,12 +867,8 @@ export function worklistHandlers(kit: ServerKit, changesOn: (tasks: ChangeTask[]
       // A read that came back full may have left out the activity that shows a client is not quiet.
       const activityComplete = [clients, tickets, conversations, noteRows, ticketActivity, conversationActivity, messages].every((list) => list.length < ROWS);
 
-      // The mail tables arrive with a later migration. Without them, and where practice mail is off, there are no senders.
-      let senders = senderRes.error || !practiceMailAllowed() ? [] : ((senderRes.data ?? []) as SenderIn[]);
-      const emails = [...new Set(senders.flatMap((s) => (s.email ? [s.email] : [])))].slice(0, 300);
-      if (emails.length) {
+      if (contacts) {
         // A sender whose address was put on a card a moment ago no longer waits, as on the Email page.
-        const contacts = await db().from("client_contacts").select("agent_id,project_id,value").in("agent_id", ids).eq("kind", "email").in("value", emails);
         const open = new Set(clients.filter((c) => !c.archived_at).map((c) => c.id));
         const onCard = new Set(((contacts.data ?? []) as { agent_id: string; project_id: string; value: string }[]).filter((c) => open.has(c.project_id)).map((c) => `${c.agent_id} ${c.value}`));
         senders = senders.filter((s) => !onCard.has(`${s.agent_id} ${s.email}`));

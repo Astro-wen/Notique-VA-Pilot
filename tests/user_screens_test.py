@@ -38,7 +38,7 @@ def task(i, status, via, title):
         "description": "Details for " + title, "category": "Research", "status": status, "origin_fact_id": None, "origin_event_id": EV2,
         "requested_via": via, "eta": None, "est_minutes": 60, "logged_ms": 0, "timer_started_at": None, "assigned_at": NOW if status != "suggested" else None,
         "delivered_at": None, "agent_feedback": None, "created_by": None, "created_at": NOW, "project_name": "Dana Whitfield (run test)",
-        "origin_event_title": "Texts: add Irvine to the list", "message_count": 0, "promised": None,
+        "origin_event_title": "Texts: add Irvine to the list", "promised": None,
     }
 
 

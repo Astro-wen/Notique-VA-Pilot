@@ -904,7 +904,7 @@ export function Verify({ nav, eventId }: { nav: VaNav; eventId: string }) {
         );
       toast(elsewhere.message, elsewhere.reopen ? { action: { label: "Reopen", run: () => void again() } } : undefined);
     } else {
-      conversationHandled({ row: { ...event, project_name: detail.project.client_name, fact_count: facts.length, resolved_count: facts.length - pending, line_count: detail.lines.length }, result });
+      conversationHandled({ row: { ...event, project_name: detail.project.client_name, fact_count: facts.length, resolved_count: facts.length - pending }, result });
     }
     nav.go("queue");
   }
