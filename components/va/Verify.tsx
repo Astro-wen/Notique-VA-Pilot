@@ -1763,7 +1763,8 @@ export function Verify({ nav, eventId }: { nav: VaNav; eventId: string }) {
                                 )
                               ) : null}
                               {quotes ? <Quotes open={!done || focused}>{quotes}</Quotes> : null}
-                              {f.answer ? (
+                              {/* Only that the note is not true is said above. */}
+                              {f.answer && !(saidNotTrue(f) && f.answer.not_right === "no") ? (
                                 <div className="mt-2.5 space-y-1 text-sm [overflow-wrap:anywhere]">
                                   {f.answer.question ? (
                                     <p className="text-ink-2">

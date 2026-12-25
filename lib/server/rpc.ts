@@ -1209,11 +1209,11 @@ const NOT_TRUE_ON_NEW = "fact.not_true";
 
 /** The notes that the User said are not true, with the words they had then. Until she takes it back or corrects the note. */
 async function refusedByUser(notes: { id: string }[], userId: string): Promise<Map<string, string>> {
-  type Said = { object_id: string; action: string; detail: { undo?: boolean; answer?: string; statement?: string } | null };
+  type Said = { object_id: string; action: string; detail: { undo?: boolean; answer?: string; not_right?: string; statement?: string } | null };
   const rows = await inParts(notes.map((n) => n.id), 100, async (ids) => q(await db().from("audit_log").select("object_id,action,detail").eq("actor_id", userId).in("action", [NOT_TRUE_ON_NEW, "fact.answer", "fact.answer_undo", "fact.correct"]).in("object_id", ids).order("at", { ascending: false }).limit(1000)) as Said[]);
   const last = new Map<string, Said>();
   for (const r of rows) if (!last.has(r.object_id)) last.set(r.object_id, r);
-  return new Map([...last.values()].flatMap((r) => ((r.action === NOT_TRUE_ON_NEW ? !r.detail?.undo : r.action === "fact.answer" && r.detail?.answer === "no") && r.detail?.statement ? [[r.object_id, r.detail.statement]] : [])));
+  return new Map([...last.values()].flatMap((r) => ((r.action === NOT_TRUE_ON_NEW ? !r.detail?.undo : r.action === "fact.answer" && (r.detail?.answer === "no" || !!r.detail?.not_right)) && r.detail?.statement ? [[r.object_id, r.detail.statement]] : [])));
 }
 
 const TASK_WORDS = ["title", "description", "category"] as const;
@@ -4085,7 +4085,7 @@ export const handlers: Record<string, Handler> = {
       const standing = (await userCorrections([fact.id])).get(fact.id) ?? null;
       const put = (from: string, to: string, resolved_at: string | null) => db().from("facts").update({ verdict: to, resolved_at }).eq("id", fact.id).eq("verdict", from).eq("statement", fact.statement);
       if ((wrote(await put(fact.verdict, "insufficient", now).is("resolved_at", null).select("id")) as { id: string }[]).length === 0) throw new RpcError(NOTE_CHANGED, 409);
-      const said = await db().from("audit_log").insert({ actor_id: p.id, action: "fact.answer", object_type: "fact", object_id: fact.id, detail: { answer: "answer", words, question: null, not_right: args.statement === undefined ? "no" : "words", ...(day === undefined ? {} : { day }), before_verdict: fact.verdict, standing } }).select("id");
+      const said = await db().from("audit_log").insert({ actor_id: p.id, action: "fact.answer", object_type: "fact", object_id: fact.id, detail: { answer: "answer", words, question: null, not_right: args.statement === undefined ? "no" : "words", statement: fact.statement, ...(day === undefined ? {} : { day }), before_verdict: fact.verdict, standing } }).select("id");
       // Her words live only there.
       if (said.error) await put("insufficient", fact.verdict, null);
       wrote(said);

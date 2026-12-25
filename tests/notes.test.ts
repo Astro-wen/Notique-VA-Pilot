@@ -1314,3 +1314,15 @@ test("vr-9: the same words with other files are another request, and a second pr
   assert.notEqual(await send(), two);
   assert.equal(tables.tasks.length, 3);
 });
+
+test("vr-4: a verified note she says is not true reads so in Verify once the VA opens the conversation again", async () => {
+  tables.tasks = [];
+  Object.assign(note(), { section: "needs", tag: null, statement: WRONG, verdict: "approved", verified_by: VA.id, verified_at: "2026-12-24T09:00:00Z", follow_up_date: null, suggested_task: null });
+  Object.assign(tables.events[0], { status: "submitted", submitted_at: new Date().toISOString() });
+  await user("answerFact", { fact_id: NOTE, answer: "not_right", from_statement: WRONG });
+  await va("reopenEvent", { event_id: EVENT });
+  const seen = async () => (await va("getEvent", { event_id: EVENT })).facts[0].not_true;
+  assert.equal(await seen(), WRONG);
+  await va("setVerdict", { fact_id: NOTE, verdict: "declined" });
+  assert.equal(await seen(), WRONG);
+});
