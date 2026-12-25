@@ -86,7 +86,7 @@ def promised(t):
 
 def waiting_rows():
     """What waits on the user, as the server orders it: questions first, then the news she has not opened, then finished work."""
-    asked = [{"kind": "question", "id": S["question"]["task_id"], "text": S["question"]["text"], "by": "VA1"}] if S.get("question") else []
+    asked = [{"kind": "question", "id": S["question"]["task_id"], "text": S["question"]["text"], "by": "VA1", "request": S["question"].get("request")}] if S.get("question") else []
     return asked + [{"kind": "note", "id": f["id"], "text": f["statement"], "by": "VA1"} for f in S["confirm"] if f["section"] == "questions"] + S.get("news", [])
 
 
@@ -106,7 +106,7 @@ def handle(fn, a):
                      failed_events=0, to_confirm=sum(f["section"] != "questions" for f in S["confirm"]), last_activity=NOW)]
     if fn == "getProject":
         return {"project": PROJECT, "agent": {"id": UID, "name": "Jarvis Lin", "timezone": "America/Los_Angeles"}, "va": {"id": "va1", "name": "VA1"},
-                "events": [e for e in (event(EV2, "Texts: add Irvine to the list", "ready"), dict(event(EV1, "Office meeting", "submitted"), verified_by="Aaron Wen")) if e["id"] != S.get("moved")], "processingEvents": 0,
+                "events": [e for e in (event(EV2, "Texts: add Irvine to the list", "ready"), dict(event(EV1, "Office meeting", "submitted"), verified_by="Aaron Wen"), *S.get("earlier", [])) if e["id"] != S.get("moved")], "processingEvents": 0,
                 "facts": [f for f in S["facts"] if not f["resolved_at"]], "historyFacts": [], "needsInput": S["confirm"], "userDeclined": [], "tasks": [dict(t, promised=promised(t)) for t in visible_tasks()], "files": [],
                 "shareLink": None, "pendingEvents": 1, "pendingDue": "2026-12-15T17:00:00+00:00", "pendingList": [], "lastVerified": {"at": NOW, "by": "Aaron Wen"}, "watches": [], "failedUploads": []}
     if fn == "moveEvent":
@@ -567,6 +567,18 @@ def main():
         first = page.locator("#to-confirm textarea").first
         box = first.bounding_box()
         check("The question she tapped on home is the first one, with its answer box in view", "Which Wednesday" in first.get_attribute("aria-label") and page.locator("#to-confirm textarea").count() == 3 and 56 <= box["y"] < 500, str(box))
+        older = dict(fact(5, "budget", "Budget", None, "Dana has $430,000 for the purchase.", True), id="older", event_id="earlier")
+        S["facts"].append(older)
+        S["earlier"] = [dict(event("earlier", "Dana called from work", "in_review"), occurred_at="2026-12-10T18:00:00+00:00")]
+        page.goto(f"{BASE}/agent?project={PID}")
+        page.click("button[aria-label='Fix: Dana has $430,000 for the purchase.']")
+        page.fill("textarea[aria-label='Correct this note'], label:has-text('Correct this note') textarea", "Dana has $425,000 for the purchase.")
+        page.click("main button:text-is('Save')")
+        page.wait_for_selector("main li:has-text('Dana has $425,000') >> text=Corrected by you")
+        check("A number in an earlier conversation nobody has checked can be fixed too", (last_call("correctFact") or {}).get("fact_id") == "older" and text().count("Latest conversation") == 1)
+        S["facts"].remove(older)
+        S.pop("earlier")
+        S.pop("corrected", None)
         S["confirm"] = []
         S["tasks"] = [t for t in S["tasks"] if t["title"] not in ("List three title companies", "Order the sign")]
         page.reload()

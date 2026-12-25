@@ -514,6 +514,8 @@ export function AgentProject({ projectId, preview, onBack, openRequest, show, on
           ) : null}
           {unread}
           {latest ? <Latest event={latest} facts={data.facts} due={latest.due_at ?? data.pendingDue} vaName={vaName} verifiedBy={firstName(latest.verified_by) ?? (vaName ? "your assistant" : "Notique")} tz={tz} fixes={fixes} changes={changes} onCorrect={preview ? undefined : correct} /> : null}
+          {/* What the assistant has not checked yet in the ones before it can be put right as well. */}
+          {data.events.filter((e) => e.id !== latest?.id && (e.status === "ready" || e.status === "in_review")).map((e) => <Latest key={e.id} earlier event={e} facts={data.facts} vaName={vaName} tz={tz} fixes={fixes} changes={changes} onCorrect={preview ? undefined : correct} />)}
           {!preview && suggested.length ? (
             // Quiet, as on home: a suggestion waits for nobody.
             <p className="flex items-center justify-between gap-3 px-4 text-[13px] tabular-nums text-ink-2 pointer-coarse:text-sm">

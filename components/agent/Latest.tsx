@@ -28,9 +28,11 @@ export function Summary({ text, notes, className }: { text: string; notes: Fact[
  * The newest conversation: what was said in a few lines, and its numbers and dates picked out, so they can
  * be checked at a glance while the assistant has not been through the notes yet. With `onCorrect` a wrong
  * one is fixed where it stands: the row keeps its place and shows the new wording.
+ * With `earlier` it is an older one that waits to be checked too. Only its numbers and dates are here, and nothing without them.
  */
 export function Latest({
   event,
+  earlier,
   facts,
   due,
   vaName,
@@ -41,6 +43,7 @@ export function Latest({
   onCorrect,
 }: {
   event: EventRow;
+  earlier?: boolean;
   facts: Fact[];
   due?: string | null;
   /** Her assistant's first name. */
@@ -131,11 +134,13 @@ export function Latest({
     }
   }
 
+  if (earlier && !rows.length) return null;
+  const day = dateOnly(event.occurred_at, tz);
   return (
     <Card className="p-4">
-      <p className="text-[13px] tabular-nums text-ink-3 pointer-coarse:text-sm">Latest conversation, {inSentence(dateOnly(event.occurred_at, tz))}</p>
+      <p className="text-[13px] tabular-nums text-ink-3 pointer-coarse:text-sm">{earlier ? day : `Latest conversation, ${inSentence(day)}`}</p>
       <h2 className="mt-0.5 text-[15px] font-semibold leading-snug">{event.title}</h2>
-      {event.summary ? <Summary className="mt-1.5" text={event.summary} notes={facts.filter((f) => f.event_id === event.id)} /> : null}
+      {event.summary && !earlier ? <Summary className="mt-1.5" text={event.summary} notes={facts.filter((f) => f.event_id === event.id)} /> : null}
       {rows.length ? (
         <div>
           <h3 className="mt-4 text-[13px] font-semibold pointer-coarse:text-sm">Numbers and dates</h3>
@@ -228,7 +233,7 @@ export function Latest({
           ) : null}
         </div>
       ) : null}
-      {fresh ? (
+      {earlier ? null : fresh ? (
         // Without a note there is nothing to say about checking them.
         !vaName || !facts.some((f) => f.event_id === event.id) ? null : isPast(due) ? (
           <p className="mt-3 text-[13px] text-warn pointer-coarse:text-sm">{vaName} is late checking the notes.</p>
