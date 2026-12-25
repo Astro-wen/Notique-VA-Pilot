@@ -175,6 +175,7 @@ test("linked by the model: somebody or somewhere else is another job, unless she
   for (const [was, now, said] of [
     ["send Dale recent sales in Maplewood", "send Dale recent sales in Riverside", "I will look in Riverside instead."],
     ["send Dale homes", "send Dale only homes near a school"],
+    ["send Dale homes", "send Dale homes near a school", "Ok, I'll only send you homes near a school."],
     ["send Dale the comps", "send Dale the comps by Monday, December 28, since Tom has to work"],
     ["send the stager a letter saying the photos are on January 14", "send the stager a letter saying the photos are at the lake house"],
     ["send Dale comps", "send Dale comps for a $479,000 list price"],

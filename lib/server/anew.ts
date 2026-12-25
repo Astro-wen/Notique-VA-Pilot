@@ -57,7 +57,7 @@ function namesElse(text: string, old: Promised, names: string[]): boolean {
 }
 
 /** The older one gives way in her own words, or hers narrow it: "Riverside instead", "forget the condos", "only homes near a school". */
-const GIVES_WAY = /\b(?:instead|rather\s+than|no\s+longer|any\s?more|never\s?mind|forget|cancel\w*|will\s+only|only\s+(?:the\s+)?(?:homes|houses|condos|places|listings|sales|ones))\b/i;
+const GIVES_WAY = /(?:\b|(?=['\u2019]))(?:instead|rather\s+than|no\s+longer|any\s?more|never\s?mind|forget|cancel\w*|(?:will|['\u2019]ll)\s+only|only\s+(?:the\s+)?(?:homes|houses|condos|places|listings|sales|ones))\b/i;
 
 /**
  * Whether a new promise is another job than the older one that the model tied it to or called settled. Not when the words

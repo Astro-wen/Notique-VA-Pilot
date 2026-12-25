@@ -893,7 +893,8 @@ async function runExtraction(eventId: string) {
  * A promise of hers that the model did not tie to the older one it is, is tied to it here. From there on it is a promise
  * made anew like every other: one ticket, with its new day, or with the day it had when it names none.
  * The other way round, a promise that is a second job in her own words ("too", "also"), or for somebody or somewhere the
- * older one does not name ("homes for his mother"), replaces none, whatever the model says. Answers the older promises that stand for that reason, also when the model called them settled.
+ * older one does not name ("homes for his mother"), replaces none, whatever the model says. Answers the older promises
+ * that stand for that reason, also when the model called them settled.
  */
 async function tieAnew(event: any, project: Project, userName: string | null, notes: { f: ExtractedFact; heard: Heard; speakers: { speaker: string | null }[] }[], prior: { id: string; section: string }[], settles: string[]): Promise<Set<string>> {
   const apart = new Set<string>();
