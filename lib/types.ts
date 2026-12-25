@@ -226,6 +226,10 @@ export interface Fact {
   corrected_from_day?: string | null;
   /** The assistant rewrote the conversation's summary after this correction, so the summary is not older than it. */
   summary_newer?: boolean;
+  /** What the assistant asks the User on this note, in one line. Only until it is answered. */
+  question?: string | null;
+  /** Staff only: what the User answered in their own words, and the question that was put with the note then. */
+  answer?: { text: string; question: string | null; at: string } | null;
   /** Client page, promises and requests only: when its ticket was delivered. Null while it is not. */
   work_delivered_at?: string | null;
 }
@@ -482,6 +486,8 @@ export interface CheckinItem {
 
 export interface CheckinResult {
   items: CheckinItem[];
+  /** What the user answered in their own words in the last seven days, newest first. */
+  answers?: { id: string; project_id: string; project_name: string; title: string; answer: NonNullable<Fact["answer"]> }[];
   /** Ready to paste into a text or email to the user. */
   message: string;
   last: { at: string; by: string; channel: string; count: number } | null;
@@ -505,6 +511,8 @@ export interface ProjectDetail {
   needsInput: Fact[];
   /** VA view only: items the user said are not right. */
   userDeclined?: Fact[];
+  /** VA view only: notes the user answered in their own words, newest first. */
+  userAnswered?: Fact[];
   tasks: Task[];
   files: FileRow[];
   shareLink: ShareLink | null;

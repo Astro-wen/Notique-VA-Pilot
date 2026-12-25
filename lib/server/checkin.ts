@@ -30,6 +30,7 @@ export interface CheckinNote {
   id: string;
   project_id: string;
   agent_id: string;
+  section?: string;
   verdict: string;
   statement: string;
   created_at: string;
@@ -192,7 +193,7 @@ export function checkinItems(rows: CheckinRows, userId: string, now: Date, tz: s
     const confirm = n.verdict === "insufficient";
     // The wait for an answer began when the VA left the note for the User.
     const name = client.get(n.project_id) ?? "";
-    items.push({ kind: confirm ? "confirm" : "question", id: n.id, project_id: n.project_id, project_name: name, title: n.statement, ask: askAboutNote(name, n.statement, !confirm, user), days: daysSince(confirm ? n.verified_at ?? n.created_at : n.created_at), task_id: null, task_number: null });
+    items.push({ kind: confirm ? "confirm" : "question", id: n.id, project_id: n.project_id, project_name: name, title: n.statement, ask: askAboutNote(name, n.statement, !confirm || n.section === "questions", user), days: daysSince(confirm ? n.verified_at ?? n.created_at : n.created_at), task_id: null, task_number: null });
   }
   return items.sort((a, b) => ORDER[a.kind] - ORDER[b.kind] || b.days - a.days);
 }
@@ -210,7 +211,7 @@ export async function checkinRows(userIds: string[], fail: (error: unknown) => E
       .limit(ROWS),
     db()
       .from("facts")
-      .select("id,project_id,verdict,statement,created_at,verified_at,events!inner(agent_id,status)")
+      .select("id,project_id,section,verdict,statement,created_at,verified_at,events!inner(agent_id,status)")
       .in("events.agent_id", userIds)
       .eq("events.status", "submitted")
       .is("resolved_at", null)

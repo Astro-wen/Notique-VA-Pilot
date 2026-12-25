@@ -1,0 +1,70 @@
+/**
+ * What a VA asks the User on a note, and what the User answers in her own words. Both live in the audit log, as her
+ * corrections do: the notes of a submitted conversation are locked, and the VA may still change the question then.
+ * An answer is words for the VA to read. It never touches the note's sentence, its day, a ticket or a promise.
+ */
+import type { Fact } from "@/lib/types";
+import { db } from "./supabase";
+
+/** The VA wrote, changed or (null) removed the question on a note. */
+export const ASK = "fact.ask";
+export const QUESTION_MAX = 200;
+export const ANSWER_MAX = 400;
+
+export interface OnNote {
+  /** What the VA asks and nobody has answered yet. */
+  question: string | null;
+  /** The User's answer that stands, with the question it was given to. */
+  answer: NonNullable<Fact["answer"]> | null;
+}
+
+export interface NoteRow {
+  object_id: string;
+  action: string;
+  // eslint-disable-next-line @typescript-eslint/no-explicit-any
+  detail: any;
+  at: string;
+}
+
+/** What stands on each note. The rows come oldest first. */
+export function onNotes(rows: NoteRow[]): Map<string, OnNote> {
+  const found = new Map<string, OnNote>();
+  const before = new Map<string, OnNote>();
+  for (const r of rows) {
+    const now = found.get(r.object_id) ?? { question: null, answer: null };
+    const d = r.detail ?? {};
+    if (r.action === ASK) found.set(r.object_id, { ...now, question: d.question || null });
+    else if (r.action === "fact.answer") {
+      before.set(r.object_id, now);
+      // Yes, Fix and Not true settle the question too, without words of their own.
+      found.set(r.object_id, { question: null, answer: d.answer === "answer" ? { text: String(d.words ?? ""), question: d.question || null, at: r.at } : now.answer });
+    } else if (r.action === "fact.answer_undo") {
+      const was = before.get(r.object_id);
+      if (was) found.set(r.object_id, { question: now.question ?? was.question, answer: was.answer });
+      before.delete(r.object_id);
+    }
+  }
+  return found;
+}
+
+/** What stands on these notes, read from the log. */
+export async function readOnNotes(ids: string[], fail: (error: unknown) => Error): Promise<Map<string, OnNote>> {
+  const rows: NoteRow[] = [];
+  // The ids travel in the address of the request, so a long list is read in parts.
+  for (let i = 0; i < ids.length; i += 100) {
+    const res = await db().from("audit_log").select("object_id,action,detail,at").in("action", [ASK, "fact.answer", "fact.answer_undo"]).in("object_id", ids.slice(i, i + 100)).order("at", { ascending: false }).limit(1000);
+    if (res.error) throw fail(res.error);
+    rows.push(...((res.data ?? []) as NoteRow[]).reverse());
+  }
+  return onNotes(rows);
+}
+
+/** The User gets a box for her words: an open question, or a note the VA wrote a question on. */
+export const wantsWords = (note: { section: string }, question: string | null | undefined) => note.section === "questions" || !!question;
+
+const asked = (line: string) => (/[.?!]$/.test(line) ? line : `${line}?`);
+
+/** The check-in puts the VA's own question behind the note, in place of "Is that still right?". */
+export function askWith(ask: string, question: string | null | undefined): string {
+  return question ? `${ask.replace(/\s*(?:Is that still right|Do you know yet)\?$/, "")} ${asked(question)}` : ask;
+}

@@ -8,6 +8,7 @@ import { AnswerRow, useAnswered } from "../InPlace";
 import { useSession } from "../Session";
 import { useGrow } from "../TaskThread";
 import { Badge, Button, Card, Empty, ErrorNote, Fold, PageHeader, SectionTitle, Select, Spinner, Textarea, cx, useLoad, useToast } from "../ui";
+import { AnsweredNote } from "./AnsweredNote";
 import type { VaNav } from "./Console";
 import { CopyButton, Swap, heading, rowHSmall, useFlash } from "./ticketBits";
 import { toDo } from "./words";
@@ -235,6 +236,25 @@ export function Checkin({ nav }: { nav: VaNav }) {
   const titles = [`Needs ${first}'s answer`, `Waiting for ${first} to decide`, "Delivered, no answer yet", `${first} still has to ask the client`];
   const canSend = data.reach.email || data.reach.sms;
 
+  // What came back since. Nobody has to be asked about it again.
+  const answers = data.answers?.length ? (
+    <section>
+      <SectionTitle className="mb-1.5" count={data.answers.length}>
+        {first} answered
+      </SectionTitle>
+      <Card className="divide-y divide-line overflow-hidden">
+        {(whole.includes("answers") ? data.answers : data.answers.slice(0, FIRST)).map((a) => (
+          <AnsweredNote key={a.id} className="px-4 py-3" note={a.title} answer={a.answer} first={first} tz={tz} client={a.project_name} onClient={() => nav.go("project", { id: a.project_id, tab: "profile", from: "checkin" })} />
+        ))}
+        {data.answers.length > FIRST && !whole.includes("answers") ? (
+          <button className="btn w-full px-4 py-2.5 text-left text-[13px] font-medium text-ink-2 hover:bg-[#fafafa] pointer-coarse:min-h-11" onClick={() => setWhole((ids) => [...ids, "answers"])}>
+            Show {data.answers.length - FIRST} more
+          </button>
+        ) : null}
+      </Card>
+    </section>
+  ) : null;
+
   const history = data.history.length ? (
     <div>
       <h3 className={heading}>Recent check-ins</h3>
@@ -274,6 +294,7 @@ export function Checkin({ nav }: { nav: VaNav }) {
           <Card className="mt-4">
             <Empty icon={<MessagesSquare className="h-5 w-5" />} title={`Nothing is waiting on ${first}`} />
           </Card>
+          {answers ? <div className="mt-5">{answers}</div> : null}
           {history ? <Card className="mt-4 max-w-md p-4">{history}</Card> : null}
         </>
       ) : (
@@ -357,6 +378,7 @@ export function Checkin({ nav }: { nav: VaNav }) {
                 </section>
               );
             })}
+            {answers}
           </div>
 
           <Card data-tour="checkin" className="space-y-4 p-4 lg:sticky lg:top-[4.5rem]">

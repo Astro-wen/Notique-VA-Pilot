@@ -547,7 +547,7 @@ export function AgentProject({ projectId, preview, onBack, openRequest, suggesti
 
       {tab === "status" ? (
         <div className="mt-4 space-y-4">
-          <ConfirmItems items={toConfirm} tz={tz} fixes={answers} lead={!waiting.length && !toReview.length} preview={preview} onChanged={() => reload(true)} />
+          <ConfirmItems items={toConfirm} who={who} tz={tz} fixes={answers} lead={!waiting.length && !toReview.length} preview={preview} onChanged={() => reload(true)} />
           {/* Without any notes yet, the empty page below says the same. */}
           {reading > 0 && data.facts.length ? (
             <div className="flex items-start gap-2 rounded-xl bg-accent-soft px-3.5 py-2.5 text-[13px] text-[#2f55cc]">

@@ -7,6 +7,7 @@ import { SOURCE_LABEL, clock, dateTime, dayName, followUpText, inSentence, noteD
 import { SECTIONS, SECTION_TAGS, TASK_SECTIONS, TASK_CATEGORIES, type CheckKey, type EventChecks, type EventDetail, type EventSource, type Evidence, type Fact, type Section, type SuggestedTask, type Verdict } from "@/lib/types";
 import { Badge, Button, ErrorNote, Field, IconButton, Input, Kbd, Modal, Select, Spinner, Textarea, composing, cx, isTyping, useBackGuard, useToast } from "../ui";
 import { useSession } from "../Session";
+import { AnswerWords } from "./AnsweredNote";
 import type { VaNav } from "./Console";
 import { commitHeld, guardLeaving, useHeld } from "./live";
 import { conversationHandled } from "./Queue";
@@ -243,11 +244,14 @@ export function Verify({ nav, eventId }: { nav: VaNav; eventId: string }) {
   const [ownSummary, setOwnSummary] = useState(false);
   // The day being set on a promise that names none.
   const [day, setDay] = useState<{ id: string; value: string } | null>(null);
+  // The question being written on a note the User is asked about.
+  const [asking, setAsking] = useState<{ id: string; value: string; was: string } | null>(null);
+  const askingOpen = !!asking && asking.value.trim() !== asking.was;
   const [elapsed, setElapsed] = useState(0);
   const unsent = useRef(0);
   const checksRef = useRef<EventChecks | null>(null);
   // The browser's own Back or a trackpad swipe must not drop an open edit either.
-  useBackGuard(!!editId || summaryDraft !== null || !!adding || !!day?.value, () => openEdit());
+  useBackGuard(!!editId || summaryDraft !== null || !!adding || !!day?.value || askingOpen, () => openEdit());
   const checkQueue = useRef<Promise<unknown>>(Promise.resolve());
   const settleQueue = useRef<Promise<unknown>>(Promise.resolve());
   const settleFailed = useRef(false);
@@ -274,13 +278,13 @@ export function Verify({ nav, eventId }: { nav: VaNav; eventId: string }) {
   const transcriptRef = useRef<HTMLDivElement>(null);
   const jumpedAt = useRef(0);
 
-  const quiet = !editId && summaryDraft === null && !adding && !day?.value;
+  const quiet = !editId && summaryDraft === null && !adding && !day?.value && !askingOpen;
 
   /** Something is being typed and the VA tried to leave or submit: the open form says so itself. */
   function openEdit() {
-    const form = document.querySelector<HTMLElement>("[data-editing]") ?? document.querySelector<HTMLElement>("[data-day]");
+    const form = document.querySelector<HTMLElement>("[data-editing]") ?? document.querySelector<HTMLElement>("[data-day]") ?? document.querySelector<HTMLElement>("[data-asking]");
     if (!form) return;
-    say(form.dataset.editing ?? form.dataset.day ?? "", "Save or cancel this first.");
+    say(form.dataset.editing ?? form.dataset.day ?? form.dataset.asking ?? "", "Save or cancel this first.");
     form.scrollIntoView({ block: "nearest" });
     form.querySelector<HTMLElement>("textarea, input")?.focus();
   }
@@ -320,6 +324,7 @@ export function Verify({ nav, eventId }: { nav: VaNav; eventId: string }) {
     setFocusId(null);
     setEditId(null);
     setDay(null);
+    setAsking(null);
     setSelected([]);
     setElapsed(0);
     setBulk(null);
@@ -674,6 +679,39 @@ export function Verify({ nav, eventId }: { nav: VaNav; eventId: string }) {
     });
   }
 
+  /** Saves the question the User reads with this note, or takes it away when the line is empty. */
+  function saveQuestion(fact: Fact, value: string) {
+    const question = value.trim().replace(/\s+/g, " ") || null;
+    const before = fact.question ?? null;
+    say(fact.id, null);
+    setAsking(null);
+    if (question === before) return;
+    const put = (next: string | null) => setDetail((d) => (d ? { ...d, facts: d.facts.map((f) => (f.id === fact.id ? { ...f, question: next } : f)) } : d));
+    put(question);
+    // After the decision to ask, which may still be on its way.
+    const prior = saving.current[fact.id] ?? Promise.resolve();
+    const mine: Promise<boolean> = prior
+      .then(() => rpc<{ question: string | null }>("setQuestion", { fact_id: fact.id, question: question ?? "" }))
+      .then(
+        (saved) => {
+          put(saved.question);
+          return true;
+        },
+        async (err: Error & { status?: number }) => {
+          put(before);
+          // Answered meanwhile: show the answer. Else the line waits in its field.
+          if (err.status === 409) await load();
+          else setAsking({ id: fact.id, value, was: before ?? "" });
+          say(fact.id, err.message);
+          return false;
+        },
+      );
+    saving.current[fact.id] = mine;
+    void mine.then(() => {
+      if (saving.current[fact.id] === mine) delete saving.current[fact.id];
+    });
+  }
+
   function jump(lineId: string, startMs: number | null) {
     jumpedAt.current = Date.now();
     setHot(lineId);
@@ -811,7 +849,7 @@ export function Verify({ nav, eventId }: { nav: VaNav; eventId: string }) {
         throw new Error("The removed note could not be deleted. Try again.");
       });
       const res = await rpc<{ suggested_tasks: number; accepted: number }>("submitEvent", { event_id: eventId, checks: checksRef.current ?? undefined });
-      const asked = facts.filter((f) => f.verdict === "insufficient").length;
+      const asked = facts.filter((f) => f.verdict === "insufficient" && !f.resolved_at).length;
       const verified = res.accepted ? `${plural(res.accepted, "note")} verified` : "No notes verified";
       leave(`Submitted. ${verified}${asked ? `, ${asked} for ${first} to confirm` : ""}.`, { message: submittedLine(first, detail.project.client_name, res.accepted, asked), reopen: true });
     } catch (err) {
@@ -1038,7 +1076,7 @@ export function Verify({ nav, eventId }: { nav: VaNav; eventId: string }) {
   const count = (...of: Verdict[]) => facts.filter((f) => of.includes(f.verdict)).length;
   const verified = count("approved", "edited");
   const declined = count("declined");
-  const toConfirm = count("insufficient");
+  const toConfirm = facts.filter((f) => f.verdict === "insufficient" && !f.resolved_at).length;
   // The summary was written before these words were corrected.
   const changed = facts.some((f) => isReworded(f) && (f.verdict === "approved" || f.verdict === "edited"));
 
@@ -1048,6 +1086,7 @@ export function Verify({ nav, eventId }: { nav: VaNav; eventId: string }) {
   /** What a decided note says: what was decided, and by whom when it was not this VA. */
   const outcome = (f: Fact): string => {
     if (f.verdict === "declined") return "Declined";
+    if (f.verdict === "insufficient" && f.resolved_at) return f.answer ? `Answered by ${first}` : "Resolved";
     // Nobody is asked before the conversation is submitted.
     if (f.verdict === "insufficient") return event.status === "submitted" ? `Waiting for ${first}` : readOnly ? `To ask ${first}` : `Will ask ${first} when you submit`;
     if (byUser(f)) return `Corrected by ${first}`;
@@ -1637,6 +1676,66 @@ export function Verify({ nav, eventId }: { nav: VaNav; eventId: string }) {
                                 )
                               ) : null}
                               {quotes ? <div className="mt-2.5">{quotes}</div> : null}
+                              <AnswerWords answer={f.answer} first={first} />
+                              {f.verdict === "insufficient" && !f.resolved_at && (!readOnly || event.status === "submitted") ? (
+                                asking?.id === f.id ? (
+                                  <div data-asking={f.id} className="mt-2.5 flex flex-wrap items-center gap-2">
+                                    <Input
+                                      autoFocus
+                                      aria-label={`Question for ${first}`}
+                                      placeholder={`Question for ${first}`}
+                                      className="!h-8 min-w-40 flex-1 basis-56 pointer-coarse:!h-11"
+                                      maxLength={200}
+                                      value={asking.value}
+                                      onChange={(e) => {
+                                        say(f.id, null);
+                                        setAsking({ ...asking, value: e.target.value });
+                                      }}
+                                      onKeyDown={(e) => {
+                                        if (composing(e)) return;
+                                        if (e.key === "Enter") {
+                                          e.preventDefault();
+                                          saveQuestion(f, asking.value);
+                                        }
+                                        if (e.key === "Escape") {
+                                          e.stopPropagation();
+                                          say(f.id, null);
+                                          setAsking(null);
+                                        }
+                                      }}
+                                    />
+                                    <Button size="sm" variant={askingOpen ? "primary" : "outline"} onClick={() => saveQuestion(f, asking.value)}>
+                                      Save question
+                                    </Button>
+                                    <Button
+                                      size="sm"
+                                      variant="ghost"
+                                      onClick={() => {
+                                        say(f.id, null);
+                                        setAsking(null);
+                                      }}
+                                    >
+                                      Cancel
+                                    </Button>
+                                  </div>
+                                ) : (
+                                  <p className="mt-2 text-[13px] text-ink-2 [overflow-wrap:anywhere]">
+                                    {f.question ? (
+                                      <>
+                                        <span className="font-medium text-ink">Question:</span> {f.question}{" "}
+                                      </>
+                                    ) : null}
+                                    <button className={cx("font-medium text-accent hover:underline pointer-coarse:min-h-11", f.question && "ml-1")} onClick={() => setAsking({ id: f.id, value: f.question ?? "", was: f.question ?? "" })}>
+                                      {f.question ? "Change" : "Add a question"}
+                                    </button>
+                                    {f.question ? (
+                                      <button className="ml-3 font-medium text-accent hover:underline pointer-coarse:min-h-11" onClick={() => saveQuestion(f, "")}>
+                                        Remove
+                                      </button>
+                                    ) : null}
+                                  </p>
+                                )
+                              ) : null}
                               {canTask && f.suggested_task && f.verdict !== "declined" ? (
                                 <p className="mt-2 text-[13px] text-ink-2">
                                   <span className="font-medium text-ink">Ticket:</span> {f.suggested_task.title}

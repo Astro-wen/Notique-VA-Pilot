@@ -11,6 +11,7 @@ import { profileNote } from "../dealNote";
 import { AddFile, FileItem } from "../FileList";
 import { AnswerRow, useAnswered } from "../InPlace";
 import { Badge, Button, Card, Empty, ErrorNote, Field, Fold, IconButton, Input, Modal, PageHeader, SectionTitle, Select, Spinner, Tabs, composing, cx, useLoad, useToast, type Tone } from "../ui";
+import { AnsweredNote } from "./AnsweredNote";
 import type { VaNav } from "./Console";
 import { NewTicketDialog, Ticket } from "./Ticket";
 import { CopyButton, afterPromise, byDue, rowH, ticketDue } from "./ticketBits";
@@ -474,6 +475,11 @@ export function ProjectView({ nav, projectId, tab, taskId }: { nav: VaNav; proje
                               </Button>
                             }
                           />
+                          {f.question ? (
+                            <p className="-mt-1 pb-3 text-[13px] text-ink-2 [overflow-wrap:anywhere]">
+                              <span className="font-medium text-ink">Question:</span> {f.question}
+                            </p>
+                          ) : null}
                           {stuck?.id === f.id ? (
                             <p role="alert" className="-mt-1 pb-3 text-[13px] text-bad">
                               {stuck.message}
@@ -486,6 +492,21 @@ export function ProjectView({ nav, projectId, tab, taskId }: { nav: VaNav; proje
                 </div>
               </section>
             </Fold>
+            {data.userAnswered?.length ? (
+              <section className="rounded-xl border border-line bg-white px-4 pt-3">
+                <SectionTitle count={data.userAnswered.length}>{first} answered</SectionTitle>
+                <div className="divide-y divide-line">
+                  {(shown.answers ? data.userAnswered : data.userAnswered.slice(0, 5)).map((f) => (
+                    <AnsweredNote key={f.id} note={f.statement} answer={f.answer} first={first} tz={tz} />
+                  ))}
+                </div>
+                {data.userAnswered.length > 5 && !shown.answers ? (
+                  <button className="btn -mx-4 w-[calc(100%+2rem)] border-t border-line px-4 py-2.5 text-left text-[13px] font-medium text-ink-2 hover:bg-[#fafafa] pointer-coarse:min-h-11" onClick={() => setShown((s) => ({ ...s, answers: true }))}>
+                    Show {data.userAnswered.length - 5} more
+                  </button>
+                ) : null}
+              </section>
+            ) : null}
             {data.userDeclined?.length ? (
               <section className="rounded-xl border border-line bg-white px-4 pt-3">
                 <SectionTitle count={data.userDeclined.length}>{first} said these are not true</SectionTitle>

@@ -1,22 +1,50 @@
 "use client";
-import { useState } from "react";
+import { useRef, useState } from "react";
 import { ApiError, rpc } from "@/lib/client/api";
 import { dayName } from "@/lib/client/format";
 import type { Fact } from "@/lib/types";
 import { FactRow } from "../DealFacts";
 import { AnswerRow, useAnswered } from "../InPlace";
-import { Button, Fold } from "../ui";
+import { Button, Fold, Input, composing } from "../ui";
 import { FixNote, type Correction, type Fixes } from "./FixNote";
+
+/** A question gets her own words. Yes would answer nothing. */
+const isQuestion = (f: Fact) => f.section === "questions" || !!f.question;
+
+/* What she is writing survives a look at another page. It is kept for the session, by note. */
+const KEPT = "notique.answers";
+function readKept(): Record<string, string> {
+  try {
+    return (JSON.parse(window.sessionStorage.getItem(KEPT) ?? "null") as Record<string, string> | null) ?? {};
+  } catch {
+    return {};
+  }
+}
+function keep(id: string, text: string) {
+  try {
+    const all = readKept();
+    if (text) all[id] = text;
+    else delete all[id];
+    window.sessionStorage.setItem(KEPT, JSON.stringify(all));
+  } catch {
+    /* Storage can be full or switched off. Then the words last as long as the page. */
+  }
+}
 
 /**
  * Notes the assistant could not settle from the conversation. The user confirms, fixes or rejects each one, where it stands.
+ * One that is a question is answered in her own words.
  * With `lead` the first answer is the one dark button of the page. Without it something above comes first.
  */
-export function ConfirmItems({ items, tz, fixes, lead, preview, onChanged }: { items: Fact[]; tz: string; fixes: Fixes; lead?: boolean; preview?: boolean; onChanged: () => Promise<unknown> | void }) {
+export function ConfirmItems({ items, who, tz, fixes, lead, preview, onChanged }: { items: Fact[]; /** The assistant's first name, or "Your assistant". */ who: string; tz: string; fixes: Fixes; lead?: boolean; preview?: boolean; onChanged: () => Promise<unknown> | void }) {
   const answered = useAnswered(items);
   const [busy, setBusy] = useState<string | null>(null);
   const [errors, setErrors] = useState<Record<string, string>>({});
   const waiting = answered.open.length;
+  const [words, setWords] = useState(readKept);
+  const boxes = useRef<Record<string, HTMLInputElement | null>>({});
+  // While the card folds away its heading keeps the words it had.
+  const onlyQuestions = (waiting ? answered.open : answered.list).every(isQuestion);
 
   const fail = (id: string, message: string | null) =>
     setErrors((e) => {
@@ -33,7 +61,7 @@ export function ConfirmItems({ items, tz, fixes, lead, preview, onChanged }: { i
     fail(fact.id, null);
     answered.hold(fact);
     try {
-      const saved = await rpc<{ follow_up_date?: string | null }>("answerFact", { fact_id: fact.id, answer: kind, ...fixed });
+      const saved = await rpc<{ follow_up_date?: string | null }>("answerFact", { fact_id: fact.id, answer: kind, ...(kind === "yes" ? { asked: fact.question ?? null } : {}), ...fixed });
       // A note of a checked conversation cannot always take another day. She has to know when it did not.
       const dayLost = fixed?.follow_up_date !== undefined && saved.follow_up_date !== undefined && (saved.follow_up_date ?? null) !== fixed.follow_up_date;
       await onChanged();
@@ -52,6 +80,41 @@ export function ConfirmItems({ items, tz, fixes, lead, preview, onChanged }: { i
     }
   }
 
+  function write(fact: Fact, text: string) {
+    setWords((w) => ({ ...w, [fact.id]: text }));
+    keep(fact.id, text);
+    if (errors[fact.id]) fail(fact.id, null);
+  }
+
+  /** Sends her own words. They stay beside the row until the line about them is gone, so Undo brings them back. */
+  async function reply(fact: Fact) {
+    if (busy) return;
+    const text = (words[fact.id] ?? "").trim();
+    if (!text) {
+      fail(fact.id, "Write your answer first.");
+      return boxes.current[fact.id]?.focus();
+    }
+    setBusy(`${fact.id}:answer`);
+    fail(fact.id, null);
+    answered.hold(fact);
+    try {
+      await rpc("answerFact", { fact_id: fact.id, answer: "answer", words: text, asked: fact.question ?? null });
+      keep(fact.id, "");
+      await onChanged();
+      answered.settle(fact.id, `Sent to ${who === "Your assistant" ? "your assistant" : who}.`, async () => {
+        await rpc("answerFact", { fact_id: fact.id, answer: "undo" });
+        keep(fact.id, text);
+        await onChanged();
+      });
+    } catch (err) {
+      answered.release(fact.id);
+      fail(fact.id, (err as Error).message);
+      if (err instanceof ApiError && err.status === 409) await onChanged();
+    } finally {
+      setBusy(null);
+    }
+  }
+
   function saveFix(fact: Fact) {
     const missing = fixes.missing(fact);
     if (missing) return fail(fact.id, missing);
@@ -63,7 +126,7 @@ export function ConfirmItems({ items, tz, fixes, lead, preview, onChanged }: { i
       {/* The id is there only while something is still open. */}
       <div data-tour="to-confirm" id={waiting ? "to-confirm" : undefined} className="scroll-mt-20 rounded-xl border border-[#f0d9a8] bg-white px-4 pt-3">
         <Fold open={waiting > 0}>
-          <h2 className="text-[15px] font-semibold">Can you confirm?</h2>
+          <h2 className="text-[15px] font-semibold">{onlyQuestions ? "Can you answer?" : "Can you confirm?"}</h2>
         </Fold>
         <div className="divide-y divide-line">
           {answered.list.map((f) => (
@@ -89,24 +152,53 @@ export function ConfirmItems({ items, tz, fixes, lead, preview, onChanged }: { i
                   ) : (
                     <>
                       <FactRow fact={f} tz={tz} asUser />
+                      {f.question ? (
+                        <p className="-mt-0.5 pb-3 text-[15px] leading-snug [overflow-wrap:anywhere]">
+                          <span className="text-ink-2">{who} asks:</span> {f.question}
+                        </p>
+                      ) : null}
+                      {isQuestion(f) && !preview ? (
+                        <Input
+                          ref={(el) => {
+                            boxes.current[f.id] = el;
+                          }}
+                          data-kept
+                          aria-label={`Your answer: ${f.question ?? f.statement}`}
+                          placeholder="Your answer"
+                          enterKeyHint="send"
+                          autoComplete="off"
+                          maxLength={400}
+                          className="mb-2"
+                          value={words[f.id] ?? ""}
+                          aria-invalid={errors[f.id] ? true : undefined}
+                          onChange={(e) => write(f, e.target.value)}
+                          onKeyDown={(e) => {
+                            if (e.key === "Enter" && !composing(e)) void reply(f);
+                          }}
+                        />
+                      ) : null}
                       {preview ? null : (
                         <div className="flex flex-wrap gap-2">
-                          <Button size="sm" variant={lead && answered.open[0]?.id === f.id ? "primary" : "outline"} busy={busy === `${f.id}:yes`} onClick={() => void answer(f, "yes")}>
-                            Yes, correct
+                          <Button size="sm" variant={lead && answered.open[0]?.id === f.id ? "primary" : "outline"} busy={busy === `${f.id}:yes` || busy === `${f.id}:answer`} onClick={() => void (isQuestion(f) ? reply(f) : answer(f, "yes"))}>
+                            {isQuestion(f) ? "Send answer" : "Yes, correct"}
                           </Button>
-                          <Button
-                            size="sm"
-                            onClick={() => {
-                              if (held || busy) return;
-                              fail(f.id, null);
-                              fixes.start(f.id);
-                            }}
-                          >
-                            Fix
-                          </Button>
-                          <Button size="sm" variant="ghost" busy={busy === `${f.id}:no`} onClick={() => void answer(f, "no")}>
-                            Not true
-                          </Button>
+                          {f.section === "questions" ? null : (
+                            <>
+                              <Button
+                                size="sm"
+                                onClick={() => {
+                                  if (held || busy) return;
+                                  fail(f.id, null);
+                                  fixes.start(f.id);
+                                }}
+                              >
+                                Fix
+                              </Button>
+                              <Button size="sm" variant="ghost" busy={busy === `${f.id}:no`} onClick={() => void answer(f, "no")}>
+                                Not true
+                              </Button>
+                            </>
+                          )}
                         </div>
                       )}
                       {errors[f.id] ? (

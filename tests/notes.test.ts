@@ -14,7 +14,12 @@ let lockedDay = false;
 
 const plain = (v: unknown) => (v === null || v === undefined ? null : String(v));
 
+/** The parts of a list, not cut inside the brackets of one of them. */
+const parts = (list: string) => list.match(/(?:[^,()]|\([^()]*(?:\([^()]*\)[^()]*)*\))+/g) ?? [];
+
 function passes(row: Row, column: string, expr: string): boolean {
+  if (column === "or") return parts(expr.slice(1, -1)).some((p) => (p.startsWith("and(") ? parts(p.slice(4, -1)) : [p]).every((x) => passes(row, x.split(".")[0], x.slice(x.indexOf(".") + 1))));
+  if (column.startsWith("events.")) return passes(tables.events.find((e) => e.id === row.event_id) ?? {}, column.slice(7), expr);
   if (expr.startsWith("not.")) return !passes(row, column, expr.slice(4));
   const value = plain(row[column]);
   if (expr === "is.null") return value === null;
@@ -42,6 +47,7 @@ function database(url: URL, init: RequestInit | undefined): Response {
   if (method === "PATCH" && lockedDay && name === "facts" && out.some((r) => "follow_up_date" in body && body.follow_up_date !== r.follow_up_date)) return Response.json({ message: "EVENT_LOCKED" }, { status: 400 });
   if (method === "PATCH") for (const r of out) Object.assign(r, body);
   if (method === "DELETE") tables[name] = rows.filter((r) => !out.includes(r));
+  if (url.searchParams.get("select")?.includes("events!inner")) out = out.map((r) => ({ ...r, events: tables.events.find((e) => e.id === r.event_id) }));
   const [column, direction] = (url.searchParams.get("order") ?? "").split(".");
   if (column) out = [...out].sort((a, b) => String(a[column]).localeCompare(String(b[column])) * (direction === "desc" ? -1 : 1));
   if (url.searchParams.get("limit")) out = out.slice(0, Number(url.searchParams.get("limit")));
@@ -83,7 +89,7 @@ beforeEach(() => {
     profiles: [USER, VA] as unknown as Row[],
     assignments: [{ agent_id: USER.id, va_id: VA.id }],
     projects: [{ id: PROJECT, agent_id: USER.id, client_name: "Dana Whitfield", deal_type: "buyer" }],
-    events: [{ id: EVENT, project_id: PROJECT, agent_id: USER.id, source: "text_upload", status: "in_review", title: "Budget call", occurred_at: "2026-12-24T04:00:00Z", checks: {}, review_ms: 0, settles: [] }],
+    events: [{ id: EVENT, project_id: PROJECT, agent_id: USER.id, source: "text_upload", status: "in_review", title: "Budget call", occurred_at: "2026-12-24T04:00:00Z", created_at: "2026-12-24T04:00:00Z", checks: {}, review_ms: 0, settles: [] }],
     facts: [{ id: NOTE, event_id: EVENT, project_id: PROJECT, section: "next_steps", tag: "User", statement: WRONG, ai_statement: WRONG, origin: "ai", confidence: 0.5, verdict: "pending", verified_by: null, verified_at: null, follow_up_date: "2026-12-24", suggested_task: { title: "Send homes", description: "Three homes in Ballard.", category: "Research" }, supersedes_id: null, resolved_at: null }],
     tasks: [ticket("received"), ticket("suggested"), ticket("delivered")],
     task_messages: [],
@@ -768,4 +774,121 @@ test("the notices name her assistant, or nobody when another VA did it", async (
     delete process.env.RESEND_API_KEY;
     delete process.env.EMAIL_FROM;
   }
+});
+
+/* ---------- a question to the User, and her answer in her own words ---------- */
+
+const GARAGE = "Does unit 4 have a garage?";
+const CHECKED = { consent: true, pii: true, fair_housing: true, type_match: true };
+/** Everything an answer may never touch. */
+const asItWas = () => JSON.stringify([tables.tasks, tables.task_messages, ...tables.facts.map((f) => ({ ...f, resolved_at: null }))]);
+const openQuestion = () => Object.assign(note(), { section: "questions", tag: null, statement: GARAGE, ai_statement: GARAGE, follow_up_date: null, suggested_task: null });
+
+test("the VA puts a line with a note she asks about, and changes or removes it until the User has answered", async () => {
+  const ask = (question: string) => va("setQuestion", { fact_id: NOTE, question });
+  await assert.rejects(ask("Before closing costs?"), { status: 409 });
+  await va("setVerdict", { fact_id: NOTE, verdict: "insufficient" });
+  assert.deepEqual(await ask("  Before\n closing costs?  "), { question: "Before closing costs?" });
+  assert.equal((await va("getEvent", { event_id: EVENT })).facts[0].question, "Before closing costs?");
+  // Nothing reaches the User before the conversation is submitted.
+  assert.equal(JSON.stringify(await user("getProject", { project_id: PROJECT })).includes("closing costs"), false);
+  await assert.rejects(ask("x".repeat(201)), /at most 200/);
+  await assert.rejects(user("setQuestion", { fact_id: NOTE, question: "Mine?" }), { status: 403 });
+
+  await va("submitEvent", { event_id: EVENT, checks: CHECKED });
+  await ask("Does that include closing costs?");
+  const shown = async () => (await user("getProject", { project_id: PROJECT })).needsInput[0];
+  assert.equal((await shown()).question, "Does that include closing costs?");
+  await ask("");
+  assert.equal((await shown()).question, null);
+  await ask("Does that include closing costs?");
+  const before = asItWas();
+  await user("answerFact", { fact_id: NOTE, answer: "answer", words: "Yes, all of it.", asked: "Does that include closing costs?" });
+  await assert.rejects(ask("One more thing?"), { status: 409, message: "This was already answered." });
+  assert.equal(asItWas(), before);
+});
+
+test("an answer closes the question in every list, is kept as her own words, and Undo brings the question back", async () => {
+  openQuestion();
+  const EARLIER = randomUUID();
+  tables.events.push({ ...tables.events[0], id: randomUUID(), status: "submitted", title: "First call" });
+  tables.facts.push({ ...note(), id: EARLIER, event_id: tables.events[1].id, statement: "Is there a garage?", verdict: "approved" });
+  note().supersedes_id = EARLIER;
+  await va("setVerdict", { fact_id: NOTE, verdict: "insufficient" });
+  await va("submitEvent", { event_id: EVENT, checks: CHECKED });
+  const mine = async () => ((await va("vaCheckin", { agent_id: USER.id })).items as Row[]).filter((it) => [NOTE, EARLIER].includes(it.id));
+  assert.deepEqual((await mine()).map((it) => it.kind), ["confirm", "question"]);
+  assert.equal((await mine())[0].ask, "A question about Dana: does unit 4 have a garage?");
+
+  const before = asItWas();
+  // A day and a price in her words are words.
+  const words = "Yes, for $500 more, from January 9.";
+  await assert.rejects(user("answerFact", { fact_id: NOTE, answer: "answer", words: "  " }), { message: "Your answer is required." });
+  await assert.rejects(user("answerFact", { fact_id: NOTE, answer: "answer", words: "x".repeat(401) }), /at most 400/);
+  await assert.rejects(va("answerFact", { fact_id: NOTE, answer: "answer", words }), { status: 403 });
+  assert.deepEqual(await user("answerFact", { fact_id: NOTE, answer: "answer", words, asked: null }), { ok: true });
+  assert.equal(asItWas(), before);
+  assert.ok(note().resolved_at && tables.facts[1].resolved_at);
+
+  assert.deepEqual(await mine(), []);
+  const [said] = (await va("vaCheckin", { agent_id: USER.id })).answers;
+  assert.deepEqual([said.title, said.project_name, said.answer.text], [GARAGE, "Dana Whitfield", words]);
+  assert.equal((await va("getEvent", { event_id: EVENT })).facts.find((f: Row) => f.id === NOTE).answer.text, words);
+  const page = await va("getProject", { project_id: PROJECT });
+  assert.deepEqual([page.needsInput, page.userAnswered.map((f: Row) => [f.id, f.answer.text])], [[], [[NOTE, words]]]);
+  // Her words are for the VA. The page made for somebody else does not have them, and neither does her own list of notes.
+  tables.share_links.push({ id: randomUUID(), token: "t", project_id: PROJECT, revoked_at: null, expires_at: "2099-01-01T00:00:00Z" });
+  assert.equal(JSON.stringify(await handlers.shareView({ profile: null } as never, { token: "t" })).includes("$500"), false);
+  assert.equal(JSON.stringify(await user("getProject", { project_id: PROJECT })).includes("$500"), false);
+  await assert.rejects(user("answerFact", { fact_id: NOTE, answer: "answer", words: "Again" }), { status: 409 });
+
+  await user("answerFact", { fact_id: NOTE, answer: "undo" });
+  assert.equal(asItWas(), before);
+  assert.deepEqual((await mine()).map((it) => it.kind), ["confirm", "question"]);
+  assert.deepEqual([(await va("vaCheckin", { agent_id: USER.id })).answers, (await va("getProject", { project_id: PROJECT })).userAnswered], [[], []]);
+  await assert.rejects(user("answerFact", { fact_id: NOTE, answer: "undo" }), { status: 409 });
+});
+
+test("a question on a statement: the answer moves no day, no ticket and no promise, and a question that changed is read again", async () => {
+  Object.assign(note(), { verdict: "insufficient", verified_by: VA.id, verified_at: "2026-12-24T09:00:00Z" });
+  tables.events[0].status = "submitted";
+  // Without a question there is nothing to answer.
+  await assert.rejects(user("answerFact", { fact_id: NOTE, answer: "answer", words: "Yes" }));
+  await va("setQuestion", { fact_id: NOTE, question: "Is that before closing costs?" });
+  assert.equal((await va("vaCheckin", { agent_id: USER.id })).items.find((it: Row) => it.id === NOTE).ask, `I noted this about Dana: "${WRONG}" Is that before closing costs?`);
+  const changed = { status: 409, message: "Patrick just changed the question. Read it again." };
+  await assert.rejects(user("answerFact", { fact_id: NOTE, answer: "yes", asked: null }), changed);
+  await assert.rejects(user("answerFact", { fact_id: NOTE, answer: "answer", words: "Yes", asked: "Is it cash?" }), changed);
+  const before = asItWas();
+  await user("answerFact", { fact_id: NOTE, answer: "answer", words: "No, by December 30 it is $950,000.", asked: "Is that before closing costs?" });
+  assert.equal(asItWas(), before);
+  // Nobody said the note is right, so it does not stand as a verified one.
+  assert.deepEqual((await va("getProject", { project_id: PROJECT })).facts, []);
+  await user("answerFact", { fact_id: NOTE, answer: "undo" });
+  assert.equal((await user("getProject", { project_id: PROJECT })).needsInput[0].question, "Is that before closing costs?");
+  // Fix still works on it, settles the question and can be undone.
+  await user("answerFact", { fact_id: NOTE, answer: "fix", statement: RIGHT });
+  assert.equal((await va("getEvent", { event_id: EVENT })).facts[0].question, null);
+  await user("answerFact", { fact_id: NOTE, answer: "undo" });
+  assert.equal((await user("getProject", { project_id: PROJECT })).needsInput[0].question, "Is that before closing costs?");
+});
+
+test("a VA who opens the conversation again puts the answer into the note, or asks once more", async () => {
+  openQuestion();
+  await va("setVerdict", { fact_id: NOTE, verdict: "insufficient" });
+  await va("submitEvent", { event_id: EVENT, checks: CHECKED });
+  await user("answerFact", { fact_id: NOTE, answer: "answer", words: "Yes, one car." });
+  await va("reopenEvent", { event_id: EVENT });
+  await assert.rejects(user("answerFact", { fact_id: NOTE, answer: "undo" }), { status: 409 });
+  // Submitted again as it is, it stays answered.
+  await va("submitEvent", { event_id: EVENT, checks: CHECKED });
+  assert.equal((await user("getProject", { project_id: PROJECT })).needsInput.length, 0);
+  await va("reopenEvent", { event_id: EVENT });
+  await va("setVerdict", { fact_id: NOTE, verdict: "edited", section: "properties", statement: "Unit 4 has a one car garage." });
+  await va("submitEvent", { event_id: EVENT, checks: CHECKED });
+  assert.deepEqual((await user("getProject", { project_id: PROJECT })).facts.map((f: Row) => f.statement), ["Unit 4 has a one car garage."]);
+  await va("reopenEvent", { event_id: EVENT });
+  await va("setVerdict", { fact_id: NOTE, verdict: "insufficient" });
+  await va("submitEvent", { event_id: EVENT, checks: CHECKED });
+  assert.equal((await user("getProject", { project_id: PROJECT })).needsInput.length, 1);
 });

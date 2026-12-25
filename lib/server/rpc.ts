@@ -38,6 +38,7 @@ import { BY_HAND, NEEDED_BY, actsIn, chainOf, dayKinds, daysSet, hangsOn, logRow
 import { afterLine, changeLine, corrected as correctedNote, correctionIn, cutTitle, cutWords, dayChanged, dayRemoved, daySet, kept, sameWork, titleFrom, withCorrection, withoutCorrection, type Changed } from "./work";
 import { byVerify, checkBy, datedWork, dayOf, dueCounts, earlyWork, localDay, promisedDay, worklistHandlers, type TicketNote } from "./worklist";
 import { ANSWERED, asNew, firstWords, newMessagesOn, questionIn, type Said } from "./unread";
+import { ANSWER_MAX, ASK, QUESTION_MAX, askWith, readOnNotes, wantsWords } from "./questions";
 import { pendingSenderCount, syncAllMailboxes } from "./mail/sync";
 import type {
   ChangedSince,
@@ -1697,10 +1698,11 @@ export async function sendMorningBriefs(): Promise<{ sent: number; skipped: numb
       const lines: string[] = [];
       const item = (t: { title: string; project_id: string }) => `${t.title}${pname(t.project_id) ? ` (${pname(t.project_id)})` : ""}`;
       const unsure = submitted.length
-        ? (q(await db().from("facts").select("statement,project_id").in("event_id", submitted.map((e) => e.id).slice(0, 300)).eq("verdict", "insufficient").is("resolved_at", null).limit(3)) as any[])
+        ? (q(await db().from("facts").select("id,section,statement,project_id").in("event_id", submitted.map((e) => e.id).slice(0, 300)).eq("verdict", "insufficient").is("resolved_at", null).limit(3)) as any[])
         : [];
       for (const f of followUps) lines.push(`Follow up today: ${f.statement}${pname(f.project_id) ? ` (${pname(f.project_id)})` : ""}`);
-      for (const f of unsure.slice(0, 2)) lines.push(`Can you confirm: ${f.statement}${pname(f.project_id) ? ` (${pname(f.project_id)})` : ""}`);
+      const onUnsure = await readOnNotes(unsure.map((f) => f.id), unread);
+      for (const f of unsure.slice(0, 2)) lines.push(`${wantsWords(f, onUnsure.get(f.id)?.question) ? `${assistant} asks` : "Can you confirm"}: ${askWith(f.statement, onUnsure.get(f.id)?.question)}${pname(f.project_id) ? ` (${pname(f.project_id)})` : ""}`);
       for (const t of ready.slice(0, 3)) lines.push(`Ready for you: ${item(t)}`);
       for (const t of waiting.slice(0, 3)) lines.push(`${assistant} needs your answer: ${item(t)}`);
       for (const t of dueToday.slice(0, 2)) lines.push(`Coming today: ${item(t)}`);
@@ -1806,6 +1808,24 @@ function askedIn(args: any, items: CheckinItem[]): { id: string; title: string }
   return items.filter((it) => ids.includes(it.id)).slice(0, 20).map((it) => ({ id: it.id, title: cutWords(it.title, 140) }));
 }
 
+/** What the User answered in her own words in the last seven days, newest first. */
+async function recentAnswers(agentId: string): Promise<NonNullable<CheckinResult["answers"]>> {
+  const since = new Date(Date.now() - 7 * 86400000).toISOString();
+  const said = q(await db().from("audit_log").select("object_id").eq("action", "fact.answer").eq("actor_id", agentId).gte("at", since).order("at", { ascending: false }).limit(100)) as { object_id: string }[];
+  const ids = Array.from(new Set(said.map((r) => r.object_id)));
+  if (ids.length === 0) return [];
+  const notes = q(await db().from("facts").select("id,project_id,statement").in("id", ids).eq("verdict", "insufficient").not("resolved_at", "is", null)) as { id: string; project_id: string; statement: string }[];
+  if (notes.length === 0) return [];
+  const [on, projects] = await Promise.all([readOnNotes(notes.map((n) => n.id), unread), db().from("projects").select("id,client_name").in("id", Array.from(new Set(notes.map((n) => n.project_id))))]);
+  const names = new Map((q(projects) as { id: string; client_name: string }[]).map((x) => [x.id, x.client_name]));
+  return notes
+    .flatMap((n) => {
+      const answer = on.get(n.id)?.answer;
+      return answer && answer.at >= since ? [{ id: n.id, project_id: n.project_id, project_name: names.get(n.project_id) ?? "", title: n.statement, answer }] : [];
+    })
+    .sort((a, b) => b.answer.at.localeCompare(a.answer.at));
+}
+
 async function buildCheckin(p: Profile, agentId: string): Promise<CheckinResult> {
   const agent = q(await db().from("profiles").select("name,timezone").eq("id", agentId).single()) as { name: string; timezone: string };
   const items = checkinItems(await checkinRows([agentId], (error) => {
@@ -1818,6 +1838,10 @@ async function buildCheckin(p: Profile, agentId: string): Promise<CheckinResult>
     const asked = ((await db().from("task_messages").select("task_id,body").in("task_id", waitingIds).eq("sender_role", "va").order("created_at", { ascending: false }).limit(200)).data ?? []) as { task_id: string; body: string }[];
     for (const it of items) if (it.kind === "waiting") it.question = questionOn(asked.find((m) => m.task_id === it.id)?.body ?? "", agent.name) || null;
   }
+  // The VA's own question on a note is what the check-in asks.
+  const asks = await readOnNotes(items.filter((it) => it.kind === "confirm").map((it) => it.id), unread);
+  for (const it of items) if (it.kind === "confirm" && it.ask) it.ask = askWith(it.ask, asks.get(it.id)?.question);
+  const answers = await recentAnswers(agentId);
   const logs = ((await db().from("audit_log").select("actor_id,detail,at").eq("action", "checkin.sent").eq("object_id", agentId).order("at", { ascending: false }).limit(60)).data ?? []) as { actor_id: string | null; detail: { channel?: string; count?: number; note?: string | null; asked?: { id: string; title: string }[] } | null; at: string }[];
   const shown = logs.slice(0, 8);
   const names = await nameMap(shown.map((l) => l.actor_id));
@@ -1847,7 +1871,7 @@ async function buildCheckin(p: Profile, agentId: string): Promise<CheckinResult>
     ? [mine ? `Hi ${first}, ${mine} here with today's check-in.` : `Hi ${first}, here is today's check-in.`, ...top.map(line), open.length > top.length ? `Plus ${open.length - top.length} more in Notique.` : "", "Which should I do?"].filter(Boolean).join("\n")
     : "";
   const reach = await reachFor(agentId).catch(() => null);
-  return { items, message, last, history, doneToday, reach: { email: !!reach?.email, sms: !!reach?.sms, emailTo: reach?.emailTo ?? null, smsTo: reach?.smsTo ?? null } };
+  return { items, answers, message, last, history, doneToday, reach: { email: !!reach?.email, sms: !!reach?.sms, emailTo: reach?.emailTo ?? null, smsTo: reach?.smsTo ?? null } };
 }
 
 async function buildProject(project: Project, forAgent: boolean, withUnverified = false): Promise<ProjectDetail> {
@@ -1864,6 +1888,7 @@ async function buildProject(project: Project, forAgent: boolean, withUnverified 
   let needsInput: Fact[] = [];
   let historyFacts: Fact[] = [];
   let userDeclined: Fact[] = [];
+  let userAnswered: Fact[] = [];
   if (submittedIds.length) {
     const rows = q(
       await db()
@@ -1897,6 +1922,11 @@ async function buildProject(project: Project, forAgent: boolean, withUnverified 
     needsInput = decorated.filter((f) => !f.resolved_at && f.verdict === "insufficient");
     // So the VA knows which of those the user said were wrong.
     userDeclined = forAgent ? [] : decorated.filter((f) => f.verdict === "declined" && f.confirmed_by_user);
+    // The VA's question goes with the note. What the User answered closes the note, and is the VA's to read.
+    const closed = forAgent ? [] : decorated.filter((f) => f.resolved_at && f.verdict === "insufficient");
+    const on = await readOnNotes([...needsInput, ...closed].map((f) => f.id), unread);
+    needsInput = needsInput.map((f) => ({ ...f, question: on.get(f.id)?.question ?? null }));
+    userAnswered = closed.flatMap((f) => (on.get(f.id)?.answer ? [{ ...f, answer: on.get(f.id)?.answer }] : [])).sort((a, b) => (b.answer?.at ?? "").localeCompare(a.answer?.at ?? ""));
   }
 
   // AI notes from conversations the VA has not submitted yet. Shown to the user at once, marked unverified.
@@ -1979,6 +2009,7 @@ async function buildProject(project: Project, forAgent: boolean, withUnverified 
     historyFacts,
     needsInput,
     userDeclined,
+    userAnswered,
     tasks,
     files,
     shareLink: forAgent ? null : links[0] ?? null,
@@ -2638,6 +2669,8 @@ export const handlers: Record<string, Handler> = {
     let facts = await withCorrectedFrom(factRows.map((f) => withDecider(f, names, event.agent_id)));
     const held = await ticketsOf(event.project_id, facts.map((f) => f.id));
     facts = withTicketDay(await withDayKind(facts), await decorateTasks(held.map((h) => h.task)), held);
+    const on = await readOnNotes(facts.map((f) => f.id), unread);
+    facts = facts.map((f) => ({ ...f, question: on.get(f.id)?.question ?? null, answer: on.get(f.id)?.answer ?? null }));
     const tickedBy = Object.fromEntries(Object.entries(event.checks?.by ?? {}).flatMap(([key, id]) => (names[id] ? [[key, names[id].split(" ")[0]]] : [])));
     // Same order as the queue list. "4 of 5" must be the row's place in that list.
     const waiting = q(
@@ -2782,6 +2815,8 @@ export const handlers: Record<string, Handler> = {
       patch.verified_by = p.id;
       patch.verified_at = new Date().toISOString();
     }
+    // Her answer had closed the note. A VA who opened the conversation again and decides on it opens the note too.
+    if (fact.verdict === "insufficient" && fact.resolved_at && verdict !== "insufficient" && (await readOnNotes([fact.id], unread)).get(fact.id)?.answer && (await newerAccepted([fact])).length === 0) patch.resolved_at = null;
     // An approval keeps the day the note has.
     if (!dayOnly && verdict === "pending") patch.follow_up_date = await dayBefore(fact);
     if ("follow_up_date" in args) patch.follow_up_date = sentDay(args) ?? null;
@@ -2857,6 +2892,23 @@ export const handlers: Record<string, Handler> = {
       if (!turned && row.follow_up_date !== held) await sayOn(on.filter((t) => t.status !== "suggested"), row.follow_up_date ? daySet(p.name, row.follow_up_date) : dayRemoved(p.name));
     } else Object.assign(row, await dayShown(row));
     return { ...withDecider(row, await nameMap([row.verified_by]), event.agent_id), settles };
+  },
+
+  /**
+   * The one line a VA can put to the User with a note she is asked about. Empty takes it away. It is kept in the audit
+   * log and not on the note, which is locked once the conversation is submitted: the line can change until she answers.
+   */
+  async setQuestion(ctx, args): Promise<{ question: string | null }> {
+    const p = staff(ctx);
+    const fact = q(await db().from("facts").select("id,event_id,verdict,resolved_at").eq("id", uid(args.fact_id, "Note", NOTE_GONE)).maybeSingle()) as Pick<Fact, "id" | "event_id" | "verdict" | "resolved_at"> | null;
+    if (!fact) throw new RpcError(NOTE_GONE, 404);
+    const event = await loadEvent(p, fact.event_id);
+    const question = optLongText(args.question, "The question", QUESTION_MAX).replace(/\s+/g, " ") || null;
+    if (!["ready", "in_review", "submitted"].includes(event.status)) throw new RpcError(CONVERSATION_CHANGED, 409);
+    if (fact.verdict !== "insufficient" || fact.resolved_at) throw new RpcError("This was already answered.", 409);
+    const before = (await readOnNotes([fact.id], unread)).get(fact.id)?.question ?? null;
+    if (question !== before) wrote(await db().from("audit_log").insert({ actor_id: p.id, action: ASK, object_type: "fact", object_id: fact.id, detail: { question, before } }).select("id"));
+    return { question };
   },
 
   async addFact(ctx, args): Promise<Fact> {
@@ -3135,6 +3187,8 @@ export const handlers: Record<string, Handler> = {
   /**
    * The user confirms, corrects or rejects an item the VA could not settle from the conversation.
    * follow_up_date (a day, or null for none) goes with the answer as in correctFact. The day the note has now is sent back.
+   * answer "answer" with words: she answers a question in her own words. The note is closed and stays as it is, her words
+   * are kept beside it. asked: the VA's question her screen showed, or null for none.
    */
   async answerFact(ctx, args) {
     const p = me(ctx);
@@ -3147,6 +3201,17 @@ export const handlers: Record<string, Handler> = {
     const answer = optStr(args.answer, 10) ?? "";
     const now = new Date().toISOString();
     const gone = "This was already answered.";
+
+    const [last] = answer === "undo" || answer === "answer" ? (q(await db().from("audit_log").select("actor_id,action,detail,at").in("action", ["fact.answer", "fact.answer_undo"]).eq("object_id", fact.id).order("at", { ascending: false }).limit(1)) as { actor_id: string; action: string; detail: any; at: string }[]) : [];
+    if (answer === "undo" && last?.action === "fact.answer" && last.detail?.answer === "answer") {
+      if (fact.verdict !== "insufficient" || !fact.resolved_at || last.actor_id !== p.id || Date.now() - new Date(last.at).getTime() > 15 * 60 * 1000) throw new RpcError("This answer can no longer be undone.", 409);
+      const back = wrote(await db().from("facts").update({ resolved_at: null }).eq("id", fact.id).eq("verdict", "insufficient").not("resolved_at", "is", null).select("id")) as { id: string }[];
+      if (back.length === 0) throw new RpcError(gone, 409);
+      const resolved = (last.detail.resolved ?? []) as string[];
+      if (resolved.length) wrote(await db().from("facts").update({ resolved_at: null }).in("id", resolved).select("id"));
+      await audit(p, "fact.answer_undo", "fact", fact.id, { standing: last.detail.standing ?? null });
+      return { ok: true };
+    }
 
     if (answer === "undo") {
       const late = !fact.verified_at || Date.now() - new Date(fact.verified_at).getTime() > 15 * 60 * 1000;
@@ -3170,8 +3235,32 @@ export const handlers: Record<string, Handler> = {
       return { ok: true };
     }
 
-    if (!["yes", "fix", "no"].includes(answer)) throw new RpcError(DID_NOT_WORK);
+    if (!["yes", "fix", "no", "answer"].includes(answer)) throw new RpcError(DID_NOT_WORK);
     if (fact.verdict !== "insufficient" || fact.resolved_at) throw new RpcError(gone, 409);
+    // A yes or an answer is given to what stood on her screen. The VA can change the question until then.
+    if (answer === "answer" || (answer === "yes" && "asked" in args)) {
+      const question = (await readOnNotes([fact.id], unread)).get(fact.id)?.question ?? null;
+      if ((args.asked ?? null) !== question) throw new RpcError(`${await assistantOf(fact, "Your assistant")} just changed the question. Read it again.`, 409);
+      if (answer === "answer") {
+        if (!wantsWords(fact, question)) throw new RpcError(DID_NOT_WORK);
+        const words = longText(args.words, "Your answer", ANSWER_MAX);
+        const standing = (await userCorrections([fact.id])).get(fact.id) ?? null;
+        // Closed, and nothing about it is claimed to be true: its sentence, day and ticket stay as they are.
+        if (!(await saveAnswer(fact, { resolved_at: now }, null))) throw new RpcError(gone, 409);
+        const resolved: string[] = [];
+        try {
+          // The same question from an earlier conversation is answered with it.
+          const earlier = fact.section === "questions" ? await earlierNotes([fact]) : [];
+          if (earlier.length) resolved.push(...(wrote(await db().from("facts").update({ resolved_at: now }).in("id", earlier).eq("section", "questions").is("resolved_at", null).select("id")) as { id: string }[]).map((r) => r.id));
+          // Her words live only here, so a row that is not written is an answer that was not saved.
+          wrote(await db().from("audit_log").insert({ actor_id: p.id, action: "fact.answer", object_type: "fact", object_id: fact.id, detail: { answer, words, question, standing, resolved } }).select("id"));
+        } catch (err) {
+          await db().from("facts").update({ resolved_at: null }).in("id", [fact.id, ...resolved]);
+          throw err;
+        }
+        return { ok: true };
+      }
+    }
     const due = answer === "no" ? undefined : sentDay(args);
     const statement = answer === "fix" && !(due !== undefined && args.statement === undefined) ? str(args.statement, "The wording", 400) : (fact.statement as string);
     const standing = (await userCorrections([fact.id])).get(fact.id) ?? null;
