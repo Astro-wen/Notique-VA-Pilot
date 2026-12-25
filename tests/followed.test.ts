@@ -3288,3 +3288,17 @@ test("c26: an older note does not stand as checked while the newer one waits for
   factOf(first).resolved_at = null;
   assert.deepEqual((await page(va)).slice(0, 2), [[OLD.statement], [NEW.statement]]);
 });
+
+test("c25: an older question that was answered with a newer one is open again when that conversation is deleted", async () => {
+  const ASKED = { section: "questions", tag: null, statement: "Which lender do they use?" };
+  const first = await add(user, "First meeting", "text_upload", [ASKED]);
+  await submit(first);
+  const second = await add(user, "They called", "text_upload", [{ ...ASKED, statement: "Which lender do they use now?", supersedes_id: factOf(first).id }]);
+  const { id } = factOf(second);
+  await va("setVerdict", { fact_id: id, verdict: "insufficient" });
+  await va("submitEvent", { event_id: second, checks: CHECKS });
+  await user("answerFact", { fact_id: id, answer: "answer", asked: null, words: "First Coast." });
+  assert.ok(factOf(first).resolved_at);
+  await va("deleteEvent", { event_id: second });
+  assert.equal(factOf(first).resolved_at, null);
+});

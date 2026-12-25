@@ -1548,8 +1548,8 @@ async function closedByAnswers(eventId: string): Promise<{ resolved: string[]; d
   for (const r of await logOf(["fact.settle", "fact.answer", "fact.answer_undo"], notes.map((n) => n.id))) {
     const last = found.findLastIndex((x) => x.note === r.object_id);
     if (r.action === "fact.answer_undo") found.splice(last, last < 0 ? 0 : 1);
-    // Her own words close nothing about the client until the VA has saved them.
-    else found.push({ note: r.object_id, detail: r.detail?.answer === "answer" ? {} : (r.detail ?? {}) });
+    // What a no closed was replaced by another conversation, or was the note's own work.
+    else found.push({ note: r.object_id, detail: r.detail?.answer === "no" ? {} : (r.detail ?? {}) });
   }
   const before = await earlierNotes(notes.filter((n) => ["approved", "edited"].includes(n.verdict)));
   const replaced = before.length ? (q(await db().from("facts").select("id,section").in("id", before)) as { id: string; section: Section }[]).filter((f) => !OPEN_SECTIONS.includes(f.section)) : [];
