@@ -75,8 +75,8 @@ function WorkRow({ item, who, onOpen }: { item: WorkItem; who: string | null; on
       {who ? <span className="hidden w-20 shrink-0 truncate text-[13px] text-ink-2 sm:block">{who}</span> : null}
       <span className="min-w-0 flex-1">
         <span className="block text-sm font-medium text-ink">
-          {item.title}
-          {item.mark ? <NewMark mark={item.mark} className="ml-2" /> : null}
+          {/* The gap belongs to the title, so a mark on a line of its own starts where the title starts. */}
+          <span className={cx(item.mark && "mr-1")}>{item.title}</span> {item.mark ? <NewMark mark={item.mark} /> : null}
         </span>
         {client || who ? (
           <span className={cx("block text-[13px] text-ink-3", !client && "sm:hidden")}>
