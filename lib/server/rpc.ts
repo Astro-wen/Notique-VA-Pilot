@@ -34,6 +34,7 @@ import { CHECK_FAILED, DRAFT_FAILED, FILE_MISSING, NOT_FINISHED, NOT_SET_UP, NO_
 import { askOnRequest, checkinItems, checkinRows, markAsked, questionOn, questionToUser, withoutGreeting } from "./checkin";
 import { contactHandlers, projectContacts } from "./contacts";
 import { accountHolds, ownCard } from "./ownCard";
+import { SEVERAL, noDraft } from "../several";
 import { hourChanged, hourSaid, withHour } from "./hour";
 import { NONE, clientOf, clientSaid, clientsOnly } from "@/lib/ownCard";
 import { DEAL_TYPES, dealForModel } from "./deal";
@@ -2343,8 +2344,8 @@ async function writeDraft(task: Task, instructions: string | null): Promise<void
 
 /** Starts a first draft as soon as a ticket is open, so it is waiting when the VA picks it up. */
 function draftLater(task: Task) {
-  // A ticket opened by a watch already has its draft on the watch.
-  if (task.requested_via === "watch") return;
+  // A ticket opened by a watch already has its draft on the watch, and notes about several clients need none.
+  if (noDraft(task.requested_via)) return;
   const run = () => writeDraft(task, null).catch(() => {});
   try {
     after(run);
@@ -3001,7 +3002,7 @@ export const handlers: Record<string, Handler> = {
 
   async createUpload(ctx, args) {
     const p = me(ctx);
-    const project = await loadProject(p, args.project_id);
+    const project = args.project_id === NONE ? await noClientCard(p, args.agent_id) : await loadProject(p, args.project_id);
     if (typeof args.name !== "string" || !args.name.trim()) throw new RpcError(UPLOAD_FAILED);
     // Keep the end of the name, which carries the extension the reader depends on.
     const safe = args.name.trim().replace(/[^A-Za-z0-9._-]+/g, "_").slice(-80) || "file";
@@ -4248,7 +4249,7 @@ export const handlers: Record<string, Handler> = {
     let draft = isStaff(p) ? await loadDraft(task.id) : undefined;
     // The AI writes the first draft when the VA first opens the ticket, not when the ticket is created,
     // so no draft is paid for on a ticket that gets cancelled first. The insert is the claim: only one opener starts it.
-    if (draft === null && OPEN_WORK.includes(task.status) && task.requested_via !== "watch") {
+    if (draft === null && OPEN_WORK.includes(task.status) && !noDraft(task.requested_via)) {
       const claim = await db().from("task_drafts").insert({ task_id: task.id, status: "working", updated_at: new Date().toISOString() }).select("task_id");
       if (!claim.error) {
         draftLater(task);
@@ -4306,13 +4307,13 @@ export const handlers: Record<string, Handler> = {
     return { ok: true };
   },
 
-  /** project_id is "none" for a request about no client. needed_by (a day, or null) is when the User needs it. Every list sends it as `promised`, with is_request true. needed_time ("15:00") is its hour, sent as day_time. */
+  /** project_id is "none" for a request about no client. needed_by (a day, or null) is when the User needs it. Every list sends it as `promised`, with is_request true. needed_time ("15:00") is its hour, sent as day_time. several: her notes about several clients, which get no first draft. */
   async createTask(ctx, args): Promise<Task> {
     const p = me(ctx);
     const project = args.project_id === NONE ? await noClientCard(p, args.agent_id) : await loadProject(p, args.project_id);
     const staffUser = isStaff(p);
-    const via = staffUser ? str(args.requested_via, "How the User asked for this", 20) : "in_app";
-    if (!["in_app", "text", "email", "call"].includes(via)) throw new RpcError("Choose how the User asked for this.");
+    const via = staffUser ? str(args.requested_via, "How the User asked for this", 20) : args.several === true && project.is_own ? SEVERAL : "in_app";
+    if (![...(staffUser ? [] : [SEVERAL]), "in_app", "text", "email", "call"].includes(via)) throw new RpcError("Choose how the User asked for this.");
     const details = optLongText(args.description, "Details", 2000);
     const needed = neededIn(args);
     const hour = needed ? neededTimeIn(args) : undefined;

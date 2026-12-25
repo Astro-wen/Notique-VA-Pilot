@@ -233,3 +233,21 @@ test("a promise for a day before her assistant is back says when that is", () =>
   assert.equal(line({ seen_by: "Tess" }), `${alone}. Toby is back Monday.`);
   assert.equal(line({ is_request: true, seen_by: "Tess", eta: "2026-12-26T18:00:00Z" }), alone);
 });
+
+/* ---------- one note about several clients ---------- */
+
+const { noDraft, severalWords } = await import("@/lib/several");
+
+test("notes about several clients stay whole, in the details or as a file", () => {
+  assert.deepEqual(severalWords(" Nora wants an estimate. ", null), { details: "Nora wants an estimate.", file: null });
+  assert.deepEqual(severalWords("Nora wants an estimate.", "From Thursday, December 24."), { details: "From Thursday, December 24.\n\nNora wants an estimate.", file: null });
+  assert.deepEqual(severalWords("", null), { details: null, file: null });
+  assert.equal(severalWords("a".repeat(2000), null).file, null);
+  assert.deepEqual(severalWords("a".repeat(2001), null), { details: null, file: "a".repeat(2001) });
+  // The line about the day counts too.
+  assert.deepEqual(severalWords("a".repeat(1990), "From Thursday, December 24."), { details: "From Thursday, December 24.", file: "a".repeat(1990) });
+});
+
+test("no first draft is written for them", () => {
+  assert.deepEqual(["several", "watch", "in_app", "auto", "text", null].map(noDraft), [true, true, false, false, false, false]);
+});

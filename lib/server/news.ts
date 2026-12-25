@@ -64,7 +64,7 @@ interface MarkTask {
 }
 
 /** A VA wrote these down for the User, so the VA knows them. */
-const knownFromStart = (t: MarkTask) => !["in_app", "auto", "watch"].includes(t.requested_via ?? "auto");
+const knownFromStart = (t: MarkTask) => !["in_app", "auto", "watch", "several"].includes(t.requested_via ?? "auto");
 
 /**
  * "New" for a request nobody has opened, "Changed" when a later conversation or the User changed what it rests on since

@@ -299,6 +299,7 @@ function AgentApp() {
       />
       <AddEventDialog
         heading="Add conversation"
+        onSeveral={() => reload(true)}
         open={add}
         onClose={() => setAdd(false)}
         projects={clients}

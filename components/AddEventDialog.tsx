@@ -5,7 +5,10 @@ import { ApiError, MAX_UPLOAD_MB, rpc, supabase, tooBig, uploadProblem, uploadRe
 import { byWhen, fileSize, fromLocalInput, toLocalInput, tzAbbr } from "@/lib/client/format";
 import { firstName, tooBigFor } from "@/lib/client/who";
 import { SUPABASE_PUBLISHABLE_KEY, SUPABASE_URL } from "@/lib/config";
-import type { EventRow, EventSource, Project } from "@/lib/types";
+import { NONE } from "@/lib/ownCard";
+import { longDay } from "@/lib/server/work";
+import { SEVERAL, SEVERAL_TITLE, severalWords } from "@/lib/several";
+import type { EventRow, EventSource, Project, Task } from "@/lib/types";
 import { Button, ErrorNote, Field, IconButton, Input, Modal, Select, Textarea, cx } from "./ui";
 import { useSession } from "./Session";
 
@@ -43,6 +46,8 @@ interface Props {
   userName?: string;
   /** Called after reference files were stored on a project. */
   onFilesAdded?: (projectId: string, count: number) => void;
+  /** Called after notes about several clients went to the assistant. Without it that choice is not offered. */
+  onSeveral?: () => void;
 }
 
 interface Uploaded {
@@ -203,10 +208,11 @@ interface Problem {
 interface Outcome {
   event?: EventRow;
   files?: { pid: string; count: number };
+  several?: boolean;
   client: string;
 }
 
-export function AddEventDialog({ open, onClose, projects, agentId, defaultProjectId, onCreated, onProjectCreated, heading, userName, onFilesAdded }: Props) {
+export function AddEventDialog({ open, onClose, projects, agentId, defaultProjectId, onCreated, onProjectCreated, heading, userName, onFilesAdded, onSeveral }: Props) {
   const { me } = useSession();
   // With a heading this is the user's own dialog: one thing at a time, plain words, and an ending that says who has it.
   const user = !!heading;
@@ -217,10 +223,13 @@ export function AddEventDialog({ open, onClose, projects, agentId, defaultProjec
   const firstKind = user ? null : "audio";
   // Opened on a client's own page: the client is known and stands in the title instead of a field.
   const known = user && defaultProjectId ? (projects.find((p) => p.id === defaultProjectId)?.client_name ?? null) : null;
+  // Only somebody can take one note apart, so it is offered where there is an assistant.
+  const canSeveral = user && !known && !!assistant && !!onSeveral;
   const scope = [me?.profile.id ?? "", agentId ?? "", defaultProjectId ?? "", user ? "user" : "staff"].join(":");
 
   const [kind, setKind] = useState<AddKind | null>(firstKind);
   const [projectId, setProjectId] = useState(defaultProjectId ?? "");
+  const several = canSeveral && projectId === SEVERAL;
   const [newClient, setNewClient] = useState("");
   const [made, setMade] = useState<Project | null>(null);
   const [title, setTitle] = useState("");
@@ -242,7 +251,7 @@ export function AddEventDialog({ open, onClose, projects, agentId, defaultProjec
   const formRef = useRef<HTMLDivElement>(null);
   const stopRef = useRef<AbortController | null>(null);
   // What already reached storage, so another try never sends it twice.
-  const sent = useRef<{ pid: string; up: Map<File, Uploaded>; filed: Set<File> }>({ pid: "", up: new Map(), filed: new Set() });
+  const sent = useRef<{ pid: string; up: Map<File, Uploaded>; filed: Set<File>; /** Notes about several clients: the request, and the words that went as a file. */ task?: Task; words?: File }>({ pid: "", up: new Map(), filed: new Set() });
   const hasDraft = useRef(false);
   const whenId = useId();
 
@@ -287,7 +296,7 @@ export function AddEventDialog({ open, onClose, projects, agentId, defaultProjec
     hasDraft.current = !!draft;
     if (draft) {
       setKind(draft.kind);
-      if (!known && (draft.projectId === "new" || projects.some((p) => p.id === draft.projectId))) setProjectId(draft.projectId);
+      if (!known && (draft.projectId === "new" || (canSeveral && draft.projectId === SEVERAL) || projects.some((p) => p.id === draft.projectId))) setProjectId(draft.projectId);
       setNewClient(draft.newClient ?? "");
       setTitle(draft.title ?? "");
       setText(draft.text);
@@ -451,10 +460,15 @@ export function AddEventDialog({ open, onClose, projects, agentId, defaultProjec
     const stop = new AbortController();
     stopRef.current = stop;
     const client = clientName();
-    const total = files.reduce((sum, f) => sum + f.size, 0);
+    // Her words go in the details of the request, or as a file when they are too long for them. Another day than today is said first.
+    const from = several && at && day !== "today" ? `From ${longDay(toLocalInput(at.toISOString(), tz).slice(0, 10))}.` : null;
+    const note = several ? severalWords(kind === "files" ? title : files.length ? "" : text, from) : null;
+    if (note?.file && (await sent.current.words?.text()) !== note.file) sent.current.words = new File([note.file], "Notes.txt", { type: "text/plain" });
+    const going = note?.file ? [sent.current.words!] : files;
+    const total = going.reduce((sum, f) => sum + f.size, 0);
     setBusy(true);
-    if (files.length) {
-      setProgress({ sent: 0, total, at: 1, of: files.length, waiting: false, finishing: false });
+    if (going.length) {
+      setProgress({ sent: 0, total, at: 1, of: going.length, waiting: false, finishing: false });
       setPhase("sending");
     }
     // With a file on its way, a call that never reached us waits for the connection and goes again, like the upload itself.
@@ -463,7 +477,7 @@ export function AddEventDialog({ open, onClose, projects, agentId, defaultProjec
         try {
           return await call();
         } catch (err) {
-          if (!files.length || (err as ApiError).status !== 0 || tries >= 3 || stop.signal.aborted) throw err;
+          if (!going.length || (err as ApiError).status !== 0 || tries >= 3 || stop.signal.aborted) throw err;
           setProgress((p) => (p ? { ...p, waiting: true } : p));
           await whenBack(stop.signal, 1500 * (tries + 1));
           setProgress((p) => (p ? { ...p, waiting: false } : p));
@@ -471,7 +485,7 @@ export function AddEventDialog({ open, onClose, projects, agentId, defaultProjec
       }
     };
     try {
-      let pid = projectId;
+      let pid = several ? NONE : projectId;
       if (pid === "new") {
         const project = await steady(() => rpc<Project>("createProject", { agent_id: agentId, client_name: newClient.trim() }));
         onProjectCreated?.(project);
@@ -479,13 +493,13 @@ export function AddEventDialog({ open, onClose, projects, agentId, defaultProjec
         setMade(project);
         setProjectId(pid);
       }
-      if (sent.current.pid !== pid) sent.current = { pid, up: new Map(), filed: new Set() };
+      if (sent.current.pid !== pid) sent.current = { pid, up: new Map(), filed: new Set(), words: sent.current.words };
       const uploaded: Uploaded[] = [];
       let before = 0;
-      for (let i = 0; i < files.length; i += 1) {
-        const file = files[i];
+      for (let i = 0; i < going.length; i += 1) {
+        const file = going[i];
         const base = before;
-        const show = (bytes: number, waiting = false) => setProgress({ sent: base + bytes, total, at: i + 1, of: files.length, waiting, finishing: false });
+        const show = (bytes: number, waiting = false) => setProgress({ sent: base + bytes, total, at: i + 1, of: going.length, waiting, finishing: false });
         let up = sent.current.up.get(file);
         for (let tries = 0; !up; tries += 1) {
           show(0);
@@ -502,14 +516,24 @@ export function AddEventDialog({ open, onClose, projects, agentId, defaultProjec
         before += file.size;
         show(file.size);
         uploaded.push(up);
-        if (kind === "files" && !sent.current.filed.has(file)) {
+        if (kind === "files" && !several && !sent.current.filed.has(file)) {
           await steady(() => rpc("addFile", { project_id: pid, kind: "project", name: up.name, path: up.path, size: up.size, mime: up.mime, note: title.trim() || undefined }));
           sent.current.filed.add(file);
         }
       }
       if (stop.signal.aborted) throw stopped();
       let event: EventRow | undefined;
-      if (kind !== "files") {
+      if (several) {
+        // From here it cannot be stopped half way.
+        setProgress((p) => (p ? { ...p, sent: p.total, finishing: true } : p));
+        const task = (sent.current.task ??= await steady(() => rpc<Task>("createTask", { project_id: NONE, title: SEVERAL_TITLE, description: note?.details ?? "", several: true })));
+        for (let i = 0; i < going.length; i += 1) {
+          if (sent.current.filed.has(going[i])) continue;
+          const up = uploaded[i];
+          await steady(() => rpc("addFile", { project_id: task.project_id, task_id: task.id, kind: "attachment", name: up.name, path: up.path, size: up.size, mime: up.mime }));
+          sent.current.filed.add(going[i]);
+        }
+      } else if (kind !== "files") {
         const source: EventSource = kind === "audio" ? (memo ? "voice_memo" : "recording") : kind === "transcript" ? "transcript_upload" : kind === "texts" ? "text_upload" : "note";
         const args: Record<string, unknown> = {
           project_id: pid,
@@ -532,7 +556,7 @@ export function AddEventDialog({ open, onClose, projects, agentId, defaultProjec
       }
       writeDraft(null);
       hasDraft.current = false;
-      const result: Outcome = { event, files: kind === "files" ? { pid, count: files.length } : undefined, client };
+      const result: Outcome = { event, files: kind === "files" && !several ? { pid, count: files.length } : undefined, several, client };
       if (!user) {
         // Staff go straight back to their list.
         tell(result);
@@ -558,7 +582,8 @@ export function AddEventDialog({ open, onClose, projects, agentId, defaultProjec
   }
 
   function tell(result: Outcome | null) {
-    if (result?.event) onCreated(result.event);
+    if (result?.several) onSeveral?.();
+    else if (result?.event) onCreated(result.event);
     else if (result?.files) onFilesAdded?.(result.files.pid, result.files.count);
   }
   /** Leaving with Cancel: what is typed here is not kept. Anything sent earlier in this sitting still counts. */
@@ -612,6 +637,7 @@ export function AddEventDialog({ open, onClose, projects, agentId, defaultProjec
                 </option>
               ))}
               {made && !projects.some((p) => p.id === made.id) ? <option value={made.id}>{made.client_name}</option> : null}
+              {canSeveral ? <option value={SEVERAL}>Several clients</option> : null}
               <option value="new">New client</option>
             </Select>
           </Field>
@@ -700,7 +726,7 @@ export function AddEventDialog({ open, onClose, projects, agentId, defaultProjec
 
   const memoBox =
     // The User is asked about a recording once there is one.
-    kind === "audio" && (!user || files.length) ? (
+    kind === "audio" && !several && (!user || files.length) ? (
       <label className="flex min-h-9 items-center gap-2.5 text-sm text-ink-2 pointer-coarse:min-h-11">
         <input type="checkbox" className="h-4 w-4 shrink-0 accent-[#0d0d0d] pointer-coarse:h-5 pointer-coarse:w-5" checked={memo} onChange={(e) => setMemo(e.target.checked)} />
         {user ? "Just me talking after the meeting" : `${userName ?? "User"} talking alone after the meeting`}
@@ -764,11 +790,13 @@ export function AddEventDialog({ open, onClose, projects, agentId, defaultProjec
     phase === "done" && outcome ? (
       <div className="py-6 text-center" role="status">
         <div className={cx("mx-auto flex h-12 w-12 items-center justify-center rounded-full", failedRead ? "bg-warn-soft text-warn" : "bg-ok-soft text-ok")}>{failedRead ? <AlertCircle className="h-6 w-6" aria-hidden /> : <Check className="h-6 w-6" aria-hidden />}</div>
-        <h3 className="mt-4 text-[19px] font-semibold">{failedRead ? "We could not read it" : assistant ? `${assistant} has it` : "We have it"}</h3>
+        <h3 className="mt-4 text-[19px] font-semibold">{failedRead ? "We could not read it" : outcome.several ? `Sent to ${assistant}` : assistant ? `${assistant} has it` : "We have it"}</h3>
         <p className="mx-auto mt-1.5 max-w-xs text-balance text-sm tabular-nums text-ink-2 [overflow-wrap:anywhere]">
           {failedRead
             ? `${assistant ?? "We"} will try again.`
-            : outcome.files
+            : outcome.several
+              ? `${assistant} puts each part with its client.`
+              : outcome.files
               ? `${outcome.files.count === 1 ? "It is" : "They are"} in the files for ${outcome.client}.`
               : assistant
                 ? `${assistant} checks the notes by ${byWhen(outcome.event?.due_at, me?.profile.timezone)}.`
