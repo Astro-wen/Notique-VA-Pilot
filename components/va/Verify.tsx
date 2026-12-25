@@ -264,7 +264,12 @@ export function Verify({ nav, eventId }: { nav: VaNav; eventId: string }) {
   const hinted = !!problems.lines;
   useEffect(() => {
     if (!hinted) return;
-    const next = (e: Event) => (e as KeyboardEvent).key !== "Tab" && say("lines", null);
+    const next = (e: Event) => {
+      if ((e as KeyboardEvent).key === "Tab") return;
+      // A box that is drawn again in the middle of its own click loses the tick, so there the hint goes right after it.
+      if (e.type === "click" && (e.target as Element).closest("input, label")) window.setTimeout(() => say("lines", null));
+      else say("lines", null);
+    };
     window.addEventListener("click", next, true);
     window.addEventListener("keydown", next, true);
     return () => {
