@@ -1,6 +1,7 @@
 import assert from "node:assert/strict";
 import { randomUUID } from "node:crypto";
 import { beforeEach, test } from "node:test";
+import { newPassword, passwordProblem } from "@/lib/password";
 import type { Profile } from "@/lib/types";
 
 // The sign-in service held in memory: one account, its password and its sessions. The real handler runs against it.
@@ -124,4 +125,13 @@ test("when the service does not do it, the person reads that, and the session of
   await refused({ current: NOW, password: NEXT }, 429, "Too many tries. Wait a minute, then try again.");
   refuse = { path: "POST /auth/v1/token", status: 500, body: { error_code: "unexpected_failure" } };
   await refused({ current: NOW, password: NEXT }, 500, "The password was not changed. Try again.");
+});
+
+test("the password that is filled in is three words and three digits, long enough, and another one every time", () => {
+  const made = Array.from({ length: 2000 }, newPassword);
+  for (const password of made) {
+    assert.match(password, /^[a-z]{9,21}\d{3}$/);
+    assert.equal(passwordProblem(password), null);
+  }
+  assert.ok(new Set(made).size > 1990);
 });

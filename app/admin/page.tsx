@@ -3,7 +3,7 @@ import { useId, useState } from "react";
 import Link from "next/link";
 import { Check, Copy, Plus } from "lucide-react";
 import { rpc, type ApiError } from "@/lib/client/api";
-import { passwordProblem } from "@/lib/password";
+import { newPassword, passwordProblem } from "@/lib/password";
 import { phoneText } from "@/lib/client/format";
 import { ZONES, zoneName } from "@/lib/client/zones";
 import type { AdminUser, ContactPrefs, Profile, ReachChannel, Role } from "@/lib/types";
@@ -156,7 +156,7 @@ function AddDialog({ open, onClose, people, onCreated }: { open: boolean; onClos
   const [phone, setPhone] = useState("");
   const [company, setCompany] = useState("");
   const [timezone, setTimezone] = useState("America/Los_Angeles");
-  const [password, setPassword] = useState("");
+  const [password, setPassword] = useState(newPassword);
   // The only VA is the likely one. With several, the choice is made on purpose.
   const [assistant, setAssistant] = useState(vas.length === 1 ? vas[0].id : "");
   const [serves, setServes] = useState<string[]>([]);
@@ -258,8 +258,8 @@ function AddDialog({ open, onClose, people, onCreated }: { open: boolean; onClos
           ) : role === "va" ? (
             <PhoneField va value={phone} onChange={setPhone} error={phoneRefused} />
           ) : null}
-          <Field label="Temporary password" hint="At least 8 characters." error={tried ? missing.password : null}>
-            <Input className="font-mono" value={password} onChange={(e) => setPassword(e.target.value)} autoComplete="off" autoCapitalize="none" spellCheck={false} />
+          <Field label="Temporary password" hint={missing.password ?? undefined} error={tried ? missing.password : null}>
+            <Input className="font-mono" value={password} onFocus={(e) => e.target.select()} onChange={(e) => setPassword(e.target.value)} autoComplete="off" autoCapitalize="none" spellCheck={false} />
           </Field>
           {role === "agent" && vas.length > 0 ? (
             <Field label="Assistant" error={tried ? missing.assistant : null}>
@@ -439,7 +439,7 @@ function EditDialog({ open, onClose, user, self, reach, onSaved, onDelete }: { o
 /** A password reset, as the three parts a dialog shows. Delete shows them too, when an account cannot be deleted. */
 function usePasswordReset(user: AdminUser, onClose: () => void) {
   const formId = useId();
-  const [password, setPassword] = useState("");
+  const [password, setPassword] = useState(newPassword);
   const [tried, setTried] = useState(false);
   const [busy, setBusy] = useState(false);
   const [failed, setFailed] = useState<string | null>(null);
@@ -480,8 +480,8 @@ function usePasswordReset(user: AdminUser, onClose: () => void) {
       <SignInDetails email={user.email} password={password} passwordLabel="New password" />
     ) : (
       <form id={formId} onSubmit={submit} onKeyDown={enterGuard} noValidate className="space-y-4">
-        <Field label="New password" hint="At least 8 characters." error={tried ? problem : null}>
-          <Input autoFocus className="font-mono" value={password} onChange={(e) => setPassword(e.target.value)} autoComplete="off" autoCapitalize="none" spellCheck={false} />
+        <Field label="New password" hint={problem ?? undefined} error={tried ? problem : null}>
+          <Input autoFocus className="font-mono" value={password} onFocus={(e) => e.target.select()} onChange={(e) => setPassword(e.target.value)} autoComplete="off" autoCapitalize="none" spellCheck={false} />
         </Field>
         {failed ? <ErrorNote message={failed} /> : null}
       </form>
