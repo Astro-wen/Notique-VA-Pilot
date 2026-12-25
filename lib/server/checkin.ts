@@ -13,7 +13,6 @@ const UNREVIEWED_DAYS = 14;
 
 export interface CheckinTask {
   id: string;
-  number: number;
   project_id: string;
   agent_id: string;
   title: string;
@@ -41,6 +40,8 @@ export interface CheckinRows {
   tasks: CheckinTask[];
   notes: CheckinNote[];
   projects: { id: string; client_name: string }[];
+  /** What is being done already: the open tickets of the VA and the promises the User has made, by client. */
+  underway?: { project_id: string; text: string }[];
 }
 
 const ORDER = { waiting: 0, confirm: 0, suggested: 1, unreviewed: 2, question: 3 } as const;
@@ -55,7 +56,7 @@ export function shortName(client: string): string {
 const ASKS = /^(would|will|is|are|was|were|can|could|do|does|did|has|have|had|should|may|might|if|whether|what|when|where|which|who|whose|why|how)\b/i;
 
 /** How a quoted question ends. It asks for the answer already. */
-export const KNOWN = "Do you know yet?";
+const KNOWN = "Do you know yet?";
 
 const escaped = (text: string) => text.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
 
@@ -172,6 +173,27 @@ export function askAboutWork(client: string, files: CheckinTask["files"], title 
   return `"${names[0]}" and ${names.length === 2 ? "one more file" : `${names.length - 1} more files`}${forWho} are ready in Notique. Did they work for you?`;
 }
 
+/** Words that say nothing about what a question is on. */
+const PLAIN = new Set("about after all and any are ask asked asking been before both but can cannot could did does done each else first for from get has have her him his how into its just know more much need not now off one only other our out over own said say she should some still tell than that the their them then there they this those three two was were what when whether where which while who whose why will with would yet you your agent client buyer seller home house property unit address monday tuesday wednesday thursday friday saturday sunday january february march april may june july august september october november december".split(" "));
+
+/** What a sentence is on: its own words, without names, addresses, days and numbers, each cut to its stem. "HOA" counts. */
+function topics(text: string): Set<string> {
+  const said = text.replace(/\b\d+\s+(?:\p{Lu}[\p{L}']+\.?\s*)+/gu, " ").match(/[\p{L}]{3,}/gu) ?? [];
+  const plain = said.filter((w) => !/^\p{Lu}\p{Ll}/u.test(w)).map((w) => w.toLowerCase());
+  return new Set(plain.filter((w) => !PLAIN.has(w)).map((w) => w.replace(/(?:ing|ed|es|s|e)$/, "")));
+}
+
+/**
+ * Whether a ticket or a promise is about finding out what this question asks. "Barbara will ask the listing agent
+ * whether the washer and dryer stay" covers "Do the washer and dryer stay?". It has to share two words at least and
+ * two thirds of what the question is on. The same house is not enough.
+ */
+export function covers(work: string, question: string): boolean {
+  const [has, on] = [topics(work), [...topics(question)]];
+  const both = on.filter((w) => has.has(w)).length;
+  return both >= 2 && both * 3 >= on.length * 2;
+}
+
 /** Writes on each item when a check-in last asked about it. The check-ins come newest first. "Today" is the User's day. */
 export function markAsked(items: CheckinItem[], checkins: { at: string; asked: string[] }[], now: Date, tz: string): void {
   for (const it of items) {
@@ -191,27 +213,29 @@ export function checkinItems(rows: CheckinRows, userId: string, now: Date, tz: s
   const items: CheckinItem[] = [];
   for (const t of rows.tasks) {
     if (t.agent_id !== userId) continue;
-    const base = { id: t.id, project_id: t.project_id, project_name: client.get(t.project_id) ?? "", title: t.title, task_id: t.id, task_number: t.number };
+    const base = { id: t.id, project_id: t.project_id, project_name: client.get(t.project_id) ?? "", title: t.title, task_id: t.id };
     if (t.status === "waiting") items.push({ ...base, kind: "waiting", days: daysSince(t.assigned_at ?? t.created_at) });
     else if (t.status === "suggested") items.push({ ...base, kind: "suggested", days: daysSince(t.created_at) });
-    else if (t.status === "delivered" && !t.agent_feedback && daysSince(t.delivered_at) <= UNREVIEWED_DAYS) items.push({ ...base, kind: "unreviewed", ask: askAboutWork(base.project_name, t.files, t.title), days: daysSince(t.delivered_at) });
+    // What came today she has not had the time to look at.
+    else if (t.status === "delivered" && !t.agent_feedback && daysSince(t.delivered_at) > 0 && daysSince(t.delivered_at) <= UNREVIEWED_DAYS) items.push({ ...base, kind: "unreviewed", ask: askAboutWork(base.project_name, t.files, t.title), days: daysSince(t.delivered_at) });
   }
   for (const n of rows.notes) {
     if (n.agent_id !== userId) continue;
     const confirm = n.verdict === "insufficient";
+    if (!confirm && rows.underway?.some((u) => u.project_id === n.project_id && covers(u.text, n.statement))) continue;
     // The wait for an answer began when the VA left the note for the User.
     const name = client.get(n.project_id) ?? "";
-    items.push({ kind: confirm ? "confirm" : "question", id: n.id, project_id: n.project_id, project_name: name, title: n.statement, ask: askAboutNote(name, n.statement, !confirm || n.section === "questions", user), days: daysSince(confirm ? n.verified_at ?? n.created_at : n.created_at), task_id: null, task_number: null });
+    items.push({ kind: confirm ? "confirm" : "question", id: n.id, project_id: n.project_id, project_name: name, title: n.statement, ask: askAboutNote(name, n.statement, !confirm || n.section === "questions", user), days: daysSince(confirm ? n.verified_at ?? n.created_at : n.created_at), task_id: null });
   }
   return items.sort((a, b) => ORDER[a.kind] - ORDER[b.kind] || b.days - a.days);
 }
 
-/** The rows behind the check-ins of these Users. Three queries, however many Users there are. */
+/** The rows behind the check-ins of these Users. Five queries, however many Users there are. */
 export async function checkinRows(userIds: string[], fail: (error: unknown) => Error): Promise<CheckinRows> {
-  const [tasks, notes, projects] = await Promise.all([
+  const [tasks, notes, projects, open, promises] = await Promise.all([
     db()
       .from("tasks")
-      .select("id,number,project_id,agent_id,title,status,agent_feedback,created_at,assigned_at,delivered_at,files(name,kind,status,created_at)")
+      .select("id,project_id,agent_id,title,status,agent_feedback,created_at,assigned_at,delivered_at,files(name,kind,status,created_at)")
       .in("agent_id", userIds)
       // Delivered work is read only while it can still come up.
       .or(`status.in.(waiting,suggested),and(status.eq.delivered,agent_feedback.is.null,delivered_at.gte.${new Date(Date.now() - (UNREVIEWED_DAYS + 1) * 86400000).toISOString().slice(0, 19)}Z)`)
@@ -227,8 +251,10 @@ export async function checkinRows(userIds: string[], fail: (error: unknown) => E
       .order("created_at", { ascending: true })
       .limit(ROWS),
     db().from("projects").select("id,client_name").in("agent_id", userIds).limit(ROWS),
+    db().from("tasks").select("project_id,title,description").in("agent_id", userIds).in("status", ["received", "in_progress", "waiting"]).order("created_at", { ascending: false }).limit(ROWS),
+    db().from("facts").select("project_id,statement,events!inner(agent_id,status)").in("events.agent_id", userIds).eq("events.status", "submitted").is("resolved_at", null).eq("section", "next_steps").eq("tag", "User").in("verdict", ["approved", "edited"]).order("created_at", { ascending: false }).limit(ROWS),
   ]);
-  const error = tasks.error ?? notes.error ?? projects.error;
+  const error = tasks.error ?? notes.error ?? projects.error ?? open.error ?? promises.error;
   if (error) throw fail(error);
   type Heard = { agent_id: string };
   return {
@@ -238,5 +264,9 @@ export async function checkinRows(userIds: string[], fail: (error: unknown) => E
       return heard ? [{ ...n, agent_id: heard.agent_id }] : [];
     }),
     projects: (projects.data ?? []) as { id: string; client_name: string }[],
+    underway: [
+      ...((open.data ?? []) as { project_id: string; title: string; description: string | null }[]).map((t) => ({ project_id: t.project_id, text: `${t.title}. ${t.description ?? ""}` })),
+      ...((promises.data ?? []) as { project_id: string; statement: string }[]).map((f) => ({ project_id: f.project_id, text: f.statement })),
+    ],
   };
 }

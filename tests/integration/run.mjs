@@ -999,12 +999,13 @@ async function main() {
       const [groups, listed, opened, hers] = [await today(), await row(), await call(va, "getTask", { task_id: task.id }), await call(user, "getTask", { task_id: task.id })];
       check("nothing is new before, and the counts are there", () => {
         assert.deepEqual([before[0][0].key, before[0][0].items.filter((i) => i.key === `message:${task.id}`).length], ["messages", 0]);
-        assert.deepEqual([before[1].new_message, before[1].changed_count], [null, 0]);
+        // The VA has not opened it yet.
+        assert.deepEqual([before[1].new_message, before[1].mark], [null, "New"]);
       });
       check("Today opens with it, in her words", () => {
         const item = groups[0].items[0];
         assert.deepEqual([item.key, item.title, item.new_message.text], [`message:${task.id}`, task.title, sent.body]);
-        assert.equal(groups.find((g) => g.key === "tickets").items.find((i) => i.key === `ticket:${task.id}`).new_message.since, sent.created_at);
+        assert.equal(groups.find((g) => g.key === "eta").items.find((i) => i.key === `ticket:${task.id}`).new_message.since, sent.created_at);
       });
       check("the ticket and its row say it, and she is not told", () => {
         assert.equal(listed.new_message.since, sent.created_at);
@@ -1018,7 +1019,8 @@ async function main() {
       await call(va, "sendTaskMessage", { task_id: task.id, body: "Starting on this now.", seen: sent.id });
       const [left, still] = [await waiting(), await row()];
       check("opening it cleared nothing, and a reply clears what was on the screen", () => {
-        assert.deepEqual([both - counted, left - counted, still.new_message.text], [1, 0, more.body]);
+        // One ticket is one row, however much she wrote on it.
+        assert.deepEqual([both - counted, left - counted, still.new_message.text], [0, 0, more.body]);
       });
       await call(va, "noReplyNeeded", { task_id: task.id, message_id: more.id });
       const none = await waiting();

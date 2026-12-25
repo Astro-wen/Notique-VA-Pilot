@@ -318,6 +318,10 @@ export function ProjectView({ nav, projectId, tab, taskId }: { nav: VaNav; proje
   const openTasks = data.tasks.filter((t) => ["received", "in_progress", "waiting"].includes(t.status)).sort(byDue(tz, first));
   const delivered = data.tasks.filter((t) => t.status === "delivered").sort(byFinished);
   const selected = taskId ? data.tasks.find((t) => t.id === taskId) ?? null : null;
+  // Until there is a note or a conversation there is nothing to copy, to share or to list.
+  const begun = data.facts.length > 0 || data.events.length > 0 || !!data.shareLink;
+  const due = (e: EventRow) => Date.parse(e.due_at ?? "") || Infinity;
+  const toVerify = data.events.filter((e) => ["ready", "in_review"].includes(e.status)).sort((a, b) => (due(a) < due(b) ? -1 : 1))[0];
   const documents = data.files.filter((f) => f.kind === "project" || f.kind === "attachment");
   const groups: { key: string; label: string; rows: Task[]; folded?: boolean }[] = [
     { key: "open", label: "Open", rows: openTasks },
@@ -460,19 +464,21 @@ export function ProjectView({ nav, projectId, tab, taskId }: { nav: VaNav; proje
       ) : null}
 
       {current === "profile" ? (
-        <div className="mt-4 grid grid-cols-1 gap-4 lg:grid-cols-[minmax(0,1fr)_320px]">
+        <div className={cx("mt-4 grid grid-cols-1 gap-4", begun && "lg:grid-cols-[minmax(0,1fr)_320px]")}>
           <div className="space-y-4">
-            <div className="flex flex-wrap items-center gap-x-2 gap-y-1">
-              <p className="mr-auto text-[13px] tabular-nums text-ink-3">{data.lastVerified ? `Last verified ${inSentence(dateTime(data.lastVerified.at, tz))} by ${data.lastVerified.by}` : null}</p>
-              {/* The two stay together when the line is too narrow for all three. */}
-              <div className="-ml-3 flex flex-wrap items-center gap-x-2 lg:ml-0">
-                <CopyButton variant="ghost" label="Copy deal status" disabled={data.facts.length === 0} text={() => profileNote(project.client_name, data.facts, data.lastVerified, tz)} />
-                <Button size="sm" variant="ghost" icon={<Link2 className="h-3.5 w-3.5" />} onClick={() => setDialog("share")}>
-                  Share link
-                  {data.shareLink ? <Badge tone="ok">On</Badge> : null}
-                </Button>
+            {begun ? (
+              <div className="flex flex-wrap items-center gap-x-2 gap-y-1">
+                <p className="mr-auto text-[13px] tabular-nums text-ink-3">{data.lastVerified ? `Last verified ${inSentence(dateTime(data.lastVerified.at, tz))} by ${data.lastVerified.by}` : null}</p>
+                {/* The two stay together when the line is too narrow for all three. */}
+                <div className="-ml-3 flex flex-wrap items-center gap-x-2 lg:ml-0">
+                  {data.facts.length ? <CopyButton variant="ghost" label="Copy deal status" text={() => profileNote(project.client_name, data.facts, data.lastVerified, tz)} /> : null}
+                  <Button size="sm" variant="ghost" icon={<Link2 className="h-3.5 w-3.5" />} onClick={() => setDialog("share")}>
+                    Share link
+                    {data.shareLink ? <Badge tone="ok">On</Badge> : null}
+                  </Button>
+                </div>
               </div>
-            </div>
+            ) : null}
             <Fold open={unsure.live} onGone={unsure.sweep}>
               <section className="rounded-xl border border-[#f0d9a8] bg-white px-4 pt-3">
                 <SectionTitle count={unsure.open.length}>Waiting for {first} to confirm</SectionTitle>
@@ -535,31 +541,32 @@ export function ProjectView({ nav, projectId, tab, taskId }: { nav: VaNav; proje
             ) : null}
             {data.facts.length === 0 ? (
               <Card>
-                <Empty title="Nothing verified yet" body={data.pendingEvents ? "Check the waiting conversation first." : undefined} action={data.pendingEvents ? <Button onClick={() => nav.go("queue")}>See what to verify</Button> : <Button onClick={() => setDialog("add")}>Add conversation</Button>} />
+                <Empty title="Nothing verified yet" action={toVerify ? <Button onClick={() => nav.go("event", { id: toVerify.id })}>Verify it</Button> : undefined} />
               </Card>
             ) : (
               <DealFacts facts={data.facts} tz={tz} userName={first} resolveInPlace={setResolved} />
             )}
           </div>
-          <Card className="self-start">
-            <h3 className="border-b border-line px-4 py-3 text-[15px] font-semibold">Conversations</h3>
-            {data.events.length === 0 ? <p className="px-4 py-4 text-[13px] text-ink-3">No conversations yet</p> : null}
-            <ul className="divide-y divide-line">
-              {data.events.map((e) => (
-                <li key={e.id}>
-                  <button className="btn flex w-full items-center gap-2 px-4 py-2.5 text-left hover:bg-[#fafafa]" onClick={() => (["processing", "extracting", "failed"].includes(e.status) ? nav.go("queue") : nav.go("event", { id: e.id }))}>
-                    <span className="min-w-0 flex-1">
-                      <span className="block truncate text-sm font-medium">{e.title}</span>
-                      <span className="block truncate text-xs tabular-nums text-ink-3">
-                        {SOURCE_LABEL[e.source]}, {dateOnly(e.occurred_at, tz)}
+          {data.events.length ? (
+            <Card className="self-start">
+              <h3 className="border-b border-line px-4 py-3 text-[15px] font-semibold">Conversations</h3>
+              <ul className="divide-y divide-line">
+                {data.events.map((e) => (
+                  <li key={e.id}>
+                    <button className="btn flex w-full items-center gap-2 px-4 py-2.5 text-left hover:bg-[#fafafa]" onClick={() => (["processing", "extracting", "failed"].includes(e.status) ? nav.go("queue") : nav.go("event", { id: e.id }))}>
+                      <span className="min-w-0 flex-1">
+                        <span className="block truncate text-sm font-medium">{e.title}</span>
+                        <span className="block truncate text-xs tabular-nums text-ink-3">
+                          {SOURCE_LABEL[e.source]}, {dateOnly(e.occurred_at, tz)}
+                        </span>
                       </span>
-                    </span>
-                    <Badge tone={eventState(e.status).tone}>{eventState(e.status).label}</Badge>
-                  </button>
-                </li>
-              ))}
-            </ul>
-          </Card>
+                      <Badge tone={eventState(e.status).tone}>{eventState(e.status).label}</Badge>
+                    </button>
+                  </li>
+                ))}
+              </ul>
+            </Card>
+          ) : null}
         </div>
       ) : null}
 

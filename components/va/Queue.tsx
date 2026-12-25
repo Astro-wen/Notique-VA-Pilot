@@ -3,15 +3,13 @@ import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { ArrowRightLeft, Check, Clock, Loader2, Plus, Trash2 } from "lucide-react";
 import { rpc } from "@/lib/client/api";
 import { SOURCE_LABEL, ago, agoWords, dateTime, fromLocalInput, remaining } from "@/lib/client/format";
-import type { EventRow, QueueEvent, QueueResult, Task, VerifyBy } from "@/lib/types";
+import type { EventRow, QueueEvent, QueueResult, VerifyBy } from "@/lib/types";
 import { AddEventDialog } from "../AddEventDialog";
 import { Badge, Button, Card, Empty, ErrorNote, Fold, IconButton, PageHeader, SectionTitle, Spinner, cx, useLoad, useToast } from "../ui";
 import { WrongClientDialog } from "../WrongClient";
 import type { VaNav } from "./Console";
 import { HeldRow } from "./HeldRow";
 import { useHeld, useLiveRows } from "./live";
-import { TicketList, TicketRow } from "./Projects";
-import { byDue } from "./ticketBits";
 
 function DueCell({ iso, tz, by }: { iso: string | null; tz: string; by?: VerifyBy | null }) {
   const left = remaining(iso, tz);
@@ -83,8 +81,6 @@ const rowId = (id: string) => `conversation-${id}`;
 /* ---------- Loading ---------- */
 
 const PREPARING = ["processing", "extracting"];
-/** How long a conversation that has just been prepared stays under "Being prepared" as well, with the way to open it. */
-const READY_SECONDS = 12;
 
 function useQueue(nav: VaNav) {
   const state = useLoad(() => rpc<QueueResult>("vaQueue", { agent_id: nav.agent.id }), [nav.agent.id], { refreshMs: 30000 });
@@ -92,24 +88,6 @@ function useQueue(nav: VaNav) {
   const ids = working.map((e) => e.id).join(",");
   const { reload } = state;
   const { refreshCounts } = nav;
-  // The row the VA was watching says that it is ready before it goes. It is in the list to verify by then.
-  const [watched, setWatched] = useState<{ ids: string; ready: string[] }>({ ids: "", ready: [] });
-  const toVerify = state.data?.events;
-  if (watched.ids !== ids) {
-    const done = watched.ids.split(",").filter((id) => id && !ids.split(",").includes(id) && toVerify?.some((e) => e.id === id));
-    setWatched({ ids, ready: [...watched.ready, ...done] });
-  }
-  const readyIds = watched.ready.join(",");
-  useEffect(() => {
-    if (!readyIds) return;
-    let left = READY_SECONDS;
-    // Only time the VA can see it counts.
-    const id = window.setInterval(() => {
-      if (document.visibilityState === "visible" && --left <= 0) setWatched((w) => ({ ...w, ready: w.ready.filter((r) => !readyIds.split(",").includes(r)) }));
-    }, 1000);
-    return () => window.clearInterval(id);
-  }, [readyIds]);
-  const ready = (toVerify ?? []).filter((e) => watched.ready.includes(e.id));
   useEffect(() => {
     if (!ids) return;
     const id = window.setInterval(async () => {
@@ -125,7 +103,7 @@ function useQueue(nav: VaNav) {
     }, 6000);
     return () => window.clearInterval(id);
   }, [ids, reload, refreshCounts]);
-  return { ...state, ready };
+  return state;
 }
 
 /* ---------- Conversations that are not in the list to verify ---------- */
@@ -143,9 +121,6 @@ const GROUP_TITLE: Record<Group, string> = { failed: "Could not be prepared", pr
 function groupOf(e: QueueEvent): Group {
   return e.status === "failed" ? "failed" : e.status === "escalated" ? "escalated" : "preparing";
 }
-
-/** Prepared a moment ago. It is in the list to verify too. */
-const isReady = (e: QueueEvent) => e.status === "ready" || e.status === "in_review";
 
 /** One kind of conversation that is not ready to verify: failed, still being prepared, or escalated. */
 function NotReady({ group, rows, nav, reload, deletes, className }: { group: Group; rows: QueueEvent[]; nav: VaNav; reload: () => Promise<void>; deletes: Deletes; className?: string }) {
@@ -177,72 +152,65 @@ function NotReady({ group, rows, nav, reload, deletes, className }: { group: Gro
   }
 
   return (
-    <Card className={className}>
-      <SectionTitle className="border-b border-line px-4 py-3" count={mine.filter((e) => !deletes.held(e) && !isReady(e)).length || undefined}>
-        {GROUP_TITLE[group]}
-      </SectionTitle>
-      <ul className="divide-y divide-line">
-        {list.map(({ row: e, leaving, entering }) => (
-          <HeldRow key={e.id} open={!leaving} held={deletes.held(e)} text={`Deleted "${e.title}".`} onUndo={() => deletes.putBack(e)} enter={entering} onGone={() => gone(e.id)} takeFocus>
-            <div id={isReady(e) ? undefined : rowId(e.id)} className="flex scroll-mb-20 scroll-mt-20 flex-wrap items-center gap-3 px-4 py-3">
-              <div className="min-w-0 flex-1 basis-64">
-                <div className="truncate font-medium">{e.title}</div>
-                <div className="truncate text-xs text-ink-3">
-                  {e.project_name}, {SOURCE_LABEL[e.source]}, added {agoWords(e.created_at, nav.agent.timezone)}
+    <section className={className}>
+      <SectionTitle count={mine.filter((e) => !deletes.held(e)).length}>{GROUP_TITLE[group]}</SectionTitle>
+      <Card className="mt-2">
+        <ul className="divide-y divide-line">
+          {list.map(({ row: e, leaving, entering }) => (
+            <HeldRow key={e.id} open={!leaving} held={deletes.held(e)} text={`Deleted "${e.title}".`} onUndo={() => deletes.putBack(e)} enter={entering} onGone={() => gone(e.id)} takeFocus>
+              <div id={rowId(e.id)} className="flex scroll-mb-20 scroll-mt-20 flex-wrap items-center gap-3 px-4 py-3">
+                <div className="min-w-0 flex-1 basis-64">
+                  <div className="truncate font-medium">{e.title}</div>
+                  <div className="truncate text-xs text-ink-3">
+                    {e.project_name}, {SOURCE_LABEL[e.source]}, added {agoWords(e.created_at, nav.agent.timezone)}
+                  </div>
+                  {group === "failed" && e.error ? (
+                    <div className="mt-1 text-[13px] text-bad">
+                      {retried[e.id] && !busy[e.id] ? "Tried again. " : ""}
+                      {e.error}
+                    </div>
+                  ) : null}
+                  {group === "escalated" && e.escalation_note ? <div className="mt-1 text-[13px] text-ink-2">{e.escalation_note}</div> : null}
+                  {problem[e.id] ? (
+                    <div role="alert" className="mt-1 text-[13px] text-bad">
+                      {problem[e.id]}
+                    </div>
+                  ) : null}
                 </div>
-                {group === "failed" && e.error ? (
-                  <div className="mt-1 text-[13px] text-bad">
-                    {retried[e.id] && !busy[e.id] ? "Tried again. " : ""}
-                    {e.error}
+                {group === "preparing" ? (
+                  <Badge tone="accent">
+                    <Loader2 className="h-3 w-3 animate-spin" aria-hidden />
+                    {e.status === "processing" ? "Transcribing" : "Writing notes"}
+                  </Badge>
+                ) : (
+                  <div className="flex items-center gap-1.5">
+                    <Button size="sm" busy={!!busy[e.id]} onClick={() => act(group === "failed" ? "retryEvent" : "reopenEvent", e.id)}>
+                      {group === "failed" ? "Try again" : "Reopen"}
+                    </Button>
+                    <IconButton label={`Move ${e.title} to another client`} disabled={!!busy[e.id]} onClick={() => setMisfiled(e)}>
+                      <ArrowRightLeft className="h-4 w-4" />
+                    </IconButton>
+                    <IconButton label={`Delete ${e.title}`} disabled={!!busy[e.id]} onClick={() => deletes.remove(e)}>
+                      <Trash2 className="h-4 w-4" />
+                    </IconButton>
                   </div>
-                ) : null}
-                {group === "escalated" && e.escalation_note ? <div className="mt-1 text-[13px] text-ink-2">{e.escalation_note}</div> : null}
-                {problem[e.id] ? (
-                  <div role="alert" className="mt-1 text-[13px] text-bad">
-                    {problem[e.id]}
-                  </div>
-                ) : null}
+                )}
               </div>
-              {isReady(e) ? (
-                <div role="status" className="flex items-center gap-3">
-                  <Badge tone="ok">Ready</Badge>
-                  <Button size="sm" onClick={() => nav.go("event", { id: e.id })}>
-                    Verify
-                  </Button>
-                </div>
-              ) : group === "preparing" ? (
-                <Badge tone="accent">
-                  <Loader2 className="h-3 w-3 animate-spin" aria-hidden />
-                  {e.status === "processing" ? "Transcribing" : "Writing notes"}
-                </Badge>
-              ) : (
-                <div className="flex items-center gap-1.5">
-                  <Button size="sm" busy={!!busy[e.id]} onClick={() => act(group === "failed" ? "retryEvent" : "reopenEvent", e.id)}>
-                    {group === "failed" ? "Try again" : "Reopen"}
-                  </Button>
-                  <IconButton label={`Move ${e.title} to another client`} disabled={!!busy[e.id]} onClick={() => setMisfiled(e)}>
-                    <ArrowRightLeft className="h-4 w-4" />
-                  </IconButton>
-                  <IconButton label={`Delete ${e.title}`} disabled={!!busy[e.id]} onClick={() => deletes.remove(e)}>
-                    <Trash2 className="h-4 w-4" />
-                  </IconButton>
-                </div>
-              )}
-            </div>
-          </HeldRow>
-        ))}
-      </ul>
-      <WrongClientDialog
-        event={misfiled}
-        onClose={() => setMisfiled(null)}
-        onMoved={(_, client) => {
-          setMisfiled(null);
-          toast(`Moved to ${client}.`);
-          nav.refreshCounts();
-          void reload();
-        }}
-      />
-    </Card>
+            </HeldRow>
+          ))}
+        </ul>
+        <WrongClientDialog
+          event={misfiled}
+          onClose={() => setMisfiled(null)}
+          onMoved={(_, client) => {
+            setMisfiled(null);
+            toast(`Moved to ${client}.`);
+            nav.refreshCounts();
+            void reload();
+          }}
+        />
+      </Card>
+    </section>
   );
 }
 
@@ -269,7 +237,7 @@ function byDeadline(tz: string) {
   };
 }
 
-function ToVerify({ rows: unsorted, nav, tz, preparing }: { rows: QueueEvent[]; nav: VaNav; tz: string; preparing: number }) {
+function ToVerify({ rows: unsorted, nav, tz }: { rows: QueueEvent[]; nav: VaNav; tz: string }) {
   // The order holds until the list is loaded again.
   const [rows, order] = useMemo(() => {
     const by = byDeadline(tz);
@@ -284,12 +252,14 @@ function ToVerify({ rows: unsorted, nav, tz, preparing }: { rows: QueueEvent[]; 
   }, []);
   useEffect(() => {
     if (!done) return;
-    const id = window.setTimeout(() => setDoneOpen(false), 900);
+    // Nothing else says that it was submitted, so the row is on screen and stays long enough to be read.
+    document.getElementById(rowId(done.row.id))?.scrollIntoView({ block: "nearest" });
+    const id = window.setTimeout(() => setDoneOpen(false), 2500);
     return () => window.clearTimeout(id);
   }, [done]);
 
   if (list.length === 0 && !done) {
-    return <Empty icon={<Clock className="h-5 w-5" />} title="Nothing left to verify" body={preparing ? (preparing === 1 ? "1 conversation is still being prepared." : `${preparing} conversations are still being prepared.`) : undefined} />;
+    return <Empty icon={<Clock className="h-5 w-5" />} title="Nothing left to verify" />;
   }
 
   const first = rows[0]?.id;
@@ -331,7 +301,7 @@ function ToVerify({ rows: unsorted, nav, tz, preparing }: { rows: QueueEvent[]; 
       at,
       0,
       <Fold as="li" key={`done-${e.id}`} open={doneOpen} onGone={() => setDone(null)}>
-        <div className={cx(ROW, "py-3")}>
+        <div id={rowId(e.id)} className={cx(ROW, "scroll-mb-20 scroll-mt-20 py-3")}>
           <div className="min-w-0">
             <div className="truncate font-medium text-ink-3">{e.title}</div>
             <div className="truncate text-xs text-ink-3">
@@ -361,27 +331,6 @@ function ToVerify({ rows: unsorted, nav, tz, preparing }: { rows: QueueEvent[]; 
   );
 }
 
-/** "1 overdue, 3 due in the next 24 hours" */
-function Urgency({ stats }: { stats: QueueResult["stats"] }) {
-  const parts: React.ReactNode[] = [];
-  if (stats.overdue)
-    parts.push(
-      <span key="late" className="font-semibold text-bad">
-        {stats.overdue} overdue
-      </span>,
-    );
-  if (stats.dueSoon)
-    parts.push(
-      <span key="soon" className="font-semibold text-warn">
-        {stats.dueSoon} due within 2 hours
-      </span>,
-    );
-  const later = stats.dueToday - stats.dueSoon;
-  if (later > 0) parts.push(<span key="today">{later} due in the next 24 hours</span>);
-  if (parts.length === 0) return null;
-  return <span className="text-right text-[13px] tabular-nums text-ink-3">{parts.flatMap((p, i) => (i ? [", ", p] : [p]))}</span>;
-}
-
 /** What the Add dialog needs on this page, and where the new conversation landed: that row is brought into view once it is there. */
 function useAdded(nav: VaNav, reload: () => Promise<void>, data: QueueResult | null) {
   const toast = useToast();
@@ -404,27 +353,18 @@ function useAdded(nav: VaNav, reload: () => Promise<void>, data: QueueResult | n
       void reload();
       nav.refreshCounts();
       if (e.status === "failed") toast("This could not be prepared. Try again.", { tone: "error" });
-      else toast("Conversation added.");
     },
   };
 }
 
-/** The queue shows this many open tickets, the most pressing ones. Tickets has them all. */
-const MOST_TICKETS = 12;
-
 export function Queue({ nav }: { nav: VaNav }) {
-  const { data, error, reload, ready } = useQueue(nav);
+  const { data, error, reload } = useQueue(nav);
   const quietReload = useCallback(() => reload(true), [reload]);
   const deletes = useDeletes(nav, quietReload);
   const added = useAdded(nav, quietReload, data);
   const [add, setAdd] = useState(false);
   const tz = nav.agent.timezone;
-  const first = nav.agent.name.split(" ")[0];
-  const rows = data?.processing ?? [];
-  // The same list as Tickets, so both have the same tickets in the same order.
-  const tasks = useLoad(() => rpc<Task[]>("vaTasks", { agent_id: nav.agent.id }), [nav.agent.id], { refreshMs: 30000 });
-  const tickets = (tasks.data ?? []).filter((t) => ["received", "in_progress", "waiting"].includes(t.status)).sort(byDue(tz, first));
-  const notReady = { rows: [...rows, ...ready], nav, reload: quietReload, deletes };
+  const notReady = { rows: data?.processing ?? [], nav, reload: quietReload, deletes };
 
   return (
     <div className="mx-auto max-w-6xl">
@@ -441,44 +381,16 @@ export function Queue({ nav }: { nav: VaNav }) {
         error ? <ErrorNote className="mt-4" message={error} onRetry={() => reload()} /> : <Spinner />
       ) : (
         <>
-          <Card className="mt-4 overflow-hidden" data-tour="queue-table">
-            <SectionTitle className="border-b border-line px-4 py-3" count={data.events.length} right={<Urgency stats={data.stats} />}>
-              To verify
-            </SectionTitle>
-            <ToVerify rows={data.events} nav={nav} tz={tz} preparing={rows.filter((e) => groupOf(e) === "preparing").length} />
-          </Card>
+          <section className="mt-5" data-tour="queue-table">
+            <SectionTitle count={data.events.length}>To verify</SectionTitle>
+            <Card className="mt-2 overflow-hidden">
+              <ToVerify rows={data.events} nav={nav} tz={tz} />
+            </Card>
+          </section>
 
           <NotReady className="mt-5" group="failed" {...notReady} />
           <NotReady className="mt-5" group="preparing" {...notReady} />
           <NotReady className="mt-5" group="escalated" {...notReady} />
-
-          {tickets.length ? (
-            <section className="mt-6">
-              <SectionTitle
-                className="mb-2"
-                count={tickets.length}
-                right={
-                  tickets.length > MOST_TICKETS ? undefined : (
-                    <Button variant="link" size="sm" onClick={() => nav.go("tasks")}>
-                      All tickets
-                    </Button>
-                  )
-                }
-              >
-                Open tickets
-              </SectionTitle>
-              <TicketList>
-                {tickets.slice(0, MOST_TICKETS).map((t) => (
-                  <TicketRow key={t.id} task={t} tz={tz} userFirst={first} showProject onClick={() => nav.go("project", { id: t.project_id, tab: "tickets", task: t.id })} />
-                ))}
-                {tickets.length > MOST_TICKETS ? (
-                  <button type="button" className="btn w-full px-3 py-2.5 text-left text-[13px] font-medium tabular-nums text-accent !-outline-offset-2 hover:bg-[#fafafa]" onClick={() => nav.go("tasks")}>
-                    Show all {tickets.length}
-                  </button>
-                ) : null}
-              </TicketList>
-            </section>
-          ) : null}
         </>
       )}
 

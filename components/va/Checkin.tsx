@@ -2,16 +2,16 @@
 import { useEffect, useRef, useState } from "react";
 import { Check, MessagesSquare, Send } from "lucide-react";
 import { rpc } from "@/lib/client/api";
-import { CHANNEL_LABEL, dateTime, phoneText, taskNo } from "@/lib/client/format";
+import { CHANNEL_LABEL, dateTime, phoneText } from "@/lib/client/format";
 import type { CheckinItem, CheckinResult } from "@/lib/types";
 import { AnswerRow, useAnswered } from "../InPlace";
 import { useSession } from "../Session";
 import { useGrow } from "../TaskThread";
 import { Badge, Button, Card, Empty, ErrorNote, Fold, PageHeader, SectionTitle, Select, Spinner, Textarea, cx, useLoad, useToast } from "../ui";
 import { AnsweredNote } from "./AnsweredNote";
+import { MOST_ASKED, compose, withLine, withoutLine } from "./checkinWords";
 import type { VaNav } from "./Console";
 import { CopyButton, Swap, heading, rowHSmall, useFlash } from "./ticketBits";
-import { toDo } from "./words";
 
 const GROUPS: CheckinItem["kind"][][] = [["waiting", "confirm"], ["suggested"], ["unreviewed"], ["question"]];
 /** How many rows of a group show before the rest is asked for. */
@@ -19,44 +19,24 @@ const FIRST = 5;
 /** The same for what came back. It stands on top, so it stays short. */
 const NEWS = 3;
 const keyOf = (item: CheckinItem) => `${item.kind}-${item.id}`;
-const ended = (text: string) => (/[.?!]$/.test(text.trim()) ? text.trim() : `${text.trim()}.`);
-
-/**
- * The message to the user: short, in the VA's own voice, and about one thing only.
- * It is read on a phone between two showings, so it asks one question that a short reply can answer.
- */
-function compose(item: CheckinItem, userFirst: string, mine: string): string {
-  const hello = `Hi ${userFirst}, it's ${mine}.`;
-  const client = item.project_name || "your client";
-  if (item.kind === "waiting") {
-    // The question itself goes in the message, so a reply from the phone is enough. A very long one stays in Notique.
-    const asked = item.question?.trim();
-    if (asked && asked.length <= 400) return `${hello} A question about ${client}: ${ended(asked)}`;
-    return `${hello} I need your answer on ${client}: ${ended(item.title)}`;
-  }
-  if (item.kind === "suggested") {
-    // "For Nora Blake, should I request two years of HOA minutes?" reads as one question. A title that names no work stays behind it.
-    const work = toDo(item.title);
-    return work ? `${hello} For ${client}, should I ${work}?` : `${hello} Should I do this for ${client}? ${ended(item.title)}`;
-  }
-  if (item.kind === "unreviewed") return item.ask ? `${hello} ${item.ask}` : `${hello} Did this work for ${client}? ${ended(item.title)}`;
-  if (item.kind === "confirm") return item.ask ? `${hello} ${item.ask}` : `${hello} Is this right about ${client}? ${ended(item.title)}`;
-  return item.ask ? `${hello} ${item.ask}` : `${hello} Have you asked ${client} yet? ${ended(item.title)}`;
-}
-
 /* The message being written survives a look at a ticket and back. It is kept per user, for the day. */
 const draftKey = (agentId: string) => `notique.checkin.${agentId}`;
 const today = () => new Date().toDateString();
-function readDraft(agentId: string): { text: string; ask: string | null } | null {
+/** The words are kept only once the VA has changed them. Without them the message follows what it asks. */
+interface Draft {
+  text: string | null;
+  asks: string[] | null;
+}
+function readDraft(agentId: string): Draft | null {
   try {
     const raw = window.sessionStorage.getItem(draftKey(agentId));
-    const kept = raw ? (JSON.parse(raw) as { day?: string; text?: unknown; ask?: unknown }) : null;
-    return kept && kept.day === today() && typeof kept.text === "string" ? { text: kept.text, ask: typeof kept.ask === "string" ? kept.ask : null } : null;
+    const kept = raw ? (JSON.parse(raw) as { day?: string; text?: unknown; asks?: unknown }) : null;
+    return kept && kept.day === today() ? { text: typeof kept.text === "string" ? kept.text : null, asks: Array.isArray(kept.asks) ? kept.asks.filter((k) => typeof k === "string") : null } : null;
   } catch {
     return null;
   }
 }
-function keepDraft(agentId: string, value: { text: string; ask: string | null } | null) {
+function keepDraft(agentId: string, value: Draft | null) {
   try {
     if (value) window.sessionStorage.setItem(draftKey(agentId), JSON.stringify({ day: today(), ...value }));
     else window.sessionStorage.removeItem(draftKey(agentId));
@@ -65,16 +45,35 @@ function keepDraft(agentId: string, value: { text: string; ask: string | null } 
   }
 }
 
+/** Her phone and her email, as far as they are stored. */
+const contact = (phone: string | null, email: string | null) => (
+  <>
+    {phone ? (
+      <a className="text-[13px] tabular-nums text-accent hover:underline" href={`tel:${phone}`}>
+        {phoneText(phone)}
+      </a>
+    ) : null}
+    {email ? (
+      <a className="min-w-0 break-all text-[13px] text-accent hover:underline" href={`mailto:${email}`}>
+        {email}
+      </a>
+    ) : null}
+  </>
+);
+
+/** The two answers she can give stand on every row, so they are outlined only on the row in hand. A finger has no pointer to rest there. */
+const quiet = "border border-transparent group-hover:border-line-strong group-focus-within:border-line-strong pointer-coarse:border-line-strong";
+
 /** Once a day the VA asks the user about what is waiting on them. */
 export function Checkin({ nav }: { nav: VaNav }) {
   const toast = useToast();
   const { me } = useSession();
   const { data, setData, error, loading, reload } = useLoad(() => rpc<CheckinResult>("vaCheckin", { agent_id: nav.agent.id }), [nav.agent.id]);
-  // What the VA wrote. Once they have changed the words, nothing rewrites them without a way back.
+  // What the VA wrote. Once they have changed the words, nothing rewrites them: another question is put behind them.
   const [typed, setTyped] = useState("");
   const [touched, setTouched] = useState(false);
-  const [ask, setAsk] = useState<string | null>(null);
-  const [undo, setUndo] = useState<{ text: string; ask: string | null } | null>(null);
+  // What the message asks about, in the order it was chosen. Until something is chosen it is the first open item.
+  const [asks, setAsks] = useState<string[] | null>(null);
   const [channel, setChannel] = useState("text");
   const [busy, setBusy] = useState<string | null>(null);
   const [fail, setFail] = useState<{ at: string; message: string } | null>(null);
@@ -96,20 +95,19 @@ export function Checkin({ nav }: { nav: VaNav }) {
   const answered = useAnswered(items);
   const live = answered.open.filter((it) => !leaving.includes(keyOf(it)));
   // What a logged check-in has asked today is not proposed again. It can still be chosen.
-  const picked = live.find((it) => keyOf(it) === ask) ?? live.find((it) => !it.asked_today) ?? null;
-  const pickedKey = picked ? keyOf(picked) : null;
-  // Until the VA edits it, the message follows the item it asks about.
-  const message = touched ? typed : picked ? compose(picked, first, mine) : "";
+  const picked = asks ? asks.flatMap((key) => live.find((it) => keyOf(it) === key) ?? []) : live.filter((it) => !it.asked_today).slice(0, 1);
+  const pickedKeys = picked.map(keyOf);
+  // Until the VA edits it, the message follows what it asks about.
+  const message = touched ? typed : compose(picked, first, data?.herAssistant === false ? null : mine);
 
   useGrow(area, data ? message : "", 420);
 
   // A new User starts clean, or with what was being written for them earlier today.
   useEffect(() => {
     const kept = readDraft(nav.agent.id);
-    setTouched(!!kept);
+    setTouched(typeof kept?.text === "string");
     setTyped(kept?.text ?? "");
-    setAsk(kept?.ask ?? null);
-    setUndo(null);
+    setAsks(kept?.asks ?? null);
     setFail(null);
     setSent(null);
     setLeaving([]);
@@ -118,7 +116,7 @@ export function Checkin({ nav }: { nav: VaNav }) {
   if (!data)
     return (
       <div className="mx-auto max-w-6xl">
-        <PageHeader title="Daily check-in" />
+        <PageHeader title="Check-in" />
         {error ? <ErrorNote className="mt-4" message={error} onRetry={() => reload()} /> : loading ? <Spinner /> : null}
       </div>
     );
@@ -126,39 +124,31 @@ export function Checkin({ nav }: { nav: VaNav }) {
   function edit(next: string) {
     setTouched(true);
     setTyped(next);
-    setUndo(null);
+    setAsks(pickedKeys);
     setSent(null);
-    keepDraft(nav.agent.id, { text: next, ask: pickedKey });
+    keepDraft(nav.agent.id, { text: next, asks: pickedKeys });
   }
 
-  /** Makes this item the one thing the message asks about. Words the VA wrote can be brought back. */
-  function askAbout(item: CheckinItem) {
-    if (touched && message.trim()) setUndo({ text: message, ask: pickedKey });
-    else setUndo(null);
-    setTouched(false);
-    setAsk(keyOf(item));
+  /** Puts this item in the message as well, or takes it out. Words the VA wrote stay. */
+  function choose(item: CheckinItem, into: boolean) {
+    const key = keyOf(item);
+    const next = into ? [...pickedKeys, key] : pickedKeys.filter((k) => k !== key);
+    const text = touched && message.trim() ? (into ? withLine(message, item) : withoutLine(message, item)) : null;
+    setTouched(text !== null);
+    setTyped(text ?? "");
+    setAsks(next);
     setSent(null);
-    keepDraft(nav.agent.id, null);
-  }
-
-  function bringBack() {
-    if (!undo) return;
-    setAsk(undo.ask);
-    setTouched(true);
-    setTyped(undo.text);
-    keepDraft(nav.agent.id, { text: undo.text, ask: undo.ask });
-    setUndo(null);
+    keepDraft(nav.agent.id, { text, asks: next });
   }
 
   /** What the message asked is on record. The next item is up, and its message is ready. */
   function moveOn(forUser: string) {
     setTouched(false);
     setTyped("");
-    setAsk(null);
-    setUndo(null);
+    setAsks(null);
     keepDraft(forUser, null);
   }
-  const asked = () => (picked && message.trim() ? [picked.id] : []);
+  const asked = () => (message.trim() ? picked.map((it) => it.id) : []);
 
   async function log() {
     setBusy("log");
@@ -235,7 +225,7 @@ export function Checkin({ nav }: { nav: VaNav }) {
     void Promise.resolve(reload(true)).then(() => setLeaving((keys) => keys.filter((k) => k !== key)));
   };
 
-  const titles = [`Needs ${first}'s answer`, `Waiting for ${first} to decide`, "Delivered, no answer yet", `${first} still has to ask the client`];
+  const titles = [`Needs ${first}'s answer`, `Waiting for ${first} to decide`, "Delivered, no answer yet", "Still open"];
   const canSend = data.reach.email || data.reach.sms;
 
   // What came back since. Nobody has to be asked about it again.
@@ -249,7 +239,7 @@ export function Checkin({ nav }: { nav: VaNav }) {
           <AnsweredNote key={a.id} className="px-4 py-3" note={a.title} answer={a.answer} tz={tz} client={a.project_name} onClient={() => nav.go("project", { id: a.project_id, tab: "profile", from: "checkin" })} />
         ))}
         {data.answers.length > NEWS && !whole.includes("answers") ? (
-          <button className="btn w-full px-4 py-2.5 text-left text-[13px] font-medium text-ink-2 hover:bg-[#fafafa] pointer-coarse:min-h-11" onClick={() => setWhole((ids) => [...ids, "answers"])}>
+          <button className="btn w-full px-4 py-2.5 text-left text-[13px] font-medium text-accent !-outline-offset-2 hover:bg-[#fafafa] pointer-coarse:min-h-11" onClick={() => setWhole((ids) => [...ids, "answers"])}>
             Show {data.answers.length - NEWS} more
           </button>
         ) : null}
@@ -285,8 +275,8 @@ export function Checkin({ nav }: { nav: VaNav }) {
       <PageHeader
         title={
           <span className="flex flex-wrap items-center gap-2">
-            Daily check-in
-            {data.doneToday ? <Badge tone="ok">Done today</Badge> : items.length ? <Badge tone="warn">Not done today</Badge> : null}
+            Check-in
+            {data.doneToday && live.every((it) => it.asked_today) ? <Badge tone="ok">Done today</Badge> : null}
           </span>
         }
       />
@@ -294,7 +284,7 @@ export function Checkin({ nav }: { nav: VaNav }) {
       {answered.list.length === 0 ? (
         <>
           <Card className="mt-4">
-            <Empty icon={<MessagesSquare className="h-5 w-5" />} title={`Nothing is waiting on ${first}`} />
+            <Empty icon={<MessagesSquare className="h-5 w-5" />} title={`Nothing is waiting on ${first}`} action={data.reach.smsTo || data.reach.emailTo ? <div className="flex flex-wrap justify-center gap-x-4 gap-y-1.5">{contact(data.reach.smsTo, data.reach.emailTo)}</div> : undefined} />
           </Card>
           {answers ? <div className="mt-5">{answers}</div> : null}
           {history ? <Card className="mt-4 max-w-md p-4">{history}</Card> : null}
@@ -307,8 +297,8 @@ export function Checkin({ nav }: { nav: VaNav }) {
               const rows = answered.list.filter((it) => kinds.includes(it.kind));
               if (rows.length === 0) return null;
               const id = kinds[0];
-              // The row the message is about is never behind "Show more".
-              const all = whole.includes(id) || rows.length <= FIRST || rows.findIndex((it) => keyOf(it) === pickedKey) >= FIRST;
+              // A row the message is about is never behind "Show more".
+              const all = whole.includes(id) || rows.length <= FIRST || rows.some((it, i) => i >= FIRST && pickedKeys.includes(keyOf(it)));
               return (
                 <section key={id}>
                   <SectionTitle className="mb-1.5" count={live.filter((it) => kinds.includes(it.kind)).length}>
@@ -317,45 +307,55 @@ export function Checkin({ nav }: { nav: VaNav }) {
                   <Card className="divide-y divide-line overflow-hidden">
                     {(all ? rows : rows.slice(0, FIRST)).map((item) => {
                       const key = keyOf(item);
-                      const inMessage = key === pickedKey;
+                      const inMessage = pickedKeys.includes(key);
+                      const openClient = () => nav.go("project", { id: item.project_id, tab: item.task_id ? "tickets" : "profile", from: "checkin", task: item.task_id ?? undefined });
                       return (
                         <AnswerRow key={key} answered={answered} row={item} receiptClassName="px-4">
                           {() => (
                             <Fold open={!leaving.includes(key)} onGone={() => gone(key)}>
-                              <div className={cx("px-4 py-3", inMessage && "bg-accent-soft")}>
+                              <div className={cx("group px-4 py-3", inMessage && "bg-accent-soft")}>
                                 <div className="flex flex-wrap items-start gap-x-4 gap-y-2">
                                   <div className="min-w-0 flex-1 basis-64">
                                     <p className="text-sm font-medium">{item.title}</p>
                                     <p className="mt-0.5 flex flex-wrap items-center gap-x-3 text-[13px] tabular-nums text-ink-3">
-                                      <button className="btn hover:text-ink hover:underline" onClick={() => nav.go("project", { id: item.project_id, tab: item.task_id ? "tickets" : "profile", from: "checkin", task: item.task_id ?? undefined })}>
-                                        {item.project_name}
-                                      </button>
-                                      {item.task_number ? <span className="font-mono text-xs">{taskNo(item.task_number)}</span> : null}
+                                      {/* Where a button opens the ticket, the name is only a name. */}
+                                      {item.task_id && item.kind !== "suggested" ? (
+                                        <span>{item.project_name}</span>
+                                      ) : (
+                                        <button className="btn hover:text-ink hover:underline" onClick={openClient}>
+                                          {item.project_name}
+                                        </button>
+                                      )}
                                       <span>{item.days >= 2 ? `${item.days} days` : item.days === 1 ? "Since yesterday" : "Today"}</span>
                                       {item.asked_today ? <span>Asked today</span> : null}
                                       {inMessage ? (
-                                        <span className="inline-flex items-center gap-1 font-medium text-[#2f55cc]">
-                                          <Check className="h-3.5 w-3.5" aria-hidden /> In your message
-                                        </span>
-                                      ) : (
-                                        <button className="btn text-accent hover:underline" onClick={() => askAbout(item)}>
+                                        <>
+                                          <span className="inline-flex items-center gap-1 font-medium text-[#2f55cc]">
+                                            <Check className="h-3.5 w-3.5" aria-hidden /> In your message
+                                          </span>
+                                          <button className="btn text-accent hover:underline" onClick={() => choose(item, false)}>
+                                            Take out
+                                          </button>
+                                        </>
+                                      ) : picked.length < MOST_ASKED ? (
+                                        <button className="btn text-accent hover:underline" onClick={() => choose(item, true)}>
                                           {item.asked_today ? "Ask again" : "Ask about this"}
                                         </button>
-                                      )}
+                                      ) : null}
                                     </p>
                                   </div>
                                   <div className="flex flex-wrap items-center gap-2">
                                     {item.kind === "suggested" ? (
                                       <>
-                                        <Button size="sm" busy={busy === key + "dismissTask"} disabled={busy === key + "assignTask"} onClick={() => act(item, "dismissTask")}>
+                                        <Button size="sm" variant="ghost" className={quiet} busy={busy === key + "dismissTask"} disabled={busy === key + "assignTask"} onClick={() => act(item, "dismissTask")}>
                                           {first} will do it
                                         </Button>
-                                        <Button size="sm" busy={busy === key + "assignTask"} disabled={busy === key + "dismissTask"} onClick={() => act(item, "assignTask")}>
+                                        <Button size="sm" variant="ghost" className={quiet} busy={busy === key + "assignTask"} disabled={busy === key + "dismissTask"} onClick={() => act(item, "assignTask")}>
                                           {first} wants me to do it
                                         </Button>
                                       </>
                                     ) : item.task_id ? (
-                                      <Button size="sm" onClick={() => nav.go("project", { id: item.project_id, tab: "tickets", from: "checkin", task: item.task_id ?? undefined })}>
+                                      <Button size="sm" onClick={openClient}>
                                         Open ticket
                                       </Button>
                                     ) : null}
@@ -373,7 +373,7 @@ export function Checkin({ nav }: { nav: VaNav }) {
                       );
                     })}
                     {all ? null : (
-                      <button className="btn w-full px-4 py-2.5 text-left text-[13px] font-medium text-ink-2 hover:bg-[#fafafa] pointer-coarse:min-h-11" onClick={() => setWhole((ids) => [...ids, id])}>
+                      <button className="btn w-full px-4 py-2.5 text-left text-[13px] font-medium text-accent !-outline-offset-2 hover:bg-[#fafafa] pointer-coarse:min-h-11" onClick={() => setWhole((ids) => [...ids, id])}>
                         Show {rows.length - FIRST} more
                       </button>
                     )}
@@ -387,14 +387,6 @@ export function Checkin({ nav }: { nav: VaNav }) {
             <div ref={area}>
               <SectionTitle>Message to {first}</SectionTitle>
               <Textarea className="mt-2" rows={4} aria-label={`Message to ${first}`} value={message} onChange={(e) => edit(e.target.value)} />
-              {undo ? (
-                <p className="mt-1 text-xs text-ink-3" aria-live="polite">
-                  Your text was replaced.{" "}
-                  <button className="font-medium text-accent hover:underline" onClick={bringBack}>
-                    Restore my text
-                  </button>
-                </p>
-              ) : null}
             </div>
 
             {canSend ? (
@@ -435,16 +427,7 @@ export function Checkin({ nav }: { nav: VaNav }) {
                   }}
                 />
                 {/* What the send buttons above already name is not repeated. */}
-                {data.reach.smsTo && !data.reach.sms ? (
-                  <a className="text-[13px] tabular-nums text-accent hover:underline" href={`tel:${data.reach.smsTo}`}>
-                    {phoneText(data.reach.smsTo)}
-                  </a>
-                ) : null}
-                {data.reach.emailTo && !data.reach.email ? (
-                  <a className="min-w-0 break-all text-[13px] text-accent hover:underline" href={`mailto:${data.reach.emailTo}`}>
-                    {data.reach.emailTo}
-                  </a>
-                ) : null}
+                {contact(data.reach.sms ? null : data.reach.smsTo, data.reach.email ? null : data.reach.emailTo)}
               </div>
               {copyFailed ? (
                 <p role="alert" className="mt-1.5 text-xs text-bad">

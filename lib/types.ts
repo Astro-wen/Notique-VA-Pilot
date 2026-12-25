@@ -440,7 +440,7 @@ export interface QueueResult {
   events: QueueEvent[];
   processing: QueueEvent[];
   ticketsDue: Task[];
-  stats: { overdue?: number; dueSoon: number; dueToday: number; verifiedThisWeek: number };
+  stats: { verifiedThisWeek: number };
   sources: { email: { count_week: number; last_at: string | null } };
   projects: Project[];
 }
@@ -486,7 +486,6 @@ export interface CheckinItem {
   /** Whole days this has been waiting on the user. */
   days: number;
   task_id: string | null;
-  task_number: number | null;
   /** Waiting items only: the VA's latest message on the ticket, which is the question the user has not answered yet. */
   question?: string | null;
   /** Notes (confirm and question) and finished work (unreviewed): what to put to the user, in a sentence that can be sent as it is. */
@@ -501,8 +500,8 @@ export interface CheckinResult {
   items: CheckinItem[];
   /** What the user answered in their own words in the last seven days, newest first. */
   answers?: { id: string; project_id: string; project_name: string; title: string; answer: NonNullable<Fact["answer"]> }[];
-  /** Ready to paste into a text or email to the user. */
-  message: string;
+  /** Whether the user knows this VA as their assistant. Another one asks without a name. */
+  herAssistant: boolean;
   last: { at: string; by: string; channel: string; count: number } | null;
   history: { at: string; by: string; channel: string; count: number; note: string | null; /** The titles of what was asked. */ asked?: string[] }[];
   doneToday: boolean;

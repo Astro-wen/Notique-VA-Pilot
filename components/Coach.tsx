@@ -377,7 +377,7 @@ export function vaHelp(me: MeResult | null, user: string | null, view: string): 
     // It opens upward, over what the User wrote, so it waits until that is answered.
     { id: "eta", on: 'main:not(:has([data-tour="ticket-message"])) [data-tour="ticket-eta"]', title: "Set an ETA", body: "Then finish the draft below and deliver it." },
     { id: "deliver", on: '[data-tour="ticket-deliver"]', title: `This goes to ${who}`, body: `${who} reads it and sends it to the client. You never contact the client yourself.` },
-    { id: "checkin", on: '[data-tour="checkin"]', title: `Check in with ${who} once a day`, body: "Ask about one thing that is waiting. The message is written for you, and you can change it." },
+    { id: "checkin", on: '[data-tour="checkin"]', title: `Check in with ${who} once a day`, body: "Ask about up to three things that are waiting. The message is written for you, and you can change it." },
     ...(one || !["queue", "tasks", "checkin"].includes(view) ? [] : [{ id: "switch", on: '[data-tour="agent-select"]', title: `This is ${who}'s work`, body: "Conversations, Tickets and Check-in show one person at a time. Switch here." }]),
   ];
 }

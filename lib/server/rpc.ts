@@ -25,7 +25,7 @@ import type { ServerKit } from "./kit";
 import { ZONES } from "@/lib/client/zones";
 import { FINISHED_SHOWN, byFinished, joinTickets } from "@/lib/tickets";
 import { CHECK_FAILED, DRAFT_FAILED, FILE_MISSING, NOT_FINISHED, NOT_SET_UP, NO_SPEECH, NO_TEXT, UNAVAILABLE, conversationProblem, draftProblem, logDetail, watchProblem } from "./log";
-import { KNOWN, checkinItems, checkinRows, markAsked, questionOn, questionToUser, withoutGreeting } from "./checkin";
+import { checkinItems, checkinRows, markAsked, questionOn, questionToUser, withoutGreeting } from "./checkin";
 import { contactHandlers, projectContacts } from "./contacts";
 import { DEAL_TYPES, dealForModel } from "./deal";
 import { passwordHandlers } from "./password";
@@ -40,7 +40,7 @@ import { attends, namesDay } from "./daykind";
 import { keepsDay, sameButDay, type Heard } from "./keptday";
 import { BY_HAND, NEEDED_BY, actsIn, chainOf, dayKinds, daysSet, hangsOn, logRows, noteKinds, ticketDay, type Act, type LogRow, type PromiseRow, type TicketDay } from "./needed";
 import { afterLine, changeLine, corrected as correctedNote, correctionIn, cutTitle, cutWords, dayChanged, dayRemoved, daySet, kept, longDay, sameWork, titleFrom, withCorrection, withoutCorrection, type Changed } from "./work";
-import { byVerify, checkBy, datedWork, dayOf, dueCounts, earlyWork, localDay, promisedDay, worklistHandlers, type TicketNote } from "./worklist";
+import { byVerify, checkBy, datedWork, dayOf, earlyWork, localDay, promisedDay, worklistHandlers, type TicketNote } from "./worklist";
 import { ANSWERED, asNew, firstWords, newMessagesOn, questionIn, type Said } from "./unread";
 import { answersSince, marksOn, newsFrom, placeOf } from "./news";
 import { OPENED, unopenedOn } from "./opened";
@@ -2122,25 +2122,10 @@ async function buildCheckin(p: Profile, agentId: string): Promise<CheckinResult>
   // Each item knows when it was last asked about, so the message goes on to the next one.
   markAsked(items, logs.map((l) => ({ at: l.at, asked: (l.detail?.asked ?? []).map((a) => a.id) })), new Date(), agent.timezone);
 
-  const first = (agent.name || "there").split(" ")[0];
   // She knows one assistant. Anybody else who checks in does it without a name.
-  const mine = (await herAssistant(agentId))?.id === p.id ? p.name.split(" ")[0] : null;
-  const open = items.filter((it) => !it.asked_today);
-  const top = open.slice(0, 6);
-  const line = (it: CheckinItem, i: number) => {
-    const who = it.project_name ? ` (${it.project_name})` : "";
-    const stale = it.days >= 2 ? ` Open ${it.days} days.` : "";
-    if (it.kind === "waiting") return `${i + 1}. I need your answer to finish: ${it.title}${who}.${stale}`;
-    if (it.kind === "confirm") return `${i + 1}. ${it.ask}`;
-    if (it.kind === "suggested") return `${i + 1}. Suggested follow-up: ${it.title}${who}.${stale}${it.days >= 1 ? " Want me to take it?" : ""}`;
-    if (it.kind === "unreviewed") return `${i + 1}. ${it.ask}`;
-    return `${i + 1}. ${it.ask}${it.days >= 2 && !it.ask?.endsWith(KNOWN) ? " Have you asked, or should I draft the message?" : ""}`;
-  };
-  const message = top.length
-    ? [mine ? `Hi ${first}, ${mine} here with today's check-in.` : `Hi ${first}, here is today's check-in.`, ...top.map(line), open.length > top.length ? `Plus ${open.length - top.length} more in Notique.` : "", "Which should I do?"].filter(Boolean).join("\n")
-    : "";
+  const hers = (await herAssistant(agentId))?.id === p.id;
   const reach = await reachFor(agentId).catch(() => null);
-  return { items, answers, message, last, history, doneToday, reach: { email: !!reach?.email, sms: !!reach?.sms, emailTo: reach?.emailTo ?? null, smsTo: reach?.smsTo ?? null } };
+  return { items, answers, herAssistant: hers, last, history, doneToday, reach: { email: !!reach?.email, sms: !!reach?.sms, emailTo: reach?.emailTo ?? null, smsTo: reach?.smsTo ?? null } };
 }
 
 const byAnswer = (notes: Fact[]) => [...notes].sort((a, b) => (b.answer?.at ?? "").localeCompare(a.answer?.at ?? ""));
@@ -2982,7 +2967,6 @@ export const handlers: Record<string, Handler> = {
       processing,
       ticketsDue: await withNewMessages(await withChangedCount(await decorateTasks(openTasks.slice(0, 12)))),
       stats: {
-        ...dueCounts(events, today, agent.timezone),
         verifiedThisWeek: verified.count ?? 0,
       },
       sources: { email: { count_week: emails.length, last_at: emails.at(-1)?.created_at ?? null } },

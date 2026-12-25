@@ -863,7 +863,7 @@ export function Verify({ nav, eventId }: { nav: VaNav; eventId: string }) {
 
   /**
    * Back to where the conversation was opened. The queue shows it leaving the list with `result` on it.
-   * Today and a ticket have no such row, so there a toast says it. Who has the notes now is said everywhere.
+   * Today and a ticket have no such row, so there a toast says who has the notes now.
    */
   function leave(result: string, elsewhere: { message: string; reopen?: boolean }) {
     if (!detail || !event) return;
@@ -881,7 +881,6 @@ export function Verify({ nav, eventId }: { nav: VaNav; eventId: string }) {
       toast(elsewhere.message, elsewhere.reopen ? { action: { label: "Reopen", run: () => void again() } } : undefined);
     } else {
       conversationHandled({ row: { ...event, project_name: detail.project.client_name, fact_count: facts.length, resolved_count: facts.length - pending, line_count: detail.lines.length }, result });
-      if (elsewhere.reopen) toast(elsewhere.message);
     }
     nav.go("queue");
   }

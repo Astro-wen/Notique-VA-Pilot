@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
-import { askAboutNote, askAboutWork, checkinItems, markAsked, questionOn, withoutGreeting, type CheckinRows } from "@/lib/server/checkin";
+import { askAboutNote, askAboutWork, checkinItems, covers, markAsked, questionOn, withoutGreeting, type CheckinRows } from "@/lib/server/checkin";
 import { conversationProblem, draftProblem, watchProblem } from "@/lib/server/log";
 import { dayFor, withoutSource } from "@/lib/server/pipeline";
 import { conversationTitle } from "@/lib/server/rpc";
@@ -136,7 +136,7 @@ test("a stored reason is only ever one of the plain sentences", () => {
 test("the check-in asks for open answers first, then follow-ups", () => {
   const now = new Date("2026-12-24T18:00:00Z");
   const at = (days: number) => new Date(now.getTime() - days * 86400000).toISOString();
-  const task = (id: string, status: string, days: number, extra = {}) => ({ id, number: 1, project_id: "p", agent_id: "u", title: id, status, agent_feedback: null, created_at: at(days), assigned_at: null, delivered_at: status === "delivered" ? at(days) : null, ...extra });
+  const task = (id: string, status: string, days: number, extra = {}) => ({ id, project_id: "p", agent_id: "u", title: id, status, agent_feedback: null, created_at: at(days), assigned_at: null, delivered_at: status === "delivered" ? at(days) : null, ...extra });
   const note = (id: string, verdict: string, days: number, agent_id = "u") => ({ id, project_id: "p", agent_id, verdict, statement: id, created_at: at(days), verified_at: null });
   const rows: CheckinRows = {
     projects: [{ id: "p", client_name: "Dana" }],
@@ -149,9 +149,26 @@ test("the check-in asks for open answers first, then follow-ups", () => {
 test("a wait is counted in the User's calendar days", () => {
   // Thursday, December 24, 1 PM in Phoenix. Delivered Wednesday at 7:57 PM, which is 17 hours ago.
   const now = new Date("2026-12-24T20:00:00Z");
-  const task = (id: string, at: string) => ({ id, number: 1, project_id: "p", agent_id: "u", title: id, status: "delivered", agent_feedback: null, created_at: at, assigned_at: null, delivered_at: at });
+  const task = (id: string, at: string) => ({ id, project_id: "p", agent_id: "u", title: id, status: "delivered", agent_feedback: null, created_at: at, assigned_at: null, delivered_at: at });
   const rows: CheckinRows = { projects: [], notes: [{ id: "note", project_id: "p", agent_id: "u", verdict: "insufficient", statement: "x", created_at: "2026-12-08T23:00:00Z", verified_at: null }], tasks: [task("last night", "2026-12-24T02:57:00Z"), task("today", "2026-12-24T15:00:00Z"), task("longest", "2026-12-10T23:00:00Z")] };
-  assert.deepEqual(checkinItems(rows, "u", now, "America/Phoenix").map((i) => [i.id, i.days]), [["note", 16], ["longest", 14], ["last night", 1], ["today", 0]]);
+  assert.deepEqual(checkinItems(rows, "u", now, "America/Phoenix").map((i) => [i.id, i.days]), [["note", 16], ["longest", 14], ["last night", 1]]);
+  // What came today is not asked about yet. The next morning it is.
+  assert.ok(checkinItems(rows, "u", new Date(now.getTime() + 86400000), "America/Phoenix").some((i) => i.id === "today"));
+});
+
+test("an open question that a ticket or a promise is about already is not asked again", () => {
+  const washer = "Do the washer and dryer stay with the rambler on 104th Ave NE?";
+  assert.ok(covers("Barbara will ask the listing agent whether the washer and dryer stay with the rambler on 104th Ave NE and tell Carl and Joan the answer.", washer));
+  assert.ok(covers("Find out about the washer. Call the seller: do the washer and the dryer stay?", washer));
+  // The same house, or one word, is something else.
+  assert.ok(!covers("Pull the listing details for the 104th Ave NE rambler. Include the year built and the roof age.", washer));
+  assert.ok(!covers("Draft the pre-photo clear-out list for 412 Larch St.", "Does the shed stay with 412 Larch St? Ed wants to take it, and Marian is not sure yet."));
+  assert.ok(!covers("Draft the offer summary for 1845 Quitman St. Draft a summary of the offers received so far.", "Should the offer summary due Thursday, December 31 cover offers received before the open house on Saturday, January 9?"));
+  assert.ok(!covers("Morgan will book the stager for Friday, January 8 at 10 AM.", "Has Nell chosen a moving company?"));
+  const note = (id: string, verdict: string, project_id = "p") => ({ id, project_id, agent_id: "u", verdict, statement: washer, created_at: "2026-12-20T00:00:00Z", verified_at: null });
+  const rows: CheckinRows = { tasks: [], projects: [], notes: [note("open", "approved"), note("other client", "approved", "q"), note("hers", "insufficient")], underway: [{ project_id: "p", text: "Ask whether the washer and dryer stay" }] };
+  // One that only the User can answer stays, whoever is asked beside.
+  assert.deepEqual(checkinItems(rows, "u", new Date("2026-12-24T20:00:00Z"), "UTC").map((i) => i.id), ["hers", "other client"]);
 });
 
 test("a note is put to the User as something noted", () => {
