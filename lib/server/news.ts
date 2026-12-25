@@ -12,6 +12,10 @@ import { firstWords } from "./unread";
 
 const OPENED = "va.opened";
 const DAY_MS = 86400000;
+/** Files that arrive within this time after a request came with it. */
+const TOGETHER_MS = 15 * 60000;
+/** What a User said about finished work. */
+export const FEEDBACK = "task.feedback";
 /** What a User did longer ago than this is no longer news, also when nobody opened it. */
 const NEWS_DAYS = 14;
 
@@ -154,7 +158,7 @@ async function saidNotTrue(acts: Act[], fail: Fail): Promise<News[]> {
 
 /** One thing a User did, as a row of Today. */
 export interface News {
-  kind: "answer" | "not_true" | "cancelled" | "file";
+  kind: "answer" | "not_true" | "cancelled" | "not_used" | "file";
   /** The note, the ticket or the file. */
   id: string;
   agent_id: string;
@@ -166,10 +170,12 @@ export interface News {
   about: string | null;
   /** That request. */
   task_id?: string;
+  /** How many files she added there, when it is more than one. The row is of the newest. */
+  count?: number;
 }
 
 /** The place where a VA sees it. Opening that place is what clears it, for an answer the note itself. */
-export const placeOf = (n: Pick<News, "kind" | "id" | "project_id" | "task_id">): string => (n.kind === "cancelled" || n.task_id ? `task:${n.task_id ?? n.id}` : n.kind === "answer" || n.kind === "not_true" ? `note:${n.id}` : `files:${n.project_id}`);
+export const placeOf = (n: Pick<News, "kind" | "id" | "project_id" | "task_id">): string => (n.kind === "cancelled" || n.kind === "not_used" || n.task_id ? `task:${n.task_id ?? n.id}` : n.kind === "answer" || n.kind === "not_true" ? `note:${n.id}` : `files:${n.project_id}`);
 
 /** What these Users did that has not been opened yet, newest first. */
 export async function newsFrom(userIds: string[], viewer: Viewer, fail: Fail): Promise<News[]> {
@@ -177,7 +183,7 @@ export async function newsFrom(userIds: string[], viewer: Viewer, fail: Fail): P
   const since = new Date(Date.now() - NEWS_DAYS * DAY_MS).toISOString();
   type Ticket = { id: string; agent_id: string; project_id: string; title: string };
   const acts = answerActs(userIds, since, fail);
-  const [answers, untrue, cancels, files] = await Promise.all([
+  const [answers, untrue, cancels, unused, files] = await Promise.all([
     acts.then((all) => standingAnswers(all, since, fail)),
     acts.then((all) => saidNotTrue(all, fail)),
     (async () => {
@@ -187,23 +193,47 @@ export async function newsFrom(userIds: string[], viewer: Viewer, fail: Fail): P
       return tickets.map((t): News => ({ kind: "cancelled", id: t.id, agent_id: t.agent_id, project_id: t.project_id, at: at.get(t.id) as string, text: t.title, about: null }));
     })(),
     (async () => {
+      const acts = rowsOf<Act>(await db().from("audit_log").select("action,actor_id,object_id,at,detail").eq("action", FEEDBACK).in("actor_id", userIds).gte("at", since).order("at", { ascending: false }).limit(1000), fail);
+      const at = new Map(acts.map((a) => [a.object_id, a.at]));
+      // Taken back, or opened again for a change, it is no news.
+      const tickets = await inParts<Ticket>([...at.keys()], (part) => db().from("tasks").select("id,agent_id,project_id,title").in("id", part).eq("status", "delivered").eq("agent_feedback", "not_used"), fail);
+      return tickets.map((t): News => ({ kind: "not_used", id: t.id, agent_id: t.agent_id, project_id: t.project_id, at: at.get(t.id) as string, text: t.title, about: null }));
+    })(),
+    (async () => {
       // One that hangs on a conversation is seen there. One on a request is news while that is open.
       const added = rowsOf<{ id: string; project_id: string; task_id: string | null; name: string; created_at: string; uploaded_by: string }>(await db().from("files").select("id,project_id,task_id,name,created_at,uploaded_by").in("kind", ["project", "attachment"]).is("event_id", null).in("uploaded_by", userIds).gte("created_at", since).order("created_at", { ascending: false }).limit(1000), fail);
       const on = [...new Set(added.flatMap((f) => f.task_id ?? []))];
-      const tickets = new Map((await inParts<Ticket>(on, (part) => db().from("tasks").select("id,agent_id,project_id,title").in("id", part).in("status", OPEN_WORK), fail)).map((t) => [t.id, t]));
+      const tickets = new Map((await inParts<Ticket & { created_at: string; created_by: string | null }>(on, (part) => db().from("tasks").select("id,agent_id,project_id,title,created_at,created_by").in("id", part).in("status", OPEN_WORK), fail)).map((t) => [t.id, t]));
       return added
         .filter((f) => !f.task_id || tickets.has(f.task_id))
-        .map((f): News => ({ kind: "file", id: f.id, agent_id: f.uploaded_by, project_id: f.project_id, at: f.created_at, text: f.name, about: tickets.get(f.task_id ?? "")?.title ?? null, ...(f.task_id ? { task_id: f.task_id } : {}) }));
+        .map((f): Added => ({ kind: "file", id: f.id, agent_id: f.uploaded_by, project_id: f.project_id, at: f.created_at, text: f.name, about: tickets.get(f.task_id ?? "")?.title ?? null, ...(f.task_id ? { task_id: f.task_id, came_with: cameWith(f, tickets.get(f.task_id)) } : {}) }));
     })(),
   ]);
   const news = ({ id, agent_id, project_id, statement, answer }: NoteAnswer): News =>
     answer.not_right
       ? { kind: "not_true", id, agent_id, project_id, at: answer.at, text: firstWords(statement), about: answer.not_right === "words" ? answer.text : null }
       : { kind: "answer", id, agent_id, project_id, at: answer.at, text: firstWords(answer.text), about: answer.question ?? statement };
-  const all: News[] = [...answers.map(news), ...untrue, ...cancels, ...files];
+  const all: Added[] = [...answers.map(news), ...untrue, ...cancels, ...unused, ...files];
   if (all.length === 0) return [];
   const opened = lastOpened(await openings([...new Set(all.map((n) => placeOf(n).split(":")[1]))], fail), viewer);
-  return all.filter((n) => Date.parse(n.at) > (opened.get(placeOf(n)) ?? 0)).sort((a, b) => Date.parse(b.at) - Date.parse(a.at));
+  // What came with a request that nobody has opened is seen with it: the ticket itself is marked New.
+  const fresh = all.filter((n) => Date.parse(n.at) > (opened.get(placeOf(n)) ?? 0) && !(n.came_with && !opened.has(placeOf(n)))).sort((a, b) => Date.parse(b.at) - Date.parse(a.at));
+  return onePerRequest(fresh);
+}
+
+type Added = News & { came_with?: boolean };
+
+/** Whether a file was sent together with the request. A request that a VA wrote down is not marked New, so its files are news. */
+const cameWith = (file: { created_at: string; uploaded_by: string }, request: { created_at: string; created_by: string | null } | undefined): boolean => !!request && request.created_by === file.uploaded_by && Date.parse(file.created_at) - Date.parse(request.created_at) < TOGETHER_MS;
+
+/** The files a User added to one request are one row, at the newest of them. The rows come newest first. */
+export function onePerRequest(news: News[]): News[] {
+  const files = (id: string | undefined) => news.filter((n) => n.kind === "file" && n.task_id === id);
+  return news.flatMap((n) => {
+    if (n.kind !== "file" || !n.task_id) return [n];
+    const together = files(n.task_id);
+    return together[0] !== n ? [] : [together.length > 1 ? { ...n, count: together.length } : n];
+  });
 }
 
 /** Writes down that a VA opened this place, now. */

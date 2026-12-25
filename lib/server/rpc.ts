@@ -31,7 +31,7 @@ import { passwordProblem } from "@/lib/password";
 import { CHECK_KEYS, checksFor } from "@/lib/checks";
 import { BEING_CHECKED, CLOSED, FINISHED_SHOWN, OPEN_CONVERSATION, OPEN_WORK, byFinished, joinTickets } from "@/lib/tickets";
 import { CHECK_FAILED, DRAFT_FAILED, FILE_MISSING, NOT_FINISHED, NOT_SET_UP, NO_SPEECH, NO_TEXT, UNAVAILABLE, conversationProblem, draftProblem, logDetail, watchProblem } from "./log";
-import { askOnRequest, checkinItems, checkinRows, markAsked, questionOn, questionToUser, withoutGreeting } from "./checkin";
+import { askOnRequest, askedFrom, checkinItems, checkinRows, markAsked, toldOn, waitFromQuestion, questionOn, questionToUser, withoutGreeting } from "./checkin";
 import { contactHandlers, projectContacts } from "./contacts";
 import { accountHolds, ownCard } from "./ownCard";
 import { SEVERAL, noDraft, partsPut } from "../several";
@@ -60,7 +60,9 @@ import { hasFigures, saysAgain } from "@/lib/client/figures";
 import { DAY_LINE, afterLine, changeLine, corrected as correctedNote, correctionIn, correctionLine, cutTitle, cutWords, dayChanged, dayRemoved, daySet, kept, longDay, sameWork, titleFrom, withCorrection, withoutCorrection, type Changed } from "./work";
 import { byVerify, checkBy, datedWork, dayOf, earlyWork, localDay, promisedDay, worklistHandlers, type TicketNote } from "./worklist";
 import { ANSWERED, asNew, firstWords, newMessagesOn, questionIn, type Said } from "./unread";
-import { answersSince, marksOn, newsFrom, placeOf } from "./news";
+import { NOT_YOURS } from "@/lib/words";
+import { FEEDBACK, answersSince, marksOn, newsFrom, placeOf } from "./news";
+import { ESCALATED, LEAD_ANSWER, escalatedBy, leadAnswers } from "./escalation";
 import { CANCELLED, OPENED, REOPENED, calledOff, firstOpened, givenOn, openedSince, unopenedOn } from "./opened";
 import { firstName, whoActed } from "@/lib/client/who";
 import { ANSWER_MAX, ASK, NOT_TRUE, QUESTION_MAX, SETTLED, askWith, readOnNotes } from "./questions";
@@ -253,7 +255,7 @@ async function assertAgentAccess(p: Profile, agentId: string): Promise<void> {
     return;
   }
   const rows = q(await db().from("assignments").select("agent_id").eq("va_id", p.id).eq("agent_id", agentId));
-  if (!rows || (rows as any[]).length === 0) throw new RpcError("This User is not assigned to you.", 403);
+  if (!rows || (rows as any[]).length === 0) throw new RpcError(NOT_YOURS, 403);
 }
 
 async function loadProject(p: Profile, projectId: unknown): Promise<Project> {
@@ -2473,8 +2475,14 @@ async function buildCheckin(p: Profile, agentId: string): Promise<CheckinResult>
   }), agentId, new Date(), agent.timezone, agent.name);
   // What the VA asked on each ticket that waits, so the check-in can put the question itself in front of the user.
   const waitingIds = items.filter((it) => it.kind === "waiting").map((it) => it.id);
+  const from = new Map<string, string>();
   if (waitingIds.length) {
-    const asked = ((await db().from("task_messages").select("task_id,body").in("task_id", waitingIds).eq("sender_role", "va").order("created_at", { ascending: false }).limit(200)).data ?? []) as { task_id: string; body: string }[];
+    const said = ((await db().from("task_messages").select("task_id,body,sender_role,created_at").in("task_id", waitingIds).in("sender_role", ["va", "agent"]).order("created_at", { ascending: false }).limit(1000)).data ?? []) as { task_id: string; body: string; sender_role: string; created_at: string }[];
+    for (const id of waitingIds) {
+      const since = askedFrom(said.filter((m) => m.task_id === id));
+      if (since) from.set(id, since);
+    }
+    const asked = said.filter((m) => m.sender_role === "va");
     for (const it of items) {
       const question = it.kind === "waiting" && questionOn(asked.find((m) => m.task_id === it.id)?.body ?? "", agent.name);
       // The question itself goes in the message, so a reply from the phone is enough. A very long one stays in Notique.
@@ -2502,6 +2510,7 @@ async function buildCheckin(p: Profile, agentId: string): Promise<CheckinResult>
 
   // Each item knows when it was last asked about, so the message goes on to the next one.
   markAsked(items, logs.map((l) => ({ at: l.at, asked: (l.detail?.asked ?? []).map((a) => a.id) })), new Date(), agent.timezone);
+  waitFromQuestion(items, from, await toldOn(waitingIds).catch(() => new Map<string, string>()), new Date(), agent.timezone);
 
   const reach = await reachFor(agentId).catch(() => null);
   return { items, answers, history, doneToday, reach: { email: !!reach?.email, sms: !!reach?.sms, emailTo: reach?.emailTo ?? null, smsTo: reach?.smsTo ?? null }, ...beforeRelease.checkin };
@@ -3477,7 +3486,7 @@ export const handlers: Record<string, Handler> = {
     const rows = (q(eventRows) as any[]).map((e) => stripEvent(e));
     const projects = q(projectRows) as Project[];
     const emails = q(emailRows) as { created_at: string }[];
-    const facts = await fetchNotes(rows.map((e) => e.id), "event_id,verdict");
+    const [facts, answers] = await Promise.all([fetchNotes(rows.map((e) => e.id), "event_id,verdict"), leadAnswers(rows.filter((e) => e.status === "in_review").map((e) => e.id), unread)]);
     const verifyDay = (e: EventRow, now: Date) => {
       const early = earlyWork(e, dated.get(e.id) ?? [], now, user.timezone);
       return { early, verify_by: checkBy({ due_at: e.due_at, early }, now, user.timezone) };
@@ -3485,6 +3494,7 @@ export const handlers: Record<string, Handler> = {
     const decorate = (e: EventRow): QueueEvent => ({
       ...e,
       ...verifyDay(e, today),
+      back_from: answers.get(e.id)?.by ?? null,
       review_ms: Number(e.review_ms),
       project_name: projects.find((pr) => pr.id === e.project_id)?.client_name ?? "Archived client",
       fact_count: facts.filter((f) => f.event_id === e.id).length,
@@ -3542,7 +3552,7 @@ export const handlers: Record<string, Handler> = {
       }
     }
     const canReopen = event.status === "submitted" && !!event.submitted_at && Date.now() - new Date(event.submitted_at).getTime() < 24 * 3600 * 1000;
-    const [openItems, ticketed] = await Promise.all([openItemsFor(event), ticketedNotes(facts, found)]);
+    const [openItems, ticketed, escalated_by, answers] = await Promise.all([openItemsFor(event), ticketedNotes(facts, found), event.status === "escalated" ? escalatedBy(event.id, unread) : null, leadAnswers(event.status === "in_review" ? [event.id] : [], unread)]);
     return {
       event: { ...stripEvent(event), checks: { ...event.checks, by: tickedBy }, review_ms: Number(event.review_ms) },
       project,
@@ -3554,6 +3564,8 @@ export const handlers: Record<string, Handler> = {
       canReopen,
       openItems,
       ticketed,
+      escalated_by,
+      lead_answer: answers.get(event.id) ?? null,
       handed_over: facts.flatMap((f) => {
         const task = f.supersedes_id ? found.find((h) => h.task.status === "delivered" && h.notes.has(f.supersedes_id as string))?.task : undefined;
         return task?.delivered_at ? [{ id: f.id, title: task.title, at: task.delivered_at }] : [];
@@ -3975,7 +3987,7 @@ export const handlers: Record<string, Handler> = {
     if (!["ready", "in_review"].includes(event.status)) throw new RpcError("This conversation cannot be escalated now.");
     const moved = wrote(await db().from("events").update({ status: "escalated", status_changed_at: new Date().toISOString(), escalation_note: str(args.note, "Reason", 400) }).eq("id", event.id).in("status", ["ready", "in_review"]).select("id")) as any[];
     if (moved.length === 0) throw new RpcError(CONVERSATION_CHANGED, 409);
-    await audit(p, "event.escalate", "event", event.id);
+    await audit(p, ESCALATED, "event", event.id);
     return { ok: true };
   },
 
@@ -3983,7 +3995,11 @@ export const handlers: Record<string, Handler> = {
     const p = staff(ctx);
     const event = await loadEvent(p, args.event_id);
     if (event.status === "escalated") {
-      await setEventStatus(event.id, "in_review", { escalation_note: null });
+      const answer = p.role === "admin" ? optStr(args.answer, 400) : null;
+      const back = wrote(await db().from("events").update({ status: "in_review", status_changed_at: new Date().toISOString(), escalation_note: null }).eq("id", event.id).eq("status", "escalated").select("id")) as any[];
+      if (back.length === 0) throw new RpcError(CONVERSATION_CHANGED, 409);
+      // The words of an admin for the VA. The User never gets them.
+      if (answer) await audit(p, LEAD_ANSWER, "event", event.id, { answer });
       return { ok: true };
     }
     if (event.status !== "submitted") throw new RpcError("This conversation is already open.");
@@ -4684,6 +4700,8 @@ export const handlers: Record<string, Handler> = {
     if (rows.length === 0 && took) return (await decorateTasks([await loadTask(p, task.id)]))[0];
     if (rows.length === 0) throw new RpcError(JUST_CHANGED, 409);
     const row = rows[0];
+    // The VA reads it on Today. What a VA recorded for her is no news there.
+    if (p.role === "agent" && feedback === "not_used" && task.agent_feedback !== feedback) await audit(p, FEEDBACK, "task", task.id, { feedback });
     if (feedback === "revision_requested") {
       // While it was delivered its day may have moved. Now its first line can say so.
       await settleTickets(await heldBy([row]), { since: task.delivered_at });

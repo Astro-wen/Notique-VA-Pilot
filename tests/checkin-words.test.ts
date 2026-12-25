@@ -1,6 +1,7 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
-import { compose, withLine, withoutLine } from "@/components/va/checkinWords";
+import { compose, firstToAsk, withLine, withoutLine } from "@/components/va/checkinWords";
+import { askedFrom, waitFromQuestion } from "@/lib/server/checkin";
 import type { CheckinItem } from "@/lib/types";
 
 const item = (kind: CheckinItem["kind"], over: Partial<CheckinItem> = {}): CheckinItem => ({ kind, id: kind, project_id: "p", project_name: "Nora Blake", title: "Request two years of HOA minutes", days: 1, task_id: null, ...over });
@@ -41,4 +42,24 @@ test("one question without a number: the next stands behind it, and the greeting
   assert.equal(withoutLine(mine, SHED), "Hi Morgan, it's Patrick.\nThanks a lot!");
   // The VA's own numbers are left alone.
   assert.equal(withoutLine("Hi.\n1. A question about Nora: does the shed stay?\n2. Is it sold?\n7. January is fine.", SHED), "Hi.\n1. Is it sold?\n7. January is fine.");
+});
+
+test("the message starts with what was never asked, else with what was asked longest ago, and not with what was asked today", () => {
+  const asked = (id: string, asked_at: string | null, asked_today = false) => ({ ...HOA, id, asked_at, asked_today }) as CheckinItem;
+  const day = (n: number) => `2026-12-${n}T18:00:00Z`;
+  assert.deepEqual(firstToAsk([asked("a", day(20)), asked("b", null), asked("c", null)]).map((i) => i.id), ["b"]);
+  assert.deepEqual(firstToAsk([asked("a", day(22)), asked("b", day(20)), asked("c", day(23), true)]).map((i) => i.id), ["b"]);
+  assert.deepEqual(firstToAsk([asked("c", day(23), true)]), []);
+});
+
+test("a question waits from the VA's first message since the User last wrote, in the User's days", () => {
+  const said = (sender_role: string, created_at: string) => ({ sender_role, created_at });
+  const talk = [said("va", "2026-12-18T18:00:00Z"), said("agent", "2026-12-19T18:00:00Z"), said("va", "2026-12-20T18:00:00Z"), said("va", "2026-12-22T18:00:00Z"), said("system", "2026-12-22T18:01:00Z")];
+  assert.equal(askedFrom(talk), "2026-12-20T18:00:00Z");
+  assert.equal(askedFrom([...talk, said("agent", "2026-12-23T01:00:00Z")]), null);
+  const item = (id: string, days: number, over: Partial<CheckinItem> = {}) => ({ ...HOA, kind: "waiting", id, days, asked_at: null, asked_today: false, ...over }) as CheckinItem;
+  // Asked in a check-in before this question: that was about an earlier one.
+  const items = [item("old", 9, { asked_at: "2026-12-19T01:00:00Z" }), item("new", 1), item("told", 1)];
+  waitFromQuestion(items, new Map([["old", "2026-12-22T18:00:00Z"], ["new", "2026-12-19T18:00:00Z"], ["told", "2026-12-24T18:00:00Z"]]), new Map([["told", "2026-12-24T18:10:00Z"]]), new Date("2026-12-24T20:00:00Z"), "America/Los_Angeles");
+  assert.deepEqual(items.map((i) => [i.id, i.days, i.asked_today, !!i.asked_at]), [["new", 5, false, false], ["old", 2, false, false], ["told", 0, true, true]]);
 });

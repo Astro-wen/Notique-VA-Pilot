@@ -2,14 +2,14 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import Link from "next/link";
 import { useRouter, useSearchParams } from "next/navigation";
-import { BarChart3, ClipboardList, FolderKanban, Inbox, ListChecks, Mail, MessagesSquare, Settings2 } from "lucide-react";
+import { BarChart3, ClipboardList, FolderKanban, Inbox, ListChecks, Mail, MessagesSquare, Settings2, X } from "lucide-react";
 import { rpc } from "@/lib/client/api";
 import { tzAbbr } from "@/lib/client/format";
-import type { AgentSummary, WorkItem } from "@/lib/types";
+import type { AgentSummary, MeResult, WorkItem } from "@/lib/types";
 import { Coach, vaHelp } from "../Coach";
 import { useSession } from "../Session";
 import { UserMenu } from "../UserMenu";
-import { Card, Empty, Logo, Select, cx } from "../ui";
+import { Card, Empty, Fold, IconButton, Logo, Select, cx } from "../ui";
 import { MailPage } from "./MailSource";
 import { Queue } from "./Queue";
 import { Verify } from "./Verify";
@@ -47,12 +47,28 @@ const NAV: { key: VaView; label: string; icon: React.ReactNode; also?: VaView[];
 ];
 
 const STORE_KEY = "notique.va.agent";
+/** Pages that can hold something typed for one User. They stay open when that User is taken away. */
+const HOLDS: VaView[] = ["project", "event", "checkin", "preview"];
+
+/** The Users who were taken from this VA while the page was open. Not known is not the same as taken: only a new list of Users says it. */
+function useLost(me: MeResult | null) {
+  const [state, setState] = useState<{ me: MeResult | null; users: AgentSummary[]; open: boolean }>({ me, users: [], open: false });
+  if (me !== state.me) {
+    const now = me?.agents ?? [];
+    const same = me?.profile.role === "va" && state.me?.profile.id === me.profile.id;
+    const gone = same ? (state.me?.agents ?? []).filter((a) => !now.some((b) => b.id === a.id)) : [];
+    const users = same ? [...state.users.filter((a) => !now.some((b) => b.id === a.id)), ...gone] : [];
+    setState({ me, users, open: gone.length > 0 || (state.open && users.length > 0) });
+  }
+  return { users: state.users, names: state.users.map((u) => u.name.split(" ")[0]).join(" and "), open: state.open, close: () => setState((s) => ({ ...s, open: false })) };
+}
 
 export function Console() {
   const { me, refresh } = useSession();
   const router = useRouter();
   const params = useSearchParams();
   const agents = useMemo(() => me?.agents ?? [], [me]);
+  const lost = useLost(me);
   const mail = !!me?.mail;
   const sections = NAV.filter((n) => n.key !== "sources" || mail);
   const asked = (params.get("view") as VaView) || "today";
@@ -67,6 +83,8 @@ export function Console() {
   const readParams = useRef<typeof params | null>(null);
   useEffect(() => {
     if (agents.length === 0) return;
+    // A User was taken away while something of theirs is open. What stands on that page stays until the VA leaves it.
+    if (agentId && HOLDS.includes(view) && lost.users.some((u) => u.id === agentId)) return;
     const fromUrl = readParams.current === params ? null : params.get("agent");
     readParams.current = params;
     let stored: string | null = null;
@@ -77,9 +95,14 @@ export function Console() {
     }
     const pick = [fromUrl, agentId, stored].find((id) => id && agents.some((a) => a.id === id)) ?? agents[0].id;
     if (pick !== agentId) setAgentId(pick);
-  }, [agents, params, agentId]);
+  }, [agents, params, agentId, view, lost.users]);
 
-  const agent = agents.find((a) => a.id === agentId) ?? null;
+  const agent = agents.find((a) => a.id === agentId) ?? (HOLDS.includes(view) ? lost.users.find((a) => a.id === agentId) : null) ?? null;
+  // A list of that User has nothing to show any more.
+  const listGone = !!agentId && view !== "today" && !HOLDS.includes(view) && lost.users.some((a) => a.id === agentId);
+  useEffect(() => {
+    if (listGone) router.replace("/va");
+  }, [listGone, router]);
 
   // It counts what all the Users wrote and did, so it is no part of the counts of one User.
   const [waiting, setWaiting] = useState(0);
@@ -154,11 +177,12 @@ export function Console() {
   }
 
   /** Opens the place where the work of a Today row is done, serving the User the row belongs to. */
-  function openWork(item: WorkItem) {
+  function openWork(item: Pick<WorkItem, "key" | "user_id" | "open">) {
+    if (item.open.to === "admin") return router.push(`/admin?user=${item.open.user_id}`);
     if (item.user_id !== agentId) serve(item.user_id);
     const to = item.open;
     const whose = { agent: item.user_id };
-    if (to.to === "ticket") go("project", { id: to.project_id, tab: "tickets", task: to.task_id, from: "today", at: item.key.startsWith("message:") ? "thread" : undefined, ...whose });
+    if (to.to === "ticket") go("project", { id: to.project_id, tab: "tickets", task: to.task_id, from: "today", at: item.key.includes("message:") ? "thread" : undefined, ...whose });
     else if (to.to === "client") go("project", { id: to.project_id, tab: to.tab ?? "profile", from: "today", note: to.note, ...whose });
     else if (to.to === "conversation") go("event", { id: to.event_id, from: "today", ...whose });
     else if (to.to === "checkin") go("checkin", whose);
@@ -215,6 +239,11 @@ export function Console() {
                 </span>
               ) : (
                 <Select aria-label="User" className="!h-8 !w-auto max-w-56 font-medium text-ink sm:max-w-72" value={agent.id} onChange={(e) => chooseAgent(e.target.value)}>
+                  {agents.includes(agent) ? null : (
+                    <option value={agent.id} hidden>
+                      {agent.name}
+                    </option>
+                  )}
                   {agents.map((a) => (
                     <option key={a.id} value={a.id}>
                       {a.name}
@@ -254,12 +283,22 @@ export function Console() {
         ) : null}
 
         <main className={cx("min-w-0 flex-1", focus ? "" : "px-4 py-5 pb-24 md:px-6 md:pb-8")}>
+          <Fold open={lost.open && !!nav} enter>
+            <div className="pb-4">
+              <div role="status" className="mx-auto flex max-w-6xl items-center gap-3 rounded-lg bg-warn-soft py-1.5 pl-3 pr-1.5 text-[13px] text-warn">
+                <span className="flex-1">You no longer work with {lost.names}. Everything you saved is still there.</span>
+                <IconButton label="Close" onClick={lost.close}>
+                  <X className="h-4 w-4" />
+                </IconButton>
+              </div>
+            </div>
+          </Fold>
           {!nav ? (
             <Card className="mx-auto mt-10 max-w-md">
               <Empty
                 icon={<Inbox className="h-5 w-5" />}
-                title="No Users assigned yet"
-                body={me?.profile.role === "admin" ? "Add a User in Admin." : "Ask your admin to add a User for you."}
+                title={lost.users.length ? `You no longer work with ${lost.names}` : "No Users assigned yet"}
+                body={me?.profile.role === "admin" ? "Add a User in Admin." : lost.users.length ? "Everything you saved is still there. Ask your admin." : "Ask your admin to add a User for you."}
                 action={
                   me?.profile.role === "admin" ? (
                     <Link href="/admin" className="inline-flex h-9 items-center rounded-md bg-ink px-4 text-sm font-medium text-white">
@@ -288,7 +327,7 @@ export function Console() {
           ) : view === "queue" ? (
             <Queue nav={nav} />
           ) : (
-            <Today viewerId={me?.profile.id ?? ""} users={agents} onOpen={openWork} onList={openList} />
+            <Today viewerId={me?.profile.id ?? ""} admin={me?.profile.role === "admin"} users={agents} onOpen={openWork} onList={openList} />
           )}
         </main>
       </div>

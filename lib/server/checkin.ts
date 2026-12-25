@@ -48,6 +48,9 @@ export interface CheckinRows {
 
 const ORDER = { waiting: 0, confirm: 0, suggested: 1, unreviewed: 2, question: 3 } as const;
 
+/** What holds up work first, and the longest wait first inside each kind. */
+const byWait = (a: CheckinItem, b: CheckinItem) => ORDER[a.kind] - ORDER[b.kind] || b.days - a.days;
+
 /** "Caleb" for "Caleb Ortiz". A couple or a family keeps its whole name. */
 function shortName(client: string): string {
   const words = client.trim().split(/\s+/);
@@ -215,6 +218,39 @@ export function markAsked(items: CheckinItem[], checkins: { at: string; asked: s
 }
 
 /**
+ * Since when the User has a question on a request: the first message of a VA since she last wrote there. Null when there is none.
+ */
+export function askedFrom(said: { sender_role: string; created_at: string }[]): string | null {
+  const newest = [...said].sort((a, b) => Date.parse(b.created_at) - Date.parse(a.created_at));
+  const hers = newest.findIndex((m) => m.sender_role === "agent");
+  return (hers === -1 ? newest : newest.slice(0, hers)).findLast((m) => m.sender_role === "va")?.created_at ?? null;
+}
+
+/**
+ * Counts the wait of these requests from their question, not from the day the request came in, and sorts again.
+ * What asked before that question was about an earlier one. told: when a notice of the question, or the VA by hand, reached her.
+ */
+export function waitFromQuestion(items: CheckinItem[], from: Map<string, string>, told: Map<string, string>, now: Date, tz: string): void {
+  for (const it of items) {
+    const since = it.kind === "waiting" ? from.get(it.id) : undefined;
+    if (since) it.days = Math.max(0, localDay(now, tz) - localDay(new Date(since), tz));
+    if (since && it.asked_at && Date.parse(it.asked_at) < Date.parse(since)) it.asked_at = null;
+    const at = it.kind === "confirm" && (it.notice?.state === "sent" || it.notice?.state === "hand") ? it.notice.at : it.kind === "waiting" ? told.get(it.id) : null;
+    if (at && Date.parse(at) >= Date.parse(since ?? at) && Date.parse(at) > (Date.parse(it.asked_at ?? "") || 0)) it.asked_at = at;
+    it.asked_today = !!it.asked_at && localDay(new Date(it.asked_at), tz) === localDay(now, tz);
+  }
+  items.sort(byWait);
+}
+
+/** When a question on each of these requests last went out to her: a notice, or a text the VA sent by hand. */
+export async function toldOn(taskIds: string[]): Promise<Map<string, string>> {
+  if (taskIds.length === 0) return new Map();
+  const res = await db().from("notifications").select("task_id,send_at").in("task_id", taskIds.slice(0, 100)).eq("kind", "question").eq("status", "sent").not("send_at", "is", null).order("send_at", { ascending: true }).limit(ROWS);
+  // The check-in stands without it.
+  return new Map(((res.data ?? []) as { task_id: string; send_at: string }[]).map((r) => [r.task_id, r.send_at]));
+}
+
+/**
  * The open items of one User, what holds up work first and the longest wait first inside each kind.
  * confirm: a note the VA could not settle, which only the User can answer. question: one to put to the client.
  * The wait is counted in the User's calendar days, as on Today and Tickets: what they got last night waits since yesterday.
@@ -240,7 +276,7 @@ export function checkinItems(rows: CheckinRows, userId: string, now: Date, tz: s
     const name = client.get(n.project_id) ?? "";
     items.push({ kind: confirm ? "confirm" : "question", id: n.id, project_id: n.project_id, project_name: name, title: n.statement, ask: askAboutNote(name, n.statement, !confirm || n.section === "questions", user), days: daysSince(confirm ? n.verified_at ?? n.created_at : n.created_at), task_id: null });
   }
-  return items.sort((a, b) => ORDER[a.kind] - ORDER[b.kind] || b.days - a.days);
+  return items.sort(byWait);
 }
 
 /** The rows behind the check-ins of these Users. Five queries, however many Users there are. */

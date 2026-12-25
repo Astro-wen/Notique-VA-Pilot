@@ -9,6 +9,7 @@ import { SOURCE_LABEL, clock, dateTime, dayName, followUpText, inSentence, noteD
 import { SECTIONS, SECTION_TAGS, TASK_SECTIONS, TASK_CATEGORIES, type CheckKey, type EventChecks, type EventDetail, type EventSource, type Evidence, type Fact, type Section, type SuggestedTask, type Verdict } from "@/lib/types";
 import { Badge, Button, ErrorNote, Field, Fold, IconButton, Input, Kbd, Modal, Select, Spinner, Textarea, composing, cx, isTyping, motionMs, useBackGuard, useToast } from "../ui";
 import { useSession } from "../Session";
+import { AnswerButton, useAnswers } from "./LeadAnswer";
 import type { VaNav } from "./Console";
 import { commitHeld, guardLeaving, useHeld } from "./live";
 import { WrongClientDialog } from "../WrongClient";
@@ -220,6 +221,7 @@ export function Verify({ nav, eventId }: { nav: VaNav; eventId: string }) {
   const params = useSearchParams();
   const from = params.get("from") === "today" ? "today" : params.get("from") === "ticket" ? "ticket" : null;
   const [detail, setDetail] = useState<EventDetail | null>(null);
+  const answers = useAnswers(detail);
   const [error, setError] = useState<string | null>(null);
   const [focusId, setFocusId] = useState<string | null>(null);
   const [editId, setEditId] = useState<string | null>(null);
@@ -1226,6 +1228,11 @@ export function Verify({ nav, eventId }: { nav: VaNav; eventId: string }) {
             <CircleHelp className="h-4 w-4" />
           </IconButton>
         </div>
+        {detail.lead_answer ? (
+          <p className="mt-3 rounded-lg bg-accent-soft px-3 py-2 text-[13px] text-ink [overflow-wrap:anywhere]">
+            <span className="font-semibold">{detail.lead_answer.by}:</span> {detail.lead_answer.text}
+          </p>
+        ) : null}
         {event.status === "submitted" ? (
           <div className="mt-3 flex flex-wrap items-center gap-3 rounded-lg bg-ok-soft px-3 py-2 text-[13px] text-ok">
             <Check className="h-4 w-4" />
@@ -1247,9 +1254,19 @@ export function Verify({ nav, eventId }: { nav: VaNav; eventId: string }) {
           <div className="mt-3 flex flex-wrap items-center gap-3 rounded-lg bg-warn-soft px-3 py-2 text-[13px] text-warn">
             <Flag className="h-4 w-4" />
             <span className="flex-1">Escalated: {event.escalation_note}</span>
-            <Button size="sm" busy={busy} onClick={reopen}>
-              Reopen
-            </Button>
+            {answers ? (
+              <AnswerButton
+                detail={detail}
+                onDone={async () => {
+                  await load();
+                  nav.refreshCounts();
+                }}
+              />
+            ) : (
+              <Button size="sm" busy={busy} onClick={reopen}>
+                Reopen
+              </Button>
+            )}
             {problems.reopen ? (
               <span role="alert" className="w-full text-bad">
                 {problems.reopen}

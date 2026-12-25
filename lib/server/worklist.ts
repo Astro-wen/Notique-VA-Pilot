@@ -1,4 +1,4 @@
-import type { DayWord, EarlyWork, NewMessage, Profile, TicketMark, WorkGroup, WorkGroupKey, WorkItem, WorkTone, Worklist, VerifyBy } from "@/lib/types";
+import type { DayWord, DoneItem, EarlyWork, NewMessage, Profile, TicketMark, WorkGroup, WorkGroupKey, WorkItem, WorkTone, Worklist, VerifyBy } from "@/lib/types";
 import { clientOf } from "@/lib/ownCard";
 import type { KitHandler, ServerKit } from "./kit";
 import { checkinItems, checkinRows } from "./checkin";
@@ -12,6 +12,11 @@ import type { ChangeTask } from "./changes";
 import { keepOpened, marksOn, newsFrom, type News } from "./news";
 import { asNew, newMessagesOn } from "./unread";
 import { db } from "./supabase";
+import { deliveredSince, doneSince, type Finished } from "./done";
+import { leadAnswers } from "./escalation";
+import { vasInOrder } from "./assistant";
+import { DAILY_LATE } from "./service";
+import { firstName } from "@/lib/client/who";
 import { practiceMailAllowed } from "./mail/practice/allowed";
 import { dayText as dayIn, missesDay, spanWords, tzAbbr, wantedText } from "@/lib/client/format";
 import type { AmountPart } from "@/lib/client/amounts";
@@ -33,8 +38,17 @@ export const GROUP_CAP = 30;
 /** That screen. The other groups are listed nowhere else, so they are sent whole. */
 const FULL_LIST: Partial<Record<WorkGroupKey, "tasks" | "queue" | "sources">> = { tickets: "tasks", eta: "tasks", conversations: "queue", failed: "queue", escalated: "queue", senders: "sources" };
 const GROUPS: WorkGroupKey[] = ["messages", "tickets", "eta", "conversations", "failed", "checkins", "dates", "quiet", "senders", "escalated"];
-/** For an admin an escalated conversation is the first thing to do: nobody else can go on with it. */
-const ADMIN_GROUPS: WorkGroupKey[] = ["escalated", ...GROUPS.filter((key) => key !== "escalated")];
+/** What is wrong comes first for an admin. Nobody else can go on with an escalated conversation, so it leads. */
+const WRONG: WorkGroupKey[] = ["escalated", "unserved", "late", "failed"];
+const ADMIN_GROUPS: WorkGroupKey[] = [...WRONG, ...GROUPS.filter((key) => !WRONG.includes(key)), "finished"];
+
+/** How much is wrong on the list of an admin. The number beside Today says it. */
+export const wrongOn = (list: Worklist): number => list.groups.reduce((n, g) => n + (WRONG.includes(g.key) ? g.total : 0), list.daily_late ? 1 : 0);
+
+/** A message that waits longer than this is late. */
+const WAITED_MS = 24 * 3600 * 1000;
+/** An admin reads what was finished in this many days. */
+const FINISHED_DAYS = 14;
 
 const DAY_MS = 86400000;
 const TO_VERIFY = ["ready", "in_review"];
@@ -73,6 +87,8 @@ export interface TicketIn {
   maybe_dropped?: string | null;
   /** What the User wrote on it that still waits for a VA. A delivered ticket is given only when it has this. */
   new_message?: NewMessage | null;
+  /** When the first of those was written. */
+  waits_since?: string | null;
   /** The title in parts, as on a Task. */
   title_parts?: AmountPart[];
   /** What is new on it since a VA opened it. */
@@ -89,6 +105,8 @@ export interface ConversationIn {
   created_at: string;
   /** What is due before the check itself, from earlyWork. */
   early?: EarlyWork | null;
+  /** The first name of the admin who answered and gave it back. */
+  back_from?: string | null;
 }
 
 /** A promise by the User or a request to the VA, with its day, in a conversation that is still to verify. */
@@ -147,6 +165,9 @@ export interface WorklistInput {
   news?: News[];
   /** The list is for an admin, who settles what is escalated. */
   admin?: boolean;
+  /** For an admin: the first name of the assistant of each User who has one, and what was delivered lately. */
+  assistants?: Map<string, string>;
+  finished?: (Finished & { title_parts?: AmountPart[] })[];
 }
 
 /* ------------------------------------------------------------------ */
@@ -354,10 +375,11 @@ function placeMessage(m: NewMessage, now: Date, tz: string): Placed {
   return { group: "messages", rank: 0, at: -at.getTime(), reason: m.count > 1 ? `${m.count} new messages` : "New message", tone: "today", when: whenText(at, now, tz) };
 }
 
-/** What a User did on her own, as a row among the new messages: her answer in her words, a note she says is not true, a request she cancelled, a file she added. */
+/** What a User did on her own, as a row among the new messages: her answer in her words, a note she says is not true, a request she cancelled, work she will not use, the files she added. */
 function newsRow(n: News, userFirst: string): Pick<WorkItem, "key" | "kind" | "title" | "about" | "open"> {
+  if (n.kind === "not_used") return { key: `not_used:${n.id}`, kind: "ticket", title: `${userFirst} will not use this: ${n.text}`, open: { to: "ticket", project_id: n.project_id, task_id: n.id } };
   if (n.kind === "cancelled") return { key: `cancelled:${n.id}`, kind: "ticket", title: `${userFirst} cancelled: ${n.text}`, open: { to: "ticket", project_id: n.project_id, task_id: n.id } };
-  if (n.kind === "file") return { key: `file:${n.id}`, kind: "client", title: `New file from ${userFirst}: ${n.text}`, about: n.about, open: n.task_id ? { to: "ticket", project_id: n.project_id, task_id: n.task_id } : { to: "client", project_id: n.project_id, tab: "documents" } };
+  if (n.kind === "file") return { key: `file:${n.id}`, kind: "client", title: n.count ? `${n.count} new files from ${userFirst}` : `New file from ${userFirst}: ${n.text}`, about: n.about, open: n.task_id ? { to: "ticket", project_id: n.project_id, task_id: n.task_id } : { to: "client", project_id: n.project_id, tab: "documents" } };
   if (n.kind === "not_true") return { key: `not_true:${n.id}`, kind: "note", title: `${userFirst} said this is not true: ${n.text}`, about: n.about, open: { to: "client", project_id: n.project_id, note: n.id } };
   return { key: `answer:${n.id}`, kind: "note", title: n.text, about: n.about, open: { to: "client", project_id: n.project_id, note: n.id } };
 }
@@ -546,13 +568,16 @@ export function buildWorklist(input: WorklistInput, now: Date): Worklist {
   const users = new Map(input.users.map((u) => [u.id, u]));
   const clients = new Map(input.clients.map((c) => [c.id, c]));
   const tzOf = (userId: string) => users.get(userId)?.timezone ?? "America/Los_Angeles";
-  const rows: Record<WorkGroupKey, Ranked[]> = { messages: [], tickets: [], eta: [], conversations: [], failed: [], checkins: [], dates: [], quiet: [], senders: [], escalated: [] };
+  const rows: Record<WorkGroupKey, Ranked[]> = { messages: [], tickets: [], eta: [], conversations: [], failed: [], checkins: [], dates: [], quiet: [], senders: [], escalated: [], unserved: [], late: [], finished: [] };
   const whose = (userId: string, projectId: string | null) => ({
     user_id: userId,
     user_name: users.get(userId)?.name ?? "",
     client: (projectId && clientOf(clients.get(projectId))) || null,
   });
   const add = (placed: Placed, item: Omit<WorkItem, "reason" | "tone" | "when">, tie: Tie = {}) => rows[placed.group].push({ rank: placed.rank, day: placed.day ?? 0, at: placed.at, tie, item: { ...item, reason: placed.reason, tone: placed.tone, when: placed.when } });
+
+  /** For an admin the row stands under what is late as well, with the VA it is with. */
+  const late = (placed: Pick<Placed, "at" | "reason" | "tone" | "when">, item: Omit<WorkItem, "reason" | "tone" | "when">, tie: Tie) => add({ ...placed, group: "late", rank: 0 }, { ...item, key: `late:${item.key}`, va: input.assistants?.get(item.user_id) ?? null }, tie);
 
   for (const t of input.tickets) {
     const user = users.get(t.agent_id);
@@ -561,6 +586,11 @@ export function buildWorklist(input: WorklistInput, now: Date): Worklist {
     const row = { kind: "ticket" as const, ...whose(t.agent_id, t.project_id), title: t.title, ...(t.title_parts ? { title_parts: t.title_parts } : {}), maybe_dropped: t.maybe_dropped ?? null, new_message: t.new_message ?? null, mark: t.mark ?? null, open: { to: "ticket" as const, project_id: t.project_id, task_id: t.id } };
     if (placed) add(placed, { key: `ticket:${t.id}`, ...row }, { number: t.number });
     if (t.new_message) add(placeMessage(t.new_message, now, user.timezone), { key: `message:${t.id}`, ...row }, { number: t.number });
+    if (!input.admin) continue;
+    const since = Date.parse(t.waits_since ?? "");
+    if (placed?.reason.startsWith("Overdue")) late(placed, { key: `ticket:${t.id}`, ...row }, { number: t.number });
+    // On a ticket that is late already the row says that there is a new message.
+    else if (now.getTime() - since > WAITED_MS) late({ at: since, reason: `Waiting since ${dayText(localDay(new Date(since), user.timezone), localDay(now, user.timezone))}`, tone: "late", when: null }, { key: `message:${t.id}`, ...row, new_message: null }, { number: t.number });
   }
 
   for (const n of input.news ?? []) {
@@ -574,7 +604,20 @@ export function buildWorklist(input: WorklistInput, now: Date): Worklist {
     const user = users.get(e.agent_id);
     if (!user) continue;
     const placed = placeConversation(e, now, user.timezone, input.admin);
-    if (placed) add(placed, { key: `conversation:${e.id}`, kind: "conversation", ...whose(e.agent_id, e.project_id), title: e.title || "Conversation", open: e.status === "failed" ? { to: "queue" } : { to: "conversation", event_id: e.id } }, { created_at: e.created_at });
+    if (!placed) continue;
+    const row = { key: `conversation:${e.id}`, kind: "conversation" as const, ...whose(e.agent_id, e.project_id), title: e.title || "Conversation", back_from: e.back_from ?? null, open: e.status === "failed" ? ({ to: "queue" } as const) : ({ to: "conversation", event_id: e.id } as const) };
+    add(placed, row, { created_at: e.created_at });
+    if (input.admin && placed.tone === "late") late(placed, row, { created_at: e.created_at });
+  }
+
+  if (input.admin) {
+    for (const user of input.users) if (!input.assistants?.has(user.id)) add({ group: "unserved", rank: 0, at: 0, reason: "Choose one", tone: "plain", when: null }, { key: `unserved:${user.id}`, kind: "user", ...whose(user.id, null), title: user.name, open: { to: "admin", user_id: user.id } });
+    for (const f of input.finished ?? []) {
+      const user = users.get(f.agent_id);
+      if (!user) continue;
+      const day = dayWords(localDay(new Date(f.at), user.timezone), localDay(now, user.timezone));
+      add({ group: "finished", rank: 0, at: -Date.parse(f.at), reason: day[0].toUpperCase() + day.slice(1), tone: "plain", when: null }, { key: `finished:${f.id}`, kind: f.kind, ...whose(f.agent_id, null), client: f.client, title: f.title, ...(f.title_parts ? { title_parts: f.title_parts } : {}), va: f.by, open: f.open });
+    }
   }
 
   for (const user of input.users) {
@@ -609,7 +652,7 @@ export function buildWorklist(input: WorklistInput, now: Date): Worklist {
       // The longest silence first.
       add(
         { group: "quiet", rank: 0, at: last.getTime(), reason: `Quiet for ${days} days`, tone: "plain", when: `Since ${dayText(localDay(last, user.timezone), today)}` },
-        { key: `client:${c.id}`, kind: "client", ...whose(c.agent_id, c.id), title: c.client_name, open: { to: "client", project_id: c.id } },
+        { key: `client:${c.id}`, kind: "client", ...whose(c.agent_id, c.id), title: c.client_name, open: { to: "client", project_id: c.id, tab: "tickets" } },
       );
     }
   }
@@ -707,20 +750,47 @@ export function worklistHandlers(kit: ServerKit, changesOn: (tasks: ChangeTask[]
     return rows<WorkUser>(await db().from("profiles").select("id,name,timezone").in("id", links.map((l) => l.agent_id)).order("name"));
   }
 
-  return {
-    /** The number beside Today: the rows under "New messages" there, of all the VA's Users. For an admin also what is escalated. Cheap enough to ask on every screen. */
+  /** What only the list of an admin says: who has an assistant, what was finished lately, and whether the daily check ran. */
+  async function adminReads(ids: string[], now: Date) {
+    const failed = (error: unknown) => {
+      logDetail("worklist of an admin", error);
+      return new kit.RpcError("The list did not load. Try again.", 500);
+    };
+    const [linkRes, jobRes, finished] = await Promise.all([
+      db().from("assignments").select("agent_id,va_id,created_at,profiles!assignments_va_id_fkey(name)").in("agent_id", ids).limit(ROWS),
+      db().from("job_runs").select("ran_at").eq("name", "daily").limit(1),
+      deliveredSince(ids, new Date(now.getTime() - FINISHED_DAYS * DAY_MS).toISOString(), failed),
+    ]);
+    type Va = { name: string };
+    const links = rows<{ agent_id: string; va_id: string; created_at: string; profiles: Va | Va[] | null }>(linkRes);
+    const assistants = new Map<string, string>();
+    for (const id of ids) {
+      const hers = links.filter((l) => l.agent_id === id);
+      const va = hers.find((l) => l.va_id === vasInOrder(hers)[0])?.profiles;
+      if (va) assistants.set(id, firstName((Array.isArray(va) ? va[0] : va).name) ?? "");
+    }
+    // Not known is not the same as late.
+    if (jobRes.error) logDetail("job runs", jobRes.error);
+    const since = ((jobRes.data ?? []) as { ran_at: string }[])[0]?.ran_at ?? null;
+    const late = !jobRes.error && (!since || now.getTime() - Date.parse(since) > DAILY_LATE);
+    return { assistants, finished, daily_late: late ? { since } : undefined };
+  }
+
+  const own: Record<string, KitHandler> = {
+    /** The number beside Today: the rows under "New messages" there, of all the VA's Users. For an admin it is what is wrong, counted on the list itself. Cheap enough to ask on every screen. */
     async vaMessages(ctx): Promise<{ waiting: number }> {
       const p = kit.staff(ctx);
+      if (p.role === "admin") return { waiting: wrongOn((await own.vaWorklist(ctx, {})) as Worklist) };
       const ids = (await usersServed(p)).map((u) => u.id);
       if (ids.length === 0) return { waiting: 0 };
       const failed = (error: unknown) => {
         logDetail("waiting messages", error);
         return new kit.RpcError("The number of messages did not load. Try again.", 500);
       };
-      const rest = Promise.all([newsFrom(ids, p, failed), p.role === "admin" ? db().from("events").select("id").in("agent_id", ids).eq("status", "escalated").limit(ROWS) : null]);
+      const rest = newsFrom(ids, p, failed);
       const written = rows<{ task_id: string }>(await db().from("task_messages").select("task_id,tasks!inner(agent_id,status)").in("tasks.agent_id", ids).in("tasks.status", [...OPEN_WORK, "delivered"]).eq("sender_role", "agent").not("sender_id", "is", null).order("created_at", { ascending: false }).limit(ROWS));
-      const [waiting, [news, escalated]] = await Promise.all([newMessagesOn([...new Set(written.map((m) => m.task_id))], failed), rest]);
-      return { waiting: waiting.size + news.length + (escalated ? rows<{ id: string }>(escalated).length : 0) };
+      const [waiting, news] = await Promise.all([newMessagesOn([...new Set(written.map((m) => m.task_id))], failed), rest]);
+      return { waiting: waiting.size + news.length };
     },
 
     /** Staff opened a ticket, a note the User answered or a client's files, so what is there is no longer new. The page calls it only when something was. */
@@ -735,6 +805,16 @@ export function worklistHandlers(kit: ServerKit, changesOn: (tasks: ChangeTask[]
         return new kit.RpcError("This did not save. Try again.", 500);
       });
       return { ok: true };
+    },
+
+    /** What was finished since then, at most eight days back. The page says when its day began. */
+    async vaDone(ctx, args): Promise<DoneItem[]> {
+      const p = kit.staff(ctx);
+      const from = Math.max(Date.parse(String(args.since)) || 0, Date.now() - 8 * DAY_MS);
+      return doneSince(await usersServed(p), new Date(from).toISOString(), p.id, struck, (error) => {
+        logDetail("finished work", error);
+        return new kit.RpcError("The list did not load. Try again.", 500);
+      });
     },
 
     /**
@@ -758,7 +838,7 @@ export function worklistHandlers(kit: ServerKit, changesOn: (tasks: ChangeTask[]
       const ymd = (day: number) => new Date(day * DAY_MS).toISOString().slice(0, 10);
       const monthFilter = monthsBetween(firstDay, lastDay).map((m) => `statement.ilike.*${m}*`).join(",");
 
-      const [clientRes, ticketRes, ticketActivityRes, conversationRes, conversationActivityRes, messageRes, noteRes, watchRes, senderRes, asked, checkedRes, dated, writtenRes, news] = await Promise.all([
+      const [clientRes, ticketRes, ticketActivityRes, conversationRes, conversationActivityRes, messageRes, noteRes, watchRes, senderRes, asked, checkedRes, dated, writtenRes, news, forAdmin] = await Promise.all([
         db().from("projects").select("id,agent_id,client_name,created_at,archived_at,is_own").in("agent_id", ids).order("created_at", { ascending: false }).limit(ROWS),
         db().from("tasks").select("id,number,project_id,agent_id,title,description,status,eta,created_at,assigned_at,delivered_at,origin_fact_id,note:facts(section,tag,verdict,follow_up_date)").in("agent_id", ids).in("status", OPEN_WORK).order("created_at", { ascending: true }).limit(ROWS),
         db().from("tasks").select("project_id,created_at,assigned_at,delivered_at").in("agent_id", ids).or(`created_at.gte.${since},assigned_at.gte.${since},delivered_at.gte.${since}`).order("created_at", { ascending: false }).limit(ROWS),
@@ -791,6 +871,7 @@ export function worklistHandlers(kit: ServerKit, changesOn: (tasks: ChangeTask[]
           logDetail("worklist news", error);
           return new kit.RpcError("The list did not load. Try again.", 500);
         }),
+        p.role === "admin" ? adminReads(ids, now) : null,
       ]);
 
       const clients = rows<ClientIn>(clientRes);
@@ -810,7 +891,7 @@ export function worklistHandlers(kit: ServerKit, changesOn: (tasks: ChangeTask[]
       let senders = senderRes.error || !practiceMailAllowed() ? [] : ((senderRes.data ?? []) as SenderIn[]);
       const emails = [...new Set(senders.flatMap((s) => (s.email ? [s.email] : [])))].slice(0, 300);
 
-      const [{ days, kinds, older }, unread, marks, titles, doubts, replaced, moved, contacts] = await Promise.all([
+      const [{ days, kinds, older }, unread, marks, titles, doubts, replaced, moved, contacts, answers] = await Promise.all([
         daysSet(ticketRows.map((t) => t.id), failed).then(async (set) => {
           const days = new Map(ticketRows.map((t) => [t.id, ticketDay(Array.isArray(t.note) ? t.note[0] : t.note, set.get(t.id))]));
           const given = ticketRows.filter((t) => t.eta && days.get(t.id)?.day).map((t) => t.id);
@@ -819,21 +900,22 @@ export function worklistHandlers(kit: ServerKit, changesOn: (tasks: ChangeTask[]
         }),
         newMessagesOn([...written.keys()], failed),
         changesOn(ticketRows).then((changes) => marksOn(ticketRows, changes, p, failed)),
-        struck([...ticketRows, ...written.values()]),
+        struck([...ticketRows, ...written.values(), ...(forAdmin?.finished ?? [])]),
         doubtsOn(ticketRows.map((t) => t.id)),
         replacedNotes(noteRows.map((n) => n.id)),
         daysSet(noteRows.map((n) => suggested(n.tasks)).filter(Boolean), failed),
         emails.length ? db().from("client_contacts").select("agent_id,project_id,value").in("agent_id", ids).eq("kind", "email").in("value", emails) : null,
+        leadAnswers(rows<ConversationIn>(conversationRes).filter((e) => e.status === "in_review").map((e) => e.id), failed),
       ]);
       // A delivered ticket is on the list only for a message the User wrote since.
       const answered = [...written.values()].filter((t) => t.status === "delivered" && unread.has(t.id));
       const tickets = ticketRows.map((t): TicketIn => {
         const { day, request } = days.get(t.id) ?? { day: null, request: false };
-        return { ...t, promised: day, ...kinds.get(t.id), eta_older: older.has(t.id), is_request: request, new_message: asNew(unread.get(t.id)), mark: marks.get(t.id) ?? null, title_parts: titles.get(t.id), maybe_dropped: doubts.get(t.id) ?? null };
+        return { ...t, promised: day, ...kinds.get(t.id), eta_older: older.has(t.id), is_request: request, new_message: asNew(unread.get(t.id)), waits_since: unread.get(t.id)?.[0].created_at ?? null, mark: marks.get(t.id) ?? null, title_parts: titles.get(t.id), maybe_dropped: doubts.get(t.id) ?? null };
       });
-      const delivered = answered.map((t): TicketIn => ({ ...t, promised: null, new_message: asNew(unread.get(t.id)), title_parts: titles.get(t.id) }));
+      const delivered = answered.map((t): TicketIn => ({ ...t, promised: null, new_message: asNew(unread.get(t.id)), waits_since: unread.get(t.id)?.[0].created_at ?? null, title_parts: titles.get(t.id) }));
       const zone = new Map(users.map((u) => [u.id, u.timezone]));
-      const conversations = rows<ConversationIn>(conversationRes).map((e) => ({ ...e, early: earlyWork(e, dated.get(e.id) ?? [], now, zone.get(e.agent_id) ?? "America/Los_Angeles") }));
+      const conversations = rows<ConversationIn>(conversationRes).map((e) => ({ ...e, early: earlyWork(e, dated.get(e.id) ?? [], now, zone.get(e.agent_id) ?? "America/Los_Angeles"), back_from: answers.get(e.id)?.by ?? null }));
       const notes = noteRows.flatMap(({ events, tasks, ...n }): NoteIn[] => {
         const heard = Array.isArray(events) ? events[0] : events;
         if (moved.has(suggested(tasks))) n.follow_up_date = moved.get(suggested(tasks)) ?? null;
@@ -872,7 +954,9 @@ export function worklistHandlers(kit: ServerKit, changesOn: (tasks: ChangeTask[]
       const checked = rows<{ object_id: string; at: string }>(checkedRes);
       const checkins = users.map((u) => ({ user_id: u.id, count: checkinItems(asked, u.id, now, u.timezone).length, last_at: checked.find((c) => c.object_id === u.id)?.at ?? null }));
 
-      return buildWorklist({ users, clients, tickets: [...tickets, ...delivered], conversations, notes, watched: rows<{ project_id: string }>(watchRes).map((w) => w.project_id), lastActivity, activityComplete, senders, checkins, news, admin: p.role === "admin" }, now);
+      const list = buildWorklist({ users, clients, tickets: [...tickets, ...delivered], conversations, notes, watched: rows<{ project_id: string }>(watchRes).map((w) => w.project_id), lastActivity, activityComplete, senders, checkins, news, ...(forAdmin ? { admin: true, assistants: forAdmin.assistants, finished: forAdmin.finished.map((f) => ({ ...f, title_parts: titles.get(f.id) })) } : {}) }, now);
+      return forAdmin?.daily_late ? { ...list, daily_late: forAdmin.daily_late } : list;
     },
   };
+  return own;
 }

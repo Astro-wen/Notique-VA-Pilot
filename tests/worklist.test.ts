@@ -20,6 +20,7 @@ import { checkBy,
   noteDay,
   placeConversation,
   placeTicket,
+  wrongOn,
   quietDays,
   placeCheckin,
   promisedDay,
@@ -406,7 +407,7 @@ test("the groups come in the order the VA works them, even when empty", () => {
   assert.deepEqual(list.groups.map((g) => g.key), ["messages", "tickets", "eta", "conversations", "failed", "checkins", "dates", "quiet", "senders", "escalated"]);
   // Nobody but an admin can go on with an escalated conversation.
   const admins = buildWorklist(input({ admin: true, conversations: [conversation({ status: "escalated" })] }), NOW);
-  assert.deepEqual([admins.groups[0].key, admins.groups[0].items[0].reason, admins.groups.length], ["escalated", "Waiting on you", 10]);
+  assert.deepEqual([admins.groups[0].key, admins.groups[0].items[0].reason, admins.groups.length], ["escalated", "Waiting on you", 13]);
   assert.ok(list.groups.every((g) => g.items.length === 0 && g.total === 0));
 });
 
@@ -539,7 +540,7 @@ test("a client with nothing for two weeks has gone quiet, the longest silence fi
     ["Quieter Client", "Quiet for 33 days", "Since Fri, Nov 20"],
     ["Quiet Client", "Quiet for 22 days", "Since Tue, Dec 1"],
   ]);
-  assert.deepEqual(quiet.items[0].open, { to: "client", project_id: "card-quieter" });
+  assert.deepEqual(quiet.items[0].open, { to: "client", project_id: "card-quieter", tab: "tickets" });
   assert.equal(quiet.items[0].client, "Quieter Client");
 });
 
@@ -851,4 +852,41 @@ test("I6: conversations due within two hours come before those that hold a promi
   const rows = group(buildWorklist(input({ conversations: list }), now), "conversations").items;
   assert.deepEqual(rows.map((i) => i.key.split(":")[1]), order);
   assert.deepEqual(rows.map((i) => i.reason), ["Overdue by 22 hours", "Due today", "Due today", "Has a promise for today", "Due today"]);
+});
+
+/* ---------- What is wrong, for an admin ---------- */
+
+test("an admin's list has what is late with the VA it is with, the longest first, and who has no assistant", () => {
+  const asks = (id: string, day: number, over: Partial<TicketIn> = {}) => ticket({ id, title: id, created_at: la(1).toISOString(), eta: la(28).toISOString(), new_message: { at: la(23, 9).toISOString(), count: 2, text: "And?" }, waits_since: la(day, 9).toISOString(), ...over });
+  const list = buildWorklist(
+    input({
+      admin: true,
+      assistants: new Map([[JARVIS.id, "Tess"]]),
+      finished: [{ id: "f1", kind: "ticket", agent_id: JARVIS.id, client: "Dana Whitfield", title: "List three stagers", at: la(20).toISOString(), actor_id: "tess", by: "Tess", open: { to: "ticket", project_id: "card-dana", task_id: "f1" } }],
+      tickets: [
+        ticket({ id: "overdue", eta: la(21, 9).toISOString() }),
+        ticket({ id: "waiting", status: "waiting", eta: la(20, 9).toISOString() }),
+        ticket({ id: "fine", eta: la(26).toISOString() }),
+        asks("asked long ago", 19),
+        // A day has not passed yet.
+        asks("asked today", 23),
+        // One row: it is late itself.
+        asks("late and asked", 18, { eta: la(22, 9).toISOString() }),
+      ],
+      conversations: [conversation({ due_at: la(17, 9).toISOString() })],
+    }),
+    NOW,
+  );
+  const late = group(list, "late");
+  assert.deepEqual(late.items.map((i) => i.key).sort(), ["late:conversation:e1", "late:message:asked long ago", "late:ticket:late and asked", "late:ticket:overdue", "late:ticket:waiting"]);
+  assert.equal(late.items[0].key, "late:conversation:e1");
+  assert.ok(late.items.every((i) => i.va === "Tess"));
+  assert.equal(late.items.find((i) => i.key.startsWith("late:message"))?.reason, "Waiting since Sat, Dec 19");
+  assert.deepEqual(group(list, "unserved").items.map((i) => [i.title, i.reason, i.open]), [["Morgan Bailey", "Choose one", { to: "admin", user_id: MORGAN.id }]]);
+  assert.deepEqual(group(list, "finished").items.map((i) => [i.title, i.client, i.va, i.reason]), [["List three stagers", "Dana Whitfield", "Tess", "Sun, Dec 20"]]);
+  // What was finished is not wrong. A daily check that did not run is.
+  assert.equal(wrongOn(list), 6);
+  assert.equal(wrongOn({ ...list, daily_late: { since: null } }), 7);
+  // The VA's own list has none of it.
+  assert.ok(!buildWorklist(input({}), NOW).groups.some((g) => ["late", "unserved", "finished"].includes(g.key)));
 });

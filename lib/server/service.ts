@@ -5,7 +5,7 @@ import { db } from "./supabase";
 
 const HOUR = 3600 * 1000;
 /** The daily job may start any time within its hour, so a good day can be almost 25 hours long. */
-const DAILY_LATE = 26 * HOUR;
+export const DAILY_LATE = 26 * HOUR;
 const NOTICES_LATE = 2 * HOUR;
 
 /** What the key that reads and drafts has cost this month, and what its own limit leaves. null when it cannot be had. */

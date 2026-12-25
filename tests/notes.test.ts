@@ -1326,3 +1326,21 @@ test("vr-4: a verified note she says is not true reads so in Verify once the VA 
   await va("setVerdict", { fact_id: NOTE, verdict: "declined" });
   assert.equal(await seen(), WRONG);
 });
+
+test("an admin answers an escalated conversation, the VA reads it with the name, and the User never gets it", async () => {
+  const lena = person("va", "Lena Hart");
+  Object.assign(lena, { role: "admin" });
+  tables.profiles.push(lena as unknown as Row);
+  const boss = (name: string, args: Row) => handlers[name]({ profile: lena }, args) as Promise<Row>;
+  await va("escalateEvent", { event_id: EVENT, note: "Two people, one voice." });
+  assert.equal((await boss("getEvent", { event_id: EVENT })).escalated_by.id, VA.id);
+  await boss("reopenEvent", { event_id: EVENT, answer: "Use the second voice." });
+  const back = await va("getEvent", { event_id: EVENT });
+  assert.deepEqual([back.event.status, back.event.escalation_note, back.lead_answer, back.escalated_by], ["in_review", null, { by: "Lena", text: "Use the second voice." }, null]);
+  assert.equal((await va("vaQueue", { agent_id: USER.id })).events[0].back_from, "Lena");
+  assert.ok(!JSON.stringify(await user("getProject", { project_id: PROJECT })).includes("second voice"));
+  // Passed on again, the earlier answer no longer counts. A VA who takes it back answers nothing.
+  await va("escalateEvent", { event_id: EVENT, note: "And the third?" });
+  await va("reopenEvent", { event_id: EVENT, answer: "Mine." });
+  assert.equal((await va("getEvent", { event_id: EVENT })).lead_answer, null);
+});

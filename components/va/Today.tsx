@@ -2,10 +2,11 @@
 import { useCallback, useEffect, useLayoutEffect, useRef, useState } from "react";
 import { Check } from "lucide-react";
 import { rpc } from "@/lib/client/api";
-import { MAYBE_DROPPED } from "@/lib/client/format";
+import { MAYBE_DROPPED, dateOnly, inSentence } from "@/lib/client/format";
 import type { AgentSummary, WorkGroup, WorkGroupKey, WorkItem, Worklist } from "@/lib/types";
 import { RowTitle } from "../Amounts";
-import { Card, Empty, ErrorNote, Fold, PageHeader, SectionTitle, Spinner, cx } from "../ui";
+import { Button, Card, Empty, ErrorNote, Fold, PageHeader, SectionTitle, Spinner, cx } from "../ui";
+import { DoneToday, FoldedLine } from "./Done";
 import { NewMark } from "./ticketBits";
 import { openListLabel } from "./words";
 
@@ -20,7 +21,13 @@ const HEADING: Record<WorkGroupKey, string> = {
   quiet: "Gone quiet",
   senders: "Who are these senders?",
   escalated: "Escalated",
+  unserved: "No assistant yet",
+  late: "Late",
+  finished: "Finished in the last 14 days",
 };
+
+/** What is wrong. An admin sees this first, and the rest when asked for. */
+const WRONG: WorkGroupKey[] = ["escalated", "unserved", "late", "failed"];
 
 /** Rows of a group shown before "Show more". */
 const FIRST = 5;
@@ -31,7 +38,7 @@ type Shown = { key: WorkGroupKey; rows: Row[]; total: number; more: WorkGroup["m
 
 // The last list this person saw, and the groups they had opened in full. Coming back to Today shows it at once,
 // as they left it, and whatever was handled since is seen leaving. `scroll` is how far down they were.
-let kept: { who: string; list: Worklist; open: WorkGroupKey[]; scroll?: number } | null = null;
+let kept: { who: string; list: Worklist; open: WorkGroupKey[]; scroll?: number; /** An admin asked for all the work. */ all?: boolean } | null = null;
 
 /** Remembers how far down Today was, for the way back. */
 const markPlace = () => {
@@ -68,9 +75,11 @@ function merge(before: Shown | null, list: Worklist, limit: (key: WorkGroupKey) 
 }
 
 function WorkRow({ item, who, onOpen }: { item: WorkItem; who: string | null; onOpen: (item: WorkItem) => void }) {
-  const client = item.client && item.client !== item.title ? item.client : null;
+  const card = item.client && item.client !== item.title ? item.client : null;
+  const va = item.va ? `${item.key.startsWith("finished:") ? "by" : "with"} ${item.va}` : null;
+  const client = card && va ? `${card}, ${va}` : (card ?? (va && va[0].toUpperCase() + va.slice(1)));
   // A ticket whose ETA comes after the day the User gave. The ETA is not late yet, so that day carries the colour, as in Tickets.
-  const missed = item.kind === "ticket" && item.tone === "late" && !item.reason.startsWith("Overdue");
+  const missed = item.kind === "ticket" && item.tone === "late" && !/^(Overdue|Waiting since)/.test(item.reason);
   return (
     <button type="button" onClick={() => onOpen(item)} className="btn flex w-full flex-col gap-x-4 gap-y-1 px-4 py-3 text-left !-outline-offset-2 hover:bg-[#fafafa] sm:flex-row sm:items-baseline">
       {who ? <span className="hidden w-20 shrink-0 truncate text-[13px] text-ink-2 sm:block">{who}</span> : null}
@@ -87,8 +96,9 @@ function WorkRow({ item, who, onOpen }: { item: WorkItem; who: string | null; on
         ) : null}
       </span>
       <span className="flex shrink-0 flex-wrap items-baseline gap-x-2 sm:block sm:text-right">
-        <span className={cx("block text-[13px] font-medium tabular-nums", item.tone === "late" && !missed ? "text-bad" : item.tone === "today" || missed ? "text-ink" : "text-ink-2")}>{item.reason}</span>
+        <span className={cx("block text-[13px] font-medium tabular-nums", item.kind === "user" ? "text-accent" : item.tone === "late" && !missed ? "text-bad" : item.tone === "today" || missed ? "text-ink" : "text-ink-2")}>{item.reason}</span>
         {item.new_message ? <span className="block text-xs font-medium text-warn">New message</span> : null}
+        {item.back_from ? <span className="block text-xs font-medium text-warn">Back from {item.back_from}</span> : null}
         {item.maybe_dropped ? <span className="block text-xs text-warn">{MAYBE_DROPPED}</span> : null}
         {item.when ? <span className={cx("block text-xs tabular-nums", missed ? "font-medium text-warn" : "text-ink-3")}>{item.when}</span> : null}
       </span>
@@ -121,12 +131,16 @@ function MessageRow({ item, who, onOpen }: { item: WorkItem; who: string; onOpen
 }
 
 /** The VA's list for the day, across every User they serve. */
-export function Today({ viewerId, users, onOpen, onList }: { viewerId: string; users: AgentSummary[]; onOpen: (item: WorkItem) => void; onList: (view: NonNullable<WorkGroup["more"]>["view"], userId: string) => void }) {
+export function Today({ viewerId, admin, users, onOpen, onList }: { viewerId: string; /** An admin sees what is wrong, not a list to work. */ admin: boolean; users: AgentSummary[]; onOpen: (item: Pick<WorkItem, "key" | "user_id" | "open">) => void; onList: (view: NonNullable<WorkGroup["more"]>["view"], userId: string) => void }) {
   const mine = kept?.who === viewerId ? kept : null;
   const [shown, setShown] = useState<Shown | null>(() => (mine ? merge(null, mine.list, (key) => (mine.open.includes(key) ? Infinity : FIRST)) : null));
   const [error, setError] = useState<string | null>(null);
   const [open, setOpen] = useState<WorkGroupKey[]>(() => mine?.open ?? []);
   const openNow = useRef(open);
+  const [all, setAll] = useState(!!mine?.all);
+  // Its rows open into place when they are asked for, not when the page comes back.
+  const [allCame, setAllCame] = useState(false);
+  const [dailyLate, setDailyLate] = useState(mine?.list.daily_late ?? null);
   const seq = useRef(0);
 
   const load = useCallback(async () => {
@@ -134,7 +148,9 @@ export function Today({ viewerId, users, onOpen, onList }: { viewerId: string; u
     try {
       const list = await rpc<Worklist>("vaWorklist");
       if (turn !== seq.current) return;
-      kept = { who: viewerId, list, open: openNow.current, scroll: kept?.who === viewerId ? kept.scroll : undefined };
+      const before = kept?.who === viewerId ? kept : null;
+      kept = { who: viewerId, list, open: openNow.current, scroll: before?.scroll, all: before?.all };
+      setDailyLate(list.daily_late ?? null);
       setShown((before) => merge(before, list, (key) => (openNow.current.includes(key) ? Infinity : FIRST)));
       setError(null);
     } catch (err) {
@@ -164,7 +180,7 @@ export function Today({ viewerId, users, onOpen, onList }: { viewerId: string; u
     if (kept) kept = { ...kept, scroll: undefined };
   }, [viewerId]);
 
-  function openRow(item: WorkItem) {
+  function openRow(item: Pick<WorkItem, "key" | "user_id" | "open">) {
     markPlace();
     onOpen(item);
   }
@@ -184,16 +200,55 @@ export function Today({ viewerId, users, onOpen, onList }: { viewerId: string; u
     setShown((now) => now?.map((g) => (g.key === group ? { ...g, rows: g.rows.map((r, at) => (at >= FIRST ? { ...r, fresh: true } : r)) } : g)) ?? null);
   }
 
+  function toggleFinished() {
+    openNow.current = openNow.current.includes("finished") ? openNow.current.filter((key) => key !== "finished") : [...openNow.current, "finished"];
+    setOpen(openNow.current);
+  }
+
   // A first name is enough to tell the users apart, unless two of them share it.
   const first = (name: string) => name.split(" ")[0];
   const short = (name: string) => (users.filter((u) => first(u.name) === first(name)).length > 1 ? name : first(name));
-  const label = (item: WorkItem) => (item.kind === "checkin" || users.length < 2 ? null : short(item.user_name));
+  const label = (item: WorkItem) => (item.kind === "checkin" || item.kind === "user" || users.length < 2 ? null : short(item.user_name));
 
   const left = (g: Shown[number]) => g.rows.filter((r) => !r.gone).length;
   const leaving = (shown ?? []).some((g) => g.rows.some((r) => r.gone));
-  const allDone = shown !== null && shown.every((g) => left(g) === 0);
+  const work = (shown ?? []).filter((g) => !admin || WRONG.includes(g.key));
+  const rest = admin ? (shown ?? []).filter((g) => !WRONG.includes(g.key) && g.key !== "finished") : [];
+  const finished = admin ? shown?.find((g) => g.key === "finished") : undefined;
+  const allDone = shown !== null && work.every((g) => left(g) === 0) && !(admin && dailyLate);
   // What stands above "Coming up" is what there is to do now.
-  const nothingDue = shown !== null && !allDone && shown.slice(0, shown.findIndex((g) => g.key === "dates")).every((g) => left(g) === 0);
+  const nothingDue = shown !== null && !admin && !allDone && shown.slice(0, shown.findIndex((g) => g.key === "dates")).every((g) => left(g) === 0);
+
+  const part = (g: Shown[number], entering = false) => {
+    const limit = open.includes(g.key) ? Infinity : FIRST;
+    const rows = onScreen(g.rows, limit);
+    const held = left(g) - rows.filter((r) => !r.gone).length;
+    return (
+      <Fold key={g.key} open={left(g) > 0} enter={g.fresh || entering}>
+        <section aria-label={HEADING[g.key]} className="pt-5">
+          <SectionTitle count={g.total}>{HEADING[g.key]}</SectionTitle>
+          <Card data-tour={g === work.find((x) => left(x) > 0) ? "today" : undefined} className="mt-2 divide-y divide-line overflow-hidden">
+            {rows.map((r) => (
+              <Fold key={r.item.key} open={!r.gone} enter={r.fresh} onGone={() => drop(g.key, r.item.key)}>
+                {g.key === "messages" ? <MessageRow item={r.item} who={short(r.item.user_name)} onOpen={openRow} /> : <WorkRow item={g.key === "failed" && r.item.when ? { ...r.item, reason: r.item.when, when: null } : r.item} who={label(r.item)} onOpen={openRow} />}
+              </Fold>
+            ))}
+            {held > 0 ? (
+              <button type="button" className="btn w-full px-4 py-2.5 text-left text-[13px] font-medium text-accent !-outline-offset-2 hover:bg-[#fafafa]" onClick={() => showAll(g.key)}>
+                Show {held} more
+              </button>
+            ) : (
+              g.more?.users.map((u) => (
+                <button key={u.user_id} type="button" className="btn w-full px-4 py-2.5 text-left text-[13px] font-medium tabular-nums text-accent !-outline-offset-2 hover:bg-[#fafafa]" onClick={() => g.more && openList(g.more.view, u.user_id)}>
+                  {openListLabel(g.more?.view ?? "tasks", short(u.user_name))}
+                </button>
+              ))
+            )}
+          </Card>
+        </section>
+      </Fold>
+    );
+  };
 
   return (
     <div className="mx-auto max-w-6xl">
@@ -204,43 +259,42 @@ export function Today({ viewerId, users, onOpen, onList }: { viewerId: string; u
         <Fold open={nothingDue} enter={leaving}>
           <p className="pt-4 text-sm text-ink-2">Nothing is due right now.</p>
         </Fold>
-        {(shown ?? []).map((g) => {
-          const limit = open.includes(g.key) ? Infinity : FIRST;
-          const rows = onScreen(g.rows, limit);
-          const held = left(g) - rows.filter((r) => !r.gone).length;
-          return (
-            <Fold key={g.key} open={left(g) > 0} enter={g.fresh}>
-              <section aria-label={HEADING[g.key]} className="pt-5">
-                <SectionTitle count={g.total}>{HEADING[g.key]}</SectionTitle>
-                <Card data-tour={g === shown?.find((x) => left(x) > 0) ? "today" : undefined} className="mt-2 divide-y divide-line overflow-hidden">
-                  {rows.map((r) => (
-                    <Fold key={r.item.key} open={!r.gone} enter={r.fresh} onGone={() => drop(g.key, r.item.key)}>
-                      {g.key === "messages" ? <MessageRow item={r.item} who={short(r.item.user_name)} onOpen={openRow} /> : <WorkRow item={g.key === "failed" && r.item.when ? { ...r.item, reason: r.item.when, when: null } : r.item} who={label(r.item)} onOpen={openRow} />}
-                    </Fold>
-                  ))}
-                  {held > 0 ? (
-                    <button type="button" className="btn w-full px-4 py-2.5 text-left text-[13px] font-medium text-accent !-outline-offset-2 hover:bg-[#fafafa]" onClick={() => showAll(g.key)}>
-                      Show {held} more
-                    </button>
-                  ) : (
-                    g.more?.users.map((u) => (
-                      <button key={u.user_id} type="button" className="btn w-full px-4 py-2.5 text-left text-[13px] font-medium tabular-nums text-accent !-outline-offset-2 hover:bg-[#fafafa]" onClick={() => g.more && openList(g.more.view, u.user_id)}>
-                        {openListLabel(g.more?.view ?? "tasks", short(u.user_name))}
-                      </button>
-                    ))
-                  )}
-                </Card>
-              </section>
-            </Fold>
-          );
-        })}
+        {admin && dailyLate ? (
+          <p role="status" className="mt-4 rounded-lg bg-warn-soft px-3 py-2.5 text-[13px] text-warn">
+            {dailyLate.since ? `The daily check has not run since ${inSentence(dateOnly(dailyLate.since, Intl.DateTimeFormat().resolvedOptions().timeZone))}.` : "The daily check has not run yet."}
+          </p>
+        ) : null}
+        {work.map((g) => part(g))}
         <Fold open={allDone} enter={leaving}>
           <div className="pt-4">
             <Card>
-              <Empty icon={<Check className="h-5 w-5" />} title="Nothing needs you right now" />
+              <Empty icon={<Check className="h-5 w-5" />} title={admin ? "Nothing is late." : "Nothing needs you right now"} />
             </Card>
           </div>
         </Fold>
+        {all ? rest.map((g) => part(g, allCame)) : null}
+        {!all && rest.some((g) => left(g) > 0) ? (
+          <Button
+            variant="link"
+            size="sm"
+            className="mt-5"
+            onClick={() => {
+              setAllCame(true);
+              setAll(true);
+              if (kept) kept = { ...kept, all: true };
+            }}
+          >
+            Show all work
+          </Button>
+        ) : null}
+        {finished && left(finished) > 0 ? (
+          <FoldedLine title={HEADING.finished} count={finished.total} open={open.includes("finished")} onToggle={toggleFinished}>
+            <Card className="divide-y divide-line overflow-hidden">
+              {finished.rows.map((r) => (r.gone ? null : <WorkRow key={r.item.key} item={r.item} who={label(r.item)} onOpen={openRow} />))}
+            </Card>
+          </FoldedLine>
+        ) : null}
+        {shown && !admin ? <DoneToday viewerId={viewerId} label={(name) => (users.length < 2 ? null : short(name))} onOpen={openRow} /> : null}
       </div>
     </div>
   );

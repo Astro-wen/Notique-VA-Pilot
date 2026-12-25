@@ -5,6 +5,7 @@ import { stillThere } from "@/lib/client/amounts";
 import { wrongWeekdays } from "@/lib/client/weekdays";
 import { rpc } from "@/lib/client/api";
 import { dateTime, inSentence } from "@/lib/client/format";
+import { NOT_YOURS } from "@/lib/words";
 import type { DraftSaved, FileRow, TaskDraft } from "@/lib/types";
 import { Button, Fold, Input, Textarea, composing, cx } from "../ui";
 import { commitHeld } from "./live";
@@ -118,6 +119,8 @@ export function DraftPanel({ taskId, title, deliverables, next, draft, open, use
   // Writing again is asked for in two steps: open the row, then confirm on a button that says what it replaces.
   const [rewrite, setRewrite] = useState(false);
   const [saveState, setSaveState] = useState<"idle" | "saving" | "saved" | "failed" | "local">("idle");
+  /** The save was refused because the VA no longer serves this User. */
+  const [notYours, setNotYours] = useState(false);
   const [problem, setProblem] = useState<{ at: "save" | "redraft"; message: string } | null>(null);
   // The text that Write again replaced, so it can be brought back.
   const [replaced, setReplaced] = useState<string | null>(null);
@@ -207,8 +210,10 @@ export function DraftPanel({ taskId, title, deliverables, next, draft, open, use
         const now = answer.saved_file;
         if (now && !now.newer_draft && job.body.trim()) setFile((f) => (f?.id === now.id && f.text === null ? { ...f, text: job.body } : f));
         if (readKept(job.taskId)?.body === job.body) keep(job.taskId, null);
+        setNotYours(false);
         if (!pending.current) setSaveState("saved");
-      } catch {
+      } catch (err) {
+        setNotYours((err as Error).message === NOT_YOURS);
         // Nothing is dropped: the text stays in the box and in this browser, and the save is tried again.
         if (!pending.current) pending.current = job;
         setSaveState("failed");
@@ -516,6 +521,7 @@ export function DraftPanel({ taskId, title, deliverables, next, draft, open, use
             {!writing && saveState === "saving" ? <span>Saving</span> : null}
             {!writing && saveState === "saved" ? <span>Saved</span> : null}
             {!writing && (saveState === "failed" || saveState === "local") ? (
+              notYours ? <span className="text-bad">You no longer work with {userFirst}, so this was not saved.</span> :
               <span className="text-bad">
                 Not saved.{" "}
                 <button className="font-medium underline" onClick={() => void flush.current()}>

@@ -445,6 +445,8 @@ export interface QueueEvent extends EventRow {
   early?: EarlyWork | null;
   /** The one day it has to be verified by. */
   verify_by?: VerifyBy | null;
+  /** The first name of the admin who answered what the VA could not settle, until it is submitted. */
+  back_from?: string | null;
 }
 
 /**
@@ -492,6 +494,10 @@ export interface EventDetail {
   ticketed?: string[];
   /** The notes that make a promise anew whose work the User already has: what was delivered, and when. No ticket opened from them by itself. */
   handed_over?: { id: string; title: string; at: string }[];
+  /** While it is escalated: who passed it on. */
+  escalated_by?: { id: string; name: string } | null;
+  /** What an admin answered when it came back, until it is submitted. Staff only. */
+  lead_answer?: { by: string; text: string } | null;
 }
 
 export type WatchStatus = "active" | "met" | "paused" | "closed";
@@ -651,10 +657,13 @@ export type DraftSaved = { ok: true; version: string; saved_file?: TaskDraft["sa
 /* ---------- The VA's daily worklist ---------- */
 
 /** What a row is about. Other sources can add kinds later. */
-export type WorkKind = "ticket" | "conversation" | "checkin" | "note" | "client" | "sender";
+export type WorkKind = "ticket" | "conversation" | "checkin" | "note" | "client" | "sender" | "user";
 
-/** The parts of the list, in the order they are shown. messages are tickets a User wrote on. conversations are the ones that can be verified now, failed the ones that could not be prepared. */
-export type WorkGroupKey = "messages" | "tickets" | "eta" | "conversations" | "failed" | "checkins" | "dates" | "quiet" | "senders" | "escalated";
+/**
+ * The parts of the list, in the order they are shown. messages are tickets a User wrote on. conversations are the ones that can be verified now, failed the ones that could not be prepared.
+ * For an admin only: unserved are the Users without an assistant, late what has passed its day, finished what was delivered lately.
+ */
+export type WorkGroupKey = "messages" | "tickets" | "eta" | "conversations" | "failed" | "checkins" | "dates" | "quiet" | "senders" | "escalated" | "unserved" | "late" | "finished";
 
 /** How pressing a row is: overdue, due today, waiting on the user, or none of these. */
 export type WorkTone = "late" | "today" | "waiting" | "plain";
@@ -666,8 +675,10 @@ export type WorkTarget =
   | { to: "queue" }
   | { to: "checkin" }
   /** tab: the page of the client it is on, Deal status when it is left out. */
-  | { to: "client"; project_id: string; tab?: "documents"; /** The note of her answer, brought into view. */ note?: string }
-  | { to: "sources" };
+  | { to: "client"; project_id: string; tab?: "documents" | "tickets"; /** The note of her answer, brought into view. */ note?: string }
+  | { to: "sources" }
+  /** The row of a User in Admin. */
+  | { to: "admin"; user_id: string };
 
 /** One row of the worklist. */
 export interface WorkItem {
@@ -697,6 +708,10 @@ export interface WorkItem {
   mark?: TicketMark | null;
   /** Tickets only: the title of a later conversation after which this may no longer be needed. */
   maybe_dropped?: string | null;
+  /** Conversations only: the first name of the admin who answered and gave it back. */
+  back_from?: string | null;
+  /** For an admin: the first name of the VA it is with, or who delivered it. */
+  va?: string | null;
 }
 
 export interface WorkGroup {
@@ -712,6 +727,23 @@ export interface WorkGroup {
 export interface Worklist {
   /** Every group, in order. A group with nothing in it has no rows. */
   groups: WorkGroup[];
+  /** For an admin: the daily check has not run for 26 hours. since: when it ran last, null when it never did. */
+  daily_late?: { since: string | null };
+}
+
+/** One thing that was finished: a ticket that was delivered or a conversation that was verified. */
+export interface DoneItem {
+  key: string;
+  title: string;
+  title_parts?: AmountPart[];
+  user_id: string;
+  user_name: string;
+  client: string;
+  /** When it was done. */
+  at: string;
+  /** The first name of who did it, when it was somebody else than the one who asks. */
+  by: string | null;
+  open: WorkTarget;
 }
 
 export type ReachChannel = "off" | "email" | "sms" | "both";

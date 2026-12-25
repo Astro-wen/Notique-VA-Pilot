@@ -5,6 +5,7 @@ import { rpc } from "@/lib/client/api";
 import { SOURCE_LABEL, ago, agoWords, dateTime, remaining } from "@/lib/client/format";
 import type { EventRow, QueueEvent, QueueResult, VerifyBy } from "@/lib/types";
 import { AddEventDialog } from "../AddEventDialog";
+import { useSession } from "../Session";
 import { Badge, Button, Card, Empty, ErrorNote, Fold, IconButton, PageHeader, SectionTitle, Spinner, cx, useLoad, useToast } from "../ui";
 import { WrongClientDialog } from "../WrongClient";
 import type { VaNav } from "./Console";
@@ -135,6 +136,7 @@ function NotReady({ group, rows, nav, reload, deletes, className }: { group: Gro
   const [retried, setRetried] = useState<Record<string, boolean>>({});
   const [misfiled, setMisfiled] = useState<QueueEvent | null>(null);
   const toast = useToast();
+  const admin = useSession().me?.profile.role === "admin";
   if (list.length === 0) return null;
 
   async function act(fn: "retryEvent" | "reopenEvent", id: string) {
@@ -186,8 +188,9 @@ function NotReady({ group, rows, nav, reload, deletes, className }: { group: Gro
                   </Badge>
                 ) : (
                   <div className="flex items-center gap-1.5">
-                    <Button size="sm" busy={!!busy[e.id]} onClick={() => act(group === "failed" ? "retryEvent" : "reopenEvent", e.id)}>
-                      {group === "failed" ? "Try again" : "Reopen"}
+                    {/* The answer is written on the conversation, where the reason and the notes are. */}
+                    <Button size="sm" busy={!!busy[e.id]} onClick={() => (group === "escalated" && admin ? nav.go("event", { id: e.id }) : act(group === "failed" ? "retryEvent" : "reopenEvent", e.id))}>
+                      {group === "failed" ? "Try again" : admin ? "Answer" : "Reopen"}
                     </Button>
                     <IconButton label={`Move ${e.title} to another client`} disabled={!!busy[e.id]} onClick={() => setMisfiled(e)}>
                       <ArrowRightLeft className="h-4 w-4" />
@@ -257,6 +260,7 @@ function ToVerify({ rows, nav, tz }: { rows: QueueEvent[]; nav: VaNav; tz: strin
               </button>
               , {SOURCE_LABEL[e.source]}
             </div>
+            {e.back_from ? <div className="text-xs font-medium text-warn">Back from {e.back_from}</div> : null}
           </div>
           <div className="hidden text-ink-2 tabular-nums xl:block">{ago(e.created_at, { short: true, timeZone: tz })}</div>
           <div className="col-start-1 row-start-2 md:col-start-auto md:row-start-auto">

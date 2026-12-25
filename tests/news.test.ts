@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
-import { lastOpened, markOf, placeOf } from "@/lib/server/news";
+import { lastOpened, markOf, onePerRequest, placeOf } from "@/lib/server/news";
 import { FINISHED_SHOWN, cutFinished, joinTickets } from "@/lib/tickets";
 import type { TaskStatus } from "@/lib/types";
 
@@ -43,4 +43,10 @@ test("a ticket finished between two reads is listed once, as finished, and the o
   const { tasks, older } = cutFinished([...many, ticket("old", "delivered", 5000, 0.01)]);
   assert.equal(older, true);
   assert.ok(tasks.some((t) => t.id === "old") && !tasks.some((t) => t.id === `d${FINISHED_SHOWN - 1}`));
+});
+
+test("the files added to one request are one row, and work she will not use is seen on its ticket", () => {
+  const file = (id: string, task_id?: string) => ({ kind: "file" as const, id, agent_id: "u", project_id: "p", at: at(1), text: `${id}.jpg`, about: null, ...(task_id ? { task_id } : {}) });
+  assert.deepEqual(onePerRequest([file("c", "t"), file("x"), file("b", "t"), file("y"), file("a", "t"), file("z", "v")]).map((n) => [n.id, n.count]), [["c", 3], ["x", undefined], ["y", undefined], ["z", undefined]]);
+  assert.equal(placeOf({ kind: "not_used", id: "x", project_id: "p" }), "task:x");
 });

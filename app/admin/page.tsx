@@ -1,5 +1,5 @@
 "use client";
-import { useId, useState } from "react";
+import { useEffect, useId, useState } from "react";
 import Link from "next/link";
 import { Check, Copy, Plus } from "lucide-react";
 import { rpc, type ApiError } from "@/lib/client/api";
@@ -663,6 +663,14 @@ function AdminPage() {
   const [arrived, setArrived] = useState<string | null>(null);
   const [saved, setSaved] = useState<{ id: string; n: number } | null>(null);
   const [leaving, setLeaving] = useState<string[]>([]);
+  // A User without an assistant, opened from Today: that row is shown where it stands.
+  const loaded = !!data && !reach.loading;
+  useEffect(() => {
+    const id = new URLSearchParams(window.location.search).get("user");
+    if (!loaded || !id) return;
+    document.getElementById(`person-${id}`)?.scrollIntoView({ block: "center", behavior: "instant" });
+    setSaved((s) => ({ id, n: (s?.n ?? 0) + 1 }));
+  }, [loaded]);
   const [matchError, setMatchError] = useState<string | null>(null);
 
   const users = data ?? [];
@@ -727,7 +735,7 @@ function AdminPage() {
 
   const row = (u: AdminUser, cols: string, cells: React.ReactNode) => (
     <Fold as="li" key={u.id} open={!leaving.includes(u.id)} enter={arrived === u.id} onGone={() => setData((list) => (list ?? []).filter((x) => x.id !== u.id))}>
-      <div key={saved?.id === u.id ? saved.n : 0} className={cx(ROW, cols, saved?.id === u.id && "flash")}>
+      <div id={`person-${u.id}`} key={saved?.id === u.id ? saved.n : 0} className={cx(ROW, cols, saved?.id === u.id && "flash")}>
         {who(u)}
         {cells}
         <LastHere user={u} />

@@ -1,12 +1,15 @@
 "use client";
 import { createContext, useCallback, useContext, useEffect, useRef, useState } from "react";
 import { useRouter } from "next/navigation";
-import { rpc, supabase, ApiError, OFFLINE, SESSION_REFUSED } from "@/lib/client/api";
+import { rpc, supabase, ApiError, OFFLINE, SESSION_REFUSED, USER_REFUSED } from "@/lib/client/api";
 import type { MeResult, Role } from "@/lib/types";
 import { leavePhone } from "@/lib/client/push";
 import { commitHeld } from "./va/live";
 import { AskContact, useContact } from "./AskContact";
 import { Button, Logo, Spinner } from "./ui";
+
+/** The session is read again this often while the page is looked at. */
+const AGAIN_MS = 60000;
 
 interface SessionState {
   status: "loading" | "anon" | "ready" | "error";
@@ -41,6 +44,9 @@ export function SessionProvider({ children }: { children: React.ReactNode }) {
   const leaving = useRef(false);
   // True while the session is being looked at, so one look does not start another.
   const checking = useRef(false);
+  const lastRead = useRef(0);
+  // Counts the sign-outs, so a read that was under way does not bring the person back.
+  const outs = useRef(0);
 
   const check = useCallback(async () => {
     const stored = await supabase().auth.getSession();
@@ -61,10 +67,13 @@ export function SessionProvider({ children }: { children: React.ReactNode }) {
       return;
     }
     try {
+      const out = outs.current;
       const result = await rpc<MeResult>("me");
+      if (out !== outs.current) return;
       hasMe.current = true;
       leaving.current = false;
-      setMe(result);
+      // Nothing new is no reason to draw the screen again.
+      setMe((now) => (JSON.stringify(now) === JSON.stringify(result) ? now : result));
       setError(null);
       setProblem(null);
       setSignedOut(null);
@@ -106,6 +115,7 @@ export function SessionProvider({ children }: { children: React.ReactNode }) {
 
   const refresh = useCallback(async () => {
     checking.current = true;
+    lastRead.current = Date.now();
     try {
       await check();
     } finally {
@@ -120,13 +130,33 @@ export function SessionProvider({ children }: { children: React.ReactNode }) {
       if (hasMe.current && !checking.current) refresh();
     };
     window.addEventListener(SESSION_REFUSED, refused);
-    return () => window.removeEventListener(SESSION_REFUSED, refused);
+    window.addEventListener(USER_REFUSED, refused);
+    return () => {
+      window.removeEventListener(SESSION_REFUSED, refused);
+      window.removeEventListener(USER_REFUSED, refused);
+    };
   }, [refresh]);
+
+  // Who serves whom changes in Admin while a page is open. It is read again here, for every screen.
+  useEffect(() => {
+    if (status !== "ready") return;
+    const again = () => {
+      if (document.visibilityState === "visible" && !checking.current && !leaving.current && Date.now() - lastRead.current >= AGAIN_MS) refresh();
+    };
+    // Looked at more often than it is read, so a page that was hidden for a moment does not wait a whole turn longer.
+    const id = window.setInterval(again, AGAIN_MS / 6);
+    document.addEventListener("visibilitychange", again);
+    return () => {
+      window.clearInterval(id);
+      document.removeEventListener("visibilitychange", again);
+    };
+  }, [status, refresh]);
 
   useEffect(() => {
     refresh();
     const sub = supabase().auth.onAuthStateChange((event) => {
       if (event === "SIGNED_OUT") {
+        outs.current += 1;
         if (!leaving.current && hasMe.current) setSignedOut("ended");
         hasMe.current = false;
         setMe(null);
@@ -138,6 +168,7 @@ export function SessionProvider({ children }: { children: React.ReactNode }) {
 
   const signOut = useCallback(async () => {
     leaving.current = true;
+    outs.current += 1;
     setSignedOut("left");
     // A removal that still offers Undo goes out first, while there is a session to send it with. A slow one does not hold the person here.
     // This phone comes off her list for notices the same way.

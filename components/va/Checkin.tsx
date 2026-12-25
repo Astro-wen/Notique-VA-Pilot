@@ -2,14 +2,14 @@
 import { useEffect, useRef, useState } from "react";
 import { Check, MessagesSquare, Send } from "lucide-react";
 import { rpc } from "@/lib/client/api";
-import { CHANNEL_LABEL, dateTime, noticeWords, phoneText } from "@/lib/client/format";
+import { CHANNEL_LABEL, dateOnly, dateTime, inSentence, noticeWords, phoneText } from "@/lib/client/format";
 import type { CheckinItem, CheckinResult } from "@/lib/types";
 import { AnswerRow, useAnswered } from "../InPlace";
 import { useSession } from "../Session";
 import { useGrow } from "../TaskThread";
 import { Badge, Button, Card, Empty, ErrorNote, Fold, PageHeader, SectionTitle, Select, Spinner, Textarea, cx, useLoad, useToast } from "../ui";
 import { AnsweredNote } from "./AnsweredNote";
-import { MOST_ASKED, compose, withLine, withoutLine } from "./checkinWords";
+import { MOST_ASKED, compose, firstToAsk, withLine, withoutLine } from "./checkinWords";
 import type { VaNav } from "./Console";
 import { CopyButton, Swap, heading, rowHSmall, useFlash } from "./ticketBits";
 
@@ -97,8 +97,8 @@ export function Checkin({ nav }: { nav: VaNav }) {
   const items = GROUPS.flatMap((kinds) => (data?.items ?? []).filter((it) => kinds.includes(it.kind)));
   const answered = useAnswered(items);
   const live = answered.open.filter((it) => !leaving.includes(keyOf(it)));
-  // What a logged check-in has asked today is not proposed again. It can still be chosen.
-  const picked = asks ? asks.flatMap((key) => live.find((it) => keyOf(it) === key) ?? []) : live.filter((it) => !it.asked_today).slice(0, 1);
+  // What was asked today is not proposed again. It can still be chosen.
+  const picked = asks ? asks.flatMap((key) => live.find((it) => keyOf(it) === key) ?? []) : firstToAsk(live);
   const pickedKeys = picked.map(keyOf);
   // Until the VA edits it, the message follows what it asks about.
   const message = touched ? typed : compose(picked, first, mine);
@@ -331,7 +331,8 @@ export function Checkin({ nav }: { nav: VaNav }) {
                                         </button>
                                       )}
                                       <span>{item.days >= 2 ? `${item.days} days` : item.days === 1 ? "Since yesterday" : "Today"}</span>
-                                      {item.asked_today ? <span>Asked today</span> : null}
+                                      {/* A notice says itself when it went out. */}
+                                      {item.asked_at && item.asked_at !== item.notice?.at ? <span>Asked {inSentence(dateOnly(item.asked_at, tz))}</span> : null}
                                       {item.notice ? <span>{noticeWords(item.notice, first, tz)}</span> : null}
                                       {inMessage ? (
                                         <>
@@ -344,7 +345,7 @@ export function Checkin({ nav }: { nav: VaNav }) {
                                         </>
                                       ) : picked.length < MOST_ASKED ? (
                                         <button className="btn text-accent hover:underline" onClick={() => choose(item, true)}>
-                                          {item.asked_today ? "Ask again" : "Ask about this"}
+                                          {item.asked_at ? "Ask again" : "Ask about this"}
                                         </button>
                                       ) : null}
                                     </p>
