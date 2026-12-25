@@ -2,6 +2,7 @@
 import { useEffect, useLayoutEffect, useRef, useState } from "react";
 import { Check, Copy, Download, ExternalLink, FileText, Link2, Share, Trash2, Upload } from "lucide-react";
 import { openFile, rpc, uploadFile } from "@/lib/client/api";
+import { shareOf } from "@/lib/client/finished";
 import { dateTime, fileSize, inSentence } from "@/lib/client/format";
 import { firstName, tooBigFor } from "@/lib/client/who";
 import type { FileRow } from "@/lib/types";
@@ -336,7 +337,7 @@ export function TextPreview({ file, sendTo, onUsed, instead = null }: { file: Fi
   async function share() {
     if (text === null) return;
     try {
-      await navigator.share({ text });
+      await navigator.share(shareOf(text));
       onUsed?.();
     } catch (err) {
       // Closing the sheet is an answer too.

@@ -20,10 +20,12 @@ export interface Doubt {
 const SEND_MS = 7000;
 
 function Question({ doubt }: { doubt: Doubt }) {
+  const { ask, title } = stillNeed(doubt.title);
   return (
     <>
       {doubt.client ? <span className="block [overflow-wrap:anywhere] text-[15px] font-semibold">{doubt.client}</span> : null}
-      <span className="mt-0.5 block text-sm">{stillNeed(doubt.title)}</span>
+      <span className="mt-0.5 block text-sm [overflow-wrap:anywhere]">{ask}</span>
+      {title ? <span className="mt-0.5 block text-sm font-medium [overflow-wrap:anywhere]">{title}</span> : null}
       {doubt.after ? <span className="mt-0.5 block text-[13px] text-ink-3 pointer-coarse:text-sm">After &quot;{doubt.after}&quot;</span> : null}
     </>
   );

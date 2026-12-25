@@ -51,7 +51,7 @@ export function dateTime(iso: string | null | undefined, tz?: string | null, wit
   else if (key === tomorrow) day = "Tomorrow";
   else if (key === yesterday) day = "Yesterday";
   else day = `${dayText(key, today)},`;
-  return `${day} ${time}${withZone ? ` ${tzAbbr(zone)}` : ""}`;
+  return `${day} ${time}${withZone ? ` ${tzAbbr(zone, d)}` : ""}`;
 }
 
 export function dateOnly(iso: string | null | undefined, tz?: string | null): string {
@@ -405,12 +405,19 @@ export function newestCorrections<T extends { sender_role: string; body: string 
 
 /** Requests that begin with getting something: "Pull comps" asks for comps. */
 const GET = /^(?:get|find|pull|order|request|collect|look up|find out|gather)\s+(?!(?:out|up|whether|if|how|what|which|who|when|where|why|that)\b)(?=\S)/i;
+/** How a thing begins that is surely a thing: "two stagers", "the HOA dues". */
+const THING = "(?:an?|the|some|any|all|more|another|\\d+|one|two|three|four|five|six|seven|eight|nine|ten)\\b";
+/** "Find me two stagers". "Get us approved" stays as it is. */
+const FOR_ME = new RegExp(`^(?:me|us)\\s+(?=${THING})`, "i");
+/** What does not go after "need": a direction, somebody it is for ("her a lender", "Kim the list"), and what may be a second thing to do. */
+const NOT_A_THING = new RegExp(`^(?:back|in|on|off|over|to|through|together|ready|rid|him|her|them|it)\\b|\\b(?:I|me|my|us|we|our|you|your|and|then)\\b|[;,.]\\s`, "i");
+const TO_SOMEBODY = new RegExp(`^\\p{Lu}[\\p{L}']*\\s+${THING}`, "u");
 
-/** The question about a request that may be off: "Still need the HOA fee for Clairmont Rd?" */
-export function stillNeed(title: string): string {
-  const name = title.trim().replace(/[.?!]+$/, "");
-  // Two things to do in one name do not go after "need".
-  return GET.test(name) && !/\band\b|;|\. /i.test(name) ? `Still need ${name.replace(GET, "")}?` : `Still need this? ${name}`;
+/** The question about a request that may be off: "Still need the HOA fee for Clairmont Rd?" Where the name does not surely fit in it, the name stands under a plain one. */
+export function stillNeed(title: string): { ask: string; title?: string } {
+  const name = title.trim().replace(/[.!]+$/, "");
+  const thing = name.replace(GET, "").replace(FOR_ME, "");
+  return GET.test(name) && !name.endsWith("?") && !NOT_A_THING.test(thing) && !TO_SOMEBODY.test(thing) ? { ask: `Still need ${thing}?` } : { ask: "Still need this?", title: title.trim() };
 }
 
 /** True once the given time has passed. Re-evaluated whenever the screen re-renders after a refresh. */
