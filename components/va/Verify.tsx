@@ -4,6 +4,7 @@ import { useSearchParams } from "next/navigation";
 import { ArrowLeft, Check, CircleHelp, Flag, Loader2, MessageSquare, Pencil, Plus, Quote, RotateCcw, Search, Timer, Trash2, X } from "lucide-react";
 import { rpc } from "@/lib/client/api";
 import { checksFor, isRecorded } from "@/lib/checks";
+import { guessedIn, markedIn, quoted } from "@/lib/client/guessed";
 import { attends } from "@/lib/server/daykind";
 import { UNREADABLE } from "@/lib/server/log";
 import { SOURCE_LABEL, clock, dateTime, dayName, followUpText, inSentence, noteDay, remaining, toLocalInput } from "@/lib/client/format";
@@ -68,8 +69,17 @@ const isRequest = (f: Fact) => f.section === "next_steps" && f.tag === "Request"
 /** The User promised or asked for something and the note names no day for it, so its ticket would have none either. */
 const lacksDay = (f: Fact) => f.section === "next_steps" && (f.tag === "User" || isRequest(f)) && !f.follow_up_date && !f.follow_up_condition && ["pending", "approved", "edited"].includes(f.verdict);
 
-/** The notes one press of the bulk button approves: undecided, prepared from the transcript, and clear. A promise with no day, or with a choice of days, is no part of it, or nobody would set the day. Nor is a note its quotes do not carry. */
-const isConfident = (f: Fact, context: NoteContext, said: string) => f.verdict === "pending" && f.origin === "ai" && f.confidence !== null && f.confidence >= 0.8 && !lacksDay(f) && otherDays(f, said).length === 0 && isCarried(f, context);
+/** He or she in a note as it was prepared, though the conversation says neither. Words the User or a VA wrote are their own. */
+const guessedOn = (f: Fact, context: NoteContext): { note: string[]; ticket: string[] } => ({
+  note: f.origin === "ai" ? guessedIn(f.statement, context.lines).filter((w) => guessedIn(f.ai_statement ?? f.statement, context.lines).includes(w)) : [],
+  ticket: f.origin === "ai" && f.suggested_task && TASK_SECTIONS.includes(f.section) ? guessedIn(`${f.suggested_task.title}\n${f.suggested_task.description}`, context.lines) : [],
+});
+
+/** A text with these words marked. */
+const Marked = ({ text, words }: { text: string; words: string[] }) => markedIn(text, words).map((p, i) => (p.guess ? <mark key={i} className="rounded-sm bg-warn-soft text-warn">{p.text}</mark> : p.text));
+
+/** The notes one press of the bulk button approves: undecided, prepared from the transcript, and clear. A promise with no day, or with a choice of days, is no part of it, or nobody would set the day. Nor is a note its quotes do not carry, or one that guesses he or she. */
+const isConfident = (f: Fact, context: NoteContext, said: string) => f.verdict === "pending" && f.origin === "ai" && f.confidence !== null && f.confidence >= 0.8 && !lacksDay(f) && otherDays(f, said).length === 0 && isCarried(f, context) && !Object.values(guessedOn(f, context)).flat().length;
 
 /** The User promised or asked for something by a day, and no ticket comes from it. What a client promised is not the VA's work. */
 const lacksTicket = (f: Fact, userFirst: string) => f.section === "next_steps" && !f.suggested_task && (isRequest(f) || (!attends(f.statement) && !!f.follow_up_date && (f.tag === "User" || (!!f.subject && firstName(f.subject) === userFirst)))) && ["pending", "approved", "edited"].includes(f.verdict);
@@ -1143,6 +1153,7 @@ export function Verify({ nav, eventId }: { nav: VaNav; eventId: string }) {
 
   // The User reads the summary on another day, when "tomorrow" is wrong.
   const passing = relativeDay(summary);
+  const guessed = readOnly ? [] : guessedIn(summary, detail.lines);
 
   /** What a decided note says: what was decided, and by whom when it was not this VA. */
   const outcome = (f: Fact): string => {
@@ -1527,7 +1538,8 @@ export function Verify({ nav, eventId }: { nav: VaNav; eventId: string }) {
                 </div>
               ) : (
                 <>
-                  <p className={cx("pb-1 text-[13px]", summary ? "text-ink-2" : "text-ink-3")}>{summary || "No summary yet."}</p>
+                  <p className={cx("pb-1 text-[13px]", summary ? "text-ink-2" : "text-ink-3")}>{summary ? <Marked text={summary} words={guessed} /> : "No summary yet."}</p>
+                  {guessed.length ? <p className="pb-1 text-[13px] text-warn">{`The conversation does not say ${quoted(guessed, "or")}.`}</p> : null}
                   {olderThanCorrection ? <p className="pb-1 text-[13px] text-ink-3">Written before {first}&apos;s correction.</p> : null}
                 </>
               )}
@@ -1572,6 +1584,7 @@ export function Verify({ nav, eventId }: { nav: VaNav; eventId: string }) {
                           </button>
                         ));
                       const unsure = isUnsure(f) && !isReworded(f) && !done;
+                      const guesses = readOnly || f.verdict === "declined" ? { note: [], ticket: [] } : guessedOn(f, context);
                       // A source of one line stands beside the notes as it is.
                       const quotes = f.evidence.length && detail.lines.length > 1 ? (
                         <div className="space-y-1.5">
@@ -1728,7 +1741,10 @@ export function Verify({ nav, eventId }: { nav: VaNav; eventId: string }) {
                             </div>
                           ) : (
                             <>
-                              <p className={cx("text-[15px] font-medium leading-snug", f.verdict === "declined" && "line-through")}>{f.statement}</p>
+                              <p className={cx("text-[15px] font-medium leading-snug", f.verdict === "declined" && "line-through")}>
+                                <Marked text={f.statement} words={guesses.note} />
+                              </p>
+                              {guesses.note.length ? <p className="mt-1 text-[13px] text-warn">{`The conversation does not say ${quoted(guesses.note, "or")}.`}</p> : null}
                               {saidNotTrue(f) && f.verdict !== "declined" ? <p className="mt-1 text-[13px] text-ink-3">{first} said this is not true.</p> : null}
                               {byUser(f) && !done && !isReworded(f) ? <p className="mt-1 text-[13px] text-ink-3">Corrected by {first}.</p> : null}
                               {isReworded(f) && f.verdict !== "declined" ? <p className="mt-1 text-[13px] text-ink-3">{byUser(f) && !done ? `Corrected by ${first}. ` : ""}Before: {f.ai_statement}</p> : null}
@@ -1860,7 +1876,8 @@ export function Verify({ nav, eventId }: { nav: VaNav; eventId: string }) {
                               ) : null}
                               {canTask && f.suggested_task && f.verdict !== "declined" ? (
                                 <p className="mt-2 text-[13px] text-ink-2">
-                                  <span className="font-medium text-ink">Ticket:</span> {f.suggested_task.title}
+                                  <span className="font-medium text-ink">Ticket:</span> <Marked text={f.suggested_task.title} words={guesses.ticket} />
+                                  {guesses.ticket.length ? <span className="mt-1 block text-warn">{`The ticket says ${quoted(guesses.ticket, "and")}. The conversation does not.`}</span> : null}
                                 </p>
                               ) : !readOnly && lacksTicket(f, first) ? (
                                 <p className="mt-2 text-[13px] text-ink-3 [overflow-wrap:anywhere]">
