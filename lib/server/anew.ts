@@ -24,6 +24,9 @@ const NO_THING = /^(?:will|also|then|only|just|and|or|to|of|for|with|in|near|tha
 /** A further piece of work beside the one that is open: "also", "another list", "three more homes", "the second house". */
 const FURTHER = /\b(?:also|another|others?|second|third|additional|extra|separate|too|as\s+well|again|else|more(?!\s+than))\b/gi;
 
+/** Who the work is for, or where: "for his tenant", "in downtown", "at the lake". The word behind it, and the one after. A price is neither: "for no more than $450,000". */
+const FOR_OR_WHERE = /\b(?:for|in|at|near|around)\s+(?!(?:no|not|less|more|under|over|about|up|least|most|only)\b)(?:(?:his|her|their|my|our|a|an|the|some)\s+)?([\p{L}'\u2019-]+)(?:\s+([\p{L}'\u2019-]+))?/giu;
+
 /** Somebody the work was not for so far: "homes for his mother". */
 const SOMEBODY = /^(?:mother|father|mom|dad|parents?|sister|brother|son|daughter|kids?|children|cousin|aunt|uncle|friends?|neighbou?rs?|colleague|boss|partner|wife|husband|family|in-laws?)(?:['\u2019]s?)?$/;
 
@@ -61,7 +64,10 @@ export function madeAnew(note: Promised & Heard & { follow_up_date?: string | nu
     // Another place or another person is no detail.
     const old = new Set(things(`${o.statement} ${o.suggested_task.title} ${o.suggested_task.description}`));
     const named = new Set((note.statement.match(/(?<=\S\s+)\p{Lu}[\p{L}'\u2019-]+/gu) ?? []).map((w) => w.toLowerCase()));
-    return !things(note.statement).some((w) => !old.has(w) && (named.has(w) || SOMEBODY.test(w)));
+    if (things(note.statement).some((w) => !old.has(w) && (named.has(w) || SOMEBODY.test(w)))) return false;
+    // Neither is somebody or somewhere the old one does not name, also in small letters: "for his tenant", "in downtown".
+    const beyond = [...withoutTimes(note.statement).matchAll(FOR_OR_WHERE)].flatMap((m) => things(`${m[1]} ${m[2] ?? ""}`));
+    return !beyond.some((w) => !old.has(w));
   };
   const named = same.filter((o) => o.day && (note.follow_up_date ? note.follow_up_date === o.day : dayForm(o.day).test(note.statement)) && sameTimes(note.statement, o.statement, o.day));
   const fits = named.length || note.follow_up_date ? named : same.filter((o) => o.day && keepsDay({ statement: o.statement, day: o.day }, note));

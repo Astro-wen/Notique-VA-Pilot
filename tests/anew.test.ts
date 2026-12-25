@@ -128,3 +128,18 @@ test("sw2-1: the names of the client and the User are no difference between two 
   assert.equal(madeAnew(note, [open], ["Ruth Ames", "June Abbott"])?.id, "sales");
   assert.equal(madeAnew(note, [open], ["Ruth Ames", "Lorna Finch"]), null);
 });
+
+test("vp-2: somebody or somewhere a bare promise does not name is a second job, also in small letters", () => {
+  const bare = (statement: string, title: string): OpenPromise => ({ id: "bare", statement, day: "2026-12-25", suggested_task: task(title) });
+  const next = (statement: string, title: string, open: OpenPromise) => madeAnew({ statement, suggested_task: task(title), said: [], before: [], around: [], condition: null }, [open], ["Ruth Ames", "Dale Finch"])?.id ?? null;
+  const homes = bare("Ruth will send Dale homes by Friday, December 25.", "Find homes");
+  for (const [statement, title] of [
+    ["Ruth will send Dale homes for his tenant by Friday, December 25.", "Find homes for his tenant"],
+    ["Ruth will send Dale homes for his coworker by Friday, December 25.", "Find homes for his coworker"],
+    ["Ruth will send Dale homes for a summer place at the lake by Friday, December 25.", "Find homes at the lake"],
+  ]) assert.equal(next(statement, title, homes), null, statement);
+  const sales = bare("Ruth will send Dale recent sales by Friday, December 25.", "Pull recent sales");
+  assert.equal(next("Ruth will send Dale recent sales in downtown by Friday, December 25.", "Pull recent sales in downtown", sales), null);
+  // A detail of the same work is still the same promise.
+  assert.equal(next("Ruth will send Dale only homes with a garage by Friday, December 25.", "Find homes with a garage", homes), "bare");
+});
