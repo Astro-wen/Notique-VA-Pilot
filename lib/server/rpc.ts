@@ -34,7 +34,7 @@ import { CHECK_FAILED, DRAFT_FAILED, FILE_MISSING, NOT_FINISHED, NOT_SET_UP, NO_
 import { askOnRequest, checkinItems, checkinRows, markAsked, questionOn, questionToUser, withoutGreeting } from "./checkin";
 import { contactHandlers, projectContacts } from "./contacts";
 import { accountHolds, ownCard } from "./ownCard";
-import { SEVERAL, noDraft } from "../several";
+import { SEVERAL, noDraft, partsPut } from "../several";
 import { REASON_MAX, cancelledLine } from "../cancelled";
 import { hourChanged, hourSaid, withHour } from "./hour";
 import { NONE, clientOf, clientSaid, clientsOnly } from "@/lib/ownCard";
@@ -3150,12 +3150,20 @@ export const handlers: Record<string, Handler> = {
     const row = q(await db().from("files").select("*").eq("id", str(args.file_id, "File")).maybeSingle()) as any;
     if (!row) throw new RpcError("This file no longer exists.", 404);
     await loadProject(p, row.project_id);
-    if (row.kind === "deliverable" && row.status === "delivered") throw new RpcError("Delivered files cannot be removed.");
+    // On a ticket that is open again a VA can take back what was delivered. The User is told in the thread.
+    const back = row.kind === "deliverable" && row.status === "delivered";
+    if (back && !isStaff(p)) throw new RpcError("Delivered files cannot be removed.");
+    if (back && !OPEN_WORK.includes((await loadTask(p, row.task_id)).status)) throw new RpcError("Reopen the ticket first.", 409);
     if (p.role === "agent" && row.uploaded_by !== p.id) throw new RpcError("You can only remove files you uploaded.", 403);
     let del = db().from("files").delete().eq("id", row.id);
-    if (row.kind === "deliverable") del = del.eq("status", "draft");
+    if (row.kind === "deliverable") del = del.eq("status", row.status);
     const gone = wrote(await del.select("id")) as any[];
     if (gone.length === 0) throw new RpcError("This file was already delivered or removed.", 409);
+    if (back) {
+      const name = String(row.name).replace(/\.(txt|md)$/i, "").replace(/"/g, "'");
+      await systemMessage(row.task_id, `${p.name.split(" ")[0]} took back "${name}".`);
+      await audit(p, "file.take_back", "task", row.task_id, { file_id: row.id, name });
+    }
     if (row.path) {
       const others = q(await db().from("files").select("id").eq("path", row.path).limit(1)) as any[];
       const events = q(await db().from("events").select("id").or(`audio_path.eq.${row.path},source_path.eq.${row.path}`).limit(1)) as any[];
@@ -4317,7 +4325,7 @@ export const handlers: Record<string, Handler> = {
     let files = q(await db().from("files").select("*").eq("task_id", task.id).order("created_at")) as any[];
     if (p.role === "agent") files = files.filter((f) => !(f.kind === "deliverable" && f.status === "draft"));
     const events = q(await db().from("events").select("id,title,occurred_at").eq("project_id", task.project_id).eq("status", "submitted").order("occurred_at", { ascending: false }).limit(6)) as any[];
-    let draft = isStaff(p) ? await loadDraft(task.id) : undefined;
+    let draft = isStaff(p) && task.requested_via !== SEVERAL ? await loadDraft(task.id) : undefined;
     // The AI writes the first draft when the VA first opens the ticket, not when the ticket is created,
     // so no draft is paid for on a ticket that gets cancelled first. The insert is the claim: only one opener starts it.
     if (draft === null && OPEN_WORK.includes(task.status) && !noDraft(task.requested_via)) {
@@ -4379,16 +4387,19 @@ export const handlers: Record<string, Handler> = {
   },
 
   /** project_id is "none" for a request about no client. needed_by (a day, or null) is when the User needs it. Every list sends it as `promised`, with is_request true. needed_time ("15:00") is its hour, sent as day_time. several: her notes about several clients, which get no first draft. files: what tells the files that go with it apart, so that two requests in the same words with other files stay two. */
+  /** suggest: a VA's own idea for this client. Its User sends it to the VA or dismisses it. */
   async createTask(ctx, args): Promise<Task> {
     const p = me(ctx);
-    const project = args.project_id === NONE ? await noClientCard(p, args.agent_id) : await loadProject(p, args.project_id);
+    const suggest = isStaff(p) && args.suggest === true;
+    const status = suggest ? "suggested" : "received";
+    const project = suggest ? await loadClient(p, args.project_id) : args.project_id === NONE ? await noClientCard(p, args.agent_id) : await loadProject(p, args.project_id);
     const staffUser = isStaff(p);
-    const via = staffUser ? str(args.requested_via, "How the User asked for this", 20) : args.several === true && project.is_own ? SEVERAL : "in_app";
-    if (![...(staffUser ? [] : [SEVERAL]), "in_app", "text", "email", "call"].includes(via)) throw new RpcError("Choose how the User asked for this.");
+    const via = suggest ? null : staffUser ? str(args.requested_via, "How the User asked for this", 20) : args.several === true && project.is_own ? SEVERAL : "in_app";
+    if (via !== null && ![...(staffUser ? [] : [SEVERAL]), "in_app", "text", "email", "call"].includes(via)) throw new RpcError("Choose how the User asked for this.");
     const details = optLongText(args.description, "Details", 2000);
     const needed = neededIn(args);
     const hour = needed ? neededTimeIn(args) : undefined;
-    const twinTask = await recentTwin<Task>("tasks", { project_id: project.id, title: str(args.title, "Title", 140), created_by: p.id, status: "received" });
+    const twinTask = await recentTwin<Task>("tasks", { project_id: project.id, title: str(args.title, "Title", 140), created_by: p.id, status });
     const files = Array.isArray(args.files) && args.files.length ? printOf(args.files.map(String).join("\n")) : null;
     if (twinTask && twinTask.description === details && (await sameFiles(twinTask.id, files))) {
       const has = (await ticketDays([twinTask])).get(twinTask.id)?.day ?? null;
@@ -4405,15 +4416,15 @@ export const handlers: Record<string, Handler> = {
           description: details,
           category: optStr(args.category, 40) ?? "Other",
           est_minutes: Number.isFinite(Number(args.est_minutes)) && Number(args.est_minutes) > 0 ? Math.round(Number(args.est_minutes)) : null,
-          status: "received",
+          status,
           requested_via: via,
-          assigned_at: new Date().toISOString(),
+          assigned_at: suggest ? null : new Date().toISOString(),
           created_by: p.id,
         })
         .select("*")
         .single(),
     ) as Task;
-    await audit(p, "task.create", "task", row.id, { via, ...(files ? { files } : {}) });
+    await audit(p, "task.create", "task", row.id, suggest ? { suggested: true } : { via, ...(files ? { files } : {}) });
     if (needed) await setNeededBy(p, row.id, { needed_by: needed, before: null, ...(hour ? { needed_time: hour } : {}) });
     return (await decorateTasks([row]))[0];
   },
@@ -4601,8 +4612,10 @@ export const handlers: Record<string, Handler> = {
     const task = await loadTask(p, args.task_id);
     if (!OPEN_WORK.includes(task.status)) throw new RpcError("This ticket is not open, so it cannot be delivered.");
     const files = q(await db().from("files").select("status").eq("task_id", task.id).eq("kind", "deliverable")) as { status: string }[];
+    // Notes about several clients are done once each part is with its client.
+    const several = task.requested_via === SEVERAL;
     // What the User sent back for changes is not delivered a second time.
-    if (!files.some((f) => f.status === "draft")) throw new RpcError(files.length ? "Add the new version before you deliver this." : "Add a file or a link before you deliver this.");
+    if (!several && !files.some((f) => f.status === "draft")) throw new RpcError(files.length ? "Add the new version before you deliver this." : "Add a file or a link before you deliver this.");
     // Close the ticket first, on the state we read. Files are published only if that worked.
     const closed = wrote(
       await db().from("tasks").update({ status: "delivered", delivered_at: new Date().toISOString(), agent_feedback: null, ...pauseTimerPatch(task) }).eq("id", task.id).eq("status", task.status).select("*"),
@@ -4610,12 +4623,12 @@ export const handlers: Record<string, Handler> = {
     if (closed.length === 0) throw new RpcError(JUST_CHANGED, 409);
     const row = closed[0];
     const sent = wrote(await db().from("files").update({ status: "delivered" }).eq("task_id", task.id).eq("kind", "deliverable").eq("status", "draft").select("id")) as any[];
-    if (sent.length === 0) {
+    if (sent.length === 0 && !several) {
       // The last deliverable was removed while this was running. Put the ticket back.
       await db().from("tasks").update({ status: task.status, delivered_at: null }).eq("id", task.id).eq("status", "delivered");
       throw new RpcError("The last file was removed. Add one and deliver again.", 409);
     }
-    await systemMessage(task.id, `${p.name} delivered ${sent.length === 1 ? "the work" : `${sent.length} items`}.`);
+    await systemMessage(task.id, several ? partsPut(p.name.split(" ")[0]) : `${p.name} delivered ${sent.length === 1 ? "the work" : `${sent.length} items`}.`);
     await audit(p, "task.deliver", "task", task.id, { files: sent.length, ...(await readTo(task.id, args)) });
     const pass_on = (await notify({ agent_id: task.agent_id, kind: "delivered", by: p.id, task_id: task.id })) ? null : readyText(task.title, requestLink(task));
     return { ...(await decorateTasks([row]))[0], ...(pass_on ? { pass_on } : {}) };
@@ -4740,6 +4753,7 @@ export const handlers: Record<string, Handler> = {
     const p = staff(ctx);
     const task = await loadTask(p, args.task_id);
     if (!OPEN_WORK.includes(task.status)) throw new RpcError("This ticket is closed.");
+    if (task.requested_via === SEVERAL) throw new RpcError("Notes about several clients need no draft.");
     const existing = await loadDraft(task.id);
     if (existing === undefined) throw new RpcError(NOT_SET_UP, 503);
     await writeDraft(task, optStr(args.instructions, 400));

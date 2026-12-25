@@ -9,6 +9,7 @@ import { addToRequest, fileMark, notThrough, type FilesSent } from "@/lib/client
 import { firstName, sendTo, sentTo } from "@/lib/client/who";
 import type { Correction } from "@/lib/client/amounts";
 import { NONE, NO_CLIENT, clientsOnly } from "@/lib/ownCard";
+import { PARTS_PUT, SEVERAL } from "@/lib/several";
 import { CLOSED, OPEN_WORK } from "@/lib/tickets";
 import type { FileRow, Task, TaskDetail } from "@/lib/types";
 import { RequestFiles } from "./RequestFiles";
@@ -423,6 +424,16 @@ export function TaskCard({ taskId, row, corrected, vaName, tz, preview, onClose,
   const canAttach = !preview && !!task && !CLOSED.includes(task.status);
   const suggested = task?.status === "suggested";
   const delivered = task?.status === "delivered";
+  // Notes about several clients come back without a file. That each part is with its client is all there is to read.
+  const read = !!data && delivered && task?.requested_via === SEVERAL && deliverables.length === 0;
+  const parts = read ? data.messages.findLast((m) => m.sender_role === "system" && PARTS_PUT.test(m.body)) : undefined;
+  const take = useRef(markUsed);
+  useEffect(() => {
+    take.current = markUsed;
+  });
+  useEffect(() => {
+    if (read) void take.current();
+  }, [read]);
   // When the assistant is waiting for an answer, or the work is in, that comes first and the request itself moves down.
   const answerFirst = task?.status === "waiting";
   const requestBelow = answerFirst || delivered;
@@ -482,7 +493,7 @@ export function TaskCard({ taskId, row, corrected, vaName, tz, preview, onClose,
       <TaskThread
         taskId={task.id}
         // Where it came from stands above.
-        messages={data.messages.filter((m) => m.sender_role !== "system" || !OPENED_LINE.test(m.body))}
+        messages={data.messages.filter((m) => m !== parts && (m.sender_role !== "system" || !OPENED_LINE.test(m.body)))}
         viewer={preview ? "va" : "agent"}
         tz={tz}
         above={[requestParts(task.description).change ?? [], (task.changed_since ?? []).map((c) => c.statement)].flat()}
@@ -554,6 +565,8 @@ export function TaskCard({ taskId, row, corrected, vaName, tz, preview, onClose,
 
           {/* A suggestion is whole from its row, so nothing seems to be missing while the rest loads. */}
           {loading && !data && !suggested ? <Spinner /> : null}
+
+          {parts ? <p className="text-sm">{parts.body}</p> : null}
 
           {rounds && delivered ? (
             <div>

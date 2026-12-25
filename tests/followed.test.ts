@@ -2941,3 +2941,52 @@ test("V78: a cancelled request is news on her home until it is opened, and no ne
   await va("cancelTask", { task_id: task.id, reason: "Three." });
   assert.deepEqual(await news(), ["cancelled"]);
 });
+
+/* ---------- What is no request, and what was taken back ---------- */
+
+test("vr-3: notes about several clients have no draft and are done without a file, and she reads what was done", async () => {
+  const task = await user("createTask", { project_id: PROJECT, title: "Notes about several clients" });
+  const row = tables.tasks.find((t) => t.id === task.id) as Row;
+  const plain = await user("createTask", { project_id: PROJECT, title: "Homes" });
+  await assert.rejects(va("deliverTask", { task_id: plain.id }), /Add a file or a link/);
+  row.requested_via = "several";
+  assert.equal("draft" in (await va("getTask", { task_id: task.id })), false);
+  assert.equal(tables.task_drafts.some((d) => d.task_id === task.id), false);
+  await assert.rejects(va("redraftTask", { task_id: task.id }), /need no draft/);
+  await va("deliverTask", { task_id: task.id });
+  assert.deepEqual([row.status, threadOf(task).at(-1)], ["delivered", "Patrick put each part with its client."]);
+  assert.deepEqual((await onHome()).filter((w) => w.id === task.id).map((w) => w.kind), ["ready"]);
+});
+
+test("V72: a VA's suggestion waits for the User, who sends it or dismisses it, and it is no open work", async () => {
+  const idea = await va("createTask", { project_id: PROJECT, suggest: true, title: "Call the school", description: "I would ask about the bus.", category: "Research" });
+  assert.deepEqual([idea.status, idea.requested_via, idea.assigned_at, idea.created_by], ["suggested", null, null, VA.id]);
+  // Pressed twice it is one, and a request with the same words is not that one.
+  assert.equal((await va("createTask", { project_id: PROJECT, suggest: true, title: "Call the school", description: "I would ask about the bus." })).id, idea.id);
+  const asked = await va("createTask", { project_id: PROJECT, title: "Call the school", description: "I would ask about the bus.", requested_via: "text" });
+  assert.deepEqual([asked.id === idea.id, asked.status], [false, "received"]);
+  assert.ok((await user("getProject", { project_id: PROJECT })).tasks.some((t: Row) => t.id === idea.id && t.status === "suggested"));
+  assert.equal((await user("assignTask", { task_id: idea.id })).status, "received");
+  const other = await va("createTask", { project_id: PROJECT, suggest: true, title: "Order a sign", description: "Two feet wide." });
+  await user("dismissTask", { task_id: other.id });
+  assert.equal(tables.tasks.find((t) => t.id === other.id)?.status, "dismissed");
+  // Only a VA suggests. What the User writes is a request.
+  assert.equal((await user("createTask", { project_id: PROJECT, suggest: true, title: "Mine" })).status, "received");
+});
+
+test("H23: a delivered file goes only from a ticket that is open again, and only a VA takes it back", async () => {
+  const task = await user("createTask", { project_id: PROJECT, title: "Write the offer summary" });
+  const row = tables.tasks.find((t) => t.id === task.id) as Row;
+  Object.assign(row, { status: "delivered", delivered_at: "2026-12-24T09:00:00Z" });
+  const file = { id: randomUUID(), project_id: PROJECT, task_id: task.id, kind: "deliverable", status: "delivered", name: 'The "best" offer.txt', path: null, url: "https://example.com", uploaded_by: VA.id, uploaded_role: "va", created_at: "2026-12-24T09:00:00Z" };
+  tables.files.push(file);
+  await assert.rejects(va("deleteFile", { file_id: file.id }), /Reopen the ticket first/);
+  row.status = "in_progress";
+  await assert.rejects(user("deleteFile", { file_id: file.id }), /cannot be removed/);
+  await va("deleteFile", { file_id: file.id });
+  assert.deepEqual([tables.files.length, threadOf(task).at(-1)], [0, "Patrick took back \"The 'best' offer\"."]);
+  // A draft file leaves without a word, as before.
+  tables.files.push({ ...file, id: randomUUID(), status: "draft" });
+  await va("deleteFile", { file_id: tables.files[0].id });
+  assert.equal(threadOf(task).length, 1);
+});

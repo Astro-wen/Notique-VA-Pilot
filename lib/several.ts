@@ -16,5 +16,10 @@ export function severalWords(text: string, from: string | null): { details: stri
   return whole.length <= DETAILS ? { details: whole || null, file: null } : { details: from, file: words };
 }
 
+/** How it is finished: there is no file to deliver. */
+export const partsPut = (first: string): string => `${first} put each part with its client.`;
+
+export const PARTS_PUT = / put each part with its client\.$/;
+
 /** No first draft is written for these: a watch has its own, and here there is nothing to write. */
 export const noDraft = (requestedVia: string | null | undefined): boolean => requestedVia === "watch" || requestedVia === SEVERAL;

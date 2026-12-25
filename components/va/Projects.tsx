@@ -268,7 +268,7 @@ export function TicketList({ children }: { children: React.ReactNode }) {
 export function ProjectView({ nav, projectId, tab, taskId, note }: { nav: VaNav; projectId: string; tab: string; taskId: string | null; note: string | null }) {
   const toast = useToast();
   const { data, error, loading, reload } = useLoad(() => rpc<ProjectDetail>("getProject", { project_id: projectId }), [projectId], { refreshMs: 30000 });
-  const [dialog, setDialog] = useState<"edit" | "share" | "add" | "ticket" | "contacts" | null>(null);
+  const [dialog, setDialog] = useState<"edit" | "share" | "add" | "ticket" | "suggest" | "contacts" | null>(null);
   // Delivered and cancelled tickets stay folded until asked for.
   const [shown, setShown] = useState<Record<string, boolean>>({});
   const [resolving, setResolving] = useState<string | null>(null);
@@ -415,19 +415,26 @@ export function ProjectView({ nav, projectId, tab, taskId, note }: { nav: VaNav;
           <Empty
             title="No tickets yet"
             action={
-              <Button icon={<Plus className="h-4 w-4" />} onClick={() => setDialog("ticket")}>
-                Log a request from {first}
-              </Button>
+              <div className="flex flex-wrap justify-center gap-2">
+                <Button icon={<Plus className="h-4 w-4" />} onClick={() => setDialog("ticket")}>
+                  Log a request from {first}
+                </Button>
+                {own ? null : <Button onClick={() => setDialog("suggest")}>Suggest to {first}</Button>}
+              </div>
             }
           />
         </Card>
       ) : null}
       {current === "tickets" && data.tasks.length > 0 ? (
         <div className="mt-4 grid grid-cols-1 gap-4 lg:grid-cols-[320px_minmax(0,1fr)]">
-          <div className={cx("min-w-0 space-y-4", selected && "hidden lg:block")}>
+          {/* Over both columns: the two do not fit side by side above the list. */}
+          <div className={cx("flex flex-wrap gap-2 lg:col-span-2", selected && "hidden lg:flex")}>
             <Button size="sm" icon={<Plus className="h-3.5 w-3.5" />} onClick={() => setDialog("ticket")}>
               Log a request from {first}
             </Button>
+            {own ? null : <Button size="sm" onClick={() => setDialog("suggest")}>Suggest to {first}</Button>}
+          </div>
+          <div className={cx("min-w-0 space-y-4", selected && "hidden lg:block")}>
             {groups.map((g) => {
               if (g.rows.length === 0) return null;
               const list = (
@@ -633,7 +640,8 @@ export function ProjectView({ nav, projectId, tab, taskId, note }: { nav: VaNav;
       <ShareDialog open={dialog === "share"} onClose={() => setDialog(null)} projectId={projectId} link={data.shareLink} userFirst={first} tz={tz} onChanged={() => reload(true)} />
       {data.contacts ? <ContactsDialog open={dialog === "contacts"} onClose={() => setDialog(null)} projectId={projectId} client={project.client_name} contacts={data.contacts} onChanged={() => reload(true)} /> : null}
       <NewTicketDialog
-        open={dialog === "ticket"}
+        open={dialog === "ticket" || dialog === "suggest"}
+        suggest={dialog === "suggest"}
         onClose={() => setDialog(null)}
         projectId={projectId}
         agentId={nav.agent.id}

@@ -4,6 +4,7 @@ import { ChevronDown, FileText, ImagePlus, Link2, Pause, Pencil, Play, Send, Tra
 import { rpc, uploadFile } from "@/lib/client/api";
 import { CHANNEL_LABEL, FEEDBACK_LABEL, clock, dateOnly, dateTime, fromLocalInput, inSentence, minutes, remaining, taskNo, taskState, toLocalInput, tzAbbr } from "@/lib/client/format";
 import { REASON_MAX } from "@/lib/cancelled";
+import { SEVERAL } from "@/lib/several";
 import { NONE, NO_CLIENT } from "@/lib/ownCard";
 import { CLOSED, OPEN_WORK } from "@/lib/tickets";
 import { TASK_CATEGORIES, type FileRow, type Task, type TaskDetail, type TaskMessage } from "@/lib/types";
@@ -54,7 +55,8 @@ function keepRequest(scope: string, value: KeptRequest | null) {
   }
 }
 
-export function NewTicketDialog({ open, onClose, projectId, agentId, tz, onCreated, projects, userName }: { open: boolean; onClose: () => void; projectId: string; agentId: string; tz: string; onCreated: (task: Task) => void; projects?: { id: string; client_name: string }[]; userName?: string }) {
+/** suggest: an idea of the VA instead of a request. The User sends it or dismisses it. */
+export function NewTicketDialog({ open, suggest = false, onClose, projectId, agentId, tz, onCreated, projects, userName }: { open: boolean; suggest?: boolean; onClose: () => void; projectId: string; agentId: string; tz: string; onCreated: (task: Task) => void; projects?: { id: string; client_name: string }[]; userName?: string }) {
   const toast = useToast();
   const first = userName?.split(" ")[0] ?? "User";
   // Opened from Tickets there is no project yet: the VA picks the client.
@@ -71,7 +73,7 @@ export function NewTicketDialog({ open, onClose, projectId, agentId, tz, onCreat
   const [checked, setChecked] = useState(false);
   const [failed, setFailed] = useState<string | null>(null);
   const proofRef = useRef<HTMLInputElement>(null);
-  const scope = `${agentId}.${projectId}`;
+  const scope = `${agentId}.${projectId}${suggest ? ".suggest" : ""}`;
   useEffect(() => {
     if (!open) return;
     // Closed by accident: what was typed is there again.
@@ -115,11 +117,11 @@ export function NewTicketDialog({ open, onClose, projectId, agentId, tz, onCreat
   }
   async function save() {
     setChecked(true);
-    if (!pid || !title.trim() || !description.trim() || !via) return;
+    if (!pid || !title.trim() || !description.trim() || (!via && !suggest)) return;
     setBusy(true);
     setFailed(null);
     try {
-      const task = await rpc<Task>("createTask", { project_id: pid, agent_id: agentId, title, description, category, requested_via: via, needed_by: day || null });
+      const task = await rpc<Task>("createTask", { project_id: pid, agent_id: agentId, title, description, category, ...(suggest ? { suggest } : { requested_via: via, needed_by: day || null }) });
       keepRequest(scope, null);
       let lost = 0;
       for (const file of proof) {
@@ -144,14 +146,14 @@ export function NewTicketDialog({ open, onClose, projectId, agentId, tz, onCreat
     <Modal
       open={open}
       onClose={busy ? () => {} : onClose}
-      title={`Log a request from ${first}`}
+      title={suggest ? `Suggest to ${first}` : `Log a request from ${first}`}
       footer={
         <>
           <Button onClick={cancel} disabled={busy}>
             Cancel
           </Button>
           <Button variant="primary" busy={busy} onClick={save}>
-            Create ticket
+            {suggest ? "Suggest" : "Create ticket"}
           </Button>
         </>
       }
@@ -181,7 +183,7 @@ export function NewTicketDialog({ open, onClose, projectId, agentId, tz, onCreat
         <Field label="Title" error={checked && !title.trim() ? "Add a short title." : null}>
           <Input value={title} onChange={(e) => change({ title: e.target.value })} maxLength={140} placeholder="Shortlist 3 bed homes near Lincoln Elementary" />
         </Field>
-        <Field label={`What ${first} asked for`} error={checked && !description.trim() ? `Write what ${first} asked for.` : null}>
+        <Field label={suggest ? "What you would do" : `What ${first} asked for`} error={checked && !description.trim() ? (suggest ? "Write what you would do." : `Write what ${first} asked for.`) : null}>
           <Textarea rows={3} maxLength={2000} value={description} onChange={(e) => change({ description: e.target.value })} />
         </Field>
         <div className="grid grid-cols-2 gap-3">
@@ -192,18 +194,20 @@ export function NewTicketDialog({ open, onClose, projectId, agentId, tz, onCreat
               ))}
             </Select>
           </Field>
-          <Field label={`How ${first} asked`} error={checked && !via ? "Choose one." : null}>
-            <Select value={via} onChange={(e) => change({ via: e.target.value })}>
-              <option value="" disabled>
-                Choose
-              </option>
-              <option value="text">By text</option>
-              <option value="email">By email</option>
-              <option value="call">On a call</option>
-            </Select>
-          </Field>
+          {suggest ? null : (
+            <Field label={`How ${first} asked`} error={checked && !via ? "Choose one." : null}>
+              <Select value={via} onChange={(e) => change({ via: e.target.value })}>
+                <option value="" disabled>
+                  Choose
+                </option>
+                <option value="text">By text</option>
+                <option value="email">By email</option>
+                <option value="call">On a call</option>
+              </Select>
+            </Field>
+          )}
         </div>
-        <Field label="Needed by (optional)">
+        {suggest ? null : <><Field label="Needed by (optional)">
           <Input type="date" className="!w-auto tabular-nums" min={toLocalInput(null, tz).slice(0, 10)} max="2099-12-31" value={day} onChange={(e) => change({ day: e.target.value })} />
         </Field>
         <div>
@@ -222,7 +226,7 @@ export function NewTicketDialog({ open, onClose, projectId, agentId, tz, onCreat
               </span>
             ))}
           </div>
-        </div>
+        </div></>}
         {failed ? <ErrorNote message={failed} /> : null}
       </div>
     </Modal>
@@ -353,6 +357,8 @@ export function Ticket({ nav, taskId, onChanged }: { nav: VaNav; taskId: string;
   }
 
   const open = OPEN_WORK.includes(task.status);
+  // Notes about several clients: each part goes to its client, and nothing is delivered.
+  const several = task.requested_via === SEVERAL;
   const closed = CLOSED.includes(task.status);
   const logged = Number(task.logged_ms) + (task.timer_started_at ? Math.max(0, now - new Date(task.timer_started_at).getTime()) : 0);
   const longRun = !!task.timer_started_at && now - new Date(task.timer_started_at).getTime() > LONG_RUN_MS;
@@ -442,7 +448,7 @@ export function Ticket({ nav, taskId, onChanged }: { nav: VaNav; taskId: string;
     if (!done) return;
     setTypedMinutes(null);
     setConfirm(null);
-    tell(`${first} has it in Notique now.`, done.answer);
+    tell(several ? "Done." : `${first} has it in Notique now.`, done.answer);
   }
 
   /** Says what happened. When no notice went out to the User, its words are there to be sent by hand. */
@@ -626,7 +632,7 @@ export function Ticket({ nav, taskId, onChanged }: { nav: VaNav; taskId: string;
         <div className="border-y border-line py-4">
           {/* Side by side only where the date field keeps room for the whole date and time. */}
           <div className="grid grid-cols-1 gap-x-5 gap-y-4 min-[1200px]:grid-cols-[minmax(0,1fr)_auto]">
-            <div data-tour={task.eta ? undefined : "ticket-eta"}>
+            <div data-tour={task.eta || several ? undefined : "ticket-eta"}>
               <label htmlFor={etaId} className="mb-1 block text-[13px] font-medium text-ink-2">
                 ETA in {first}&apos;s time ({tzAbbr(tz)})
               </label>
@@ -677,6 +683,11 @@ export function Ticket({ nav, taskId, onChanged }: { nav: VaNav; taskId: string;
                 ) : null}
                 {tooLate ? <span className="block font-medium text-warn">{tooLate}</span> : null}
               </p>
+              {tooLate || due.group === "overdue" || promised?.group === "overdue" ? (
+                <Button size="sm" variant="link" onClick={reply}>
+                  Tell {first} why it is late
+                </Button>
+              ) : null}
             </div>
             <div>
               {askTime && task.timer_started_at ? (
@@ -793,7 +804,7 @@ export function Ticket({ nav, taskId, onChanged }: { nav: VaNav; taskId: string;
           <div className="mt-2 space-y-2">
             {listed.map((f) => (
               <Fold key={f.id} open enter={!known.current?.has(f.id)}>
-                <FileItem file={f} tz={tz} plain canDelete={f.status === "draft"} onDeleted={() => reload(true)} />
+                <FileItem file={f} tz={tz} plain canDelete={f.status === "draft" || open} onDeleted={() => reload(true)} />
               </Fold>
             ))}
             {open ? <AddFile projectId={task.project_id} taskId={task.id} kind="deliverable" allowLink onAdded={() => reload(true)} /> : null}
@@ -803,9 +814,9 @@ export function Ticket({ nav, taskId, onChanged }: { nav: VaNav; taskId: string;
 
       {task.status === "delivered" ? (
         <div>
-          <h3 className={heading}>Did {first} use it?</h3>
+          {several ? null : <h3 className={heading}>Did {first} use it?</h3>}
           <div className="mt-2 flex flex-wrap gap-2">
-            {(["used_as_is", "edited", "not_used", "revision_requested"] as const).map((f) => (
+            {(["used_as_is", "edited", "not_used", "revision_requested"] as const).filter((f) => !several || f === "revision_requested").map((f) => (
               <Button key={f} size="sm" className={cx(task.agent_feedback === f && "!border-accent !bg-accent-soft !text-[#2f55cc]")} aria-pressed={task.agent_feedback === f} busy={busy === f} onClick={() => run(f, "setTaskFeedback", { feedback: f })}>
                 {f === "revision_requested" ? "Reopen ticket" : FEEDBACK_LABEL[f]}
               </Button>
@@ -843,20 +854,20 @@ export function Ticket({ nav, taskId, onChanged }: { nav: VaNav; taskId: string;
       {open ? (
         <div className="sticky bottom-0 -mx-4 flex flex-wrap items-center justify-end gap-3 border-t border-line bg-white px-4 py-3">
           <span className={cx("min-w-0 flex-1 basis-40 text-[13px] tabular-nums", stale ? "text-warn" : "truncate text-ink-3")} aria-live="polite">
-            {stale && draftFile?.problem ? <span className="text-bad">{draftFile.problem}</span> : stale ? (ready.length === 1 ? "The draft is newer than the file." : `The draft is newer than ${fileTitle(stale)}.`) : ready.length ? null : deliverables.length ? "Add the new version first." : "Add a deliverable first."}
+            {stale && draftFile?.problem ? <span className="text-bad">{draftFile.problem}</span> : stale ? (ready.length === 1 ? "The draft is newer than the file." : `The draft is newer than ${fileTitle(stale)}.`) : ready.length || several ? null : deliverables.length ? "Add the new version first." : "Add a deliverable first."}
           </span>
           {stale ? (
             <Button variant="primary" busy={busy === "file"} onClick={() => void updateFile()}>
               Update file
             </Button>
           ) : null}
-          <Button data-tour="ticket-deliver" variant={ready.length && !stale ? "primary" : "outline"} icon={<Send className="h-4 w-4" />} disabled={ready.length === 0} onClick={() => {
+          <Button data-tour="ticket-deliver" variant={(ready.length || several) && !stale ? "primary" : "outline"} icon={several ? undefined : <Send className="h-4 w-4" />} disabled={ready.length === 0 && !several} onClick={() => {
               setTypedMinutes(null);
               setAskTime(false);
               setFail(null);
               setConfirm("deliver");
             }}>
-            Deliver to {first}
+            {several ? "Done" : `Deliver to ${first}`}
           </Button>
         </div>
       ) : null}
@@ -866,7 +877,7 @@ export function Ticket({ nav, taskId, onChanged }: { nav: VaNav; taskId: string;
         onClose={() => {
           if (busy !== "deliver" && busy !== "cancel" && busy !== "file") setConfirm(null);
         }}
-        title={confirm === "deliver" ? `Deliver to ${nav.agent.name}` : "Cancel this ticket?"}
+        title={confirm === "deliver" ? (several ? task.title : `Deliver to ${nav.agent.name}`) : "Cancel this ticket?"}
         footer={
           confirm === "deliver" ? (
             <>
@@ -875,11 +886,11 @@ export function Ticket({ nav, taskId, onChanged }: { nav: VaNav; taskId: string;
               </Button>
               <Button
                 variant={stale ? "outline" : "primary"}
-                icon={<Send className="h-4 w-4" />}
+                icon={several ? undefined : <Send className="h-4 w-4" />}
                 busy={busy === "deliver"}
                 onClick={() => void deliver()}
               >
-                {stale ? "Deliver the older text" : `Deliver ${ready.length === 1 ? "" : `${ready.length} ${things} `}to ${first}`}
+                {several ? "Done" : stale ? "Deliver the older text" : `Deliver ${ready.length === 1 ? "" : `${ready.length} ${things} `}to ${first}`}
               </Button>
             </>
           ) : (
@@ -903,11 +914,13 @@ export function Ticket({ nav, taskId, onChanged }: { nav: VaNav; taskId: string;
       >
         {confirm === "deliver" ? (
           <div className="space-y-3 text-sm text-ink-2">
-            <ul className="space-y-1.5">
-              {ready.map((f) => (
-                <FileLine key={f.id} file={f} />
-              ))}
-            </ul>
+            {ready.length ? (
+              <ul className="space-y-1.5">
+                {ready.map((f) => (
+                  <FileLine key={f.id} file={f} />
+                ))}
+              </ul>
+            ) : null}
             {stale ? (
               <div className="flex flex-wrap items-center justify-between gap-x-3 gap-y-2 rounded-lg bg-warn-soft px-3 py-2">
                 <span className="min-w-0 flex-1 basis-48 text-ink">
