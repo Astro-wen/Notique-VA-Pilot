@@ -45,6 +45,9 @@ function keepDraft(agentId: string, value: Draft | null) {
   }
 }
 
+/** The VA put a note to her with a question of their own. */
+const asksOwn = (item: CheckinItem) => item.kind === "confirm" && !!item.question;
+
 /** Her phone and her email, as far as they are stored. */
 const contact = (phone: string | null, email: string | null) => (
   <>
@@ -133,7 +136,7 @@ export function Checkin({ nav }: { nav: VaNav }) {
   function choose(item: CheckinItem, into: boolean) {
     const key = keyOf(item);
     const next = into ? [...pickedKeys, key] : pickedKeys.filter((k) => k !== key);
-    const text = touched && message.trim() ? (into ? withLine(message, item) : withoutLine(message, item)) : null;
+    const text = touched && message.trim() ? (into ? withLine(message, item, picked) : withoutLine(message, item)) : null;
     setTouched(text !== null);
     setTyped(text ?? "");
     setAsks(next);
@@ -316,7 +319,8 @@ export function Checkin({ nav }: { nav: VaNav }) {
                               <div className={cx("group px-4 py-3", inMessage && "bg-accent-soft")}>
                                 <div className="flex flex-wrap items-start gap-x-4 gap-y-2">
                                   <div className="min-w-0 flex-1 basis-64">
-                                    <p className="text-sm font-medium">{item.title}</p>
+                                    <p className="text-sm font-medium">{asksOwn(item) ? item.question : item.title}</p>
+                                    {asksOwn(item) ? <p className="mt-0.5 text-[13px] text-ink-2">{item.title}</p> : null}
                                     <p className="mt-0.5 flex flex-wrap items-center gap-x-3 text-[13px] tabular-nums text-ink-3">
                                       {/* Where a button opens the ticket, the name is only a name. */}
                                       {item.task_id && item.kind !== "suggested" ? (

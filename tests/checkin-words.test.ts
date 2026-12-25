@@ -27,3 +27,20 @@ test("another question is put behind words the VA wrote, and can be taken out ag
   // In a message that was numbered before it was changed, too.
   assert.equal(withoutLine(compose([HOA, SHED], "Morgan", "Patrick"), SHED), "Hi Morgan, it's Patrick.\n1. For Nora Blake, should I request two years of HOA minutes?");
 });
+
+test("after one is taken out the questions are numbered again, and a new one stands before the VA's closing words", () => {
+  const mine = `${compose([HOA, RATE, SHED], "Morgan", "Patrick")}\n\nThanks a lot!`;
+  const two = withoutLine(mine, RATE);
+  assert.equal(two, "Hi Morgan, it's Patrick.\n1. For Nora Blake, should I request two years of HOA minutes?\n2. A question about Nora: does the shed stay?\n\nThanks a lot!");
+  assert.equal(withLine(two, RATE, [HOA, SHED]), "Hi Morgan, it's Patrick.\n1. For Nora Blake, should I request two years of HOA minutes?\n2. A question about Nora: does the shed stay?\n3. A question about Nora Blake: do you want the 30 year rate.\n\nThanks a lot!");
+  // A gap the VA left by hand closes as well.
+  assert.equal(withLine("Hi.\n1. Is it sold?\n3. Is it big?\nBye!", SHED), "Hi.\n1. Is it sold?\n2. Is it big?\n3. A question about Nora: does the shed stay?\nBye!");
+});
+
+test("one question without a number: the next stands behind it, and the greeting stays when it is taken out", () => {
+  const mine = `${compose([SHED], "Morgan", "Patrick")}\nThanks a lot!`;
+  assert.equal(withLine(mine, HOA, [SHED]), "Hi Morgan, it's Patrick. A question about Nora: does the shed stay?\nFor Nora Blake, should I request two years of HOA minutes?\nThanks a lot!");
+  assert.equal(withoutLine(mine, SHED), "Hi Morgan, it's Patrick.\nThanks a lot!");
+  // The VA's own numbers are left alone.
+  assert.equal(withoutLine("Hi.\n1. A question about Nora: does the shed stay?\n2. Is it sold?\n7. January is fine.", SHED), "Hi.\n1. Is it sold?\n7. January is fine.");
+});

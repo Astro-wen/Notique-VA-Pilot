@@ -35,15 +35,39 @@ export function compose(items: CheckinItem[], userFirst: string, mine: string | 
   return items.length === 1 ? `${hello} ${askLine(items[0])}` : [hello, ...items.map((it, i) => `${i + 1}. ${askLine(it)}`)].join("\n");
 }
 
-/** Words the VA wrote, with one more thing asked behind them. Behind a number stands the next one. */
-export function withLine(text: string, item: CheckinItem): string {
-  const last = /(?:^|\n)(\d)\. .*$/.exec(text.trimEnd());
-  return `${text.trimEnd()}\n${last ? `${Number(last[1]) + 1}. ` : ""}${askLine(item)}`;
+/** The questions numbered from 1 on again. A number far from the one before it, as in "7. January", is the VA's own. */
+function numbered(lines: string[]): { lines: string[]; last: number; next: number } {
+  let was = 0;
+  let next = 1;
+  let last = -1;
+  const out = lines.map((line, at) => {
+    const n = Number(/^(\d)\. /.exec(line)?.[1] ?? 0);
+    if (n <= was || n > was + 2) return line;
+    was = n;
+    last = at;
+    return line.replace(/^\d/, String(next++));
+  });
+  return { lines: out, last, next };
+}
+
+/** Words the VA wrote, with one more thing asked behind the last question. asked: what the message asks about already. */
+export function withLine(text: string, item: CheckinItem, asked: CheckinItem[] = []): string {
+  const { lines, last, next } = numbered(text.trimEnd().split("\n"));
+  const known = asked.map(askLine);
+  const after = last < 0 ? lines.findLastIndex((line) => known.some((ask) => line.includes(ask))) : last;
+  // Where no question is left as it was written, the new one stands at the end.
+  lines.splice(after < 0 ? lines.length : after + 1, 0, `${last < 0 ? "" : `${next}. `}${askLine(item)}`);
+  return lines.join("\n");
 }
 
 /** The same words without that thing, where it still stands as it was added. */
-export const withoutLine = (text: string, item: CheckinItem) =>
-  text
-    .split("\n")
-    .filter((line) => line.replace(/^\d\. /, "").trim() !== askLine(item))
-    .join("\n");
+export function withoutLine(text: string, item: CheckinItem): string {
+  const ask = askLine(item);
+  const lines = text.split("\n").flatMap((line) => {
+    if (!line.includes(ask)) return [line];
+    // Words of the VA on the same line stay, the greeting too.
+    const rest = line.replace(ask, "").replace(/ {2,}/g, " ").trim();
+    return /^(\d\.)?$/.test(rest) ? [] : [rest];
+  });
+  return numbered(lines).lines.join("\n");
+}

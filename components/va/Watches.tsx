@@ -1,5 +1,5 @@
 "use client";
-import { useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import { ExternalLink, Plus, Radar, RefreshCw, Trash2 } from "lucide-react";
 import { rpc } from "@/lib/client/api";
 import { agoWords, dateTime, inSentence } from "@/lib/client/format";
@@ -19,6 +19,17 @@ export function Watches({ projectId, watches, tz, userFirst, onChanged, onOpenTi
   const [flashed, flash] = useFlash();
   // Without a watch the form is there. After the first one it opens on demand.
   const [open, setOpen] = useState(false);
+  // When the form closes, the hand goes back to the button that opened it.
+  const opener = useRef<HTMLDivElement>(null);
+  const closed = useRef(false);
+  useEffect(() => {
+    if (!open && closed.current) opener.current?.querySelector("button")?.focus();
+    closed.current = false;
+  }, [open]);
+  function close() {
+    closed.current = true;
+    setOpen(false);
+  }
   // A watch started just now folds in. One that was removed gives way to a line with Undo.
   const [added, setAdded] = useState<string[]>([]);
   const answered = useAnswered(watches ?? []);
@@ -43,7 +54,7 @@ export function Watches({ projectId, watches, tz, userFirst, onChanged, onOpenTi
       setNote("");
       setShort(false);
       await onChanged();
-      setOpen(false);
+      close();
     } catch (err) {
       setFail({ id: "new", message: (err as Error).message });
     } finally {
@@ -95,7 +106,7 @@ export function Watches({ projectId, watches, tz, userFirst, onChanged, onOpenTi
             Start watching
           </Button>
           {some ? (
-            <Button variant="ghost" disabled={adding} onClick={() => setOpen(false)}>
+            <Button variant="ghost" disabled={adding} onClick={close}>
               Cancel
             </Button>
           ) : null}
@@ -115,7 +126,7 @@ export function Watches({ projectId, watches, tz, userFirst, onChanged, onOpenTi
         {some ? (
           <>
             {open ? null : (
-              <div className="flex justify-end pb-1">
+              <div ref={opener} className="flex justify-end pb-1">
                 <Button icon={<Plus className="h-4 w-4" />} onClick={() => setOpen(true)}>
                   New watch
                 </Button>
