@@ -10,6 +10,7 @@ import type { Assignment } from "./assistant";
 import { isClosed, openOnly } from "./closed";
 import { projectContacts } from "./contacts";
 import { UUID, type KitHandler, type ServerKit } from "./kit";
+import { withSummariesThatHold } from "./lastTalk";
 import { logDetail } from "./log";
 import { inParts } from "./needed";
 import { accountHolds } from "./ownCard";
@@ -194,13 +195,15 @@ async function copyOf(project: Project, parts: LeavingParts): Promise<ClientCopy
     every<Task>((from, to) => db().from("tasks").select("*").eq("project_id", project.id).eq("status", "cancelled").not("assigned_at", "is", null).order("id").range(from, to)),
   ]);
   if (!contacts) throw new Error("the contacts could not be read");
+  // As the User's page: a summary that no longer agrees with its notes is not in the copy either.
+  const events = await withSummariesThatHold(detail.events, new Set(), () => new Error("the summaries could not be checked"));
   const requests = [...detail.tasks.filter((t) => t.status !== "suggested"), ...cancelled].sort((a, b) => b.created_at.localeCompare(a.created_at));
   const said = await inParts(requests.map((t) => t.id), 50, (part) => every<TaskMessage>((from, to) => db().from("task_messages").select("*").in("task_id", part).order("created_at").order("id").range(from, to)));
   const names = await parts.nameMap(said.map((m) => m.sender_id));
   // All of them, also one that could not be read or waits on an admin: its words are the User's own.
   const conversations = await each(talks.toReversed(), async (e) => {
     const lines = (await parts.fetchLines(e.id)).map((l) => ({ speaker: e.speaker_map?.[l.speaker] || l.speaker, text: l.text }));
-    return { title: e.title, source: e.source, occurred_at: e.occurred_at, summary: detail.events.find((x) => x.id === e.id)?.summary ?? null, lines: lines.length || !e.raw_text ? lines : [{ speaker: "", text: e.raw_text }] };
+    return { title: e.title, source: e.source, occurred_at: e.occurred_at, summary: events.find((x) => x.id === e.id)?.summary ?? null, lines: lines.length || !e.raw_text ? lines : [{ speaker: "", text: e.raw_text }] };
   });
   const signed = files.length ? await db().storage.from(BUCKET).createSignedUrls(files.map((f) => f.path), 3600) : null;
   if (signed?.error) throw signed.error;

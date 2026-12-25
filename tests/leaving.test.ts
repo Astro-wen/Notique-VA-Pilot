@@ -361,6 +361,12 @@ test("the copy has every note of a client, the file a conversation was read from
   const copy = (await call(LENA, "adminExport", { user_id: RUTH.id, project_id: project })) as unknown as ClientCopy;
   assert.equal(new Set(copy.notes.map((n) => n.statement)).size, 3301);
   assert.deepEqual(copy.files.map((f) => [f.name, !!f.url]).sort(), [["Olive call.docx", true], ["Second.vtt", false]]);
+  // The last of the 2300 notes of the first call got other words after its summary was written. That summary is left out.
+  tables.events.forEach((e) => Object.assign(e, { summary: "They talked." }));
+  tables.facts.forEach((f) => Object.assign(f, { origin: "ai", ai_statement: f.statement }));
+  tables.facts.filter((f) => f.event_id === tables.events[0].id).sort((a, b) => a.id.localeCompare(b.id)).at(-1)!.ai_statement = "Other words.";
+  const again = (await call(LENA, "adminExport", { user_id: RUTH.id, project_id: project })) as unknown as ClientCopy;
+  assert.deepEqual(again.conversations.map((c) => [c.title, c.summary]).sort(), [["First call", null], ["Second call", "They talked."]]);
   const list = (await call(LENA, "adminExport", { user_id: RUTH.id })) as Row;
   assert.deepEqual(list.clients, [{ id: project, files: 2 }]);
   const text = notesText(copy, "America/Los_Angeles").replace(/\r\n/g, "\n");

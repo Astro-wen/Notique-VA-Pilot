@@ -45,9 +45,14 @@ export async function withSummariesThatHold(events: EventRow[], hers: Set<string
   const ids = events.filter((e) => e.summary).map((e) => e.id);
   const [notes, edits] = await Promise.all([
     inParts(ids, 50, async (part) => {
-      const res = await db().from("facts").select("id,event_id,section,statement,ai_statement,verdict,verified_at,resolved_at").in("event_id", part).eq("origin", "ai").limit(1000);
-      if (res.error) throw fail(res.error);
-      return res.data as (SummaryNote & { id: string; event_id: string })[];
+      // The database hands out at most 1000 rows at a time and does not say so.
+      const all: (SummaryNote & { id: string; event_id: string })[] = [];
+      for (let from = 0; ; from += 1000) {
+        const res = await db().from("facts").select("id,event_id,section,statement,ai_statement,verdict,verified_at,resolved_at").in("event_id", part).eq("origin", "ai").order("id").range(from, from + 999);
+        if (res.error) throw fail(res.error);
+        all.push(...(res.data as typeof all));
+        if (res.data.length < 1000) return all;
+      }
     }),
     inParts(ids, 100, async (part) => {
       const res = await db().from("audit_log").select("object_id,at").eq("action", "event.summary").in("object_id", part).order("at", { ascending: false }).limit(1000);
