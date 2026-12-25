@@ -288,7 +288,7 @@ export function workName(ticket: string): string {
 
 /* ---------- Small rules of the screens ---------- */
 
-/** The ticked rows under "Did this answer any earlier questions?". A note this conversation replaces is no row there, so it is not counted. */
+/** The ticked rows under "Did this settle anything earlier?". A note this conversation replaces is no row there, so it is not counted. */
 export const tickedRows = (settles: string[], rows: { id: string }[]): string[] => settles.filter((id) => rows.some((r) => r.id === id));
 
 /** The ticks on the screen after a decision: what the server changed on the ones it was sent with (`before`) is changed here, and a tick made meanwhile stays. */

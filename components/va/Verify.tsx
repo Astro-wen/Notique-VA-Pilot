@@ -24,6 +24,10 @@ const CHECKS: { key: CheckKey; label: string }[] = [
 /** Only a recording needs everyone's consent. */
 const isRecorded = (source: EventSource) => source === "recording" || source === "voice_memo";
 
+/** A typed note has no speakers. What it reads as one is a word before a colon, or this stand in. */
+const isTyped = (source: EventSource) => source === "note" || source === "crm";
+const NOBODY = "Note";
+
 const firstName = (name: string) => name.split(" ")[0];
 
 /** What a decided note says in the place where its buttons were. */
@@ -109,7 +113,7 @@ function toDraft(f: Fact): Draft {
 const NO_DATE = "Choose a date.";
 
 /** One quote under a note: the sentences that carry the note, or else the passage. The rest of a long one is a press away. */
-function QuoteLine({ ev, note, context, speaker, onJump }: { ev: Evidence; note: string; context: NoteContext; speaker: string; onJump: () => void }) {
+function QuoteLine({ ev, note, context, speaker, onJump }: { ev: Evidence; note: string; context: NoteContext; speaker: string | null; onJump: () => void }) {
   const [whole, setWhole] = useState(false);
   const shown = useMemo(() => shownOf(ev.quote, note, context), [ev.quote, note, context]);
   return (
@@ -117,7 +121,7 @@ function QuoteLine({ ev, note, context, speaker, onJump }: { ev: Evidence; note:
       <button onClick={onJump} className="flex w-full gap-2 rounded-lg px-2.5 py-1 text-left hover:bg-accent-soft" title="Show in transcript">
         <Quote className="mt-0.5 h-3.5 w-3.5 shrink-0 text-ink-3" />
         <span className="min-w-0">
-          <span className="font-medium text-ink">{speaker}</span>
+          {speaker ? <span className="font-medium text-ink">{speaker}</span> : null}
           {ev.start_ms !== null ? <span className="ml-1.5 font-mono text-xs text-ink-3">{clock(ev.start_ms)}</span> : null}
           <span className="block">{whole ? ev.quote : shown}</span>
         </span>
@@ -166,7 +170,7 @@ function SettlesPanel({ items, settles, readOnly, problem, onChange }: { items: 
     <section className="mt-5 rounded-xl border border-line bg-white">
       <button className="flex w-full items-center gap-2 px-4 py-3 text-left" onClick={() => setOpen((o) => !o)} aria-expanded={open}>
         <span className="flex-1 text-[13px] font-semibold">
-          Did this answer any earlier questions?
+          Did this settle anything earlier?
           {picked.size ? <span className="ml-1.5 font-normal tabular-nums text-ink-3">{picked.size} ticked</span> : null}
         </span>
         <span className="text-[13px] text-accent">{open ? "Hide" : "Show"}</span>
@@ -500,7 +504,8 @@ export function Verify({ nav, eventId }: { nav: VaNav; eventId: string }) {
     settlesRef.current = event?.settles ?? [];
   });
   const speakerMap = event?.speaker_map ?? {};
-  const nameOf = (raw: string) => speakerMap[raw] || raw;
+  const typedNote = !!event && isTyped(event.source);
+  const nameOf = (raw: string) => (typedNote && raw === NOBODY ? null : speakerMap[raw] || raw);
   const speakers = useMemo(() => Array.from(new Set((detail?.lines ?? []).map((l) => l.speaker))).slice(0, 8), [detail?.lines]);
 
   function patchFact(next: Fact) {
@@ -1053,9 +1058,9 @@ export function Verify({ nav, eventId }: { nav: VaNav; eventId: string }) {
         document.querySelector<HTMLElement>("[data-editing] textarea, [data-editing] input")?.focus();
         return;
       }
-      if (key === "/") {
+      if (key === "/" && searchRef.current) {
         e.preventDefault();
-        searchRef.current?.focus();
+        searchRef.current.focus();
         return;
       }
       if (key === "?") {
@@ -1103,7 +1108,7 @@ export function Verify({ nav, eventId }: { nav: VaNav; eventId: string }) {
   const due = remaining(event.due_at, tz);
   // The same one day as in the Queue and on Today.
   const by = detail.verify_by;
-  const needle = search.trim().toLowerCase();
+  const needle = typedNote ? "" : search.trim().toLowerCase();
   const matches = needle ? detail.lines.filter((l) => l.text.toLowerCase().includes(needle)).length : 0;
   const count = (...of: Verdict[]) => facts.filter((f) => of.includes(f.verdict)).length;
   const verified = count("approved", "edited");
@@ -1264,53 +1269,55 @@ export function Verify({ nav, eventId }: { nav: VaNav; eventId: string }) {
       <div className="grid flex-1 grid-rows-[55dvh_auto] lg:min-h-0 lg:grid-cols-2 lg:grid-rows-1">
         {/* Transcript */}
         <section aria-label="Transcript" className="flex min-h-0 flex-col border-b border-line bg-white lg:border-b-0 lg:border-r">
-          <div className="space-y-2 border-b border-line px-4 py-2.5">
-            <div className="flex items-center gap-2">
-              <div className="relative flex-1">
-                <Search className="pointer-events-none absolute left-2.5 top-2.5 h-4 w-4 text-ink-3" />
-                <Input ref={searchRef} aria-label="Search transcript" className="!pl-8" placeholder="Search transcript" value={search} onChange={(e) => setSearch(e.target.value)} />
+          {typedNote ? null : (
+            <div className="space-y-2 border-b border-line px-4 py-2.5">
+              <div className="flex items-center gap-2">
+                <div className="relative flex-1">
+                  <Search className="pointer-events-none absolute left-2.5 top-2.5 h-4 w-4 text-ink-3" />
+                  <Input ref={searchRef} aria-label="Search transcript" className="!pl-8" placeholder="Search transcript" value={search} onChange={(e) => setSearch(e.target.value)} />
+                </div>
+                {needle ? <span className="text-xs tabular-nums text-ink-3">{plural(matches, "match", "matches")}</span> : null}
               </div>
-              {needle ? <span className="text-xs tabular-nums text-ink-3">{plural(matches, "match", "matches")}</span> : null}
+              {speakers.length ? (
+                <div className="flex flex-wrap items-center gap-1.5">
+                  {speakers.map((raw) =>
+                    renaming === raw ? (
+                      <Input
+                        key={raw}
+                        autoFocus
+                        aria-label={`Name for ${raw}`}
+                        defaultValue={speakerMap[raw] ?? ""}
+                        placeholder={raw}
+                        className="!h-7 !w-36 !text-xs"
+                        onBlur={(e) => renameSpeaker(raw, e.target.value)}
+                        onKeyDown={(e) => {
+                          if (e.key === "Enter" && !composing(e)) (e.target as HTMLInputElement).blur();
+                          if (e.key === "Escape" && !composing(e)) setRenaming(null);
+                        }}
+                      />
+                    ) : (
+                      <button key={raw} disabled={readOnly} onClick={() => setRenaming(raw)} title="Rename this speaker" className="inline-flex h-7 items-center gap-1 rounded-full border border-line px-2.5 text-xs text-ink-2 hover:bg-page">
+                        {speakerMap[raw] && speakerMap[raw] !== raw ? (
+                          <>
+                            <span className="text-ink-3">{raw} =</span> <span className="font-medium text-ink">{speakerMap[raw]}</span>
+                          </>
+                        ) : (
+                          raw
+                        )}
+                        {!readOnly ? <Pencil className="h-3 w-3 text-ink-3" /> : null}
+                      </button>
+                    ),
+                  )}
+                  {problems.speakers ? (
+                    <span role="alert" className="text-[13px] text-bad">
+                      {problems.speakers}
+                    </span>
+                  ) : null}
+                </div>
+              ) : null}
+              {detail.audioUrl ? <audio ref={audioRef} controls preload="metadata" src={detail.audioUrl} className="h-9 w-full" /> : null}
             </div>
-            {speakers.length ? (
-              <div className="flex flex-wrap items-center gap-1.5">
-                {speakers.map((raw) =>
-                  renaming === raw ? (
-                    <Input
-                      key={raw}
-                      autoFocus
-                      aria-label={`Name for ${raw}`}
-                      defaultValue={speakerMap[raw] ?? ""}
-                      placeholder={raw}
-                      className="!h-7 !w-36 !text-xs"
-                      onBlur={(e) => renameSpeaker(raw, e.target.value)}
-                      onKeyDown={(e) => {
-                        if (e.key === "Enter" && !composing(e)) (e.target as HTMLInputElement).blur();
-                        if (e.key === "Escape" && !composing(e)) setRenaming(null);
-                      }}
-                    />
-                  ) : (
-                    <button key={raw} disabled={readOnly} onClick={() => setRenaming(raw)} title="Rename this speaker" className="inline-flex h-7 items-center gap-1 rounded-full border border-line px-2.5 text-xs text-ink-2 hover:bg-page">
-                      {speakerMap[raw] && speakerMap[raw] !== raw ? (
-                        <>
-                          <span className="text-ink-3">{raw} =</span> <span className="font-medium text-ink">{speakerMap[raw]}</span>
-                        </>
-                      ) : (
-                        raw
-                      )}
-                      {!readOnly ? <Pencil className="h-3 w-3 text-ink-3" /> : null}
-                    </button>
-                  ),
-                )}
-                {problems.speakers ? (
-                  <span role="alert" className="text-[13px] text-bad">
-                    {problems.speakers}
-                  </span>
-                ) : null}
-              </div>
-            ) : null}
-            {detail.audioUrl ? <audio ref={audioRef} controls preload="metadata" src={detail.audioUrl} className="h-9 w-full" /> : null}
-          </div>
+          )}
           <div ref={transcriptRef} className="min-h-0 flex-1 overflow-y-auto px-2 py-2">
             {detail.lines.length === 0 && !preparing ? <p className="p-4 text-[13px] text-ink-3">This conversation has no transcript.</p> : null}
             {detail.lines.map((l) => {
@@ -1328,14 +1335,17 @@ export function Verify({ nav, eventId }: { nav: VaNav; eventId: string }) {
                     <input
                       type="checkbox"
                       aria-label={`Select line ${l.idx + 1}`}
-                      className={cx("mt-1 h-3.5 w-3.5 shrink-0 accent-[#4b75f2]", isSelected ? "" : "lg:opacity-0 lg:focus:opacity-100 lg:group-hover:opacity-100")}
+                      className={cx("mt-1 h-3.5 w-3.5 shrink-0 accent-[#4b75f2]", isSelected || problems.lines ? "" : "lg:opacity-0 lg:focus:opacity-100 lg:group-hover:opacity-100")}
                       checked={isSelected}
-                      onChange={(e) => setSelected((cur) => (e.target.checked ? [...cur, l.id].slice(-4) : cur.filter((id) => id !== l.id)))}
+                      onChange={(e) => {
+                        say("lines", null);
+                        setSelected((cur) => (e.target.checked ? [...cur, l.id].slice(-4) : cur.filter((id) => id !== l.id)));
+                      }}
                     />
                   ) : null}
                   <div className="min-w-0 flex-1 text-sm">
-                    <div className="flex items-baseline gap-2 text-xs">
-                      <span className="font-semibold text-ink-2">{nameOf(l.speaker)}</span>
+                    <div className="flex items-baseline gap-2 text-xs empty:hidden">
+                      {nameOf(l.speaker) ? <span className="font-semibold text-ink-2">{nameOf(l.speaker)}</span> : null}
                       {l.start_ms !== null ? (
                         <button
                           className="font-mono text-ink-3 hover:text-accent"
@@ -1411,15 +1421,21 @@ export function Verify({ nav, eventId }: { nav: VaNav; eventId: string }) {
                   </div>
                 </div>
               ) : (
-                <div className="flex items-center justify-between gap-3">
-                  <span className="hidden text-[13px] text-ink-3 sm:inline">{selected.length === 0 ? "Something missing? Tick the lines that say it." : selected.length === 4 ? "4 lines is the most." : ""}</span>
-                  <div className="flex gap-2">
+                <div className="flex items-center justify-end gap-3">
+                  {problems.lines ? (
+                    <span role="alert" className="text-[13px] text-bad">
+                      {problems.lines}
+                    </span>
+                  ) : selected.length === 4 ? (
+                    <span className="hidden text-[13px] text-ink-3 sm:inline">4 lines is the most.</span>
+                  ) : null}
+                  <div className="flex shrink-0 gap-2">
                     {selected.length ? (
                       <Button size="sm" variant="ghost" onClick={() => setSelected([])}>
                         Clear
                       </Button>
                     ) : null}
-                    <Button size="sm" icon={<Plus className="h-3.5 w-3.5" />} disabled={selected.length === 0} onClick={() => setAdding({ section: "decisions", statement: "" })}>
+                    <Button size="sm" icon={<Plus className="h-3.5 w-3.5" />} onClick={() => (selected.length ? setAdding({ section: "decisions", statement: "" }) : say("lines", "Tick the lines that say it."))}>
                       {selected.length ? `Add note from ${plural(selected.length, "line")}` : "Add note"}
                     </Button>
                   </div>
@@ -1972,7 +1988,7 @@ export function Verify({ nav, eventId }: { nav: VaNav; eventId: string }) {
       >
         <div className="space-y-1.5 text-sm tabular-nums text-ink">
           <p>{verified ? `${first} will see ${plural(verified, "verified note")}.` : `${first} will see no verified notes.`}</p>
-          {toConfirm ? <p>{`${plural(toConfirm, "note goes", "notes go")} to ${first}.`}</p> : null}
+          {toConfirm ? <p>{`You ask ${first} about ${plural(toConfirm, "note")}.`}</p> : null}
           {toDecide ? <p>{`${plural(toDecide, "ticket goes", "tickets go")} to ${first} to decide.`}</p> : null}
         </div>
         {summary && (declined || changed || passing) ? (
@@ -2002,7 +2018,7 @@ export function Verify({ nav, eventId }: { nav: VaNav; eventId: string }) {
           </>
         }
       >
-        <p className="text-sm text-ink-2">{first} will not see this conversation.</p>
+        <p className="text-sm text-ink-2">{first} still sees it and reads &quot;Notique is checking this conversation.&quot;</p>
         <div className="mt-3 flex flex-wrap gap-2">
           {[...(isRecorded(event.source) ? ["Not everyone agreed to be recorded", "The recording is too poor to check"] : []), "Bank, card or SSN numbers in it"].map((r) => (
             <button
@@ -2048,7 +2064,7 @@ export function Verify({ nav, eventId }: { nav: VaNav; eventId: string }) {
             ["I", `Ask ${first}`],
             ["U", "Undo"],
             ["Enter", "Show the quote in the transcript"],
-            ["/", "Search the transcript"],
+            ...(typedNote ? [] : [["/", "Search the transcript"]]),
             ["S", "Submit"],
             [typeof navigator !== "undefined" && /Mac|iPhone|iPad/.test(navigator.platform) ? "Cmd Enter" : "Ctrl Enter", "Save what you are typing"],
             ["Esc", "Leave a field"],
