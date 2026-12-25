@@ -13,6 +13,7 @@ import type { PracticeIdentity } from "@/lib/server/mail/model";
 import { PRACTICE_SCRIPT, practiceId, practiceMailbox } from "@/lib/server/mail/practice/content";
 import type { ScriptMessage } from "@/lib/server/mail/practice/content";
 import { PRACTICE_PEOPLE } from "@/lib/server/mail/practice/people";
+import { PRACTICE_MAIL_OFF } from "@/lib/server/mail/practice/allowed";
 import { compileQuery } from "@/lib/server/mail/practice/query";
 import type { RawLine } from "@/lib/server/pipeline";
 import type { Ctx } from "@/lib/server/rpc";
@@ -1390,6 +1391,40 @@ test("connectMailbox writes one row, starts a check and answers at once", async 
   assert.equal(again.mailbox?.syncing, true);
   assert.equal(jobs.length, 0);
   assert.equal(rowsOf("mailboxes").length, 1);
+});
+
+test("on the live site practice mail is off, and nothing invented reaches a User's record", async (t) => {
+  t.after(() => {
+    delete process.env.VERCEL_ENV;
+    delete process.env.PRACTICE_MAIL;
+  });
+  // Connected before the site went live, with senders waiting.
+  connect();
+  await check();
+  assert.equal(await pendingSenderCount(USER.id), 5);
+  const stood = structuredClone({ mailboxes: rowsOf("mailboxes"), senders: rowsOf("mail_senders"), events: rowsOf("events") });
+  requests = [];
+  audits = [];
+
+  process.env.VERCEL_ENV = "production";
+  const nothing = { available: false, mailbox: null, senders: [], projects_with_email: 0, projects_total: 0 };
+  assert.deepEqual(await handlers.mailStatus(by(VA), { agent_id: USER.id }), nothing);
+  assert.equal(await pendingSenderCount(USER.id), 0);
+  await refused(handlers.connectMailbox(by(VA), { agent_id: USER.id }), 403, PRACTICE_MAIL_OFF);
+  await refused(handlers.checkMail(by(VA), { agent_id: USER.id }), 403, PRACTICE_MAIL_OFF);
+  await refused(handlers.resolveMailSender(by(VA), { agent_id: USER.id, email: PEOPLE.dana.email, action: "add" }), 403, PRACTICE_MAIL_OFF);
+  assert.deepEqual(await syncAllMailboxes(kit, Date.now() + 170000), { mailboxes: 0, filed: 0, conversations: 0, suggested: 0, skipped: 0 });
+  assert.equal(requests.length, 0);
+  assert.equal(jobs.length, 0);
+  assert.deepEqual({ mailboxes: rowsOf("mailboxes"), senders: rowsOf("mail_senders"), events: rowsOf("events") }, stood);
+  // The rights are asked first, as before.
+  await refused(handlers.connectMailbox(by(USER), { agent_id: USER.id }), 403, "This action is only available to the VA team.");
+
+  // Turned on by the owner, everything is as anywhere else.
+  process.env.PRACTICE_MAIL = "on";
+  const status = (await handlers.mailStatus(by(VA), { agent_id: USER.id })) as MailStatus;
+  assert.deepEqual([status.available, status.senders.length, await pendingSenderCount(USER.id)], [true, 5, 5]);
+  assert.equal((await syncAllMailboxes(kit, Date.now() + 170000)).mailboxes, 1);
 });
 
 test("disconnect keeps the row and the connect date, and no waiting sender stays behind", async () => {

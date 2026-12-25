@@ -1,3 +1,4 @@
+import { practiceMailAllowed } from "@/lib/server/mail/practice/allowed";
 import { handlePracticeMcp } from "@/lib/server/mail/practice/server";
 import { ownOrigin } from "@/lib/server/mail/token";
 
@@ -9,6 +10,7 @@ export const dynamic = "force-dynamic";
  * Only POST exists. Every other method is answered with 405 by Next itself, which is what MCP asks of a server without a stream.
  */
 export async function POST(request: Request) {
+  if (!practiceMailAllowed()) return new Response(null, { status: 404 });
   const length = Number(request.headers.get("content-length") ?? 0);
   if (length > 65536) return new Response(null, { status: 413 });
   const res = handlePracticeMcp(

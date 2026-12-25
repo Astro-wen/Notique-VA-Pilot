@@ -10,6 +10,7 @@ import type { Ctx } from "../rpc";
 import { NOT_SET_UP, logDetail } from "../log";
 import { db } from "../supabase";
 import { MAIL, normalizeEmail, senderKey } from "./model";
+import { PRACTICE_MAIL_OFF, practiceMailAllowed } from "./practice/allowed";
 import { mailStatus, syncMailbox, takeMailLock } from "./sync";
 
 const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
@@ -33,6 +34,11 @@ export function mailHandlers(kit: ServerKit): Record<string, KitHandler> {
     const agentId = userId(args.agent_id);
     await kit.assertAgentAccess(p, agentId);
     return { p, agentId };
+  }
+
+  /** On the live site there is no practice mail, so nothing about it can be started there. */
+  function assertPractice(): void {
+    if (!practiceMailAllowed()) throw new kit.RpcError(PRACTICE_MAIL_OFF, 403);
   }
 
   /** The mail tables could not be read, which is what a missing migration looks like. */
@@ -67,6 +73,7 @@ export function mailHandlers(kit: ServerKit): Record<string, KitHandler> {
     async connectMailbox(ctx, args) {
       const deadlineAt = Date.now() + CHECK_BUDGET_MS;
       const { p, agentId } = await staffFor(ctx, args);
+      assertPractice();
       if (args.provider !== undefined && args.provider !== null && args.provider !== "practice") {
         throw new kit.RpcError("This mailbox cannot be connected yet.", 400);
       }
@@ -122,6 +129,7 @@ export function mailHandlers(kit: ServerKit): Record<string, KitHandler> {
 
     async checkMail(ctx, args) {
       const { agentId } = await staffFor(ctx, args);
+      assertPractice();
       const found = await db().from("mailboxes").select("status,sync_started_at,last_sync_at").eq("agent_id", agentId).maybeSingle();
       if (found.error) throw notSetUp();
       const row = found.data as { status: string; sync_started_at: string | null; last_sync_at: string | null } | null;
@@ -141,6 +149,7 @@ export function mailHandlers(kit: ServerKit): Record<string, KitHandler> {
 
     async resolveMailSender(ctx, args) {
       const { p, agentId } = await staffFor(ctx, args);
+      assertPractice();
       if (args.action !== "add" && args.action !== "dismiss") throw new kit.RpcError("That did not work. Try again.", 400);
       const email = normalizeEmail(args.email);
       const key = email ? senderKey(agentId, email) : null;

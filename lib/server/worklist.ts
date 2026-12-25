@@ -8,6 +8,7 @@ import { logDetail } from "./log";
 import type { ChangeTask } from "./changes";
 import { asNew, newMessagesOn } from "./unread";
 import { db } from "./supabase";
+import { practiceMailAllowed } from "./mail/practice/allowed";
 import { dayText as dayIn, spanWords } from "@/lib/client/format";
 
 // The VA's daily worklist: one list across every user the VA serves, read from what is already stored.
@@ -823,8 +824,8 @@ export function worklistHandlers(kit: ServerKit, changesOn: (tasks: ChangeTask[]
       // A read that came back full may have left out the activity that shows a client is not quiet.
       const activityComplete = [clients, tickets, conversations, noteRows, ticketActivity, conversationActivity, messages].every((list) => list.length < ROWS);
 
-      // The mail tables arrive with a later migration. Without them there are no senders.
-      let senders = senderRes.error ? [] : ((senderRes.data ?? []) as SenderIn[]);
+      // The mail tables arrive with a later migration. Without them, and where practice mail is off, there are no senders.
+      let senders = senderRes.error || !practiceMailAllowed() ? [] : ((senderRes.data ?? []) as SenderIn[]);
       const emails = [...new Set(senders.flatMap((s) => (s.email ? [s.email] : [])))].slice(0, 300);
       if (emails.length) {
         // A sender whose address was put on a card a moment ago no longer waits, as on the page of email and uploads.

@@ -17,6 +17,7 @@ import { McpError, createMcpClient } from "./mcp";
 import type { McpClient } from "./mcp";
 import { MAIL, cleanPerson, isFromUser, normalizeEmail, senderKey } from "./model";
 import type { CardIndex, LabelBook, MailMessage } from "./model";
+import { practiceMailAllowed } from "./practice/allowed";
 import { mailEndpoint } from "./token";
 
 export interface SyncResult {
@@ -818,6 +819,7 @@ export async function syncAllMailboxes(
   deadlineAt: number,
 ): Promise<{ mailboxes: number; filed: number; conversations: number; suggested: number; skipped: number }> {
   const totals = { mailboxes: 0, filed: 0, conversations: 0, suggested: 0, skipped: 0 };
+  if (!practiceMailAllowed()) return totals;
   let rows: { agent_id: string }[];
   try {
     const res = await db().from("mailboxes").select("agent_id").eq("status", "on").order("last_sync_at", { ascending: true, nullsFirst: true }).limit(50);
@@ -875,9 +877,10 @@ function checkResult(raw: unknown): MailCheckResult | null {
   return { filed, conversations, suggested, complete };
 }
 
-/** What the page of email and uploads shows. available is false when the tables are missing. Never throws. */
+/** What the page of email and uploads shows. available is false when the tables are missing, and where practice mail is off. Never throws. */
 export async function mailStatus(agentId: string): Promise<MailStatus> {
   const unavailable: MailStatus = { available: false, mailbox: null, senders: [], projects_with_email: 0, projects_total: 0 };
+  if (!practiceMailAllowed()) return unavailable;
   try {
     const [box, waiting, cards, contacts] = await Promise.all([
       db().from("mailboxes").select("address,status,connected_at,sync_started_at,last_sync_at,last_result,last_error").eq("agent_id", agentId).maybeSingle(),
@@ -944,6 +947,7 @@ export async function mailStatus(agentId: string): Promise<MailStatus> {
  * 0 when a table is missing. One read while nobody waits, three when somebody does.
  */
 export async function pendingSenderCount(agentId: string): Promise<number> {
+  if (!practiceMailAllowed()) return 0;
   try {
     const waiting = await db().from("mail_senders").select("email").eq("agent_id", agentId).eq("state", "suggested").limit(1000);
     if (waiting.error) return 0;
