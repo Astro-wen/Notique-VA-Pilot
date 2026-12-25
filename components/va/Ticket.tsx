@@ -261,10 +261,6 @@ export function Ticket({ nav, taskId, onChanged }: { nav: VaNav; taskId: string;
   const [fail, setFail] = useState<{ key: string; message: string } | null>(null);
   // The thing whose text for the User was copied, by when it happened. Something new she is given starts over.
   const [copied, setCopied] = useState<string | null>(null);
-  const givenAt = useRef<string | null>(null);
-  useEffect(() => {
-    givenAt.current = data?.notice?.given_at ?? null;
-  });
   const [showEarlier, setShowEarlier] = useState(false);
   const [flashed, flash] = useFlash();
   const [confirm, setConfirm] = useState<"deliver" | "cancel" | null>(null);
@@ -465,18 +461,12 @@ export function Ticket({ nav, taskId, onChanged }: { nav: VaNav; taskId: string;
     if (!done) return;
     setTypedMinutes(null);
     setConfirm(null);
-    tell(noFile ? "Done." : `${first} has it in Notique now.`, done.answer);
-  }
-
-  /** Says what happened. When no notice went out to the User, its words are there to be sent by hand. */
-  function tell(message: string, answer: unknown) {
-    const words = (answer as { pass_on?: string | null } | null)?.pass_on;
-    toast(message, words ? { action: { label: `Copy a text for ${first}`, run: () => copyText(words) } } : undefined);
+    toast(noFile ? "Done." : `${first} has it in Notique now.`);
   }
 
   function copyText(words: string) {
     void copyWords(words).then((ok) => {
-      if (ok) setCopied(givenAt.current);
+      if (ok) setCopied(data?.notice?.given_at ?? null);
       toast(ok ? "Copied." : "Not copied.", ok ? undefined : { tone: "error" });
     });
   }

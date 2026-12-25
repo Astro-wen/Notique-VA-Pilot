@@ -2492,7 +2492,10 @@ test("a ticket nobody gave an ETA can be asked about and delivered, and no ETA i
   await assert.rejects(va("deliverTask", { task_id: comps.id }), /Add a file or a link/);
   const file = (name: string) => tables.files.push({ id: randomUUID(), task_id: comps.id, project_id: PROJECT, name, kind: "deliverable", status: "draft", created_at: "2026-12-24T22:00:00.000Z" });
   file("Sales");
-  assert.match((await va("deliverTask", { task_id: comps.id })).pass_on, / is ready in Notique: /);
+  await va("deliverTask", { task_id: comps.id });
+  // The messages of these tests run ahead of the clock.
+  comps.delivered_at = new Date((clock += 1000)).toISOString();
+  assert.match(await words(), / is ready in Notique: /);
   assert.deepEqual([comps.status, comps.eta], ["delivered", null]);
 });
 
@@ -3469,12 +3472,11 @@ test("c20: a request about no client is finished once a VA wrote on it, without 
   await va("sendTaskMessage", { task_id: task.id, body: "And no calls.", as_agent: true, channel: "text" });
   await assert.rejects(finish(), /Write a message/);
   await va("sendTaskMessage", { task_id: task.id, body: "I will tell everybody who writes." });
-  const done = await finish();
+  await finish();
   // The messages of these tests run ahead of the clock.
   row.delivered_at = new Date((clock += 1000)).toISOString();
   assert.deepEqual([row.status, threadOf(task).slice(-2)], ["delivered", ["I will tell everybody who writes.", "Patrick finished this request."]]);
-  assert.match(done.pass_on, /^Your request is done: I am away from Dec 28 to Jan 4\. See it in Notique: https/);
-  assert.deepEqual((await va("getTask", { task_id: task.id })).notice.words, done.pass_on);
+  assert.match((await va("getTask", { task_id: task.id })).notice.words, /^Your request is done: I am away from Dec 28 to Jan 4\. See it in Notique: https/);
   const hers = async () => ((await user("listProjects", {})) as unknown as Row[]).find((p) => p.id === own) as Row;
   assert.deepEqual((await hers()).waiting.map((w: Row) => [w.kind, w.id]), [["ready", task.id]]);
   // Her screen says so when she reads it.
@@ -3485,7 +3487,7 @@ test("c20: a request about no client is finished once a VA wrote on it, without 
   // Opened again and finished with a file, it is a delivery as any other.
   await va("setTaskFeedback", { task_id: task.id, feedback: "revision_requested" });
   tables.files.push({ id: randomUUID(), task_id: task.id, project_id: own, name: "Reply", kind: "deliverable", status: "draft", created_at: "2026-12-24T22:00:00.000Z" });
-  assert.match((await finish()).pass_on, / is ready in Notique: /);
+  await finish();
   assert.equal(threadOf(task).at(-1), "Patrick Hale delivered the work.");
   await va("setTaskFeedback", { task_id: task.id, feedback: "revision_requested" });
   await assert.rejects(finish(), /Add the new version/);

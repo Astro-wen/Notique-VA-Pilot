@@ -2,7 +2,7 @@
 import { createHash, createHmac, randomBytes, randomUUID } from "node:crypto";
 import { after } from "next/server";
 import { BUCKET, db } from "./supabase";
-import { SITE, briefText, channels, checkinText, doneText, normalizePhone, requestLink, sendEmail, sendSms, type BriefLine } from "./notify";
+import { SITE, briefText, channels, checkinText, normalizePhone, requestLink, sendEmail, sendSms, type BriefLine } from "./notify";
 import { WAIT_MS, noticeOn, noticeWays, noticesOnNotes, queueNotice, reachFor, sendDue, sendOn, toldByHand, type NewNotice } from "./notices";
 import { deviceFrom, pushKey } from "./push";
 import { nextBusinessDayNine, startOfWeekIn } from "./time";
@@ -34,7 +34,7 @@ import { CHECK_FAILED, DRAFT_FAILED, FILE_MISSING, NOT_FINISHED, NOT_SET_UP, NO_
 import { askOnRequest, askedFrom, checkinItems, checkinRows, holds, markAsked, toldOn, waitFromQuestion, questionOn, questionToUser, withoutGreeting } from "./checkin";
 import { contactHandlers, projectContacts } from "./contacts";
 import { accountHolds, ownCard } from "./ownCard";
-import { SEVERAL, doneWithout, finishedLine, noDraft, partsPut } from "../several";
+import { SEVERAL, finishedLine, noDraft, partsPut } from "../several";
 import { REASON_MAX, cancelledLine } from "../cancelled";
 import { hourChanged, hourSaid, withHour } from "./hour";
 import { NONE, clientOf, clientSaid, currentClients } from "@/lib/ownCard";
@@ -4823,7 +4823,7 @@ export const handlers: Record<string, Handler> = {
     return { ...row, sender_name: onBehalf ? undefined : p.name };
   },
 
-  async deliverTask(ctx, args): Promise<Task & { pass_on?: string | null }> {
+  async deliverTask(ctx, args): Promise<Task> {
     const p = staff(ctx);
     const task = await loadTask(p, args.task_id);
     if (!OPEN_WORK.includes(task.status)) throw new RpcError("This ticket is not open, so it cannot be delivered.");
@@ -4848,11 +4848,10 @@ export const handlers: Record<string, Handler> = {
       await db().from("tasks").update({ status: task.status, delivered_at: null }).eq("id", task.id).eq("status", "delivered");
       throw new RpcError("The last file was removed. Add one and deliver again.", 409);
     }
-    const line = several ? partsPut(p.name.split(" ")[0]) : answered && sent.length === 0 ? finishedLine(p.name.split(" ")[0]) : `${p.name} delivered ${sent.length === 1 ? "the work" : `${sent.length} items`}.`;
-    await systemMessage(task.id, line);
+    await systemMessage(task.id, several ? partsPut(p.name.split(" ")[0]) : answered && sent.length === 0 ? finishedLine(p.name.split(" ")[0]) : `${p.name} delivered ${sent.length === 1 ? "the work" : `${sent.length} items`}.`);
     await audit(p, "task.deliver", "task", task.id, { files: sent.length, ...(await readTo(task.id, args)) });
-    const pass_on = (await notify({ agent_id: task.agent_id, kind: "delivered", by: p.id, task_id: task.id })) ? null : doneText(doneWithout([{ sender_role: "system", body: line }]), task.title, requestLink(task));
-    return { ...(await decorateTasks([row]))[0], ...(pass_on ? { pass_on } : {}) };
+    await notify({ agent_id: task.agent_id, kind: "delivered", by: p.id, task_id: task.id });
+    return (await decorateTasks([row]))[0];
   },
 
   async setTaskFeedback(ctx, args): Promise<Task> {
