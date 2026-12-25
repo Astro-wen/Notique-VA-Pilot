@@ -38,7 +38,7 @@ function forUser(assistant: string | null, mail: boolean, address: string | null
   const told = howTold(me, here);
   const icon = homeScreen();
   const email =
-    mail && assistant ? `Ask ${assistant} to connect your mailbox. Only email with your clients is kept.` : assistant && address ? `Forward it to ${assistant} at ${address}.` : "Take a screenshot of it. Tap Add conversation, then Text messages.";
+    mail && assistant ? `Ask ${assistant} to connect your mailbox. Only email with your clients is kept.` : assistant && address ? `Forward it to ${assistant} at ${address}.` : "Copy it. Tap Add conversation, then Email or transcript, and paste it.";
   return {
     questions: [
       ["When are my notes ready?", `In a few minutes.${assistant ? ` ${assistant} checks them by 9:00 AM the next business day.` : ""}`],
@@ -47,7 +47,7 @@ function forUser(assistant: string | null, mail: boolean, address: string | null
       [`Does ${assistant ?? "Notique"} contact my clients?`, "Never. You send everything yourself."],
       ["How do I add an email?", email],
       ...(told ? [["How will I know when something waits on me?", told] satisfies QA] : []),
-      ["Who can see what I add?", `${assistant ? `${assistant} and the` : "The"} Notique team. Other agents cannot. Outside services write out your recordings and draft your notes.`],
+      ["Who can see what I add?", `${assistant ? `${assistant} and the` : "The"} Notique team. Other agents cannot. ${assistant ? `${assistant} or the` : "The"} team can make a link that shows one client's checked notes for 14 days to anyone who has it. Outside services write out your recordings and draft your notes.`],
       ...(icon ? [["How do I put Notique on my home screen?", icon] satisfies QA] : []),
     ],
   };
