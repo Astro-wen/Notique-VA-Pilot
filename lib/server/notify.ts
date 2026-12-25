@@ -71,6 +71,16 @@ export async function sendSms(to: string, body: string): Promise<void> {
   }
 }
 
+/* ---------- Where a message leads ---------- */
+
+export const SITE = () => `https://${process.env.VERCEL_PROJECT_PRODUCTION_URL || "notiqueva.vercel.app"}`;
+
+/** Opens the request itself, not the list it is in. */
+export const requestLink = (task: { id: string; project_id: string }) => `${SITE()}/agent?project=${task.project_id}&request=${task.id}`;
+
+/** A title as a sentence of its own. */
+export const ended = (title: string) => (/[.!?]$/.test(title) ? title : `${title}.`);
+
 /* ---------- The words of the messages ---------- */
 
 // Nobody reads a reply to these texts and emails, so each one ends with the place in Notique where the answer goes.
@@ -78,9 +88,9 @@ export async function sendSms(to: string, body: string): Promise<void> {
 /** The assistant asked something on a request. The title is a sentence of its own. */
 export const questionText = (assistant: string, title: string, link: string) => `${assistant} needs your answer: ${title} Answer in Notique: ${link}`;
 
-/** The same for a plain message, which sends no notice of its own. */
+/** The same for a plain message. */
 const wroteText = (assistant: string, title: string, link: string) => `${assistant} wrote to you about this: ${title} Read it in Notique: ${link}`;
-/** That it was cancelled, or that the work on it goes on. Neither sends a notice. */
+/** That it was cancelled, or that the work on it goes on. */
 const didText = (did: string) => (assistant: string, title: string, link: string) => `${assistant} ${did} this request: ${title} See it in Notique: ${link}`;
 /** The words for each thing the assistant can do on a request, apart from finishing it. */
 export const GIVEN_TEXT = { question: questionText, message: wroteText, cancelled: didText("cancelled"), reopened: didText("reopened") };
@@ -116,3 +126,48 @@ export function briefText(first: string, lines: BriefLine[], link: string): stri
   // Two long questions take their room from the other lines.
   return full.length <= BRIEF_MAX ? full : at(200 - Math.ceil((full.length - BRIEF_MAX) / Math.max(1, lines.filter((l) => typeof l === "string").length)));
 }
+
+/* ---------- The words of a notice on her phone ---------- */
+
+export type NoticeKind = "question" | "message" | "delivered" | "cancelled" | "reopened" | "notes" | "assistant";
+
+/** What was written, as it was typed, in one line of at most 140 characters. */
+export function quoted(text: string): string {
+  const line = text.replace(/\s+/g, " ").trim();
+  return line.length > 140 ? `${cutWords(line, 137)}...` : line;
+}
+
+/** The title of one notice. count: how many questions wait on the notes of a conversation. */
+export function noticeTitle(kind: NoticeKind, who: string, count = 1): string {
+  if (kind === "message") return `${who} wrote to you`;
+  if (kind === "delivered") return `${who} finished a request`;
+  if (kind === "cancelled") return `${who} cancelled a request`;
+  if (kind === "reopened") return `${who} is working on this again`;
+  if (kind === "assistant") return `${who} is your assistant now`;
+  return count === 1 ? `${who} has a question` : `${who} has ${count} questions`;
+}
+
+export const ASSISTANT_BODY = "Your clients and requests stay as they are.";
+
+/** One of a kind and several, in the order they are told. */
+const COUNTED: [NoticeKind[], string, string][] = [
+  [["question", "notes"], "question", "questions"],
+  [["delivered"], "finished request", "finished requests"],
+  [["message"], "message", "messages"],
+  [["cancelled"], "cancelled request", "cancelled requests"],
+  [["reopened"], "reopened request", "reopened requests"],
+  [["assistant"], "new assistant", "new assistants"],
+];
+
+/** Several things in one notice: "3 things from Patrick", "1 question and 2 finished requests." who is null when it was not one person. */
+export function severalWords(things: { kind: NoticeKind; count: number }[], who: string | null): { title: string; body: string } {
+  const parts = COUNTED.flatMap(([kinds, one, more]) => {
+    const n = things.filter((t) => kinds.includes(t.kind)).reduce((sum, t) => sum + t.count, 0);
+    return n ? [`${n} ${n === 1 ? one : more}`] : [];
+  });
+  const all = things.reduce((sum, t) => sum + t.count, 0);
+  return { title: `${all} things ${who ? `from ${who}` : "in Notique"}`, body: `${parts.length > 1 ? `${parts.slice(0, -1).join(", ")} and ${parts.at(-1)}` : parts[0]}.` };
+}
+
+/** A text or an email about more than one request, or about none. */
+export const plainText = (title: string, body: string, link: string) => `${title}. ${body} Open Notique: ${link}`;

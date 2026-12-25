@@ -102,3 +102,18 @@ export function startOfWeekIn(now: Date, tz: string): Date {
   const guess = new Date(monday.getTime() - offset * 60000);
   return new Date(monday.getTime() - tzOffsetMinutes(guess, timeZone) * 60000);
 }
+
+/** Nothing is sent to a User from this hour of her evening on, until the hour below of the morning. */
+const [NIGHT_FROM, NIGHT_TO] = [20, 8];
+
+/** The moment itself by day, and in the night the 8:00 AM that ends it, on the User's clock. */
+export function outOfNight(at: Date, tz: string): Date {
+  const timeZone = safeZone(tz);
+  const offset = tzOffsetMinutes(at, timeZone);
+  const local = new Date(at.getTime() + offset * 60000);
+  const hour = local.getUTCHours();
+  if (hour >= NIGHT_TO && hour < NIGHT_FROM) return at;
+  const morning = Date.UTC(local.getUTCFullYear(), local.getUTCMonth(), local.getUTCDate() + (hour >= NIGHT_FROM ? 1 : 0), NIGHT_TO);
+  // The clocks may change in that night.
+  return new Date(morning - tzOffsetMinutes(new Date(morning - offset * 60000), timeZone) * 60000);
+}

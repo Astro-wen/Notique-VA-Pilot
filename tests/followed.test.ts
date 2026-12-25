@@ -2474,10 +2474,10 @@ test("the ticket says that she got no notice until she has opened the request", 
   tables.notifications = [];
   await add(user, "First meeting", "text_upload", [COMPS]);
   const [comps] = tables.tasks;
-  const said = async () => (await va("getTask", { task_id: comps.id })).unnoticed;
+  const said = async () => (await va("getTask", { task_id: comps.id })).notice;
   assert.equal(await said(), null);
   await va("sendTaskMessage", { task_id: comps.id, body: "I start today." });
-  assert.equal((await said()).kind, "message");
+  assert.deepEqual([(await said()).kind, (await said()).state], ["message", "none"]);
   assert.match((await said()).words, /^Patrick wrote to you about this: .+ Read it in Notique: http/);
   // Another VA wrote last: the text names that one, as her screen does.
   const second = person("va", "Paolo Santos");
@@ -2485,8 +2485,8 @@ test("the ticket says that she got no notice until she has opened the request", 
   tables.assignments.push({ va_id: second.id, agent_id: USER.id, created_at: "2026-12-02T00:00:00Z" });
   await as(second)("sendTaskMessage", { task_id: comps.id, body: "I help Patrick today." });
   assert.match((await said()).words, /^Paolo wrote to you about this: /);
-  assert.equal("unnoticed" in (await user("getTask", { task_id: comps.id })), false);
-  assert.equal(await said(), null);
+  assert.equal("notice" in (await user("getTask", { task_id: comps.id })), false);
+  assert.equal((await said()).state, "opened");
   await va("sendTaskMessage", { task_id: comps.id, body: "Which three?", ask: true });
   assert.match((await said()).words, /^Patrick needs your answer: /);
   // rv2-10: another VA adds a word. The question is still the one of the first.
@@ -2500,32 +2500,27 @@ test("the ticket says that she got no notice until she has opened the request", 
   comps.delivered_at = new Date((clock += 1000)).toISOString();
   assert.equal((await said()).kind, "delivered");
   assert.match((await said()).words, / is ready in Notique: /);
-  // A notice that did go out needs no text.
-  tables.notifications.push({ id: randomUUID(), agent_id: comps.agent_id, kind: "delivered", status: "sent", body: `Ready ?request=${comps.id}`, created_at: new Date(Date.parse(comps.delivered_at) + 1000).toISOString() });
-  assert.equal(await said(), null);
-  tables.notifications.pop();
-  assert.equal((await said()).kind, "delivered");
   await user("getTask", { task_id: comps.id });
-  assert.equal(await said(), null);
+  assert.equal((await said()).state, "opened");
 });
 
 test("sw2-4: a request that the VA cancelled or opened again says that she got no notice, until she has opened it", async () => {
   tables.notifications = [];
   await add(user, "First meeting", "text_upload", [COMPS, TERMS]);
   const [one, two] = tables.tasks;
-  const said = async (t: Row) => (await va("getTask", { task_id: t.id })).unnoticed;
+  const said = async (t: Row) => (await va("getTask", { task_id: t.id })).notice;
   await va("cancelTask", { task_id: one.id });
   assert.equal((await said(one)).kind, "cancelled");
   assert.match((await said(one)).words, /^Patrick cancelled this request: .+ See it in Notique: http/);
   await user("getTask", { task_id: one.id });
-  assert.equal(await said(one), null);
+  assert.equal((await said(one)).state, "opened");
   tables.files.push({ id: randomUUID(), task_id: two.id, project_id: PROJECT, name: "Terms", kind: "deliverable", status: "draft", created_at: "2026-12-24T22:00:00.000Z" });
   await va("deliverTask", { task_id: two.id });
   await va("setTaskFeedback", { task_id: two.id, feedback: "revision_requested" });
   assert.equal((await said(two)).kind, "reopened");
   assert.match((await said(two)).words, /^Patrick reopened this request: /);
   await user("getTask", { task_id: two.id });
-  assert.equal(await said(two), null);
+  assert.equal((await said(two)).state, "opened");
   // What she cancelled herself she knows.
   await user("cancelTask", { task_id: two.id });
   assert.equal(await said(two), null);
@@ -2701,7 +2696,7 @@ test("H31: a file she adds to an open request is news until a VA opens it, and a
   assert.equal(comps.status, "waiting");
   await va("addFile", { project_id: PROJECT, task_id: comps.id, kind: "attachment", name: "lockbox.jpg", url: "https://example.com/lockbox.jpg" });
   assert.deepEqual([comps.status, (await onHome()).length, (await va("vaCheckin", { agent_id: USER.id })).items.length], ["in_progress", 0, 0]);
-  assert.equal((await va("getTask", { task_id: comps.id })).unnoticed, null);
+  assert.equal((await va("getTask", { task_id: comps.id })).notice, null);
   comps.status = "delivered";
   assert.deepEqual(await rows(), []);
 });

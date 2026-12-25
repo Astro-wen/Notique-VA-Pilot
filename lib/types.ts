@@ -407,6 +407,10 @@ export interface MeResult {
   timezone_answered: boolean;
   /** Whether a mailbox can be connected on this site. Without one, no screen speaks of email. */
   mail: boolean;
+  /** For users: the public key a phone needs to turn notices on. Null while notices from the web app are not set up. */
+  push_key?: string | null;
+  /** For users: how many of her phones are saved, and whether notices by email and by text are on and connected. */
+  notices?: { phone: number; email: boolean; text: boolean };
 }
 
 export interface QueueEvent extends EventRow {
@@ -501,6 +505,8 @@ export interface CheckinItem {
   asked_at?: string | null;
   /** That was today, on the user's calendar. The ready message goes on to the next item. */
   asked_today?: boolean;
+  /** With confirm: the notice that went out, or will, for the conversation this note is from. Null when none did. */
+  notice?: Notice | null;
 }
 
 export interface CheckinResult {
@@ -691,8 +697,22 @@ export interface TaskDetail {
   contextEvents: { id: string; title: string; occurred_at: string }[];
   /** For staff: the later conversation that the first line of the ticket names. */
   after_event_id?: string;
-  /** For staff: what the User was last given here, while no notice of it went out and she has not opened the request. words: a text that says so. */
-  unnoticed?: { kind: "delivered" | "question" | "message" | "cancelled" | "reopened"; words: string } | null;
+  /** For staff: whether the User was told of what she was last given here. Null when there is nothing she could have missed. */
+  notice?: Notice | null;
+}
+
+/** What is certain about a notice to the User. */
+export interface Notice {
+  /** What it is about. notes: the questions left for her on a conversation. */
+  kind: "delivered" | "question" | "message" | "cancelled" | "reopened" | "notes";
+  state: "soon" | "held" | "sent" | "hand" | "opened" | "none";
+  /** When it leaves (held), left (sent, hand) or was opened. ISO. */
+  at: string | null;
+  by: "phone" | "email" | "text" | null;
+  /** First name of the VA who texted her by hand. */
+  who: string | null;
+  /** The text to copy: with none and held, and with sent once four hours passed unopened. */
+  words: string | null;
 }
 
 /** The VA's ticket: what is still open about its client. */
@@ -727,7 +747,8 @@ export interface AdminUser extends Profile {
   assigned_agent_ids: string[];
   /** For a User: her VAs, the one she knows as her assistant first. */
   served_by?: string[];
-  contact?: ContactPrefs | null;
+  /** devices: on how many phones a User turned notices on. */
+  contact?: (ContactPrefs & { devices?: number }) | null;
 }
 
 /** A sender whose name matches a client while the address is on no card. */

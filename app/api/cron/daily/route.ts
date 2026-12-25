@@ -1,43 +1,32 @@
-import { createHash, timingSafeEqual } from "node:crypto";
+import { allowed, answer, ranJob } from "@/lib/server/jobs";
+import { logDetail } from "@/lib/server/log";
 import { reconcileEvents, runDueWatches, sendMorningBriefs, syncMail } from "@/lib/server/rpc";
 
 export const maxDuration = 300;
 export const dynamic = "force-dynamic";
 
-/** True when both texts are the same. How long this takes says nothing about where they differ. */
-function sameText(a: string, b: string): boolean {
-  const digest = (text: string) => createHash("sha256").update(text).digest();
-  return timingSafeEqual(digest(a), digest(b));
-}
-
-/**
- * Only Vercel Cron may run the job. It sends CRON_SECRET with every run, once that variable is set in Vercel.
- * While no secret is set nobody may: a missing variable must never open the job to everyone.
- */
-function allowed(request: Request): boolean {
-  const secret = (process.env.CRON_SECRET ?? "").trim();
-  if (!secret) return false;
-  return sameText(request.headers.get("authorization") ?? "", `Bearer ${secret}`);
-}
-
 /**
  * Daily job, called by Vercel Cron (see vercel.json).
- * A request that does not carry CRON_SECRET gets 401 and nothing runs.
+ * A request that does not carry CRON_SECRET gets 401 and nothing runs. A step that fails does not hold up the others.
  */
 export async function GET(request: Request) {
-  if (!allowed(request)) {
-    return new Response(JSON.stringify({ error: "Not allowed." }), { status: 401, headers: { "content-type": "application/json" } });
+  if (!allowed(request)) return answer({ error: "Not allowed." }, 401);
+  const started = Date.now();
+  const failed: string[] = [];
+  async function step<T>(name: string, run: () => Promise<T>, otherwise: T): Promise<T> {
+    try {
+      return await run();
+    } catch (err) {
+      logDetail(`daily job, ${name}`, err);
+      failed.push(name);
+      return otherwise;
+    }
   }
-  try {
-    const started = Date.now();
-    const events = await reconcileEvents().catch(() => ({ advanced: 0 }));
-    const briefs = await sendMorningBriefs().catch(() => ({ sent: 0, skipped: 0 }));
-    // New client email. No paid read starts later than 170 seconds into the job.
-    const mail = await syncMail(started + 170000).catch(() => ({ mailboxes: 0, filed: 0, conversations: 0, suggested: 0, skipped: 0 }));
-    const watches = await runDueWatches(started + maxDuration * 1000);
-    return new Response(JSON.stringify({ ok: true, events, briefs, mail, watches }), { headers: { "content-type": "application/json", "cache-control": "no-store" } });
-  } catch (err) {
-    console.error("daily job failed", err);
-    return new Response(JSON.stringify({ error: "The daily job failed." }), { status: 500, headers: { "content-type": "application/json" } });
-  }
+  const events = await step("events", reconcileEvents, { advanced: 0 });
+  const briefs = await step("briefs", sendMorningBriefs, { sent: 0, skipped: 0 });
+  // New client email. No paid read starts later than 170 seconds into the job.
+  const mail = await step("mail", () => syncMail(started + 170000), { mailboxes: 0, filed: 0, conversations: 0, suggested: 0, skipped: 0 });
+  const watches = await step("watches", () => runDueWatches(started + maxDuration * 1000), { checked: 0, met: 0, skipped: 0 });
+  await ranJob("daily", failed);
+  return answer({ ok: failed.length === 0, failed, events, briefs, mail, watches });
 }

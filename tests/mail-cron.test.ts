@@ -82,7 +82,8 @@ test("with a secret set, only the request that carries it runs the job", async (
 
   const run = await knock({ authorization: `Bearer ${secret}` });
   assert.equal(run.status, 200);
-  assert.equal(run.body.ok, true);
+  // This database has no tables, and the answer names the steps that could not read theirs.
+  assert.deepEqual([run.body.ok, run.body.failed], [false, ["events", "briefs", "watches"]]);
   // The job ran: it asked the database, and reports the mail it checked.
   assert.ok(run.work > 0);
   assert.deepEqual(run.body.mail, { mailboxes: 0, filed: 0, conversations: 0, suggested: 0, skipped: 0 });

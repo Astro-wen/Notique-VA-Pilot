@@ -5,7 +5,7 @@ import { randomUUID } from "node:crypto";
 // eslint-disable-next-line @typescript-eslint/no-explicit-any
 export type Row = Record<string, any>;
 
-const NAMES = ["profiles", "assignments", "projects", "events", "transcript_lines", "facts", "tasks", "task_messages", "task_drafts", "audit_log", "share_links", "files", "watches", "client_contacts", "contact_prefs", "notifications", "mail_senders", "mail_messages", "mailboxes"];
+const NAMES = ["profiles", "assignments", "projects", "events", "transcript_lines", "facts", "tasks", "task_messages", "task_drafts", "audit_log", "share_links", "files", "watches", "client_contacts", "contact_prefs", "notifications", "push_devices", "mail_senders", "mail_messages", "mailboxes"];
 export const tables: Record<string, Row[]> = Object.fromEntries(NAMES.map((name) => [name, []]));
 
 let clock = Date.now();

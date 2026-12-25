@@ -1,0 +1,378 @@
+/**
+ * The notices to the User. A handler that a VA or an admin called puts one in the queue (the table notifications), and
+ * nothing else does. It waits two minutes, and longer when it is night where she is. Then one sender takes everything
+ * that waits for her, drops what she has opened or answered and what is no longer true, and sends the rest as one:
+ * to her phones, and only when no phone took it by email or text.
+ */
+import type { ContactPrefs, Notice, ReachChannel, Task } from "@/lib/types";
+import { whoActed, firstName } from "@/lib/client/who";
+import { vasInOrder, type Assignment } from "./assistant";
+import { logDetail } from "./log";
+import { ASSISTANT_BODY, GIVEN_TEXT, SITE, channels, ended, normalizePhone, noticeTitle, plainText, questionText, quoted, readyText, requestLink, sendEmail, sendSms, severalWords, type NoticeKind } from "./notify";
+import { givenOn, openedSince, type Given } from "./opened";
+import { pushKey, sendPush, type Device, type PushMessage } from "./push";
+import { db } from "./supabase";
+import { outOfNight } from "./time";
+import type { Said } from "./unread";
+
+/** How long a notice waits, so a mistake can be taken back and three things become one. */
+export const WAIT_MS = 2 * 60000;
+/** A sender that has not written its result by then has died. */
+const STUCK_MS = 5 * 60000;
+/** The job comes every 15 minutes. What has not left some time after that is not said to leave soon. */
+const LATE_MS = 20 * 60000;
+/** She got a notice and has not opened the request: after this time the VA is offered the text again. */
+const UNOPENED_MS = 4 * 3600000;
+
+interface Row {
+  id: string;
+  agent_id: string;
+  kind: string;
+  channel: string | null;
+  /** While an "assistant" waits: the id of the VA she knew before. Else what the notice was titled. */
+  subject: string | null;
+  /** While a question or a message waits: what was written. */
+  body: string;
+  status: "waiting" | "sending" | "sent" | "failed" | "dropped";
+  /** Whose name it carries. */
+  sent_by: string | null;
+  task_id: string | null;
+  event_id: string | null;
+  /** When it is to leave, and once it left, when it did. */
+  send_at: string | null;
+  created_at: string;
+}
+
+const COLUMNS = "id,agent_id,kind,channel,subject,body,status,sent_by,task_id,event_id,send_at,created_at";
+
+function failed(error: unknown): Error {
+  logDetail("notices", error);
+  return new Error("The notices could not be read.");
+}
+
+function rows<T>(res: { data: unknown; error: unknown }): T[] {
+  if (res.error) throw failed(res.error);
+  return (res.data ?? []) as T[];
+}
+
+/* ---------- How she can be reached ---------- */
+
+async function contactPrefs(agentId: string): Promise<ContactPrefs> {
+  const res = await db().from("contact_prefs").select("phone,notify,brief").eq("agent_id", agentId).maybeSingle();
+  return (res.data as ContactPrefs | null) ?? { phone: null, notify: "off", brief: "off" };
+}
+
+/** Where a message can actually go for this user, given what is set up and what they agreed to. Nobody but a User gets one. */
+export async function reachFor(agentId: string): Promise<{ email: boolean; sms: boolean; emailTo: string | null; smsTo: string | null; prefs: ContactPrefs }> {
+  const prefs = await contactPrefs(agentId);
+  const [profile] = rows<{ email: string; role: string }>(await db().from("profiles").select("email,role").eq("id", agentId).limit(1));
+  const [on, user] = [channels(), profile?.role === "agent"];
+  const smsTo = user && prefs.phone ? normalizePhone(prefs.phone) : null;
+  const emailTo = (user && profile.email) || null;
+  return { email: on.email && !!emailTo, sms: on.sms && !!smsTo, emailTo, smsTo, prefs };
+}
+
+const uses = (choice: ReachChannel, channel: "email" | "sms") => choice === channel || choice === "both";
+
+async function phonesOf(agentId: string): Promise<Device[]> {
+  return pushKey() ? rows<Device>(await db().from("push_devices").select("endpoint,p256dh,auth").eq("agent_id", agentId).limit(50)) : [];
+}
+
+/** By which ways a notice comes to her: how many of her phones, and by email or text where that is on and connected. */
+export async function noticeWays(agentId: string): Promise<{ phone: number; email: boolean; text: boolean }> {
+  const [phones, reach] = await Promise.all([phonesOf(agentId), reachFor(agentId)]);
+  return { phone: phones.length, email: reach.email && uses(reach.prefs.notify, "email"), text: reach.sms && uses(reach.prefs.notify, "sms") };
+}
+
+/** The first names a notice can carry, and the VA she knows as her assistant. */
+async function peopleOf(agentId: string, ids: (string | null)[]): Promise<{ assistantId: string | null; assistant: string | null; name: (id: string | null) => string }> {
+  const [assistantId = null] = vasInOrder(rows<Assignment>(await db().from("assignments").select("va_id,created_at").eq("agent_id", agentId)));
+  const wanted = [...new Set([...ids, assistantId].filter((id): id is string => !!id))];
+  const names = new Map(wanted.length ? rows<{ id: string; name: string }>(await db().from("profiles").select("id,name").in("id", wanted)).map((p) => [p.id, p.name]) : []);
+  const assistant = firstName(names.get(assistantId ?? ""));
+  return { assistantId, assistant, name: (id) => whoActed(names.get(id ?? ""), assistant) };
+}
+
+/* ---------- The queue ---------- */
+
+export interface NewNotice {
+  agent_id: string;
+  kind: NoticeKind;
+  /** The person whose name it carries. */
+  by: string;
+  task_id?: string;
+  event_id?: string;
+  /** Of a question or a message: what was written. */
+  text?: string;
+  /** Of "assistant": the VA she knew before. */
+  former?: string;
+}
+
+/** Puts a notice in the queue and answers when it leaves. Null when nothing can reach her, and then nothing waits. */
+export async function queueNotice(notice: NewNotice, now = new Date()): Promise<Date | null> {
+  const ways = await noticeWays(notice.agent_id);
+  if (!ways.phone && !ways.email && !ways.text) return null;
+  const [her] = rows<{ timezone: string; role: string }>(await db().from("profiles").select("timezone,role").eq("id", notice.agent_id).limit(1));
+  if (her?.role !== "agent") return null;
+  const at = outOfNight(new Date(now.getTime() + WAIT_MS), her.timezone);
+  const { agent_id, kind, by, task_id = null, event_id = null, text, former = null } = notice;
+  const res = await db().from("notifications").insert({ agent_id, kind, sent_by: by, task_id, event_id, subject: former, body: text ? quoted(text) : "", status: "waiting", send_at: at.toISOString() });
+  if (res.error) throw failed(res.error);
+  return at;
+}
+
+/* ---------- What is still true ---------- */
+
+type Request = Pick<Task, "id" | "agent_id" | "project_id" | "title" | "status" | "delivered_at" | "agent_feedback">;
+
+/** One thing of a notice that is about to go. */
+interface Thing {
+  kind: NoticeKind;
+  count: number;
+  by: string | null;
+  who: string;
+  title: string;
+  body: string;
+  link: string;
+  /** The subject of an email, and what an email or a text says. */
+  subject: string;
+  text: string;
+}
+
+const before = (a: string, b: string) => Date.parse(a) < Date.parse(b);
+
+/** Of what waits on one request, the row that still tells her something new, and what it tells. Null when none does. */
+async function onRequest(waiting: Row[], name: (id: string | null) => string): Promise<{ row: Row; thing: Thing } | null> {
+  const [task] = rows<Request>(await db().from("tasks").select("id,agent_id,project_id,title,status,delivered_at,agent_feedback").eq("id", waiting[0].task_id));
+  if (!task) return null;
+  const said = rows<Said>(await db().from("task_messages").select("id,task_id,sender_id,sender_role,body,created_at").eq("task_id", task.id).order("created_at"));
+  const given = await givenOn(task, said, failed);
+  if (!given) return null;
+  // Finished or cancelled, and opened again before she heard of it: for her nothing has happened.
+  if (given.kind === "reopened" && waiting.find((r) => ["delivered", "cancelled", "reopened"].includes(r.kind))?.kind !== "reopened") return null;
+  const written = ["question", "message"];
+  const standing: Row[] = [];
+  for (const r of waiting) {
+    if (written.includes(given.kind) ? !written.includes(r.kind) : r.kind !== given.kind) continue;
+    if (!(await openedSince(task, before(given.at, r.created_at) ? given.at : r.created_at, failed))) standing.push(r);
+  }
+  // A question goes before the words that were added to it.
+  const row = (given.kind === "question" ? standing.findLast((r) => r.kind === "question") : undefined) ?? standing.at(-1);
+  if (!row) return null;
+  const kind = given.kind === "question" ? (row.kind as "question" | "message") : given.kind;
+  const [who, link] = [name(row.sent_by), requestLink(task)];
+  const title = noticeTitle(kind, who);
+  const thing = { kind, count: 1, by: row.sent_by, who, title, link, body: written.includes(kind) ? row.body : task.title };
+  if (kind === "delivered") return { row, thing: { ...thing, subject: `${who} finished: ${task.title}`, text: readyText(task.title, link) } };
+  return { row, thing: { ...thing, subject: title, text: GIVEN_TEXT[kind](who, ended(task.title), link) } };
+}
+
+/** The questions a VA left for her on a conversation, as long as some of them wait. Told once, unless one was added since. */
+async function onNotes(waiting: Row[], name: (id: string | null) => string): Promise<{ row: Row; thing: Thing } | null> {
+  const row = waiting[waiting.length - 1];
+  const [event] = rows<{ id: string; project_id: string; status: string }>(await db().from("events").select("id,project_id,status").eq("id", row.event_id));
+  if (event?.status !== "submitted") return null;
+  const open = rows<{ id: string; verified_at: string | null }>(await db().from("facts").select("id,verified_at").eq("event_id", event.id).eq("verdict", "insufficient").is("resolved_at", null));
+  const [told] = rows<Row>(await db().from("notifications").select(COLUMNS).eq("event_id", event.id).eq("status", "sent").order("send_at", { ascending: false }).limit(1));
+  if (!open.length || (told?.send_at && open.every((f) => !f.verified_at || before(f.verified_at, told.send_at as string)))) return null;
+  const [project] = rows<{ client_name: string }>(await db().from("projects").select("client_name").eq("id", event.project_id));
+  const who = name(row.sent_by);
+  const [title, body, link] = [noticeTitle("notes", who, open.length), `About ${ended(project?.client_name ?? "a client")}`, `${SITE()}/agent?project=${event.project_id}&show=notes`];
+  return { row, thing: { kind: "notes", count: open.length, by: row.sent_by, who, title, body, link, subject: title, text: plainText(title, body, link) } };
+}
+
+/** Of everything that waits for her, what she still has to hear. */
+async function standing(waiting: Row[]): Promise<{ row: Row; thing: Thing }[]> {
+  const people = await peopleOf(waiting[0].agent_id, waiting.map((r) => r.sent_by));
+  const found: ({ row: Row; thing: Thing } | null)[] = [];
+  for (const id of new Set(waiting.flatMap((r) => r.task_id ?? []))) found.push(await onRequest(waiting.filter((r) => r.task_id === id), people.name));
+  for (const id of new Set(waiting.flatMap((r) => (r.kind === "notes" && r.event_id) || []))) found.push(await onNotes(waiting.filter((r) => r.kind === "notes" && r.event_id === id), people.name));
+  const assistants = waiting.filter((r) => r.kind === "assistant");
+  const newest = assistants.at(-1);
+  // Changed and changed back is no news.
+  if (newest?.sent_by && newest.sent_by === people.assistantId && newest.sent_by !== assistants[0].subject) {
+    const [who, link] = [people.name(newest.sent_by), `${SITE()}/agent`];
+    const title = noticeTitle("assistant", who);
+    found.push({ row: newest, thing: { kind: "assistant", count: 1, by: newest.sent_by, who, title, body: ASSISTANT_BODY, link, subject: title, text: plainText(title, ASSISTANT_BODY, link) } });
+  }
+  return found.flatMap((f) => f ?? []);
+}
+
+/* ---------- The one sender ---------- */
+
+/** Sends to every phone of hers and takes off the list the ones that are gone. True when at least one took it. */
+async function toPhones(phones: Device[], message: PushMessage, againMs?: number): Promise<boolean> {
+  const answers = await Promise.all(phones.map((phone) => sendPush(phone, message, SITE(), againMs)));
+  const gone = phones.filter((_, i) => answers[i] === "gone").map((phone) => phone.endpoint);
+  for (const endpoint of gone) {
+    const res = await db().from("push_devices").delete().eq("endpoint", endpoint);
+    if (res.error) logDetail("dead phone not removed", res.error);
+  }
+  return answers.includes("ok");
+}
+
+/** One thing is one notice: her phones first, then email, then text. Answers what took it, or null. */
+async function send(agentId: string, message: PushMessage, subject: string, text: string, againMs?: number): Promise<{ channel: "push" | "email" | "sms"; recipient: string | null } | null> {
+  const phones = await phonesOf(agentId);
+  if (phones.length && (await toPhones(phones, message, againMs))) return { channel: "push", recipient: null };
+  const reach = await reachFor(agentId);
+  for (const channel of ["email", "sms"] as const) {
+    const to = channel === "email" ? reach.emailTo : reach.smsTo;
+    if (!reach[channel] || !to || !uses(reach.prefs.notify, channel)) continue;
+    try {
+      await (channel === "email" ? sendEmail(to, subject, text) : sendSms(to, text));
+      return { channel, recipient: to };
+    } catch {
+      /* Why is in the log. The next way is tried. */
+    }
+  }
+  return null;
+}
+
+export interface Sent {
+  sent: number;
+  dropped: number;
+  failed: number;
+}
+
+const NOTHING: Sent = { sent: 0, dropped: 0, failed: 0 };
+
+/** Sends her what is due. Two at once send one notice: each row goes to the one that took it out of the queue. */
+export async function sendDue(agentId: string, now = new Date(), againMs?: number): Promise<Sent> {
+  const waits = () => db().from("notifications").select("id").eq("agent_id", agentId).eq("status", "waiting");
+  if (!rows(await waits().lte("send_at", now.toISOString()).limit(1)).length) return NOTHING;
+  const [her] = rows<{ timezone: string; role: string }>(await db().from("profiles").select("timezone,role").eq("id", agentId).limit(1));
+  const morning = outOfNight(now, her?.timezone ?? "");
+  if (morning > now) {
+    rows(await db().from("notifications").update({ send_at: morning.toISOString() }).eq("agent_id", agentId).eq("status", "waiting").select("id"));
+    return NOTHING;
+  }
+  const taken = rows<Row>(await db().from("notifications").update({ status: "sending", send_at: now.toISOString() }).eq("agent_id", agentId).eq("status", "waiting").select(COLUMNS)).sort((a, b) => Date.parse(a.created_at) - Date.parse(b.created_at));
+  if (!taken.length) return NOTHING;
+  const write = async (ids: string[], patch: Record<string, unknown>) => {
+    if (!ids.length) return;
+    const res = await db().from("notifications").update(patch).in("id", ids).eq("status", "sending");
+    if (res.error) logDetail("notice not recorded", res.error);
+  };
+  let left: { row: Row; thing: Thing }[];
+  try {
+    left = her?.role === "agent" ? await standing(taken) : [];
+  } catch (err) {
+    // Nothing was sent yet, so it goes back and the job tries again.
+    await write(taken.map((r) => r.id), { status: "waiting" });
+    throw err;
+  }
+  const ids = left.map((l) => l.row.id);
+  await write(taken.map((r) => r.id).filter((id) => !ids.includes(id)), { status: "dropped" });
+  if (!left.length) return { ...NOTHING, dropped: taken.length };
+  const [{ row, thing }] = left;
+  const things = left.map((l) => l.thing);
+  const several = things.length > 1 ? severalWords(things, new Set(things.map((t) => t.by)).size === 1 ? thing.who : null) : null;
+  const { title, body } = several ?? thing;
+  const link = several ? `${SITE()}/agent` : thing.link;
+  const text = several ? plainText(title, body, link) : thing.text;
+  const subject = several ? title : thing.subject;
+  const went = await send(agentId, { title, body, navigate: link, tag: (several ? null : (row.task_id ?? row.event_id)) ?? row.id }, subject, text, againMs).catch((err) => (logDetail("notice not sent", err), null));
+  const words = went && went.channel !== "push" ? { subject: went.channel === "email" ? subject : null, body: text } : { subject: title, body };
+  await write(ids, { status: went ? "sent" : "failed", channel: went?.channel ?? null, recipient: went?.recipient ?? null, error: went ? null : "nothing took it", send_at: new Date(Math.max(Date.now(), now.getTime())).toISOString(), ...words });
+  return { sent: went ? 1 : 0, dropped: taken.length - ids.length, failed: went ? 0 : 1 };
+}
+
+/** The job: what the night held, and what a function that died left behind. Nobody's notice holds up another's. */
+export async function sendAllDue(endsAt: number, now = new Date()): Promise<Sent & { errors: number }> {
+  rows(await db().from("notifications").update({ status: "waiting" }).eq("status", "sending").lt("send_at", new Date(now.getTime() - STUCK_MS).toISOString()).select("id"));
+  const due = rows<{ agent_id: string }>(await db().from("notifications").select("agent_id").eq("status", "waiting").lte("send_at", now.toISOString()).order("send_at").limit(1000));
+  const all = { ...NOTHING, errors: 0 };
+  const users = [...new Set(due.map((r) => r.agent_id))];
+  for (let i = 0; i < users.length && Date.now() < endsAt; i += 5) {
+    const done = await Promise.all(users.slice(i, i + 5).map((id) => sendDue(id, now).catch((err) => (logDetail("notices of one User", err), null))));
+    for (const one of done) {
+      if (!one) all.errors += 1;
+      else for (const key of ["sent", "dropped", "failed"] as const) all[key] += one[key];
+    }
+  }
+  return all;
+}
+
+/** "Notices are on", at once and at any hour: she holds the phone in her hand. */
+export async function sendOn(agentId: string, phone: Device): Promise<void> {
+  const { assistant } = await peopleOf(agentId, []);
+  const [title, body] = ["Notices are on", assistant ? `${assistant} can reach you here.` : "Questions and finished work show here."];
+  const went = await toPhones([phone], { title, body, navigate: `${SITE()}/agent`, tag: "on" });
+  const res = await db().from("notifications").insert({ agent_id: agentId, kind: "on", channel: "push", subject: title, body, status: went ? "sent" : "failed", error: went ? null : "nothing took it", send_at: new Date().toISOString() });
+  if (res.error) logDetail("notice not recorded", res.error);
+}
+
+/* ---------- What the VA reads ---------- */
+
+const BY = { push: "phone", email: "email", sms: "text" } as const;
+const at = (r: Row) => r.send_at ?? r.created_at;
+
+/** Of these rows, whether one leaves soon or in the morning, or how and when the last one left. Null when none did. */
+async function stateOf(found: Row[], agentId: string, now: Date): Promise<Omit<Notice, "kind" | "words"> | null> {
+  const on = { at: null, by: null, who: null };
+  const waiting = found.filter((r) => r.status === "waiting" || r.status === "sending").sort((a, b) => Date.parse(at(b)) - Date.parse(at(a)))[0];
+  if (waiting) {
+    const [her] = rows<{ timezone: string }>(await db().from("profiles").select("timezone").eq("id", agentId).limit(1));
+    const due = new Date(Math.max(Date.parse(at(waiting)), now.getTime()));
+    const leaves = outOfNight(due, her?.timezone ?? "");
+    if (waiting.status === "waiting" && leaves.getTime() - now.getTime() > WAIT_MS + 60000) return { ...on, state: "held", at: leaves.toISOString() };
+    if (now.getTime() - Date.parse(at(waiting)) <= LATE_MS) return { ...on, state: "soon" };
+  }
+  const sent = found.filter((r) => r.status === "sent").sort((a, b) => Date.parse(at(b)) - Date.parse(at(a)))[0];
+  if (!sent) return null;
+  if (sent.channel === "hand") return { ...on, state: "hand", at: at(sent), who: (await peopleOf(agentId, [sent.sent_by])).name(sent.sent_by) };
+  return { ...on, state: "sent", at: at(sent), by: BY[sent.channel as keyof typeof BY] ?? null };
+}
+
+/** A text that tells her what she was given, for the VA to send by hand. It names the one who wrote, as the notice and her screen do. */
+async function handText(task: Request, given: Given): Promise<string> {
+  if (given.kind === "delivered") return readyText(task.title, requestLink(task));
+  const { name } = await peopleOf(task.agent_id, [given.sender_id]);
+  return (given.kind === "question" ? questionText : GIVEN_TEXT[given.kind])(name(given.sender_id), ended(task.title), requestLink(task));
+}
+
+/** Whether she was told of what she was last given on this request. Null when there is nothing she could have missed. */
+export async function noticeOn(task: Request, given: Given | null, fail: (error: unknown) => Error, now = new Date()): Promise<Notice | null> {
+  if (!given) return null;
+  const opened = await openedSince(task, given.at, fail);
+  if (opened) return opened.at ? { kind: given.kind, state: "opened", at: opened.at, by: null, who: null, words: null } : null;
+  const res = await db().from("notifications").select(COLUMNS).eq("task_id", task.id).order("created_at", { ascending: false }).limit(50);
+  if (res.error) {
+    // Nothing is certain then, so nothing is said.
+    logDetail("notice of a request", res.error);
+    return null;
+  }
+  const all = (res.data ?? []) as Row[];
+  const state = await stateOf(all.filter((r) => r.status !== "sent" || !before(at(r), given.at)), task.agent_id, now);
+  if (!state && given.kind === "reopened" && all[0]?.kind === "reopened" && all[0].status === "dropped" && !before(all[0].created_at, given.at)) return null;
+  const late = state?.state === "sent" && now.getTime() - Date.parse(state.at as string) >= UNOPENED_MS;
+  return { ...(state ?? { state: "none", at: null, by: null, who: null }), kind: given.kind, words: !state || state.state === "held" || late ? await handText(task, given) : null };
+}
+
+/** The same for notes that wait for her answer, by note. A note of a conversation she got no notice of is not in it. */
+export async function noticesOnNotes(agentId: string, factIds: string[], now = new Date()): Promise<Map<string, Notice>> {
+  const found = new Map<string, Notice>();
+  if (!factIds.length) return found;
+  const notes = rows<{ id: string; event_id: string }>(await db().from("facts").select("id,event_id").in("id", factIds.slice(0, 100)));
+  const events = [...new Set(notes.map((n) => n.event_id))];
+  const sent = rows<Row>(await db().from("notifications").select(COLUMNS).eq("kind", "notes").in("event_id", events).order("created_at", { ascending: false }).limit(200));
+  for (const id of events) {
+    const mine = sent.filter((r) => r.event_id === id);
+    const state = mine.length ? await stateOf(mine, agentId, now) : null;
+    if (state) for (const n of notes) if (n.event_id === id) found.set(n.id, { ...state, kind: "notes", words: null });
+  }
+  return found;
+}
+
+/** "I texted her": the VA told her by hand, so what still waits about it does not go out as well. */
+export async function toldByHand(task: Request, given: Given, vaId: string, fail: (error: unknown) => Error): Promise<void> {
+  const mine = () => db().from("notifications");
+  const dropped = await mine().update({ status: "dropped" }).eq("task_id", task.id).eq("status", "waiting").select("id");
+  if (dropped.error) throw fail(dropped.error);
+  const told = await mine().select("id").eq("task_id", task.id).eq("channel", "hand").gte("send_at", given.at).limit(1);
+  if (told.error) throw fail(told.error);
+  if (told.data.length) return;
+  const res = await mine().insert({ agent_id: task.agent_id, kind: given.kind, channel: "hand", body: await handText(task, given), status: "sent", sent_by: vaId, task_id: task.id, send_at: new Date().toISOString() });
+  if (res.error) throw fail(res.error);
+}

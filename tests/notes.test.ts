@@ -786,21 +786,15 @@ test("the notices name the VA who did it, whoever her assistant is", async () =>
   Object.assign(tables, { contact_prefs: [{ agent_id: USER.id, phone: null, notify: "email", brief: "off" }], notifications: [], mail_senders: [] });
   Object.assign(process.env, { RESEND_API_KEY: "unit-test", EMAIL_FROM: "x@example.invalid" });
   try {
-    for (const [who, asked, done] of [
-      [VA, "Patrick has a question", "Patrick finished: Send homes"],
-      [second, "Paolo has a question", "Paolo finished: Send homes"],
-    ] as [Profile, string, string][]) {
+    for (const who of [VA, second]) {
       const as = (name: string, args: Row) => handlers[name]({ profile: who }, args) as Promise<Row>;
       tables.notifications = [];
       const open = ticket("in_progress");
       tables.tasks = [open];
       tables.files = [{ id: randomUUID(), project_id: PROJECT, task_id: open.id, kind: "deliverable", status: "draft", name: "Homes", uploaded_by: who.id }];
       await as("sendTaskMessage", { task_id: open.id, body: "Which three?", ask: true });
-      for (let i = 0; i < 1000 && tables.notifications.length < 1; i += 1) await new Promise((r) => setTimeout(r, 5));
       await as("deliverTask", { task_id: open.id });
-      for (let i = 0; i < 1000 && tables.notifications.length < 2; i += 1) await new Promise((r) => setTimeout(r, 5));
-      assert.deepEqual(tables.notifications.map((n) => n.subject), [asked, done]);
-      assert.ok(String(tables.notifications[0].body).startsWith(`${asked.replace(" has a question", "")} needs your answer: Send homes.`));
+      assert.deepEqual(tables.notifications.map((n) => [n.kind, n.sent_by, n.status]), [["question", who.id, "waiting"], ["delivered", who.id, "waiting"]]);
     }
   } finally {
     delete process.env.RESEND_API_KEY;

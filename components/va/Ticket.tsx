@@ -446,10 +446,10 @@ export function Ticket({ nav, taskId, onChanged }: { nav: VaNav; taskId: string;
   }
 
   /** Stands by what she was given until she has opened the request. The toast that said it is gone after a few seconds. */
-  const unnoticed = data.unnoticed ? (
+  const unnoticed = data.notice?.state === "none" ? (
     <p className="flex flex-wrap items-center gap-x-3 text-[13px] text-ink-3">
       {first} got no notice of this.
-      <button className="btn min-h-7 font-medium text-accent hover:underline pointer-coarse:min-h-11" onClick={() => copyText(data.unnoticed?.words ?? "")}>
+      <button className="btn min-h-7 font-medium text-accent hover:underline pointer-coarse:min-h-11" onClick={() => copyText(data.notice?.words ?? "")}>
         Copy a text for {first}
       </button>
     </p>
@@ -714,7 +714,7 @@ export function Ticket({ nav, taskId, onChanged }: { nav: VaNav; taskId: string;
           ) : null}
           {task.status === "delivered" && askTime ? <div className="w-full">{timeForm}</div> : null}
           <Failed fail={fail} keys={["time"]} />
-          {data.unnoticed?.kind === "delivered" ? <div className="w-full">{unnoticed}</div> : null}
+          {data.notice?.kind === "delivered" ? <div className="w-full">{unnoticed}</div> : null}
         </div>
       ) : null}
 
@@ -804,7 +804,7 @@ export function Ticket({ nav, taskId, onChanged }: { nav: VaNav; taskId: string;
               tz={tz}
               canAsk={open}
               disabled={task.status === "cancelled" ? "This ticket was cancelled." : null}
-              below={data.unnoticed && data.unnoticed.kind !== "delivered" ? <div className={cx("mt-1.5 flex", ["question", "message"].includes(data.unnoticed.kind) ? "justify-end" : "justify-center")}>{unnoticed}</div> : null}
+              below={data.notice?.state === "none" && data.notice.kind !== "delivered" ? <div className={cx("mt-1.5 flex", ["question", "message"].includes(data.notice.kind) ? "justify-end" : "justify-center")}>{unnoticed}</div> : null}
               onSent={(answer) => {
                 reload(true);
                 onChanged();

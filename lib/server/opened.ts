@@ -2,6 +2,8 @@
  * What the assistant did on a request that the User has not opened since: a message that is the last word on it, or
  * that it was cancelled. Her home page shows it until she opens the request. The audit log keeps how far she had read.
  */
+import { OPEN_WORK } from "@/lib/tickets";
+import type { Task } from "@/lib/types";
 import { inParts } from "./needed";
 import { db } from "./supabase";
 import { questionIn, type Said } from "./unread";
@@ -76,10 +78,23 @@ export function lastGiven(task: { status: string; delivered_at: string | null; a
   return task.status === "waiting" ? { kind: "question", at: said.created_at, sender_id: (questionIn(messages) ?? said).sender_id } : { kind: "message", at: said.created_at, sender_id: said.sender_id };
 }
 
-/** Whether she has opened the request since. What is from before openings were kept counts as opened, since nobody can say. */
-export async function openedSince(taskId: string, at: string, fail: (error: unknown) => Error): Promise<boolean> {
-  if (Date.parse(at) < Date.parse(KNOWN_FROM)) return true;
-  const res = await db().from("audit_log").select("at").eq("action", OPENED).eq("object_id", taskId).gte("at", at).limit(1);
+/** What the assistant last gave her on this request, or did with it: a VA who cancelled it or opened it again. */
+export async function givenOn(task: Pick<Task, "id" | "agent_id" | "status" | "delivered_at" | "agent_feedback">, messages: Said[], fail: (error: unknown) => Error): Promise<Given | null> {
+  if (!["cancelled", ...OPEN_WORK].includes(task.status)) return lastGiven(task, messages);
+  const res = await db().from("audit_log").select("actor_id,action,at").in("action", [CANCELLED, REOPENED]).eq("object_id", task.id).neq("actor_id", task.agent_id).order("at", { ascending: false }).limit(1);
   if (res.error) throw fail(res.error);
-  return (res.data ?? []).length > 0;
+  const [act] = (res.data ?? []) as { actor_id: string; action: string; at: string }[];
+  return lastGiven(task, messages, act ? { kind: act.action === REOPENED ? "reopened" : "cancelled", at: act.at, sender_id: act.actor_id } : null);
+}
+
+/**
+ * When she first opened the request since then. Null when she has not. at is null when it counts as opened and nobody
+ * can say when: it is from before openings were kept, or the VA added for her what answers it.
+ */
+export async function openedSince(task: Pick<Task, "id" | "agent_id">, at: string, fail: (error: unknown) => Error): Promise<{ at: string | null } | null> {
+  if (Date.parse(at) < Date.parse(KNOWN_FROM)) return { at: null };
+  const res = await db().from("audit_log").select("actor_id,at").eq("action", OPENED).eq("object_id", task.id).gte("at", at).order("at", { ascending: true }).limit(50);
+  if (res.error) throw fail(res.error);
+  const rows = (res.data ?? []) as { actor_id: string | null; at: string }[];
+  return rows.length ? { at: rows.find((r) => r.actor_id === task.agent_id)?.at ?? null } : null;
 }
