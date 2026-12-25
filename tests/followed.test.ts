@@ -3530,3 +3530,31 @@ test("c44: words of the VA that still say what the User corrected keep the warni
   await va("saveDraftText", { task_id: ticket.id, body: "They offer $480,000 in cash.", seen_change: true });
   assert.equal(await draftOf(ticket.id), false);
 });
+
+test("a newer price that waits for the User or for the VA is on the open tickets, not checked, and so is what the User put right", async () => {
+  const OLD = { section: "budget", tag: "Budget", statement: "Their budget is $640,000." };
+  const NOW = "Their budget is $655,000.";
+  const first = await add(user, "First meeting", "text_upload", [OLD]);
+  await submit(first);
+  const { id } = (await user("createTask", { project_id: PROJECT, title: "Find homes for sale near the park", description: "Up to $640,000." })) as Row;
+  const list = async () => (await va("getTask", { task_id: id })).task.changed_since.map((c: Row) => [c.statement, c.before, c.checked, c.by_user]);
+  const second = await add(user, "They called", "text_upload", [{ ...OLD, statement: NOW, change_type: "changed", supersedes_id: factOf(first).id }]);
+  const note = factOf(second);
+  await va("setVerdict", { fact_id: note.id, verdict: "insufficient" });
+  await va("submitEvent", { event_id: second, checks: CHECKS });
+  const waits = [[NOW, OLD.statement, false, false]];
+  assert.deepEqual(await list(), waits);
+  await user("answerFact", { fact_id: note.id, answer: "yes" });
+  assert.deepEqual(await list(), [[NOW, OLD.statement, true, false]]);
+  // She puts it right herself. Until the VA has saved it, it is not checked.
+  const HERS = "Their budget is $660,000.";
+  await user("answerFact", { fact_id: note.id, answer: "undo" });
+  await user("answerFact", { fact_id: note.id, answer: "yes" });
+  await user("answerFact", { fact_id: note.id, answer: "not_right", from_statement: NOW, statement: HERS });
+  assert.deepEqual(await list(), [[HERS, OLD.statement, false, true]]);
+  await va("settleAnswer", { fact_id: note.id, from_statement: NOW, statement: HERS });
+  assert.deepEqual(await list(), [[HERS, OLD.statement, true, true]]);
+  // Only that it is not true: nothing newer is known yet.
+  await user("answerFact", { fact_id: note.id, answer: "not_right", from_statement: HERS });
+  assert.deepEqual(await list(), []);
+});

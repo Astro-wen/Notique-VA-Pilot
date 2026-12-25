@@ -488,7 +488,7 @@ export function AgentProject({ projectId, preview, onBack, onDeleted, openReques
   const line = projectLine(data.facts.some((f) => f.section === "budget") ? { ...data.project, budget: null } : data.project);
 
   // The newest conversation. A checked one where nothing came up is passed over. One nobody has checked yet says why it gave no notes.
-  const withNotes = new Set([...data.facts, ...(data.historyFacts ?? [])].map((f) => f.event_id));
+  const withNotes = new Set([...data.facts, ...(data.historyFacts ?? []), ...(data.needsInput ?? []), ...(data.userAnswered ?? [])].map((f) => f.event_id));
   const recent = data.events.filter((e) => e.summary || withNotes.has(e.id)).sort((a, b) => b.occurred_at.localeCompare(a.occurred_at));
   const latest = recent.find((e) => withNotes.has(e.id) || e.status === "ready" || e.status === "in_review") ?? recent[0];
   // Nothing is checked yet, and the newest conversation says when it will be. Then the single notes need not say it.

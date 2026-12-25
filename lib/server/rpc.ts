@@ -467,6 +467,23 @@ const editedSince = (task: { created_at: string }, note: { statement: string } |
 };
 
 /**
+ * A newer word that waits for the User's answer, or for the VA after it, is told on the tickets like one nobody has checked,
+ * as the client's page no longer has the older one among what stands. What the User put right goes with it in the User's words.
+ */
+async function withWaiting(known: Map<string, Omit<ChangeNote, "checked"> & { waits?: true }>, steps: Map<string, WordStep[]>): Promise<void> {
+  const asked = [...known.values()].filter((n) => n.verdict === "insufficient" && n.section !== "questions");
+  const on = await readOnNotes(asked.map((n) => n.id), unread);
+  for (const n of asked) {
+    const { answer, settled } = on.get(n.id) ?? {};
+    if (n.resolved_at && (!answer || settled)) continue;
+    if (answer?.not_right && answer.not_right !== "words") continue;
+    const statement = answer?.not_right ? answer.text : n.statement;
+    if (answer?.not_right) steps.set(n.id, [...(steps.get(n.id) ?? []), { at: answer.at, from: n.statement, to: statement, byUser: true }]);
+    known.set(n.id, { ...n, statement, verdict: "pending", resolved_at: null, waits: true });
+  }
+}
+
+/**
  * What changed for the client of each ticket while it was open, by ticket, from the conversations that have been read.
  * The lists count what the ticket shows, so both come from here. Only notes that replaced another one or that the User
  * corrected can be a change, and only those are read. With changedAfter: what changed since each was delivered.
@@ -474,7 +491,7 @@ const editedSince = (task: { created_at: string }, note: { statement: string } |
 async function changesOn(tasks: ChangeTask[], since: typeof changedSince = changedSince): Promise<Map<string, ChangedSince[]>> {
   if (tasks.length === 0) return new Map();
   const [projectIds, agentIds] = [Array.from(new Set(tasks.map((t) => t.project_id))), Array.from(new Set(tasks.map((t) => t.agent_id)))];
-  type Row = Omit<ChangeNote, "checked"> & { project_id: string; event_id: string };
+  type Row = Omit<ChangeNote, "checked"> & { project_id: string; event_id: string; waits?: true };
   const read = () => db().from("facts").select("id,project_id,event_id,section,tag,subject,statement,verdict,change_type,changed_from,supersedes_id,resolved_at,created_at");
   const [names, clients, corrected, replacing, byVa] = await Promise.all([
     nameMap(agentIds),
@@ -493,12 +510,13 @@ async function changesOn(tasks: ChangeTask[], since: typeof changedSince = chang
     stepsOf(fixed.filter((id) => known.has(id))),
     inParts(eventIds, 100, async (ids) => q(await db().from("events").select("id,status,title").in("id", ids).in("status", ["submitted", "ready", "in_review"])) as { id: string; status: string; title: string }[]),
   ]);
+  await withWaiting(known, steps);
   const status = new Map(events.map((e) => [e.id, e.status]));
   const titles = new Map(events.map((e) => [e.id, e.title]));
   const client = new Map(clients.map((c) => [c.id, c.client_name]));
   const notes = new Map<string, ChangeNote[]>();
   for (const n of [...known.values()].sort((x, y) => Date.parse(y.created_at) - Date.parse(x.created_at) || x.id.localeCompare(y.id))) {
-    if (status.has(n.event_id)) notes.set(n.project_id, [...(notes.get(n.project_id) ?? []), { ...n, event_title: titles.get(n.event_id), checked: status.get(n.event_id) === "submitted" }]);
+    if (status.has(n.event_id)) notes.set(n.project_id, [...(notes.get(n.project_id) ?? []), { ...n, event_title: titles.get(n.event_id), checked: !n.waits && status.get(n.event_id) === "submitted" }]);
   }
   return new Map(tasks.map((t) => [t.id, since(t, notes.get(t.project_id) ?? [], steps, [client.get(t.project_id) ?? "", names[t.agent_id] ?? ""])]));
 }
