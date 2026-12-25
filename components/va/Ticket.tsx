@@ -11,13 +11,14 @@ import { Badge, Button, ErrorNote, Field, Fold, IconButton, Input, Modal, Select
 import type { VaNav } from "./Console";
 import { DraftPanel, type DraftFile } from "./DraftPanel";
 import { commitHeld, useHeld } from "./live";
+import { laterThanPromised, promisedPreset } from "./promisedHour";
 import { MinutesField, Swap, afterPromise, heading, openDue, promisedDay, rowH, rowHSmall, useFlash } from "./ticketBits";
 
 /** A timer that has run longer than this was most likely forgotten, so the VA says how long the work took. */
 const LONG_RUN_MS = 4 * 3600 * 1000;
 
-/** Common delivery times in the User's day, so nobody has to fight the date picker. `value` is what the field holds. */
-function etaPresets(tz: string): { label: string; value: string }[] {
+/** The promised hour, then common delivery times in the User's day, so nobody has to fight the date picker. `value` is what the field holds. */
+function etaPresets(tz: string, task: Task): { label: string; value: string }[] {
   const today = Date.parse(toLocalInput(null, tz).slice(0, 10));
   const at = (days: number, hour: number) => `${new Date(today + days * 86400000).toISOString().slice(0, 10)}T${String(hour).padStart(2, "0")}:00`;
   const list = [
@@ -26,7 +27,9 @@ function etaPresets(tz: string): { label: string; value: string }[] {
     { label: "Tomorrow 5 PM", value: at(1, 17) },
     { label: "In 2 days, 5 PM", value: at(2, 17) },
   ];
-  return list.filter((p) => (fromLocalInput(p.value, tz)?.getTime() ?? 0) > Date.now() + 30 * 60 * 1000);
+  const promised = promisedPreset(task, tz);
+  const rest = list.filter((p) => p.value !== promised?.value && (fromLocalInput(p.value, tz)?.getTime() ?? 0) > Date.now() + 30 * 60 * 1000);
+  return promised ? [promised, ...rest] : rest;
 }
 
 /* What is typed into a request is kept for this visit until it is sent or cancelled. A chosen screenshot stays only while the page is open. */
@@ -372,8 +375,8 @@ export function Ticket({ nav, taskId, onChanged }: { nav: VaNav; taskId: string;
   // The time in the field, while it is not the one that is saved.
   const picked = eta && !(task.eta && toLocalInput(task.eta, tz) === eta) ? fromLocalInput(eta, tz)?.toISOString() ?? null : null;
   const promised = promisedDay(task, tz);
-  // The time in the field or the one that is saved, when it is after the day the User promised the client.
-  const tooLate = afterPromise(task, tz, picked ?? task.eta);
+  // The time in the field or the one that is saved, when it is after what the User promised the client.
+  const tooLate = laterThanPromised(task, tz, picked ?? task.eta);
   const state = taskState(task.status, "va", first);
   const client = data.project.client_name;
   // What the first line of the ticket says is not said again in the history under it.
@@ -583,7 +586,7 @@ export function Ticket({ nav, taskId, onChanged }: { nav: VaNav; taskId: string;
                 </Button>
               </div>
               <div className="mt-1.5 flex flex-wrap gap-1.5">
-                {etaPresets(tz).map((p) => (
+                {etaPresets(tz, task).map((p) => (
                   <button
                     key={p.label}
                     type="button"
@@ -607,7 +610,7 @@ export function Ticket({ nav, taskId, onChanged }: { nav: VaNav; taskId: string;
                 ) : (
                   "Set this first."
                 )}
-                {tooLate ? <span className="font-medium text-warn">{`. ${tooLate}`}</span> : null}
+                {tooLate ? <span className="block font-medium text-warn">{tooLate}</span> : null}
               </p>
             </div>
             <div>

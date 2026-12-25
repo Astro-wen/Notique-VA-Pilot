@@ -8,7 +8,7 @@ import { logDetail } from "./log";
 import type { ChangeTask } from "./changes";
 import { asNew, newMessagesOn } from "./unread";
 import { db } from "./supabase";
-import { spanWords } from "@/lib/client/format";
+import { dayText as dayIn, spanWords } from "@/lib/client/format";
 
 // The VA's daily worklist: one list across every user the VA serves, read from what is already stored.
 // The rules are the pure functions in the first half of this file. The handler at the end only fetches rows.
@@ -150,12 +150,10 @@ export function dayOf(ymd: string | null | undefined): number | null {
   return at.getUTCFullYear() === year && at.getUTCMonth() === month - 1 && at.getUTCDate() === day ? Math.floor(at.getTime() / DAY_MS) : null;
 }
 
-const dayFormat = new Intl.DateTimeFormat("en-US", { timeZone: "UTC", weekday: "short", month: "short", day: "numeric" });
-const dayFormatYear = new Intl.DateTimeFormat("en-US", { timeZone: "UTC", weekday: "short", month: "short", day: "numeric", year: "numeric" });
-
-/** "Mon, Dec 28". The year is added when the day is more than half a year away. */
+/** "Mon, Dec 28", as every screen writes a day. */
 export function dayText(day: number, today: number): string {
-  return (Math.abs(day - today) > 180 ? dayFormatYear : dayFormat).format(new Date(day * DAY_MS));
+  const ymd = (d: number) => new Date(d * DAY_MS).toISOString().slice(0, 10);
+  return dayIn(ymd(day), ymd(today));
 }
 
 /** The same inside a sentence: "today", "yesterday", "Mon, Dec 21". */

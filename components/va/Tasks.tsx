@@ -2,6 +2,7 @@
 import { useState } from "react";
 import { ClipboardList, Plus } from "lucide-react";
 import { rpc } from "@/lib/client/api";
+import { cutFinished } from "@/lib/tickets";
 import type { ProjectListItem, Task } from "@/lib/types";
 import { Button, Card, Empty, ErrorNote, PageHeader, SectionTitle, Spinner, Tabs, cx, useLoad } from "../ui";
 import { NewTicketDialog } from "./Ticket";
@@ -16,7 +17,7 @@ export function TasksView({ nav }: { nav: VaNav }) {
   const [filter, setFilter] = useState<Filter>("open");
   const [logging, setLogging] = useState(false);
   const projects = useLoad(() => rpc<ProjectListItem[]>("listProjects", { agent_id: nav.agent.id }), [nav.agent.id]);
-  const all = data ?? [];
+  const { tasks: all, older } = cutFinished(data ?? []);
   const tz = nav.agent.timezone;
   const first = nav.agent.name.split(" ")[0];
   const sets: Record<Filter, Task[]> = {
@@ -89,6 +90,7 @@ export function TasksView({ nav }: { nav: VaNav }) {
       ) : (
         <div className="mt-4">
           <TicketList>{rows.map((t) => row(t, filter === "suggested"))}</TicketList>
+          {older && filter !== "suggested" ? <p className="mt-3 text-[13px] text-ink-3">Older finished tickets are not listed.</p> : null}
         </div>
       )}
     </div>

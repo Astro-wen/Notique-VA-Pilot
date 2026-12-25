@@ -1,7 +1,7 @@
 import test, { mock } from "node:test";
 import assert from "node:assert/strict";
 import type { Fact } from "@/lib/types";
-import { FEEDBACK_LABEL, SOURCE_LABEL, TASK_STATUS_LABEL, ago, agoWords, byWhen, changedSinceWords, correctionForTicket, correctionForUser, dateTime, expected, followUpText, noteDay, oldDay, fromLocalInput, inSentence, projectLine, remaining, saidAbove, spanWords, taskState, toLocalInput } from "@/lib/client/format";
+import { FEEDBACK_LABEL, SOURCE_LABEL, TASK_STATUS_LABEL, ago, agoWords, byWhen, changedSinceWords, correctionForTicket, correctionForUser, dateTime, dayName, dayText, expected, followUpText, noteDay, oldDay, fromLocalInput, inSentence, projectLine, remaining, saidAbove, spanWords, taskState, toLocalInput } from "@/lib/client/format";
 
 const LA = "America/Los_Angeles";
 // Wednesday, December 23, 2026, 10:00 AM in Los Angeles.
@@ -59,6 +59,36 @@ test("inside a sentence the day is lower case", () => {
   assert.equal(inSentence(dateTime(at(-19 * HOUR), LA)), "yesterday at 3:00 PM");
   assert.equal(inSentence(dateTime(at(24 * HOUR), LA, true)), "tomorrow at 10:00 AM PST");
   assert.equal(inSentence("Dec 28, 9:00 AM"), "Dec 28, 9:00 AM");
+});
+
+test("an ETA and a promised day are written in one way, also across the turn of the year", () => {
+  assert.equal(dateTime("2027-01-07T01:00:00Z", LA), "Wed, Jan 6, 5:00 PM");
+  assert.equal(dateTime("2027-01-07T01:00:00Z", LA, true), "Wed, Jan 6, 5:00 PM PST");
+  assert.equal(expected({ eta: "2027-01-07T01:00:00Z" }, LA)?.text, "Expected Wed, Jan 6, 5:00 PM");
+  assert.equal(expected({ eta: null, promised: "2027-01-07" }, LA)?.text, "Promised for Thu, Jan 7");
+  assert.equal(dateTime(at(-5 * 24 * HOUR), LA), "Fri, Dec 18, 10:00 AM");
+  // One moment, two calendars: still December in Los Angeles, already January in New York.
+  assert.equal(dateTime("2027-01-01T06:30:00Z", LA), "Thu, Dec 31, 10:30 PM");
+  assert.equal(dateTime("2027-01-01T06:30:00Z", "America/New_York"), "Fri, Jan 1, 1:30 AM");
+});
+
+test("on New Year's Eve the User's own calendar says what today and tomorrow are", () => {
+  // 10:00 PM on December 31 in Los Angeles, 1:00 AM on January 1 in New York.
+  mock.timers.setTime(Date.parse("2027-01-01T06:00:00Z"));
+  assert.equal(dateTime("2027-01-01T17:00:00Z", LA), "Tomorrow 9:00 AM");
+  assert.equal(dateTime("2027-01-01T17:00:00Z", "America/New_York"), "Today 12:00 PM");
+  assert.equal(dateTime("2026-12-31T01:00:00Z", LA), "Yesterday 5:00 PM");
+  assert.equal(dateTime("2026-12-31T01:00:00Z", "America/New_York"), "Wed, Dec 30, 8:00 PM");
+  mock.timers.setTime(NOW);
+});
+
+test("the year stands only behind a day more than 180 days away, in either direction", () => {
+  assert.deepEqual([dayText("2027-06-21", "2026-12-23"), dayText("2027-06-22", "2026-12-23")], ["Mon, Jun 21", "Tue, Jun 22, 2027"]);
+  assert.deepEqual([dayText("2026-12-30", "2027-01-02"), dayText("2026-01-02", "2026-12-24")], ["Wed, Dec 30", "Fri, Jan 2, 2026"]);
+  assert.deepEqual([dayName("2027-06-21"), dayName("2027-06-22")], ["Mon, Jun 21", "Tue, Jun 22, 2027"]);
+  assert.equal(dateTime("2027-07-15T19:00:00Z", LA), "Thu, Jul 15, 2027, 12:00 PM");
+  assert.equal(byWhen("2027-07-15T19:00:00Z", LA), "12:00 PM on Thu, Jul 15, 2027");
+  assert.equal(dayText("soon", "2026-12-23"), "");
 });
 
 test("one map names the states, for the VA and for the User", () => {
@@ -120,7 +150,7 @@ test("a date and time field reads and writes the User's clock, on any device", (
 
 test("when the notes will be checked, as it reads after by", () => {
   assert.equal(byWhen("2026-12-24T17:00:00Z", LA), "9:00 AM tomorrow");
-  assert.equal(byWhen("2026-12-28T17:00:00Z", LA), "9:00 AM on Dec 28");
+  assert.equal(byWhen("2026-12-28T17:00:00Z", LA), "9:00 AM on Mon, Dec 28");
   assert.equal(byWhen(null, LA), "9:00 AM the next business day");
 });
 

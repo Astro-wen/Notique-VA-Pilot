@@ -1,7 +1,8 @@
 import assert from "node:assert/strict";
 import { randomUUID } from "node:crypto";
 import { beforeEach, mock, test } from "node:test";
-import type { Profile } from "@/lib/types";
+import { cutFinished } from "@/lib/tickets";
+import type { Profile, Task } from "@/lib/types";
 import { titleFrom } from "@/lib/server/work";
 
 // What one conversation after another does to the work: a request in a note, a promise made anew, a promise dropped.
@@ -91,7 +92,7 @@ globalThis.fetch = async (input, init) => {
   return Response.json({ choices: [{ message: { content: JSON.stringify(answer) } }] });
 };
 
-const { handlers } = await import("@/lib/server/rpc");
+const { handlers, sendMorningBriefs } = await import("@/lib/server/rpc");
 
 const person = (role: Profile["role"], name: string) => ({ id: randomUUID(), role, name, email: "x@example.invalid", timezone: "America/Phoenix" }) as unknown as Profile;
 const USER = person("agent", "Diane Cole");
@@ -1408,3 +1409,36 @@ test("the promise itself thrown out after a newer note spared its ticket: cancel
   assert.equal(threadOf(comps).at(-1), "Patrick cancelled this. It was not promised.");
 });
 
+/* ---------- A User with more than 200 tickets ---------- */
+
+const many = (n: number, status: string, day: string): Row[] =>
+  Array.from({ length: n }, (_, i) => ({ id: randomUUID(), number: i, project_id: PROJECT, agent_id: USER.id, title: `${status} ${i}`, description: "", category: "Research", status, origin_fact_id: null, origin_event_id: null, eta: null, logged_ms: 0, agent_feedback: null, delivered_at: status === "delivered" ? `${day}T12:00:00Z` : null, created_at: new Date(Date.parse(`${day}T00:00:00Z`) + i * 60000).toISOString() }));
+
+test("every open ticket is in the VA's list however many came after it, and only the newest finished ones are", async () => {
+  const list = async () => cutFinished(await va("vaTasks", { agent_id: USER.id }) as unknown as Task[]);
+  const [oldest] = many(1, "waiting", "2026-10-01");
+  tables.tasks = [oldest, ...many(1, "suggested", "2026-10-02"), ...many(150, "delivered", "2026-11-01"), ...many(50, "cancelled", "2026-11-02"), ...many(210, "received", "2026-12-01"), ...many(3, "dismissed", "2026-12-02")];
+  const all = await list();
+  assert.deepEqual([all.tasks.length, all.older], [1 + 1 + 200 + 210, false]);
+  assert.equal(all.tasks.at(-1)?.id, oldest.id);
+  assert.equal(new Set(all.tasks.map((t) => t.id)).size, all.tasks.length);
+  assert.ok(all.tasks.every((t, i) => !i || t.created_at <= all.tasks[i - 1].created_at));
+  // One finished ticket more, and the oldest of them gives way.
+  tables.tasks.push(...many(1, "delivered", "2026-10-05"));
+  const cut = await list();
+  assert.deepEqual([cut.tasks.length, cut.older], [412, true]);
+  assert.deepEqual(new Set(cut.tasks.map((t) => t.id)), new Set(all.tasks.map((t) => t.id)));
+});
+
+test("the morning brief knows an old question behind 200 newer tickets", async () => {
+  tables.contact_prefs = [{ agent_id: USER.id, phone: null, notify: "off", brief: "email" }];
+  tables.notifications = [];
+  tables.tasks = [{ ...many(1, "waiting", "2026-10-01")[0], title: "Old question" }, ...many(210, "delivered", "2026-11-01")];
+  // The channel is on, and the letter itself fails: what it would have said is on record.
+  Object.assign(process.env, { RESEND_API_KEY: "unit-test", EMAIL_FROM: "x@example.invalid" });
+  await sendMorningBriefs().finally(() => {
+    delete process.env.RESEND_API_KEY;
+    delete process.env.EMAIL_FROM;
+  });
+  assert.match(tables.notifications[0]?.body ?? "", /needs your answer: Old question/);
+});

@@ -23,7 +23,19 @@ function dayKey(d: Date, tz: string): string {
   return new Intl.DateTimeFormat("en-CA", { timeZone: tz, year: "numeric", month: "2-digit", day: "2-digit" }).format(d);
 }
 
-/** "Today 4:30 PM", "Tomorrow 9:00 AM", "Nov 12, 9:00 AM". */
+/**
+ * "Wed, Jan 6": the one way to write a day, for an ETA, a promised day and every other moment. `today` is the day it is
+ * where the User is. The rule for the year: it stands behind the day only when the day is more than 180 days away, in
+ * either direction. Nearer than that the weekday and the month can mean no other day, also across the turn of the year.
+ */
+export function dayText(ymd: string, today: string): string {
+  const at = Date.parse(`${ymd}T00:00:00Z`);
+  if (Number.isNaN(at)) return "";
+  const far = Math.abs(at - Date.parse(`${today}T00:00:00Z`)) > 180 * 86400000;
+  return new Intl.DateTimeFormat("en-US", { timeZone: "UTC", weekday: "short", month: "short", day: "numeric", ...(far ? { year: "numeric" } : {}) }).format(at);
+}
+
+/** "Today 4:30 PM", "Tomorrow 9:00 AM", "Thu, Nov 12, 9:00 AM". */
 export function dateTime(iso: string | null | undefined, tz?: string | null, withZone = false): string {
   if (!iso) return "";
   const zone = safeTz(tz);
@@ -37,10 +49,7 @@ export function dateTime(iso: string | null | undefined, tz?: string | null, wit
   if (key === today) day = "Today";
   else if (key === tomorrow) day = "Tomorrow";
   else if (key === yesterday) day = "Yesterday";
-  else {
-    const sameYear = key.slice(0, 4) === today.slice(0, 4);
-    day = new Intl.DateTimeFormat("en-US", { timeZone: zone, month: "short", day: "numeric", ...(sameYear ? {} : { year: "numeric" }) }).format(d) + ",";
-  }
+  else day = `${dayText(key, today)},`;
   return `${day} ${time}${withZone ? ` ${tzAbbr(zone)}` : ""}`;
 }
 
@@ -60,12 +69,9 @@ export function plainDate(ymd: string | null | undefined): string {
   return new Intl.DateTimeFormat("en-US", { month: "short", day: "numeric", year: "numeric", timeZone: "UTC" }).format(new Date(Date.UTC(y, m - 1, d)));
 }
 
-/** "Fri, Dec 25" for the day 2026-12-25. The year shows only when it is not this one or the next few months. */
+/** "Fri, Dec 25" for the day 2026-12-25, as seen from today. */
 export function dayName(ymd: string): string {
-  const at = Date.parse(`${ymd}T00:00:00Z`);
-  if (Number.isNaN(at)) return "";
-  const far = Math.abs(at - Date.now()) > 182 * 86400000;
-  return new Intl.DateTimeFormat("en-US", { timeZone: "UTC", weekday: "short", month: "short", day: "numeric", ...(far ? { year: "numeric" } : {}) }).format(new Date(at));
+  return dayText(ymd, dayKey(new Date(), DEFAULT_TZ));
 }
 
 /** What kind of day a promise or a request has, as the server tells it. Without a kind it is the day the work is due by. */
@@ -166,7 +172,7 @@ export function agoWords(iso: string | null | undefined, timeZone?: string | nul
   return text === "1 day ago" ? "yesterday" : inSentence(text);
 }
 
-/** When the assistant is done with the notes, as it reads after "by": "9:00 AM today", "9:00 AM on Dec 28". */
+/** When the assistant is done with the notes, as it reads after "by": "9:00 AM today", "9:00 AM on Mon, Dec 28". */
 export function byWhen(iso: string | null | undefined, tz?: string | null): string {
   if (!iso) return "9:00 AM the next business day";
   const when = dateTime(iso, tz);

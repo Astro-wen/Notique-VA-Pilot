@@ -22,6 +22,7 @@ import {
 } from "./pipeline";
 import type { ServerKit } from "./kit";
 import { ZONES } from "@/lib/client/zones";
+import { FINISHED, FINISHED_SHOWN } from "@/lib/tickets";
 import { CHECK_FAILED, DRAFT_FAILED, FILE_MISSING, NOT_FINISHED, NOT_SET_UP, NO_SPEECH, NO_TEXT, UNAVAILABLE, conversationProblem, draftProblem, logDetail, watchProblem } from "./log";
 import { KNOWN, checkinItems, checkinRows, markAsked, questionOn, withoutGreeting } from "./checkin";
 import { contactHandlers, projectContacts } from "./contacts";
@@ -1376,6 +1377,8 @@ function withTicketDay<T extends { id: string; section: string; tag?: string | n
 
 async function decorateTasks(tasks: Task[]): Promise<Task[]> {
   if (tasks.length === 0) return [];
+  // The ids travel in the address of the request, so a long list is read in parts.
+  if (tasks.length > 150) return [...(await decorateTasks(tasks.slice(0, 150))), ...(await decorateTasks(tasks.slice(150)))];
   const ids = tasks.map((t) => t.id);
   const msgs = q(await db().from("task_messages").select("task_id,sender_role").in("task_id", ids)) as any[];
   const projectIds = Array.from(new Set(tasks.map((t) => t.project_id)));
@@ -1665,7 +1668,12 @@ export async function sendMorningBriefs(): Promise<{ sent: number; skipped: numb
       const assistant = await assistantOf({ agent_id: row.agent_id, project_id: "" }, "Your assistant");
       const projects = q(await db().from("projects").select("id,client_name").eq("agent_id", row.agent_id)) as { id: string; client_name: string }[];
       const pname = (id: string) => projects.find((x) => x.id === id)?.client_name ?? "";
-      const tasks = q(await db().from("tasks").select("id,title,status,project_id,agent_feedback,delivered_at,eta,origin_fact_id").eq("agent_id", row.agent_id).in("status", ["suggested", "waiting", "delivered", "received", "in_progress"]).order("created_at", { ascending: false }).limit(200)) as any[];
+      const of = () => db().from("tasks").select("id,title,status,project_id,agent_feedback,delivered_at,eta,origin_fact_id").eq("agent_id", row.agent_id);
+      const [going, done] = await Promise.all([
+        of().in("status", ["suggested", ...OPEN_WORK]).order("created_at", { ascending: false }),
+        of().eq("status", "delivered").order("delivered_at", { ascending: false }).limit(FINISHED_SHOWN),
+      ]);
+      const tasks = [...(q(going) as any[]), ...(q(done) as any[])];
       const ready = tasks.filter((t) => t.status === "delivered" && !t.agent_feedback && daysSince(t.delivered_at) <= 7);
       const waiting = tasks.filter((t) => t.status === "waiting");
       const suggested = tasks.filter((t) => t.status === "suggested");
@@ -3604,11 +3612,16 @@ export const handlers: Record<string, Handler> = {
     return (await decorateTasks([feedback === "revision_requested" ? await loadTask(p, row.id) : row]))[0];
   },
 
+  /** Every ticket that is not finished, and the newest finished ones. One more than the list shows tells it that there are older ones. */
   async vaTasks(ctx, args): Promise<Task[]> {
     const p = staff(ctx);
     const agentId = str(args.agent_id, "User");
     await assertAgentAccess(p, agentId);
-    const rows = q(await db().from("tasks").select("*").eq("agent_id", agentId).neq("status", "dismissed").order("created_at", { ascending: false }).limit(200)) as Task[];
+    const [going, finished] = await Promise.all([
+      db().from("tasks").select("*").eq("agent_id", agentId).in("status", ["suggested", ...OPEN_WORK]).order("created_at", { ascending: false }),
+      db().from("tasks").select("*").eq("agent_id", agentId).in("status", FINISHED).order("created_at", { ascending: false }).limit(FINISHED_SHOWN + 1),
+    ]);
+    const rows = [...(q(going) as Task[]), ...(q(finished) as Task[])].sort((a, b) => Date.parse(b.created_at) - Date.parse(a.created_at));
     return withNewMessages(await withChangedCount(await decorateTasks(rows)));
   },
 
