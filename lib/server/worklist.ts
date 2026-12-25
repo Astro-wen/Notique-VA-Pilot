@@ -2,6 +2,7 @@ import type { DayWord, DoneItem, EarlyWork, NewMessage, Profile, TicketMark, Wor
 import { clientOf } from "@/lib/ownCard";
 import type { KitHandler, ServerKit } from "./kit";
 import { checkinItems, checkinRows } from "./checkin";
+import { openOnly } from "./closed";
 import { clockTime, localParts, zonedInstant } from "./mail/dates";
 import { nextWorkDay } from "./time";
 import { doubtsOn } from "./doubt";
@@ -745,10 +746,10 @@ export function worklistHandlers(kit: ServerKit, changesOn: (tasks: ChangeTask[]
 
   /** The users a staff member works for: everyone for an admin, the assigned ones for a VA. */
   async function usersServed(p: Profile): Promise<WorkUser[]> {
-    if (p.role === "admin") return rows<WorkUser>(await db().from("profiles").select("id,name,timezone").eq("role", "agent").order("name").limit(ROWS));
+    if (p.role === "admin") return rows<WorkUser>(await openOnly(db().from("profiles").select("id,name,timezone").eq("role", "agent")).order("name").limit(ROWS));
     const links = rows<{ agent_id: string }>(await db().from("assignments").select("agent_id").eq("va_id", p.id).limit(ROWS));
     if (links.length === 0) return [];
-    return rows<WorkUser>(await db().from("profiles").select("id,name,timezone").in("id", links.map((l) => l.agent_id)).order("name"));
+    return rows<WorkUser>(await openOnly(db().from("profiles").select("id,name,timezone").in("id", links.map((l) => l.agent_id))).order("name"));
   }
 
   /** What only the list of an admin says: who has an assistant, what was finished lately, and whether the daily check ran. */

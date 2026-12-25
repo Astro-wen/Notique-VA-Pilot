@@ -22,10 +22,13 @@ export class ApiError extends Error {
   status: number;
   /** The client that has this name already. */
   client?: { id: string; client_name: string };
-  constructor(message: string, status: number, client?: { id: string; client_name: string }) {
+  /** "closed": an admin closed this account. */
+  code?: string;
+  constructor(message: string, status: number, { client, code }: { client?: { id: string; client_name: string }; code?: string } = {}) {
     super(message);
     this.status = status;
     this.client = client;
+    this.code = code;
   }
 }
 
@@ -63,12 +66,12 @@ export async function rpc<T = unknown>(fn: string, args: Record<string, unknown>
   } catch {
     throw new ApiError(OFFLINE, 0);
   }
-  const answer = (await res.json().catch(() => null)) as { data?: T; error?: string; client?: { id: string; client_name: string } } | null;
+  const answer = (await res.json().catch(() => null)) as { data?: T; error?: string; client?: { id: string; client_name: string }; code?: string } | null;
   if (!res.ok || !answer) {
     // The server no longer accepts this session. The session keeper hears it and decides what the person sees.
     if (res.status === 401 && typeof window !== "undefined") window.dispatchEvent(new Event(SESSION_REFUSED));
     if (res.status === 403 && answer?.error === NOT_YOURS && typeof window !== "undefined") window.dispatchEvent(new Event(USER_REFUSED));
-    throw new ApiError(answer?.error ?? "That did not work. Try again in a moment.", res.status, answer?.client);
+    throw new ApiError(answer?.error ?? "That did not work. Try again in a moment.", res.status, { client: answer?.client, code: answer?.code });
   }
   return answer.data as T;
 }

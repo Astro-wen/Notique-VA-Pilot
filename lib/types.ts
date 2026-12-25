@@ -13,6 +13,8 @@ export interface Profile {
   created_at: string;
   /** For a VA: the address Users may write to. */
   write_to?: string | null;
+  /** When an admin closed the account. Empty while it is open. */
+  closed_at?: string | null;
 }
 
 /** The person at Notique anybody can ask, as the admin named them. Shown on the sign in page, so it is public. */
@@ -843,8 +845,19 @@ export interface AdminUser extends Profile {
   served_by?: string[];
   /** devices: on how many phones a User turned notices on. */
   contact?: (ContactPrefs & { devices?: number }) | null;
+  /** On a closed VA or admin: did something that stays, so the account cannot be deleted. */
+  work?: boolean;
   /** When this person was last here. null: never signed in. Missing: it could not be read. */
   last_seen_at?: string | null;
+}
+
+/** What an account holds, before it is closed or deleted. work: a VA or an admin did something that stays, so the account cannot be deleted. */
+export interface AccountHolds {
+  clients: number;
+  conversations: number;
+  requests: number;
+  files: number;
+  work: boolean;
 }
 
 /** How the service runs, for the admin. What is missing could not be read. */

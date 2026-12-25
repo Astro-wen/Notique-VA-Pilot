@@ -16,7 +16,7 @@ interface SessionState {
   me: MeResult | null;
   error: string | null;
   /** What kind of trouble `error` is, so the screen can say what to do about it. */
-  problem: "offline" | "account" | "server" | null;
+  problem: "offline" | "account" | "closed" | "server" | null;
   /** Why nobody is signed in: the session ran out, or the person chose Sign out. */
   signedOut: "ended" | "left" | null;
   refresh: () => Promise<void>;
@@ -101,7 +101,7 @@ export function SessionProvider({ children }: { children: React.ReactNode }) {
           return;
         }
         setError(err.message);
-        setProblem("account");
+        setProblem(err.code === "closed" ? "closed" : "account");
         setStatus("error");
         return;
       }
@@ -246,22 +246,24 @@ export function SessionProblem() {
     await refresh();
     setBusy(false);
   }, [refresh]);
+  // Trying again changes nothing here. Somebody at Notique does.
+  const noWay = problem === "account" || problem === "closed";
   // When the connection comes back the screen loads on its own.
   useEffect(() => {
-    if (problem === "account") return;
+    if (noWay) return;
     window.addEventListener("online", retry);
     return () => window.removeEventListener("online", retry);
-  }, [problem, retry]);
+  }, [noWay, retry]);
 
-  const title = problem === "offline" ? "You are offline" : problem === "account" ? "This account is not ready yet" : "Notique did not load";
-  const body = problem === "offline" ? "Check your connection." : problem === "account" ? <AskNotique /> : null;
+  const title = problem === "offline" ? "You are offline" : problem === "account" ? "This account is not ready yet" : problem === "closed" ? "This account is closed" : "Notique did not load";
+  const body = problem === "offline" ? "Check your connection." : noWay ? <AskNotique /> : null;
   return (
     <main className="mx-auto flex min-h-screen w-full max-w-sm flex-col px-6 pt-[16vh]" role="alert">
       <Logo className="text-lg" />
       <h1 className="mt-8 text-lg font-semibold">{title}</h1>
       {body ? <p className="mt-1 text-[15px] text-ink-2">{body}</p> : null}
       <div className="mt-6">
-        {problem === "account" ? (
+        {noWay ? (
           <Button variant="primary" size="lg" className="w-full" onClick={() => signOut()}>
             Sign out
           </Button>

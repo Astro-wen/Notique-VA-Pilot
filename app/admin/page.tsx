@@ -2,13 +2,14 @@
 import { useEffect, useId, useState } from "react";
 import Link from "next/link";
 import { Check, Copy, Plus } from "lucide-react";
-import { rpc, type ApiError } from "@/lib/client/api";
+import { rpc } from "@/lib/client/api";
 import { newPassword, passwordProblem } from "@/lib/password";
 import { dateOnly, phoneText } from "@/lib/client/format";
 import { ZONES, zoneName } from "@/lib/client/zones";
 import type { AdminUser, ContactPrefs, Profile, ReachChannel, Role } from "@/lib/types";
 import { Authed, useSession } from "@/components/Session";
 import { UserMenu } from "@/components/UserMenu";
+import { ClosedAccounts, CloseDialog, DownloadCopy, names } from "@/components/admin/CloseAccount";
 import { Contact } from "@/components/admin/Contact";
 import { Service } from "@/components/admin/Service";
 import { Badge, Button, Card, composing, cx, ErrorNote, Field, Fold, Input, Logo, Modal, PageHeader, SectionTitle, Select, Spinner, useLoad } from "@/components/ui";
@@ -20,11 +21,6 @@ const ROLE_LABEL: Record<Role, string> = { agent: "User", va: "VA", admin: "Admi
 const CHANNEL: Record<ReachChannel, string> = { off: "Off", email: "Email", sms: "Text", both: "Email and text" };
 const uses = (c: ReachChannel | undefined, kind: "email" | "sms") => c === kind || c === "both";
 const first = (name: string) => name.trim().split(/\s+/)[0] || name;
-
-/** "Ana", "Ana and Ben", "Ana, Ben and Cy". */
-function names(list: string[]): string {
-  return list.length <= 1 ? (list[0] ?? "") : `${list.slice(0, -1).join(", ")} and ${list[list.length - 1]}`;
-}
 
 interface Reach {
   email: boolean;
@@ -305,7 +301,7 @@ function AddDialog({ open, onClose, people, firstRole, onCreated }: { open: bool
 /* ---------- Edit ---------- */
 
 /** `reach` is null where no notice can go out. The dialog then leaves out the notices, and what was chosen for them stays as it is. */
-function EditDialog({ open, onClose, user, self, reach, onSaved, onDelete }: { open: boolean; onClose: () => void; user: AdminUser; self: boolean; reach: Reach | null; onSaved: (u: AdminUser) => void; onDelete: () => void }) {
+function EditDialog({ open, onClose, user, self, reach, onSaved, onCloseAccount }: { open: boolean; onClose: () => void; user: AdminUser; self: boolean; reach: Reach | null; onSaved: (u: AdminUser) => void; onCloseAccount: () => void }) {
   const formId = useId();
   const [name, setName] = useState(user.name);
   const [email, setEmail] = useState(user.email);
@@ -398,8 +394,8 @@ function EditDialog({ open, onClose, user, self, reach, onSaved, onDelete }: { o
       footer={
         <>
           {self || newRole ? null : (
-            <Button variant="danger" className="mr-auto" disabled={busy} onClick={onDelete}>
-              Delete account
+            <Button variant="danger" className="mr-auto" disabled={busy} onClick={onCloseAccount}>
+              Close account
             </Button>
           )}
           <Button onClick={onClose}>Cancel</Button>
@@ -472,6 +468,7 @@ function EditDialog({ open, onClose, user, self, reach, onSaved, onDelete }: { o
             ) : null}
           </div>
         )}
+        {reachable ? <DownloadCopy user={user} /> : null}
         {failed && !phoneRefused && !emailRefused ? <ErrorNote message={failed} /> : null}
       </form>
     </Modal>
@@ -480,7 +477,7 @@ function EditDialog({ open, onClose, user, self, reach, onSaved, onDelete }: { o
 
 /* ---------- Reset password ---------- */
 
-/** A password reset, as the three parts a dialog shows. Delete shows them too, when an account cannot be deleted. */
+/** A password reset, as the three parts a dialog shows. */
 function usePasswordReset(user: AdminUser, onClose: () => void) {
   const formId = useId();
   const [password, setPassword] = useState(newPassword);
@@ -514,8 +511,7 @@ function usePasswordReset(user: AdminUser, onClose: () => void) {
     ) : (
       <>
         <Button onClick={onClose}>Cancel</Button>
-        {/* Its own key: when Delete hands over to this form, the button that was pressed must not become this one and submit. */}
-        <Button key="change" type="submit" form={formId} variant="primary" busy={busy}>
+        <Button type="submit" form={formId} variant="primary" busy={busy}>
           Change password
         </Button>
       </>
@@ -538,71 +534,6 @@ function ResetDialog({ open, onClose, user }: { open: boolean; onClose: () => vo
   return (
     <Modal open={open} onClose={onClose} title={reset.title} footer={reset.footer}>
       {reset.body}
-    </Modal>
-  );
-}
-
-/* ---------- Delete ---------- */
-
-function DeleteDialog({ open, onClose, user, onDeleted }: { open: boolean; onClose: () => void; user: AdminUser; onDeleted: (id: string) => void }) {
-  const [busy, setBusy] = useState(false);
-  const [failed, setFailed] = useState<string | null>(null);
-  // An account that holds client data or work history is never deleted. Asking again cannot change that,
-  // so the dialog offers what does work, and does it here: one dialog, not one fading into the next.
-  const [refused, setRefused] = useState<string | null>(null);
-  const [resetting, setResetting] = useState(false);
-  const reset = usePasswordReset(user, onClose);
-  async function remove() {
-    setBusy(true);
-    setFailed(null);
-    try {
-      await rpc("adminDeleteUser", { user_id: user.id });
-      onDeleted(user.id);
-      onClose();
-    } catch (err) {
-      if ((err as ApiError).status === 400) setRefused((err as Error).message);
-      else setFailed((err as Error).message);
-      setBusy(false);
-    }
-  }
-  if (resetting) {
-    return (
-      <Modal open={open} onClose={onClose} title={reset.title} footer={reset.footer}>
-        {reset.body}
-      </Modal>
-    );
-  }
-  return (
-    <Modal
-      open={open}
-      onClose={onClose}
-      title={refused ? `${user.name} cannot be deleted` : `Delete ${user.name}?`}
-      footer={
-        refused ? (
-          <>
-            <Button onClick={onClose}>Close</Button>
-            <Button key="offer" variant="primary" onClick={() => setResetting(true)}>
-              Reset password
-            </Button>
-          </>
-        ) : (
-          <>
-            <Button onClick={onClose}>Keep account</Button>
-            <Button variant="danger" busy={busy} onClick={remove}>
-              Delete account for good
-            </Button>
-          </>
-        )
-      }
-    >
-      {refused ? (
-        <p className="text-sm text-ink-2">{refused}</p>
-      ) : (
-        <div className="space-y-3">
-          <p className="text-sm text-ink-2">{user.email} cannot sign in again.</p>
-          {failed ? <ErrorNote message={failed} /> : null}
-        </div>
-      )}
     </Modal>
   );
 }
@@ -658,8 +589,9 @@ function AdminPage() {
   const add = useDialog<Role>();
   const edit = useDialog<AdminUser>();
   const reset = useDialog<AdminUser>();
+  const close = useDialog<AdminUser>();
   const remove = useDialog<AdminUser>();
-  // A row that was just added arrives, one that was just saved shows it, one that was deleted leaves.
+  // A row that was just added arrives, one that was just saved shows it, one that was closed, opened again or deleted leaves its list.
   const [arrived, setArrived] = useState<string | null>(null);
   const [saved, setSaved] = useState<{ id: string; n: number } | null>(null);
   const [leaving, setLeaving] = useState<string[]>([]);
@@ -673,7 +605,8 @@ function AdminPage() {
   }, [loaded]);
   const [matchError, setMatchError] = useState<string | null>(null);
 
-  const users = data ?? [];
+  const users = (data ?? []).filter((u) => !u.closed_at);
+  const closed = (data ?? []).filter((u) => u.closed_at);
   const agents = users.filter((u) => u.role === "agent");
   const vas = users.filter((u) => u.role === "va");
   const admins = users.filter((u) => u.role === "admin");
@@ -707,6 +640,14 @@ function AdminPage() {
     }
   }
 
+  /** Somebody left the list. Without an id only the list is read again. */
+  const left = (id: string) => (id ? setLeaving((l) => [...l, id]) : void reload(true));
+
+  // The row has folded. Where the person stands now, and who serves whom, the server says.
+  function gone(id: string) {
+    void reload(true).then(() => setLeaving((l) => l.filter((x) => x !== id)));
+  }
+
   const actions = (u: AdminUser) => (
     // Reset password has a column of its own, so Edit stands under Edit where there is none.
     <div className="-ml-2 flex items-center lg:ml-0 lg:grid lg:grid-cols-[auto_minmax(7.25rem,max-content)] lg:justify-end lg:justify-items-end">
@@ -734,7 +675,7 @@ function AdminPage() {
   );
 
   const row = (u: AdminUser, cols: string, cells: React.ReactNode) => (
-    <Fold as="li" key={u.id} open={!leaving.includes(u.id)} enter={arrived === u.id} onGone={() => setData((list) => (list ?? []).filter((x) => x.id !== u.id))}>
+    <Fold as="li" key={u.id} open={!leaving.includes(u.id)} enter={arrived === u.id} onGone={() => gone(u.id)}>
       <div id={`person-${u.id}`} key={saved?.id === u.id ? saved.n : 0} className={cx(ROW, cols, saved?.id === u.id && "flash")}>
         {who(u)}
         {cells}
@@ -893,6 +834,7 @@ function AdminPage() {
 
             <Contact />
             <Service />
+            <ClosedAccounts people={closed} leaving={leaving} onOpened={left} onDelete={remove.show} onGone={gone} />
           </>
         ) : null}
       </main>
@@ -918,9 +860,9 @@ function AdminPage() {
           user={edit.value}
           self={edit.value.id === myId}
           reach={channels}
-          onDelete={() => {
+          onCloseAccount={() => {
             edit.close();
-            if (edit.value) remove.show(edit.value);
+            if (edit.value) close.show(edit.value);
           }}
           onSaved={(u) => {
             // A role change empties the matches on both sides, as the server does.
@@ -932,7 +874,8 @@ function AdminPage() {
         />
       ) : null}
       {reset.value ? <ResetDialog key={`reset${reset.n}`} open={reset.open} onClose={reset.close} user={reset.value} /> : null}
-      {remove.value ? <DeleteDialog key={`remove${remove.n}`} open={remove.open} onClose={remove.close} user={remove.value} onDeleted={(id) => setLeaving((l) => [...l, id])} /> : null}
+      {close.value ? <CloseDialog key={`close${close.n}`} open={close.open} onClose={close.close} user={close.value} people={users} onClosed={left} onDeleted={left} /> : null}
+      {remove.value ? <CloseDialog key={`remove${remove.n}`} open={remove.open} onClose={remove.close} user={remove.value} people={users} closed onClosed={left} onDeleted={left} /> : null}
     </div>
   );
 }

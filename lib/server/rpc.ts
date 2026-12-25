@@ -42,6 +42,8 @@ import { DEAL_TYPES, dealForModel } from "./deal";
 import { passwordHandlers } from "./password";
 import { emailAddress, siteHandlers, waysFor } from "./site";
 import { lastHere } from "./seen";
+import { closedAccount, isClosed, ofOpenUsers, openOnly } from "./closed";
+import { hasWork, leavingHandlers } from "./leaving";
 import { serviceState } from "./service";
 import { openQuestions } from "./clientQuestions";
 import { DRAFTED, dayMoves, daysIn, olderEtas, requestChanged, stillNamed, type Basis, type DatedNote, type DayMove } from "./ticketBasis";
@@ -174,6 +176,7 @@ const NOTE_CHANGED = "Someone just changed this note. Check it again.";
 const CONVERSATION_CHANGED = "Someone just changed this conversation. Reload the page.";
 const JUST_CHANGED = "This just changed. Reload the page.";
 const UPLOAD_FAILED = "The file did not upload. Try again.";
+const LINK_OVER = "This link has expired or was turned off. Ask your assistant for a new one.";
 
 function me(ctx: Ctx): Profile {
   if (!ctx.profile) throw new RpcError("Please sign in again.", 401);
@@ -263,11 +266,13 @@ function enoughText(text: string): boolean {
 }
 
 async function assertAgentAccess(p: Profile, agentId: string): Promise<void> {
-  if (p.role === "admin") return;
   if (p.role === "agent") {
     if (p.id !== agentId) throw new RpcError("You do not have access to this User.", 403);
     return;
   }
+  // Also for an admin, who opens the account again to work in it.
+  if (await closedAccount(agentId).catch((err) => { throw unread(err); })) throw new RpcError("This account is closed.", 403);
+  if (p.role === "admin") return;
   const rows = q(await db().from("assignments").select("agent_id").eq("va_id", p.id).eq("agent_id", agentId));
   if (!rows || (rows as any[]).length === 0) throw new RpcError(NOT_YOURS, 403);
 }
@@ -1236,8 +1241,8 @@ const standsAsItWas = (p: Profile, title: string, did: Did = "checked") => `${di
 
 const stillNeeded = (p: Profile, title: string, did: Did = "checked") => `${didWith(p, title, did)} This is still needed.`;
 
-/** Keeps what the product wrote into a ticket, so a later change can tell whether a person has edited it since. va: the words are the VA's. */
-const wroteTicket = (t: { id: string; title: string; description: string }, va = false) => audit(null, "task.open", "task", t.id, { title: t.title, description: withoutCorrection(t.description), ...(va ? { va } : {}) });
+/** Keeps what the product wrote into a ticket, so a later change can tell whether a person has edited it since. va: the words are the VA's. The first one says whose ticket it is: what is deleted of a User finds it when the ticket is gone. */
+const wroteTicket = (t: { id: string; agent_id?: string; title: string; description: string }, va = false) => audit(null, "task.open", "task", t.id, { ...(t.agent_id ? { agent_id: t.agent_id } : {}), title: t.title, description: withoutCorrection(t.description), ...(va ? { va } : {}) });
 
 /**
  * Who wrote what a ticket says, by ticket: the product, or the VA in the suggested task of its note. A ticket that says
@@ -1640,11 +1645,11 @@ async function agentSummaries(p: Profile): Promise<AgentSummary[]> {
   if (p.role === "agent") return [];
   let agents: Profile[];
   if (p.role === "admin") {
-    agents = q(await db().from("profiles").select("*").eq("role", "agent").order("name")) as Profile[];
+    agents = q(await openOnly(db().from("profiles").select("*").eq("role", "agent")).order("name")) as Profile[];
   } else {
     const links = q(await db().from("assignments").select("agent_id").eq("va_id", p.id)) as { agent_id: string }[];
     if (links.length === 0) return [];
-    agents = q(await db().from("profiles").select("*").in("id", links.map((l) => l.agent_id)).order("name")) as Profile[];
+    agents = q(await openOnly(db().from("profiles").select("*").in("id", links.map((l) => l.agent_id))).order("name")) as Profile[];
   }
   if (agents.length === 0) return [];
   const pending = q(
@@ -2054,7 +2059,8 @@ const WATCH_MS = 230000;
  */
 export async function runDueWatches(ends: number): Promise<{ checked: number; met: number; skipped: number }> {
   const cutoff = new Date(Date.now() - 20 * 3600 * 1000).toISOString();
-  const res = await db().from("watches").select("*").eq("status", "active").or(`last_checked_at.is.null,last_checked_at.lt.${cutoff}`).order("last_checked_at", { ascending: true, nullsFirst: true }).limit(60);
+  const open = await ofOpenUsers();
+  const res = await open(db().from("watches").select("*").eq("status", "active")).or(`last_checked_at.is.null,last_checked_at.lt.${cutoff}`).order("last_checked_at", { ascending: true, nullsFirst: true }).limit(60);
   if (res.error) throw watchesMissing(res.error);
   const rows = (res.data ?? []) as Watch[];
   let checked = 0;
@@ -2183,7 +2189,11 @@ export async function sendMorningBriefs(): Promise<{ sent: number; skipped: numb
         skipped += 1;
         continue;
       }
-      const agent = q(await db().from("profiles").select("name,timezone").eq("id", row.agent_id).single()) as { name: string; timezone: string };
+      const agent = q(await db().from("profiles").select("name,timezone,closed_at").eq("id", row.agent_id).single()) as { name: string; timezone: string; closed_at?: string | null };
+      if (isClosed(agent)) {
+        skipped += 1;
+        continue;
+      }
       const assistant = firstName((await herAssistant(row.agent_id))?.name);
       const projects = q(await db().from("projects").select("id,client_name,is_own,archived_at").eq("agent_id", row.agent_id)) as { id: string; client_name: string; is_own: boolean; archived_at: string | null }[];
       const past = new Set(projects.filter((x) => x.archived_at).map((x) => x.id));
@@ -2885,9 +2895,10 @@ export const handlers: Record<string, Handler> = {
     const prefs = ((await db().from("contact_prefs").select("*")).data ?? []) as (ContactPrefs & { agent_id: string })[];
     const phones = ((await db().from("push_devices").select("agent_id")).data ?? []) as { agent_id: string }[];
     const here = await lastHere(users);
+    const worked = new Map(await Promise.all(users.filter((u) => isClosed(u) && u.role !== "agent").map(async (u) => [u.id, await hasWork(u.id).catch(() => true)] as const)));
     return users.map((u) => {
       const c = prefs.find((x) => x.agent_id === u.id);
-      return { ...u, assigned_agent_ids: links.filter((l) => l.va_id === u.id).map((l) => l.agent_id), served_by: vasInOrder(links.filter((l) => l.agent_id === u.id)), contact: c || u.role === "agent" ? { phone: c?.phone ?? null, notify: c?.notify ?? "off", brief: c?.brief ?? "off", devices: phones.filter((d) => d.agent_id === u.id).length } : null, last_seen_at: here.get(u.id) };
+      return { ...u, assigned_agent_ids: links.filter((l) => l.va_id === u.id).map((l) => l.agent_id), served_by: vasInOrder(links.filter((l) => l.agent_id === u.id)), contact: c || u.role === "agent" ? { phone: c?.phone ?? null, notify: c?.notify ?? "off", brief: c?.brief ?? "off", devices: phones.filter((d) => d.agent_id === u.id).length } : null, last_seen_at: here.get(u.id), ...(worked.has(u.id) ? { work: worked.get(u.id) } : {}) };
     });
   },
 
@@ -2987,6 +2998,11 @@ export const handlers: Record<string, Handler> = {
     }
     wrote(saved);
     if (before) await audit(p, "user.email", "profile", id);
+    // Two admins who do this to each other at the same moment must not leave nobody, so it is looked at after.
+    if (roleBefore?.role === "admin" && !(q(await openOnly(db().from("profiles").select("id").eq("role", "admin")).limit(1)) as unknown[]).length) {
+      wrote(await db().from("profiles").update(roleBefore).eq("id", id).select("id"));
+      throw new RpcError("The last admin stays.");
+    }
     if (roleBefore) {
       try {
         // A number given for one role is not shown to the people of the other, and phones with notices on were a User's.
@@ -3028,36 +3044,6 @@ export const handlers: Record<string, Handler> = {
     return { lines: lines.length, results };
   },
 
-  async adminDeleteUser(ctx, args) {
-    const p = admin(ctx);
-    const id = str(args.user_id, "Account");
-    if (id === p.id) throw new RpcError("You cannot delete your own account.");
-    const target = q(await db().from("profiles").select("id,name,role").eq("id", id).maybeSingle()) as { id: string; name: string; role: string } | null;
-    if (!target) throw new RpcError("Account not found.", 404);
-    if (target.role === "agent") {
-      // Removing the profile removes its projects with it.
-      const { clients, requests } = await accountHolds(id, (error) => {
-        logDetail("account not deleted", error);
-        return new RpcError("The account was not deleted. Try again.", 500);
-      });
-      const holds = clients ? `${clients} ${clients === 1 ? "client" : "clients"}` : requests ? `${requests} ${requests === 1 ? "request" : "requests"}` : null;
-      if (holds) throw new RpcError(`${target.name} has ${holds}, so the account cannot be deleted. Reset the password instead.`);
-    }
-    // People who verified events or handled tickets are referenced by that history and cannot be removed.
-    const removed = await db().from("profiles").delete().eq("id", id).select("id");
-    if (removed.error) {
-      logDetail("account not deleted", removed.error);
-      throw new RpcError(`${target.name} has done work here, so the account cannot be deleted. Reset the password instead.`);
-    }
-    const auth = await db().auth.admin.deleteUser(id);
-    if (auth.error) {
-      logDetail("sign in not deleted", auth.error);
-      throw new RpcError("The account was only partly deleted. Try again.", 500);
-    }
-    await audit(p, "user.delete", "profile", id, { name: target.name, role: target.role });
-    return { ok: true };
-  },
-
   async adminResetPassword(ctx, args) {
     const p = admin(ctx);
     const id = str(args.user_id, "User");
@@ -3079,8 +3065,8 @@ export const handlers: Record<string, Handler> = {
     const va_id = uid(args.va_id, "VA");
     const agent_id = uid(args.agent_id, "User");
     if (typeof args.on !== "boolean") throw new RpcError(NOT_SAVED);
-    const pair = q(await db().from("profiles").select("id,role").in("id", [va_id, agent_id])) as { id: string; role: string }[];
-    if (pair.find((x) => x.id === va_id)?.role === "agent" || pair.find((x) => x.id === agent_id)?.role !== "agent") throw new RpcError(NOT_SAVED);
+    const pair = q(await openOnly(db().from("profiles").select("id,role").in("id", [va_id, agent_id]))) as { id: string; role: string }[];
+    if (pair.length < 2 || pair.find((x) => x.id === va_id)?.role === "agent" || pair.find((x) => x.id === agent_id)?.role !== "agent") throw new RpcError(NOT_SAVED);
     const before = (await herAssistant(agent_id))?.id ?? null;
     if (args.on) {
       wrote(await db().from("assignments").upsert({ va_id, agent_id }).select("va_id"));
@@ -3447,7 +3433,7 @@ export const handlers: Record<string, Handler> = {
           },
         )
       : null;
-    await audit(p, "event.delete", "event", event.id, { title: event.title, ...(left ? { transcript_left: left } : {}) });
+    await audit(p, "event.delete", "event", event.id, { agent_id: event.agent_id, title: event.title, gone: [...notes.map((n) => n.id), ...leaving.gone], ...(left ? { transcript_left: left } : {}) });
     return { ok: true };
   },
 
@@ -3522,7 +3508,7 @@ export const handlers: Record<string, Handler> = {
           .eq("id", event.id)
           .select("id"),
       );
-      await audit(p, "event.move", "event", event.id, { from: from.id, to: to.id, title: event.title });
+      await audit(p, "event.move", "event", event.id, { agent_id: event.agent_id, from: from.id, to: to.id, title: event.title, gone: [...notes.map((n) => n.id), ...leaving.gone] });
     } catch (err) {
       // It shows as failed, and Try again reads it where it is.
       await failEvent(event.id, err).catch(() => {});
@@ -3885,6 +3871,7 @@ export const handlers: Record<string, Handler> = {
     if (event.status === "submitted") throw new RpcError("This conversation was already submitted.", 409);
     if (fact.origin !== "va") throw new RpcError("Decline this note instead.");
     wrote(await db().from("facts").delete().eq("id", fact.id).select("id"));
+    await audit(p, "fact.delete", "fact", fact.id, { agent_id: event.agent_id });
     return { ok: true };
   },
 
@@ -5073,9 +5060,10 @@ export const handlers: Record<string, Handler> = {
     const token = str(args.token, "Link", 100);
     const link = q(await db().from("share_links").select("*").eq("token", token).maybeSingle()) as any;
     if (!link || link.revoked_at || new Date(link.expires_at).getTime() < Date.now()) {
-      throw new RpcError("This link has expired or was turned off. Ask your assistant for a new one.", 404);
+      throw new RpcError(LINK_OVER, 404);
     }
     const project = q(await db().from("projects").select("*").eq("id", link.project_id).single()) as Project;
+    if (await closedAccount(project.agent_id)) throw new RpcError(LINK_OVER, 404);
     const detail = await buildProject(project, true);
     // What she put in other words has lost its label, and an old value that is right again is no change: as on her own page.
     const facts = await withCorrectedFrom(detail.facts);
@@ -5139,4 +5127,5 @@ export const handlers: Record<string, Handler> = {
   ...passwordHandlers(kit),
   ...siteHandlers(kit, mobileNumber),
   ...userNoteHandlers(kit),
+  ...leavingHandlers(kit, { buildProject, fetchLines, nameMap, herAssistant, tellAssistant, pauseTimerPatch }),
 };

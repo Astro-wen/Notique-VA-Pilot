@@ -6,6 +6,7 @@
  */
 import { randomUUID } from "node:crypto";
 import type { MailCheckResult, MailSender, MailStatus } from "@/lib/types";
+import { closedAccount, ofOpenUsers } from "../closed";
 import type { ServerKit } from "../kit";
 import { NOT_SET_UP } from "../log";
 import { ConfigError, db } from "../supabase";
@@ -231,7 +232,7 @@ async function tokenMoved(agentId: string, token: string | null): Promise<boolea
 async function mailboxOn(agentId: string): Promise<boolean> {
   const res = await db().from("mailboxes").select("status").eq("agent_id", agentId).maybeSingle();
   if (res.error) throw new StepError("read the mailbox", res.error);
-  return (res.data as { status: string } | null)?.status === "on";
+  return (res.data as { status: string } | null)?.status === "on" && !(await closedAccount(agentId));
 }
 
 /** Ends a check whose lock is still held: the lock is freed and the outcome is written, whatever happened. */
@@ -822,7 +823,8 @@ export async function syncAllMailboxes(
   if (!practiceMailAllowed()) return totals;
   let rows: { agent_id: string }[];
   try {
-    const res = await db().from("mailboxes").select("agent_id").eq("status", "on").order("last_sync_at", { ascending: true, nullsFirst: true }).limit(50);
+    const open = await ofOpenUsers();
+    const res = await open(db().from("mailboxes").select("agent_id").eq("status", "on")).order("last_sync_at", { ascending: true, nullsFirst: true }).limit(50);
     // Before the migration there is no table, and the job behaves as it did.
     if (res.error) return totals;
     rows = (res.data ?? []) as { agent_id: string }[];

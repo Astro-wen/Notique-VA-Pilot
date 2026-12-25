@@ -5,6 +5,7 @@ import { PipelineError } from "@/lib/server/pipeline";
 import { notiqueContact } from "@/lib/server/site";
 import { askContact } from "@/lib/client/contact";
 import { markSeen } from "@/lib/server/seen";
+import { isClosed } from "@/lib/server/closed";
 import type { Profile } from "@/lib/types";
 
 export const maxDuration = 300;
@@ -39,7 +40,10 @@ export async function POST(request: Request) {
         ctx.token = token;
       }
     }
+    const closed = isClosed(ctx.profile);
+    if (closed) ctx.profile = null;
     if (!PUBLIC_FUNCTIONS.has(fn) && !ctx.profile) {
+      if (closed) return json({ error: `This account is closed. ${askContact(await notiqueContact().catch(() => null))}`, code: "closed" }, 401);
       return json({ error: token ? `This account is not ready yet. ${askContact(await notiqueContact().catch(() => null))}` : "Please sign in again." }, 401);
     }
     const person = ctx.profile;

@@ -9,7 +9,7 @@ import { rpc } from "@/lib/client/api";
 import { phoneText } from "@/lib/client/format";
 import { deviceWord, fromIcon, onApplePhone, shareStep, useNotices, type Here } from "@/lib/client/push";
 import { firstName, sentTo } from "@/lib/client/who";
-import type { MeResult, ProjectListItem } from "@/lib/types";
+import type { MeResult, NotiqueContact, ProjectListItem } from "@/lib/types";
 
 type QA = [question: string, answer: string];
 interface Topic {
@@ -34,7 +34,7 @@ function homeScreen(): string | null {
 }
 
 /** What a User asks. Their assistant is named, because that is who they know. Without one, nothing is promised in that name. */
-function forUser(assistant: string | null, mail: boolean, address: string | null, me: MeResult | null, here: Here): Topic {
+function forUser(assistant: string | null, mail: boolean, address: string | null, me: MeResult | null, here: Here, contact: string | undefined): Topic {
   const told = howTold(me, here);
   const icon = homeScreen();
   const email =
@@ -48,6 +48,7 @@ function forUser(assistant: string | null, mail: boolean, address: string | null
       ["How do I add an email?", email],
       ...(told ? [["How will I know when something waits on me?", told] satisfies QA] : []),
       ["Who can see what I add?", `${assistant ? `${assistant} and the` : "The"} Notique team. Other agents cannot. ${assistant ? `${assistant} or the` : "The"} team can make a link that shows one client's checked notes for 14 days to anyone who has it. Outside services write out your recordings and draft your notes.`],
+      ...(contact ? [["How do I stop, or get a copy of my notes and files?", `Tell ${contact}. You get your clients, notes and files, and we delete everything here if you ask.`] satisfies QA] : []),
       ...(icon ? [["How do I put Notique on my home screen?", icon] satisfies QA] : []),
     ],
   };
@@ -104,7 +105,7 @@ const forAdmin = (notices: boolean): Topic => ({
     ["Someone forgot their password.", "Choose Reset password on their row. Send them the new one yourself."],
     ["A VA sees no Users.", "Tick their Users under Who serves whom."],
     ["How do I change someone's role?", "Choose Edit on their row. The role is at the bottom."],
-    ["Why can I not delete an account?", "It would delete client data or work history. Reset the password instead."],
+    ["Someone leaves.", "Choose Edit on their row, then Close account. Everything stays, and you can open it again."],
     ...(notices ? [["How do I turn on notices by email or text?", "Choose Edit on the User's row."] satisfies QA] : []),
   ],
 });
@@ -203,8 +204,7 @@ function Ask({ assistant }: { assistant: string }) {
 }
 
 /** The way past the assistant, once the admin has named somebody. */
-function Unhappy() {
-  const contact = useContact();
+function Unhappy({ contact }: { contact: NotiqueContact | null | undefined }) {
   return contact ? (
     <p className="mt-2 px-1 text-sm text-ink-2">
       Not happy with something? <AskContact contact={contact} />
@@ -219,10 +219,11 @@ function Help() {
   const assistant = firstName(me?.assistant);
   const mail = !!me?.mail;
   const here = useNotices(me);
+  const contact = useContact();
   const vaTopics = mail ? [...FOR_VA, VA_EMAIL] : FOR_VA;
   // Only an admin turns on notices, and only where they can go out.
   const reach = useLoad(async () => (role === "admin" ? rpc<{ email: boolean; sms: boolean }>("reachStatus").catch(() => null) : null), [role]);
-  const topics = role === "agent" ? [forUser(assistant, mail, me?.assistant_email ?? null, me, here)] : role === "admin" ? [howItWorks(false), forAdmin(!!reach.data && (reach.data.email || reach.data.sms))] : [howItWorks(true), ...vaTopics];
+  const topics = role === "agent" ? [forUser(assistant, mail, me?.assistant_email ?? null, me, here, contact?.name)] : role === "admin" ? [howItWorks(false), forAdmin(!!reach.data && (reach.data.email || reach.data.sms))] : [howItWorks(true), ...vaTopics];
   return (
     <div className="min-h-screen">
       <header className="flex h-14 items-center gap-3 border-b border-line bg-white px-4">
@@ -241,7 +242,7 @@ function Help() {
               <Section key={i} topic={topic} />
             ))}
             {role === "agent" ? assistant ? <Ask assistant={assistant} /> : null : role === "admin" ? <ForVAs topics={vaTopics} /> : null}
-            {role === "agent" ? <Unhappy /> : null}
+            {role === "agent" ? <Unhappy contact={contact} /> : null}
           </>
         )}
       </main>

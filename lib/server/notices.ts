@@ -7,6 +7,7 @@
 import type { ContactPrefs, Notice, ReachChannel, Task } from "@/lib/types";
 import { whoActed, firstName } from "@/lib/client/who";
 import { vasInOrder, type Assignment } from "./assistant";
+import { isClosed } from "./closed";
 import { logDetail } from "./log";
 import { ASSISTANT_BODY, GIVEN_TEXT, SITE, channels, ended, normalizePhone, noticeTitle, plainText, questionText, quoted, readyText, requestLink, sendEmail, sendSms, severalWords, type NoticeKind } from "./notify";
 import { givenOn, openedSince, type Given } from "./opened";
@@ -65,11 +66,11 @@ async function contactPrefs(agentId: string): Promise<ContactPrefs> {
   return (res.data as ContactPrefs | null) ?? { phone: null, notify: "off", brief: "off" };
 }
 
-/** Where a message can actually go for this user, given what is set up and what they agreed to. Nobody but a User gets one. */
+/** Where a message can actually go for this user, given what is set up and what they agreed to. Nobody but a User whose account is open gets one. */
 export async function reachFor(agentId: string): Promise<{ email: boolean; sms: boolean; emailTo: string | null; smsTo: string | null; prefs: ContactPrefs }> {
   const prefs = await contactPrefs(agentId);
-  const [profile] = rows<{ email: string; role: string }>(await db().from("profiles").select("email,role").eq("id", agentId).limit(1));
-  const [on, user] = [channels(), profile?.role === "agent"];
+  const [profile] = rows<{ email: string; role: string; closed_at?: string | null }>(await db().from("profiles").select("email,role,closed_at").eq("id", agentId).limit(1));
+  const [on, user] = [channels(), profile?.role === "agent" && !isClosed(profile)];
   const smsTo = user && prefs.phone ? normalizePhone(prefs.phone) : null;
   const emailTo = (user && profile.email) || null;
   return { email: on.email && !!emailTo, sms: on.sms && !!smsTo, emailTo, smsTo, prefs };
@@ -116,8 +117,8 @@ export interface NewNotice {
 export async function queueNotice(notice: NewNotice, now = new Date()): Promise<Date | null> {
   const ways = await noticeWays(notice.agent_id);
   if (!ways.phone && !ways.email && !ways.text) return null;
-  const [her] = rows<{ timezone: string; role: string }>(await db().from("profiles").select("timezone,role").eq("id", notice.agent_id).limit(1));
-  if (her?.role !== "agent") return null;
+  const [her] = rows<{ timezone: string; role: string; closed_at?: string | null }>(await db().from("profiles").select("timezone,role,closed_at").eq("id", notice.agent_id).limit(1));
+  if (her?.role !== "agent" || isClosed(her)) return null;
   const at = outOfNight(new Date(now.getTime() + WAIT_MS), her.timezone);
   const { agent_id, kind, by, task_id = null, event_id = null, text, former = null } = notice;
   const res = await db().from("notifications").insert({ agent_id, kind, sent_by: by, task_id, event_id, subject: former, body: text ? quoted(text) : "", status: "waiting", send_at: at.toISOString() });
@@ -284,7 +285,7 @@ const NOTHING: Sent = { sent: 0, dropped: 0, failed: 0 };
 export async function sendDue(agentId: string, now = new Date(), againMs?: number): Promise<Sent> {
   const waits = () => db().from("notifications").select("id").eq("agent_id", agentId).eq("status", "waiting");
   if (!rows(await waits().lte("send_at", now.toISOString()).limit(1)).length) return NOTHING;
-  const [her] = rows<{ timezone: string; role: string }>(await db().from("profiles").select("timezone,role").eq("id", agentId).limit(1));
+  const [her] = rows<{ timezone: string; role: string; closed_at?: string | null }>(await db().from("profiles").select("timezone,role,closed_at").eq("id", agentId).limit(1));
   const morning = outOfNight(now, her?.timezone ?? "");
   if (morning > now) {
     rows(await db().from("notifications").update({ send_at: morning.toISOString() }).eq("agent_id", agentId).eq("status", "waiting").select("id"));
@@ -299,7 +300,7 @@ export async function sendDue(agentId: string, now = new Date(), againMs?: numbe
   };
   let left: { row: Row; thing: Thing }[];
   try {
-    left = her?.role === "agent" ? await standing(taken) : [];
+    left = her?.role === "agent" && !isClosed(her) ? await standing(taken) : [];
   } catch (err) {
     // Nothing was sent yet, so it goes back and the job tries again.
     await write(taken.map((r) => r.id), { status: "waiting" });

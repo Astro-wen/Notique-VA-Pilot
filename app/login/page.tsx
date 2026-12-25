@@ -57,7 +57,7 @@ export default function LoginPage() {
   }
 
   // The password was right but the account could not be opened.
-  const accountError = status === "error" ? (problem === "offline" ? OFFLINE : problem === "account" ? `This account is not ready yet. ${askContact(contact)}` : "Notique is not available right now. Try again in a few minutes.") : null;
+  const accountError = status === "error" ? (problem === "offline" ? OFFLINE : problem === "account" || problem === "closed" ? `This account is ${problem === "closed" ? "closed" : "not ready yet"}. ${askContact(contact)}` : "Notique is not available right now. Try again in a few minutes.") : null;
   const shown = error ?? accountError;
   // What is known before anyone presses anything. A failed try says the same, so then this steps aside.
   const notice = shown ? null : site?.trouble === "offline" ? OFFLINE : site?.trouble === "down" ? "Notique is not available right now. Try again in a few minutes." : signedOut === "ended" ? "You were signed out." : null;
