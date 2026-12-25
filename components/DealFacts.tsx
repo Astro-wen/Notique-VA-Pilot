@@ -108,11 +108,11 @@ export function FactRow({ fact, tz, action, asUser, userName, sourced, mixed = t
         ) : null}
         {confirm?.field ? <div className="mt-2.5">{confirm.field}</div> : null}
         {confirm?.buttons || opens || mark || (fact.event_title && !sourced) ? (
-          <div className={cx("flex flex-wrap items-center gap-x-3 gap-y-1.5", confirm ? "mt-2.5" : asUser ? "mt-1" : "mt-2")}>
+          <div className={cx("flex flex-wrap items-center gap-x-3", confirm ? "mt-2.5" : asUser ? "mt-1 gap-y-1.5" : "mt-2 gap-y-1.5")}>
             {confirm?.buttons}
             {asUser ? (
               opens ? (
-                <button onClick={() => setOpen((v) => !v)} aria-expanded={open} aria-label={sourced || !when ? undefined : `${when}, source`} className={cx("btn -mx-1 inline-flex h-7 items-center gap-1 rounded-md px-1 text-[13px] tabular-nums text-ink-3 hover:text-ink pointer-coarse:h-11", !confirm && "pointer-coarse:-my-2")}>
+                <button onClick={() => setOpen((v) => !v)} aria-expanded={open} aria-label={sourced || !when ? undefined : `${when}, source`} className={cx("btn -mx-1 inline-flex h-7 items-center gap-1 rounded-md px-1 text-[13px] tabular-nums text-ink-3 hover:text-ink pointer-coarse:h-11", confirm ? "pointer-coarse:-mb-2" : "pointer-coarse:-my-2")}>
                   {sourced || !when ? "Quote" : when}
                   {chevron}
                 </button>

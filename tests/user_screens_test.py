@@ -298,7 +298,7 @@ def main():
         check("The top list holds what needs the user and not the requests that opened on their own", "1 suggested follow-up" in top and "opened" not in top and "request" not in top.lower(), top)
         check("The note to confirm is asked on the page itself", "Would Dana consider a condo" in page.locator("#to-confirm").inner_text())
         check("With checked and unchecked notes side by side, only the unchecked ones are marked", t.count("Unverified") == 2 and "Verified by" not in t, str(t.count("Unverified")))
-        check("Labels show: Must have, Ruled out, You promised, Dana promised", all(x in t for x in ("Must have", "Ruled out", "You promised", "Dana promised")))
+        check("Labels show: Must have, Ruled out, and no label for a promise whose sentence says who made it", all(x in t for x in ("Must have", "Ruled out")) and not any(x in t for x in ("You promised", "Dana promised")))
         done_buttons = page.locator("button:has-text('Mark done')").count()
         check("Mark done is offered on verified promises only (2 of 3)", done_buttons == 2, f"{done_buttons} buttons")
 
@@ -359,7 +359,7 @@ def main():
         c = last_call("correctFact") or {}
         check("A corrected date sends the wording and the day", c.get("statement", "").endswith("Friday, December 18.") and c.get("follow_up_date") == "2026-12-18", str(c))
         check("The correction says the assistant has it, for the request made from the note", "Corrected by you. VA1 has the change." in text())
-        check("The new day stands under the note and in the promises", text().count("Due Dec 18, 2026") == 2 and "Due Dec 17" not in text(), str(text().count("Due Dec 18, 2026")))
+        check("The new day stands once, under the corrected note, and the promise names it itself", text().count("Due Fri, Dec 18") == 1 and "Dec 17" not in text(), str(text().count("Due Fri, Dec 18")))
         page.locator("p", has_text="Written before your correction.").wait_for()
         check("The summary stays as it was written, and says it is older than the correction", before and SUMMARY in text())
         undo("Corrected by you")
