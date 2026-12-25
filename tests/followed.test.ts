@@ -1906,7 +1906,7 @@ test("seams-8, rs-4 and sw-3: another day for work that was delivered opens and 
     assert.deepEqual(tables.tasks.map((t) => t.status), seen);
     // The new day stands on the note either way, and no screen offers a ticket for work she has.
     const detail = await va("getEvent", { event_id: second });
-    assert.deepEqual([detail.facts[0].follow_up_date, detail.ticketed], ["2027-01-04", [detail.facts[0].id]]);
+    assert.deepEqual([detail.facts[0].follow_up_date, detail.handed_over], ["2027-01-04", status === "delivered" ? [detail.facts[0].id] : []]);
     return seen;
   };
   assert.deepEqual(await run("delivered"), ["delivered"]);

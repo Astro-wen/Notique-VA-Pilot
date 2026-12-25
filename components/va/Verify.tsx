@@ -1798,7 +1798,7 @@ export function Verify({ nav, eventId }: { nav: VaNav; eventId: string }) {
                                 <p className="mt-2 text-[13px] text-ink-2">
                                   <span className="font-medium text-ink">Ticket:</span> {f.suggested_task.title}
                                 </p>
-                              ) : !readOnly && lacksTicket(f, first) && !detail.ticketed?.includes(f.id) ? (
+                              ) : !readOnly && lacksTicket(f, first) && !detail.handed_over?.includes(f.id) ? (
                                 <p className="mt-2 text-[13px] text-ink-3">
                                   No ticket
                                   <button className="ml-2 font-medium text-accent hover:underline pointer-coarse:min-h-11" onClick={() => addTicket(f)}>

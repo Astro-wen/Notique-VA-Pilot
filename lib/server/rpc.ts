@@ -3097,6 +3097,7 @@ export const handlers: Record<string, Handler> = {
       canReopen,
       openItems,
       ticketed,
+      handed_over: facts.filter((f) => f.supersedes_id && found.some((h) => h.task.status === "delivered" && h.notes.has(f.supersedes_id as string))).map((f) => f.id),
     };
   },
 
