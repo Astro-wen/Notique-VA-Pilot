@@ -6,7 +6,7 @@ Good to know:
 
 - Mail arrives by the User's own clock, from four days before the connect day to thirteen days after. Nothing arrives after 9:30 PM.
 - The story is anchored to the first connect. Disconnecting and connecting again continues it. Nothing is filed twice.
-- In every production build it is off, on the live site and on a preview: the card is not shown and nothing is collected. `PRACTICE_MAIL=on` turns it on.
+- In every production build it is off, on the live site and on a preview: the Email page is not shown and nothing is collected. `PRACTICE_MAIL=on` turns it on.
 - Every address ends in `.example`. Such an address can never receive real mail.
 - Mail is filed only for an address that is on a client card. A sender whose name matches a client waits under "Who are these senders?" until the VA decides.
 - A request opens by itself only from a promise in mail the User sent. What anyone else writes becomes a suggestion at most.
