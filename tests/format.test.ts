@@ -339,8 +339,9 @@ test("the line about a notice says what is certain, with the day once it is anot
   const says = (n: Partial<Parameters<typeof noticeWords>[0]>) => noticeWords({ kind: "question", state: "none", at: null, by: null, who: null, words: null, ...n }, "Ruth", LA);
   assert.equal(says({}), "Ruth got no notice of this.");
   assert.equal(says({ state: "soon" }), "Ruth gets a notice in a minute or two.");
-  assert.equal(says({ state: "held", at: "2026-12-24T16:00:00Z" }), "Ruth gets a notice at 8:00 AM her time.");
-  assert.equal(says({ state: "sent", by: "phone", at: at(-20 * MIN) }), "Notice sent to Ruth's phone at 9:40 AM.");
+  assert.equal(says({ state: "due" }), "Ruth gets a notice soon.");
+  assert.equal(says({ state: "held", at: "2026-12-24T16:00:00Z" }), "Ruth gets a notice at 8:00 AM PST.");
+  assert.equal(says({ state: "sent", by: "phone", at: at(-20 * MIN) }), "Notice sent to Ruth at 9:40 AM.");
   assert.equal(says({ state: "sent", by: "email", at: at(-20 * MIN) }), "Emailed to Ruth at 9:40 AM.");
   assert.equal(says({ state: "sent", by: "text", at: at(-24 * HOUR) }), "Texted to Ruth yesterday at 10:00 AM.");
   assert.equal(says({ state: "hand", who: "Patrick", at: at(-72 * HOUR) }), "Patrick texted Ruth Sun, Dec 20 at 10:00 AM.");

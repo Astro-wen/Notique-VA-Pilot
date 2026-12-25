@@ -465,11 +465,12 @@ function atTime(iso: string, tz?: string | null): string {
 /** What the VA reads about a notice to the User. Only what is certain: sent or opened, never told or read. */
 export function noticeWords({ state, at, by, who }: Notice, first: string, tz?: string | null): string {
   if (state === "soon") return `${first} gets a notice in a minute or two.`;
+  if (state === "due") return `${first} gets a notice soon.`;
   if (!at || state === "none") return `${first} got no notice of this.`;
   // It leaves on the next morning, so the hour alone names one moment.
-  if (state === "held") return `${first} gets a notice at ${new Intl.DateTimeFormat("en-US", { timeZone: safeTz(tz), hour: "numeric", minute: "2-digit" }).format(new Date(at))} her time.`;
+  if (state === "held") return `${first} gets a notice at ${new Intl.DateTimeFormat("en-US", { timeZone: safeTz(tz), hour: "numeric", minute: "2-digit" }).format(new Date(at))} ${tzAbbr(tz, new Date(at))}.`;
   const when = atTime(at, tz);
   if (state === "opened") return `${first} opened this ${when}.`;
   if (state === "hand") return `${who ?? "A VA"} texted ${first} ${when}.`;
-  return by === "email" ? `Emailed to ${first} ${when}.` : by === "text" ? `Texted to ${first} ${when}.` : `Notice sent to ${first}'s phone ${when}.`;
+  return by === "email" ? `Emailed to ${first} ${when}.` : by === "text" ? `Texted to ${first} ${when}.` : `Notice sent to ${first} ${when}.`;
 }

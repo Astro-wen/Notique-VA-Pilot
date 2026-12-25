@@ -53,7 +53,17 @@ export function cutWords(text: string, max: number): string {
   if (all.length <= max) return all;
   const part = all.slice(0, max + 1);
   const end = part.search(/\s\S*$/);
-  return (end > 0 ? part.slice(0, end) : all.slice(0, max)).replace(/[\s,;:]+$/, "");
+  return (end > 0 ? part.slice(0, end) : cutWhole(all, max)).replace(/[\s,;:]+$/, "");
+}
+
+/** The same without a word to stop at. It ends between two characters as a person sees them: an emoji or an accented letter stays whole. */
+function cutWhole(text: string, max: number): string {
+  let end = 0;
+  for (const { index, segment } of new Intl.Segmenter("en", { granularity: "grapheme" }).segment(text)) {
+    if (index + segment.length > max) break;
+    end = index + segment.length;
+  }
+  return text.slice(0, end);
 }
 
 /** The same for a title. One that is cut never ends on half a day: "... for the listing by December". */

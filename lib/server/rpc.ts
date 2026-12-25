@@ -2118,10 +2118,12 @@ export async function sendMorningBriefs(): Promise<{ sent: number; skipped: numb
       const underway = tasks.filter((t) => t.status === "received" || t.status === "in_progress");
       const promised = await ticketDays(underway);
       const older = await etasOlder(underway, promised);
-      const dueToday = underway.filter((t) => (t.eta && !older.has(t.id) ? localDay(new Date(t.eta), agent.timezone) === todayDay : promised.get(t.id)?.day === today));
+      const comesToday = underway.filter((t) => (t.eta && !older.has(t.id) ? localDay(new Date(t.eta), agent.timezone) === todayDay : promised.get(t.id)?.day === today));
       const submitted = q(await db().from("events").select("id").eq("agent_id", row.agent_id).eq("status", "submitted")) as { id: string }[];
       // What the AI suggests from a conversation no VA has checked is not told.
       const checked = new Set(submitted.map((e) => e.id));
+      // Nor is a day that only the AI wrote: a person made the request, or gave it a time.
+      const dueToday = comesToday.filter((t) => t.eta || t.created_by || checked.has(t.origin_event_id));
       const suggested = tasks.filter((t) => t.status === "suggested" && (t.origin_event_id ? checked.has(t.origin_event_id) : !!t.created_by));
       const followUps = submitted.length
         ? await dueFollowUps(submitted.map((e) => e.id).slice(0, 300), tasks, today)
@@ -4278,7 +4280,7 @@ export const handlers: Record<string, Handler> = {
     const first = (await firstOpened([task.id], unread)).get(task.id);
     const opener = first ? (await nameMap([first.by]))[first.by ?? ""] : null;
     const opened = first && opener ? { name: firstName(opener) ?? opener, at: first.at } : null;
-    return { ...(isStaff(p) && opened ? { va_opened: opened } : {}), task: { ...shown, ...(!isStaff(p) && opened && task.status === "received" ? { seen_by: opened.name } : {}), corrected: said, ...(isStaff(p) ? { new_message: asNew(fresh) } : task.status === "waiting" ? { asked_by: names[questionIn(rawMessages as Said[])?.sender_id ?? ""] ?? null } : {}), changed_since, changed_after: after.get(task.id) ?? [] }, ...(isStaff(p) ? { notice: await noticeOn(task, given, unread) } : {}), project, messages, files: await decorateFiles(files), contextEvents: events, ...(after_event_id ? { after_event_id } : {}), ...(draft !== undefined ? { draft } : {}) };
+    return { ...(isStaff(p) && opened ? { va_opened: opened } : {}), task: { ...shown, ...(!isStaff(p) && opened && task.status === "received" ? { seen_by: opened.name } : {}), corrected: said, ...(isStaff(p) ? { new_message: asNew(fresh) } : task.status === "waiting" ? { asked_by: names[questionIn(rawMessages as Said[])?.sender_id ?? ""] ?? null } : {}), changed_since, changed_after: after.get(task.id) ?? [] }, ...(isStaff(p) ? { notice: await noticeOn(task, given, rawMessages, unread) } : {}), project, messages, files: await decorateFiles(files), contextEvents: events, ...(after_event_id ? { after_event_id } : {}), ...(draft !== undefined ? { draft } : {}) };
   },
 
   /**
@@ -4298,13 +4300,13 @@ export const handlers: Record<string, Handler> = {
     return { ok: true };
   },
 
-  /** "I texted her": the VA sent her the text by hand. Nothing is written when there is nothing she has to be told. */
+  /** "I texted Ruth": the VA sent her the text by hand. Nothing is written when there is nothing she has to be told. */
   async markTold(ctx, args): Promise<{ ok: true }> {
     const p = staff(ctx);
     const task = await loadTask(p, args.task_id);
     const said = q(await db().from("task_messages").select("*").eq("task_id", task.id).order("created_at")) as TaskMessage[];
     const given = await givenOn(task, said, unread);
-    if (given && !(await openedSince(task, given.at, unread))) await toldByHand(task, given, p.id, unread);
+    if (given && !(await openedSince(task, given.at, unread))) await toldByHand(task, given, said, p.id, unread);
     return { ok: true };
   },
 

@@ -735,7 +735,8 @@ export interface TaskDetail {
 export interface Notice {
   /** What it is about. notes: the questions left for her on a conversation. */
   kind: "delivered" | "question" | "message" | "cancelled" | "reopened" | "notes";
-  state: "soon" | "held" | "sent" | "hand" | "opened" | "none";
+  /** soon: within its two minutes. due: its time has come, and it waits for the next run of the job. */
+  state: "soon" | "due" | "held" | "sent" | "hand" | "opened" | "none";
   /** When it leaves (held), left (sent, hand) or was opened. ISO. */
   at: string | null;
   by: "phone" | "email" | "text" | null;
