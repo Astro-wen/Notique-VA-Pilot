@@ -137,6 +137,9 @@ function ProjectDialog({ open, onClose, agentId, project, empty, onSaved, onDele
   );
 }
 
+/** Of a client without a conversation that could be read: what the User reads on home. */
+const withoutTalk = (p: ProjectListItem, tz: string) => (p.failed_events ? `Could not read ${p.failed_events === 1 ? "a conversation" : `${p.failed_events} conversations`}` : p.last_activity ? `Last conversation ${agoWords(p.last_activity, tz)}` : "No conversations yet");
+
 export function ProjectList({ nav }: { nav: VaNav }) {
   const { data, error, loading, reload } = useLoad(() => rpc<ProjectListItem[]>("listProjects", { agent_id: nav.agent.id }), [nav.agent.id]);
   const [create, setCreate] = useState(false);
@@ -159,7 +162,7 @@ export function ProjectList({ nav }: { nav: VaNav }) {
               {p.open_tasks ? `${p.open_tasks} open ${p.open_tasks === 1 ? "ticket" : "tickets"}` : "No open tickets"}
               {p.needs_answer ? <span className="text-warn">{`, ${p.needs_answer} waiting on ${first}`}</span> : null}
             </div>
-            <div className="mt-0.5 text-xs tabular-nums text-ink-3">{talks ? `${talks} ${talks === 1 ? "conversation" : "conversations"}, last ${agoWords(p.last_activity, nav.agent.timezone)}` : "No conversations yet"}</div>
+            <div className="mt-0.5 text-xs tabular-nums text-ink-3">{talks ? `${talks} ${talks === 1 ? "conversation" : "conversations"}, last ${agoWords(p.last_activity, nav.agent.timezone)}` : withoutTalk(p, nav.agent.timezone)}</div>
           </button>
         );
       })}
@@ -552,7 +555,7 @@ export function ProjectView({ nav, projectId, tab, taskId, note }: { nav: VaNav;
             ) : null}
             {begun ? (
               <div className="flex flex-wrap items-center gap-x-2 gap-y-1">
-                <p className="mr-auto text-[13px] tabular-nums text-ink-3">{data.lastVerified ? `Last verified ${inSentence(dateTime(data.lastVerified.at, tz))} by ${data.lastVerified.by}` : null}</p>
+                <p className="mr-auto text-[13px] tabular-nums text-ink-3">{data.lastVerified ? `Last verified ${inSentence(dateTime(data.lastVerified.at, tz, true))} by ${data.lastVerified.by}` : null}</p>
                 {/* The two stay together when the line is too narrow for all three. */}
                 <div className="-ml-3 flex flex-wrap items-center gap-x-2 lg:ml-0">
                   {copied.length ? <CopyButton variant="ghost" label="Copy deal status" text={() => profileNote(project.client_name, copied, data.lastVerified, tz, first)} /> : null}
