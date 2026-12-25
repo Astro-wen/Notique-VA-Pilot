@@ -269,6 +269,15 @@ export function saysAgain(note: { statement: string; changed_from: string | null
   return old.every((x) => said.has(x));
 }
 
+/** Whether a note names its older amount itself, "$2,500, down from $6,500", so "Changed from" under it adds nothing. */
+export function namesOldAmount(note: { statement: string; changed_from: string | null }): boolean {
+  const figures = (text: string) => figureParts(text).filter((p) => p.figure).map((p) => p.text);
+  const old = figures(note.changed_from ?? "");
+  if (!old.some((x) => /[$%]|percent/i.test(x))) return false;
+  const said = new Set(figures(note.statement).flatMap((x) => meaning(x).tells));
+  return old.every((x) => meaning(x).needs.every((n) => said.has(n)));
+}
+
 /** Whether a sentence saved earlier named `due`. Its weekday may be wrong, and "tomorrow" was written on `said` or later. */
 function named(m: Mention, due: string, said: string, today: string): boolean {
   if (m.day === due) return true;

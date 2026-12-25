@@ -2,7 +2,7 @@
 import { useEffect, useRef, useState } from "react";
 import { BadgeCheck } from "lucide-react";
 import { byWhen, dateOnly, inSentence, isPast, noteDay, oldDay, toLocalInput } from "@/lib/client/format";
-import { hasFigures, namesDay, partsWithOld, rewordedSince, saysAgain, withoutRepeats } from "@/lib/client/figures";
+import { hasFigures, namesDay, namesOldAmount, partsWithOld, rewordedSince, saysAgain, withoutRepeats } from "@/lib/client/figures";
 import type { EventRow, Fact } from "@/lib/types";
 import { Button, Card, Fold } from "../ui";
 import { FixNote, type Correction, type Fixes } from "./FixNote";
@@ -194,7 +194,7 @@ export function Latest({
                         </Button>
                       ) : null}
                     </div>
-                    {f.change_type === "changed" && f.changed_from && !saysAgain(f) ? <p className="mt-0.5 text-[13px] tabular-nums text-warn pointer-coarse:text-sm">Changed from {f.changed_from}</p> : null}
+                    {f.change_type === "changed" && f.changed_from && !saysAgain(f) && !namesOldAmount(f) ? <p className="mt-0.5 text-[13px] tabular-nums text-warn pointer-coarse:text-sm">Changed from {f.changed_from}</p> : null}
                     {old ? (
                       <p className="mt-0.5 text-[13px] tabular-nums text-ink pointer-coarse:text-sm">{noteDay(f, true)}</p>
                     ) : f.follow_up_date && (f.confirmed_by_user || !namesDay(f.statement, f.follow_up_date, said)) ? <p className="mt-0.5 text-[13px] tabular-nums text-ink-2 pointer-coarse:text-sm">{noteDay(f)}</p> : null}

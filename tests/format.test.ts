@@ -1,7 +1,7 @@
 import test, { mock } from "node:test";
 import assert from "node:assert/strict";
 import type { Fact } from "@/lib/types";
-import { FEEDBACK_LABEL, SOURCE_LABEL, ago, agoWords, byWhen, changedSinceWords, correctionForTicket, correctionForUser, dateTime, dayName, dayText, dayUnder, expected, followUpText, noteDay, oldDay, plainDate, fromLocalInput, inSentence, projectLine, remaining, saidAbove, spanWords, taskState, toLocalInput, tzAbbr } from "@/lib/client/format";
+import { FEEDBACK_LABEL, SOURCE_LABEL, ago, agoWords, byWhen, changedSinceWords, correctionForTicket, correctionForUser, dateTime, dayName, dayText, dayUnder, expected, expectedOpen, followUpText, noteDay, oldDay, plainDate, fromLocalInput, inSentence, projectLine, remaining, saidAbove, spanWords, taskState, toLocalInput, tzAbbr } from "@/lib/client/format";
 
 const LA = "America/Los_Angeles";
 // Wednesday, December 23, 2026, 10:00 AM in Los Angeles.
@@ -196,6 +196,8 @@ test("CS: a request with changes says whether she promised it or asked for it", 
   assert.equal(changedSinceWords({ promised: null, is_request: false }), null);
   // The day of a showing is no promise of the work around it.
   assert.equal(changedSinceWords({ promised: "2027-01-04", is_request: false, requested_via: "auto", day_kind: "for" }), "Changed since this was opened");
+  // Nor did she ask for what a watch opened.
+  for (const promised of [null, "2027-01-04"]) assert.equal(changedSinceWords({ promised, is_request: false, requested_via: "watch" }), "Changed since this was opened");
 });
 
 test("G11: a day that has passed says so", () => {
@@ -275,6 +277,18 @@ test("a time after the promised day or hour says both, in the colour for late", 
   assert.equal(line("2026-12-27T18:00:00Z", { promised: "2026-12-27", day_kind: "before" })?.text, "Expected Sun, Dec 27, 10:00 AM. Promised before Sun, Dec 27.");
   assert.equal(line("2026-12-25T01:00:00Z", { promised: "2026-12-22", day_time: "noon" })?.text, "Expected tomorrow at 5:00 PM. Was promised for Tue, Dec 22.");
   assert.deepEqual(line("2026-12-22T18:00:00Z"), { text: "Was expected yesterday at 10:00 AM", late: true });
+});
+
+test("U75: a time that misses the promise is said while the request waits for her, a time that has passed is not", () => {
+  const line = (status: string, more: object = {}) => expectedOpen({ status, eta: "2026-12-30T01:00:00Z", promised: "2026-12-28", day_kind: "by", ...more }, LA);
+  assert.deepEqual(line("waiting"), { text: "Expected Tue, Dec 29, 5:00 PM. Promised for Mon, Dec 28.", late: true });
+  const more = [{}, { promised: "2027-01-04" }, { eta: null }];
+  for (const m of more) assert.deepEqual(line("waiting", m), line("in_progress", m));
+  // Nothing to tell her client: the time was before the promised day, or only the day itself has passed.
+  for (const m of [{ eta: "2026-12-22T18:00:00Z" }, { eta: null, promised: "2026-12-21" }, { eta_older: true, promised: "2026-12-21" }]) {
+    assert.equal(line("waiting", m), null);
+    assert.equal(line("in_progress", m)?.late, true);
+  }
 });
 
 test("DATES-8 A: a day line says what kind of day it is", () => {

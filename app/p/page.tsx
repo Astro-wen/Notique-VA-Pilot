@@ -3,42 +3,31 @@ import { Suspense, useEffect } from "react";
 import { useSearchParams } from "next/navigation";
 import { BadgeCheck } from "lucide-react";
 import { rpc } from "@/lib/client/api";
+import { namesOldAmount } from "@/lib/client/figures";
 import { dayUnder, plainDate, projectLine } from "@/lib/client/format";
 import { PROFILE_GROUPS, type Fact, type ShareView } from "@/lib/types";
+import { criterion } from "@/components/criterion";
 import { ordered, underTitles } from "@/components/dealNote";
-import { Badge, Button, Empty, Logo, Spinner, useLoad } from "@/components/ui";
+import { Button, Empty, Logo, Spinner, useLoad } from "@/components/ui";
 
 /** A date written out, the way a letter would, on the calendar of the person who shared the page. */
 function longDate(iso: string, tz: string): string {
   return new Intl.DateTimeFormat("en-US", { timeZone: tz, month: "long", day: "numeric", year: "numeric" }).format(new Date(iso));
 }
 
-/** Labels that only repeat the heading they sit under. */
-const QUIET = new Set(["Budget", "Financing", "Detail", "Other"]);
-
 /** One checked statement. Someone outside reads the statement itself, not who filed it or where it came from. */
-function Statement({ fact, agent, tz, plain }: { fact: Fact; agent: string; tz: string; plain?: boolean }) {
-  const who = fact.section === "next_steps" ? (fact.tag === "User" ? fact.subject || agent : fact.subject) : null;
-  const label = plain
-    ? null
-    : fact.section === "next_steps"
-      ? // "Jarvis will send the list" already names who promised.
-        who && !fact.statement.toLowerCase().startsWith(who.toLowerCase())
-        ? `${who} promised`
-        : null
-      : fact.tag && !QUIET.has(fact.tag)
-        ? fact.tag
-        : null;
+function Statement({ fact, tz }: { fact: Fact; tz: string }) {
+  const firm = criterion(fact);
   const due = dayUnder(fact, tz, false, plainDate);
-  const before = fact.change_type === "changed" && fact.changed_from ? `Before: ${fact.changed_from}` : "";
+  const changed = fact.change_type === "changed" && fact.changed_from && !namesOldAmount(fact) ? `Changed from ${fact.changed_from}` : "";
   return (
     <li className="py-3">
       <p className="text-[15px] leading-relaxed [overflow-wrap:anywhere]">{fact.statement}</p>
-      {label || due || before ? (
+      {firm || due || changed ? (
         <div className="mt-1.5 flex flex-wrap items-center gap-x-3 gap-y-1 text-[13px] tabular-nums text-ink-2">
-          {label ? <Badge>{label}</Badge> : null}
+          {firm ? <span>{firm}</span> : null}
           {due ? <span>{due}</span> : null}
-          {before ? <span className="[overflow-wrap:anywhere]">{before}</span> : null}
+          {changed ? <span className="[overflow-wrap:anywhere]">{changed}</span> : null}
         </div>
       ) : null}
     </li>
@@ -64,7 +53,6 @@ function Shared() {
     if (name) document.title = name;
   }, [name]);
   const tz = view?.timezone || "America/Los_Angeles";
-  const agent = view?.agentName.split(" ")[0] ?? "";
 
   return (
     <div className="min-h-screen bg-white sm:bg-page">
@@ -109,9 +97,9 @@ function Shared() {
                   g.sections,
                 );
                 if (rows.length === 0) return null;
-                // Properties read best one home at a time, and criteria by how firm they are.
-                const by = g.key === "properties" ? (f: Fact) => f.subject?.trim() ?? "" : g.key === "needs" ? (f: Fact) => f.tag ?? "" : null;
-                const blocks = by && rows.some(by) ? underTitles(rows, by) : [{ title: null, rows }];
+                // Properties read best one home at a time.
+                const by = (f: Fact) => f.subject?.trim() ?? "";
+                const blocks = g.key === "properties" && rows.some(by) ? underTitles(rows, by) : [{ title: null, rows }];
                 return (
                   <section key={g.key} className="mt-6 border-t border-line pt-5">
                     <h2 className="text-[15px] font-semibold">{g.label}</h2>
@@ -120,7 +108,7 @@ function Shared() {
                         {b.title ? <h3 className="text-[13px] font-semibold text-ink-2">{b.title}</h3> : null}
                         <ul className="divide-y divide-line">
                           {b.rows.map((f) => (
-                            <Statement tz={tz} key={f.id} fact={f} agent={agent} plain={g.key === "needs" && !!b.title} />
+                            <Statement tz={tz} key={f.id} fact={f} />
                           ))}
                         </ul>
                       </div>

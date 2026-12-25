@@ -317,6 +317,8 @@ export interface Task {
   corrected?: { before: string; statement: string; /** The day the request has now. */ day?: string | null } | null;
   /** To the User, while it waits for her answer: who asked. Null when that person is not known any more. */
   asked_by?: string | null;
+  /** On her client page, while it waits for her answer: what was asked, in one line, as on home. */
+  question?: string;
 }
 
 /** A note of the client that replaced or corrected an older one. The ticket's own words are not changed by it. */

@@ -1,7 +1,7 @@
 "use client";
 import { useState } from "react";
 import { BadgeCheck, CalendarClock, Check, ChevronDown, CircleDashed } from "lucide-react";
-import { saysAgain } from "@/lib/client/figures";
+import { namesOldAmount, saysAgain } from "@/lib/client/figures";
 import { clock, dateOnly, dayUnder, inSentence, oldDay } from "@/lib/client/format";
 import { OPEN_SECTIONS, PROFILE_GROUPS, type Fact } from "@/lib/types";
 import { criterion } from "./criterion";
@@ -44,8 +44,10 @@ export function FactRow({ fact, tz, action, asUser, userName, sourced, mixed = t
   const user = fact.verified_by_name?.split(" ")[0] ?? "User";
   const when = fact.event_occurred_at ? dateOnly(fact.event_occurred_at, tz) : "";
   const old = asUser && !fact.follow_up_condition ? oldDay(fact, change, tz) : null;
-  const changed = fact.change_type === "changed" && !saysAgain(fact);
+  const changed = fact.change_type === "changed" && !saysAgain(fact) && !(asUser && namesOldAmount(fact));
   const day = dayUnder(fact, tz, !!old);
+  // The work of a promise was delivered. Whether the client has it only the User knows, so the promise stays open. For the VA, work the User asked for says it in place of the button.
+  const delivered = fact.work_delivered_at && (asUser || !isDelivered(fact)) ? `Delivered ${inSentence(dateOnly(fact.work_delivered_at, tz))}` : null;
   // A row without a quote still tells which conversation it is from.
   const opens = fact.evidence.length > 0 || (!sourced && !!fact.event_title);
   const mark =
@@ -69,7 +71,7 @@ export function FactRow({ fact, tz, action, asUser, userName, sourced, mixed = t
       </span>
     ) : null;
   // For the VA everything beside the sentence stands on one line, with the quote at its end. A note with nothing beside it has the quote behind the sentence.
-  const beside = !asUser && !!(label || changed || day || mark);
+  const beside = !asUser && !!(label || changed || day || delivered || mark);
   const quote =
     !asUser && opens ? (
       <button onClick={() => setOpen((v) => !v)} aria-expanded={open} className={cx("btn rounded text-[13px] font-normal text-accent hover:underline pointer-coarse:min-h-11 pointer-coarse:px-1", !beside && "ml-1")}>
@@ -114,6 +116,7 @@ export function FactRow({ fact, tz, action, asUser, userName, sourced, mixed = t
             {beside ? (
               <>
                 {day ? <span className="text-[13px] tabular-nums text-ink-2">{day}</span> : null}
+                {delivered ? <span className="text-[13px] tabular-nums text-ink-2">{delivered}</span> : null}
                 {mark}
                 {quote}
               </>
@@ -127,7 +130,7 @@ export function FactRow({ fact, tz, action, asUser, userName, sourced, mixed = t
           </p>
         ) : null}
         {confirm?.field ? <div className="mt-2.5">{confirm.field}</div> : null}
-        {asUser && (confirm?.buttons || lineAction || opens || firm || mark) ? (
+        {asUser && (confirm?.buttons || lineAction || opens || firm || delivered || mark) ? (
           <div className={cx("flex flex-wrap items-center gap-x-3", confirm ? "mt-2.5" : "mt-1 gap-y-1.5")}>
             {confirm?.buttons}
             {opens ? (
@@ -137,6 +140,7 @@ export function FactRow({ fact, tz, action, asUser, userName, sourced, mixed = t
               </button>
             ) : null}
             {firm ? <span className="text-[13px] text-ink-2 pointer-coarse:text-sm">{firm}</span> : null}
+            {delivered ? <span className="text-[13px] tabular-nums text-ink-2 pointer-coarse:text-sm">{delivered}</span> : null}
             {mark}
             {lineAction ? <span className="ml-auto sm:hidden">{lineAction}</span> : null}
           </div>

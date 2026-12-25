@@ -268,6 +268,30 @@ function textParts(text: string): { cols: boolean; text: string }[] {
   return merged.map((g, i) => ({ cols: g.cols, text: g.lines.join("\n") + (!g.cols && i < merged.length - 1 ? "\n" : "") }));
 }
 
+/** Lines set in columns, wider than a phone. The right edge fades while there is more to the right. */
+function Columns({ text }: { text: string }) {
+  const box = useRef<HTMLDivElement>(null);
+  const [more, setMore] = useState(false);
+  useEffect(() => {
+    const node = box.current;
+    if (!node) return;
+    const look = () => setMore(node.scrollWidth - node.clientWidth - node.scrollLeft > 1);
+    look();
+    const sizes = new ResizeObserver(look);
+    sizes.observe(node);
+    node.addEventListener("scroll", look, { passive: true });
+    return () => {
+      sizes.disconnect();
+      node.removeEventListener("scroll", look);
+    };
+  }, [text]);
+  return (
+    <div ref={box} className="overflow-x-auto whitespace-pre font-mono text-[13px] tabular-nums" style={more ? { maskImage: "linear-gradient(to left, transparent, black 4rem)" } : undefined}>
+      {text}
+    </div>
+  );
+}
+
 /** How high a long text stands before it is opened, in pixels: max-h-72 below. */
 const SHORT = 288;
 
@@ -369,9 +393,7 @@ export function TextPreview({ file, sendTo, onUsed, instead = null }: { file: Fi
         ) : (
           textParts(text).map((part, i) =>
             part.cols ? (
-              <div key={i} className="overflow-x-auto whitespace-pre font-mono text-[13px] tabular-nums">
-                {part.text}
-              </div>
+              <Columns key={i} text={part.text} />
             ) : (
               part.text
             ),

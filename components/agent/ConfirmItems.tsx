@@ -3,7 +3,7 @@ import { useEffect, useRef, useState } from "react";
 import { ApiError, rpc } from "@/lib/client/api";
 import { wantsWords } from "@/lib/client/asked";
 import { dayName } from "@/lib/client/format";
-import { sentTo, whoActed } from "@/lib/client/who";
+import { firstName, sentTo, whoActed } from "@/lib/client/who";
 import type { Fact } from "@/lib/types";
 import { FactRow } from "../DealFacts";
 import { AnswerRow, useAnswered } from "../InPlace";
@@ -130,7 +130,7 @@ export function ConfirmItems({ items, vaName, tz, fixes, lead, preview, onChange
       await rpc("answerFact", { fact_id: fact.id, answer: "answer", words: text, asked: fact.question ?? null });
       keep(fact.id, "");
       await onChanged();
-      answered.settle(fact.id, sentTo(vaName), async () => {
+      answered.settle(fact.id, sentTo(firstName(fact.asked_by) ?? vaName), async () => {
         await rpc("answerFact", { fact_id: fact.id, answer: "undo" });
         keep(fact.id, text);
         await onChanged();

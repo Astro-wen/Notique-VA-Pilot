@@ -7,9 +7,9 @@ const TITLE = "Texts with Carl and Joan";
 const opened = (extra: Partial<Task> = {}) => ({ status: "received", requested_via: "auto", is_request: false, day_kind: "by", origin_event_id: "e1", origin_event_title: TITLE, created_by: null, ...extra }) as Task;
 
 test("a request says that she promised it only when it came from a promise", () => {
-  assert.equal(originLine(opened()), `Opened because you promised this in "${TITLE}".`);
-  assert.equal(originLine(opened({ day_kind: null })), `Opened because you promised this in "${TITLE}".`);
-  assert.equal(originLine(opened({ is_request: true })), `Opened because you asked for this in "${TITLE}".`);
+  assert.equal(originLine(opened()), `You promised this in "${TITLE}".`);
+  assert.equal(originLine(opened({ day_kind: null })), `You promised this in "${TITLE}".`);
+  assert.equal(originLine(opened({ is_request: true })), `You asked for this in "${TITLE}".`);
   // The day of a showing or an appointment.
   assert.equal(originLine(opened({ day_kind: "for" })), `From "${TITLE}"`);
   // A suggestion, before and after she sent it.

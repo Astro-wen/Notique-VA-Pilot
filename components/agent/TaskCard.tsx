@@ -1,7 +1,7 @@
 "use client";
 import { Fragment, useEffect, useRef, useState } from "react";
 import { rpc } from "@/lib/client/api";
-import { MAYBE_DROPPED, changedSinceWords, correctionForTicket, correctionForUser, dateTime, dayName, expected, requestParts, taskState } from "@/lib/client/format";
+import { MAYBE_DROPPED, changedSinceWords, correctionForTicket, correctionForUser, dateTime, dayName, expectedOpen, inSentence, requestParts, taskState } from "@/lib/client/format";
 import { backLine } from "@/lib/client/back";
 import { OPENED_LINE, forHerToRead, originLine } from "@/lib/client/origin";
 import { firstName, sendTo, sentTo } from "@/lib/client/who";
@@ -214,6 +214,15 @@ function deliveryRounds(detail: TaskDetail, files: FileRow[]): { latest: FileRow
   return latest.length ? { latest, earlier: newestFirst.filter((f) => f.created_at <= before) } : { latest: newestFirst, earlier: [] };
 }
 
+/** She opened finished work from the list of files. It counts as used as it does inside the request: only the latest delivery does. */
+export async function openedFromFiles(file: FileRow): Promise<void> {
+  const detail = await rpc<TaskDetail>("getTask", { task_id: file.task_id });
+  const { status, agent_feedback } = detail.task;
+  if (status !== "delivered" || agent_feedback === "used_as_is" || agent_feedback === "edited") return;
+  if (!deliveryRounds(detail, detail.files.filter((f) => f.kind === "deliverable")).latest.some((f) => f.id === file.id)) return;
+  await rpc("setTaskFeedback", { task_id: file.task_id, feedback: "used_as_is" }, { keepalive: true });
+}
+
 /** Asks before a request is cancelled, from the request itself and from its card in the list. */
 export function CancelRequestDialog({ open, vaName, busy, error, onClose, onConfirm }: { open: boolean; vaName: string | null; busy?: boolean; error?: string | null; onClose: () => void; onConfirm: () => void }) {
   return (
@@ -342,13 +351,15 @@ export function TaskCard({ taskId, row, corrected, vaName, tz, preview, onClose,
   const client = clientFirst(data?.project.client_name ?? "");
   const rounds = data && deliverables.length ? (delivered ? deliveryRounds(data, deliverables) : { latest: [], earlier: [...deliverables].reverse() }) : null;
 
-  // While it waits for her answer, a time that has passed is not said to her: the answer comes first then.
-  const day = task && ["suggested", "received", "in_progress", "waiting"].includes(task.status) ? expected(task, tz) : null;
-  const due = day?.late && task?.status === "waiting" ? null : day;
+  const due = task && ["suggested", "received", "in_progress", "waiting"].includes(task.status) ? expectedOpen(task, tz) : null;
+  // A text shows no name of its own, as a file or a link does.
+  const writer = delivered ? firstName(rounds?.latest.find(isShortText)?.uploaded_by_name) : null;
   const when = !task
     ? ""
     : delivered
-      ? dateTime(task.delivered_at, tz)
+      ? writer
+        ? `${writer}, ${inSentence(dateTime(task.delivered_at, tz))}`
+        : dateTime(task.delivered_at, tz)
       : due && !suggested
         ? due.text
         : task.status === "received"

@@ -2,7 +2,7 @@
 import { useEffect, useLayoutEffect, useRef, useState } from "react";
 import { ChevronDown, ChevronLeft, ChevronRight, Clock, FileText, Plus } from "lucide-react";
 import { ApiError, rpc } from "@/lib/client/api";
-import { MAYBE_DROPPED, SOURCE_LABEL, dateOnly, dateTime, dueOrder, expected, inSentence, projectLine, requestParts } from "@/lib/client/format";
+import { MAYBE_DROPPED, SOURCE_LABEL, dateOnly, dateTime, dueOrder, expectedOpen, inSentence, projectLine, requestParts } from "@/lib/client/format";
 import { firstName, sendTo, sentTo, whoActed } from "@/lib/client/who";
 import type { EventRow, Fact, FileRow, Project, ProjectDetail, Task } from "@/lib/types";
 import { AddEventDialog } from "../AddEventDialog";
@@ -16,16 +16,16 @@ import { AddFile, FileItem } from "../FileList";
 import { Badge, Button, Card, Empty, ErrorNote, Fold, SectionTitle, Spinner, Tabs, cx, useBackCloses, useLoad, useToast } from "../ui";
 import { WrongClientDialog } from "../WrongClient";
 import { StillNeeded, type Doubt } from "./StillNeeded";
-import { TaskCard, TaskFormDialog } from "./TaskCard";
+import { TaskCard, TaskFormDialog, openedFromFiles } from "./TaskCard";
 
 type Tab = "status" | "timeline" | "tasks" | "files";
 
-/** When the work was or will be there. Nothing while the assistant waits for an answer: that comes first then. */
+/** When the work was or will be there. */
 function taskTime(task: Task, tz: string): { text: string; late?: boolean } | null {
   if (task.status === "suggested") return null;
   if (task.status === "delivered") return { text: `Delivered ${inSentence(dateTime(task.delivered_at, tz))}` };
-  const due = expected(task, tz);
-  if (due) return due.late && task.status === "waiting" ? null : due;
+  const due = expectedOpen(task, tz);
+  if (due) return due;
   if (task.status === "in_progress") return { text: "In progress" };
   return task.status === "received" && !task.maybe_dropped ? { text: "Not started yet" } : null;
 }
@@ -387,10 +387,10 @@ export function AgentProject({ projectId, preview, onBack, openRequest, atNotes,
   // Conversations that arrived and are not notes yet.
   const reading = data.pendingEvents - data.events.filter((e) => e.status === "ready" || e.status === "in_review").length;
   // What waits on the user in other places. Notes to confirm are answered right below, so they are not repeated here.
-  const attention: { text: string; action: string; go: () => void; primary?: boolean }[] = [];
+  const attention: { text: string; asks?: string; action: string; go: () => void; primary?: boolean }[] = [];
   const toConfirm = data.needsInput ?? [];
   const askers = Array.from(new Set(waiting.map((t) => whoActed(t.asked_by, vaName))));
-  if (waiting.length) attention.push({ text: `${askers.length === 1 ? `${askers[0]} has` : "You have"} ${waiting.length === 1 ? "a question" : `${waiting.length} questions`}${askers.length === 1 ? "" : " to answer"}`, action: "Answer", go: firstOf(waiting), primary: true });
+  if (waiting.length) attention.push({ text: `${askers.length === 1 ? `${askers[0]} has` : "You have"} ${waiting.length === 1 ? "a question" : `${waiting.length} questions`}${askers.length === 1 ? "" : " to answer"}`, asks: waiting.length === 1 ? waiting[0].question : undefined, action: "Answer", go: firstOf(waiting), primary: true });
   if (toReview.length) attention.push({ text: `${toReview.length} finished ${toReview.length === 1 ? "request" : "requests"}`, action: "Review", go: firstOf(toReview), primary: !waiting.length });
 
   // What the first line of its request says about a promise.
@@ -413,6 +413,18 @@ export function AgentProject({ projectId, preview, onBack, openRequest, atNotes,
   const done = data.files.filter((f) => f.kind === "deliverable");
   const deliverer = (f: FileRow) => firstName(f.delivered_by) ?? (vaName ? "your assistant" : "Notique");
   const deliverers = Array.from(new Set(done.map(deliverer)));
+
+  // Finished work she opens on Files is used, as it is inside its request.
+  const opened = async (file: FileRow) => {
+    const of = data.tasks.find((t) => t.id === file.task_id);
+    if (of?.status !== "delivered" || of.agent_feedback === "used_as_is" || of.agent_feedback === "edited") return;
+    try {
+      await openedFromFiles(file);
+      await reload(true);
+    } catch {
+      /* She has the work. It stays on her list until the next time she takes it. */
+    }
+  };
 
   const unread =
     !preview && data.failedUploads?.length ? (
@@ -474,7 +486,10 @@ export function AgentProject({ projectId, preview, onBack, openRequest, atNotes,
           <ul className="mt-1 divide-y divide-line">
             {attention.map((a) => (
               <li key={a.text} className="flex items-center justify-between gap-3 py-2.5 text-sm tabular-nums">
-                <span>{a.text}</span>
+                <span className="min-w-0 [overflow-wrap:anywhere]">
+                  {a.text}
+                  {a.asks ? <span className="mt-0.5 block text-ink-2">{a.asks}</span> : null}
+                </span>
                 <Button size="sm" variant={a.primary ? "primary" : "outline"} className="shrink-0" onClick={a.go}>
                   {a.action}
                 </Button>
@@ -647,7 +662,7 @@ export function AgentProject({ projectId, preview, onBack, openRequest, atNotes,
                         <li key={f.id}>
                           {/* The request a file belongs to, once above the files that share it. */}
                           {f.task_id && group.rows[i - 1]?.task_id !== f.task_id && data.tasks.find((t) => t.id === f.task_id) ? <p className="px-4 pt-3 text-[13px] text-ink-2 pointer-coarse:text-sm">{data.tasks.find((t) => t.id === f.task_id)?.title}</p> : null}
-                          <FileItem file={f} listed unnamed={!group.upload} canDelete={!preview && f.kind !== "deliverable" && f.uploaded_role === "agent"} onDeleted={() => reload(true)} />
+                          <FileItem file={f} listed unnamed={!group.upload} canDelete={!preview && f.kind !== "deliverable" && f.uploaded_role === "agent"} onDeleted={() => reload(true)} onUsed={preview || f.kind !== "deliverable" ? undefined : () => void opened(f)} />
                         </li>
                       ))}
                     </ul>

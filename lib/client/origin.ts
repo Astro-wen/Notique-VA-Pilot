@@ -17,8 +17,8 @@ export function originLine(t: Opened): string | null {
   const from = `From "${t.origin_event_title}"`;
   if (t.status === "suggested") return `Suggested follow-up from "${t.origin_event_title}"`;
   if (t.requested_via !== "auto") return from;
-  if (t.is_request) return `Opened because you asked for this in "${t.origin_event_title}".`;
-  return t.day_kind === "for" ? from : `Opened because you promised this in "${t.origin_event_title}".`;
+  if (t.is_request) return `You asked for this in "${t.origin_event_title}".`;
+  return t.day_kind === "for" ? from : `You promised this in "${t.origin_event_title}".`;
 }
 
 /** The line a ticket's thread starts with when a conversation or a watch opened it. The opened request says it at the top. */

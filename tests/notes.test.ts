@@ -830,10 +830,39 @@ test("home and the client page say who asked, wrote and cancelled, and nobody wh
   assert.deepEqual((await rows()).sort(), [["cancelled", "Bea"], ["note", "Bea"], ["note", "Patrick"], ["question", "Bea"], ["wrote", "Bea"]]);
   assert.deepEqual(await page(), ["Bea Lind", "Bea Lind", "Patrick Hale"]);
   assert.equal((await user("getTask", { task_id: asked.id })).task.asked_by, "Bea Lind");
+  // Both read out the question.
+  assert.equal((await user("listProjects", {}))[0].waiting.find((w: Row) => w.id === asked.id).text, "With the railing?");
+  assert.deepEqual((await user("getProject", { project_id: PROJECT })).tasks.map((t: Row) => [t.id, t.question]).filter(([, question]: string[]) => question), [[asked.id, "With the railing?"]]);
   // Her account is gone.
   tables.profiles = tables.profiles.filter((p) => p.id !== bea.id);
   assert.deepEqual((await rows()).sort(), [["cancelled", null], ["note", null], ["note", "Patrick"], ["question", null], ["wrote", null]]);
   assert.deepEqual(await page(), [null, null, "Patrick Hale"]);
+});
+
+test("the shared page has no label for what she put in other words, and no change that is none any more", async () => {
+  Object.assign(note(), { section: "needs", tag: "Must have", statement: "A yard." });
+  tables.share_links.push({ id: randomUUID(), token: "t", project_id: PROJECT, revoked_at: null, expires_at: "2099-01-01T00:00:00Z" });
+  const shared = async () => {
+    const f = ((await handlers.shareView({ profile: null } as never, { token: "t" })) as Row).facts.find((x: Row) => x.id === NOTE);
+    assert.ok(!("corrected_from" in f));
+    return [f.statement, f.tag, f.changed_from ?? null];
+  };
+  const submit = () => Object.assign(tables.events[0], { status: "submitted", submitted_at: "2026-12-25T18:00:00Z", submitted_by: VA.id });
+  await user("correctFact", { fact_id: NOTE, statement: "A patio." });
+  submit();
+  assert.deepEqual(await shared(), ["A patio.", null, null]);
+  tables.audit_log = [];
+  Object.assign(note(), { verified_by: VA.id, verdict: "approved" });
+  assert.deepEqual(await shared(), ["A patio.", "Must have", null]);
+
+  Object.assign(tables.events[0], { status: "ready", submitted_at: null, submitted_by: null });
+  Object.assign(note(), { section: "budget", tag: "Budget", statement: "List at $515,000.", change_type: "changed", changed_from: "$519,000", verdict: "pending", verified_by: null });
+  await user("correctFact", { fact_id: NOTE, statement: "List at $519,000." });
+  submit();
+  assert.deepEqual(await shared(), ["List at $519,000.", "Budget", null]);
+  await user("correctFact", { fact_id: NOTE, undo: true }).catch(() => null);
+  Object.assign(note(), { statement: "List at $515,000." });
+  assert.deepEqual(await shared(), ["List at $515,000.", "Budget", "$519,000"]);
 });
 
 /* ---------- a question to the User, and her answer in her own words ---------- */

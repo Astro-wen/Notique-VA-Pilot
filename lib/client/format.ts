@@ -118,6 +118,15 @@ export function expected(t: { eta: string | null; eta_older?: boolean; promised?
   return { text: late ? `Was ${lower(words)}` : t.day_moved ?? dayMoved(t.description ?? "", t.promised) ? `Now ${lower(words)}` : words, late };
 }
 
+/**
+ * The same line on an open request of hers. While it waits for her answer, a time or a day that has passed is not said to
+ * her: the answer comes first then. A time that misses the promised day is, so that she can tell her client.
+ */
+export function expectedOpen(t: Parameters<typeof expected>[0] & { status: string }, tz?: string | null): ReturnType<typeof expected> {
+  const due = expected(t, tz);
+  return due?.late && t.status === "waiting" && !(t.eta && !t.eta_older && missesDay(t, t.eta, tz)) ? null : due;
+}
+
 /** "13:30" for "1:30 PM", "12:00" for "noon". Null for a bare "3", which may be either half of the day, and for midnight, which may be either end of it. */
 export function hourOf(text: string | null | undefined): string | null {
   if (/^noon$/i.test(text ?? "")) return "12:00";
@@ -153,8 +162,8 @@ export const MAYBE_DROPPED = "May no longer be needed";
 /** Over the changes on a request, and on its card in a list. Null while the list cannot tell whether she promised it or asked for it. */
 export function changedSinceWords(t: { status?: string; requested_via?: string | null; is_request?: boolean; promised?: string | null } & Pick<DayKind, "day_kind">): string | null {
   if (t.status === "suggested") return "Changed since this was suggested";
-  // The day of a showing or an appointment is no promise of this work.
-  if (!t.is_request && t.day_kind === "for") return "Changed since this was opened";
+  // What a watch opened she neither asked for nor promised. The day of a showing or an appointment is no promise of this work.
+  if (t.requested_via === "watch" || (!t.is_request && t.day_kind === "for")) return "Changed since this was opened";
   if (!t.is_request && (t.promised || t.requested_via === "auto")) return "Changed since you promised this";
   return t.is_request || t.requested_via !== undefined ? "Changed since you asked" : null;
 }

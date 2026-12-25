@@ -45,6 +45,7 @@ import { dayOfAnEvent, hasItAlready, heardAbout, keepsDay, secondJob, type Heard
 import { BY_HAND, NEEDED_BY, actsIn, chainOf, dayKinds, daysSet, hangsOn, inParts, logRows, noteKinds, ticketDay, type Act, type LogRow, type PromiseRow, type TicketDay } from "./needed";
 import { newestCorrections } from "@/lib/client/format";
 import { amountParts, correctedAway, stillThere, type CorrectedAway } from "@/lib/client/amounts";
+import { saysAgain } from "@/lib/client/figures";
 import { DAY_LINE, afterLine, changeLine, corrected as correctedNote, correctionIn, correctionLine, cutTitle, cutWords, dayChanged, dayRemoved, daySet, kept, longDay, sameWork, titleFrom, withCorrection, withoutCorrection, type Changed } from "./work";
 import { byVerify, checkBy, datedWork, dayOf, earlyWork, localDay, promisedDay, worklistHandlers, type TicketNote } from "./worklist";
 import { ANSWERED, asNew, firstWords, newMessagesOn, questionIn, type Said } from "./unread";
@@ -2496,7 +2497,13 @@ async function buildProject(project: Project, forAgent: boolean, withUnverified 
     needsInput,
     userDeclined,
     userAnswered,
-    tasks: forAgent ? tasks.map((t) => (t.status === "waiting" ? { ...t, asked_by: names[asked.find((a) => a.task.id === t.id)?.by ?? ""] ?? null } : t)) : tasks,
+    tasks: forAgent
+      ? tasks.map((t) => {
+          if (t.status !== "waiting") return t;
+          const on = asked.find((a) => a.task.id === t.id);
+          return { ...t, asked_by: names[on?.by ?? ""] ?? null, question: on?.text };
+        })
+      : tasks,
     files,
     shareLink: linkRes ? (q(linkRes) as any[])[0] ?? null : null,
     pendingEvents: allEvents.filter((e) => BEING_CHECKED.includes(e.status)).length,
@@ -4529,24 +4536,26 @@ export const handlers: Record<string, Handler> = {
     }
     const project = q(await db().from("projects").select("*").eq("id", link.project_id).single()) as Project;
     const detail = await buildProject(project, true);
+    // What she put in other words has lost its label, and an old value that is right again is no change: as on her own page.
+    const facts = await withCorrectedFrom(detail.facts);
     // Public page: send only the fields it renders.
     return {
       project: { client_name: project.client_name, deal_type: project.deal_type, area: project.area, budget: project.budget } as Project,
       agentName: detail.agent.name,
       vaName: detail.va?.name ? detail.va.name.split(" ")[0] : null,
-      facts: detail.facts.map(
+      facts: facts.map(
         (f) =>
           ({
             id: f.id,
             event_id: f.event_id,
             section: f.section,
             // Which home a note is about, and whether a criterion is a must have or a deal breaker. Without them the page cannot be read.
-            tag: f.tag,
+            tag: f.section === "needs" && f.confirmed_by_user && f.corrected_from && f.corrected_from !== f.statement ? null : f.tag,
             subject: f.subject,
             statement: f.statement,
             verdict: f.verdict,
             change_type: f.change_type,
-            changed_from: f.changed_from,
+            changed_from: saysAgain(f) ? null : f.changed_from,
             follow_up_date: f.follow_up_date,
             day_kind: f.day_kind,
             day_time: f.day_time,

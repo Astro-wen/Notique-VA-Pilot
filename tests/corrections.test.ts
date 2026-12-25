@@ -1,6 +1,6 @@
 import test from "node:test";
 import assert from "node:assert/strict";
-import { dayAfterCorrection, dayToSave, deadlineMoved, keepWords, missingInFix, namesDay, openFix, pickFix, resumeFix, rewordedSince, saysAgain, typeFix, type Fix } from "@/lib/client/figures";
+import { dayAfterCorrection, dayToSave, deadlineMoved, keepWords, missingInFix, namesDay, namesOldAmount, openFix, pickFix, resumeFix, rewordedSince, saysAgain, typeFix, type Fix } from "@/lib/client/figures";
 
 /* What the reviewers typed into the Fix box, each with its safe result. The box never writes a date nobody typed or
    tapped, and it never takes a day it is not sure of: undefined leaves Due alone, null asks her. */
@@ -323,6 +323,18 @@ test("P4: Changed from is left out when she says that value again", () => {
   // Nobody corrected it.
   assert.equal(saysAgain({ statement: "From $519,000 to $515,000.", changed_from: "$519,000" }), false);
   assert.equal(note("List at $515,000.", ""), false);
+});
+
+test("Changed from is left out when the sentence says the older amount itself", () => {
+  const says = (statement: string, changed_from: string | null) => namesOldAmount({ statement, changed_from });
+  assert.equal(says("The seller will give a $2,500 credit, down from the $6,500 credit Evan first proposed.", "$6,500 credit"), true);
+  assert.equal(says("Renee will list at $655,000 instead of $640K.", "$640,000"), true);
+  assert.equal(says("Her ceiling is now $655,000.", "$640,000"), false);
+  assert.equal(says("List at $1,249,000, not $1,225,000.", "$1,225,000 to $1,275,000"), false);
+  // Only an amount is left out.
+  assert.equal(says("Comps by Tuesday, December 29, moved from Monday, December 28.", "Monday, December 28"), false);
+  assert.equal(says("No gift.", "a gift"), false);
+  assert.equal(says("List at $655,000.", null), false);
 });
 
 test("DATES-8 C, B2: another date she writes beside the due day never takes its place", () => {
