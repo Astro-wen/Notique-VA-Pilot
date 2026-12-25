@@ -3,7 +3,7 @@
  * so nothing big passes through the app server. The words come from adminExport in lib/server/leaving.ts.
  */
 import { strToU8, Zip, ZipDeflate, ZipPassThrough } from "fflate";
-import { SECTIONS, type ClientContact, type Fact, type Project, type Task } from "@/lib/types";
+import { SECTIONS, type ClientContact, type Fact, type Project, type Task, type Watch } from "@/lib/types";
 import { dayUnder, phoneText, plainDate, projectLine, SOURCE_LABEL, taskState, toLocalInput, wantedText } from "./format";
 
 /** The User, and how many files each client has. */
@@ -27,6 +27,8 @@ export interface ClientCopy {
   earlier: Fact[];
   conversations: { title: string; source: string; occurred_at: string; summary: string | null; lines: { speaker: string; text: string }[] }[];
   requests: (Task & { messages: { at: string; by: string | null; body: string }[] })[];
+  /** What is watched for this client, as the User's own page says it. */
+  watches: Pick<Watch, "condition" | "status" | "met_at">[];
   /** url is null for a file that is gone from storage. */
   files: { name: string; url: string | null }[];
   links: { name: string; url: string }[];
@@ -71,13 +73,15 @@ export function notesText(c: ClientCopy, tz: string, missing: string[] = []): st
   part("Answered", c.answered.map((f) => note(f, [f.answer?.question ? `Question: ${f.answer.question}` : null, f.answer?.text ? `Answer: ${f.answer.text}` : null])));
   part("Earlier notes", c.earlier.map((f) => note(f)));
 
+  part("Watching for", c.watches.flatMap((w) => [`- ${w.condition}`, ...(w.status === "met" && w.met_at ? [`  Happened ${day(w.met_at, tz)}`] : [])]));
+
   part(
     "Requests",
     c.requests.map((t) =>
       [
         `- ${t.title}`,
-        `  ${taskState(t.status, "user").label}${t.delivered_at && t.status === "delivered" ? ` ${day(t.delivered_at, tz)}` : ""}`,
-        ...(t.promised ? [`  ${wantedText({ ...t, eta_older: false }, plainDate(t.promised))}`] : []),
+        `  ${[taskState(t.status, "user").label, dayOf(t, tz)].filter(Boolean).join(" ")}`,
+        ...(t.promised ? [`  ${wantedText({ ...t, eta_older: false }, plainDate(t.promised))}`] : ["in_progress", "waiting"].includes(t.status) ? [`  Sent ${day(t.assigned_at ?? t.created_at, tz)}`] : []),
         ...(t.description.trim() && t.description.trim() !== t.title.trim() ? [indent(t.description)] : []),
         ...t.messages.map((m) => `${`  ${moment(m.at, tz)}${m.by ? `, ${m.by}` : ""}`}\n${indent(m.body, 4)}`),
         "",
@@ -92,6 +96,12 @@ export function notesText(c: ClientCopy, tz: string, missing: string[] = []): st
   part("Files that could not be added", missing.map((name) => `- ${name}`));
   // Windows opens it with the line ends it knows, and with the letters it has.
   return `\uFEFF${parts.map((p) => p.trimEnd()).join("\n\n\n")}\n`.replace(/\r?\n/g, "\r\n");
+}
+
+/** The day finished work was delivered, or a request nobody has begun was sent. */
+function dayOf(t: Task, tz: string): string | null {
+  const at = t.status === "delivered" ? t.delivered_at : t.status === "received" ? (t.assigned_at ?? t.created_at) : null;
+  return at && day(at, tz);
 }
 
 const indent = (text: string, by = 2) => text.trim().split(/\r?\n/).map((l) => (l ? " ".repeat(by) + l : l)).join("\n");

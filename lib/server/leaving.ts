@@ -157,7 +157,7 @@ const ending = (path: string) => /\.[A-Za-z0-9]{1,8}$/.exec(path)?.[0] ?? "";
 async function filesOn(projectId: string): Promise<{ talks: Talk[]; files: { name: string; path: string }[]; links: { name: string; url: string }[] }> {
   const [saved, talks] = await Promise.all([
     every<{ name: string; path: string | null; url: string | null; kind: string; status: string }>((from, to) => db().from("files").select("name,path,url,kind,status").eq("project_id", projectId).order("created_at").order("id").range(from, to)),
-    every<Talk>((from, to) => db().from("events").select("id,title,source,occurred_at,raw_text,audio_path,source_name,speaker_map").eq("project_id", projectId).order("occurred_at").order("id").range(from, to)),
+    every<Talk>((from, to) => db().from("events").select("id,title,source,occurred_at,raw_text,audio_path,source_path,source_name,speaker_map").eq("project_id", projectId).order("occurred_at").order("id").range(from, to)),
   ]);
   const shots = await inParts(talks.map((t) => t.id), 100, async (part) => rows<{ object_id: string; detail: { image_paths?: string[] } | null }>(await db().from("audit_log").select("object_id,detail").eq("action", "event.create").in("object_id", part)));
   const kept = saved.filter((f) => !(f.kind === "deliverable" && f.status === "draft"));
@@ -186,9 +186,15 @@ export interface LeavingParts {
 }
 
 async function copyOf(project: Project, parts: LeavingParts): Promise<ClientCopy> {
-  const [detail, contacts, { talks, files, links }] = await Promise.all([parts.buildProject(project, true, true), projectContacts(project.id), filesOn(project.id)]);
+  const [detail, contacts, { talks, files, links }, cancelled] = await Promise.all([
+    parts.buildProject(project, true, true),
+    projectContacts(project.id),
+    filesOn(project.id),
+    // The User's own page leaves them out. One that was only suggested was never sent, and stays out here too.
+    every<Task>((from, to) => db().from("tasks").select("*").eq("project_id", project.id).eq("status", "cancelled").not("assigned_at", "is", null).order("id").range(from, to)),
+  ]);
   if (!contacts) throw new Error("the contacts could not be read");
-  const requests = detail.tasks.filter((t) => t.status !== "suggested");
+  const requests = [...detail.tasks.filter((t) => t.status !== "suggested"), ...cancelled].sort((a, b) => b.created_at.localeCompare(a.created_at));
   const said = await inParts(requests.map((t) => t.id), 50, (part) => every<TaskMessage>((from, to) => db().from("task_messages").select("*").in("task_id", part).order("created_at").order("id").range(from, to)));
   const names = await parts.nameMap(said.map((m) => m.sender_id));
   // All of them, also one that could not be read or waits on an admin: its words are the User's own.
@@ -209,6 +215,7 @@ async function copyOf(project: Project, parts: LeavingParts): Promise<ClientCopy
     earlier: plain(detail.historyFacts),
     conversations,
     requests: requests.map((t) => ({ ...t, messages: newestCorrections(said.filter((m) => m.task_id === t.id)).map((m) => ({ at: m.created_at, by: names[m.sender_id ?? ""] ?? null, body: m.body })) })),
+    watches: (detail.watches ?? []).map((w) => ({ condition: w.condition, status: w.status, met_at: w.met_at })),
     files: files.map((f) => ({ name: f.name, url: address.get(f.path) ?? null })),
     links,
   };

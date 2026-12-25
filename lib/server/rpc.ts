@@ -812,6 +812,16 @@ async function fetchNotes(eventIds: string[], columns: string): Promise<any[]> {
   return all;
 }
 
+/** Every row of a read, page after page. The read needs a fixed order, or a row can fall between two pages. */
+async function everyRow(read: (from: number, to: number) => PromiseLike<any>): Promise<any[]> {
+  const all: any[] = [];
+  for (let from = 0; ; from += 1000) {
+    const page = q(await read(from, from + 999)) as any[];
+    all.push(...page);
+    if (page.length < 1000) return all;
+  }
+}
+
 /* ------------------------------------------------------------------ */
 /* Processing                                                          */
 /* ------------------------------------------------------------------ */
@@ -2698,17 +2708,15 @@ async function buildProject(project: Project, forAgent: boolean, withUnverified 
   const lastSubmitted = [...submitted].sort((a, b) => (a.submitted_at ?? "").localeCompare(b.submitted_at ?? "")).pop();
   const lastBy = lastSubmitted ? submittedBy[lastSubmitted.id] : null;
 
-  const [submittedNotes, uncheckedNotes, tasks, held, files, verifiers, asked] = await Promise.all([
-    submittedIds.length ? db().from("facts").select("*").eq("project_id", project.id).in("event_id", submittedIds).in("verdict", ["approved", "edited", "insufficient", "declined"]).order("created_at", { ascending: false }) : null,
-    unchecked.length ? db().from("facts").select("*").eq("project_id", project.id).in("event_id", unchecked.map((e) => e.id)).in("verdict", ["pending", "approved", "edited", "insufficient"]).order("position", { ascending: true }) : null,
+  const [noteRows, uncheckedRows, tasks, held, files, verifiers, asked] = await Promise.all([
+    submittedIds.length ? everyRow((from, to) => db().from("facts").select("*").eq("project_id", project.id).in("event_id", submittedIds).in("verdict", ["approved", "edited", "insufficient", "declined"]).order("created_at", { ascending: false }).order("position").order("id").range(from, to)) : [],
+    unchecked.length ? everyRow((from, to) => db().from("facts").select("*").eq("project_id", project.id).in("event_id", unchecked.map((e) => e.id)).in("verdict", ["pending", "approved", "edited", "insufficient"]).order("position", { ascending: true }).order("id").range(from, to)) : [],
     decorateTasks(taskRows),
     heldBy(taskRows),
     decorateFiles(fileRows).then((rows) => (forAgent ? latestDelivered(rows) : rows)),
     nameMap(Object.values(submittedBy)),
     forAgent ? questionsOn(taskRows.filter((t) => t.status === "waiting"), project.agent_id) : [],
   ]);
-  const noteRows = submittedNotes ? (q(submittedNotes) as any[]) : [];
-  const uncheckedRows = uncheckedNotes ? (q(uncheckedNotes) as any[]) : [];
   // What she answered stays on her page while the VA has its conversation open again.
   const answeredAgain = forAgent ? uncheckedRows.filter((r) => r.resolved_at && r.verdict === "insufficient") : [];
   const askers = forAgent ? await askersOf(noteRows.filter((r) => r.verdict === "insufficient" && !r.resolved_at)) : new Map<string, string | null>();

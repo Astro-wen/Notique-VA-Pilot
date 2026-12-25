@@ -53,7 +53,10 @@ function database(url: URL, init: RequestInit | undefined): Response {
   }
   const total = out.length;
   const from = Number(url.searchParams.get("offset") ?? 0);
-  if (method === "GET") out = out.slice(from, from + Number(url.searchParams.get("limit") ?? 1000));
+  // At most 1000 at a time, as the real one, and only the columns that were asked for.
+  if (method === "GET") out = out.slice(from, from + Math.min(1000, Number(url.searchParams.get("limit") ?? 1000)));
+  const columns = url.searchParams.get("select") ?? "*";
+  if (method === "GET" && /^[\w,]+$/.test(columns)) out = out.map((r) => Object.fromEntries(columns.split(",").map((c) => [c, r[c] ?? null])));
   const single = (new Headers(init?.headers).get("accept") ?? "").includes("vnd.pgrst.object+json");
   if (single && out.length !== 1) return Response.json({ code: "PGRST116", message: "no single row" }, { status: 406 });
   if (method === "HEAD") return new Response(null, { headers: { "content-range": `*/${total}` } });
@@ -63,6 +66,7 @@ function database(url: URL, init: RequestInit | undefined): Response {
 /** Lists one folder, as storage does: a folder has no id. */
 function storage(url: URL, init: RequestInit | undefined): Response {
   const body = JSON.parse(String(init?.body));
+  if (url.pathname.includes("/object/sign/")) return Response.json(body.paths.map((path: string) => (stored.includes(path) ? { path, error: null, signedURL: `/${path}` } : { path, error: "gone", signedURL: null })));
   if (init?.method === "DELETE") {
     stored = stored.filter((p) => !body.prefixes.includes(p));
     return Response.json([]);
@@ -239,7 +243,7 @@ test("a VA who did work cannot be deleted, one who did none goes", async () => {
 
 const note = (more: Partial<Fact>) => ({ id: randomUUID(), section: "budget", statement: "Olive can go to $390,000.", event_occurred_at: "2026-12-24T20:00:00Z", follow_up_date: null, follow_up_condition: null, evidence: [], ...more }) as Fact;
 const client = (more: Partial<ClientCopy> = {}): ClientCopy =>
-  ({ project: { id: "p", client_name: "Olive Marsh", deal_type: "buyer", area: "Ballard", budget: null, is_own: false }, contacts: [], notes: [], waiting: [], answered: [], earlier: [], conversations: [], requests: [], files: [], links: [], ...more }) as unknown as ClientCopy;
+  ({ project: { id: "p", client_name: "Olive Marsh", deal_type: "buyer", area: "Ballard", budget: null, is_own: false }, contacts: [], notes: [], waiting: [], answered: [], earlier: [], watches: [], conversations: [], requests: [], files: [], links: [], ...more }) as unknown as ClientCopy;
 
 test("Notes.txt says who the client is, the notes by section, the requests and the words", () => {
   const text = notesText(
@@ -247,6 +251,7 @@ test("Notes.txt says who the client is, the notes by section, the requests and t
       contacts: [{ kind: "phone", value: "+12065550188", person: "Olive" }] as ClientCopy["contacts"],
       notes: [note({}), note({ section: "next_steps", statement: "Ruth will send the plan.", follow_up_date: "2026-12-28", unverified: true })],
       conversations: [{ title: "First call", source: "recording", occurred_at: "2026-12-24T20:00:00Z", summary: "They talked.", lines: [{ speaker: "Olive", text: "We can go to 390." }] }],
+      watches: [{ condition: "The price of 118 Fern St changes", status: "met", met_at: "2026-12-25T20:00:00Z" }, { condition: "A home with a fenced yard is listed", status: "active", met_at: null }],
       requests: [{ title: "Find a home", description: "Three of them.", status: "delivered", delivered_at: "2026-12-25T20:00:00Z", messages: [{ at: "2026-12-24T21:00:00Z", by: "Tess Moe", body: "Which area?" }] }] as unknown as ClientCopy["requests"],
       links: [{ name: "Listing", url: "https://example.com/1" }],
     }),
@@ -272,6 +277,13 @@ PROMISES
   Unverified
   Due Mon, Dec 28, 2026
   Said Thu, Dec 24, 2026
+
+
+WATCHING FOR
+
+- The price of 118 Fern St changes
+  Happened Fri, Dec 25, 2026
+- A home with a fenced yard is listed
 
 
 REQUESTS
@@ -324,4 +336,44 @@ test("the zip has a folder for each client, and names what could not be fetched"
   assert.equal(strFromU8(files["Olive Marsh/Files/Offer.pdf"]), "bytes of /offer");
   assert.match(strFromU8(files["Olive Marsh/Notes.txt"]), /- Lost\.pdf\r\n- Never\.pdf/);
   assert.deepEqual([missing, heard], [2, [1, 2, 3]]);
+});
+
+/** Ruth with one client, two conversations and three requests. */
+function ruthsClient() {
+  const [project, checked, fresh] = [randomUUID(), randomUUID(), randomUUID()];
+  tables.projects = [{ id: project, agent_id: RUTH.id, client_name: "Olive Marsh", deal_type: "buyer", is_own: false, created_at: "2026-12-01T00:00:00Z" }];
+  const talk = (id: string, title: string, more: Row) => ({ id, agent_id: RUTH.id, project_id: project, title, source: "transcript_upload", occurred_at: "2026-12-24T20:00:00Z", settles: [], speaker_map: {}, ...more });
+  tables.events = [
+    talk(checked, "First call", { status: "submitted", submitted_at: "2026-12-24T21:00:00Z", source_path: `${RUTH.id}/${project}/first.docx`, source_name: "Olive call.docx" }),
+    talk(fresh, "Second call", { status: "ready", source_path: `${RUTH.id}/${project}/lost.vtt`, source_name: "Second.vtt" }),
+  ];
+  stored = [`${RUTH.id}/${project}/first.docx`];
+  const task = (title: string, status: string, more: Row = {}) => ({ id: randomUUID(), agent_id: RUTH.id, project_id: project, title, description: "", status, is_request: true, created_at: "2026-12-24T22:00:00Z", assigned_at: "2026-12-25T20:00:00Z", origin_fact_id: null, delivered_at: null, ...more });
+  tables.tasks = [task("Find a notary", "cancelled"), task("Find a price for a yard sign", "received"), task("Compare two lenders", "in_progress"), task("Never sent", "cancelled", { assigned_at: null }), task("Not wanted", "dismissed")];
+  tables.task_messages = [{ id: randomUUID(), task_id: tables.tasks[0].id, sender_id: null, sender_role: "system", body: "Tess cancelled this request: Olive has one.", created_at: "2026-12-25T21:00:00Z" }];
+  const fact = (event: string, n: number, verdict: string) => ({ id: randomUUID(), project_id: project, event_id: event, section: "needs", statement: `Note ${n} of ${verdict}.`, verdict, evidence: [], position: n, confidence: 0.9, resolved_at: null, supersedes_id: null, created_at: "2026-12-24T20:10:00Z", follow_up_date: null });
+  tables.facts = [...Array.from({ length: 2300 }, (_, i) => fact(checked, i, "approved")), ...Array.from({ length: 1001 }, (_, i) => fact(fresh, i, "pending"))];
+  return project;
+}
+
+test("the copy has every note of a client, the file a conversation was read from, and what was cancelled", async () => {
+  const project = ruthsClient();
+  const copy = (await call(LENA, "adminExport", { user_id: RUTH.id, project_id: project })) as unknown as ClientCopy;
+  assert.equal(new Set(copy.notes.map((n) => n.statement)).size, 3301);
+  assert.deepEqual(copy.files.map((f) => [f.name, !!f.url]).sort(), [["Olive call.docx", true], ["Second.vtt", false]]);
+  const list = (await call(LENA, "adminExport", { user_id: RUTH.id })) as Row;
+  assert.deepEqual(list.clients, [{ id: project, files: 2 }]);
+  const text = notesText(copy, "America/Los_Angeles").replace(/\r\n/g, "\n");
+  assert.ok(text.includes(`- Find a notary
+  Cancelled
+  Fri, Dec 25, 2026, 1:00 PM
+    Tess cancelled this request: Olive has one.`));
+  assert.ok(text.includes(`- Find a price for a yard sign
+  Sent Fri, Dec 25, 2026
+`));
+  assert.ok(text.includes(`- Compare two lenders
+  In progress
+  Sent Fri, Dec 25, 2026
+`));
+  assert.ok(!/Never sent|Not wanted/.test(text));
 });
