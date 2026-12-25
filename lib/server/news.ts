@@ -172,6 +172,8 @@ export interface News {
   task_id?: string;
   /** How many files she added there, when it is more than one. The row is of the newest. */
   count?: number;
+  /** When the first of them came, then. */
+  since?: string;
 }
 
 /** The place where a VA sees it. Opening that place is what clears it, for an answer the note itself. */
@@ -232,7 +234,7 @@ export function onePerRequest(news: News[]): News[] {
   return news.flatMap((n) => {
     if (n.kind !== "file" || !n.task_id) return [n];
     const together = files(n.task_id);
-    return together[0] !== n ? [] : [together.length > 1 ? { ...n, count: together.length } : n];
+    return together[0] !== n ? [] : [together.length > 1 ? { ...n, count: together.length, since: together[together.length - 1].at } : n];
   });
 }
 

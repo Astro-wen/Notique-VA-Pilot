@@ -12,6 +12,7 @@ import { ordered, underTitles } from "./dealNote";
 import { AnswerRow, useAnswered } from "./InPlace";
 import { Badge, Button, Fold, cx } from "./ui";
 import { AnsweredNote } from "./va/AnsweredNote";
+import { SetDay } from "./va/SetDay";
 
 const TAG_TONE: Record<string, "neutral" | "ok" | "accent" | "bad" | "warn"> = {
   "Deal breaker": "bad",
@@ -207,6 +208,7 @@ export function DealFacts({
   replies = [],
   settle,
   notRight,
+  setDay,
   at,
 }: {
   facts: Fact[];
@@ -226,6 +228,8 @@ export function DealFacts({
   replies?: Fact[];
   /** For the VA: what stands under such a note to settle it. `close` marks it resolved. */
   settle?: (fact: Fact, how: { busy: boolean; close: () => void }) => React.ReactNode;
+  /** For the VA: an open promise without a day can get one. */
+  setDay?: (fact: Fact, day: string | null) => Promise<unknown>;
   /** For the User: an opened note has "Not right". */
   notRight?: NotRight;
 }) {
@@ -391,6 +395,7 @@ export function DealFacts({
                             </Button>
                           </p>
                         </Fold>
+                        {canClose && setDay ? <SetDay fact={f} onSave={setDay} /> : null}
                         {unsettled && settle ? settle(f, { busy: held || busy === f.id, close: () => void close(f) }) : null}
                         {failed?.id === f.id ? (
                           <p role="alert" className="-mt-1 pb-3 text-[13px] text-bad pointer-coarse:text-sm">

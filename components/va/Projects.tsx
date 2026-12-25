@@ -621,6 +621,10 @@ export function ProjectView({ nav, projectId, tab, taskId, note }: { nav: VaNav;
                 tz={tz}
                 userName={first}
                 resolveInPlace={setResolved}
+                setDay={async (fact, day) => {
+                  await rpc("setVerdict", { fact_id: fact.id, day_only: true, from_statement: fact.statement, from_follow_up_date: fact.follow_up_date ?? null, follow_up_date: day });
+                  await reload(true);
+                }}
                 replies={replies}
                 settle={(f, { busy, close }) => <SettleAnswer fact={f} checking={data.events.find((e) => e.id === f.event_id)?.status === "submitted" ? undefined : () => nav.go("event", { id: f.event_id })} busy={busy} onDone={close} onSaved={() => reload(true).then(nav.refreshCounts)} />}
               />

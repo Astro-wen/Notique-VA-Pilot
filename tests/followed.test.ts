@@ -74,7 +74,7 @@ function database(url: URL, init: RequestInit | undefined): Response {
     // As the trigger does: the notes of a submitted conversation are locked, apart from the mark that closes them.
     // The User's answer to one that was left for them may change it, and be taken back.
     const answers = (r: Row) => !!body.verdict && (r.verdict === "insufficient") !== (body.verdict === "insufficient") && Object.keys(body).every((k) => ["verdict", "statement", "verified_by", "verified_at", "follow_up_date", "resolved_at"].includes(k));
-    if (name === "facts" && out.some((r) => tables.events.find((e) => e.id === r.event_id)?.status === "submitted" && !answers(r)) && Object.keys(body).some((k) => k !== "resolved_at")) return Response.json({ message: "EVENT_LOCKED" }, { status: 400 });
+    if (name === "facts" && out.some((r) => tables.events.find((e) => e.id === r.event_id)?.status === "submitted" && !answers(r)) && Object.keys(body).some((k) => k !== "resolved_at") && !(Object.keys(body).join() === "follow_up_date" && out.every((r) => r.section === "next_steps" && ["approved", "edited"].includes(r.verdict) && !r.resolved_at))) return Response.json({ message: "EVENT_LOCKED" }, { status: 400 });
     for (const r of out) Object.assign(r, body);
   }
   if (method === "DELETE") {
@@ -3104,6 +3104,11 @@ test("U61: a past client pauses its watches, ends its link, keeps its requests, 
   // Twice is once.
   await va("updateProject", { project_id: PROJECT, archive: true });
   assert.equal(tables.projects[0].archived_at, at);
+  // What the VA suggests, or a file the VA adds, is not her doing.
+  await va("createTask", { project_id: PROJECT, title: "Send Connie a card", suggest: true });
+  const file = { project_id: PROJECT, kind: "project", name: "deed.pdf", url: "https://example.com/deed.pdf" };
+  await va("addFile", file);
+  assert.equal(tables.projects[0].archived_at, at);
   const row = await herCard();
   assert.deepEqual([row.archived_at, row.with_assistant.length, row.coming], [at, open, []]);
   const refused = { message: "This is a past client. Move the client back first.", status: 409 };
@@ -3116,6 +3121,8 @@ test("U61: a past client pauses its watches, ends its link, keeps its requests, 
     () => user("createTask", { project_id: PROJECT, title: "Find the deed" }),
     () => va("createEvent", { project_id: PROJECT, title: "Call", source: "note", event_type: "note", text: "Connie called and wants to know about the deed." }),
     () => user("updateProject", { project_id: PROJECT, archive: false }),
+    () => user("addFile", file),
+    () => user("assignTask", { task_id: tables.tasks.find((t) => t.title === "Send Connie a card")!.id }),
   ]) {
     tables.projects[0].archived_at = at;
     await work();
@@ -3340,3 +3347,53 @@ function soonDay(n: number): [string, string] {
   const format = (locale: string, more: Intl.DateTimeFormatOptions) => at.toLocaleDateString(locale, { timeZone: "America/Los_Angeles", ...more });
   return [format("en-CA", {}), format("en-US", { weekday: "long", month: "long", day: "numeric" })];
 }
+
+test("U61: the watches that paused with a client start again with it, and one a person paused stays paused", async () => {
+  tables.watches.push(...["with it", "by hand", "removed", "happened"].map((name) => ({ id: randomUUID(), project_id: PROJECT, agent_id: USER.id, condition: name, status: { "by hand": "paused", happened: "met" }[name] ?? "active", created_at: "2026-12-20T00:00:00Z" })));
+  await va("createShareLink", { project_id: PROJECT });
+  const status = () => tables.watches.map((w) => w.status);
+  await user("updateProject", { project_id: PROJECT, archive: true });
+  assert.deepEqual(status(), ["paused", "paused", "paused", "met"]);
+  await va("updateWatch", { watch_id: tables.watches[2].id, status: "closed" });
+  await user("createTask", { project_id: PROJECT, title: "Find the deed" });
+  assert.deepEqual([...status(), !!tables.share_links[0].revoked_at], ["active", "paused", "closed", "met", true]);
+  // The next time only what paused then counts.
+  await va("updateWatch", { watch_id: tables.watches[0].id, status: "paused" });
+  await user("updateProject", { project_id: PROJECT, archive: true });
+  await user("updateProject", { project_id: PROJECT, archive: false });
+  assert.deepEqual(status(), ["paused", "paused", "closed", "met"]);
+});
+
+test("U78: a client cannot get the name of another current client", async () => {
+  const other = await user("createProject", { client_name: "Olive Park" });
+  Object.assign(tables.projects.at(-1) as Row, { is_own: false, archived_at: null });
+  const rename = (who: typeof user, client_name: string) => who("updateProject", { project_id: PROJECT, client_name });
+  await assert.rejects(rename(user, " olive  park"), { message: "You already have a client named Olive Park.", status: 409, client: { id: other.id, client_name: "Olive Park" } });
+  await assert.rejects(rename(va, "Olive Park"), { message: `${USER.name.split(" ")[0]} already has a client named Olive Park.`, status: 409 });
+  // Its own name in other letters, and the name of a past client, are free.
+  const own = tables.projects[0].client_name;
+  assert.equal((await rename(user, own.toUpperCase())).client_name, own.toUpperCase());
+  Object.assign(tables.projects.at(-1) as Row, { archived_at: "2026-12-20T00:00:00Z" });
+  assert.equal((await rename(user, "Olive Park")).client_name, "Olive Park");
+});
+
+test("V48: the day of an open promise can be set after its conversation was submitted, once, and taken back", async () => {
+  const [[ymd], [other]] = [soonDay(4), soonDay(5)];
+  const first = await add(user, "Walk", "text_upload", [{ section: "next_steps", tag: "User", subject: "Diane", statement: "Diane will come by the house at 10 on next Wednesday." }, { section: "next_steps", tag: "User", subject: "Diane", statement: "Diane will call.", follow_up_date: other }]);
+  await submit(first);
+  const [open, dated] = [factOf(first), factOf(first, 1)];
+  const put = (who: typeof va, note: Row, follow_up_date: string | null, more: Row = {}) => who("setVerdict", { fact_id: note.id, day_only: true, from_follow_up_date: note.follow_up_date ?? null, follow_up_date, ...more });
+  const coming = async () => (await herCard()).coming.map((c: Row) => [c.day, c.text]);
+  const saved = await put(va, open, ymd);
+  assert.deepEqual([saved.follow_up_date, saved.verdict], [ymd, "approved"]);
+  assert.deepEqual((await coming())[0], [ymd, open.statement]);
+  await put(va, open, null);
+  assert.deepEqual((await coming()).map((c: string[]) => c[0]), [other]);
+  // Nothing else about it can change, a day the note came with stays, and only the VA can do it.
+  const locked = { message: "This was already submitted. Reopen it to make changes." };
+  await assert.rejects(put(va, dated, ymd), locked);
+  await assert.rejects(va("setVerdict", { fact_id: open.id, verdict: "edited", statement: "Diane will not come." }), locked);
+  await assert.rejects(put(user, open, ymd), { status: 403 });
+  await va("resolveFact", { fact_id: open.id });
+  await assert.rejects(put(va, open, ymd), locked);
+});

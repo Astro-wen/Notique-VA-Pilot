@@ -69,7 +69,7 @@ import { CANCELLED, OPENED, REOPENED, calledOff, firstOpened, givenOn, openedSin
 import { userNoteHandlers } from "./userNotes";
 import { lastTalk, withSummariesThatHold } from "./lastTalk";
 import { firstName, whoActed } from "@/lib/client/who";
-import { clientNamed, fromPast, hasNothing, toPast } from "./pastClients";
+import { PAST, clientNamed, fromPast, hasNothing, toPast } from "./pastClients";
 import { comingUp } from "./comingUp";
 import { newAssistant, noteAssistant, sawAssistant } from "./newAssistant";
 import { ANSWER_MAX, ASK, NOT_TRUE, QUESTION_MAX, SETTLED, askWith, readOnNotes } from "./questions";
@@ -290,6 +290,14 @@ async function loadClient(p: Profile, projectId: unknown): Promise<Project> {
   const project = await loadProject(p, projectId);
   if (project.is_own) throw new RpcError("Choose a client.");
   return project;
+}
+
+/** Refuses a name another client of this User has, and says which one. renamed: the client that is to get it. */
+async function nameFree(p: Profile, agentId: string, name: unknown, renamed?: string): Promise<void> {
+  const same = await clientNamed(agentId, str(name, "Client name", 80), unread, renamed);
+  if (!same) return;
+  const who = p.role === "agent" ? null : firstName((await nameMap([agentId]))[agentId]);
+  throw new RpcError(`${who ? `${who} already has` : "You already have"} a client named ${same.client_name}.`, 409, same);
 }
 
 const PAST_CLIENT = "This is a past client. Move the client back first.";
@@ -562,6 +570,15 @@ async function saveAnswer(fact: { id: string; verdict: string }, patch: Record<s
   const refused = !!all?.error?.message.includes("EVENT_LOCKED");
   const rows = wrote(all && !refused ? all : await save(patch)) as { follow_up_date: string | null }[];
   return rows.length ? { follow_up_date: rows[0].follow_up_date ?? null, dayKept: !refused } : null;
+}
+
+/**
+ * Whether a VA may set the day of this note though its conversation was submitted: alone, on an open promise or request that
+ * has none. A day that was set this way can be set again or taken back.
+ */
+async function lateDay(fact: Fact, args: any): Promise<boolean> {
+  if (args.day_only !== true || fact.section !== "next_steps" || !isWork(fact.tag ?? null) || !["approved", "edited"].includes(fact.verdict) || fact.resolved_at || fact.follow_up_condition) return false;
+  return (await dayHeld(fact)) === null || !!(await logOf(["fact.day"], [fact.id])).at(-1)?.detail?.late;
 }
 
 /** The day a screen sent with a correction: a day, null for none, or undefined when it sent nothing. */
@@ -3178,11 +3195,7 @@ export const handlers: Record<string, Handler> = {
     const deal = DEAL_TYPES.includes(args.deal_type) ? args.deal_type : "other";
     const twinProject = await recentTwin<Project>("projects", { agent_id: agentId, client_name: str(args.client_name, "Client name", 80), created_by: p.id });
     if (twinProject) return twinProject;
-    const same = await clientNamed(agentId, str(args.client_name, "Client name", 80), unread);
-    if (same) {
-      const who = p.role === "agent" ? null : firstName((await nameMap([agentId]))[agentId]);
-      throw new RpcError(`${who ? `${who} already has` : "You already have"} a client named ${same.client_name}.`, 409, same);
-    }
+    await nameFree(p, agentId, args.client_name);
     const row = wrote(
       await db()
         .from("projects")
@@ -3199,12 +3212,12 @@ export const handlers: Record<string, Handler> = {
     const project = await loadClient(p, args.project_id);
     const patch: Record<string, unknown> = {};
     if (typeof args.client_name === "string") patch.client_name = str(args.client_name, "Client name", 80);
+    if (patch.client_name && patch.client_name !== project.client_name) await nameFree(p, project.agent_id, patch.client_name, project.id);
     if ("area" in args) patch.area = optStr(args.area, 120);
     if ("budget" in args) patch.budget = optStr(args.budget, 60);
     if (DEAL_TYPES.includes(args.deal_type)) patch.deal_type = args.deal_type;
     if (args.archive === true && !project.archived_at) {
-      await toPast(project, unsaved);
-      await audit(p, "project.past", "project", project.id);
+      await audit(p, PAST, "project", project.id, { paused: await toPast(project, unsaved) });
     }
     if (args.archive === false) await backFromPast(p, project);
     if (Object.keys(patch).length === 0) return q(await db().from("projects").select("*").eq("id", project.id).single()) as Project;
@@ -3311,6 +3324,7 @@ export const handlers: Record<string, Handler> = {
         .select("*")
         .single(),
     ) as any;
+    if (p.role === "agent") await backFromPast(p, project);
     // What she adds to a request answers what was asked on it, as a message does. So does what the VA adds for her, and then she knows the question.
     if (taskId && kind === "attachment") {
       const answered = wrote(await db().from("tasks").update({ status: "in_progress" }).eq("id", taskId).eq("status", "waiting").select("id")) as { id: string }[];
@@ -3770,6 +3784,7 @@ export const handlers: Record<string, Handler> = {
 
   /**
    * The VA decides on a note. With day_only, or when nothing but the day is sent, only the day changes and no decision is made.
+   * On a submitted conversation that is all it does, and only where lateDay allows it.
    * settles: the earlier notes ticked for this conversation now. A decline unticks what the declined note replaced.
    */
   async setVerdict(ctx, sent): Promise<Fact & { settles: string[] }> {
@@ -3778,7 +3793,8 @@ export const handlers: Record<string, Handler> = {
     const fact = q(await db().from("facts").select("*").eq("id", uid(args.fact_id, "Note", NOTE_GONE)).maybeSingle()) as any;
     if (!fact) throw new RpcError(NOTE_GONE, 404);
     const event = await loadEvent(p, fact.event_id);
-    if (event.status === "submitted") throw new RpcError(SUBMITTED);
+    const late = event.status === "submitted";
+    if (late && !(await lateDay(fact, args))) throw new RpcError(SUBMITTED);
     const verdict = (optStr(args.verdict, 20) ?? (args.day_only === true ? fact.verdict : "")) as Verdict;
     if (!["pending", "approved", "edited", "declined", "insufficient"].includes(verdict)) throw new RpcError(DID_NOT_WORK);
     // Setting only the day decides nothing: who verified the note, when, and its wording stay as they are.
@@ -3883,7 +3899,7 @@ export const handlers: Record<string, Handler> = {
     const row = rows[0];
     const before = fact.follow_up_date ?? null;
     if (!dayOnly && verdict === "pending") await audit(p, "fact.day", "fact", fact.id, { undo: true, before });
-    if (byHand !== undefined && (byHand !== held || dayOnly)) await audit(p, "fact.day", "fact", fact.id, { day: byHand, before, only: dayOnly, same: byHand === held, off: row.verdict === "declined" });
+    if (byHand !== undefined && (byHand !== held || dayOnly)) await audit(p, "fact.day", "fact", fact.id, { day: byHand, before, only: dayOnly, same: byHand === held, off: row.verdict === "declined", ...(late ? { late } : {}) });
     if ("suggested_task" in args && !copied && JSON.stringify(TASK_WORDS.map((k) => row.suggested_task?.[k])) !== JSON.stringify(TASK_WORDS.map((k) => fact.suggested_task?.[k]))) await audit(p, "fact.task", "fact", fact.id);
     const fell = row.verdict === "declined";
     const turned = fell !== (fact.verdict === "declined");
@@ -4594,7 +4610,8 @@ export const handlers: Record<string, Handler> = {
       return (await decorateTasks([twinTask]))[0];
     }
     const title = str(args.title, "Title", 140);
-    await backFromPast(p, project);
+    // A suggestion waits for her yes. That brings the client back.
+    if (!suggest) await backFromPast(p, project);
     const row = wrote(
       await db()
         .from("tasks")
