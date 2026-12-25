@@ -2,6 +2,7 @@
  * What the assistant did on a request that the User has not opened since: a message that is the last word on it, or
  * that it was cancelled. Her home page shows it until she opens the request. The audit log keeps how far she had read.
  */
+import { inParts } from "./needed";
 import { db } from "./supabase";
 import type { Said } from "./unread";
 
@@ -40,19 +41,14 @@ function unopenedIn(said: Said[], acts: Act[], userId: string): Map<string, { me
 
 /** The same, read for these requests. */
 export async function unopenedOn(taskIds: string[], userId: string, fail: (error: unknown) => Error) {
-  const parts: string[][] = [];
-  // The ids travel in the address of the request, so a long list is read in parts.
-  for (let i = 0; i < taskIds.length; i += 60) parts.push(taskIds.slice(i, i + 60));
-  const read = await Promise.all(
-    parts.map(async (ids) => {
-      const [said, acts] = await Promise.all([
-        db().from("task_messages").select("id,task_id,sender_id,sender_role,body,created_at").in("task_id", ids).in("sender_role", ["agent", "va"]).gte("created_at", KNOWN_FROM).order("created_at", { ascending: false }).limit(1000),
-        db().from("audit_log").select("object_id,actor_id,action,at,detail").in("action", [OPENED, CANCELLED]).in("object_id", ids).order("at", { ascending: false }).limit(1000),
-      ]);
-      if (said.error || acts.error) throw fail(said.error ?? acts.error);
-      return { said: said.data as Said[], acts: acts.data as Act[] };
-    }),
-  );
+  const read = await inParts(taskIds, 60, async (ids) => {
+    const [said, acts] = await Promise.all([
+      db().from("task_messages").select("id,task_id,sender_id,sender_role,body,created_at").in("task_id", ids).in("sender_role", ["agent", "va"]).gte("created_at", KNOWN_FROM).order("created_at", { ascending: false }).limit(1000),
+      db().from("audit_log").select("object_id,actor_id,action,at,detail").in("action", [OPENED, CANCELLED]).in("object_id", ids).order("at", { ascending: false }).limit(1000),
+    ]);
+    if (said.error || acts.error) throw fail(said.error ?? acts.error);
+    return [{ said: said.data as Said[], acts: acts.data as Act[] }];
+  });
   return unopenedIn(read.flatMap((r) => r.said), read.flatMap((r) => r.acts), userId);
 }
 

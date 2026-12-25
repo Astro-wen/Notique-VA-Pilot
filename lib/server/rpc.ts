@@ -289,17 +289,14 @@ async function nameMap(ids: (string | null | undefined)[]): Promise<Record<strin
  */
 async function firstEtas(tasks: { id: string; delivered_at: string }[]): Promise<Map<string, string>> {
   const first = new Map<string, string>();
-  for (let i = 0; i < tasks.length; i += 100) {
-    const part = tasks.slice(i, i + 100);
-    const rows = q(await db().from("audit_log").select("object_id,action,detail,at").in("action", ["task.eta", "task.deliver"]).in("object_id", part.map((t) => t.id)).order("at", { ascending: true }).limit(1000)) as { object_id: string; action: string; detail: { eta?: string; before?: string | null } | null; at: string }[];
-    for (const t of part) {
-      const mine = rows.filter((r) => r.object_id === t.id);
-      const delivered = mine.filter((r) => r.action === "task.deliver");
-      const round = delivered.length > 1 ? delivered[delivered.length - 2].at : "";
-      const given = mine.find((r) => r.action === "task.eta" && r.at > round);
-      const eta = given && ((!round && given.detail?.before) || given.detail?.eta);
-      if (eta) first.set(t.id, eta);
-    }
+  const rows = await inParts(tasks.map((t) => t.id), 100, async (part) => q(await db().from("audit_log").select("object_id,action,detail,at").in("action", ["task.eta", "task.deliver"]).in("object_id", part).order("at", { ascending: true }).limit(1000)) as { object_id: string; action: string; detail: { eta?: string; before?: string | null } | null; at: string }[]);
+  for (const t of tasks) {
+    const mine = rows.filter((r) => r.object_id === t.id);
+    const delivered = mine.filter((r) => r.action === "task.deliver");
+    const round = delivered.length > 1 ? delivered[delivered.length - 2].at : "";
+    const given = mine.find((r) => r.action === "task.eta" && r.at > round);
+    const eta = given && ((!round && given.detail?.before) || given.detail?.eta);
+    if (eta) first.set(t.id, eta);
   }
   return first;
 }
@@ -369,22 +366,19 @@ interface Correction extends Changed {
 async function userCorrections(factIds: string[]): Promise<Map<string, Correction>> {
   const found = new Map<string, Correction>();
   const actions = ["fact.correct", "fact.correct_undo", "fact.answer", "fact.answer_undo"];
-  // The ids travel in the address of the request, so a long list is read in parts.
-  for (let i = 0; i < factIds.length; i += 100) {
-    const rows = q(await db().from("audit_log").select("object_id,actor_id,action,detail,at").in("action", actions).in("object_id", factIds.slice(i, i + 100)).order("at", { ascending: false }).limit(1000)) as { object_id: string; actor_id: string; action: string; detail: any; at: string }[];
-    const fixes = (r: (typeof rows)[number]) => r.action === "fact.correct" || (r.action === "fact.answer" && r.detail?.answer === "fix");
-    const seen = new Set<string>();
-    for (const [at, r] of rows.entries()) {
-      if (seen.has(r.object_id)) continue;
-      seen.add(r.object_id);
-      // Taking back a second correction leaves the first one standing.
-      const d = fixes(r) ? r.detail : r.detail?.standing;
-      if (typeof d?.statement !== "string") continue;
-      // The first of the corrections that stand on each other is the one with nothing standing before it.
-      const first = rows.find((x, n) => n >= at && x.object_id === r.object_id && fixes(x) && !x.detail?.standing)?.detail;
-      const was = typeof first?.before_statement === "string" ? { statement: first.before_statement as string, ...("before_follow_up_date" in first ? { follow_up_date: first.before_follow_up_date as string | null } : {}) } : undefined;
-      found.set(r.object_id, { ...kept(d), ...(was ? { was } : {}), by: r.actor_id, at: r.at });
-    }
+  const rows = await inParts(factIds, 100, async (part) => q(await db().from("audit_log").select("object_id,actor_id,action,detail,at").in("action", actions).in("object_id", part).order("at", { ascending: false }).limit(1000)) as { object_id: string; actor_id: string; action: string; detail: any; at: string }[]);
+  const fixes = (r: (typeof rows)[number]) => r.action === "fact.correct" || (r.action === "fact.answer" && r.detail?.answer === "fix");
+  const seen = new Set<string>();
+  for (const [at, r] of rows.entries()) {
+    if (seen.has(r.object_id)) continue;
+    seen.add(r.object_id);
+    // Taking back a second correction leaves the first one standing.
+    const d = fixes(r) ? r.detail : r.detail?.standing;
+    if (typeof d?.statement !== "string") continue;
+    // The first of the corrections that stand on each other is the one with nothing standing before it.
+    const first = rows.find((x, n) => n >= at && x.object_id === r.object_id && fixes(x) && !x.detail?.standing)?.detail;
+    const was = typeof first?.before_statement === "string" ? { statement: first.before_statement as string, ...("before_follow_up_date" in first ? { follow_up_date: first.before_follow_up_date as string | null } : {}) } : undefined;
+    found.set(r.object_id, { ...kept(d), ...(was ? { was } : {}), by: r.actor_id, at: r.at });
   }
   return found;
 }
@@ -399,26 +393,24 @@ async function changesOn(tasks: ChangeTask[]): Promise<Map<string, ChangedSince[
   const [projectIds, agentIds] = [Array.from(new Set(tasks.map((t) => t.project_id))), Array.from(new Set(tasks.map((t) => t.agent_id)))];
   type Row = Omit<ChangeNote, "checked"> & { project_id: string; event_id: string };
   const read = () => db().from("facts").select("id,project_id,event_id,section,tag,subject,statement,verdict,change_type,changed_from,supersedes_id,resolved_at,created_at");
-  // The ids travel in the address of the request, so a long list is read in parts.
-  const parts = (ids: string[]) => Array.from({ length: Math.ceil(ids.length / 100) }, (_, i) => ids.slice(i * 100, i * 100 + 100));
   const [names, clients, corrected, replacing] = await Promise.all([
     nameMap(agentIds),
-    Promise.all(parts(projectIds).map(async (ids) => q(await db().from("projects").select("id,client_name").in("id", ids)) as { id: string; client_name: string }[])),
+    inParts(projectIds, 100, async (ids) => q(await db().from("projects").select("id,client_name").in("id", ids)) as { id: string; client_name: string }[]),
     // A note is corrected by its User only.
     db().from("audit_log").select("object_id").in("actor_id", agentIds).in("action", ["fact.correct", "fact.answer"]).order("at", { ascending: false }).limit(1000),
-    Promise.all(parts(projectIds).map(async (ids) => q(await read().in("project_id", ids).not("supersedes_id", "is", null).order("created_at", { ascending: false }).limit(1000)) as unknown as Row[])),
+    inParts(projectIds, 100, async (ids) => q(await read().in("project_id", ids).not("supersedes_id", "is", null).order("created_at", { ascending: false }).limit(1000)) as unknown as Row[]),
   ]);
   const fixed = Array.from(new Set((q(corrected) as { object_id: string }[]).map((r) => r.object_id)));
-  const known = new Map(replacing.flat().map((n) => [n.id, n]));
+  const known = new Map(replacing.map((n) => [n.id, n]));
   const missing = Array.from(new Set([...fixed, ...[...known.values()].map((n) => n.supersedes_id as string)])).filter((id) => !known.has(id));
-  for (const rows of await Promise.all(parts(missing).map(async (ids) => q(await read().in("id", ids)) as unknown as Row[]))) for (const n of rows) known.set(n.id, n);
+  for (const n of await inParts(missing, 100, async (ids) => q(await read().in("id", ids)) as unknown as Row[])) known.set(n.id, n);
   const eventIds = Array.from(new Set([...known.values()].map((n) => n.event_id)));
   const [corrections, events] = await Promise.all([
     userCorrections(fixed.filter((id) => known.has(id))),
-    Promise.all(parts(eventIds).map(async (ids) => q(await db().from("events").select("id,status").in("id", ids).in("status", ["submitted", "ready", "in_review"])) as { id: string; status: string }[])),
+    inParts(eventIds, 100, async (ids) => q(await db().from("events").select("id,status").in("id", ids).in("status", ["submitted", "ready", "in_review"])) as { id: string; status: string }[]),
   ]);
-  const status = new Map(events.flat().map((e) => [e.id, e.status]));
-  const client = new Map(clients.flat().map((c) => [c.id, c.client_name]));
+  const status = new Map(events.map((e) => [e.id, e.status]));
+  const client = new Map(clients.map((c) => [c.id, c.client_name]));
   const notes = new Map<string, ChangeNote[]>();
   for (const n of [...known.values()].sort((x, y) => Date.parse(y.created_at) - Date.parse(x.created_at) || x.id.localeCompare(y.id))) {
     if (status.has(n.event_id)) notes.set(n.project_id, [...(notes.get(n.project_id) ?? []), { ...n, checked: status.get(n.event_id) === "submitted" }]);
@@ -453,10 +445,8 @@ async function withCorrectedFrom<T extends Fact>(facts: T[]): Promise<T[]> {
 /** When the assistant last rewrote the summary of each of these conversations by hand. Conversations nobody rewrote are left out. */
 async function summaryEdits(eventIds: string[]): Promise<Map<string, string>> {
   const found = new Map<string, string>();
-  for (let i = 0; i < eventIds.length; i += 100) {
-    const rows = q(await db().from("audit_log").select("object_id,at").eq("action", "event.summary").in("object_id", eventIds.slice(i, i + 100)).order("at", { ascending: false }).limit(1000)) as { object_id: string; at: string }[];
-    for (const r of rows) if (!found.has(r.object_id)) found.set(r.object_id, r.at);
-  }
+  const rows = await inParts(eventIds, 100, async (part) => q(await db().from("audit_log").select("object_id,at").eq("action", "event.summary").in("object_id", part).order("at", { ascending: false }).limit(1000)) as { object_id: string; at: string }[]);
+  for (const r of rows) if (!found.has(r.object_id)) found.set(r.object_id, r.at);
   return found;
 }
 

@@ -3,6 +3,7 @@
  * conversation raised the doubt, and a later line, or an answer from the User, settles it. The lists and the ticket
  * read the same lines, so they always say the same.
  */
+import { inParts } from "./needed";
 import { db } from "./supabase";
 
 export interface ThreadLine {
@@ -46,8 +47,8 @@ export async function keptByUser(taskIds: string[]): Promise<Set<string>> {
 
 /** The same for open tickets, from their threads. A thread that cannot be read raises no doubt. */
 export async function doubtsOn(taskIds: string[]): Promise<Map<string, string>> {
-  const parts: string[][] = [];
-  for (let i = 0; i < taskIds.length; i += 60) parts.push(taskIds.slice(i, i + 60));
-  const read = await Promise.all(parts.map((ids) => db().from("task_messages").select("task_id,sender_role,body,created_at").in("task_id", ids).in("sender_role", ["system", "agent"]).order("created_at", { ascending: true }).limit(1000)));
-  return doubtsIn(read.flatMap((res) => (res.data ?? []) as ThreadLine[]));
+  return doubtsIn(await inParts(taskIds, 60, async (ids) => {
+    const { data } = await db().from("task_messages").select("task_id,sender_role,body,created_at").in("task_id", ids).in("sender_role", ["system", "agent"]).order("created_at", { ascending: true }).limit(1000);
+    return (data ?? []) as ThreadLine[];
+  }));
 }

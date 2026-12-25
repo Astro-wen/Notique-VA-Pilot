@@ -4,6 +4,7 @@
  * what the VA had on the screen, so one that arrived a moment before stays. The audit log keeps how far that was.
  */
 import type { NewMessage } from "@/lib/types";
+import { inParts } from "./needed";
 import { db } from "./supabase";
 import { cutWords } from "./work";
 
@@ -67,19 +68,14 @@ export function asNew(messages: Said[] | undefined): NewMessage | null {
 
 /** The same, read for these tickets. */
 export async function newMessagesOn(taskIds: string[], fail: (error: unknown) => Error): Promise<Map<string, Said[]>> {
-  const parts: string[][] = [];
-  // The ids travel in the address of the request, so a long list is read in parts.
-  for (let i = 0; i < taskIds.length; i += 60) parts.push(taskIds.slice(i, i + 60));
-  const read = await Promise.all(
-    parts.map(async (ids) => {
-      const [said, answered] = await Promise.all([
-        db().from("task_messages").select("id,task_id,sender_id,sender_role,body,created_at").in("task_id", ids).in("sender_role", ["agent", "va"]).order("created_at", { ascending: false }).limit(1000),
-        db().from("audit_log").select("object_id,at,detail").in("action", ACTS).in("object_id", ids).order("at", { ascending: false }).limit(1000),
-      ]);
-      if (said.error || answered.error) throw fail(said.error ?? answered.error);
-      return { said: said.data as Said[], answered: answered.data as Answered[] };
-    }),
-  );
+  const read = await inParts(taskIds, 60, async (ids) => {
+    const [said, answered] = await Promise.all([
+      db().from("task_messages").select("id,task_id,sender_id,sender_role,body,created_at").in("task_id", ids).in("sender_role", ["agent", "va"]).order("created_at", { ascending: false }).limit(1000),
+      db().from("audit_log").select("object_id,at,detail").in("action", ACTS).in("object_id", ids).order("at", { ascending: false }).limit(1000),
+    ]);
+    if (said.error || answered.error) throw fail(said.error ?? answered.error);
+    return [{ said: said.data as Said[], answered: answered.data as Answered[] }];
+  });
   return newIn(read.flatMap((r) => r.said), read.flatMap((r) => r.answered));
 }
 

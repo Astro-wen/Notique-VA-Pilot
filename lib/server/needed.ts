@@ -258,13 +258,11 @@ export async function noteKinds(notes: { id: string; statement: string; follow_u
   const olds = new Map<string, Old>();
   const unnamed = (n: { statement: string; follow_up_date?: string | null; supersedes_id?: string | null }) => (n.supersedes_id && !olds.has(n.supersedes_id) && !namesDay(n.statement, n.follow_up_date as string) ? [n.supersedes_id] : []);
   for (let next = Array.from(new Set(dated.flatMap(unnamed))); next.length; ) {
-    const found: Old[] = [];
-    // The ids travel in the address of the request, so a long list is read in parts.
-    for (let i = 0; i < next.length; i += 100) {
-      const res = await db().from("facts").select("id,statement,follow_up_date,supersedes_id").in("id", next.slice(i, i + 100));
+    const found = await inParts(next, 100, async (part) => {
+      const res = await db().from("facts").select("id,statement,follow_up_date,supersedes_id").in("id", part);
       if (res.error) throw fail(res.error);
-      found.push(...((res.data ?? []) as Old[]));
-    }
+      return (res.data ?? []) as Old[];
+    });
     for (const n of found) olds.set(n.id, n);
     next = Array.from(new Set(found.filter((n) => n.follow_up_date).flatMap(unnamed)));
   }
