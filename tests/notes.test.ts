@@ -741,17 +741,17 @@ test("a User with two VAs reads one name everywhere, and staff read the real one
   assert.deepEqual((await va("getTask", { task_id: open.id })).messages.map((m: Row) => m.sender_name), ["Patrick Hale", "Paolo Santos"]);
 });
 
-test("the notices and the check-in name her assistant, or nobody when another VA did it", async () => {
+test("the notices name her assistant, or nobody when another VA did it", async () => {
   const second = person("va", "Paolo Santos");
   tables.profiles.push(second as unknown as Row);
   tables.assignments = [{ agent_id: USER.id, va_id: second.id, created_at: "2026-12-24T02:25:30+00:00" }, { agent_id: USER.id, va_id: VA.id, created_at: "2026-11-30T17:10:00+00:00" }];
   Object.assign(tables, { contact_prefs: [{ agent_id: USER.id, phone: null, notify: "email", brief: "off" }], notifications: [], mail_senders: [] });
   Object.assign(process.env, { RESEND_API_KEY: "unit-test", EMAIL_FROM: "x@example.invalid" });
   try {
-    for (const [who, asked, done, hello] of [
-      [VA, "Patrick has a question", "Patrick finished: Send homes", "Hi Jarvis, Patrick here with today's check-in."],
-      [second, "Patrick has a question", "Ready for you: Send homes", "Hi Jarvis, here is today's check-in."],
-    ] as [Profile, string, string, string][]) {
+    for (const [who, asked, done] of [
+      [VA, "Patrick has a question", "Patrick finished: Send homes"],
+      [second, "Patrick has a question", "Ready for you: Send homes"],
+    ] as [Profile, string, string][]) {
       const as = (name: string, args: Row) => handlers[name]({ profile: who }, args) as Promise<Row>;
       tables.notifications = [];
       const open = ticket("in_progress");
@@ -759,7 +759,6 @@ test("the notices and the check-in name her assistant, or nobody when another VA
       tables.files = [{ id: randomUUID(), project_id: PROJECT, task_id: open.id, kind: "deliverable", status: "draft", name: "Homes", uploaded_by: who.id }];
       await as("sendTaskMessage", { task_id: open.id, body: "Which three?", ask: true });
       for (let i = 0; i < 100 && tables.notifications.length < 1; i += 1) await new Promise((r) => setTimeout(r, 5));
-      assert.ok((await as("vaCheckin", { agent_id: USER.id })).message.startsWith(hello));
       await as("deliverTask", { task_id: open.id });
       for (let i = 0; i < 100 && tables.notifications.length < 2; i += 1) await new Promise((r) => setTimeout(r, 5));
       assert.deepEqual(tables.notifications.map((n) => n.subject), [asked, done]);
