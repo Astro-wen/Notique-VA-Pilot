@@ -665,7 +665,7 @@ export function AgentProject({ projectId, preview, onBack, openRequest, show, on
                         <li key={f.id}>
                           {/* The request a file belongs to, once above the files that share it. */}
                           {f.task_id && group.rows[i - 1]?.task_id !== f.task_id && data.tasks.find((t) => t.id === f.task_id) ? <p className="px-4 pt-3 text-[13px] text-ink-2 pointer-coarse:text-sm">{data.tasks.find((t) => t.id === f.task_id)?.title}</p> : null}
-                          <FileItem file={f} listed unnamed={!group.upload} canDelete={!preview && f.kind !== "deliverable" && f.uploaded_role === "agent"} onDeleted={() => reload(true)} onUsed={preview || f.kind !== "deliverable" ? undefined : () => void opened(f)} />
+                          <FileItem file={f} tz={tz} listed unnamed={!group.upload} canDelete={!preview && f.kind !== "deliverable" && f.uploaded_role === "agent"} onDeleted={() => reload(true)} onUsed={preview || f.kind !== "deliverable" ? undefined : () => void opened(f)} />
                         </li>
                       ))}
                     </ul>
