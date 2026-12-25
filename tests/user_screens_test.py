@@ -546,7 +546,7 @@ def main():
         page.wait_for_selector("#to-confirm")
         box = page.locator("#to-confirm").bounding_box()
         check("A note on home opens the client page at that card", page.locator("[role=tab][aria-selected=true]").inner_text() == "Deal status" and 56 <= box["y"] < 700, str(box))
-        page.click("[data-tour='waiting'] button:has-text('See')")
+        page.click("p:has-text('suggested follow-up') button:has-text('See')")
         idea = page.locator("button:has-text('List three title companies')")
         idea.wait_for()
         box = idea.bounding_box()
