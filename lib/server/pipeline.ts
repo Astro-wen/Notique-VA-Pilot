@@ -1,6 +1,6 @@
 import { CHECK_FAILED, DRAFT_FAILED, NOT_FINISHED, NOT_SET_UP, logDetail } from "./log";
 import { SECTION_KEYS, SECTION_TAGS, TASK_SECTIONS, type Section, type SuggestedTask } from "@/lib/types";
-import { CLOSELY, asNotes, askedFor, dated, daysInDoubt, endsWithHer, herName, herPurpose, ofClient, onceEach, oneName, onePlace, onlyMissing, onlyPromised, onlySaid, ordersContact, plainly, roomsToFill, saidOn, stillUnsaid, takenOut, toCheck, withoutAmount, withoutGuessedNames, withoutPassing, withoutWeekday, workedOut } from "./certain";
+import { CLOSELY, asNotes, askedFor, daysInDoubt, endsWithHer, herName, herPurpose, ofClient, onceEach, oneName, onePlace, onlyMissing, onlyPromised, onlySaid, ordersContact, plainly, roomsToFill, saidOn, stillUnsaid, takenOut, toCheck, withoutAmount, withoutGuessedNames, withoutPassing, withoutWeekday, workedOut } from "./certain";
 import { attends } from "./daykind";
 import { dealForModel } from "./deal";
 import { citesUser } from "./mail/clean";
@@ -568,13 +568,9 @@ ${transcript}`;
   // The words of a task: only what somebody said, and the User by her name where nobody else in it could be "the agent".
   const year = Number(eventDay.slice(0, 4));
   const plain = (text: string) => onlySaid(withoutPassing(asCalled(text)), given, year);
-  // Who somebody is, and what happened, name a day with its date where only one is possible.
-  const lines = [...rawFacts.map((f) => String(f.statement ?? "")), ...input.priorFacts.map((f) => f.statement), ...input.lines.map((l) => l.text)];
-  const withDates = (text: string) => dated(text, eventDay, lines, `${input.project.client_name} ${input.agentFullName ?? input.agentName ?? ""}`);
   for (const f of rawFacts) {
     const section = String(f.section ?? "") as Section;
-    const wording = withoutPassing(saidOn(asCalled(String(f.statement ?? "").trim()), eventDay));
-    const statement = section === "people" ? withDates(wording) : wording;
+    const statement = withoutPassing(saidOn(asCalled(String(f.statement ?? "").trim()), eventDay));
     if (!SECTION_KEYS.includes(section) || statement.length < 3) continue;
     const lineIdx = (Array.isArray(f.lines) ? f.lines : [])
       .map((n) => Number(n) - 1)
@@ -649,7 +645,7 @@ ${transcript}`;
   const named = Array.isArray(raw?.settles) ? Array.from(new Set((raw.settles as unknown[]).filter((x): x is string => typeof x === "string"))) : [];
   return {
     facts: trimFacts(onceEach(facts)),
-    summary: typeof raw?.summary === "string" ? cutWords(withDates(withoutPassing(asCalled(raw.summary))), 600) : "",
+    summary: typeof raw?.summary === "string" ? cutWords(withoutPassing(asCalled(raw.summary)), 600) : "",
     speakers,
     settles: named.filter((id) => priorIds.has(id)).slice(0, 30),
     dropped: named.filter((id) => loose.some((x) => x.id === id)).slice(0, 30),

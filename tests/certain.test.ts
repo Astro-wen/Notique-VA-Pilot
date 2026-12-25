@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
-import { askedFor, asNotes, dated, daysInDoubt, endsWithHer, herName, herPurpose, ofClient, onceEach, oneName, onePlace, onlyMissing, onlyPromised, onlySaid, ordersContact, plainly, roomsToFill, saidOn, stillUnsaid, takenOut, toCheck, withoutAmount, withoutGuessedNames, withoutPassing, withoutWeekday, workedOut } from "@/lib/server/certain";
+import { askedFor, asNotes, daysInDoubt, endsWithHer, herName, herPurpose, ofClient, onceEach, oneName, onePlace, onlyMissing, onlyPromised, onlySaid, ordersContact, plainly, roomsToFill, saidOn, stillUnsaid, takenOut, toCheck, withoutAmount, withoutGuessedNames, withoutPassing, withoutWeekday, workedOut } from "@/lib/server/certain";
 
 // Every first example is what the real model wrote on December 25, 2026, word for word.
 process.env.OPENROUTER_API_KEY = "unit-test";
@@ -646,39 +646,3 @@ test("what is missing names nobody to get it from", () => {
   ]) says(same, same);
 });
 
-test("a day still to come gets its date where only one is possible", () => {
-  const names = "Owen and Leah Pratt Marian Doyle";
-  const water = ["Marian will tell Owen what the disclosure says about water by Friday, December 18.", "Marian will tell Owen what the disclosure says about water by Thursday, December 17."];
-  assert.equal(dated("Marian moved her water answer from Thursday to Friday, December 18.", "2026-12-16", water, names), "Marian moved her water answer from Thursday, December 17 to Friday, December 18.");
-  assert.equal(dated("Marian moved her water answer from Thursday to Friday.", "2026-12-16", water, names), "Marian moved her water answer from Thursday, December 17 to Friday, December 18.");
-  const showing = ["Marian will check with Doug Renfro whether 2207 Alder Ct can be seen on Monday, December 21 at 2 PM."];
-  assert.equal(dated("Doug Renfro is the listing agent for 2207 Alder Ct and will be asked about a Monday showing.", "2026-12-19", showing, "Camille Ferris Marian"), "Doug Renfro is the listing agent for 2207 Alder Ct and will be asked about a Monday, December 21 showing.");
-  assert.equal(dated("The photos are set for Thursday at 10 AM.", "2026-12-14", ["The photos are on Thursday, December 17."], ""), "The photos are set for Thursday, December 17 at 10 AM.");
-  const same = (text: string, said: string, lines: string[]) => assert.equal(dated(text, said, lines, names), text);
-  // It may have been the last Monday, or a Monday in general.
-  same("Doug Renfro showed 2207 Alder Ct on Monday.", "2026-12-19", showing);
-  same("Doug Renfro prefers a Monday showing.", "2026-12-19", showing);
-  same("Doug Renfro will be glad since he sold it on Monday.", "2026-12-19", showing);
-  // No line names the date, another line names another Monday, or somebody said "next Monday".
-  same("Doug Renfro will be asked about a Monday showing.", "2026-12-19", ["The letter is due by Monday, December 21."]);
-  same("Doug Renfro will be asked about a Monday showing.", "2026-12-19", [...showing, "Doug can also do Monday, December 28."]);
-  same("Doug Renfro will be asked about a Monday showing.", "2026-12-19", [...showing, "Can we see it next Monday?"]);
-  // Said on a Thursday, "Thursday" is today or in a week.
-  same("Marian will send the water answer by Thursday.", "2026-12-17", water);
-  same("Marian will work on the water from Thursday to Friday and by Monday or Tuesday.", "2026-12-16", ["The water is off on Monday, December 21."]);
-});
-
-test("a reading dates the lines under People and the summary, and leaves the other notes to the VA", async () => {
-  const read = async (...facts: object[]) => {
-    reply = { summary: "Camille wants to see 2207 Alder Ct. The showing is set for Monday.", facts: facts.map((f) => ({ lines: [1], confidence: 0.9, ...f })) };
-    return extractFacts({ lines: [{ start_ms: null, speaker: "Camille", text: "Can we see 2207 Alder Ct on Monday at 2?" }], eventTitle: "Texts", eventType: "messages", occurredAt: "2026-12-19T10:05:00-07:00", timezone: "America/Denver", project: { client_name: "Camille Ferris", deal_type: "buyer", area: null, budget: null }, priorFacts: [], agentName: "Marian", agentFullName: "Marian Doyle" });
-  };
-  const doug = { section: "people", tag: "Other agent", subject: "Doug Renfro", statement: "Doug Renfro lists 2207 Alder Ct and will get a question on Monday." };
-  const seen = { section: "properties", tag: "Liked", subject: "2207 Alder Ct", statement: "Camille wants a showing of 2207 Alder Ct on Monday, December 21 at 2 PM." };
-  const both = await read(doug, seen);
-  assert.equal(both.summary, "Camille wants to see 2207 Alder Ct. The showing is set for Monday, December 21.");
-  assert.deepEqual([both.facts[0].statement, both.facts[0].confidence], ["Doug Renfro lists 2207 Alder Ct and will get a question on Monday, December 21.", 0.9]);
-  // Alone it stays as the model wrote it, and the VA looks at it closely.
-  const alone = await read(doug);
-  assert.deepEqual([alone.summary, alone.facts[0].statement, alone.facts[0].confidence], ["Camille wants to see 2207 Alder Ct. The showing is set for Monday.", doug.statement, 0.5]);
-});

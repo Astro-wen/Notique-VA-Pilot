@@ -54,28 +54,6 @@ export function saidOn(text: string, said: string): string {
 /** "To sign tonight, Friday, December 18" keeps the date alone, because "tonight" is wrong a day later. So does "by Monday, Monday, December 21". */
 export const withoutPassing = (text: string) => text.replace(new RegExp(`(?<=\\S\\s)(?:tonight|today|tomorrow),\\s+(?=(?:${DAY}),?\\s+(?:${MONTH})\\s+\\d)|\\b(${DAY}),\\s+(?=\\1,?\\s+(?:${MONTH})\\s+\\d)`, "g"), "");
 
-/**
- * "Moved from Thursday to Friday, December 18" with the date of that Thursday. Only a day that is still to come by the
- * words around it, only within the six days after the conversation, and only when a line about the same thing names
- * that date and no other for this weekday. In every other case two dates are possible and the words stay. lines are the
- * notes and what was said, names are words that say nothing about the thing: the client and the User.
- */
-export function dated(text: string, said: string, lines: string[], names: string): string {
-  const plain = (t: string) => words(t.replace(new RegExp(`\\b(?:${DAY}|${MONTH})\\b(?:\\s+\\d{1,2}\\b)?`, "g"), " "));
-  const none = plain(names);
-  // Behind these words the day is still to come. "On Monday" alone can be the last one.
-  const ahead = `\\b(?:by|for|until)\\s+|\\bmoved\\b[^.;]*?\\b(?:from|to)\\s+|\\bwill\\b(?:(?!\\b(?:since|because|after|when|while|who|that|which|as|if|was|were|did|had)\\b)[^.;])*?\\b(?:on|a|the)\\s+`;
-  const bare = new RegExp(`(?<=${ahead})(${DAY})\\b(?!['’-]|,?\\s+(?:(?:${MONTH})\\s+\\d|(?:(?:and|or|through)\\s+)?(?:${DAY})|morning|afternoon|evening|night))(?!(?<!\\bfrom\\s+(?:${DAY}))\\s+to\\s+(?:${DAY}))`, "g");
-  return text.replace(bare, (day: string, _: string, at: number) => {
-    const next = [1, 2, 3, 4, 5, 6].map((n) => addDays(said, n)).find((d) => weekday(d) === day);
-    // People mean two different days by "next Monday".
-    if (!next || lines.some((l) => new RegExp(`\\bnext\\s+${day}\\b`, "i").test(l))) return day;
-    const about = plain(text.slice(0, at + day.length).split(/[.!?;]\s/).at(-1) + text.slice(at + day.length).split(/[.!?;](?:\s|$)/)[0]).filter((w) => !none.includes(w));
-    const named = lines.filter((l) => plain(l).some((w) => about.includes(w))).flatMap((l) => [...l.matchAll(DATE)].flatMap((m) => daysOf(m, said))).filter((d) => weekday(d) === day);
-    return named.length && named.every((d) => d === next) ? `${day}, ${YEAR[Number(next.slice(5, 7)) - 1]} ${Number(next.slice(8))}` : day;
-  });
-}
-
 const money = (text: string) =>
   [...text.matchAll(/\$\s?(\d[\d,]*(?:\.\d+)?)\s*(k|m|thousand|million)?\b/gi)].map((m) => Math.round(Number(m[1].replace(/,/g, "")) * (/^(?:k|thousand)$/i.test(m[2] ?? "") ? 1e3 : m[2] ? 1e6 : 1)));
 
