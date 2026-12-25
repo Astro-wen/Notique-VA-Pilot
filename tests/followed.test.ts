@@ -1658,13 +1658,15 @@ test("the ticket shows what a later conversation asked, checked or not, and chan
 });
 
 test("everyone is told whether this site has email, and the Email page counts the emails of the week", async (t) => {
+  const env = process.env.NODE_ENV;
   t.after(() => {
-    delete process.env.VERCEL_ENV;
+    Object.assign(process.env, { NODE_ENV: env });
+    if (env === undefined) delete (process.env as Record<string, string | undefined>).NODE_ENV;
     delete process.env.PRACTICE_MAIL;
   });
   const told = async () => [(await user("me", {})).mail, (await va("me", {})).mail];
   assert.deepEqual(await told(), [true, true]);
-  process.env.VERCEL_ENV = "production";
+  Object.assign(process.env, { NODE_ENV: "production" });
   assert.deepEqual(await told(), [false, false]);
   process.env.PRACTICE_MAIL = "on";
   assert.deepEqual(await told(), [true, true]);
