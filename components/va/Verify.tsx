@@ -1205,7 +1205,7 @@ export function Verify({ nav, eventId }: { nav: VaNav; eventId: string }) {
         {event.status === "submitted" ? (
           <div className="mt-3 flex flex-wrap items-center gap-3 rounded-lg bg-ok-soft px-3 py-2 text-[13px] text-ok">
             <Check className="h-4 w-4" />
-            <span className="flex-1 tabular-nums">Submitted {dateTime(event.submitted_at, tz)}</span>
+            <span className="flex-1 tabular-nums">Submitted {inSentence(dateTime(event.submitted_at, tz))}</span>
             {detail.canReopen ? (
               <Button size="sm" busy={busy} onClick={reopen}>
                 Reopen to edit
@@ -1945,7 +1945,7 @@ export function Verify({ nav, eventId }: { nav: VaNav; eventId: string }) {
               ) : null}
               {/* What still stands between the VA and Submit, next to Submit. On a narrow column the two move to their own line together. */}
               <div className="ml-auto flex items-center gap-3">
-                <span className={cx("whitespace-nowrap text-[13px] tabular-nums", pending === 0 && !checksDone ? "font-medium text-warn" : "text-ink-3")}>
+                <span className={cx("whitespace-nowrap text-[13px] tabular-nums", bulk && "hidden xl:inline", pending === 0 && !checksDone ? "font-medium text-warn" : "text-ink-3")}>
                   {pending > 0 ? `${facts.length - pending} of ${facts.length} decided` : !checksDone ? `${plural(checksLeft, "check")} left to confirm` : facts.length ? `All ${facts.length} decided` : ""}
                 </span>
                 <Button data-tour="submit" variant={pending === 0 && quiet ? "primary" : "outline"} disabled={pending > 0} onClick={askSubmit}>
