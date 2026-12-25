@@ -4,11 +4,13 @@ import { rpc } from "@/lib/client/api";
 import { MAYBE_DROPPED, changedSinceWords, correctionForTicket, correctionForUser, dateTime, dayName, expectedOpen, inSentence, requestParts, taskState } from "@/lib/client/format";
 import { backLine } from "@/lib/client/back";
 import { OPENED_LINE, forHerToRead, originLine } from "@/lib/client/origin";
+import { addToRequest, notThrough, type FilesSent } from "@/lib/client/requestFiles";
 import { firstName, sendTo, sentTo } from "@/lib/client/who";
 import type { Correction } from "@/lib/client/amounts";
 import { NONE, NO_CLIENT, clientsOnly } from "@/lib/ownCard";
 import { CLOSED, OPEN_WORK } from "@/lib/tickets";
 import type { FileRow, Task, TaskDetail } from "@/lib/types";
+import { RequestFiles } from "./RequestFiles";
 import { AddFile, FileItem, TextPreview, fileTitle, isShortText } from "../FileList";
 import { Amounts } from "../Amounts";
 import { ChangedAfter } from "../ChangedAfter";
@@ -41,8 +43,18 @@ export function TaskFormDialog({ open, onClose, projectId, task, onSaved, projec
   // What is missing shows under its own field. What the server refused shows above the buttons.
   const [missing, setMissing] = useState<{ client?: string; title?: string }>({});
   const [failed, setFailed] = useState<string | null>(null);
+  // What goes with a new request. Once the request is made only what is missing is sent again, never the request.
+  const [files, setFiles] = useState<File[]>([]);
+  const [fileProblem, setFileProblem] = useState<string | null>(null);
+  const [made, setMade] = useState<Task | null>(null);
+  const [sending, setSending] = useState<string | null>(null);
+  const sent = useRef<FilesSent>(new Map());
   useEffect(() => {
     if (!open) return;
+    setFiles([]);
+    setFileProblem(null);
+    setMade(null);
+    sent.current = new Map();
     // With one client there is nothing to choose, and with none it is about no client.
     setPid(projectId || (clients.length === 1 ? clients[0].id : clients.length ? "" : NONE));
     setTitle(task?.title ?? "");
@@ -63,6 +75,21 @@ export function TaskFormDialog({ open, onClose, projectId, task, onSaved, projec
   const theirs = !!task && !forHerToRead(task);
   // What the ticket keeps, whichever words its first line uses here.
   const details = () => correctionForTicket(description, task?.description ?? "");
+  function finish(saved: Task) {
+    onSaved(saved);
+    onClose();
+  }
+  async function sendFiles(to: Task) {
+    setBusy(true);
+    setFailed(null);
+    const missing = await addToRequest(to, files, sent.current, (f) => setSending(f.name));
+    setSending(null);
+    setBusy(false);
+    if (missing.length === 0) return finish(to);
+    setMade(to);
+    setFiles(missing.map((m) => m.file));
+    setFailed(notThrough(missing, assistant));
+  }
   async function save() {
     const gaps = {
       client: !task && !pid ? "Choose a client." : undefined,
@@ -74,8 +101,8 @@ export function TaskFormDialog({ open, onClose, projectId, task, onSaved, projec
     setBusy(true);
     try {
       const saved = task ? await rpc<Task>("updateTask", { task_id: task.id, title, ...(theirs ? {} : { description: details() }), ...(needed !== was ? { needed_by: needed || null } : {}) }) : await rpc<Task>("createTask", { project_id: pid, title, description, ...(needed ? { needed_by: needed } : {}) });
-      onSaved(saved);
-      onClose();
+      if (!task && files.length) return await sendFiles(saved);
+      finish(saved);
     } catch (err) {
       // Someone else moved the request on while this was open. Keep what was typed and offer the next best path.
       if (task && (err as { status?: number }).status === 409) setLocked((err as Error).message);
@@ -107,14 +134,38 @@ export function TaskFormDialog({ open, onClose, projectId, task, onSaved, projec
       setBusy(false);
     }
   }
+  // The request is with the assistant already. Only its files are still to go.
+  if (made)
+    return (
+      <Modal
+        open={open}
+        onClose={busy ? () => {} : () => finish(made)}
+        title="New request"
+        footer={
+          <>
+            <Button disabled={busy} onClick={() => finish(made)}>
+              Close
+            </Button>
+            <Button variant="primary" busy={busy} onClick={() => void sendFiles(made)}>
+              Try again
+            </Button>
+          </>
+        }
+      >
+        <div className="space-y-4">
+          {failed ? <ErrorNote message={failed} /> : <p className="text-sm text-ink-2">Your request was sent.</p>}
+          <RequestFiles files={files} assistant={assistant} busy={busy} onChange={(left) => (left.length ? setFiles(left) : finish(made))} />
+        </div>
+      </Modal>
+    );
   return (
     <Modal
       open={open}
-      onClose={onClose}
+      onClose={busy && files.length ? () => {} : onClose}
       title={task ? "Edit request" : "New request"}
       footer={
         <>
-          <Button onClick={onClose}>{locked ? "Discard change" : "Cancel"}</Button>
+          <Button disabled={busy && files.length > 0} onClick={onClose}>{locked ? "Discard change" : "Cancel"}</Button>
           {canMessage ? (
             <Button variant="primary" busy={busy} onClick={sendAsMessage}>
               Send as message
@@ -171,6 +222,7 @@ export function TaskFormDialog({ open, onClose, projectId, task, onSaved, projec
             <Textarea rows={4} maxLength={2000} value={description} onChange={(e) => setDescription(e.target.value)} placeholder="What it should cover, tone, anything to avoid" />
           </Field>
         )}
+        {task ? null : <RequestFiles files={files} assistant={assistant} busy={busy} problem={fileProblem} onChange={setFiles} onProblem={setFileProblem} />}
         {dated ? (
           <div>
             <div className="flex items-end gap-3">
@@ -199,6 +251,9 @@ export function TaskFormDialog({ open, onClose, projectId, task, onSaved, projec
             Add a day you need it by
           </Button>
         )}
+        <p role="status" className={sending ? "truncate text-[13px] text-ink-2" : "sr-only"}>
+          {sending ? `Sending ${sending}` : null}
+        </p>
         {failed ? <ErrorNote message={failed} /> : null}
       </div>
     </Modal>

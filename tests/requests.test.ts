@@ -120,3 +120,51 @@ test("the check-in names no client where there is none", () => {
   assert.equal(askAboutWork(null, [{ name: "Flyer.pdf", kind: "deliverable", status: "delivered", created_at: "2026-12-21T10:00:00Z" }]), '"Flyer" is ready in Notique. Did it work for you?');
   assert.equal(askAboutWork("", []), "The work I sent you for your client is in Notique. Did it work for you?");
 });
+
+/* ---------- a photo or file with a new request ---------- */
+
+const { MOST_FILES, addToRequest, notThrough, withChosen } = await import("@/lib/client/requestFiles");
+const file = (name: string, size = 10) => ({ name, size, type: "" }) as File;
+const TASK = { id: "t", project_id: "p" };
+
+test("only what can go is taken, ten at most, and the rest is said", () => {
+  const big = file("tour.mp4", 60 * 1024 * 1024);
+  assert.deepEqual(withChosen([], [file("a.pdf"), big], "Toby"), { files: [file("a.pdf")], problem: '"tour.mp4" is too big. Ask Toby how to send it.' });
+  assert.equal(withChosen([], [file("a.pdf", 0)], "Toby").problem, '"a.pdf" is empty. Choose another one.');
+  const many = Array.from({ length: 12 }, (_, i) => file(`${i}.jpg`));
+  assert.equal(withChosen([], many.slice(0, MOST_FILES), null).problem, null);
+  const over = withChosen(many.slice(0, 9), many.slice(9), null);
+  assert.deepEqual([over.files.length, over.problem], [10, "Up to 10 files. Add the rest on the request."]);
+});
+
+test("trying again sends only what is missing, and never a file twice", async () => {
+  const [a, b, c] = [file("a.pdf"), file("b.pdf"), file("c.pdf")];
+  const [uploads, added]: [string[], string[]] = [[], []];
+  let down = true;
+  const use = {
+    uploadFile: async (_: string, f: File) => {
+      uploads.push(f.name);
+      if (down && f === b) throw new Error("offline");
+      return { path: `x/${f.name}`, name: f.name, size: f.size, mime: "" };
+    },
+    rpc: async (_: string, args: Record<string, unknown>) => {
+      // The answer for c is lost once: the server has it, and says so the next time.
+      if (args.name === "c.pdf" && added.includes("c.pdf")) throw new Error("That file is already here.");
+      added.push(String(args.name));
+      if (args.name === "c.pdf") throw new Error("offline");
+    },
+  };
+  const sent = new Map();
+  const first = await addToRequest(TASK, [a, b, c], sent, undefined, use);
+  assert.deepEqual(first.map((m) => m.file.name), ["b.pdf", "c.pdf"]);
+  down = false;
+  assert.deepEqual(await addToRequest(TASK, [a, b, c], sent, undefined, use), []);
+  assert.deepEqual([uploads, added], [["a.pdf", "b.pdf", "c.pdf", "b.pdf"], ["a.pdf", "c.pdf", "b.pdf"]]);
+});
+
+test("the form says that the request went and which file did not", () => {
+  const miss = (name: string, status = 500) => ({ file: file(name), error: { status } });
+  assert.equal(notThrough([miss("report.pdf")], "Toby"), 'Your request was sent. "report.pdf" did not go through.');
+  assert.equal(notThrough([miss("a.pdf"), miss("b.pdf")], "Toby"), "Your request was sent. 2 files did not go through.");
+  assert.equal(notThrough([miss("a.pdf"), miss("tour.mp4", 413)], "Toby"), 'Your request was sent. "tour.mp4" is too big. Ask Toby how to send it.');
+});
