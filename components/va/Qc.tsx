@@ -53,6 +53,7 @@ export function Qc({ nav }: { nav: VaNav }) {
   const fbTotal = data ? Object.values(data.feedback).reduce((a, b) => a + b, 0) : 0;
   const first = nav.agent.name.split(" ")[0];
   const when = range === "week" ? "this week" : "yet";
+  const nothing = !!data && !data.eventsVerified && !aiTotal && !data.tasksDelivered && !fbTotal;
   return (
     <div className="mx-auto max-w-6xl">
       <PageHeader title="Quality review" />
@@ -67,7 +68,8 @@ export function Qc({ nav }: { nav: VaNav }) {
       />
       {error && !both ? <ErrorNote className="mt-4" message={error} onRetry={() => reload()} /> : null}
       {loading && !both ? <Spinner /> : null}
-      {data && v ? (
+      {nothing ? <p className="mt-4 text-sm text-ink-2">Nothing finished {when}.</p> : null}
+      {data && v && !nothing ? (
         <>
           <div className="mt-4 grid grid-cols-2 gap-3 lg:grid-cols-3">
             <Stat label="Conversations verified" value={data.eventsVerified} />

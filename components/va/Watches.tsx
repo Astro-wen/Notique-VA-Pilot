@@ -1,14 +1,12 @@
 "use client";
 import { useState } from "react";
-import { ExternalLink, Radar, RefreshCw, Trash2 } from "lucide-react";
+import { ExternalLink, Plus, Radar, RefreshCw, Trash2 } from "lucide-react";
 import { rpc } from "@/lib/client/api";
 import { agoWords, dateTime, inSentence } from "@/lib/client/format";
 import type { Watch } from "@/lib/types";
 import { AnswerRow, useAnswered } from "../InPlace";
-import { Badge, Button, Card, Empty, Field, Fold, IconButton, Input, Textarea } from "../ui";
+import { Badge, Button, Card, Empty, Field, Fold, IconButton, Input, Textarea, cx } from "../ui";
 import { CopyButton, Swap, heading, useFlash } from "./ticketBits";
-
-const EXAMPLES = ["The average 30 year fixed mortgage rate is at or below 6.25%", "A 4 bedroom home is listed under $950,000 in Irvine 92620", "The Federal Reserve has announced a rate cut"];
 
 /** Things outside that a client is waiting on. Each is checked once a day. When one happens, a ticket opens with a drafted follow-up. */
 export function Watches({ projectId, watches, tz, userFirst, onChanged, onOpenTicket }: { projectId: string; watches: Watch[] | null; tz: string; userFirst: string; onChanged: () => void | Promise<void>; onOpenTicket: (taskId: string) => void }) {
@@ -19,6 +17,8 @@ export function Watches({ projectId, watches, tz, userFirst, onChanged, onOpenTi
   const [short, setShort] = useState(false);
   const [fail, setFail] = useState<{ id: string; message: string } | null>(null);
   const [flashed, flash] = useFlash();
+  // Without a watch the form is there. After the first one it opens on demand.
+  const [open, setOpen] = useState(false);
   // A watch started just now folds in. One that was removed gives way to a line with Undo.
   const [added, setAdded] = useState<string[]>([]);
   const answered = useAnswered(watches ?? []);
@@ -43,6 +43,7 @@ export function Watches({ projectId, watches, tz, userFirst, onChanged, onOpenTi
       setNote("");
       setShort(false);
       await onChanged();
+      setOpen(false);
     } catch (err) {
       setFail({ id: "new", message: (err as Error).message });
     } finally {
@@ -78,14 +79,57 @@ export function Watches({ projectId, watches, tz, userFirst, onChanged, onOpenTi
     void onChanged();
   }
 
-  return (
-    <div className="mt-4 grid grid-cols-1 gap-4 lg:grid-cols-[minmax(0,1fr)_360px]">
-      <div className="space-y-2">
-        {answered.list.length === 0 ? (
-          <Card>
-            <Empty icon={<Radar className="h-5 w-5" />} title="Nothing is being watched" body="Add a rate or a listing to watch." />
-          </Card>
+  const some = answered.list.length > 0;
+  const form = (
+    <Card className="h-fit p-4">
+      <h2 className="text-[15px] font-semibold">New watch</h2>
+      <div className="mt-3 space-y-3">
+        <Field label="What to watch for" hint="Leave out the client's name." error={short && condition.trim().length < 8 ? "Say what to watch for." : null}>
+          <Textarea autoFocus={open} rows={2} value={condition} onChange={(e) => setCondition(e.target.value)} maxLength={300} placeholder="The average 30 year fixed mortgage rate is at or below 6.25%" />
+        </Field>
+        <Field label="Why it matters for this client (optional)">
+          <Input value={note} onChange={(e) => setNote(e.target.value)} maxLength={500} placeholder="They paused the search until rates drop" />
+        </Field>
+        <div className="flex items-center gap-2">
+          <Button variant="primary" busy={adding} onClick={add}>
+            Start watching
+          </Button>
+          {some ? (
+            <Button variant="ghost" disabled={adding} onClick={() => setOpen(false)}>
+              Cancel
+            </Button>
+          ) : null}
+        </div>
+        {fail?.id === "new" ? (
+          <p role="alert" className="text-[13px] text-bad">
+            {fail.message}
+          </p>
         ) : null}
+      </div>
+    </Card>
+  );
+
+  return (
+    <div className={cx("mt-4 grid grid-cols-1 gap-4", !some && "lg:grid-cols-[minmax(0,1fr)_360px]")}>
+      <div className="space-y-2">
+        {some ? (
+          <>
+            {open ? null : (
+              <div className="flex justify-end pb-1">
+                <Button icon={<Plus className="h-4 w-4" />} onClick={() => setOpen(true)}>
+                  New watch
+                </Button>
+              </div>
+            )}
+            <Fold open={open} enter>
+              {form}
+            </Fold>
+          </>
+        ) : (
+          <Card>
+            <Empty icon={<Radar className="h-5 w-5" />} title="Nothing is being watched" />
+          </Card>
+        )}
         {answered.list.map((w) => (
           <AnswerRow key={w.id} answered={answered} row={w} receiptClassName="rounded-xl border border-line bg-white px-4">
             {() => (
@@ -141,7 +185,8 @@ export function Watches({ projectId, watches, tz, userFirst, onChanged, onOpenTi
                         Pause
                       </Button>
                     ) : (
-                      <Button size="sm" variant="ghost" busy={busy === w.id + "updateWatchactive"} onClick={() => run(w, "updateWatch", { status: "active" })}>
+                      // First in the row, its words start where the text above starts.
+                      <Button size="sm" variant="ghost" className={w.status === "met" && w.task_id ? "" : "-ml-3"} busy={busy === w.id + "updateWatchactive"} onClick={() => run(w, "updateWatch", { status: "active" })}>
                         {w.status === "met" ? "Watch again" : "Resume"}
                       </Button>
                     )}
@@ -160,33 +205,7 @@ export function Watches({ projectId, watches, tz, userFirst, onChanged, onOpenTi
           </AnswerRow>
         ))}
       </div>
-
-      <Card className="h-fit p-4">
-        <h2 className="text-[15px] font-semibold">New watch</h2>
-        <div className="mt-3 space-y-3">
-          <Field label="What to watch for" hint="Leave out the client's name." error={short && condition.trim().length < 8 ? "Say what to watch for." : null}>
-            <Textarea rows={2} value={condition} onChange={(e) => setCondition(e.target.value)} maxLength={300} placeholder={EXAMPLES[0]} />
-          </Field>
-          <div className="flex flex-wrap gap-1.5">
-            {EXAMPLES.map((x) => (
-              <button key={x} className="btn rounded-full border border-line px-2.5 py-1 text-left text-xs tabular-nums text-ink-2 hover:bg-page" onClick={() => setCondition(x)}>
-                {x}
-              </button>
-            ))}
-          </div>
-          <Field label="Why it matters for this client (optional)">
-            <Input value={note} onChange={(e) => setNote(e.target.value)} maxLength={500} placeholder="They paused the search until rates drop" />
-          </Field>
-          <Button variant={watches.some((w) => w.status === "met" && w.task_id) ? "outline" : "primary"} busy={adding} onClick={add}>
-            Start watching
-          </Button>
-          {fail?.id === "new" ? (
-            <p role="alert" className="text-[13px] text-bad">
-              {fail.message}
-            </p>
-          ) : null}
-        </div>
-      </Card>
+      {some ? null : form}
     </div>
   );
 }
