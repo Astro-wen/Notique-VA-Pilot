@@ -307,8 +307,11 @@ export const summaryIsOlder = (notes: Pick<Fact, "statement" | "verdict" | "corr
 /** "today" or "Fri, Dec 25". */
 export const dayLine = (ymd: string, today: string): string => (ymd === today ? "today" : dayText(ymd, today));
 
+/** The ETA the lists go by. One given before the day changed no longer counts, and only the ticket itself shows it. */
+export const etaOf = (task: Pick<Task, "eta" | "eta_older">): string | null => (task.eta_older ? null : task.eta);
+
 /** The day the User gave, on an open ticket whose ETA comes after it. That day comes first then, so the ticket is listed by it, as on Today. */
-export const missedDay = (task: Pick<Task, "eta" | "promised" | "status">, tz: string, eta = task.eta): string | null =>
+export const missedDay = (task: Pick<Task, "eta" | "eta_older" | "promised" | "status">, tz: string, eta = etaOf(task)): string | null =>
   eta && task.promised && OPEN_WORK.includes(task.status) && toLocalInput(eta, tz).slice(0, 10) > task.promised ? task.promised : null;
 
 const DATES = new RegExp(`(?:\\b(?:Mon|Tue|Wed|Thu|Fri|Sat|Sun)[a-z]*\\.?,?\\s+)?(?:${FULL_DATE.source})(?:,?\\s+20\\d{2}\\b)?`, "gi");

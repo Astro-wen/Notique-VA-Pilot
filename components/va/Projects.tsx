@@ -15,7 +15,7 @@ import { Badge, Button, Card, Empty, ErrorNote, Field, Fold, IconButton, Input, 
 import { AnsweredNote } from "./AnsweredNote";
 import type { VaNav } from "./Console";
 import { NewTicketDialog, Ticket } from "./Ticket";
-import { CopyButton, NewMark, afterPromise, byDue, rowH, ticketDue } from "./ticketBits";
+import { CopyButton, NewMark, afterPromise, byDue, openDue, rowH, ticketDue } from "./ticketBits";
 import { Watches } from "./Watches";
 
 /** Where a conversation stands. */
@@ -220,11 +220,12 @@ function ShareDialog({ open, onClose, projectId, link, userFirst, tz, onChanged 
 
 /** One ticket in a list. The second line says where it stands: overdue, due today, waiting on the user. */
 export function TicketRow({ task, active, onClick, tz, userFirst, showProject, plain }: { task: Task; active?: boolean; onClick: () => void; tz: string; userFirst: string; showProject?: boolean; plain?: boolean }) {
-  const due = ticketDue(task, tz, userFirst);
+  const due = plain ? openDue(task, tz, userFirst) : ticketDue(task, tz, userFirst);
+  const quiet = plain && (task.status !== "waiting" || due.group === "new");
   const tone = due.tone === "bad" ? "font-medium text-bad" : due.tone === "warn" ? "font-medium text-warn" : "text-ink-3";
   // The ETA is later than the day the User gave. That day is said as well.
   const early = afterPromise(task, tz);
-  // `plain` is for a row under a heading that already says where it stands ("Needs an ETA").
+  // `plain` is for a row under a heading that already says where it stands ("Needs an ETA", "Waiting on Jarvis").
   return (
     <button onClick={onClick} aria-current={active ? "true" : undefined} className={cx("btn flex w-full items-start gap-2.5 px-4 py-2.5 text-left", active ? "bg-accent-soft" : "hover:bg-[#fafafa]")}>
       <span className="mt-0.5 w-12 shrink-0 font-mono text-xs tabular-nums text-ink-3">{taskNo(task.number)}</span>
@@ -234,9 +235,9 @@ export function TicketRow({ task, active, onClick, tz, userFirst, showProject, p
           {task.mark ? <NewMark mark={task.mark} className="mt-0.5" /> : null}
         </span>
         {task.new_message ? <span className="block text-xs font-medium text-warn">New message from {userFirst}</span> : null}
-        <span className="block truncate text-xs tabular-nums text-ink-3">
+        <span className={cx("block text-xs tabular-nums text-ink-3", showProject && "sm:truncate")}>
           {showProject ? task.project_name : null}
-          {plain ? null : (
+          {quiet ? null : (
             <span className={cx(tone, showProject && "sm:hidden")}>
               {showProject ? ", " : ""}
               {due.text}
@@ -246,9 +247,9 @@ export function TicketRow({ task, active, onClick, tz, userFirst, showProject, p
         {early ? <span className={cx("block text-xs font-medium tabular-nums text-warn", showProject && "sm:hidden")}>{early}</span> : null}
         {task.maybe_dropped ? <span className="block text-xs text-warn">{MAYBE_DROPPED}</span> : null}
       </span>
-      {showProject && (!plain || early) ? (
+      {showProject && (!quiet || early) ? (
         <span className="mt-0.5 hidden shrink-0 text-right tabular-nums sm:block">
-          {plain ? null : <span className={cx("block text-[13px]", tone)}>{due.text}</span>}
+          {quiet ? null : <span className={cx("block text-[13px]", tone)}>{due.text}</span>}
           {early ? <span className="block text-xs font-medium text-warn">{early}</span> : null}
         </span>
       ) : null}

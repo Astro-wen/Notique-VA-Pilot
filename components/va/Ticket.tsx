@@ -474,7 +474,7 @@ export function Ticket({ nav, taskId, onChanged }: { nav: VaNav; taskId: string;
           <span className="font-mono text-xs tabular-nums text-ink-3">{taskNo(task.number)}</span>
           <Badge tone={state.tone}>{state.label}</Badge>
           {/* A promised day with no ETA is said beside Set ETA instead. */}
-          {task.eta && (due.group === "overdue" || due.group === "today") ? <Badge tone={due.tone === "bad" && task.status !== "waiting" ? "bad" : "warn"}>{afterPromise(task, tz) && due.tone !== "bad" ? afterPromise(task, tz) : due.group === "today" && etaLeft ? `${due.text}, ${etaLeft.text}` : due.text}</Badge> : null}
+          {task.eta && (due.group === "overdue" || due.group === "today") ? <Badge tone={due.tone === "bad" && task.status !== "waiting" ? "bad" : "warn"}>{afterPromise(task, tz) && due.tone !== "bad" ? afterPromise(task, tz) : due.group === "today" && etaLeft && !task.eta_older ? `${due.text}, ${etaLeft.text}` : due.text}</Badge> : null}
           {open || task.status === "suggested" ? (
             <Button size="sm" variant="ghost" className="ml-auto" onClick={() => setConfirm("cancel")}>
               Cancel ticket

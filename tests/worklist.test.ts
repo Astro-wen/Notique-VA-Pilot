@@ -281,7 +281,7 @@ test("work the user asked for is needed by its day, and only a promise is promis
   assert.deepEqual(["2026-12-21", "2026-12-23", "2026-12-29"].map((day) => when(day, showing)), ["Was for Mon, Dec 21 at 10 AM", "For today at 10 AM", "For Tue, Dec 29 at 10 AM"]);
   assert.deepEqual([when("2026-12-27", { day_kind: "before", is_request: false }), when("2026-12-27", { day_kind: "before" })], ["Promised before Sun, Dec 27", "Needed before Sun, Dec 27"]);
   // An ETA after it: the row names the day it misses.
-  assert.equal(when("2026-12-24", { ...showing, eta: la(28, 12).toISOString() }), "For Thu, Dec 24 at 10 AM");
+  assert.equal(when("2026-12-24", { ...showing, eta: la(28, 12).toISOString() }), "ETA Mon, Dec 28. For Thu, Dec 24 at 10 AM.");
 });
 
 test("a ticket waiting on the user is listed only once its ETA is today or past, after the others", () => {
@@ -649,16 +649,37 @@ test("an ETA after the promised day says so on Today", () => {
     const t = placeTicket(ticket({ eta: eta.toISOString(), promised, ...over }), NOW, LA, "Jarvis");
     return t && [t.group, t.reason, t.when, t.tone];
   };
-  assert.deepEqual(row(la(28, 12), "2026-12-23"), ["tickets", "Due in 5 days", "Promised for today", "late"]);
-  assert.deepEqual(row(la(28, 12), "2026-12-26", { is_request: true }), ["dates", "Due in 5 days", "Needed by Sat, Dec 26", "late"]);
-  assert.deepEqual(row(la(23, 15), "2026-12-22"), ["tickets", "Due today", "Promised for yesterday", "late"]);
-  assert.deepEqual(row(la(28, 12), "2026-12-23", { status: "waiting" }), ["tickets", "Due in 5 days, waiting on Jarvis", "Promised for today", "late"]);
+  assert.deepEqual(row(la(28, 12), "2026-12-23"), ["tickets", "Due today", "ETA Mon, Dec 28. Promised for today.", "late"]);
+  assert.deepEqual(row(la(28, 12), "2026-12-26", { is_request: true }), ["dates", "Due in 3 days", "ETA Mon, Dec 28. Needed by Sat, Dec 26.", "late"]);
+  assert.deepEqual(row(la(23, 15), "2026-12-22"), ["tickets", "Overdue by 1 day", "ETA today. Promised for yesterday.", "late"]);
+  assert.deepEqual(row(la(28, 12), "2026-12-23", { status: "waiting" }), ["tickets", "Due today, waiting on Jarvis", "ETA Mon, Dec 28. Promised for today.", "late"]);
+  assert.deepEqual(row(la(28, 12), "2026-12-21", { status: "waiting" }), ["tickets", "Overdue by 2 days, waiting on Jarvis", "ETA Mon, Dec 28. Promised for Mon, Dec 21.", "waiting"]);
   // Two weeks away it would not be listed, but the promise is for tomorrow.
   const far = zonedInstant(2027, 1, 6, 12, 0, LA);
-  assert.deepEqual(row(far, "2026-12-24")?.[2], "Promised for Thu, Dec 24");
+  assert.deepEqual(row(far, "2026-12-24")?.slice(1, 3), ["Due tomorrow", "ETA Wed, Jan 6. Promised for Thu, Dec 24."]);
   assert.equal(row(far, "2027-01-05"), null);
   // On the promised day or before it, the ETA is all there is to say.
   assert.deepEqual(row(la(28, 12), "2026-12-28"), ["dates", "Due in 5 days", "Mon, Dec 28, 12:00 PM PST", "plain"]);
+});
+
+test("an ETA given before the day changed plays no part: the row goes by the day the ticket has now", () => {
+  const row = (promised: string, over: Partial<TicketIn> = {}) => {
+    const t = placeTicket(ticket({ eta: la(24, 17).toISOString(), eta_older: true, promised, ...over }), NOW, LA, "Jarvis");
+    return t && [t.group, t.reason, t.when, t.tone];
+  };
+  assert.deepEqual(row("2026-12-29"), ["dates", "Due in 6 days", "Now promised for Tue, Dec 29", "plain"]);
+  assert.deepEqual(row("2026-12-29", { is_request: true, status: "waiting" }), ["dates", "Due in 6 days, waiting on Jarvis", "Now needed by Tue, Dec 29", "waiting"]);
+  assert.deepEqual(row("2026-12-23"), ["tickets", "Due today", "Now promised for today", "today"]);
+  assert.deepEqual(row("2026-12-21"), ["tickets", "Overdue by 2 days", "Promised for Mon, Dec 21", "late"]);
+  assert.deepEqual(row("2026-12-29", { eta_older: false })?.slice(1, 3), ["Due tomorrow", "Thu, Dec 24, 5:00 PM PST"]);
+});
+
+test("a new request stands on Today until a VA has opened it, whatever its day", () => {
+  const far = (over: Partial<TicketIn> = {}) => placeTicket(ticket({ status: "received", promised: "2027-01-20", is_request: true, ...over }), NOW, LA, "Jarvis");
+  assert.deepEqual([far({ mark: "New" })?.group, far({ mark: "New" })?.reason, far({ mark: "New" })?.when], ["eta", "Due in 28 days", "Needed by Wed, Jan 20"]);
+  assert.deepEqual([far(), far({ mark: "Changed" })], [null, null]);
+  // A nearer one stands where its day puts it.
+  assert.equal(far({ mark: "New", promised: "2026-12-29" })?.group, "dates");
 });
 
 test("coming up is sorted by the day each row shows, for Users in every time zone", () => {

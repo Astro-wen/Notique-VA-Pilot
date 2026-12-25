@@ -428,9 +428,11 @@ export function dayUnder(note: Fact, tz?: string | null, moved = false, shown: (
 
 /**
  * The day a ticket is wanted by, the same on every screen of the VA: "Promised for today", "Needed before Sun, Dec 27". What the User
- * asked for is no promise to the client, and the day of a showing is no deadline: "For Thu, Jan 7 at 10 AM".
+ * asked for is no promise to the client, and the day of a showing is no deadline: "For Thu, Jan 7 at 10 AM". While the ETA is
+ * older than that day it says "Now", as the User reads it.
  */
-export function wantedText(task: Pick<Task, "is_request" | "day_kind" | "day_time">, day: string, past = false): string {
+export function wantedText(task: Pick<Task, "is_request" | "day_kind" | "day_time" | "eta_older">, day: string, past = false): string {
+  if (task.eta_older && !past) return `Now ${lower(wantedText({ ...task, eta_older: false }, day))}`;
   if (task.day_kind === "for") return `${past ? "Was for" : "For"} ${day}${task.day_time ? ` at ${task.day_time}` : ""}`;
   if (task.day_kind === "before") return `${task.is_request ? "Needed" : "Promised"} before ${day}`;
   return `${task.is_request ? "Needed by" : "Promised for"} ${day}${task.day_time ? ` at ${task.day_time}` : ""}`;

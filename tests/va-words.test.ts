@@ -2,7 +2,7 @@ import test from "node:test";
 import assert from "node:assert/strict";
 import { profileNote } from "@/components/dealNote";
 import type { Fact } from "@/lib/types";
-import { afterSwitch, dayLine, daysNamed, isCarried, missedDay, notesIn, openGaps, openListLabel, proofOf, quotesFor, relativeDay, settlesAfter, shownOf, submittedLine, summaryIsOlder, tabTitle, tickedRows, titleFrom, toDo, wantedText, workName } from "@/components/va/words";
+import { afterSwitch, dayLine, daysNamed, etaOf, isCarried, missedDay, notesIn, openGaps, openListLabel, proofOf, quotesFor, relativeDay, settlesAfter, shownOf, submittedLine, summaryIsOlder, tabTitle, tickedRows, titleFrom, toDo, wantedText, workName } from "@/components/va/words";
 
 const PRUITT =
   "Linda called me last night after dinner. She has a new client, Joan Pruitt, who wants a condo in Edmonds, two bedrooms and no stairs, up to $520,000. Joan can go out on Saturday, January 2. Linda wants me to make a list of four condos and send it to her by Monday. She also asked me to find out if the Harbor Pointe building allows small dogs.";
@@ -201,6 +201,9 @@ test("I5: a ticket promised for today with an ETA of tomorrow goes by today", ()
   assert.equal(missedDay({ ...net, eta: "2026-12-25T00:00:00Z" }, "America/Denver"), null);
   assert.equal(missedDay({ ...net, status: "delivered" }, "America/Denver"), null);
   assert.equal(missedDay({ ...net, eta: null }, "America/Denver"), null);
+  // Given before the day changed, it neither counts nor misses anything, and the row says what the day is now.
+  assert.deepEqual([etaOf({ ...net, eta_older: true }), etaOf(net), missedDay({ ...net, eta_older: true }, "America/Denver")], [null, net.eta, null]);
+  assert.deepEqual([wantedText({ eta_older: true }, "Mon, Jan 4"), wantedText({ eta_older: true, is_request: true, day_kind: "before" }, "today"), wantedText({ eta_older: true }, "Mon, Dec 21", true)], ["Now promised for Mon, Jan 4", "Now needed before today", "Promised for Mon, Dec 21"]);
 });
 
 test("P5: declining the newer promise unticks the earlier one, and what the VA ticks stands", () => {

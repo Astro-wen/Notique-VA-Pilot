@@ -5,7 +5,7 @@ import { dateTime, inSentence, remaining, spanWords } from "@/lib/client/format"
 import type { Task, TicketMark } from "@/lib/types";
 import { nextWorkDay } from "@/lib/server/time";
 import { Badge, Button, Input, composing, cx } from "../ui";
-import { dayLine, missedDay, wantedText } from "./words";
+import { dayLine, etaOf, missedDay, wantedText } from "./words";
 
 /** A label inside a card. A section of the page itself is a SectionTitle. */
 export const heading = "text-[13px] font-semibold text-ink";
@@ -102,8 +102,8 @@ export function soonLabel(tz: string): string {
   return last === today + 86400000 ? "Due tomorrow" : `Due before ${new Date(last + 86400000).toLocaleDateString("en-US", { weekday: "long", timeZone: "UTC" })}`;
 }
 
-/** The day the User promised the client, for a ticket with no ETA yet. */
-export const promisedDay = (task: Task, tz: string) => (task.eta ? null : promisedFor(task, tz));
+/** The day the User promised the client, for a ticket with no ETA that counts. */
+export const promisedDay = (task: Task, tz: string) => (etaOf(task) ? null : promisedFor(task, tz));
 
 /** The same whether or not there is an ETA. `text` says what that day is, `late` is how long ago it was, in words. */
 export function promisedFor(task: Task, tz: string): { group: "overdue" | "today" | "soon" | "later"; text: string; late: string | null } | null {
@@ -123,9 +123,8 @@ export function afterPromise(task: Task, tz: string): string | null {
 export function ticketDue(task: Task, tz: string, userFirst: string): { group: DueGroup | null; text: string; tone: "bad" | "warn" | "plain" } {
   const due = openDue(task, tz, userFirst);
   if (task.status !== "waiting") return due;
-  // Whoever it waits on, a day that is here or has passed is still said, in the words of Today.
-  const pressing = due.group === "overdue" || due.group === "today";
-  return { group: "waiting", text: pressing ? `${due.text}, waiting on ${userFirst}` : `Waiting on ${userFirst}`, tone: "warn" };
+  // Whoever it waits on, the day it is due is still said, in the words of Today.
+  return { group: "waiting", text: due.group === "new" ? `Waiting on ${userFirst}` : `${due.text}, waiting on ${userFirst}`, tone: "warn" };
 }
 
 /** The same without a word on who has the next move. */
@@ -134,17 +133,18 @@ export function openDue(task: Task, tz: string, userFirst: string): { group: Due
   if (task.status === "cancelled") return { group: null, text: "Cancelled", tone: "plain" };
   if (task.status === "dismissed") return { group: null, text: "Dismissed", tone: "plain" };
   if (task.status === "suggested") return { group: null, text: `${userFirst} has not sent it yet`, tone: "plain" };
-  if (!task.eta) {
+  const eta = etaOf(task);
+  if (!eta) {
     const promised = promisedDay(task, tz);
     if (!promised) return { group: "new", text: "No ETA yet", tone: "plain" };
     if (promised.late) return { group: "overdue", text: `Overdue by ${promised.late}`, tone: "bad" };
     return promised.group === "today" ? { group: "today", text: "Due today", tone: "warn" } : { group: promised.group, text: promised.text, tone: "plain" };
   }
-  const when = dateTime(task.eta, tz);
-  if (new Date(task.eta).getTime() < Date.now()) return { group: "overdue", text: remaining(task.eta, tz)?.text ?? "Overdue", tone: "bad" };
+  const when = dateTime(eta, tz);
+  if (new Date(eta).getTime() < Date.now()) return { group: "overdue", text: remaining(eta, tz)?.text ?? "Overdue", tone: "bad" };
   // The ETA is still ahead, so it is said plainly. The day it misses stands beside it in colour.
   if (missedDay(task, tz)) return { group: promisedFor(task, tz)?.group ?? "later", text: `Due ${inSentence(when)}`, tone: "plain" };
-  return when.startsWith("Today") ? { group: "today", text: `Due ${inSentence(when)}`, tone: "warn" } : { group: Date.parse(ymd(tz, new Date(task.eta))) <= soonEnd(tz) ? "soon" : "later", text: `Due ${inSentence(when)}`, tone: "plain" };
+  return when.startsWith("Today") ? { group: "today", text: `Due ${inSentence(when)}`, tone: "warn" } : { group: Date.parse(ymd(tz, new Date(eta))) <= soonEnd(tz) ? "soon" : "later", text: `Due ${inSentence(when)}`, tone: "plain" };
 }
 
 /** Open tickets in the order to work them: what is overdue, due today and due before the next working day, the ones without a day, the rest, then what waits on the User. */
@@ -152,8 +152,9 @@ export const DUE_ORDER: DueGroup[] = ["overdue", "today", "soon", "new", "later"
 
 /** A promise runs to the end of its day, so it sorts after an ETA on the same day. Once missed it is late by the whole day, so it sorts before. */
 const dueAt = (task: Task, tz: string, late: boolean) => {
-  const day = task.eta ? missedDay(task, tz) : task.promised;
-  return day ? Date.parse(day) + (late ? 8 : 36) * 3600 * 1000 : task.eta ? new Date(task.eta).getTime() : 0;
+  const eta = etaOf(task);
+  const day = eta ? missedDay(task, tz) : task.promised;
+  return day ? Date.parse(day) + (late ? 8 : 36) * 3600 * 1000 : eta ? new Date(eta).getTime() : 0;
 };
 
 export function byDue(tz: string, userFirst: string) {

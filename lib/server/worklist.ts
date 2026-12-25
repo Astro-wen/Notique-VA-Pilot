@@ -4,7 +4,8 @@ import { checkinItems, checkinRows } from "./checkin";
 import { clockTime, localParts, zonedInstant } from "./mail/dates";
 import { nextWorkDay } from "./time";
 import { doubtsOn } from "./doubt";
-import { dayKinds, daysSet, ticketDay } from "./needed";
+import { dayKinds, daysSet, logRows, ticketDay } from "./needed";
+import { olderEtas } from "./ticketBasis";
 import { logDetail } from "./log";
 import type { ChangeTask } from "./changes";
 import { keepOpened, marksOn, newsFrom, type News } from "./news";
@@ -54,6 +55,8 @@ export interface TicketIn {
   title: string;
   status: string;
   eta: string | null;
+  /** The ETA was given before the day in `promised` became what it is, so the ticket goes by that day. */
+  eta_older?: boolean;
   created_at: string;
   /** When it became work for the VA: at once for most tickets, later for a suggestion the user sent on. */
   assigned_at: string | null;
@@ -284,27 +287,33 @@ export interface Placed {
  * with what is due, after what is due today. "Before Monday" means the day before it.
  * Waiting on the user: listed only once its due day is today or past, after the tickets the VA can work on.
  * An ETA after today and within SOON_DAYS is coming up. A later one is not on the list.
+ * A new request stays on the list until a VA has opened it, whatever its day: a far one is listed under what it needs, an ETA.
  * An ETA after the promised day misses the promise. The row goes by the promised day then, which comes first: it is due
- * on that day and overdue after it, whatever the ETA says. It names both.
+ * on that day and overdue after it, whatever the ETA says. It names both. An ETA given before the day changed plays no part.
  * Wherever a waiting ticket is listed, the row says who it waits on.
  */
 export function placeTicket(t: TicketIn, now: Date, tz: string, userFirst: string): Placed | null {
   if (!OPEN_WORK.includes(t.status)) return null;
   const today = localDay(now, tz);
   const waiting = t.status === "waiting";
-  const eta = t.eta ? new Date(t.eta) : null;
+  const eta = t.eta && !t.eta_older ? new Date(t.eta) : null;
   const back = dayOf(nextWorkDay(now, tz)) as number;
   /** Due after today: with the tickets due when the next working day would be too late, else coming up. */
   const ahead = (day: number, last: number, row: Omit<Placed, "group" | "rank">): Placed | null => (last < back ? { group: "tickets", rank: waiting ? 3 : 2, ...row } : day - today <= SOON_DAYS ? { group: "dates", rank: 0, day, ...row } : null);
   /** "Before Monday" has to be done the day before. */
   const lastDay = (day: number) => (t.day_kind === "before" ? day - 1 : day);
+  /** What the row says of a promised day. */
+  const dueOn = (day: number): { reason: string; tone: WorkTone } => {
+    const { reason, tone }: { reason: string; tone: WorkTone } = day < today ? { reason: `Overdue by ${today - day === 1 ? "1 day" : `${today - day} days`}`, tone: "late" } : { reason: `Due ${dayReason(day, today).reason.toLowerCase()}`, tone: day === today ? "today" : "plain" };
+    return waiting ? { reason: `${reason}, waiting on ${userFirst}`, tone: "waiting" } : { reason, tone };
+  };
 
   if (eta && !Number.isNaN(eta.getTime())) {
     const day = localDay(eta, tz);
     const due = dueText(eta, now, tz);
     const wanted = dayOf(t.promised);
     const first = wanted !== null && wanted < day ? wanted : null;
-    const missed = first !== null ? { tone: "late" as const, when: wantedText(t, dayWords(first, today), first < today) } : {};
+    const missed = first !== null ? { ...dueOn(first), ...(first < today ? {} : { tone: "late" as const }), when: `ETA ${dayWords(day, today)}. ${wantedText(t, dayWords(first, today), first < today)}.` } : {};
     const row = { at: eta.getTime(), ...due, ...(waiting ? { reason: `${due.reason}, waiting on ${userFirst}`, tone: "waiting" as const } : {}), ...missed };
     const shown = first ?? day;
     if (shown > today) return ahead(shown, first === null ? shown : lastDay(shown), row);
@@ -321,9 +330,8 @@ export function placeTicket(t: TicketIn, now: Date, tz: string, userFirst: strin
     const end = new Date((promised + 1) * DAY_MS);
     const at = zonedInstant(end.getUTCFullYear(), end.getUTCMonth() + 1, end.getUTCDate(), 0, 0, tz).getTime();
     const late = today - promised;
-    const due: Pick<Placed, "reason" | "tone"> = late > 0 ? { reason: `Overdue by ${late === 1 ? "1 day" : `${late} days`}`, tone: "late" } : late === 0 ? { reason: "Due today", tone: "today" } : { reason: `Due ${dayReason(promised, today).reason.toLowerCase()}`, tone: "plain" };
-    const row = { at, ...due, ...(waiting ? { reason: `${due.reason}, waiting on ${userFirst}`, tone: "waiting" as const } : {}), when: wantedText(t, late === 0 ? "today" : dayText(promised, today), late > 0) };
-    if (late < 0) return ahead(promised, lastDay(promised), row);
+    const row = { at, ...dueOn(promised), when: wantedText(t, late === 0 ? "today" : dayText(promised, today), late > 0) };
+    if (late < 0) return ahead(promised, lastDay(promised), row) ?? (t.mark === "New" ? { group: "eta", rank: 0, ...row, at: new Date(t.assigned_at ?? t.created_at).getTime() } : null);
     if (waiting) return { group: "tickets", rank: 3, ...row };
     return late > 0 ? { group: "tickets", rank: 0, late, ...row } : { group: "tickets", rank: 1, ...row };
   }
@@ -800,10 +808,12 @@ export function worklistHandlers(kit: ServerKit, changesOn: (tasks: ChangeTask[]
       let senders = senderRes.error || !practiceMailAllowed() ? [] : ((senderRes.data ?? []) as SenderIn[]);
       const emails = [...new Set(senders.flatMap((s) => (s.email ? [s.email] : [])))].slice(0, 300);
 
-      const [{ days, kinds }, unread, marks, doubts, replaced, moved, contacts] = await Promise.all([
+      const [{ days, kinds, older }, unread, marks, doubts, replaced, moved, contacts] = await Promise.all([
         daysSet(ticketRows.map((t) => t.id), failed).then(async (set) => {
           const days = new Map(ticketRows.map((t) => [t.id, ticketDay(Array.isArray(t.note) ? t.note[0] : t.note, set.get(t.id))]));
-          return { days, kinds: await dayKinds(ticketRows, days, failed) };
+          const given = ticketRows.filter((t) => t.eta && days.get(t.id)?.day).map((t) => t.id);
+          const [kinds, etas] = await Promise.all([dayKinds(ticketRows, days, failed), given.length ? logRows(["task.eta"], given, failed) : []]);
+          return { days, kinds, older: olderEtas(etas, days) };
         }),
         newMessagesOn([...written.keys()], failed),
         changesOn(ticketRows).then((changes) => marksOn(ticketRows, changes, p, failed)),
@@ -816,7 +826,7 @@ export function worklistHandlers(kit: ServerKit, changesOn: (tasks: ChangeTask[]
       const answered = [...written.values()].filter((t) => t.status === "delivered" && unread.has(t.id));
       const tickets = ticketRows.map((t): TicketIn => {
         const { day, request } = days.get(t.id) ?? { day: null, request: false };
-        return { ...t, promised: day, ...kinds.get(t.id), is_request: request, new_message: asNew(unread.get(t.id)), mark: marks.get(t.id) ?? null, maybe_dropped: doubts.get(t.id) ?? null };
+        return { ...t, promised: day, ...kinds.get(t.id), eta_older: older.has(t.id), is_request: request, new_message: asNew(unread.get(t.id)), mark: marks.get(t.id) ?? null, maybe_dropped: doubts.get(t.id) ?? null };
       });
       const delivered = answered.map((t): TicketIn => ({ ...t, promised: null, new_message: asNew(unread.get(t.id)) }));
       const zone = new Map(users.map((u) => [u.id, u.timezone]));
