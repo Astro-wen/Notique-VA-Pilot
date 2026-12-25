@@ -71,8 +71,8 @@ export function FileItem({ file, canDelete, onDeleted, tz, plain, listed, unname
         <div className={cx("flex items-center gap-3", box, !plain && (listed ? "py-2.5" : "py-2"))}>
           <div className="flex h-8 w-8 shrink-0 items-center justify-center rounded-md bg-page text-ink-3">{file.url ? <Link2 className="h-4 w-4" /> : <FileText className="h-4 w-4" />}</div>
           <button type="button" className="btn group min-w-0 flex-1 text-left" onClick={() => open(false)}>
-            <div className="line-clamp-2 text-sm font-medium text-ink [overflow-wrap:anywhere] group-hover:text-accent">{name}</div>
-            <div className="truncate text-xs tabular-nums text-ink-3 pointer-coarse:text-sm">{[by, by ? inSentence(dateTime(file.created_at, zone)) : dateTime(file.created_at, zone), big ? fileSize(file.size) : ""].filter(Boolean).join(", ")}</div>
+            <div className="line-clamp-2 pointer-coarse:line-clamp-4 text-sm font-medium text-ink [overflow-wrap:anywhere] group-hover:text-accent">{name}</div>
+            <div className="text-xs tabular-nums text-ink-3 pointer-coarse:text-sm">{[by, by ? inSentence(dateTime(file.created_at, zone)) : dateTime(file.created_at, zone), big ? fileSize(file.size) : ""].filter(Boolean).join(", ")}</div>
             {file.note ? <div className="line-clamp-2 text-xs text-ink-2 pointer-coarse:text-sm">{file.note}</div> : null}
           </button>
           {file.kind === "deliverable" && file.status === "draft" ? <Badge tone="warn">Not sent yet</Badge> : null}

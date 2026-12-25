@@ -15,7 +15,7 @@ export function PasswordInput(props: Omit<React.ComponentProps<"input">, "type" 
         // The field keeps the focus, so the keyboard stays up on a phone.
         onMouseDown={(e) => e.preventDefault()}
         onClick={() => setShown((v) => !v)}
-        className="absolute inset-y-0 right-0 flex w-16 items-center justify-center rounded-md text-[13px] font-medium text-ink-2 hover:text-ink"
+        className="absolute inset-y-0 right-0 flex min-w-16 items-center px-2 justify-center rounded-md text-[13px] font-medium text-ink-2 hover:text-ink"
       >
         {shown ? "Hide" : "Show"}
       </button>

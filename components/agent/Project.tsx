@@ -452,7 +452,7 @@ export function AgentProject({ projectId, preview, onBack, openRequest, show, on
         </div>
         {!preview ? (
           // Quiet on purpose. The one dark button on this page belongs to what waits on the user.
-          <div className="flex gap-2">
+          <div className="flex flex-wrap gap-2">
             <Button data-tour="add-conversation" size="sm" className="pointer-coarse:!h-11" icon={<Plus className="h-3.5 w-3.5" />} onClick={() => setAdd(true)}>
               Add conversation
             </Button>
@@ -602,7 +602,7 @@ export function AgentProject({ projectId, preview, onBack, openRequest, show, on
                   {e.status === "escalated" ? (
                     <p className="mt-2 text-sm text-ink-2">Notique is checking this conversation.</p>
                   ) : (
-                    <div className="mt-1 -mb-1.5 flex min-h-8 items-center justify-between gap-3 pointer-coarse:-mb-2 pointer-coarse:min-h-11">
+                    <div className="mt-1 -mb-1.5 flex min-h-8 flex-wrap items-center justify-between gap-x-3 pointer-coarse:-mb-2 pointer-coarse:min-h-11">
                       {facts.length ? (
                         <Button variant="link" size="sm" aria-expanded={open} onClick={() => setOpenEvent(open ? null : e.id)}>
                           {open ? "Hide notes" : `Show ${facts.length === 1 ? "1 note" : `${facts.length} notes`}`}

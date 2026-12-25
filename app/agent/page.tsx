@@ -241,7 +241,7 @@ function AgentApp() {
                         <li key={p.id}>
                           <button className={row} onClick={() => router.push(`/agent?project=${p.id}`)}>
                             <span className="min-w-0 flex-1">
-                              <span className="block truncate text-sm font-medium pointer-coarse:text-[15px]">{p.client_name}</span>
+                              <span className="block [overflow-wrap:anywhere] text-sm font-medium pointer-coarse:text-[15px]">{p.client_name}</span>
                               <span className="mt-0.5 block text-[13px] tabular-nums text-ink-3 pointer-coarse:text-sm">{p.last_activity ? `Last conversation ${agoWords(p.last_activity, tz)}` : "No conversations yet"}</span>
                               {p.failed_events ? <span className="mt-0.5 block text-[13px] tabular-nums text-ink-3 pointer-coarse:text-sm">Could not read {p.failed_events === 1 ? "a conversation" : `${p.failed_events} conversations`}</span> : null}
                               {p.suggested ? <span className="mt-0.5 block text-[13px] tabular-nums text-ink-3 pointer-coarse:text-sm">{p.suggested === 1 ? "1 suggested follow-up" : `${p.suggested} suggested follow-ups`}</span> : null}

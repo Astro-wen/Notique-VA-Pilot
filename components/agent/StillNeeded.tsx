@@ -100,7 +100,7 @@ export function StillNeeded({ answered, vaName, className, onOpen, onChanged }: 
             <div className={className}>
               <div className="py-3">
                 <button className="btn block w-full text-left" onClick={() => onOpen(d)}>
-                  {d.client ? <span className="block truncate text-[15px] font-semibold">{d.client}</span> : null}
+                  {d.client ? <span className="block [overflow-wrap:anywhere] text-[15px] font-semibold">{d.client}</span> : null}
                   <span className="mt-0.5 block text-sm">{stillNeed(d.title)}</span>
                   {d.after ? <span className="mt-0.5 block text-[13px] text-ink-3 pointer-coarse:text-sm">After &quot;{d.after}&quot;</span> : null}
                 </button>

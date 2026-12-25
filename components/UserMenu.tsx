@@ -60,7 +60,7 @@ export function UserMenu() {
     .slice(0, 2)
     .join("")
     .toUpperCase();
-  const item = "flex h-9 w-full items-center gap-2.5 rounded-md px-2 text-left text-sm text-ink-2 hover:bg-page hover:text-ink pointer-coarse:h-11";
+  const item = "flex min-h-9 w-full items-center gap-2.5 rounded-md px-2 text-left text-sm text-ink-2 hover:bg-page hover:text-ink pointer-coarse:min-h-11";
   // Only the console has tips to come back to. They speak about the person someone works with, so without one there are none to show.
   const tips = profile.role === "admin" || (profile.role === "va" && !!me?.agents?.length);
   const icon = "h-4 w-4 shrink-0 text-ink-3";
@@ -72,8 +72,8 @@ export function UserMenu() {
       {mounted ? (
         <div ref={list} role="menu" aria-label="Account" data-closing={closing || undefined} inert={closing} className="pop absolute right-0 top-full z-40 mt-2 w-60 origin-top-right rounded-xl border border-line bg-white p-2 shadow-lg">
           <div className="px-2 pb-2">
-            <div className="truncate text-sm font-semibold">{profile.name}</div>
-            <div className="truncate text-xs text-ink-3">{profile.email}</div>
+            <div className="[overflow-wrap:anywhere] text-sm font-semibold">{profile.name}</div>
+            <div className="[overflow-wrap:anywhere] text-xs text-ink-3">{profile.email}</div>
           </div>
           <div className="border-t border-line pt-1">
             <Link role="menuitem" className={item} href="/help" onClick={() => setOpen(false)}>

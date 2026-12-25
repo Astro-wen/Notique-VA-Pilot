@@ -689,7 +689,7 @@ export function AddEventDialog({ open, onClose, projects, agentId, defaultProjec
         {note("file")}
         {kind === "audio" && user && !files.length ? (
           <div className="mt-1">
-            <Button size="sm" variant="link" aria-expanded={help} onClick={() => setHelp((v) => !v)}>
+            <Button size="sm" variant="link" className="!h-auto min-h-8 !justify-start !whitespace-normal text-left pointer-coarse:min-h-11" aria-expanded={help} onClick={() => setHelp((v) => !v)}>
               Recorded with Voice Memos on your iPhone?
             </Button>
             {help ? <p className="mt-1 text-[13px] text-ink-2">Open the recording in Voice Memos, tap Share, then Save to Files. Come back here and choose it.</p> : null}
@@ -812,7 +812,7 @@ export function AddEventDialog({ open, onClose, projects, agentId, defaultProjec
             <div id={whenId} className="mb-1 text-[13px] font-medium text-ink-2">
               When was it?
             </div>
-            <div role="radiogroup" aria-labelledby={whenId} className="inline-flex rounded-md border border-line-strong p-0.5">
+            <div role="radiogroup" aria-labelledby={whenId} className="inline-flex max-w-full flex-wrap rounded-md border border-line-strong p-0.5">
               {(["today", "yesterday", "other"] as const).map((d) => (
                 <button key={d} type="button" role="radio" aria-checked={day === d} onClick={() => setDay(d)} className={cx("btn h-8 rounded px-3.5 text-sm pointer-coarse:h-10", day === d ? "bg-accent-soft text-[#2f55cc]" : "text-ink-2 hover:bg-black/5")}>
                   {d === "today" ? "Today" : d === "yesterday" ? "Yesterday" : "Earlier"}
