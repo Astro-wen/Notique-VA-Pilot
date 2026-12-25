@@ -100,9 +100,12 @@ def handle(fn, a):
                      failed_events=0, to_confirm=len(S["confirm"]), last_activity=NOW)]
     if fn == "getProject":
         return {"project": PROJECT, "agent": {"id": UID, "name": "Jarvis Lin", "timezone": "America/Los_Angeles"}, "va": {"id": "va1", "name": "VA1"},
-                "events": [event(EV2, "Texts: add Irvine to the list", "ready"), event(EV1, "Office meeting", "submitted")], "processingEvents": 0,
+                "events": [e for e in (event(EV2, "Texts: add Irvine to the list", "ready"), event(EV1, "Office meeting", "submitted")) if e["id"] != S.get("moved")], "processingEvents": 0,
                 "facts": [f for f in S["facts"] if not f["resolved_at"]], "historyFacts": [], "needsInput": S["confirm"], "userDeclined": [], "tasks": [dict(t, promised=promised(t), changed_count=len(t.get("changed_since") or [])) for t in visible_tasks()], "files": [],
                 "shareLink": None, "pendingEvents": 1, "pendingDue": "2026-12-15T17:00:00+00:00", "pendingList": [], "lastVerified": {"at": NOW, "by": "Aaron Wen"}, "watches": [], "failedUploads": []}
+    if fn == "moveEvent":
+        S["moved"] = a["event_id"]
+        return {"project_id": "p2", "client_name": a["client_name"]}
     if fn == "pollProject":
         return {"working": 0, "changed": False}
     if fn == "getTask":
@@ -583,6 +586,22 @@ def main():
         page.wait_for_selector("[data-modal] textarea")
         check("Words not sent yet are still in the box", page.input_value("[data-modal] textarea") == "Call after 3 PM, please")
         page.click("[data-modal] button[aria-label='Close']")
+
+        # A conversation on the wrong client
+        page.click("[role=tab]:has-text('Conversations')")
+        wrong = page.locator("main button:text-is('Wrong client')")
+        wrong.first.wait_for()
+        check("Only a conversation nobody has verified can be moved by the User", wrong.count() == 1)
+        wrong.click()
+        page.select_option("[data-modal] select", "new")
+        page.click("[data-modal] button:text-is('Move')")
+        check("A new client needs a name", last_call("moveEvent") is None and "Enter the client name." in page.inner_text("[data-modal]"))
+        check("What she did not add herself has no Delete", page.locator("[data-modal] button:text-is('Delete')").count() == 0)
+        page.fill("[data-modal] input", "Ona Reyes")
+        page.click("[data-modal] button:text-is('Move')")
+        page.wait_for_selector("text=Moved to Ona Reyes.")
+        page.wait_for_selector("text=Texts: add Irvine to the list", state="detached")
+        check("Moved, it leaves the list", last_call("moveEvent") == {"event_id": EV2, "client_name": "Ona Reyes"}, str(last_call("moveEvent")))
 
         # 9. Help asks the assistant, and a day that falls before the assistant is back is said
         page.clock.set_fixed_time("2026-12-25T02:00:00Z")
