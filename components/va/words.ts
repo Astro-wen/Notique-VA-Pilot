@@ -257,7 +257,7 @@ export function openGaps(gaps: string[], text: string, first: FirstNotes): strin
     const own = first.notes.filter((n) => share(gap, bare(n)));
     if (own.length) return own.some((n) => now.includes(n));
     if (first.all && !first.notes.length) return true;
-    return now.length > 0 || /\b(?:confirm|verify|unverified)/i.test(gap);
+    return now.length > 0 || /\b(?:confirm|verify|unverified|no note says|only a promise)/i.test(gap);
   });
 }
 
