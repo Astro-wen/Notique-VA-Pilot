@@ -79,11 +79,28 @@ test("a wrong or missing current password changes nothing", async () => {
   assert.deepEqual([account.password, log.length], [NOW, 0]);
 });
 
-test("a new password that is too short, too long or the same is turned down before anything is asked", async () => {
+test("a new password that is too short or too long is turned down before anything is asked", async () => {
   await refused({ current: NOW, password: "seven77" }, 422, "Use at least 8 characters.");
   await refused({ current: NOW }, 422, "Use at least 8 characters.");
-  await refused({ current: NOW, password: "x".repeat(201) }, 422, "Use at most 200 characters.");
+  await refused({ current: NOW, password: "x".repeat(73) }, 422, "Use at most 72 characters.");
+  // The sign in service counts bytes, and an accented letter is two.
+  await refused({ current: NOW, password: "\u00e9".repeat(37) }, 422, "Use at most 72 characters.");
+  assert.deepEqual([calls, account.password], [[], NOW]);
+  assert.deepEqual(await change({ current: NOW, password: "x".repeat(72) }), { ok: true });
+});
+
+test("the current password is checked first, and only a right one is called the password you have now", async () => {
+  await refused({ current: "winter-2025", password: "winter-2025" }, 403, "That is not your current password.");
   await refused({ current: NOW, password: NOW }, 422, "This is the password you have now.");
+  assert.equal(calls.includes("PUT /auth/v1/user"), false);
+  // The session of the check ends here too.
+  assert.deepEqual([account.password, [...account.sessions]], [NOW, ["screen"]]);
+});
+
+test("an admin sets no password that is too long, and none on the own account", async () => {
+  const reset = (user_id: string, password: string) => handlers.adminResetPassword({ profile: person("admin"), token: "screen" }, { user_id, password }) as Promise<unknown>;
+  await assert.rejects(reset(randomUUID(), "x".repeat(73)), { message: "New password must be at most 72 characters." });
+  await assert.rejects(reset(ID, NEXT), { status: 403, message: "Change your own password in the account menu." });
   assert.deepEqual([calls, account.password], [[], NOW]);
 });
 

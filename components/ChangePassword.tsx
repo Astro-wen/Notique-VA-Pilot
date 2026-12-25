@@ -2,6 +2,7 @@
 import { useEffect, useId, useState } from "react";
 import { createPortal } from "react-dom";
 import { ApiError, rpc } from "@/lib/client/api";
+import { passwordProblem } from "@/lib/password";
 import { PasswordInput } from "./PasswordInput";
 import { Button, ErrorNote, Field, Modal, composing, useToast } from "./ui";
 
@@ -31,8 +32,8 @@ export function ChangePassword({ open, onClose }: { open: boolean; onClose: () =
     e.preventDefault();
     if (busy) return;
     if (!current) return setProblem({ where: "current", message: "Enter your current password." });
-    if (next.length < 8) return setProblem({ where: "next", message: "Use at least 8 characters." });
-    if (next === current) return setProblem({ where: "next", message: "This is the password you have now." });
+    const wrong = passwordProblem(next);
+    if (wrong) return setProblem({ where: "next", message: wrong });
     setBusy(true);
     setProblem(null);
     try {
