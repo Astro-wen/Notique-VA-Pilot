@@ -487,7 +487,7 @@ export function AgentProject({ projectId, preview, onBack, openRequest, suggesti
       {onBack ? (
         <button className="btn -ml-1 inline-flex h-8 items-center rounded-md pr-2 text-[13px] font-medium text-accent hover:underline" onClick={onBack}>
           <ChevronLeft className="h-4 w-4" aria-hidden />
-          All projects
+          All clients
         </button>
       ) : null}
       <div className="mt-1 flex flex-wrap items-start justify-between gap-x-3 gap-y-2.5">
@@ -702,7 +702,7 @@ export function AgentProject({ projectId, preview, onBack, openRequest, suggesti
           {(
             [
               { title: `Delivered by ${vaName}`, rows: data.files.filter((f) => f.kind === "deliverable") },
-              { title: "Project files", rows: data.files.filter((f) => f.kind === "project"), upload: true },
+              { title: "Client files", rows: data.files.filter((f) => f.kind === "project"), upload: true },
               { title: "Attached to requests", rows: data.files.filter((f) => f.kind === "attachment") },
             ] as { title: string; rows: FileRow[]; upload?: boolean }[]
           ).map((group) =>

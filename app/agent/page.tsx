@@ -52,12 +52,12 @@ function NewProject({ open, onClose, onSaved }: { open: boolean; onClose: () => 
     <Modal
       open={open}
       onClose={onClose}
-      title="New project"
+      title="New client"
       footer={
         <>
           <Button onClick={onClose}>Cancel</Button>
           <Button variant="primary" busy={busy} onClick={save}>
-            Create project
+            Add client
           </Button>
         </>
       }
@@ -170,7 +170,7 @@ function AgentApp() {
   return (
     <div className="min-h-screen">
       <header className="sticky top-0 z-30 flex h-14 items-center justify-between border-b border-line bg-white px-4">
-        <Link href="/agent" aria-label="All projects" className="btn">
+        <Link href="/agent" aria-label="All clients" className="btn">
           <Logo />
         </Link>
         <UserMenu />
@@ -307,11 +307,11 @@ function AgentApp() {
                   <SectionTitle
                     right={
                       <Button size="sm" onClick={() => setCreate(true)}>
-                        New project
+                        New client
                       </Button>
                     }
                   >
-                    All projects
+                    All clients
                   </SectionTitle>
                   <Card className="mt-2 overflow-hidden" data-tour="project-list">
                     <ul className="divide-y divide-line">

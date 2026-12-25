@@ -217,7 +217,7 @@ function NotReady({ group, rows, nav, reload, deletes, className }: { group: Gro
               ) : (
                 <div className="flex items-center gap-1.5">
                   <Button size="sm" busy={!!busy[e.id]} onClick={() => act(group === "failed" ? "retryEvent" : "reopenEvent", e.id)}>
-                    {group === "failed" ? "Try again" : "Return to queue"}
+                    {group === "failed" ? "Try again" : "Reopen"}
                   </Button>
                   <IconButton label={`Delete ${e.title}`} disabled={!!busy[e.id]} onClick={() => deletes.remove(e)}>
                     <Trash2 className="h-4 w-4" />
@@ -390,7 +390,7 @@ function useAdded(nav: VaNav, reload: () => Promise<void>, data: QueueResult | n
       void reload();
       nav.refreshCounts();
       if (e.status === "failed") toast("This could not be prepared. Try again.", { tone: "error" });
-      else toast("Added to the queue.");
+      else toast("Conversation added.");
     },
   };
 }
@@ -415,7 +415,7 @@ export function Queue({ nav }: { nav: VaNav }) {
   return (
     <div className="mx-auto max-w-6xl">
       <PageHeader
-        title="Queue"
+        title="Conversations"
         right={
           // The dark button on this page is the first conversation to verify.
           <Button data-tour="add-conversation" icon={<Plus className="h-4 w-4" />} disabled={!data} onClick={() => setAdd("audio")}>
@@ -429,7 +429,7 @@ export function Queue({ nav }: { nav: VaNav }) {
         <>
           <Card className="mt-4 overflow-hidden" data-tour="queue-table">
             <SectionTitle className="border-b border-line px-4 py-3" count={data.events.length} right={<Urgency stats={data.stats} />}>
-              Conversations to verify
+              To verify
             </SectionTitle>
             <ToVerify rows={data.events} nav={nav} tz={tz} preparing={rows.filter((e) => groupOf(e) === "preparing").length} />
           </Card>

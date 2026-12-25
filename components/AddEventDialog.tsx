@@ -408,7 +408,7 @@ export function AddEventDialog({ open, onClose, projects, agentId, defaultProjec
     const who = !projectId
       ? say("client", user ? "Choose a client." : "Choose which client this is about.")
       : projectId === "new" && !newClient.trim()
-        ? say("name", user ? "Enter the client's name." : "Enter the client name for the new project.")
+        ? say("name", user ? "Enter the client's name." : "Enter the client name.")
         : null;
     const empty = files.find((f) => f.size === 0);
     const enough = text.trim().length >= 20 || (/[\u3040-\u30ff\u3400-\u9fff\uac00-\ud7af]/.test(text) && text.trim().length >= 6);
@@ -887,7 +887,7 @@ export function AddEventDialog({ open, onClose, projects, agentId, defaultProjec
           </Button>
         )}
         <Button variant="primary" onClick={submit} busy={busy}>
-          {user ? (problem?.where === "send" ? "Try again" : `Send to ${assistant}`) : kind === "files" ? "Add to project" : "Add to queue"}
+          {user ? (problem?.where === "send" ? "Try again" : `Send to ${assistant}`) : kind === "files" ? "Add to client" : "Add conversation"}
         </Button>
       </>
     );

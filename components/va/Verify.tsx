@@ -1017,7 +1017,7 @@ export function Verify({ nav, eventId }: { nav: VaNav; eventId: string }) {
     return () => window.removeEventListener("keydown", onKey);
   });
 
-  const backLabel = from === "today" ? "Back to Today" : from === "ticket" ? "Back to the ticket" : "Back to queue";
+  const backLabel = from === "today" ? "Back to Today" : from === "ticket" ? "Back to the ticket" : "Back to Conversations";
   if (error && !detail) {
     return (
       <div className="mx-auto max-w-md p-6">
@@ -1086,7 +1086,7 @@ export function Verify({ nav, eventId }: { nav: VaNav; eventId: string }) {
               {", "}
               {SOURCE_LABEL[event.source]}
               {event.source === "email" && event.source_name ? `, ${event.source_name.toLowerCase()}` : ""}, {inSentence(dateTime(event.occurred_at, tz))}
-              {!readOnly && detail.position.total > 0 ? `, ${detail.position.index} of ${detail.position.total} in queue` : ""}
+              {!readOnly && detail.position.total > 0 ? `, ${detail.position.index} of ${detail.position.total} to verify` : ""}
             </div>
           </div>
           {nav.waiting ? (
@@ -1142,7 +1142,7 @@ export function Verify({ nav, eventId }: { nav: VaNav; eventId: string }) {
             <Flag className="h-4 w-4" />
             <span className="flex-1">Escalated: {event.escalation_note}</span>
             <Button size="sm" busy={busy} onClick={reopen}>
-              Return to queue
+              Reopen
             </Button>
             {problems.reopen ? (
               <span role="alert" className="w-full text-bad">
@@ -1151,7 +1151,7 @@ export function Verify({ nav, eventId }: { nav: VaNav; eventId: string }) {
             ) : null}
           </div>
         ) : event.status === "failed" ? (
-          <ErrorNote className="mt-3" message="This could not be prepared. Try again from the queue." />
+          <ErrorNote className="mt-3" message="This could not be prepared. Try again from Conversations." />
         ) : preparing ? (
           <p role="status" className="mt-3 flex items-center gap-2 text-[13px] text-ink-2">
             <Loader2 className="h-4 w-4 animate-spin text-ink-3" aria-hidden />

@@ -33,7 +33,7 @@ function spoken(kind: ContactKind, value: string): string {
 }
 
 function alreadyHere(kit: ServerKit, kind: ContactKind, value: string): Error {
-  return new kit.RpcError(`${spoken(kind, value)} is already on this project.`, 400);
+  return new kit.RpcError(`${spoken(kind, value)} is already saved for this client.`, 400);
 }
 
 /** Null when the table is missing, so the card screens keep working before the migration is applied. */

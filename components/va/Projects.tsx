@@ -64,12 +64,12 @@ function ProjectDialog({ open, onClose, agentId, project, onSaved }: { open: boo
     <Modal
       open={open}
       onClose={onClose}
-      title={project ? "Edit project" : "New project"}
+      title={project ? "Edit client" : "New client"}
       footer={
         <>
           <Button onClick={onClose}>Cancel</Button>
           <Button variant="primary" busy={busy} onClick={save}>
-            {project ? "Save" : "Create project"}
+            {project ? "Save" : "Add client"}
           </Button>
         </>
       }
@@ -112,10 +112,10 @@ export function ProjectList({ nav }: { nav: VaNav }) {
   return (
     <div className="mx-auto max-w-6xl">
       <PageHeader
-        title="Projects"
+        title="Clients"
         right={
           <Button icon={<Plus className="h-4 w-4" />} onClick={() => setCreate(true)}>
-            New project
+            New client
           </Button>
         }
       />
@@ -125,7 +125,7 @@ export function ProjectList({ nav }: { nav: VaNav }) {
         <Spinner />
       ) : data && data.length === 0 ? (
         <Card className="mt-4">
-          <Empty icon={<FolderKanban className="h-5 w-5" />} title="No projects yet" />
+          <Empty icon={<FolderKanban className="h-5 w-5" />} title="No clients yet" />
         </Card>
       ) : (
         <div className="mt-4 grid grid-cols-1 gap-3 sm:grid-cols-2 xl:grid-cols-3">
@@ -293,7 +293,7 @@ export function ProjectView({ nav, projectId, tab, taskId }: { nav: VaNav; proje
   const first = data.agent.name.split(" ")[0];
   // Keep where the VA came from (Tickets, Check-in), so the sidebar does not jump to Projects.
   const from = typeof window !== "undefined" ? new URLSearchParams(window.location.search).get("from") ?? undefined : undefined;
-  const back = from === "today" ? ({ to: "today", label: "Back to Today" } as const) : from === "tasks" ? ({ to: "tasks", label: "Back to Tickets" } as const) : from === "checkin" ? ({ to: "checkin", label: "Back to Check-in" } as const) : ({ to: "projects", label: "All projects" } as const);
+  const back = from === "today" ? ({ to: "today", label: "Back to Today" } as const) : from === "tasks" ? ({ to: "tasks", label: "Back to Tickets" } as const) : from === "checkin" ? ({ to: "checkin", label: "Back to Check-in" } as const) : ({ to: "projects", label: "All clients" } as const);
   const setTab = (key: string, extra?: Record<string, string | undefined>) => nav.go("project", { id: projectId, tab: key, from, ...extra });
   const current = ["tickets", "profile", "documents", "watches", "completed"].includes(tab) ? tab : "tickets";
   const openTasks = data.tasks.filter((t) => ["received", "in_progress", "waiting"].includes(t.status)).sort(byDue(tz, first));
@@ -337,7 +337,7 @@ export function ProjectView({ nav, projectId, tab, taskId }: { nav: VaNav; proje
         <div className="min-w-0 grow basis-60">
           <div className="flex items-center gap-2">
             <h1 className="truncate text-xl font-semibold">{project.client_name}</h1>
-            <IconButton label="Edit project" onClick={() => setDialog("edit")}>
+            <IconButton label="Edit client" onClick={() => setDialog("edit")}>
               <Pencil className="h-3.5 w-3.5" />
             </IconButton>
           </div>
@@ -496,7 +496,7 @@ export function ProjectView({ nav, projectId, tab, taskId }: { nav: VaNav; proje
             ) : null}
             {data.facts.length === 0 ? (
               <Card>
-                <Empty title="Nothing verified yet" body={data.pendingEvents ? "Check the waiting conversation first." : undefined} action={data.pendingEvents ? <Button onClick={() => nav.go("queue")}>Open queue</Button> : <Button onClick={() => setDialog("add")}>Add conversation</Button>} />
+                <Empty title="Nothing verified yet" body={data.pendingEvents ? "Check the waiting conversation first." : undefined} action={data.pendingEvents ? <Button onClick={() => nav.go("queue")}>See what to verify</Button> : <Button onClick={() => setDialog("add")}>Add conversation</Button>} />
               </Card>
             ) : (
               <DealFacts facts={data.facts} tz={tz} userName={first} resolveInPlace={setResolved} />
@@ -600,7 +600,7 @@ export function ProjectView({ nav, projectId, tab, taskId }: { nav: VaNav; proje
         onCreated={(e) => {
           reload(true);
           nav.refreshCounts();
-          toast(e.status === "failed" ? "This could not be prepared. Try again from the queue." : "Added to the queue.", e.status === "failed" ? { tone: "error" } : undefined);
+          toast(e.status === "failed" ? "This could not be prepared. Try again from Conversations." : "Conversation added.", e.status === "failed" ? { tone: "error" } : undefined);
         }}
       />
     </div>

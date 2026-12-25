@@ -358,7 +358,7 @@ const kit: ServerKit = {
   },
   async loadProject(p, projectId) {
     const found = rowsOf("projects").find((c) => c.id === projectId) as Project | undefined;
-    if (!found) throw new FakeRpcError("Project not found.", 404);
+    if (!found) throw new FakeRpcError("Client not found.", 404);
     await kit.assertAgentAccess(p, found.agent_id);
     return found;
   },
@@ -1473,7 +1473,7 @@ test("Add to client puts the address on the card and the next check files the ma
   await refused(add({}), 400, "Choose a client.");
   await refused(add({ project_id: RILEYS_CARD.id }), 400, "Choose another client.");
   await refused(add({ project_id: OLD_CARD.id }), 400, "Choose another client.");
-  await refused(add({ project_id: randomUUID() }), 404, "Project not found.");
+  await refused(add({ project_id: randomUUID() }), 404, "Client not found.");
   assert.equal(rowsOf("client_contacts").length, 0);
   assert.equal(mailbox().recheck_token, null);
 

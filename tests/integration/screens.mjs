@@ -174,12 +174,12 @@ async function main() {
       await emailCard(page).getByText(/^1 this week/).waitFor({ timeout: 90000 });
       await emailCard(page).getByText(/^Checked /).waitFor({ timeout: 30000 });
       await shot(page, "va-email-filed");
-      const badge = await section(page, /^Queue/).innerText();
-      check("the queue counts one conversation", () => assert.match(badge, /Queue\s*1/));
+      const badge = await section(page, /^Conversations/).innerText();
+      check("the queue counts one conversation", () => assert.match(badge, /Conversations\s*1/));
     });
 
     await step(4, "The email conversation opens in Verify and says where it came from", async (check) => {
-      await section(page, /^Queue/).click();
+      await section(page, /^Conversations/).click();
       const row = page.locator("main li", { hasText: "Dana Whitfield", has: page.getByRole("button", { name: "Verify" }) });
       await row.waitFor();
       const cells = await row.innerText();

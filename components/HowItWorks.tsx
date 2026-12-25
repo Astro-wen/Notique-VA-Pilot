@@ -25,13 +25,13 @@ function staffSteps(you: boolean): { flow: Step[]; daily: Step[] } {
   return {
     flow: [
       { title: "The User adds a conversation", body: "A recording, a text thread or a note." },
-      { title: you ? "You check every note" : "The VA checks every note", body: "Approve it, fix it, decline it or ask the User.", href: "/va?view=queue", open: "Open Queue" },
+      { title: you ? "You check every note" : "The VA checks every note", body: "Approve it, fix it, decline it or ask the User.", href: "/va?view=queue", open: "Open Conversations" },
       { title: you ? "You work the tickets" : "The VA works the tickets", body: "Set the ETA, finish it, deliver it.", href: "/va?view=tasks", open: "Open Tickets" },
       { title: "The User sends it to the client", body: you ? "You never contact a client." : "The VA never contacts a client." },
     ],
     daily: [
       { title: "Check in", body: "Ask the User about what is still open.", href: "/va?view=checkin", open: "Open Check-in" },
-      { title: "Watch the market", body: "Add a rate or a listing to watch.", href: "/va?view=projects", open: "Open Projects" },
+      { title: "Watch the market", body: "Add a rate or a listing to watch.", href: "/va?view=projects", open: "Open Clients" },
     ],
   };
 }

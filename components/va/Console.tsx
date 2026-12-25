@@ -38,10 +38,10 @@ export interface VaNav {
 // `apart` starts the second half, which is not daily work.
 const NAV: { key: VaView; label: string; icon: React.ReactNode; also?: VaView[]; apart?: boolean }[] = [
   { key: "today", label: "Today", icon: <ListChecks className="h-4 w-4" /> },
-  { key: "queue", label: "Queue", icon: <Inbox className="h-4 w-4" />, also: ["event"] },
+  { key: "queue", label: "Conversations", icon: <Inbox className="h-4 w-4" />, also: ["event"] },
   { key: "tasks", label: "Tickets", icon: <ClipboardList className="h-4 w-4" /> },
   { key: "checkin", label: "Check-in", icon: <MessagesSquare className="h-4 w-4" /> },
-  { key: "projects", label: "Projects", icon: <FolderKanban className="h-4 w-4" />, also: ["project", "preview"] },
+  { key: "projects", label: "Clients", icon: <FolderKanban className="h-4 w-4" />, also: ["project", "preview"] },
   { key: "sources", label: "Email and uploads", icon: <DatabaseZap className="h-4 w-4" />, apart: true },
   { key: "qc", label: "Quality review", icon: <BarChart3 className="h-4 w-4" /> },
   { key: "how", label: "How it works", icon: <Workflow className="h-4 w-4" /> },

@@ -13,7 +13,7 @@ export function AgentPreview({ nav, projectId }: { nav: VaNav; projectId: string
     <div className="mx-auto max-w-md">
       <div className="mb-3 flex flex-wrap items-center justify-between gap-x-3 gap-y-2">
         <Button size="sm" icon={<ArrowLeft className="h-3.5 w-3.5" />} onClick={() => nav.go("project", back)}>
-          {back.task ? "Back to ticket" : "Back to project"}
+          {back.task ? "Back to ticket" : "Back to client"}
         </Button>
         <span className="text-[13px] text-ink-3">What {nav.agent.name.split(" ")[0]} sees</span>
       </div>

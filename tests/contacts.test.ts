@@ -149,7 +149,7 @@ const kit: ServerKit = {
   async assertAgentAccess() {},
   async loadProject(_p, projectId) {
     const found = [DANA, MERCER, ELLIS].find((c) => c.id === projectId);
-    if (!found) throw new FakeRpcError("Project not found.", 404);
+    if (!found) throw new FakeRpcError("Client not found.", 404);
     return found;
   },
   async audit(p, action, type, id, detail) {
@@ -257,9 +257,9 @@ test("a phone number is saved with its country code", async () => {
 test("the same value twice on one card is refused, or handed back when the caller allows it", async () => {
   const first = await addContact(kit, VA, DANA, { kind: "email", value: DANA_EMAIL, person: "Dana Whitfield" });
   await addContact(kit, VA, DANA, { kind: "phone", value: "310 555 0123" });
-  await refused(addContact(kit, VA, DANA, { kind: "email", value: "DANA.WHITFIELD@fernmail.example" }), 400, `${DANA_EMAIL} is already on this project.`);
+  await refused(addContact(kit, VA, DANA, { kind: "email", value: "DANA.WHITFIELD@fernmail.example" }), 400, `${DANA_EMAIL} is already saved for this client.`);
   // A sentence shows a phone number the way the screens do, not the way it is stored.
-  await refused(addContact(kit, VA, DANA, { kind: "phone", value: "1 310 555 0123" }), 400, "310 555 0123 is already on this project.");
+  await refused(addContact(kit, VA, DANA, { kind: "phone", value: "1 310 555 0123" }), 400, "310 555 0123 is already saved for this client.");
 
   const again = await addContact(kit, VA, DANA, { kind: "email", value: DANA_EMAIL, person: "Someone Else" }, { allowExisting: true });
   assert.deepEqual(again, first);
@@ -357,7 +357,7 @@ test("a value moved from an archived card is listed after the contacts that were
 test("a value someone else put on this card a moment ago is not saved twice", async () => {
   // The list was read before the other person's row landed, so the insert is what meets it.
   beforeInsert = () => void seed(DANA, "email", DANA_EMAIL, "Dana Whitfield");
-  await refused(addContact(kit, VA, DANA, { kind: "email", value: DANA_EMAIL }), 400, `${DANA_EMAIL} is already on this project.`);
+  await refused(addContact(kit, VA, DANA, { kind: "email", value: DANA_EMAIL }), 400, `${DANA_EMAIL} is already saved for this client.`);
 
   tables.set("client_contacts", []);
   beforeInsert = () => void seed(DANA, "email", DANA_EMAIL, "Dana Whitfield");
@@ -417,7 +417,7 @@ test("addClientContact answers with the whole list of the card", async () => {
   assert.deepEqual(audits.map((a) => [a.actor, a.action]), [[USER.id, "project.contact.add"], [VA.id, "project.contact.add"]]);
 
   // The sentences of addContact come through the handler unchanged.
-  await refused(handlers.addClientContact({ profile: USER }, { project_id: DANA.id, kind: "email", value: DANA_EMAIL }), 400, `${DANA_EMAIL} is already on this project.`);
+  await refused(handlers.addClientContact({ profile: USER }, { project_id: DANA.id, kind: "email", value: DANA_EMAIL }), 400, `${DANA_EMAIL} is already saved for this client.`);
   await refused(handlers.addClientContact({ profile: USER }, { project_id: DANA.id }), 400, "Choose email or phone.");
 });
 
@@ -425,8 +425,8 @@ test("both handlers ask who is calling and for the card before anything else", a
   const handlers = contactHandlers(kit);
   await refused(handlers.addClientContact({ profile: null }, { project_id: DANA.id, kind: "email", value: DANA_EMAIL }), 401, "Please sign in again.");
   await refused(handlers.removeClientContact({ profile: null }, { project_id: DANA.id, contact_id: randomUUID() }), 401, "Please sign in again.");
-  await refused(handlers.addClientContact({ profile: USER }, { project_id: randomUUID(), kind: "email", value: DANA_EMAIL }), 404, "Project not found.");
-  await refused(handlers.removeClientContact({ profile: USER }, { project_id: randomUUID(), contact_id: "nonsense" }), 404, "Project not found.");
+  await refused(handlers.addClientContact({ profile: USER }, { project_id: randomUUID(), kind: "email", value: DANA_EMAIL }), 404, "Client not found.");
+  await refused(handlers.removeClientContact({ profile: USER }, { project_id: randomUUID(), contact_id: "nonsense" }), 404, "Client not found.");
   assert.equal(requests.length, 0);
 });
 

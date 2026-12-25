@@ -214,9 +214,9 @@ async function assertAgentAccess(p: Profile, agentId: string): Promise<void> {
 }
 
 async function loadProject(p: Profile, projectId: unknown): Promise<Project> {
-  const id = uid(projectId, "Project");
+  const id = uid(projectId, "Client");
   const row = q(await db().from("projects").select("*").eq("id", id).maybeSingle()) as Project | null;
-  if (!row) throw new RpcError("Project not found.", 404);
+  if (!row) throw new RpcError("Client not found.", 404);
   await assertAgentAccess(p, row.agent_id);
   return row;
 }
@@ -2139,7 +2139,7 @@ export const handlers: Record<string, Handler> = {
             logDetail("role change", owned.error);
             throw new RpcError("The role was not changed. Try again.", 500);
           }
-          if ((owned.count ?? 0) > 0) throw new RpcError("This User has projects. Create a separate VA account instead.");
+          if ((owned.count ?? 0) > 0) throw new RpcError("This User has clients. Create a separate VA account instead.");
         }
         // Old assignments no longer make sense under the new role.
         await db().from("assignments").delete().or(`va_id.eq.${id},agent_id.eq.${id}`);
@@ -2572,7 +2572,7 @@ export const handlers: Record<string, Handler> = {
       ...e,
       ...verifyDay(e, today),
       review_ms: Number(e.review_ms),
-      project_name: projects.find((pr) => pr.id === e.project_id)?.client_name ?? "Archived project",
+      project_name: projects.find((pr) => pr.id === e.project_id)?.client_name ?? "Archived client",
       fact_count: facts.filter((f) => f.event_id === e.id).length,
       resolved_count: facts.filter((f) => f.event_id === e.id && f.verdict !== "pending").length,
       line_count: lineCounts[e.id] ?? 0,

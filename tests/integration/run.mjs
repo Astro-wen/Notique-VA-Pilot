@@ -266,7 +266,7 @@ async function main() {
       check("a kind that does not exist", () => assert.equal(refusal(badKind), "400 Choose email or phone."));
       const twice = await rpc(va, "addClientContact", { project_id, kind: "phone", value: "+1 310 555 0123" });
       // The spec wrote this sentence with the stored form (+13105550123). Every screen shows 310 555 0123, so the sentence does too.
-      check("a phone added twice, written the way the screens write it", () => assert.equal(refusal(twice), "400 310 555 0123 is already on this project."));
+      check("a phone added twice, written the way the screens write it", () => assert.equal(refusal(twice), "400 310 555 0123 is already saved for this client."));
       const ownAsUser = await rpc(user, "addClientContact", { project_id, kind: "email", value: user.email.toUpperCase() });
       check("the user's own address, said to the user", () => assert.equal(refusal(ownAsUser), "400 That is your own address. Add the client's address."));
       const ownAsVa = await rpc(va, "addClientContact", { project_id, kind: "email", value: `Jarvis Cole <${user.email}>` });
@@ -280,7 +280,7 @@ async function main() {
         assert.deepEqual(withEmail.data.map((c) => [c.kind, c.value, c.person]), [["email", sister, "Renee Whitfield"], ["phone", "+13105550123", null]]);
       });
       const emailTwice = await rpc(user, "addClientContact", { project_id, kind: "email", value: sister });
-      check("an address added twice", () => assert.equal(refusal(emailTwice), `400 ${sister} is already on this project.`));
+      check("an address added twice", () => assert.equal(refusal(emailTwice), `400 ${sister} is already saved for this client.`));
       const contactId = withEmail.data?.find((c) => c.kind === "email")?.id;
       const removed = await rpc(user, "removeClientContact", { project_id, contact_id: contactId });
       check("removing it gives the list without it", () => {
