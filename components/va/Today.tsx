@@ -235,7 +235,7 @@ export function Today({ viewerId, users, onOpen, onList }: { viewerId: string; u
         })}
         <Fold open={allDone} enter={leaving}>
           <div className="pt-4">
-            <Card data-tour="today-clear">
+            <Card>
               <Empty icon={<Check className="h-5 w-5" />} title="Nothing needs you right now" />
             </Card>
           </div>

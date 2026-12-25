@@ -637,7 +637,6 @@ function AdminPage() {
         <Link href="/va" aria-label="VA Console">
           <Logo />
         </Link>
-        <span className="hidden rounded-md bg-page px-2 py-0.5 text-xs font-medium text-ink-2 sm:inline">Admin</span>
         <Link href="/va" className="ml-auto whitespace-nowrap text-[13px] font-medium text-accent hover:underline">
           Open VA Console
         </Link>

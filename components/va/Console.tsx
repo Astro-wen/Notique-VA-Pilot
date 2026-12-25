@@ -205,21 +205,26 @@ export function Console() {
         <Link href="/va" aria-label="Today" onClick={(e) => mustStay() && e.preventDefault()}>
           <Logo />
         </Link>
-        <span className="hidden rounded-md bg-page px-2 py-0.5 text-xs font-medium text-ink-2 sm:inline">VA Console</span>
         <div className="ml-auto flex items-center gap-3">
           {agents.length > 0 && agent && view !== "today" ? (
-            <label data-tour="agent-select" className="flex items-center gap-2 text-[13px] text-ink-3">
-              <span className="hidden sm:inline">User</span>
-              <Select aria-label="User" className="!h-8 !w-auto max-w-56 font-medium text-ink sm:max-w-72" value={agent.id} onChange={(e) => chooseAgent(e.target.value)}>
-                {agents.map((a) => (
-                  <option key={a.id} value={a.id}>
-                    {a.name}
-                    {(a.id === agent.id && counts ? counts.queue : a.pending_events) ? ` (${a.id === agent.id && counts ? counts.queue : a.pending_events} to verify)` : ""}
-                  </option>
-                ))}
-              </Select>
+            <div data-tour="agent-select" className="flex items-center gap-2 text-[13px] text-ink-3">
+              {agents.length === 1 ? (
+                <span className="text-sm font-medium text-ink">
+                  <span className="sr-only">User </span>
+                  {agent.name}
+                </span>
+              ) : (
+                <Select aria-label="User" className="!h-8 !w-auto max-w-56 font-medium text-ink sm:max-w-72" value={agent.id} onChange={(e) => chooseAgent(e.target.value)}>
+                  {agents.map((a) => (
+                    <option key={a.id} value={a.id}>
+                      {a.name}
+                      {a.id !== agent.id && a.pending_events ? ` (${a.pending_events} to verify)` : ""}
+                    </option>
+                  ))}
+                </Select>
+              )}
               <span className="hidden text-xs md:inline">{tzAbbr(agent.timezone)}</span>
-            </label>
+            </div>
           ) : null}
           <UserMenu />
         </div>

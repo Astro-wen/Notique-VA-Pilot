@@ -14,6 +14,8 @@ export interface CoachStep {
   on: string;
   title: string;
   body: string;
+  /** The side to stand on when it has room, where a button lies under the usual one. */
+  side?: Side;
   /** Introduces a person, by their full name. The page dims, so only they and the control are left. */
   person?: string;
   /** What that person does next, and by when. */
@@ -86,7 +88,7 @@ function inSight(el: HTMLElement): boolean {
 }
 
 /** Beside the control, never over it: the first side with room for the whole card, or none. */
-function place(el: HTMLElement, card: HTMLElement, keep: Side | null): Place | null {
+function place(el: HTMLElement, card: HTMLElement, keep: Side | null, wish?: Side): Place | null {
   const r = el.getBoundingClientRect();
   const w = card.offsetWidth;
   const h = card.offsetHeight;
@@ -102,7 +104,7 @@ function place(el: HTMLElement, card: HTMLElement, keep: Side | null): Place | n
     right: r.right + off + w + EDGE <= vw,
     left: r.left - off - w - EDGE >= 0,
   };
-  const side = keep ?? (["bottom", "top", "right", "left"] as const).find((s) => room[s]);
+  const side = keep ?? (wish && room[wish] ? wish : (["bottom", "top", "right", "left"] as const).find((s) => room[s]));
   if (!side) return null;
   const flat = side === "bottom" || side === "top";
   const midX = r.left + Math.min(r.width / 2, 160);
@@ -188,7 +190,7 @@ export function Coach({ name, steps, about, ready = true, primary }: { name: str
     const el = control.current;
     if (!el || !card.current) return;
     setAt((before) => {
-      const next = place(el, card.current!, fresh ? null : (before?.side ?? null));
+      const next = place(el, card.current!, fresh ? null : (before?.side ?? null), now.current.step?.side);
       return JSON.stringify(next) === JSON.stringify(before) ? before : next;
     });
   }, []);
@@ -370,14 +372,12 @@ export function vaHelp(me: MeResult | null, user: string | null, view: string): 
   const one = users.length === 1;
   const admin = me?.profile.role === "admin";
   return [
-    ...(admin ? [{ id: "today", on: '[data-tour="today"] button, [data-tour="today-clear"]', title: "Everyone's work for today", body: "A VA sees only the Users they assist." }] : []),
-    { id: "today", on: '[data-tour="today"] button', title: `You assist ${all}`, body: one ? "This is your work for today. Start at the top." : "This is your work for all of them today. Start at the top." },
-    { id: "today", on: '[data-tour="today-clear"]', title: `You assist ${all}`, body: "Your work for the day shows up here." },
+    ...(admin ? [] : [{ id: "today", on: '[data-tour="today"] button', title: `You assist ${all}`, body: one ? "This is your work for today. Start at the top." : "This is your work for all of them today. Start at the top." }]),
     { id: "note", on: '[data-tour="fact"][data-pending-fact]', title: "Is this what was said?", body: `Check each note against the conversation. If you cannot tell, ask ${who}.` },
     // It opens upward, over what the User wrote, so it waits until that is answered.
     { id: "eta", on: 'main:not(:has([data-tour="ticket-message"])) [data-tour="ticket-eta"]', title: "Set an ETA", body: "Then finish the draft below and deliver it." },
     { id: "deliver", on: '[data-tour="ticket-deliver"]', title: `This goes to ${who}`, body: `${who} reads it and sends it to the client. You never contact the client yourself.` },
-    { id: "checkin", on: '[data-tour="checkin"]', title: `Check in with ${who} once a day`, body: "Ask about up to three things that are waiting. The message is written for you, and you can change it." },
-    ...(one || !["queue", "tasks", "checkin"].includes(view) ? [] : [{ id: "switch", on: '[data-tour="agent-select"]', title: `This is ${who}'s work`, body: "Conversations, Tickets and Check-in show one person at a time. Switch here." }]),
+    { id: "checkin", on: '[data-tour="checkin"]', title: `Check in with ${who} once a day`, body: "Ask about up to three things that are waiting." },
+    ...(one || !["queue", "checkin"].includes(view) ? [] : [{ id: "switch", on: '[data-tour="agent-select"]', title: `This is ${who}'s work`, body: "Switch to another User here.", side: "left" as const }]),
   ];
 }
