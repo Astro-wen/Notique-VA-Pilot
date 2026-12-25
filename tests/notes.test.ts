@@ -959,6 +959,7 @@ test("a price she answered a question on stays on her page with her words, also 
   assert.deepEqual(await mine(), kept);
   // Once the VA has settled the note it stands as a note again, and only once.
   await va("setVerdict", { fact_id: NOTE, verdict: "edited", statement: "The house is asking $785,000." });
+  assert.equal((await user("getProject", { project_id: PROJECT, as_agent: true })).facts[0].answer.text, "Use 785.");
   await va("submitEvent", { event_id: EVENT, checks: CHECKED });
   const after = await user("getProject", { project_id: PROJECT, as_agent: true });
   assert.deepEqual([after.facts.map((f: Row) => [f.statement, f.answer.text]), after.userAnswered], [[["The house is asking $785,000.", "Use 785."]], []]);
