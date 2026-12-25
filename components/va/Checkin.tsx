@@ -16,6 +16,8 @@ import { toDo } from "./words";
 const GROUPS: CheckinItem["kind"][][] = [["waiting", "confirm"], ["suggested"], ["unreviewed"], ["question"]];
 /** How many rows of a group show before the rest is asked for. */
 const FIRST = 5;
+/** The same for what came back. It stands on top, so it stays short. */
+const NEWS = 3;
 const keyOf = (item: CheckinItem) => `${item.kind}-${item.id}`;
 const ended = (text: string) => (/[.?!]$/.test(text.trim()) ? text.trim() : `${text.trim()}.`);
 
@@ -243,12 +245,12 @@ export function Checkin({ nav }: { nav: VaNav }) {
         {first} answered
       </SectionTitle>
       <Card className="divide-y divide-line overflow-hidden">
-        {(whole.includes("answers") ? data.answers : data.answers.slice(0, FIRST)).map((a) => (
-          <AnsweredNote key={a.id} className="px-4 py-3" note={a.title} answer={a.answer} first={first} tz={tz} client={a.project_name} onClient={() => nav.go("project", { id: a.project_id, tab: "profile", from: "checkin" })} />
+        {(whole.includes("answers") ? data.answers : data.answers.slice(0, NEWS)).map((a) => (
+          <AnsweredNote key={a.id} className="px-4 py-3" note={a.title} answer={a.answer} tz={tz} client={a.project_name} onClient={() => nav.go("project", { id: a.project_id, tab: "profile", from: "checkin" })} />
         ))}
-        {data.answers.length > FIRST && !whole.includes("answers") ? (
+        {data.answers.length > NEWS && !whole.includes("answers") ? (
           <button className="btn w-full px-4 py-2.5 text-left text-[13px] font-medium text-ink-2 hover:bg-[#fafafa] pointer-coarse:min-h-11" onClick={() => setWhole((ids) => [...ids, "answers"])}>
-            Show {data.answers.length - FIRST} more
+            Show {data.answers.length - NEWS} more
           </button>
         ) : null}
       </Card>
@@ -300,6 +302,7 @@ export function Checkin({ nav }: { nav: VaNav }) {
       ) : (
         <div className="mt-4 grid grid-cols-1 items-start gap-4 lg:grid-cols-[minmax(0,1fr)_380px]">
           <div className="space-y-5">
+            {answers}
             {GROUPS.map((kinds, at) => {
               const rows = answered.list.filter((it) => kinds.includes(it.kind));
               if (rows.length === 0) return null;
@@ -378,7 +381,6 @@ export function Checkin({ nav }: { nav: VaNav }) {
                 </section>
               );
             })}
-            {answers}
           </div>
 
           <Card data-tour="checkin" className="space-y-4 p-4 lg:sticky lg:top-[4.5rem]">

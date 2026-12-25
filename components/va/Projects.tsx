@@ -497,7 +497,7 @@ export function ProjectView({ nav, projectId, tab, taskId }: { nav: VaNav; proje
                 <SectionTitle count={data.userAnswered.length}>{first} answered</SectionTitle>
                 <div className="divide-y divide-line">
                   {(shown.answers ? data.userAnswered : data.userAnswered.slice(0, 5)).map((f) => (
-                    <AnsweredNote key={f.id} note={f.statement} answer={f.answer} first={first} tz={tz} />
+                    <AnsweredNote key={f.id} note={f.statement} answer={f.answer} tz={tz} />
                   ))}
                 </div>
                 {data.userAnswered.length > 5 && !shown.answers ? (

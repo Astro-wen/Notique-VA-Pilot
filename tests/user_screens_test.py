@@ -53,7 +53,8 @@ def fresh_state():
             fact(6, "properties", "Ruled out", "55 Alder Court", "Dana ruled out 55 Alder Court because of the steps."),
             fact(7, "people", "Influences", "Dana's mother", "Dana's mother: moving in with Dana's sister in February."),
         ],
-        "confirm": [dict(fact(8, "questions", None, None, "Would Dana consider a condo instead of a single-family home?"), verdict="insufficient")],
+        "confirm": [dict(fact(8, "questions", None, None, "Would Dana consider a condo instead of a single-family home?"), verdict="insufficient"),
+                    dict(fact(9, "budget", "Budget", None, "Dana can go up to $900,000."), verdict="insufficient")],
         "tasks": [
             task(1, "received", "auto", "Look up property tax rates for each shortlisted home"),
             dict(task(2, "received", "auto", "Build the Tustin and Irvine shortlist for Thursday"), origin_fact_id="f0000001-0000-4000-8000-000000000001"),
@@ -116,6 +117,8 @@ def handle(fn, a):
         f = by(S["confirm"], "fact_id")
         S["confirm"].remove(f)
         S["answered"] = copy.deepcopy(f)
+        if a["answer"] == "answer":
+            return {"ok": True}
         if a["answer"] != "no":
             S["facts"].append(dict(f, verdict="approved", statement=a.get("statement") or f["statement"], confirmed_by_user=True, verified_by_name="Jarvis Lin"))
         return {"ok": True, "verdict": "declined" if a["answer"] == "no" else "approved", "suggested_tasks": 0}
@@ -219,7 +222,7 @@ def main():
         if page.locator("button:has-text('Skip tour')").count():
             page.click("button:has-text('Skip tour')")
         t = text()
-        check("Home lists what waits on the user: 1 note to confirm and 1 suggestion", "1 note to confirm" in t and "1 suggested follow-up" in t, t[:300])
+        check("Home lists what waits on the user: 2 notes to confirm and 1 suggestion", "2 notes to confirm" in t and "1 suggested follow-up" in t, t[:300])
         check("The heading is followed by what waits, and the button stands above it", page.locator("[data-tour='add-conversation']").bounding_box()["y"] < page.locator("h1").bounding_box()["y"] < page.locator("[data-tour='home-waiting']").bounding_box()["y"])
         check("Home shows the requests already with the assistant", "Build the Tustin and Irvine shortlist" in t)
         first = page.locator("[data-tour='home-with'] li").first.inner_text()
@@ -296,6 +299,28 @@ def main():
         done_buttons = page.locator("button:has-text('Mark done')").count()
         check("Mark done is offered on verified promises only (2 of 3)", done_buttons == 2, f"{done_buttons} buttons")
 
+        # 3. A question gets an answer in the user's own words
+        row = page.locator("#to-confirm .divide-y > div").filter(has_text="Would Dana consider a condo")
+        check("A question offers a box and no Yes, Fix or Not true", row.locator("textarea").count() == 1 and row.locator("button:has-text('Send answer')").count() == 1 and row.locator("button:has-text('Yes, correct'), button:has-text('Fix'), button:has-text('Not true')").count() == 0)
+        row.locator("button:has-text('Send answer')").click()
+        page.wait_for_selector("text=Write your answer first.")
+        check("An empty answer is not sent", last_call("answerFact") is None)
+        box = page.locator("textarea[aria-label^='Your answer: Would Dana']")
+        box.fill("Only in Irvine.")
+        box.dispatch_event("keydown", {"key": "Enter", "keyCode": 229, "isComposing": True, "bubbles": True})
+        page.wait_for_timeout(300)
+        check("Enter does not send while a Chinese input method is composing", last_call("answerFact") is None)
+        box.press("Enter")
+        receipt("Sent to VA1.").wait_for()
+        c = last_call("answerFact") or {}
+        check("Enter sends the answer in the user's own words", c.get("answer") == "answer" and c.get("words") == "Only in Irvine." and c.get("asked") is None, str(c))
+        undo("Sent to VA1.")
+        box.wait_for()
+        check("Undo brings the question back with the words in the box", (last_call("answerFact") or {}).get("answer") == "undo" and box.input_value() == "Only in Irvine.")
+        row.locator("button:has-text('Send answer')").click()
+        receipt("Sent to VA1.").wait_for()
+        receipt("Sent to VA1.").wait_for(state="detached", timeout=15000)
+
         # 3. Can you confirm?
         page.click("button:has-text('Yes, correct')")
         receipt("Added.").wait_for()
@@ -307,19 +332,19 @@ def main():
         check("Undo brings the item back", (last_call("answerFact") or {}).get("answer") == "undo")
         page.click("#to-confirm button:has-text('Fix')")
         page.wait_for_selector("textarea")
-        page.fill("textarea", "Dana would consider a condo only in Irvine.")
+        page.fill("textarea", "Dana can go up to $950,000.")
         page.click("button:has-text('Save')")
         receipt("Added.").wait_for()
         c = last_call("answerFact") or {}
-        check("Fix sends the corrected wording", c.get("answer") == "fix" and c.get("statement") == "Dana would consider a condo only in Irvine.")
+        check("Fix sends the corrected wording", c.get("answer") == "fix" and c.get("statement") == "Dana can go up to $950,000.")
         open_groups()
-        check("The corrected wording shows in the profile", "Dana would consider a condo only in Irvine." in text())
+        check("The corrected wording shows in the profile", "Dana can go up to $950,000." in text())
         undo("Added.")
         page.wait_for_selector("#to-confirm")
         page.click("button:has-text('Not true')")
         receipt("Removed.").wait_for()
-        page.locator("#to-confirm, p", has_text="Would Dana consider a condo").last.wait_for(state="detached")
-        check("Not true removes the item and says so", (last_call("answerFact") or {}).get("answer") == "no" and "Would Dana consider a condo" not in text())
+        page.locator("#to-confirm, p", has_text="Dana can go up to $900,000").last.wait_for(state="detached")
+        check("Not true removes the item and says so", (last_call("answerFact") or {}).get("answer") == "no" and "Dana can go up to $900,000" not in text())
 
         # A date put right in the newest conversation
         before = SUMMARY in text()

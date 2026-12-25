@@ -7,7 +7,6 @@ import { SOURCE_LABEL, clock, dateTime, dayName, followUpText, inSentence, noteD
 import { SECTIONS, SECTION_TAGS, TASK_SECTIONS, TASK_CATEGORIES, type CheckKey, type EventChecks, type EventDetail, type EventSource, type Evidence, type Fact, type Section, type SuggestedTask, type Verdict } from "@/lib/types";
 import { Badge, Button, ErrorNote, Field, IconButton, Input, Kbd, Modal, Select, Spinner, Textarea, composing, cx, isTyping, useBackGuard, useToast } from "../ui";
 import { useSession } from "../Session";
-import { AnswerWords } from "./AnsweredNote";
 import type { VaNav } from "./Console";
 import { commitHeld, guardLeaving, useHeld } from "./live";
 import { conversationHandled } from "./Queue";
@@ -1676,7 +1675,18 @@ export function Verify({ nav, eventId }: { nav: VaNav; eventId: string }) {
                                 )
                               ) : null}
                               {quotes ? <div className="mt-2.5">{quotes}</div> : null}
-                              <AnswerWords answer={f.answer} first={first} />
+                              {f.answer ? (
+                                <div className="mt-2.5 space-y-1 text-sm [overflow-wrap:anywhere]">
+                                  {f.answer.question ? (
+                                    <p className="text-ink-2">
+                                      <span className="font-medium text-ink">Question:</span> {f.answer.question}
+                                    </p>
+                                  ) : null}
+                                  <p>
+                                    <span className="font-medium">{first}&apos;s answer:</span> {f.answer.text}
+                                  </p>
+                                </div>
+                              ) : null}
                               {f.verdict === "insufficient" && !f.resolved_at && (!readOnly || event.status === "submitted") ? (
                                 asking?.id === f.id ? (
                                   <div data-asking={f.id} className="mt-2.5 flex flex-wrap items-center gap-2">
@@ -1752,14 +1762,14 @@ export function Verify({ nav, eventId }: { nav: VaNav; eventId: string }) {
                               {readOnly ? (
                                 done ? (
                                   <div className="mt-2">
-                                    <Decided verdict={f.verdict}>{outcome(f)}</Decided>
+                                    <Decided verdict={f.verdict === "insufficient" && f.resolved_at ? "approved" : f.verdict}>{outcome(f)}</Decided>
                                   </div>
                                 ) : null
                               ) : (
                                 done ? (
                                   <div className="mt-3 flex flex-wrap items-center gap-x-2 gap-y-1">
                                     {/* The answer stands where the button was. A second click by mistake lands on words, not on Undo. */}
-                                    <Decided verdict={f.verdict}>{outcome(f)}</Decided>
+                                    <Decided verdict={f.verdict === "insufficient" && f.resolved_at ? "approved" : f.verdict}>{outcome(f)}</Decided>
                                     {byUser(f) ? (
                                       // The User's correction counts as it is. The VA can still answer it like any other note.
                                       <Button size="sm" variant="ghost" icon={<Check className="h-3.5 w-3.5" />} onClick={() => approve(f)}>

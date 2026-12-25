@@ -1,11 +1,12 @@
 "use client";
-import { useRef, useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import { ApiError, rpc } from "@/lib/client/api";
 import { dayName } from "@/lib/client/format";
 import type { Fact } from "@/lib/types";
 import { FactRow } from "../DealFacts";
 import { AnswerRow, useAnswered } from "../InPlace";
-import { Button, Fold, Input, composing } from "../ui";
+import { useGrow } from "../TaskThread";
+import { Button, Fold, Textarea, composing } from "../ui";
 import { FixNote, type Correction, type Fixes } from "./FixNote";
 
 /** A question gets her own words. Yes would answer nothing. */
@@ -31,6 +32,37 @@ function keep(id: string, text: string) {
   }
 }
 
+/** One line for a short answer. It grows with a longer one, so she can read all of it before it goes. */
+function AnswerBox({ label, value, invalid, onChange, onSend }: { label: string; value: string; invalid: boolean; onChange: (text: string) => void; onSend: () => void }) {
+  const box = useRef<HTMLDivElement>(null);
+  useGrow(box, value, 240);
+  // Sent with nothing in it: the hand goes to the field.
+  useEffect(() => {
+    if (invalid && !box.current?.querySelector("textarea")?.value.trim()) box.current?.querySelector("textarea")?.focus();
+  }, [invalid]);
+  return (
+    <div ref={box} className="mb-2">
+      <Textarea
+        data-kept
+        rows={1}
+        aria-label={label}
+        placeholder="Your answer"
+        enterKeyHint="send"
+        maxLength={400}
+        className="block min-h-9 resize-none !py-1.5 pointer-coarse:min-h-11 pointer-coarse:!py-2"
+        value={value}
+        aria-invalid={invalid || undefined}
+        onChange={(e) => onChange(e.target.value)}
+        onKeyDown={(e) => {
+          if (e.key !== "Enter" || e.shiftKey || composing(e)) return;
+          e.preventDefault();
+          onSend();
+        }}
+      />
+    </div>
+  );
+}
+
 /**
  * Notes the assistant could not settle from the conversation. The user confirms, fixes or rejects each one, where it stands.
  * One that is a question is answered in her own words.
@@ -42,7 +74,6 @@ export function ConfirmItems({ items, who, tz, fixes, lead, preview, onChanged }
   const [errors, setErrors] = useState<Record<string, string>>({});
   const waiting = answered.open.length;
   const [words, setWords] = useState(readKept);
-  const boxes = useRef<Record<string, HTMLInputElement | null>>({});
   // While the card folds away its heading keeps the words it had.
   const onlyQuestions = (waiting ? answered.open : answered.list).every(isQuestion);
 
@@ -90,10 +121,7 @@ export function ConfirmItems({ items, who, tz, fixes, lead, preview, onChanged }
   async function reply(fact: Fact) {
     if (busy) return;
     const text = (words[fact.id] ?? "").trim();
-    if (!text) {
-      fail(fact.id, "Write your answer first.");
-      return boxes.current[fact.id]?.focus();
-    }
+    if (!text) return fail(fact.id, "Write your answer first.");
     setBusy(`${fact.id}:answer`);
     fail(fact.id, null);
     answered.hold(fact);
@@ -158,24 +186,7 @@ export function ConfirmItems({ items, who, tz, fixes, lead, preview, onChanged }
                         </p>
                       ) : null}
                       {isQuestion(f) && !preview ? (
-                        <Input
-                          ref={(el) => {
-                            boxes.current[f.id] = el;
-                          }}
-                          data-kept
-                          aria-label={`Your answer: ${f.question ?? f.statement}`}
-                          placeholder="Your answer"
-                          enterKeyHint="send"
-                          autoComplete="off"
-                          maxLength={400}
-                          className="mb-2"
-                          value={words[f.id] ?? ""}
-                          aria-invalid={errors[f.id] ? true : undefined}
-                          onChange={(e) => write(f, e.target.value)}
-                          onKeyDown={(e) => {
-                            if (e.key === "Enter" && !composing(e)) void reply(f);
-                          }}
-                        />
+                        <AnswerBox label={`Your answer: ${f.question ?? f.statement}`} value={words[f.id] ?? ""} invalid={!!errors[f.id]} onChange={(text) => write(f, text)} onSend={() => void reply(f)} />
                       ) : null}
                       {preview ? null : (
                         <div className="flex flex-wrap gap-2">
