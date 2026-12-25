@@ -128,8 +128,8 @@ export async function answersSince(userIds: string[], since: string, fail: Fail)
   const [notes, on] = await Promise.all([inParts<{ id: string; project_id: string; statement: string }>([...by.keys()], (part) => db().from("facts").select("id,project_id,statement").in("id", part).eq("verdict", "insufficient"), fail), readOnNotes([...by.keys()], fail)]);
   return notes
     .flatMap((n) => {
-      const answer = on.get(n.id)?.answer;
-      return answer && answer.at >= since ? [{ ...n, agent_id: by.get(n.id) as string, answer }] : [];
+      const { answer, settled } = on.get(n.id) ?? {};
+      return answer && !settled && answer.at >= since ? [{ ...n, agent_id: by.get(n.id) as string, answer }] : [];
     })
     .sort((a, b) => b.answer.at.localeCompare(a.answer.at));
 }

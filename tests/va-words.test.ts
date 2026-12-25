@@ -310,6 +310,8 @@ test("A7: the days a note names are offered when it has none", () => {
 
 test("A: the copied deal status says a day the way the client card does", () => {
   const note = (day_kind: "by" | "before" | "for", day: string, day_time: string | null = null) => ({ section: "next_steps", tag: "User", subject: "Morgan", statement: "Morgan will book the photographer.", follow_up_date: day, follow_up_condition: null, day_kind, day_time }) as Fact;
+  const told = { ...note("by", "2026-12-30"), section: "budget", tag: null, statement: "The house is asking $785,000.", follow_up_date: null, answer: { text: "Use 785.", question: "Do I use 785?", at: "2026-12-24T09:00:00Z" } } as Fact;
+  assert.match(profileNote("Greta Lind", [told], null, undefined, "Morgan"), /1\. The house is asking \$785,000\. Do I use 785\? Morgan answered: Use 785\.$/);
   const text = profileNote("Greta Lind", [note("for", "2027-01-07", "10 AM"), note("before", "2026-12-27"), note("by", "2026-12-30")], null);
   assert.deepEqual(text.match(/\(.*\)/g), ["(for Thu, Jan 7 at 10 AM)", "(due before Dec 27, 2026)", "(due Dec 30, 2026)"]);
 });

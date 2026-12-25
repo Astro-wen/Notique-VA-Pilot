@@ -40,7 +40,7 @@ export function tagLabel(fact: Fact, asUser?: boolean, user?: string | null): st
 /**
  * `sourced` is for a note under a heading that already names its conversation: only the quote is left to open.
  * The User reads "Unverified" on a note only with `mixed`, when others beside it are checked, and never "Verified".
- * The VA reads a mark only on a note that is not simply verified.
+ * The VA reads a mark only on a note that is not simply verified, and none on one the User said is not true.
  */
 export function FactRow({ fact, tz, action, asUser, userName, sourced, mixed = true, change, confirm }: { fact: Fact; tz?: string; action?: React.ReactNode; asUser?: boolean; userName?: string; sourced?: boolean; mixed?: boolean; /** The line of its request that says what changed, for the User. */ change?: string | null; /** The User is asked about this note: the question stands above it, and the ways to answer above its source. */ confirm?: { question?: React.ReactNode; field?: React.ReactNode; buttons?: React.ReactNode } }) {
   const [open, setOpen] = useState(false);
@@ -66,7 +66,7 @@ export function FactRow({ fact, tz, action, asUser, userName, sourced, mixed = t
         <CircleDashed className="h-3.5 w-3.5" />
         {fact.unsure ? "Unverified, less certain" : "Unverified"}
       </span>
-    ) : fact.verdict !== "insufficient" && fact.confirmed_by_user ? (
+    ) : ["approved", "edited"].includes(fact.verdict) && fact.confirmed_by_user ? (
       <span className="inline-flex items-center gap-1 text-xs text-ok pointer-coarse:text-[13px]">
         <BadgeCheck className="h-3.5 w-3.5" />
         {asUser ? "Confirmed by you" : `Confirmed by ${user}`}
@@ -90,6 +90,14 @@ export function FactRow({ fact, tz, action, asUser, userName, sourced, mixed = t
           )}
         </p>
         {fact.answer && asUser ? <p className="mt-1 text-[15px] leading-snug [overflow-wrap:anywhere]">You answered: {fact.answer.text}</p> : null}
+        {fact.answer && !asUser ? (
+          <div className="mt-1.5 text-sm [overflow-wrap:anywhere]">
+            {fact.answer.question ? <p className="text-ink-2">{fact.answer.question}</p> : null}
+            <p className="font-medium">
+              {userName ?? "User"} answered: {fact.answer.text}
+            </p>
+          </div>
+        ) : null}
         {label || changed ? (
           <div className="mt-1.5 flex flex-wrap gap-1.5">
             {label ? <Badge tone={TAG_TONE[fact.tag ?? ""] ?? (fact.section === "next_steps" && (fact.tag === "User" || fact.tag === "Request") ? "accent" : "neutral")}>{label}</Badge> : null}
@@ -121,11 +129,11 @@ export function FactRow({ fact, tz, action, asUser, userName, sourced, mixed = t
               // One line, however long the conversation's name is. The name gives way, the date stays.
               <button onClick={() => setOpen((v) => !v)} aria-expanded={open} className="btn inline-flex h-7 min-w-0 max-w-full items-center gap-1.5 rounded-full border border-line px-2.5 text-xs text-accent hover:bg-accent-soft">
                 <Quote className="h-3 w-3 shrink-0" />
-                <span className="truncate">{fact.event_title ?? "Source"}</span>
-                {when ? <span className="shrink-0 tabular-nums text-ink-3">{when}</span> : null}
+                <span className="truncate">{sourced ? "Quote" : (fact.event_title ?? "Source")}</span>
+                {when && !sourced ? <span className="shrink-0 tabular-nums text-ink-3">{when}</span> : null}
                 {chevron}
               </button>
-            ) : fact.event_title ? (
+            ) : fact.event_title && !sourced ? (
               <span className="inline-flex h-7 min-w-0 max-w-full items-center gap-1.5 rounded-full border border-line px-2.5 text-xs text-ink-2">
                 <span className="truncate">{fact.event_title}</span>
                 {when ? <span className="shrink-0 tabular-nums text-ink-3">{when}</span> : null}
@@ -172,6 +180,7 @@ export function DealFacts({
   mixed,
   changes,
   replies = [],
+  settle,
 }: {
   facts: Fact[];
   tz?: string;
@@ -184,11 +193,13 @@ export function DealFacts({
   mixed?: boolean;
   /** For the User: the line of the request of a promise that says what changed, by note. */
   changes?: Map<string, string | null>;
-  /** For the User: the notes she answered in her own words. An open question goes to the end, any other note stays in its section. */
+  /** The notes the User answered in her own words. They stay in their section. On her own page an open question goes to the end. */
   replies?: Fact[];
+  /** For the VA: what stands under such a note to settle it. `close` marks it resolved. */
+  settle?: (fact: Fact, how: { busy: boolean; close: () => void }) => React.ReactNode;
 }) {
-  const answered = useAnswered([...facts, ...replies.filter((f) => f.section !== "questions")]);
-  const questions = replies.filter((f) => f.section === "questions");
+  const answered = useAnswered([...facts, ...replies.filter((f) => !asUser || f.section !== "questions")]);
+  const questions = asUser ? replies.filter((f) => f.section === "questions") : [];
   const [busy, setBusy] = useState<string | null>(null);
   const [failed, setFailed] = useState<{ id: string; message: string } | null>(null);
   const [chosen, setChosen] = useState<Record<string, boolean>>({});
@@ -230,6 +241,8 @@ export function DealFacts({
         } else blocks.push({ title: null, rows });
         // The user reads it once, on the note itself.
         const mark = unchecked && !asUser ? <span className="text-xs text-warn">{unchecked === rows.length ? "Unverified" : `${unchecked} unverified`}</span> : null;
+        // The VA reads the name of the conversation once when every note here comes from the same one.
+        const one = !asUser && rows.length > 1 && rows.every((f) => f.event_id === rows[0].event_id) ? rows[0] : null;
         const notes = blocks.map((b, i) => (
           <div key={b.title ?? i} className={cx(b.title && "pt-3")}>
             {b.title ? <div className="text-[13px] font-semibold text-ink">{b.title}</div> : null}
@@ -247,6 +260,7 @@ export function DealFacts({
                           tz={tz}
                           asUser={asUser}
                           userName={userName}
+                          sourced={!!one}
                           mixed={mixed}
                           change={changes?.get(f.id)}
                           action={
@@ -262,6 +276,7 @@ export function DealFacts({
                             ) : null
                           }
                         />
+                        {f.answer && settle ? settle(f, { busy: held || busy === f.id, close: () => void close(f) }) : null}
                         {failed?.id === f.id ? (
                           <p role="alert" className="-mt-1 pb-3 text-[13px] text-bad">
                             {failed.message}
@@ -290,6 +305,12 @@ export function DealFacts({
                   <h3 className="text-sm font-semibold">{g.label}</h3>
                   {mark}
                 </div>
+                {one?.event_title ? (
+                  <p className="mt-0.5 text-xs tabular-nums text-ink-3 [overflow-wrap:anywhere]">
+                    {one.event_title}
+                    {one.event_occurred_at ? `, ${dateOnly(one.event_occurred_at, tz)}` : ""}
+                  </p>
+                ) : null}
                 {notes}
               </div>
             )}

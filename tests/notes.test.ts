@@ -935,6 +935,59 @@ test("a price she answered a question on stays on her page with her words, also 
   assert.deepEqual([after.facts.map((f: Row) => f.statement), after.userAnswered], [["The house is asking $785,000."], []]);
 });
 
+/** The note as the User answered it, in a conversation the VA submitted long ago. */
+function answeredNote(over: Row) {
+  Object.assign(note(), { verdict: "insufficient", follow_up_date: null, suggested_task: null, tag: null, resolved_at: "2026-12-20T09:00:00Z", ...over });
+  Object.assign(tables.events[0], { status: "submitted", submitted_at: "2026-12-19T09:00:00Z" });
+  tables.tasks = [];
+  tables.audit_log.push({ actor_id: USER.id, action: "fact.answer", object_type: "fact", object_id: NOTE, detail: { answer: "answer", words: "Use 785.", question: null }, at: "2026-12-20T09:00:00Z" });
+}
+
+test("the VA settles a note she answered from Deal status, also after the 24 hours to reopen", async () => {
+  const PRICE = "The house is asking $785,000.";
+  answeredNote({ section: "decisions", statement: PRICE });
+  const page = async () => {
+    const p = await va("getProject", { project_id: PROJECT });
+    return [p.facts.map((f: Row) => [f.statement, f.verdict]), p.userAnswered.map((f: Row) => f.answer.text)];
+  };
+  assert.deepEqual(await page(), [[], ["Use 785."]]);
+  await assert.rejects(user("settleAnswer", { fact_id: NOTE, from_statement: PRICE }), { status: 403 });
+  await assert.rejects(va("settleAnswer", { fact_id: NOTE, from_statement: "Something older" }), { status: 409 });
+  await assert.rejects(va("settleAnswer", { fact_id: NOTE, from_statement: PRICE, statement: "  " }), /required/);
+  const WORDS = "The house is asking $785,000, says Jarvis.";
+  assert.deepEqual(await va("settleAnswer", { fact_id: NOTE, from_statement: PRICE, statement: WORDS }), { ok: true });
+  assert.deepEqual(await page(), [[[WORDS, "edited"]], []]);
+  assert.equal(note().verified_by, VA.id);
+  // Settled is settled, for a second VA and for her.
+  await assert.rejects(va("settleAnswer", { fact_id: NOTE, from_statement: WORDS }), { status: 409 });
+  await assert.rejects(user("answerFact", { fact_id: NOTE, answer: "undo" }), { status: 409 });
+});
+
+test("a promise she answered on gets its day and its one suggested ticket, and closes the promise it replaces", async () => {
+  const EARLIER = randomUUID();
+  const task = { title: "Send five homes", description: "", category: "Research", est_minutes: null };
+  answeredNote({ section: "next_steps", tag: "User", statement: "Jarvis will send five homes.", suggested_task: task, supersedes_id: EARLIER });
+  tables.facts.push({ ...note(), id: EARLIER, verdict: "approved", resolved_at: null, supersedes_id: null, suggested_task: null });
+  await va("settleAnswer", { fact_id: NOTE, from_statement: "Jarvis will send five homes.", follow_up_date: "2027-01-08" });
+  assert.deepEqual([note().verdict, note().follow_up_date, note().resolved_at], ["edited", "2027-01-08", null]);
+  assert.ok(tables.facts.find((f) => f.id === EARLIER)?.resolved_at);
+  assert.deepEqual(tables.tasks.map((t) => [t.title, t.status, t.origin_fact_id]), [["Send five homes", "suggested", NOTE]]);
+});
+
+test("a question she answered leaves the VA's lists once the VA is done with it, and stays on her page", async () => {
+  answeredNote({ section: "questions", statement: GARAGE });
+  const lists = async () => [(await va("getProject", { project_id: PROJECT })).userAnswered.length, (await va("vaCheckin", { agent_id: USER.id })).answers.length, (await user("getProject", { project_id: PROJECT })).userAnswered.length];
+  const before = await lists();
+  assert.deepEqual([before[0], before[2]], [1, 1]);
+  // A question is no statement that could be approved.
+  await assert.rejects(va("settleAnswer", { fact_id: NOTE, from_statement: GARAGE }), { status: 409 });
+  await va("resolveFact", { fact_id: NOTE });
+  assert.deepEqual(await lists(), [0, 0, 1]);
+  await va("resolveFact", { fact_id: NOTE, undo: true });
+  assert.deepEqual(await lists(), before);
+  assert.ok(note().resolved_at);
+});
+
 test("a price she answered on gives way to the newer note that replaces it, an answered question stays", async () => {
   const NEWER = randomUUID();
   Object.assign(note(), { section: "decisions", tag: null, statement: "The house is asking $785,000.", follow_up_date: null, suggested_task: null, verdict: "insufficient", resolved_at: "2026-12-24T09:00:00Z" });

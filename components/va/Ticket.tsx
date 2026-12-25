@@ -437,8 +437,22 @@ export function Ticket({ nav, taskId, onChanged }: { nav: VaNav; taskId: string;
   /** Says what happened. When no notice went out to the User, its words are there to be sent by hand. */
   function tell(message: string, answer: unknown) {
     const words = (answer as { pass_on?: string | null } | null)?.pass_on;
-    toast(message, words ? { action: { label: `Copy a text for ${first}`, run: () => void copyWords(words).then((ok) => toast(ok ? "Copied." : "Not copied.", ok ? undefined : { tone: "error" })) } } : undefined);
+    toast(message, words ? { action: { label: `Copy a text for ${first}`, run: () => copyText(words) } } : undefined);
   }
+
+  function copyText(words: string) {
+    void copyWords(words).then((ok) => toast(ok ? "Copied." : "Not copied.", ok ? undefined : { tone: "error" }));
+  }
+
+  /** Stands by what she was given until she has opened the request. The toast that said it is gone after a few seconds. */
+  const unnoticed = data.unnoticed ? (
+    <p className="flex flex-wrap items-center gap-x-3 text-[13px] text-ink-3">
+      {first} got no notice of this.
+      <button className="btn min-h-7 font-medium text-accent hover:underline pointer-coarse:min-h-11" onClick={() => copyText(data.unnoticed?.words ?? "")}>
+        Copy a text for {first}
+      </button>
+    </p>
+  ) : null;
 
   /** The question after a timer was left running. Earlier time counts too, so the answer is the whole of it. */
   const timeQuestion = loggedBefore ? "How long did you work in all?" : "How long did you work?";
@@ -529,9 +543,11 @@ export function Ticket({ nav, taskId, onChanged }: { nav: VaNav; taskId: string;
             </span>
           ) : null}
           {/* In a tab of its own, so what is being written here stays. */}
-          <a className="btn inline-flex min-h-7 items-center rounded-md px-1 text-[13px] text-accent hover:underline pointer-coarse:min-h-11" href={`/va?${new URLSearchParams({ view: "project", agent: nav.agent.id, id: task.project_id, tab: "profile" })}`} target="_blank" rel="noopener">
-            Notes about {client}
-          </a>
+          {!closed ? (
+            <a className="btn inline-flex min-h-7 items-center rounded-md px-1 text-[13px] text-accent hover:underline pointer-coarse:min-h-11" href={`/va?${new URLSearchParams({ view: "project", agent: nav.agent.id, id: task.project_id, tab: "profile" })}`} target="_blank" rel="noopener">
+              Notes about {client}
+            </a>
+          ) : null}
           {!closed && !attachments.length ? <AddFile projectId={task.project_id} taskId={task.id} kind="attachment" label={`Add a file from ${first}`} quiet onAdded={() => reload(true)} /> : null}
         </div>
         <Failed fail={fail} keys={["ticket", "cat"]} className="mt-2" />
@@ -697,6 +713,7 @@ export function Ticket({ nav, taskId, onChanged }: { nav: VaNav; taskId: string;
           ) : null}
           {task.status === "delivered" && askTime ? <div className="w-full">{timeForm}</div> : null}
           <Failed fail={fail} keys={["time"]} />
+          {data.unnoticed?.kind === "delivered" ? <div className="w-full">{unnoticed}</div> : null}
         </div>
       ) : null}
 
@@ -792,6 +809,7 @@ export function Ticket({ nav, taskId, onChanged }: { nav: VaNav; taskId: string;
                 if (answer?.pass_on) tell(`${first} got no notice of this.`, answer);
               }}
             />
+            {data.unnoticed && data.unnoticed.kind !== "delivered" ? <div className="mt-2">{unnoticed}</div> : null}
           </div>
         </div>
       ) : null}

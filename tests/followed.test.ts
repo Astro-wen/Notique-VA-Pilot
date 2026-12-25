@@ -2191,6 +2191,36 @@ test("a ticket nobody gave an ETA can be asked about and delivered, and no ETA i
   assert.deepEqual([comps.status, comps.eta], ["delivered", null]);
 });
 
+test("the ticket says that she got no notice until she has opened the request", async () => {
+  tables.notifications = [];
+  await add(user, "First meeting", "text_upload", [COMPS]);
+  const [comps] = tables.tasks;
+  const said = async () => (await va("getTask", { task_id: comps.id })).unnoticed;
+  assert.equal(await said(), null);
+  await va("sendTaskMessage", { task_id: comps.id, body: "I start today." });
+  assert.equal((await said()).kind, "message");
+  assert.match((await said()).words, / wrote to you about this: .+ Read it in Notique: http/);
+  assert.equal("unnoticed" in (await user("getTask", { task_id: comps.id })), false);
+  assert.equal(await said(), null);
+  await va("sendTaskMessage", { task_id: comps.id, body: "Which three?", ask: true });
+  assert.match((await said()).words, /needs your answer: /);
+  await user("sendTaskMessage", { task_id: comps.id, body: "Any three." });
+  assert.equal(await said(), null);
+  tables.files.push({ id: randomUUID(), task_id: comps.id, project_id: PROJECT, name: "Sales", kind: "deliverable", status: "draft", created_at: "2026-12-24T22:00:00.000Z" });
+  await va("deliverTask", { task_id: comps.id });
+  // The tables here run ahead of the clock the server reads.
+  comps.delivered_at = new Date((clock += 1000)).toISOString();
+  assert.equal((await said()).kind, "delivered");
+  assert.match((await said()).words, / is ready in Notique: /);
+  // A notice that did go out needs no text.
+  tables.notifications.push({ id: randomUUID(), agent_id: comps.agent_id, kind: "delivered", status: "sent", body: `Ready ?request=${comps.id}`, created_at: new Date(Date.parse(comps.delivered_at) + 1000).toISOString() });
+  assert.equal(await said(), null);
+  tables.notifications.pop();
+  assert.equal((await said()).kind, "delivered");
+  await user("getTask", { task_id: comps.id });
+  assert.equal(await said(), null);
+});
+
 test("after a change request only the new version is delivered", async () => {
   await add(user, "First meeting", "text_upload", [COMPS]);
   const [comps] = tables.tasks;

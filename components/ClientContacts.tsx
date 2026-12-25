@@ -19,10 +19,6 @@ type Draft = Record<ContactKind, { value: string; person: string }>;
 const EMPTY: Draft = { email: { value: "", person: "" }, phone: { value: "", person: "" } };
 const NO_ERROR: Record<ContactKind, string | null> = { email: null, phone: null };
 
-// Which field the dialog should open on, set by the link that was pressed. Every screen that shows the
-// line also shows the dialog, so the two agree without each screen passing it along.
-let wanted: ContactKind | null = null;
-
 /** The address as saved, the number the way people read it. */
 function shown(c: ClientContact): string {
   return c.kind === "phone" ? phoneText(c.value) : c.value;
@@ -52,37 +48,16 @@ function ContactText({ contact, client, dimPerson }: { contact: ClientContact; c
 }
 
 /** The email addresses and phone numbers of a client, on one line under the name. */
-export function ContactsLine({ contacts, client, canEdit, onEdit, user }: { contacts: ClientContact[] | null | undefined; client: string; canEdit: boolean; onEdit: () => void; /** On the User's own page a number calls, an address writes, and one link adds either. */ user?: boolean }) {
+export function ContactsLine({ contacts, client, canEdit, onEdit, user }: { contacts: ClientContact[] | null | undefined; client: string; canEdit: boolean; onEdit: () => void; /** On the User's own page a number calls and an address writes. */ user?: boolean }) {
   // Null before the contacts table exists, and missing in an older payload.
   if (!contacts) return null;
   const last = contacts.at(-1);
   if (!last && !canEdit) return null;
-  if (!last && user)
+  if (!last)
     return (
       <Button variant="link" size="sm" className="pointer-coarse:!h-11" onClick={onEdit}>
         Add email or phone
       </Button>
-    );
-  if (!last)
-    // One press picks the kind, so the dialog opens on the right field with the right keyboard.
-    return (
-      // On a phone the line is as tall as a finger needs, so no tap here lands on the line above.
-      <div className="mt-0.5 flex flex-wrap gap-x-4 text-[13px] pointer-coarse:mt-0 pointer-coarse:min-h-11">
-        {KINDS.map((k) => (
-          <Button
-            key={k.kind}
-            variant="link"
-            size="sm"
-            className="pointer-coarse:!h-11"
-            onClick={() => {
-              wanted = k.kind;
-              onEdit();
-            }}
-          >
-            Add {k.label.toLowerCase()}
-          </Button>
-        ))}
-      </div>
     );
   const item = "flex min-w-0 items-start gap-1 pointer-coarse:min-h-11 pointer-coarse:items-center";
   const content = (c: ClientContact) => (user ? <a href={href(c)} className="btn flex min-w-0 items-start gap-1 text-accent hover:underline pointer-coarse:min-h-11 pointer-coarse:items-center">{inside(c)}</a> : inside(c));
@@ -155,9 +130,6 @@ export function ContactsDialog({ open, onClose, projectId, client, contacts, onC
     // Opened again before the page behind has reloaded: what the last call returned is the newer list.
     setList(latest.current?.over === contacts ? latest.current.list : contacts);
     setProblem(NO_ERROR);
-    // The dialog itself puts the focus in its first field. The link that opened it may have asked for the other one.
-    if (wanted) valueInput[wanted].current?.focus();
-    wanted = null;
     // Not on every background refresh of the project, which would wipe what is being typed.
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [open, projectId]);

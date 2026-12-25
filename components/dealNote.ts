@@ -12,8 +12,11 @@ export function ordered(rows: Fact[], sections: Section[]): Fact[] {
   return [...rows].sort((a, b) => rank(a) - rank(b));
 }
 
+/** What the User was asked about a note and what she said, for a note she answered in her own words. */
+const answerText = (f: Fact, userFirst: string) => (f.answer ? `${/[.?!]$/.test(f.statement.trim()) ? "" : "."}${f.answer.question ? ` ${f.answer.question.trim()}` : ""} ${userFirst} answered: ${f.answer.text}` : "");
+
 /** It is pasted and read on another day, so it has the date and never "Today". */
-export function profileNote(clientName: string, facts: Fact[], verified: { at: string; by: string } | null, tz?: string): string {
+export function profileNote(clientName: string, facts: Fact[], verified: { at: string; by: string } | null, tz?: string, userFirst = "User"): string {
   const lines: string[] = [`${clientName}: deal status`];
   if (verified) lines.push(`Verified by ${verified.by}, ${dayName(toLocalInput(verified.at, tz).slice(0, 10))}`);
   for (const g of PROFILE_GROUPS) {
@@ -22,7 +25,7 @@ export function profileNote(clientName: string, facts: Fact[], verified: { at: s
     lines.push("", `${g.label}:`);
     rows.forEach((f, i) => {
       const follow = f.follow_up_date && f.section === "next_steps" && !f.follow_up_condition ? ` (${noteDay(f, false, plainDate(f.follow_up_date)).replace(/^[A-Z]/, (c) => c.toLowerCase())})` : f.follow_up_date ? ` (follow up ${plainDate(f.follow_up_date)})` : f.follow_up_condition ? ` (follow up when ${f.follow_up_condition})` : "";
-      lines.push(`${i + 1}. ${f.statement}${follow}${f.unverified ? " (unverified)" : ""}`);
+      lines.push(`${i + 1}. ${f.statement}${follow}${answerText(f, userFirst)}${f.unverified ? " (unverified)" : ""}`);
     });
   }
   return lines.join("\n");

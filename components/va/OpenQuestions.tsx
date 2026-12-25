@@ -26,15 +26,22 @@ export function OpenQuestions({ taskId, tz, userFirst, onOpen }: { taskId: strin
               {rows.map((q) => (
                 <li key={q.id} className="py-2.5">
                   <p className="text-sm text-ink [overflow-wrap:anywhere]">{q.statement}</p>
+                  {q.state === "answered" ? (
+                    <p className="mt-0.5 text-sm font-medium text-ink [overflow-wrap:anywhere]">
+                      {userFirst} answered: {q.answer}
+                    </p>
+                  ) : null}
                   <div className="mt-1 flex flex-wrap items-center gap-x-3 gap-y-1 text-[13px]">
                     <button className="min-w-0 max-w-full truncate text-accent hover:underline" onClick={() => onOpen(q.event_id)}>
                       {q.event_title}
                     </button>
                     {q.event_occurred_at ? <span className="tabular-nums text-ink-3">{dateOnly(q.event_occurred_at, tz)}</span> : null}
-                    <span className={cx("inline-flex items-center gap-1 text-xs", q.state === "verified" ? "text-ok" : "font-medium text-warn")}>
-                      {q.state === "verified" ? <BadgeCheck className="h-3.5 w-3.5" aria-hidden /> : q.state === "waiting" ? <Clock className="h-3.5 w-3.5" aria-hidden /> : <CircleDashed className="h-3.5 w-3.5" aria-hidden />}
-                      {q.state === "verified" ? "Verified" : q.state === "waiting" ? `Waiting for ${userFirst}` : "Unverified"}
-                    </span>
+                    {q.state === "answered" ? null : (
+                      <span className={cx("inline-flex items-center gap-1 text-xs", q.state === "verified" ? "text-ok" : "font-medium text-warn")}>
+                        {q.state === "verified" ? <BadgeCheck className="h-3.5 w-3.5" aria-hidden /> : q.state === "waiting" ? <Clock className="h-3.5 w-3.5" aria-hidden /> : <CircleDashed className="h-3.5 w-3.5" aria-hidden />}
+                        {q.state === "verified" ? "Verified" : q.state === "waiting" ? `Waiting for ${userFirst}` : "Unverified"}
+                      </span>
+                    )}
                   </div>
                 </li>
               ))}

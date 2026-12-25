@@ -674,11 +674,13 @@ export interface TaskDetail {
   contextEvents: { id: string; title: string; occurred_at: string }[];
   /** For staff: the later conversation that the first line of the ticket names. */
   after_event_id?: string;
+  /** For staff: what the User was last given here, while no notice of it went out and she has not opened the request. words: a text that says so. */
+  unnoticed?: { kind: "delivered" | "question" | "message"; words: string } | null;
 }
 
 /** The VA's ticket: what is still open about its client. */
 export interface ClientQuestions {
-  questions: { id: string; statement: string; event_id: string; event_title: string; event_occurred_at: string | null; /** unverified: its conversation is not submitted yet. waiting: the VA asked the User. */ state: "verified" | "unverified" | "waiting" }[];
+  questions: { id: string; statement: string; event_id: string; event_title: string; event_occurred_at: string | null; /** unverified: its conversation is not submitted yet. waiting: the VA asked the User. answered: she did, and the VA has not settled it. */ state: "verified" | "unverified" | "waiting" | "answered"; /** With "answered": her words. */ answer?: string }[];
 }
 
 export interface QcResult {

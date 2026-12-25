@@ -21,6 +21,12 @@ test("a question left for the User waits on them only once its conversation is s
   assert.deepEqual(openQuestions([left("asked"), left("later", { unverified: true })], "2026-12-15T10:00:00Z").map((q) => q.state), ["waiting", "unverified"]);
 });
 
+test("a question she answered stays, with her words, and without an answer a closed one does not", () => {
+  const closed = { verdict: "insufficient" as const, resolved_at: "2026-12-21T10:00:00Z" };
+  const [q, ...rest] = openQuestions([note("told", "2026-12-20T10:00:00Z", { ...closed, answer: { text: "Yes, two.", question: null, at: closed.resolved_at } }), note("done", "2026-12-20T10:00:00Z", closed)], "2026-12-15T10:00:00Z");
+  assert.deepEqual([q.id, q.state, q.answer, rest], ["told", "answered", "Yes, two.", []]);
+});
+
 test("only questions that are open are listed", () => {
   const list = openQuestions([note("risk", "2026-12-20T10:00:00Z", { section: "risks" }), note("done", "2026-12-20T10:00:00Z", { resolved_at: "2026-12-21T10:00:00Z" })], "2026-12-15T10:00:00Z");
   assert.deepEqual(list, []);

@@ -55,3 +55,30 @@ export async function unopenedOn(taskIds: string[], userId: string, fail: (error
   );
   return unopenedIn(read.flatMap((r) => r.said), read.flatMap((r) => r.acts), userId);
 }
+
+/* ---------- What she got no notice of ---------- */
+
+/** What the assistant last gave her on a request, while nothing she did there since shows that she knows. */
+export interface Given {
+  kind: "delivered" | "question" | "message";
+  at: string;
+  /** Who wrote it. Null for finished work. */
+  sender_id: string | null;
+}
+
+/** messages: the thread, oldest first. */
+export function lastGiven(task: { status: string; delivered_at: string | null; agent_feedback: string | null }, messages: Pick<Said, "sender_id" | "sender_role" | "created_at">[]): Given | null {
+  const last = messages.findLast((m) => m.sender_role !== "system");
+  const said = last?.sender_role === "va" ? last : null;
+  if (task.status === "delivered" && task.delivered_at && !(last && Date.parse(last.created_at) > Date.parse(task.delivered_at))) return task.agent_feedback ? null : { kind: "delivered", at: task.delivered_at, sender_id: null };
+  if (!said || !["received", "in_progress", "waiting", "delivered"].includes(task.status)) return null;
+  return { kind: task.status === "waiting" ? "question" : "message", at: said.created_at, sender_id: said.sender_id };
+}
+
+/** Whether she has opened the request since. What is from before openings were kept counts as opened, since nobody can say. */
+export async function openedSince(taskId: string, at: string, fail: (error: unknown) => Error): Promise<boolean> {
+  if (Date.parse(at) < Date.parse(KNOWN_FROM)) return true;
+  const res = await db().from("audit_log").select("at").eq("action", OPENED).eq("object_id", taskId).gte("at", at).limit(1);
+  if (res.error) throw fail(res.error);
+  return (res.data ?? []).length > 0;
+}

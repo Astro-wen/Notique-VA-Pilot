@@ -2,7 +2,7 @@
 import { createHash, createHmac, randomBytes, randomUUID } from "node:crypto";
 import { after } from "next/server";
 import { BUCKET, db } from "./supabase";
-import { briefText, channels, checkinText, normalizePhone, questionText, readyText, sendEmail, sendSms, type BriefLine } from "./notify";
+import { briefText, channels, checkinText, normalizePhone, questionText, readyText, sendEmail, sendSms, wroteText, type BriefLine } from "./notify";
 import { nextBusinessDayNine, startOfWeekIn } from "./time";
 import { namesSheKnows, vasInOrder, type Assignment } from "./assistant";
 import {
@@ -47,8 +47,8 @@ import { DAY_LINE, afterLine, changeLine, corrected as correctedNote, correction
 import { byVerify, checkBy, datedWork, dayOf, earlyWork, localDay, promisedDay, worklistHandlers, type TicketNote } from "./worklist";
 import { ANSWERED, asNew, firstWords, newMessagesOn, questionIn, type Said } from "./unread";
 import { answersSince, marksOn, newsFrom, placeOf } from "./news";
-import { OPENED, unopenedOn } from "./opened";
-import { ANSWER_MAX, ASK, QUESTION_MAX, askWith, readOnNotes } from "./questions";
+import { OPENED, lastGiven, openedSince, unopenedOn, type Given } from "./opened";
+import { ANSWER_MAX, ASK, QUESTION_MAX, SETTLED, askWith, readOnNotes } from "./questions";
 import { wantsWords } from "@/lib/client/asked";
 import { pendingSenderCount, syncAllMailboxes } from "./mail/sync";
 import { practiceMailAllowed } from "./mail/practice/allowed";
@@ -1962,6 +1962,27 @@ async function notify(agentId: string, kind: string, subject: string, body: stri
   return Promise.race([job, late]).finally(() => clearTimeout(timer));
 }
 
+/** Whether a notice of this went out. One that a channel is still busy with counts, for a little while. */
+async function noticeWent(task: Task, given: Given): Promise<boolean> {
+  if (given.kind === "message") return false;
+  const res = await db().from("notifications").select("id").eq("agent_id", task.agent_id).eq("kind", given.kind).eq("status", "sent").gte("created_at", given.at).like("body", `%request=${task.id}%`).limit(1);
+  if (res.error || (res.data ?? []).length) return true;
+  if (Date.now() - Date.parse(given.at) > 60000) return false;
+  const { email, sms, prefs } = await reachFor(task.agent_id);
+  return (email && ["email", "both"].includes(prefs.notify)) || (sms && ["sms", "both"].includes(prefs.notify));
+}
+
+/** What she was last given on this request without a notice, until she has opened it, with a text for the VA to send by hand. */
+async function unnoticedOn(task: Task, messages: TaskMessage[]): Promise<TaskDetail["unnoticed"]> {
+  const given = lastGiven(task, messages);
+  if (!given || (await openedSince(task.id, given.at, unread)) || (await noticeWent(task, given))) return null;
+  if (given.kind === "delivered") return { kind: given.kind, words: readyText(task.title, requestLink(task)) };
+  // Another VA who wrote is not named, as in the notices.
+  const hers = await herAssistant(task.agent_id);
+  const assistant = (hers?.id === given.sender_id && hers?.name?.trim().split(" ")[0]) || "Your assistant";
+  return { kind: given.kind, words: (given.kind === "question" ? questionText : wroteText)(assistant, ended(task.title), requestLink(task)) };
+}
+
 /** The open notes that come up by today, five at most. The day set on the ticket of a note counts before the one the note has. */
 export async function dueFollowUps(eventIds: string[], tasks: { id: string; origin_fact_id: string | null }[], today: string): Promise<{ statement: string; project_id: string }[]> {
   const [days, held] = [await ticketDays(tasks), await heldBy(tasks as Task[])];
@@ -2240,7 +2261,7 @@ async function buildCheckin(p: Profile, agentId: string): Promise<CheckinResult>
 
 const byAnswer = (notes: Fact[]) => [...notes].sort((a, b) => (b.answer?.at ?? "").localeCompare(a.answer?.at ?? ""));
 /** Those of these closed notes that the User answered in her own words, with the answer, the newest first. */
-const answeredOf = (closed: Fact[], on: Awaited<ReturnType<typeof readOnNotes>>) => byAnswer(closed.flatMap((f) => (on.get(f.id)?.answer ? [{ ...f, answer: on.get(f.id)?.answer }] : [])));
+const answeredOf = (closed: Fact[], on: Awaited<ReturnType<typeof readOnNotes>>): Fact[] => byAnswer(closed.flatMap((f) => (on.get(f.id)?.answer ? [{ ...f, answer: on.get(f.id)?.answer }] : [])));
 
 async function buildProject(project: Project, forAgent: boolean, withUnverified = false): Promise<ProjectDetail> {
   const [agentRes, assistant, eventRes, taskRes, fileRes, linkRes, watches] = await Promise.all([
@@ -2319,7 +2340,7 @@ async function buildProject(project: Project, forAgent: boolean, withUnverified 
     // What the User answered takes the note off the lists of what waits, and both of them still read it with her answer.
     const closed = decorated.filter((f) => f.resolved_at && f.verdict === "insufficient");
     needsInput = needsInput.map((f) => ({ ...f, question: on.get(f.id)?.question ?? null }));
-    userAnswered = answeredOf(closed, on);
+    userAnswered = answeredOf(forAgent ? closed : closed.filter((f) => !on.get(f.id)?.settled), on);
   }
 
   if (unchecked.length) {
@@ -2353,10 +2374,10 @@ async function buildProject(project: Project, forAgent: boolean, withUnverified 
     facts = [...drafts.filter((f) => !replaced.has(f.id)).sort((a, b) => (b.event_occurred_at ?? "").localeCompare(a.event_occurred_at ?? "")), ...facts.filter((f) => !replaced.has(f.id))];
   }
 
+  // A price or a decision a newer note has replaced is history. A question and its answer stay as they were.
+  const newer = new Set([...facts, ...historyFacts].map((f) => f.supersedes_id));
+  userAnswered = userAnswered.filter((f) => f.section === "questions" || !newer.has(f.id));
   if (forAgent) {
-    // A price or a decision a newer note has replaced is history. A question and its answer stay as they were.
-    const newer = new Set([...facts, ...historyFacts].map((f) => f.supersedes_id));
-    userAnswered = userAnswered.filter((f) => f.section === "questions" || !newer.has(f.id));
     // A question of the notes speaks about her by name. She reads it as one put to her.
     const toHer = (f: Fact): Fact => (f.section === "questions" ? { ...f, statement: questionToUser(project.client_name, f.statement, agentRow.name) } : f);
     [needsInput, userAnswered] = [needsInput.map(toHer), userAnswered.map(toHer)];
@@ -3571,7 +3592,52 @@ export const handlers: Record<string, Handler> = {
     const leftForUser = fact.verdict === "insufficient" && p.role !== "agent";
     const closable = ["approved", "edited"].includes(fact.verdict) && ["questions", "next_steps", "risks"].includes(fact.section);
     if (ev?.status !== "submitted" || !(leftForUser || closable)) throw new RpcError("This note cannot be marked done.");
+    // A question she answered is closed already. This says that the VA is done with her answer, and it stays on her page.
+    if (leftForUser && fact.resolved_at && (await readOnNotes([fact.id], unread)).get(fact.id)?.answer) {
+      wrote(await db().from("audit_log").insert({ actor_id: p.id, action: SETTLED, object_type: "fact", object_id: fact.id, detail: { undo: !!args.undo } }).select("id"));
+      return { ok: true };
+    }
     wrote(await db().from("facts").update({ resolved_at: args.undo ? null : new Date().toISOString() }).eq("id", fact.id).select("id"));
+    return { ok: true };
+  },
+
+  /**
+   * The VA settles a note the User answered in her own words, from Deal status and at any time: as it stands, or in the
+   * words the VA gives it. A promise can get another day with it (follow_up_date, a day or null). from_statement is what
+   * the screen showed. The note then stands as one the VA verified, and closes what it replaces.
+   */
+  async settleAnswer(ctx, args): Promise<{ ok: true }> {
+    const p = staff(ctx);
+    const fact = q(await db().from("facts").select("*").eq("id", uid(args.fact_id, "Note", NOTE_GONE)).maybeSingle()) as any;
+    if (!fact) throw new RpcError(NOTE_GONE, 404);
+    const event = await loadEvent(p, fact.event_id);
+    if (event.status !== "submitted") throw new RpcError("This conversation is open again. Settle the note there.", 409);
+    const answered = fact.verdict === "insufficient" && fact.resolved_at && fact.section !== "questions" && !!(await readOnNotes([fact.id], unread)).get(fact.id)?.answer;
+    if (!answered || fact.statement !== args.from_statement || (await newerAccepted([fact])).length) throw new RpcError(NOTE_CHANGED, 409);
+    const statement = args.statement === undefined ? (fact.statement as string) : str(args.statement, "The wording", 400);
+    const held = await dayHeld(fact);
+    const day = fact.section === "next_steps" ? sentDay(args) : undefined;
+    const moved = day !== undefined && day !== held;
+    const verdict = moved || statement !== fact.statement ? "edited" : "approved";
+    // One write, so nothing is half saved. The database allows it on a submitted conversation because a note left for the User is decided.
+    const saved = await db().from("facts").update({ verdict, statement, verified_by: p.id, verified_at: new Date().toISOString(), resolved_at: null, ...(moved ? { follow_up_date: day } : {}) }).eq("id", fact.id).eq("verdict", "insufficient").eq("statement", fact.statement).not("resolved_at", "is", null).select("id");
+    if ((wrote(saved) as { id: string }[]).length === 0) throw new RpcError(NOTE_CHANGED, 409);
+    await audit(p, "fact.settle", "fact", fact.id, { verdict, statement, before_statement: fact.statement });
+    if (moved) await audit(p, "fact.day", "fact", fact.id, { day, before: fact.follow_up_date ?? null, only: false, same: false });
+    // It counts like a note approved at submit: what it replaces is closed, and its work is suggested once.
+    const over = await earlierNotes([fact]);
+    if (over.length) {
+      const closed = wrote(await db().from("facts").update({ resolved_at: new Date().toISOString() }).in("id", over).is("resolved_at", null).select("id")) as { id: string }[];
+      if (closed.length) wrote(await db().from("tasks").update({ status: "dismissed" }).in("origin_fact_id", closed.map((f) => f.id)).eq("status", "suggested").select("id"));
+    }
+    if (fact.suggested_task && TASK_SECTIONS.includes(fact.section) && (await ticketedNotes([fact], await ticketsOf(fact.project_id, [fact.id]))).length === 0) {
+      const task = fact.suggested_task as SuggestedTask;
+      const made = await db().from("tasks").insert({ project_id: fact.project_id, agent_id: event.agent_id, title: task.title, description: task.description || statement, category: task.category || "Research", est_minutes: task.est_minutes ?? null, status: "suggested", origin_fact_id: fact.id, origin_event_id: fact.event_id, created_by: p.id }).select("id").single();
+      // 23505: it was suggested already.
+      if (made.error && made.error.code !== "23505") logDetail("suggestion not saved", made.error);
+    }
+    const on = await settleNotes(fact.project_id, [fact.id]);
+    if (moved) await sayOn(on.filter((t) => t.status !== "suggested"), day ? daySet(p.name, day) : dayRemoved(p.name));
     return { ok: true };
   },
 
@@ -3823,9 +3889,10 @@ export const handlers: Record<string, Handler> = {
     const fresh = isStaff(p) && !["cancelled", "dismissed"].includes(task.status) ? (await newMessagesOn([task.id], unread)).get(task.id) ?? [] : [];
     const isNew = new Set(fresh.map((m) => m.id));
     const messages = rawMessages.map((m) => ({ ...m, sender_name: m.sender_id ? names[m.sender_id] ?? undefined : undefined, ...(isNew.has(m.id) ? { is_new: true } : {}) }));
-    // Now she has read it, so home no longer says that it is new.
+    // Now she has read it, so home no longer says that it is new. Finished work counts too: the VA's ticket tells until then.
+    const given = lastGiven(task, rawMessages);
     const news = task.status === "cancelled" || rawMessages.findLast((m) => m.sender_role !== "system")?.sender_role === "va";
-    if (p.role === "agent" && news && (await unopenedOn([task.id], p.id, unread)).has(task.id)) await audit(p, OPENED, "task", task.id, { up_to: rawMessages.at(-1)?.created_at ?? null, cancelled: task.status === "cancelled" });
+    if (p.role === "agent" && ((news && (await unopenedOn([task.id], p.id, unread)).has(task.id)) || (given?.kind === "delivered" && !(await openedSince(task.id, given.at, unread))))) await audit(p, OPENED, "task", task.id, { up_to: rawMessages.at(-1)?.created_at ?? null, cancelled: task.status === "cancelled" });
     let files = q(await db().from("files").select("*").eq("task_id", task.id).order("created_at")) as any[];
     if (p.role === "agent") files = files.filter((f) => !(f.kind === "deliverable" && f.status === "draft"));
     const events = q(await db().from("events").select("id,title,occurred_at").eq("project_id", task.project_id).eq("status", "submitted").order("occurred_at", { ascending: false }).limit(6)) as any[];
@@ -3860,7 +3927,7 @@ export const handlers: Record<string, Handler> = {
     // The first line names a later conversation. Its title there is cut and has no double quotes, see afterLine.
     const [later] = isStaff(p) && note && note.event_id !== task.origin_event_id && /^After "/.test(task.description) ? (q(await db().from("events").select("id,title").eq("id", note.event_id)) as { id: string; title: string }[]) : [];
     const after_event_id = later && task.description.startsWith(afterLine(later.title, "")) ? later.id : null;
-    return { task: { ...shown, corrected: said, ...(isStaff(p) ? { new_message: asNew(fresh) } : {}), changed_since }, project, messages, files: await decorateFiles(files, shownNames), contextEvents: events, ...(after_event_id ? { after_event_id } : {}), ...(draft !== undefined ? { draft } : {}) };
+    return { task: { ...shown, corrected: said, ...(isStaff(p) ? { new_message: asNew(fresh) } : {}), changed_since }, ...(isStaff(p) ? { unnoticed: await unnoticedOn(task, rawMessages) } : {}), project, messages, files: await decorateFiles(files, shownNames), contextEvents: events, ...(after_event_id ? { after_event_id } : {}), ...(draft !== undefined ? { draft } : {}) };
   },
 
   /**
@@ -4418,7 +4485,7 @@ export const handlers: Record<string, Handler> = {
     const p = staff(ctx);
     const task = await loadTask(p, args.task_id);
     const project = await loadProject(p, task.project_id);
-    const { facts, needsInput, events } = await buildProject(project, false, true);
+    const { facts, needsInput, userAnswered, events } = await buildProject(project, false, true);
     const unchecked = events.filter((e) => e.status === "ready" || e.status === "in_review");
     // Marked to ask the User in a conversation that is not submitted yet. It is still open.
     const left = unchecked.length ? (q(await db().from("facts").select("*").in("event_id", unchecked.map((e) => e.id)).eq("section", "questions").eq("verdict", "insufficient").is("resolved_at", null)) as Fact[]) : [];
@@ -4426,7 +4493,7 @@ export const handlers: Record<string, Handler> = {
       const event = unchecked.find((e) => e.id === f.event_id);
       return { ...f, unverified: true, event_title: event?.title, event_occurred_at: event?.occurred_at };
     });
-    return { questions: openQuestions([...facts, ...needsInput, ...named], task.created_at) };
+    return { questions: openQuestions([...facts, ...needsInput, ...named, ...(userAnswered ?? [])], task.created_at) };
   },
 
   /* ---------- client contacts and email ---------- */

@@ -8,6 +8,8 @@ import { db } from "./supabase";
 
 /** The VA wrote, changed or (null) removed the question on a note. */
 export const ASK = "fact.ask";
+/** The VA is done with an answer to an open question, or (undo) is not. */
+export const SETTLED = "fact.done";
 export const QUESTION_MAX = 200;
 export const ANSWER_MAX = 400;
 
@@ -16,6 +18,8 @@ export interface OnNote {
   question: string | null;
   /** The User's answer that stands, with the question it was given to. */
   answer: NonNullable<Fact["answer"]> | null;
+  /** The VA is done with that answer. */
+  settled?: boolean;
 }
 
 export interface NoteRow {
@@ -33,7 +37,8 @@ export function onNotes(rows: NoteRow[]): Map<string, OnNote> {
   for (const r of rows) {
     const now = found.get(r.object_id) ?? { question: null, answer: null };
     const d = r.detail ?? {};
-    if (r.action === ASK) found.set(r.object_id, { ...now, question: d.question || null });
+    if (r.action === SETTLED) found.set(r.object_id, { ...now, settled: !d.undo });
+    else if (r.action === ASK) found.set(r.object_id, { ...now, question: d.question || null });
     else if (r.action === "fact.answer") {
       before.set(r.object_id, now);
       // Yes, Fix and Not true settle the question too, without words of their own.
@@ -52,7 +57,7 @@ export async function readOnNotes(ids: string[], fail: (error: unknown) => Error
   const rows: NoteRow[] = [];
   // The ids travel in the address of the request, so a long list is read in parts.
   for (let i = 0; i < ids.length; i += 100) {
-    const res = await db().from("audit_log").select("object_id,action,detail,at").in("action", [ASK, "fact.answer", "fact.answer_undo"]).in("object_id", ids.slice(i, i + 100)).order("at", { ascending: false }).limit(1000);
+    const res = await db().from("audit_log").select("object_id,action,detail,at").in("action", [ASK, SETTLED, "fact.answer", "fact.answer_undo"]).in("object_id", ids.slice(i, i + 100)).order("at", { ascending: false }).limit(1000);
     if (res.error) throw fail(res.error);
     rows.push(...((res.data ?? []) as NoteRow[]).reverse());
   }
