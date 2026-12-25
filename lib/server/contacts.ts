@@ -7,15 +7,13 @@ import { normalizePhone } from "./notify";
 import { cleanPerson, normalizeEmail, oneLine } from "./mail/model";
 import { phoneText } from "@/lib/client/format";
 import { logDetail } from "./log";
-import type { KitHandler, ServerKit } from "./kit";
+import { UUID, type KitHandler, type ServerKit } from "./kit";
 import type { ClientContact, ContactKind, Profile, Project } from "@/lib/types";
 
 export const MAX_CONTACTS_PER_PROJECT = 12;
 
 // Only what a browser may see. The owner and who added a contact stay on the server.
 const COLUMNS = "id,project_id,kind,value,person,created_at";
-
-const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
 
 /** The 503 every contact handler throws when the table cannot be read, which is what a missing migration looks like. */
 export function notSetUp(kit: ServerKit): Error {

@@ -21,9 +21,9 @@ import {
   userDay,
   type RawLine,
 } from "./pipeline";
-import type { ServerKit } from "./kit";
+import { UUID, type ServerKit } from "./kit";
 import { ZONES } from "@/lib/client/zones";
-import { FINISHED_SHOWN, byFinished, joinTickets } from "@/lib/tickets";
+import { FINISHED_SHOWN, OPEN_WORK, byFinished, joinTickets } from "@/lib/tickets";
 import { CHECK_FAILED, DRAFT_FAILED, FILE_MISSING, NOT_FINISHED, NOT_SET_UP, NO_SPEECH, NO_TEXT, UNAVAILABLE, conversationProblem, draftProblem, logDetail, watchProblem } from "./log";
 import { checkinItems, checkinRows, markAsked, questionOn, questionToUser, withoutGreeting } from "./checkin";
 import { contactHandlers, projectContacts } from "./contacts";
@@ -181,8 +181,6 @@ function optLongText(v: unknown, label: string, max: number): string {
 function optStr(v: unknown, max = 500): string | null {
   return typeof v === "string" && v.trim() ? v.trim().slice(0, max) : null;
 }
-
-const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
 
 /** A record id from the client. Anything that is not a UUID is treated as not found instead of reaching the database. */
 function uid(v: unknown, label: string, gone = `${label} not found.`): string {
@@ -877,7 +875,6 @@ async function correctedNotes(notes: { id: string; statement: string }[]): Promi
 type ActionSource = { id: string; section: string; tag: string | null; statement: string; suggested_task: SuggestedTask | null; position: number; evidence: Evidence[] | null; supersedes_id: string | null; follow_up_date: string | null };
 
 type NoteOfWork = Pick<ActionSource, "id" | "section" | "tag" | "statement" | "suggested_task" | "supersedes_id" | "follow_up_date"> & { heard?: Heard };
-const OPEN_WORK = ["received", "in_progress", "waiting"];
 
 /**
  * The days that promises keep when this conversation makes them anew without a word about time, by the older note. It is
@@ -1118,7 +1115,7 @@ async function openActionItems(event: any, facts: ActionSource[], userName: stri
   const promised = (f: ActionSource) => f.section === "next_steps" && isWork(f.tag) && (f.tag === "Request" || !attends(f.statement)) && (event.source !== "email" || citesUser(f.evidence, userName));
   const auto = new Set(work.filter((f) => promised(f) && !done.has(f.id)).slice(0, AUTO_TICKET_LIMIT));
   // The model is told not to suggest work that was already asked for, and does it anyway.
-  const underway = q(await db().from("tasks").select("title,category,description").eq("project_id", event.project_id).in("status", ["received", "in_progress", "waiting"])) as { title: string; category: string; description: string }[];
+  const underway = q(await db().from("tasks").select("title,category,description").eq("project_id", event.project_id).in("status", OPEN_WORK)) as { title: string; category: string; description: string }[];
   // The promises first, so a suggestion can be compared with the tickets this conversation opened itself.
   for (const f of [...work.filter((x) => auto.has(x)), ...work.filter((x) => !auto.has(x))]) {
     const t = f.suggested_task as SuggestedTask;
@@ -2654,7 +2651,7 @@ export const handlers: Record<string, Handler> = {
     if (args.task_id) {
       const task = await loadTask(p, args.task_id);
       if (task.project_id !== project.id) throw new RpcError("That ticket is for another client.");
-      if (kind === "deliverable" && !["received", "in_progress", "waiting"].includes(task.status)) throw new RpcError("This ticket is closed, so files cannot be added.", 409);
+      if (kind === "deliverable" && !OPEN_WORK.includes(task.status)) throw new RpcError("This ticket is closed, so files cannot be added.", 409);
       taskId = task.id;
     }
     let eventId: string | null = null;
@@ -3740,7 +3737,7 @@ export const handlers: Record<string, Handler> = {
     let draft = isStaff(p) ? await loadDraft(task.id) : undefined;
     // The AI writes the first draft when the VA first opens the ticket, not when the ticket is created,
     // so no draft is paid for on a ticket that gets cancelled first. The insert is the claim: only one opener starts it.
-    if (draft === null && ["received", "in_progress", "waiting"].includes(task.status) && task.requested_via !== "watch") {
+    if (draft === null && OPEN_WORK.includes(task.status) && task.requested_via !== "watch") {
       const claim = await db().from("task_drafts").insert({ task_id: task.id, status: "working", updated_at: new Date().toISOString() }).select("task_id");
       if (!claim.error) {
         draftLater(task);
@@ -3899,7 +3896,7 @@ export const handlers: Record<string, Handler> = {
   async setTaskEta(ctx, args): Promise<Task> {
     const p = staff(ctx);
     const task = await loadTask(p, args.task_id);
-    if (!["received", "in_progress", "waiting"].includes(task.status)) throw new RpcError("This ticket is closed, so the ETA cannot change.");
+    if (!OPEN_WORK.includes(task.status)) throw new RpcError("This ticket is closed, so the ETA cannot change.");
     const eta = str(args.eta, "ETA", 40);
     if (Number.isNaN(Date.parse(eta))) throw new RpcError("Enter a valid date and time.");
     const patch: Record<string, unknown> = { eta: new Date(eta).toISOString() };
@@ -4049,7 +4046,7 @@ export const handlers: Record<string, Handler> = {
     const agentId = str(args.agent_id, "User");
     await assertAgentAccess(p, agentId);
     const ev = await db().from("events").select("id", { count: "exact", head: true }).eq("agent_id", agentId).in("status", ["ready", "in_review"]);
-    const tk = await db().from("tasks").select("id", { count: "exact", head: true }).eq("agent_id", agentId).in("status", ["received", "in_progress", "waiting"]);
+    const tk = await db().from("tasks").select("id", { count: "exact", head: true }).eq("agent_id", agentId).in("status", OPEN_WORK);
     const checkin = await buildCheckin(p, agentId).catch(() => null);
     return { queue: ev.count ?? 0, tasks: tk.count ?? 0, checkin: checkin && !checkin.doneToday ? checkin.items.length : 0, mail: await pendingSenderCount(agentId) };
   },
@@ -4114,7 +4111,7 @@ export const handlers: Record<string, Handler> = {
   async redraftTask(ctx, args): Promise<TaskDraft | null> {
     const p = staff(ctx);
     const task = await loadTask(p, args.task_id);
-    if (!["received", "in_progress", "waiting"].includes(task.status)) throw new RpcError("This ticket is closed.");
+    if (!OPEN_WORK.includes(task.status)) throw new RpcError("This ticket is closed.");
     const existing = await loadDraft(task.id);
     if (existing === undefined) throw new RpcError(NOT_SET_UP, 503);
     await writeDraft(task, optStr(args.instructions, 400));
@@ -4128,7 +4125,7 @@ export const handlers: Record<string, Handler> = {
   async saveTextDeliverable(ctx, args): Promise<FileRow> {
     const p = staff(ctx);
     const task = await loadTask(p, args.task_id);
-    if (!["received", "in_progress", "waiting"].includes(task.status)) throw new RpcError("This ticket is closed.", 409);
+    if (!OPEN_WORK.includes(task.status)) throw new RpcError("This ticket is closed.", 409);
     const text = longText(args.text, "Text", 20000);
     const name = (optStr(args.name, 120) ?? task.title).replace(/[\\/:*?"<>|]+/g, " ").trim().slice(0, 100) || "Deliverable";
     const path = `${task.agent_id}/${task.project_id}/${randomUUID()}-text-${printOf(text)}-deliverable.txt`;
@@ -4144,7 +4141,7 @@ export const handlers: Record<string, Handler> = {
       // Only while it is not sent. A ticket delivered in this moment keeps the file the User got.
       if (newest) row = (wrote(await db().from("files").update({ ...file, created_at: new Date().toISOString() }).eq("id", newest.id).eq("status", "draft").select("*")) as any[])[0] ?? null;
       const replaced = !!row;
-      if (newest && !replaced && !["received", "in_progress", "waiting"].includes((await loadTask(p, task.id)).status)) throw new RpcError("This ticket is closed.", 409);
+      if (newest && !replaced && !OPEN_WORK.includes((await loadTask(p, task.id)).status)) throw new RpcError("This ticket is closed.", 409);
       row ??= wrote(await db().from("files").insert({ project_id: task.project_id, task_id: task.id, kind: "deliverable", status: "draft", ...file }).select("*").single());
       if (replaced) {
         // Two saves at the same moment can leave a second copy. The next save takes it away.

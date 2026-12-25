@@ -3,6 +3,7 @@
  * the Today page all count with these rules, so they can never disagree.
  */
 import type { CheckinItem } from "@/lib/types";
+import { OPEN_WORK } from "@/lib/tickets";
 import { db } from "./supabase";
 import { localDay } from "./worklist";
 
@@ -47,7 +48,7 @@ export interface CheckinRows {
 const ORDER = { waiting: 0, confirm: 0, suggested: 1, unreviewed: 2, question: 3 } as const;
 
 /** "Caleb" for "Caleb Ortiz". A couple or a family keeps its whole name. */
-export function shortName(client: string): string {
+function shortName(client: string): string {
   const words = client.trim().split(/\s+/);
   return words.length > 3 || /[&,+/]|\band\b|^(the|mr|mrs|ms|dr)\b/i.test(client) ? client.trim() : words[0];
 }
@@ -251,7 +252,7 @@ export async function checkinRows(userIds: string[], fail: (error: unknown) => E
       .order("created_at", { ascending: true })
       .limit(ROWS),
     db().from("projects").select("id,client_name").in("agent_id", userIds).limit(ROWS),
-    db().from("tasks").select("project_id,title,description").in("agent_id", userIds).in("status", ["received", "in_progress", "waiting"]).order("created_at", { ascending: false }).limit(ROWS),
+    db().from("tasks").select("project_id,title,description").in("agent_id", userIds).in("status", OPEN_WORK).order("created_at", { ascending: false }).limit(ROWS),
     db().from("facts").select("project_id,statement,events!inner(agent_id,status)").in("events.agent_id", userIds).eq("events.status", "submitted").is("resolved_at", null).eq("section", "next_steps").eq("tag", "User").in("verdict", ["approved", "edited"]).order("created_at", { ascending: false }).limit(ROWS),
   ]);
   const error = tasks.error ?? notes.error ?? projects.error ?? open.error ?? promises.error;

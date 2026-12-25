@@ -1,4 +1,4 @@
-import type { Fact } from "@/lib/types";
+import type { Fact, Task } from "@/lib/types";
 import { namesDay, oldDayIn } from "./figures";
 
 const DEFAULT_TZ = "America/Los_Angeles";
@@ -12,9 +12,10 @@ function safeTz(tz?: string | null): string {
   }
 }
 
-export function tzAbbr(tz?: string | null): string {
+/** "PST" at that moment. In summer it is "PDT". */
+export function tzAbbr(tz?: string | null, at = new Date()): string {
   const part = new Intl.DateTimeFormat("en-US", { timeZone: safeTz(tz), timeZoneName: "short" })
-    .formatToParts(new Date())
+    .formatToParts(at)
     .find((p) => p.type === "timeZoneName");
   return part?.value ?? "";
 }
@@ -303,11 +304,6 @@ export function taskState(status: string, viewer: "va" | "user", name?: string |
   }
 }
 
-/** The states as the VA reads them where nobody is named. With a name at hand, use taskState. */
-export const TASK_STATUS_LABEL: Record<string, string> = Object.fromEntries(
-  ["suggested", "received", "in_progress", "waiting", "delivered", "cancelled", "dismissed"].map((status) => [status, taskState(status, "va").label]),
-);
-
 export const FEEDBACK_LABEL: Record<string, string> = {
   used_as_is: "Used as is",
   edited: "Edited it",
@@ -428,4 +424,14 @@ export function dayUnder(note: Fact, tz?: string | null, moved = false, shown: (
   if (!day || note.follow_up_condition) return followUpText(day ? shown(day) : null, note.follow_up_condition);
   if (!moved && note.event_occurred_at && namesDay(note.statement, day, toLocalInput(note.event_occurred_at, tz).slice(0, 10))) return "";
   return moved || note.section === "next_steps" ? noteDay(note, moved, shown(day)) : followUpText(shown(day), null);
+}
+
+/**
+ * The day a ticket is wanted by, the same on every screen of the VA: "Promised for today", "Needed before Sun, Dec 27". What the User
+ * asked for is no promise to the client, and the day of a showing is no deadline: "For Thu, Jan 7 at 10 AM".
+ */
+export function wantedText(task: Pick<Task, "is_request" | "day_kind" | "day_time">, day: string, past = false): string {
+  if (task.day_kind === "for") return `${past ? "Was for" : "For"} ${day}${task.day_time ? ` at ${task.day_time}` : ""}`;
+  if (task.day_kind === "before") return `${task.is_request ? "Needed" : "Promised"} before ${day}`;
+  return `${task.is_request ? "Needed by" : "Promised for"} ${day}${task.day_time ? ` at ${task.day_time}` : ""}`;
 }

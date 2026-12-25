@@ -4,24 +4,14 @@ import { useSearchParams } from "next/navigation";
 import { BadgeCheck } from "lucide-react";
 import { rpc } from "@/lib/client/api";
 import { dayUnder, plainDate, projectLine } from "@/lib/client/format";
-import { PROFILE_GROUPS, SECTION_TAGS, type Fact, type Section, type ShareView } from "@/lib/types";
+import { PROFILE_GROUPS, type Fact, type ShareView } from "@/lib/types";
 import { tagLabel } from "@/components/DealFacts";
+import { ordered } from "@/components/dealNote";
 import { Badge, Button, Empty, Logo, Spinner, useLoad } from "@/components/ui";
 
 /** A date written out, the way a letter would, on the calendar of the person who shared the page. */
 function longDate(iso: string, tz: string): string {
   return new Intl.DateTimeFormat("en-US", { timeZone: tz, month: "long", day: "numeric", year: "numeric" }).format(new Date(iso));
-}
-
-/** Reading order inside a section: must haves before nice to haves, and what a home is before what was thought of it. */
-function ordered(rows: Fact[], sections: Section[]): Fact[] {
-  const rank = (f: Fact) => {
-    const tags = SECTION_TAGS[f.section] ?? [];
-    const t = f.tag ? tags.indexOf(f.tag) : -1;
-    const within = t === -1 ? 50 : f.section === "needs" ? [0, 2, 1][t] : f.section === "properties" ? (t + 1) % tags.length : t;
-    return sections.indexOf(f.section) * 100 + within;
-  };
-  return [...rows].sort((a, b) => rank(a) - rank(b));
 }
 
 /** Labels that only repeat the heading they sit under. */

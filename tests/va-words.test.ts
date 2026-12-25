@@ -274,6 +274,14 @@ test("M6: the copied deal status has the real date and no brackets", () => {
   assert.doesNotMatch(text, /[[\]]|Today/);
 });
 
+test("a property reads what the home is before what was thought of it, and a need the must haves first", () => {
+  const note = (section: string, tag: string) => ({ section, tag, statement: tag, follow_up_date: null, follow_up_condition: null }) as Fact;
+  const text = profileNote("Colleen Ward", [...["Ruled out", "Concern", "Disliked", "Liked", "Detail"].map((tag) => note("properties", tag)), ...["Nice to have", "Deal breaker", "Must have"].map((tag) => note("needs", tag))], null);
+  const order = text.split("\n").filter((l) => /^\d/.test(l)).map((l) => l.replace(/^\d+\. /, ""));
+  assert.deepEqual(order.filter((x) => /have|breaker/.test(x)), ["Must have", "Deal breaker", "Nice to have"]);
+  assert.deepEqual(order.filter((x) => !/have|breaker/.test(x)), ["Detail", "Liked", "Disliked", "Concern", "Ruled out"]);
+});
+
 test("M1: the browser tab says how many messages wait, and nothing when none does", () => {
   assert.deepEqual([tabTitle(0), tabTitle(1), tabTitle(19)], ["Notique", "(1) Notique", "(19) Notique"]);
 });

@@ -2,7 +2,7 @@
 import { useEffect, useState } from "react";
 import { ArrowLeft, ChevronRight, Eye, FolderKanban, Link2, Pencil, Plus } from "lucide-react";
 import { rpc } from "@/lib/client/api";
-import { byFinished } from "@/lib/tickets";
+import { OPEN_WORK, byFinished } from "@/lib/tickets";
 import { MAYBE_DROPPED, FEEDBACK_LABEL, SOURCE_LABEL, agoWords, dateOnly, dateTime, inSentence, minutes, taskNo, projectLine } from "@/lib/client/format";
 import type { EventRow, Fact, Project, ProjectDetail, ProjectListItem, ShareLink, Task } from "@/lib/types";
 import { AddEventDialog } from "../AddEventDialog";
@@ -315,7 +315,7 @@ export function ProjectView({ nav, projectId, tab, taskId }: { nav: VaNav; proje
   const back = from === "today" ? ({ to: "today", label: "Back to Today" } as const) : from === "tasks" ? ({ to: "tasks", label: "Back to Tickets" } as const) : from === "checkin" ? ({ to: "checkin", label: "Back to Check-in" } as const) : ({ to: "projects", label: "All clients" } as const);
   const setTab = (key: string, extra?: Record<string, string | undefined>) => nav.go("project", { id: projectId, tab: key, from, ...extra });
   const current = ["tickets", "profile", "documents", "watches", "completed"].includes(tab) ? tab : "tickets";
-  const openTasks = data.tasks.filter((t) => ["received", "in_progress", "waiting"].includes(t.status)).sort(byDue(tz, first));
+  const openTasks = data.tasks.filter((t) => OPEN_WORK.includes(t.status)).sort(byDue(tz, first));
   const delivered = data.tasks.filter((t) => t.status === "delivered").sort(byFinished);
   const selected = taskId ? data.tasks.find((t) => t.id === taskId) ?? null : null;
   // Until there is a note or a conversation there is nothing to copy, to share or to list.

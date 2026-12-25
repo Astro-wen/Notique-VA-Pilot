@@ -4,7 +4,7 @@ import { rpc } from "@/lib/client/api";
 import type { ProjectListItem } from "@/lib/types";
 import { Button, Field, Input, Modal, Select, composing } from "./ui";
 
-export interface MisfiledConversation {
+interface MisfiledConversation {
   id: string;
   project_id: string;
   agent_id: string;

@@ -1,7 +1,7 @@
 import test, { mock } from "node:test";
 import assert from "node:assert/strict";
 import type { Fact } from "@/lib/types";
-import { FEEDBACK_LABEL, SOURCE_LABEL, TASK_STATUS_LABEL, ago, agoWords, byWhen, changedSinceWords, correctionForTicket, correctionForUser, dateTime, dayName, dayText, dayUnder, expected, followUpText, noteDay, oldDay, oneAssistant, plainDate, fromLocalInput, inSentence, projectLine, remaining, saidAbove, spanWords, taskState, toLocalInput } from "@/lib/client/format";
+import { FEEDBACK_LABEL, SOURCE_LABEL, ago, agoWords, byWhen, changedSinceWords, correctionForTicket, correctionForUser, dateTime, dayName, dayText, dayUnder, expected, followUpText, noteDay, oldDay, oneAssistant, plainDate, fromLocalInput, inSentence, projectLine, remaining, saidAbove, spanWords, taskState, toLocalInput, tzAbbr } from "@/lib/client/format";
 
 const LA = "America/Los_Angeles";
 // Wednesday, December 23, 2026, 10:00 AM in Los Angeles.
@@ -107,8 +107,6 @@ test("one map names the states, for the VA and for the User", () => {
     assert.deepEqual(view("suggested"), { label: "Suggested follow-up", tone: "neutral" });
   }
   assert.equal(taskState("received", "user").label, "Sent to your assistant");
-  assert.equal(TASK_STATUS_LABEL.waiting, "Waiting on User");
-  assert.equal(TASK_STATUS_LABEL.received, "New");
 });
 
 test("sources and feedback are named once", () => {
@@ -319,4 +317,8 @@ test("the line under a note tells its day only when the sentence does not", () =
   assert.equal(dayUnder(note({ follow_up_condition: "the lender calls" }), LA), "Follow up on Wed, Dec 30, or sooner when the lender calls");
   assert.equal(dayUnder(note({ section: "timeline", statement: "They want to move soon." }), LA), "Follow up on Wed, Dec 30");
   assert.equal(dayUnder(note({ follow_up_date: null }), LA), "");
+});
+
+test("the short name of a time zone is the one of that moment", () => {
+  assert.deepEqual([tzAbbr(LA), tzAbbr(LA, new Date("2026-07-01T12:00:00Z")), tzAbbr("Not/AZone")], ["PST", "PDT", "PST"]);
 });

@@ -5,6 +5,7 @@ import { MAYBE_DROPPED, changedSinceWords, correctionForTicket, correctionForUse
 import { backLine } from "@/lib/client/back";
 import { OPENED_LINE, forHerToRead, originLine } from "@/lib/client/origin";
 import type { Correction } from "@/lib/client/amounts";
+import { OPEN_WORK } from "@/lib/tickets";
 import type { FileRow, Task, TaskDetail } from "@/lib/types";
 import { AddFile, FileItem, TextPreview, fileTitle, isShortText } from "../FileList";
 import { Amounts } from "../Amounts";
@@ -330,7 +331,7 @@ export function TaskCard({ taskId, row, corrected, vaName, tz, preview, onClose,
   const deliverables = files.filter((f) => f.kind === "deliverable");
   const attachments = files.filter((f) => f.kind !== "deliverable");
   const canEdit = !preview && !!task && ["suggested", "received"].includes(task.status);
-  const canCancel = !preview && !!task && ["received", "in_progress", "waiting"].includes(task.status);
+  const canCancel = !preview && !!task && OPEN_WORK.includes(task.status);
   const canAttach = !preview && !!task && !["cancelled", "delivered", "dismissed"].includes(task.status);
   const suggested = task?.status === "suggested";
   const delivered = task?.status === "delivered";

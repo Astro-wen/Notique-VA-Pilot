@@ -1,10 +1,10 @@
 import { createHmac, timingSafeEqual } from "node:crypto";
+import { UUID } from "../kit";
 import { ConfigError } from "../supabase";
 import { MAIL, normalizeEmail } from "./model";
 import type { PracticeIdentity } from "./model";
 
 const VERSION = "pm1";
-const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
 
 /** The server's own secret signs the token, so there is no new secret to keep. Null when the server has none. */
 function signingKey(): string | null {

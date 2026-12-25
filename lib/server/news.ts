@@ -11,18 +11,18 @@ import { firstWords } from "./unread";
 const OPENED = "va.opened";
 const DAY_MS = 86400000;
 /** What a User did longer ago than this is no longer news, also when nobody opened it. */
-export const NEWS_DAYS = 14;
+const NEWS_DAYS = 14;
 
 /** What can be opened: a ticket, a client's Deal status, where her answers are, and a client's files. */
 export type Place = "task" | "status" | "files";
-export interface Viewer {
+interface Viewer {
   id: string;
   role: string;
 }
 type Fail = (error: unknown) => Error;
 type Res = { data: unknown; error: unknown };
 
-export interface OpenedRow {
+interface OpenedRow {
   object_type: string;
   object_id: string;
   actor_id: string | null;
@@ -56,7 +56,7 @@ const openings = (ids: string[], fail: Fail) => inParts<OpenedRow>(ids, (part) =
 
 /* ---------- The mark on a ticket ---------- */
 
-export interface MarkTask {
+interface MarkTask {
   id: string;
   status: string;
   /** How it was asked for. Null for a ticket the product opened. */
@@ -104,7 +104,7 @@ export async function marksOn(tasks: MarkTask[], changes: Map<string, { at: stri
 /* ---------- What the Users did ---------- */
 
 /** An answer in her own words to a question on a note. */
-export interface NoteAnswer {
+interface NoteAnswer {
   id: string;
   agent_id: string;
   project_id: string;

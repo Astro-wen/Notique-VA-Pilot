@@ -2,7 +2,7 @@
 import { useState } from "react";
 import { ClipboardList, Plus } from "lucide-react";
 import { rpc } from "@/lib/client/api";
-import { byFinished, cutFinished } from "@/lib/tickets";
+import { OPEN_WORK, byFinished, cutFinished } from "@/lib/tickets";
 import type { ProjectListItem, Task } from "@/lib/types";
 import { Button, Card, Empty, ErrorNote, PageHeader, SectionTitle, Spinner, Tabs, cx, useLoad } from "../ui";
 import { NewTicketDialog } from "./Ticket";
@@ -21,7 +21,7 @@ export function TasksView({ nav }: { nav: VaNav }) {
   const tz = nav.agent.timezone;
   const first = nav.agent.name.split(" ")[0];
   const sets: Record<Filter, Task[]> = {
-    open: all.filter((t) => ["received", "in_progress", "waiting"].includes(t.status)).sort(byDue(tz, first)),
+    open: all.filter((t) => OPEN_WORK.includes(t.status)).sort(byDue(tz, first)),
     suggested: all.filter((t) => t.status === "suggested"),
     delivered: all.filter((t) => t.status === "delivered").sort(byFinished),
     all,

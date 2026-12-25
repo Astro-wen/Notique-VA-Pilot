@@ -2,12 +2,12 @@
 import { dayName, noteDay, plainDate, toLocalInput } from "@/lib/client/format";
 import { PROFILE_GROUPS, SECTION_TAGS, type Fact, type Section } from "@/lib/types";
 
-/** Items in reading order inside a section: by label, so must-haves come before nice-to-haves and the user's promises first. */
+/** Items in reading order inside a section: must haves before nice to haves, her promises first, and what a home is before what was thought of it. */
 export function ordered(rows: Fact[], sections: Section[]): Fact[] {
   const rank = (f: Fact) => {
     const tags = SECTION_TAGS[f.section] ?? [];
     const t = f.tag ? tags.indexOf(f.tag) : -1;
-    return sections.indexOf(f.section) * 100 + (t === -1 ? 50 : f.section === "needs" ? [0, 2, 1][t] : t);
+    return sections.indexOf(f.section) * 100 + (t === -1 ? 50 : f.section === "needs" ? [0, 2, 1][t] : f.section === "properties" ? (t + 1) % tags.length : t);
   };
   return [...rows].sort((a, b) => rank(a) - rank(b));
 }

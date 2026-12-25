@@ -22,7 +22,7 @@ export interface Act {
 }
 
 /** What waits to be opened, by request. message is null on one that was cancelled. */
-export function unopenedIn(said: Said[], acts: Act[], userId: string): Map<string, { message: Said | null; at: string }> {
+function unopenedIn(said: Said[], acts: Act[], userId: string): Map<string, { message: Said | null; at: string }> {
   const found = new Map<string, { message: Said | null; at: string }>();
   const read = new Map<string, number>();
   const seenCancelled = new Set<string>();

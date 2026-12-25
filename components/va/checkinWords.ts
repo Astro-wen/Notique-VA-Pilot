@@ -7,7 +7,7 @@ export const MOST_ASKED = 3;
 const ended = (text: string) => (/[.?!]$/.test(text.trim()) ? text.trim() : `${text.trim()}.`);
 
 /** One thing the check-in asks, in a sentence that a short reply can answer. */
-export function askLine(item: CheckinItem): string {
+function askLine(item: CheckinItem): string {
   const client = item.project_name || "your client";
   if (item.kind === "waiting") {
     // The question itself goes in the message, so a reply from the phone is enough. A very long one stays in Notique.

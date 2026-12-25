@@ -1,7 +1,10 @@
 import type { Task } from "./types";
 
+/** A ticket somebody still works on or waits for. */
+export const OPEN_WORK = ["received", "in_progress", "waiting"];
+
 /** A ticket that needs nothing more from anybody. */
-export const FINISHED = ["delivered", "cancelled"];
+const FINISHED = ["delivered", "cancelled"];
 
 /** How many finished tickets a list holds, the ones finished last. The others are always all there. */
 export const FINISHED_SHOWN = 200;

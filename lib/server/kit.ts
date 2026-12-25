@@ -2,6 +2,9 @@ import type { Profile, Project } from "@/lib/types";
 import type { RawLine } from "./pipeline";
 import type { Ctx } from "./rpc";
 
+/** The shape of every record id. */
+export const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
+
 /** What rpc.ts lends to modules that live outside it. Built once in rpc.ts. */
 export interface ServerKit {
   RpcError: new (message: string, status?: number) => Error;

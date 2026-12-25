@@ -3,6 +3,7 @@ import { useEffect, useId, useRef, useState } from "react";
 import { ChevronDown, FileText, ImagePlus, Link2, Pause, Pencil, Play, Send, Trash2 } from "lucide-react";
 import { rpc, uploadFile } from "@/lib/client/api";
 import { CHANNEL_LABEL, FEEDBACK_LABEL, clock, dateOnly, dateTime, fromLocalInput, inSentence, minutes, remaining, taskNo, taskState, toLocalInput, tzAbbr } from "@/lib/client/format";
+import { OPEN_WORK } from "@/lib/tickets";
 import { TASK_CATEGORIES, type FileRow, type Task, type TaskDetail, type TaskMessage } from "@/lib/types";
 import { AddFile, FileItem, fileTitle } from "../FileList";
 import { Amounts } from "../Amounts";
@@ -341,7 +342,7 @@ export function Ticket({ nav, taskId, onChanged }: { nav: VaNav; taskId: string;
     }
   }
 
-  const open = ["received", "in_progress", "waiting"].includes(task.status);
+  const open = OPEN_WORK.includes(task.status);
   const closed = ["delivered", "cancelled", "dismissed"].includes(task.status);
   const logged = Number(task.logged_ms) + (task.timer_started_at ? Math.max(0, now - new Date(task.timer_started_at).getTime()) : 0);
   const longRun = !!task.timer_started_at && now - new Date(task.timer_started_at).getTime() > LONG_RUN_MS;

@@ -1,8 +1,10 @@
 /* What the VA's screens read out of a text: the sentence behind a note,
    the title for a ticket, and which lines of a first draft are still to fill in. Pure functions. */
 export { titleFrom } from "@/lib/server/work";
+export { wantedText } from "@/lib/client/format";
 import { saidDays } from "@/lib/client/figures";
 import { dayText, toLocalInput } from "@/lib/client/format";
+import { OPEN_WORK } from "@/lib/tickets";
 import type { Fact, Task } from "@/lib/types";
 
 const COMMON = new Set("the and for are was has had his her him she its you our not but can who how why any all may did per about after also been before being both could does each from have here into just more need needs once only other over said some such than that their them then there these they this those want wants were what when where whether which while will with would your".split(" "));
@@ -307,17 +309,7 @@ export const dayLine = (ymd: string, today: string): string => (ymd === today ? 
 
 /** The day the User gave, on an open ticket whose ETA comes after it. That day comes first then, so the ticket is listed by it, as on Today. */
 export const missedDay = (task: Pick<Task, "eta" | "promised" | "status">, tz: string, eta = task.eta): string | null =>
-  eta && task.promised && ["received", "in_progress", "waiting"].includes(task.status) && toLocalInput(eta, tz).slice(0, 10) > task.promised ? task.promised : null;
-
-/**
- * The day a ticket is wanted by, in the words of Today: "Promised for today", "Needed before Sun, Dec 27". What the User
- * asked for is no promise to the client, and the day of a showing is no deadline: "For Thu, Jan 7 at 10 AM".
- */
-export function wantedText(task: Pick<Task, "is_request" | "day_kind" | "day_time">, day: string, past = false): string {
-  if (task.day_kind === "for") return `${past ? "Was for" : "For"} ${day}${task.day_time ? ` at ${task.day_time}` : ""}`;
-  if (task.day_kind === "before") return `${task.is_request ? "Needed" : "Promised"} before ${day}`;
-  return `${task.is_request ? "Needed by" : "Promised for"} ${day}${task.day_time ? ` at ${task.day_time}` : ""}`;
-}
+  eta && task.promised && OPEN_WORK.includes(task.status) && toLocalInput(eta, tz).slice(0, 10) > task.promised ? task.promised : null;
 
 const DATES = new RegExp(`(?:\\b(?:Mon|Tue|Wed|Thu|Fri|Sat|Sun)[a-z]*\\.?,?\\s+)?(?:${FULL_DATE.source})(?:,?\\s+20\\d{2}\\b)?`, "gi");
 

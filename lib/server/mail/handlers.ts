@@ -5,15 +5,13 @@
 import { randomUUID } from "node:crypto";
 import type { Profile } from "@/lib/types";
 import { addContact } from "../contacts";
-import type { KitHandler, ServerKit } from "../kit";
+import { UUID, type KitHandler, type ServerKit } from "../kit";
 import type { Ctx } from "../rpc";
 import { NOT_SET_UP, logDetail } from "../log";
 import { db } from "../supabase";
 import { MAIL, normalizeEmail, senderKey } from "./model";
 import { PRACTICE_MAIL_OFF, practiceMailAllowed } from "./practice/allowed";
 import { mailStatus, syncMailbox, takeMailLock } from "./sync";
-
-const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
 
 /**
  * How long after the request began a check may still start a paid read. The work runs after the answer is sent,
