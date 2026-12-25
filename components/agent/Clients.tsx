@@ -68,7 +68,7 @@ function Row({ client: p, tz, marked, onOpen }: { client: ProjectListItem; tz?: 
           {marked ? <span className={small}>Past client</span> : null}
           <span className={small}>{p.last_activity ? `Last conversation ${agoWords(p.last_activity, tz)}` : "No conversations yet"}</span>
           {p.failed_events ? <span className={small}>Could not read {p.failed_events === 1 ? "a conversation" : `${p.failed_events} conversations`}</span> : null}
-          {p.suggested && !p.archived_at ? <span className={small}>{p.suggested === 1 ? "1 suggested follow-up" : `${p.suggested} suggested follow-ups`}</span> : null}
+          {p.suggested ? <span className={small}>{p.suggested === 1 ? "1 suggested follow-up" : `${p.suggested} suggested follow-ups`}</span> : null}
         </span>
         <ChevronRight className="h-4 w-4 shrink-0 text-ink-3" aria-hidden />
       </button>
