@@ -246,7 +246,8 @@ async function main() {
     await dialog.getByRole("textbox", { name: "Note", exact: true }).fill(text);
     if (client) {
       const name = dialog.getByLabel("Client name");
-      if (!(await name.isVisible())) await dialog.getByLabel("Client", { exact: true }).selectOption("new");
+      // A User who has clients picks from them first. The name of that field holds the chosen client too.
+      if (!(await name.isVisible())) await dialog.getByRole("combobox", { name: /^Client(?! name)/ }).selectOption("new");
       await name.fill(client);
     }
   }

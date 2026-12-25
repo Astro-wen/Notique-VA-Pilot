@@ -1,7 +1,8 @@
 "use client";
-import { useEffect, useRef, useState } from "react";
+import { useEffect, useMemo, useRef, useState } from "react";
 import { Loader2, RefreshCw } from "lucide-react";
 import { stillThere } from "@/lib/client/amounts";
+import { wrongWeekdays } from "@/lib/client/weekdays";
 import { rpc } from "@/lib/client/api";
 import type { FileRow, TaskDraft } from "@/lib/types";
 import { Button, Fold, Input, Textarea, composing, cx } from "../ui";
@@ -85,6 +86,8 @@ export interface DraftFile {
   stale: string | null;
   /** The request changed after the draft was written, or the draft says what the User corrected. */
   outdated: boolean;
+  /** Weekdays in the draft that do not fit their date: "Thursday, December 25. December 25, 2026 is a Friday." */
+  days: string[];
   /** Why the draft could not be saved just now, until the VA types again. */
   problem: string | null;
   /** Puts the words of the draft in the file. */
@@ -103,6 +106,8 @@ export function DraftPanel({ taskId, title, deliverables, next, draft, open, use
   const [busy, setBusy] = useState<string | null>(null);
   const [flashed, flash] = useFlash();
   const dirty = useRef(false);
+  /** The VA has typed in the box since the page opened. */
+  const typed = useRef(false);
   // Writing again is asked for in two steps: open the row, then confirm on a button that says what it replaces.
   const [rewrite, setRewrite] = useState(false);
   const [saveState, setSaveState] = useState<"idle" | "saving" | "saved" | "failed" | "local">("idle");
@@ -245,6 +250,18 @@ export function DraftPanel({ taskId, title, deliverables, next, draft, open, use
   // The words of the User come first, whoever wrote the older ones into the draft.
   const away = (draft?.corrected_away ?? []).map((c) => ({ ...c, found: stillThere(text, [c])[0]?.is ?? null }));
   const old = away.filter((c) => c.found);
+  // A weekday beside a date that is another weekday. The calendar settles it, whoever wrote it.
+  const dayLines = wrongWeekdays(text, new Date().toISOString().slice(0, 10)).map((d) => `${d.said}. ${d.is}.`).join("\n");
+  const [dayShown, setDayShown] = useState("");
+  // A line leaves at once: only what the text still says is shown.
+  const days = useMemo(() => dayShown.split("\n").filter((l) => l && dayLines.split("\n").includes(l)), [dayShown, dayLines]);
+  // A new line waits for a pause in the typing: "January 1" on the way to "January 11" says nothing. Each key starts the wait again.
+  useEffect(() => {
+    const has = dayShown.split("\n");
+    const fresh = typed.current && dayLines.split("\n").some((l) => l && !has.includes(l));
+    const id = window.setTimeout(() => setDayShown(dayLines), fresh ? 700 : 0);
+    return () => window.clearTimeout(id);
+  }, [text, dayLines, dayShown]);
   // Words that came back into the box can be older than what the server read last.
   const outdated = !!draft?.request_changed || old.length > 0;
   const saveRef = useRef<(quiet: boolean) => Promise<void>>(async () => {});
@@ -253,9 +270,9 @@ export function DraftPanel({ taskId, title, deliverables, next, draft, open, use
     tell.current = onFile;
   });
   useEffect(() => {
-    tell.current({ stale, outdated, problem: notSaved, update: () => saveRef.current(true) });
-  }, [stale, outdated, notSaved]);
-  useEffect(() => () => tell.current({ stale: null, outdated: false, problem: null, update: async () => {} }), []);
+    tell.current({ stale, outdated, days, problem: notSaved, update: () => saveRef.current(true) });
+  }, [stale, outdated, days, notSaved]);
+  useEffect(() => () => tell.current({ stale: null, outdated: false, days: [], problem: null, update: async () => {} }), []);
 
   if (!open) return null;
   const writing = working || busy === "redraft";
@@ -265,6 +282,7 @@ export function DraftPanel({ taskId, title, deliverables, next, draft, open, use
 
   function edit(next: string) {
     dirty.current = true;
+    typed.current = true;
     setText(next);
     setProblem(null);
     pending.current = { taskId, body: next };
@@ -407,8 +425,8 @@ export function DraftPanel({ taskId, title, deliverables, next, draft, open, use
               </span>
             ) : null}
           </div>
-          {!writing && (draft?.status === "ready" || old.length > 0) ? (
-            <Fold open={old.length + toCheck.length > 0}>
+          {!writing && (draft?.status === "ready" || old.length + days.length > 0) ? (
+            <Fold open={old.length + days.length + toCheck.length > 0}>
               <div className="pt-2">
                 <div className="rounded-lg bg-warn-soft px-3 py-2 text-[13px] text-ink-2">
                   <div className="mb-1 font-medium text-ink">Check before you deliver</div>
@@ -417,6 +435,9 @@ export function DraftPanel({ taskId, title, deliverables, next, draft, open, use
                       <Fold as="li" key={c.was} open={!!c.found}>
                         <div className={cx(point, "font-medium text-ink")}>{`The draft says ${c.found ?? c.was}. ${userFirst} ${c.now ? `corrected it to ${c.now}` : "took it out"}.`}</div>
                       </Fold>
+                    ))}
+                    {days.map((d) => (
+                      <li key={d} className={cx(point, "font-medium text-ink")}>{`The draft says ${d}`}</li>
                     ))}
                     {gaps.map((g) => (
                       <Fold as="li" key={g} open={toCheck.includes(g)}>

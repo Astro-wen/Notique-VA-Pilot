@@ -360,7 +360,8 @@ export function Ticket({ nav, taskId, onChanged }: { nav: VaNav; taskId: string;
   const ready = deliverables.filter((f) => f.status === "draft");
   const stale = ready.find((f) => f.id === draftFile?.stale) ?? null;
   // The file was made from a draft that was written before the request changed.
-  const outdated = !!draftFile?.outdated && ready.some((f) => f.id === data.draft?.saved_file?.id);
+  const fromDraft = ready.some((f) => f.id === data.draft?.saved_file?.id);
+  const outdated = !!draftFile?.outdated && fromDraft;
   // Files that were there when the ticket opened do not move. One saved or uploaded since then folds in.
   if (!known.current) known.current = new Set(listed.map((f) => f.id));
   // The badge beside it already says whom a waiting ticket waits on.
@@ -897,6 +898,11 @@ export function Ticket({ nav, taskId, onChanged }: { nav: VaNav; taskId: string;
               </div>
             ) : null}
             {outdated ? <p className="rounded-lg bg-warn-soft px-3 py-2 text-ink">The request changed after this draft was written.</p> : null}
+            {fromDraft
+              ? (draftFile?.days ?? []).map((d) => (
+                  <p key={d} className="rounded-lg bg-warn-soft px-3 py-2 text-ink">{`The draft says ${d}`}</p>
+                ))
+              : null}
             <div>
               {/* Time is how the pilot measures the work, so a forgotten timer is worth one question. */}
               <label htmlFor={`${etaId}-min`} className="mb-1 block text-[13px] font-medium text-ink">
