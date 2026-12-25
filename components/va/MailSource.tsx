@@ -338,7 +338,8 @@ function MailSenders({ mail, nav, projects, inView }: { mail: MailState; nav: Va
   }
 
   function dismiss(s: MailSender) {
-    answer(s, `Removed ${s.name || s.email}.`, `${s.name || s.email} was not removed. Try again.`, (how) => mail.run(`dismiss:${s.email}`, "resolveMailSender", { email: s.email, action: "dismiss" }, how));
+    // A client can have the same name. The address tells the two apart.
+    answer(s, `Removed ${s.email}.`, `${s.email} was not removed. Try again.`, (how) => mail.run(`dismiss:${s.email}`, "resolveMailSender", { email: s.email, action: "dismiss" }, how));
   }
 
   return (

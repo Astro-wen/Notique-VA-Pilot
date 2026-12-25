@@ -523,7 +523,7 @@ export function AgentProject({ projectId, preview, onBack, onDeleted, openReques
   const unread =
     !preview && data.failedUploads?.length ? (
       <p className="text-[13px] text-ink-2 pointer-coarse:text-sm [overflow-wrap:anywhere]">
-        We could not read {data.failedUploads.length === 1 ? `"${data.failedUploads[0].title}"` : `${data.failedUploads.length} conversations`}. {vaName ?? "We"} will try again.
+        We could not read {data.failedUploads.length === 1 ? `"${data.failedUploads[0].title}"` : `${data.failedUploads.length} conversations`}.{data.failedUploads.some((f) => f.unreadable) ? null : ` ${vaName ?? "We"} will try again.`}
       </p>
     ) : null;
 

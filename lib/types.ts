@@ -593,7 +593,7 @@ export interface ProjectDetail {
   /** Null when the watches table has not been created yet. */
   watches: Watch[] | null;
   /** Uploads that could not be read. Shown so they do not silently disappear. */
-  failedUploads?: { id: string; title: string }[];
+  failedUploads?: { id: string; title: string; /** The file itself is broken, so trying again cannot help. */ unreadable?: true }[];
   /** Email addresses and phone numbers on this card. Null when the contacts table has not been created yet. */
   contacts?: ClientContact[] | null;
   /** Nothing hangs on this client, so it can be deleted. */
@@ -830,6 +830,7 @@ export interface ClientQuestions {
 
 export interface QcResult {
   eventsVerified: number;
+  /** The two averages count only work with time logged. */
   avgReviewMinutes: number | null;
   verdicts: Record<Verdict, number>;
   tasksDelivered: number;
@@ -837,7 +838,8 @@ export interface QcResult {
   /** Of the tickets with a day they were needed or promised by, the share whose first delivery met it, in percent. */
   byDayRate: number | null;
   feedback: Record<AgentFeedback | "none", number>;
-  totalMinutes: number;
+  /** Null when no time was logged. */
+  totalMinutes: number | null;
 }
 
 export interface ShareView {

@@ -30,7 +30,7 @@ import { ZONES } from "@/lib/client/zones";
 import { passwordProblem } from "@/lib/password";
 import { CHECK_KEYS, checksFor } from "@/lib/checks";
 import { BEING_CHECKED, CLOSED, FINISHED_SHOWN, OPEN_CONVERSATION, OPEN_WORK, byFinished, joinTickets } from "@/lib/tickets";
-import { CHECK_FAILED, DRAFT_FAILED, FILE_MISSING, NOT_FINISHED, NOT_SET_UP, NO_SPEECH, NO_TEXT, UNAVAILABLE, conversationProblem, draftProblem, logDetail, watchProblem } from "./log";
+import { CHECK_FAILED, DRAFT_FAILED, FILE_MISSING, NOT_FINISHED, NOT_SET_UP, NO_SPEECH, NO_TEXT, UNAVAILABLE, UNREADABLE, conversationProblem, draftProblem, logDetail, watchProblem } from "./log";
 import { askOnRequest, askedFrom, checkinItems, checkinRows, holds, markAsked, toldOn, waitFromQuestion, questionOn, questionToUser, withoutGreeting } from "./checkin";
 import { contactHandlers, projectContacts } from "./contacts";
 import { accountHolds, ownCard } from "./ownCard";
@@ -2879,9 +2879,12 @@ async function buildProject(project: Project, forAgent: boolean, withUnverified 
     lastVerified,
     watches,
     // A failed email is not shown to the user, who did not add it and can do nothing about it.
-    failedUploads: rawEvents.filter((e) => e.status === "failed" && !(forAgent && e.source === "email")).map((e) => ({ id: e.id as string, title: e.title as string })),
+    failedUploads: rawEvents.filter((e) => e.status === "failed" && !(forAgent && e.source === "email")).map((e) => ({ id: e.id as string, title: e.title as string, ...(e.error === UNREADABLE ? { unreadable: true as const } : {}) })),
   };
 }
+
+/** An address that somebody has already. A closed account is in no list above, so it says so. */
+const emailTaken = ([has]: Pick<Profile, "closed_at">[]) => new RpcError(has && isClosed(has) ? "This email belongs to a closed account." : "An account with this email already exists.");
 
 /** Lent to the modules that live outside this file (client contacts, mail). */
 const kit: ServerKit = {
@@ -3048,7 +3051,7 @@ export const handlers: Record<string, Handler> = {
     const phone = role === "admin" ? null : mobileNumber(args.phone);
     const created = await db().auth.admin.createUser({ email, password: pw, email_confirm: true });
     if (created.error || !created.data.user) {
-      if (/already/i.test(created.error?.message ?? "")) throw new RpcError("An account with this email already exists.");
+      if (/already/i.test(created.error?.message ?? "")) throw emailTaken(q(await db().from("profiles").select("closed_at").eq("email", email).limit(1)));
       throw accountNotCreated(created.error);
     }
     const insert = await db()
@@ -3109,8 +3112,8 @@ export const handlers: Record<string, Handler> = {
       if (!current) throw new RpcError("Account not found.", 404);
       if (current.email !== email) {
         // Asked here, because the sign in service does not say why it refuses an address that is taken.
-        const taken = q(await db().from("profiles").select("id").eq("email", email).limit(1)) as { id: string }[];
-        if (taken.length) throw new RpcError("An account with this email already exists.");
+        const taken = q(await db().from("profiles").select("closed_at").eq("email", email).limit(1)) as Pick<Profile, "closed_at">[];
+        if (taken.length) throw emailTaken(taken);
         const moved = await db().auth.admin.updateUserById(id, { email, email_confirm: true });
         if (moved.error) {
           logDetail("email not changed", moved.error);
@@ -5138,19 +5141,21 @@ export const handlers: Record<string, Handler> = {
     for (const t of tasks) feedback[(t.agent_feedback ?? "none") as keyof QcResult["feedback"]] += 1;
     const reviewMs = events.reduce((sum, e) => sum + Number(e.review_ms), 0);
     const taskMs = tasks.reduce((sum, t) => sum + Number(t.logged_ms), 0);
+    // Work nobody logged time on says nothing about how long it took.
+    const average = (total: number, times: number[]) => (total ? Math.round((total / times.filter((ms) => ms > 0).length / 60000) * 10) / 10 : null);
     // Only a day the work was needed or promised by counts. The day of a showing is none. The first delivery is the one that met it or not.
     const days = await ticketDays(tasks);
     const [kinds, deliveries] = await Promise.all([dayKinds(tasks, days, unread), logOf(["task.deliver"], tasks.filter((t) => days.get(t.id)?.day).map((t) => t.id))]);
     const wanted = tasks.map((t) => ({ promised: days.get(t.id)?.day, ...kinds.get(t.id), at: deliveries.find((r) => r.object_id === t.id)?.at ?? t.delivered_at })).filter((t) => t.promised && t.day_kind !== "for");
     return {
       eventsVerified: events.length,
-      avgReviewMinutes: events.length ? Math.round((reviewMs / events.length / 60000) * 10) / 10 : null,
+      avgReviewMinutes: average(reviewMs, events.map((e) => Number(e.review_ms))),
       verdicts,
       tasksDelivered: tasks.length,
-      avgTaskMinutes: tasks.length ? Math.round((taskMs / tasks.length / 60000) * 10) / 10 : null,
+      avgTaskMinutes: average(taskMs, tasks.map((t) => Number(t.logged_ms))),
       byDayRate: wanted.length ? Math.round((wanted.filter((t) => !missesDay(t, t.at, timezone)).length / wanted.length) * 100) : null,
       feedback,
-      totalMinutes: Math.round((reviewMs + taskMs) / 60000),
+      totalMinutes: reviewMs + taskMs ? Math.round((reviewMs + taskMs) / 60000) : null,
     };
   },
 

@@ -3,6 +3,7 @@ import { useCallback, useEffect, useRef, useState } from "react";
 import { ArrowRightLeft, Check, Clock, Loader2, Plus, Trash2 } from "lucide-react";
 import { rpc } from "@/lib/client/api";
 import { SOURCE_LABEL, ago, agoWords, dateTime, remaining } from "@/lib/client/format";
+import { UNREADABLE } from "@/lib/server/log";
 import type { EventRow, QueueEvent, QueueResult, VerifyBy } from "@/lib/types";
 import { AddEventDialog } from "../AddEventDialog";
 import { useSession } from "../Session";
@@ -189,9 +190,11 @@ function NotReady({ group, rows, nav, reload, deletes, className }: { group: Gro
                 ) : (
                   <div className="flex items-center gap-1.5">
                     {/* The answer is written on the conversation, where the reason and the notes are. */}
-                    <Button size="sm" busy={!!busy[e.id]} onClick={() => (group === "escalated" && admin ? nav.go("event", { id: e.id }) : act(group === "failed" ? "retryEvent" : "reopenEvent", e.id))}>
-                      {group === "failed" ? "Try again" : admin ? "Answer" : "Reopen"}
-                    </Button>
+                    {group === "failed" && e.error === UNREADABLE ? null : (
+                      <Button size="sm" busy={!!busy[e.id]} onClick={() => (group === "escalated" && admin ? nav.go("event", { id: e.id }) : act(group === "failed" ? "retryEvent" : "reopenEvent", e.id))}>
+                        {group === "failed" ? "Try again" : admin ? "Answer" : "Reopen"}
+                      </Button>
+                    )}
                     <IconButton label={`Move ${e.title} to another client`} disabled={!!busy[e.id]} onClick={() => setMisfiled(e)}>
                       <ArrowRightLeft className="h-4 w-4" />
                     </IconButton>

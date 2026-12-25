@@ -2,7 +2,7 @@ import assert from "node:assert/strict";
 import { test } from "node:test";
 import { askAboutNote, askAboutWork, askOnRequest, checkinItems, covers, markAsked, questionOn, withoutGreeting, type CheckinRows } from "@/lib/server/checkin";
 import { conversationProblem, draftProblem, watchProblem } from "@/lib/server/log";
-import { dayFor, withoutSource } from "@/lib/server/pipeline";
+import { dayFor, docxToText, withoutSource } from "@/lib/server/pipeline";
 import { conversationTitle } from "@/lib/server/rpc";
 import { afterLine, changeLine, corrected, correctionIn, correctionLine, cutItems, cutTitle, cutWords, lineWithoutDay, sameWork, withCorrection } from "@/lib/server/work";
 
@@ -258,4 +258,9 @@ test("a question on a request names the request, and the client only where the t
   assert.equal(askOnRequest("Dana and Luis Ortiz", "Write to Dana", "today?"), 'A question about "Write to Dana" for Dana and Luis Ortiz: today?');
   assert.equal(askOnRequest("Dana & Luis Ortiz", "Write to Dana & Luis Ortiz", "today?"), 'A question about "Write to Dana & Luis Ortiz": today?');
   assert.equal(askOnRequest("", "Write a letter", "today?"), 'A question about "Write a letter": today?');
+});
+
+test("a document that cannot be opened says so, and nothing about trying again", async () => {
+  for (const broken of ["this is no document", ""]) await assert.rejects(docxToText(Buffer.from(broken)), { message: "This file could not be read." });
+  assert.equal(conversationProblem("This file could not be read."), "This file could not be read.");
 });

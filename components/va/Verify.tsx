@@ -5,6 +5,7 @@ import { ArrowLeft, Check, CircleHelp, Flag, Loader2, MessageSquare, Pencil, Plu
 import { rpc } from "@/lib/client/api";
 import { checksFor, isRecorded } from "@/lib/checks";
 import { attends } from "@/lib/server/daykind";
+import { UNREADABLE } from "@/lib/server/log";
 import { SOURCE_LABEL, clock, dateTime, dayName, followUpText, inSentence, noteDay, remaining, toLocalInput } from "@/lib/client/format";
 import { SECTIONS, SECTION_TAGS, TASK_SECTIONS, TASK_CATEGORIES, type CheckKey, type EventChecks, type EventDetail, type EventSource, type Evidence, type Fact, type Section, type SuggestedTask, type Verdict } from "@/lib/types";
 import { Badge, Button, ErrorNote, Field, Fold, IconButton, Input, Kbd, Modal, Select, Spinner, Textarea, composing, cx, isTyping, motionMs, useBackGuard, useToast } from "../ui";
@@ -1279,7 +1280,7 @@ export function Verify({ nav, eventId }: { nav: VaNav; eventId: string }) {
             ) : null}
           </div>
         ) : event.status === "failed" ? (
-          <ErrorNote className="mt-3" message="This could not be prepared. Try again from Conversations." />
+          <ErrorNote className="mt-3" message={event.error === UNREADABLE ? UNREADABLE : "This could not be prepared. Try again from Conversations."} />
         ) : preparing ? (
           <p role="status" className="mt-3 flex items-center gap-2 text-[13px] text-ink-2">
             <Loader2 className="h-4 w-4 animate-spin text-ink-3" aria-hidden />

@@ -1496,3 +1496,20 @@ test("c47: the User reads no summary that a note the VA changed no longer agrees
   tables.events[0].status = "submitted";
   assert.deepEqual(await said(), [null]);
 });
+
+test("the average time on a ticket counts only tickets with time logged", async () => {
+  tables.events = [];
+  tables.facts = [];
+  const done = (logged_ms: number) => Object.assign(ticket("delivered"), { origin_fact_id: null, delivered_at: "2026-12-24T18:00:00Z", logged_ms });
+  const times = async () => {
+    const qc = await va("vaQc", { agent_id: USER.id, range: "all" });
+    return [qc.tasksDelivered, qc.avgTaskMinutes, qc.totalMinutes];
+  };
+  tables.tasks = [done(0), done(0)];
+  assert.deepEqual(await times(), [2, null, null]);
+  tables.tasks.push(done(30 * 60000));
+  assert.deepEqual(await times(), [3, 30, 30]);
+  // A few seconds are time too. The page says "Under 1 min".
+  tables.tasks = [done(2000)];
+  assert.deepEqual(await times(), [1, 0, 0]);
+});

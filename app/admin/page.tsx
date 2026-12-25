@@ -595,12 +595,15 @@ function AdminPage() {
   const [arrived, setArrived] = useState<string | null>(null);
   const [saved, setSaved] = useState<{ id: string; n: number } | null>(null);
   const [leaving, setLeaving] = useState<string[]>([]);
-  // A User without an assistant, opened from Today: that row is shown where it stands.
+  // A User without an assistant, opened from Today: shown where the assistant is chosen, or on the row while there is no VA to choose.
+  const [toMatch, setToMatch] = useState<string | null>(null);
   const loaded = !!data && !reach.loading;
   useEffect(() => {
     const id = new URLSearchParams(window.location.search).get("user");
     if (!loaded || !id) return;
-    document.getElementById(`person-${id}`)?.scrollIntoView({ block: "center", behavior: "instant" });
+    const column = document.getElementById(`serves-${id}`);
+    (column ?? document.getElementById(`person-${id}`))?.scrollIntoView({ block: "center", inline: "center", behavior: "instant" });
+    if (column) return setToMatch(id);
     setSaved((s) => ({ id, n: (s?.n ?? 0) + 1 }));
   }, [loaded]);
   const [matchError, setMatchError] = useState<string | null>(null);
@@ -788,7 +791,7 @@ function AdminPage() {
                       <tr className="border-b border-line text-xs text-ink-3">
                         <th className={cx(NAME_COL, "px-4 py-2 font-medium")}>VA</th>
                         {agents.map((a) => (
-                          <th key={a.id} className="px-2 py-2 text-center font-medium">
+                          <th key={a.id} id={`serves-${a.id}`} className={cx("px-2 py-2 text-center font-medium", toMatch === a.id && "flash")}>
                             {a.name}
                           </th>
                         ))}
@@ -799,7 +802,7 @@ function AdminPage() {
                         <tr key={va.id}>
                           <td className={cx(NAME_COL, "px-4 py-1 font-medium [overflow-wrap:anywhere] sm:whitespace-nowrap")}>{va.name}</td>
                           {agents.map((a) => (
-                            <td key={a.id} className="px-2 py-1 text-center">
+                            <td key={a.id} className={cx("px-2 py-1 text-center", toMatch === a.id && "flash")}>
                               <label className="inline-flex h-9 w-9 cursor-pointer items-center justify-center rounded-md hover:bg-page pointer-coarse:h-11 pointer-coarse:w-11">
                                 <input type="checkbox" aria-label={`${va.name} serves ${a.name}`} className="h-4 w-4 cursor-pointer accent-[#0d0d0d]" checked={va.assigned_agent_ids.includes(a.id)} onChange={(e) => match(va, a.id, e.target.checked)} />
                               </label>

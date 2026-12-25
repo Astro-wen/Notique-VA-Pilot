@@ -1,4 +1,4 @@
-import { CHECK_FAILED, DRAFT_FAILED, NOT_FINISHED, NOT_SET_UP, logDetail } from "./log";
+import { CHECK_FAILED, DRAFT_FAILED, NOT_FINISHED, NOT_SET_UP, UNREADABLE, logDetail } from "./log";
 import { SECTION_KEYS, SECTION_TAGS, TASK_SECTIONS, type Section, type SuggestedTask } from "@/lib/types";
 import { CLOSELY, asNotes, askedFor, daysInDoubt, endsWithHer, herName, herPurpose, ofClient, onceEach, oneName, onePlace, onlyMissing, onlyPromised, onlySaid, ordersContact, plainly, roomsToFill, saidOn, stillUnsaid, takenOut, toCheck, withoutAmount, withoutGuessedNames, withoutPassing, withoutWeekday, workedOut } from "./certain";
 import { attends } from "./daykind";
@@ -194,10 +194,14 @@ export function parseTranscriptText(raw: string): RawLine[] {
     .slice(0, 4000);
 }
 
+/** The whole file is here and nothing else is asked, so what fails now fails every time. */
 export async function docxToText(buffer: Buffer): Promise<string> {
   const mammoth = await import("mammoth");
-  const result = await mammoth.extractRawText({ buffer });
-  return result.value;
+  try {
+    return (await mammoth.extractRawText({ buffer })).value;
+  } catch (err) {
+    throw failed("a document could not be opened", err, UNREADABLE);
+  }
 }
 
 /* ------------------------------------------------------------------ */

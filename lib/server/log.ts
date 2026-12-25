@@ -12,6 +12,8 @@ export function logDetail(where: string, detail: unknown): void {
 /** The plain sentences for work that could not be done. They are stored and shown, so nothing else may be. */
 export const NO_TEXT = "There is no text in this file. Ask for another copy.";
 export const NO_SPEECH = "There is no speech in this recording. Ask for another copy.";
+/** Only where the file itself is broken for certain: trying again cannot help, so no screen offers it. */
+export const UNREADABLE = "This file could not be read.";
 export const NOT_FINISHED = "This did not finish.";
 export const FILE_MISSING = "The file is missing. Delete this and add it again.";
 export const NOT_SET_UP = "This is not set up yet. Tell your admin.";
@@ -25,7 +27,7 @@ function oneOf(known: string[], otherwise: string) {
 }
 
 /** Why a conversation could not be prepared, safe to show. */
-export const conversationProblem = oneOf([NO_TEXT, NO_SPEECH, FILE_MISSING, NOT_SET_UP], NOT_FINISHED);
+export const conversationProblem = oneOf([NO_TEXT, NO_SPEECH, UNREADABLE, FILE_MISSING, NOT_SET_UP], NOT_FINISHED);
 /** Why the check of a watch did not work, safe to show. */
 export const watchProblem = oneOf([NOT_SET_UP], CHECK_FAILED);
 /** Why a first draft is missing, safe to show. */

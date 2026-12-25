@@ -89,6 +89,8 @@ export function CloseDialog({ open, onClose, user, people, closed = false, onClo
   const isUser = user.role === "agent";
   const served = closed ? [] : people.filter((u) => u.role === "agent" && user.assigned_agent_ids.includes(u.id));
   const others = people.filter((u) => u.role === "va" && u.id !== user.id);
+  // With nobody chosen, a User whom another VA serves as well still has that one.
+  const alone = served.filter((u) => !others.some((v) => v.assigned_agent_ids.includes(u.id)));
   const [next, setNext] = useState(others.length === 1 ? others[0].id : others.length ? "" : "none");
   const [asked, setAsked] = useState(false);
   const [deleting, setDeleting] = useState(closed);
@@ -206,7 +208,7 @@ export function CloseDialog({ open, onClose, user, people, closed = false, onClo
           </Field>
         ) : null}
         <p className="text-sm text-ink-2">
-          {first(user.name)} cannot sign in. {served.length ? `The work stays with ${names(served.map((u) => first(u.name)))}.` : "Everything stays here."}
+          {first(user.name)} cannot sign in. {served.length === 0 ? "Everything stays here." : next === "none" && alone.length ? `${names(alone.map((u) => first(u.name)))} ${alone.length === 1 ? "has" : "have"} no assistant until you choose one.` : null}
         </p>
         {copy.note}
         {failed ? <ErrorNote message={failed} /> : null}

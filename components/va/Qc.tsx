@@ -1,5 +1,5 @@
 "use client";
-import { useState } from "react";
+import { useEffect, useState } from "react";
 import { useSearchParams } from "next/navigation";
 import { ChevronRight } from "lucide-react";
 import { rpc } from "@/lib/client/api";
@@ -55,6 +55,16 @@ export function Qc({ nav }: { nav: VaNav }) {
   const params = useSearchParams();
   const [range, setRange] = useState<Range>(params.get("range") === "all" ? "all" : "week");
   const [open, setOpen] = useState(params.get("open"));
+  // The address says what is open, so the button of the browser finds it again too.
+  const address = params.toString();
+  useEffect(() => {
+    const now = new URLSearchParams(address);
+    for (const [key, value] of [["range", range === "all" ? range : null], ["open", open]] as const) {
+      if (value) now.set(key, value);
+      else now.delete(key);
+    }
+    if (now.toString() !== address) window.history.replaceState(null, "", `?${now}`);
+  }, [address, range, open]);
   // Both ranges come in together, so switching between them is instant.
   const { data: both, error, loading, reload } = useLoad(
     async () => {
@@ -90,7 +100,7 @@ export function Qc({ nav }: { nav: VaNav }) {
           <div className="mt-4 grid grid-cols-2 gap-3 lg:grid-cols-3">
             <Stat label="Conversations verified" value={data.eventsVerified} />
             <Stat label="Average time per conversation" value={span(data.avgReviewMinutes)} />
-            <Stat label="Time worked" value={data.totalMinutes === 0 && !data.eventsVerified && !data.tasksDelivered ? null : span(data.totalMinutes)} />
+            <Stat label="Time worked" value={span(data.totalMinutes)} />
             <Stat label="Tickets delivered" value={data.tasksDelivered} />
             <Stat label="Delivered by the day needed" value={data.byDayRate === null ? null : `${data.byDayRate}%`} />
             <Stat label="Average time on a ticket" value={span(data.avgTaskMinutes)} />

@@ -8,6 +8,8 @@ type Row = Record<string, unknown>;
 let accounts: string[] = [];
 let contacts: Row[] = [];
 let refuseContact = false;
+/** The account that has the address already. */
+let taken: Row | null = null;
 
 process.env.NEXT_PUBLIC_SUPABASE_URL = "http://database.invalid";
 process.env.SUPABASE_SECRET_KEY = "unit-test";
@@ -15,6 +17,8 @@ globalThis.fetch = async (input, init) => {
   const url = new URL(input instanceof Request ? input.url : String(input));
   const path = `${init?.method ?? "GET"} ${url.pathname}`;
   const body = typeof init?.body === "string" ? JSON.parse(init.body) : null;
+  if (path === "POST /auth/v1/admin/users" && taken) return Response.json({ code: 422, msg: "A user with this email address has already been registered" }, { status: 422 });
+  if (path === "GET /rest/v1/profiles") return Response.json(taken && url.searchParams.get("email") === `eq.${taken.email}` ? [taken] : []);
   if (path === "POST /auth/v1/admin/users") {
     accounts.push(randomUUID());
     return Response.json({ id: accounts.at(-1), email: body.email });
@@ -42,6 +46,7 @@ beforeEach(() => {
   accounts = [];
   contacts = [];
   refuseContact = false;
+  taken = null;
 });
 
 test("a User is added with her mobile number, or without one, and no notice is turned on", async () => {
@@ -59,4 +64,11 @@ test("a number that cannot be right, or cannot be saved, leaves no account behin
   refuseContact = true;
   await assert.rejects(create({ phone: "310 555 0123" }), { status: 500 });
   assert.deepEqual([accounts, contacts], [[], []]);
+});
+
+test("an address that is taken says whether its account is closed", async () => {
+  taken = { email: "ruth@example.invalid", closed_at: null };
+  await assert.rejects(create({}), { message: "An account with this email already exists." });
+  taken.closed_at = "2026-12-25T10:00:00Z";
+  await assert.rejects(create({ email: "Ruth@example.invalid" }), { message: "This email belongs to a closed account." });
 });
