@@ -412,8 +412,9 @@ export function TaskCard({ taskId, row, corrected, vaName, tz, preview, onClose,
   const canAttach = !preview && !!task && !CLOSED.includes(task.status);
   const suggested = task?.status === "suggested";
   const delivered = task?.status === "delivered";
-  // Notes about several clients come back without a file. That each part is with its client is all there is to read.
-  const read = !!data && delivered && task?.requested_via === SEVERAL && deliverables.length === 0;
+  // Notes about several clients come back without a file: that each part is with its client is all there is to read. What
+  // is about no client can be finished with an answer, which stands in the messages.
+  const read = !!data && delivered && (task?.requested_via === SEVERAL || !!data.project.is_own) && deliverables.length === 0;
   const parts = read ? data.messages.findLast((m) => m.sender_role === "system" && PARTS_PUT.test(m.body)) : undefined;
   const take = useRef(markUsed);
   useEffect(() => {

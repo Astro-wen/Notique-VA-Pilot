@@ -384,6 +384,11 @@ export function Ticket({ nav, taskId, onChanged }: { nav: VaNav; taskId: string;
   // After a second delivery: what the User has now, and what the first one carried, as on her side.
   const rounds = task.status === "delivered" ? deliveryRounds(data, listed) : null;
   const stale = ready.find((f) => f.id === draftFile?.stale) ?? null;
+  // What is about no client can need only an answer: once a VA has written one, it is done without a file, as such notes are.
+  const own = !!data.project.is_own;
+  const byWords = own && !several && !deliverables.length;
+  const answered = byWords && data.messages.some((m) => m.sender_role === "va");
+  const noFile = several || answered;
   // The file was made from a draft that was written before the request changed.
   const fromDraft = ready.some((f) => f.id === data.draft?.saved_file?.id);
   const outdated = !!draftFile?.outdated && fromDraft;
@@ -460,7 +465,7 @@ export function Ticket({ nav, taskId, onChanged }: { nav: VaNav; taskId: string;
     if (!done) return;
     setTypedMinutes(null);
     setConfirm(null);
-    tell(several ? "Done." : `${first} has it in Notique now.`, done.answer);
+    tell(noFile ? "Done." : `${first} has it in Notique now.`, done.answer);
   }
 
   /** Says what happened. When no notice went out to the User, its words are there to be sent by hand. */
@@ -585,7 +590,7 @@ export function Ticket({ nav, taskId, onChanged }: { nav: VaNav; taskId: string;
             </span>
           ) : null}
           {/* In a tab of its own, so what is being written here stays. */}
-          {!closed && !data.project.is_own ? (
+          {!closed && !own ? (
             <a className="btn inline-flex min-h-7 items-center rounded-md px-1 text-[13px] text-accent hover:underline pointer-coarse:min-h-11" href={`/va?${new URLSearchParams({ view: "project", agent: nav.agent.id, id: task.project_id, tab: "profile" })}`} target="_blank" rel="noopener">
               Notes about {client}
             </a>
@@ -741,7 +746,7 @@ export function Ticket({ nav, taskId, onChanged }: { nav: VaNav; taskId: string;
         <div className="flex flex-wrap items-center gap-x-5 gap-y-1 text-[13px] tabular-nums text-ink-2">
           {task.delivered_at ? (
             <span>
-              Delivered to {first} {inSentence(dateTime(task.delivered_at, tz))}
+              {several || byWords ? "Finished" : `Delivered to ${first}`} {inSentence(dateTime(task.delivered_at, tz))}
             </span>
           ) : null}
           {task.status === "delivered" && !askTime ? (
@@ -832,9 +837,9 @@ export function Ticket({ nav, taskId, onChanged }: { nav: VaNav; taskId: string;
 
       {task.status === "delivered" ? (
         <div>
-          {several ? null : <h3 className={heading}>Did {first} use it?</h3>}
+          {several || byWords ? null : <h3 className={heading}>Did {first} use it?</h3>}
           <div className="mt-2 flex flex-wrap gap-2">
-            {(["used_as_is", "edited", "not_used", "revision_requested"] as const).filter((f) => !several || f === "revision_requested").map((f) => (
+            {(["used_as_is", "edited", "not_used", "revision_requested"] as const).filter((f) => !(several || byWords) || f === "revision_requested").map((f) => (
               <Button key={f} size="sm" className={cx(task.agent_feedback === f && "!border-accent !bg-accent-soft !text-[#2f55cc]")} aria-pressed={task.agent_feedback === f} busy={busy === f} onClick={() => run(f, "setTaskFeedback", { feedback: f })}>
                 {f === "revision_requested" ? "Reopen ticket" : FEEDBACK_LABEL[f]}
               </Button>
@@ -870,20 +875,20 @@ export function Ticket({ nav, taskId, onChanged }: { nav: VaNav; taskId: string;
       {open ? (
         <div className="sticky bottom-0 -mx-4 flex flex-wrap items-center justify-end gap-3 border-t border-line bg-white px-4 py-3">
           <span className={cx("min-w-0 flex-1 basis-40 text-[13px] tabular-nums", stale ? "text-warn" : "truncate text-ink-3")} aria-live="polite">
-            {stale && draftFile?.problem ? <span className="text-bad">{draftFile.problem}</span> : stale ? (ready.length === 1 ? "The draft is newer than the file." : `The draft is newer than ${fileTitle(stale)}.`) : ready.length || several ? null : deliverables.length ? "Add the new version first." : "Add a deliverable first."}
+            {stale && draftFile?.problem ? <span className="text-bad">{draftFile.problem}</span> : stale ? (ready.length === 1 ? "The draft is newer than the file." : `The draft is newer than ${fileTitle(stale)}.`) : ready.length || noFile ? null : deliverables.length ? "Add the new version first." : own ? `Write to ${first} or add a deliverable first.` : "Add a deliverable first."}
           </span>
           {stale ? (
             <Button variant="primary" busy={busy === "file"} onClick={() => void updateFile()}>
               Update file
             </Button>
           ) : null}
-          <Button data-tour={several || data.project.is_own ? undefined : "ticket-deliver"} variant={(ready.length || several) && !stale ? "primary" : "outline"} icon={several ? undefined : <Send className="h-4 w-4" />} disabled={ready.length === 0 && !several} onClick={() => {
+          <Button data-tour={several || own ? undefined : "ticket-deliver"} variant={(ready.length || several) && !stale ? "primary" : "outline"} icon={noFile ? undefined : <Send className="h-4 w-4" />} disabled={ready.length === 0 && !noFile} onClick={() => {
               setTypedMinutes(null);
               setAskTime(false);
               setFail(null);
               setConfirm("deliver");
             }}>
-            {several ? "Done" : `Deliver to ${first}`}
+            {noFile ? "Done" : `Deliver to ${first}`}
           </Button>
         </div>
       ) : null}
@@ -893,7 +898,7 @@ export function Ticket({ nav, taskId, onChanged }: { nav: VaNav; taskId: string;
         onClose={() => {
           if (busy !== "deliver" && busy !== "cancel" && busy !== "file") setConfirm(null);
         }}
-        title={confirm === "deliver" ? (several ? task.title : `Deliver to ${nav.agent.name}`) : "Cancel this ticket?"}
+        title={confirm === "deliver" ? (noFile ? task.title : `Deliver to ${nav.agent.name}`) : "Cancel this ticket?"}
         footer={
           confirm === "deliver" ? (
             <>
@@ -902,11 +907,11 @@ export function Ticket({ nav, taskId, onChanged }: { nav: VaNav; taskId: string;
               </Button>
               <Button
                 variant={stale ? "outline" : "primary"}
-                icon={several ? undefined : <Send className="h-4 w-4" />}
+                icon={noFile ? undefined : <Send className="h-4 w-4" />}
                 busy={busy === "deliver"}
                 onClick={() => void deliver()}
               >
-                {several ? "Done" : stale ? "Deliver the older text" : `Deliver ${ready.length === 1 ? "" : `${ready.length} ${things} `}to ${first}`}
+                {noFile ? "Done" : stale ? "Deliver the older text" : `Deliver ${ready.length === 1 ? "" : `${ready.length} ${things} `}to ${first}`}
               </Button>
             </>
           ) : (
@@ -930,6 +935,7 @@ export function Ticket({ nav, taskId, onChanged }: { nav: VaNav; taskId: string;
       >
         {confirm === "deliver" ? (
           <div className="space-y-3 text-sm text-ink-2">
+            {noFile ? <p>{several ? `Done tells ${first} that each part is with its client.` : `Done tells ${first} that this request is finished.`}</p> : null}
             {ready.length ? (
               <ul className="space-y-1.5">
                 {ready.map((f) => (

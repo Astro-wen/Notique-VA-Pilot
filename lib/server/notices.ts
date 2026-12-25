@@ -9,7 +9,8 @@ import { whoActed, firstName } from "@/lib/client/who";
 import { vasInOrder, type Assignment } from "./assistant";
 import { isClosed } from "./closed";
 import { logDetail } from "./log";
-import { ASSISTANT_BODY, GIVEN_TEXT, SITE, channels, ended, normalizePhone, noticeTitle, plainText, questionText, quoted, readyText, requestLink, sendEmail, sendSms, severalWords, type NoticeKind } from "./notify";
+import { doneWithout } from "@/lib/several";
+import { ASSISTANT_BODY, FILED, GIVEN_TEXT, SITE, channels, doneText, ended, normalizePhone, noticeTitle, plainText, questionText, quoted, requestLink, sendEmail, sendSms, severalWords, type NoticeKind } from "./notify";
 import { CANCELLED, KNOWN_FROM, OPENED, REOPENED, givenOn, lastGiven, openedSince, type Given } from "./opened";
 import { pushKey, sendPush, type Device, type PushMessage } from "./push";
 import { db } from "./supabase";
@@ -236,7 +237,11 @@ async function onRequest(waiting: Row[], name: (id: string | null) => string): P
   const [who, link] = [name(row.sent_by), requestLink(task)];
   const title = noticeTitle(kind, who);
   const thing = { kind, count: 1, by: row.sent_by, who, title, link, body: WRITTEN.includes(kind) ? row.body : task.title };
-  if (kind === "delivered") return { row, thing: { ...thing, subject: `${who} finished: ${task.title}`, text: readyText(task.title, link) } };
+  if (kind === "delivered") {
+    const how = doneWithout(said);
+    const text = doneText(how, task.title, link);
+    return { row, thing: how === "parts" ? { ...thing, title: FILED.title(who), body: FILED.body, subject: FILED.title(who), text } : { ...thing, subject: `${who} finished: ${task.title}`, text } };
+  }
   return { row, thing: { ...thing, subject: title, text: GIVEN_TEXT[kind](who, about(task, given), link) } };
 }
 
@@ -401,8 +406,8 @@ async function stateOf(found: Row[], agentId: string, now: Date): Promise<Omit<N
 }
 
 /** A text that tells her what she was given, for the VA to send by hand. It names the one who wrote, as the notice and her screen do. */
-async function handText(task: Request, given: Given): Promise<string> {
-  if (given.kind === "delivered") return readyText(task.title, requestLink(task));
+async function handText(task: Request, given: Given, said: Said[]): Promise<string> {
+  if (given.kind === "delivered") return doneText(doneWithout(said), task.title, requestLink(task));
   const { name } = await peopleOf(task.agent_id, [given.sender_id]);
   return (given.kind === "question" ? questionText : GIVEN_TEXT[given.kind])(name(given.sender_id), about(task, given), requestLink(task));
 }
@@ -423,7 +428,7 @@ export async function noticeOn(task: Request, last: Given | null, said: Said[], 
   if (!given) return null;
   const state = await stateOf(all.filter((r) => r.status !== "sent" || !before(at(r), given.at)), task.agent_id, now);
   const late = state?.state === "sent" && now.getTime() - Date.parse(state.at as string) >= UNOPENED_MS;
-  return { ...(state ?? { state: "none", at: null, by: null, who: null }), kind: given.kind, given_at: given.at, words: !state || state.state === "held" || late ? await handText(task, given) : null };
+  return { ...(state ?? { state: "none", at: null, by: null, who: null }), kind: given.kind, given_at: given.at, words: !state || state.state === "held" || late ? await handText(task, given, said) : null };
 }
 
 /** The same for notes that wait for her answer, by note. A note of a conversation she got no notice of is not in it. */
@@ -454,6 +459,6 @@ export async function toldByHand(task: Request, last: Given, said: Said[], vaId:
   const told = await mine().select("id").eq("task_id", task.id).eq("channel", "hand").gte("send_at", given.at).limit(1);
   if (told.error) throw fail(told.error);
   if (told.data.length) return;
-  const res = await mine().insert({ agent_id: task.agent_id, kind: given.kind, channel: "hand", subject: checkin?.email ? "email" : null, body: await handText(task, given), status: "sent", sent_by: vaId, task_id: task.id, send_at: new Date().toISOString() });
+  const res = await mine().insert({ agent_id: task.agent_id, kind: given.kind, channel: "hand", subject: checkin?.email ? "email" : null, body: await handText(task, given, said), status: "sent", sent_by: vaId, task_id: task.id, send_at: new Date().toISOString() });
   if (res.error) throw fail(res.error);
 }

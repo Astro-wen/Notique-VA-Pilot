@@ -96,6 +96,10 @@ const didText = (did: string) => (assistant: string, title: string, link: string
 export const GIVEN_TEXT = { question: questionText, message: wroteText, cancelled: didText("cancelled"), reopened: didText("reopened") };
 export const readyText = (title: string, link: string) => (/\?["'\u201d)]*\s*$/.test(title) ? `Ready in Notique: ${title.trim()} ${link}` : `${title.replace(/[.\s]+$/, "")} is ready in Notique: ${link}`);
 
+/** That a request is finished. how: without a file, see doneWithout. Nothing is ready to take then. */
+export const doneText = (how: "parts" | "words" | null, title: string, link: string): string =>
+  how === "parts" ? `Your notes about several clients are filed, each part with its client. See them in Notique: ${link}` : how === "words" ? `Your request is done: ${ended(title)} See it in Notique: ${link}` : readyText(title, link);
+
 /** What the VA wrote for the check-in, when Notique sends it. A text the VA sends from their own phone can be answered there. */
 export const checkinText = (message: string, link: string) => `${message}\n\nAnswer in Notique: ${link}`;
 
@@ -146,6 +150,9 @@ export function noticeTitle(kind: NoticeKind, who: string, count = 1): string {
   if (kind === "assistant") return `${who} is your assistant now`;
   return count === 1 ? `${who} has a question` : `${who} has ${count} questions`;
 }
+
+/** Notes about several clients, each part with its client. */
+export const FILED = { title: (who: string) => `${who} filed your notes`, body: "Each part is with its client." };
 
 export const ASSISTANT_BODY = "Your clients and requests stay as they are.";
 

@@ -172,6 +172,8 @@ export function askAboutWork(client: string | null, files: CheckinTask["files"],
       if (rest !== name) return rest[0].toUpperCase() + rest.slice(1);
       return name.toLowerCase() === title.trim().replace(/"/g, "'").toLowerCase() ? "" : name;
     });
+  // Finished without a file: nothing was sent that could work for anybody.
+  if (client === null && files && !names.length && title.trim()) return `"${title.trim().replace(/"/g, "'").replace(/\.$/, "")}" is done. Did you see it in Notique?`;
   // A name that has the client in it is not told them twice.
   const forWho = !who || names[0]?.split(/[^\p{L}\p{N}]+/u).includes(who) ? "" : ` for ${who}`;
   if (!names[0]) return `The work I sent you${forWho} is in Notique. Did it work for you?`;

@@ -251,3 +251,16 @@ test("notes about several clients stay whole, in the details or as a file", () =
 test("no first draft is written for them", () => {
   assert.deepEqual(["several", "watch", "in_app", "auto", "text", null].map(noDraft), [true, true, false, false, false, false]);
 });
+
+test("c20: how a request was finished last, and what the check-in asks when there was no file", async () => {
+  const { doneWithout, finishedLine, partsPut } = await import("@/lib/several");
+  const line = (body: string, sender_role = "system") => ({ body, sender_role });
+  assert.equal(doneWithout([line("Toby reopened this request.")]), null);
+  assert.equal(doneWithout([line(partsPut("Toby")), line("Thank you", "agent")]), "parts");
+  assert.equal(doneWithout([line(finishedLine("Toby")), line("Toby Desk delivered the work.")]), null);
+  assert.equal(doneWithout([line("Toby Desk delivered 2 items."), line(finishedLine("Toby"))]), "words");
+  // What a person writes is no line of the product.
+  assert.equal(doneWithout([line("Toby finished this request.", "agent")]), null);
+  assert.equal(askAboutWork(null, [], "I am away from Dec 28 to Jan 4"), '"I am away from Dec 28 to Jan 4" is done. Did you see it in Notique?');
+  assert.equal(askAboutWork("", [], "Homes"), "The work I sent you for your client is in Notique. Did it work for you?");
+});

@@ -3455,3 +3455,41 @@ test("c43: the ticket knows when its ETA was set", async () => {
   assert.equal((await va("getTask", { task_id: id })).eta_set_at, at);
   assert.equal("eta_set_at" in (await user("getTask", { task_id: id })), false);
 });
+
+test("c20: a request about no client is finished once a VA wrote on it, without a file, and she finds the words", async () => {
+  tables.notifications = [];
+  const own = randomUUID();
+  tables.projects.push({ ...tables.projects[0], id: own, client_name: "Other requests", is_own: true });
+  const task = await user("createTask", { project_id: own, title: "I am away from Dec 28 to Jan 4" });
+  const row = tables.tasks.find((t) => t.id === task.id) as Row;
+  const finish = () => va("deliverTask", { task_id: task.id });
+  await assert.rejects(finish(), /Write a message, or add a file or a link, before you finish this\./);
+  // What the User wrote, or a VA wrote down for the User, is no answer.
+  await user("sendTaskMessage", { task_id: task.id, body: "Back on the 5th." });
+  await va("sendTaskMessage", { task_id: task.id, body: "And no calls.", as_agent: true, channel: "text" });
+  await assert.rejects(finish(), /Write a message/);
+  await va("sendTaskMessage", { task_id: task.id, body: "I will tell everybody who writes." });
+  const done = await finish();
+  // The messages of these tests run ahead of the clock.
+  row.delivered_at = new Date((clock += 1000)).toISOString();
+  assert.deepEqual([row.status, threadOf(task).slice(-2)], ["delivered", ["I will tell everybody who writes.", "Patrick finished this request."]]);
+  assert.match(done.pass_on, /^Your request is done: I am away from Dec 28 to Jan 4\. See it in Notique: https/);
+  assert.deepEqual((await va("getTask", { task_id: task.id })).notice.words, done.pass_on);
+  const hers = async () => ((await user("listProjects", {})) as unknown as Row[]).find((p) => p.id === own) as Row;
+  assert.deepEqual((await hers()).waiting.map((w: Row) => [w.kind, w.id]), [["ready", task.id]]);
+  // Her screen says so when she reads it.
+  row.delivered_at = new Date().toISOString();
+  await user("setTaskFeedback", { task_id: task.id, feedback: "used_as_is" });
+  assert.deepEqual((await hers()).finished.map((f: Row) => [f.id, f.by]), [[task.id, "Patrick"]]);
+  // Opened again and finished with a file, it is a delivery as any other.
+  await va("setTaskFeedback", { task_id: task.id, feedback: "revision_requested" });
+  tables.files.push({ id: randomUUID(), task_id: task.id, project_id: own, name: "Reply", kind: "deliverable", status: "draft", created_at: "2026-12-24T22:00:00.000Z" });
+  assert.match((await finish()).pass_on, / is ready in Notique: /);
+  assert.equal(threadOf(task).at(-1), "Patrick Hale delivered the work.");
+  await va("setTaskFeedback", { task_id: task.id, feedback: "revision_requested" });
+  await assert.rejects(finish(), /Add the new version/);
+  // A request about a client still needs a file or a link.
+  const other = await user("createTask", { project_id: PROJECT, title: "Homes" });
+  await va("sendTaskMessage", { task_id: other.id, body: "Here they are." });
+  await assert.rejects(va("deliverTask", { task_id: other.id }), /Add a file or a link/);
+});

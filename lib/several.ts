@@ -21,5 +21,17 @@ export const partsPut = (first: string): string => `${first} put each part with 
 
 export const PARTS_PUT = / put each part with its client\.$/;
 
+/** How a request about no client is finished with an answer in words: what the VA wrote is all there is to read. */
+export const finishedLine = (first: string): string => `${first} finished this request.`;
+
+const FINISHED = / finished this request\.$/;
+const CLOSING = / delivered (?:the work|\d+ items)\.$/;
+
+/** How a request was finished last, when that was without a file: "parts" for notes about several clients, "words" for an answer. messages: its thread, oldest first. */
+export function doneWithout(messages: { sender_role: string; body: string }[]): "parts" | "words" | null {
+  const line = messages.findLast((m) => m.sender_role === "system" && [CLOSING, FINISHED, PARTS_PUT].some((is) => is.test(m.body)))?.body ?? "";
+  return PARTS_PUT.test(line) ? "parts" : FINISHED.test(line) ? "words" : null;
+}
+
 /** No first draft is written for these: a watch has its own, and here there is nothing to write. */
 export const noDraft = (requestedVia: string | null | undefined): boolean => requestedVia === "watch" || requestedVia === SEVERAL;

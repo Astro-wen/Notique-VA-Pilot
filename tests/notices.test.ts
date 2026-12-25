@@ -568,7 +568,7 @@ test("with no key set everything is as before: no key for her page, nothing in t
 test("the ticket follows a notice: soon, sent, the text again after four hours, and when she opened it", async () => {
   const task = request("Homes");
   await deliver(task);
-  assert.deepEqual(await noticeOf(task), { kind: "delivered", state: "soon", at: null, by: null, who: null, words: null });
+  assert.deepEqual(await noticeOf(task), { kind: "delivered", given_at: task.delivered_at, state: "soon", at: null, by: null, who: null, words: null });
   wait(2 * MINUTES);
   await send();
   const sent = await noticeOf(task);
@@ -1232,4 +1232,35 @@ test("c49: each thing the line speaks of has its own moment, also when its words
   const asked = async (body: string) => { await ask(other, body); return noticeOf(other); };
   const [first, next] = [await asked("Which three?"), await asked("With a garage?")];
   assert.deepEqual([first?.words === next?.words, first?.given_at === next?.given_at], [true, false]);
+});
+
+test("c50, c20: finished without a file has words of its own, on the phone, in an email and in the text to copy", async () => {
+  tables.projects[0].is_own = true;
+  const [several, away] = [Object.assign(request("Notes about several clients"), { requested_via: "several" }), request("I am away from Dec 28 to Jan 4")];
+  await call(PATRICK, "deliverTask", { task_id: several.id });
+  wait(2 * MINUTES);
+  await send();
+  await write(away, "I will tell everybody who writes.");
+  await call(PATRICK, "deliverTask", { task_id: away.id });
+  wait(2 * MINUTES);
+  await send();
+  assert.deepEqual(shown().map((n) => [n.title, n.body]), [["Patrick filed your notes", "Each part is with its client."], ["Patrick finished a request", "I am away from Dec 28 to Jan 4"]]);
+  // By email, and by hand.
+  tables.push_devices = [];
+  Object.assign(process.env, { RESEND_API_KEY: "k", EMAIL_FROM: "a@example.invalid" });
+  tables.contact_prefs = [{ agent_id: RUTH.id, phone: null, notify: "email", brief: "off" }];
+  const link = (task: Row) => `https://notiqueva.vercel.app/agent?project=${PROJECT}&request=${task.id}`;
+  for (const task of [several, away]) {
+    await reopen(task);
+    await call(PATRICK, "deliverTask", { task_id: task.id });
+    tables.notifications.filter((n) => n.kind === "reopened").forEach((n) => (n.status = "dropped"));
+    wait(2 * MINUTES);
+    await send();
+  }
+  assert.deepEqual(mailed.map((m) => [m.subject, m.text]), [
+    ["Patrick filed your notes", `Your notes about several clients are filed, each part with its client. See them in Notique: ${link(several)}`],
+    ["Patrick finished: I am away from Dec 28 to Jan 4", `Your request is done: I am away from Dec 28 to Jan 4. See it in Notique: ${link(away)}`],
+  ]);
+  wait(5 * 60 * MINUTES);
+  assert.deepEqual([(await noticeOf(several))?.words, (await noticeOf(away))?.words], mailed.map((m) => m.text));
 });

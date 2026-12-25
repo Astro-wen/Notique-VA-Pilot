@@ -2,7 +2,7 @@
 import { createHash, createHmac, randomBytes, randomUUID } from "node:crypto";
 import { after } from "next/server";
 import { BUCKET, db } from "./supabase";
-import { SITE, briefText, channels, checkinText, normalizePhone, readyText, requestLink, sendEmail, sendSms, type BriefLine } from "./notify";
+import { SITE, briefText, channels, checkinText, doneText, normalizePhone, requestLink, sendEmail, sendSms, type BriefLine } from "./notify";
 import { WAIT_MS, noticeOn, noticeWays, noticesOnNotes, queueNotice, reachFor, sendDue, sendOn, toldByHand, type NewNotice } from "./notices";
 import { deviceFrom, pushKey } from "./push";
 import { nextBusinessDayNine, startOfWeekIn } from "./time";
@@ -34,7 +34,7 @@ import { CHECK_FAILED, DRAFT_FAILED, FILE_MISSING, NOT_FINISHED, NOT_SET_UP, NO_
 import { askOnRequest, askedFrom, checkinItems, checkinRows, holds, markAsked, toldOn, waitFromQuestion, questionOn, questionToUser, withoutGreeting } from "./checkin";
 import { contactHandlers, projectContacts } from "./contacts";
 import { accountHolds, ownCard } from "./ownCard";
-import { SEVERAL, noDraft, partsPut } from "../several";
+import { SEVERAL, doneWithout, finishedLine, noDraft, partsPut } from "../several";
 import { REASON_MAX, cancelledLine } from "../cancelled";
 import { hourChanged, hourSaid, withHour } from "./hour";
 import { NONE, clientOf, clientSaid, currentClients } from "@/lib/ownCard";
@@ -4825,8 +4825,12 @@ export const handlers: Record<string, Handler> = {
     const files = q(await db().from("files").select("status").eq("task_id", task.id).eq("kind", "deliverable")) as { status: string }[];
     // Notes about several clients are done once each part is with its client.
     const several = task.requested_via === SEVERAL;
+    // What is about no client can need only an answer. Once a VA wrote one, that is the work.
+    const own = !several && !files.length && (q(await db().from("projects").select("is_own").eq("id", task.project_id).single()) as Pick<Project, "is_own">).is_own;
+    const answered = !!own && (q(await db().from("task_messages").select("id").eq("task_id", task.id).eq("sender_role", "va").limit(1)) as { id: string }[]).length > 0;
+    const without = several || answered;
     // What the User sent back for changes is not delivered a second time.
-    if (!several && !files.some((f) => f.status === "draft")) throw new RpcError(files.length ? "Add the new version before you deliver this." : "Add a file or a link before you deliver this.");
+    if (!without && !files.some((f) => f.status === "draft")) throw new RpcError(files.length ? "Add the new version before you deliver this." : own ? "Write a message, or add a file or a link, before you finish this." : "Add a file or a link before you deliver this.");
     // Close the ticket first, on the state we read. Files are published only if that worked.
     const closed = wrote(
       await db().from("tasks").update({ status: "delivered", delivered_at: new Date().toISOString(), agent_feedback: null, ...pauseTimerPatch(task) }).eq("id", task.id).eq("status", task.status).select("*"),
@@ -4834,14 +4838,15 @@ export const handlers: Record<string, Handler> = {
     if (closed.length === 0) throw new RpcError(JUST_CHANGED, 409);
     const row = closed[0];
     const sent = wrote(await db().from("files").update({ status: "delivered" }).eq("task_id", task.id).eq("kind", "deliverable").eq("status", "draft").select("id")) as any[];
-    if (sent.length === 0 && !several) {
+    if (sent.length === 0 && !without) {
       // The last deliverable was removed while this was running. Put the ticket back.
       await db().from("tasks").update({ status: task.status, delivered_at: null }).eq("id", task.id).eq("status", "delivered");
       throw new RpcError("The last file was removed. Add one and deliver again.", 409);
     }
-    await systemMessage(task.id, several ? partsPut(p.name.split(" ")[0]) : `${p.name} delivered ${sent.length === 1 ? "the work" : `${sent.length} items`}.`);
+    const line = several ? partsPut(p.name.split(" ")[0]) : answered && sent.length === 0 ? finishedLine(p.name.split(" ")[0]) : `${p.name} delivered ${sent.length === 1 ? "the work" : `${sent.length} items`}.`;
+    await systemMessage(task.id, line);
     await audit(p, "task.deliver", "task", task.id, { files: sent.length, ...(await readTo(task.id, args)) });
-    const pass_on = (await notify({ agent_id: task.agent_id, kind: "delivered", by: p.id, task_id: task.id })) ? null : readyText(task.title, requestLink(task));
+    const pass_on = (await notify({ agent_id: task.agent_id, kind: "delivered", by: p.id, task_id: task.id })) ? null : doneText(doneWithout([{ sender_role: "system", body: line }]), task.title, requestLink(task));
     return { ...(await decorateTasks([row]))[0], ...(pass_on ? { pass_on } : {}) };
   },
 
