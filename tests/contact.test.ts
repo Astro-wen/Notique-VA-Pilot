@@ -1,0 +1,62 @@
+import assert from "node:assert/strict";
+import { test } from "node:test";
+import { briefText, checkinText, questionText, readyText } from "@/lib/server/notify";
+
+// The assistant prepares, the User sends. The model is played by a function that keeps what it was told.
+process.env.OPENROUTER_API_KEY = "unit-test";
+let system = "";
+let reply: object = {};
+globalThis.fetch = async (_url, init) => {
+  system = JSON.parse(String(init?.body)).messages[0].content;
+  return Response.json({ choices: [{ message: { content: JSON.stringify(reply) } }] });
+};
+const { draftDeliverable, extractFacts } = await import("@/lib/server/pipeline");
+
+const read = async (over: object, writtenBy: { role: "agent"; name: string } | null = null) => {
+  reply = { facts: [{ section: "next_steps", tag: "User", subject: "Morgan", lines: [1], confidence: 0.9, change_type: "new", statement: "Morgan will confirm the showing.", ...over }] };
+  return (await extractFacts({ lines: [{ start_ms: null, speaker: "Morgan", text: "I will confirm the showing." }], eventTitle: "Texts", eventType: "messages", occurredAt: "2026-12-24T10:00:00-07:00", timezone: "America/Denver", project: { client_name: "Owen Marsh", deal_type: "buyer", area: null, budget: null }, priorFacts: [], agentName: "Morgan", agentFullName: "Morgan Bailey", writtenBy })).facts[0];
+};
+
+test("the model that suggests work is told that nobody outside hears from the assistant", async () => {
+  await read({});
+  const rule = system.split("\n").find((l) => l.startsWith("   i. ")) ?? "";
+  for (const who of ["the client", "the other side's agent", "a lender", "an inspector", "a photographer", "a title officer", "an attorney", "a contractor"]) assert.ok(rule.includes(who), who);
+  assert.match(rule, /"Draft the email to the listing agent asking to confirm the showing time", never "Confirm the time with the listing agent"/);
+  assert.match(rule, /calling a public office such as the county/);
+  // Work that needs somebody outside still opens a ticket: the rule words it and never takes it away.
+  assert.match(system, /It never changes a tag and never leaves the task out/);
+  // The examples the model copies must keep the rule themselves.
+  assert.doesNotMatch(system, /itself: "Request the/);
+  assert.doesNotMatch(system, /"Get the confirmed time from the listing agent and/);
+});
+
+test("the model that writes the first draft is told that the User sends and calls", async () => {
+  reply = { draft: "Hi Dale, is 3 PM still good? Morgan", gaps: [] };
+  await draftDeliverable({ title: "Call the listing agent and confirm 3 PM", description: "", category: "Other", clientName: "Owen Marsh", dealType: null, area: null, budget: null, facts: [], thread: [] });
+  assert.match(system, /The agent sends every message and makes every call\./);
+  assert.match(system, /"gaps" never tells the assistant to contact them/);
+});
+
+test("the words of a task about a third party are never changed after the model", async () => {
+  const task = { title: "Confirm the time with the listing agent", description: "Call Dale Okafor and confirm 3 PM." };
+  const said = (await read({ suggested_task: task })).suggested_task;
+  assert.deepEqual([said?.title, said?.description], [task.title, task.description]);
+  const asked = (await read({ tag: "Request", statement: "Call the listing agent and confirm 3 PM." }, { role: "agent", name: "Morgan" })).suggested_task;
+  assert.deepEqual([asked?.title, asked?.description], ["Call the listing agent and confirm 3 PM", "Call the listing agent and confirm 3 PM."]);
+});
+
+test("a text or an email from Notique says where the answer goes, because nobody reads a reply to it", () => {
+  const link = "https://notiqueva.vercel.app/agent?project=1&request=2";
+  assert.equal(questionText("Paolo", "Draft the offer for 12 Elm St.", link), `Paolo needs your answer: Draft the offer for 12 Elm St. Answer in Notique: ${link}`);
+  assert.equal(readyText("Pull three comparable sales.", link), `Pull three comparable sales is ready in Notique: ${link}`);
+  assert.equal(checkinText("Hi Morgan, it's Paolo. Should I pull the sales?", link), `Hi Morgan, it's Paolo. Should I pull the sales?\n\nAnswer in Notique: ${link}`);
+});
+
+test("the morning brief ends with the link, also when its lines are long", () => {
+  const link = "https://notiqueva.vercel.app/agent";
+  assert.equal(briefText("Morgan", ["Coming today: Pull the sales (Owen Marsh)"], link), `Good morning Morgan. One thing for today:\n1. Coming today: Pull the sales (Owen Marsh)\nOpen Notique: ${link}`);
+  for (const line of ["Can you confirm: A fenced yard. (Owen Marsh)", "Paolo needs your answer: Pull the sales", "Should Paolo do this? Pull the sales", "Should your assistant do this? Pull the sales"])
+    assert.ok(briefText("Morgan", ["Ready for you: The list", line], link).endsWith(`\nAnswer in Notique: ${link}`), line);
+  const long = briefText("Morgan", Array.from({ length: 6 }, () => `Can you confirm: ${"a word ".repeat(80)}`), link);
+  assert.ok(long.length <= 1500 && long.endsWith(link));
+});

@@ -2,7 +2,7 @@
 import { createHash, createHmac, randomBytes, randomUUID } from "node:crypto";
 import { after } from "next/server";
 import { BUCKET, db } from "./supabase";
-import { channels, normalizePhone, sendEmail, sendSms } from "./notify";
+import { briefText, channels, checkinText, normalizePhone, questionText, readyText, sendEmail, sendSms } from "./notify";
 import { nextBusinessDayNine, startOfWeekIn } from "./time";
 import { namesSheKnows, vasInOrder, type Assignment } from "./assistant";
 import {
@@ -1710,7 +1710,7 @@ export async function sendMorningBriefs(): Promise<{ sent: number; skipped: numb
         continue;
       }
       const top = lines.slice(0, 6);
-      const body = [`Good morning ${agent.name.split(" ")[0]}. ${top.length === 1 ? "One thing" : `${top.length} things`} for today:`, ...top.map((l, i) => `${i + 1}. ${l}`), `Open Notique: ${SITE()}/agent`].join("\n");
+      const body = briefText(agent.name.split(" ")[0], top, `${SITE()}/agent`);
       const out = await reachUser(row.agent_id, "brief", row.brief, `Today: ${top.length === 1 ? "1 thing" : `${top.length} things`}`, body, null);
       if (out.sent.length) sent += 1;
       else skipped += 1;
@@ -3566,7 +3566,7 @@ export const handlers: Record<string, Handler> = {
       wrote(await db().from("tasks").update({ status: "waiting", ...pauseTimerPatch(task) }).eq("id", task.id).eq("status", "in_progress").select("id"));
       // The request is with her assistant, and her home page says the same, whichever VA wrote the question.
       const assistant = await assistantOf(task, "Your assistant");
-      notifyLater(task.agent_id, "question", `${assistant} has a question`, `${assistant} needs your answer: ${ended(task.title)} ${requestLink(task)}`, p);
+      notifyLater(task.agent_id, "question", `${assistant} has a question`, questionText(assistant, ended(task.title), requestLink(task)), p);
     } else if (senderRole === "agent" && task.status === "waiting") {
       wrote(await db().from("tasks").update({ status: "in_progress" }).eq("id", task.id).eq("status", "waiting").select("id"));
     }
@@ -3594,7 +3594,7 @@ export const handlers: Record<string, Handler> = {
     await systemMessage(task.id, `${p.name} delivered ${sent.length === 1 ? "the work" : `${sent.length} items`}.`);
     await audit(p, "task.deliver", "task", task.id, { files: sent.length, ...(await readTo(task.id, args)) });
     const hers = (await herAssistant(task.agent_id))?.id === p.id;
-    notifyLater(task.agent_id, "delivered", `${hers ? `${p.name.split(" ")[0]} finished` : "Ready for you"}: ${task.title}`, `${task.title.replace(/[.\s]+$/, "")} is ready. ${requestLink(task)}`, p);
+    notifyLater(task.agent_id, "delivered", `${hers ? `${p.name.split(" ")[0]} finished` : "Ready for you"}: ${task.title}`, readyText(task.title, requestLink(task)), p);
     return (await decorateTasks([row]))[0];
   },
 
@@ -3683,7 +3683,7 @@ export const handlers: Record<string, Handler> = {
     await assertAgentAccess(p, agentId);
     const channel = ["email", "sms", "both"].includes(args.channel) ? (args.channel as ReachChannel) : null;
     if (!channel) throw new RpcError("Choose email, text or both.");
-    const body = longText(args.message, "Message", 1500);
+    const body = checkinText(longText(args.message, "Message", 1400), `${SITE()}/agent`);
     const hers = (await herAssistant(agentId))?.id === p.id;
     const delivery = await reachUser(agentId, "checkin", channel, hers ? `Check-in from ${p.name.split(" ")[0]} at Notique` : "Check-in from Notique", body, p);
     if (delivery.sent.length === 0) throw new RpcError("The message was not sent. Copy it and send it yourself.", 502);

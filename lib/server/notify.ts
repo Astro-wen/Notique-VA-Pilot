@@ -1,4 +1,5 @@
 import { logDetail } from "./log";
+import { cutWords } from "./work";
 
 /**
  * Outbound messages to users: email through Resend, text through Twilio.
@@ -69,3 +70,26 @@ export async function sendSms(to: string, body: string): Promise<void> {
     throw notSent("text", `refused with ${res.status}, code ${out?.code ?? "none"}`);
   }
 }
+
+/* ---------- The words of the messages ---------- */
+
+// Nobody reads a reply to these texts and emails, so each one ends with the place in Notique where the answer goes.
+
+/** The assistant asked something on a request. The title is a sentence of its own. */
+export const questionText = (assistant: string, title: string, link: string) => `${assistant} needs your answer: ${title} Answer in Notique: ${link}`;
+
+export const readyText = (title: string, link: string) => `${title.replace(/[.\s]+$/, "")} is ready in Notique: ${link}`;
+
+/** What the VA wrote for the check-in, when Notique sends it. A text the VA sends from their own phone can be answered there. */
+export const checkinText = (message: string, link: string) => `${message}\n\nAnswer in Notique: ${link}`;
+
+/** A line of the brief that waits for a word from the User. */
+const ASKS = /^(?:Can you confirm: |Should .+ do this\? |.+ needs your answer: )/;
+
+/** The morning brief. A long line is cut, so a text never loses the link at its end. */
+export const briefText = (first: string, lines: string[], link: string) =>
+  [
+    `Good morning ${first}. ${lines.length === 1 ? "One thing" : `${lines.length} things`} for today:`,
+    ...lines.map((l, i) => `${i + 1}. ${l.length > 200 ? `${cutWords(l, 197)}...` : l}`),
+    `${lines.some((l) => ASKS.test(l)) ? "Answer in" : "Open"} Notique: ${link}`,
+  ].join("\n");

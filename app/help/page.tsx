@@ -54,7 +54,7 @@ const FOR_VA: Topic[] = [
       ["Can I send the first draft as it is?", "No. Fill in every [ADD: ...] and check each fact."],
       ["The User answered me by text.", "Open the ticket and log what they said."],
       ["The User asked for something by text, email or phone.", "Open Tickets and log the request."],
-      ["Can I contact the User's client or a lender?", "No. You research and draft. The User sends it."],
+      ["Can I contact a client, a lender or another agent?", "No. You prepare, and the User sends."],
     ],
   },
   {
