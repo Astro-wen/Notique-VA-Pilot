@@ -210,7 +210,8 @@ export function AddEventDialog({ open, onClose, projects, agentId, defaultProjec
   // With a heading this is the user's own dialog: one thing at a time, plain words, and an ending that says who has it.
   const user = !!heading;
   const assistant = me?.assistant?.split(" ")[0] || "your assistant";
-  const Assistant = assistant === "your assistant" ? "Your assistant" : assistant;
+  // Without an assistant nobody is named.
+  const Assistant = me?.assistant ? assistant : "We";
   // The day and time are the User's, whatever clock the device keeps. The VA often sits on another side of the world.
   const theirs = me?.agents.find((a) => a.id === agentId);
   const tz = user ? me?.profile.timezone : theirs?.timezone;
@@ -764,18 +765,20 @@ export function AddEventDialog({ open, onClose, projects, agentId, defaultProjec
     phase === "done" && outcome ? (
       <div className="py-6 text-center" role="status">
         <div className={cx("mx-auto flex h-12 w-12 items-center justify-center rounded-full", failedRead ? "bg-warn-soft text-warn" : "bg-ok-soft text-ok")}>{failedRead ? <AlertCircle className="h-6 w-6" aria-hidden /> : <Check className="h-6 w-6" aria-hidden />}</div>
-        <h3 className="mt-4 text-[19px] font-semibold">{failedRead ? "We could not read it" : `${Assistant} has it`}</h3>
+        <h3 className="mt-4 text-[19px] font-semibold">{failedRead ? "We could not read it" : me?.assistant ? `${assistant} has it` : "We have it"}</h3>
         <p className="mx-auto mt-1.5 max-w-xs text-balance text-sm tabular-nums text-ink-2 [overflow-wrap:anywhere]">
           {failedRead
             ? `${Assistant} will try again.`
             : outcome.files
               ? `${outcome.files.count === 1 ? "It is" : "They are"} in the files for ${outcome.client}.`
-              : `${Assistant} checks the notes by ${byWhen(outcome.event?.due_at, me?.profile.timezone)}.`}
+              : me?.assistant
+                ? `${assistant} checks the notes by ${byWhen(outcome.event?.due_at, me.profile.timezone)}.`
+                : `The notes show under ${outcome.client} in a few minutes.`}
         </p>
       </div>
     ) : phase === "sending" && progress ? (
       <div className="py-8 text-center" role="status" aria-live="polite">
-        <h3 className="text-[17px] font-semibold">{user ? `Sending to ${assistant}` : "Uploading"}</h3>
+        <h3 className="text-[17px] font-semibold">{!user ? "Uploading" : me?.assistant ? `Sending to ${assistant}` : "Sending"}</h3>
         <div className="mx-auto mt-5 h-1.5 max-w-xs overflow-hidden rounded-full bg-line" role="progressbar" aria-valuemin={0} aria-valuemax={100} aria-valuenow={pct}>
           <div className="h-full rounded-full bg-ink transition-[width] duration-300 ease-out" style={{ width: `${pct}%` }} />
         </div>
@@ -893,7 +896,7 @@ export function AddEventDialog({ open, onClose, projects, agentId, defaultProjec
           </Button>
         )}
         <Button variant="primary" onClick={submit} busy={busy}>
-          {user ? (problem?.where === "send" ? "Try again" : `Send to ${assistant}`) : kind === "files" ? "Add to client" : "Add conversation"}
+          {user ? (problem?.where === "send" ? "Try again" : me?.assistant ? `Send to ${assistant}` : "Send") : kind === "files" ? "Add to client" : "Add conversation"}
         </Button>
       </>
     );

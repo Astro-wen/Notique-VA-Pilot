@@ -1,16 +1,9 @@
 /** The ETA against the day and the hour the User promised. Only what is certain counts: a promise that shows no full hour has its day alone. */
-import { dayText, fromLocalInput, toLocalInput } from "@/lib/client/format";
+import { dayText, fromLocalInput, hourOf, toLocalInput } from "@/lib/client/format";
 import type { Task } from "@/lib/types";
 import { missedDay } from "./words";
 
 type Promised = Pick<Task, "eta" | "promised" | "status" | "is_request" | "day_kind" | "day_time">;
-
-/** "13:30" for "1:30 PM", "12:00" for "noon". Null for a bare "3", which may be either half of the day, and for midnight, which may be either end of it. */
-export function hourOf(text: string | null | undefined): string | null {
-  if (/^noon$/i.test(text ?? "")) return "12:00";
-  const m = /^(1[0-2]|[1-9])(?::([0-5]\d))?\s*([ap])\.?m\.?$/i.exec(text ?? "");
-  return m ? `${String((Number(m[1]) % 12) + (/p/i.test(m[3]) ? 12 : 0)).padStart(2, "0")}:${m[2] ?? "00"}` : null;
-}
 
 /** The promised hour as a date and time field holds it. The time of a showing is no deadline, so it gives none. */
 function promisedAt(task: Promised): string | null {

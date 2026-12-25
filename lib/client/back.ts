@@ -21,29 +21,3 @@ export function backLine(assistant: string, day: string, kind: DayWord | null | 
   const back = backOn(now, zone);
   return back && lastDay(day, kind) < back ? `${assistant} is back ${dayAhead(back, toLocalInput(now.toISOString(), zone).slice(0, 10))}.` : null;
 }
-
-/** A request the assistant has, as the home page gets it. */
-interface Open {
-  eta: string | null;
-  promised?: string | null;
-  day_kind?: DayWord | null;
-  is_request?: boolean;
-}
-
-/**
- * "Patrick is back Monday. Walter was promised this Sunday." for a request whose day falls before the assistant is
- * back. Null once that day has passed, and when the assistant gave a time on or before it. `client` is how a sentence names the client.
- */
-export function backBeforeDay(t: Open, assistant: string, client: string, tz?: string | null, now = new Date()): string | null {
-  if (!t.promised) return null;
-  const back = backLine(assistant, t.promised, t.day_kind, tz, now);
-  const today = toLocalInput(now.toISOString(), tz ?? "America/Los_Angeles").slice(0, 10);
-  const last = lastDay(t.promised, t.day_kind);
-  if (!back || last < today || (t.eta && toLocalInput(t.eta, tz ?? "America/Los_Angeles").slice(0, 10) <= last)) return null;
-  const day = dayAhead(t.promised, today);
-  if (t.day_kind === "for") return `${back} This is for ${day}.`;
-  // "Walter was promised this today" would tell when he was promised it.
-  const when = t.day_kind === "before" ? `before ${day}` : /^to/.test(day) ? `by ${day}` : day;
-  if (t.is_request) return `${back} You need this ${t.day_kind === "before" ? "before" : "by"} ${day}.`;
-  return `${back} ${client[0].toUpperCase()}${client.slice(1)} was promised this ${when}.`;
-}

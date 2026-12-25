@@ -262,10 +262,10 @@ function Requests({
   );
 }
 
-export function AgentProject({ projectId, preview, onBack, openRequest, suggestions, onRequestClosed }: { projectId: string; preview?: boolean; onBack?: () => void; /** The request named in the address. */ openRequest?: string | null; /** Opens the requests at the suggested ones. */ suggestions?: boolean; /** That request was closed, so the address should drop it. */ onRequestClosed?: () => void }) {
+export function AgentProject({ projectId, preview, onBack, openRequest, atNotes, onRequestClosed }: { projectId: string; preview?: boolean; onBack?: () => void; /** The request named in the address. */ openRequest?: string | null; /** Opens the page at the notes that wait for her answer. */ atNotes?: boolean; /** That request was closed, so the address should drop it. */ onRequestClosed?: () => void }) {
   const { data, error, loading, reload } = useLoad(() => rpc<ProjectDetail>("getProject", { project_id: projectId, as_agent: true }), [projectId], { refreshMs: 30000 });
   // A request tapped on home opens right away.
-  const [tab, setTab] = useState<Tab>(openRequest || suggestions ? "tasks" : "status");
+  const [tab, setTab] = useState<Tab>(openRequest ? "tasks" : "status");
   const [taskId, setTaskId] = useState<string | null>(openRequest ?? null);
   const [newTask, setNewTask] = useState(false);
   const [add, setAdd] = useState(false);
@@ -281,8 +281,15 @@ export function AgentProject({ projectId, preview, onBack, openRequest, suggesti
     toast(said);
   };
 
-  const [ideasFirst, setIdeasFirst] = useState(!!suggestions && !openRequest);
+  const [ideasFirst, setIdeasFirst] = useState(false);
   const [settled, setSettled] = useState<Settled | null>(null);
+  // Where the page opens. After that it is hers to scroll.
+  const toNotes = useRef(!!atNotes);
+  useLayoutEffect(() => {
+    if (!toNotes.current || !data) return;
+    toNotes.current = false;
+    document.getElementById("to-confirm")?.scrollIntoView({ block: "start" });
+  }, [data]);
   // What she is typing into a Fix box stays while she looks at another tab or another client.
   const fixes = useFixes(`${projectId}.notes`, data?.agent.timezone);
   const answers = useFixes(`${projectId}.confirm`, data?.agent.timezone);
@@ -365,12 +372,12 @@ export function AgentProject({ projectId, preview, onBack, openRequest, suggesti
   // What waits on the user in other places. Notes to confirm are answered right below, so they are not repeated here.
   const attention: { text: string; action: string; go: () => void; primary?: boolean }[] = [];
   const toConfirm = data.needsInput ?? [];
-  if (waiting.length) attention.push({ text: `${who} has ${waiting.length === 1 ? "a question" : `${waiting.length} questions`} for you`, action: "Answer", go: firstOf(waiting), primary: true });
-  if (toReview.length) attention.push({ text: `${toReview.length} finished ${toReview.length === 1 ? "request is" : "requests are"} ready to review`, action: "Review", go: firstOf(toReview), primary: !waiting.length });
+  if (waiting.length) attention.push({ text: `${who} has ${waiting.length === 1 ? "a question" : `${waiting.length} questions`}`, action: "Answer", go: firstOf(waiting), primary: true });
+  if (toReview.length) attention.push({ text: `${toReview.length} finished ${toReview.length === 1 ? "request" : "requests"}`, action: "Review", go: firstOf(toReview), primary: !waiting.length });
   if (suggested.length)
     attention.push({
-      text: `${suggested.length} suggested ${suggested.length === 1 ? "follow-up" : "follow-ups"} from your conversations`,
-      action: "See suggestions",
+      text: `${suggested.length} suggested ${suggested.length === 1 ? "follow-up" : "follow-ups"}`,
+      action: "See",
       go: () => {
         setIdeasFirst(true);
         setTab("tasks");

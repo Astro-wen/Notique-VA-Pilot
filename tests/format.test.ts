@@ -262,6 +262,23 @@ test("a day she set herself reads You, and goes back to the ticket as it was", (
   assert.equal(correctionForTicket(read, "Find a stager."), read);
 });
 
+test("a time after the promised day or hour says both, in the colour for late", () => {
+  // It is Wednesday, December 23, 10:00 AM.
+  const line = (eta: string, more: object = {}) => expected({ eta, promised: "2026-12-28", day_kind: "by", ...more }, LA);
+  assert.deepEqual(line("2026-12-30T01:00:00Z"), { text: "Expected Tue, Dec 29, 5:00 PM. Promised for Mon, Dec 28.", late: true });
+  assert.equal(line("2026-12-30T01:00:00Z", { is_request: true })?.text, "Expected Tue, Dec 29, 5:00 PM. Needed by Mon, Dec 28.");
+  assert.deepEqual(line("2026-12-29T01:00:00Z"), { text: "Expected Mon, Dec 28, 5:00 PM", late: false });
+  const noon = { promised: "2026-12-24", day_time: "noon" };
+  assert.equal(line("2026-12-25T01:00:00Z", noon)?.text, "Expected tomorrow at 5:00 PM. Promised for Thu, Dec 24 at noon.");
+  assert.equal(line("2026-12-24T20:00:00Z", noon)?.late, false);
+  // "By 3" may be either half of the day, and the hour of a showing is no deadline. Then the day alone counts.
+  for (const more of [{ day_time: "3" }, { day_kind: "for", day_time: "10 AM" }]) assert.equal(line("2026-12-25T01:00:00Z", { ...noon, ...more })?.late, false);
+  assert.equal(line("2026-12-25T18:00:00Z", { ...noon, day_kind: "for", day_time: "10 AM" })?.text, "Expected Fri, Dec 25, 10:00 AM. For Thu, Dec 24 at 10 AM.");
+  assert.equal(line("2026-12-27T18:00:00Z", { promised: "2026-12-27", day_kind: "before" })?.text, "Expected Sun, Dec 27, 10:00 AM. Promised before Sun, Dec 27.");
+  assert.equal(line("2026-12-25T01:00:00Z", { promised: "2026-12-22", day_time: "noon" })?.text, "Expected tomorrow at 5:00 PM. Was promised for Tue, Dec 22.");
+  assert.deepEqual(line("2026-12-22T18:00:00Z"), { text: "Was expected yesterday at 10:00 AM", late: true });
+});
+
 test("DATES-8 A: a day line says what kind of day it is", () => {
   const line = (more: object, promised = "2027-01-07") => expected({ eta: null, promised, description: "Do it.", ...more }, LA)?.text;
   const shoot = { day_kind: "for", day_time: "10 AM" } as const;

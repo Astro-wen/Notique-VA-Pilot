@@ -101,15 +101,38 @@ const lower = (text: string) => text.charAt(0).toLowerCase() + text.slice(1);
 /**
  * When a request will be there, as the User reads it: the time the assistant gave, or else the day the User
  * promised their client, or named when they asked for the work in a note. Null when neither is known.
+ * A time after that day or hour says both.
  * A day that was changed says "Now", because the title keeps the words it was opened with. One that was moved back does not.
  */
 export function expected(t: { eta: string | null; promised?: string | null; is_request?: boolean; description?: string; day_moved?: boolean } & DayKind, tz?: string | null): { text: string; late: boolean } | null {
-  if (t.eta) return { text: `${isPast(t.eta) ? "Was expected" : "Expected"} ${inSentence(dateTime(t.eta, tz))}`, late: isPast(t.eta) };
+  if (t.eta) {
+    const missed = etaMisses({ ...t, eta: t.eta }, tz);
+    return { text: `${isPast(t.eta) ? "Was expected" : "Expected"} ${inSentence(dateTime(t.eta, tz))}${missed ? `. ${missed}.` : ""}`, late: isPast(t.eta) || !!missed };
+  }
   if (!t.promised) return null;
   const late = t.promised < dayKey(new Date(), safeTz(tz));
   // A day that has passed says so in words, like the time above.
   const words = dayWords(t.is_request ? "Needed" : "Promised", t.promised, late ? { day_kind: t.day_kind } : t);
   return { text: late ? `Was ${lower(words)}` : t.day_moved ?? dayMoved(t.description ?? "", t.promised) ? `Now ${lower(words)}` : words, late };
+}
+
+/** "13:30" for "1:30 PM", "12:00" for "noon". Null for a bare "3", which may be either half of the day, and for midnight, which may be either end of it. */
+export function hourOf(text: string | null | undefined): string | null {
+  if (/^noon$/i.test(text ?? "")) return "12:00";
+  const m = /^(1[0-2]|[1-9])(?::([0-5]\d))?\s*([ap])\.?m\.?$/i.exec(text ?? "");
+  return m ? `${String((Number(m[1]) % 12) + (/p/i.test(m[3]) ? 12 : 0)).padStart(2, "0")}:${m[2] ?? "00"}` : null;
+}
+
+/** "Promised for Mon, Dec 28" when the time the assistant gave is after that day, or after its hour. Null when it is in time. The hour of a showing is no deadline. */
+function etaMisses(t: { eta: string; promised?: string | null; is_request?: boolean } & DayKind, tz?: string | null): string | null {
+  if (!t.promised) return null;
+  const at = toLocalInput(t.eta, safeTz(tz));
+  const hour = (t.day_kind ?? "by") === "by" ? hourOf(t.day_time) : null;
+  const inTime = t.day_kind === "before" ? at.slice(0, 10) < t.promised : hour ? at <= `${t.promised}T${hour}` : at.slice(0, 10) <= t.promised;
+  if (inTime) return null;
+  const past = t.promised < dayKey(new Date(), safeTz(tz));
+  const words = dayWords(t.is_request ? "Needed" : "Promised", t.promised, past ? { day_kind: t.day_kind } : t);
+  return past ? `Was ${lower(words)}` : words;
 }
 
 /** On a request that a later conversation may have made unnecessary. */

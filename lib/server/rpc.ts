@@ -41,6 +41,7 @@ import { BY_HAND, NEEDED_BY, actsIn, chainOf, dayKinds, daysSet, hangsOn, logRow
 import { afterLine, changeLine, corrected as correctedNote, correctionIn, cutTitle, cutWords, dayChanged, dayRemoved, daySet, kept, longDay, sameWork, titleFrom, withCorrection, withoutCorrection, type Changed } from "./work";
 import { byVerify, checkBy, datedWork, dayOf, dueCounts, earlyWork, localDay, promisedDay, worklistHandlers, type TicketNote } from "./worklist";
 import { ANSWERED, asNew, firstWords, newMessagesOn, questionIn, type Said } from "./unread";
+import { OPENED, unopenedOn } from "./opened";
 import { ANSWER_MAX, ASK, QUESTION_MAX, askWith, readOnNotes } from "./questions";
 import { wantsWords } from "@/lib/client/asked";
 import { pendingSenderCount, syncAllMailboxes } from "./mail/sync";
@@ -79,6 +80,7 @@ import type {
   ReachChannel,
   TaskDraft,
   SuggestedTask,
+  WaitingRow,
 } from "@/lib/types";
 import { SECTION_KEYS, SECTION_TAGS, TASK_SECTIONS } from "@/lib/types";
 
@@ -1438,22 +1440,18 @@ async function agentSummaries(p: Profile): Promise<AgentSummary[]> {
   }));
 }
 
-async function projectList(agentId: string): Promise<ProjectListItem[]> {
+/** forHer: the User reads it herself, so it also says what waits on her. */
+async function projectList(agentId: string, forHer: boolean): Promise<ProjectListItem[]> {
   const projects = q(await db().from("projects").select("*").eq("agent_id", agentId).is("archived_at", null).order("created_at", { ascending: false })) as Project[];
   if (projects.length === 0) return [];
   const ids = projects.map((p) => p.id);
-  const events = q(await db().from("events").select("id,project_id,status,source,occurred_at,due_at").in("project_id", ids)) as any[];
+  const events = q(await db().from("events").select("id,project_id,status,source,occurred_at").in("project_id", ids)) as any[];
   const tasks = q(await db().from("tasks").select("id,project_id,agent_id,status,agent_feedback,title,description,eta,created_at,assigned_at,delivered_at,origin_fact_id").in("project_id", ids)) as any[];
   const promised = await ticketDays(tasks.filter((t) => ["received", "in_progress"].includes(t.status)));
   const kinds = await dayKinds(tasks, promised, unread);
   const moved = await movedFrom(tasks, promised);
   const doubts = await doubtsOn(tasks.filter((t) => ["received", "in_progress"].includes(t.status)).map((t) => t.id));
-  const changes = await changesOn(tasks.filter((t) => ["received", "in_progress"].includes(t.status)));
-  const submittedIds = events.filter((e) => e.status === "submitted").map((e) => e.id);
-  const toConfirm = submittedIds.length
-    ? (q(await db().from("facts").select("project_id").in("event_id", submittedIds).eq("verdict", "insufficient").is("resolved_at", null)) as { project_id: string }[])
-    : [];
-  const questions = await questionsOn(tasks.filter((t) => t.status === "waiting"), agentId);
+  const hers = forHer ? await waitingOnHer(agentId, tasks, events.filter((e) => e.status === "submitted").map((e) => e.id)) : null;
   return projects.map((p) => {
     const ev = events.filter((e) => e.project_id === p.id);
     const last = ev.map((e) => e.occurred_at).sort().pop() ?? null;
@@ -1461,42 +1459,72 @@ async function projectList(agentId: string): Promise<ProjectListItem[]> {
       ...p,
       event_count: ev.filter((e) => e.status === "submitted").length,
       pending_events: ev.filter((e) => ["processing", "extracting", "ready", "in_review"].includes(e.status)).length,
-      verify_due: ev.filter((e) => ["processing", "extracting", "ready", "in_review"].includes(e.status) && e.due_at).map((e) => e.due_at as string).sort().pop() ?? null,
       open_tasks: tasks.filter((t) => t.project_id === p.id && ["received", "in_progress", "waiting"].includes(t.status)).length,
-      to_review: tasks.filter((t) => t.project_id === p.id && t.status === "delivered" && !t.agent_feedback).length,
       needs_answer: tasks.filter((t) => t.project_id === p.id && t.status === "waiting").length,
-      question: questions.get(p.id) ?? null,
       suggested: tasks.filter((t) => t.project_id === p.id && t.status === "suggested").length,
       in_progress: tasks.filter((t) => t.project_id === p.id && ["received", "in_progress"].includes(t.status)).length,
       with_assistant: tasks
         .filter((t) => t.project_id === p.id && ["received", "in_progress"].includes(t.status))
-        .map((t) => ({ id: t.id, title: t.title, eta: t.eta ?? null, status: t.status, sent_at: t.assigned_at ?? null, promised: promised.get(t.id)?.day ?? null, day_kind: kinds.get(t.id)?.day_kind ?? null, day_time: kinds.get(t.id)?.day_time ?? null, day_moved: moved.has(t.id), is_request: promised.get(t.id)?.request ?? false, description: String(t.description ?? "").split("\n")[0], maybe_dropped: doubts.get(t.id) ?? null, changed_count: changes.get(t.id)?.length ?? 0 })),
+        .map((t) => ({ id: t.id, title: t.title, eta: t.eta ?? null, status: t.status, sent_at: t.assigned_at ?? null, promised: promised.get(t.id)?.day ?? null, day_kind: kinds.get(t.id)?.day_kind ?? null, day_time: kinds.get(t.id)?.day_time ?? null, day_moved: moved.has(t.id), is_request: promised.get(t.id)?.request ?? false, description: String(t.description ?? "").split("\n")[0], maybe_dropped: doubts.get(t.id) ?? null })),
       // A failed email is left out: nobody uploaded it, and the VA still sees it in the queue.
       failed_events: ev.filter((e) => e.status === "failed" && e.source !== "email").length,
-      to_confirm: toConfirm.filter((f) => f.project_id === p.id).length,
+      ...(hers ? { waiting: hers.waiting.get(p.id) ?? [], to_confirm: hers.confirm.get(p.id) ?? 0 } : {}),
       last_activity: last,
     };
   });
 }
 
-/** What the assistant asked on these waiting tickets, by client. Of two questions the one that has waited longest. */
-async function questionsOn(tasks: { id: string; project_id: string }[], agentId: string): Promise<Map<string, NonNullable<ProjectListItem["question"]>>> {
-  const found = new Map<string, NonNullable<ProjectListItem["question"]>>();
-  if (tasks.length === 0) return found;
+/**
+ * What waits on the User, by client, in the order home shows it: questions, messages she has not opened, requests that
+ * were cancelled, finished work. confirm counts the notes that ask for a yes or no instead of an answer in her words.
+ */
+async function waitingOnHer(agentId: string, tasks: Task[], submittedIds: string[]): Promise<{ waiting: Map<string, WaitingRow[]>; confirm: Map<string, number> }> {
+  const reviewed = (t: Task) => t.status === "delivered" && !!t.agent_feedback;
+  // A question and finished work have a row of their own. One nobody ever sent is no request of hers.
+  const quiet = tasks.filter((t) => ["received", "in_progress"].includes(t.status) || reviewed(t) || (t.status === "cancelled" && t.assigned_at));
+  const [asked, unopened, notes] = await Promise.all([
+    questionsOn(tasks.filter((t) => t.status === "waiting"), agentId),
+    unopenedOn(quiet.map((t) => t.id), agentId, unread),
+    submittedIds.length ? db().from("facts").select("id,project_id,section,statement").in("event_id", submittedIds).eq("verdict", "insufficient").is("resolved_at", null).order("created_at", { ascending: false }) : null,
+  ]);
+  const unsure = notes ? (q(notes) as Pick<Fact, "id" | "project_id" | "section" | "statement">[]) : [];
+  const on = await readOnNotes(unsure.map((f) => f.id), unread);
+  const waiting = new Map<string, WaitingRow[]>();
+  const confirm = new Map<string, number>();
+  const add = (projectId: string, row: WaitingRow) => waiting.set(projectId, [...(waiting.get(projectId) ?? []), row]);
+  const newest = (a: { at: string }, b: { at: string }) => Date.parse(b.at) - Date.parse(a.at);
+  for (const { task, text } of asked) add(task.project_id, { kind: "question", id: task.id, text });
+  for (const f of unsure) {
+    const question = on.get(f.id)?.question;
+    if (wantsWords(f, question)) add(f.project_id, { kind: "note", id: f.id, text: firstWords(question ?? f.statement) });
+    else confirm.set(f.project_id, (confirm.get(f.project_id) ?? 0) + 1);
+  }
+  const news = quiet.flatMap((task) => (unopened.has(task.id) ? [{ task, ...unopened.get(task.id)! }] : [])).sort(newest);
+  for (const { task, message } of news) if (task.status !== "cancelled" && message) add(task.project_id, { kind: "wrote", id: task.id, text: firstWords(message.body) });
+  for (const { task, message } of news) if (task.status === "cancelled" && !message) add(task.project_id, { kind: "cancelled", id: task.id, text: task.title });
+  const done = tasks.filter((t) => t.status === "delivered" && !t.agent_feedback).map((task) => ({ task, at: task.delivered_at ?? task.created_at }));
+  for (const { task } of done.sort(newest)) add(task.project_id, { kind: "ready", id: task.id, text: task.title });
+  return { waiting, confirm };
+}
+
+/** What the assistant asked on these waiting tickets, the question that has waited longest first. */
+async function questionsOn(tasks: Task[], agentId: string): Promise<{ task: Task; text: string; at: string }[]> {
+  if (tasks.length === 0) return [];
   const [names, said] = await Promise.all([
     nameMap([agentId]),
     db().from("task_messages").select("id,task_id,sender_id,sender_role,body,created_at").in("task_id", tasks.map((t) => t.id)).in("sender_role", ["agent", "va"]).order("created_at", { ascending: false }).limit(1000),
   ]);
   const messages = q(said) as Said[];
-  for (const t of tasks) {
-    const asked = questionIn(messages.filter((m) => m.task_id === t.id));
-    if (!asked || (found.get(t.project_id)?.at ?? "9") < asked.created_at) continue;
-    const lines = withoutGreeting(asked.body, names[agentId] ?? "").split("\n");
-    // Of a line that explains first and asks at its end, the sentence that asks.
-    const line = lines.find((l) => l.includes("?")) ?? lines[0];
-    found.set(t.project_id, { task_id: t.id, text: firstWords(line.split(/(?<=[.!?])\s+(?=[\p{Lu}"\u201c])/u).find((s) => s.includes("?")) ?? line), at: asked.created_at });
-  }
-  return found;
+  return tasks
+    .map((task) => {
+      const asked = questionIn(messages.filter((m) => m.task_id === task.id));
+      if (!asked) return { task, text: "", at: task.created_at };
+      const lines = withoutGreeting(asked.body, names[agentId] ?? "").split("\n");
+      // Of a line that explains first and asks at its end, the sentence that asks.
+      const line = lines.find((l) => l.includes("?")) ?? lines[0];
+      return { task, text: firstWords(line.split(/(?<=[.!?])\s+(?=[\p{Lu}"\u201c])/u).find((s) => s.includes("?")) ?? line), at: asked.created_at };
+    })
+    .sort((a, b) => Date.parse(a.at) - Date.parse(b.at));
 }
 
 /** The day each ticket is wanted by, by ticket: the one of its note, or the one somebody set on it. */
@@ -2518,7 +2546,7 @@ export const handlers: Record<string, Handler> = {
     const p = me(ctx);
     const agentId = p.role === "agent" ? p.id : str(args.agent_id, "User");
     await assertAgentAccess(p, agentId);
-    return projectList(agentId);
+    return projectList(agentId, p.role === "agent");
   },
 
   async createProject(ctx, args): Promise<Project> {
@@ -3678,6 +3706,9 @@ export const handlers: Record<string, Handler> = {
     const fresh = isStaff(p) && !["cancelled", "dismissed"].includes(task.status) ? (await newMessagesOn([task.id], unread)).get(task.id) ?? [] : [];
     const isNew = new Set(fresh.map((m) => m.id));
     const messages = rawMessages.map((m) => ({ ...m, sender_name: m.sender_id ? names[m.sender_id] ?? undefined : undefined, ...(isNew.has(m.id) ? { is_new: true } : {}) }));
+    // Now she has read it, so home no longer says that it is new.
+    const news = task.status === "cancelled" || rawMessages.findLast((m) => m.sender_role !== "system")?.sender_role === "va";
+    if (p.role === "agent" && news && (await unopenedOn([task.id], p.id, unread)).has(task.id)) await audit(p, OPENED, "task", task.id, { up_to: rawMessages.at(-1)?.created_at ?? null, cancelled: task.status === "cancelled" });
     let files = q(await db().from("files").select("*").eq("task_id", task.id).order("created_at")) as any[];
     if (p.role === "agent") files = files.filter((f) => !(f.kind === "deliverable" && f.status === "draft"));
     const events = q(await db().from("events").select("id,title,occurred_at").eq("project_id", task.project_id).eq("status", "submitted").order("occurred_at", { ascending: false }).limit(6)) as any[];

@@ -114,6 +114,8 @@ async function add(who: typeof user, title: string, source: string, facts: Row[]
 }
 const factOf = (event: string, at = 0) => tables.facts.filter((f) => f.event_id === event)[at];
 const threadOf = (task: Row) => tables.task_messages.filter((m) => m.task_id === task.id).map((m) => m.body);
+/** The rows of the User's home page under "Waiting on you". */
+const onHome = async () => (await user("listProjects", {}) as unknown as Row[])[0].waiting as Row[];
 async function submit(event: string, declined: string[] = []) {
   for (const f of tables.facts.filter((x) => x.event_id === event)) await va("setVerdict", { fact_id: f.id, verdict: declined.includes(f.id) ? "declined" : "approved" });
   await va("submitEvent", { event_id: event, checks: CHECKS });
@@ -670,21 +672,21 @@ test("a ticket says what changed for the client since it was opened, and its wor
   assert.deepEqual((await user("getTask", { task_id: cleaners.id })).task.changed_since, []);
 });
 
-test("CS: every list says how many changes a request has, the same as the request lists", async () => {
+test("CS: every list of requests says how many changes one has", async () => {
   const first = await add(user, "First meeting", "text_upload", [{ section: "budget", statement: "The list price is $489,000." }, COMPS, CLEANERS]);
   const [comps, cleaners] = tables.tasks;
   const counts = async () => {
-    const lists = [(await user("listProjects", {}) as unknown as Row[])[0].with_assistant, (await user("getProject", { project_id: PROJECT })).tasks, (await va("getProject", { project_id: PROJECT })).tasks, await va("vaTasks", { agent_id: USER.id })] as Row[][];
+    const lists = [(await user("getProject", { project_id: PROJECT })).tasks, (await va("getProject", { project_id: PROJECT })).tasks, await va("vaTasks", { agent_id: USER.id })] as Row[][];
     return lists.map((list) => [comps, cleaners].map((t) => list.find((x) => x.id === t.id)?.changed_count));
   };
-  assert.deepEqual(await counts(), Array(4).fill([0, 0]));
+  assert.deepEqual(await counts(), Array(3).fill([0, 0]));
   await user("correctFact", { fact_id: factOf(first).id, statement: "The list price is $479,000." });
-  assert.deepEqual(await counts(), Array(4).fill([1, 0]));
+  assert.deepEqual(await counts(), Array(3).fill([1, 0]));
   const [change] = (await user("getTask", { task_id: comps.id })).task.changed_since;
   assert.deepEqual([change.checked, change.by_user], [false, true]);
   // G3: a suggestion says it like a request.
   comps.status = "suggested";
-  assert.deepEqual((await counts()).slice(1), Array(3).fill([1, 0]));
+  assert.deepEqual(await counts(), Array(3).fill([1, 0]));
 });
 
 test("M1: a message of the User waits in every list of the VA until it is answered, and the User never sees that", async () => {
@@ -744,20 +746,89 @@ test("M1: a new ETA, a new day and a delivery answer what was on the screen, and
 test("D8: home carries the assistant's question and its request until she answers", async () => {
   await add(user, "First meeting", "text_upload", [COMPS, CLEANERS]);
   const [comps, cleaners] = tables.tasks;
-  const question = async () => (await user("listProjects", {}) as unknown as Row[])[0].question;
+  const questions = async () => (await onHome()).filter((r) => r.kind === "question").map((r) => [r.id, r.text]);
   for (const t of [comps, cleaners]) await va("setTaskEta", { task_id: t.id, eta: "2026-12-24T22:00:00.000Z" });
-  assert.equal(await question(), null);
+  assert.deepEqual(await questions(), []);
   await va("sendTaskMessage", { task_id: cleaners.id, body: "Diane, should I book a $225 tank sweep or a $450 soil sample?\nThe sweep is on Monday.", ask: true });
   await va("sendTaskMessage", { task_id: comps.id, body: "How many sales do you want?", ask: true });
   await va("sendTaskMessage", { task_id: cleaners.id, body: "No rush." });
-  const { task_id, text } = await question();
-  assert.deepEqual([task_id, text], [cleaners.id, "Should I book a $225 tank sweep or a $450 soil sample?"]);
+  // The one that has waited longest first.
+  assert.deepEqual(await questions(), [[cleaners.id, "Should I book a $225 tank sweep or a $450 soil sample?"], [comps.id, "How many sales do you want?"]]);
   await user("sendTaskMessage", { task_id: cleaners.id, body: "The sweep." });
-  assert.deepEqual([(await question()).task_id, (await question()).text], [comps.id, "How many sales do you want?"]);
+  assert.deepEqual(await questions(), [[comps.id, "How many sales do you want?"]]);
   // What Paolo wrote: the explanation first, the question at the end. Home shows the sentence that asks.
   await user("sendTaskMessage", { task_id: comps.id, body: "Five." });
   await va("sendTaskMessage", { task_id: cleaners.id, body: "Northlake Tank Services closed in 2011, so there is no copy to get. A tank sweep is $225 and a soil sample is $450. Do you want me to book either one near 14 Elm St. before the listing goes live?", ask: true });
-  assert.equal((await question()).text, "Do you want me to book either one near 14 Elm St. before the listing goes live?");
+  assert.deepEqual(await questions(), [[cleaners.id, "Do you want me to book either one near 14 Elm St. before the listing goes live?"]]);
+});
+
+test("a message stands on home until she opens the request, with or without an ETA, and her own reply ends it too", async () => {
+  await add(user, "First meeting", "text_upload", [COMPS, CLEANERS]);
+  const [comps, cleaners] = tables.tasks;
+  const wrote = async () => (await onHome()).filter((r) => r.kind === "wrote").map((r) => [r.id, r.text]);
+  const openings = () => tables.audit_log.filter((a) => a.action === "task.opened").length;
+  assert.deepEqual(await wrote(), []);
+  await va("sendTaskMessage", { task_id: comps.id, body: "I found two painters who are free in March.\nPrices follow." });
+  assert.deepEqual(await wrote(), [[comps.id, "I found two painters who are free in March…"]]);
+  // The VA's lists do not carry what is hers, and the VA who opens the ticket has not read it for her.
+  assert.equal("waiting" in (await va("listProjects", { agent_id: USER.id }) as unknown as Row[])[0], false);
+  await va("getTask", { task_id: comps.id });
+  assert.equal((await wrote()).length, 1);
+  await user("getTask", { task_id: comps.id });
+  await user("getTask", { task_id: comps.id });
+  assert.deepEqual([await wrote(), openings()], [[], 1]);
+  // The next one is new again. The newest message first.
+  await va("sendTaskMessage", { task_id: comps.id, body: "One is cheaper." });
+  await va("sendTaskMessage", { task_id: cleaners.id, body: "The cleaners can come on Monday." });
+  assert.deepEqual(await wrote(), [[cleaners.id, "The cleaners can come on Monday."], [comps.id, "One is cheaper."]]);
+  await user("sendTaskMessage", { task_id: comps.id, body: "Take that one." });
+  assert.deepEqual(await wrote(), [[cleaners.id, "The cleaners can come on Monday."]]);
+  // What she said in a call and the VA wrote down is her word as well.
+  await va("sendTaskMessage", { task_id: cleaners.id, body: "Monday is fine.", as_agent: true, channel: "call" });
+  assert.deepEqual([await wrote(), openings()], [[], 1]);
+  // Nobody can say whether she saw what was written before openings were on record.
+  tables.task_messages.push({ id: randomUUID(), task_id: cleaners.id, sender_id: VA.id, sender_role: "va", body: "An old line.", created_at: "2026-12-24T23:00:00Z" });
+  tables.task_messages = tables.task_messages.filter((m) => m.task_id !== cleaners.id || m.body === "An old line.");
+  assert.deepEqual(await wrote(), []);
+});
+
+test("a request the assistant cancelled stands on home until she opens it once, and one she cancelled does not", async () => {
+  await add(user, "First meeting", "text_upload", [COMPS, CLEANERS]);
+  const [comps, cleaners] = tables.tasks;
+  await va("sendTaskMessage", { task_id: comps.id, body: "I cannot get these." });
+  await va("cancelTask", { task_id: comps.id });
+  await user("cancelTask", { task_id: cleaners.id });
+  assert.deepEqual(await onHome(), [{ kind: "cancelled", id: comps.id, text: comps.title }]);
+  assert.equal((await user("getTask", { task_id: comps.id })).task.status, "cancelled");
+  await user("getTask", { task_id: cleaners.id });
+  assert.deepEqual(await onHome(), []);
+});
+
+test("finished work is named on home, the newest first, until she says what became of it", async () => {
+  await add(user, "First meeting", "text_upload", [COMPS, CLEANERS]);
+  const [comps, cleaners] = tables.tasks;
+  await va("sendTaskMessage", { task_id: comps.id, body: "This is what I found." });
+  Object.assign(comps, { status: "delivered", delivered_at: "2026-12-28T17:00:00.000Z" });
+  Object.assign(cleaners, { status: "delivered", delivered_at: "2026-12-29T17:00:00.000Z" });
+  assert.deepEqual(await onHome(), [cleaners, comps].map((t) => ({ kind: "ready", id: t.id, text: t.title })));
+  await user("getTask", { task_id: comps.id });
+  await user("setTaskFeedback", { task_id: comps.id, feedback: "used_as_is" });
+  assert.deepEqual((await onHome()).map((r) => r.id), [cleaners.id]);
+});
+
+test("a note with a question is a question on home, and only the other ones are to confirm", async () => {
+  const event = await add(user, "First meeting", "text_upload", [{ section: "questions", statement: "Has Connie been pre-approved for a loan?" }, { section: "budget", statement: "Connie can go up to $785,000." }, { section: "budget", statement: "Connie pays cash." }]);
+  const [open, price, cash] = [/pre-approved/, /785,000/, /cash/].map((words) => tables.facts.find((f) => words.test(f.statement)) as Row);
+  for (const f of [open, price, cash]) await va("setVerdict", { fact_id: f.id, verdict: "insufficient" });
+  const home = async () => (await user("listProjects", {}) as unknown as Row[])[0];
+  assert.deepEqual([(await home()).waiting, (await home()).to_confirm], [[], 0]);
+  await va("submitEvent", { event_id: event, checks: CHECKS });
+  assert.deepEqual([(await home()).waiting, (await home()).to_confirm], [[{ kind: "note", id: open.id, text: open.statement }], 2]);
+  await va("setQuestion", { fact_id: price.id, question: "Is that before closing costs?" });
+  assert.deepEqual([(await home()).waiting.find((r: Row) => r.id === price.id)?.text, (await home()).to_confirm], ["Is that before closing costs?", 1]);
+  await user("answerFact", { fact_id: open.id, answer: "answer", words: "Not yet." });
+  await user("answerFact", { fact_id: cash.id, answer: "yes" });
+  assert.deepEqual([(await home()).waiting.map((r: Row) => r.id), (await home()).to_confirm], [[price.id], 0]);
 });
 
 test("rule 5: the queue goes by the day of the ticket, not by the one its note arrived with", async () => {

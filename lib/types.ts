@@ -541,24 +541,33 @@ export interface ProjectDetail {
 export interface ProjectListItem extends Project {
   event_count: number;
   open_tasks: number;
-  /** Delivered work the user has not reviewed yet. */
-  to_review?: number;
-  verify_due?: string | null;
   /** Requests where the VA is waiting on the user. */
   needs_answer?: number;
-  /** The first line of what the VA asked, on the request that has waited longest, or null. */
-  question?: { task_id: string; text: string; at: string } | null;
+  /** What waits on the User, in the order home shows it. Only she gets it, and the count of notes to confirm. */
+  waiting?: WaitingRow[];
   /** Suggested follow-ups the user has not sent or dismissed. */
   suggested?: number;
   /** Requests the VA is working on, not waiting on the user. */
   in_progress?: number;
   /** Requests the assistant has, for the list across clients on the home screen. */
-  with_assistant?: { id: string; title: string; eta: string | null; status: string; sent_at: string | null; /** The promised day, YYYY-MM-DD, which stands in for a missing eta. */ promised?: string | null; /** The kind of that day, and its time, as on a Task. */ day_kind?: DayWord | null; day_time?: string | null; day_moved?: boolean; /** Something the user asked the assistant for, and not a promise to a client. */ is_request?: boolean; /** The line of its text that says what changed, or nothing. */ description?: string; /** The title of a later conversation after which this may no longer be needed. */ maybe_dropped?: string | null; /** How many changes "Changed since ..." lists for it. */ changed_count?: number }[];
+  with_assistant?: { id: string; title: string; eta: string | null; status: string; sent_at: string | null; /** The promised day, YYYY-MM-DD, which stands in for a missing eta. */ promised?: string | null; /** The kind of that day, and its time, as on a Task. */ day_kind?: DayWord | null; day_time?: string | null; day_moved?: boolean; /** Something the user asked the assistant for, and not a promise to a client. */ is_request?: boolean; /** The line of its text that says what changed, or nothing. */ description?: string; /** The title of a later conversation after which this may no longer be needed. */ maybe_dropped?: string | null; }[];
   /** Uploads that could not be read. */
   failed_events?: number;
+  /** Notes that ask the User for a yes or no. */
   to_confirm?: number;
   pending_events: number;
   last_activity: string | null;
+}
+
+/**
+ * One thing that waits on the User: a question on a request, one on a note, a message or a cancelled request she has
+ * not opened yet, or finished work. text is what was asked or written, or else the title of the request.
+ */
+export interface WaitingRow {
+  kind: "question" | "note" | "wrote" | "cancelled" | "ready";
+  /** The request, or the note. */
+  id: string;
+  text: string;
 }
 
 /** AI first draft of a ticket's deliverable. Staff only. */

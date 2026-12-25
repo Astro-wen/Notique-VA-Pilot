@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
-import { backBeforeDay, backLine } from "@/lib/client/back";
+import { backLine } from "@/lib/client/back";
 import { correctionForTicket, correctionForUser, oneAssistant } from "@/lib/client/format";
 import { namesSheKnows, vasInOrder } from "@/lib/server/assistant";
 import { backOn, isHoliday, nextBusinessDayNine } from "@/lib/server/time";
@@ -74,18 +74,4 @@ test("a day before the assistant is back is said, in her words for days", () => 
   assert.equal(line(""), null);
   assert.equal(line("2026-12-27", null, new Date("2026-12-28T02:00:00Z")), "Patrick is back tomorrow.");
   assert.equal(line("2026-12-27", null, new Date("2026-12-24T18:00:00Z")), null);
-});
-
-test("home says so only while it is certain", () => {
-  const now = new Date("2026-12-25T02:00:00Z");
-  const row = (t: Partial<Parameters<typeof backBeforeDay>[0]>, client = "Walter", at = now) => backBeforeDay({ eta: null, promised: "2026-12-27", day_kind: "by", ...t }, "Patrick", client, LA, at);
-  assert.equal(row({}), "Patrick is back Monday. Walter was promised this Sunday.");
-  assert.equal(row({}, "your client"), "Patrick is back Monday. Your client was promised this Sunday.");
-  assert.equal(row({ is_request: true }), "Patrick is back Monday. You need this by Sunday.");
-  assert.equal(row({ promised: "2026-12-28", day_kind: "before" }), "Patrick is back Monday. Walter was promised this before Monday.");
-  assert.equal(row({ promised: "2026-12-26", day_kind: "for" }), "Patrick is back Monday. This is for Saturday.");
-  assert.equal(row({ promised: "2026-12-24" }), "Patrick is back Monday. Walter was promised this by today.");
-  // No day, a day that is in time, one that has passed, and a time the assistant gave on or before it.
-  for (const t of [{ promised: null }, { promised: "2026-12-28" }, { promised: "2026-12-23" }, { eta: "2026-12-28T07:59:00Z" }]) assert.equal(row(t), null);
-  assert.equal(row({ eta: "2026-12-28T17:00:00Z" }), "Patrick is back Monday. Walter was promised this Sunday.");
 });

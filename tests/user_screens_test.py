@@ -84,6 +84,12 @@ def promised(t):
     return t.get("needed_by") or next((f["follow_up_date"] for f in S["facts"] if f["id"] == t["origin_fact_id"]), None)
 
 
+def waiting_rows():
+    """What waits on the user, as the server orders it: questions first, then the news she has not opened, then finished work."""
+    asked = [{"kind": "question", "id": S["question"]["task_id"], "text": S["question"]["text"]}] if S.get("question") else []
+    return asked + [{"kind": "note", "id": f["id"], "text": f["statement"]} for f in S["confirm"] if f["section"] == "questions"] + S.get("news", [])
+
+
 def handle(fn, a):
     S["calls"].append((fn, a))
     by = lambda rows, key: next(r for r in rows if r["id"] == a[key])
@@ -94,10 +100,10 @@ def handle(fn, a):
         return ME["profile"]
     if fn == "listProjects":
         ts = visible_tasks()
-        return [dict(PROJECT, event_count=2, pending_events=1, verify_due="2026-12-15T17:00:00+00:00", open_tasks=len(ts), to_review=0, needs_answer=int(bool(S.get("question"))), question=S.get("question"),
+        return [dict(PROJECT, event_count=2, pending_events=1, open_tasks=len(ts), needs_answer=int(bool(S.get("question"))), waiting=waiting_rows(),
                      suggested=sum(t["status"] == "suggested" for t in ts), in_progress=sum(t["status"] == "received" for t in ts),
-                     with_assistant=[{"id": t["id"], "title": t["title"], "eta": None, "status": t["status"], "sent_at": NOW, "promised": promised(t), "day_kind": t.get("day_kind"), "day_time": t.get("day_time"), "is_request": bool(t.get("is_request")), "description": t["description"].split("\n")[0], "maybe_dropped": t.get("maybe_dropped"), "changed_count": len(t.get("changed_since") or []), "maybe_dropped": t.get("maybe_dropped")} for t in ts if t["status"] == "received"],
-                     failed_events=0, to_confirm=len(S["confirm"]), last_activity=NOW)]
+                     with_assistant=[{"id": t["id"], "title": t["title"], "eta": t["eta"], "status": t["status"], "sent_at": NOW, "promised": promised(t), "day_kind": t.get("day_kind"), "day_time": t.get("day_time"), "is_request": bool(t.get("is_request")), "description": t["description"].split("\n")[0], "maybe_dropped": t.get("maybe_dropped")} for t in ts if t["status"] == "received"],
+                     failed_events=0, to_confirm=sum(f["section"] != "questions" for f in S["confirm"]), last_activity=NOW)]
     if fn == "getProject":
         return {"project": PROJECT, "agent": {"id": UID, "name": "Jarvis Lin", "timezone": "America/Los_Angeles"}, "va": {"id": "va1", "name": "VA1"},
                 "events": [e for e in (event(EV2, "Texts: add Irvine to the list", "ready"), event(EV1, "Office meeting", "submitted")) if e["id"] != S.get("moved")], "processingEvents": 0,
@@ -225,7 +231,9 @@ def main():
         if page.locator("button:has-text('Skip tour')").count():
             page.click("button:has-text('Skip tour')")
         t = text()
-        check("Home lists what waits on the user: 2 notes to confirm and 1 suggestion", "2 notes to confirm" in t and "1 suggested follow-up" in t, t[:300])
+        top = page.inner_text("[data-tour='home-waiting']")
+        check("Home reads out the question on a note, and counts only the other note", "VA1 has a question" in top and "Would Dana consider a condo" in top and "1 note to confirm" in top, top)
+        check("A suggestion waits on nobody. It stands quietly on the client's row", "suggested" not in top and "1 suggested follow-up" in page.inner_text("[data-tour='project-list']"), t[:300])
         check("The heading is followed by what waits, and the button stands above it", page.locator("[data-tour='add-conversation']").bounding_box()["y"] < page.locator("h1").bounding_box()["y"] < page.locator("[data-tour='home-waiting']").bounding_box()["y"])
         check("Home shows the requests already with the assistant", "Build the Tustin and Irvine shortlist" in t)
         first = page.locator("[data-tour='home-with'] li").first.inner_text()
@@ -236,23 +244,36 @@ def main():
         other = next(t for t in S["tasks"] if t["title"].startswith("Look up property tax"))
         moved.update(day_kind="for", day_time="10:30 AM")
         other.update(maybe_dropped="Dana called back")
-        S["question"] = {"task_id": moved["id"], "text": "Do you want the $225 sweep or the $450 sample?", "at": NOW}
+        S["question"] = {"task_id": moved["id"], "text": "Do you want the $225 sweep or the $450 sample?"}
         page.goto(f"{BASE}/agent")
-        page.locator("[data-tour='home-with'] li", has_text="for Thu, Dec 17 at 10:30 AM").wait_for()
+        page.locator("[data-tour='home-waiting'] >> text=$225 sweep").wait_for()
         wait = page.inner_text("[data-tour='home-waiting']")
         check("Home reads the question out, and says which conversation raised a doubt", "VA1 has a question" in wait and "$225 sweep or the $450 sample?" in wait and 'After "Dana called back"' in wait, wait)
-        page.click("[data-tour='home-waiting'] button:has-text('VA1 has a question')")
+        check("A request that asks is one row, and not a second one with the assistant", "Build the Tustin" not in page.inner_text("[data-tour='home-with']"))
+        page.click("[data-tour='home-waiting'] button:has-text('$225 sweep')")
         page.wait_for_selector("[data-modal] >> text=Build the Tustin and Irvine shortlist")
         check("One tap on the question opens that request, with the day of the showing", "request=t0000002" in page.url and "For Thu, Dec 17 at 10:30 AM" in page.inner_text("[data-modal]"), page.inner_text("[data-modal]"))
         moved.update(day_kind=None, day_time=None)
         other.update(maybe_dropped=None)
         S.pop("question")
+        # What the assistant wrote, cancelled and finished is named on home, and one tap opens it
+        S["news"] = [{"kind": "wrote", "id": other["id"], "text": "The county sent two rates."}, {"kind": "cancelled", "id": moved["id"], "text": "Order the sign"}] + [{"kind": "ready", "id": f"{n}-{moved['id']}", "text": f"Email number {n}"} for n in range(1, 6)]
+        page.goto(f"{BASE}/agent")
+        page.wait_for_selector("text=VA1 wrote")
+        wait = page.inner_text("[data-tour='home-waiting']")
+        check("Home says what VA1 wrote and cancelled, and names finished work", all(x in wait for x in ("The county sent two rates.", "VA1 cancelled: Order the sign", "Ready: Email number 1", "Ready: Email number 3", "Show all 5")) and "Email number 4" not in wait, wait)
+        page.click("text=Show all 5")
+        check("Show all shows the rest", "Ready: Email number 5" in page.inner_text("[data-tour='home-waiting']"))
+        page.click("[data-tour='home-waiting'] button:has-text('VA1 wrote')")
+        page.wait_for_selector("[data-modal] >> text=Look up property tax rates")
+        check("One tap on what VA1 wrote opens that request", "request=t0000001" in page.url)
+        S.pop("news")
         moved.update(title=moved["title"] + " up to $790,000", description=f"Jarvis changed the day from Wednesday, December 16 to Thursday, December 17.\n\n{words} up to $790,000", changed_since=[{"statement": "Dana can pay $815,000.", "before": "Dana can pay $790,000.", "at": NOW, "checked": False, "by_user": False}, {"statement": "Dana wants a yard.", "before": None, "at": NOW, "checked": False, "by_user": True}])
         page.goto(f"{BASE}/agent")
         page.locator("[data-tour='home-with'] li", has_text="now promised for Thu, Dec 17").wait_for()
         check("A request whose day was changed says so on home", "Build the Tustin" in page.locator("[data-tour='home-with'] li", has_text="now promised for Thu, Dec 17").inner_text())
         row = page.locator("[data-tour='home-with'] button", has_text="Build the Tustin and Irvine shortlist")
-        check("A request with changes says so on home, and the others do not", "Changed since you promised this" in row.inner_text() and page.inner_text("[data-tour='home-with']").count("Changed since") == 1, row.inner_text())
+        check("Home leaves out that something changed. The opened request says what", "Changed since" not in page.inner_text("[data-tour='home-with']"))
         row.click()
         page.wait_for_selector("[data-modal] >> text=Changed since you promised this")
         sheet = page.inner_text("[data-modal]")
@@ -515,16 +536,22 @@ def main():
 
         # 6. Phone width
         page.set_viewport_size({"width": 390, "height": 844})
+        S["confirm"] = [dict(fact(9, "budget", "Budget", None, "Dana can go up to $900,000."), verdict="insufficient")]
         S["tasks"] += [task(6, "suggested", None, "List three title companies"), dict(task(7, "received", "auto", "Order the sign"), needed_by="2026-12-11")]
         page.goto(f"{BASE}/agent")
         late = page.locator("[data-tour='home-with'] li", has_text="Order the sign")
         late.wait_for()
-        check("A day that has passed says so in words", "was promised for Fri, Dec 11" in late.inner_text(), late.inner_text())
-        page.click("[data-tour='home-waiting'] button:has-text('1 suggested follow-up')")
+        check("A day that has passed says so in words", "Was promised for Fri, Dec 11" in late.inner_text(), late.inner_text())
+        page.click("[data-tour='home-waiting'] button:has-text('1 note to confirm')")
+        page.wait_for_selector("#to-confirm")
+        box = page.locator("#to-confirm").bounding_box()
+        check("A note on home opens the client page at that card", page.locator("[role=tab][aria-selected=true]").inner_text() == "Deal status" and 56 <= box["y"] < 700, str(box))
+        page.click("[data-tour='waiting'] button:has-text('See')")
         idea = page.locator("button:has-text('List three title companies')")
         idea.wait_for()
         box = idea.bounding_box()
-        check("The suggestions on home open the requests at the suggestions", page.locator("[role=tab][aria-selected=true]").inner_text().startswith("Requests") and 56 <= box["y"] < 700, str(box))
+        check("See opens the requests at the suggestions", page.locator("[role=tab][aria-selected=true]").inner_text().startswith("Requests") and 56 <= box["y"] < 700, str(box))
+        S["confirm"] = []
         S["tasks"] = [t for t in S["tasks"] if t["title"] not in ("List three title companies", "Order the sign")]
         page.reload()
         page.wait_for_selector("text=All clients")
@@ -617,15 +644,13 @@ def main():
         page.wait_for_selector("text=Sent to VA1.")
         check("Ask in Help sends a request with its day", (last_call("createTask") or {}).get("needed_by") == "2026-12-27")
         page.goto(f"{BASE}/agent")
-        early = page.locator("[data-tour='home-waiting'] li", has_text="VA1 is back Monday. You need this by Sunday.")
-        early.wait_for()
-        early.locator("button").click()
-        page.wait_for_selector("[data-modal] >> text=Shortlist of three condos")
-        check("The row for it on home opens the request", "request=" in page.url)
-        S["tasks"][-1]["needed_by"] = "2026-12-28"
-        page.goto(f"{BASE}/agent")
         page.wait_for_selector("[data-tour='home-with'] >> text=Shortlist of three condos")
-        check("Once the day is moved the row is gone", early.count() == 0)
+        check("Home does not say that VA1 is away", "is back" not in text())
+        S["tasks"][-1].update(eta="2026-12-29T01:00:00Z")
+        page.goto(f"{BASE}/agent")
+        late = page.locator("[data-tour='home-with'] li", has_text="Shortlist of three condos")
+        late.wait_for()
+        check("A time after the day she needs it says both", "Expected Mon, Dec 28, 5:00 PM. Needed by Sun, Dec 27." in " ".join(late.inner_text().split()), late.inner_text())
         check("No script errors on the page", not errors, "; ".join(errors)[:300])
         browser.close()
     failed = [r for r in RESULTS if not r[1]]

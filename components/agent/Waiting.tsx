@@ -1,0 +1,53 @@
+"use client";
+import { useState } from "react";
+import { ChevronRight } from "lucide-react";
+import type { ProjectListItem, WaitingRow } from "@/lib/types";
+import { Button, cx } from "../ui";
+
+/** Finished work of one client shown before "Show all". */
+const SHOWN = 3;
+
+/** What comes first across clients: a question, a message, a cancelled request, a note to confirm, finished work. */
+const ORDER = { question: 0, note: 0, wrote: 1, cancelled: 2, confirm: 3, ready: 4 };
+
+/** The clients something waits on her for, the most pressing first. */
+export function waitingClients(projects: ProjectListItem[]): ProjectListItem[] {
+  const first = (p: ProjectListItem) => Math.min(...(p.waiting ?? []).map((r) => ORDER[r.kind]), p.to_confirm ? ORDER.confirm : 9);
+  return projects.filter((p) => first(p) < 9).sort((a, b) => first(a) - first(b));
+}
+
+/** What waits on the User at one client, on her home page. Each line opens the thing itself: a request, or the notes on the client page. */
+export function Waiting({ project, who, onRequest, onNotes }: { project: ProjectListItem; /** The assistant's first name, or "Your assistant". */ who: string; onRequest: (id: string) => void; onNotes: () => void }) {
+  const [all, setAll] = useState(false);
+  const rows = project.waiting ?? [];
+  const ready = rows.filter((r) => r.kind === "ready");
+  const shown = all ? ready : ready.slice(0, SHOWN);
+  const say = (r: WaitingRow): [string, string?] =>
+    r.kind === "ready" ? [`Ready: ${r.text}`] : r.kind === "cancelled" ? [`${who} cancelled: ${r.text}`] : [r.kind === "wrote" ? `${who} wrote` : `${who} has a question`, r.text];
+  const lines: { key: string; words: [string, string?]; go: () => void }[] = [
+    ...rows.filter((r) => r.kind !== "ready").map((r) => ({ key: r.id, words: say(r), go: () => (r.kind === "note" ? onNotes() : onRequest(r.id)) })),
+    ...(project.to_confirm ? [{ key: "confirm", words: [`${project.to_confirm} ${project.to_confirm === 1 ? "note" : "notes"} to confirm`] as [string], go: onNotes }] : []),
+    ...shown.map((r) => ({ key: r.id, words: say(r), go: () => onRequest(r.id) })),
+  ];
+  return (
+    <li>
+      {lines.map(({ key, words: [what, text], go }, i) => (
+        <button key={key} className={cx("btn flex w-full items-center gap-3 px-4 py-3 text-left hover:bg-page", i > 0 && "min-h-11 !pt-1.5", i < lines.length - 1 && "!pb-1.5")} onClick={go}>
+          <span className="min-w-0 flex-1">
+            {i === 0 ? <span className="mb-0.5 block truncate text-[15px] font-semibold">{project.client_name}</span> : null}
+            <span className="block text-sm font-medium tabular-nums [overflow-wrap:anywhere]">{what}</span>
+            {text ? <span className="mt-0.5 block text-sm text-ink-2 [overflow-wrap:anywhere]">{text}</span> : null}
+          </span>
+          <ChevronRight className="h-4 w-4 shrink-0 text-ink-3" aria-hidden />
+        </button>
+      ))}
+      {shown.length < ready.length ? (
+        <div className="px-4 pb-1.5">
+          <Button variant="link" size="sm" className="pointer-coarse:!h-11" onClick={() => setAll(true)}>
+            Show all {ready.length}
+          </Button>
+        </div>
+      ) : null}
+    </li>
+  );
+}

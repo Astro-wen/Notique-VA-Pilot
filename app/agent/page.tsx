@@ -4,17 +4,16 @@ import Link from "next/link";
 import { useRouter, useSearchParams } from "next/navigation";
 import { ChevronRight, Plus } from "lucide-react";
 import { rpc } from "@/lib/client/api";
-import { agoWords, byWhen, changedSinceWords, dueOrder, expected, isPast } from "@/lib/client/format";
-import { backBeforeDay } from "@/lib/client/back";
-import type { Project, ProjectListItem, TaskDetail } from "@/lib/types";
+import { agoWords, dueOrder, expected } from "@/lib/client/format";
+import type { Project, ProjectListItem } from "@/lib/types";
 import { AddEventDialog } from "@/components/AddEventDialog";
 import { Authed, useSession } from "@/components/Session";
 import { useAnswered } from "@/components/InPlace";
 import { UserMenu } from "@/components/UserMenu";
 import { AgentProject } from "@/components/agent/Project";
 import { StillNeeded, type Doubt } from "@/components/agent/StillNeeded";
-import { BeforeBack } from "@/components/agent/BeforeBack";
-import { TaskFormDialog, clientFirst } from "@/components/agent/TaskCard";
+import { Waiting, waitingClients } from "@/components/agent/Waiting";
+import { TaskFormDialog } from "@/components/agent/TaskCard";
 import { ZoneCard, zoneToAsk } from "@/components/agent/ZoneCard";
 import { Coach, userWelcome } from "@/components/Coach";
 import { Button, Card, ErrorNote, Field, Fold, Input, Logo, Modal, SectionTitle, Spinner, composing, cx, useLoad, useToast } from "@/components/ui";
@@ -80,33 +79,8 @@ function NewProject({ open, onClose, onSaved }: { open: boolean; onClose: () => 
   );
 }
 
-const count = (n: number, one: string, many: string) => (n === 1 ? `1 ${one}` : `${n} ${many}`);
-
 /** Requests shown before "Show all". */
 const WITH_SHOWN = 3;
-
-type HomeRow = NonNullable<ProjectListItem["with_assistant"]>[number];
-
-/**
- * How the shown requests came to be, where a row has to say "you promised" or "you asked" and its day does not tell.
- * The list does not carry it, so each of these few is read once.
- */
-function useOrigins(rows: HomeRow[]): (row: HomeRow) => HomeRow & { requested_via?: string | null } {
-  const [origins, setOrigins] = useState<Record<string, string | null>>({});
-  const asked = useRef(new Set<string>());
-  const unknown = rows.filter((t) => t.changed_count && !t.promised && !t.is_request).map((t) => t.id).join(",");
-  useEffect(() => {
-    for (const id of unknown ? unknown.split(",") : []) {
-      if (asked.current.has(id)) continue;
-      asked.current.add(id);
-      rpc<TaskDetail>("getTask", { task_id: id }).then(
-        ({ task }) => setOrigins((all) => ({ ...all, [id]: task.requested_via })),
-        () => asked.current.delete(id),
-      );
-    }
-  }, [unknown]);
-  return (t) => ({ ...t, requested_via: origins[t.id] });
-}
 
 const row = "btn flex w-full items-center gap-3 px-4 py-3 text-left hover:bg-page";
 
@@ -140,22 +114,16 @@ function AgentApp() {
   const va = me?.assistant?.split(" ")[0] ?? null;
   const who = va ?? "Your assistant";
   const whom = va ?? "your assistant";
-  // The assistant's question comes first, then what only the user can settle, then finished work, then ideas.
-  const urgency = (p: ProjectListItem) => (p.needs_answer ? 0 : p.to_confirm ? 1 : p.to_review ? 2 : 3);
-  const waiting = (data ?? []).filter((p) => p.to_confirm || p.needs_answer || p.to_review || p.suggested).sort((a, b) => urgency(a) - urgency(b));
+  const waiting = waitingClients(data ?? []);
   const place = (id: string) => (sent.includes(id) ? sent.indexOf(id) : sent.length);
   const requests = (data ?? []).flatMap((p) => (p.with_assistant ?? []).map((t) => ({ ...t, project_id: p.id, client: p.client_name }))).sort((a, b) => place(a.id) - place(b.id) || dueOrder(a, tz).localeCompare(dueOrder(b, tz)));
+  // What she has not opened yet stands above, and joins the others once she did.
+  const news = new Set(waiting.flatMap((p) => (p.waiting ?? []).map((r) => r.id)));
   // One that may be off is a question to her, so it is asked above and joins the others once she keeps it.
   const doubts = useAnswered<Doubt>(requests.filter((t) => t.maybe_dropped).map(({ id, title, maybe_dropped, client, project_id }) => ({ id, title, after: maybe_dropped, client, project_id })));
   const asked = new Set(doubts.open.map((d) => d.id));
-  const withVa = requests.filter((t) => !asked.has(t.id));
-  // Work whose day comes before the assistant is back. One she is still asked about above waits for that answer.
-  const early = withVa.flatMap((t) => {
-    const line = va && backBeforeDay(t, va, clientFirst(t.client), tz);
-    return line ? [{ id: t.id, project_id: t.project_id, client: t.client, title: t.title, line }] : [];
-  });
+  const withVa = requests.filter((t) => !asked.has(t.id) && !news.has(t.id));
   const withShown = allWith || withVa.length <= WITH_SHOWN + 1 ? withVa : withVa.slice(0, WITH_SHOWN);
-  const withOrigin = useOrigins(projectId ? [] : withShown);
 
   return (
     <div className="min-h-screen">
@@ -171,7 +139,7 @@ function AgentApp() {
             key={projectId}
             projectId={projectId}
             openRequest={params.get("request")}
-            suggestions={params.get("show") === "suggestions"}
+            atNotes={params.get("show") === "notes"}
             onBack={() => {
               router.push("/agent");
               reload(true);
@@ -190,49 +158,17 @@ function AgentApp() {
                 <Button data-tour="add-conversation" variant="primary" size="lg" className="w-full sm:w-auto" icon={<Plus className="h-4 w-4" />} onClick={() => setAdd(true)}>
                   Add conversation
                 </Button>
-                {data.length ? <h1 className="mt-5 text-xl font-semibold">{waiting.length || early.length || doubts.open.length ? "Waiting on you" : "Nothing is waiting on you"}</h1> : null}
+                {data.length ? <h1 className="mt-5 text-xl font-semibold">{waiting.length || doubts.open.length ? "Waiting on you" : "Nothing is waiting on you"}</h1> : null}
               </>
             ) : null}
             {data && data.length ? (
               <>
-                <Fold as="div" open={!!waiting.length || !!early.length || doubts.live} onGone={doubts.sweep}>
+                <Fold as="div" open={!!waiting.length || doubts.live} onGone={doubts.sweep}>
                   <Card className="mt-3 overflow-hidden" data-tour="home-waiting">
                     <ul className="divide-y divide-line">
-                      <BeforeBack rows={early} onOpen={(r) => router.push(`/agent?project=${r.project_id}&request=${r.id}`)} />
-                      {waiting.map((p) => {
-                        const ideas = p.suggested ? count(p.suggested, "suggested follow-up", "suggested follow-ups") : "";
-                        const others = [p.to_confirm ? `${count(p.to_confirm, "note", "notes")} to confirm` : "", p.to_review ? `${count(p.to_review, "finished request", "finished requests")} to review` : ""].filter(Boolean);
-                        const toClient = () => router.push(`/agent?project=${p.id}`);
-                        // What stands in another place has a tap of its own: the request that asks, the client page, the suggestions.
-                        const taps: { lines: string[]; go: () => void }[] = [];
-                        if (p.needs_answer) taps.push({ lines: [], go: () => (p.question ? router.push(`/agent?project=${p.id}&request=${p.question.task_id}`) : toClient()) });
-                        if (others.length) taps.push({ lines: others, go: toClient });
-                        if (ideas) taps.push({ lines: [ideas], go: () => router.push(`/agent?project=${p.id}&show=suggestions`) });
-                        return (
-                        <li key={p.id}>
-                          {taps.map((tap, i) => (
-                            <button key={i} className={cx(row, i > 0 && "min-h-11 !pt-1.5", i < taps.length - 1 && "!pb-1.5")} onClick={tap.go}>
-                              <span className="min-w-0 flex-1">
-                                {i === 0 ? <span className="block truncate text-[15px] font-semibold">{p.client_name}</span> : null}
-                                {/* The question is what the assistant is held up by, so it reads a step stronger than the rest. */}
-                                {i === 0 && p.needs_answer ? (
-                                  <>
-                                    <span className="mt-0.5 block text-sm font-medium tabular-nums">{`${who} has ${p.needs_answer === 1 ? "a question" : `${p.needs_answer} questions`}`}</span>
-                                    {p.question ? <span className="mt-0.5 block text-sm text-ink-2 [overflow-wrap:anywhere]">{p.question.text}</span> : null}
-                                  </>
-                                ) : null}
-                                {tap.lines.map((line, n) => (
-                                  <span key={line} className={cx("block text-sm tabular-nums text-ink-2", (i === 0 || n > 0) && "mt-0.5")}>
-                                    {line}
-                                  </span>
-                                ))}
-                              </span>
-                              <ChevronRight className="h-4 w-4 shrink-0 text-ink-3" aria-hidden />
-                            </button>
-                          ))}
-                        </li>
-                        );
-                      })}
+                      {waiting.map((p) => (
+                        <Waiting key={p.id} project={p} who={who} onRequest={(id) => router.push(`/agent?project=${p.id}&request=${id}`)} onNotes={() => router.push(`/agent?project=${p.id}&show=notes`)} />
+                      ))}
                       <StillNeeded answered={doubts} vaName={whom} className="px-4" onOpen={(d) => router.push(`/agent?project=${d.project_id}&request=${d.id}`)} onChanged={() => reload(true)} />
                     </ul>
                   </Card>
@@ -241,39 +177,33 @@ function AgentApp() {
                 {/* Everything the assistant has, across clients, soonest first. */}
                 <section className="mt-7" data-tour="home-with">
                   <SectionTitle
-                    count={withVa.length}
                     right={
                       <Button data-tour="new-task" size="sm" onClick={() => setTask(true)}>
                         New request
                       </Button>
                     }
                   >
-                    With {whom}
+                    {va ? `With ${va}` : "Your requests"}
                   </SectionTitle>
-                  {!va ? <p className="mt-1 text-[13px] text-ink-2">You do not have an assistant yet.</p> : null}
+                  {!va ? <p className="mt-1 text-[13px] text-ink-2 pointer-coarse:text-sm">You do not have an assistant yet.</p> : null}
                   {withVa.length ? (
                     <Card className="mt-2 overflow-hidden">
                       <ul className="divide-y divide-line">
                         {withShown.map((t) => {
                           const when = expected(t, tz);
-                          const changed = t.changed_count ? changedSinceWords(withOrigin(t)) : null;
                           return (
                           <Fold as="li" key={t.id} open enter={sent.includes(t.id)}>
                             <button className={row} onClick={() => router.push(`/agent?project=${t.project_id}&request=${t.id}`)}>
                               <span className="min-w-0 flex-1">
                                 <span className="block text-sm font-medium">{t.title}</span>
-                                <span className="mt-0.5 block text-[13px] tabular-nums text-ink-2">
-                                  {t.client}
-                                  {", "}
-                                  {when ? (
-                                    <span className={cx("inline-block", when.late && "text-warn")}>{when.text[0].toLowerCase() + when.text.slice(1)}</span>
-                                  ) : t.status === "in_progress" ? (
-                                    "in progress"
-                                  ) : (
-                                    "not started yet"
-                                  )}
+                                {/* On the phone the day has a line of its own. */}
+                                <span className="mt-0.5 block text-[13px] tabular-nums text-ink-2 pointer-coarse:text-sm">
+                                  <span className="block sm:inline">
+                                    {t.client}
+                                    <span className="hidden sm:inline">, </span>
+                                  </span>
+                                  <span className={cx("block first-letter:uppercase sm:inline", when?.late && "text-warn")}>{when ? when.text[0].toLowerCase() + when.text.slice(1) : t.status === "in_progress" ? "in progress" : "not started yet"}</span>
                                 </span>
-                                {changed ? <span className="mt-0.5 block text-[13px] text-ink-2">{changed}</span> : null}
                               </span>
                               <ChevronRight className="h-4 w-4 shrink-0 text-ink-3" aria-hidden />
                             </button>
@@ -289,8 +219,6 @@ function AgentApp() {
                         </div>
                       ) : null}
                     </Card>
-                  ) : va ? (
-                    <p className="mt-1 text-[13px] text-ink-3">Nothing right now.</p>
                   ) : null}
                 </section>
 
@@ -311,17 +239,9 @@ function AgentApp() {
                           <button className={row} onClick={() => router.push(`/agent?project=${p.id}`)}>
                             <span className="min-w-0 flex-1">
                               <span className="block truncate text-sm font-medium">{p.client_name}</span>
-                              <span className="mt-0.5 block text-[13px] tabular-nums text-ink-3">{p.last_activity ? `Last conversation ${agoWords(p.last_activity, tz)}` : "No conversations yet"}</span>
-                              {p.failed_events ? <span className="mt-0.5 block text-[13px] tabular-nums text-ink-3">Could not read {p.failed_events === 1 ? "a file" : `${p.failed_events} files`}</span> : null}
-                              {p.pending_events ? (
-                                isPast(p.verify_due) ? (
-                                  <span className="mt-0.5 block text-[13px] text-warn">{who} is late checking the notes</span>
-                                ) : (
-                                  <span className="mt-0.5 block text-[13px] tabular-nums text-ink-3">
-                                    {who} will check the notes by {byWhen(p.verify_due, tz)}
-                                  </span>
-                                )
-                              ) : null}
+                              <span className="mt-0.5 block text-[13px] tabular-nums text-ink-3 pointer-coarse:text-sm">{p.last_activity ? `Last conversation ${agoWords(p.last_activity, tz)}` : "No conversations yet"}</span>
+                              {p.failed_events ? <span className="mt-0.5 block text-[13px] tabular-nums text-ink-3 pointer-coarse:text-sm">Could not read {p.failed_events === 1 ? "a file" : `${p.failed_events} files`}</span> : null}
+                              {p.suggested ? <span className="mt-0.5 block text-[13px] tabular-nums text-ink-3 pointer-coarse:text-sm">{p.suggested === 1 ? "1 suggested follow-up" : `${p.suggested} suggested follow-ups`}</span> : null}
                             </span>
                             <ChevronRight className="h-4 w-4 shrink-0 text-ink-3" aria-hidden />
                           </button>
@@ -344,7 +264,7 @@ function AgentApp() {
         onSaved={(t) => {
           setSent((ids) => [t.id, ...ids]);
           reload(true);
-          toast(`Sent to ${whom}.`);
+          toast(va ? `Sent to ${va}.` : "We have it.");
         }}
       />
       <NewProject

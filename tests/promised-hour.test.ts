@@ -1,6 +1,7 @@
 import test, { mock } from "node:test";
 import assert from "node:assert/strict";
-import { hourOf, laterThanPromised, promisedPreset } from "@/components/va/promisedHour";
+import { hourOf } from "@/lib/client/format";
+import { laterThanPromised, promisedPreset } from "@/components/va/promisedHour";
 
 const DENVER = "America/Denver";
 // Wednesday, December 30, 2026, 10:00 AM in Denver.
