@@ -280,7 +280,7 @@ export interface Placed {
  * Waiting on the user: listed only once its due day is today or past, after the tickets the VA can work on.
  * An ETA after today and within SOON_DAYS is coming up. A later one is not on the list.
  * A new request stays on the list until a VA has opened it, whatever its day: a far one is listed under what it needs, an ETA.
- * The new ones come first there, and none of them is cut off.
+ * The new ones come first there, the ones with a day by that day after the ones without, and none of them is cut off.
  * An ETA that misses the promised day (missesDay) gives way to it. The row goes by the promised day then: it is due
  * on that day and overdue after it, whatever the ETA says. It names both. An ETA given before the day changed plays no part.
  * Inside a group the tickets stand as on the page Tickets (standsAt).
@@ -326,7 +326,7 @@ export function placeTicket(t: TicketIn, now: Date, tz: string, userFirst: strin
   const opened = new Date(t.assigned_at ?? t.created_at);
   if (promised !== null) {
     const row = { at, ...dueOn(promised), when: wantedText(t, promised === today ? "today" : dayText(promised, today), promised < today) };
-    if (promised > today) return ahead(promised, lastDay(promised), row) ?? (t.mark === "New" ? { group: "eta", rank: -1, ...row, at: opened.getTime() } : null);
+    if (promised > today) return ahead(promised, lastDay(promised), row) ?? (t.mark === "New" ? { group: "eta", rank: -1, ...row } : null);
     if (waiting) return { group: "tickets", rank: 3, ...row };
     return { group: "tickets", rank: promised < today ? 0 : 1, ...row };
   }

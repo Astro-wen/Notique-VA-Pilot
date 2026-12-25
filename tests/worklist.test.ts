@@ -786,6 +786,9 @@ test("a row that goes by its promised day stands at that day on both pages", (t)
   assert.deepEqual(both(ticket({ id: "eta-21", number: 1, eta: la(21, 11).toISOString() }), ticket({ id: "promised-21", number: 2, promised: "2026-12-21" })), ["promised-21", "eta-21"]);
   // What no VA has opened comes first, then the one that waits longest.
   assert.deepEqual(both(ticket({ id: "newer", number: 1, created_at: la(22).toISOString() }), ticket({ id: "older", number: 2 }), ticket({ id: "new", number: 3, created_at: la(23, 8).toISOString(), mark: "New" })), ["new", "older", "newer"]);
+  // A new one with a day far off stands at that day too, whenever it was opened.
+  const far = (id: string, number: number, promised: string | null, day: number) => ticket({ id, number, promised, created_at: la(day).toISOString(), mark: "New" });
+  assert.deepEqual(both(far("jan-9", 1, "2027-01-09", 20), far("jan-5", 2, "2027-01-05", 22), far("no-day", 3, null, 23)), ["no-day", "jan-5", "jan-9"]);
 });
 
 test("Tickets says it whenever the User reads that an ETA misses her day", (t) => {
