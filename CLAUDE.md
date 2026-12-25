@@ -62,7 +62,13 @@ Product
 npm install
 npm run dev        # local
 npm run lint
-npm test           # automated click-through against a stand-in backend
+```
+
+Automated click-through of the User screens, against a stand-in backend:
+
+```bash
+npx next build && npx next start -p 3111
+python3 tests/user_screens_test.py    # in a second terminal, once the server is up
 ```
 
 Deploys go to Vercel from `main`. Live site: https://notiqueva.vercel.app
