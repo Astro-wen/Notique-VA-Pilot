@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
-import { hasItAlready, keepsDay, sameButDay } from "@/lib/server/keptday";
+import { dayOfAnEvent, hasItAlready, heardAbout, keepsDay, sameButDay, secondJob } from "@/lib/server/keptday";
 
 // When a promise made anew without a day keeps the one it had. The whole way is in tests/followed.test.ts.
 const DALE = { statement: "Barbara will email Dale four homes that fit by noon on Friday, December 25.", day: "2026-12-25" };
@@ -91,7 +91,7 @@ test("anew A2: only the day of the work itself may differ", () => {
 });
 
 test("anew A2: she has work that was delivered, unless it is a new round of it or something to do again", () => {
-  const has = (now: string, was: string, day: string | null = "2026-12-25") => hasItAlready(now, was, day, "2026-12-24");
+  const has = (now: string, was: string, day: string | null = "2026-12-25") => hasItAlready(now, was, day, "2027-01-04", "2026-12-24");
   const [now, was] = ["Ruth will email Dale the four homes by Monday, January 4.", "Ruth will email Dale the four homes by Friday, December 25."];
   assert.ok(has(now, was));
   assert.ok(has(now, was, "2026-12-24"));
@@ -100,4 +100,66 @@ test("anew A2: she has work that was delivered, unless it is a new round of it o
   assert.ok(!has(now, was, "2026-12-18"));
   assert.ok(!has("Ruth will book the photographer for Tuesday, January 12.", "Ruth will book the photographer for Friday, December 25."));
   assert.ok(!has("Ruth will call the lender by Monday, January 4.", "Ruth will call the lender by Friday, December 25."));
+});
+
+/** Dale's homes as Ruth promised them, and what the model made of the garage. */
+const NOON = { statement: "Ruth will email Dale four homes that fit by noon on Saturday, December 26.", day: "2026-12-26" };
+const GARAGE = "Ruth will only send Dale homes with a garage.";
+const stays = (statement: string, said: string[], over: Partial<Parameters<typeof keepsDay>[1]> = {}, old = NOON) => keepsDay(old, { statement, said, before: [], around: [], condition: null, ...over });
+
+test("rs2-2: by the park, in the evening sun and built after 2000 are no times", () => {
+  const near = { before: ["Connie says they all need a garage."], around: ["Perfect. I will send you our bank letter by noon tomorrow."], others: ["Connie says they all need a garage.", "Perfect. I will send you our bank letter by noon tomorrow."] };
+  for (const which of ["only homes with a garage, four homes that fit like the house by the park.", "only homes with a garage, four homes that fit like the house near the park.", "only homes with a garage by the lake.", "only homes in the evening sun.", "homes that were built after 2000.", "homes built before 1990."]) assert.ok(stays(`Ruth will send Dale ${which}`, ["Ok, I will only send you homes with a garage."], near), which);
+  for (const when of ["by the end of the week", "by the 5th", "after 5 PM", "this evening", "in the evening", "by the weekend", "after the closing", "over the weekend", "after the holidays"]) assert.ok(!stays(`Ruth will send Dale homes with a garage ${when}.`, ["Ok"]), when);
+});
+
+test("rs2-7: the 11th, the end of the week, to push it, and a day in her own next line drop the old day", () => {
+  for (const line of ["Garage. Let's say the 11th.", "Garage. End of the week.", "Garage. I'll have to push it."]) assert.ok(!stays(GARAGE, [line]), line);
+  const lines = (next: string, between?: string) => [{ speaker: "Dale", text: "Connie wants a garage." }, { speaker: "Ruth", text: "Garage." }, ...(between ? [{ speaker: "Dale", text: between }] : []), { speaker: "Ruth", text: next }];
+  const after = (next: string, between?: string) => stays(GARAGE, [], { ...heardAbout(lines(next, between), [1], "Ruth Ames", "Dale Finch") });
+  assert.ok(!after("Actually it will be Monday."));
+  assert.ok(!after("Actually it will be Monday.", "Great."));
+  // Her next line about anything else.
+  for (const line of ["See you Monday!", "The inspection is Monday.", "I'll call the lender Monday.", "I am off Monday."]) assert.ok(after(line), line);
+  assert.ok(after("It will be Monday.", "When is the closing?"));
+});
+
+test("rv2-3: a day that moved for something else leaves the day of the promise alone", () => {
+  // Ruth's letter to the stager, as the model wrote it before and after the photographer moved the photos.
+  const letter = { statement: "Ruth will send the stager a letter saying the photos are on Thursday, January 14 by Monday, January 4.", day: "2027-01-04" };
+  const now = "Ruth will send the stager a letter saying the photos are on Tuesday, January 19 at 10 AM.";
+  const texts = [
+    ["Harold", "The photographer moved the photos to Tuesday, January 19 at 10 AM."], ["Ruth", "Thanks, I have the new day."],
+    ["Ruth", "The offer terms for 40 Oak Street will take longer. You will have them by Tuesday, January 5 instead of December 31."], ["Harold", "That is fine."],
+  ].map(([speaker, text]) => ({ speaker, text }));
+  assert.ok(stays(now, [], heardAbout(texts, [0, 1], "Ruth Ames", "Harold Benning"), letter));
+  assert.ok(dayOfAnEvent(now, "2027-01-19"));
+  assert.ok(!dayOfAnEvent(letter.statement, letter.day));
+  for (const line of ["Garage. The inspection moved to Tuesday.", "Garage, got it. I'll call the lender Monday.", "Garage. Saturday at noon still works."]) assert.ok(stays(GARAGE, [line]), line);
+  // His own Monday is not hers, and a day he asks for is.
+  const his = (line: string) => stays(GARAGE, [line, "Ok"], { others: [line] });
+  assert.ok(his("My mother comes on Monday. Only with a garage please."));
+  assert.ok(!his("Only with a garage. Can you do it Monday instead?"));
+  // Where the work is the photos or the showing itself, its day did move.
+  assert.ok(!stays("Ruth will send Dale the photos.", ["The photos will be Monday."], {}, { ...NOON, statement: "Ruth will send Dale the photos by Saturday, December 26." }));
+  assert.ok(!stays("Ruth will set up the showing of the condo.", ["The showing has to be Sunday."], {}, { ...NOON, statement: "Ruth will set up a showing of the condo for Saturday, December 26 at 2 PM." }));
+});
+
+test("rs2-1: too, also, as well, another, in addition, plus and more are a second job", () => {
+  const second = (line: string) => secondJob("Ruth will send Ida the recent Riverside sales.", [line]);
+  for (const line of ["I will send you the recent sales in Riverside too.", "I'll also pull Riverside.", "Riverside as well.", "I'll pull another set for Riverside.", "In addition I'll do Riverside.", "Plus Riverside.", "I will send you more sales.", "I'll do that one too."]) assert.ok(second(line), line);
+  for (const line of ["It is too late for that.", "I need more time for Riverside.", "Another day then.", "No more than $450,000 in Riverside.", "Tuesday works too.", "I will send you Riverside. I'll also call the lender."]) assert.ok(!second(line), line);
+});
+
+test("rs2-6 and sw2-1: work she does again is new with a later day, and a name is no difference", () => {
+  const has = (now: string, was: string, day: string | null, next: string, people: string[] = []) => hasItAlready(now, was, day, next, "2026-12-25", people);
+  assert.ok(!has("Ruth will send Ida a market update by Friday, January 8.", "Ruth will send Ida a market update by Friday, January 1.", "2027-01-01", "2027-01-08"));
+  assert.ok(has("Ruth will send Ida a market update by Thursday, December 31.", "Ruth will send Ida a market update by Friday, January 1.", "2027-01-01", "2026-12-31"));
+  for (const what of ["send Ida the weekly report", "do a check in with Ida", "call Ida with an update", "book the photographer", "set up a showing of the condo"]) assert.ok(!has(`Ruth will ${what} on Friday, January 8.`, `Ruth will ${what} on Friday, January 1.`, "2027-01-01", "2027-01-08"), what);
+  const [was, now] = ["Ruth will send three recent sales near 412 Alder Ct by Tuesday, December 29.", "Ruth will send June three recent sales near 412 Alder Ct by Monday, December 28."];
+  assert.ok(!has(now, was, "2026-12-29", "2026-12-28"));
+  assert.ok(has(now, was, "2026-12-29", "2026-12-28", ["Ruth Ames", "June Abbott"]));
+  assert.ok(has(now.replace("June", "Lorna"), was, "2026-12-29", "2026-12-28", ["Ruth Ames", "Lorna Finch"]));
+  // Two names that change places are a difference.
+  assert.ok(!sameButDay("Ruth will send Tom the offer from Dale by Friday.", "Ruth will send Dale the offer from Tom by Friday.", ["Ruth Ames", "Dale Finch"]));
 });

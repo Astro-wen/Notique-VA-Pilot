@@ -454,8 +454,8 @@ export interface EventDetail {
   openItems?: { id: string; section: Section; statement: string; event_title: string }[];
   /** The notes whose ticket is there already, or whose promise goes on in a newer note. Submit sends the User no ticket from them. */
   ticketed?: string[];
-  /** The notes that make a promise anew whose work the User already has. No ticket is offered for them. */
-  handed_over?: string[];
+  /** The notes that make a promise anew whose work the User already has: what was delivered, and when. No ticket opened from them by itself. */
+  handed_over?: { id: string; title: string; at: string }[];
 }
 
 export type WatchStatus = "active" | "met" | "paused" | "closed";

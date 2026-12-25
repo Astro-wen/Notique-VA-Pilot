@@ -13,7 +13,7 @@ import type { VaNav } from "./Console";
 import { commitHeld, guardLeaving, useHeld } from "./live";
 import { WrongClientDialog } from "../WrongClient";
 import { conversationHandled } from "./Queue";
-import { daysNamed, isCarried, quotesFor, relativeDay, settlesAfter, shownOf, submittedLine, summaryIsOlder, tickedRows, titleFrom, type NoteContext } from "./words";
+import { daysNamed, isCarried, otherDays, quotesFor, relativeDay, settlesAfter, shownOf, submittedLine, summaryIsOlder, tickedRows, titleFrom, type NoteContext } from "./words";
 
 const CHECKS: { key: CheckKey; label: string }[] = [
   { key: "consent", label: "Everyone agreed to be recorded" },
@@ -63,8 +63,8 @@ const isRequest = (f: Fact) => f.section === "next_steps" && f.tag === "Request"
 /** The User promised or asked for something and the note names no day for it, so its ticket would have none either. */
 const lacksDay = (f: Fact) => f.section === "next_steps" && (f.tag === "User" || isRequest(f)) && !f.follow_up_date && !f.follow_up_condition && ["pending", "approved", "edited"].includes(f.verdict);
 
-/** The notes one press of the bulk button approves: undecided, prepared from the transcript, and clear. A promise with no day is no part of it, or nobody would set the day. Nor is a note its quotes do not carry. */
-const isConfident = (f: Fact, context: NoteContext) => f.verdict === "pending" && f.origin === "ai" && f.confidence !== null && f.confidence >= 0.8 && !lacksDay(f) && isCarried(f, context);
+/** The notes one press of the bulk button approves: undecided, prepared from the transcript, and clear. A promise with no day, or with a choice of days, is no part of it, or nobody would set the day. Nor is a note its quotes do not carry. */
+const isConfident = (f: Fact, context: NoteContext, said: string) => f.verdict === "pending" && f.origin === "ai" && f.confidence !== null && f.confidence >= 0.8 && !lacksDay(f) && otherDays(f, said).length === 0 && isCarried(f, context);
 
 /** The User promised or asked for something by a day, and no ticket comes from it. What a client promised is not the VA's work. */
 const lacksTicket = (f: Fact, userFirst: string) => f.section === "next_steps" && !f.suggested_task && (isRequest(f) || (!attends(f.statement) && !!f.follow_up_date && (f.tag === "User" || (!!f.subject && firstName(f.subject) === userFirst)))) && ["pending", "approved", "edited"].includes(f.verdict);
@@ -461,7 +461,8 @@ export function Verify({ nav, eventId }: { nav: VaNav; eventId: string }) {
   const pending = facts.filter((f) => f.verdict === "pending").length;
   // Undecided notes that are clear. They can be approved together.
   const context = useMemo<NoteContext>(() => ({ own: [nav.agent.name, detail?.project.client_name ?? ""], lines: detail?.lines ?? [] }), [nav.agent.name, detail?.project.client_name, detail?.lines]);
-  const clear = useMemo(() => facts.filter((f) => isConfident(f, context)).map((f) => f.id), [facts, context]);
+  const saidOn = event ? toLocalInput(event.occurred_at, tz).slice(0, 10) : "";
+  const clear = useMemo(() => facts.filter((f) => isConfident(f, context, saidOn)).map((f) => f.id), [facts, context, saidOn]);
   const confident = clear.length;
   const checks = event?.checks ?? {};
   const shownChecks = CHECKS.filter((c) => checksFor(event?.source).includes(c.key));
@@ -1521,6 +1522,13 @@ export function Verify({ nav, eventId }: { nav: VaNav; eventId: string }) {
                       const editing = editId === f.id && draft;
                       const canTask = TASK_SECTIONS.includes(editing && draft ? draft.section : f.section);
                       const done = f.verdict !== "pending";
+                      const given = detail.handed_over?.find((h) => h.id === f.id);
+                      const offered = (days: string[]) =>
+                        days.map((d) => (
+                          <button key={d} className="btn rounded-full border border-line px-2.5 py-0.5 text-xs tabular-nums text-ink-2 hover:border-[#d0d0d0] pointer-coarse:min-h-11 pointer-coarse:px-3.5" onClick={() => saveDay(f, d)}>
+                            {dayName(d)}
+                          </button>
+                        ));
                       const unsure = isUnsure(f) && !isReworded(f) && !done;
                       const quotes = f.evidence.length ? (
                         <div className="space-y-1.5">
@@ -1681,8 +1689,9 @@ export function Verify({ nav, eventId }: { nav: VaNav; eventId: string }) {
                               {byUser(f) && !done && !isReworded(f) ? <p className="mt-1 text-[13px] text-ink-3">Corrected by {first}.</p> : null}
                               {isReworded(f) && f.verdict !== "declined" ? <p className="mt-1 text-[13px] text-ink-3">{byUser(f) && !done ? `Corrected by ${first}. ` : ""}Before: {f.ai_statement}</p> : null}
                               {f.follow_up_date || f.follow_up_condition ? (
-                                <p className="mt-1.5 text-[13px] tabular-nums text-ink-2">
+                                <p className="mt-1.5 flex flex-wrap items-center gap-2 text-[13px] tabular-nums text-ink-2">
                                   {f.section === "next_steps" && f.follow_up_date && !f.follow_up_condition ? noteDay(f) : followUpText(f.follow_up_date ? dayName(f.follow_up_date) : null, f.follow_up_condition)}
+                                  {readOnly ? null : offered(otherDays(f, saidOn))}
                                 </p>
                               ) : null}
                               {!readOnly && lacksDay(f) ? (
@@ -1725,11 +1734,7 @@ export function Verify({ nav, eventId }: { nav: VaNav; eventId: string }) {
                                 ) : (
                                   <p className="mt-1.5 flex flex-wrap items-center gap-2 text-[13px] text-warn">
                                     No day yet
-                                    {daysNamed(f.statement, toLocalInput(event.occurred_at, tz).slice(0, 10)).map((d) => (
-                                      <button key={d} className="btn rounded-full border border-line px-2.5 py-0.5 text-xs tabular-nums text-ink-2 hover:border-[#d0d0d0] pointer-coarse:min-h-11 pointer-coarse:px-3.5" onClick={() => saveDay(f, d)}>
-                                        {dayName(d)}
-                                      </button>
-                                    ))}
+                                    {offered(daysNamed(f.statement, saidOn))}
                                     <button className="font-medium text-accent hover:underline pointer-coarse:min-h-11" onClick={() => setDay({ id: f.id, value: "" })}>
                                       Set the day
                                     </button>
@@ -1812,9 +1817,9 @@ export function Verify({ nav, eventId }: { nav: VaNav; eventId: string }) {
                                 <p className="mt-2 text-[13px] text-ink-2">
                                   <span className="font-medium text-ink">Ticket:</span> {f.suggested_task.title}
                                 </p>
-                              ) : !readOnly && lacksTicket(f, first) && !detail.handed_over?.includes(f.id) ? (
-                                <p className="mt-2 text-[13px] text-ink-3">
-                                  No ticket
+                              ) : !readOnly && lacksTicket(f, first) ? (
+                                <p className="mt-2 text-[13px] text-ink-3 [overflow-wrap:anywhere]">
+                                  {given ? `Delivered ${dayName(toLocalInput(given.at, tz).slice(0, 10))}: ${given.title}` : "No ticket"}
                                   <button className="ml-2 font-medium text-accent hover:underline pointer-coarse:min-h-11" onClick={() => addTicket(f)}>
                                     Suggest a ticket
                                   </button>

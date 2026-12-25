@@ -4,7 +4,7 @@
  */
 import type { SuggestedTask } from "@/lib/types";
 import { dayKind } from "./daykind";
-import { CLOCK, IN_TOUCH, keepsDay, OF_A_THING, sameButDay, sameTimes, wordsOf, type Heard } from "./keptday";
+import { CLOCK, IN_TOUCH, keepsDay, objectOf, OF_A_THING, OTHERS, sameButDay, sameTimes, secondJob, withoutTimes, wordsOf, type Heard } from "./keptday";
 import { addresses, dayForm, samePlace } from "./work";
 import { datesInText, namesMore } from "./worklist";
 
@@ -19,45 +19,68 @@ export interface OpenPromise extends Promised {
 }
 
 /** Words that do not say what the work is: how it reaches the client, how many there are, and that they fit. */
-const NO_THING = /^(?:will|also|then|only|just|and|or|to|of|for|with|in|near|that|which|who|all|each|every|her|his|their|its|them|him|it|send|email|text|share|get|give|forward|deliver|pull|find|build|make|prepare|draft|write|create|research|look|up|like|fit|fits|match|matching|new|more|one|two|three|four|five|six|seven|eight|nine|ten|\d+)$/;
+const NO_THING = /^(?:will|also|then|only|just|and|or|to|of|for|with|in|near|that|which|who|all|each|every|her|his|their|its|them|him|it|send|email|text|share|get|give|forward|deliver|pull|find|build|make|prepare|draft|write|create|research|look|up|like|fit|fits|match|matching|new|more|some|list|lists|shortlist|information|info|details|names|options|one|two|three|four|five|six|seven|eight|nine|ten|\d+)$/;
 
 /** A further piece of work beside the one that is open: "also", "another list", "three more homes", "the second house". */
 const FURTHER = /\b(?:also|another|others?|second|third|additional|extra|separate|too|as\s+well|again|else|more(?!\s+than))\b/gi;
 
+/** Somebody the work was not for so far: "homes for his mother". */
+const SOMEBODY = /^(?:mother|father|mom|dad|parents?|sister|brother|son|daughter|kids?|children|cousin|aunt|uncle|friends?|neighbou?rs?|colleague|boss|partner|wife|husband|family|in-laws?)(?:['\u2019]s?)?$/;
+
 /**
- * The open promise that a new one is, when the model did not say so. It says the same but for the day. Or it has no day,
- * is the same work, and either writes out the day and hour of the old one or only adds a detail, so that keepsDay says
- * nothing moved. names: the names of the User and the client. Null when none fits, or more than one.
+ * The open promise that a new one is, when the model did not say so. It says the same but for the day. Or it says
+ * everything the old one says and only adds a detail to it, with the day of the old one or with none, so that keepsDay
+ * says nothing moved. The same kind of work alone is never enough: "Riverside" beside "Maplewood" is a second job, and so
+ * is everything she says "too" with. names: the names of the User and the client. Null when none fits, or more than one.
  */
 export function madeAnew(note: Promised & Heard & { follow_up_date?: string | null }, open: OpenPromise[], names: string[]): OpenPromise | null {
+  if (secondJob(note.statement, note.said.filter((line) => !note.others?.includes(line)))) return null;
   const people = wordsOf(names.join(" "));
   const things = (text: string) => [...wordsOf(text)].filter((w) => !NO_THING.test(w) && !people.has(w.replace(/['\u2019]s$/, "")));
-  // The one says everything the other one does: "four homes that fit", "only homes with a garage".
-  const says = (a: Promised, b: Promised) => {
-    const [part, whole] = [things(a.statement), new Set(things(`${b.statement} ${b.suggested_task.title}`))];
-    return part.some((w) => !IN_TOUCH.test(w)) && part.every((w) => whole.has(w));
-  };
   const homes = (p: Promised) => addresses(`${p.statement} ${p.suggested_task.title}. ${p.suggested_task.description}`);
   const about = open.filter((o) => {
     const [here, there] = [homes(note), homes(o)];
     return !here.length || !there.length || here.some((x) => there.some((y) => samePlace(x, y)));
   });
   // The very same sentence without a day names no other day, so it says nothing about which promise it is.
-  const again = about.filter((o) => (note.follow_up_date || note.statement !== o.statement) && sameButDay(note.statement, o.statement));
-  if (note.follow_up_date || again.length === 1) return again.length === 1 ? again[0] : null;
+  const again = about.filter((o) => (note.follow_up_date || note.statement !== o.statement) && sameButDay(note.statement, o.statement, names));
+  if (again.length) return again.length === 1 ? again[0] : null;
   const further = (p: Promised) => (`${p.statement} ${p.suggested_task.title}`.match(FURTHER) ?? []).map((w) => w.toLowerCase());
+  /** Whether the one text says everything the other one does. */
+  const says = (all: string, part: string) => {
+    const [whole, words] = [new Set(things(all)), things(part)];
+    return words.some((w) => !IN_TOUCH.test(w)) && words.every((w) => whole.has(w));
+  };
+  // Two that it can be are none, also when one of them says more than the new one.
   const same = about.filter((o) => {
     if (o.suggested_task.category !== note.suggested_task.category || further(note).some((w) => !further(o).includes(w))) return false;
-    // One that says less than "the comps and the disclosures" leaves work out.
-    return says(o, note) || (says(note, o) && !/\b(?:and|plus|as\s+well\s+as)\b/i.test(o.statement));
+    return says(note.statement, o.statement) || says(`${o.statement} ${o.suggested_task.title}`, note.statement);
   });
-  const named = same.filter((o) => o.day && dayForm(o.day).test(note.statement) && sameTimes(note.statement, o.statement, o.day));
-  const fits = named.length ? named : same.filter((o) => o.day && keepsDay({ statement: o.statement, day: o.day }, note));
-  return fits.length === 1 ? fits[0] : null;
+  const adds = (o: OpenPromise) => {
+    if (!says(note.statement, o.statement)) return false;
+    // Another place or another person is no detail.
+    const old = new Set(things(`${o.statement} ${o.suggested_task.title} ${o.suggested_task.description}`));
+    const named = new Set((note.statement.match(/(?<=\S\s+)\p{Lu}[\p{L}'\u2019-]+/gu) ?? []).map((w) => w.toLowerCase()));
+    return !things(note.statement).some((w) => !old.has(w) && (named.has(w) || SOMEBODY.test(w)));
+  };
+  const named = same.filter((o) => o.day && (note.follow_up_date ? note.follow_up_date === o.day : dayForm(o.day).test(note.statement)) && sameTimes(note.statement, o.statement, o.day));
+  const fits = named.length || note.follow_up_date ? named : same.filter((o) => o.day && keepsDay({ statement: o.statement, day: o.day }, note));
+  return fits.length === 1 && adds(fits[0]) ? fits[0] : null;
 }
 
-/** Between "will" and the date: a clause of its own, whose day may be somebody else's. "Four that fit" is none. */
-const OTHERS = /\b(?:so|because|since|as|if|whether|when|while|once|after|until|can|could|must|is|are|was|were|who|which|not|wants?|needs?|closes|expires|instead\s+of|from)\b|\bthat\b(?!\s+(?:fit|match|suit)\b)|n['\u2019]t\b/i;
+/**
+ * Whether a new promise is the one the model called settled, when it did not say that the two belong together: the same
+ * work on the same thing, "comps" and "comps", and no place or person the old one does not name.
+ */
+export function settledAnew(note: Promised, heard: Heard | undefined, old: Promised, names: string[]): boolean {
+  if (heard && secondJob(note.statement, heard.said.filter((line) => !heard.others?.includes(line)))) return false;
+  if (sameButDay(note.statement, old.statement, names)) return true;
+  const known = `${names.join(" ")} ${old.statement} ${old.suggested_task.title} ${old.suggested_task.description}`.toLowerCase();
+  const added = (withoutTimes(note.statement).match(/(?<=\S\s+)\p{Lu}[\p{L}'\u2019-]+/gu) ?? []).some((w) => !known.includes(w.toLowerCase().replace(/['\u2019]s$/, "")));
+  const thing = objectOf(note.statement);
+  return !added && !!thing && thing === objectOf(old.statement);
+}
+
 /** Directly in front of the date: "by", "on", "by noon,". */
 const LEADS = new RegExp(`\\b(?:by|before|on|due|no\\s+later\\s+than)\\s+(?:(?:about\\s+|around\\s+)?${CLOCK},?\\s+(?:on\\s+)?)?$`, "i");
 

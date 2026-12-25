@@ -4,6 +4,7 @@ import { beforeEach, mock, test } from "node:test";
 import { cutFinished } from "@/lib/tickets";
 import type { Profile, Task } from "@/lib/types";
 import { titleFrom } from "@/lib/server/work";
+import { otherDays } from "@/components/va/words";
 
 // What one conversation after another does to the work: a request in a note, a promise made anew, a promise dropped.
 // The real handlers run from createEvent to submitEvent, against a database held in memory and a model whose answer
@@ -550,11 +551,11 @@ test("January promised in December is stored in January", async () => {
   assert.equal((await va("vaTasks", { agent_id: USER.id }) as unknown as Row[])[0].promised, "2027-01-02");
 });
 
-test("another person's deadline in a new promise is nobody's day", async () => {
-  // A5: the new sentence only names when Connie closes. No day, so the VA is asked.
+test("another person's deadline in a new promise is not its day, and the day it had stays", async () => {
+  // A5: the new sentence only names when Connie closes.
   const { second, comps } = await connie({ statement: "Diane will send comps so Connie can close by January 29.", follow_up_date: null });
-  assert.equal(factOf(second).follow_up_date, null);
-  assert.equal(comps.description, `After "Connie called": Diane will send comps so Connie can close by January 29.\n\n${COMPS.suggested_task.description}`);
+  assert.equal(factOf(second).follow_up_date, "2026-12-28");
+  assert.equal(comps.description, `After "Connie called": Diane will send comps so Connie can close by January 29. Due Monday, December 28.\n\n${COMPS.suggested_task.description}`);
 });
 
 test("more than a thousand notes are all counted, in the list to verify and in Quality review", async () => {
@@ -1962,9 +1963,9 @@ test("seams-8, rs-4 and sw-3: another day for work that was delivered opens and 
     const seen = tables.tasks.map((t) => t.status);
     await submit(second);
     assert.deepEqual(tables.tasks.map((t) => t.status), seen);
-    // The new day stands on the note either way, and no screen offers a ticket for work she has.
+    // The new day stands on the note either way, and Verify says what was delivered.
     const detail = await va("getEvent", { event_id: second });
-    assert.deepEqual([detail.facts[0].follow_up_date, detail.handed_over], ["2027-01-04", status === "delivered" ? [detail.facts[0].id] : []]);
+    assert.deepEqual([detail.facts[0].follow_up_date, detail.handed_over], ["2027-01-04", status === "delivered" ? [{ id: detail.facts[0].id, title: tables.tasks[0].title, at: "2026-12-24T20:00:00Z" }] : []]);
     return seen;
   };
   assert.deepEqual(await run("delivered"), ["delivered"]);
@@ -1972,6 +1973,77 @@ test("seams-8, rs-4 and sw-3: another day for work that was delivered opens and 
   assert.deepEqual(await run("delivered", { statement: "Diane will email Connie four homes that fit by Monday, January 4.", suggested_task: { title: "Pull four listings that fit Connie Alvarado's search", description: "", category: "Listing shortlist" } }, SHORTLIST), ["delivered"]);
   assert.deepEqual(await run("received"), ["received"]);
   assert.deepEqual(await run("delivered", { statement: "Diane will send Connie three recent sales near 2214 Osage St with a garage on Monday, January 4." }), ["delivered", "received"]);
+});
+
+/* rs2-1: the two texts of Ida, with the notes the model wrote. */
+const MAPLE = { ...COMPS, statement: "Diane will send Connie the recent Maplewood sales by Tuesday, December 29.", follow_up_date: "2026-12-29", suggested_task: { title: "Pull recent house sales in Maplewood", description: "", category: "Research" } };
+const RIVER = { ...COMPS, lines: [2], statement: "Diane will send Connie the recent Riverside sales.", follow_up_date: null, suggested_task: { title: "Pull recent house sales in Riverside", description: "Pull recent house sales in Riverside so Diane can send them to Connie.", category: "Research" } };
+const SISTER = "Connie: My sister is looking at Riverside. What are houses going for over there?\nDiane: I will send you the recent sales in Riverside too.";
+
+test("rs2-1: a second job stands beside the first one, whatever the model links or settles", async () => {
+  for (const [links, settles] of [[false, false], [true, false], [true, true], [false, true]]) {
+    clean();
+    const first = await add(user, "Texts with Connie", "text_upload", [MAPLE], [], "Diane: I will send you the recent sales in Maplewood by Tuesday.");
+    const old = factOf(first);
+    const second = await add(user, "Texts, Dec 24", "text_upload", [{ ...RIVER, ...(links ? { supersedes_id: old.id, change_type: "changed" } : {}) }], settles ? [old.id] : [], SISTER);
+    const [maple, river] = tables.tasks;
+    for (const checked of [false, true]) {
+      if (checked) for (const event of [first, second]) await submit(event);
+      assert.deepEqual(tables.tasks.map((t) => [t.title, t.status]), [[MAPLE.suggested_task.title, "received"], [RIVER.suggested_task.title, "received"]], `${links} ${settles} ${checked}`);
+      assert.deepEqual([maple.origin_fact_id, river.origin_fact_id, factOf(second).supersedes_id, old.resolved_at], [old.id, factOf(second).id, null, null]);
+      assert.deepEqual([await lists(maple.id), threadOf(maple).length], [all("2026-12-29", false), 1]);
+    }
+  }
+});
+
+test("rs2-2: the house by the park keeps the noon of the four homes", async () => {
+  const first = await add(user, "Texts with Connie", "text_upload", [SHORTLIST], [], TEXT_1);
+  const second = await add(user, "Texts, Dec 24", "text_upload", [{ ...ONLY_GARAGE, statement: "Diane will send Connie only homes with a garage, four homes that fit like the house by the park.", supersedes_id: factOf(first).id }], [factOf(first).id], TEXT_3);
+  assert.deepEqual([tables.tasks.length, await lists(tables.tasks[0].id), await kinds(second, tables.tasks[0].id)], [1, all("2026-12-25", false), ["2026-12-25 by noon"]]);
+});
+
+test("rv2-3: the photos moved and the letter did not, also when the model takes the day of the photos for its own", async () => {
+  for (const follow_up_date of [null, "2027-01-19"]) {
+    clean();
+    const letter = { ...COMPS, statement: "Diane will send the stager a letter saying the photos are on Thursday, January 14 by Monday, January 4.", follow_up_date: "2027-01-04", suggested_task: { title: "Draft the letter to the stager confirming the photo date", description: "", category: "Follow-up draft" } };
+    const first = await add(user, "Meeting", "text_upload", [letter], [], "Diane: I will send the stager a letter that says the photos are on January 14, by Monday, January 4.");
+    const second = await add(user, "Connie wrote", "text_upload", [{ ...letter, lines: [1, 2], change_type: "changed", follow_up_date, supersedes_id: factOf(first).id, statement: "Diane will send the stager a letter saying the photos are on Tuesday, January 19 at 10 AM." }], [], "Connie: The photographer moved the photos to Tuesday, January 19 at 10 AM.\nDiane: Thanks, I have the new day.\nDiane: The offer terms for 40 Oak Street will take longer. You will have them by Tuesday, January 5 instead of December 31.\nConnie: That is fine.");
+    const [ticket] = tables.tasks;
+    assert.deepEqual([tables.tasks.length, factOf(second).follow_up_date, await lists(ticket.id)], [1, "2027-01-04", all("2027-01-04", false)]);
+    const [note] = (await va("getEvent", { event_id: second })).facts;
+    assert.deepEqual(otherDays(note, "2026-12-23"), ["2027-01-19"]);
+    // The VA takes the other day, and then nothing is left to choose.
+    const saved = await va("setVerdict", { fact_id: note.id, day_only: true, follow_up_date: "2027-01-19" });
+    assert.deepEqual([otherDays(saved as never, "2026-12-23"), await lists(ticket.id)], [[], all("2027-01-19", false)]);
+  }
+});
+
+test("rs2-6, sw2-1 and left by anew: what she has already opens nothing by itself, and Verify offers it with what was delivered", async () => {
+  const run = async (was: Row, now: Row, take = true) => {
+    clean();
+    const first = await add(user, "First meeting", "text_upload", [was]);
+    Object.assign(tables.tasks[0], { status: "delivered", delivered_at: "2026-12-22T20:00:00Z" });
+    const second = await add(user, "Connie called", "text_upload", [{ ...now, supersedes_id: factOf(first).id }]);
+    if (tables.tasks.length > 1) return tables.tasks.map((t) => t.status);
+    const detail = await va("getEvent", { event_id: second });
+    const [note] = detail.facts;
+    assert.deepEqual([note.suggested_task, detail.ticketed, detail.handed_over], [null, [], [{ id: note.id, title: tables.tasks[0].title, at: "2026-12-22T20:00:00Z" }]]);
+    if (take) {
+      // The VA presses Suggest a ticket and saves it: Submit sends it to the User.
+      await va("setVerdict", { fact_id: note.id, verdict: "approved", suggested_task: { title: "Pull them again", description: "", category: "Research" } });
+      assert.equal((await va("submitEvent", { event_id: second, checks: CHECKS })).suggested_tasks, 1);
+    } else await submit(second);
+    return tables.tasks.map((t) => t.status);
+  };
+  const sales = { ...COMPS, statement: "Diane will send three recent sales near 412 Alder Ct by Tuesday, December 29.", follow_up_date: "2026-12-29" as string | null, suggested_task: { title: "Pull three recent comparable sales near 412 Alder Ct", description: "", category: "Research" } };
+  const moved = { ...sales, statement: "Diane will send Connie three recent sales near 412 Alder Ct by Monday, December 28.", follow_up_date: "2026-12-28", suggested_task: { ...sales.suggested_task, title: "Pull three recent sales near 412 Alder Ct" } };
+  assert.deepEqual(await run(sales, moved, false), ["delivered"]);
+  assert.deepEqual(await run(sales, moved), ["delivered", "suggested"]);
+  // It had no day the first time.
+  assert.deepEqual(await run({ ...sales, statement: "Diane will send three recent sales near 412 Alder Ct.", follow_up_date: null }, moved), ["delivered", "suggested"]);
+  // The update of the next week is new work.
+  const update = { ...COMPS, statement: "Diane will send Connie a market update by Friday, January 1.", follow_up_date: "2027-01-01", suggested_task: { title: "Write the market update", description: "", category: "Research" } };
+  assert.deepEqual(await run(update, { ...update, statement: "Diane will send Connie a market update by Friday, January 8.", follow_up_date: "2027-01-08" }), ["delivered", "received"]);
 });
 
 /** What the brief says today, with this VA as her assistant. The letter itself fails, and what it would have said is on record. */

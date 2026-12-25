@@ -1,9 +1,12 @@
 /**
  * The day of a promise that is made anew without one: "I will only send you homes with a garage" says nothing about
- * "by noon tomorrow", so the day and its hour stay. They go when the new words move the day, call it off or name another
- * one. In doubt they go too, and the VA is asked. No day is ever read out of a sentence here.
+ * "by noon tomorrow", so the day and its hour stay. They go when her words for this promise move the day, call it off or
+ * name another one. A day that moved for something else, the photos or the inspection, leaves it alone. In doubt it stays,
+ * and Verify offers the other day beside it. No day is ever read out of a sentence here.
  */
-import { dayForm } from "./work";
+import { dayKind } from "./daykind";
+import { dayForm, longDay } from "./work";
+import { STREET_NEXT } from "@/lib/client/figures";
 
 const MONTHS = "(?:January|February|March|April|May|June|July|August|September|October|November|December|Jan|Feb|Mar|Apr|Jun|Jul|Aug|Sept|Sep|Oct|Nov|Dec)\\b\\.?";
 export const CLOCK = "(?:noon|midnight|\\d{1,2}(?::\\d{2})?\\s*[ap]\\.?m\\b\\.?|\\d{1,2}:\\d{2})";
@@ -14,11 +17,11 @@ const A_DAY =
 /** The day is moved, called off or left open, whoever says it. */
 const MOVED = new RegExp(
   "\\b(?:no\\s+(?:rush|hurry)|(?:not|\\w+n['\\u2019]t)\\s+(?:in\\s+)?(?:a\\s+|any\\s+)?(?:rush|hurry|urgent)|take\\s+your\\s+time|whenever|hold\\s+off|on\\s+hold|postpon\\w*|delay(?:ed|ing)?|reschedul\\w*|deadline" +
-    "|(?:push|put|move|bump|change|shift)(?:e?d|ing)?\\s+(?:it|that|this|them|those|these|the\\s+(?:day|date|time))\\s+(?:back|out|off|up|to|until|till|by|for|from)|(?:pushed|moved|bumped|shifted)\\s+(?:back|out|up|to|from|until|till)" +
+    "|(?:push|bump|move)\\s+(?:it|that|this|them)(?=\\s*(?:[.,;!?]|$))|(?:push|put|move|bump|change|shift)(?:e?d|ing)?\\s+(?:it|that|this|them|those|these|the\\s+(?:day|date|time))\\s+(?:back|out|off|up|to|until|till|by|for|from)|(?:pushed|moved|bumped|shifted)\\s+(?:back|out|up|to|from|until|till)" +
     "|(?:more|extra|another|a\\s+bit|a\\s+little)\\s+(?:time|days?|weeks?)|(?:a\\s+few|a\\s+couple(?:\\s+of)?|two|three|\\d+)\\s+(?:more\\s+|extra\\s+)?days(?!\\s+on\\s+(?:the\\s+)?market)|(?:days?|weeks?|bit|little)\\s+(?:later|earlier|longer|sooner)|(?:later|earlier|sooner)\\s+(?:than|this|next|in|on|if)|sooner|asap|as\\s+soon\\s+as" +
     "|(?:different|another|other|new)\\s+(?:day|date|time)|(?:running|be|is|are|am)\\s+(?:a\\s+(?:bit|little)\\s+)?(?:late|behind)|in\\s+time|on\\s+time" +
     "|(?:tak(?:e|es|ing)|need(?:s|ed)?|be|want)\\s+(?:\\w+\\s+){0,3}longer|(?:can(?:not|['\\u2019]t)|won['\\u2019]t|will\\s+not|(?:not|\\w+n['\\u2019]t)\\s+(?:be\\s+)?able\\s+to)\\s+(?:be\\s+able\\s+to\\s+)?(?:make|manage)\\s+(?:it|that|this|the\\s+(?:day|date|time)|(?:by\\s+|on\\s+)?(?:" + A_DAY + "|" + CLOCK + "))|(?:won['\\u2019]t|will\\s+not|can['\\u2019]t|cannot)\\s+(?:have|get|finish|send|do|be)\\s+(?:\\w+\\s+){0,3}(?:ready|done|finished|by|before|until)" +
-    "|never\\s?mind|cancel\\w*|forget\\s+(?:it|about|that|those|the|them)|(?:not|\\w+n['\\u2019]t)\\s+worry\\s+about\\s+(?:it|that|noon|the\\s+(?:day|time|date))|(?:no\\s+longer|\\w+n['\\u2019]t|not)\\s+(?:need|want)\\s+(?:it|that|them|those|this)(?=\\s*(?:[.,;!?]|$|any\\s?more|now)))\\b",
+    "|never\\s?mind|cancel\\w*|forget\\s+(?:it|about|that|those|the|them)|(?:not|\\w+n['\\u2019]t)\\s+worry\\s+about\\s+(?:it|that|noon|the\\s+(?:day|time|date))|(?:no\\s+longer|\\w+n['\\u2019]t|not)\\s+(?:need|want)\\s+(?:it|that|them|those|this)(?=\\s*(?:[.,;!?]|$|any\\s?more|now)))(?!\\w)",
   "i",
 );
 /** Words of the conversation itself that give this work a day or a time. "Connie told me today" gives none. */
@@ -28,11 +31,21 @@ const NAMED = new RegExp(`\\b(?:(?:mon|tues|wednes|thurs|fri|satur|sun)days?|wee
 /** The same without a weekday: "in a week", "end of the week", "the 28th then", "after my trip", "let's wait on that". */
 const SOME_TIME = new RegExp(
   "\\b(?:(?:in|within)\\s+(?:about\\s+|maybe\\s+)?(?:an?|one|two|three|four|five|six|seven|ten|\\d+|a\\s+few|a\\s+couple(?:\\s+of)?)\\s+(?:minutes|hours?|days?|weeks?|months?)|end\\s+of\\s+(?:the\\s+)?(?:business\\s+)?(?:day|week|month|year)|(?:this|in\\s+the)\\s+(?:afternoon|evening)|in\\s+the\\s+morning|not\\s+this\\s+(?:week|month)|next\\s+few\\s+(?:days|weeks)" +
-    `|(?:in|early|mid|late)\\s+${MONTHS}|\\d{1,2}(?:st|nd|rd|th)(?=\\s*(?:[.,;!?]|$|then\\b|instead\\b))|(?:after|when|once)\\s+(?:I|we|my|our)\\b|let\\s+me\\s+[^.!?]*\\bfirst|(?:take|be|need)\\s+a\\s+while|(?:let['\u2019]?s|(?:have|has|need)\\s+to)\\s+wait)\\b`,
+    `|(?:in|early|mid|late)\\s+${MONTHS}|\\d{1,2}(?:st|nd|rd|th)(?=\\s*(?:[.,;!?]|$|then\\b|instead\\b))|(?:say|be|make\\s+(?:it|that))\\s+the\\s+\\d{1,2}(?:st|nd|rd|th)|(?:after|when|once)\\s+(?:I|we|my|our)\\b|let\\s+me\\s+[^.!?]*\\bfirst|(?:take|be|need)\\s+a\\s+while|(?:let['\u2019]?s|(?:have|has|need)\\s+to)\\s+wait)\\b`,
   "i",
 );
-/** Any word about time. The sentence of a note is written from what was said, so one there may be a new time for the work. */
-const TIMED = new RegExp(`\\b(?:${A_DAY}|weekend|morning|afternoon|evening|night|once|after|until|till|before|when|soon|later|earlier|immediately|right\\s+away|eventually|first\\s+thing|by\\s+(?:the|her|his|their|then|now|end|closing|lunch(?:time)?|early|mid|late|${MONTHS})|(?:in|early|mid|late)\\s+${MONTHS}|will\\s+not|wo\\w+n['\\u2019]t|no\\s+longer)\\b|(?<![\\w$])${CLOCK}`, "i");
+const PART_OF_DAY = "(?:morning|afternoon|evening|night|weekend)";
+/**
+ * Any word about time in the sentence of a note. "By the", "after" and "evening" are one only with a time behind or in
+ * front of them: not "by the park", "built after 2000" or "in the evening sun".
+ */
+const TIMED = new RegExp(
+  `\\b(?:${A_DAY}|(?:this|that|next|tomorrow|same|day|(?:by|on|for|over|in|until|before)\\s+the)\\s+${PART_OF_DAY}(?!\\s+(?:sun|light|shade|views?|breeze|traffic|noise|walks?|guests?|visitors?|parking))` +
+    `|(?:once|until|till|before|when|after)(?!\\s+\\d{4}\\b)|soon|later|earlier|immediately|right\\s+away|eventually|first\\s+thing` +
+    `|by\\s+(?:then|now|end|closing|lunch(?:time)?|early|mid|late|${MONTHS}|(?:the|her|his|their)\\s+(?:(?:next|new|first|last|very)\\s+)?(?:end|close|start|beginning|middle|time|deadline|holidays?|week|month|year|closing|inspection|appraisal|showing|tour|open\\s+house|meeting|appointment|\\d{1,2}(?:st|nd|rd|th)(?!\\s+\\p{Lu}))\\b)` +
+    `|(?:in|early|mid|late)\\s+${MONTHS}|will\\s+not|wo\\w+n['\\u2019]t|no\\s+longer)(?!\\p{L})|(?<![\\w$])${CLOCK}`,
+  "giu",
+);
 /** "Fri" alone, which is no day when it is written small: "a sun room". */
 const SHORT_DAY = /\b(?:Mon|Tues?|Wed|Thurs?|Fri|Sat|Sun)\b/;
 
@@ -42,32 +55,12 @@ function besides(statement: string, before: string, day: string): string {
   return statement.replace(dayForm(day), " ").replace(new RegExp(`(?<![\\w$])${CLOCK}`, "gi"), (time) => (hours.includes(time.toLowerCase()) ? " " : time));
 }
 
-/** Whether a sentence says nothing about time that the older sentence of the promise, with this day, did not say. */
-export function sameTimes(statement: string, before: string, day: string): boolean {
-  const rest = besides(statement, before, day);
-  return !TIMED.test(rest) && !SHORT_DAY.test(rest) && !MOVED.test(rest);
-}
-
-/** What was said about a note: the lines it cites, the line just before each of them, all the lines beside them, and what it waits for. */
-export interface Heard {
-  said: string[];
-  before: string[];
-  around: string[];
-  condition: string | null;
-}
-
-/** Whether the promise keeps the day it had. */
-export function keepsDay(old: { statement: string; day: string }, note: { statement: string } & Heard): boolean {
-  if (note.condition || !sameTimes(note.statement, old.statement, old.day)) return false;
-  const names = (line: string) => NAMED.test(line) || SOME_TIME.test(line) || SHORT_DAY.test(line);
-  return !note.said.some((line) => MOVED.test(line) || FOR_A_DAY.test(line) || names(line)) && !note.before.some(names) && !note.around.some((line) => MOVED.test(line));
-}
-
 const ANY_TIME = new RegExp(`(?:\\b(?:instead\\s+of|rather\\s+than|moved\\s+from)\\s+)?(?:(?:this|next)\\s+(?=(?:mon|tues|wednes|thurs|fri|satur|sun)day))?(?:(?:(?:mon|tues|wednes|thurs|fri|satur|sun)day,?\\s+)?${MONTHS}\\s+\\d{1,2}(?:st|nd|rd|th)?(?:,?\\s+\\d{4})?(?!\\d)|\\b(?:${A_DAY}|${CLOCK}))`, "gi");
 /** Words that only lead to a day, or say nothing. */
 const SMALL = /^(?:a|an|the|by|on|before|until|at|now|instead)$/;
 const inWords = (text: string) => text.toLowerCase().split(/[^\p{L}\p{N}$.,'\u2019-]+/u).map((w) => w.replace(/^[.,'\u2019-]+|[.,'\u2019-]+$/g, "")).filter((w) => w && !SMALL.test(w));
-export const wordsOf = (text: string) => new Set(inWords(text.replace(ANY_TIME, " ")));
+export const withoutTimes = (text: string) => text.replace(ANY_TIME, " ");
+export const wordsOf = (text: string) => new Set(inWords(withoutTimes(text)));
 
 /** Things that have a day of their own. To hold the open house or to do something before it is work for that day. */
 const EVENT = "(?:open\\s+house|inspection|closing|showing|tour|meeting|appointment|appraisal|walk-?\\s?through|visit|party|auction|hearing)s?";
@@ -77,6 +70,141 @@ export const OF_A_THING = new RegExp(`\\b(?:\\p{L}{3,}ed|sold|built|held|(?:for|
 const ARRANGES = /\b(?:will|to|and|then|also)\s+(?:book|(?:re-?)?schedule|arrange|order|reserve|move|set\s+up|line\s+up)\b|\b(?:booked|scheduled|arranged|ordered|reserved|moved|set\s+up|lined\s+up)\b/i;
 /** What may come behind the day of the work. Behind "the 3 PM" and "the January 14" comes the thing it is the day of. */
 const BEHIND = new RegExp(`^(?:\\s*(?:[.,;!?)]|$)|\\s+(?:(?:at|on|by|before|instead|rather|moved|so|and|or|if|once|because|since|with|for|to|then|morning|afternoon|evening|night)\\b|(?:(?:this|next)\\s+)?(?:${A_DAY}|${CLOCK})))`, "i");
+
+/** Between "will" and a date: a clause of its own, whose day may be somebody else's. "Four that fit" is none. */
+export const OTHERS = /\b(?:so|because|since|as|if|whether|when|while|once|after|until|can|could|must|is|are|was|were|who|which|not|wants?|needs?|closes|expires|instead\s+of|from)\b|\bthat\b(?!\s+(?:fit|match|suit)\b)|n['\u2019]t\b/i;
+/** The photos, the inspection and everything else that has a day of its own beside the work. */
+const HAS_ITS_DAY = new RegExp(`\\b(?:photos?|photo\\s*shoot|shoot|photographer|inspector|appraiser|stager|staging|cleaners?|movers?|${EVENT})\\b`, "gi");
+/** "The photos are on", "the closing moved to". */
+const ITS_DAY = new RegExp(`${HAS_ITS_DAY.source}\\s+(?:(?:now|is|are|was|were|will|be|has|have|been|got|moved|changed|pushed|set|scheduled|booked)\\s+)+(?:on|to|for|at|by|until|back|up|out|off)?\\s*$`, "i");
+/** What a sentence says will be done: "comps" in "Ruth will send Dale comps for a $489,000 list price". */
+export function objectOf(statement: string): string | null {
+  const will = /\bwill\s+(?:(?:also|then|only|now)\s+)*(?:set\s+up\s+|line\s+up\s+|\S+\s+)([^.,;:!?]*)/i.exec(statement);
+  const its = will?.[1].split(/\s*\b(?:for|with|of|near|in|at|by|on|before|after|until|about|from|to|and|or|so|if|whether|when|once|while|saying|telling|asking|who|which|that|like|under|over|instead|between|around|within|this|next|today|tomorrow)\b/i)[0].trim();
+  const last = its?.split(/\s+/).at(-1)?.toLowerCase().replace(/['\u2019]s$|[^\p{L}\p{N}]+$/gu, "");
+  return last && !SAYS_LITTLE.test(last) ? last : null;
+}
+
+/** Whether a time in the sentence of a note is not the one of the work: "a letter saying the photos are on", "homes sold in". */
+function ofSomethingElse(statement: string, at: number): boolean {
+  // June, who is sent the tax record of 27 Harbor Ln.
+  if (new RegExp(`^\\p{Lu}\\p{L}+\\s+\\d{1,2}${STREET_NEXT}`, "u").test(statement.slice(at))) return true;
+  const before = statement.slice(0, at);
+  const clause = before.slice(before.toLowerCase().lastIndexOf(" will ") + 1);
+  return OTHERS.test(clause.replace(/\bso\s*$|\bwhen\s*$/i, "")) || OF_A_THING.test(`${before.trimEnd()} on `) || OF_A_THING.test(before) || ITS_DAY.test(before);
+}
+
+/** Whether every place where this sentence writes this day out is about something that has its own day, the photos or the closing. */
+export function dayOfAnEvent(statement: string, day: string): boolean {
+  const named = [...statement.matchAll(dayForm(day))];
+  return named.length > 0 && named.every((m) => ITS_DAY.test(statement.slice(0, m.index)));
+}
+
+/** Whether a sentence says nothing about time for its work that the older sentence of the promise, with this day, did not say. */
+export function sameTimes(statement: string, before: string, day: string): boolean {
+  const rest = besides(statement, before, day);
+  return ![TIMED, SHORT_DAY, MOVED].some((time) => [...rest.matchAll(new RegExp(time.source, time.flags.replace("g", "") + "g"))].some((m) => !ofSomethingElse(rest, m.index)));
+}
+
+/** What was said about a note: the lines it cites, the line just before each of them, all the lines beside them, and what it waits for. */
+export interface Heard {
+  said: string[];
+  before: string[];
+  around: string[];
+  condition: string | null;
+  /** Those of the lines that somebody else said, as far as the names of the speakers tell. */
+  others?: string[];
+  /** What the User said right after them, with the line it follows when that is none of the note's. */
+  next?: { line: string; to: string | null }[];
+}
+
+/** The lines of a conversation that one note cites, and the ones beside them, with who said them as far as the names tell. */
+export function heardAbout(lines: { speaker: string; text: string }[], cited: number[], user: string | null, client: string): Omit<Heard, "condition"> {
+  const first = (name: string) => name.trim().split(/\s+/)[0].toLowerCase();
+  const nobody = (label: string) => /^(?:speaker|unknown|note|me|you|agent|user|\W*\d|$)/i.test(label.trim());
+  const hers = (i: number) => !!user && first(lines[i].speaker) === first(user);
+  // When no line carries her name, only the client's name says that somebody else spoke.
+  const named = lines.some((_, i) => hers(i));
+  const theirs = (i: number) => !hers(i) && (named ? !nobody(lines[i].speaker) : first(lines[i].speaker) === first(client));
+  const before = cited.filter((i) => i > 0 && !cited.includes(i - 1)).map((i) => i - 1);
+  const around = lines.map((_, i) => i).filter((i) => !cited.includes(i) && cited.some((n) => i >= n - 1 && i <= n + 2));
+  const text = (i: number) => lines[i].text;
+  const last = Math.max(...cited);
+  const next = [last + 1, last + 2].filter((i) => i < lines.length && (hers(i) || /^\s*note\b/i.test(lines[i].speaker))).slice(0, 1);
+  return {
+    said: cited.map(text),
+    before: before.map(text),
+    around: around.map(text),
+    others: [...cited, ...around].filter(theirs).map(text),
+    next: next.map((i) => ({ line: text(i), to: i - 1 > last ? text(i - 1) : null })),
+  };
+}
+
+/** She takes something on, or gives somebody something: "I'll have it", "let me", "you will get". */
+const SHE = /\b(?:I['\u2019]ll|I\s+(?:will|can|could|may|might|need|have)|let\s+me|let['\u2019]?s|you(?:['\u2019]ll|\s+will)\s+(?:have|get))\b/i;
+/** Other work that she takes on in the same breath: "I'll call the lender Monday". */
+const TAKES_ON = /\b(?:I['\u2019]ll|I\s+(?:will|can))\s+(?:(?:also|then)\s+)?(?!be\b|(?:have|get|send|do|finish|email|text|bring|make|give|push|move)\s+(?:you\s+)?(?:it|them|that|those|these|this|you)\b)[a-z]+\b/i;
+/** Somebody else asks for a day. "My mother comes on Saturday" does not. */
+const ASKS = /\?|\b(?:can|could|would|please|need|want|instead|rather|by|before|until|no\s+later|works?|better|fine)\b/i;
+/** Only a word that points back to the promise makes a day in her next line the day of it. */
+const POINTS_BACK = /\b(?:it|that|this|them|those|these|they|actually|instead|rather|then|say|you['\u2019]ll\s+have|okay|works?|better)\b/i;
+const GREETS = /\b(?:see|talk\s+to|meet|catch)\s+you\b|\b(?:have|enjoy)\s+(?:a|your|the)\b|\bhappy\b|\bmerry\b/i;
+/** Words that do not say which work a line is about. */
+const SAYS_LITTLE = /^(?:i|i['\u2019]\w+|you|you['\u2019]\w+|we|we['\u2019]\w+|he|she|it|it['\u2019]\w+|they|them|that|that['\u2019]s|this|these|those|me|my|your|our|his|her|their|him|us|and|or|but|so|also|then|only|just|to|of|for|with|in|near|from|up|out|off|back|down|if|as|will|would|can|could|can['\u2019]t|won['\u2019]t|don['\u2019]t|not|no|yes|ok|okay|sure|well|actually|maybe|probably|really|please|thanks|thank|got|is|are|be|was|have|has|had|do|did|get|give|send|email|text|call|make|take|takes|let|let['\u2019]?s|say|see|need|needs|want|know|find|pull|share|show|finish|some|any|all|more|few|bit|little|lot|other|another|one|ones|two|three|four|five|six|seven|eight|nine|ten|\d+|things?|works?|stuff|rest|list|lists|shortlist|info|information|details|day|days|date|dates|time|times|week|weeks|month|months|hours?|deadline|longer|late|later|early|earlier|soon|sooner|first|last|next|new|same|day)$/;
+
+/** Whether the promise keeps the day it had. */
+export function keepsDay(old: { statement: string; day: string }, note: { statement: string } & Heard): boolean {
+  if (note.condition || !sameTimes(note.statement, old.statement, old.day)) return false;
+  const words = (text: string) => [...wordsOf(text)].filter((w) => !SAYS_LITTLE.test(w));
+  const stem = (word: string) => (/^(?:photo|shoot)/i.test(word) ? "photo" : word.toLowerCase().slice(0, 5));
+  const its = new Set([...words(old.statement), ...words(note.statement)].map(stem));
+  const shares = (line: string) => words(line).some((w) => its.has(stem(w)));
+  // The showing she sets up, the photos she sends, and the open house the work is due before.
+  const object = objectOf(old.statement);
+  const own = (event: string) => (!!object && stem(object) === stem(event)) || (dayKind(old.statement, old.day).day_kind !== "by" && old.statement.toLowerCase().includes(event.toLowerCase()));
+  const weekday = new RegExp(`(?<!\\bnext\\s+)\\b${longDay(old.day).split(",")[0]}\\b(?!,?\\s+(?:${MONTHS}|\\d))`, "gi");
+  // To name the day it has is to name no other one: "Friday at noon still works".
+  const bare = (s: string) => (/\b(?:not|no)\b|n['\u2019]t\b/i.test(s) ? s : besides(s, old.statement, old.day).replace(weekday, " "));
+  /** The sentences of a line that can be about this promise. "It will be Monday" is about what the sentence before it was. */
+  const mine = (line: string, following: string | null = null): string[] => about(line, !!following && about(following).elsewhere).mine;
+  const about = (line: string, after = false): { mine: string[]; elsewhere: boolean } => {
+    const other = (s: string) => {
+      const events = s.match(HAS_ITS_DAY) ?? [];
+      if (events.length && !events.some(own) && (!SHE.test(s) || ARRANGES.test(s))) return true;
+      const what = words(s.replace(new RegExp(MOVED.source, "gi"), " "));
+      return what.length > 0 && !shares(s) && (/^(?:(?:and|but|also|so),?\s+)?(?:the|my|your|our|his|her|their)\s/i.test(s) || TAKES_ON.test(s));
+    };
+    let elsewhere = after;
+    const mine = line.split(/(?<=[.!?])\s+|\n+/).filter((s) => {
+      if (other(s)) elsewhere = true;
+      else if (words(s).length) elsewhere = false;
+      return !elsewhere && s.trim();
+    });
+    return { mine, elsewhere };
+  };
+  const names = (s: string) => NAMED.test(s) || SOME_TIME.test(s) || SHORT_DAY.test(s) || FOR_A_DAY.test(s);
+  const moves = (line: string, following: string | null = null) => mine(line, following).some((s) => MOVED.test(s) || (names(bare(s)) && (!note.others?.includes(line) || ASKS.test(s))));
+  return (
+    !note.said.some((line, i) => moves(line, i ? note.said[i - 1] : note.before[0])) && !note.before.some((line) => moves(line)) && !note.around.some((line) => mine(line).some((s) => MOVED.test(s))) &&
+    !(note.next ?? []).some(({ line, to }) => mine(line, to).some((s) => names(bare(s)) && !GREETS.test(s) && !SECOND.test(s) && (shares(s) || POINTS_BACK.test(s))))
+  );
+}
+
+/** A second job beside the first one: "too", "also", "as well", "another", "in addition", "plus", "more". Not "too late", "another day" or "more time". */
+const SECOND = /\balso\b|(?<!\b(?:me|works?|works?\s+for\s+me)\s)\btoo\b(?!\s+(?:late|early|soon|many|much|few|long|short|big|small|high|low|far|close|busy|quick|fast|hard|bad|old|good|optimistic|expensive|tight)\b)|(?<!\bmight\s)\bas\s+well\b(?!\s+as\b)|\banother\b(?!\s+(?:day|week|month|time|date|hour|minute|look)\b)|\bin\s+addition\b|(?<!\ba\s)(?<![\d+]\s*)\bplus\b|(?<!\b(?:no|any|once)\s)\bmore\b(?!\s+(?:than|or\s+less|(?:minutes?|hours?|days?|weeks?|months?|time|things?|questions?|space|room|light|yard|privacy|affordable|expensive|like)\b))/i;
+
+/**
+ * Whether her own words for a promise say that it is a second job beside an older one. lines: what she said. Of a line
+ * with other work in it only the sentences about this promise count.
+ */
+export function secondJob(statement: string, lines: string[]): boolean {
+  const its = new Set([...wordsOf(statement)].filter((w) => !SAYS_LITTLE.test(w)));
+  return lines.some((line) => line.split(/(?<=[.!?])\s+|\n+/).some((s) => {
+    if (!SECOND.test(s)) return false;
+    const about = [...wordsOf(s)].filter((w) => !SAYS_LITTLE.test(w) && !/^(?:too|well|addition|plus|pull|look)$/.test(w));
+    return about.length === 0 || about.some((w) => its.has(w)) || !TAKES_ON.test(s);
+  }));
+}
 
 /** The words in their order, without the day and the hour of the work itself. The day of anything else stays one of them. */
 function worksWords(text: string): string[] {
@@ -91,18 +219,26 @@ function worksWords(text: string): string[] {
 /** Only that she will be in touch. Two of those can be about anything. */
 export const IN_TOUCH = /^(?:will|be|also|again|call|text|email|message|write|send|give|get|reach|contact|talk|speak|follow|check|let|know|touch|update|updates|answer|reply|respond|tell|ask|back|up|out|to|with|in|and|him|her|them|news|soon)$/;
 
-/** Whether a promise says word for word what the older one said, but for the day. */
-export function sameButDay(statement: string, before: string): boolean {
+/** Whether a promise says word for word what the older one said, but for the day. people: the names of the User and the client, which say nothing. */
+export function sameButDay(statement: string, before: string, people: string[] = []): boolean {
+  const known = new Set(people.flatMap((name) => inWords(name)));
+  // Only as a name: the client Rose is not the rose garden, and June is no month here.
+  const plain = (text: string) => text.replace(/\p{Lu}[\p{L}\u2019'-]*/gu, (word, at: number) => (known.has(word.toLowerCase().replace(/['\u2019]s$/, "")) && !new RegExp(`^\\.?\\s+\\d{1,2}(?!\\d)(?!${STREET_NEXT})`).test(text.slice(at + word.length)) ? " " : word));
   const names = new Set(statement.match(/\b[A-Z][a-z'\u2019]+/g)?.map((w) => w.toLowerCase()));
-  const now = worksWords(statement);
-  return now.join(" ") === worksWords(before).join(" ") && now.some((w) => !IN_TOUCH.test(w) && !names.has(w));
+  const now = worksWords(plain(statement));
+  return now.join(" ") === worksWords(plain(before)).join(" ") && now.some((w) => !IN_TOUCH.test(w) && !names.has(w));
 }
+
+/** Work she does again: with a later day it is the next round of it. */
+const AGAIN = /\b(?:updates?|reports?|newsletters?|check(?:s|ing|ed)?[\s-]+(?:ins?|up)|calls?|booking|showings?|tours?|visits?)\b/i;
 
 /**
  * Whether work that was delivered is all that a promise in the same words with another day asks for. Not when the old day
  * is over: then it is promised once more, like the new listings of every week. Not when there is nothing she could have by
- * now either: a photographer booked for another day, a call. day: the one the older promise had. said: the day of the conversation.
+ * now either: a photographer booked for another day, a call, the update of the next week. was and now: the days of the
+ * two promises. said: the day of the conversation.
  */
-export function hasItAlready(statement: string, before: string, day: string | null, said: string): boolean {
-  return (!day || day >= said) && !ARRANGES.test(statement) && !/\bwill\s+(?:(?:also|then)\s+)?(?:call|phone|talk|speak|ask|remind|check|meet|follow|pay|post|run|host|hold)\b/i.test(statement) && sameButDay(statement, before);
+export function hasItAlready(statement: string, before: string, was: string | null, now: string, said: string, people: string[] = []): boolean {
+  if ((was && was < said) || (AGAIN.test(statement) && (!was || now > was))) return false;
+  return !ARRANGES.test(statement) && !/\bwill\s+(?:(?:also|then)\s+)?(?:call|phone|talk|speak|ask|remind|check|meet|follow|pay|post|run|host|hold)\b/i.test(statement) && sameButDay(statement, before, people);
 }

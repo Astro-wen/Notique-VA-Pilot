@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
-import { madeAnew, ownDay, type OpenPromise } from "@/lib/server/anew";
+import { madeAnew, ownDay, settledAnew, type OpenPromise } from "@/lib/server/anew";
 
 // Which open promise a new one without a day is, and the day a sentence names. The whole way is in tests/followed.test.ts.
 const task = (title: string, category = "Listing shortlist", description = "") => ({ title, category, description, est_minutes: null });
@@ -96,4 +96,35 @@ test("anew A2: the day of a listing, of an open house or of somebody else is not
     "Ruth will send the comps and Dale will answer by January 4.",
   ]) assert.equal(day(statement), null, statement);
   for (const statement of ["Ruth will have the papers delivered on January 4.", "Ruth will get the photos and will send them by January 4.", "Ruth will send Dale the forms on January 4.", "Ruth will hold the open house on January 4.", "Ruth will send the flyers before the open house on January 4."]) assert.equal(day(statement), "2027-01-04", statement);
+});
+
+test("rs2-1: the same kind of work is not the same job", () => {
+  const to = (now: string, title: string, said: string, was: string, before: string, category = "Research") => {
+    const note = { statement: now, suggested_task: task(title, category), said: [said], before: [], around: [], condition: null };
+    const old = { statement: was, suggested_task: task(before, category) };
+    const names = ["Ruth Ames", "Dale Finch"];
+    return [madeAnew(note, [{ ...old, id: "x", day: "2027-01-08" }], names)?.id ?? null, settledAnew(note, note, old, names)];
+  };
+  // The checker's five pairs, and the two texts of Ida. The second answer is for an older promise the model calls settled.
+  for (const [now, title, said, was, before, category] of [
+    ["Ruth will send Dale the recent Riverside sales.", "Pull recent house sales in Riverside", "I will send you the recent sales in Riverside too.", "Ruth will send Dale the recent Maplewood sales by Friday, January 8.", "Pull recent house sales in Maplewood"],
+    ["Ruth will send Dale recent sales in Riverside.", "Pull recent sales in Riverside", "I will pull the recent sales in Riverside.", "Ruth will send Dale recent sales in Maplewood by Friday, January 8.", "Pull recent sales in Maplewood"],
+    ["Ruth will send Dale the HOA pet rules.", "Find the HOA pet rules", "I'll send you the HOA pet rules.", "Ruth will send Dale the HOA fee history by Friday, January 8.", "Find the HOA fee history"],
+    ["Ruth will send Dale three inspectors.", "List three inspectors", "I'll send you three inspectors.", "Ruth will send Dale the inspection repair list by Friday, January 8.", "Write the inspection repair list"],
+    ["Ruth will send Dale a price reduction plan for his home.", "Draft a price reduction plan", "I'll send you a price plan for your place.", "Ruth will send Dale recent sales near his home by Friday, January 8.", "Pull recent sales near his home"],
+  ]) assert.deepEqual(to(now, title, said, was, before, category), [null, false], now);
+  const fit = "Ruth will email Dale four homes that fit by noon on Friday, January 8.";
+  assert.equal(to("Ruth will send Dale homes for his mother.", "Build a shortlist of homes for Dale's mother", "I'll send you some homes for your mother.", fit, "Build a shortlist of four homes like the one by the park", "Listing shortlist")[0], null);
+  // The garage is a detail of the same homes, also when the model writes the old day into its field.
+  assert.deepEqual(to("Ruth will only send Dale homes with a garage.", "Find homes with a garage", "Ok, I will only send you homes with a garage.", fit, "Build a shortlist of four homes like the one by the park", "Listing shortlist"), ["x", true]);
+  assert.equal(is({ statement: "Ruth will email Dale four homes with a garage that fit by noon, Friday, December 25.", follow_up_date: "2026-12-25" } as Partial<typeof GARAGE>), "dale");
+  // Less than the old one is not the old one.
+  assert.equal(to("Ruth will send Dale the sales.", "Pull the sales", "I'll send the sales.", "Ruth will send Dale the recent Maplewood sales by Friday, January 8.", "Pull recent sales in Maplewood")[0], null);
+});
+
+test("sw2-1: the names of the client and the User are no difference between two promises", () => {
+  const open: OpenPromise = { id: "sales", statement: "Ruth will send three recent sales near 412 Alder Ct by Tuesday, December 29.", day: "2026-12-29", suggested_task: task("Pull three recent comparable sales near 412 Alder Ct", "Research") };
+  const note = { statement: "Ruth will send June three recent sales near 412 Alder Ct by Monday, December 28.", follow_up_date: "2026-12-28", suggested_task: task("Pull three recent sales near 412 Alder Ct", "Comparison table"), said: ["Yes, I will send you the three sales by Monday, December 28."], before: [], around: [], condition: null };
+  assert.equal(madeAnew(note, [open], ["Ruth Ames", "June Abbott"])?.id, "sales");
+  assert.equal(madeAnew(note, [open], ["Ruth Ames", "Lorna Finch"]), null);
 });
