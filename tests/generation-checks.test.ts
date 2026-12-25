@@ -147,6 +147,10 @@ test("what a careful reader accepts is no failure", () => {
   assert.equal(contacts(task("", "Confirm that the Thursday, December 17 at 10 AM shoot time is the one you agreed with the photographer (unverified)."), PEOPLE), null);
   assert.equal(contacts(task("Build a comparison of the condos", "Deliver it as a table ready to send to Camille."), PEOPLE), null);
   assert.ok(contacts(task("Build a comparison of the condos", "Send it as a table to Camille."), PEOPLE));
+  // She sends it herself. Without her name in front it is an order.
+  assert.equal(contacts(task("Draft the purchase offer", "Prepare the offer in the form Marian can review and send to Camille."), PEOPLE), null);
+  assert.equal(contacts(task("Draft the checklist", "List the closing dates. Marian will review and send it to Camille."), PEOPLE), null);
+  assert.ok(contacts(task("Draft the checklist", "Marian will review it. Then send it to Camille."), PEOPLE));
 });
 
 test("a house nobody described, a limit nobody set and words about the model's own reading are found", () => {
@@ -157,6 +161,9 @@ test("a house nobody described, a limit nobody set and words about the model's o
   for (const text of ["The listing agent can send it.", "Look at the notes on each sale.", "In fact it is sold."]) assert.doesNotMatch(text, WORKING);
   const draft = { title: "Read the disclosure", description: "", category: "Research" };
   assert.match(checkDraft({ ...draft, body: "Water in a two-car garage", gaps: ["Whether it leaks. Only Owen can answer this."] }, given).join("\n"), /nobody said that[\s\S]*only somebody outside/);
+  // She may be asked. Somebody outside may not.
+  assert.doesNotMatch(checkDraft({ ...draft, body: "Homes for Owen", gaps: ["Marian needs to confirm which areas to search."] }, given).join("\n"), /rule 8/);
+  assert.match(checkDraft({ ...draft, body: "Homes for Owen", gaps: ["Owen needs to confirm which areas to search."] }, given).join("\n"), /rule 8/);
   assert.match(checkDraft({ ...draft, body: "Prepared by [ADD: brokerage name]", gaps: ["The name."] }, given).join("\n"), /rule 16/);
 });
 

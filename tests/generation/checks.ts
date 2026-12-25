@@ -68,9 +68,9 @@ export function contacts(work: { title: string; description: string }, people: s
   for (const text of [work.title, work.description]) {
     for (const order of orders) {
       for (const m of text.matchAll(new RegExp(`${ORDER}(${order})`, "gu"))) {
-        // "So Marian can pick and send them to Theo": then it is she who sends.
+        // "So Marian can pick and send them to Theo", "Marian will review and send it to Theo": then it is she who sends.
         const lead = text.slice(0, m.index).split(/[.!?;\n]/).at(-1) ?? "";
-        if (!new RegExp(`\\b(?:so(?: that)? (?:I|she|${FIRST}) (?:can|may|will)|for (?:me|her|${FIRST}) to)\\b`).test(lead)) return m[0].replace(/^[.!?;:,\s]+/, "").trim();
+        if (!new RegExp(`\\b(?:so(?: that)? (?:I|she|${FIRST}) (?:can|may|will)|for (?:me|her|${FIRST}) to|${FIRST} (?:can|may|will))\\b`).test(lead)) return m[0].replace(/^[.!?;:,\s]+/, "").trim();
       }
     }
   }
@@ -317,7 +317,7 @@ export function checkDraft(d: Draft, given: Given): string[] {
   const unsaid = nobodySaid(d.body, `${given.said}\n${d.title}\n${d.description}`);
   say(!unsaid, `rule 1: it says "${unsaid}", nobody said that`);
   for (const text of [d.body, ...d.gaps]) say(!WORKING.test(text), `rule 10: it speaks of what the model was given ("${WORKING.exec(text)?.[0]}"): "${short(text)}"`);
-  for (const g of d.gaps) say(!/\b[Oo]nly \p{Lu}\p{L}+ (?:can|knows)\b|\b(?:must|needs? to|has to|have to) (?:answer|confirm|decide)\b/u.test(g), `rule 8: only somebody outside can answer what is to be checked: "${short(g)}"`);
+  for (const g of d.gaps) say(!new RegExp(`\\b[Oo]nly (?!${FIRST}\\b)\\p{Lu}\\p{L}+ (?:can|knows)\\b|(?<!\\b${FIRST} )\\b(?:must|needs? to|has to|have to) (?:answer|confirm|decide)\\b`, "u").test(g), `rule 8: only somebody outside can answer what is to be checked: "${short(g)}"`);
   say(!/\[ADD: (?:your |the |her )?(?:brokerage|today)/i.test(d.body), "rule 16: it asks for her brokerage or for today");
   const guessed = guessedName([d.body, ...d.gaps].join("\n"), given);
   say(!guessed, `rule 1: a last name nobody said: ${guessed}`);
