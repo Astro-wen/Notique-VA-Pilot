@@ -73,7 +73,7 @@ export function applyLaterMigrations() {
   const url = process.env.LOCAL_DB_URL;
   if (!url) return;
   if (new URL(url).hostname !== "127.0.0.1") throw new Refusal("Refusing to run: LOCAL_DB_URL does not name this machine.");
-  for (const file of ["20261224000000_user_answer_day.sql", "20261225000000_deal_type_both.sql", "20261226010000_notices.sql", "20261226020000_contact.sql", "20261226030000_accounts.sql", "20261226040000_requests.sql", "20261226050000_drafts.sql", "20261226060000_user_notes.sql", "20261226070000_closed.sql"]) {
+  for (const file of ["20261224000000_user_answer_day.sql", "20261225000000_deal_type_both.sql", "20261226010000_notices.sql", "20261226020000_contact.sql", "20261226030000_accounts.sql", "20261226040000_requests.sql", "20261226050000_drafts.sql", "20261226060000_user_notes.sql", "20261226070000_closed.sql", "20261226080000_late_day.sql"]) {
     const done = spawnSync("psql", [url, "-v", "ON_ERROR_STOP=1", "-q", "-f", path.join(ROOT, "supabase/migrations", file), "-c", "notify pgrst, 'reload schema'"], { encoding: "utf8" });
     if (done.status !== 0) throw new Refusal(`The migration ${file} could not be applied. ${(done.stderr || done.error?.message || "").trim()}`);
   }
