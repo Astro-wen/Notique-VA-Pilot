@@ -345,7 +345,7 @@ export function ProjectView({ nav, projectId, tab, taskId }: { nav: VaNav; proje
             </IconButton>
           </div>
           <p className="text-[13px] text-ink-3">{projectLine(data.facts.some((f) => f.section === "budget") ? { ...project, budget: null } : project)}</p>
-          <ContactsLine contacts={data.contacts} canEdit onEdit={() => setDialog("contacts")} />
+          <ContactsLine contacts={data.contacts} canEdit onEdit={() => setDialog("contacts")} offer={data.phone_offer ? { projectId, phone: data.phone_offer, onSaved: () => reload(true) } : null} />
         </div>
         <div className="flex flex-wrap gap-2">
           <Button size="sm" icon={<Eye className="h-3.5 w-3.5" />} onClick={() => nav.go("preview", { id: projectId, tab: current, task: taskId ?? undefined, from })}>

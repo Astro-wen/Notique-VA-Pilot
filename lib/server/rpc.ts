@@ -25,9 +25,11 @@ import type { ServerKit } from "./kit";
 import { ZONES } from "@/lib/client/zones";
 import { FINISHED, FINISHED_SHOWN } from "@/lib/tickets";
 import { CHECK_FAILED, DRAFT_FAILED, FILE_MISSING, NOT_FINISHED, NOT_SET_UP, NO_SPEECH, NO_TEXT, UNAVAILABLE, conversationProblem, draftProblem, logDetail, watchProblem } from "./log";
-import { KNOWN, checkinItems, checkinRows, markAsked, questionOn, withoutGreeting } from "./checkin";
+import { KNOWN, checkinItems, checkinRows, markAsked, questionOn, shortName, withoutGreeting } from "./checkin";
 import { contactHandlers, projectContacts } from "./contacts";
 import { DEAL_TYPES, dealForModel } from "./deal";
+import { phoneOffer } from "./clientPhone";
+import { openQuestions } from "./clientQuestions";
 import { citesUser } from "./mail/clean";
 import { clockTime } from "./mail/dates";
 import { mailHandlers } from "./mail/handlers";
@@ -70,6 +72,7 @@ import type {
   CheckinResult,
   Watch,
   ContactPrefs,
+  ClientQuestions,
   ReachChannel,
   TaskDraft,
   SuggestedTask,
@@ -2326,7 +2329,8 @@ export const handlers: Record<string, Handler> = {
     const detail = await buildProject(project, asUser, asUser);
     // Contacts and what a note said before a correction are read here and not in buildProject, which the public share page also uses.
     const tasks = await withChangedCount(detail.tasks);
-    return { ...detail, tasks: asUser ? tasks : await withNewMessages(tasks), facts: await withCorrectedFrom(detail.facts), contacts: await projectContacts(project.id) };
+    const contacts = await projectContacts(project.id);
+    return { ...detail, tasks: asUser ? tasks : await withNewMessages(tasks), facts: await withCorrectedFrom(detail.facts), contacts, phone_offer: await phoneOffer(project, contacts) };
   },
 
   /* ---------- uploads and files ---------- */
@@ -3999,6 +4003,15 @@ export const handlers: Record<string, Handler> = {
       timezone: detail.agent.timezone,
       expires_at: link.expires_at,
     };
+  },
+
+  /** For the VA's ticket: the open questions of its client, of conversations nobody has checked yet too. Reading only. */
+  async clientQuestions(ctx, args): Promise<ClientQuestions> {
+    const p = staff(ctx);
+    const task = await loadTask(p, args.task_id);
+    const project = await loadProject(p, task.project_id);
+    const { facts } = await buildProject(project, false, true);
+    return { about: shortName(project.client_name), questions: openQuestions(facts, task.created_at) };
   },
 
   /* ---------- client contacts and email ---------- */

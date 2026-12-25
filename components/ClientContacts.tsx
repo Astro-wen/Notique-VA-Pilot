@@ -50,12 +50,51 @@ function ContactText({ contact, dimPerson }: { contact: ClientContact; dimPerson
   );
 }
 
+export interface PhoneOffer {
+  projectId: string;
+  phone: string;
+  /** Resolves once the page shows the saved number. */
+  onSaved: () => Promise<unknown> | void;
+}
+
+/** Saves the number with one tap, by the same call as the dialog. It is taken off again with the pencil, like any other. */
+function SavePhone({ projectId, phone, onSaved }: PhoneOffer) {
+  const [busy, setBusy] = useState(false);
+  const [problem, setProblem] = useState<string | null>(null);
+  async function save() {
+    setBusy(true);
+    setProblem(null);
+    try {
+      await rpc<ClientContact[]>("addClientContact", { project_id: projectId, kind: "phone", value: phone, person: null });
+      await onSaved();
+    } catch (err) {
+      setProblem((err as Error).message);
+    } finally {
+      setBusy(false);
+    }
+  }
+  return (
+    <>
+      <Button variant="link" size="sm" className="tabular-nums pointer-coarse:!h-11" busy={busy} onClick={() => void save()}>
+        Save {phoneText(phone)}
+      </Button>
+      {problem ? (
+        <p role="alert" className="w-full pb-1 text-[13px] text-bad">
+          {problem}
+        </p>
+      ) : null}
+    </>
+  );
+}
+
 /** The email addresses and phone numbers of a client, on one line under the project name. */
-export function ContactsLine({ contacts, canEdit, onEdit, reach }: { contacts: ClientContact[] | null | undefined; canEdit: boolean; onEdit: () => void; /** A number calls and an address writes. */ reach?: boolean }) {
+export function ContactsLine({ contacts, canEdit, onEdit, reach, offer }: { contacts: ClientContact[] | null | undefined; canEdit: boolean; onEdit: () => void; /** A number calls and an address writes. */ reach?: boolean; /** The number the client gave in a conversation, while the card has none. */ offer?: PhoneOffer | null }) {
   // Null before the contacts table exists, and missing in an older payload.
   if (!contacts) return null;
   const last = contacts.at(-1);
   if (!last && !canEdit) return null;
+  // What it says about a save that failed belongs to one client and one number.
+  const save = offer && canEdit ? <SavePhone key={`${offer.projectId}${offer.phone}`} {...offer} /> : null;
   if (!last)
     // One press picks the kind, so the dialog opens on the right field with the right keyboard.
     return (
@@ -75,6 +114,7 @@ export function ContactsLine({ contacts, canEdit, onEdit, reach }: { contacts: C
             Add {k.label.toLowerCase()}
           </Button>
         ))}
+        {save}
       </div>
     );
   const item = "flex min-w-0 items-start gap-1 pointer-coarse:min-h-11 pointer-coarse:items-center";
@@ -107,6 +147,7 @@ export function ContactsLine({ contacts, canEdit, onEdit, reach }: { contacts: C
           </Button>
         ) : null}
       </span>
+      {save}
     </div>
   );
 }

@@ -12,6 +12,7 @@ import type { VaNav } from "./Console";
 import { DraftPanel, type DraftFile } from "./DraftPanel";
 import { commitHeld, useHeld } from "./live";
 import { laterThanPromised, promisedPreset } from "./promisedHour";
+import { OpenQuestions } from "./OpenQuestions";
 import { MinutesField, Swap, afterPromise, heading, openDue, promisedDay, rowH, rowHSmall, useFlash } from "./ticketBits";
 
 /** A timer that has run longer than this was most likely forgotten, so the VA says how long the work took. */
@@ -688,6 +689,7 @@ export function Ticket({ nav, taskId, onChanged }: { nav: VaNav; taskId: string;
             </button>
           ))}
         </div>
+        {open || task.status === "suggested" ? <OpenQuestions taskId={task.id} tz={tz} onOpen={(id) => nav.go("event", { id })} /> : null}
       </div>
 
       {attachments.length || !closed ? (

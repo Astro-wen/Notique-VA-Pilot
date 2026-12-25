@@ -494,7 +494,7 @@ export function AgentProject({ projectId, preview, onBack, openRequest, suggesti
         <div className="min-w-0 grow basis-64">
           <h1 className="text-xl font-semibold">{data.project.client_name}</h1>
           {preview ? line ? <p className="text-[13px] text-ink-3">{line}</p> : null : <KindLine key={projectId} project={data.project} line={line} onSaved={() => reload(true)} />}
-          <ContactsLine contacts={data.contacts} canEdit={!preview} onEdit={() => setContactsOpen(true)} reach={!preview} />
+          <ContactsLine contacts={data.contacts} canEdit={!preview} onEdit={() => setContactsOpen(true)} reach={!preview} offer={data.phone_offer ? { projectId, phone: data.phone_offer, onSaved: () => reload(true) } : null} />
         </div>
         {!preview ? (
           // Quiet on purpose. The one dark button on this page belongs to what waits on the user.

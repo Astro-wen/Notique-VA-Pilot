@@ -36,6 +36,7 @@ function passes(row: Row, column: string, expr: string): boolean {
   if (expr.startsWith("lte.")) return value !== null && value <= expr.slice(4);
   if (expr.startsWith("gt.")) return value !== null && value > expr.slice(3);
   if (expr.startsWith("in.(")) return value !== null && expr.slice(4, -1).split(",").map((v) => v.replace(/^"|"$/g, "")).includes(value);
+  if (expr.startsWith("match.")) return value !== null && new RegExp(expr.slice(6)).test(value);
   throw new Error(`unknown filter ${column}=${expr}`);
 }
 
@@ -1474,4 +1475,42 @@ test("the morning brief knows an old question behind 200 newer tickets", async (
     delete process.env.EMAIL_FROM;
   });
   assert.match(tables.notifications[0]?.body ?? "", /needs your answer: Old question/);
+});
+
+/* ---------- What a ticket and a client card pick up ---------- */
+
+test("the ticket shows what a later conversation asked, checked or not, and changes nothing on it", async () => {
+  const question = (statement: string) => ({ section: "questions", statement });
+  const first = await add(user, "First meeting", "text_upload", [COMPS, question("Does the shed stay?")]);
+  const [ticket] = tables.tasks;
+  await submit(first);
+  const second = await add(user, "Connie called", "text_upload", [question("Does she want the comps by square foot?")]);
+  const before = JSON.stringify([ticket, tables.task_messages]);
+  const read = () => va("clientQuestions", { task_id: ticket.id });
+  assert.deepEqual([(await read()).about, (await read()).questions.map((x: Row) => [x.statement, x.event_id, x.event_title, x.verified])], ["Connie", [["Does she want the comps by square foot?", second, "Connie called", false], ["Does the shed stay?", first, "First meeting", true]]]);
+  assert.equal(JSON.stringify([ticket, tables.task_messages]), before);
+  // One that is answered is gone, here as on the client page.
+  await va("resolveFact", { fact_id: tables.facts.find((f) => f.statement === "Does the shed stay?")?.id });
+  assert.equal((await read()).questions.length, 1);
+  await assert.rejects(user("clientQuestions", { task_id: ticket.id }), /only available to the VA team/);
+});
+
+test("the card offers the number the client gave until it has a phone, or one was taken off", async () => {
+  const event = await add(user, "Texts", "text_upload", []);
+  tables.contact_prefs = [];
+  tables.transcript_lines.push({ id: randomUUID(), event_id: event, idx: 9, speaker: "Speaker A", text: "My cell is 480-555-0142" });
+  const offered = async () => [(await user("getProject", { project_id: PROJECT })).phone_offer, (await va("getProject", { project_id: PROJECT })).phone_offer];
+  assert.deepEqual(await offered(), [null, null]);
+  tables.events[0].speaker_map = { "Speaker A": "Connie" };
+  assert.deepEqual(await offered(), ["+14805550142", "+14805550142"]);
+  tables.contact_prefs = [{ agent_id: USER.id, phone: "(480) 555-0142" }];
+  assert.deepEqual(await offered(), [null, null]);
+  tables.contact_prefs = [];
+  tables.client_contacts = [{ id: randomUUID(), project_id: randomUUID(), agent_id: USER.id, kind: "phone", value: "+14805550142", person: null }];
+  assert.deepEqual(await offered(), [null, null]);
+  tables.client_contacts = [];
+  const [saved] = await user("addClientContact", { project_id: PROJECT, kind: "phone", value: "+14805550142" }) as unknown as Row[];
+  assert.deepEqual(await offered(), [null, null]);
+  await user("removeClientContact", { project_id: PROJECT, contact_id: saved.id });
+  assert.deepEqual(await offered(), [null, null]);
 });

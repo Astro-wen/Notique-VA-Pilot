@@ -1,0 +1,22 @@
+import assert from "node:assert/strict";
+import { test } from "node:test";
+import { openQuestions } from "@/lib/server/clientQuestions";
+import type { Fact } from "@/lib/types";
+
+const note = (id: string, created_at: string, more: Partial<Fact> = {}) =>
+  ({ id, section: "questions", statement: `${id}?`, event_id: `e-${id}`, event_title: `Call ${id}`, event_occurred_at: created_at, created_at, resolved_at: null, ...more }) as Fact;
+
+test("questions noted after the ticket opened come first, the newest first in each part", () => {
+  const list = openQuestions(
+    [note("old", "2026-12-10T10:00:00+00:00"), note("late", "2026-12-20T10:00:00+00:00"), note("older", "2026-12-08T10:00:00+00:00"), note("latest", "2026-12-21T10:00:00+00:00", { unverified: true })],
+    "2026-12-15T10:00:00.000Z",
+  );
+  assert.deepEqual(list.map((q) => q.id), ["latest", "late", "old", "older"]);
+  assert.deepEqual(list.map((q) => q.verified), [false, true, true, true]);
+  assert.deepEqual(list[0], { id: "latest", statement: "latest?", event_id: "e-latest", event_title: "Call latest", event_occurred_at: "2026-12-21T10:00:00+00:00", verified: false });
+});
+
+test("only questions that are open are listed", () => {
+  const list = openQuestions([note("risk", "2026-12-20T10:00:00Z", { section: "risks" }), note("done", "2026-12-20T10:00:00Z", { resolved_at: "2026-12-21T10:00:00Z" })], "2026-12-15T10:00:00Z");
+  assert.deepEqual(list, []);
+});

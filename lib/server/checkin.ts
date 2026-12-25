@@ -46,7 +46,7 @@ export interface CheckinRows {
 const ORDER = { waiting: 0, confirm: 0, suggested: 1, unreviewed: 2, question: 3 } as const;
 
 /** "Caleb" for "Caleb Ortiz". A couple or a family keeps its whole name. */
-function shortName(client: string): string {
+export function shortName(client: string): string {
   const words = client.trim().split(/\s+/);
   return words.length > 3 || /[&,+/]|\band\b|^(the|mr|mrs|ms|dr)\b/i.test(client) ? client.trim() : words[0];
 }

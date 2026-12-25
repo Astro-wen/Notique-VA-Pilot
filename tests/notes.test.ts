@@ -29,6 +29,7 @@ function passes(row: Row, column: string, expr: string): boolean {
   if (expr.startsWith("lte.")) return value !== null && value <= expr.slice(4);
   if (expr.startsWith("gt.")) return value !== null && value > expr.slice(3);
   if (expr.startsWith("in.(")) return value !== null && expr.slice(4, -1).split(",").map((v) => v.replace(/^"|"$/g, "")).includes(value);
+  if (expr.startsWith("match.")) return value !== null && new RegExp(expr.slice(6)).test(value);
   throw new Error(`unknown filter ${column}=${expr}`);
 }
 
