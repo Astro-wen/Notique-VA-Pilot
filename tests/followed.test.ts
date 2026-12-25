@@ -672,21 +672,15 @@ test("a ticket says what changed for the client since it was opened, and its wor
   assert.deepEqual((await user("getTask", { task_id: cleaners.id })).task.changed_since, []);
 });
 
-test("CS: the User's list of requests says how many changes one has", async () => {
+test("CS: a correction of the User shows on what rests on it, on a suggestion like on a request", async () => {
   const first = await add(user, "First meeting", "text_upload", [{ section: "budget", statement: "The list price is $489,000." }, COMPS, CLEANERS]);
   const [comps, cleaners] = tables.tasks;
-  const counts = async () => {
-    const lists = [(await user("getProject", { project_id: PROJECT })).tasks] as Row[][];
-    return lists.map((list) => [comps, cleaners].map((t) => list.find((x) => x.id === t.id)?.changed_count));
-  };
-  assert.deepEqual(await counts(), [[0, 0]]);
+  const changes = async () => Promise.all([comps, cleaners].map(async (t) => (await user("getTask", { task_id: t.id })).task.changed_since.map((c: Row) => [c.checked, c.by_user])));
+  assert.deepEqual(await changes(), [[], []]);
   await user("correctFact", { fact_id: factOf(first).id, statement: "The list price is $479,000." });
-  assert.deepEqual(await counts(), [[1, 0]]);
-  const [change] = (await user("getTask", { task_id: comps.id })).task.changed_since;
-  assert.deepEqual([change.checked, change.by_user], [false, true]);
-  // G3: a suggestion says it like a request.
+  assert.deepEqual(await changes(), [[[false, true]], []]);
   comps.status = "suggested";
-  assert.deepEqual(await counts(), [[1, 0]]);
+  assert.deepEqual(await changes(), [[[false, true]], []]);
 });
 
 test("M1: a message of the User waits in every list of the VA until it is answered, and the User never sees that", async () => {

@@ -310,8 +310,6 @@ export interface Task {
   changed_since?: ChangedSince[];
   /** getTask only: what the note this was opened from said then and says now, when the User corrected it or a later conversation made the promise anew. The ticket keeps its own words. */
   corrected?: { before: string; statement: string; /** The day the request has now. */ day?: string | null } | null;
-  /** Lists (getProject, vaTasks, vaQueue): how many changes changed_since would hold. */
-  changed_count?: number;
 }
 
 /** A note of the client that replaced or corrected an older one. The ticket's own words are not changed by it. */

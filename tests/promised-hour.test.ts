@@ -44,6 +44,9 @@ test("an ETA later than the promise says so, by the hour only where the promise 
   assert.equal(late(denver("2026-12-31", 9), { promised: "2026-12-29", day_time: null }), "Later than promised: yesterday");
   assert.equal(late(denver("2027-01-08", 9), { promised: "2027-01-07", day_time: null }), "Later than promised: Thu, Jan 7");
   assert.equal(late(denver("2027-01-05", 9), { promised: "2027-01-03", day_kind: "before", day_time: null }), "Later than promised: before Sun, Jan 3");
+  // "Before Sunday" is over when Sunday comes. The User reads the same on the request.
+  assert.equal(late(denver("2027-01-03", 9), { promised: "2027-01-03", day_kind: "before", day_time: null }), "Later than promised: before Sun, Jan 3");
+  assert.equal(late(denver("2027-01-02", 17), { promised: "2027-01-03", day_kind: "before", day_time: null }), null);
   // The time of a showing is no deadline. An ETA on a later day is after it all the same.
   assert.equal(late(denver("2027-01-07", 17), { promised: "2027-01-07", day_kind: "for", day_time: "10 AM" }), null);
   assert.equal(late(denver("2027-01-08", 9), { promised: "2027-01-07", day_kind: "for", day_time: "10 AM" }), "Later than Thu, Jan 7 at 10 AM");

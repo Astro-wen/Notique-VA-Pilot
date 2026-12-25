@@ -402,8 +402,8 @@ export function TaskCard({ taskId, row, corrected, vaName, tz, preview, onClose,
       />
     ) : null;
 
-  // Modal shows whatever it is given here, and only its type asks for a string. Old amounts in the name are struck through.
-  const title = (task ? <span className="block pr-3 [overflow-wrap:anywhere]">{amounts(task.title)}</span> : "Request") as string;
+  // Old amounts in the name are struck through.
+  const title = task ? <span className="block pr-3 [overflow-wrap:anywhere]">{amounts(task.title)}</span> : "Request";
 
   return (
     <Modal open={!!taskId} onClose={onClose} title={title} wide>

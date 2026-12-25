@@ -48,7 +48,10 @@ export function etaPresets(task: Promised, tz: string): { label: string; value: 
 export function laterThanPromised(task: Promised, tz: string, eta: string | null): string | null {
   if (!eta || !task.promised) return null;
   const hour = promisedAt(task);
-  if (!missedDay(task, tz, eta) && !(hour && toLocalInput(eta, tz) > hour)) return null;
+  const at = toLocalInput(eta, tz);
+  // "Before Sunday" is missed on Sunday already, as the User reads it on the request.
+  const missed = !!missedDay(task, tz, eta) || (task.day_kind === "before" && at.slice(0, 10) >= task.promised);
+  if (!missed && !(hour && at > hour)) return null;
   const day = nearDay(task.promised, tz);
   const time = task.day_time ? ` at ${task.day_time}` : "";
   // The day of a showing is not a day the work was promised by.

@@ -587,7 +587,7 @@ function dialogExitMs(): number {
   return motionMs(window.matchMedia("(min-width: 40rem)").matches ? "--motion-overlay-exit" : "--motion-sheet-exit");
 }
 
-export function Modal({ open, onClose, title, children, footer, wide }: { open: boolean; onClose: () => void; title: string; children: React.ReactNode; footer?: React.ReactNode; wide?: boolean }) {
+export function Modal({ open, onClose, title, children, footer, wide }: { open: boolean; onClose: () => void; title: React.ReactNode; children: React.ReactNode; footer?: React.ReactNode; wide?: boolean }) {
   // The dialog stays on screen while it leaves. For everything else it is closed from the moment `open` turns false.
   const { mounted, closing } = usePresence(open, dialogExitMs);
   const shown = useKept(open, { title, children, footer, wide });

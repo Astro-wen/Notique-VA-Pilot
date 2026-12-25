@@ -415,12 +415,6 @@ async function changesOn(tasks: ChangeTask[]): Promise<Map<string, ChangedSince[
   return new Map(tasks.map((t) => [t.id, changedSince(t, notes.get(t.project_id) ?? [], corrections, [client.get(t.project_id) ?? "", names[t.agent_id] ?? ""])]));
 }
 
-/** Tickets with how many changes "Changed since ..." lists for each of them. For lists. */
-async function withChangedCount(tasks: Task[]): Promise<Task[]> {
-  const found = await changesOn(tasks.filter((t) => !["cancelled", "dismissed"].includes(t.status)));
-  return tasks.map((t) => ({ ...t, changed_count: found.get(t.id)?.length ?? 0 }));
-}
-
 /** The tickets of a VA's list with what is new on each since a VA opened it. */
 async function withMarks(p: Profile, tasks: Task[]): Promise<Task[]> {
   const open = tasks.filter((t) => OPEN_WORK.includes(t.status));
@@ -1469,7 +1463,7 @@ async function projectList(agentId: string, forHer: boolean): Promise<ProjectLis
   const moved = await movedFrom(tasks, promised);
   const older = await etasOlder(tasks, promised);
   const doubts = await doubtsOn(tasks.filter((t) => ["received", "in_progress"].includes(t.status)).map((t) => t.id));
-  const hers = forHer ? await waitingOnHer(agentId, tasks, events.filter((e) => e.status === "submitted").map((e) => e.id)) : null;
+  const hers = forHer ? await waitingOnHer(agentId, projects, tasks, events.filter((e) => e.status === "submitted").map((e) => e.id)) : null;
   return projects.map((p) => {
     const ev = events.filter((e) => e.project_id === p.id);
     const last = ev.map((e) => e.occurred_at).sort().pop() ?? null;
@@ -1496,11 +1490,12 @@ async function projectList(agentId: string, forHer: boolean): Promise<ProjectLis
  * What waits on the User, by client, in the order home shows it: questions, messages she has not opened, requests that
  * were cancelled, finished work. confirm counts the notes that ask for a yes or no instead of an answer in her words.
  */
-async function waitingOnHer(agentId: string, tasks: Task[], submittedIds: string[]): Promise<{ waiting: Map<string, WaitingRow[]>; confirm: Map<string, number> }> {
+async function waitingOnHer(agentId: string, projects: Project[], tasks: Task[], submittedIds: string[]): Promise<{ waiting: Map<string, WaitingRow[]>; confirm: Map<string, number> }> {
   const reviewed = (t: Task) => t.status === "delivered" && !!t.agent_feedback;
   // A question and finished work have a row of their own. One nobody ever sent is no request of hers.
   const quiet = tasks.filter((t) => ["received", "in_progress"].includes(t.status) || reviewed(t) || (t.status === "cancelled" && t.assigned_at));
-  const [asked, unopened, notes] = await Promise.all([
+  const [names, asked, unopened, notes] = await Promise.all([
+    nameMap([agentId]),
     questionsOn(tasks.filter((t) => t.status === "waiting"), agentId),
     unopenedOn(quiet.map((t) => t.id), agentId, unread),
     submittedIds.length ? db().from("facts").select("id,project_id,section,statement").in("event_id", submittedIds).eq("verdict", "insufficient").is("resolved_at", null).order("created_at", { ascending: false }) : null,
@@ -1514,7 +1509,9 @@ async function waitingOnHer(agentId: string, tasks: Task[], submittedIds: string
   for (const { task, text } of asked) add(task.project_id, { kind: "question", id: task.id, text });
   for (const f of unsure) {
     const question = on.get(f.id)?.question;
-    if (wantsWords(f, question)) add(f.project_id, { kind: "note", id: f.id, text: firstWords(question ?? f.statement) });
+    // An open question of the notes is put to her as on the client page.
+    const asks = () => question ?? questionToUser(projects.find((p) => p.id === f.project_id)?.client_name ?? "", f.statement, names[agentId] ?? "");
+    if (wantsWords(f, question)) add(f.project_id, { kind: "note", id: f.id, text: firstWords(asks()) });
     else confirm.set(f.project_id, (confirm.get(f.project_id) ?? 0) + 1);
   }
   const news = quiet.flatMap((task) => (unopened.has(task.id) ? [{ task, ...unopened.get(task.id)! }] : [])).sort(newest);
@@ -1966,7 +1963,7 @@ export async function sendMorningBriefs(): Promise<{ sent: number; skipped: numb
         const question = onUnsure.get(f.id)?.question;
         const client = pname(f.project_id);
         if (question) lines.push({ who: by(written.findLast((r) => r.object_id === f.id)?.actor_id), note: f.statement, question: askWith("", question).trim(), client });
-        else if (wantsWords(f, null)) lines.push({ who: assistant, note: "", question: f.statement, client });
+        else if (wantsWords(f, null)) lines.push({ who: assistant, note: "", question: questionToUser(client, f.statement, agent.name), client });
         else lines.push(`Can you confirm: ${f.statement}${client ? ` (${client})` : ""}`);
       }
       for (const t of ready.slice(0, 3)) lines.push(`Ready for you: ${item(t)}`);
@@ -2610,7 +2607,7 @@ export const handlers: Record<string, Handler> = {
     const asUser = p.role === "agent" || args.as_agent === true;
     const detail = await buildProject(project, asUser, asUser);
     // Contacts and what a note said before a correction are read here and not in buildProject, which the public share page also uses.
-    const tasks = asUser ? await withChangedCount(detail.tasks) : await withNewMessages(await withMarks(p, detail.tasks));
+    const tasks = asUser ? detail.tasks : await withNewMessages(await withMarks(p, detail.tasks));
     const news = asUser ? [] : (await newsFrom([project.agent_id], p, unread)).filter((n) => n.project_id === project.id);
     const unopened = [...new Set([...news.map(placeOf), ...tasks.filter((t) => t.mark).map((t) => `task:${t.id}`)])];
     return { ...detail, ...(asUser ? {} : { unopened }), tasks, facts: await withCorrectedFrom(detail.facts), contacts: await projectContacts(project.id) };
@@ -2973,7 +2970,7 @@ export const handlers: Record<string, Handler> = {
       agent,
       events,
       processing,
-      ticketsDue: await withNewMessages(await withChangedCount(await decorateTasks(openTasks.slice(0, 12)))),
+      ticketsDue: await withNewMessages(await decorateTasks(openTasks.slice(0, 12))),
       stats: {
         verifiedThisWeek: verified.count ?? 0,
       },

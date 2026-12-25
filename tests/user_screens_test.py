@@ -107,7 +107,7 @@ def handle(fn, a):
     if fn == "getProject":
         return {"project": PROJECT, "agent": {"id": UID, "name": "Jarvis Lin", "timezone": "America/Los_Angeles"}, "va": {"id": "va1", "name": "VA1"},
                 "events": [e for e in (event(EV2, "Texts: add Irvine to the list", "ready"), event(EV1, "Office meeting", "submitted")) if e["id"] != S.get("moved")], "processingEvents": 0,
-                "facts": [f for f in S["facts"] if not f["resolved_at"]], "historyFacts": [], "needsInput": S["confirm"], "userDeclined": [], "tasks": [dict(t, promised=promised(t), changed_count=len(t.get("changed_since") or [])) for t in visible_tasks()], "files": [],
+                "facts": [f for f in S["facts"] if not f["resolved_at"]], "historyFacts": [], "needsInput": S["confirm"], "userDeclined": [], "tasks": [dict(t, promised=promised(t)) for t in visible_tasks()], "files": [],
                 "shareLink": None, "pendingEvents": 1, "pendingDue": "2026-12-15T17:00:00+00:00", "pendingList": [], "lastVerified": {"at": NOW, "by": "Aaron Wen"}, "watches": [], "failedUploads": []}
     if fn == "moveEvent":
         S["moved"] = a["event_id"]
