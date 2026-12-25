@@ -9,17 +9,13 @@ const ended = (text: string) => (/[.?!]$/.test(text.trim()) ? text.trim() : `${t
 /** One thing the check-in asks, in a sentence that a short reply can answer. */
 function askLine(item: CheckinItem): string {
   const client = item.project_name || "your client";
-  if (item.kind === "waiting") {
-    // The question itself goes in the message, so a reply from the phone is enough. A very long one stays in Notique.
-    const asked = item.question?.trim();
-    return asked && asked.length <= 400 ? `A question about ${client}: ${ended(asked)}` : `I need your answer on ${client}: ${ended(item.title)}`;
-  }
   if (item.kind === "suggested") {
     // "For Nora Blake, should I request two years of HOA minutes?" reads as one question. A title that names no work stays behind it.
     const work = toDo(item.title);
     return work ? `For ${client}, should I ${work}?` : `Should I do this for ${client}? ${ended(item.title)}`;
   }
   if (item.ask) return item.ask;
+  if (item.kind === "waiting") return `I need your answer on ${client}: ${ended(item.title)}`;
   if (item.kind === "unreviewed") return `Did this work for ${client}? ${ended(item.title)}`;
   return item.kind === "confirm" ? `Is this right about ${client}? ${ended(item.title)}` : `Have you asked ${client} yet? ${ended(item.title)}`;
 }

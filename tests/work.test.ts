@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
-import { askAboutNote, askAboutWork, checkinItems, covers, markAsked, questionOn, withoutGreeting, type CheckinRows } from "@/lib/server/checkin";
+import { askAboutNote, askAboutWork, askOnRequest, checkinItems, covers, markAsked, questionOn, withoutGreeting, type CheckinRows } from "@/lib/server/checkin";
 import { conversationProblem, draftProblem, watchProblem } from "@/lib/server/log";
 import { dayFor, withoutSource } from "@/lib/server/pipeline";
 import { conversationTitle } from "@/lib/server/rpc";
@@ -248,4 +248,14 @@ test("a note nobody named is called after its client, never by its first sentenc
   assert.deepEqual([title("Dock repair"), title("Ama")], ["Dock repair", "Ama"]);
   assert.equal(title("Ama called about the dock", "text_upload"), "Ama called about the dock");
   assert.throws(() => title("", "text_upload"), { status: 400 });
+});
+
+test("a question on a request names the request, and the client only where the title does not", () => {
+  assert.equal(askOnRequest("Olive Grant", "Write a thank you note to Olive", "should it mention her dog?"), 'A question about "Write a thank you note to Olive": should it mention her dog?');
+  assert.equal(askOnRequest("Harold Finch", "Check the monthly payment at $640,000", "which rate"), 'A question about "Check the monthly payment at $640,000" for Harold Finch: which rate.');
+  // Part of another word is not her name, and a couple is named whole.
+  assert.equal(askOnRequest("Olive Grant", 'Call "Oliver" about the keys.', "today?"), `A question about "Call 'Oliver' about the keys" for Olive Grant: today?`);
+  assert.equal(askOnRequest("Dana and Luis Ortiz", "Write to Dana", "today?"), 'A question about "Write to Dana" for Dana and Luis Ortiz: today?');
+  assert.equal(askOnRequest("Dana & Luis Ortiz", "Write to Dana & Luis Ortiz", "today?"), 'A question about "Write to Dana & Luis Ortiz": today?');
+  assert.equal(askOnRequest("", "Write a letter", "today?"), 'A question about "Write a letter": today?');
 });

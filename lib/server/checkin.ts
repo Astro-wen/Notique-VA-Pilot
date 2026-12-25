@@ -98,7 +98,7 @@ export function withoutGreeting(text: string, user: string): string {
   return rest === text.trim() ? rest : rest[0].toUpperCase() + rest.slice(1);
 }
 
-/** What was asked on a ticket, ready to stand behind "A question about Dennis: ", so without a capital where it asks. */
+/** What was asked on a ticket, ready to stand behind "A question about ...: ", so without a capital where it asks. */
 export function questionOn(text: string, user: string): string {
   const said = withoutGreeting(text, user);
   return ASKS.test(said) && /^[^.!]*\?/.test(said) ? said[0].toLowerCase() + said.slice(1) : said;
@@ -172,6 +172,15 @@ export function askAboutWork(client: string, files: CheckinTask["files"], title 
   if (!names[0]) return `The work I sent you for ${who} is in Notique. Did it work for you?`;
   if (names.length === 1) return `"${names[0]}"${forWho} is ready in Notique. Did it work for you?`;
   return `"${names[0]}" and ${names.length === 2 ? "one more file" : `${names.length - 1} more files`}${forWho} are ready in Notique. Did they work for you?`;
+}
+
+/** Puts what the VA asked on a request to the User: A question about "Write a thank you note to Olive": should it mention her dog? */
+export function askOnRequest(client: string, title: string, question: string): string {
+  const name = title.replace(/"/g, "'").replace(/[.\s]+$/, "");
+  const who = shortName(client);
+  // A title that has the client in it does not say them twice.
+  const forWho = !who || ` ${name.replace(/[^\p{L}\p{N}]+/gu, " ")} `.includes(` ${who.replace(/[^\p{L}\p{N}]+/gu, " ").trim()} `) ? "" : ` for ${client.trim()}`;
+  return `A question about "${name}"${forWho}: ${/[.?!]$/.test(question) ? question : `${question}.`}`;
 }
 
 /** Words that say nothing about what a question is on. */

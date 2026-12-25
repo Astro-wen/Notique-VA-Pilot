@@ -491,9 +491,9 @@ export interface CheckinItem {
   /** Whole days this has been waiting on the user. */
   days: number;
   task_id: string | null;
-  /** What the VA asked and the user has not answered yet: the latest message on a waiting ticket, or the question on a note to confirm. */
+  /** What the VA asked on a note to confirm and the user has not answered yet. */
   question?: string | null;
-  /** Notes (confirm and question) and finished work (unreviewed): what to put to the user, in a sentence that can be sent as it is. */
+  /** What to put to the user, in a sentence that can be sent as it is. */
   ask?: string | null;
   /** When a logged check-in last asked about this. */
   asked_at?: string | null;

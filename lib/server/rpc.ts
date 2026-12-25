@@ -28,7 +28,7 @@ import { passwordProblem } from "@/lib/password";
 import { CHECK_KEYS, checksFor } from "@/lib/checks";
 import { BEING_CHECKED, CLOSED, FINISHED_SHOWN, OPEN_CONVERSATION, OPEN_WORK, byFinished, joinTickets } from "@/lib/tickets";
 import { CHECK_FAILED, DRAFT_FAILED, FILE_MISSING, NOT_FINISHED, NOT_SET_UP, NO_SPEECH, NO_TEXT, UNAVAILABLE, conversationProblem, draftProblem, logDetail, watchProblem } from "./log";
-import { checkinItems, checkinRows, markAsked, questionOn, questionToUser, withoutGreeting } from "./checkin";
+import { askOnRequest, checkinItems, checkinRows, markAsked, questionOn, questionToUser, withoutGreeting } from "./checkin";
 import { contactHandlers, projectContacts } from "./contacts";
 import { DEAL_TYPES, dealForModel } from "./deal";
 import { passwordHandlers } from "./password";
@@ -2337,7 +2337,11 @@ async function buildCheckin(p: Profile, agentId: string): Promise<CheckinResult>
   const waitingIds = items.filter((it) => it.kind === "waiting").map((it) => it.id);
   if (waitingIds.length) {
     const asked = ((await db().from("task_messages").select("task_id,body").in("task_id", waitingIds).eq("sender_role", "va").order("created_at", { ascending: false }).limit(200)).data ?? []) as { task_id: string; body: string }[];
-    for (const it of items) if (it.kind === "waiting") it.question = questionOn(asked.find((m) => m.task_id === it.id)?.body ?? "", agent.name) || null;
+    for (const it of items) {
+      const question = it.kind === "waiting" && questionOn(asked.find((m) => m.task_id === it.id)?.body ?? "", agent.name);
+      // The question itself goes in the message, so a reply from the phone is enough. A very long one stays in Notique.
+      if (question && question.length <= 400) it.ask = askOnRequest(it.project_name, it.title, question);
+    }
   }
   // The VA's own question on a note is what the check-in asks.
   const asks = await readOnNotes(items.filter((it) => it.kind === "confirm").map((it) => it.id), unread);

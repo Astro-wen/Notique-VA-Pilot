@@ -765,6 +765,9 @@ test("D8: home carries the assistant's question and its request until she answer
   await va("sendTaskMessage", { task_id: cleaners.id, body: "No rush." });
   // The one that has waited longest first.
   assert.deepEqual(await questions(), [[cleaners.id, "Should I book a $225 tank sweep or a $450 soil sample?"], [comps.id, "How many sales do you want?"]]);
+  // The check-in names the request the question is on.
+  const ask = async (id: string) => (await va("vaCheckin", { agent_id: USER.id })).items.find((it: Row) => it.id === id).ask;
+  assert.equal(await ask(comps.id), `A question about "${comps.title}" for ${tables.projects[0].client_name}: how many sales do you want?`);
   await user("sendTaskMessage", { task_id: cleaners.id, body: "The sweep." });
   assert.deepEqual(await questions(), [[comps.id, "How many sales do you want?"]]);
   // What Paolo wrote: the explanation first, the question at the end. Home shows the sentence that asks.
