@@ -2538,6 +2538,8 @@ test("sw2-4: a request that the VA cancelled or opened again says that she got n
   assert.equal((await said(one)).state, "opened");
   tables.files.push({ id: randomUUID(), task_id: two.id, project_id: PROJECT, name: "Terms", kind: "deliverable", status: "draft", created_at: "2026-12-24T22:00:00.000Z" });
   await va("deliverTask", { task_id: two.id });
+  // She has to know that it was finished. Else nothing has happened for her.
+  await user("getTask", { task_id: two.id });
   await va("setTaskFeedback", { task_id: two.id, feedback: "revision_requested" });
   assert.equal((await said(two)).kind, "reopened");
   assert.match((await said(two)).words, /^Patrick reopened this request: /);

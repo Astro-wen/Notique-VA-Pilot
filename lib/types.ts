@@ -803,8 +803,9 @@ export interface Notice {
   state: "soon" | "due" | "held" | "sent" | "hand" | "opened" | "none";
   /** When it leaves (held), left (sent, hand) or was opened. ISO. */
   at: string | null;
+  /** With hand: "email" when the VA wrote one, else it was a text. */
   by: "phone" | "email" | "text" | null;
-  /** First name of the VA who texted her by hand. */
+  /** First name of the VA who told her by hand. */
   who: string | null;
   /** The text to copy: with none and held, and with sent once four hours passed unopened. */
   words: string | null;

@@ -277,6 +277,8 @@ export function leavingHandlers(kit: ServerKit, parts: LeavingParts): Record<str
     if (isClosed(person)) return;
     if (person.role === "agent") await stopTimers([person.id]);
     else await handOver(p, person, successor);
+    // Opened again one day, the account does not reach a phone it was used on before.
+    rows(await db().from("push_devices").delete().eq("agent_id", person.id).select("agent_id"));
     const set = (closed_at: string | null) => db().from("profiles").update({ closed_at }).eq("id", person.id);
     rows(await set(new Date().toISOString()));
     // Two admins who close each other at the same moment must not lock everybody out, so it is looked at after.

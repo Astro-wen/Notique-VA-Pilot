@@ -31,7 +31,7 @@ import { passwordProblem } from "@/lib/password";
 import { CHECK_KEYS, checksFor } from "@/lib/checks";
 import { BEING_CHECKED, CLOSED, FINISHED_SHOWN, OPEN_CONVERSATION, OPEN_WORK, byFinished, joinTickets } from "@/lib/tickets";
 import { CHECK_FAILED, DRAFT_FAILED, FILE_MISSING, NOT_FINISHED, NOT_SET_UP, NO_SPEECH, NO_TEXT, UNAVAILABLE, conversationProblem, draftProblem, logDetail, watchProblem } from "./log";
-import { askOnRequest, askedFrom, checkinItems, checkinRows, markAsked, toldOn, waitFromQuestion, questionOn, questionToUser, withoutGreeting } from "./checkin";
+import { askOnRequest, askedFrom, checkinItems, checkinRows, holds, markAsked, toldOn, waitFromQuestion, questionOn, questionToUser, withoutGreeting } from "./checkin";
 import { contactHandlers, projectContacts } from "./contacts";
 import { accountHolds, ownCard } from "./ownCard";
 import { SEVERAL, noDraft, partsPut } from "../several";
@@ -2494,6 +2494,24 @@ function askedIn(args: any, items: CheckinItem[]): { id: string; title: string }
   return items.filter((it) => ids.includes(it.id)).slice(0, 20).map((it) => ({ id: it.id, title: cutWords(it.title, 140) }));
 }
 
+/** What a check-in by text or email asked about a request, the VA has told the User by hand there too. The check-in is logged already, so nothing here fails it. */
+async function toldInCheckin(p: Profile, items: CheckinItem[], args: any, email: boolean): Promise<void> {
+  const [message, lines] = [typeof args.message === "string" ? args.message : "", args.lines && typeof args.lines === "object" ? args.lines : {}];
+  const ids = new Set(askedIn(args, items).map((it) => it.id));
+  for (const it of items) {
+    if (!ids.has(it.id) || !(it.kind === "waiting" || it.kind === "unreviewed") || !holds(message, it, lines[it.id])) continue;
+    await tellByHand(p, it.id, { kind: it.kind === "waiting" ? "question" : "delivered", email }).catch((err) => logDetail("told in a check-in", err));
+  }
+}
+
+/** Writes on a ticket that the VA told its User by hand. Nothing is written when there is nothing the User has to be told. */
+async function tellByHand(p: Profile, taskId: unknown, checkin?: { kind: "question" | "delivered"; email: boolean }): Promise<void> {
+  const task = await loadTask(p, taskId);
+  const said = q(await db().from("task_messages").select("*").eq("task_id", task.id).order("created_at")) as TaskMessage[];
+  const given = await givenOn(task, said, unread);
+  if (given && !(await openedSince(task, given.at, unread))) await toldByHand(task, given, said, p.id, unread, checkin);
+}
+
 /** What the User answered in her own words in the last seven days, newest first. */
 async function recentAnswers(agentId: string): Promise<NonNullable<CheckinResult["answers"]>> {
   const said = await answersSince([agentId], new Date(Date.now() - 7 * 86400000).toISOString(), unread);
@@ -3056,6 +3074,8 @@ export const handlers: Record<string, Handler> = {
       throw new RpcError("The password was not changed. Try again.");
     }
     await audit(p, "user.reset_password", "profile", id);
+    // Every phone is signed out now, a lost one too, so none of them gets a notice any more.
+    wrote(await db().from("push_devices").delete().eq("agent_id", id).select("agent_id"));
     // The address it signs in with now, which a page loaded earlier may not know.
     return { email: res.data.user.email };
   },
@@ -4475,13 +4495,9 @@ export const handlers: Record<string, Handler> = {
     return { ok: true };
   },
 
-  /** "I texted Ruth": the VA sent her the text by hand. Nothing is written when there is nothing she has to be told. */
+  /** "I texted Ruth": the VA sent her the text by hand. */
   async markTold(ctx, args): Promise<{ ok: true }> {
-    const p = staff(ctx);
-    const task = await loadTask(p, args.task_id);
-    const said = q(await db().from("task_messages").select("*").eq("task_id", task.id).order("created_at")) as TaskMessage[];
-    const given = await givenOn(task, said, unread);
-    if (given && !(await openedSince(task, given.at, unread))) await toldByHand(task, given, said, p.id, unread);
+    await tellByHand(staff(ctx), args.task_id);
     return { ok: true };
   },
 
@@ -4838,6 +4854,7 @@ export const handlers: Record<string, Handler> = {
     if (delivery.sent.length === 0) throw new RpcError("The message was not sent. Copy it and send it yourself.", 502);
     const current = await buildCheckin(p, agentId);
     await db().from("audit_log").insert({ actor_id: p.id, action: "checkin.sent", object_type: "agent", object_id: agentId, detail: { channel: delivery.sent.includes("sms") ? "text" : "email", count: current.items.length, note: "Sent from Notique", asked: askedIn(args, current.items) } });
+    await toldInCheckin(p, current.items, args, !delivery.sent.includes("sms"));
     return { ...(await buildCheckin(p, agentId)), delivery };
   },
 
@@ -4914,7 +4931,10 @@ export const handlers: Record<string, Handler> = {
     return buildCheckin(p, agentId);
   },
 
-  /** Records that the VA checked in with the user today, by which channel, and what they asked about: asked is a list of item ids. */
+  /**
+   * Records that the VA checked in with the user today, by which channel, and what they asked about: asked is a list of item
+   * ids. message: the words that went out. lines: by id, how the page had put each item to the user.
+   */
   async logCheckin(ctx, args): Promise<CheckinResult> {
     const p = staff(ctx);
     const agentId = str(args.agent_id, "User");
@@ -4923,6 +4943,7 @@ export const handlers: Record<string, Handler> = {
     const current = await buildCheckin(p, agentId);
     const logged = await db().from("audit_log").insert({ actor_id: p.id, action: "checkin.sent", object_type: "agent", object_id: agentId, detail: { channel, count: current.items.length, asked: askedIn(args, current.items) } });
     if (logged.error) throw new RpcError(NOT_SAVED, 500);
+    if (channel !== "call") await toldInCheckin(p, current.items, args, channel === "email");
     return buildCheckin(p, agentId);
   },
 

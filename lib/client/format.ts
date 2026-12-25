@@ -471,6 +471,6 @@ export function noticeWords({ state, at, by, who }: Notice, first: string, tz?: 
   if (state === "held") return `${first} gets a notice at ${new Intl.DateTimeFormat("en-US", { timeZone: safeTz(tz), hour: "numeric", minute: "2-digit" }).format(new Date(at))} ${tzAbbr(tz, new Date(at))}.`;
   const when = atTime(at, tz);
   if (state === "opened") return `${first} opened this ${when}.`;
-  if (state === "hand") return `${who ?? "A VA"} texted ${first} ${when}.`;
+  if (state === "hand") return `${who ?? "A VA"} ${by === "email" ? "emailed" : "texted"} ${first} ${when}.`;
   return by === "email" ? `Emailed to ${first} ${when}.` : by === "text" ? `Texted to ${first} ${when}.` : `Notice sent to ${first} ${when}.`;
 }

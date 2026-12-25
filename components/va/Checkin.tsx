@@ -151,14 +151,14 @@ export function Checkin({ nav }: { nav: VaNav }) {
     setAsks(null);
     keepDraft(forUser, null);
   }
-  const asked = () => (message.trim() ? picked.map((it) => it.id) : []);
+  const asked = () => ({ message, asked: message.trim() ? picked.map((it) => it.id) : [], lines: Object.fromEntries(picked.map((it) => [it.id, it.ask ?? it.title])) });
 
   async function log() {
     setBusy("log");
     setFail(null);
     try {
       const forUser = nav.agent.id;
-      const next = await rpc<CheckinResult>("logCheckin", { agent_id: forUser, channel, asked: asked() });
+      const next = await rpc<CheckinResult>("logCheckin", { agent_id: forUser, channel, ...asked() });
       // Ignore the answer if the VA has switched to another user in the meantime.
       if (current.current !== forUser) return;
       setData(next);
@@ -180,7 +180,7 @@ export function Checkin({ nav }: { nav: VaNav }) {
     setSent(null);
     try {
       const forUser = nav.agent.id;
-      const next = await rpc<CheckinResult & { delivery: { sent: string[]; failed: string[] } }>("sendCheckin", { agent_id: forUser, message, channel: via, asked: asked() });
+      const next = await rpc<CheckinResult & { delivery: { sent: string[]; failed: string[] } }>("sendCheckin", { agent_id: forUser, channel: via, ...asked() });
       if (current.current !== forUser) return;
       setData(next);
       nav.refreshCounts();

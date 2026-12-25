@@ -984,3 +984,228 @@ test("V78: cancelled and opened again, she is told that the work goes on", async
   await send();
   assert.equal(pushed.length, 2);
 });
+
+/* ---------- After the second check (round 29, third wave) ---------- */
+
+const ago = (ms: number) => new Date(Date.now() - ms).toISOString();
+/** The Check-in page: what it holds, and the log of it with what the VA picked. The message is the lines as the page puts them, unless it was changed. */
+async function checkin(tasks: Row[], channel: string, changed?: string, page?: Row) {
+  const items = (page ?? (await call(PATRICK, "vaCheckin", { agent_id: RUTH.id }))).items.filter((i: Row) => tasks.some((t) => t.id === i.id)) as Row[];
+  assert.equal(items.length, tasks.length);
+  const message = changed ?? `Hi Ruth, it's Patrick.\n${items.map((i, n) => `${n + 1}. ${i.ask}`).join("\n")}`;
+  return call(PATRICK, "logCheckin", { agent_id: RUTH.id, channel, asked: items.map((i) => i.id), message, lines: Object.fromEntries(items.map((i) => [i.id, i.ask])) });
+}
+
+test("c1: a password set by an admin and a closed account take the phones off the list", async () => {
+  tables.push_devices.push({ endpoint: "https://web.push.apple.com/other", p256dh: "x", auth: "y", agent_id: NELL.id });
+  const { fetch: before } = globalThis;
+  let answer = 200;
+  globalThis.fetch = async (input, init) => (String(input instanceof Request ? input.url : input).includes("/auth/v1/admin/users/") ? Response.json(answer === 200 ? { id: RUTH.id, email: RUTH.email } : { msg: "no" }, { status: answer }) : before(input, init));
+  try {
+    const task = request("Homes");
+    await ask(task);
+    // Not changed, so nobody was signed out.
+    answer = 500;
+    await assert.rejects(call(ADMIN, "adminResetPassword", { user_id: RUTH.id, password: "harbor light 7" }), /not changed/);
+    assert.equal(tables.push_devices.length, 2);
+    answer = 200;
+    await call(ADMIN, "adminResetPassword", { user_id: RUTH.id, password: "harbor light 7" });
+    assert.deepEqual(tables.push_devices.map((d) => d.agent_id), [NELL.id]);
+    wait(2 * MINUTES);
+    await send();
+    assert.deepEqual([pushed.length, (await noticeOf(task))?.state], [0, "none"]);
+  } finally {
+    globalThis.fetch = before;
+  }
+  tables.push_devices = [{ endpoint: phone.endpoint, p256dh: phone.p256dh, auth: phone.auth, agent_id: RUTH.id }];
+  await call(ADMIN, "adminSetClosed", { user_id: RUTH.id, closed: true });
+  await call(ADMIN, "adminSetClosed", { user_id: RUTH.id, closed: false });
+  assert.deepEqual(tables.push_devices, []);
+});
+
+test("c48: nothing is said about the notes of a client who is a past client when the notice is due", async () => {
+  const { id } = conversation(2);
+  await submit(id);
+  tables.projects[0].archived_at = new Date().toISOString();
+  const task = request("Homes");
+  await ask(task);
+  wait(2 * MINUTES);
+  await send();
+  // Only what she finds is counted.
+  assert.deepEqual([shown().map((n) => n.title), states()], [["Patrick has a question"], ["notes dropped", "question sent"]]);
+  // Back before it is due: she finds them.
+  const other = conversation(1);
+  await submit(other.id);
+  tables.projects[0].archived_at = null;
+  wait(2 * MINUTES);
+  await send();
+  assert.equal(shown().length, 2);
+});
+
+test("c41: a question that went out in a check-in by text or email counts as told by hand on its ticket", async () => {
+  const [one, two, three, four] = ["Order the yard sign", "Write the listing text", "Book the photographer", "Call the lender"].map((t) => request(t));
+  await ask(one, "Which size should the sign have?");
+  await ask(two, "With a garage for two cars?");
+  await ask(three, "Inside and outside?");
+  await ask(four, "Is Tuesday fine?");
+  wait(MINUTES / 2);
+  await checkin([one, two], "text");
+  await checkin([three], "email");
+  await checkin([four], "call");
+  const lines = await Promise.all([one, two, three, four].map(noticeOf));
+  assert.deepEqual(lines.map((n) => [n?.state, n?.by, n?.who, n?.words]), [["hand", null, "Patrick", null], ["hand", null, "Patrick", null], ["hand", "email", "Patrick", null], ["soon", null, null, null]]);
+  wait(2 * MINUTES);
+  await send();
+  assert.deepEqual(shown().map((n) => n.body), ["Is Tuesday fine?"]);
+  // It was asked once, and the next question is news.
+  await write(one, "One more word.");
+  assert.equal((await noticeOf(one))?.state, "soon");
+});
+
+test("c41: only a question the check-in really held is told", async () => {
+  const [gone, older, near] = [request("Order the yard sign"), request("Write the listing text"), request("Book the photographer")];
+  await ask(gone, "Which size should the sign have?");
+  await ask(older, "With a garage for two cars?");
+  await ask(near, "Do you want photos of the kitchen and the garden?");
+  wait(MINUTES / 2);
+  // The VA took the question out of the message.
+  await checkin([gone], "text", "Hi Ruth, how was your weekend?");
+  // Another question was asked while the page stood open.
+  const page = await call(PATRICK, "vaCheckin", { agent_id: RUTH.id });
+  await ask(older, "Which colour is the front door?");
+  await checkin([older], "text", undefined, page);
+  // A word was changed.
+  const { ask: line } = page.items.find((i: Row) => i.id === near.id);
+  await checkin([near], "text", `Hi Ruth! ${line.replace("Do you want", "do you need")} Thanks!`, page);
+  // A page from before sends no message.
+  await call(PATRICK, "logCheckin", { agent_id: RUTH.id, channel: "text", asked: [gone.id] });
+  assert.deepEqual([(await noticeOf(gone))?.state, (await noticeOf(older))?.state, (await noticeOf(near))?.state], ["soon", "soon", "hand"]);
+  // Opened before the check-in was logged: that stays what is said.
+  await opens(gone);
+  await checkin([gone], "text");
+  assert.equal((await noticeOf(gone))?.state, "opened");
+});
+
+test("c41: finished work a check-in asked about is told as well, and words after it are not", async () => {
+  tables.push_devices = [];
+  const task = request("Homes");
+  await deliver(task);
+  wait(25 * 60 * MINUTES);
+  Object.assign(task, { files: [{ name: "Homes", kind: "deliverable", status: "delivered", created_at: ago(0) }] });
+  assert.equal((await noticeOf(task))?.state, "none");
+  await checkin([task], "text");
+  const told = await noticeOf(task);
+  assert.deepEqual([told?.kind, told?.state, told?.who], ["delivered", "hand", "Patrick"]);
+  await write(task, "Have a look.");
+  await checkin([task], "text");
+  assert.deepEqual([(await noticeOf(task))?.kind, (await noticeOf(task))?.state], ["message", "none"]);
+});
+
+test("c41: a check-in that Notique sends counts too", async () => {
+  accounts("off");
+  const task = request("Order the yard sign");
+  await ask(task, "Which size should the sign have?");
+  wait(MINUTES / 2);
+  const [item] = (await call(PATRICK, "vaCheckin", { agent_id: RUTH.id })).items;
+  await call(PATRICK, "sendCheckin", { agent_id: RUTH.id, channel: "email", message: `Hi Ruth. ${item.ask}`, asked: [task.id], lines: { [task.id]: item.ask } });
+  const told = await noticeOf(task);
+  assert.deepEqual([told?.state, told?.by, mailed.length], ["hand", "email", 1]);
+  wait(2 * MINUTES);
+  await send();
+  assert.equal(pushed.length, 0);
+});
+
+test("c51: without notices, finished or cancelled and opened again before she knew: no line. What waited before is still offered", async () => {
+  tables.push_devices = [];
+  const [one, two, three] = [request("Sign"), request("Homes"), request("Photos")];
+  await call(PATRICK, "cancelTask", { task_id: one.id });
+  await call(PATRICK, "reopenTask", { task_id: one.id });
+  await deliver(two);
+  await reopen(two);
+  assert.deepEqual([await noticeOf(one), await noticeOf(two)], [null, null]);
+  await ask(three);
+  await call(PATRICK, "cancelTask", { task_id: three.id });
+  await call(PATRICK, "reopenTask", { task_id: three.id });
+  assert.deepEqual(await lineOf(three), ["question", "none", "Patrick needs your answer"]);
+  wait(MINUTES);
+  await call(PATRICK, "markTold", { task_id: three.id });
+  assert.deepEqual(await lineOf(three), ["question", "hand", null]);
+  await deliver(three);
+  await reopen(three);
+  assert.equal(await noticeOf(three), null);
+
+  // Told by hand, or opened: then it is news.
+  await call(PATRICK, "cancelTask", { task_id: one.id });
+  await call(PATRICK, "markTold", { task_id: one.id });
+  await call(PATRICK, "reopenTask", { task_id: one.id });
+  assert.deepEqual(await lineOf(one), ["reopened", "none", "Patrick reopened this request"]);
+  await deliver(two);
+  await opens(two);
+  await reopen(two);
+  assert.deepEqual(await lineOf(two), ["reopened", "none", "Patrick reopened this request"]);
+});
+
+test("c51: she asked for changes herself, so finished and opened again before she knew is no news either", async () => {
+  tables.push_devices = [];
+  const task = request("Homes");
+  await deliver(task);
+  await opens(task);
+  await call(RUTH, "setTaskFeedback", { task_id: task.id, feedback: "revision_requested" });
+  await deliver(task);
+  await reopen(task);
+  assert.equal(await noticeOf(task), null);
+});
+
+test("c52: a question that was on its way when the work was finished has not told that it is finished", async () => {
+  const task = request("Homes");
+  await ask(task);
+  wait(2 * MINUTES);
+  // The push service takes six seconds. In them the work is finished.
+  Object.assign(tables.notifications[0], { status: "sending", send_at: new Date().toISOString() });
+  wait(3000);
+  await deliver(task);
+  wait(3000);
+  Object.assign(tables.notifications[0], { status: "sent", channel: "push", send_at: new Date().toISOString() });
+  wait(20000);
+  await write(task, "Have a look.");
+  assert.deepEqual(await lineOf(task), ["delivered", "soon", null]);
+  wait(2 * MINUTES);
+  await send();
+  assert.deepEqual(shown().map((n) => [n.title, n.body]), [["Patrick finished a request", "Homes"]]);
+});
+
+test("c53: cancelled once more before she heard that it was open again: she is not told a second time", async () => {
+  const task = request("Order the sign");
+  const [off, on] = ["cancelTask", "reopenTask"].map((name) => () => call(PATRICK, name, { task_id: task.id }));
+  await off();
+  wait(2 * MINUTES);
+  await send();
+  await on();
+  wait(MINUTES / 3);
+  await off();
+  assert.equal(await noticeOf(task), null);
+  wait(2 * MINUTES);
+  await send();
+  assert.deepEqual([shown().map((n) => n.title), await noticeOf(task)], [["Patrick cancelled a request"], null]);
+  // Once more, and this time she sees it open in between.
+  await on();
+  await opens(task);
+  await off();
+  wait(2 * MINUTES);
+  await send();
+  assert.equal(shown().length, 2);
+  // And told that it goes on before it is cancelled again.
+  await on();
+  wait(2 * MINUTES);
+  await send();
+  await off();
+  wait(2 * MINUTES);
+  await send();
+  assert.deepEqual(shown().map((n) => n.title).slice(2), ["Patrick is working on this again", "Patrick cancelled a request"]);
+  // Three times before anything left: she hears of the one that stands.
+  const other = request("Homes");
+  for (const name of ["cancelTask", "reopenTask", "cancelTask"]) await call(PATRICK, name, { task_id: other.id });
+  wait(2 * MINUTES);
+  await send();
+  assert.deepEqual([shown().length, shown()[4].title], [5, "Patrick cancelled a request"]);
+});

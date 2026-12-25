@@ -10,7 +10,7 @@ import { vasInOrder, type Assignment } from "./assistant";
 import { isClosed } from "./closed";
 import { logDetail } from "./log";
 import { ASSISTANT_BODY, GIVEN_TEXT, SITE, channels, ended, normalizePhone, noticeTitle, plainText, questionText, quoted, readyText, requestLink, sendEmail, sendSms, severalWords, type NoticeKind } from "./notify";
-import { givenOn, openedSince, type Given } from "./opened";
+import { CANCELLED, KNOWN_FROM, OPENED, REOPENED, givenOn, lastGiven, openedSince, type Given } from "./opened";
 import { pushKey, sendPush, type Device, type PushMessage } from "./push";
 import { db } from "./supabase";
 import { outOfNight } from "./time";
@@ -33,7 +33,7 @@ interface Row {
   agent_id: string;
   kind: string;
   channel: string | null;
-  /** While an "assistant" waits: the id of the VA she knew before. Else what the notice was titled. */
+  /** While an "assistant" waits: the id of the VA she knew before. Of what a VA told by hand: "email" when it was one. Else what the notice was titled. */
   subject: string | null;
   /** While a question or a message waits: what was written. */
   body: string;
@@ -152,33 +152,62 @@ const WRITTEN = ["question", "message"];
 /** Every notice of one request, oldest first. */
 const ofRequest = async (taskId: string) => rows<Row>(await db().from("notifications").select(COLUMNS).eq("task_id", taskId).order("created_at", { ascending: false }).limit(50)).reverse();
 
+/** Finished, cancelled and opened again, as the log calls them. */
+const TURNS: Record<string, "delivered" | "cancelled" | "reopened"> = { "task.deliver": "delivered", [CANCELLED]: "cancelled", [REOPENED]: "reopened" };
+
+/**
+ * What she knew of a request before its last turn. before: the turn before that one. heard: the last one she had heard
+ * of, because she opened the request then, a notice of it left, or a VA told her by hand.
+ */
+async function turnsBefore(task: Request, given: Given, all: Row[], fail: (error: unknown) => Error) {
+  const res = await db().from("audit_log").select("actor_id,action,at").in("action", [OPENED, ...Object.keys(TURNS)]).eq("object_id", task.id).order("at", { ascending: false }).limit(200);
+  if (res.error) throw fail(res.error);
+  const log = ((res.data ?? []) as { actor_id: string | null; action: string; at: string }[]).filter((l) => before(l.at, given.at));
+  const turns = log.flatMap((l) => (TURNS[l.action] ? [{ kind: TURNS[l.action], at: l.at, by: l.actor_id }] : []));
+  let next = given.at;
+  for (const [i, turn] of turns.entries()) {
+    const then = (at: string) => !before(at, turn.at) && before(at, next);
+    // Any notice that left after it was opened again says that the work goes on.
+    const told = all.some((r) => r.status === "sent" && then(r.created_at) && (r.kind === turn.kind || turn.kind === "reopened"));
+    if (told || turn.by === task.agent_id || before(turn.at, KNOWN_FROM) || log.some((l) => l.action === OPENED && then(l.at))) return { before: turns[0], heard: turn };
+    // The log has no turn between these two: she asked for the changes herself.
+    if (turn.kind !== "reopened" && turns[i + 1]?.kind === "delivered") return { before: turns[0], heard: { kind: "reopened" as const, at: turns[i + 1].at } };
+    next = turn.at;
+  }
+  return { before: turns[0], heard: null };
+}
+
 /**
  * What there is to tell her on a request, from what she was last given. Finished work she has not heard of goes before
  * the words written after it. Finished or cancelled and opened again before she heard of it, nothing has happened for
- * her, and only what was written before and still waited then is left to tell. all: every notice of the request.
+ * her, and only what was written before and still waited then is left to tell. Nor has it when a request she knows is
+ * cancelled was opened again and cancelled before she heard of that. all: every notice of the request.
  */
 async function toTell(task: Request, given: Given, said: Said[], all: Row[], fail: (error: unknown) => Error): Promise<Given | null> {
   if (given.kind === "message" && task.status === "delivered" && task.delivered_at && !task.agent_feedback) {
     const done = task.delivered_at;
     const since = all.filter((r) => !before(r.created_at, done));
-    const tried = all.some((r) => ["sent", "failed"].includes(r.status) && !before(at(r), done) && before(at(r), given.at));
+    // One that was queued before and left after it says nothing about the finished work.
+    const tried = since.some((r) => ["sent", "failed"].includes(r.status) && before(at(r), given.at));
     if (tried || (since.length && !since.some((r) => r.kind === "delivered")) || said.some((m) => m.sender_role === "agent" && !before(m.created_at, done))) return given;
     return (await openedSince(task, done, fail)) ? given : { kind: "delivered", at: done, sender_id: null };
   }
-  if (given.kind !== "reopened") return given;
-  const reopened = all.find((r) => r.kind === "reopened" && !before(r.created_at, given.at));
-  // What waits together with it, or was dropped by the same sender. What she knew before is not among these.
-  const together = (r: Row) => (r.status === "dropped" ? reopened?.status === "dropped" && r.send_at === reopened.send_at : QUEUED.includes(r.status) && QUEUED.includes(reopened?.status ?? ""));
-  const first = all.find((r) => ["delivered", "cancelled", "reopened"].includes(r.kind) && together(r));
-  const opened = async (r: Row) => {
+  if (given.kind !== "reopened" && given.kind !== "cancelled") return given;
+  const { before: turn, heard } = await turnsBefore(task, given, all, fail);
+  if (given.kind === "cancelled") return turn?.kind === "reopened" && heard?.kind === "cancelled" ? null : given;
+  if (!turn || turn.kind === "reopened" || (heard && heard.kind !== "reopened")) return given;
+  const opened = async (r: { created_at: string }) => {
     const seen = await openedSince(task, r.created_at, fail);
     return !!seen && (!seen.at || before(seen.at, given.at));
   };
-  if (!first || first.kind === "reopened" || (await opened(first))) return given;
   const left: Row[] = [];
   for (const r of all) if (WRITTEN.includes(r.kind) && before(r.created_at, given.at) && (QUEUED.includes(r.status) || !before(at(r), given.at)) && !(await opened(r))) left.push(r);
   const words = left.findLast((r) => r.kind === "question") ?? left.at(-1);
-  return words ? { kind: words.kind as Given["kind"], at: words.created_at, sender_id: words.sent_by } : null;
+  if (words) return { kind: words.kind as Given["kind"], at: words.created_at, sender_id: words.sent_by };
+  // Written while no notice could reach her, and nobody told her before this either.
+  const written = lastGiven(task, said);
+  if (!written || (heard && before(written.at, heard.at)) || all.some((r) => WRITTEN.includes(r.kind) && r.status === "sent" && !before(at(r), written.at) && before(at(r), given.at))) return null;
+  return (await opened({ created_at: written.at })) ? null : written;
 }
 
 /** The title as a sentence, and why it was cancelled in one more. */
@@ -219,7 +248,9 @@ async function onNotes(waiting: Row[], name: (id: string | null) => string): Pro
   const open = rows<{ id: string; verified_at: string | null }>(await db().from("facts").select("id,verified_at").eq("event_id", event.id).eq("verdict", "insufficient").is("resolved_at", null));
   const [told] = rows<Row>(await db().from("notifications").select(COLUMNS).eq("event_id", event.id).eq("status", "sent").order("send_at", { ascending: false }).limit(1));
   if (!open.length || (told?.send_at && open.every((f) => !f.verified_at || before(f.verified_at, told.send_at as string)))) return null;
-  const [project] = rows<{ client_name: string }>(await db().from("projects").select("client_name").eq("id", event.project_id));
+  const [project] = rows<{ client_name: string; archived_at: string | null }>(await db().from("projects").select("client_name,archived_at").eq("id", event.project_id));
+  // Home and Check-in leave out the notes of a past client, so she would find nothing.
+  if (project?.archived_at) return null;
   const who = name(row.sent_by);
   const [title, body, link] = [noticeTitle("notes", who, open.length), `About ${ended(project?.client_name ?? "a client")}`, `${SITE()}/agent?project=${event.project_id}&show=notes`];
   return { row, thing: { kind: "notes", count: open.length, by: row.sent_by, who, title, body, link, subject: title, text: plainText(title, body, link) } };
@@ -365,7 +396,7 @@ async function stateOf(found: Row[], agentId: string, now: Date): Promise<Omit<N
   }
   const sent = found.filter((r) => r.status === "sent").sort((a, b) => Date.parse(at(b)) - Date.parse(at(a)))[0];
   if (!sent) return null;
-  if (sent.channel === "hand") return { ...on, state: "hand", at: at(sent), who: (await peopleOf(agentId, [sent.sent_by])).name(sent.sent_by) };
+  if (sent.channel === "hand") return { ...on, state: "hand", at: at(sent), by: sent.subject === "email" ? "email" : null, who: (await peopleOf(agentId, [sent.sent_by])).name(sent.sent_by) };
   return { ...on, state: "sent", at: at(sent), by: BY[sent.channel as keyof typeof BY] ?? null };
 }
 
@@ -410,16 +441,19 @@ export async function noticesOnNotes(agentId: string, factIds: string[], now = n
   return found;
 }
 
-/** "I texted Ruth": the VA told her by hand, so what still waits about it, or was left behind by a sender that died, does not go out as well. */
-export async function toldByHand(task: Request, last: Given, said: Said[], vaId: string, fail: (error: unknown) => Error): Promise<void> {
+/**
+ * "I texted Ruth": the VA told her by hand, so what still waits about it, or was left behind by a sender that died, does
+ * not go out as well. checkin: she was told in a check-in, by text or by email, and of nothing but this kind.
+ */
+export async function toldByHand(task: Request, last: Given, said: Said[], vaId: string, fail: (error: unknown) => Error, checkin?: { kind: Given["kind"]; email: boolean }): Promise<void> {
   const given = await toTell(task, last, said, await ofRequest(task.id), fail);
-  if (!given) return;
+  if (!given || (checkin && given.kind !== checkin.kind)) return;
   const mine = () => db().from("notifications");
   const drop = () => mine().update({ status: "dropped" }).eq("task_id", task.id);
   for (const dropped of [await drop().eq("status", "waiting").select("id"), await drop().eq("status", "sending").lt("send_at", new Date(Date.now() - STUCK_MS).toISOString()).select("id")]) if (dropped.error) throw fail(dropped.error);
   const told = await mine().select("id").eq("task_id", task.id).eq("channel", "hand").gte("send_at", given.at).limit(1);
   if (told.error) throw fail(told.error);
   if (told.data.length) return;
-  const res = await mine().insert({ agent_id: task.agent_id, kind: given.kind, channel: "hand", body: await handText(task, given), status: "sent", sent_by: vaId, task_id: task.id, send_at: new Date().toISOString() });
+  const res = await mine().insert({ agent_id: task.agent_id, kind: given.kind, channel: "hand", subject: checkin?.email ? "email" : null, body: await handText(task, given), status: "sent", sent_by: vaId, task_id: task.id, send_at: new Date().toISOString() });
   if (res.error) throw fail(res.error);
 }

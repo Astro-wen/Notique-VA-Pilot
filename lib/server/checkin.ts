@@ -209,6 +209,15 @@ export function covers(work: string, question: string): boolean {
   return both >= 2 && both * 3 >= on.length * 2;
 }
 
+/**
+ * Whether the message of a check-in really puts this item to the User. line: how the page had it, which is no longer the
+ * question when another one was asked since. The VA may change its words, as long as it is still about the same.
+ */
+export function holds(message: string, item: Pick<CheckinItem, "title" | "ask">, line: unknown): boolean {
+  const asks = item.ask ?? item.title;
+  return line === asks && (message.includes(asks) || covers(message, asks));
+}
+
 /** Writes on each item when a check-in last asked about it. The check-ins come newest first. "Today" is the User's day. */
 export function markAsked(items: CheckinItem[], checkins: { at: string; asked: string[] }[], now: Date, tz: string): void {
   for (const it of items) {

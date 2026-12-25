@@ -15,7 +15,7 @@ export const CANCELLED = "task.cancel";
 /** A VA opened a delivered or a cancelled request again. */
 export const REOPENED = "task.reopen";
 /** Openings are on record from this day on. Whether she saw what is older nobody can say, so it raises nothing. */
-const KNOWN_FROM = "2026-12-25T00:00:00Z";
+export const KNOWN_FROM = "2026-12-25T00:00:00Z";
 
 /** A line of the log about a request: one of the three above. */
 export interface Act {
