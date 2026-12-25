@@ -1677,7 +1677,7 @@ test("P1: a detail added to an open promise keeps its day, on the note and on th
     for (const checked of [false, true]) {
       if (checked) await submit(second);
       assert.deepEqual([tables.tasks.length, ticket.status, factOf(second).follow_up_date, await lists(ticket.id)], [1, "received", "2026-12-25", all("2026-12-25", false)], statement);
-      assert.deepEqual(await kinds(second, ticket.id), ["2026-12-25 by "], statement);
+      assert.deepEqual(await kinds(second, ticket.id), ["2026-12-25 by noon"], statement);
     }
   }
 });
@@ -1705,7 +1705,7 @@ test("P1: the hour of the older promise stays with its day", async () => {
 test("P1: a third conversation keeps the day too, and so does the day she had set by hand", async () => {
   const { second, ticket } = await garage();
   const third = await add(user, "Connie wrote again", "text_upload", [{ ...GARAGE, statement: "Diane will email Connie four homes with a garage and a yard.", lines: [1], supersedes_id: factOf(second).id }], [], "Diane: And a yard, got it.");
-  assert.deepEqual([factOf(third).follow_up_date, await kinds(third, ticket.id)], ["2026-12-25", ["2026-12-25 by "]]);
+  assert.deepEqual([factOf(third).follow_up_date, await kinds(third, ticket.id)], ["2026-12-25", ["2026-12-25 by noon"]]);
   const moved = await garage({}, TEXT_2, true, (t) => user("updateTask", { task_id: t.id, needed_by: "2026-12-30" }));
   assert.deepEqual([factOf(moved.second).follow_up_date, await lists(moved.ticket.id)], ["2026-12-30", all("2026-12-30", false)]);
   assert.deepEqual(await kinds(moved.second, moved.ticket.id), ["2026-12-30 by "]);
