@@ -1,6 +1,9 @@
 // Shows a notice to the User, and opens what it is about. It answers no request and keeps nothing, so it can never
 // serve an old version of the product. The page registers it once she turns notices on (lib/client/push.ts).
 
+// The page she turns notices on in is taken over at once, so that a tap can show the request in it.
+self.addEventListener("activate", (event) => event.waitUntil(self.clients.claim()));
+
 self.addEventListener("push", (event) => {
   const { title, body, tag, navigate } = event.data.json().notification;
   // A newer notice about the same request takes the place of the older one, and is heard all the same.
@@ -21,7 +24,7 @@ async function open({ pathname, search }) {
     const shown = await page.focus();
     if (shown.url !== address) await shown.navigate(address);
   } catch {
-    // A page from before notices were turned on cannot be sent anywhere from here.
+    // A page this file has not taken over cannot be sent anywhere from here.
     await self.clients.openWindow(address);
   }
 }

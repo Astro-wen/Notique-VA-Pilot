@@ -680,10 +680,239 @@ def main():
         late.wait_for()
         check("A time after the day she needs it says both", "Expected Mon, Dec 28, 5:00 PM. Needed by Sun, Dec 27." in " ".join(late.inner_text().split()), late.inner_text())
         check("No script errors on the page", not errors, "; ".join(errors)[:300])
+        notices(browser, session)
         browser.close()
     failed = [r for r in RESULTS if not r[1]]
     print(f"\n{len(RESULTS) - len(failed)} of {len(RESULTS)} passed")
     sys.exit(1 if failed else 0)
+
+
+# What the browser asks its maker's push service for is answered here. The service worker, the notice and its tap are real.
+PUSH_STAND_IN = """
+const made = { endpoint: "https://push.example.test/1", toJSON: () => ({ endpoint: "https://push.example.test/1", keys: { p256dh: "made-up", auth: "made-up" } }),
+               unsubscribe: async () => { localStorage.removeItem("test.sub"); return true; } };
+PushManager.prototype.subscribe = async (o) => { window.asked = o; localStorage.setItem("test.sub", "1"); return made; };
+PushManager.prototype.getSubscription = async () => (localStorage.getItem("test.sub") ? made : null);
+"""
+# A made up tap may not bring a page to the front, so that one answer is written down instead.
+TAP = """async (tag) => {
+  const said = [];
+  WindowClient.prototype.focus = async function () { said.push(["focus", this.url]); return this; };
+  self.sent = self.sent ?? WindowClient.prototype.navigate;
+  WindowClient.prototype.navigate = function (u) { said.push(["navigate", u]); return self.sent.call(this, u); };
+  clients.openWindow = async (u) => { said.push(["open", u]); };
+  const notification = (await registration.getNotifications()).find((n) => n.tag === tag);
+  self.dispatchEvent(new NotificationEvent("notificationclick", { notification }));
+  await new Promise((r) => setTimeout(r, 600));
+  return said;
+}"""
+IPHONE = "Mozilla/5.0 (iPhone; CPU iPhone OS 26_0 like Mac OS X) AppleWebKit/605.1.15 (KHTML, like Gecko) Version/26.0 Mobile/15E148 Safari/604.1"
+
+
+def notices(browser, session):
+    """The notice to the User: on her phone, and what the VA reads about it."""
+    signed_in = f"if (!sessionStorage.left) localStorage.setItem('sb-crrrdtqdkocgwrxvxqcd-auth-token', {json.dumps(json.dumps(session))});"
+    title = "Build the Tustin and Irvine shortlist for Thursday"
+    before = copy.deepcopy(ME)
+    errors, extra = [], {}
+    S.update(fresh_state())
+
+    def answer(route):
+        body = json.loads(route.request.post_data or "{}")
+        fn, args = body.get("fn"), body.get("args") or {}
+        data = handle(fn, args)
+        if fn in extra:
+            data = extra[fn](data, args)
+        if isinstance(data, Exception):
+            return route.fulfill(status=500, content_type="application/json", body=json.dumps({"error": str(data)}))
+        route.fulfill(status=200, content_type="application/json", body=json.dumps({"data": data}))
+
+    def opened(allowed=(), start="", **more):
+        ctx = browser.new_context(**{"viewport": {"width": 390, "height": 844}, "is_mobile": True, "has_touch": True, "timezone_id": "America/Los_Angeles", "permissions": list(allowed), **more})
+        ctx.add_init_script(signed_in + PUSH_STAND_IN + start)
+        page = ctx.new_page()
+        page.on("pageerror", lambda e: errors.append(str(e)))
+        page.route("**/api/rpc", answer)
+        page.route("**://*.supabase.co/**", lambda r: r.abort())
+        return ctx, page
+
+    def window(page):
+        page.click("[aria-label='Account menu']")
+        page.click("[role=menuitem]:has-text('Notices')")
+        page.wait_for_selector("[data-modal] [role=status]")
+        return " ".join(page.inner_text("[data-modal] [role=status]").split())
+
+    saved = lambda: [a for f, a in S["calls"] if f == "savePushDevice"]
+    CARD = "text=Know when VA1 needs you"
+
+    # Off for the whole product: no trace of it.
+    ctx, page = opened()
+    page.goto(f"{BASE}/agent")
+    page.wait_for_selector("[data-tour='project-list']")
+    page.click("[aria-label='Account menu']")
+    check("Where the site sends no notices there is no card and no window", page.locator(CARD).count() == 0 and page.locator("[role=menuitem]:has-text('Notices')").count() == 0)
+    ctx.close()
+
+    # "Not now", then off in the phone's own settings
+    ME.update(push_key="BPdj", notices={"phone": 0, "email": False, "text": False}, timezone_answered=True)
+    ctx, page = opened(["notifications"])
+    page.goto(f"{BASE}/agent")
+    page.wait_for_selector(CARD)
+    page.click("button:text-is('Not now')")
+    page.wait_for_selector(CARD, state="detached")
+    page.reload()
+    page.wait_for_selector("[data-tour='project-list']")
+    check("Not now holds on this phone", page.locator(CARD).count() == 0 and not saved())
+    check("Notices can still be turned on from the account menu", window(page) == "Notices are off for this phone." and page.locator("[data-modal] button:text-is('Turn on notices')").count() == 1)
+    ctx.close()
+    ctx, page = opened(start="Object.defineProperty(Notification, 'permission', { get: () => 'denied' });")
+    page.goto(f"{BASE}/agent")
+    page.wait_for_selector("[data-tour='project-list']")
+    check("Turned off in the phone's settings there is no card, and the window says so", page.locator(CARD).count() == 0 and window(page) == "Notices are turned off in this phone's settings." and page.locator("[data-modal] button:has-text('Turn')").count() == 0)
+    ctx.close()
+
+    # Turned on, a notice comes, and a tap on it opens the request
+    ctx, page = opened(["notifications"])
+    page.goto(f"{BASE}/agent")
+    page.wait_for_selector(CARD)
+    extra["savePushDevice"] = lambda data, args: RuntimeError("Something went wrong. Try again in a moment.")
+    page.click("button:text-is('Turn on notices')")
+    page.wait_for_selector("[data-tour=notices] [role=alert]")
+    check("What went wrong is said on the card, and nothing is on", "Something went wrong." in page.inner_text("[data-tour=notices]") and page.locator(CARD).count() == 1)
+    del extra["savePushDevice"]
+    page.click("button:text-is('Turn on notices')")
+    page.wait_for_selector(CARD, state="detached")
+    check("Turning notices on saves this phone", saved()[-1].get("endpoint") == "https://push.example.test/1" and not saved()[-1].get("quiet"), str(saved()))
+    check("The phone is asked with the site's own key", page.evaluate("[asked.userVisibleOnly, asked.applicationServerKey]") == [True, "BPdj"])
+    request = next(t["id"] for t in S["tasks"] if t["title"] == title)
+    to = f"/agent?project={PID}&request={request}"
+    worker = ctx.service_workers[0] if ctx.service_workers else ctx.wait_for_event("serviceworker")
+    cdp = ctx.new_cdp_session(page)
+    found = []
+    cdp.on("ServiceWorker.workerRegistrationUpdated", lambda e: found.extend(e["registrations"]))
+    cdp.send("ServiceWorker.enable")
+
+    def deliver(tag):
+        while not found:
+            page.wait_for_timeout(50)
+        cdp.send("ServiceWorker.deliverPushMessage", {"origin": BASE, "registrationId": found[0]["registrationId"], "data": json.dumps({"web_push": 8030, "notification": {"title": "VA1 has a question", "body": title, "navigate": "https://notique.example.test" + to, "tag": tag}})})
+        page.wait_for_timeout(600)
+
+    deliver("a")
+    here = worker.evaluate("async () => (await registration.getNotifications()).map((n) => [n.title, n.body])")
+    check("The notice says who and what", here == [["VA1 has a question", title]], str(here))
+    said = worker.evaluate(TAP, "a")
+    page.wait_for_selector(f"[data-modal] >> text={title}")
+    check("A tap opens the request in the page that is open", [w for w, _ in said] == ["focus", "navigate"] and said[1][1] == BASE + to, str(said))
+    page.reload()
+    page.wait_for_selector(f"[data-modal] >> text={title}")
+    page.wait_for_timeout(400)
+    check("Every opening saves the phone again, without a first notice", saved()[-1].get("quiet") is True)
+    deliver("b")
+    said = worker.evaluate(TAP, "b")
+    check("Already there, the page only comes to the front", page.url == BASE + to and said == [["focus", BASE + to]], str(said))
+
+    # Help, the window, and signing out
+    ME["notices"] = {"phone": 1, "email": False, "text": False}
+    page.goto(f"{BASE}/help")
+    page.click("button:has-text('How will I know when something waits on me?')")
+    check("Help says how she is told", "This phone shows a notice" in page.inner_text("main"), page.inner_text("main")[:400])
+    page.goto(f"{BASE}/agent")
+    page.wait_for_selector("[data-tour='project-list']")
+    check("On, the card does not come back", page.locator(CARD).count() == 0)
+    check("The window says they are on", window(page) == "Notices are on for this phone.")
+    page.click("[data-modal] button:text-is('Turn off')")
+    page.wait_for_selector("[data-modal] >> text=Notices are off for this phone.")
+    check("Turn off takes this phone off the list", last_call("removePushDevice") == {"endpoint": "https://push.example.test/1"})
+    page.click("[data-modal] button:text-is('Turn on notices')")
+    page.wait_for_selector("[data-modal] >> text=Notices are on for this phone.")
+    page.click("[data-modal] button[aria-label='Close']")
+    page.wait_for_selector("[data-modal]", state="detached")
+    count = sum(f == "removePushDevice" for f, _ in S["calls"])
+    page.evaluate("sessionStorage.left = 1")
+    page.click("[aria-label='Account menu']")
+    page.click("[role=menuitem]:has-text('Sign out')")
+    page.wait_for_url("**/login**")
+    check("Signing out takes this phone off the list", sum(f == "removePushDevice" for f, _ in S["calls"]) == count + 1 and page.evaluate("localStorage.getItem('test.sub')") is None)
+    ctx.close()
+
+    # An iPhone shows them only from the icon on its home screen
+    ME["notices"] = {"phone": 0, "email": False, "text": False}
+    ctx, page = opened(user_agent=IPHONE)
+    page.goto(f"{BASE}/agent")
+    page.wait_for_selector(CARD)
+    steps = page.locator("[data-tour=notices] li").all_inner_texts()
+    check("On an iPhone the card gives three steps and no button that cannot work", steps == ["Tap Share, then Add to Home Screen.", "Open Notique from there and sign in.", "Tap Turn on notices."] and page.locator("[data-tour=notices] button").all_inner_texts() == ["Not now"], str(steps))
+    page.goto(f"{BASE}/help")
+    page.wait_for_selector("text=When are my notes ready?")
+    check("With no notice on, Help does not say how she is told", page.locator("text=How will I know").count() == 0)
+    check("Help says how to put Notique on the home screen", page.locator("button:has-text('How do I put Notique on my home screen?')").count() == 1)
+    ctx.close()
+    ctx, page = opened(["notifications"], "Object.defineProperty(navigator, 'standalone', { value: true });", user_agent=IPHONE)
+    page.goto(f"{BASE}/agent")
+    page.wait_for_selector(CARD)
+    check("Opened from the icon, the iPhone has the button", page.locator("[data-tour=notices] button").all_inner_texts() == ["Turn on notices", "Not now"])
+    ctx.close()
+
+    # What the VA reads on the ticket
+    for k in ("push_key", "notices"):
+        ME.pop(k, None)
+    ME.update(profile=dict(ME["profile"], name="Patrick Reyes", role="va"), agents=[{"id": UID, "name": "Jarvis Lin", "company": None, "timezone": "America/Los_Angeles", "pending_events": 0}], assistant=None)
+    told, words = {}, f"Patrick needs your answer: {title}. Answer in Notique: https://notique.example.test{to}"
+
+    def ticket(data, args):
+        t = dict(data["task"], title=title, status="waiting", corrected=None, new_message=None, changed_since=[], agent_name="Jarvis Lin", eta_older=False, maybe_dropped=None)
+        asked = {"id": "m1", "task_id": t["id"], "sender_id": "va1", "sender_role": "va", "channel": "in_app", "body": "Which part of Irvine?", "created_at": NOW, "sender_name": "Patrick Reyes"}
+        return dict(data, task=t, messages=[asked], draft=None, notice={"kind": "question", "by": None, "who": None, "at": None, "words": None, **told})
+
+    def mark(data, args):
+        told.update(state="hand", at=NOW, who="Patrick", words=None)
+        return {"ok": True}
+
+    extra.update(getTask=ticket, markTold=mark, clientQuestions=lambda d, a: {"questions": []}, vaCounts=lambda d, a: {"queue": 0, "tasks": 1, "checkin": 0, "mail": 0}, vaMessages=lambda d, a: {"waiting": 0},
+                 vaTasks=lambda d, a: [ticket({"task": t}, a)["task"] for t in S["tasks"][1:2]])
+    COPY = "Copy a text for Jarvis"
+
+    def read(page, state, **more):
+        told.clear()
+        told.update(state=state, **more)
+        page.goto(f"{BASE}/va?view=project&agent={UID}&id={PID}&tab=tickets&task={request}")
+        page.wait_for_selector("text=Which part of Irvine?")
+        page.wait_for_timeout(300)
+        # The coach marks of a first visit lie over the ticket.
+        while page.locator("button:text-is('Got it')").count():
+            page.locator("button:text-is('Got it')").first.click()
+            page.wait_for_timeout(300)
+
+    for size in ({"width": 1440, "height": 900}, {"width": 390, "height": 844}):
+        wide = size["width"] == 1440
+        ctx, page = opened(["clipboard-read", "clipboard-write"], viewport=size, is_mobile=not wide, has_touch=not wide)
+        page.clock.set_fixed_time(NOW)
+        for state, more, line, copies in (
+            ("soon", {}, "Jarvis gets a notice in a minute or two.", False),
+            ("held", {"at": "2026-12-15T16:00:00Z", "words": words}, "Jarvis gets a notice at 8:00 AM", True),
+            ("sent", {"at": NOW, "by": "phone"}, "Notice sent to Jarvis's phone at 9:10 AM.", False),
+            ("sent", {"at": "2026-12-14T13:00:00Z", "by": "phone", "words": words}, "Notice sent to Jarvis's phone at 5:00 AM.", True),
+            ("hand", {"at": NOW, "who": "Patrick"}, "Patrick texted Jarvis at 9:10 AM.", False),
+            ("opened", {"at": NOW}, "Jarvis opened this at 9:10 AM.", False),
+            ("none", {"words": words}, "Jarvis got no notice of this.", True),
+        ):
+            if not wide and state != "none":
+                continue
+            read(page, state, **more)
+            body = " ".join(page.inner_text("main").split())
+            check(f"{size['width']} wide, the ticket: {line}{' Copy a text' if copies else ''}", line in body and page.locator(f"button:text-is('{COPY}')").count() == int(copies) and page.locator("button:text-is('I texted her')").count() == 0, body[-500:])
+        page.click(f"button:text-is('{COPY}')")
+        page.wait_for_selector("button:text-is('I texted her')")
+        check(f"{size['width']} wide, the copied text names the request and carries its link", page.evaluate("navigator.clipboard.readText()") == words)
+        check(f"{size['width']} wide, nothing on the ticket reaches past the side", page.evaluate("document.documentElement.scrollWidth <= innerWidth"))
+        page.click("button:text-is('I texted her')")
+        page.wait_for_selector("text=Patrick texted Jarvis at 9:10 AM.")
+        check(f"{size['width']} wide, I texted her writes it on the ticket", last_call("markTold") == {"task_id": request} and page.locator(f"button:text-is('{COPY}')").count() == 0)
+        ctx.close()
+    check("No script errors in the notices", not errors, "; ".join(errors)[:300])
+    ME.clear()
+    ME.update(before)
 
 
 if __name__ == "__main__":
