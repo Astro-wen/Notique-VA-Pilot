@@ -41,12 +41,14 @@ const PLACE = "(?:homes?|houses?|condos?|townhouses?|townhomes?|propert(?:y|ies)
 /** "Barbara will meet Carl and Joan", "Morgan will tour homes with", "Joyce will show Dale the condo". */
 const ATTENDS = new RegExp(
   "^\\s*\\p{Lu}[\\p{L}'’-]+(?:\\s+\\p{Lu}[\\p{L}'’-]+)?(?:\\s+and\\s+(?:the\\s+|her\\s+|his\\s+)?[\\p{L}'’-]+(?:\\s+\\p{Lu}[\\p{L}'’-]+)?)?\\s+(?:will|agreed\\s+to|promised\\s+to|is\\s+going\\s+to|plans\\s+to)\\s+(?:(?:also|then)\\s+)?" +
-    `(?:meet(?:\\s+(?:up\\s+)?with)?\\s+(?!(?:(?:the|a|an|her|his|their|all|every|any)\\s+(?:[\\p{L}'’-]+\\s+)?|(?:\\p{Lu}[\\p{L}-]+\\s+)?\\p{Lu}[\\p{L}-]*['’]s?\\s+(?:\\p{L}+\\s+)?)(?:deadline|price|terms?|conditions?|requirements?|request|budget|criteria|needs)\\b)\\S|be\\s+(?:there|at)\\b|attend\\s` +
-    `|(?:visit|tour|see|walk|show)\\s+(?!if\\b|whether\\b|how\\b|what\\b|that\\b|why\\b|about\\b|to\\b)(?:(?!\\b(?:how|what|that|why|of|about|for|sales|comps|prices|numbers|photos|pictures|lists?|reports?|disclosures|details|she|he|they)\\b)[^.!?;,]){0,60}?\\b${PLACE}(?![\\p{L}\\d]))`,
+    `(?:meet(?:\\s+(?:up\\s+)?with)?\\s+(?!(?:(?:the|a|an|her|his|their|all|every|any)\\s+(?:[\\p{L}'’-]+\\s+)?|(?:\\p{Lu}[\\p{L}-]+\\s+)?\\p{Lu}[\\p{L}-]*['’]s?\\s+(?:\\p{L}+\\s+)?)(?:deadline|price|terms?|conditions?|requirements?|request|budget|criteria|needs)\\b)\\S|be\\s+(?:there|at)\\b|attend\\s+(?!to\\b)` +
+    `|(?:visit|tour|see|walk|show)\\s+(?!if\\b|whether\\b|how\\b|what\\b|that\\b|why\\b|about\\b|to\\b)(?:(?!\\b(?:how|what|that|why|of|about|for|sales|comps|prices|numbers|photos|pictures|lists?|reports?|disclosures|details|she|he|they)\\b)[^.!?;,]){0,60}?\\b${PLACE}(?![\\p{L}\\d])(?!\\s+(?:plans?|presentations?|packets?|sheets?|agreements?|descriptions?|photos?|options|rules)\\b))`,
   "u",
 );
 /** Something she brings along has to be made: "will meet them with the comps". What they go through together there does not count. */
 const BRINGS = /\b(?:with|bring(?:ing)?|and)\s+(?:[^.!?;,\s]+\s+){0,4}?(?:comps|comparables|lists?|sheets?|reports?|disclosures?|paperwork|papers|contracts?|offers?|CMA|packets?|summar(?:y|ies)|comparisons?|documents?|flyers?|brochures?|copies|details|numbers|figures|estimates?|quotes?|pricing|analysis|checklists?)\b/i;
+/** The same with what only counts when she comes with it: "with three homes picked out", "with the letter ready", "with new photos". Not "with Hal about the letter". */
+const COMES_WITH = /\b(?:with|bring(?:ing)?)\s+(?:(?!(?:about|on|at|and|for|to|over|in|of|near|from|before|after|who|by)\b)[^.!?;,\s]+\s+){0,4}?(?:(?:letters?|photos?|pictures?|plans?|slides|samples|drawings|floor\s*plans?|keys)\b(?!\s+(?:of|company|agent)\b)|(?:homes?|houses?|condos?|listings?|places?|options|ideas|names)\s+(?:picked|chosen|selected|ready|lined\s+up|in\s+hand|in\s+mind)\b)/i;
 /** The appointment itself comes first: "Tour of the Pier Road townhouse on Saturday, January 2 at 10 AM, which Ina Frost agreed to." A tour schedule or an inspection report is a thing. */
 const MEETING = /^\s*(?:(?:the|a|an|another|first|second|third|final|private|virtual|home|house|buyer|listing)\s+)*(?:tours?|showings?|walk-?(?:\s?)through|open\s+house|inspection|meeting|visit)(?:\s+with\s+\S+|(?=\s+(?:of|at|on|for|to\s+(?:see|tour|visit)|is|was|set|scheduled|moved)\b|\s*[,.]))/i;
 /** Work that hangs on the appointment: "which Ruth promised the disclosures for", "Ruth to email the address", "once she gets the list". */
@@ -61,9 +63,9 @@ const TO_BE_MADE = new RegExp(`\\b(?:will|to|must|should)\\s+(?:be\\s+)?(?:${ARR
 export function attends(statement: string): boolean {
   if (MEETING.test(statement)) {
     const rest = statement.replace(MEETING, "");
-    return !BRINGS.test(rest) && !MORE_WORK.test(rest) && !TO_BE_MADE.test(rest) && !HANGS_ON.test(rest);
+    return !BRINGS.test(rest) && !COMES_WITH.test(rest) && !MORE_WORK.test(rest) && !TO_BE_MADE.test(rest) && !HANGS_ON.test(rest);
   }
-  if (!ATTENDS.test(statement) || BRINGS.test(statement)) return false;
+  if (!ATTENDS.test(statement) || BRINGS.test(statement) || COMES_WITH.test(statement)) return false;
   const rest = statement.replace(/^[^.!?;,]*?\s(?:will|to)\s+(?:(?:also|then)\s+)?\S+/, "");
   return !MORE_WORK.test(rest.replace(/\b(?:and|then)\s+(?:then\s+)?(?:tour|visit|walk|see|show|talk|meet|look|go)\b/gi, " "));
 }

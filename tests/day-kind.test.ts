@@ -366,3 +366,22 @@ test("the hour of a deadline stands behind a word on which things she sends", ()
 test("rv-3: the note that begins with the tour is for that day and hour", () => {
   check("2027-01-02", [["Tour of the Pier Road townhouse on Saturday, January 2 at 10 AM, which Ina Frost agreed to.", "for 10 AM"]]);
 });
+
+test("rs2-9: an appointment she has to prepare something for is work", () => {
+  for (const work of [
+    "Ina will meet Hal on Saturday, January 9 with three homes picked out.",
+    "Ina will meet Hal on Saturday, January 9 with the pre-approval letter ready.",
+    "Ina will be at the open house on Saturday, January 9 with new photos.",
+    "Ina will show Hal a listing plan on Saturday, January 9.",
+    "Ina will attend to the repair list by Saturday, January 9.",
+    "Open house on Saturday, January 9, for which Ina prepares flyers.",
+  ]) assert.ok(!attends(work), work);
+  for (const plain of [
+    "Ina will meet with Hal about the letter on Saturday, January 9.",
+    "Ina will attend the open house on Saturday, January 9.",
+    "Ina will tour three homes with Hal on Saturday, January 9.",
+    "Ina will show Hal the listing on Pine St on Saturday, January 9.",
+    "Ina will meet Hal and his wife at the condo on Saturday, January 9 with their agent.",
+    "Ina will meet the photographer at the house on Saturday, January 9.",
+  ]) assert.ok(attends(plain), plain);
+});
