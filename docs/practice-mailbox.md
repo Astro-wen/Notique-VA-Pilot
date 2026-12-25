@@ -8,7 +8,7 @@ Good to know:
 - The story is anchored to the first connect. Disconnecting and connecting again continues it. Nothing is filed twice.
 - In every production build it is off, on the live site and on a preview: the card is not shown and nothing is collected. `PRACTICE_MAIL=on` turns it on.
 - Every address ends in `.example`. Such an address can never receive real mail.
-- Mail is filed only for an address that is on a client card. A sender whose name matches a client waits under "Senders that need a client" until the VA decides.
+- Mail is filed only for an address that is on a client card. A sender whose name matches a client waits under "Who are these senders?" until the VA decides.
 - A request opens by itself only from a promise in mail the User sent. What anyone else writes becomes a suggestion at most.
 - The daily job answers only to `CRON_SECRET`. Set it in Vercel, and Vercel Cron sends it by itself. Without it the job does not run, and mail is collected by Check now only.
 
@@ -40,7 +40,7 @@ D is the connect day. The table assumes the VA connects on day D in the evening,
 
 | Day | Arrives | The VA sees | The User sees |
 | --- | --- | --- | --- |
-| D | The mail of the four days before, Victor at 7:50 AM, Evan at 3:30 PM | Five senders under "Senders that need a client": Dana, Evan, Natalie, Margaret, Victor. One click each. Four conversations reach the queue: "Seeing the two townhomes" (3 emails), "Inspection report for 2207 Wren Hollow" (4 emails), "Getting the house ready to list", "Duplex on Calloway St" | Four entries on four timelines reading `Email, practice mailbox`, Unverified. Two requests open by themselves from what the User promised in sent mail: the HOA documents for Dana and the repair request for the Mercers |
+| D | The mail of the four days before, Victor at 7:50 AM, Evan at 3:30 PM | Five senders under "Who are these senders?": Dana, Evan, Natalie, Margaret, Victor. One click each. Four conversations come in under Conversations: "Seeing the two townhomes" (3 emails), "Inspection report for 2207 Wren Hollow" (4 emails), "Getting the house ready to list", "Duplex on Calloway St" | Four entries on four timelines reading `Email, practice mailbox`, Unverified. Two requests open by themselves from what the User promised in sent mail: the HOA documents for Dana and the repair request for the Mercers |
 | D+1 | The lender, with the Mercers copied. The User's reply to Margaret | "Mercer loan: appraisal ordered" with the speaker `Priya Nair (first-harbor-lending.example)`. A second conversation on Margaret's thread that holds only the new email | A request opens: prep checklist and three comparable sales |
 | D+2 | Dana after the showings, the User's reply, Margaret's reply | Dana's two emails arrive as one conversation when checked after 5:45 PM | Dana's budget notes change: offer $615,000 |
 | D+3 | Dana from her work address | One sender needs a client: Dana Whitfield, `dwhitfield@north-bay-dental.example`. Add to client, and the conversation files | "Quick one from work" |
