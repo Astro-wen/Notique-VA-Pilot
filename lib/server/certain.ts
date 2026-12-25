@@ -117,7 +117,7 @@ export function oneName(body: string, name: string | null | undefined, category:
 }
 
 /** "[CONFIRM PREAPPROVAL LETTER]" becomes "[ADD: CONFIRM PREAPPROVAL LETTER]", and so does "[Repeat the four lines above ...]". Only that form is marked in the draft and holds back its delivery. */
-export const asNotes = (body: string) => body.replace(/\[(?:CONFIRM|CHECK|VERIFY|INSERT|TBD):\s*(?=[^\][]{3,280}\](?!\())/gi, "[ADD: ").replace(/\[(?=(?:CONFIRM|CHECK|VERIFY|INSERT|FILL IN|TBD|REPEAT|Confirm|Check|Verify|Insert|Fill in|Repeat)\b(?!-))([^\][]{3,280})\](?!\()/g, "[ADD: $1]");
+export const asNotes = (body: string) => body.replace(/\[(?:CONFIRM|CHECK|VERIFY|INSERT|TBD|OPEN):\s*(?=[^\][]{3,280}\](?!\())/gi, "[ADD: ").replace(/\[(?=(?:CONFIRM|CHECK|VERIFY|INSERT|FILL IN|TBD|REPEAT|Confirm|Check|Verify|Insert|Fill in|Repeat)\b(?!-))([^\][]{3,280})\](?!\()/g, "[ADD: $1]");
 
 /**
  * "Prepare a call sheet for the Friday call with Gwen" without its weekday: the day is stored and shown beside the title.

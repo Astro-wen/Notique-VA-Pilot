@@ -567,3 +567,8 @@ test("no comma is left before a full stop", () => {
   assert.equal(onePlace("The photos at 418 Juniper Lane are set for Tuesday, January 19 at 10 AM, at 418 Juniper Lane."), "The photos at 418 Juniper Lane are set for Tuesday, January 19 at 10 AM.");
   assert.equal(onePlace("Photos at 418 Juniper Lane on Tuesday, at 418 Juniper Lane, and bring the keys."), "Photos at 418 Juniper Lane on Tuesday, and bring the keys.");
 });
+
+test("an open item in brackets is a gap that holds back the delivery", () => {
+  assert.equal(asNotes("Earnest money: [OPEN: not set yet]"), "Earnest money: [ADD: not set yet]");
+  assert.equal(asNotes("Sunday [Open house 1 to 3 PM]"), "Sunday [Open house 1 to 3 PM]");
+});
