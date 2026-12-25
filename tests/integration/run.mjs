@@ -188,6 +188,7 @@ async function main() {
       const scope = {
         profiles: () => admin.from("profiles").select("*").in("id", persons).order("id"),
         assignments: byAgent("assignments", "va_id"),
+        site_settings: () => admin.from("site_settings").select("*").order("id"),
         projects: byAgent("projects", "id"),
         client_contacts: byAgent("client_contacts", "id"),
         contact_prefs: byAgent("contact_prefs", "agent_id"),
