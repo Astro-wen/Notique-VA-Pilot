@@ -2,7 +2,7 @@
 import { useEffect, useRef, useState } from "react";
 import { Check, MessagesSquare, Send } from "lucide-react";
 import { rpc } from "@/lib/client/api";
-import { CHANNEL_LABEL, dateTime, phoneText } from "@/lib/client/format";
+import { CHANNEL_LABEL, dateTime, noticeWords, phoneText } from "@/lib/client/format";
 import type { CheckinItem, CheckinResult } from "@/lib/types";
 import { AnswerRow, useAnswered } from "../InPlace";
 import { useSession } from "../Session";
@@ -332,6 +332,7 @@ export function Checkin({ nav }: { nav: VaNav }) {
                                       )}
                                       <span>{item.days >= 2 ? `${item.days} days` : item.days === 1 ? "Since yesterday" : "Today"}</span>
                                       {item.asked_today ? <span>Asked today</span> : null}
+                                      {item.notice ? <span>{noticeWords(item.notice, first, tz)}</span> : null}
                                       {inMessage ? (
                                         <>
                                           <span className="inline-flex items-center gap-1 font-medium text-[#2f55cc]">

@@ -1,4 +1,4 @@
-import type { Fact, Task } from "@/lib/types";
+import type { Fact, Notice, Task } from "@/lib/types";
 import { namesDay, oldDayIn } from "./figures";
 
 const DEFAULT_TZ = "America/Los_Angeles";
@@ -453,4 +453,23 @@ export function wantedText(task: Pick<Task, "is_request" | "day_kind" | "day_tim
   if (task.day_kind === "for") return `${past ? "Was for" : "For"} ${day}${task.day_time ? ` at ${task.day_time}` : ""}`;
   if (task.day_kind === "before") return `${task.is_request ? "Needed" : "Promised"} before ${day}`;
   return `${task.is_request ? "Needed by" : "Promised for"} ${day}${task.day_time ? ` at ${task.day_time}` : ""}`;
+}
+
+/** "at 3:12 PM" for today, "yesterday at 3:12 PM", "Mon, Dec 28 at 3:12 PM". */
+function atTime(iso: string, tz?: string | null): string {
+  const time = new Intl.DateTimeFormat("en-US", { timeZone: safeTz(tz), hour: "numeric", minute: "2-digit" }).format(new Date(iso));
+  const day = dateOnly(iso, tz);
+  return day === "Today" ? `at ${time}` : `${inSentence(day)} at ${time}`;
+}
+
+/** What the VA reads about a notice to the User. Only what is certain: sent or opened, never told or read. */
+export function noticeWords({ state, at, by, who }: Notice, first: string, tz?: string | null): string {
+  if (state === "soon") return `${first} gets a notice in a minute or two.`;
+  if (!at || state === "none") return `${first} got no notice of this.`;
+  // It leaves on the next morning, so the hour alone names one moment.
+  if (state === "held") return `${first} gets a notice at ${new Intl.DateTimeFormat("en-US", { timeZone: safeTz(tz), hour: "numeric", minute: "2-digit" }).format(new Date(at))} her time.`;
+  const when = atTime(at, tz);
+  if (state === "opened") return `${first} opened this ${when}.`;
+  if (state === "hand") return `${who ?? "A VA"} texted ${first} ${when}.`;
+  return by === "email" ? `Emailed to ${first} ${when}.` : by === "text" ? `Texted to ${first} ${when}.` : `Notice sent to ${first}'s phone ${when}.`;
 }

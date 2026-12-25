@@ -6,7 +6,7 @@ import { rpc, type ApiError } from "@/lib/client/api";
 import { passwordProblem } from "@/lib/password";
 import { phoneText } from "@/lib/client/format";
 import { ZONES, zoneName } from "@/lib/client/zones";
-import type { AdminUser, Profile, ReachChannel, Role } from "@/lib/types";
+import type { AdminUser, ContactPrefs, Profile, ReachChannel, Role } from "@/lib/types";
 import { Authed, useSession } from "@/components/Session";
 import { UserMenu } from "@/components/UserMenu";
 import { Badge, Button, Card, composing, cx, ErrorNote, Field, Fold, Input, Logo, Modal, PageHeader, SectionTitle, Select, Spinner, useLoad } from "@/components/ui";
@@ -332,7 +332,7 @@ function EditDialog({ open, onClose, user, self, reach, onSaved, onDelete }: { o
     setBusy(true);
     try {
       let contact = user.contact ?? null;
-      if (notices || (reachable && phone.trim() !== phoneBefore)) contact = await rpc("adminSetContact", { user_id: user.id, phone, notify: kept(notify), brief: kept(brief) });
+      if (notices || (reachable && phone.trim() !== phoneBefore)) contact = { ...contact, ...(await rpc<ContactPrefs>("adminSetContact", { user_id: user.id, phone, notify: kept(notify), brief: kept(brief) })) };
       await rpc("adminUpdateUser", { user_id: user.id, name, ...(userFields ? { company, timezone } : {}), ...(newRole ? { role } : {}) });
       onSaved({ ...user, name: name.trim(), company: userFields ? company.trim() || null : user.company, timezone: userFields ? timezone : user.timezone, role, contact: newRole ? null : contact, assigned_agent_ids: newRole ? [] : user.assigned_agent_ids });
       onClose();
@@ -560,9 +560,15 @@ function Cell({ label, children }: { label: string; children: React.ReactNode })
   );
 }
 
+/** How a User is told: on her phone when she turned notices on there, else by what is chosen here and connected. Null when by nothing. */
+function noticesOf(u: AdminUser, on: Reach | null): string | null {
+  const { devices = 0, notify = "off", brief = "off" } = u.contact ?? {};
+  const way = devices ? "On her phone" : on && notify !== "off" ? CHANNEL[notify] : null;
+  return [way, on && brief !== "off" ? `Morning brief by ${CHANNEL[brief].toLowerCase()}` : null].filter(Boolean).join(". ") || null;
+}
+
 // The last column is a fixed width, so the headings line up with the rows under them.
-const USER_COLS = "sm:grid-cols-[minmax(0,1.5fr)_minmax(0,1fr)_6.5rem_10.5rem]";
-const NOTICE_COLS = "sm:grid-cols-[minmax(0,1.5fr)_minmax(0,1fr)_6.5rem_minmax(0,1fr)_10.5rem]";
+const USER_COLS = "sm:grid-cols-[minmax(0,1.5fr)_minmax(0,1fr)_6.5rem_minmax(0,1fr)_10.5rem]";
 const PLAIN_COLS = "sm:grid-cols-[minmax(0,1fr)_10.5rem]";
 const IDLE_COLS = "sm:grid-cols-[minmax(0,1fr)_auto_10.5rem]";
 const ROW = "grid grid-cols-1 items-center gap-x-4 gap-y-1 px-4 py-3";
@@ -589,7 +595,6 @@ function AdminPage() {
   const myId = me?.profile.id;
   // Where nothing can be sent, no notices are offered.
   const channels = reach.data && (reach.data.email || reach.data.sms) ? reach.data : null;
-  const userCols = channels ? NOTICE_COLS : USER_COLS;
   const off = notConnected(channels, {
     email: agents.some((a) => uses(a.contact?.notify, "email") || uses(a.contact?.brief, "email")),
     sms: agents.some((a) => uses(a.contact?.notify, "sms") || uses(a.contact?.brief, "sms")),
@@ -680,18 +685,18 @@ function AdminPage() {
           <>
             <div>
               <SectionTitle className="mt-6">Users</SectionTitle>
-              {reach.data && !channels ? <p className="mt-0.5 text-[13px] text-ink-2">Email and texts are not connected. Your VAs tell Users themselves.</p> : null}
+              {reach.data && !channels ? <p className="mt-0.5 text-[13px] text-ink-2">Email and texts are not connected.{agents.some((a) => a.contact?.devices) ? null : " Your VAs tell Users themselves."}</p> : null}
               {off ? <p className="mt-2 rounded-lg bg-warn-soft px-3 py-2.5 text-[13px] text-warn">{off}</p> : null}
               <Card className="mt-2 overflow-hidden">
                 {agents.length === 0 ? (
                   <p className="px-4 py-3 text-[13px] text-ink-3">No Users yet.</p>
                 ) : (
                   <>
-                    <div className={cx(HEAD, userCols)}>
+                    <div className={cx(HEAD, USER_COLS)}>
                       <span>Name</span>
                       <span>Assistant</span>
                       <span>Time zone</span>
-                      {channels ? <span>Notices</span> : null}
+                      <span>Notices</span>
                       <span />
                     </div>
                     <ul className="divide-y divide-line">
@@ -700,20 +705,12 @@ function AdminPage() {
                         const [assistant, ...also] = (u.served_by ?? []).map((id) => users.find((v) => v.id === id)?.name ?? "").filter(Boolean);
                         return row(
                           u,
-                          userCols,
+                          USER_COLS,
                           <>
                             <Cell label="Assistant">{assistant ? assistant : <Badge tone="warn">No assistant yet</Badge>}
                               {also.length ? <span className="block text-[13px] text-ink-3">Also {names(also)}</span> : null}</Cell>
                             <Cell label="Time zone">{zoneName(u.timezone)}</Cell>
-                            {channels ? (
-                              <Cell label="Notices">
-                                {(u.contact?.notify ?? "off") === "off" && (u.contact?.brief ?? "off") === "off" ? (
-                                  <span className="text-ink-3">Off</span>
-                                ) : (
-                                  [u.contact?.notify && u.contact.notify !== "off" ? CHANNEL[u.contact.notify] : null, u.contact?.brief && u.contact.brief !== "off" ? `Morning brief by ${CHANNEL[u.contact.brief].toLowerCase()}` : null].filter(Boolean).join(". ")
-                                )}
-                              </Cell>
-                            ) : null}
+                            <Cell label="Notices">{noticesOf(u, channels) ?? <span className="text-ink-3">Off</span>}</Cell>
                           </>,
                         );
                       })}

@@ -13,6 +13,7 @@ import type { VaNav } from "./Console";
 import { DraftPanel, type DraftFile } from "./DraftPanel";
 import { commitHeld, useHeld } from "./live";
 import { etaPresets, laterThanPromised } from "./promisedHour";
+import { NoticeLine } from "./NoticeLine";
 import { OpenQuestions } from "./OpenQuestions";
 import { MinutesField, Swap, afterPromise, copyWords, heading, openDue, promisedDay, rowH, rowHSmall, useFlash } from "./ticketBits";
 
@@ -249,6 +250,8 @@ export function Ticket({ nav, taskId, onChanged }: { nav: VaNav; taskId: string;
   const [eta, setEta] = useState("");
   const [busy, setBusy] = useState<string | null>(null);
   const [fail, setFail] = useState<{ key: string; message: string } | null>(null);
+  // The text for the User was copied, for what she was given last. Something new she is given starts over.
+  const [copied, setCopied] = useState(false);
   const [flashed, flash] = useFlash();
   const [confirm, setConfirm] = useState<"deliver" | "cancel" | null>(null);
   // Minutes as typed. Null while the field shows what is logged.
@@ -438,22 +441,19 @@ export function Ticket({ nav, taskId, onChanged }: { nav: VaNav; taskId: string;
   /** Says what happened. When no notice went out to the User, its words are there to be sent by hand. */
   function tell(message: string, answer: unknown) {
     const words = (answer as { pass_on?: string | null } | null)?.pass_on;
+    setCopied(false);
     toast(message, words ? { action: { label: `Copy a text for ${first}`, run: () => copyText(words) } } : undefined);
   }
 
   function copyText(words: string) {
-    void copyWords(words).then((ok) => toast(ok ? "Copied." : "Not copied.", ok ? undefined : { tone: "error" }));
+    void copyWords(words).then((ok) => {
+      if (ok) setCopied(true);
+      toast(ok ? "Copied." : "Not copied.", ok ? undefined : { tone: "error" });
+    });
   }
 
-  /** Stands by what she was given until she has opened the request. The toast that said it is gone after a few seconds. */
-  const unnoticed = data.notice?.state === "none" ? (
-    <p className="flex flex-wrap items-center gap-x-3 text-[13px] text-ink-3">
-      {first} got no notice of this.
-      <button className="btn min-h-7 font-medium text-accent hover:underline pointer-coarse:min-h-11" onClick={() => copyText(data.notice?.words ?? "")}>
-        Copy a text for {first}
-      </button>
-    </p>
-  ) : null;
+  /** Under what she was last given: whether she was told of it, and when she opened it. */
+  const noticeLine = data.notice ? <NoticeLine notice={data.notice} first={first} tz={tz} copied={copied} onCopy={copyText} onTold={() => void run("told", "markTold", {})} /> : null;
 
   /** The question after a timer was left running. Earlier time counts too, so the answer is the whole of it. */
   const timeQuestion = loggedBefore ? "How long did you work in all?" : "How long did you work?";
@@ -714,7 +714,7 @@ export function Ticket({ nav, taskId, onChanged }: { nav: VaNav; taskId: string;
           ) : null}
           {task.status === "delivered" && askTime ? <div className="w-full">{timeForm}</div> : null}
           <Failed fail={fail} keys={["time"]} />
-          {data.notice?.kind === "delivered" ? <div className="w-full">{unnoticed}</div> : null}
+          {data.notice?.kind === "delivered" ? <div className="w-full">{noticeLine}<Failed fail={fail} keys={["told"]} /></div> : null}
         </div>
       ) : null}
 
@@ -804,8 +804,9 @@ export function Ticket({ nav, taskId, onChanged }: { nav: VaNav; taskId: string;
               tz={tz}
               canAsk={open}
               disabled={task.status === "cancelled" ? "This ticket was cancelled." : null}
-              below={data.notice?.state === "none" && data.notice.kind !== "delivered" ? <div className={cx("mt-1.5 flex", ["question", "message"].includes(data.notice.kind) ? "justify-end" : "justify-center")}>{unnoticed}</div> : null}
+              below={data.notice && data.notice.kind !== "delivered" ? <div className={cx("mt-1.5 flex flex-col", ["question", "message"].includes(data.notice.kind) ? "items-end" : "items-center")}>{noticeLine}<Failed fail={fail} keys={["told"]} /></div> : null}
               onSent={(answer) => {
+                setCopied(false);
                 reload(true);
                 onChanged();
                 if (answer?.pass_on) tell(`${first} got no notice of this.`, answer);

@@ -1,7 +1,7 @@
 import test, { mock } from "node:test";
 import assert from "node:assert/strict";
 import type { Fact } from "@/lib/types";
-import { FEEDBACK_LABEL, SOURCE_LABEL, ago, agoWords, byWhen, changedSinceWords, correctionForTicket, correctionForUser, dateTime, dayName, dayText, dayUnder, expected, expectedOpen, followUpText, noteDay, oldDay, plainDate, fromLocalInput, inSentence, projectLine, remaining, saidAbove, spanWords, taskState, toLocalInput, tzAbbr } from "@/lib/client/format";
+import { FEEDBACK_LABEL, SOURCE_LABEL, ago, agoWords, byWhen, changedSinceWords, correctionForTicket, correctionForUser, dateTime, dayName, dayText, dayUnder, expected, expectedOpen, followUpText, noteDay, oldDay, plainDate, fromLocalInput, inSentence, noticeWords, projectLine, remaining, saidAbove, spanWords, taskState, toLocalInput, tzAbbr } from "@/lib/client/format";
 
 const LA = "America/Los_Angeles";
 // Wednesday, December 23, 2026, 10:00 AM in Los Angeles.
@@ -333,4 +333,16 @@ test("the line under a note tells its day only when the sentence does not", () =
 
 test("the short name of a time zone is the one of that moment", () => {
   assert.deepEqual([tzAbbr(LA), tzAbbr(LA, new Date("2026-07-01T12:00:00Z")), tzAbbr("Not/AZone")], ["PST", "PDT", "PST"]);
+});
+
+test("the line about a notice says what is certain, with the day once it is another one", () => {
+  const says = (n: Partial<Parameters<typeof noticeWords>[0]>) => noticeWords({ kind: "question", state: "none", at: null, by: null, who: null, words: null, ...n }, "Ruth", LA);
+  assert.equal(says({}), "Ruth got no notice of this.");
+  assert.equal(says({ state: "soon" }), "Ruth gets a notice in a minute or two.");
+  assert.equal(says({ state: "held", at: "2026-12-24T16:00:00Z" }), "Ruth gets a notice at 8:00 AM her time.");
+  assert.equal(says({ state: "sent", by: "phone", at: at(-20 * MIN) }), "Notice sent to Ruth's phone at 9:40 AM.");
+  assert.equal(says({ state: "sent", by: "email", at: at(-20 * MIN) }), "Emailed to Ruth at 9:40 AM.");
+  assert.equal(says({ state: "sent", by: "text", at: at(-24 * HOUR) }), "Texted to Ruth yesterday at 10:00 AM.");
+  assert.equal(says({ state: "hand", who: "Patrick", at: at(-72 * HOUR) }), "Patrick texted Ruth Sun, Dec 20 at 10:00 AM.");
+  assert.equal(says({ state: "opened", at: at(-5 * MIN) }), "Ruth opened this at 9:55 AM.");
 });
