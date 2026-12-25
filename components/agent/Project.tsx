@@ -406,7 +406,8 @@ export function AgentProject({ projectId, preview, onBack, openRequest, atNotes,
   const recent = data.events.filter((e) => e.summary).sort((a, b) => b.occurred_at.localeCompare(a.occurred_at));
   const latest = recent.find((e) => withNotes.has(e.id) || e.status === "ready" || e.status === "in_review") ?? recent[0];
   // Nothing is checked yet, and the newest conversation says when it will be. Then the single notes need not say it.
-  const mixed = !latest || latest.status === "submitted" || !withNotes.has(latest.id) || data.facts.some((f) => !f.unverified);
+  // Without an assistant nobody says when, so they do.
+  const mixed = !vaName || !latest || latest.status === "submitted" || !withNotes.has(latest.id) || data.facts.some((f) => !f.unverified);
 
   // Finished work stands under the name of the one who delivered it, the newest first.
   const done = data.files.filter((f) => f.kind === "deliverable");

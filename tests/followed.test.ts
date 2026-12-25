@@ -1149,7 +1149,7 @@ test("rs-9, ru-6 and rv-5: move and delete are refused with the true reason, for
   }
   // A User nobody is assigned to.
   tables.assignments = [];
-  await assert.rejects(user("deleteEvent", { event_id: tables.events[0].id }), { message: says[started]("Ask your assistant to cancel it first.") });
+  await assert.rejects(user("deleteEvent", { event_id: tables.events[0].id }), { message: says[started]("Ask Notique to cancel it first.") });
   // Once she cancels that request, the conversation can go. What was written there goes with it.
   await user("cancelTask", { task_id: tables.tasks[0].id });
   const [kept] = tables.tasks;
@@ -2213,7 +2213,13 @@ test("the ticket says that she got no notice until she has opened the request", 
   assert.equal(await said(), null);
   await va("sendTaskMessage", { task_id: comps.id, body: "I start today." });
   assert.equal((await said()).kind, "message");
-  assert.match((await said()).words, / wrote to you about this: .+ Read it in Notique: http/);
+  assert.match((await said()).words, /^Patrick wrote to you about this: .+ Read it in Notique: http/);
+  // Another VA wrote last: the text names that one, as her screen does.
+  const second = person("va", "Paolo Santos");
+  tables.profiles.push(second as unknown as Row);
+  tables.assignments.push({ va_id: second.id, agent_id: USER.id, created_at: "2026-12-02T00:00:00Z" });
+  await as(second)("sendTaskMessage", { task_id: comps.id, body: "I help Patrick today." });
+  assert.match((await said()).words, /^Paolo wrote to you about this: /);
   assert.equal("unnoticed" in (await user("getTask", { task_id: comps.id })), false);
   assert.equal(await said(), null);
   await va("sendTaskMessage", { task_id: comps.id, body: "Which three?", ask: true });

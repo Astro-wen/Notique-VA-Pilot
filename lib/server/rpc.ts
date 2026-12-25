@@ -1995,10 +1995,9 @@ async function unnoticedOn(task: Task, messages: TaskMessage[]): Promise<TaskDet
   const given = lastGiven(task, messages);
   if (!given || (await openedSince(task.id, given.at, unread)) || (await noticeWent(task, given))) return null;
   if (given.kind === "delivered") return { kind: given.kind, words: readyText(task.title, requestLink(task)) };
-  // Another VA who wrote is not named, as in the notices.
-  const hers = await herAssistant(task.agent_id);
-  const assistant = (hers?.id === given.sender_id && hers?.name?.trim().split(" ")[0]) || "Your assistant";
-  return { kind: given.kind, words: (given.kind === "question" ? questionText : wroteText)(assistant, ended(task.title), requestLink(task)) };
+  // The text names the one who wrote, as the notice and her screen do.
+  const [names, hers] = await Promise.all([nameMap([given.sender_id]), herAssistant(task.agent_id)]);
+  return { kind: given.kind, words: (given.kind === "question" ? questionText : wroteText)(whoActed(names[given.sender_id ?? ""], hers?.name), ended(task.title), requestLink(task)) };
 }
 
 /** The open notes that come up by today, five at most. The day set on the ticket of a note counts before the one the note has. */
