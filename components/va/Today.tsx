@@ -4,6 +4,7 @@ import { Check } from "lucide-react";
 import { rpc } from "@/lib/client/api";
 import { MAYBE_DROPPED } from "@/lib/client/format";
 import type { AgentSummary, WorkGroup, WorkGroupKey, WorkItem, Worklist } from "@/lib/types";
+import { RowTitle } from "../Amounts";
 import { Card, Empty, ErrorNote, Fold, PageHeader, SectionTitle, Spinner, cx } from "../ui";
 import { NewMark } from "./ticketBits";
 import { openListLabel } from "./words";
@@ -76,7 +77,7 @@ function WorkRow({ item, who, onOpen }: { item: WorkItem; who: string | null; on
       <span className="min-w-0 flex-1">
         <span className="block text-sm font-medium text-ink">
           {/* The gap belongs to the title, so a mark on a line of its own starts where the title starts. */}
-          <span className={cx(item.mark && "mr-1")}>{item.title}</span> {item.mark ? <NewMark mark={item.mark} /> : null}
+          <span className={cx(item.mark && "mr-1")}><RowTitle title={item.title} parts={item.title_parts} /></span> {item.mark ? <NewMark mark={item.mark} /> : null}
         </span>
         {client || who ? (
           <span className={cx("block text-[13px] text-ink-3", !client && "sm:hidden")}>
@@ -108,7 +109,7 @@ function MessageRow({ item, who, onOpen }: { item: WorkItem; who: string; onOpen
         <span className="block text-sm font-medium text-ink [overflow-wrap:anywhere]">{item.new_message?.text ?? item.title}</span>
         <span className="block text-[13px] text-ink-3">
           <span className="sm:hidden">{who}, </span>
-          {item.new_message ? item.title : [item.client, item.about].filter(Boolean).join(": ")}
+          {item.new_message ? <RowTitle title={item.title} parts={item.title_parts} /> : [item.client, item.about].filter(Boolean).join(": ")}
         </span>
       </span>
       <span className="flex shrink-0 flex-wrap items-baseline gap-x-2 sm:block sm:text-right">

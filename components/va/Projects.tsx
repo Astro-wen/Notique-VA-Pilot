@@ -6,6 +6,7 @@ import { OPEN_WORK, byFinished } from "@/lib/tickets";
 import { MAYBE_DROPPED, FEEDBACK_LABEL, SOURCE_LABEL, agoWords, dateOnly, dateTime, inSentence, minutes, taskNo, projectLine } from "@/lib/client/format";
 import type { EventRow, Fact, Project, ProjectDetail, ProjectListItem, ShareLink, Task } from "@/lib/types";
 import { AddEventDialog } from "../AddEventDialog";
+import { RowTitle } from "../Amounts";
 import { ContactsDialog, ContactsLine } from "../ClientContacts";
 import { DealFacts, FactRow } from "../DealFacts";
 import { profileNote } from "../dealNote";
@@ -231,7 +232,7 @@ export function TicketRow({ task, active, onClick, tz, userFirst, showProject, p
       <span className="mt-0.5 w-12 shrink-0 font-mono text-xs tabular-nums text-ink-3">{taskNo(task.number)}</span>
       <span className="min-w-0 flex-1">
         <span className="flex items-start gap-2">
-          <span className={cx("min-w-0 text-sm font-medium", showProject ? "sm:truncate" : "line-clamp-3")}>{task.title}</span>
+          <span className={cx("min-w-0 text-sm font-medium", showProject ? "sm:truncate" : "line-clamp-3")}><RowTitle title={task.title} parts={task.title_parts} /></span>
           {task.mark ? <NewMark mark={task.mark} className="mt-0.5" /> : null}
         </span>
         {task.new_message ? <span className="block text-xs font-medium text-warn">New message from {userFirst}</span> : null}
@@ -598,7 +599,7 @@ export function ProjectView({ nav, projectId, tab, taskId, note }: { nav: VaNav;
               <div className="flex flex-wrap items-center gap-2">
                 <span className="font-mono text-xs tabular-nums text-ink-3">{taskNo(t.number)}</span>
                 <button className="text-left font-medium hover:text-accent" onClick={() => setTab("tickets", { task: t.id })}>
-                  {t.title}
+                  <RowTitle title={t.title} parts={t.title_parts} />
                 </button>
                 <Badge tone={t.agent_feedback === "used_as_is" ? "ok" : t.agent_feedback === "not_used" ? "warn" : "neutral"}>{t.agent_feedback ? FEEDBACK_LABEL[t.agent_feedback] : "No answer yet"}</Badge>
               </div>

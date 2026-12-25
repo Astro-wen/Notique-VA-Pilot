@@ -317,7 +317,7 @@ export interface Task {
   corrected?: { before: string; statement: string; /** The day the request has now. */ day?: string | null } | null;
   /** To the User, while it waits for her answer: who asked. Null when that person is not known any more. */
   asked_by?: string | null;
-  /** On her lists, only where an amount or a day in the title has a new one: the title in parts, struck as the opened request strikes it. */
+  /** In lists, only where an amount or a day in the title has a new one: the title in parts, struck as the opened request strikes it. */
   title_parts?: AmountPart[];
   /** On her client page, while it waits for her answer: what was asked, in one line, as on home. */
   question?: string;
@@ -648,6 +648,8 @@ export interface WorkItem {
   new_message?: NewMessage | null;
   /** An answer of the User only: the question she was asked, or the note. */
   about?: string | null;
+  /** Tickets only: the title in parts, as on a Task. */
+  title_parts?: AmountPart[];
   /** Tickets only: what is new on it since a VA opened it. */
   mark?: TicketMark | null;
   /** Tickets only: the title of a later conversation after which this may no longer be needed. */

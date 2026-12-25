@@ -2531,7 +2531,7 @@ test("sw2-4: a request that the VA cancelled or opened again says that she got n
   assert.equal(await said(two), null);
 });
 
-test("her lists strike an old price in a title as the opened request does, and only while it is old", async () => {
+test("every list strikes an old price in a title as the opened request does, and only while it is old", async () => {
   const event = await add(user, "Texts", "text_upload", [{ ...COUNTER, suggested_task: { ...COUNTER.suggested_task, title: "Draft the $615,000 counter offer" } }, CLEANERS]);
   const [ticket] = tables.tasks;
   const parts = (t: Row) => t.title_parts?.map((p: Row) => (p.now ? `~${p.text}~${p.now}` : p.text)).join("");
@@ -2540,18 +2540,24 @@ test("her lists strike an old price in a title as the opened request does, and o
     const mine = (await user("getProject", { project_id: PROJECT })).tasks;
     return [[...home.with_assistant, ...home.waiting], mine].map((rows: Row[]) => rows.map(parts).filter(Boolean));
   };
+  // The VA's Today, Tickets and the client's ticket list.
+  const vas = async () => {
+    const today = (await va("vaWorklist", {})).groups.flatMap((g: Row) => g.items);
+    return [today, await va("vaTasks", { agent_id: USER.id }), (await va("getProject", { project_id: PROJECT })).tasks].map((rows: Row[]) => rows.map(parts).filter(Boolean));
+  };
   const both = (title: string) => [[title], [title]];
-  assert.deepEqual(await lists(), [[], []]);
+  assert.deepEqual([await lists(), await vas()], [[[], []], [[], [], []]]);
   const fix = (price: string) => user("correctFact", { fact_id: factOf(event).id, statement: COUNTER.statement.replace("$615,000", price) });
   await fix("$612,000");
   assert.deepEqual(await lists(), both("Draft the ~$615,000~$612,000 counter offer"));
+  assert.deepEqual(await vas(), Array(3).fill(["Draft the ~$615,000~$612,000 counter offer"]));
   await fix("$610,000");
   assert.deepEqual(await lists(), both("Draft the ~$615,000~$610,000 counter offer"));
   // Finished work is named on home under what waits on her.
   Object.assign(ticket, { status: "delivered", delivered_at: new Date((clock += 1000)).toISOString() });
   assert.deepEqual(await lists(), both("Draft the ~$615,000~$610,000 counter offer"));
   await fix("$615,000");
-  assert.deepEqual(await lists(), [[], []]);
+  assert.deepEqual([await lists(), await vas()], [[[], []], [[], [], []]]);
 });
 
 test("rv2-2, rv2-7: her correction of the ticket's own promise marks it Changed, and the thread keeps only the newest", async () => {

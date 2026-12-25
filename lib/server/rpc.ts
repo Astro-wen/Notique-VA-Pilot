@@ -430,11 +430,11 @@ async function changeTimes(tasks: (ChangeTask & { origin_fact_id?: string | null
   }));
 }
 
-/** The tickets of a VA's list with what is new on each since a VA opened it. */
+/** The tickets of a VA's list with what is new on each since a VA opened it, and an old amount or day in a title struck. */
 async function withMarks(p: Profile, tasks: Task[]): Promise<Task[]> {
   const open = tasks.filter((t) => OPEN_WORK.includes(t.status));
-  const marks = await marksOn(open, await changeTimes(open), p, unread);
-  return tasks.map((t) => ({ ...t, mark: marks.get(t.id) ?? null }));
+  const [marks, struck] = await Promise.all([changeTimes(open).then((changes) => marksOn(open, changes, p, unread)), struckTitles(tasks, false)]);
+  return tasks.map((t) => ({ ...t, mark: marks.get(t.id) ?? null, ...(struck.has(t.id) ? { title_parts: struck.get(t.id) } : {}) }));
 }
 
 /** The notes with what each of them said before its User corrected it, while the User's own wording is what it says now. */
@@ -1579,7 +1579,7 @@ async function projectList(agentId: string, forHer: boolean): Promise<ProjectLis
   const [kinds, moved, older] = await Promise.all([dayKinds(tasks, promised, unread), movedFrom(tasks, promised), etasOlder(tasks, promised)]);
   // The rows she reads the title of.
   const read = new Set([...going.map((t) => t.id), ...[...(hers?.waiting.values() ?? [])].flat().flatMap((r) => (["ready", "cancelled"].includes(r.kind) ? [r.id] : []))]);
-  const struck = hers ? await struckTitles(tasks.filter((t) => read.has(t.id)).map((t) => ({ ...t, promised: promised.get(t.id)?.day ?? null, day_kind: kinds.get(t.id)?.day_kind ?? null, day_first: moved.get(t.id) ?? null }))) : new Map<string, AmountPart[]>();
+  const struck = hers ? await struckTitles(tasks.filter((t) => read.has(t.id)).map((t) => ({ ...t, promised: promised.get(t.id)?.day ?? null, day_kind: kinds.get(t.id)?.day_kind ?? null, day_first: moved.get(t.id) ?? null })), true) : new Map<string, AmountPart[]>();
   const row = (t: Task) => ({ id: t.id, title: t.title, eta: t.eta ?? null, status: t.status, promised: promised.get(t.id)?.day ?? null, day_kind: kinds.get(t.id)?.day_kind ?? null, day_time: kinds.get(t.id)?.day_time ?? null, day_moved: moved.has(t.id), eta_older: older.has(t.id), is_request: promised.get(t.id)?.request ?? false, description: String(t.description ?? "").split("\n")[0], maybe_dropped: doubts.get(t.id) ?? null, title_parts: struck.get(t.id) });
   return projects.map((p) => {
     const ev = events.filter((e) => e.project_id === p.id);
@@ -2208,18 +2208,25 @@ async function movedDays(task: Task, since: string, text: string): Promise<DayMo
 }
 
 /** The note a ticket was opened from, the one it hangs on now, and what that promise said first. A later conversation may have made it anew. */
-async function promiseOf(task: Task, day: string | null) {
-  const [held] = task.origin_fact_id ? await heldBy([task]) : [];
-  const from = Array.from(new Set([held?.first, task.origin_fact_id].filter((id): id is string => !!id)));
-  const notes = from.length ? (q(await db().from("facts").select("id,event_id,statement").in("id", from)) as { id: string; event_id: string; statement: string }[]) : [];
-  const note = notes.find((n) => n.id === task.origin_fact_id);
-  const opened = notes.find((n) => n.id === held?.first) ?? note;
-  const fixes = await userCorrections(notes.map((n) => n.id));
-  const fixed = opened && fixes.get(opened.id)?.was?.statement;
-  const before = fixed ?? (opened && note && opened.id !== note.id ? opened.statement : null);
-  // Only when the newer sentence writes out the day the ticket has now. Another date in it is no day of this work.
-  const said = before && note && before !== note.statement && (fixed || (day && namesDay(note.statement, day))) ? { before, statement: note.statement, day } : null;
-  return { note, said, fixes };
+const promiseOf = async (task: Task, day: string | null) => (await promisesOf([{ ...task, promised: day }]))[0];
+
+/** The same for several tickets at once, each with the day it has now. */
+async function promisesOf(tasks: Task[]) {
+  const held = await heldBy(tasks.filter((t) => t.origin_fact_id));
+  const ids = Array.from(new Set(held.flatMap((h) => [h.first, h.task.origin_fact_id]).filter((id): id is string => !!id)));
+  const [facts, corrections] = await Promise.all([inParts(ids, 100, async (part) => q(await db().from("facts").select("id,event_id,statement").in("id", part)) as { id: string; event_id: string; statement: string }[]), userCorrections(ids)]);
+  return tasks.map((task) => {
+    const first = held.find((h) => h.task.id === task.id)?.first;
+    const note = facts.find((n) => n.id === task.origin_fact_id);
+    const opened = facts.find((n) => n.id === first) ?? note;
+    const fixes = new Map([...corrections].filter(([id]) => id === opened?.id || id === note?.id));
+    const fixed = opened && fixes.get(opened.id)?.was?.statement;
+    const before = fixed ?? (opened && note && opened.id !== note.id ? opened.statement : null);
+    const day = task.promised ?? null;
+    // Only when the newer sentence writes out the day the ticket has now. Another date in it is no day of this work.
+    const said = before && note && before !== note.statement && (fixed || (day && namesDay(note.statement, day))) ? { before, statement: note.statement, day } : null;
+    return { note, said, fixes };
+  });
 }
 
 /** The amounts and the days of a request that its User corrected, on its own promise and on what else it rests on. */
@@ -2237,18 +2244,24 @@ async function awayOn(task: Task, promise: Awaited<ReturnType<typeof promiseOf>>
   return once.filter((c) => !stillThere(stands, [c]).length && (typeof c.was !== "string" || !notes.some((n) => n.stands && daysIn(n, n.created_at).includes(c.was as string))));
 }
 
-/** The titles of these requests in which an amount or a day has a new one, in parts, by the rule that strikes them on the opened request. */
-async function struckTitles(tasks: Task[]): Promise<Map<string, AmountPart[]>> {
+/** The titles of these requests in which an amount or a day has a new one, in parts, by the rule that strikes them on the opened request, for the User or for the VA. */
+async function struckTitles(tasks: Task[], forHer: boolean): Promise<Map<string, AmountPart[]>> {
   const named = tasks.filter((t) => hasFigures(t.title));
   if (named.length === 0) return new Map();
-  const [changes, promises, [her]] = await Promise.all([changesOn(named), Promise.all(named.map((t) => promiseOf(t, t.promised ?? null))), db().from("profiles").select("timezone").eq("id", named[0].agent_id).then((r) => q(r) as { timezone: string }[])]);
+  const [changes, promises, zones] = await Promise.all([changesOn(named), promisesOf(named), db().from("profiles").select("id,timezone").in("id", Array.from(new Set(named.map((t) => t.agent_id)))).then((r) => q(r) as { id: string; timezone: string }[])]);
   return new Map(named.flatMap((t, i) => {
     const { note, said, fixes } = promises[i];
-    // Her correction of the note itself, while her words still stand.
-    const own = note && fixes.get(note.id);
-    const parts = amountParts(t.title, changes.get(t.id), [...(note && own?.was && own.statement === note.statement ? [{ before: own.was.statement, statement: note.statement, day: t.promised }] : []), ...(said ? [said] : [])], userDay(new Date(), her.timezone), t);
+    // Her correction of the note itself, while her words still stand. Her page lays it on the opened request.
+    const own = forHer && note ? fixes.get(note.id) : undefined;
+    const parts = amountParts(t.title, changes.get(t.id), [...(note && own?.was && own.statement === note.statement ? [{ before: own.was.statement, statement: note.statement, day: t.promised }] : []), ...(said ? [said] : [])], userDay(new Date(), zones.find((z) => z.id === t.agent_id)?.timezone ?? "America/Los_Angeles"), t);
     return parts.some((p) => p.now) ? [[t.id, parts] as const] : [];
   }));
+}
+
+/** The same for rows of the VA's Today, which hold less of a ticket than the opened one needs. */
+async function struckRows(rows: { id: string; title: string }[]): Promise<Map<string, AmountPart[]>> {
+  const ids = Array.from(new Set(rows.filter((t) => hasFigures(t.title)).map((t) => t.id)));
+  return struckTitles(await decorateTasks(await inParts(ids, 100, async (part) => q(await db().from("tasks").select("*").in("id", part)) as Task[])), false);
 }
 
 /**
@@ -2432,7 +2445,7 @@ async function buildProject(project: Project, forAgent: boolean, withUnverified 
   const askers = forAgent ? await askersOf(noteRows.filter((r) => r.verdict === "insufficient" && !r.resolved_at)) : new Map<string, string | null>();
   const [names, struck, on] = await Promise.all([
     nameMap([...noteRows.map((r) => r.verified_by), ...askers.values(), ...asked.map((a) => a.by)]),
-    forAgent ? struckTitles(tasks) : new Map<string, AmountPart[]>(),
+    forAgent ? struckTitles(tasks, true) : new Map<string, AmountPart[]>(),
     // The VA's question goes with the note.
     readOnNotes([...noteRows.filter((r) => r.verdict !== "declined"), ...uncheckedRows].map((r) => r.id), unread),
   ]);
@@ -4643,6 +4656,6 @@ export const handlers: Record<string, Handler> = {
 
   ...contactHandlers(kit),
   ...mailHandlers(kit),
-  ...worklistHandlers(kit, changeTimes, replacedNotes),
+  ...worklistHandlers(kit, changeTimes, replacedNotes, struckRows),
   ...passwordHandlers(kit),
 };

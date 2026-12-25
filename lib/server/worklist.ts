@@ -13,6 +13,7 @@ import { asNew, newMessagesOn } from "./unread";
 import { db } from "./supabase";
 import { practiceMailAllowed } from "./mail/practice/allowed";
 import { dayText as dayIn, missesDay, spanWords, tzAbbr, wantedText } from "@/lib/client/format";
+import type { AmountPart } from "@/lib/client/amounts";
 import { STREET_NEXT } from "@/lib/client/figures";
 import { standsAt } from "@/lib/ticketOrder";
 import { CLOSED, FINISHED, OPEN_CONVERSATION, OPEN_WORK } from "@/lib/tickets";
@@ -71,6 +72,8 @@ export interface TicketIn {
   maybe_dropped?: string | null;
   /** What the User wrote on it that still waits for a VA. A delivered ticket is given only when it has this. */
   new_message?: NewMessage | null;
+  /** The title in parts, as on a Task. */
+  title_parts?: AmountPart[];
   /** What is new on it since a VA opened it. */
   mark?: TicketMark | null;
 }
@@ -551,7 +554,7 @@ export function buildWorklist(input: WorklistInput, now: Date): Worklist {
     const user = users.get(t.agent_id);
     if (!user) continue;
     const placed = placeTicket(t, now, user.timezone, user.name.split(" ")[0] || "the User");
-    const row = { kind: "ticket" as const, ...whose(t.agent_id, t.project_id), title: t.title, maybe_dropped: t.maybe_dropped ?? null, new_message: t.new_message ?? null, mark: t.mark ?? null, open: { to: "ticket" as const, project_id: t.project_id, task_id: t.id } };
+    const row = { kind: "ticket" as const, ...whose(t.agent_id, t.project_id), title: t.title, ...(t.title_parts ? { title_parts: t.title_parts } : {}), maybe_dropped: t.maybe_dropped ?? null, new_message: t.new_message ?? null, mark: t.mark ?? null, open: { to: "ticket" as const, project_id: t.project_id, task_id: t.id } };
     if (placed) add(placed, { key: `ticket:${t.id}`, ...row }, { number: t.number });
     if (t.new_message) add(placeMessage(t.new_message, now, user.timezone), { key: `message:${t.id}`, ...row }, { number: t.number });
   }
@@ -683,7 +686,7 @@ export async function datedWork(agentIds: string[], replacedNotes: Replaced): Pr
 
 type Res = { data: unknown; error: { message: string } | null };
 
-export function worklistHandlers(kit: ServerKit, changesOn: (tasks: ChangeTask[]) => Promise<Map<string, { at: string }[]>>, replacedNotes: Replaced): Record<string, KitHandler> {
+export function worklistHandlers(kit: ServerKit, changesOn: (tasks: ChangeTask[]) => Promise<Map<string, { at: string }[]>>, replacedNotes: Replaced, struck: (tickets: { id: string; title: string }[]) => Promise<Map<string, AmountPart[]>>): Record<string, KitHandler> {
   function rows<T>(res: Res): T[] {
     if (res.error) {
       logDetail("worklist", res.error);
@@ -803,7 +806,7 @@ export function worklistHandlers(kit: ServerKit, changesOn: (tasks: ChangeTask[]
       let senders = senderRes.error || !practiceMailAllowed() ? [] : ((senderRes.data ?? []) as SenderIn[]);
       const emails = [...new Set(senders.flatMap((s) => (s.email ? [s.email] : [])))].slice(0, 300);
 
-      const [{ days, kinds, older }, unread, marks, doubts, replaced, moved, contacts] = await Promise.all([
+      const [{ days, kinds, older }, unread, marks, titles, doubts, replaced, moved, contacts] = await Promise.all([
         daysSet(ticketRows.map((t) => t.id), failed).then(async (set) => {
           const days = new Map(ticketRows.map((t) => [t.id, ticketDay(Array.isArray(t.note) ? t.note[0] : t.note, set.get(t.id))]));
           const given = ticketRows.filter((t) => t.eta && days.get(t.id)?.day).map((t) => t.id);
@@ -812,6 +815,7 @@ export function worklistHandlers(kit: ServerKit, changesOn: (tasks: ChangeTask[]
         }),
         newMessagesOn([...written.keys()], failed),
         changesOn(ticketRows).then((changes) => marksOn(ticketRows, changes, p, failed)),
+        struck([...ticketRows, ...written.values()]),
         doubtsOn(ticketRows.map((t) => t.id)),
         replacedNotes(noteRows.map((n) => n.id)),
         daysSet(noteRows.map((n) => suggested(n.tasks)).filter(Boolean), failed),
@@ -821,9 +825,9 @@ export function worklistHandlers(kit: ServerKit, changesOn: (tasks: ChangeTask[]
       const answered = [...written.values()].filter((t) => t.status === "delivered" && unread.has(t.id));
       const tickets = ticketRows.map((t): TicketIn => {
         const { day, request } = days.get(t.id) ?? { day: null, request: false };
-        return { ...t, promised: day, ...kinds.get(t.id), eta_older: older.has(t.id), is_request: request, new_message: asNew(unread.get(t.id)), mark: marks.get(t.id) ?? null, maybe_dropped: doubts.get(t.id) ?? null };
+        return { ...t, promised: day, ...kinds.get(t.id), eta_older: older.has(t.id), is_request: request, new_message: asNew(unread.get(t.id)), mark: marks.get(t.id) ?? null, title_parts: titles.get(t.id), maybe_dropped: doubts.get(t.id) ?? null };
       });
-      const delivered = answered.map((t): TicketIn => ({ ...t, promised: null, new_message: asNew(unread.get(t.id)) }));
+      const delivered = answered.map((t): TicketIn => ({ ...t, promised: null, new_message: asNew(unread.get(t.id)), title_parts: titles.get(t.id) }));
       const zone = new Map(users.map((u) => [u.id, u.timezone]));
       const conversations = rows<ConversationIn>(conversationRes).map((e) => ({ ...e, early: earlyWork(e, dated.get(e.id) ?? [], now, zone.get(e.agent_id) ?? "America/Los_Angeles") }));
       const notes = noteRows.flatMap(({ events, tasks, ...n }): NoteIn[] => {
