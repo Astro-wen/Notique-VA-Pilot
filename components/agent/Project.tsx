@@ -446,7 +446,7 @@ export function AgentProject({ projectId, preview, onBack, openRequest, show, on
 
   // The newest conversation. A checked one where nothing came up is passed over. One nobody has checked yet says why it gave no notes.
   const withNotes = new Set([...data.facts, ...(data.historyFacts ?? [])].map((f) => f.event_id));
-  const recent = data.events.filter((e) => e.summary).sort((a, b) => b.occurred_at.localeCompare(a.occurred_at));
+  const recent = data.events.filter((e) => e.summary || withNotes.has(e.id)).sort((a, b) => b.occurred_at.localeCompare(a.occurred_at));
   const latest = recent.find((e) => withNotes.has(e.id) || e.status === "ready" || e.status === "in_review") ?? recent[0];
   // Nothing is checked yet, and the newest conversation says when it will be. Then the single notes need not say it.
   // Without an assistant nobody says when, so they do.

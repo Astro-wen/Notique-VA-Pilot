@@ -38,14 +38,66 @@ export interface ChangeNote {
   checked: boolean;
 }
 
-/** What a User corrected on a note, and when. was is what the note said first. */
-export interface NoteFix {
+/** One change of the words of a note, or that it was taken away as not true. */
+export interface WordStep {
   at: string;
-  /** What the User wrote. The assistant may have changed it since. */
-  statement?: string;
-  was?: { statement: string };
-  /** Every wording that her corrections took away. */
-  earlier?: string[];
+  /** What the note said until then. */
+  from: string;
+  /** What it says since. Null: it was taken away. */
+  to: string | null;
+  /** The User corrected it, or gave the answer it was changed after. Otherwise a VA changed it. */
+  byUser: boolean;
+  /** Another note said it until then, from this time on. That note is gone, and this one stands again. */
+  since?: string;
+  /** When it was taken back. */
+  undone?: string;
+}
+
+type WordRow = { action: string; detail: { answer?: string; verdict?: string; statement?: string | null; before_statement?: string; undo?: boolean; since?: string } | null; at: string };
+/** The rows of the log that tell the words of a note. */
+export const WORDS = ["fact.correct", "fact.correct_undo", "fact.answer", "fact.answer_undo", "fact.settle", "fact.not_true", "fact.words"];
+
+/** The changes of the words of one note, from its rows, both oldest first. */
+export function wordSteps(rows: WordRow[]): WordStep[] {
+  const acts: { way: string; step: WordStep | null; back?: string }[] = [];
+  for (const { action, detail: d, at } of rows) {
+    const way = action.replace("_undo", "");
+    if (way !== action || d?.undo) {
+      const last = acts.findLast((a) => a.way === way && !a.back);
+      if (last) last.back = at;
+      continue;
+    }
+    const from = action === "fact.not_true" ? d?.statement : d?.before_statement;
+    const to = action === "fact.not_true" || (action === "fact.settle" && d?.verdict === "declined") ? null : d?.statement;
+    // An answer in her own words, and a yes or a no, change no words. The answer is taken back like any other.
+    const none = typeof from !== "string" || to === undefined || from === to || (action === "fact.answer" && d?.answer !== "fix");
+    acts.push({ way, step: none ? null : { at, from, to, byUser: action !== "fact.words", ...(d?.since ? { since: d.since } : {}) } });
+  }
+  return acts.flatMap((a) => (a.step ? [a.back ? { ...a.step, undone: a.back } : a.step] : []));
+}
+
+/**
+ * The steps between two times. One that was made and taken back between them is none, and one from before them that was
+ * taken back between them is a step the other way. What another note said for a while counts only where that note was
+ * there at the first of them.
+ */
+export function stepsIn(steps: WordStep[] | undefined, from: number, to = Infinity): WordStep[] {
+  const during = (iso: string) => Date.parse(iso) > from && Date.parse(iso) <= to;
+  const found: WordStep[] = [];
+  let back = "";
+  for (const s of steps ?? []) {
+    if (s.since && during(s.since)) continue;
+    if (!s.undone || !during(s.undone)) {
+      if (during(s.at)) found.push(s);
+      continue;
+    }
+    if (during(s.at)) back = s.undone;
+    else if (s.to !== null) found.push({ at: s.undone, from: s.to, to: s.from, byUser: s.byUser });
+  }
+  const last = found.sort((a, b) => Date.parse(a.at) - Date.parse(b.at)).at(-1);
+  // What stands again was said again at that time.
+  if (last && Date.parse(back) > Date.parse(last.at)) found[found.length - 1] = { ...last, at: back };
+  return found;
 }
 
 const plain = (text: string) => text.replace(/\s+/g, " ").replace(/[.\s]+$/, "").trim().toLowerCase();
@@ -101,6 +153,24 @@ const COMMON = new Set("listing listed pre about after also back been before bot
 /** The words that can be shared. A house number is none: "2280 Perry St". */
 const words = (text: string) => new Set((text.replace(/\bopen house\b/gi, "openhouse").toLowerCase().match(/[\p{L}\p{N}]{4,}/gu) ?? []).filter((w) => !COMMON.has(w) && !/^\d+$/.test(w)).map((w) => w.replace(/s$/, "")).filter((w) => !COMMON.has(w)));
 
+/** Somebody chose, called off or let go of something. It is told like a decision, wherever it was filed. */
+const DECIDED = /\b(?:no longer|any ?more|rul(?:ed|es) out|wants?|wanted|likes?|liked|loves?|loved|prefers?|favorites?|decided|agreed|accepted|rejected|declined|chose|chosen|needed|needs?|called off|cancell?ed|withdr[ae]wn?|off|sold|under contract|pending|(?:un)?available|instead|will)\b/i;
+const WEEKDAY = /\b(?:mon|tues|wednes|thurs|fri|satur|sun)day\b/i;
+/** A street named without a number: "the Birch Hollow Road house". */
+const STREET = /\b(?:[A-Z][A-Za-z']+\s+){1,3}(?:Street|St|Avenue|Ave|Court|Ct|Road|Rd|Drive|Dr|Lane|Ln|Place|Pl|Boulevard|Blvd|Way|Terrace|Ter|Circle|Cir|Parkway|Pkwy)\b/g;
+/** A search among homes rests on what the client asks of a home. */
+const AMONG_HOMES = /\b(?:shortlist|homes|houses|condos|townhomes|townhouses|listings|for\s+sale)\b/i;
+/** Work that tells others about the home itself, where any detail of it may stand. */
+const DESCRIBES = /\b(?:brochures?|flyers?|descriptions?|remarks|disclosures?|fact\s+sheets?|listing\s+(?:text|copy|page|sheet))\b|\b(?:write|draft)\b.*\blisting\b(?!\s+(?:agent|appointment|price|date|agreement|photo))/i;
+
+/** How large a home is. Prices, homes and texts about it all rest on that. */
+const SIZE = /\b(?:\d[\d,.]*|one|two|three|four|five|six)[\s-]+(?:bed(?:room)?s?|bath(?:room)?s?|square\s+(?:feet|foot)|sq\.?\s*ft|acres?)\b/i;
+
+/** A detail of a home or of what the client looks for: the year of a roof. No size, no amount, no day and nothing anybody decided. */
+function isDetail(topic: Topic, change: string): boolean {
+  return (topic === "home" || topic === "criteria") && ![SIZE, MONEY, DAY, WEEKDAY, DECIDED].some((says) => says.test(change));
+}
+
 /**
  * Whether a change shares something with a request. Three ways, any of them is enough:
  * 1. The request names an amount that the change names, old or new.
@@ -109,6 +179,7 @@ const words = (text: string) => new Set((text.replace(/\bopen house\b/gi, "openh
  * 3. The change is not about money, and both use a word that is no name, address, weekday, month or common word, or
  *    it is about a home whose address the request names. A house that both speak of is not enough: a request for the
  *    photographer lists the open house only when it speaks of the open house.
+ * A detail of a home, such as the year of its roof, needs a shared word, whatever the work rests on.
  */
 /** Work that writes to the other side about a home, where its price is quoted: a showing asked for, its papers. */
 const TO_THE_OTHER_SIDE = /\b(?:showings?|tours?|hoa|disclosures?)\b/i;
@@ -143,15 +214,20 @@ function shares(request: { title: string; text: string; words: string }, note: C
   if (home.length === 1 && filed.length > 0 && !filed.includes(home[0]) && !same) return false;
   // A search names no home, and the change is a step in the sale of a named one.
   if (!here.length && there.length > 0 && topic === "home" && SEARCH.test(request.title) && STEP.test(change) && !STEP.test(request.title)) return false;
+  const known = words([...names, ...[...here, ...there].map((x) => x.street)].join(" "));
+  const mine = words(request.words);
+  const both = [...words(change)].filter((w) => mine.has(w) && !known.has(w));
+  if (isDetail(topic, change) && !DESCRIBES.test(request.title) && !(topic === "criteria" && AMONG_HOMES.test(request.title))) {
+    const streets = words((`${change} ${note.subject ?? ""}`.match(STREET) ?? []).join(" "));
+    return both.some((w) => !streets.has(w));
+  }
   if (rests.has(topic)) return true;
   // A search for homes to buy rests on a list price, and so does what goes to the other side about a home, unless it is the price of a home the request does not name: the one they sell.
   const listed = topic === "list price" || (topic === "home" && MONEY.test(change) && LISTED.test(change));
   if (listed && (rests.has("price") || TO_THE_OTHER_SIDE.test(request.title)) && (!there.length || same)) return true;
   if (MONEY.test(change)) return false;
   if (topic === "home" && same) return true;
-  const known = words([...names, ...[...here, ...there].map((x) => x.street)].join(" "));
-  const mine = words(request.words);
-  return [...words(change)].some((w) => mine.has(w) && !known.has(w));
+  return both.length > 0;
 }
 
 /** In front of an address that a sentence only compares with, gives as a reason or moves to. */
@@ -231,6 +307,8 @@ function sameAmount(a: ChangeNote, b: ChangeNote): boolean {
 const MONTH_DAY = /\b(jan|feb|mar|apr|may|jun|jul|aug|sep|oct|nov|dec)[a-z]*\.?\s+(\d{1,2})\b/gi;
 /** Every number a sentence gives now, days with their month, in one order: "$615,000", "jan 15". */
 const numbers = (text: string) => [...new Set(withoutOld(text).replace(MONTH_DAY, "$1$2").toLowerCase().match(/\$?[a-z]*\d[\d,.:]*(?:\s?(?:k|%|percent|am|pm)\b)?/g) ?? [])].map((x) => x.replace(/[\s,]|[.:]$/g, "")).sort().join(" ");
+/** Whether two sentences give the same amounts, days and other numbers. */
+export const sameFigures = (a: string, b: string) => numbers(a) === numbers(b);
 const NOT = /\b(?:not|no|never|without)\b|n't\b/i;
 
 /** Whether a note says what stood before: the same words, or the same kind of figure with nothing but the same numbers. */
@@ -259,7 +337,7 @@ function twoReplaced(a: Change, b: Change): boolean {
 /** Whether a change that is listed already tells this one. */
 const sameChange = (a: Change, b: Change) => plain(a.note.statement) === plain(b.note.statement) || (!!a.note.supersedes_id && a.note.supersedes_id === b.note.supersedes_id) || (!twoReplaced(a, b) && (sameFigure(a.note, b.note) || sameAmount(a.note, b.note)));
 
-type Found = Change & { at: string; fixed: boolean; byUser: boolean; earlier?: string[] };
+type Found = Change & { at: string; byUser: boolean; earlier?: string[]; /** It stands again. */ again?: boolean };
 type AnyTask = Omit<ChangeTask, "id" | "project_id" | "agent_id">;
 const newest = (a: { at: string }, b: { at: string }) => Date.parse(b.at) - Date.parse(a.at);
 
@@ -267,8 +345,9 @@ const newest = (a: { at: string }, b: { at: string }) => Date.parse(b.at) - Date
  * The notes that stand now and replaced an older one, or that the User corrected, between these two times. Each change once.
  * Promises are left out: their tickets say it in the first line. before is what was said until then, where a note carries that.
  */
-function changesIn(task: AnyTask, notes: ChangeNote[], fixes: Map<string, NoteFix>, from: number, to: number): Found[] {
+function changesIn(task: AnyTask, notes: ChangeNote[], steps: Map<string, WordStep[]>, from: number, to: number): Found[] {
   const during = (iso: string) => Date.parse(iso) > from && Date.parse(iso) <= to;
+  const stepsOf = (n: ChangeNote) => stepsIn(steps.get(n.id), from, to);
   const known = new Map(notes.map((n) => [n.id, n]));
   const counts = (n: ChangeNote) => n.verdict !== "declined" && n.verdict !== "insufficient";
   const replaced = new Set(notes.filter(counts).map((n) => n.supersedes_id));
@@ -286,8 +365,7 @@ function changesIn(task: AnyTask, notes: ChangeNote[], fixes: Map<string, NoteFi
       const old = known.get(at.supersedes_id);
       // What the assistant threw out was never said.
       if (old && !counts(old)) return null;
-      const fixed = old ? fixes.get(old.id) : undefined;
-      said = fixed?.was && during(fixed.at) ? fixed.was.statement : at.changed_from ?? old?.statement ?? null;
+      said = (old && stepsOf(old)[0]?.from) ?? at.changed_from ?? old?.statement ?? null;
       at = old;
     }
     return said;
@@ -300,30 +378,38 @@ function changesIn(task: AnyTask, notes: ChangeNote[], fixes: Map<string, NoteFi
       seen.add(at.id);
     }
     if (!at || !counts(at)) return null;
-    const fix = fixes.get(at.id);
-    if (!fix || !during(fix.at)) return at.statement;
-    // Corrected more than once: which of the wordings stood then is not known.
-    return (fix.earlier?.length ?? 1) > 1 ? null : (fix.was?.statement ?? null);
+    return stepsOf(at)[0]?.from ?? at.statement;
   };
   for (const n of notes) {
     // Of a chain only the newest still stands.
     if (!counts(n) || n.resolved_at || replaced.has(n.id) || n.section === "people") continue;
     if (firstLine.includes(plain(n.statement))) continue;
-    const fix = fixes.get(n.id);
-    if (fix?.was && during(fix.at) && plain(fix.was.statement) !== plain(n.statement)) {
-      if (MATTERS.includes(n.section)) found.push({ note: n, before: atOpening(n) ?? fix.was.statement, at: fix.at, fixed: true, byUser: fix.statement === undefined || plain(fix.statement) === plain(n.statement), earlier: fix.earlier });
+    const made = stepsOf(n);
+    const last = made.at(-1);
+    // What a VA changed on a note that came after the ticket was never on it in other words.
+    if (last && plain(made[0].from) !== plain(n.statement) && (made.some((s) => s.byUser) || !during(n.created_at) || n.supersedes_id)) {
+      const byUser = last.byUser && plain(last.to ?? "") === plain(n.statement);
+      if (MATTERS.includes(n.section)) found.push({ note: n, before: atOpening(n) ?? made[0].from, at: last.at, byUser, earlier: [...new Set(made.map((s) => s.from))].filter((x) => x !== n.statement) });
       continue;
     }
     if (!n.supersedes_id || !during(n.created_at)) continue;
     const old = known.get(n.supersedes_id);
     if (!MATTERS.includes((old ?? n).section)) continue;
-    found.push({ note: n, before: atOpening(n), at: n.created_at, fixed: false, byUser: false });
+    found.push({ note: n, before: atOpening(n), at: n.created_at, byUser: false });
+  }
+  // A note that was there and was taken away since. The one before it stands again. Without one, only what the User said is not true is told.
+  for (const n of notes) {
+    const gone = steps.get(n.id)?.findLast((s) => !s.undone);
+    if (n.verdict !== "declined" || !gone || gone.to !== null || !during(gone.at) || during(n.created_at) || replaced.has(n.id) || !MATTERS.includes(n.section)) continue;
+    let old = known.get(n.supersedes_id ?? "");
+    for (const seen = new Set([n.id]); old && old.verdict === "declined" && !seen.has(old.id); old = known.get(old.supersedes_id ?? "")) seen.add(old.id);
+    if (old ? counts(old) && !old.resolved_at && !replaced.has(old.id) : gone.byUser) found.push({ note: old ?? { ...n, statement: `No longer true: ${gone.from}` }, before: old ? gone.from : null, at: gone.at, byUser: false, again: true });
   }
   const kept: Found[] = [];
   // Of two list prices the one the User corrected counts, else the newest.
   // Back at what was said at first is no change.
-  const back = (c: Found) => (!!c.before && saysSame(c.note, c.before)) || plain(stood(c.note) ?? "") === plain(c.note.statement);
-  for (const c of found.filter((c) => !back(c)).sort((a, b) => Number(b.fixed) - Number(a.fixed) || newest(a, b))) if (!kept.some((k) => sameChange(k, c))) kept.push(c);
+  const back = (c: Found) => (!!c.before && saysSame(c.note, c.before)) || (!c.again && plain(stood(c.note) ?? "") === plain(c.note.statement));
+  for (const c of found.filter((c) => !back(c)).sort((a, b) => Number(b.byUser) - Number(a.byUser) || newest(a, b))) if (!kept.some((k) => sameChange(k, c))) kept.push(c);
   return kept;
 }
 
@@ -337,10 +423,10 @@ const told = (changes: Found[]): ChangedSince[] =>
  * What changed after the ticket was opened and before it was delivered, the newest first, where it touches the work.
  * names are the people whose names say nothing about the work.
  */
-export function changedSince(task: AnyTask, notes: ChangeNote[], fixes: Map<string, NoteFix>, names: string[] = []): ChangedSince[] {
+export function changedSince(task: AnyTask, notes: ChangeNote[], steps: Map<string, WordStep[]>, names: string[] = []): ChangedSince[] {
   // A delivery that was sent back is open again.
   const to = task.status === "delivered" && task.delivered_at ? Date.parse(task.delivered_at) : Infinity;
-  const kept = changesIn(task, notes, fixes, Date.parse(task.created_at), to);
+  const kept = changesIn(task, notes, steps, Date.parse(task.created_at), to);
   const request = { title: task.title, text: `${task.title} ${task.description}`, words: `${task.title}. ${withoutCorrection(task.description)}` };
   return told(kept.filter((c) => !elsewhere(request, c.note, c.before) && shares(request, c.note, c.before, names)));
 }
@@ -352,6 +438,6 @@ export const unused = (t: { status: string; agent_feedback?: string | null }) =>
  * What changed after work was delivered, the newest first. Everything is told, also what may not touch this work: a
  * change that is left out sends her client a wrong day.
  */
-export function changedAfter(task: AnyTask, notes: ChangeNote[], fixes: Map<string, NoteFix>): ChangedSince[] {
-  return task.delivered_at ? told(changesIn(task, notes, fixes, Date.parse(task.delivered_at), Infinity)) : [];
+export function changedAfter(task: AnyTask, notes: ChangeNote[], steps: Map<string, WordStep[]>): ChangedSince[] {
+  return task.delivered_at ? told(changesIn(task, notes, steps, Date.parse(task.delivered_at), Infinity)) : [];
 }

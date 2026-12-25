@@ -21,7 +21,8 @@ function passes(row: Row, column: string, expr: string): boolean {
   if (column === "or") return parts(expr.slice(1, -1)).some((p) => (p.startsWith("and(") ? parts(p.slice(4, -1)) : [p]).every((x) => passes(row, x.split(".")[0], x.slice(x.indexOf(".") + 1))));
   if (column.startsWith("events.")) return passes(tables.events.find((e) => e.id === row.event_id) ?? {}, column.slice(7), expr);
   if (expr.startsWith("not.")) return !passes(row, column, expr.slice(4));
-  const value = plain(row[column]);
+  const [field, key] = column.split("->>");
+  const value = plain(key ? row[field]?.[key] : row[field]);
   if (expr === "is.null") return value === null;
   if (expr.startsWith("eq.")) return value === expr.slice(3);
   if (expr.startsWith("neq.")) return value !== null && value !== expr.slice(4);
@@ -1420,4 +1421,77 @@ test("the client page gives the summary of the last verified conversation only w
   Object.assign(note(), { verdict: "insufficient", statement: WRONG, resolved_at: "2026-12-24T12:00:00Z" });
   assert.equal((await talk()).summary, null);
   assert.equal("last_talk" in (await user("getProject", { project_id: PROJECT })), false);
+});
+
+/** A verified offer of $455,000, and an open ticket with a draft that rest on it. */
+const offerTicket = () => {
+  const SAID = "Dana offers $455,000 for 12 Pine St.";
+  Object.assign(note(), { section: "decisions", tag: null, statement: SAID, ai_statement: SAID, verdict: "approved", verified_by: VA.id, verified_at: "2026-12-20T09:00:00Z", follow_up_date: null, suggested_task: null, resolved_at: null, confidence: 0.9, created_at: "2026-12-20T09:00:00Z", change_type: "new", changed_from: null });
+  Object.assign(tables.events[0], { status: "submitted", submitted_at: "2026-12-20T09:00:00Z" });
+  const t = ticket("in_progress", { title: "Write the offer letter for 12 Pine St", description: "State the offer amount of $455,000.", origin_fact_id: null, requested_via: "app", created_at: "2026-12-21T09:00:00Z" });
+  tables.tasks = [t];
+  tables.task_drafts = [{ task_id: t.id, status: "ready", body: "Offer price: $455,000", gaps: [], sources: [], updated_at: "2026-12-21T10:00:00Z", edited_at: null, edited_by: null }];
+  tables.audit_log.push({ id: randomUUID(), actor_id: null, action: "task.draft", object_type: "task", object_id: t.id, at: "2026-12-21T10:00:00Z", detail: { title: t.title, description: t.description, day: null, note: null, changes: [], read_at: "2026-12-21T10:00:00Z" } });
+  tables.audit_log.push({ id: randomUUID(), actor_id: VA.id, action: "va.opened", object_type: "task", object_id: t.id, at: "2026-12-21T11:00:00Z", detail: { role: "va" } });
+  const seen = async () => {
+    const d = await va("getTask", { task_id: t.id });
+    const row = (await va("vaTasks", { agent_id: USER.id })).find((x: Row) => x.id === t.id);
+    return { list: d.task.changed_since.map((c: Row) => [c.statement, c.before, c.by_user]), draft: [d.draft.request_changed, d.draft.corrected_away.map((c: Row) => [c.was, c.now])], mark: row.mark };
+  };
+  return { SAID, seen };
+};
+
+test("c35: a price the VA saves from the User's Not right counts as her correction on the open tickets", async () => {
+  const { SAID, seen } = offerTicket();
+  const HERS = "Dana offers $445,000 for 12 Pine St.";
+  assert.deepEqual(await seen(), { list: [], draft: [false, []], mark: null });
+  await user("answerFact", { fact_id: NOTE, answer: "not_right", from_statement: SAID, statement: HERS });
+  await va("settleAnswer", { fact_id: NOTE, from_statement: SAID, statement: HERS });
+  assert.deepEqual(await seen(), { list: [[HERS, SAID, true]], draft: [true, [[45500000, "$445,000"]]], mark: "Changed" });
+  // Opened again and approved, the note keeps her words and does not go back to the first reading.
+  await va("reopenEvent", { event_id: EVENT }).catch(() => Object.assign(tables.events[0], { status: "in_review" }));
+  await va("setVerdict", { fact_id: NOTE, verdict: "approved" });
+  assert.deepEqual([note().statement, (await seen()).list], [HERS, [[HERS, SAID, true]]]);
+  // She says no to it alone, and the VA removes it.
+  Object.assign(tables.events[0], { status: "submitted" });
+  await user("answerFact", { fact_id: NOTE, answer: "not_right", from_statement: HERS });
+  await va("settleAnswer", { fact_id: NOTE, from_statement: HERS, remove: true });
+  const after = await seen();
+  assert.deepEqual([after.list, after.draft[0], after.mark], [[[`No longer true: ${HERS}`, null, false]], true, "Changed"]);
+});
+
+test("c35: a price a VA changes with Save and approve reaches the open tickets too, and taken back it is gone", async () => {
+  const { SAID, seen } = offerTicket();
+  Object.assign(tables.events[0], { status: "in_review" });
+  const NOW = "Dana offers $445,000 for 12 Pine St.";
+  await va("setVerdict", { fact_id: NOTE, verdict: "edited", statement: NOW });
+  const after = await seen();
+  assert.deepEqual([after.list, after.draft[0], after.mark], [[[NOW, SAID, false]], true, "Changed"]);
+  await va("setVerdict", { fact_id: NOTE, verdict: "pending" });
+  assert.deepEqual((await seen()).list, []);
+});
+
+test("c47: the User reads no summary that a note the VA changed no longer agrees with", async () => {
+  const TOLD = "Dana can spend $900,000.";
+  const said = async (more: Row = {}) => (await user("getProject", { project_id: PROJECT, ...more })).events.map((e: Row) => e.summary);
+  Object.assign(tables.events[0], { status: "submitted", submitted_at: "2026-12-24T10:00:00Z", summary: TOLD });
+  Object.assign(note(), { verdict: "approved", verified_by: VA.id, verified_at: "2026-12-24T09:00:00Z" });
+  assert.deepEqual(await said(), [TOLD]);
+  Object.assign(note(), { verdict: "edited", statement: RIGHT });
+  assert.deepEqual(await said(), [null]);
+  // The VA reads the same page as the User does.
+  assert.equal((await va("getProject", { project_id: PROJECT, as_agent: true })).events[0].summary, null);
+  // Opened again it stays away, and it is back once somebody has rewritten it.
+  tables.events[0].status = "in_review";
+  assert.deepEqual(await said(), [null]);
+  tables.audit_log.push({ id: randomUUID(), action: "event.summary", object_type: "event", object_id: EVENT, detail: null, at: "2026-12-24T09:30:00Z" });
+  assert.deepEqual(await said(), [TOLD]);
+  // What the User put right before anybody checked it: the page says that the summary is older.
+  tables.audit_log = [];
+  Object.assign(note(), { verdict: "pending", statement: WRONG, verified_by: null, verified_at: null });
+  await user("correctFact", { fact_id: NOTE, statement: RIGHT });
+  assert.deepEqual(await said(), [TOLD]);
+  await va("setVerdict", { fact_id: NOTE, verdict: "approved" });
+  tables.events[0].status = "submitted";
+  assert.deepEqual(await said(), [null]);
 });

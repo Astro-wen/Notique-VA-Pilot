@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
-import { changedAfter, changedSince, type ChangeNote, type NoteFix } from "@/lib/server/changes";
+import { changedAfter, changedSince, type ChangeNote, type WordStep, wordSteps } from "@/lib/server/changes";
 import { doubtLine, doubtsIn, keepLine } from "@/lib/server/doubt";
 import { NEEDED_BY, actsIn, hangsOn, ticketDay, type Act, type ChainNote, type LogRow } from "@/lib/server/needed";
 
@@ -126,7 +126,9 @@ const OPENED = "2026-12-20T10:00:00Z";
 const task = (over = {}) => ({ created_at: OPENED, status: "in_progress", delivered_at: null, title: "Send three homes", description: "Three homes near the park.", ...over });
 let n = 0;
 const note = (over: Partial<ChangeNote>): ChangeNote => ({ id: `n${(n += 1)}`, section: "budget", tag: null, statement: "x", verdict: "approved", change_type: "new", changed_from: null, supersedes_id: null, resolved_at: null, created_at: "2026-12-19T10:00:00Z", checked: true, ...over });
-const since = (notes: ChangeNote[], fixes: [string, NoteFix][] = [], over = {}) => changedSince(task(over), notes, new Map(fixes)).map((c) => [c.statement, c.before]);
+/** What the User changed on a note: when, what it said until then and what it says since. */
+const step = (when: string, from: string, to: string): WordStep[] => [{ at: when, from, to, byUser: true }];
+const since = (notes: ChangeNote[], fixes: [string, WordStep[]][] = [], over = {}) => changedSince(task(over), notes, new Map(fixes)).map((c) => [c.statement, c.before]);
 
 test("nothing changed: a ticket carries nothing", () => {
   const old = note({ statement: "The budget is $900,000." });
@@ -137,14 +139,14 @@ test("nothing changed: a ticket carries nothing", () => {
 
 test("a price the User corrected stands beside the ticket, with what the note said before", () => {
   const price = note({ statement: "The list price is $479,000." });
-  const fix: [string, NoteFix] = [price.id, { at: "2026-12-21T10:00:00Z", was: { statement: "The list price is $489,000." } }];
+  const fix: [string, WordStep[]] = [price.id, step("2026-12-21T10:00:00Z", "The list price is $489,000.", price.statement)];
   assert.deepEqual(since([price], [fix]), [["The list price is $479,000.", "The list price is $489,000."]]);
   // Before the ticket, or after it was delivered, it is not news for this ticket.
-  assert.deepEqual(since([price], [[price.id, { ...fix[1], at: "2026-12-20T09:00:00Z" }]]), []);
+  assert.deepEqual(since([price], [[price.id, step("2026-12-20T09:00:00Z", "The list price is $489,000.", price.statement)]]), []);
   assert.deepEqual(since([price], [fix], { status: "delivered", delivered_at: "2026-12-21T09:00:00Z" }), []);
   assert.equal(since([price], [fix], { status: "in_progress", delivered_at: "2026-12-21T09:00:00Z" }).length, 1);
   // Only the day of the note was changed.
-  assert.deepEqual(since([price], [[price.id, { ...fix[1], was: { statement: "The list price is $479,000" } }]]), []);
+  assert.deepEqual(since([price], [[price.id, step("2026-12-21T10:00:00Z", "The list price is $479,000", price.statement)]]), []);
 });
 
 test("a later conversation that rules out a home says so on the ticket", () => {
@@ -176,7 +178,7 @@ test("the newest five, only what stands now, and not what the ticket already say
 test("K3: one list price is listed, the one the User corrected, and nothing about who the people are", () => {
   const first = note({ section: "decisions", statement: "214 Larkspur Ln is to be listed at $612,000." });
   const price = note({ section: "decisions", statement: "214 Larkspur Ln is to be listed at $579,000.", supersedes_id: first.id, changed_from: "$612,000", created_at: at(21) });
-  const fix: [string, NoteFix] = [price.id, { at: at(22), was: { statement: "214 Larkspur Ln is to be listed at $589,000." } }];
+  const fix: [string, WordStep[]] = [price.id, step(at(22), "214 Larkspur Ln is to be listed at $589,000.", price.statement)];
   const role = note({ section: "people", statement: "Harriet Boone: owner and seller, wants to list it at $612,000." });
   const people = note({ section: "people", statement: "Harriet Boone: owner and seller, wants to list it at $589,000.", supersedes_id: role.id, created_at: at(21) });
   const spoken = note({ section: "properties", subject: "214 Larkspur Ln", statement: "The asking price is $612,000." });
@@ -220,10 +222,10 @@ test("a price that changed twice is compared with what the ticket was opened on"
   assert.deepEqual(since([first, second, third], [], sheet), [[third.statement, "$615,000"]]);
   // Or she corrected the newer price herself. What her note said in between is not what the ticket names.
   const hers = { ...second, statement: "The list price is $597,000." };
-  assert.deepEqual(since([first, hers], [[hers.id, { at: at(22), was: { statement: "The list price is $599,000." } }]], sheet), [[hers.statement, "$615,000"]]);
+  assert.deepEqual(since([first, hers], [[hers.id, step(at(22), "The list price is $599,000.", hers.statement)]], sheet), [[hers.statement, "$615,000"]]);
   // A note that was there when the ticket was opened is compared with what it said first, as before.
   const stood = { ...first, statement: "The list price is $610,000." };
-  assert.deepEqual(since([stood], [[stood.id, { at: at(21), was: { statement: "The list price is $615,000." } }]], sheet), [[stood.statement, "The list price is $615,000."]]);
+  assert.deepEqual(since([stood], [[stood.id, step(at(21), "The list price is $615,000.", stood.statement)]], sheet), [[stood.statement, "The list price is $615,000."]]);
 });
 
 test("D11 and D12: a change says whether it was checked, and never what the assistant threw out", () => {
@@ -239,8 +241,8 @@ test("G8 and P2: Gloria's requests list only what touches them, and say what she
   const lower = note({ section: "decisions", statement: "The Whitfields will list the Cholla St house at $599,000 so it moves faster.", supersedes_id: listed.id, changed_from: "$615,000", created_at: at(22), checked: false });
   const none = note({ section: "decisions", statement: "There will be no open house for the Cholla St house; showings will be private only, because Dan does not want strangers walking through.", supersedes_id: planned.id, created_at: at(22), checked: false });
   const loan = note({ tag: "Financing", statement: "The Whitfields still owe about $397,000 on the Cholla St house.", verdict: "edited", checked: false });
-  const fix = { at: at(21), statement: loan.statement, was: { statement: "The Whitfields still owe about $392,000 on the Cholla St house." } };
-  const on = (title: string, description: string, fixed: NoteFix = fix) => changedSince(task({ title, description }), [listed, planned, lower, none, loan], new Map([[loan.id, fixed]]), ["Dan and Rosa Whitfield", "Gloria Mendez"]);
+  const fix = step(at(21), "The Whitfields still owe about $392,000 on the Cholla St house.", loan.statement);
+  const on = (title: string, description: string, fixed = fix) => changedSince(task({ title, description }), [listed, planned, lower, none, loan], new Map([[loan.id, fixed]]), ["Dan and Rosa Whitfield", "Gloria Mendez"]);
   const said = (...args: Parameters<typeof on>) => on(...args).map((c) => c.statement);
   assert.deepEqual(said("Pull recent sales of homes similar to the Cholla St house", "Gloria changed the day from Monday, December 28 to Wednesday, December 30.\n\nGather recent sold prices of comparable homes near Cholla St, with sale dates, sizes, and list-to-sale price ratios, in a short table Gloria can send to the Whitfields."), [lower.statement]);
   assert.deepEqual(said("Update the photographer booking request for the Cholla St house to the new date and time", 'After "Texts with Dan and Rosa Whitfield": Gloria will have Patrick book the photographer for the Cholla St house on Thursday, January 7 at 10 AM.\n\nRevise the booking request so it asks for 10 AM on the new date instead of the earlier Tuesday slot, and note that the painters are running late.'), []);
@@ -248,7 +250,7 @@ test("G8 and P2: Gloria's requests list only what touches them, and say what she
   assert.deepEqual(on(...net).map((c) => [c.statement, c.by_user, c.checked]), [[lower.statement, false, false], [loan.statement, true, false]]);
   assert.deepEqual(said("Write a one page flyer for the open house", ""), [lower.statement, none.statement]);
   // The assistant changed her words since, so they are no longer hers.
-  assert.equal(on(...net, { ...fix, statement: "They owe $397,000." }).find((c) => c.statement === loan.statement)?.by_user, false);
+  assert.equal(on(...net, [{ ...fix[0], to: "They owe $397,000." }]).find((c) => c.statement === loan.statement)?.by_user, false);
 });
 
 /** Notes that each replaced something, all in one conversation. */
@@ -296,14 +298,14 @@ test("B4: two closings, two condos and two budgets are two changes each", () => 
   assert.equal(listedOn(changed(["Tom's budget is $560,000.", "Tom's budget is $540,000."], ["Rosa's budget is $410,000.", "Rosa's budget is $400,000."]), "Send three homes").length, 2);
   // The User corrected both closings herself.
   const [sale, buy] = [closings[1], closings[3]].map((c) => ({ ...c, supersedes_id: null, created_at: at(19) }));
-  const fix = (c: ChangeNote, statement: string): [string, NoteFix] => [c.id, { at: at(22), was: { statement } }];
+  const fix = (c: ChangeNote, statement: string): [string, WordStep[]] => [c.id, step(at(22), statement, c.statement)];
   assert.equal(since([sale, buy], [fix(sale, closings[0].statement), fix(buy, closings[2].statement)], { title: "Prepare the closing checklist" }).length, 2);
 });
 
 test("B5: back at what the ticket was opened on is no change", () => {
   const first = note({ statement: "Connie will list at $615,000." });
   const second = note({ statement: "Connie will list at $615,000.", supersedes_id: first.id, changed_from: "$615,000", created_at: at(21) });
-  assert.deepEqual(since([first, second], [[second.id, { at: at(22), statement: second.statement, was: { statement: "Connie will list at $599,000." } }]]), []);
+  assert.deepEqual(since([first, second], [[second.id, step(at(22), "Connie will list at $599,000.", second.statement)]]), []);
   // The same when a third conversation goes back to it, in its own words.
   const lower = { ...second, statement: "Connie will list at $599,000." };
   const third = (statement: string, from = "$599,000") => note({ statement, supersedes_id: lower.id, changed_from: from, created_at: at(22) });
@@ -453,7 +455,7 @@ test("U79: finished work is told every change since it was delivered, and none f
   assert.deepEqual(after({ ...monday, section: "next_steps" }, { ...moved, section: "next_steps" }), []);
   // The loan says nothing about the dues, and it is told all the same.
   const loan = note({ tag: "Financing", statement: "They owe $392,000." });
-  const fixes = new Map([[loan.id, { at: at(23), statement: "They owe $397,000.", was: { statement: loan.statement } }]]);
+  const fixes = new Map([[loan.id, step(at(23), loan.statement, "They owe $397,000.")]]);
   assert.deepEqual(changedAfter(done, [{ ...loan, statement: "They owe $397,000." }], fixes).map((c) => [c.statement, c.by_user]), [["They owe $397,000.", true]]);
   const many = Array.from({ length: 7 }, (_, i) => note({ section: "needs", statement: `Wish ${i}.`, supersedes_id: `gone${i}`, created_at: `2026-12-23T1${i}:00:00Z` }));
   assert.equal(after(...many).length, 5);
@@ -466,13 +468,94 @@ test("vr-6: a note that is back at the sentence that stood at the delivery is no
   const tuesday = later(23, "tue", monday.id, "The inspection at 118 Fern St is Tuesday, December 29 at 2 PM.", "Monday, December 28");
   const off = later(24, "off", "tue", "The inspection at 118 Fern St is off.", "Tuesday, December 29 at 2 PM");
   const back = later(25, "back", "off", monday.statement, "off");
-  const after = (notes: ChangeNote[], fixes: [string, NoteFix][] = []) => changedAfter(done, notes, new Map(fixes)).map((c) => c.statement);
+  const after = (notes: ChangeNote[], fixes: [string, WordStep[]][] = []) => changedAfter(done, notes, new Map(fixes)).map((c) => c.statement);
   assert.deepEqual(after([monday, tuesday, off]), [off.statement]);
   assert.deepEqual(after([monday, tuesday, off, back]), []);
   // Another hour is a change.
   const eleven = { ...back, statement: "The inspection at 118 Fern St is Monday, December 28 at 11 AM." };
   assert.deepEqual(after([monday, tuesday, off, eleven]), [eleven.statement]);
   // Corrected since the delivery: what stood then is what it said before.
-  assert.deepEqual(after([{ ...monday, statement: "The inspection is Wednesday." }, tuesday, off, back], [[monday.id, { at: at(23), was: { statement: monday.statement } }]]), []);
-  assert.deepEqual(after([monday, tuesday, off, back], [[monday.id, { at: at(23), was: { statement: "The inspection is Friday." }, earlier: ["The inspection is Friday.", "The inspection is Saturday."] }]]), [back.statement]);
+  assert.deepEqual(after([{ ...monday, statement: "The inspection is Wednesday." }, tuesday, off, back], [[monday.id, step(at(23), monday.statement, "The inspection is Wednesday.")]]), []);
+  assert.deepEqual(after([monday, tuesday, off, back], [[monday.id, [...step(at(23), "The inspection is Friday.", "The inspection is Saturday."), ...step(at(24), "The inspection is Saturday.", monday.statement)]]]), [back.statement]);
+});
+
+test("c35: the words of a note change by the User, by the VA and by an answer the VA saved, and what was taken back is gone", () => {
+  const row = (h: number, action: string, detail: Record<string, unknown>) => ({ action, detail, at: `2026-12-21T1${h}:00:00Z` });
+  const read = (...rows: ReturnType<typeof row>[]) => wordSteps(rows).filter((s) => !s.undone).map((s) => [s.from, s.to, s.byUser]);
+  const [a, b, c] = ["$455,000", "$445,000", "$440,000"];
+  const said = row(1, "fact.answer", { answer: "answer", not_right: "words", words: b, statement: a });
+  assert.deepEqual(read(said), []);
+  assert.deepEqual(read(said, row(2, "fact.settle", { verdict: "edited", before_statement: a, statement: b })), [[a, b, true]]);
+  // Kept as it was, or removed.
+  assert.deepEqual(read(said, row(2, "fact.settle", { verdict: "approved", before_statement: a, statement: a })), []);
+  assert.deepEqual(read(said, row(2, "fact.settle", { verdict: "declined", before_statement: a, statement: a })), [[a, null, true]]);
+  const [edit, fix] = [row(1, "fact.words", { before_statement: a, statement: b }), row(2, "fact.correct", { before_statement: b, statement: c })];
+  assert.deepEqual(read(edit, fix), [[a, b, false], [b, c, true]]);
+  assert.deepEqual(read(edit, fix, row(3, "fact.correct_undo", {})), [[a, b, false]]);
+  // Her answer was taken back, the VA's older words stay. A decline taken back is gone.
+  assert.deepEqual(read(edit, row(2, "fact.answer", said.detail), row(3, "fact.answer_undo", {})), [[a, b, false]]);
+  assert.deepEqual(read(row(1, "fact.words", { before_statement: a, statement: null }), row(2, "fact.words", { undo: true })), []);
+});
+
+test("c35: a figure a VA put right on a checked note is listed, from the words the ticket was opened on", () => {
+  const offer = note({ section: "decisions", statement: "Dora offers $440,000." });
+  const vas = (when: string, from: string, to: string | null): WordStep => ({ at: when, from, to, byUser: false });
+  const on = { title: "Write the offer letter", description: "State $445,000." };
+  // The first change came before the ticket, so the ticket names the second amount.
+  const steps = [vas("2026-12-19T12:00:00Z", "Dora offers $455,000.", "Dora offers $445,000."), vas(at(21), "Dora offers $445,000.", offer.statement)];
+  const list = (n: ChangeNote[], s: [string, WordStep[]][]) => changedSince(task(on), n, new Map(s)).map((c) => [c.statement, c.before, c.by_user]);
+  assert.deepEqual(list([offer], [[offer.id, steps]]), [[offer.statement, "Dora offers $445,000.", false]]);
+  assert.deepEqual(list([offer], [[offer.id, steps.slice(0, 1)]]), []);
+  // A new note that replaced nothing and was put right before it was checked was never on the ticket.
+  assert.deepEqual(list([{ ...offer, created_at: "2026-12-21T09:00:00Z" }], [[offer.id, steps.slice(1)]]), []);
+});
+
+test("c35: a note that is taken away gives its place to the one before it, and alone it is told only when the User said so", () => {
+  const first = note({ section: "decisions", statement: "Dora offers $430,000." });
+  const gone = note({ section: "decisions", statement: "Dora offers $455,000.", supersedes_id: first.id, verdict: "declined" });
+  const away = (byUser: boolean): WordStep[] => [{ at: at(21), from: gone.statement, to: null, byUser }];
+  const list = (n: ChangeNote[], byUser: boolean, over = {}) => changedSince(task({ title: "Write the offer letter", description: "State $455,000.", ...over }), n, new Map([[gone.id, away(byUser)]])).map((c) => [c.statement, c.before]);
+  assert.deepEqual(list([first, gone], false), [[first.statement, gone.statement]]);
+  assert.deepEqual(list([gone], true), [[`No longer true: ${gone.statement}`, null]]);
+  assert.deepEqual(list([gone], false), []);
+  // It came after the ticket, or went before it.
+  assert.deepEqual(list([first, { ...gone, created_at: "2026-12-20T12:00:00Z" }], true), []);
+  assert.deepEqual(list([first, gone], true, { created_at: at(22) }), []);
+});
+
+test("c32: a detail of a home is listed only on a request that names it, and money, days and decisions as before", () => {
+  const change = (section: string, before: string, statement: string, more: Partial<ChangeNote> = {}): ChangeNote[] => {
+    const old = note({ section, statement: before });
+    return [note({ section, statement, supersedes_id: old.id, changed_from: before, created_at: at(21), ...more }), old];
+  };
+  const listed = (notes: ChangeNote[], title: string, description = "") => changedSince(task({ title, description }), notes, new Map(), ["Nora Beck", "Ruth Ames"]).length === 1;
+  const roof = change("properties", "2017 or 2018", "The roof on the Birch Hollow Road house was done in 2017, according to paperwork Nora found.");
+  const none = ["Pull recent sales on Birch Hollow Road", "Draft the room-by-room checklist for preparing the house before photos", "Draft the photographer booking request for the Birch Hollow Road house", "Find two plumbers who can look at a leaking water heater"];
+  for (const title of none) assert.equal(listed(roof, title), false, title);
+  // The request names it, in its title or in its details, or its text is about the home itself.
+  assert.ok(listed(roof, "Look up the roof permit for the Birch Hollow Road house"));
+  assert.ok(listed(roof, "Pull recent sales on Birch Hollow Road", "Homes with a new roof only."));
+  assert.ok(listed(roof, "Write the listing description for the Birch Hollow Road house"));
+  // What somebody decided, a day and an amount are no detail, also where they are filed under the home.
+  assert.ok(listed(change("properties", "The Webbs liked the Clairmont Rd townhouse.", "The Webbs no longer want the Clairmont Rd townhouse because it has no yard."), "Build a shortlist of homes in Decatur"));
+  assert.ok(listed(change("properties", "Thursday, January 14", "A roofer comes to the house on Tuesday, January 19."), "Pull recent sales on Birch Hollow Road"));
+  assert.ok(listed(change("properties", "The seller gives a $6,500 credit for the roof.", "The seller gives a $5,500 credit for the roof."), "Pull recent sales on Birch Hollow Road", "They get a $6,500 credit."));
+  assert.ok(listed(change("decisions", "The list price is $610,000.", "The list price is $599,000."), "Pull recent sales on Birch Hollow Road"));
+  assert.ok(listed(change("properties", "The house has three bedrooms.", "The house has four bedrooms."), "Pull recent sales on Birch Hollow Road"));
+  // What a client asks of a home stays on a search among homes, and leaves the sales nearby alone.
+  const garage = change("needs", "A garage.", "The garage must fit two cars.");
+  assert.deepEqual([listed(garage, "Build a shortlist of single-story homes"), listed(garage, "Pull comps for 1420 Vine St")], [true, false]);
+});
+
+test("c35: words that were taken back count from the time a ticket was opened", () => {
+  const price = note({ statement: "The offer price is $460,000." });
+  const say = (amount: string) => `The offer price is ${amount}.`;
+  const step = (hour: string, from: string, to: string, undone?: string): WordStep => ({ at: `2026-12-21T${hour}:00Z`, from: say(from), to: say(to), byUser: true, ...(undone ? { undone: `2026-12-21T${undone}:00Z` } : {}) });
+  const steps = [step("09:00", "$485,000", "$460,000"), step("11:00", "$460,000", "$470,000", "13:00")];
+  const on = (opened: string) => changedSince(task({ title: "Write the offer letter", description: "", created_at: `2026-12-21T${opened}:00Z` }), [price], new Map([[price.id, steps]])).map((c) => [c.statement, c.before, c.at.slice(11, 16)]);
+  assert.deepEqual(on("08:00"), [[price.statement, say("$485,000"), "13:00"]]);
+  // Between the two corrections it already said what it says now. After the second one the ticket named what was taken back.
+  assert.deepEqual(on("10:00"), []);
+  assert.deepEqual(on("12:00"), [[price.statement, say("$470,000"), "13:00"]]);
+  assert.deepEqual(on("14:00"), []);
 });

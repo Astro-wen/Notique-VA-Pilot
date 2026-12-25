@@ -31,7 +31,8 @@ const JOINS: Record<string, (row: Row) => Row> = {
 function passes(row: Row, column: string, expr: string): boolean {
   // The second half of "events.agent_id".
   const [table, joined] = column.split(".");
-  const value = plain(row[column] ?? (joined ? row[table]?.[joined] : undefined));
+  const [field, key] = column.split("->>");
+  const value = plain(key ? row[field]?.[key] : (row[column] ?? (joined ? row[table]?.[joined] : undefined)));
   if (expr.startsWith("not.")) return !passes(row, column, expr.slice(4));
   if (expr === "is.null") return value === null;
   if (expr.startsWith("eq.")) return value === expr.slice(3);
@@ -72,7 +73,7 @@ function database(url: URL, init: RequestInit | undefined): Response {
   if (method === "PATCH") {
     // As the trigger does: the notes of a submitted conversation are locked, apart from the mark that closes them.
     // The User's answer to one that was left for them may change it, and be taken back.
-    const answers = (r: Row) => !!body.verdict && (r.verdict === "insufficient") !== (body.verdict === "insufficient") && Object.keys(body).every((k) => ["verdict", "statement", "verified_by", "verified_at", "follow_up_date"].includes(k));
+    const answers = (r: Row) => !!body.verdict && (r.verdict === "insufficient") !== (body.verdict === "insufficient") && Object.keys(body).every((k) => ["verdict", "statement", "verified_by", "verified_at", "follow_up_date", "resolved_at"].includes(k));
     if (name === "facts" && out.some((r) => tables.events.find((e) => e.id === r.event_id)?.status === "submitted" && !answers(r)) && Object.keys(body).some((k) => k !== "resolved_at")) return Response.json({ message: "EVENT_LOCKED" }, { status: 400 });
     for (const r of out) Object.assign(r, body);
   }
@@ -3216,4 +3217,74 @@ test("U60: another assistant is said until she has read it. The first one, and o
   assert.equal(await card({ ...seen, onboarded_at: null }), undefined);
   await as(seen)("seenAssistant", {});
   assert.equal(await card(), undefined);
+});
+
+test("c25: what an answer closed after the submit stands again when the conversation is deleted, moved or opened again", async () => {
+  const OLD = { section: "budget", tag: "Budget", statement: "Their budget is $640,000." };
+  const NEW = { ...OLD, statement: "Their budget is $655,000.", change_type: "changed" };
+  const standing = async () => (await user("getProject", { project_id: PROJECT })).facts.filter((f: Row) => f.section === "budget").map((f: Row) => f.statement);
+  for (const how of ["delete", "move", "reopen"]) for (const by of ["VA", "User"]) {
+    clean();
+    gil();
+    const first = await add(user, "First meeting", "text_upload", [OLD]);
+    await submit(first);
+    const second = await add(user, "They called", "text_upload", [{ ...NEW, supersedes_id: factOf(first).id }]);
+    const { id } = factOf(second);
+    await va("setVerdict", { fact_id: id, verdict: "insufficient" });
+    await va("submitEvent", { event_id: second, checks: CHECKS });
+    if (by === "User") await user("answerFact", { fact_id: id, answer: "yes" });
+    else {
+      await user("answerFact", { fact_id: id, answer: "not_right", from_statement: NEW.statement }).catch(() => undefined);
+      Object.assign(factOf(second), { resolved_at: new Date((clock += 1000)).toISOString() });
+      tables.audit_log.push({ id: randomUUID(), at: new Date((clock += 1000)).toISOString(), actor_id: USER.id, action: "fact.answer", object_id: id, detail: { answer: "answer", words: "Yes.", question: "Is it?" } });
+      await va("settleAnswer", { fact_id: id, from_statement: NEW.statement });
+    }
+    assert.deepEqual([await standing(), !!factOf(first).resolved_at], [[NEW.statement], true], `${how} ${by}`);
+    if (how === "delete") await va("deleteEvent", { event_id: second });
+    else if (how === "move") await move(va, second, { project_id: GIL });
+    else await va("reopenEvent", { event_id: second });
+    assert.equal(factOf(first).resolved_at, null, `${how} ${by}`);
+    // While it is open again, its own note stands in the place of the older one.
+    assert.deepEqual(await standing(), [how === "reopen" ? NEW.statement : OLD.statement], `${how} ${by}`);
+  }
+});
+
+test("c35: a price that was replaced and stands again is told on the tickets that were opened in between", async () => {
+  const OLD = { section: "budget", tag: "Budget", statement: "Their budget is $640,000." };
+  const first = await add(user, "First meeting", "text_upload", [OLD]);
+  await submit(first);
+  const ask = async (title: string) => ((await user("createTask", { project_id: PROJECT, title, description: "Up to what they can spend now." })) as Row).id as string;
+  const before = await ask("Find homes for sale near the park");
+  const second = await add(user, "They called", "text_upload", [{ ...OLD, statement: "Their budget is $655,000.", change_type: "changed", supersedes_id: factOf(first).id }]);
+  await submit(second);
+  const between = await ask("Find homes for sale near the lake");
+  const list = async (id: string) => (await va("getTask", { task_id: id })).task.changed_since.map((c: Row) => [c.statement, c.before]);
+  assert.deepEqual([await list(before), await list(between)], [[["Their budget is $655,000.", OLD.statement]], []]);
+  await va("deleteEvent", { event_id: second });
+  assert.deepEqual([await list(before), await list(between)], [[], [[OLD.statement, "Their budget is $655,000."]]]);
+});
+
+test("c26: an older note does not stand as checked while the newer one waits for the User or for the VA", async () => {
+  const OLD = { section: "budget", tag: "Budget", statement: "Their budget is $640,000." };
+  const NEW = { ...OLD, statement: "Their budget is $655,000.", change_type: "changed" };
+  const first = await add(user, "First meeting", "text_upload", [OLD]);
+  await submit(first);
+  const second = await add(user, "They called", "text_upload", [{ ...NEW, supersedes_id: factOf(first).id }]);
+  const { id } = factOf(second);
+  await va("setVerdict", { fact_id: id, verdict: "insufficient" });
+  await va("submitEvent", { event_id: second, checks: CHECKS });
+  const page = async (who: typeof user) => {
+    const p = await who("getProject", { project_id: PROJECT });
+    return [p.facts, p.needsInput, p.userAnswered, p.historyFacts].map((list: Row[]) => list.map((f) => f.statement));
+  };
+  for (const who of [user, va]) assert.deepEqual(await page(who), [[], [NEW.statement], [], [OLD.statement]]);
+  tables.audit_log.push({ id: randomUUID(), at: new Date((clock += 1000)).toISOString(), actor_id: USER.id, action: "fact.answer", object_id: id, detail: { answer: "answer", words: "Yes, 655.", question: "Is it?" } });
+  factOf(second).resolved_at = new Date((clock += 1000)).toISOString();
+  for (const who of [user, va]) assert.deepEqual(await page(who), [[], [], [NEW.statement], [OLD.statement]]);
+  await va("settleAnswer", { fact_id: id, from_statement: NEW.statement });
+  assert.deepEqual((await page(va))[0], [NEW.statement]);
+  // A question about the budget replaces no budget.
+  Object.assign(factOf(second), { section: "questions", verdict: "insufficient", resolved_at: null });
+  factOf(first).resolved_at = null;
+  assert.deepEqual((await page(va)).slice(0, 2), [[OLD.statement], [NEW.statement]]);
 });

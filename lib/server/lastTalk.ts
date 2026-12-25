@@ -1,4 +1,5 @@
 import type { EventRow } from "@/lib/types";
+import { inParts } from "./needed";
 import { db } from "./supabase";
 
 /** A note of a conversation, as far as it tells whether the summary still holds. */
@@ -34,4 +35,28 @@ export async function lastTalk(events: EventRow[], fail: (error: unknown) => Err
   ]);
   if (notes.error || edits.error) throw fail(notes.error ?? edits.error);
   return { event_id: event.id, summary: summaryHolds(notes.data as SummaryNote[], (edits.data as { at: string }[])[0]?.at ?? null) ? event.summary : null };
+}
+
+/**
+ * The conversations of a client as their User reads them: a summary that no longer agrees with its notes is left out.
+ * hers: the notes the User put right. Until the conversation is verified the page says itself that the summary is older than those.
+ */
+export async function withSummariesThatHold(events: EventRow[], hers: Set<string>, fail: (error: unknown) => Error): Promise<EventRow[]> {
+  const ids = events.filter((e) => e.summary).map((e) => e.id);
+  const [notes, edits] = await Promise.all([
+    inParts(ids, 50, async (part) => {
+      const res = await db().from("facts").select("id,event_id,section,statement,ai_statement,verdict,verified_at,resolved_at").in("event_id", part).eq("origin", "ai").limit(1000);
+      if (res.error) throw fail(res.error);
+      return res.data as (SummaryNote & { id: string; event_id: string })[];
+    }),
+    inParts(ids, 100, async (part) => {
+      const res = await db().from("audit_log").select("object_id,at").eq("action", "event.summary").in("object_id", part).order("at", { ascending: false }).limit(1000);
+      if (res.error) throw fail(res.error);
+      return res.data as { object_id: string; at: string }[];
+    }),
+  ]);
+  return events.map((e) => {
+    const mine = notes.filter((n) => n.event_id === e.id && (e.status === "submitted" || !hers.has(n.id)));
+    return !e.summary || summaryHolds(mine, edits.find((r) => r.object_id === e.id)?.at ?? null) ? e : { ...e, summary: null };
+  });
 }

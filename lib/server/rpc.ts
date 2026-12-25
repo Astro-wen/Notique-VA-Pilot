@@ -51,7 +51,7 @@ import { citesUser } from "./mail/clean";
 import { clockTime } from "./mail/dates";
 import { mailHandlers } from "./mail/handlers";
 import { doubtLine, doubtsOn, keepLine, keptByUser } from "./doubt";
-import { changedAfter, changedSince, unused, type ChangeNote, type ChangeTask } from "./changes";
+import { WORDS, changedAfter, changedSince, sameFigures, stepsIn, unused, wordSteps, type ChangeNote, type ChangeTask, type WordStep } from "./changes";
 import { attends, namesDay } from "./daykind";
 import { anotherJob, madeAnew, ownDay, settledAnew } from "./anew";
 import { dayOfAnEvent, hasItAlready, heardAbout, keepsDay, objectOf, secondJob, type Heard } from "./keptday";
@@ -67,7 +67,7 @@ import { FEEDBACK, answersSince, marksOn, newsFrom, placeOf } from "./news";
 import { ESCALATED, LEAD_ANSWER, escalatedBy, leadAnswers } from "./escalation";
 import { CANCELLED, OPENED, REOPENED, calledOff, firstOpened, givenOn, openedSince, unopenedOn } from "./opened";
 import { userNoteHandlers } from "./userNotes";
-import { lastTalk } from "./lastTalk";
+import { lastTalk, withSummariesThatHold } from "./lastTalk";
 import { firstName, whoActed } from "@/lib/client/who";
 import { clientNamed, fromPast, hasNothing, toPast } from "./pastClients";
 import { comingUp } from "./comingUp";
@@ -417,9 +417,16 @@ interface Correction extends Changed {
 /** The corrections of these notes by their User that still stand, by note. Read from the audit log, which outlives a VA's decision. */
 async function userCorrections(factIds: string[]): Promise<Map<string, Correction>> {
   const found = new Map<string, Correction>();
-  const actions = ["fact.correct", "fact.correct_undo", "fact.answer", "fact.answer_undo"];
-  const rows = await inParts(factIds, 100, async (part) => q(await db().from("audit_log").select("object_id,actor_id,action,detail,at").in("action", actions).in("object_id", part).order("at", { ascending: false }).limit(1000)) as { object_id: string; actor_id: string; action: string; detail: any; at: string }[]);
-  const fixes = (r: (typeof rows)[number]) => r.action === "fact.correct" || (r.action === "fact.answer" && r.detail?.answer === "fix");
+  const actions = ["fact.correct", "fact.correct_undo", "fact.answer", "fact.answer_undo", "fact.settle"];
+  const read = await inParts(factIds, 100, async (part) => q(await db().from("audit_log").select("object_id,actor_id,action,detail,at").in("action", actions).in("object_id", part).order("at", { ascending: false }).limit(1000)) as { object_id: string; actor_id: string; action: string; detail: any; at: string }[]);
+  // Her answer in her own words that the VA put into the note is a correction by her, from the moment it was saved.
+  const rows = read.flatMap((r, at) => {
+    if (r.action !== "fact.settle") return [r];
+    if (r.detail?.verdict === "declined" || r.detail?.statement === r.detail?.before_statement) return [];
+    const said = read.find((x, n) => n > at && x.object_id === r.object_id && x.action === "fact.answer");
+    return said ? [{ ...r, actor_id: said.actor_id, detail: { ...r.detail, standing: said.detail?.standing ?? null } }] : [];
+  });
+  const fixes = (r: (typeof rows)[number]) => r.action === "fact.correct" || r.action === "fact.settle" || (r.action === "fact.answer" && r.detail?.answer === "fix");
   const seen = new Set<string>();
   for (const [at, r] of rows.entries()) {
     if (seen.has(r.object_id)) continue;
@@ -438,6 +445,18 @@ async function userCorrections(factIds: string[]): Promise<Map<string, Correctio
   return found;
 }
 
+/** Every change of the words of these notes, by the User or by a VA, oldest first. */
+async function stepsOf(factIds: string[]): Promise<Map<string, WordStep[]>> {
+  const rows = await logOf(WORDS, factIds);
+  return new Map(Array.from(new Set(rows.map((r) => r.object_id))).map((id) => [id, wordSteps(rows.filter((r) => r.object_id === id))]));
+}
+
+/** What the promise behind a ticket said when the ticket was opened, where a VA has given it another figure or day since. */
+const editedSince = (task: { created_at: string }, note: { statement: string } | undefined, steps: WordStep[] | undefined): WordStep | null => {
+  const later = stepsIn(steps, Date.parse(task.created_at));
+  return note && later.length && !later.at(-1)!.byUser && !sameFigures(later[0].from, note.statement) ? { ...later[0], at: later.at(-1)!.at } : null;
+};
+
 /**
  * What changed for the client of each ticket while it was open, by ticket, from the conversations that have been read.
  * The lists count what the ticket shows, so both come from here. Only notes that replaced another one or that the User
@@ -448,20 +467,21 @@ async function changesOn(tasks: ChangeTask[], since: typeof changedSince = chang
   const [projectIds, agentIds] = [Array.from(new Set(tasks.map((t) => t.project_id))), Array.from(new Set(tasks.map((t) => t.agent_id)))];
   type Row = Omit<ChangeNote, "checked"> & { project_id: string; event_id: string };
   const read = () => db().from("facts").select("id,project_id,event_id,section,tag,subject,statement,verdict,change_type,changed_from,supersedes_id,resolved_at,created_at");
-  const [names, clients, corrected, replacing] = await Promise.all([
+  const [names, clients, corrected, replacing, byVa] = await Promise.all([
     nameMap(agentIds),
     inParts(projectIds, 100, async (ids) => q(await db().from("projects").select("id,client_name").in("id", ids)) as { id: string; client_name: string }[]),
     // A note is corrected by its User only.
-    db().from("audit_log").select("object_id").in("actor_id", agentIds).in("action", ["fact.correct", "fact.answer"]).order("at", { ascending: false }).limit(1000),
+    db().from("audit_log").select("object_id").in("actor_id", agentIds).in("action", ["fact.correct", "fact.answer", "fact.not_true"]).order("at", { ascending: false }).limit(1000),
     inParts(projectIds, 100, async (ids) => q(await read().in("project_id", ids).not("supersedes_id", "is", null).order("created_at", { ascending: false }).limit(1000)) as unknown as Row[]),
+    inParts(projectIds, 100, async (ids) => q(await db().from("audit_log").select("object_id").eq("action", "fact.words").in("detail->>project_id", ids).order("at", { ascending: false }).limit(1000)) as { object_id: string }[]),
   ]);
-  const fixed = Array.from(new Set((q(corrected) as { object_id: string }[]).map((r) => r.object_id)));
+  const fixed = Array.from(new Set([...(q(corrected) as { object_id: string }[]), ...byVa].map((r) => r.object_id)));
   const known = new Map(replacing.map((n) => [n.id, n]));
   const missing = Array.from(new Set([...fixed, ...[...known.values()].map((n) => n.supersedes_id as string)])).filter((id) => !known.has(id));
   for (const n of await inParts(missing, 100, async (ids) => q(await read().in("id", ids)) as unknown as Row[])) known.set(n.id, n);
   const eventIds = Array.from(new Set([...known.values()].map((n) => n.event_id)));
-  const [corrections, events] = await Promise.all([
-    userCorrections(fixed.filter((id) => known.has(id))),
+  const [steps, events] = await Promise.all([
+    stepsOf(fixed.filter((id) => known.has(id))),
     inParts(eventIds, 100, async (ids) => q(await db().from("events").select("id,status,title").in("id", ids).in("status", ["submitted", "ready", "in_review"])) as { id: string; status: string; title: string }[]),
   ]);
   const status = new Map(events.map((e) => [e.id, e.status]));
@@ -471,16 +491,18 @@ async function changesOn(tasks: ChangeTask[], since: typeof changedSince = chang
   for (const n of [...known.values()].sort((x, y) => Date.parse(y.created_at) - Date.parse(x.created_at) || x.id.localeCompare(y.id))) {
     if (status.has(n.event_id)) notes.set(n.project_id, [...(notes.get(n.project_id) ?? []), { ...n, event_title: titles.get(n.event_id), checked: status.get(n.event_id) === "submitted" }]);
   }
-  return new Map(tasks.map((t) => [t.id, since(t, notes.get(t.project_id) ?? [], corrections, [client.get(t.project_id) ?? "", names[t.agent_id] ?? ""])]));
+  return new Map(tasks.map((t) => [t.id, since(t, notes.get(t.project_id) ?? [], steps, [client.get(t.project_id) ?? "", names[t.agent_id] ?? ""])]));
 }
 
 /** When something changed for each ticket: what changesOn lists, and what the User corrected on the ticket's own promise. */
 async function changeTimes(tasks: (ChangeTask & { origin_fact_id?: string | null })[]): Promise<Map<string, { at: string }[]>> {
-  const [changes, own] = await Promise.all([changesOn(tasks), userCorrections(tasks.flatMap((t) => t.origin_fact_id ?? []))]);
+  const ids = tasks.flatMap((t) => t.origin_fact_id ?? []);
+  const [changes, own, steps, notes] = await Promise.all([changesOn(tasks), userCorrections(ids), stepsOf(ids), inParts(ids, 100, async (part) => q(await db().from("facts").select("id,statement").in("id", part)) as { id: string; statement: string }[])]);
   return new Map(tasks.map((t) => {
     const fix = own.get(t.origin_fact_id ?? "");
+    const edit = editedSince(t, notes.find((n) => n.id === t.origin_fact_id), steps.get(t.origin_fact_id ?? ""));
     // One from before the ticket was opened is in its words.
-    return [t.id, [...(changes.get(t.id) ?? []), ...(fix && Date.parse(fix.at) > Date.parse(t.created_at) ? [fix] : [])]];
+    return [t.id, [...(changes.get(t.id) ?? []), ...(fix && Date.parse(fix.at) > Date.parse(t.created_at) ? [fix] : []), ...(edit ? [edit] : [])]];
   }));
 }
 
@@ -1516,6 +1538,33 @@ async function screenshotsOf(eventId: string): Promise<string[]> {
   return made?.[0]?.detail?.image_paths ?? [];
 }
 
+/**
+ * What the notes of a conversation closed after its submit, when the User confirmed one or the VA approved one the User
+ * had answered. A price or a day that another note replaced is closed by nothing else, so it needs no record.
+ */
+async function closedByAnswers(eventId: string): Promise<{ resolved: string[]; dismissed: string[] }> {
+  const notes = q(await db().from("facts").select("id,verdict,supersedes_id").eq("event_id", eventId)) as { id: string; verdict: string; supersedes_id: string | null }[];
+  const found: { note: string; detail: { resolved?: string[]; dismissed?: string[] } }[] = [];
+  for (const r of await logOf(["fact.settle", "fact.answer", "fact.answer_undo"], notes.map((n) => n.id))) {
+    const last = found.findLastIndex((x) => x.note === r.object_id);
+    if (r.action === "fact.answer_undo") found.splice(last, last < 0 ? 0 : 1);
+    // Her own words close nothing about the client until the VA has saved them.
+    else found.push({ note: r.object_id, detail: r.detail?.answer === "answer" ? {} : (r.detail ?? {}) });
+  }
+  const before = await earlierNotes(notes.filter((n) => ["approved", "edited"].includes(n.verdict)));
+  const replaced = before.length ? (q(await db().from("facts").select("id,section").in("id", before)) as { id: string; section: Section }[]).filter((f) => !OPEN_SECTIONS.includes(f.section)) : [];
+  return { resolved: [...found.flatMap((x) => x.detail.resolved ?? []), ...replaced.map((f) => f.id)], dismissed: found.flatMap((x) => x.detail.dismissed ?? []) };
+}
+
+/** The notes that a conversation replaced stand again once it is gone. The open tickets of the client learn of it. */
+async function tellStanding(p: Profile, event: { id: string; project_id: string }): Promise<void> {
+  const notes = q(await db().from("facts").select("id,statement,supersedes_id,created_at").eq("event_id", event.id).in("verdict", ["pending", "approved", "edited"]).not("supersedes_id", "is", null)) as { id: string; statement: string; supersedes_id: string; created_at: string }[];
+  for (const n of notes) {
+    const old = q(await db().from("facts").select("id,statement").in("id", await earlierNotes([n])).in("verdict", ["pending", "approved", "edited"])) as { id: string; statement: string }[];
+    for (const f of old) await audit(p, "fact.words", "fact", f.id, { project_id: event.project_id, before_statement: n.statement, statement: f.statement, since: n.created_at });
+  }
+}
+
 /** Takes back what the submit of a conversation did to the notes and the tickets of its client. */
 async function takeSubmitBack(event: { id: string; project_id: string }, said: string): Promise<void> {
   const log = ((await db().from("audit_log").select("detail").eq("action", "event.submit").eq("object_id", event.id).order("at", { ascending: false }).limit(1)).data ?? []) as { detail: { resolved?: string[]; dismissed?: string[]; cancelled?: string[] } | null }[];
@@ -1528,6 +1577,8 @@ async function takeSubmitBack(event: { id: string; project_id: string }, said: s
     const mine = q(await db().from("facts").select("supersedes_id").eq("event_id", event.id).in("verdict", ["approved", "edited"]).not("supersedes_id", "is", null)) as { supersedes_id: string }[];
     restore = mine.map((f) => f.supersedes_id);
   }
+  const answered = await closedByAnswers(event.id);
+  restore = Array.from(new Set([...restore, ...answered.resolved]));
   if (restore.length) {
     // Leave a fact resolved when another submitted conversation also replaced it.
     const others = q(await db().from("facts").select("supersedes_id,event_id").in("supersedes_id", restore).neq("event_id", event.id).in("verdict", ["approved", "edited"])) as { supersedes_id: string; event_id: string }[];
@@ -1536,8 +1587,9 @@ async function takeSubmitBack(event: { id: string; project_id: string }, said: s
     const back = restore.filter((id) => !keep.has(id));
     if (back.length) wrote(await db().from("facts").update({ resolved_at: null }).in("id", back).select("id"));
   }
-  if (Array.isArray(record?.dismissed) && record.dismissed.length) {
-    wrote(await db().from("tasks").update({ status: "suggested" }).in("id", record.dismissed).eq("status", "dismissed").select("id"));
+  const dismissed = [...(record?.dismissed ?? []), ...answered.dismissed];
+  if (dismissed.length) {
+    wrote(await db().from("tasks").update({ status: "suggested" }).in("id", dismissed).eq("status", "dismissed").select("id"));
   }
   if (record?.cancelled?.length) {
     const again = wrote(await db().from("tasks").update({ status: "received" }).in("id", record.cancelled).eq("status", "cancelled").select("id")) as { id: string }[];
@@ -2353,12 +2405,13 @@ async function promisesOf(tasks: Task[]) {
   const held = await heldBy(tasks.filter((t) => t.origin_fact_id));
   const ids = Array.from(new Set(held.flatMap((h) => [h.first, h.task.origin_fact_id]).filter((id): id is string => !!id)));
   const [facts, corrections] = await Promise.all([inParts(ids, 100, async (part) => q(await db().from("facts").select("id,event_id,statement").in("id", part)) as { id: string; event_id: string; statement: string }[]), userCorrections(ids)]);
+  const steps = await stepsOf(ids);
   return tasks.map((task) => {
     const first = held.find((h) => h.task.id === task.id)?.first;
     const note = facts.find((n) => n.id === task.origin_fact_id);
     const opened = facts.find((n) => n.id === first) ?? note;
     const fixes = new Map([...corrections].filter(([id]) => id === opened?.id || id === note?.id));
-    const fixed = opened && fixes.get(opened.id)?.was?.statement;
+    const fixed = (opened && fixes.get(opened.id)?.was?.statement) ?? editedSince(task, note, steps.get(note?.id ?? ""))?.from;
     const before = fixed ?? (opened && note && opened.id !== note.id ? opened.statement : null);
     const day = task.promised ?? null;
     // Only when the newer sentence writes out the day the ticket has now. Another date in it is no day of this work.
@@ -2709,6 +2762,17 @@ async function buildProject(project: Project, forAgent: boolean, withUnverified 
     const replaced = new Set<string>([...drafts.map((f) => f.supersedes_id).filter(Boolean), ...rawEvents.filter((e) => e.status === "ready" || e.status === "in_review").flatMap((e) => (Array.isArray(e.settles) ? e.settles : []))]);
     facts = [...drafts.filter((f) => !replaced.has(f.id)).sort((a, b) => (b.event_occurred_at ?? "").localeCompare(a.event_occurred_at ?? "")), ...facts.filter((f) => !replaced.has(f.id))];
   }
+
+  // A note does not stand as checked while a newer one about the same thing waits for the User's answer, or for the VA after
+  // it. That one is on the page with its own mark. A question asks about a note and takes the place of none but a question.
+  const rowOf = new Map([...noteRows, ...uncheckedRows].map((r) => [r.id as string, r as { section: string; supersedes_id: string | null }]));
+  const inDoubt = new Set<string>();
+  for (const f of [...needsInput, ...userAnswered.filter((x) => !on.get(x.id)?.settled)]) {
+    const replaces = (id: string) => !inDoubt.has(id) && (f.section !== "questions" || rowOf.get(id)?.section === "questions");
+    for (let id = f.supersedes_id; id && replaces(id); id = rowOf.get(id)?.supersedes_id ?? null) inDoubt.add(id);
+  }
+  historyFacts = [...facts.filter((f) => inDoubt.has(f.id)), ...historyFacts];
+  facts = facts.filter((f) => !inDoubt.has(f.id));
 
   // A price or a decision a newer note has replaced is history. A question and its answer stay as they were.
   const newer = new Set([...facts, ...historyFacts].map((f) => f.supersedes_id));
@@ -3167,7 +3231,8 @@ export const handlers: Record<string, Handler> = {
     const news = allNews.filter((n) => n.project_id === project.id);
     const unopened = [...new Set([...news.map(placeOf), ...tasks.filter((t) => t.mark).map((t) => `task:${t.id}`)])];
     const empty = !project.is_own && detail.events.length + detail.tasks.length + detail.files.length === 0 && contacts?.length === 0 && (await hasNothing(project.id));
-    return { ...detail, ...(asUser ? {} : { unopened, last_talk }), tasks, facts, contacts, empty };
+    const events = asUser ? await withSummariesThatHold(detail.events, new Set(facts.filter((f) => f.corrected_from !== undefined).map((f) => f.id)), unread) : detail.events;
+    return { ...detail, events, ...(asUser ? {} : { unopened, last_talk }), tasks, facts, contacts, empty };
   },
 
   /* ---------- uploads and files ---------- */
@@ -3429,6 +3494,7 @@ export const handlers: Record<string, Handler> = {
     const sttId = (event as any).stt_id as string | null;
     try {
       if (submitted) await takeSubmitBack(event, standsAsItWas(p, event.title, "deleted"));
+      await tellStanding(p, event);
       // What the VA calls off stays on her list as cancelled.
       await letGo(p, event, notes, newer, hers ? leaving : { ...leaving, gone: [] }, "deleted");
       if (!hers) {
@@ -3502,6 +3568,7 @@ export const handlers: Record<string, Handler> = {
     try {
       await backFromPast(p, to);
       if (event.status === "submitted") await takeSubmitBack(event, standsAsItWas(p, event.title, "moved"));
+      await tellStanding(p, event);
       await letGo(p, event, notes, newer, leaving, "moved");
       for (const t of leaving.history) {
         wrote(await db().from("tasks").update({ project_id: to.id, status: t.status }).eq("id", t.id).select("id"));
@@ -3820,6 +3887,10 @@ export const handlers: Record<string, Handler> = {
     if ("suggested_task" in args && !copied && JSON.stringify(TASK_WORDS.map((k) => row.suggested_task?.[k])) !== JSON.stringify(TASK_WORDS.map((k) => fact.suggested_task?.[k]))) await audit(p, "fact.task", "fact", fact.id);
     const fell = row.verdict === "declined";
     const turned = fell !== (fact.verdict === "declined");
+    // The other open tickets of the client may rest on these words. See changesOn.
+    const words = { project_id: fact.project_id, before_statement: fact.statement };
+    if (turned) await audit(p, "fact.words", "fact", fact.id, fell ? { ...words, statement: null } : { ...words, undo: true });
+    if (row.statement !== fact.statement) await audit(p, "fact.words", "fact", fact.id, { ...words, statement: row.statement });
     const settles = turned ? await untickReplaced(p, event, fact, fell) : ((event.settles ?? []) as string[]);
     // Not when a later conversation has closed it, or the VA took its work off.
     if (turned && !fell && !row.resolved_at && row.suggested_task) await bringBack(event.project_id, fact.id, openAgain(p, event.title));
@@ -4128,9 +4199,10 @@ export const handlers: Record<string, Handler> = {
     // One write, so nothing is half saved. The database allows it on a submitted conversation because a note left for the User is decided.
     const saved = await db().from("facts").update({ verdict, statement, verified_by: p.id, verified_at: new Date().toISOString(), resolved_at: null, ...(moved ? { follow_up_date: day } : {}) }).eq("id", fact.id).eq("verdict", "insufficient").eq("statement", fact.statement).not("resolved_at", "is", null).select("id");
     if ((wrote(saved) as { id: string }[]).length === 0) throw new RpcError(NOTE_CHANGED, 409);
-    await audit(p, "fact.settle", "fact", fact.id, { verdict, statement, before_statement: fact.statement });
+    const settled = { verdict, statement, before_statement: fact.statement };
     if (moved) await audit(p, "fact.day", "fact", fact.id, { day, before: fact.follow_up_date ?? null, only: false, same: false });
     if (verdict === "declined") {
+      await audit(p, "fact.settle", "fact", fact.id, settled);
       await standAgain(event.id, fact);
       await settleNotes(fact.project_id, [fact.id], { said: standsAsItWas(p, event.title) });
       await withdraw(p.name.split(" ")[0], [fact]);
@@ -4138,10 +4210,10 @@ export const handlers: Record<string, Handler> = {
     }
     // It counts like a note approved at submit: what it replaces is closed, and its work is suggested once.
     const over = await earlierNotes([fact]);
-    if (over.length) {
-      const closed = wrote(await db().from("facts").update({ resolved_at: new Date().toISOString() }).in("id", over).is("resolved_at", null).select("id")) as { id: string }[];
-      if (closed.length) wrote(await db().from("tasks").update({ status: "dismissed" }).in("origin_fact_id", closed.map((f) => f.id)).eq("status", "suggested").select("id"));
-    }
+    const closed = over.length ? (wrote(await db().from("facts").update({ resolved_at: new Date().toISOString() }).in("id", over).is("resolved_at", null).select("id")) as { id: string }[]) : [];
+    const put = closed.length ? (wrote(await db().from("tasks").update({ status: "dismissed" }).in("origin_fact_id", closed.map((f) => f.id)).eq("status", "suggested").select("id")) as { id: string }[]) : [];
+    // What this closed is kept with it, so that it stands again when the conversation is opened again, moved or deleted.
+    await audit(p, "fact.settle", "fact", fact.id, { ...settled, resolved: closed.map((f) => f.id), dismissed: put.map((t) => t.id) });
     if (fact.suggested_task && TASK_SECTIONS.includes(fact.section) && (await ticketedNotes([fact], await ticketsOf(fact.project_id, [fact.id]))).length === 0) {
       const task = fact.suggested_task as SuggestedTask;
       const made = await db().from("tasks").insert({ project_id: fact.project_id, agent_id: event.agent_id, title: task.title, description: task.description || statement, category: task.category || "Research", est_minutes: task.est_minutes ?? null, status: "suggested", origin_fact_id: fact.id, origin_event_id: fact.event_id, created_by: p.id }).select("id").single();
