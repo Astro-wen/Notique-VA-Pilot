@@ -753,7 +753,7 @@ test("a User with two VAs reads one name everywhere, and staff read the real one
 test("work she copied, saved or sent counts as used, and never takes the place of Edited it", async () => {
   const work = ticket("delivered", { agent_feedback: null, delivered_at: "2026-12-24T17:00:00Z" });
   tables.tasks = [work];
-  const waiting = async () => (await user("listProjects", {}))[0].to_review;
+  const waiting = async () => (await user("listProjects", {}))[0].waiting.filter((w: Row) => w.kind === "ready").length;
   const take = () => user("setTaskFeedback", { task_id: work.id, feedback: "used_as_is" });
   assert.equal(await waiting(), 1);
   assert.equal((await take()).agent_feedback, "used_as_is");
