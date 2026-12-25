@@ -3,6 +3,7 @@ import { createClient } from "@supabase/supabase-js";
 import { SUPABASE_PUBLISHABLE_KEY, SUPABASE_URL } from "@/lib/config";
 import { passwordProblem } from "@/lib/password";
 import { logDetail } from "./log";
+import { db } from "./supabase";
 import type { KitHandler, ServerKit } from "./kit";
 
 const NOT_CHANGED = "The password was not changed. Try again.";
@@ -11,7 +12,7 @@ export function passwordHandlers(kit: ServerKit): Record<string, KitHandler> {
   return {
     async changePassword(ctx, args) {
       const p = kit.me(ctx);
-      const { current, password } = args;
+      const { current, password, endpoint } = args;
       if (typeof current !== "string" || !current) throw new kit.RpcError("Enter your current password.", 403);
       // Used exactly as typed, as everywhere a password is set.
       const problem = passwordProblem(typeof password === "string" ? password : "");
@@ -47,6 +48,10 @@ export function passwordHandlers(kit: ServerKit): Record<string, KitHandler> {
         throw new kit.RpcError(NOT_CHANGED, 500);
       }
       await kit.audit(p, "user.change_password", "profile", p.id);
+      // Every other phone is signed out now, a lost one too, so only the one in hand still gets a notice.
+      const others = db().from("push_devices").delete().eq("agent_id", p.id);
+      const gone = await (typeof endpoint === "string" && endpoint ? others.neq("endpoint", endpoint) : others);
+      if (gone.error) logDetail("phones not taken off the list", gone.error);
       return { ok: true };
     },
   };

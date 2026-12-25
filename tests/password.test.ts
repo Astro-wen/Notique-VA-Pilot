@@ -11,6 +11,7 @@ const NEXT = "harbor light 7";
 let account = { password: NOW, sessions: new Set<string>() };
 let log: Record<string, unknown>[] = [];
 let calls: string[] = [];
+let phones: { agent_id: string; endpoint: string }[] = [];
 let refuse: { path: string; status: number; body: Record<string, unknown> } | null = null;
 
 process.env.NEXT_PUBLIC_SUPABASE_URL = "http://database.invalid";
@@ -42,6 +43,11 @@ globalThis.fetch = async (input, init) => {
     log.push(body);
     return new Response(null, { status: 201 });
   }
+  if (path === "DELETE /rest/v1/push_devices") {
+    const [whose, but] = [url.searchParams.get("agent_id"), url.searchParams.get("endpoint")];
+    phones = phones.filter((d) => `eq.${d.agent_id}` !== whose || `neq.${d.endpoint}` === but);
+    return Response.json([]);
+  }
   throw new Error(`unexpected call ${path}`);
 };
 
@@ -55,6 +61,7 @@ beforeEach(() => {
   log = [];
   calls = [];
   refuse = null;
+  phones = [];
 });
 
 test("every role changes the own password with the current one, and stays signed in on this screen", async () => {
@@ -134,4 +141,30 @@ test("the password that is filled in is three words and three digits, long enoug
     assert.equal(passwordProblem(password), null);
   }
   assert.ok(new Set(made).size > 1990);
+});
+
+test("the phones that were signed out get no notice any more, and only the one in hand stays", async () => {
+  const other = randomUUID();
+  const saved = () => (phones = ["one", "two", "three"].map((endpoint) => ({ agent_id: ID, endpoint })).concat({ agent_id: other, endpoint: "four" }));
+  const left = () => phones.map((d) => d.endpoint);
+  // Nothing was changed, so nobody was signed out.
+  saved();
+  await refused({ current: "winter-2025", password: NEXT, endpoint: "two" }, 403, "That is not your current password.");
+  refuse = { path: "PUT /auth/v1/user", status: 500, body: {} };
+  await refused({ current: NOW, password: NEXT, endpoint: "two" }, 500, "The password was not changed. Try again.");
+  refuse = null;
+  assert.equal(phones.length, 4);
+  await change({ current: NOW, password: NEXT, endpoint: "two" });
+  assert.deepEqual(left(), ["two", "four"]);
+  // Changed on a computer without notices, and with an address that is not theirs.
+  saved();
+  await change({ current: NEXT, password: NOW });
+  assert.deepEqual(left(), ["four"]);
+  saved();
+  await change({ current: NOW, password: NEXT, endpoint: "four" });
+  assert.deepEqual(left(), ["four"]);
+  // The password is changed by then, so that is what the person reads.
+  saved();
+  refuse = { path: "DELETE /rest/v1/push_devices", status: 500, body: {} };
+  assert.deepEqual(await change({ current: NEXT, password: NOW }), { ok: true });
 });

@@ -2,6 +2,7 @@
 import { useEffect, useId, useState } from "react";
 import { createPortal } from "react-dom";
 import { ApiError, rpc } from "@/lib/client/api";
+import { thisPhone } from "@/lib/client/push";
 import { passwordProblem } from "@/lib/password";
 import { PasswordInput } from "./PasswordInput";
 import { Button, ErrorNote, Field, Modal, composing, useToast } from "./ui";
@@ -37,7 +38,7 @@ export function ChangePassword({ open, onClose }: { open: boolean; onClose: () =
     setBusy(true);
     setProblem(null);
     try {
-      await rpc("changePassword", { current, password: next });
+      await rpc("changePassword", { current, password: next, endpoint: await thisPhone() });
       onClose();
       toast("Password changed.");
     } catch (err) {

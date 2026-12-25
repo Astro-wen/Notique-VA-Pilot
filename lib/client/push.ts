@@ -76,6 +76,9 @@ export const notNow = (userId: string) => choose(userId, "off");
 
 const current = async (): Promise<PushSubscription | null> => (await (await navigator.serviceWorker.getRegistration("/"))?.pushManager.getSubscription()) ?? null;
 
+/** The address of this phone, when it has one. */
+export const thisPhone = async (): Promise<string | undefined> => (await current().catch(() => null))?.endpoint;
+
 /** Makes the address this phone gets notices at, or finds the one it has, and saves it. quiet: without a first notice. */
 async function save(publicKey: string, quiet?: boolean) {
   await navigator.serviceWorker.register("/sw.js", { updateViaCache: "none" });
