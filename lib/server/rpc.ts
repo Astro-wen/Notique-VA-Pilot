@@ -2385,9 +2385,14 @@ async function buildProject(project: Project, forAgent: boolean, withUnverified 
   const [names, on] = await Promise.all([
     nameMap([...noteRows.map((r) => r.verified_by), ...askers.values(), ...asked.map((a) => a.by)]),
     // The VA's question goes with the note.
-    readOnNotes([...noteRows.filter((r) => r.verdict === "insufficient"), ...answeredAgain].map((r) => r.id), unread),
+    readOnNotes([...noteRows.filter((r) => r.verdict !== "declined"), ...uncheckedRows].map((r) => r.id), unread),
   ]);
 
+  // Her answer stays under the note once the VA has approved or edited it. A note she put right or confirmed since has her own last word.
+  const withAnswer = (f: Fact): Fact => {
+    const answer = ["approved", "edited"].includes(f.verdict) && !f.confirmed_by_user && on.get(f.id)?.answer;
+    return answer ? { ...f, answer } : f;
+  };
   let facts: Fact[] = [];
   let needsInput: Fact[] = [];
   let historyFacts: Fact[] = [];
@@ -2407,7 +2412,7 @@ async function buildProject(project: Project, forAgent: boolean, withUnverified 
         verified_by_name: r.verified_by ? names[r.verified_by] ?? null : null,
         confirmed_by_user: !!r.verified_by && r.verified_by === project.agent_id,
       };
-      return fact;
+      return withAnswer(fact);
     });
     facts = decorated.filter((f) => !f.resolved_at && (f.verdict === "approved" || f.verdict === "edited"));
     // Kept for the timeline, so a conversation still shows what came out of it after an item is done or replaced.
@@ -2430,8 +2435,9 @@ async function buildProject(project: Project, forAgent: boolean, withUnverified 
     const drafts: Fact[] = uncheckedRows.filter((r) => !r.resolved_at && r.verdict !== "insufficient").map((r) => {
       const ev = unchecked.find((e) => e.id === r.event_id);
       const speakers = (ev?.speaker_map ?? {}) as Record<string, string>;
+      const confirmed = !!r.verified_by && r.verified_by === project.agent_id;
       return {
-        ...r,
+        ...withAnswer({ ...r, confirmed_by_user: confirmed }),
         evidence: ((r.evidence ?? []) as Evidence[]).map((e) => ({ ...e, speaker: speakers[e.speaker] || e.speaker })),
         // The VA's work in progress stays private: until submit every note reads as an unchecked AI note.
         verdict: "pending",
@@ -2443,7 +2449,7 @@ async function buildProject(project: Project, forAgent: boolean, withUnverified 
         unverified: true,
         unsure: r.confidence !== null && Number(r.confidence) < 0.6,
         // The user's own correction is theirs to see. See correctFact.
-        confirmed_by_user: !!r.verified_by && r.verified_by === project.agent_id,
+        confirmed_by_user: confirmed,
         event_title: ev?.title,
         event_occurred_at: ev?.occurred_at,
       } as Fact;
@@ -3677,8 +3683,10 @@ export const handlers: Record<string, Handler> = {
     const leftForUser = fact.verdict === "insufficient" && p.role !== "agent";
     const closable = ["approved", "edited"].includes(fact.verdict) && ["questions", "next_steps", "risks"].includes(fact.section);
     if (ev?.status !== "submitted" || !(leftForUser || closable)) throw new RpcError("This note cannot be marked done.");
-    // A question she answered is closed already. This says that the VA is done with her answer, and it stays on her page.
+    // A question or a risk she answered is closed already. This says that the VA is done with her answer, and it stays on her page.
     if (leftForUser && fact.resolved_at && (await readOnNotes([fact.id], unread)).get(fact.id)?.answer) {
+      // Any other note says something about the client, and would be lost. It is approved or edited.
+      if (!args.undo && !["questions", "risks"].includes(fact.section)) throw new RpcError("Approve or edit this note.");
       wrote(await db().from("audit_log").insert({ actor_id: p.id, action: SETTLED, object_type: "fact", object_id: fact.id, detail: { undo: !!args.undo } }).select("id"));
       return { ok: true };
     }

@@ -5,7 +5,6 @@ import { BadgeCheck } from "lucide-react";
 import { rpc } from "@/lib/client/api";
 import { dayUnder, plainDate, projectLine } from "@/lib/client/format";
 import { PROFILE_GROUPS, type Fact, type ShareView } from "@/lib/types";
-import { tagLabel } from "@/components/DealFacts";
 import { ordered, underTitles } from "@/components/dealNote";
 import { Badge, Button, Empty, Logo, Spinner, useLoad } from "@/components/ui";
 
@@ -27,11 +26,9 @@ function Statement({ fact, agent, tz, plain }: { fact: Fact; agent: string; tz: 
         who && !fact.statement.toLowerCase().startsWith(who.toLowerCase())
         ? `${who} promised`
         : null
-      : fact.section === "questions"
-        ? tagLabel(fact)
-        : fact.tag && !QUIET.has(fact.tag)
-          ? fact.tag
-          : null;
+      : fact.tag && !QUIET.has(fact.tag)
+        ? fact.tag
+        : null;
   const due = dayUnder(fact, tz, false, plainDate);
   const before = fact.change_type === "changed" && fact.changed_from ? `Before: ${fact.changed_from}` : "";
   return (

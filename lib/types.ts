@@ -615,7 +615,7 @@ export type WorkTarget =
   | { to: "queue" }
   | { to: "checkin" }
   /** tab: the page of the client it is on, Deal status when it is left out. */
-  | { to: "client"; project_id: string; tab?: "documents" }
+  | { to: "client"; project_id: string; tab?: "documents"; /** The note of her answer, brought into view. */ note?: string }
   | { to: "sources" };
 
 /** One row of the worklist. */

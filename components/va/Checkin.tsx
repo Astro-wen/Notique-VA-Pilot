@@ -239,7 +239,7 @@ export function Checkin({ nav }: { nav: VaNav }) {
       </SectionTitle>
       <Card className="divide-y divide-line overflow-hidden">
         {(whole.includes("answers") ? data.answers : data.answers.slice(0, NEWS)).map((a) => (
-          <AnsweredNote key={a.id} className="px-4 py-3" note={a.title} answer={a.answer} tz={tz} client={a.project_name} onClient={() => nav.go("project", { id: a.project_id, tab: "profile", from: "checkin" })} />
+          <AnsweredNote key={a.id} className="px-4 py-3" note={a.title} answer={a.answer} tz={tz} client={a.project_name} onClient={() => nav.go("project", { id: a.project_id, tab: "profile", from: "checkin", note: a.id })} />
         ))}
         {data.answers.length > NEWS && !whole.includes("answers") ? (
           <button className="btn w-full px-4 py-2.5 text-left text-[13px] font-medium text-accent !-outline-offset-2 hover:bg-[#fafafa] pointer-coarse:min-h-11" onClick={() => setWhole((ids) => [...ids, "answers"])}>

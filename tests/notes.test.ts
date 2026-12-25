@@ -961,7 +961,7 @@ test("a price she answered a question on stays on her page with her words, also 
   await va("setVerdict", { fact_id: NOTE, verdict: "edited", statement: "The house is asking $785,000." });
   await va("submitEvent", { event_id: EVENT, checks: CHECKED });
   const after = await user("getProject", { project_id: PROJECT, as_agent: true });
-  assert.deepEqual([after.facts.map((f: Row) => f.statement), after.userAnswered], [["The house is asking $785,000."], []]);
+  assert.deepEqual([after.facts.map((f: Row) => [f.statement, f.answer.text]), after.userAnswered], [[["The house is asking $785,000.", "Use 785."]], []]);
 });
 
 /** The note as the User answered it, in a conversation the VA submitted long ago. */
@@ -986,6 +986,11 @@ test("the VA settles a note she answered from Deal status, also after the 24 hou
   const WORDS = "The house is asking $785,000, says Jarvis.";
   assert.deepEqual(await va("settleAnswer", { fact_id: NOTE, from_statement: PRICE, statement: WORDS }), { ok: true });
   assert.deepEqual(await page(), [[[WORDS, "edited"]], []]);
+  // Her answer stays under it, for the VA and on her page.
+  for (const as of [va, user]) assert.equal((await as("getProject", { project_id: PROJECT })).facts[0].answer.text, "Use 785.");
+  // The page made for somebody else does not have it.
+  tables.share_links.push({ id: randomUUID(), token: "t", project_id: PROJECT, revoked_at: null, expires_at: "2099-01-01T00:00:00Z" });
+  assert.equal(JSON.stringify(await handlers.shareView({ profile: null } as never, { token: "t" })).includes("Use 785"), false);
   assert.equal(note().verified_by, VA.id);
   // Settled is settled, for a second VA and for her.
   await assert.rejects(va("settleAnswer", { fact_id: NOTE, from_statement: WORDS }), { status: 409 });
@@ -1015,6 +1020,20 @@ test("a question she answered leaves the VA's lists once the VA is done with it,
   await va("resolveFact", { fact_id: NOTE, undo: true });
   assert.deepEqual(await lists(), before);
   assert.ok(note().resolved_at);
+});
+
+test("a risk she answered can be done with, any other statement is approved or edited, and once she puts it right herself her old answer goes", async () => {
+  answeredNote({ section: "risks", statement: "The deck may be soft." });
+  assert.deepEqual(await va("resolveFact", { fact_id: NOTE }), { ok: true });
+  for (const section of ["people", "next_steps"]) {
+    answeredNote({ section, statement: "Glenn wants a say in the price." });
+    await assert.rejects(va("resolveFact", { fact_id: NOTE }), { message: "Approve or edit this note." });
+  }
+  await va("settleAnswer", { fact_id: NOTE, from_statement: "Glenn wants a say in the price." });
+  const shown = async () => (await user("getProject", { project_id: PROJECT })).facts[0].answer?.text;
+  assert.equal(await shown(), "Use 785.");
+  note().verified_by = USER.id;
+  assert.equal(await shown(), undefined);
 });
 
 test("a price she answered on gives way to the newer note that replaces it, an answered question stays", async () => {

@@ -115,7 +115,7 @@ test("a task loses the sentence that says where it came from, and only that", ()
 
 test("a stored reason is only ever one of the plain sentences", () => {
   const vendor = "AI extraction is not configured. Add OPENROUTER_API_KEY in Vercel and redeploy.";
-  assert.equal(conversationProblem(vendor), "This did not finish. Try again.");
+  assert.equal(conversationProblem(vendor), "This did not finish.");
   assert.equal(watchProblem(vendor), "The check did not work. Try again.");
   assert.equal(draftProblem(vendor), "The draft could not be written.");
   assert.equal(conversationProblem("There is no text in this file. Ask for another copy."), "There is no text in this file. Ask for another copy.");

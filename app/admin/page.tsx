@@ -680,7 +680,7 @@ function AdminPage() {
           <>
             <div>
               <SectionTitle className="mt-6">Users</SectionTitle>
-              {reach.data && !channels ? <p className="mt-0.5 text-[13px] text-ink-2">Email and texts are not connected. Your assistants tell Users themselves.</p> : null}
+              {reach.data && !channels ? <p className="mt-0.5 text-[13px] text-ink-2">Email and texts are not connected. Your VAs tell Users themselves.</p> : null}
               {off ? <p className="mt-2 rounded-lg bg-warn-soft px-3 py-2.5 text-[13px] text-warn">{off}</p> : null}
               <Card className="mt-2 overflow-hidden">
                 {agents.length === 0 ? (

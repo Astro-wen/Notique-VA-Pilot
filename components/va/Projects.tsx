@@ -262,7 +262,7 @@ export function TicketList({ children }: { children: React.ReactNode }) {
   return <Card className="divide-y divide-line overflow-hidden">{children}</Card>;
 }
 
-export function ProjectView({ nav, projectId, tab, taskId }: { nav: VaNav; projectId: string; tab: string; taskId: string | null }) {
+export function ProjectView({ nav, projectId, tab, taskId, note }: { nav: VaNav; projectId: string; tab: string; taskId: string | null; note: string | null }) {
   const toast = useToast();
   const { data, error, loading, reload } = useLoad(() => rpc<ProjectDetail>("getProject", { project_id: projectId }), [projectId], { refreshMs: 30000 });
   const [dialog, setDialog] = useState<"edit" | "share" | "add" | "ticket" | "contacts" | null>(null);
@@ -305,6 +305,13 @@ export function ProjectView({ nav, projectId, tab, taskId }: { nav: VaNav; proje
       })
       .catch(() => {});
   }, [isNew, projectId, place, taskId, reload, nav.refreshCounts]); // eslint-disable-line react-hooks/exhaustive-deps
+  // Opened from an answer on Today or in Check-in: the note comes into view and is marked for a moment.
+  const loaded = !!data;
+  useEffect(() => {
+    const row = loaded && note ? document.getElementById(`note-${note}`) : null;
+    row?.scrollIntoView({ block: "center", behavior: "auto" });
+    row?.classList.add("flash");
+  }, [loaded, note]);
   if (error && !data) return <ErrorNote message={error} onRetry={() => reload()} />;
   if (loading && !data) return <Spinner />;
   if (!data) return null;

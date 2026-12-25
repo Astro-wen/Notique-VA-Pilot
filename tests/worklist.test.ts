@@ -581,7 +581,7 @@ test("what a User did on her own stands among the new messages, the newest first
   const did = (kind: "answer" | "cancelled" | "file", hour: number, text: string, about: string | null = null) => ({ kind, id: kind, agent_id: JARVIS.id, project_id: "card-dana", at: la(23, hour).toISOString(), text, about });
   const list = buildWorklist(input({ tickets: [ticket({ new_message: message })], news: [did("answer", 12, "Only the metal one.", "Does the shed stay?"), did("cancelled", 11, "Book the stager"), did("file", 9, "roof.pdf"), { ...did("file", 8, "sign.jpg", "Order the sign"), id: "sign", task_id: "t9" }] }), NOW);
   assert.deepEqual(group(list, "messages").items.map((i) => [i.key, i.title, i.about ?? null, i.client, i.when, i.open]), [
-    ["answer:answer", "Only the metal one.", "Does the shed stay?", "Dana Whitfield", "Today, 12:00 PM PST", { to: "client", project_id: "card-dana" }],
+    ["answer:answer", "Only the metal one.", "Does the shed stay?", "Dana Whitfield", "Today, 12:00 PM PST", { to: "client", project_id: "card-dana", note: "answer" }],
     ["cancelled:cancelled", "Jarvis cancelled: Book the stager", null, "Dana Whitfield", "Today, 11:00 AM PST", { to: "ticket", project_id: "card-dana", task_id: "cancelled" }],
     ["message:t1", "Send Dana the Kirkland shortlist", null, "Dana Whitfield", "Today, 10:00 AM PST", { to: "ticket", project_id: "card-dana", task_id: "t1" }],
     ["file:file", "New file from Jarvis: roof.pdf", null, "Dana Whitfield", "Today, 9:00 AM PST", { to: "client", project_id: "card-dana", tab: "documents" }],

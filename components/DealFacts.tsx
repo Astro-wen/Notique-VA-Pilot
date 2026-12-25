@@ -1,6 +1,6 @@
 "use client";
 import { useState } from "react";
-import { BadgeCheck, CalendarClock, Check, ChevronDown, CircleDashed, Quote } from "lucide-react";
+import { BadgeCheck, CalendarClock, Check, ChevronDown, CircleDashed } from "lucide-react";
 import { saysAgain } from "@/lib/client/figures";
 import { clock, dateOnly, dayUnder, inSentence, oldDay } from "@/lib/client/format";
 import { OPEN_SECTIONS, PROFILE_GROUPS, type Fact } from "@/lib/types";
@@ -22,15 +22,14 @@ const TAG_TONE: Record<string, "neutral" | "ok" | "accent" | "bad" | "warn"> = {
 };
 
 /** The short label on an item, for the VA. Commitments say who made the promise, and work asked of the assistant who asked. `user` is the User's name. */
-export function tagLabel(fact: Fact, user?: string | null): string | null {
+function tagLabel(fact: Fact, user?: string | null): string | null {
   if (fact.section === "next_steps") {
     if (fact.tag === "Request") return `${user?.split(" ")[0] || "User"} asked`;
     if (fact.tag === "User") return `${fact.subject || "User"} promised`;
     if (fact.tag === "Client") return `${fact.subject || "Client"} promised`;
     return fact.subject ? `${fact.subject} promised` : null;
   }
-  if (fact.section === "questions") return fact.answer ? null : "Open question";
-  return fact.tag ?? null;
+  return fact.tag === "Other" ? null : (fact.tag ?? null);
 }
 
 /**
@@ -47,8 +46,8 @@ export function FactRow({ fact, tz, action, asUser, userName, sourced, mixed = t
   const old = asUser && !fact.follow_up_condition ? oldDay(fact, change, tz) : null;
   const changed = fact.change_type === "changed" && !saysAgain(fact);
   const day = dayUnder(fact, tz, !!old);
-  // On her page a row without a quote still tells which conversation it is from.
-  const opens = fact.evidence.length > 0 || (!!asUser && !sourced && !!fact.event_title);
+  // A row without a quote still tells which conversation it is from.
+  const opens = fact.evidence.length > 0 || (!sourced && !!fact.event_title);
   const mark =
     fact.unverified && fact.confirmed_by_user ? (
       // The user put this one right before the assistant checked the conversation.
@@ -69,6 +68,14 @@ export function FactRow({ fact, tz, action, asUser, userName, sourced, mixed = t
         {asUser ? "Confirmed by you" : `Confirmed by ${user}`}
       </span>
     ) : null;
+  // For the VA everything beside the sentence stands on one line, with the quote at its end. A note with nothing beside it has the quote behind the sentence.
+  const beside = !asUser && !!(label || changed || day || mark);
+  const quote =
+    !asUser && opens ? (
+      <button onClick={() => setOpen((v) => !v)} aria-expanded={open} className={cx("btn rounded text-[13px] font-normal text-accent hover:underline pointer-coarse:min-h-11 pointer-coarse:px-1", !beside && "ml-1")}>
+        {fact.evidence.length ? "Quote" : "Source"}
+      </button>
+    ) : null;
   const chevron = <ChevronDown className={cx("h-3 w-3 shrink-0 transition-transform", open && "rotate-180")} aria-hidden />;
   return (
     // On a phone the action sits under the note, so the note keeps the full width.
@@ -85,6 +92,7 @@ export function FactRow({ fact, tz, action, asUser, userName, sourced, mixed = t
           ) : (
             fact.statement
           )}
+          {quote && !beside ? <> {quote}</> : null}
         </p>
         {fact.answer && asUser ? <p className="mt-1 text-[15px] leading-snug [overflow-wrap:anywhere]">You answered: {fact.answer.text}</p> : null}
         {fact.answer && !asUser ? (
@@ -95,46 +103,38 @@ export function FactRow({ fact, tz, action, asUser, userName, sourced, mixed = t
             </p>
           </div>
         ) : null}
-        {label || changed ? (
-          <div className="mt-1.5 flex flex-wrap gap-1.5">
+        {beside || changed ? (
+          <div className="mt-1.5 flex flex-wrap items-center gap-x-2.5 gap-y-1.5">
             {label ? <Badge tone={TAG_TONE[fact.tag ?? ""] ?? (fact.section === "next_steps" && (fact.tag === "User" || fact.tag === "Request") ? "accent" : "neutral")}>{label}</Badge> : null}
             {changed ? (
               <Badge tone="warn" className="!whitespace-normal pointer-coarse:text-[13px]">
                 {fact.changed_from ? `Changed from ${fact.changed_from}` : "Updated"}
               </Badge>
             ) : null}
+            {beside ? (
+              <>
+                {day ? <span className="text-[13px] tabular-nums text-ink-2">{day}</span> : null}
+                {mark}
+                {quote}
+              </>
+            ) : null}
           </div>
         ) : null}
-        {day ? (
+        {day && asUser ? (
           <p className="mt-1.5 flex items-center gap-1.5 text-[13px] tabular-nums text-ink-2 pointer-coarse:text-sm">
             <CalendarClock className="h-3.5 w-3.5 shrink-0 text-ink-3" />
             {day}
           </p>
         ) : null}
         {confirm?.field ? <div className="mt-2.5">{confirm.field}</div> : null}
-        {confirm?.buttons || lineAction || opens || firm || mark || (fact.event_title && !sourced) ? (
-          <div className={cx("flex flex-wrap items-center gap-x-3", confirm ? "mt-2.5" : asUser ? "mt-1 gap-y-1.5" : "mt-2 gap-y-1.5")}>
+        {asUser && (confirm?.buttons || lineAction || opens || firm || mark) ? (
+          <div className={cx("flex flex-wrap items-center gap-x-3", confirm ? "mt-2.5" : "mt-1 gap-y-1.5")}>
             {confirm?.buttons}
-            {asUser ? (
-              opens ? (
-                <button onClick={() => setOpen((v) => !v)} aria-expanded={open} aria-label={sourced || !when ? undefined : `${when}, source`} className={cx("btn -mx-1 inline-flex h-7 items-center gap-1 rounded-md px-1 text-[13px] tabular-nums text-ink-3 hover:text-ink pointer-coarse:h-11 pointer-coarse:text-sm", confirm ? "pointer-coarse:-my-1" : "pointer-coarse:-my-2")}>
-                  {sourced || !when ? "Quote" : when}
-                  {chevron}
-                </button>
-              ) : null
-            ) : opens ? (
-              // One line, however long the conversation's name is. The name gives way, the date stays.
-              <button onClick={() => setOpen((v) => !v)} aria-expanded={open} className="btn inline-flex h-7 min-w-0 max-w-full items-center gap-1.5 rounded-full border border-line px-2.5 text-xs text-accent hover:bg-accent-soft">
-                <Quote className="h-3 w-3 shrink-0" />
-                <span className="truncate">{sourced ? "Quote" : (fact.event_title ?? "Source")}</span>
-                {when && !sourced ? <span className="shrink-0 tabular-nums text-ink-3">{when}</span> : null}
+            {opens ? (
+              <button onClick={() => setOpen((v) => !v)} aria-expanded={open} aria-label={sourced || !when ? undefined : `${when}, source`} className={cx("btn -mx-1 inline-flex h-7 items-center gap-1 rounded-md px-1 text-[13px] tabular-nums text-ink-3 hover:text-ink pointer-coarse:h-11 pointer-coarse:text-sm", confirm ? "pointer-coarse:-my-1" : "pointer-coarse:-my-2")}>
+                {sourced || !when ? "Quote" : when}
                 {chevron}
               </button>
-            ) : fact.event_title && !sourced ? (
-              <span className="inline-flex h-7 min-w-0 max-w-full items-center gap-1.5 rounded-full border border-line px-2.5 text-xs text-ink-2">
-                <span className="truncate">{fact.event_title}</span>
-                {when ? <span className="shrink-0 tabular-nums text-ink-3">{when}</span> : null}
-              </span>
             ) : null}
             {firm ? <span className="text-[13px] text-ink-2 pointer-coarse:text-sm">{firm}</span> : null}
             {mark}
@@ -143,7 +143,7 @@ export function FactRow({ fact, tz, action, asUser, userName, sourced, mixed = t
         ) : null}
         <Fold open={open} enter>
           <div className={cx("space-y-1.5", asUser ? "pt-1" : "pt-2")}>
-            {asUser && !sourced && fact.event_title ? <p className="text-[13px] font-medium text-ink-2 [overflow-wrap:anywhere] pointer-coarse:text-sm">{fact.event_title}</p> : null}
+            {!sourced && fact.event_title ? <p className="text-[13px] font-medium text-ink-2 [overflow-wrap:anywhere] pointer-coarse:text-sm">{asUser || !when ? fact.event_title : `${fact.event_title}, ${when}`}</p> : null}
             {asUser && fact.answer?.question ? <p className="text-[13px] text-ink-2 [overflow-wrap:anywhere] pointer-coarse:text-sm">You were asked: {fact.answer.question}</p> : null}
             {fact.evidence.map((ev, i) => (
               <blockquote key={i} className="rounded-lg bg-page px-3 py-2 text-[13px] text-ink-2 pointer-coarse:text-sm">
@@ -242,13 +242,15 @@ export function DealFacts({
             {b.title ? <div className="text-[13px] font-semibold text-ink pointer-coarse:text-sm">{b.title}</div> : null}
             <div className="divide-y divide-line">
               {b.rows.map((f) => {
-                const canClose = !f.unverified && !f.answer && OPEN_SECTIONS.includes(f.section);
+                // She answered, and the VA has not approved or edited the note since.
+                const unsettled = !!f.answer && f.verdict === "insufficient";
+                const canClose = !f.unverified && !unsettled && OPEN_SECTIONS.includes(f.section);
                 const say = f.section === "next_steps" ? "Mark done" : "Mark resolved";
                 if (!resolveInPlace) return <FactRow key={f.id} fact={f} tz={tz} asUser={asUser} mixed={mixed} change={changes?.get(f.id)} />;
                 return (
                   <AnswerRow key={f.id} answered={answered} row={f}>
                     {(held) => (
-                      <>
+                      <div id={`note-${f.id}`} className="-mx-2 rounded-lg px-2">
                         <FactRow
                           fact={f}
                           tz={tz}
@@ -277,13 +279,13 @@ export function DealFacts({
                             ) : null
                           }
                         />
-                        {f.answer && settle ? settle(f, { busy: held || busy === f.id, close: () => void close(f) }) : null}
+                        {unsettled && settle ? settle(f, { busy: held || busy === f.id, close: () => void close(f) }) : null}
                         {failed?.id === f.id ? (
                           <p role="alert" className="-mt-1 pb-3 text-[13px] text-bad pointer-coarse:text-sm">
                             {failed.message}
                           </p>
                         ) : null}
-                      </>
+                      </div>
                     )}
                   </AnswerRow>
                 );

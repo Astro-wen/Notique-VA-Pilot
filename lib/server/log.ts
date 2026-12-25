@@ -12,7 +12,7 @@ export function logDetail(where: string, detail: unknown): void {
 /** The plain sentences for work that could not be done. They are stored and shown, so nothing else may be. */
 export const NO_TEXT = "There is no text in this file. Ask for another copy.";
 export const NO_SPEECH = "There is no speech in this recording. Ask for another copy.";
-export const NOT_FINISHED = "This did not finish. Try again.";
+export const NOT_FINISHED = "This did not finish.";
 export const FILE_MISSING = "The file is missing. Delete this and add it again.";
 export const NOT_SET_UP = "This is not set up yet. Tell your admin.";
 export const CHECK_FAILED = "The check did not work. Try again.";

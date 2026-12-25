@@ -255,6 +255,18 @@ export function Verify({ nav, eventId }: { nav: VaNav; eventId: string }) {
       return next;
     });
   }, []);
+  // The hint at "Add note" goes with whatever is pressed next.
+  const hinted = !!problems.lines;
+  useEffect(() => {
+    if (!hinted) return;
+    const next = (e: Event) => (e as KeyboardEvent).key !== "Tab" && say("lines", null);
+    window.addEventListener("click", next, true);
+    window.addEventListener("keydown", next, true);
+    return () => {
+      window.removeEventListener("click", next, true);
+      window.removeEventListener("keydown", next, true);
+    };
+  }, [hinted, say]);
   const [summaryDraft, setSummaryDraft] = useState<string | null>(null);
   // The summary was saved by hand on this visit, so it is newer than any correction.
   const [ownSummary, setOwnSummary] = useState(false);
@@ -1337,7 +1349,6 @@ export function Verify({ nav, eventId }: { nav: VaNav; eventId: string }) {
                       className={cx("mt-1 h-3.5 w-3.5 shrink-0 accent-[#4b75f2]", isSelected || problems.lines ? "" : "lg:opacity-0 lg:focus:opacity-100 lg:group-hover:opacity-100")}
                       checked={isSelected}
                       onChange={(e) => {
-                        say("lines", null);
                         setSelected((cur) => (e.target.checked ? [...cur, l.id].slice(-4) : cur.filter((id) => id !== l.id)));
                       }}
                     />
@@ -1530,7 +1541,8 @@ export function Verify({ nav, eventId }: { nav: VaNav; eventId: string }) {
                           </button>
                         ));
                       const unsure = isUnsure(f) && !isReworded(f) && !done;
-                      const quotes = f.evidence.length ? (
+                      // A source of one line stands beside the notes as it is.
+                      const quotes = f.evidence.length && detail.lines.length > 1 ? (
                         <div className="space-y-1.5">
                           {quotesFor(f.evidence, f.statement).map((ev) => (
                             <QuoteLine key={ev.line_id} ev={ev} note={f.statement} context={context} speaker={nameOf(ev.speaker)} onJump={() => jump(ev.line_id, ev.start_ms)} />
@@ -1560,7 +1572,7 @@ export function Verify({ nav, eventId }: { nav: VaNav; eventId: string }) {
                           <div className="mb-2 flex flex-wrap items-center gap-1.5 empty:hidden">
                             {f.origin === "va" ? <Badge>{addedBy(f)}</Badge> : f.change_type === "changed" ? <Badge tone="warn" className="!whitespace-normal">Changed{f.changed_from ? ` from ${f.changed_from}` : ""}</Badge> : null}
                             {unsure ? <Badge tone="warn">Check closely</Badge> : null}
-                            {f.section === "next_steps" && f.tag ? <Badge tone={f.tag === "User" || isRequest(f) ? "accent" : "neutral"}>{f.subject && !isRequest(f) ? `${f.subject} promised` : promiseKind(f.tag, first)}</Badge> : f.tag ? <Badge>{f.tag}</Badge> : null}
+                            {f.section === "next_steps" && f.tag && (f.tag !== "Other" || f.subject) ? <Badge tone={f.tag === "User" || isRequest(f) ? "accent" : "neutral"}>{f.subject && !isRequest(f) ? `${f.subject} promised` : promiseKind(f.tag, first)}</Badge> : f.tag && f.tag !== "Other" ? <Badge>{f.tag}</Badge> : null}
                             {f.subject && f.section !== "next_steps" && !f.statement.toLowerCase().startsWith(f.subject.toLowerCase()) ? <Badge>{f.subject}</Badge> : null}
                           </div>
 

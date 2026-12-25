@@ -6,7 +6,7 @@ import { Button, Field, Input, Textarea } from "../ui";
 
 /**
  * Under a note the User answered in her own words, in Deal status: approved as it stands or in other words, or done with.
- * A question is only done with. `checking` is set while its conversation is open again, and the note is settled there.
+ * A question is only done with, and what is said about the client is only approved. `checking` is set while its conversation is open again, and the note is settled there.
  */
 export function SettleAnswer({ fact, checking, busy, onDone, onSaved }: { fact: Fact; checking?: () => void; busy: boolean; onDone: () => void; /** Resolves once the page shows it. */ onSaved: () => Promise<unknown> }) {
   const [draft, setDraft] = useState<{ statement: string; day: string } | null>(null);
@@ -68,9 +68,11 @@ export function SettleAnswer({ fact, checking, busy, onDone, onSaved }: { fact: 
               </Button>
             </>
           ) : null}
-          <Button size="sm" busy={busy} disabled={saving} onClick={onDone}>
-            Mark resolved
-          </Button>
+          {["questions", "risks"].includes(fact.section) ? (
+            <Button size="sm" busy={busy} disabled={saving} onClick={onDone}>
+              Mark resolved
+            </Button>
+          ) : null}
         </div>
       )}
       {failed ? (

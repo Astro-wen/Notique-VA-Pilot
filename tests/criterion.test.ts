@@ -2,7 +2,7 @@ import assert from "node:assert/strict";
 import { test } from "node:test";
 import { criterion } from "@/components/criterion";
 
-const note = { section: "needs" as const, tag: "Deal breaker", statement: "No busy street." };
+const note = { section: "needs" as const, tag: "Deal breaker", statement: "No busy street.", verdict: "approved" as const };
 
 test("a note under Criteria tells the User how firm it is, and no other note does", () => {
   for (const tag of ["Must have", "Nice to have", "Deal breaker"]) assert.equal(criterion({ ...note, tag }), tag);
@@ -19,7 +19,9 @@ test("a sentence that says it itself gets no second word for it", () => {
 test("the tag of the old words does not stand beside the User's own", () => {
   const corrected = { ...note, statement: "A busy street is fine.", corrected_from: note.statement };
   assert.equal(criterion({ ...corrected, confirmed_by_user: true }), null);
-  assert.equal(criterion({ ...note, answer: { text: "She changed her mind.", question: null, at: "2026-12-20T10:00:00Z" } }), null);
+  const answer = { text: "She changed her mind.", question: null, at: "2026-12-20T10:00:00Z" };
+  assert.equal(criterion({ ...note, verdict: "insufficient", answer }), null);
+  assert.equal(criterion({ ...note, answer }), "Deal breaker");
   // Confirmed as it stands, only the day corrected, or checked by the VA since then.
   assert.equal(criterion({ ...note, confirmed_by_user: true }), "Deal breaker");
   assert.equal(criterion({ ...note, confirmed_by_user: true, corrected_from: note.statement }), "Deal breaker");

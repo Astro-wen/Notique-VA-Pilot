@@ -7,7 +7,8 @@ export function AnsweredNote({ note, answer, tz, client, onClient, className }: 
   if (!answer) return null;
   return (
     <div className={className ?? "py-3"}>
-      <p className="text-sm text-ink-2 [overflow-wrap:anywhere]">{answer.question ? `${/[.?!]$/.test(note.trim()) ? note.trim() : `${note.trim()}.`} ${answer.question}` : note}</p>
+      <p className="text-sm text-ink-2 [overflow-wrap:anywhere]">{answer.question ?? note}</p>
+      {answer.question ? <p className="mt-0.5 text-[13px] text-ink-3 [overflow-wrap:anywhere]">{note}</p> : null}
       <p className="mt-0.5 text-sm font-medium [overflow-wrap:anywhere]">{answer.text}</p>
       <p className="mt-0.5 flex flex-wrap gap-x-3 text-[13px] tabular-nums text-ink-3 pointer-coarse:text-sm">
         {client ? (
