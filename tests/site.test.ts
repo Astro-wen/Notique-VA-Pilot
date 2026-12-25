@@ -49,13 +49,15 @@ beforeEach(() => {
   tables = { profiles: [admin, va, other, her].map((p) => ({ ...p })), assignments: [{ va_id: va.id, agent_id: her.id, created_at: "2026-12-01T00:00:00Z" }], contact_prefs: [], site_settings: [], audit_log: [], projects: [] };
 });
 
-test("the contact is what the admin named, for everybody and with three fields only", async () => {
+test("the contact is what the admin named, and everybody reads only the way that is shown", async () => {
   assert.ok(PUBLIC_FUNCTIONS.has("notiqueContact"));
   assert.equal(await as(null, "notiqueContact"), null);
   assert.equal(askContact(null), "Ask your Notique contact.");
   await as(admin, "setNotiqueContact", { name: " Dora ", phone: "310 555 0123", email: "dora@example.invalid" });
   const contact = await as(null, "notiqueContact");
-  assert.deepEqual(contact, { name: "Dora", phone: "+13105550123", email: "dora@example.invalid" });
+  assert.deepEqual(contact, { name: "Dora", phone: "+13105550123", email: null });
+  assert.deepEqual(await as(admin, "adminContact"), { name: "Dora", phone: "+13105550123", email: "dora@example.invalid" });
+  for (const p of [null, va, her]) await assert.rejects(async () => as(p, "adminContact"));
   assert.equal(askContact(contact as never), "Text or call Dora at (310) 555 0123.");
   await as(admin, "setNotiqueContact", { name: "Dora", phone: "", email: "dora@example.invalid" });
   assert.equal(askContact((await as(null, "notiqueContact")) as never), "Email Dora at dora@example.invalid.");
@@ -112,4 +114,34 @@ test("a User changes her name and her number, and nothing else about the account
   await assert.rejects(as(her, "updateMe", { name: " " }), { message: "Enter a name." });
   await assert.rejects(as(her, "updateMe", { name: "Ruth", phone: "555" }), /area code/);
   await assert.rejects(as(va, "updateMe", { name: "Toby" }), { status: 403 });
+});
+
+test("the contact settings that are not sent stay as they are", async () => {
+  tables.contact_prefs = [{ agent_id: her.id, phone: "+13105550123", notify: "both", brief: "off" }];
+  const now = () => [tables.contact_prefs[0].phone, tables.contact_prefs[0].notify, tables.contact_prefs[0].brief];
+  await as(admin, "adminSetContact", { user_id: her.id, brief: "email" });
+  assert.deepEqual(now(), ["+13105550123", "both", "email"]);
+  await as(admin, "adminSetContact", { user_id: her.id, phone: "303 555 0188" });
+  assert.deepEqual(now(), ["+13035550188", "both", "email"]);
+  await assert.rejects(as(admin, "adminSetContact", { user_id: her.id, phone: "" }), { message: "Add a mobile number before turning on texts." });
+});
+
+test("an edit in Admin changes only what was sent, also when the person changed the rest meanwhile", async () => {
+  await as(her, "updateMe", { name: "Ruth Vance" });
+  await as(admin, "adminUpdateUser", { user_id: her.id, company: "Vance Homes" });
+  await as(admin, "adminUpdateUser", { user_id: her.id, timezone: "America/Chicago" });
+  assert.deepEqual(tables.profiles.find((p) => p.id === her.id), { ...her, name: "Ruth Vance", company: "Vance Homes", timezone: "America/Chicago" });
+});
+
+test("when the old number cannot be taken away the role stays, and the next Save does all of it", async () => {
+  tables.contact_prefs = [{ agent_id: va.id, phone: "+13105550123", notify: "off", brief: "off" }];
+  tables.profiles.find((p) => p.id === va.id)!.write_to = "toby@example.invalid";
+  const now = () => { const p = tables.profiles.find((r) => r.id === va.id)!; return [p.role, p.write_to, tables.assignments.length, tables.contact_prefs.length]; };
+  broken = "push_devices";
+  tables.push_devices = [];
+  await assert.rejects(as(admin, "adminUpdateUser", { user_id: va.id, role: "agent" }), { message: "That was not saved. Try again." });
+  assert.deepEqual(now().slice(0, 3), ["va", "toby@example.invalid", 1]);
+  broken = "";
+  await as(admin, "adminUpdateUser", { user_id: va.id, role: "agent" });
+  assert.deepEqual(now(), ["agent", null, 0, 0]);
 });

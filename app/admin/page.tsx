@@ -355,10 +355,34 @@ function EditDialog({ open, onClose, user, self, reach, onSaved, onDelete }: { o
     if (Object.values(missing).some(Boolean)) return;
     setBusy(true);
     try {
-      let contact = user.contact ?? null;
-      if (notices || ((reachable || isVa) && phone.trim() !== phoneBefore)) contact = { ...contact, ...(await rpc<ContactPrefs>("adminSetContact", { user_id: user.id, phone, notify: kept(notify), brief: kept(brief) })) };
-      await rpc("adminUpdateUser", { user_id: user.id, name, ...(newEmail ? { email: newEmail } : {}), ...(userFields ? { company, timezone } : {}), ...(isVa ? { write_to: writeTo } : {}), ...(newRole ? { role } : {}) });
-      onSaved({ ...user, name: name.trim(), email: newEmail ?? user.email, company: userFields ? company.trim() || null : user.company, timezone: userFields ? timezone : user.timezone, role, contact: newRole ? null : contact, write_to: isVa ? writeTo.trim() || null : null, assigned_agent_ids: newRole ? [] : user.assigned_agent_ids });
+      // Only what was changed here is sent: the person, or another admin, may have changed the rest since this page was loaded.
+      const profile = {
+        ...(name.trim() !== user.name ? { name } : {}),
+        ...(newEmail ? { email: newEmail } : {}),
+        ...(userFields && company.trim() !== (user.company ?? "") ? { company } : {}),
+        ...(userFields && timezone !== user.timezone ? { timezone } : {}),
+        ...(isVa && writeTo.trim() !== (user.write_to ?? "") ? { write_to: writeTo } : {}),
+        ...(newRole ? { role } : {}),
+      };
+      const had = { notify: user.contact?.notify ?? "off", brief: user.contact?.brief ?? "off" };
+      const ways = {
+        ...((reachable || isVa) && phone.trim() !== phoneBefore ? { phone } : {}),
+        ...(reachable && kept(notify) !== had.notify ? { notify: kept(notify) } : {}),
+        ...(reachable && kept(brief) !== had.brief ? { brief: kept(brief) } : {}),
+      };
+      // The number goes last, so an email that is refused saves nothing.
+      if (Object.keys(profile).length) await rpc("adminUpdateUser", { user_id: user.id, ...profile });
+      const now: AdminUser = { ...user, name: name.trim(), email: newEmail ?? user.email, company: userFields ? company.trim() || null : user.company, timezone: userFields ? timezone : user.timezone, role, contact: newRole ? null : (user.contact ?? null), write_to: isVa ? writeTo.trim() || null : null, assigned_agent_ids: newRole ? [] : user.assigned_agent_ids };
+      if (Object.keys(ways).length) {
+        try {
+          now.contact = { ...now.contact, ...(await rpc<ContactPrefs>("adminSetContact", { user_id: user.id, ...ways })) };
+        } catch (err) {
+          // The rest is saved, so the list behind shows it.
+          if (Object.keys(profile).length) onSaved(now);
+          throw err;
+        }
+      }
+      onSaved(now);
       onClose();
     } catch (err) {
       setFailed((err as Error).message);
@@ -463,7 +487,8 @@ function usePasswordReset(user: AdminUser, onClose: () => void) {
   const [tried, setTried] = useState(false);
   const [busy, setBusy] = useState(false);
   const [failed, setFailed] = useState<string | null>(null);
-  const [done, setDone] = useState(false);
+  /** Once it is changed: the address the account signs in with now. */
+  const [done, setDone] = useState<{ email: string } | null>(null);
   const problem = passwordProblem(password);
 
   async function submit(e: React.FormEvent) {
@@ -474,8 +499,7 @@ function usePasswordReset(user: AdminUser, onClose: () => void) {
     if (problem) return;
     setBusy(true);
     try {
-      await rpc("adminResetPassword", { user_id: user.id, password });
-      setDone(true);
+      setDone(await rpc<{ email: string }>("adminResetPassword", { user_id: user.id, password }));
     } catch (err) {
       setFailed((err as Error).message);
     } finally {
@@ -497,7 +521,7 @@ function usePasswordReset(user: AdminUser, onClose: () => void) {
       </>
     ),
     body: done ? (
-      <SignInDetails email={user.email} password={password} passwordLabel="New password" />
+      <SignInDetails email={done.email} password={password} passwordLabel="New password" />
     ) : (
       <form id={formId} onSubmit={submit} onKeyDown={enterGuard} noValidate className="space-y-4">
         <Field label="New password" hint={problem ?? undefined} error={tried ? problem : null}>

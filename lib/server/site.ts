@@ -44,8 +44,17 @@ export function siteHandlers(kit: ServerKit, mobileNumber: (v: unknown) => strin
     return said;
   };
   return {
-    /** Open to everybody, for the sign in page. It gives the three fields shown there and nothing else. */
-    notiqueContact: () => notiqueContact(),
+    /** Open to everybody, for the sign in page. The email is given only where it is shown: when there is no number. */
+    async notiqueContact() {
+      const contact = await notiqueContact();
+      return contact?.phone ? { ...contact, email: null } : contact;
+    },
+
+    /** All three fields, for the form in Admin. */
+    adminContact(ctx) {
+      if (kit.me(ctx).role !== "admin") throw new kit.RpcError("This action is only available to admins.", 403);
+      return notiqueContact();
+    },
 
     /** All three empty takes the contact away. */
     async setNotiqueContact(ctx, args) {

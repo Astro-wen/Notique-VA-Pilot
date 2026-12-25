@@ -2804,6 +2804,7 @@ export const handlers: Record<string, Handler> = {
     const p = admin(ctx);
     const id = str(args.user_id, "User");
     const patch: Record<string, unknown> = {};
+    let roleBefore: { role: string; write_to: string | null } | null = null;
     const email = "email" in args ? str(args.email, "Email", 200).toLowerCase() : null;
     if (email && !EMAIL_SHAPE.test(email)) throw new RpcError("Enter an email address.");
     if (typeof args.name === "string") patch.name = str(args.name, "Name", 80);
@@ -2812,7 +2813,7 @@ export const handlers: Record<string, Handler> = {
     if ("write_to" in args) patch.write_to = emailAddress(kit, args.write_to);
     if (typeof args.role === "string") {
       if (!["admin", "va", "agent"].includes(args.role)) throw new RpcError("Choose User, VA or Admin.");
-      const current = q(await db().from("profiles").select("role").eq("id", id).maybeSingle()) as { role: string } | null;
+      const current = q(await db().from("profiles").select("role,write_to").eq("id", id).maybeSingle()) as { role: string; write_to: string | null } | null;
       if (!current) throw new RpcError("Account not found.", 404);
       if (current.role !== args.role) {
         if (id === me(ctx).id) throw new RpcError("You cannot change your own role.");
@@ -2825,6 +2826,7 @@ export const handlers: Record<string, Handler> = {
         }
         patch.write_to = null;
         patch.role = args.role;
+        roleBefore = current;
       }
     }
     // The sign in and the profile hold the same address. When the profile cannot take the new one, the sign in goes back.
@@ -2852,14 +2854,21 @@ export const handlers: Record<string, Handler> = {
       if (back.error) logDetail("email not put back", back.error);
     }
     wrote(saved);
-    // Old assignments no longer make sense under the new role.
-    if (patch.role) {
-      await db().from("assignments").delete().or(`va_id.eq.${id},agent_id.eq.${id}`);
-      // A number given for one role is not shown to the people of the other, and phones with notices on were a User's.
-      wrote(await db().from("contact_prefs").delete().eq("agent_id", id).select("agent_id"));
-      wrote(await db().from("push_devices").delete().eq("agent_id", id).select("agent_id"));
-    }
     if (before) await audit(p, "user.email", "profile", id);
+    if (roleBefore) {
+      try {
+        // A number given for one role is not shown to the people of the other, and phones with notices on were a User's.
+        wrote(await db().from("contact_prefs").delete().eq("agent_id", id).select("agent_id"));
+        wrote(await db().from("push_devices").delete().eq("agent_id", id).select("agent_id"));
+        // Old assignments no longer make sense under the new role.
+        wrote(await db().from("assignments").delete().or(`va_id.eq.${id},agent_id.eq.${id}`));
+      } catch (err) {
+        // The old role comes back, so the next Save changes it again and takes all of this away.
+        const back = await db().from("profiles").update(roleBefore).eq("id", id).select("id");
+        if (back.error) logDetail("role not put back", back.error);
+        throw err;
+      }
+    }
     return { ok: true };
   },
 
@@ -2929,7 +2938,8 @@ export const handlers: Record<string, Handler> = {
       throw new RpcError("The password was not changed. Try again.");
     }
     await audit(p, "user.reset_password", "profile", id);
-    return { ok: true };
+    // The address it signs in with now, which a page loaded earlier may not know.
+    return { email: res.data.user.email };
   },
 
   async adminSetAssignment(ctx, args) {
@@ -4604,11 +4614,14 @@ export const handlers: Record<string, Handler> = {
     const agentId = uid(args.user_id, "Account");
     const target = q(await db().from("profiles").select("role").eq("id", agentId).maybeSingle()) as { role: string } | null;
     if (target?.role !== "agent" && target?.role !== "va") throw new RpcError("Only a User or a VA has contact settings.");
+    // What is not sent stays as it is now.
+    const had = q(await db().from("contact_prefs").select("phone,notify,brief").eq("agent_id", agentId).maybeSingle()) as Pick<ContactPrefs, "phone" | "notify" | "brief"> | null;
     // A VA has a number and never gets a notice.
-    const options = target.role === "agent" ? ["off", "email", "sms", "both"] : [];
-    const notify = options.includes(args.notify) ? args.notify : "off";
-    const brief = options.includes(args.brief) ? args.brief : "off";
-    const phone = mobileNumber(args.phone);
+    const options: string[] = target.role === "agent" ? ["off", "email", "sms", "both"] : [];
+    const way = (sent: unknown, now = "off") => (typeof sent === "string" && options.includes(sent) ? sent : sent === undefined && options.includes(now) ? now : "off");
+    const notify = way(args.notify, had?.notify);
+    const brief = way(args.brief, had?.brief);
+    const phone = "phone" in args ? mobileNumber(args.phone) : (had?.phone ?? null);
     if (!phone && [notify, brief].some((v) => v === "sms" || v === "both")) throw new RpcError("Add a mobile number before turning on texts.");
     const res = await db().from("contact_prefs").upsert({ agent_id: agentId, phone, notify, brief, updated_at: new Date().toISOString() }).select("phone,notify,brief").single();
     if (res.error) {

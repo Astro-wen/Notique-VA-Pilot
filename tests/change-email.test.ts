@@ -23,9 +23,9 @@ globalThis.fetch = async (input, init) => {
   calls.push(path);
   if (path === `PUT /auth/v1/admin/users/${ID}`) {
     if (refuseSignIn) return Response.json({ code: 500, error_code: "unexpected_failure", msg: "Error updating user" }, { status: 500 });
-    assert.equal(body.email_confirm, true);
-    signIn = body.email;
-    return Response.json({ id: ID });
+    if (!body.password) assert.equal(body.email_confirm, true);
+    if (body.email) signIn = body.email;
+    return Response.json({ id: ID, email: signIn });
   }
   if (path === "GET /rest/v1/profiles") {
     const asked = url.searchParams.get("email");
@@ -96,5 +96,10 @@ test("when the sign in service refuses, the profile keeps the old one", async ()
 test("a new role takes the person off Who serves whom, and their number and phones with it", async () => {
   await update({ role: "va" });
   assert.equal(profile.role, "va");
-  assert.deepEqual(calls.filter((c) => c.startsWith("DELETE")), ["DELETE /rest/v1/assignments", "DELETE /rest/v1/contact_prefs", "DELETE /rest/v1/push_devices"]);
+  assert.deepEqual(calls.filter((c) => c.startsWith("DELETE")), ["DELETE /rest/v1/contact_prefs", "DELETE /rest/v1/push_devices", "DELETE /rest/v1/assignments"]);
+});
+
+test("a password reset answers with the email the account has now", async () => {
+  await update({ email: NEW });
+  assert.deepEqual(await handlers.adminResetPassword({ profile: admin }, { user_id: ID, password: "winter-2026-x" }), { email: NEW });
 });

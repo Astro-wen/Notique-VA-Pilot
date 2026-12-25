@@ -71,7 +71,7 @@ function Fields({ saved }: { saved: NotiqueContact | null }) {
 
 /** Whom people ask when they cannot sign in or are not happy. The admin names them here. */
 export function Contact() {
-  const { data, error, loading, reload } = useLoad(() => rpc<NotiqueContact | null>("notiqueContact"), []);
+  const { data, error, loading, reload } = useLoad(() => rpc<NotiqueContact | null>("adminContact"), []);
   return (
     <>
       <SectionTitle className="mt-8">Notique contact</SectionTitle>
@@ -82,7 +82,7 @@ export function Contact() {
           <Card className="mt-2 p-4">
             <Fields saved={data} />
           </Card>
-          <p className="mt-2 px-1 text-[13px] text-ink-2">Shown on the sign in page and in Help.</p>
+          <p className="mt-2 px-1 text-[13px] text-ink-2">Shown on the sign in page and in Help. The email only when there is no number.</p>
         </>
       )}
     </>
