@@ -52,15 +52,16 @@ const HOLDS: VaView[] = ["project", "event", "checkin", "preview"];
 
 /** The Users who were taken from this VA while the page was open. Not known is not the same as taken: only a new list of Users says it. */
 function useLost(me: MeResult | null) {
-  const [state, setState] = useState<{ me: MeResult | null; users: AgentSummary[]; open: boolean }>({ me, users: [], open: false });
+  const [state, setState] = useState<{ me: MeResult | null; users: AgentSummary[]; /** The ones the notice names: not one that was closed before. */ said: AgentSummary[]; open: boolean }>({ me, users: [], said: [], open: false });
   if (me !== state.me) {
     const now = me?.agents ?? [];
     const same = me?.profile.role === "va" && state.me?.profile.id === me.profile.id;
     const gone = same ? (state.me?.agents ?? []).filter((a) => !now.some((b) => b.id === a.id)) : [];
-    const users = same ? [...state.users.filter((a) => !now.some((b) => b.id === a.id)), ...gone] : [];
-    setState({ me, users, open: gone.length > 0 || (state.open && users.length > 0) });
+    const still = (list: AgentSummary[]) => (same ? list.filter((a) => !now.some((b) => b.id === a.id)) : []);
+    const said = [...(state.open || !gone.length ? still(state.said) : []), ...gone];
+    setState({ me, users: [...still(state.users), ...gone], said, open: gone.length > 0 || (state.open && said.length > 0) });
   }
-  return { users: state.users, names: state.users.map((u) => u.name.split(" ")[0]).join(" and "), open: state.open, close: () => setState((s) => ({ ...s, open: false })) };
+  return { users: state.users, names: state.said.map((u) => u.name.split(" ")[0]).join(" and "), open: state.open, close: () => setState((s) => ({ ...s, open: false })) };
 }
 
 export function Console() {
@@ -283,8 +284,8 @@ export function Console() {
         ) : null}
 
         <main className={cx("min-w-0 flex-1", focus ? "" : "px-4 py-5 pb-24 md:px-6 md:pb-8")}>
-          <Fold open={lost.open && !!nav} enter>
-            <div className="pb-4">
+          <Fold open={lost.open && !!nav} enter className="sticky top-14 z-20">
+            <div className={focus ? "px-4 py-3" : "pb-4 pt-2"}>
               <div role="status" className="mx-auto flex max-w-6xl items-center gap-3 rounded-lg bg-warn-soft py-1.5 pl-3 pr-1.5 text-[13px] text-warn">
                 <span className="flex-1">You no longer work with {lost.names}. Everything you saved is still there.</span>
                 <IconButton label="Close" onClick={lost.close}>
