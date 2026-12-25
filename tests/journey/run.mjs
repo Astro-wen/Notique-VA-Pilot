@@ -7,7 +7,7 @@ import fs from "node:fs";
 import { createRequire } from "node:module";
 import os from "node:os";
 import path from "node:path";
-import { APP, ROOT, Refusal, applyAnswerDay, createRunner, ensureBuild, localSettings, makePeople, removePeople, serviceClient, sleep, startApp } from "../integration/setup.mjs";
+import { APP, ROOT, Refusal, applyLaterMigrations, createRunner, ensureBuild, localSettings, makePeople, removePeople, serviceClient, sleep, startApp } from "../integration/setup.mjs";
 
 const SITE = (process.env.JOURNEY_BASE || "").trim().replace(/\/+$/, "");
 /** Every run gets a folder of its own in here. */
@@ -56,7 +56,7 @@ function realModel() {
 async function openLocal() {
   const settings = localSettings();
   const model = realModel();
-  applyAnswerDay();
+  applyLaterMigrations();
   ensureBuild(settings, process.argv.includes("--build"));
   const admin = serviceClient(settings);
   const app = await startApp(settings, null, model);
