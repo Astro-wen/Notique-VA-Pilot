@@ -176,6 +176,11 @@ function AddDialog({ open, onClose, people, firstRole, onCreated }: { open: bool
   };
   const emailTaken = failed && /email/i.test(failed) ? failed : null;
   const phoneRefused = phoneRefusal(failed);
+  // What was refused is said about the address that was sent, not about the one being typed.
+  const typeEmail = (value: string) => {
+    setEmail(value);
+    setFailed(null);
+  };
 
   async function submit(e: React.FormEvent) {
     e.preventDefault();
@@ -244,7 +249,7 @@ function AddDialog({ open, onClose, people, firstRole, onCreated }: { open: bool
             <Input value={name} onChange={(e) => setName(e.target.value)} autoComplete="off" />
           </Field>
           <Field label="Email" error={emailTaken ?? (tried ? missing.email : null)}>
-            <Input type="email" inputMode="email" autoCapitalize="none" spellCheck={false} value={email} onChange={(e) => setEmail(e.target.value)} autoComplete="off" />
+            <Input type="email" inputMode="email" autoCapitalize="none" spellCheck={false} value={email} onChange={(e) => typeEmail(e.target.value)} autoComplete="off" />
           </Field>
           {role === "agent" ? (
             <>
@@ -334,6 +339,11 @@ function EditDialog({ open, onClose, user, self, reach, onSaved, onDelete }: { o
   const phoneRefused = phoneRefusal(failed);
   const newEmail = email.trim().toLowerCase() === user.email ? null : email.trim().toLowerCase();
   const emailRefused = failed && /email/i.test(failed) ? failed : null;
+  // What was refused is said about the address that was sent, not about the one being typed.
+  const typeEmail = (value: string) => {
+    setEmail(value);
+    setFailed(null);
+  };
   // Without a number no text can go out. Where notices are not shown, texts chosen earlier go with it.
   const kept = (c: ReachChannel): ReachChannel => (notices || phone.trim() ? c : c === "sms" ? "off" : c === "both" ? "email" : c);
 
@@ -380,7 +390,7 @@ function EditDialog({ open, onClose, user, self, reach, onSaved, onDelete }: { o
           <Input value={name} onChange={(e) => setName(e.target.value)} autoComplete="off" />
         </Field>
         <Field label="Email" hint={newEmail ? (self ? "You sign in with this from now on." : `${first(user.name)} signs in with this from now on.`) : undefined} error={emailRefused ?? (tried ? missing.email : null)}>
-          <Input type="email" inputMode="email" autoCapitalize="none" spellCheck={false} value={email} onChange={(e) => setEmail(e.target.value)} autoComplete="off" />
+          <Input type="email" inputMode="email" autoCapitalize="none" spellCheck={false} value={email} onChange={(e) => typeEmail(e.target.value)} autoComplete="off" />
         </Field>
         {reachable ? <PhoneField value={phone} onChange={setPhone} error={phoneRefused ?? (tried ? missing.phone : null)} /> : null}
         {isVa ? (
