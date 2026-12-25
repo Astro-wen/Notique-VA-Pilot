@@ -345,6 +345,8 @@ function accountNotCreated(error: unknown): RpcError {
   return new RpcError("The account was not created. Check the email and try again.");
 }
 
+const EMAIL_SHAPE = /^\S+@\S+\.\S+$/;
+
 /** The stored checks with the ticks a screen sent. Whoever changes a tick is remembered, and nobody else is. */
 export function tickChecks(before: EventChecks | null, sent: unknown, personId: string): EventChecks {
   const next: EventChecks = { ...(before ?? {}) };
@@ -2733,9 +2735,11 @@ export const handlers: Record<string, Handler> = {
   },
 
   async adminUpdateUser(ctx, args) {
-    admin(ctx);
+    const p = admin(ctx);
     const id = str(args.user_id, "User");
     const patch: Record<string, unknown> = {};
+    const email = "email" in args ? str(args.email, "Email", 200).toLowerCase() : null;
+    if (email && !EMAIL_SHAPE.test(email)) throw new RpcError("Enter an email address.");
     if (typeof args.name === "string") patch.name = str(args.name, "Name", 80);
     if ("company" in args) patch.company = optStr(args.company, 120);
     if (typeof args.timezone === "string") patch.timezone = timezone(args.timezone);
@@ -2754,16 +2758,40 @@ export const handlers: Record<string, Handler> = {
           }
           if ((owned.count ?? 0) > 0) throw new RpcError("This User has clients. Create a separate VA account instead.");
         }
-        // Old assignments no longer make sense under the new role.
-        await db().from("assignments").delete().or(`va_id.eq.${id},agent_id.eq.${id}`);
-        // A number given for one role is not shown to the people of the other.
-        wrote(await db().from("contact_prefs").delete().eq("agent_id", id).select("agent_id"));
         patch.write_to = null;
         patch.role = args.role;
       }
     }
+    // The sign in and the profile hold the same address. When the profile cannot take the new one, the sign in goes back.
+    let before: string | null = null;
+    if (email) {
+      const current = q(await db().from("profiles").select("email").eq("id", id).maybeSingle()) as { email: string } | null;
+      if (!current) throw new RpcError("Account not found.", 404);
+      if (current.email !== email) {
+        const moved = await db().auth.admin.updateUserById(id, { email, email_confirm: true });
+        if (moved.error) {
+          if (/already/i.test(moved.error.message)) throw new RpcError("An account with this email already exists.");
+          logDetail("email not changed", moved.error);
+          throw new RpcError("The email was not changed. Check it and try again.");
+        }
+        before = current.email;
+        patch.email = email;
+      }
+    }
     if (Object.keys(patch).length === 0) return { ok: true };
-    wrote(await db().from("profiles").update(patch).eq("id", id).select("id"));
+    const saved = await db().from("profiles").update(patch).eq("id", id).select("id");
+    if (before && saved.error) {
+      const back = await db().auth.admin.updateUserById(id, { email: before, email_confirm: true });
+      if (back.error) logDetail("email not put back", back.error);
+    }
+    wrote(saved);
+    // Old assignments no longer make sense under the new role.
+    if (patch.role) {
+      await db().from("assignments").delete().or(`va_id.eq.${id},agent_id.eq.${id}`);
+      // A number given for one role is not shown to the people of the other.
+      wrote(await db().from("contact_prefs").delete().eq("agent_id", id).select("agent_id"));
+    }
+    if (before) await audit(p, "user.email", "profile", id);
     return { ok: true };
   },
 

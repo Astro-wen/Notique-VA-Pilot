@@ -144,13 +144,15 @@ const enterGuard = (e: React.KeyboardEvent) => {
   if (e.key === "Enter" && composing(e)) e.preventDefault();
 };
 
+const badEmail = (email: string) => !/^\S+@\S+\.\S+$/.test(email.trim());
+
 /* ---------- Add ---------- */
 
-function AddDialog({ open, onClose, people, onCreated }: { open: boolean; onClose: () => void; people: AdminUser[]; onCreated: (u: AdminUser, servedBy: string | null) => void }) {
+function AddDialog({ open, onClose, people, firstRole, onCreated }: { open: boolean; onClose: () => void; people: AdminUser[]; firstRole: Role; onCreated: (u: AdminUser, servedBy: string | null) => void }) {
   const formId = useId();
   const vas = people.filter((u) => u.role === "va");
   const agents = people.filter((u) => u.role === "agent");
-  const [role, setRole] = useState<Role>("agent");
+  const [role, setRole] = useState<Role>(firstRole);
   const [name, setName] = useState("");
   const [email, setEmail] = useState("");
   const [phone, setPhone] = useState("");
@@ -167,7 +169,7 @@ function AddDialog({ open, onClose, people, onCreated }: { open: boolean; onClos
 
   const missing = {
     name: !name.trim() ? "Enter a name." : null,
-    email: !/^\S+@\S+\.\S+$/.test(email.trim()) ? "Enter an email address." : null,
+    email: badEmail(email) ? "Enter an email address." : null,
     password: passwordProblem(password),
     assistant: role === "agent" && vas.length > 1 && !assistant ? "Choose an assistant, or No assistant yet." : null,
   };
@@ -300,6 +302,7 @@ function AddDialog({ open, onClose, people, onCreated }: { open: boolean; onClos
 function EditDialog({ open, onClose, user, self, reach, onSaved, onDelete }: { open: boolean; onClose: () => void; user: AdminUser; self: boolean; reach: Reach | null; onSaved: (u: AdminUser) => void; onDelete: () => void }) {
   const formId = useId();
   const [name, setName] = useState(user.name);
+  const [email, setEmail] = useState(user.email);
   const [company, setCompany] = useState(user.company ?? "");
   const [timezone, setTimezone] = useState(user.timezone);
   const [role, setRole] = useState<Role>(user.role);
@@ -322,11 +325,14 @@ function EditDialog({ open, onClose, user, self, reach, onSaved, onDelete }: { o
   const texts = uses(notify, "sms") || uses(brief, "sms");
   const missing = {
     name: !name.trim() ? "Enter a name." : null,
+    email: badEmail(email) ? "Enter an email address." : null,
     phone: notices && texts && !phone.trim() ? "Add a mobile number to send texts." : null,
     writeTo: isVa && writeTo.trim() && !/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(writeTo.trim()) ? "Enter an email address." : null,
   };
   const off = notices ? notConnected(reach, { email: uses(notify, "email") || uses(brief, "email"), sms: texts }) : null;
   const phoneRefused = phoneRefusal(failed);
+  const newEmail = email.trim().toLowerCase() === user.email ? null : email.trim().toLowerCase();
+  const emailRefused = failed && /email/i.test(failed) ? failed : null;
   // Without a number no text can go out. Where notices are not shown, texts chosen earlier go with it.
   const kept = (c: ReachChannel): ReachChannel => (notices || phone.trim() ? c : c === "sms" ? "off" : c === "both" ? "email" : c);
 
@@ -340,8 +346,8 @@ function EditDialog({ open, onClose, user, self, reach, onSaved, onDelete }: { o
     try {
       let contact = user.contact ?? null;
       if (notices || ((reachable || isVa) && phone.trim() !== phoneBefore)) contact = { ...contact, ...(await rpc<ContactPrefs>("adminSetContact", { user_id: user.id, phone, notify: kept(notify), brief: kept(brief) })) };
-      await rpc("adminUpdateUser", { user_id: user.id, name, ...(userFields ? { company, timezone } : {}), ...(isVa ? { write_to: writeTo } : {}), ...(newRole ? { role } : {}) });
-      onSaved({ ...user, name: name.trim(), company: userFields ? company.trim() || null : user.company, timezone: userFields ? timezone : user.timezone, role, contact: newRole ? null : contact, write_to: isVa ? writeTo.trim() || null : null, assigned_agent_ids: newRole ? [] : user.assigned_agent_ids });
+      await rpc("adminUpdateUser", { user_id: user.id, name, ...(newEmail ? { email: newEmail } : {}), ...(userFields ? { company, timezone } : {}), ...(isVa ? { write_to: writeTo } : {}), ...(newRole ? { role } : {}) });
+      onSaved({ ...user, name: name.trim(), email: newEmail ?? user.email, company: userFields ? company.trim() || null : user.company, timezone: userFields ? timezone : user.timezone, role, contact: newRole ? null : contact, write_to: isVa ? writeTo.trim() || null : null, assigned_agent_ids: newRole ? [] : user.assigned_agent_ids });
       onClose();
     } catch (err) {
       setFailed((err as Error).message);
@@ -372,6 +378,9 @@ function EditDialog({ open, onClose, user, self, reach, onSaved, onDelete }: { o
         <Field label="Name" error={tried ? missing.name : null}>
           <Input value={name} onChange={(e) => setName(e.target.value)} autoComplete="off" />
         </Field>
+        <Field label="Email" hint={newEmail ? (self ? "You sign in with this from now on." : `${first(user.name)} signs in with this from now on.`) : undefined} error={emailRefused ?? (tried ? missing.email : null)}>
+          <Input type="email" inputMode="email" autoCapitalize="none" spellCheck={false} value={email} onChange={(e) => setEmail(e.target.value)} autoComplete="off" />
+        </Field>
         {reachable ? <PhoneField value={phone} onChange={setPhone} error={phoneRefused ?? (tried ? missing.phone : null)} /> : null}
         {isVa ? (
           <>
@@ -396,7 +405,7 @@ function EditDialog({ open, onClose, user, self, reach, onSaved, onDelete }: { o
             <div>
               <h3 className="text-sm font-semibold">Notices for {first(user.name)}</h3>
               <p className="mt-0.5 text-[13px] text-ink-2">
-                Turn on only what {first(user.name)} agreed to. Emails go to {user.email}.
+                Turn on only what {first(user.name)} agreed to. Emails go to {newEmail && !missing.email ? newEmail : user.email}.
               </p>
             </div>
             <div className="grid gap-4 sm:grid-cols-2 sm:gap-3">
@@ -428,7 +437,7 @@ function EditDialog({ open, onClose, user, self, reach, onSaved, onDelete }: { o
             ) : null}
           </div>
         )}
-        {failed && !phoneRefused ? <ErrorNote message={failed} /> : null}
+        {failed && !phoneRefused && !emailRefused ? <ErrorNote message={failed} /> : null}
       </form>
     </Modal>
   );
@@ -604,11 +613,14 @@ const PLAIN_COLS = "lg:grid-cols-[minmax(0,1fr)_7.5rem_10.5rem]";
 const ROW = "grid grid-cols-1 items-center gap-x-4 gap-y-1 px-4 py-3";
 const HEAD = "hidden border-b border-line px-4 py-2 text-xs font-medium text-ink-3 lg:grid lg:gap-x-4";
 
+/** The names of the VAs stay in sight when the table moves sideways. The line is a shadow: a border would scroll away. */
+const NAME_COL = "sticky left-0 z-10 min-w-28 max-w-[40vw] bg-white shadow-[inset_-1px_0_0_var(--color-line)] sm:max-w-none";
+
 function AdminPage() {
-  const { me } = useSession();
+  const { me, refresh } = useSession();
   const { data, setData, error, loading, reload } = useLoad(() => rpc<AdminUser[]>("adminListUsers"), []);
   const reach = useLoad(() => rpc<Reach>("reachStatus"), []);
-  const add = useDialog<true>();
+  const add = useDialog<Role>();
   const edit = useDialog<AdminUser>();
   const reset = useDialog<AdminUser>();
   const remove = useDialog<AdminUser>();
@@ -704,7 +716,7 @@ function AdminPage() {
         <PageHeader
           title="People"
           right={
-            <Button variant="primary" icon={<Plus className="h-4 w-4" />} onClick={() => add.show(true)}>
+            <Button variant="primary" icon={<Plus className="h-4 w-4" />} onClick={() => add.show("agent")}>
               Add person
             </Button>
           }
@@ -790,7 +802,7 @@ function AdminPage() {
                   <table className="w-full text-left text-sm">
                     <thead>
                       <tr className="border-b border-line text-xs text-ink-3">
-                        <th className="px-4 py-2 font-medium">VA</th>
+                        <th className={cx(NAME_COL, "px-4 py-2 font-medium")}>VA</th>
                         {agents.map((a) => (
                           <th key={a.id} className="px-2 py-2 text-center font-medium">
                             {a.name}
@@ -801,7 +813,7 @@ function AdminPage() {
                     <tbody className="divide-y divide-line">
                       {vas.map((va) => (
                         <tr key={va.id}>
-                          <td className="whitespace-nowrap px-4 py-1 font-medium">{va.name}</td>
+                          <td className={cx(NAME_COL, "px-4 py-1 font-medium [overflow-wrap:anywhere] sm:whitespace-nowrap")}>{va.name}</td>
                           {agents.map((a) => (
                             <td key={a.id} className="px-2 py-1 text-center">
                               <label className="inline-flex h-9 w-9 cursor-pointer items-center justify-center rounded-md hover:bg-page pointer-coarse:h-11 pointer-coarse:w-11">
@@ -827,18 +839,27 @@ function AdminPage() {
               </div>
               <ul className="divide-y divide-line">{admins.map((u) => row(u, PLAIN_COLS, null))}</ul>
             </Card>
+            {admins.length === 1 ? (
+              <div className="mt-2 flex flex-wrap items-center justify-between gap-x-4 gap-y-2">
+                <p className="text-[13px] text-ink-2">Only another admin can reset your password.</p>
+                <Button size="sm" className="pointer-coarse:!h-11" onClick={() => add.show("admin")}>
+                  Add an admin
+                </Button>
+              </div>
+            ) : null}
 
             <Contact />
           </>
         ) : null}
       </main>
 
-      {add.n ? (
+      {add.value ? (
         <AddDialog
           key={`add${add.n}`}
           open={add.open}
           onClose={add.close}
           people={users}
+          firstRole={add.value}
           onCreated={(u, servedBy) => {
             setArrived(u.id);
             setData((list) => [...(list ?? []), servedBy ? { ...u, served_by: [servedBy] } : u].map((x) => (servedBy && x.id === servedBy ? { ...x, assigned_agent_ids: [...x.assigned_agent_ids, u.id] } : u.assigned_agent_ids.includes(x.id) ? { ...x, served_by: [...(x.served_by ?? []), u.id] } : x)));
@@ -861,6 +882,8 @@ function AdminPage() {
             // A role change empties the matches on both sides, as the server does.
             setData((list) => (list ?? []).map((x) => (x.id === u.id ? u : u.role !== edit.value?.role ? { ...x, assigned_agent_ids: x.assigned_agent_ids.filter((id) => id !== u.id) } : x)));
             setSaved((s) => ({ id: u.id, n: (s?.n ?? 0) + 1 }));
+            // The account menu shows the own name and address.
+            if (u.id === myId) void refresh();
           }}
         />
       ) : null}
