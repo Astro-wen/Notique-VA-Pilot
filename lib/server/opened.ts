@@ -4,11 +4,13 @@
  */
 import { inParts } from "./needed";
 import { db } from "./supabase";
-import type { Said } from "./unread";
+import { questionIn, type Said } from "./unread";
 
 /** The User opened a request with something new in it. */
 export const OPENED = "task.opened";
 const CANCELLED = "task.cancel";
+/** A VA opened a delivered request again. */
+export const REOPENED = "task.reopen";
 /** Openings are on record from this day on. Whether she saw what is older nobody can say, so it raises nothing. */
 const KNOWN_FROM = "2026-12-25T00:00:00Z";
 
@@ -56,19 +58,22 @@ export async function unopenedOn(taskIds: string[], userId: string, fail: (error
 
 /** What the assistant last gave her on a request, while nothing she did there since shows that she knows. */
 export interface Given {
-  kind: "delivered" | "question" | "message";
+  kind: "delivered" | "question" | "message" | "cancelled" | "reopened";
   at: string;
-  /** Who wrote it. Null for finished work. */
+  /** Who wrote it or did it, and for a question who asked it. Null for finished work. */
   sender_id: string | null;
 }
 
-/** messages: the thread, oldest first. */
-export function lastGiven(task: { status: string; delivered_at: string | null; agent_feedback: string | null }, messages: Pick<Said, "sender_id" | "sender_role" | "created_at">[]): Given | null {
+/** messages: the thread, oldest first. act: that a VA cancelled the request or opened it again, the last of these. */
+export function lastGiven(task: { status: string; delivered_at: string | null; agent_feedback: string | null }, messages: Said[], act: Given | null = null): Given | null {
   const last = messages.findLast((m) => m.sender_role !== "system");
   const said = last?.sender_role === "va" ? last : null;
+  if (task.status === "cancelled") return act?.kind === "cancelled" ? act : null;
   if (task.status === "delivered" && task.delivered_at && !(last && Date.parse(last.created_at) > Date.parse(task.delivered_at))) return task.agent_feedback ? null : { kind: "delivered", at: task.delivered_at, sender_id: null };
-  if (!said || !["received", "in_progress", "waiting", "delivered"].includes(task.status)) return null;
-  return { kind: task.status === "waiting" ? "question" : "message", at: said.created_at, sender_id: said.sender_id };
+  if (!["received", "in_progress", "waiting", "delivered"].includes(task.status)) return null;
+  if (act?.kind === "reopened" && !(last && Date.parse(last.created_at) > Date.parse(act.at))) return act;
+  if (!said) return null;
+  return task.status === "waiting" ? { kind: "question", at: said.created_at, sender_id: (questionIn(messages) ?? said).sender_id } : { kind: "message", at: said.created_at, sender_id: said.sender_id };
 }
 
 /** Whether she has opened the request since. What is from before openings were kept counts as opened, since nobody can say. */

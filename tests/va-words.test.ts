@@ -313,7 +313,7 @@ test("A: the copied deal status says a day the way the client card does", () => 
   const told = { ...note("by", "2026-12-30"), section: "budget", tag: null, statement: "The house is asking $785,000.", follow_up_date: null, answer: { text: "Use 785.", question: "Do I use 785?", at: "2026-12-24T09:00:00Z" } } as Fact;
   assert.match(profileNote("Greta Lind", [told], null, undefined, "Morgan"), /1\. The house is asking \$785,000\. Do I use 785\? Morgan answered: Use 785\.$/);
   const text = profileNote("Greta Lind", [note("for", "2027-01-07", "10 AM"), note("before", "2026-12-27"), note("by", "2026-12-30")], null);
-  assert.deepEqual(text.match(/\(.*\)/g), ["(for Thu, Jan 7 at 10 AM)", "(due before Dec 27, 2026)", "(due Dec 30, 2026)"]);
+  assert.deepEqual(text.match(/\(.*\)/g), ["(for Thu, Jan 7 at 10 AM)", "(due before Sun, Dec 27, 2026)", "(due Wed, Dec 30, 2026)"]);
 });
 
 test("notes stand under their property once, whatever its capitals, and under Other without one", () => {

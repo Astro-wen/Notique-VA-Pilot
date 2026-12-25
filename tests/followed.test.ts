@@ -5,6 +5,7 @@ import { cutFinished } from "@/lib/tickets";
 import type { Profile, Task } from "@/lib/types";
 import { titleFrom } from "@/lib/server/work";
 import { otherDays } from "@/components/va/words";
+import { amountParts, stillThere } from "@/lib/client/amounts";
 
 // What one conversation after another does to the work: a request in a note, a promise made anew, a promise dropped.
 // The real handlers run from createEvent to submitEvent, against a database held in memory and a model whose answer
@@ -2235,6 +2236,7 @@ test("V31: a number the User corrected makes the draft older, and Rewrite writes
   const price = tables.facts.find((f) => f.section === "budget") as Row;
   await user("correctFact", { fact_id: price.id, statement: "Connie is comfortable offering $480,000 for the Harbor Street house." });
   assert.equal(await draftOf(ticket.id), true);
+  answer = { draft: "An offer of $480,000.", gaps: [] };
   for (const checked of [false, true]) {
     if (checked) await submit(event);
     await redraft(ticket.id);
@@ -2244,6 +2246,89 @@ test("V31: a number the User corrected makes the draft older, and Rewrite writes
     assert.ok(sent.verified_facts.includes("budget: Connie is comfortable offering $480,000 for the Harbor Street house."), sent.verified_facts.join());
     assert.equal(await draftOf(ticket.id), false);
   }
+});
+
+/* rv2-1: the counter offer. She corrected the price on the promise the ticket itself was opened from. */
+const COUNTER = { ...COMPS, statement: "Diane will write a counter offer letter to the buyer's agent for 12 Cedar Lane at $615,000 by Saturday, January 2.", follow_up_date: "2027-01-02", suggested_task: { title: "Draft the counter offer letter to the buyer's agent for 12 Cedar Lane", description: "Counter offer price is $615,000 for 12 Cedar Lane. Diane will review and send it to the buyer's agent.", category: "Document prep" } };
+const ticketOf = async (who: typeof user, id: string) => (await who("getTask", { task_id: id })).task;
+/** ~old~new, as both screens show the instruction. */
+const struck = (t: Row) => amountParts(t.description, t.changed_since, t.corrected ? [t.corrected] : [], "2026-12-25", t as Task).map((p) => (p.now ? `~${p.text}~${p.now}` : p.text)).join("");
+const oldIn = async (id: string) => { const { draft } = await va("getTask", { task_id: id }); return [draft.request_changed, stillThere(draft.body, draft.corrected_away).map((g) => [g.is, g.now])]; };
+
+test("rv2-1: a price she corrected on the ticket's own promise is struck, the rewrite reads only hers, and a draft that keeps the old one is named", async () => {
+  const event = await add(user, "Texts", "text_upload", [COUNTER]);
+  const [ticket] = tables.tasks;
+  answer = { draft: "My seller proposes a counter offer at $615,000.", gaps: ["Buyer's agent name."] };
+  await redraft(ticket.id);
+  assert.deepEqual(await oldIn(ticket.id), [false, []]);
+  const fix = (price: string) => user("correctFact", { fact_id: factOf(event).id, statement: COUNTER.statement.replace("$615,000", price) });
+  await fix("$612,000");
+  for (const who of [user, va]) assert.match(struck(await ticketOf(who, ticket.id)), /^Corrected by Diane: [^\n]+ at \$612,000 by Saturday, January 2\.\n\nCounter offer price is ~\$615,000~\$612,000 for 12 Cedar Lane\. /);
+  assert.deepEqual(await oldIn(ticket.id), [true, [["$615,000", "$612,000"]]]);
+  await redraft(ticket.id);
+  assert.match(JSON.parse(asked.user).request.details, /Counter offer price is \$612,000 for 12 Cedar Lane\./);
+  assert.doesNotMatch(asked.user, /615,000/);
+  // The model wrote the old price once more: the line stays, and the point says which price it is.
+  assert.deepEqual(await oldIn(ticket.id), [true, [["$615,000", "$612,000"]]]);
+  await va("saveDraftText", { task_id: ticket.id, body: "My seller proposes a counter offer at $612,000." });
+  assert.deepEqual(await oldIn(ticket.id), [false, []]);
+  // A second correction: neither of the two older prices may stay, also after the VA has checked it.
+  await fix("$610,000");
+  assert.deepEqual(await oldIn(ticket.id), [true, [["$612,000", "$610,000"]]]);
+  await submit(event);
+  await redraft(ticket.id);
+  assert.doesNotMatch(asked.user, /61[25],000/);
+  assert.deepEqual(await oldIn(ticket.id), [true, [["$615,000", "$610,000"]]]);
+  answer = { draft: "A counter offer at $610,000.", gaps: [] };
+  await redraft(ticket.id);
+  assert.deepEqual(await oldIn(ticket.id), [false, []]);
+});
+
+test("rv2-1: a day she corrected on the promise goes to the model as it is now, and a draft that names the old one is named", async () => {
+  const run = async (others: Row[]) => {
+    clean();
+    const event = await add(user, "Texts", "text_upload", [{ ...COUNTER, suggested_task: { ...COUNTER.suggested_task, description: "Send the counter offer letter to the buyer's agent by Saturday, January 2." } }, ...others]);
+    const ticket = tables.tasks[0];
+    await user("correctFact", { fact_id: factOf(event).id, statement: COUNTER.statement.replace("Saturday, January 2", "Monday, January 4"), follow_up_date: "2027-01-04" });
+    answer = { draft: "Please answer by January 2.", gaps: [] };
+    await redraft(ticket.id);
+    return ticket.id as string;
+  };
+  const id = await run([]);
+  assert.match(JSON.parse(asked.user).request.details, /by Monday, January 4\.$/);
+  assert.deepEqual(await oldIn(id), [true, [["January 2", "Monday, January 4"]]]);
+  // That day also stands for something else, so the draft may mean that.
+  assert.deepEqual(await oldIn(await run([{ section: "timeline", tag: "Deadline", statement: "The lease ends on January 2." }])), [false, []]);
+});
+
+test("rv2-1: a price in another note that she corrected is named in the draft too", async () => {
+  await add(user, "Texts", "text_upload", [OFFERED, TERMS]);
+  const [ticket] = tables.tasks;
+  const price = tables.facts.find((f) => f.section === "budget") as Row;
+  for (const now of ["$480,000", "$470,000"]) await user("correctFact", { fact_id: price.id, statement: OFFERED.statement.replace("$485,000", now) });
+  for (const old of ["$485,000", "$480,000"]) {
+    answer = { draft: `An offer of ${old}.`, gaps: [] };
+    await redraft(ticket.id);
+    assert.deepEqual(await oldIn(ticket.id), [true, [[old, "$470,000"]]]);
+  }
+});
+
+test("rs2-8: a correction she took back is not newer than the draft, unless the draft was written with it", async () => {
+  await add(user, "Texts", "text_upload", [OFFERED, TERMS]);
+  const [ticket] = tables.tasks;
+  const price = tables.facts.find((f) => f.section === "budget") as Row;
+  const say = (now: string) => user("correctFact", { fact_id: price.id, statement: OFFERED.statement.replace("$485,000", now) });
+  answer = { draft: "An offer.", gaps: [] };
+  await say("$460,000");
+  await redraft(ticket.id);
+  await say("$470,000");
+  assert.equal(await draftOf(ticket.id), true);
+  await user("correctFact", { fact_id: price.id, undo: true });
+  assert.equal(await draftOf(ticket.id), false);
+  await say("$470,000");
+  await redraft(ticket.id);
+  await user("correctFact", { fact_id: price.id, undo: true });
+  assert.equal(await draftOf(ticket.id), true);
 });
 
 test("V31: a later conversation that replaces a note under the draft makes it older, and the rewrite reads only the new one", async () => {
@@ -2344,7 +2429,10 @@ test("the ticket says that she got no notice until she has opened the request", 
   assert.equal("unnoticed" in (await user("getTask", { task_id: comps.id })), false);
   assert.equal(await said(), null);
   await va("sendTaskMessage", { task_id: comps.id, body: "Which three?", ask: true });
-  assert.match((await said()).words, /needs your answer: /);
+  assert.match((await said()).words, /^Patrick needs your answer: /);
+  // rv2-10: another VA adds a word. The question is still the one of the first.
+  await as(second)("sendTaskMessage", { task_id: comps.id, body: "Patrick is back at noon." });
+  assert.deepEqual([comps.status, (await said()).words.split(":")[0]], ["waiting", "Patrick needs your answer"]);
   await user("sendTaskMessage", { task_id: comps.id, body: "Any three." });
   assert.equal(await said(), null);
   tables.files.push({ id: randomUUID(), task_id: comps.id, project_id: PROJECT, name: "Sales", kind: "deliverable", status: "draft", created_at: "2026-12-24T22:00:00.000Z" });
@@ -2360,6 +2448,46 @@ test("the ticket says that she got no notice until she has opened the request", 
   assert.equal((await said()).kind, "delivered");
   await user("getTask", { task_id: comps.id });
   assert.equal(await said(), null);
+});
+
+test("sw2-4: a request that the VA cancelled or opened again says that she got no notice, until she has opened it", async () => {
+  tables.notifications = [];
+  await add(user, "First meeting", "text_upload", [COMPS, TERMS]);
+  const [one, two] = tables.tasks;
+  const said = async (t: Row) => (await va("getTask", { task_id: t.id })).unnoticed;
+  await va("cancelTask", { task_id: one.id });
+  assert.equal((await said(one)).kind, "cancelled");
+  assert.match((await said(one)).words, /^Patrick cancelled this request: .+ See it in Notique: http/);
+  await user("getTask", { task_id: one.id });
+  assert.equal(await said(one), null);
+  tables.files.push({ id: randomUUID(), task_id: two.id, project_id: PROJECT, name: "Terms", kind: "deliverable", status: "draft", created_at: "2026-12-24T22:00:00.000Z" });
+  await va("deliverTask", { task_id: two.id });
+  await va("setTaskFeedback", { task_id: two.id, feedback: "revision_requested" });
+  assert.equal((await said(two)).kind, "reopened");
+  assert.match((await said(two)).words, /^Patrick reopened this request: /);
+  await user("getTask", { task_id: two.id });
+  assert.equal(await said(two), null);
+  // What she cancelled herself she knows.
+  await user("cancelTask", { task_id: two.id });
+  assert.equal(await said(two), null);
+});
+
+test("rv2-2, rv2-7: her correction of the ticket's own promise marks it Changed, and the thread keeps only the newest", async () => {
+  const event = await add(user, "Texts", "text_upload", [{ ...COUNTER, statement: COUNTER.statement.replace("Saturday, January 2", "Saturday, December 26"), follow_up_date: "2026-12-26" }]);
+  const [ticket] = tables.tasks;
+  const mark = async () => (await va("vaTasks", { agent_id: USER.id }))[0].mark ?? null;
+  await va("vaOpened", { project_id: PROJECT, place: "task", task_id: ticket.id });
+  assert.equal(await mark(), null);
+  const fix = (price: string) => user("correctFact", { fact_id: factOf(event).id, statement: tables.facts[0].statement.replace(/\$\d+,\d+/, price) });
+  await fix("$612,000");
+  assert.equal(await mark(), "Changed");
+  const today = (await va("vaWorklist", {})).groups.flatMap((g: Row) => g.items).find((i: Row) => i.key === `ticket:${ticket.id}`);
+  assert.equal(today.mark, "Changed");
+  await va("vaOpened", { project_id: PROJECT, place: "task", task_id: ticket.id });
+  assert.equal(await mark(), null);
+  await fix("$610,000");
+  assert.equal(await mark(), "Changed");
+  for (const who of [user, va]) assert.deepEqual((await who("getTask", { task_id: ticket.id })).messages.filter((m: Row) => m.body.startsWith("Corrected by")).map((m: Row) => m.body.match(/\$[\d,]+/)[0]), ["$610,000"]);
 });
 
 test("after a change request only the new version is delivered", async () => {
@@ -2449,12 +2577,18 @@ test("H31: a file she adds to an open request is news until a VA opens it, and a
   assert.ok((await va("getProject", { project_id: PROJECT })).unopened.includes(`task:${comps.id}`));
   await va("vaOpened", { project_id: PROJECT, place: "task", task_id: comps.id });
   assert.deepEqual(await rows(), []);
-  // Again on a ticket that was opened, and not once the request is closed. What the VA adds changes nothing.
+  // Again on a ticket that was opened, and not once the request is closed.
   await file("sign two.jpg");
   assert.equal((await rows()).length, 1);
-  comps.status = "waiting";
-  await va("addFile", { project_id: PROJECT, task_id: comps.id, kind: "attachment", name: "mine.jpg", url: "https://example.com/mine.jpg" });
-  assert.deepEqual([comps.status, (await rows()).length], ["waiting", 1]);
+  // rs2-12: she sent the photo as a text, and the VA adds it for her. That answers the question as well.
+  await va("sendTaskMessage", { task_id: comps.id, body: "And one of the lockbox?", ask: true });
+  assert.deepEqual([comps.status, (await onHome()).length, (await va("vaCheckin", { agent_id: USER.id })).items.length], ["waiting", 1, 1]);
+  // Finished work that the VA adds is no answer.
+  await va("addFile", { project_id: PROJECT, task_id: comps.id, kind: "deliverable", name: "draft.pdf", url: "https://example.com/draft.pdf" });
+  assert.equal(comps.status, "waiting");
+  await va("addFile", { project_id: PROJECT, task_id: comps.id, kind: "attachment", name: "lockbox.jpg", url: "https://example.com/lockbox.jpg" });
+  assert.deepEqual([comps.status, (await onHome()).length, (await va("vaCheckin", { agent_id: USER.id })).items.length], ["in_progress", 0, 0]);
+  assert.equal((await va("getTask", { task_id: comps.id })).unnoticed, null);
   comps.status = "delivered";
   assert.deepEqual(await rows(), []);
 });

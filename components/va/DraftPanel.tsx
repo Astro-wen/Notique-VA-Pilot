@@ -1,6 +1,7 @@
 "use client";
 import { useEffect, useRef, useState } from "react";
 import { Loader2, RefreshCw } from "lucide-react";
+import { stillThere } from "@/lib/client/amounts";
 import { rpc } from "@/lib/client/api";
 import type { FileRow, TaskDraft } from "@/lib/types";
 import { Button, Fold, Input, Textarea, composing, cx } from "../ui";
@@ -75,6 +76,8 @@ function nameFrom(text: string, ticket: string): string {
 
 /** The same name as the server gives the file. */
 const asFileName = (name: string) => name.replace(/[\\/:*?"<>|]+/g, " ").trim().slice(0, 100);
+
+const point = "relative pb-0.5 pl-5 before:absolute before:left-1.5 before:top-2 before:h-1 before:w-1 before:rounded-full before:bg-current";
 
 /** What the ticket can do with the draft from outside this panel. */
 export interface DraftFile {
@@ -252,6 +255,9 @@ export function DraftPanel({ taskId, title, deliverables, next, draft, open, use
   // Each line leaves once the VA has filled in what it speaks of.
   const gaps = draft?.gaps ?? [];
   const toCheck = openGaps(gaps, text, began);
+  // The words of the User come first, whoever wrote the older ones into the draft.
+  const away = (draft?.corrected_away ?? []).map((c) => ({ ...c, found: stillThere(text, [c])[0]?.is ?? null }));
+  const old = away.filter((c) => c.found);
 
   function edit(next: string) {
     dirty.current = true;
@@ -397,15 +403,20 @@ export function DraftPanel({ taskId, title, deliverables, next, draft, open, use
               </span>
             ) : null}
           </div>
-          {!writing && draft?.status === "ready" ? (
-            <Fold open={toCheck.length > 0}>
+          {!writing && (draft?.status === "ready" || old.length > 0) ? (
+            <Fold open={old.length + toCheck.length > 0}>
               <div className="pt-2">
                 <div className="rounded-lg bg-warn-soft px-3 py-2 text-[13px] text-ink-2">
                   <div className="mb-1 font-medium text-ink">Check before you deliver</div>
                   <ul>
+                    {away.map((c) => (
+                      <Fold as="li" key={c.was} open={!!c.found}>
+                        <div className={cx(point, "font-medium text-ink")}>{`The draft says ${c.found ?? c.was}. ${userFirst} ${c.now ? `corrected it to ${c.now}` : "took it out"}.`}</div>
+                      </Fold>
+                    ))}
                     {gaps.map((g) => (
                       <Fold as="li" key={g} open={toCheck.includes(g)}>
-                        <div className="relative pb-0.5 pl-5 before:absolute before:left-1.5 before:top-2 before:h-1 before:w-1 before:rounded-full before:bg-current">{g}</div>
+                        <div className={point}>{g}</div>
                       </Fold>
                     ))}
                   </ul>

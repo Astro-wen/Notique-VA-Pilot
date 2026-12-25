@@ -80,6 +80,10 @@ export const questionText = (assistant: string, title: string, link: string) => 
 
 /** The same for a plain message, which sends no notice of its own. */
 export const wroteText = (assistant: string, title: string, link: string) => `${assistant} wrote to you about this: ${title} Read it in Notique: ${link}`;
+/** That it was cancelled, or that the work on it goes on. Neither sends a notice. */
+const didText = (did: string) => (assistant: string, title: string, link: string) => `${assistant} ${did} this request: ${title} See it in Notique: ${link}`;
+/** The words for each thing the assistant can do on a request, apart from finishing it. */
+export const GIVEN_TEXT = { question: questionText, message: wroteText, cancelled: didText("cancelled"), reopened: didText("reopened") };
 export const readyText = (title: string, link: string) => (/\?["'\u201d)]*\s*$/.test(title) ? `Ready in Notique: ${title.trim()} ${link}` : `${title.replace(/[.\s]+$/, "")} is ready in Notique: ${link}`);
 
 /** What the VA wrote for the check-in, when Notique sends it. A text the VA sends from their own phone can be answered there. */

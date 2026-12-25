@@ -309,7 +309,7 @@ test("the line under a note tells its day only when the sentence does not", () =
   const note = (more: object) => ({ section: "next_steps", statement: "Betty will send three recent sales by Wednesday, December 30.", follow_up_date: "2026-12-30", follow_up_condition: null, event_occurred_at: "2026-12-23T20:00:00Z", ...more }) as unknown as Fact;
   assert.equal(dayUnder(note({}), LA), "");
   assert.equal(dayUnder(note({ statement: "Betty will send three recent sales." }), LA), "Due Wed, Dec 30");
-  assert.equal(dayUnder(note({ statement: "Betty will send three recent sales." }), LA, false, plainDate), "Due Dec 30, 2026");
+  assert.equal(dayUnder(note({ statement: "Betty will send three recent sales." }), LA, false, plainDate), "Due Wed, Dec 30, 2026");
   assert.equal(dayUnder(note({ follow_up_date: "2026-12-31" }), LA), "Due Thu, Dec 31");
   assert.equal(dayUnder(note({}), LA, true), "Now due Wed, Dec 30");
   assert.equal(dayUnder(note({ follow_up_condition: "the lender calls" }), LA), "Follow up on Wed, Dec 30, or sooner when the lender calls");

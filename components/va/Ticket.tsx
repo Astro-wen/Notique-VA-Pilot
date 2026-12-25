@@ -803,7 +803,7 @@ export function Ticket({ nav, taskId, onChanged }: { nav: VaNav; taskId: string;
               tz={tz}
               canAsk={open}
               disabled={task.status === "cancelled" ? "This ticket was cancelled." : null}
-              below={data.unnoticed && data.unnoticed.kind !== "delivered" ? <div className="mt-1.5 flex justify-end">{unnoticed}</div> : null}
+              below={data.unnoticed && data.unnoticed.kind !== "delivered" ? <div className={cx("mt-1.5 flex", ["question", "message"].includes(data.unnoticed.kind) ? "justify-end" : "justify-center")}>{unnoticed}</div> : null}
               onSent={(answer) => {
                 reload(true);
                 onChanged();

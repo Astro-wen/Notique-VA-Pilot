@@ -64,11 +64,11 @@ export function dateOnly(iso: string | null | undefined, tz?: string | null): st
   return dayText(key, dayKey(new Date(), zone));
 }
 
-/** "Dec 25, 2026", with the year whatever the day: for what is read on another day, the copied note and the shared page. */
+/** "Fri, Dec 25, 2026", with the year whatever the day: for what is read on another day, the copied note and the shared page. */
 export function plainDate(ymd: string | null | undefined): string {
   if (!ymd) return "";
   const [y, m, d] = ymd.split("-").map(Number);
-  return new Intl.DateTimeFormat("en-US", { month: "short", day: "numeric", year: "numeric", timeZone: "UTC" }).format(new Date(Date.UTC(y, m - 1, d)));
+  return new Intl.DateTimeFormat("en-US", { weekday: "short", month: "short", day: "numeric", year: "numeric", timeZone: "UTC" }).format(new Date(Date.UTC(y, m - 1, d)));
 }
 
 /** "Fri, Dec 25" for the day 2026-12-25, as seen from today. */
@@ -382,6 +382,16 @@ export function oldDay(note: Fact, change?: string | null, tz?: string | null): 
 export function saidAbove(body: string, above: string[]): boolean {
   const line = body.trim();
   return above.includes(line) || (!!requestParts(line).change && above.some((said) => line.endsWith(`: ${said.trim()}`)));
+}
+
+/** What a correction is about, by the start of its line in a thread. A day moved on from the same day is the same one. */
+const correctionOf = (body: string) => CORRECTED.exec(body)?.[0] ?? /^[^\s:]{1,60} changed the day from .+? to /.exec(body)?.[0];
+
+/** A thread without the corrections that a newer one took the place of, so it never names a price or a day that is out of date. */
+export function newestCorrections<T extends { sender_role: string; body: string }>(messages: T[]): T[] {
+  const about = (m: T) => (m.sender_role === "system" ? correctionOf(m.body.trim()) : undefined);
+  const last = new Map(messages.map((m) => [about(m), m]));
+  return messages.filter((m) => !about(m) || last.get(about(m)) === m);
 }
 
 /** Requests that begin with getting something: "Pull comps" asks for comps. */
