@@ -1,7 +1,7 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
 import { CASES } from "./generation/cases";
-import { type Note, type Read, amountsIn, checkDraft, checkFollowUp, checkRead, checkWork, contacts, daysIn, givenTo, guessedName, strangers } from "./generation/checks";
+import { type Note, type Read, amountsIn, checkDraft, checkFollowUp, checkRead, checkWork, contacts, daysIn, givenTo, guessedName, nobodySaid, strangers, WORKING } from "./generation/checks";
 
 // The checks of the generation test (npm run test:gen) themselves: each one has to fail on what it is there for.
 // No model is called here.
@@ -147,4 +147,22 @@ test("what a careful reader accepts is no failure", () => {
   assert.equal(contacts(task("", "Confirm that the Thursday, December 17 at 10 AM shoot time is the one you agreed with the photographer (unverified)."), PEOPLE), null);
   assert.equal(contacts(task("Build a comparison of the condos", "Deliver it as a table ready to send to Camille."), PEOPLE), null);
   assert.ok(contacts(task("Build a comparison of the condos", "Send it as a table to Camille."), PEOPLE));
+});
+
+test("a house nobody described, a limit nobody set and words about the model's own reading are found", () => {
+  const said = "Harlan: The upstairs bath leaks. No stairs please\nMarian: Three bedrooms, right?";
+  for (const text of ["a two-car garage", "a single-family home", "sales in the last six months"]) assert.ok(nobodySaid(text, said), text);
+  for (const text of ["three bedrooms", "a one-story home", "2 baths", "[ADD: sales in the last six months]"]) assert.equal(nobodySaid(text, said), null, text);
+  for (const text of ["The day is not in the facts.", "It comes from unverified notes.", "so the agent can send it", "the agent's notes"]) assert.match(text, WORKING);
+  for (const text of ["The listing agent can send it.", "Look at the notes on each sale.", "In fact it is sold."]) assert.doesNotMatch(text, WORKING);
+  const draft = { title: "Read the disclosure", description: "", category: "Research" };
+  assert.match(checkDraft({ ...draft, body: "Water in a two-car garage", gaps: ["Whether it leaks. Only Owen can answer this."] }, given).join("\n"), /nobody said that[\s\S]*only somebody outside/);
+  assert.match(checkDraft({ ...draft, body: "Prepared by [ADD: brokerage name]", gaps: ["The name."] }, given).join("\n"), /rule 16/);
+});
+
+test("a ticket for an appointment is found", () => {
+  const seen = { ...one, promises: [], appointments: [/Larkspur/] };
+  const meet = note({ id: "m", section: "next_steps", tag: "User", subject: "Marian", statement: "Marian will meet Owen at 418 Larkspur Ln on Thursday, December 17.", follow_up_date: "2026-12-17", evidence: [{ speaker: "Marian", quote: "I'll check the disclosure by Thursday" }] });
+  const says = (origin: string) => checkRead(seen, words, { ...good(), notes: [meet], tickets: [{ ...task("Prepare the showing"), status: "received", origin_fact_id: origin }] }, given).filter((l) => /appointment/.test(l));
+  assert.deepEqual([says("m").length, says("x").length], [1, 0]);
 });
