@@ -307,3 +307,40 @@ test("N1: a first draft is signed with the User's name, never with a role", asyn
   assert.equal(draft.body, "Thank you,\nHelen");
   assert.match(prompt, /"signed_by":"Helen"/);
 });
+
+/* ---------- c56: a pasted email ---------- */
+
+const rowsOf = (text: string) => parseTranscriptText(text).map((l) => [l.speaker, l.text]);
+
+test("c56: the header lines of a pasted email are nobody who speaks, and the text keeps one line per row", () => {
+  const body = ["Hi Ruth,", "We can go up to $370,000. We have a pre-approval letter from Sam Doyle at First Coast Lending.", "We do not want a busy street.", "PS: the roof at 118 Fern St is old.", "Thanks, Walt"];
+  assert.deepEqual(rowsOf(`From: Walt Jensen\nTo: Ruth Ames\nSubject: Our plans\n\n${body.join("\n")}`), ["From: Walt Jensen", "To: Ruth Ames", "Subject: Our plans", ...body].map((t) => ["Walt Jensen", t]));
+  // Outlook and Gmail write them in their own ways. An address alone is no name.
+  const other = ["From: \"Walt Jensen\" <walt@example.com>", "Sent: Friday, December 25, 2026 9:05 AM", "To: Ruth Ames <ruth@example.com>", "Cc: Carla", "Subject: RE: Our plans"];
+  assert.deepEqual([...new Set(rowsOf(`${other.join("\n")}\n\n${body.join("\n")}`).map(([who]) => who))], ["Walt Jensen"]);
+  assert.deepEqual([...new Set(rowsOf(`From: walt@example.com\nSubject: Our plans\n${body.join("\n")}`).map(([who]) => who))], ["Note"]);
+  // Without a From line nobody is named.
+  assert.deepEqual(rowsOf(`Subject: Our plans\nHi Ruth,\nWe do not want a busy street.`), [["Note", "Subject: Our plans"], ["Note", "Hi Ruth,"], ["Note", "We do not want a busy street."]]);
+});
+
+test("c56: a forwarded email has a second sender, and a quoted answer is not the sender's", () => {
+  const text = `From: Ruth Ames <ruth@example.com>\nTo: Notique\nSubject: Fwd: Our plans\n\nPlease read this one.\n\n---------- Forwarded message ---------\n*From:* Walt Jensen <walt@example.com>\n*Date:* Fri, Dec 25, 2026 at 9:05 AM\n*Subject:* Our plans\n*To:* Ruth Ames <ruth@example.com>\n\nWe can go up to $370,000.\nBudget: that is the most.\n\nOn Thu, Dec 24, 2026 at 8:00 PM Ruth Ames wrote:\n> How high can you go?`;
+  assert.deepEqual(rowsOf(text).filter(([, t]) => !/(?:From|To|Date|Subject):/.test(t)), [
+    ["Ruth Ames", "Please read this one."],
+    ["Ruth Ames", "---------- Forwarded message ---------"],
+    ["Walt Jensen", "We can go up to $370,000."],
+    ["Walt Jensen", "Budget: that is the most."],
+    ["Walt Jensen", "On Thu, Dec 24, 2026 at 8:00 PM Ruth Ames wrote:"],
+    ["Note", "How high can you go?"],
+  ]);
+});
+
+test("c56: a conversation keeps its speakers, also inside an email or under a date", () => {
+  const talk = ["Ellen: The dishwasher stopped working.", "It was fine in May.", "Ruth: I will send the comps by Friday.", "Ellen: Thank you.", "Ruth: Of course."];
+  const said = [["Ellen", "The dishwasher stopped working. It was fine in May."], ["Ruth", "I will send the comps by Friday."], ["Ellen", "Thank you."], ["Ruth", "Of course."]];
+  assert.deepEqual(rowsOf(talk.join("\n")), said);
+  assert.deepEqual(rowsOf(`Date: December 24\nSubject: Call with Ellen\n\n${talk.join("\n")}`), [["Note", "Date: December 24"], ["Note", "Subject: Call with Ellen"], ...said]);
+  assert.deepEqual(rowsOf(`From: Gia Holt\nTo: Ruth Ames\nSubject: The call\n\n${talk.join("\n")}`).slice(3), said);
+  // Screenshots and calls where somebody says "from" are left alone.
+  assert.deepEqual(rowsOf("Me: Where is he from?\nWalt: From Ohio, to be exact."), [["Me", "Where is he from?"], ["Walt", "From Ohio, to be exact."]]);
+});

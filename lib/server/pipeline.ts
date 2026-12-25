@@ -84,13 +84,65 @@ export function sentencesOf(text: string): string[] {
   return out;
 }
 
+/** A header line of a pasted email, also quoted or in bold: "> *From:* Walt Jensen <walt@example.com>". */
+const HEADER = /^[>\s*]*(from|to|cc|bcc|date|sent|subject|reply-to)\s*\*?\s*[:：]\s*\*?\s*(.*)$/i;
+/** What stands over an answer that is quoted below: "On Monday, December 28 Walt Jensen wrote:" */
+const QUOTED = /^[>\s]*On\b.{4,200}\bwrote\s*:$/i;
+
+/** The name in a From line. Null when it holds only an address. */
+function senderOf(from: string): string | null {
+  const name = from.replace(/<[^>]*>|\[[^\]]*\]|\([^)]*@[^)]*\)/g, " ").replace(/["*]/g, "").replace(/\s+/g, " ").trim();
+  return name && name.length <= 60 && !name.includes("@") ? name : null;
+}
+
+/**
+ * Who wrote each row of a pasted email, by row. Its header lines name nobody who speaks, and the rows under them are the
+ * sender's until the next header lines, those of a forwarded email. Null: an email of nobody known. Rows of no email are left out.
+ */
+function emailRows(rows: string[]): Map<number, string | null> {
+  const by = new Map<number, string | null>();
+  const field = (n: number) => HEADER.exec(rows[n] ?? "")?.[1].toLowerCase();
+  let inside = false;
+  let sender: string | null = null;
+  for (let n = 0; n < rows.length; n += 1) {
+    if (field(n)) {
+      let end = n;
+      const seen: number[] = [];
+      for (; end < rows.length && (field(end) || !rows[end]); end += 1) if (rows[end]) seen.push(end);
+      const from = seen.find((x) => field(x) === "from");
+      // One line of its own that starts with "From:" is none in the middle of a text.
+      if (from !== undefined && (seen.length > 1 || !rows.slice(0, n).some(Boolean))) {
+        inside = true;
+        sender = senderOf(HEADER.exec(rows[from])?.[2] ?? "");
+      }
+      if (inside) for (const x of seen) by.set(x, sender);
+      n = end - 1;
+      continue;
+    }
+    if (inside && QUOTED.test(rows[n])) {
+      by.set(n, sender);
+      sender = null;
+    } else if (inside && rows[n]) by.set(n, sender);
+  }
+  return by;
+}
+
 function parsePlain(raw: string): RawLine[] {
   const lines: RawLine[] = [];
   const rows = raw.replace(/\r/g, "").split("\n").map((r) => r.trim());
+  const email = emailRows(rows);
+  // A conversation pasted into an email is still one: the same names stand in front of its rows again and again.
+  const turns = [...email.keys()].filter((n) => !HEADER.test(rows[n])).flatMap((n) => splitSpeaker(rows[n].replace(/^\[?\d{1,2}:\d{2}(?::\d{2})?\]?\s*[-–]?\s*/, "")).speaker ?? []);
+  const talk = new Set(turns).size > 1 && new Set(turns).size * 2 <= turns.length;
   let pendingTs: number | null = null;
   let sawSpeaker = false;
-  for (const row of rows) {
+  for (const [n, row] of rows.entries()) {
     if (!row) continue;
+    if (HEADER.test(row) || (email.has(n) && !talk)) {
+      const text = row.replace(/^[>\s]+/, "");
+      if (text) lines.push({ start_ms: null, speaker: email.get(n) ?? "Note", text });
+      continue;
+    }
     let rest = row;
     let ts: number | null = null;
     const lead = rest.match(/^\[?(\d{1,2}:\d{2}(?::\d{2})?)\]?\s*[-–]?\s*(.*)$/);
@@ -382,13 +434,13 @@ Rules:
 8. If the event contains nothing relevant, return an empty facts array.
 9. Omit optional fields that do not apply. Do not add commentary outside the JSON.
 10. If something that matters for the deal came up but was left unsettled or never asked (which school, which lender, a deadline, who else decides), record it in "questions", citing the line where it came up.
-11. The agent reads every fact. Refer to the agent by the first name given above, never as "the agent", for example "Sarah will send three comparable sales this week".
+11. The agent reads every fact. Refer to the agent by the first name given above, never as "the agent", for example "Sarah will send three comparable sales this week". In every statement, in the summary, and in every suggested_task use a person's name, and do not say he, she, his, or her unless the conversation itself does.
 12. When this conversation settles, answers, or replaces an earlier fact, set supersedes_id on the new fact to that earlier fact's id, so the old line is retired and the agent never sees two versions side by side. This covers: an offer amount or plan that changed; a decision that was reversed; an open question that now has an answer; a risk that turned out not to be one; a requirement that changed. An answer is never itself an open question: file it where it belongs and point supersedes_id at the question it answers. Example: earlier question "Are the solar panels owned or leased?"; the client now says they are owned, so write a properties fact "The solar panels at 14 Maple St are owned and come with the house" with supersedes_id set to that question. When a price or a date changes, do the same for every other earlier fact that repeats the old figure in passing, such as a fact about a person that also names the old list price: write that fact again with the new figure and its own supersedes_id. Use each earlier id at most once as supersedes_id. A promise that moves to another day, or changes its price, number or scope, is still a promise: write it again in full as a next_steps fact with everything that holds now, supersedes_id set to the earlier promise, and follow_up_date set to the new day, even when only the day changed. When the new promise names no day, leave follow_up_date out: never carry the old day over.
 13. Do not restate an earlier fact. If this conversation only repeats or confirms something already listed above, leave it out. Write a fact only when it is new or changes an earlier one (then use supersedes_id).
 14. Also list in "settles" every earlier open question, risk, or commitment (by id) that this conversation answers, completes, or shows is no longer a concern, including the ones you already used as supersedes_id. Good news is not a risk: write it where it belongs ("Confirmed: no special assessment is planned") and settle the old risk. A promise is listed here without a new fact only when it was kept or called off, never when it only moved or changed. Leave "settles" empty when nothing earlier is settled.
     "settles" also takes the ids of the open requests listed above when this conversation makes one of them pointless, because the thing it is for was called off: "Write a flyer for the open house" when there will be no open house. Leave a request out when it is still useful or when you are not sure.
 15. Transcripts of recordings contain mishearings. When a word is clearly a mishearing of a real estate term or a name used elsewhere in the conversation, write the correct term.
-16. Notes. A "Written by" line above the transcript means that one person wrote this down for themselves or for the assistant; it is not a conversation. In a note by the assistant, "I" and "me" are the assistant, and whoever asked, wants or needs something from "me" is the agent, unless the note says it was the client. In a note by the agent, "I" is the agent. When the assistant's note says the agent asked the assistant for something ("She asked me to pull the tax record by Friday"), or the agent's own note asks for something ("Order a yard sign", "I need the tax record by Friday"), that is a request to the assistant and not a promise to a client. Write one next_steps fact for each request: tag "Request", no subject, a statement such as "Sarah asked for the tax record by Friday, December 18", always a suggested_task, and follow_up_date when a day is named. Never tag a request "User" and never file it as a question. What the note says the agent promised the client stays a promise with tag "User". The summary of a note by the assistant never names the assistant and never says who told whom: it says what the agent asked for or what happened. Good: "Sarah asked for the tax record of 14 Maple St by Friday, December 18." Bad: "Sarah called the assistant about 14 Maple St."
+16. Notes. A "Written by" line above the transcript means that one person wrote this down for themselves or for the assistant; it is not a conversation. In a note by the assistant, "I" and "me" are the assistant, and whoever asked, wants or needs something from "me" is the agent, unless the note says it was the client. In a note by the agent, "I" is the agent. When the assistant's note says the agent asked the assistant for something ("Sarah asked me to pull the tax record by Friday"), or the agent's own note asks for something ("Order a yard sign", "I need the tax record by Friday"), that is a request to the assistant and not a promise to a client. Write one next_steps fact for each request: tag "Request", no subject, a statement such as "Sarah asked for the tax record by Friday, December 18", always a suggested_task, and follow_up_date when a day is named. Never tag a request "User" and never file it as a question. What the note says the agent promised the client stays a promise with tag "User". The summary of a note by the assistant never names the assistant and never says who told whom: it says what the agent asked for or what happened. Good: "Sarah asked for the tax record of 14 Maple St by Friday, December 18." Bad: "Sarah called the assistant about 14 Maple St."
 17. The summary starts with what the client wants or what happened: "Silas Renner wants to sell the duplex at 88 Juniper Ct." It never says whose note, call, or message it is or who wrote it down: never "Sarah's note says ...", "According to the note ...", or "In this conversation ...". A statement never talks about the note either.
 18. Corrected by the agent. The list of that name above holds notes the agent corrected by hand. A figure, name, or date in "now" is the truth unless this conversation itself says otherwise. A fact, a question, or a suggested_task that you write anew uses it, also when an earlier fact listed above still shows the old one: with "now: they owe $397,000 | before: they owe $392,000", a new question about the net says $397,000. Never write the old value again, and do not write a fact only to repeat the correction.`;
 

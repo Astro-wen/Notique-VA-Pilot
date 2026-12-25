@@ -81,3 +81,10 @@ test("S5: the brief cuts the note and never the question behind it", () => {
   const full = briefText("Morgan", [line(q), line(q), ...Array.from({ length: 4 }, () => `Ready for you: ${"a word ".repeat(60)}`)], link);
   assert.ok(full.length <= 1500 && full.endsWith(link) && full.split(q).length === 3, String(full.length));
 });
+
+test("c5 c11: the reader uses names, and its own examples say neither he nor she", async () => {
+  await extractFacts({ lines: [{ start_ms: null, speaker: "Kim", text: "We need a yard for the dog." }], eventTitle: "Texts with Kim", eventType: "messages", occurredAt: "2026-12-24T10:00:00-07:00", timezone: "America/Denver", project: { client_name: "Kim Doyle", deal_type: "buyer", area: null, budget: null } as never, priorFacts: [] });
+  const rule = "use a person's name, and do not say he, she, his, or her unless the conversation itself does.";
+  assert.ok(system.includes(`In every statement, in the summary, and in every suggested_task ${rule}`));
+  assert.deepEqual(system.replace(rule, "").match(/\b(?:he|she|him|his|hers?)\b/gi), null);
+});
