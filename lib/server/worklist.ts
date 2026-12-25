@@ -348,7 +348,7 @@ export function placeMessage(m: NewMessage, now: Date, tz: string): Placed {
 /** What a User did on her own, as a row among the new messages: her answer in her words, a request she cancelled, a file she added. */
 export function newsRow(n: News, userFirst: string): Pick<WorkItem, "key" | "kind" | "title" | "about" | "open"> {
   if (n.kind === "cancelled") return { key: `cancelled:${n.id}`, kind: "ticket", title: `${userFirst} cancelled: ${n.text}`, open: { to: "ticket", project_id: n.project_id, task_id: n.id } };
-  if (n.kind === "file") return { key: `file:${n.id}`, kind: "client", title: `New file from ${userFirst}: ${n.text}`, open: { to: "client", project_id: n.project_id, tab: "documents" } };
+  if (n.kind === "file") return { key: `file:${n.id}`, kind: "client", title: `New file from ${userFirst}: ${n.text}`, about: n.about, open: n.task_id ? { to: "ticket", project_id: n.project_id, task_id: n.task_id } : { to: "client", project_id: n.project_id, tab: "documents" } };
   return { key: `answer:${n.id}`, kind: "note", title: n.text, about: n.about, open: { to: "client", project_id: n.project_id } };
 }
 

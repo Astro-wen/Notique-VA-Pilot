@@ -4,6 +4,7 @@
  * stands. The audit log keeps when that was, under what was opened. An admin who looks clears it for herself only.
  */
 import type { TicketMark } from "@/lib/types";
+import { OPEN_WORK } from "@/lib/tickets";
 import { inParts as partsOf } from "./needed";
 import { readOnNotes, type OnNote } from "./questions";
 import { db } from "./supabase";
@@ -143,12 +144,14 @@ export interface News {
   at: string;
   /** Her words, the title of the request, or the name of the file. */
   text: string;
-  /** What she answered, for an answer. */
+  /** What she answered, for an answer, and the request a file was added to. */
   about: string | null;
+  /** That request. */
+  task_id?: string;
 }
 
 /** The place where a VA sees it. Opening that place is what clears it. */
-export const placeOf = (n: Pick<News, "kind" | "id" | "project_id">): string => (n.kind === "cancelled" ? `task:${n.id}` : `${n.kind === "answer" ? "status" : "files"}:${n.project_id}`);
+export const placeOf = (n: Pick<News, "kind" | "id" | "project_id" | "task_id">): string => (n.kind === "cancelled" || n.task_id ? `task:${n.task_id ?? n.id}` : `${n.kind === "answer" ? "status" : "files"}:${n.project_id}`);
 
 /** What these Users did that has not been opened yet, newest first. */
 export async function newsFrom(userIds: string[], viewer: Viewer, fail: Fail): Promise<News[]> {
@@ -164,9 +167,13 @@ export async function newsFrom(userIds: string[], viewer: Viewer, fail: Fail): P
       return tickets.map((t): News => ({ kind: "cancelled", id: t.id, agent_id: t.agent_id, project_id: t.project_id, at: at.get(t.id) as string, text: t.title, about: null }));
     })(),
     (async () => {
-      // One that hangs on a request or a conversation is seen there.
-      const added = rowsOf<{ id: string; project_id: string; name: string; created_at: string; uploaded_by: string }>(await db().from("files").select("id,project_id,name,created_at,uploaded_by").eq("kind", "project").is("task_id", null).is("event_id", null).in("uploaded_by", userIds).gte("created_at", since).order("created_at", { ascending: false }).limit(1000), fail);
-      return added.map((f): News => ({ kind: "file", id: f.id, agent_id: f.uploaded_by, project_id: f.project_id, at: f.created_at, text: f.name, about: null }));
+      // One that hangs on a conversation is seen there. One on a request is news while that is open.
+      const added = rowsOf<{ id: string; project_id: string; task_id: string | null; name: string; created_at: string; uploaded_by: string }>(await db().from("files").select("id,project_id,task_id,name,created_at,uploaded_by").in("kind", ["project", "attachment"]).is("event_id", null).in("uploaded_by", userIds).gte("created_at", since).order("created_at", { ascending: false }).limit(1000), fail);
+      const on = [...new Set(added.flatMap((f) => f.task_id ?? []))];
+      const tickets = new Map((await inParts<Ticket>(on, (part) => db().from("tasks").select("id,agent_id,project_id,title").in("id", part).in("status", OPEN_WORK), fail)).map((t) => [t.id, t]));
+      return added
+        .filter((f) => !f.task_id || tickets.has(f.task_id))
+        .map((f): News => ({ kind: "file", id: f.id, agent_id: f.uploaded_by, project_id: f.project_id, at: f.created_at, text: f.name, about: tickets.get(f.task_id ?? "")?.title ?? null, ...(f.task_id ? { task_id: f.task_id } : {}) }));
     })(),
   ]);
   const all = [...answers.map((a): News => ({ kind: "answer", id: a.id, agent_id: a.agent_id, project_id: a.project_id, at: a.answer.at, text: firstWords(a.answer.text), about: a.answer.question ?? a.statement })), ...cancels, ...files];

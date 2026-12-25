@@ -1410,36 +1410,53 @@ interface Leaving {
   staying: { id: string; event_id: string }[];
 }
 
-/** The tickets a person has done something on: an ETA, logged time, a draft they edited, a message or a file. */
-async function begunOn(tickets: Task[]): Promise<Set<string>> {
-  if (tickets.length === 0) return new Set();
+/**
+ * Why a conversation cannot leave these tickets: what a person has done on each, by ticket, as the sentence that says so
+ * with the way on. A ticket nobody has touched is not in the answer.
+ */
+async function holding(p: Profile, event: { agent_id?: string; project_id: string }, tickets: Task[]): Promise<Map<string, string>> {
+  if (tickets.length === 0) return new Map();
   const ids = tickets.map((t) => t.id);
   const [drafts, files, messages] = await Promise.all([
     db().from("task_drafts").select("task_id").in("task_id", ids).not("edited_at", "is", null),
-    db().from("files").select("task_id").in("task_id", ids),
+    db().from("files").select("task_id,kind").in("task_id", ids),
     db().from("task_messages").select("task_id").in("task_id", ids).neq("sender_role", "system"),
   ]);
-  const touched = [...q(drafts), ...q(files), ...q(messages)] as { task_id: string }[];
-  return new Set([...touched.map((r) => r.task_id), ...tickets.filter((t) => ["in_progress", "waiting", "delivered"].includes(t.status) || t.eta || Number(t.logged_ms) > 0).map((t) => t.id)]);
+  const on = (rows: unknown, t: Task) => (rows as { task_id: string; kind?: string }[]).filter((r) => r.task_id === t.id);
+  const [edited, added, written] = [q(drafts), q(files), q(messages)];
+  const way = isStaff(p) ? "Cancel the ticket first." : `Ask ${await assistantOf(event, "your assistant")} to cancel it first.`;
+  const reason = (t: Task): string | null => {
+    if (t.status === "delivered") return `"${t.title}" was delivered from this conversation, so it stays here.`;
+    const worked = t.eta || t.timer_started_at || Number(t.logged_ms) > 0 || on(edited, t).length > 0 || on(added, t).some((f) => f.kind === "deliverable");
+    // A message or a file of hers is no work yet, also when a question made the ticket wait.
+    const what = worked ? null : on(written, t).length ? "messages" : on(added, t).length ? "files" : null;
+    if (what) return `There are ${what} on "${t.title}". Cancel that request first.`;
+    return worked || ["in_progress", "waiting"].includes(t.status) ? `Work on "${t.title}" has started. ${way}` : null;
+  };
+  return new Map(tickets.flatMap((t) => {
+    const why = reason(t);
+    return why ? [[t.id, why]] : [];
+  }));
 }
 
 /** Refuses when somebody has begun on a ticket that came from this conversation. Changes nothing. */
-async function ticketsLeaving(event: { id: string; project_id: string }, notes: OldNote[], what: "moved" | "deleted"): Promise<Leaving> {
+async function ticketsLeaving(p: Profile, event: { id: string; agent_id?: string; project_id: string }, notes: OldNote[]): Promise<Leaving> {
   const mine = new Set(notes.map((n) => n.id));
   const all = q(await db().from("tasks").select("*").eq("project_id", event.project_id)) as Task[];
   const held = await heldBy(all.filter((t) => t.origin_event_id === event.id || (t.origin_fact_id && mine.has(t.origin_fact_id))));
   const others = Array.from(new Set(held.flatMap((h) => [...h.notes]))).filter((id) => !mine.has(id));
   const standing = others.length ? (q(await db().from("facts").select("id,event_id,created_at").in("id", others).neq("verdict", "declined").order("created_at", { ascending: true })) as { id: string; event_id: string }[]) : [];
-  const begun = await begunOn(held.map((h) => h.task));
+  const why = await holding(p, event, held.map((h) => h.task));
   const out: Leaving = { gone: [], history: [], staying: [] };
   for (const { task: t, notes: chain } of held) {
     const home = standing.findLast((n) => chain.has(n.id));
     // It came from an earlier conversation and goes back to it.
     if (home && t.origin_event_id !== event.id) continue;
     const closed = t.status === "cancelled" || t.status === "dismissed";
-    if (begun.has(t.id) && !closed) throw new RpcError(`Work on "${t.title}" has started, so this conversation cannot be ${what}.`, 409);
+    const reason = why.get(t.id);
+    if (reason && !closed) throw new RpcError(reason, 409);
     if (home) out.staying.push({ id: t.id, event_id: home.event_id });
-    else if (begun.has(t.id)) out.history.push(t);
+    else if (reason) out.history.push(t);
     else out.gone.push(t.id);
   }
   return out;
@@ -2752,6 +2769,8 @@ export const handlers: Record<string, Handler> = {
         .select("*")
         .single(),
     ) as any;
+    // What she adds to a request answers what was asked on it, as a message does.
+    if (taskId && p.role === "agent") wrote(await db().from("tasks").update({ status: "in_progress" }).eq("id", taskId).eq("status", "waiting").select("id"));
     return (await decorateFiles([row]))[0];
   },
 
@@ -2903,7 +2922,7 @@ export const handlers: Record<string, Handler> = {
     return stripEvent(q(await db().from("events").select("*").eq("id", event.id).single()));
   },
 
-  /** The VA deletes any conversation that is open. The User deletes one she added, with the work nobody has begun. */
+  /** The VA deletes any conversation that is open, the User one she added, with the work nobody has begun. */
   async deleteEvent(ctx, args) {
     const p = me(ctx);
     const event = await loadEvent(p, args.event_id);
@@ -2913,8 +2932,9 @@ export const handlers: Record<string, Handler> = {
     if (event.status === "submitted") throw new RpcError("Reopen this conversation before you delete it.");
     // Its notes fall. A ticket goes back to the newest note of its promise that stands, and without one it is withdrawn.
     const notes = q(await db().from("facts").select("id,tag,supersedes_id").eq("event_id", event.id)) as OldNote[];
-    const leaving = hers ? await ticketsLeaving(event, notes, "deleted") : { gone: [], history: [], staying: [] };
-    await letGo(p, event, notes, await newerNotesOf(notes, ask), leaving);
+    const leaving = await ticketsLeaving(p, event, notes);
+    // What the VA calls off stays on her list as cancelled.
+    await letGo(p, event, notes, await newerNotesOf(notes, ask), hers ? leaving : { ...leaving, gone: [] });
     if (!hers) await withdraw(p.name.split(" ")[0], notes);
     const paths = Array.from(new Set([event.audio_path, event.source_path, ...(await screenshotsOf(event.id))].filter(Boolean))) as string[];
     if (paths.length) await db().storage.from(BUCKET).remove(paths);
@@ -2938,7 +2958,7 @@ export const handlers: Record<string, Handler> = {
     const name = chosen ? "" : str(args.client_name, "Client name", 80);
     if (chosen && (chosen.id === from.id || chosen.agent_id !== event.agent_id || chosen.archived_at)) throw new RpcError("Choose another client.");
     const notes = q(await db().from("facts").select("id,tag,supersedes_id").eq("event_id", event.id)) as OldNote[];
-    const leaving = await ticketsLeaving(event, notes, "moved");
+    const leaving = await ticketsLeaving(p, event, notes);
     const newer = await newerNotesOf(notes, ask);
     const to = chosen ?? ((await handlers.createProject(ctx, { agent_id: event.agent_id, client_name: name })) as Project);
     const now = new Date();

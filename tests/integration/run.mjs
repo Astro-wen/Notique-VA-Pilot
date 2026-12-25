@@ -1083,7 +1083,9 @@ async function main() {
       const [ticket] = (await call(va, "getProject", { project_id: wrong.id })).tasks;
       await call(va, "setTaskEta", { task_id: ticket.id, eta: new Date(Date.now() + 86400000).toISOString() });
       const refused = await rpc(user, "moveEvent", { event_id: made.id, project_id: right.id });
-      check("work that has begun holds it there", () => assert.equal(refusal(refused), `409 Work on "${ticket.title}" has started, so this conversation cannot be moved.`));
+      check("work that has begun holds it there", () => assert.equal(refusal(refused), `409 Work on "${ticket.title}" has started. Ask ${va.name.split(" ")[0]} to cancel it first.`));
+      const undeleted = await rpc(va, "deleteEvent", { event_id: made.id });
+      check("the VA cannot delete it either", () => assert.equal(refusal(undeleted), `409 Work on "${ticket.title}" has started. Cancel the ticket first.`));
       const cleared = await admin.from("tasks").update({ eta: null, status: "received" }).eq("id", ticket.id);
       if (cleared.error) throw new Error(cleared.error.message);
       // Submitted, its notes are locked by the database, and only the VA can move it.

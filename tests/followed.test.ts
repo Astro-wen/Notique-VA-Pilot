@@ -1112,29 +1112,44 @@ test("move: to a new client by name, and only to another open client of the same
   assert.deepEqual(tables.tasks.map((t) => t.project_id), [made.id]);
 });
 
-test("move and delete: work that has begun refuses both, and nothing changes", async () => {
-  const begun: [string, (t: Row) => unknown][] = [
+test("rs-9, ru-6 and rv-5: move and delete are refused with the true reason, for the User and the VA, and nothing changes", async () => {
+  const [started, messages, files, delivered] = ["started", "messages", "files", "delivered"];
+  const says: Record<string, (way: string) => string> = {
+    [started]: (way) => `Work on "Pull comps for the Ivanhoe house" has started. ${way}`,
+    [messages]: () => 'There are messages on "Pull comps for the Ivanhoe house". Cancel that request first.',
+    [files]: () => 'There are files on "Pull comps for the Ivanhoe house". Cancel that request first.',
+    [delivered]: () => '"Pull comps for the Ivanhoe house" was delivered from this conversation, so it stays here.',
+  };
+  const begun: [string, (t: Row) => unknown, string?][] = [
     ["in progress", (t) => Object.assign(t, { status: "in_progress" })],
     ["waiting", (t) => Object.assign(t, { status: "waiting" })],
-    ["delivered", (t) => Object.assign(t, { status: "delivered" })],
+    ["delivered", (t) => Object.assign(t, { status: "delivered" }), delivered],
     ["an ETA", (t) => Object.assign(t, { eta: "2026-12-28T17:00:00Z" })],
     ["logged time", (t) => Object.assign(t, { logged_ms: 1000 })],
     ["an edited draft", (t) => tables.task_drafts.push({ task_id: t.id, status: "ready", edited_at: "2026-12-24T17:00:00Z" })],
-    ["a file", (t) => tables.files.push({ id: randomUUID(), task_id: t.id })],
-    ["a message", (t) => user("sendTaskMessage", { task_id: t.id, body: "Before noon please." })],
+    ["work of the VA", (t) => tables.files.push({ id: randomUUID(), task_id: t.id, kind: "deliverable" })],
+    ["a file", (t) => tables.files.push({ id: randomUUID(), task_id: t.id, kind: "attachment" }), files],
+    ["a message", (t) => user("sendTaskMessage", { task_id: t.id, body: "Any news?" }), messages],
+    ["a question", (t) => va("sendTaskMessage", { task_id: t.id, body: "Which three?", ask: true }), messages],
+    ["a message on work that began", (t) => (Object.assign(t, { eta: "2026-12-28T17:00:00Z" }), user("sendTaskMessage", { task_id: t.id, body: "Any news?" }))],
   ];
-  for (const [what, act] of begun) {
+  for (const [what, act, reason = started] of begun) {
     clean();
     gil();
     const event = await add(user, "First meeting", "text_upload", [COMPS]);
     await act(tables.tasks[0]);
     const before = snapshot();
-    const why = (verb: string) => ({ status: 409, message: `Work on "Pull comps for the Ivanhoe house" has started, so this conversation cannot be ${verb}.` });
-    await assert.rejects(user("moveEvent", { event_id: event, project_id: GIL }), why("moved"), what);
-    await assert.rejects(va("moveEvent", { event_id: event, client_name: "Ona Reyes" }), why("moved"), what);
-    await assert.rejects(user("deleteEvent", { event_id: event }), why("deleted"), what);
+    const why = (way: string) => ({ status: 409, message: says[reason](way) });
+    const [hers, theirs] = [why("Ask Patrick to cancel it first."), why("Cancel the ticket first.")];
+    await assert.rejects(user("moveEvent", { event_id: event, project_id: GIL }), hers, what);
+    await assert.rejects(va("moveEvent", { event_id: event, client_name: "Ona Reyes" }), theirs, what);
+    await assert.rejects(user("deleteEvent", { event_id: event }), hers, what);
+    await assert.rejects(va("deleteEvent", { event_id: event }), theirs, what);
     assert.equal(snapshot(), before, what);
   }
+  // A User nobody is assigned to.
+  tables.assignments = [];
+  await assert.rejects(user("deleteEvent", { event_id: tables.events[0].id }), { message: says[started]("Ask your assistant to cancel it first.") });
   // Once she cancels that request, the conversation can go. What was written there goes with it.
   await user("cancelTask", { task_id: tables.tasks[0].id });
   const [kept] = tables.tasks;
@@ -2238,13 +2253,39 @@ test("a cancelled request and a file she added wait on Today until they are open
   assert.deepEqual([await news(), await waiting()], [[], 0]);
   await user("cancelTask", { task_id: comps.id });
   await user("addFile", { project_id: PROJECT, kind: "project", name: "roof.pdf", url: "https://example.com/roof.pdf" });
-  // One on a request is seen there, and what the VA adds is no news.
+  // What the VA adds is no news.
   await va("addFile", { project_id: PROJECT, kind: "project", name: "mine.pdf", url: "https://example.com/mine.pdf" });
   assert.deepEqual([(await news()).sort(), await waiting()], [[`Diane cancelled: ${comps.title}`, "New file from Diane: roof.pdf"], 2]);
   await va("vaOpened", { project_id: PROJECT, place: "files" });
   assert.deepEqual([await news(), await waiting()], [[`Diane cancelled: ${comps.title}`], 1]);
   await va("vaOpened", { project_id: PROJECT, place: "task", task_id: comps.id });
   assert.deepEqual([await news(), await waiting()], [[], 0]);
+});
+
+test("H31: a file she adds to an open request is news until a VA opens it, and answers what was asked there", async () => {
+  await add(user, "First meeting", "text_upload", [COMPS]);
+  const [comps] = tables.tasks;
+  const rows = async () => (await va("vaWorklist", {})).groups.find((g: Row) => g.key === "messages").items.map((i: Row) => [i.title, i.about, i.open]);
+  const file = (name: string) => user("addFile", { project_id: PROJECT, task_id: comps.id, kind: "attachment", name, url: `https://example.com/${name}` });
+  await va("vaOpened", { project_id: PROJECT, place: "task", task_id: comps.id });
+  await va("sendTaskMessage", { task_id: comps.id, body: "Do you have a photo of your last sign? Please add it here.", ask: true });
+  assert.deepEqual([comps.status, (await onHome()).length, (await va("vaCheckin", { agent_id: USER.id })).items.length], ["waiting", 1, 1]);
+  // She reads the question and adds the file there.
+  await user("getTask", { task_id: comps.id });
+  await file("sign.jpg");
+  assert.deepEqual(await rows(), [["New file from Diane: sign.jpg", comps.title, { to: "ticket", project_id: PROJECT, task_id: comps.id }]]);
+  assert.deepEqual([comps.status, (await onHome()).length, (await va("vaCheckin", { agent_id: USER.id })).items.length], ["in_progress", 0, 0]);
+  assert.ok((await va("getProject", { project_id: PROJECT })).unopened.includes(`task:${comps.id}`));
+  await va("vaOpened", { project_id: PROJECT, place: "task", task_id: comps.id });
+  assert.deepEqual(await rows(), []);
+  // Again on a ticket that was opened, and not once the request is closed. What the VA adds changes nothing.
+  await file("sign two.jpg");
+  assert.equal((await rows()).length, 1);
+  comps.status = "waiting";
+  await va("addFile", { project_id: PROJECT, task_id: comps.id, kind: "attachment", name: "mine.jpg", url: "https://example.com/mine.jpg" });
+  assert.deepEqual([comps.status, (await rows()).length], ["waiting", 1]);
+  comps.status = "delivered";
+  assert.deepEqual(await rows(), []);
 });
 
 test("Verify knows which notes have a ticket already, so it only announces the ones Submit sends the User", async () => {

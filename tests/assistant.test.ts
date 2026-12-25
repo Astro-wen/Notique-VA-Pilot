@@ -25,6 +25,7 @@ test("a line about what another VA did loses the name, and nothing else changes"
   assert.equal(as("Paolo Santos delivered the work."), "Your assistant delivered the work.");
   assert.equal(as('Paolo is checking "Texts" again. This is open again.'), 'Your assistant is checking "Texts" again. This is open again.');
   assert.equal(as("Paolo cancelled this. It was not promised."), "Your assistant cancelled this. It was not promised.");
+  assert.deepEqual([as("Paolo reopened this request."), as("Patrick reopened this request.")], ["Your assistant reopened this request.", "Patrick reopened this request."]);
   for (const same of ["Patrick Reyes delivered 2 items.", "Patrick set the day to Monday, December 28.", "Morgan removed the day.", "Morgan cancelled this request.", 'Cancelled. "Paolo checked it" made this unnecessary.', "Pull comps."]) assert.equal(as(same), same);
 });
 
