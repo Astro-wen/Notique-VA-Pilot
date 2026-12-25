@@ -44,7 +44,6 @@ export function ZoneCard() {
       <div className="pb-5">
         <Card className="p-4">
           <h2 className="text-[15px] font-semibold">Your {window.matchMedia("(pointer: coarse)").matches ? "phone" : "computer"} is on {zoneName(here)}</h2>
-          <p className="mt-0.5 text-sm text-ink-2">Show your times in {zoneName(here)}?</p>
           <div className="mt-3 flex flex-wrap gap-2">
             <Button size="sm" className="pointer-coarse:!h-11" busy={busy === here} onClick={() => void answer(here)}>
               Use {zoneName(here)}

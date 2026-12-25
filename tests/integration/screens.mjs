@@ -205,10 +205,12 @@ async function main() {
       const phone = dialog.getByRole("group", { name: "Phone" });
       await email.getByLabel("Email address").fill(EVAN);
       await email.getByLabel("Name").fill("Evan Mercer");
-      await email.getByRole("button", { name: "Add" }).click();
+      const buttons = await dialog.getByRole("button", { name: "Add" }).count();
+      check("a first contact has one button, the one that saves", () => assert.equal(buttons, 0));
+      await email.getByLabel("Name").press("Enter");
       await dialog.getByRole("button", { name: `Remove ${EVAN}` }).waitFor({ timeout: 15000 });
       await phone.getByLabel("Phone number").fill("310 555 0188");
-      await phone.getByRole("button", { name: "Add" }).click();
+      await phone.getByLabel("Phone number").press("Enter");
       await dialog.getByRole("button", { name: "Remove 310 555 0188" }).waitFor({ timeout: 15000 });
       const fields = [await email.getByLabel("Email address").inputValue(), await phone.getByLabel("Phone number").inputValue()];
       check("both fields are empty again", () => assert.deepEqual(fields, ["", ""]));

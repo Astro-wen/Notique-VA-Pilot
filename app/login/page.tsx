@@ -10,7 +10,7 @@ import { Button, Card, composing, ErrorNote, Field, Input, Logo } from "@/compon
 /** Why the sign-in did not go through, in words the person can act on. */
 function signInProblem(err: { name?: string; status?: number; message?: string }): string {
   if (neverArrived(err)) return OFFLINE;
-  if (/invalid/i.test(err.message ?? "")) return "That email and password do not match. Check both and try again.";
+  if (/invalid/i.test(err.message ?? "")) return "That email and password do not match.";
   if (err.status === 429 || /rate limit/i.test(err.message ?? "")) return "Too many tries. Wait a minute, then try again.";
   return "We could not sign you in. Try again in a moment.";
 }
@@ -57,7 +57,7 @@ export default function LoginPage() {
   const accountError = status === "error" ? (problem === "offline" ? OFFLINE : problem === "account" ? "This account is not ready yet. Ask your Notique contact." : "Notique is not available right now. Try again in a few minutes.") : null;
   const shown = error ?? accountError;
   // What is known before anyone presses anything. A failed try says the same, so then this steps aside.
-  const notice = shown ? null : site?.trouble === "offline" ? OFFLINE : site?.trouble === "down" ? "Notique is not available right now. Try again in a few minutes." : signedOut === "ended" ? "You were signed out. Sign in again." : null;
+  const notice = shown ? null : site?.trouble === "offline" ? OFFLINE : site?.trouble === "down" ? "Notique is not available right now. Try again in a few minutes." : signedOut === "ended" ? "You were signed out." : null;
 
   return (
     <main className="mx-auto min-h-screen w-full max-w-sm px-4 pb-10 pt-[14vh]">

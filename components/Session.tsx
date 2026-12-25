@@ -215,12 +215,12 @@ export function SessionProblem() {
   }, [problem, retry]);
 
   const title = problem === "offline" ? "You are offline" : problem === "account" ? "This account is not ready yet" : "Notique did not load";
-  const body = problem === "offline" ? "Check your connection." : problem === "account" ? "Ask your Notique contact." : "Try again in a moment.";
+  const body = problem === "offline" ? "Check your connection." : problem === "account" ? "Ask your Notique contact." : null;
   return (
     <main className="mx-auto flex min-h-screen w-full max-w-sm flex-col px-6 pt-[16vh]" role="alert">
       <Logo className="text-lg" />
       <h1 className="mt-8 text-lg font-semibold">{title}</h1>
-      <p className="mt-1 text-[15px] text-ink-2">{body}</p>
+      {body ? <p className="mt-1 text-[15px] text-ink-2">{body}</p> : null}
       <div className="mt-6">
         {problem === "account" ? (
           <Button variant="primary" size="lg" className="w-full" onClick={() => signOut()}>

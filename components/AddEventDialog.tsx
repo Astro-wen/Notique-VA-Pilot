@@ -11,12 +11,12 @@ import { useSession } from "./Session";
 export type AddKind = "audio" | "transcript" | "texts" | "note" | "files";
 
 /** In the order people reach for them. */
-const KINDS: { key: AddKind; name: string; icon: React.ReactNode }[] = [
-  { key: "audio", name: "Recording", icon: <FileAudio className="h-4 w-4" /> },
-  { key: "texts", name: "Text messages", icon: <MessageSquareText className="h-4 w-4" /> },
-  { key: "note", name: "Note", icon: <NotebookPen className="h-4 w-4" /> },
-  { key: "transcript", name: "Email or transcript", icon: <FileText className="h-4 w-4" /> },
-  { key: "files", name: "File or photo", icon: <Paperclip className="h-4 w-4" /> },
+const KINDS: { key: AddKind; name: string; /** Joins it to a client in a title: "Note about Dana Whitfield". */ link: string; icon: React.ReactNode }[] = [
+  { key: "audio", name: "Recording", link: "with", icon: <FileAudio className="h-4 w-4" /> },
+  { key: "texts", name: "Text messages", link: "with", icon: <MessageSquareText className="h-4 w-4" /> },
+  { key: "note", name: "Note", link: "about", icon: <NotebookPen className="h-4 w-4" /> },
+  { key: "transcript", name: "Email or transcript", link: "with", icon: <FileText className="h-4 w-4" /> },
+  { key: "files", name: "File or photo", link: "for", icon: <Paperclip className="h-4 w-4" /> },
 ];
 
 const ACCEPT: Record<AddKind, string> = {
@@ -216,6 +216,8 @@ export function AddEventDialog({ open, onClose, projects, agentId, defaultProjec
   const theirs = me?.agents.find((a) => a.id === agentId);
   const tz = user ? me?.profile.timezone : theirs?.timezone;
   const firstKind = user ? (defaultKind ?? null) : (defaultKind ?? "audio");
+  // Opened on a client's own page: the client is known and stands in the title instead of a field.
+  const known = user && defaultProjectId ? (projects.find((p) => p.id === defaultProjectId)?.client_name ?? null) : null;
   const scope = [me?.profile.id ?? "", agentId ?? "", defaultProjectId ?? "", user ? "user" : "staff"].join(":");
 
   const [kind, setKind] = useState<AddKind | null>(firstKind);
@@ -286,7 +288,7 @@ export function AddEventDialog({ open, onClose, projects, agentId, defaultProjec
     hasDraft.current = !!draft;
     if (draft) {
       setKind(draft.kind);
-      if (draft.projectId === "new" || projects.some((p) => p.id === draft.projectId)) setProjectId(draft.projectId);
+      if (!known && (draft.projectId === "new" || projects.some((p) => p.id === draft.projectId))) setProjectId(draft.projectId);
       setNewClient(draft.newClient ?? "");
       setTitle(draft.title ?? "");
       setText(draft.text);
@@ -591,27 +593,31 @@ export function AddEventDialog({ open, onClose, projects, agentId, defaultProjec
     ) : null;
   const fieldError = (where: Problem["where"]) => (problem?.where === where ? problem.message : null);
 
-  const clientFields = (
+  // Before the first client there is nothing to choose from, only a name to type.
+  const firstClient = user && !projects.length && !made;
+  const clientFields = known ? null : (
     <>
-      <div data-where="client">
-        <Field label="Client" error={fieldError("client")}>
-          <Select value={projectId} onChange={(e) => {
-              setProjectId(e.target.value);
-              fixed("client");
-            }}>
-            <option value="" disabled>
-              Choose a client
-            </option>
-            {projects.map((p) => (
-              <option key={p.id} value={p.id}>
-                {p.client_name}
+      {firstClient ? null : (
+        <div data-where="client">
+          <Field label="Client" error={fieldError("client")}>
+            <Select value={projectId} onChange={(e) => {
+                setProjectId(e.target.value);
+                fixed("client");
+              }}>
+              <option value="" disabled>
+                Choose a client
               </option>
-            ))}
-            {made && !projects.some((p) => p.id === made.id) ? <option value={made.id}>{made.client_name}</option> : null}
-            <option value="new">New client</option>
-          </Select>
-        </Field>
-      </div>
+              {projects.map((p) => (
+                <option key={p.id} value={p.id}>
+                  {p.client_name}
+                </option>
+              ))}
+              {made && !projects.some((p) => p.id === made.id) ? <option value={made.id}>{made.client_name}</option> : null}
+              <option value="new">New client</option>
+            </Select>
+          </Field>
+        </div>
+      )}
       {projectId === "new" ? (
         <div data-where="name">
           <Field label="Client name" error={fieldError("name")}>
@@ -694,7 +700,8 @@ export function AddEventDialog({ open, onClose, projects, agentId, defaultProjec
     ) : null;
 
   const memoBox =
-    kind === "audio" ? (
+    // The User is asked about a recording once there is one.
+    kind === "audio" && (!user || files.length) ? (
       <label className="flex min-h-9 items-center gap-2.5 text-sm text-ink-2 pointer-coarse:min-h-11">
         <input type="checkbox" className="h-4 w-4 shrink-0 accent-[#0d0d0d] pointer-coarse:h-5 pointer-coarse:w-5" checked={memo} onChange={(e) => setMemo(e.target.checked)} />
         {user ? "Just me talking after the meeting" : `${userName ?? "User"} talking alone after the meeting`}
@@ -712,7 +719,7 @@ export function AddEventDialog({ open, onClose, projects, agentId, defaultProjec
         fixed("text");
         fixed("file");
       }}
-      placeholder={kind === "texts" ? "Michael: Can we see the Maple St house again Saturday?" : kind === "note" ? "What was said, what was decided, and what happens next" : "Paste the full text here"}
+      placeholder={kind === "texts" ? "Michael: Can we see the Maple St house again Saturday?" : kind === "note" ? "What was said, what was decided, and what happens next" : user ? undefined : "Paste the full text here"}
     />
   );
   const words =
@@ -759,12 +766,12 @@ export function AddEventDialog({ open, onClose, projects, agentId, defaultProjec
       <div className="py-6 text-center" role="status">
         <div className={cx("mx-auto flex h-12 w-12 items-center justify-center rounded-full", failedRead ? "bg-warn-soft text-warn" : "bg-ok-soft text-ok")}>{failedRead ? <AlertCircle className="h-6 w-6" aria-hidden /> : <Check className="h-6 w-6" aria-hidden />}</div>
         <h3 className="mt-4 text-[19px] font-semibold">{failedRead ? "We could not read it" : `${Assistant} has it`}</h3>
-        <p className="mx-auto mt-1.5 max-w-xs text-sm tabular-nums text-ink-2 [overflow-wrap:anywhere]">
+        <p className="mx-auto mt-1.5 max-w-xs text-balance text-sm tabular-nums text-ink-2 [overflow-wrap:anywhere]">
           {failedRead
             ? `${Assistant} will try again.`
             : outcome.files
               ? `${outcome.files.count === 1 ? "It is" : "They are"} in the files for ${outcome.client}.`
-              : `The notes show under ${outcome.client} in a few minutes. ${Assistant} checks them by ${byWhen(outcome.event?.due_at, me?.profile.timezone)}.`}
+              : `${Assistant} checks the notes by ${byWhen(outcome.event?.due_at, me?.profile.timezone)}.`}
         </p>
       </div>
     ) : phase === "sending" && progress ? (
@@ -893,7 +900,7 @@ export function AddEventDialog({ open, onClose, projects, agentId, defaultProjec
     );
 
   return (
-    <Modal open={open} onClose={phase === "done" ? finish : busy ? () => {} : dismiss} title={user && kind && phase === "form" ? (current?.name ?? heading!) : (heading ?? (userName ? `Add a conversation for ${userName}` : "Add conversation"))} wide={!user} footer={footer}>
+    <Modal open={open} onClose={phase === "done" ? finish : busy ? () => {} : dismiss} title={user && kind && phase === "form" ? (known ? `${current!.name} ${current!.link} ${known}` : current!.name) : (heading ?? (userName ? `Add a conversation for ${userName}` : "Add conversation"))} wide={!user} footer={footer}>
       {body}
     </Modal>
   );

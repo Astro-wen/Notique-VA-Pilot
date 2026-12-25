@@ -763,17 +763,12 @@ export function AgentProject({ projectId, preview, onBack, openRequest, suggesti
         onClose={() => setAdd(false)}
         projects={[data.project]}
         defaultProjectId={projectId}
-        onFilesAdded={(pid, n) => {
-          // Saved to a project created in the dialog: go there instead of staying on this one.
-          if (pid !== projectId) return window.location.assign(`/agent?project=${pid}`);
+        onFilesAdded={(_pid, n) => {
           reload(true);
           setTab("files");
           toast(n === 1 ? "File added." : `${n} files added.`);
         }}
-        onCreated={(e) => {
-          if (e.project_id !== projectId) return window.location.assign(`/agent?project=${e.project_id}`);
-          reload(true);
-        }}
+        onCreated={() => reload(true)}
       />
     </div>
   );

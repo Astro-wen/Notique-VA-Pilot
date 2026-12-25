@@ -17,12 +17,10 @@ import { BeforeBack } from "@/components/agent/BeforeBack";
 import { TaskFormDialog, clientFirst } from "@/components/agent/TaskCard";
 import { ZoneCard, zoneToAsk } from "@/components/agent/ZoneCard";
 import { Coach, userWelcome } from "@/components/Coach";
-import { Button, Card, ErrorNote, Field, Fold, Input, Logo, Modal, SectionTitle, Select, Spinner, composing, cx, useLoad, useToast } from "@/components/ui";
+import { Button, Card, ErrorNote, Field, Fold, Input, Logo, Modal, SectionTitle, Spinner, composing, cx, useLoad, useToast } from "@/components/ui";
 
 function NewProject({ open, onClose, onSaved }: { open: boolean; onClose: () => void; onSaved: (p: Project) => void }) {
   const [name, setName] = useState("");
-  const [deal, setDeal] = useState("");
-  const [area, setArea] = useState("");
   const [busy, setBusy] = useState(false);
   // Said next to the field it is about, and next to the button when the save itself failed.
   const [missing, setMissing] = useState(false);
@@ -33,10 +31,8 @@ function NewProject({ open, onClose, onSaved }: { open: boolean; onClose: () => 
     setBusy(true);
     setFailed(null);
     try {
-      const p = await rpc<Project>("createProject", { client_name: name, deal_type: deal || "other", area });
+      const p = await rpc<Project>("createProject", { client_name: name });
       setName("");
-      setDeal("");
-      setArea("");
       onSaved(p);
       onClose();
     } catch (err) {
@@ -78,20 +74,6 @@ function NewProject({ open, onClose, onSaved }: { open: boolean; onClose: () => 
             aria-invalid={missing ? true : undefined}
           />
         </Field>
-        <div className="grid grid-cols-2 gap-3">
-          <Field label="Buyer or seller">
-            <Select value={deal} onChange={(e) => setDeal(e.target.value)}>
-              <option value="">Choose</option>
-              <option value="buyer">Buyer</option>
-              <option value="seller">Seller</option>
-              <option value="both">Both</option>
-              <option value="neither">Other</option>
-            </Select>
-          </Field>
-          <Field label="Area">
-            <Input value={area} onChange={(e) => setArea(e.target.value)} onKeyDown={onEnter} placeholder="Irvine" />
-          </Field>
-        </div>
         {failed ? <ErrorNote message={failed} /> : null}
       </div>
     </Modal>
