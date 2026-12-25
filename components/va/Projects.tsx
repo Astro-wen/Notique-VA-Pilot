@@ -271,17 +271,18 @@ export function ProjectView({ nav, projectId, tab, taskId }: { nav: VaNav; proje
   const [resolving, setResolving] = useState<string | null>(null);
   const [stuck, setStuck] = useState<{ id: string; message: string } | null>(null);
   const unsure = useAnswered(data?.needsInput ?? []);
-  // Beside the list the first open ticket is on screen, and it stays there when it is delivered or another one comes first.
-  // A phone shows one of the two at a time, and there the list comes first.
-  const [firstOpen, setFirstOpen] = useState<string | null>(null);
-  const onList = !["profile", "documents", "watches", "completed"].includes(tab) && !taskId;
+  // Beside the list there is always a ticket: the first open one, put in the address like one that was pressed. A phone
+  // shows one of the two at a time, and there the list comes first.
+  const noneChosen = !["profile", "documents", "watches", "completed"].includes(tab) && !taskId;
   useEffect(() => {
-    if (!onList) return setFirstOpen(null);
-    if (!data || !window.matchMedia("(min-width: 64rem)").matches) return;
+    if (!noneChosen || data?.project.id !== projectId || !window.matchMedia("(min-width: 64rem)").matches) return;
     const next = data.tasks.filter((t) => OPEN_WORK.includes(t.status)).sort(byDue(data.agent.timezone, data.agent.name.split(" ")[0]))[0];
-    setFirstOpen((now) => (now && data.tasks.some((t) => t.id === now) ? now : (next?.id ?? null)));
-  }, [onList, data]);
-  const shownId = taskId ?? firstOpen;
+    if (!next) return;
+    const params = new URLSearchParams(window.location.search);
+    params.set("tab", "tickets");
+    params.set("task", next.id);
+    window.history.replaceState(null, "", `/va?${params}`);
+  }, [noneChosen, data, projectId]);
   // Opened from an address that names nobody, or the wrong User. Only when a client is loaded, so a choice in the header stands.
   const owner = data?.agent.id;
   useEffect(() => {
@@ -305,17 +306,17 @@ export function ProjectView({ nav, projectId, tab, taskId }: { nav: VaNav; proje
     return () => window.clearInterval(id);
   }, [working, projectId, reload, nav.refreshCounts]); // eslint-disable-line react-hooks/exhaustive-deps
   // What stands on this page is no longer new, also when it arrived while the page was open.
-  const place = tab === "profile" ? "status" : tab === "documents" ? "files" : shownId ? "task" : null;
-  const isNew = !!place && !!data?.unopened?.includes(`${place}:${place === "task" ? shownId : projectId}`);
+  const place = tab === "profile" ? "status" : tab === "documents" ? "files" : taskId ? "task" : null;
+  const isNew = !!place && !!data?.unopened?.includes(`${place}:${place === "task" ? taskId : projectId}`);
   useEffect(() => {
     if (!isNew) return;
-    rpc("vaOpened", { project_id: projectId, place, task_id: shownId })
+    rpc("vaOpened", { project_id: projectId, place, task_id: taskId })
       .then(() => {
         reload(true);
         nav.refreshCounts();
       })
       .catch(() => {});
-  }, [isNew, projectId, place, shownId, reload, nav.refreshCounts]); // eslint-disable-line react-hooks/exhaustive-deps
+  }, [isNew, projectId, place, taskId, reload, nav.refreshCounts]); // eslint-disable-line react-hooks/exhaustive-deps
   if (error && !data) return <ErrorNote message={error} onRetry={() => reload()} />;
   if (loading && !data) return <Spinner />;
   if (!data) return null;
@@ -329,7 +330,7 @@ export function ProjectView({ nav, projectId, tab, taskId }: { nav: VaNav; proje
   const current = ["tickets", "profile", "documents", "watches", "completed"].includes(tab) ? tab : "tickets";
   const openTasks = data.tasks.filter((t) => OPEN_WORK.includes(t.status)).sort(byDue(tz, first));
   const delivered = data.tasks.filter((t) => t.status === "delivered").sort(byFinished);
-  const selected = shownId ? data.tasks.find((t) => t.id === shownId) ?? null : null;
+  const selected = taskId ? data.tasks.find((t) => t.id === taskId) ?? null : null;
   // Until there is a note or a conversation there is nothing to copy, to share or to list.
   const begun = data.facts.length > 0 || data.events.length > 0 || !!data.shareLink;
   const due = (e: EventRow) => Date.parse(e.due_at ?? "") || Infinity;
@@ -381,7 +382,7 @@ export function ProjectView({ nav, projectId, tab, taskId }: { nav: VaNav; proje
           <ContactsLine contacts={data.contacts} client={project.client_name} canEdit onEdit={() => setDialog("contacts")} />
         </div>
         <div className="flex flex-wrap gap-2">
-          <Button size="sm" icon={<Eye className="h-3.5 w-3.5" />} onClick={() => nav.go("preview", { id: projectId, tab: current, task: shownId ?? undefined, from })}>
+          <Button size="sm" icon={<Eye className="h-3.5 w-3.5" />} onClick={() => nav.go("preview", { id: projectId, tab: current, task: taskId ?? undefined, from })}>
             See what {first} sees
           </Button>
           <Button size="sm" icon={<Plus className="h-3.5 w-3.5" />} onClick={() => setDialog("add")}>
@@ -419,7 +420,7 @@ export function ProjectView({ nav, projectId, tab, taskId }: { nav: VaNav; proje
       ) : null}
       {current === "tickets" && data.tasks.length > 0 ? (
         <div className="mt-4 grid grid-cols-1 gap-4 lg:grid-cols-[320px_minmax(0,1fr)]">
-          <div className={cx("min-w-0 space-y-4", selected && taskId && "hidden lg:block")}>
+          <div className={cx("min-w-0 space-y-4", selected && "hidden lg:block")}>
             <Button size="sm" icon={<Plus className="h-3.5 w-3.5" />} onClick={() => setDialog("ticket")}>
               Log a request from {first}
             </Button>
@@ -428,7 +429,7 @@ export function ProjectView({ nav, projectId, tab, taskId }: { nav: VaNav; proje
               const list = (
                 <TicketList>
                   {g.rows.map((t) => (
-                    <TicketRow key={t.id} task={t} tz={tz} userFirst={first} plain={g.key === "suggested"} active={t.id === shownId} onClick={() => setTab("tickets", { task: t.id })} />
+                    <TicketRow key={t.id} task={t} tz={tz} userFirst={first} plain={g.key === "suggested"} active={t.id === taskId} onClick={() => setTab("tickets", { task: t.id })} />
                   ))}
                 </TicketList>
               );
@@ -443,7 +444,7 @@ export function ProjectView({ nav, projectId, tab, taskId }: { nav: VaNav; proje
                 );
               }
               // A folded group opens by itself for the ticket that is on screen, and for one with a new message.
-              const isOpen = shown[g.key] ?? g.rows.some((t) => t.id === shownId || !!t.new_message);
+              const isOpen = shown[g.key] ?? g.rows.some((t) => t.id === taskId || !!t.new_message);
               return (
                 <div key={g.key}>
                   <button className={"btn flex items-center gap-1 rounded py-0.5 text-[15px] font-semibold hover:text-accent"} aria-expanded={isOpen} onClick={() => setShown((v) => ({ ...v, [g.key]: !isOpen }))}>
@@ -458,7 +459,7 @@ export function ProjectView({ nav, projectId, tab, taskId }: { nav: VaNav; proje
               );
             })}
           </div>
-          <div className={cx("min-w-0", !(selected && taskId) && "hidden lg:block")}>
+          <div className={cx("min-w-0", !selected && "hidden lg:block")}>
             {selected ? (
               <Card className="px-4 pt-4">
                 <button className="mb-3 text-[13px] text-accent lg:hidden" onClick={() => setTab("tickets")}>

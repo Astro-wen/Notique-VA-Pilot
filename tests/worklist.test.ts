@@ -678,6 +678,10 @@ test("a new request stands on Today until a VA has opened it, whatever its day",
   const far = (over: Partial<TicketIn> = {}) => placeTicket(ticket({ status: "received", promised: "2027-01-20", is_request: true, ...over }), NOW, LA, "Jarvis");
   assert.deepEqual([far({ mark: "New" })?.group, far({ mark: "New" })?.reason, far({ mark: "New" })?.when], ["eta", "Due in 28 days", "Needed by Wed, Jan 20"]);
   assert.deepEqual([far(), far({ mark: "Changed" })], [null, null]);
+  // Neither is cut off by a long list of older ones.
+  const older = Array.from({ length: 40 }, (_, i) => ticket({ id: `old${i}`, created_at: "2026-12-01T10:00:00Z" }));
+  const shown = group(buildWorklist(input({ tickets: [...older, ticket({ id: "far", status: "received", promised: "2027-01-20", is_request: true, mark: "New" }), ticket({ id: "none", status: "received", mark: "New" })] }), NOW), "eta").items.map((i) => i.key);
+  assert.deepEqual([shown.length, ...shown.slice(0, 2).sort()], [30, "ticket:far", "ticket:none"]);
   // A nearer one stands where its day puts it.
   assert.equal(far({ mark: "New", promised: "2026-12-29" })?.group, "dates");
 });

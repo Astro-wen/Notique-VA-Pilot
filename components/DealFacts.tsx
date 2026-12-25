@@ -33,7 +33,7 @@ export function tagLabel(fact: Fact, asUser?: boolean, user?: string | null): st
     if (fact.tag === "Client") return `${fact.subject || "Client"} promised`;
     return fact.subject ? `${fact.subject} promised` : null;
   }
-  if (fact.section === "questions") return asUser && fact.statement.trim().endsWith("?") ? null : "Open question";
+  if (fact.section === "questions") return fact.answer || (asUser && fact.statement.trim().endsWith("?")) ? null : "Open question";
   return asUser && fact.tag && QUIET.has(fact.tag) ? null : (fact.tag ?? null);
 }
 

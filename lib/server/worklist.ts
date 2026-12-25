@@ -288,6 +288,7 @@ export interface Placed {
  * Waiting on the user: listed only once its due day is today or past, after the tickets the VA can work on.
  * An ETA after today and within SOON_DAYS is coming up. A later one is not on the list.
  * A new request stays on the list until a VA has opened it, whatever its day: a far one is listed under what it needs, an ETA.
+ * The new ones come first there, so a long list does not cut them off.
  * An ETA after the promised day misses the promise. The row goes by the promised day then, which comes first: it is due
  * on that day and overdue after it, whatever the ETA says. It names both. An ETA given before the day changed plays no part.
  * Wherever a waiting ticket is listed, the row says who it waits on.
@@ -324,6 +325,7 @@ export function placeTicket(t: TicketIn, now: Date, tz: string, userFirst: strin
     return due.tone === "late" ? { group: "tickets", rank: 0, late: daysLate(eta, now, tz), ...row } : { group: "tickets", rank: 1, ...row };
   }
 
+  const opened = new Date(t.assigned_at ?? t.created_at);
   const promised = dayOf(t.promised);
   if (promised !== null) {
     // The promise runs to the end of that day, so it sorts after anything due earlier on the same day.
@@ -331,14 +333,13 @@ export function placeTicket(t: TicketIn, now: Date, tz: string, userFirst: strin
     const at = zonedInstant(end.getUTCFullYear(), end.getUTCMonth() + 1, end.getUTCDate(), 0, 0, tz).getTime();
     const late = today - promised;
     const row = { at, ...dueOn(promised), when: wantedText(t, late === 0 ? "today" : dayText(promised, today), late > 0) };
-    if (late < 0) return ahead(promised, lastDay(promised), row) ?? (t.mark === "New" ? { group: "eta", rank: 0, ...row, at: new Date(t.assigned_at ?? t.created_at).getTime() } : null);
+    if (late < 0) return ahead(promised, lastDay(promised), row) ?? (t.mark === "New" ? { group: "eta", rank: -1, ...row, at: opened.getTime() } : null);
     if (waiting) return { group: "tickets", rank: 3, ...row };
     return late > 0 ? { group: "tickets", rank: 0, late, ...row } : { group: "tickets", rank: 1, ...row };
   }
   if (waiting) return null;
-  const opened = new Date(t.assigned_at ?? t.created_at);
   const openedDay = localDay(opened, tz);
-  return { group: "eta", rank: 0, at: opened.getTime(), reason: `Opened ${dayWords(openedDay, today)}`, tone: "plain", when: null };
+  return { group: "eta", rank: t.mark === "New" ? -1 : 0, at: opened.getTime(), reason: `Opened ${dayWords(openedDay, today)}`, tone: "plain", when: null };
 }
 
 /** "Yesterday, 5:00 PM PST" */
