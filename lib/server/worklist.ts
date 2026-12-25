@@ -12,7 +12,8 @@ import { keepOpened, marksOn, newsFrom, type News } from "./news";
 import { asNew, newMessagesOn } from "./unread";
 import { db } from "./supabase";
 import { practiceMailAllowed } from "./mail/practice/allowed";
-import { dayText as dayIn, spanWords, tzAbbr, wantedText } from "@/lib/client/format";
+import { dayText as dayIn, missesDay, spanWords, tzAbbr, wantedText } from "@/lib/client/format";
+import { standsAt } from "@/lib/ticketOrder";
 import { OPEN_WORK } from "@/lib/tickets";
 
 // The VA's daily worklist: one list across every user the VA serves, read from what is already stored.
@@ -178,11 +179,6 @@ function timeText(at: Date, tz: string): string {
   return `${clockTime(at, tz)} ${tzAbbr(tz, at)}`.trim();
 }
 
-/** How many calendar days late something is where the user is. 0 for the first 24 hours, which are told in hours. */
-export function daysLate(at: Date, now: Date, tz: string): number {
-  return now.getTime() - at.getTime() < DAY_MS ? 0 : Math.max(1, localDay(now, tz) - localDay(at, tz));
-}
-
 export interface PromiseNote {
   section: string;
   verdict: string;
@@ -264,12 +260,10 @@ export function namesMore(text: string): boolean {
 /* The rules                                                           */
 /* ------------------------------------------------------------------ */
 
-/** A row with where it goes: its group, then the order inside the group (lower rank first, then more days late, then earlier time). */
+/** A row with where it goes: its group, then the order inside the group (lower rank first, then earlier time). */
 export interface Placed {
   group: WorkGroupKey;
   rank: number;
-  /** Days late, for tickets that are. The most come first. */
-  late?: number;
   at: number;
   /** Coming up only: the day the row shows, as a day count. The group is sorted by it. */
   day?: number;
@@ -289,8 +283,9 @@ export interface Placed {
  * An ETA after today and within SOON_DAYS is coming up. A later one is not on the list.
  * A new request stays on the list until a VA has opened it, whatever its day: a far one is listed under what it needs, an ETA.
  * The new ones come first there, and none of them is cut off.
- * An ETA after the promised day misses the promise. The row goes by the promised day then, which comes first: it is due
+ * An ETA that misses the promised day (missesDay) gives way to it. The row goes by the promised day then: it is due
  * on that day and overdue after it, whatever the ETA says. It names both. An ETA given before the day changed plays no part.
+ * Inside a group the tickets stand as on the page Tickets (standsAt).
  * Wherever a waiting ticket is listed, the row says who it waits on.
  */
 export function placeTicket(t: TicketIn, now: Date, tz: string, userFirst: string): Placed | null {
@@ -309,37 +304,36 @@ export function placeTicket(t: TicketIn, now: Date, tz: string, userFirst: strin
     return waiting ? { reason: `${reason}, waiting on ${userFirst}`, tone: "waiting" } : { reason, tone };
   };
 
-  if (eta && !Number.isNaN(eta.getTime())) {
+  const { rank, at } = standsAt(t, now, tz);
+  const promised = dayOf(t.promised);
+  if (eta) {
     const day = localDay(eta, tz);
     const due = dueText(eta, now, tz);
-    const wanted = dayOf(t.promised);
-    const first = wanted !== null && wanted < day ? wanted : null;
-    const missed = first !== null ? { ...dueOn(first), ...(first < today ? {} : { tone: "late" as const }), when: `ETA ${dayWords(day, today)}. ${wantedText(t, dayWords(first, today), first < today)}.` } : {};
-    const row = { at: eta.getTime(), ...due, ...(waiting ? { reason: `${due.reason}, waiting on ${userFirst}`, tone: "waiting" as const } : {}), ...missed };
+    const first = missesDay(t, t.eta as string, tz) ? promised : null;
+    // On the promised day itself an ETA that has passed is late by the hour.
+    const byDay = first !== null && !(first === today && due.tone === "late");
+    const row = {
+      at,
+      ...(byDay ? dueOn(first) : { reason: waiting ? `${due.reason}, waiting on ${userFirst}` : due.reason, tone: waiting ? ("waiting" as const) : due.tone }),
+      ...(byDay && first >= today ? { tone: "late" as const } : {}),
+      // Both are named. The time of the ETA is said when it is all that misses.
+      when: first === null ? due.when : `ETA ${dayWords(day, today)}${day === first ? `, ${timeText(eta, tz)}` : ""}. ${wantedText(t, dayWords(first, today), first < today)}.`,
+    };
     const shown = first ?? day;
     if (shown > today) return ahead(shown, first === null ? shown : lastDay(shown), row);
-    // The promised day runs to its end, as below.
-    if (first !== null) row.at = startOf(first + 1, tz);
     if (waiting) return { group: "tickets", rank: 3, ...row };
-    if (first !== null) return first < today ? { group: "tickets", rank: 0, late: today - first, ...row } : { group: "tickets", rank: 1, ...row };
-    return due.tone === "late" ? { group: "tickets", rank: 0, late: daysLate(eta, now, tz), ...row } : { group: "tickets", rank: 1, ...row };
+    return { group: "tickets", rank: (byDay ? first < today : due.tone === "late") ? 0 : 1, ...row };
   }
 
   const opened = new Date(t.assigned_at ?? t.created_at);
-  const promised = dayOf(t.promised);
   if (promised !== null) {
-    // The promise runs to the end of that day, so it sorts after anything due earlier on the same day.
-    const end = new Date((promised + 1) * DAY_MS);
-    const at = zonedInstant(end.getUTCFullYear(), end.getUTCMonth() + 1, end.getUTCDate(), 0, 0, tz).getTime();
-    const late = today - promised;
-    const row = { at, ...dueOn(promised), when: wantedText(t, late === 0 ? "today" : dayText(promised, today), late > 0) };
-    if (late < 0) return ahead(promised, lastDay(promised), row) ?? (t.mark === "New" ? { group: "eta", rank: -1, ...row, at: opened.getTime() } : null);
+    const row = { at, ...dueOn(promised), when: wantedText(t, promised === today ? "today" : dayText(promised, today), promised < today) };
+    if (promised > today) return ahead(promised, lastDay(promised), row) ?? (t.mark === "New" ? { group: "eta", rank: -1, ...row, at: opened.getTime() } : null);
     if (waiting) return { group: "tickets", rank: 3, ...row };
-    return late > 0 ? { group: "tickets", rank: 0, late, ...row } : { group: "tickets", rank: 1, ...row };
+    return { group: "tickets", rank: promised < today ? 0 : 1, ...row };
   }
   if (waiting) return null;
-  const openedDay = localDay(opened, tz);
-  return { group: "eta", rank: t.mark === "New" ? -1 : 0, at: opened.getTime(), reason: `Opened ${dayWords(openedDay, today)}`, tone: "plain", when: null };
+  return { group: "eta", rank, at, reason: `Opened ${dayWords(localDay(opened, tz), today)}`, tone: "plain", when: null };
 }
 
 /** "Yesterday, 5:00 PM PST" */
@@ -515,7 +509,6 @@ export function clientsInHand(input: Pick<WorklistInput, "tickets" | "conversati
 interface Ranked {
   item: WorkItem;
   rank: number;
-  late: number;
   day: number;
   at: number;
   tie: Tie;
@@ -528,7 +521,7 @@ interface Tie {
 }
 
 function cut(key: WorkGroupKey, rows: Ranked[]): WorkGroup {
-  const sorted = [...rows].sort((a, b) => a.rank - b.rank || b.late - a.late || a.day - b.day || a.at - b.at || (a.tie.number ?? 0) - (b.tie.number ?? 0) || (a.tie.created_at ?? "").localeCompare(b.tie.created_at ?? "") || a.item.key.localeCompare(b.item.key));
+  const sorted = [...rows].sort((a, b) => a.rank - b.rank || a.day - b.day || a.at - b.at || (a.tie.number ?? 0) - (b.tie.number ?? 0) || (a.tie.created_at ?? "").localeCompare(b.tie.created_at ?? "") || a.item.key.localeCompare(b.item.key));
   const view = FULL_LIST[key];
   // A new request is never cut off. It stands here until a VA has opened it.
   const items = sorted.slice(0, view ? Math.max(GROUP_CAP, key === "eta" ? sorted.filter((r) => r.item.mark === "New").length : 0) : undefined).map((r) => r.item);
@@ -552,7 +545,7 @@ export function buildWorklist(input: WorklistInput, now: Date): Worklist {
     project_id: projectId,
     client: (projectId && clients.get(projectId)?.client_name) || null,
   });
-  const add = (placed: Placed, item: Omit<WorkItem, "reason" | "tone" | "when">, tie: Tie = {}) => rows[placed.group].push({ rank: placed.rank, late: placed.late ?? 0, day: placed.day ?? 0, at: placed.at, tie, item: { ...item, reason: placed.reason, tone: placed.tone, when: placed.when } });
+  const add = (placed: Placed, item: Omit<WorkItem, "reason" | "tone" | "when">, tie: Tie = {}) => rows[placed.group].push({ rank: placed.rank, day: placed.day ?? 0, at: placed.at, tie, item: { ...item, reason: placed.reason, tone: placed.tone, when: placed.when } });
 
   for (const t of input.tickets) {
     const user = users.get(t.agent_id);

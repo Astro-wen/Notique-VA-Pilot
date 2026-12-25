@@ -125,13 +125,23 @@ export function hourOf(text: string | null | undefined): string | null {
   return m ? `${String((Number(m[1]) % 12) + (/p/i.test(m[3]) ? 12 : 0)).padStart(2, "0")}:${m[2] ?? "00"}` : null;
 }
 
-/** "Promised for Mon, Dec 28" when the time the assistant gave is after that day, or after its hour. Null when it is in time. The hour of a showing is no deadline. */
-function etaMisses(t: { eta: string; promised?: string | null; is_request?: boolean } & DayKind, tz?: string | null): string | null {
-  if (!t.promised) return null;
-  const at = toLocalInput(t.eta, safeTz(tz));
+/** The promised hour as a date and time field holds it, "2026-12-30T12:00". Null without a full hour. The time of a showing is no deadline, so it gives none. */
+export function promisedAt(t: { promised?: string | null } & DayKind): string | null {
   const hour = (t.day_kind ?? "by") === "by" ? hourOf(t.day_time) : null;
-  const inTime = t.day_kind === "before" ? at.slice(0, 10) < t.promised : hour ? at <= `${t.promised}T${hour}` : at.slice(0, 10) <= t.promised;
-  if (inTime) return null;
+  return t.promised && hour ? `${t.promised}T${hour}` : null;
+}
+
+/** Whether an ETA misses the promised day: it is on a later day, or on that day after its hour. "Before Sunday" is missed on Sunday already. The User's line and every screen of the VA go by this. */
+export function missesDay(t: { promised?: string | null } & DayKind, eta: string, tz?: string | null): boolean {
+  if (!t.promised) return false;
+  const at = toLocalInput(eta, safeTz(tz));
+  const hour = promisedAt(t);
+  return hour ? at > hour : t.day_kind === "before" ? at.slice(0, 10) >= t.promised : at.slice(0, 10) > t.promised;
+}
+
+/** "Promised for Mon, Dec 28" when the time the assistant gave misses that day. Null when it is in time. */
+function etaMisses(t: { eta: string; promised?: string | null; is_request?: boolean } & DayKind, tz?: string | null): string | null {
+  if (!t.promised || !missesDay(t, t.eta, tz)) return null;
   const past = t.promised < dayKey(new Date(), safeTz(tz));
   const words = dayWords(t.is_request ? "Needed" : "Promised", t.promised, past ? { day_kind: t.day_kind } : t);
   return past ? `Was ${lower(words)}` : words;

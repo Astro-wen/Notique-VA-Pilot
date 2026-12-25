@@ -3,7 +3,7 @@
 export { titleFrom } from "@/lib/server/work";
 export { wantedText } from "@/lib/client/format";
 import { saidDays } from "@/lib/client/figures";
-import { dayText, toLocalInput } from "@/lib/client/format";
+import { dayText, missesDay } from "@/lib/client/format";
 import { OPEN_WORK } from "@/lib/tickets";
 import type { Fact, Task } from "@/lib/types";
 
@@ -310,9 +310,9 @@ export const dayLine = (ymd: string, today: string): string => (ymd === today ? 
 /** The ETA the lists go by. One given before the day changed no longer counts, and only the ticket itself shows it. */
 export const etaOf = (task: Pick<Task, "eta" | "eta_older">): string | null => (task.eta_older ? null : task.eta);
 
-/** The day the User gave, on an open ticket whose ETA comes after it. That day comes first then, so the ticket is listed by it, as on Today. */
-export const missedDay = (task: Pick<Task, "eta" | "eta_older" | "promised" | "status">, tz: string, eta = etaOf(task)): string | null =>
-  eta && task.promised && OPEN_WORK.includes(task.status) && toLocalInput(eta, tz).slice(0, 10) > task.promised ? task.promised : null;
+/** The day the User gave, on an open ticket whose ETA misses it. That day comes first then, so the ticket is listed by it, as on Today. */
+export const missedDay = (task: Pick<Task, "eta" | "eta_older" | "promised" | "status" | "day_kind" | "day_time">, tz: string, eta = etaOf(task)): string | null =>
+  eta && task.promised && OPEN_WORK.includes(task.status) && missesDay(task, eta, tz) ? task.promised : null;
 
 const DATES = new RegExp(`(?:\\b(?:Mon|Tue|Wed|Thu|Fri|Sat|Sun)[a-z]*\\.?,?\\s+)?(?:${FULL_DATE.source})(?:,?\\s+20\\d{2}\\b)?`, "gi");
 

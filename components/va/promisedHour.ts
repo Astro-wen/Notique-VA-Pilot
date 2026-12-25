@@ -1,16 +1,10 @@
 /** The ETA against the day and the hour the User promised. Only what is certain counts: a promise that shows no full hour has its day alone. */
-import { dayText, fromLocalInput, hourOf, toLocalInput } from "@/lib/client/format";
+import { dayText, fromLocalInput, promisedAt, toLocalInput } from "@/lib/client/format";
 import { isHoliday } from "@/lib/server/time";
 import type { Task } from "@/lib/types";
 import { missedDay } from "./words";
 
 type Promised = Pick<Task, "eta" | "promised" | "status" | "is_request" | "day_kind" | "day_time">;
-
-/** The promised hour as a date and time field holds it. The time of a showing is no deadline, so it gives none. */
-function promisedAt(task: Promised): string | null {
-  const hour = (task.day_kind ?? "by") === "by" ? hourOf(task.day_time) : null;
-  return task.promised && hour ? `${task.promised}T${hour}` : null;
-}
 
 /** "today", "tomorrow", "yesterday" or "Thu, Jan 7", where the User is. */
 function nearDay(ymd: string, tz: string): string {
@@ -44,15 +38,11 @@ export function etaPresets(task: Promised, tz: string): { label: string; value: 
   return [...first, ...rest.filter((p) => p.value !== first[0]?.value && (fromLocalInput(p.value, tz)?.getTime() ?? 0) > Date.now() + 30 * 60 * 1000)];
 }
 
-/** "Later than promised: today at noon", or "Later than Thu, Jan 7 at 10 AM" for the day of a showing. Said of an ETA on a later day, or on that day after the promised hour. Null when it is in time. */
+/** "Later than promised: today at noon", or "Later than Thu, Jan 7 at 10 AM" for the day of a showing. Null when the ETA is in time. */
 export function laterThanPromised(task: Promised, tz: string, eta: string | null): string | null {
-  if (!eta || !task.promised) return null;
-  const hour = promisedAt(task);
-  const at = toLocalInput(eta, tz);
-  // "Before Sunday" is missed on Sunday already, as the User reads it on the request.
-  const missed = !!missedDay(task, tz, eta) || (task.day_kind === "before" && at.slice(0, 10) >= task.promised);
-  if (!missed && !(hour && at > hour)) return null;
-  const day = nearDay(task.promised, tz);
+  const missed = missedDay(task, tz, eta);
+  if (!missed) return null;
+  const day = nearDay(missed, tz);
   const time = task.day_time ? ` at ${task.day_time}` : "";
   // The day of a showing is not a day the work was promised by.
   if (task.day_kind === "for") return `Later than ${day}${time}`;

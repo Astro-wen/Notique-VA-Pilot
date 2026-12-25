@@ -1,0 +1,86 @@
+/* Where an open ticket stands on the screens of the VA: its group, its words and its place. Pure functions. */
+import { dateTime, inSentence, remaining, spanWords } from "@/lib/client/format";
+import { nextWorkDay } from "@/lib/server/time";
+import { inOrder, standsAt, type Standing } from "@/lib/ticketOrder";
+import type { Task } from "@/lib/types";
+import { dayLine, etaOf, missedDay, wantedText } from "./words";
+
+export type DueGroup = "overdue" | "today" | "soon" | "new" | "later" | "waiting";
+
+const ymd = (tz: string, at = new Date()) => {
+  const of = (zone?: string) => new Intl.DateTimeFormat("en-CA", { timeZone: zone, year: "numeric", month: "2-digit", day: "2-digit" }).format(at);
+  try {
+    return of(tz);
+  } catch {
+    return of("America/Los_Angeles");
+  }
+};
+
+/** The days after today that cannot wait for later: tomorrow, and every day before the next working day. */
+const soonEnd = (tz: string) => Math.max(Date.parse(ymd(tz)) + 86400000, Date.parse(nextWorkDay(new Date(), tz)) - 86400000);
+
+/** The heading over them: "Due tomorrow", or "Due before Monday" when that is further than tomorrow. */
+export function soonLabel(tz: string): string {
+  const [last, today] = [soonEnd(tz), Date.parse(ymd(tz))];
+  return last === today + 86400000 ? "Due tomorrow" : `Due before ${new Date(last + 86400000).toLocaleDateString("en-US", { weekday: "long", timeZone: "UTC" })}`;
+}
+
+/** The day the User promised the client, for a ticket with no ETA that counts. */
+export const promisedDay = (task: Task, tz: string) => (etaOf(task) ? null : promisedFor(task, tz));
+
+/** The same whether or not there is an ETA. `text` says what that day is, `late` is how long ago it was, in words. */
+export function promisedFor(task: Task, tz: string): { group: "overdue" | "today" | "soon" | "later"; text: string; late: string | null } | null {
+  if (!task.promised) return null;
+  const at = Date.parse(task.promised);
+  const today = Date.parse(ymd(tz));
+  const text = wantedText(task, dayLine(task.promised, ymd(tz)), at < today);
+  return { group: at < today ? "overdue" : at === today ? "today" : at - (task.day_kind === "before" ? 86400000 : 0) <= soonEnd(tz) ? "soon" : "later", text, late: at < today ? spanWords(at, today, "UTC") : null };
+}
+
+/** "Promised for today", on an open ticket whose ETA comes after the day the User gave. Null when it is in time. */
+export function afterPromise(task: Task, tz: string): string | null {
+  return missedDay(task, tz) ? promisedFor(task, tz)?.text ?? null : null;
+}
+
+/** Where an open ticket stands against its ETA, or without one against the promised day, in the User's own time. Closed tickets get a plain line. */
+export function ticketDue(task: Task, tz: string, userFirst: string): { group: DueGroup | null; text: string; tone: "bad" | "warn" | "plain" } {
+  const due = openDue(task, tz, userFirst);
+  if (task.status !== "waiting") return due;
+  // Whoever it waits on, the day it is due is still said, in the words of Today.
+  return { group: "waiting", text: due.group === "new" ? `Waiting on ${userFirst}` : `${due.text}, waiting on ${userFirst}`, tone: "warn" };
+}
+
+/** The same without a word on who has the next move. */
+export function openDue(task: Task, tz: string, userFirst: string): { group: DueGroup | null; text: string; tone: "bad" | "warn" | "plain" } {
+  if (task.status === "delivered") return { group: null, text: `Delivered ${inSentence(dateTime(task.delivered_at, tz))}`, tone: "plain" };
+  if (task.status === "cancelled") return { group: null, text: "Cancelled", tone: "plain" };
+  if (task.status === "dismissed") return { group: null, text: "Dismissed", tone: "plain" };
+  if (task.status === "suggested") return { group: null, text: `${userFirst} has not sent it yet`, tone: "plain" };
+  const eta = etaOf(task);
+  if (!eta) {
+    const promised = promisedDay(task, tz);
+    if (!promised) return { group: "new", text: "No ETA yet", tone: "plain" };
+    if (promised.late) return { group: "overdue", text: `Overdue by ${promised.late}`, tone: "bad" };
+    return promised.group === "today" ? { group: "today", text: "Due today", tone: "warn" } : { group: promised.group, text: promised.text, tone: "plain" };
+  }
+  const when = dateTime(eta, tz);
+  if (new Date(eta).getTime() < Date.now()) return { group: "overdue", text: remaining(eta, tz)?.text ?? "Overdue", tone: "bad" };
+  // The ETA is still ahead, so it is said plainly. The day it misses stands beside it in colour.
+  if (missedDay(task, tz)) return { group: promisedFor(task, tz)?.group ?? "later", text: `Due ${inSentence(when)}`, tone: "plain" };
+  return when.startsWith("Today") ? { group: "today", text: `Due ${inSentence(when)}`, tone: "warn" } : { group: Date.parse(ymd(tz, new Date(eta))) <= soonEnd(tz) ? "soon" : "later", text: `Due ${inSentence(when)}`, tone: "plain" };
+}
+
+/** Open tickets in the order to work them: what is overdue, due today and due before the next working day, the ones without a day, the rest, then what waits on the User. */
+export const DUE_ORDER: DueGroup[] = ["overdue", "today", "soon", "new", "later", "waiting"];
+
+/** Each ticket is placed once, however often the sort asks. */
+export function byDue(tz: string, userFirst: string) {
+  const now = new Date();
+  const places = new Map<Task, { group: number; stands: Standing }>();
+  const place = (t: Task) => {
+    const known = places.get(t) ?? { group: DUE_ORDER.indexOf(ticketDue(t, tz, userFirst).group as DueGroup), stands: standsAt(t, now, tz) };
+    places.set(t, known);
+    return known;
+  };
+  return (a: Task, b: Task) => place(a).group - place(b).group || inOrder(place(a).stands, place(b).stands);
+}
