@@ -7,6 +7,7 @@ import { firstName, tooBigFor } from "@/lib/client/who";
 import { SUPABASE_PUBLISHABLE_KEY, SUPABASE_URL } from "@/lib/config";
 import { NONE } from "@/lib/ownCard";
 import { longDay } from "@/lib/server/work";
+import { fileMark } from "@/lib/client/requestFiles";
 import { SEVERAL, SEVERAL_TITLE, severalWords } from "@/lib/several";
 import type { EventRow, EventSource, Project, Task } from "@/lib/types";
 import { Button, ErrorNote, Field, IconButton, Input, Modal, Select, Textarea, cx } from "./ui";
@@ -526,7 +527,7 @@ export function AddEventDialog({ open, onClose, projects, agentId, defaultProjec
       if (several) {
         // From here it cannot be stopped half way.
         setProgress((p) => (p ? { ...p, sent: p.total, finishing: true } : p));
-        const task = (sent.current.task ??= await steady(() => rpc<Task>("createTask", { project_id: NONE, title: SEVERAL_TITLE, description: note?.details ?? "", several: true })));
+        const task = (sent.current.task ??= await steady(() => rpc<Task>("createTask", { project_id: NONE, title: SEVERAL_TITLE, description: note?.details ?? "", several: true, ...(going.length ? { files: note?.file ? [note.file] : going.map(fileMark) } : {}) })));
         for (let i = 0; i < going.length; i += 1) {
           if (sent.current.filed.has(going[i])) continue;
           const up = uploaded[i];

@@ -5,7 +5,7 @@ import { MAYBE_DROPPED, changedSinceWords, correctionForTicket, correctionForUse
 import { backLine, notStarted, withBack } from "@/lib/client/back";
 import { OPENED_LINE, forHerToRead, originLine } from "@/lib/client/origin";
 import { hourSaid } from "@/lib/server/hour";
-import { addToRequest, notThrough, type FilesSent } from "@/lib/client/requestFiles";
+import { addToRequest, fileMark, notThrough, type FilesSent } from "@/lib/client/requestFiles";
 import { firstName, sendTo, sentTo } from "@/lib/client/who";
 import type { Correction } from "@/lib/client/amounts";
 import { NONE, NO_CLIENT, clientsOnly } from "@/lib/ownCard";
@@ -107,7 +107,7 @@ export function TaskFormDialog({ open, onClose, projectId, task, onSaved, projec
     setFailed(null);
     setBusy(true);
     try {
-      const saved = task ? await rpc<Task>("updateTask", { task_id: task.id, title, ...(theirs ? {} : { description: details() }), ...(dayMoved ? { needed_by: needed || null, ...(hour || wasHour ? { needed_time: hour || null } : {}) } : {}) }) : await rpc<Task>("createTask", { project_id: pid, title, description, ...(needed ? { needed_by: needed, ...(hour ? { needed_time: hour } : {}) } : {}) });
+      const saved = task ? await rpc<Task>("updateTask", { task_id: task.id, title, ...(theirs ? {} : { description: details() }), ...(dayMoved ? { needed_by: needed || null, ...(hour || wasHour ? { needed_time: hour || null } : {}) } : {}) }) : await rpc<Task>("createTask", { project_id: pid, title, description, ...(files.length ? { files: files.map(fileMark) } : {}), ...(needed ? { needed_by: needed, ...(hour ? { needed_time: hour } : {}) } : {}) });
       if (!task && files.length) return await sendFiles(saved);
       finish(saved);
     } catch (err) {

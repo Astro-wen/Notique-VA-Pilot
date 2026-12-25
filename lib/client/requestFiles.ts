@@ -9,6 +9,9 @@ type Uploaded = Awaited<ReturnType<typeof uploadFile>>;
 /** What is known of the files of one request: how each was uploaded, and that it is on the request. Kept between two tries. */
 export type FilesSent = Map<File, { up: Uploaded; done?: boolean }>;
 
+/** Tells one file from another, for a request that is sent twice: the same words with other files are another request. */
+export const fileMark = (f: File): string => `${f.name} ${f.size} ${f.lastModified}`;
+
 /** What the server says to a file whose first answer was lost on the way. */
 const THERE = "That file is already here.";
 

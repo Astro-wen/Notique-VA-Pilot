@@ -1169,7 +1169,7 @@ test("U57 and V81: she says a verified note is not right, the VA is told and set
 
   await user("answerFact", { fact_id: NOTE, answer: "not_right", from_statement: HERS });
   await va("settleAnswer", { fact_id: NOTE, from_statement: HERS, remove: true });
-  assert.deepEqual([note().verdict, note().verified_by, await page(user), await page(va)], ["declined", VA.id, [[], []], [[], []]]);
+  assert.deepEqual([note().verdict, note().verified_by, await page(user), await page(va)], ["declined", VA.id, [[OLD], []], [[OLD], []]]);
   // A promise and a question have their own ways.
   for (const section of ["next_steps", "questions"]) {
     Object.assign(note(), { section, verdict: "approved", resolved_at: null });
@@ -1209,4 +1209,108 @@ test("U57: a note nobody has checked goes when she says it is not true, the olde
   await user("correctFact", { fact_id: NOTE, undo: true });
   assert.deepEqual([JSON.stringify(tables.facts), await mine()], [before, [FROM]]);
   await assert.rejects(user("correctFact", { fact_id: EARLIER, not_true: true, from_statement: "Dana can go up to $370,000." }), { status: 409 });
+});
+
+const chainOf = (...said: string[]) => {
+  const ids = [NOTE, ...said.slice(1).map(() => randomUUID())].reverse();
+  const at = (i: number) => `2026-12-2${i}T09:00:00Z`;
+  const last = said.length - 1;
+  Object.assign(note(), { section: "budget", tag: "Budget", verified_by: VA.id, verified_at: at(last), follow_up_date: null, suggested_task: null });
+  tables.tasks = [];
+  Object.assign(tables.events[0], { status: "submitted", submitted_at: at(last) });
+  said.forEach((statement, i) => {
+    const row = { statement, verdict: "approved", supersedes_id: i ? ids[i - 1] : null, resolved_at: i < last ? at(i + 1) : null };
+    if (i === last) return void Object.assign(note(), row);
+    const event = { ...tables.events[0], id: randomUUID(), title: `Call ${i}`, submitted_at: at(i) };
+    tables.events.push(event);
+    tables.facts.push({ ...note(), ...row, id: ids[i], event_id: event.id });
+  });
+  return ids;
+};
+const onPage = async (as: typeof va) => (await as("getProject", { project_id: PROJECT })).facts.map((f: Row) => f.statement);
+
+test("vr-1: when the VA removes a note she said is not true, the verified one it had replaced stands again", async () => {
+  const [ONE, TWO, THREE] = ["Walt can go up to $370,000.", "Walt can go up to $380,000.", "Walt can go up to $395,000."];
+  const [first, second] = chainOf(ONE, TWO, THREE);
+  const remove = async () => {
+    await user("answerFact", { fact_id: NOTE, answer: "not_right", from_statement: THREE });
+    await va("settleAnswer", { fact_id: NOTE, from_statement: THREE, remove: true });
+  };
+  await remove();
+  assert.deepEqual([note().verdict, await onPage(user), await onPage(va)], ["declined", [TWO], [TWO]]);
+  assert.ok(tables.facts.find((f) => f.id === first)?.resolved_at);
+
+  // Another conversation that counts has replaced it too: it stays closed.
+  chainOf(ONE, TWO, THREE);
+  const [, again] = tables.facts.filter((f) => f.statement === TWO);
+  Object.assign(note(), { supersedes_id: again.id });
+  const event = { ...tables.events[0], id: randomUUID(), title: "Texts" };
+  tables.events.push(event);
+  tables.facts.push({ ...note(), id: randomUUID(), event_id: event.id, statement: "Walt can go up to $390,000.", supersedes_id: again.id });
+  await remove();
+  assert.ok(again.resolved_at);
+  assert.notEqual(again.id, second);
+
+  // A risk somebody marked done stays done, and one the submit had closed is open again.
+  for (const [resolved, open] of [[[], false], [[again.id], true]] as const) {
+    chainOf("The roof may leak.", "The roof leaks.");
+    const old = tables.facts.findLast((f) => f.statement === "The roof may leak.")!;
+    for (const f of [note(), old]) f.section = "risks";
+    tables.audit_log.push({ id: randomUUID(), at: new Date().toISOString(), action: "event.submit", object_id: EVENT, detail: { resolved: resolved.length ? [old.id] : [] } });
+    await user("answerFact", { fact_id: NOTE, answer: "not_right", from_statement: "The roof leaks." });
+    await va("settleAnswer", { fact_id: NOTE, from_statement: "The roof leaks.", remove: true });
+    assert.equal(old.resolved_at === null, open);
+  }
+});
+
+test("vr-4: Verify knows that she said a note is not true, also after the VA took the decline back", async () => {
+  tables.tasks = [];
+  Object.assign(note(), { section: "budget", tag: "Budget", confidence: 0.9 });
+  const seen = async () => {
+    const f = (await va("getEvent", { event_id: EVENT })).facts[0];
+    return [f.verdict, f.not_true === f.statement, f.confirmed_by_user];
+  };
+  assert.deepEqual(await seen(), ["pending", false, false]);
+  await user("correctFact", { fact_id: NOTE, not_true: true, from_statement: WRONG });
+  assert.deepEqual(await seen(), ["declined", true, true]);
+  await va("setVerdict", { fact_id: NOTE, verdict: "pending" });
+  // Her no is no correction, so nothing says that the words are hers.
+  assert.deepEqual([await seen(), note().verified_by], [["pending", true, false], null]);
+  // The step for all clear notes at once leaves it for the VA to decide.
+  assert.deepEqual(await va("approveConfident", { event_id: EVENT }), { approved: 0 });
+  await va("setVerdict", { fact_id: NOTE, verdict: "approved" });
+  assert.deepEqual([(await seen())[1], note().verified_by], [true, VA.id]);
+  await va("setVerdict", { fact_id: NOTE, verdict: "edited", statement: RIGHT });
+  assert.equal((await seen())[1], false);
+
+  // She takes it back herself.
+  Object.assign(note(), { statement: WRONG, verdict: "pending", verified_by: null });
+  await user("correctFact", { fact_id: NOTE, not_true: true, from_statement: WRONG });
+  await user("correctFact", { fact_id: NOTE, undo: true });
+  assert.deepEqual(await seen(), ["pending", false, false]);
+});
+
+test("vr-5: a conversation the VA deletes says so on its open requests, and she sees them as cancelled", async () => {
+  const [open, suggested, begun] = [ticket("received", { requested_via: "auto", assigned_at: "2026-12-24T04:00:00Z", logged_ms: 0, origin_event_id: EVENT }), ticket("suggested", { logged_ms: 0, origin_event_id: EVENT }), ticket("received", { requested_via: "auto", logged_ms: 0, origin_event_id: EVENT, eta: "2026-12-28T17:00:00Z" })];
+  tables.tasks = [open, suggested, begun];
+  tables.events[0].created_by = USER.id;
+  assert.match((await va("deleteRefused", { event_id: EVENT })).why, /has started/);
+  tables.tasks.pop();
+  assert.deepEqual(await va("deleteRefused", { event_id: EVENT }), { why: null, cancels: 1 });
+  assert.deepEqual(await user("deleteRefused", { event_id: EVENT }), { why: null });
+  await va("deleteEvent", { event_id: EVENT });
+  assert.deepEqual([open.status, suggested.status], ["cancelled", "dismissed"]);
+  assert.deepEqual(tables.task_messages.map((m) => [m.task_id, m.body]), [[open.id, 'Patrick deleted "Budget call".']]);
+  assert.deepEqual((await user("listProjects", {}))[0].waiting.map((w: Row) => [w.kind, w.id, w.by]), [["cancelled", open.id, "Patrick"]]);
+});
+
+test("vr-9: the same words with other files are another request, and a second press is not", async () => {
+  tables.tasks = [];
+  const send = async (files?: string[]) => (await user("createTask", { project_id: PROJECT, title: "Notes about several clients", ...(files ? { files } : {}) })).id;
+  const one = await send(["memo.m4a 100 1"]);
+  assert.equal(await send(["memo.m4a 100 1"]), one);
+  const two = await send(["Notes.txt 3000 2"]);
+  assert.notEqual(two, one);
+  assert.notEqual(await send(), two);
+  assert.equal(tables.tasks.length, 3);
 });

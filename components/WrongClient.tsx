@@ -28,6 +28,8 @@ export function WrongClientDialog({ event, canDelete, deleting = false, checker,
   const [failed, setFailed] = useState<string | null>(null);
   // Why it cannot be deleted, null when it can, undefined while nobody knows yet.
   const [why, setWhy] = useState<string | null | undefined>(undefined);
+  // How many requests a VA cancels with it.
+  const [cancels, setCancels] = useState(0);
 
   // Every opening starts empty. The page behind may load the same conversation anew while it is open.
   const { id, project_id: from, agent_id: agent } = event ?? {};
@@ -53,8 +55,13 @@ export function WrongClientDialog({ event, canDelete, deleting = false, checker,
     if (!id || !asking) return;
     setWhy(undefined);
     let here = true;
-    rpc<{ why: string | null }>("deleteRefused", { event_id: id }).then(
-      (r) => here && setWhy(r.why),
+    setCancels(0);
+    rpc<{ why: string | null; cancels?: number }>("deleteRefused", { event_id: id }).then(
+      (r) => {
+        if (!here) return;
+        setCancels(r.cancels ?? 0);
+        setWhy(r.why);
+      },
       (err: Error) => here && setWhy(err.message),
     );
     return () => {
@@ -140,7 +147,7 @@ export function WrongClientDialog({ event, canDelete, deleting = false, checker,
       }
     >
       {asking ? (
-        <p className="text-sm text-ink-2 [overflow-wrap:anywhere]" role="status">{why ?? `${event?.duration_sec ? "The recording" : "The conversation"} and its notes are deleted for good.`}</p>
+        <p className="text-sm text-ink-2 [overflow-wrap:anywhere]" role="status">{why ?? `${event?.duration_sec ? "The recording" : "The conversation"} and its notes are deleted for good.${cancels ? ` ${cancels === 1 ? "1 request that came from it is" : `${cancels} requests that came from it are`} cancelled.` : ""}`}</p>
       ) : (
         <div className="space-y-4">
           <Field label="Move to" error={checked && !to ? "Choose the client." : null}>

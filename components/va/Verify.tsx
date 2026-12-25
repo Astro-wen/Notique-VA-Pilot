@@ -54,8 +54,11 @@ const isUnsure = (f: Fact) => f.origin === "ai" && f.confidence !== null && f.co
 /** The words on screen are not the ones first prepared: the User or a VA has changed them. */
 const isReworded = (f: Fact) => f.origin === "ai" && !!f.ai_statement && f.ai_statement !== f.statement;
 
+/** The User said that the note, as it reads now, is not true. */
+const saidNotTrue = (f: Fact) => f.not_true === f.statement;
+
 /** The User corrected the note, its wording or only its day, and no VA has decided on it since. A plain yes from the User is no correction. */
-const isCorrectedBy = (f: Fact, userId: string) => f.verified_by === userId && (isReworded(f) || f.verdict === "edited" || f.verdict === "pending");
+const isCorrectedBy = (f: Fact, userId: string) => f.verified_by === userId && !saidNotTrue(f) && (isReworded(f) || f.verdict === "edited" || f.verdict === "pending");
 
 /** The User asked the assistant for this. It is no promise to the client. */
 const isRequest = (f: Fact) => f.section === "next_steps" && f.tag === "Request";
@@ -474,7 +477,7 @@ export function Verify({ nav, eventId }: { nav: VaNav; eventId: string }) {
   // Undecided notes that are clear. They can be approved together.
   const context = useMemo<NoteContext>(() => ({ own: [nav.agent.name, detail?.project.client_name ?? ""], lines: detail?.lines ?? [] }), [nav.agent.name, detail?.project.client_name, detail?.lines]);
   const saidOn = event ? toLocalInput(event.occurred_at, tz).slice(0, 10) : "";
-  const clear = useMemo(() => facts.filter((f) => isConfident(f, context, saidOn)).map((f) => f.id), [facts, context, saidOn]);
+  const clear = useMemo(() => facts.filter((f) => !saidNotTrue(f) && isConfident(f, context, saidOn)).map((f) => f.id), [facts, context, saidOn]);
   const confident = clear.length;
   const checks = event?.checks ?? {};
   const shownChecks = CHECKS.filter((c) => checksFor(event?.source).includes(c.key));
@@ -1135,7 +1138,7 @@ export function Verify({ nav, eventId }: { nav: VaNav; eventId: string }) {
 
   /** What a decided note says: what was decided, and by whom when it was not this VA. */
   const outcome = (f: Fact): string => {
-    if (f.verdict === "declined") return "Declined";
+    if (f.verdict === "declined") return saidNotTrue(f) ? `${first} said this is not true.` : "Declined";
     if (f.verdict === "insufficient" && f.resolved_at) return f.answer ? `Answered by ${first}` : "Resolved";
     // Nobody is asked before the conversation is submitted.
     if (f.verdict === "insufficient") return event.status === "submitted" ? `Waiting for ${first}` : readOnly ? `To ask ${first}` : `Will ask ${first} when you submit`;
@@ -1703,6 +1706,7 @@ export function Verify({ nav, eventId }: { nav: VaNav; eventId: string }) {
                           ) : (
                             <>
                               <p className={cx("text-[15px] font-medium leading-snug", f.verdict === "declined" && "line-through")}>{f.statement}</p>
+                              {saidNotTrue(f) && f.verdict !== "declined" ? <p className="mt-1 text-[13px] text-ink-3">{first} said this is not true.</p> : null}
                               {byUser(f) && !done && !isReworded(f) ? <p className="mt-1 text-[13px] text-ink-3">Corrected by {first}.</p> : null}
                               {isReworded(f) && f.verdict !== "declined" ? <p className="mt-1 text-[13px] text-ink-3">{byUser(f) && !done ? `Corrected by ${first}. ` : ""}Before: {f.ai_statement}</p> : null}
                               {f.follow_up_date || f.follow_up_condition ? (

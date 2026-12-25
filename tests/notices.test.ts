@@ -935,3 +935,19 @@ test("the brief says a request comes today only when a person stands behind it",
   due("Made by a VA", open, { created_by: PATRICK.id });
   assert.deepEqual(await sent(), ["Coming today: Made by a VA (Kim Garcia)"]);
 });
+
+test("vr-5: a VA deletes a conversation with two open requests: she gets one notice of both. When she deletes one, she knows", async () => {
+  const from = (id: string, note: Row, title: string) => Object.assign(request(title, "received"), { requested_via: "auto", assigned_at: "2026-12-28T15:00:00.000Z", origin_event_id: id, origin_fact_id: note.id });
+  const one = conversation(2);
+  one.notes.forEach((n, i) => from(one.id, n, `Request ${i + 1}`));
+  await call(PATRICK, "deleteEvent", { event_id: one.id });
+  assert.deepEqual([states(), tables.tasks.map((t) => t.status)], [["cancelled waiting", "cancelled waiting"], ["cancelled", "cancelled"]]);
+  wait(2 * MINUTES);
+  await send();
+  assert.deepEqual([shown().length, shown()[0].body], [1, "2 cancelled requests."]);
+  const two = conversation(1);
+  Object.assign(tables.events[tables.events.length - 1], { created_by: RUTH.id });
+  from(two.id, two.notes[0], "Request 3");
+  await call(RUTH, "deleteEvent", { event_id: two.id });
+  assert.equal(tables.notifications.length, 2);
+});

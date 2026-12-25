@@ -458,3 +458,21 @@ test("U79: finished work is told every change since it was delivered, and none f
   const many = Array.from({ length: 7 }, (_, i) => note({ section: "needs", statement: `Wish ${i}.`, supersedes_id: `gone${i}`, created_at: `2026-12-23T1${i}:00:00Z` }));
   assert.equal(after(...many).length, 5);
 });
+
+test("vr-6: a note that is back at the sentence that stood at the delivery is no change, also when the old value lost its hour", () => {
+  const done = task({ status: "delivered", delivered_at: at(22), title: "Write Walt a text", description: "" });
+  const monday = note({ section: "properties", tag: "Detail", subject: "118 Fern St", statement: "The inspection at 118 Fern St is Monday, December 28 at 10 AM." });
+  const later = (n: number, id: string, before: string, statement: string, changed_from: string) => ({ ...monday, id, supersedes_id: before, statement, changed_from, change_type: "changed", created_at: at(n) });
+  const tuesday = later(23, "tue", monday.id, "The inspection at 118 Fern St is Tuesday, December 29 at 2 PM.", "Monday, December 28");
+  const off = later(24, "off", "tue", "The inspection at 118 Fern St is off.", "Tuesday, December 29 at 2 PM");
+  const back = later(25, "back", "off", monday.statement, "off");
+  const after = (notes: ChangeNote[], fixes: [string, NoteFix][] = []) => changedAfter(done, notes, new Map(fixes)).map((c) => c.statement);
+  assert.deepEqual(after([monday, tuesday, off]), [off.statement]);
+  assert.deepEqual(after([monday, tuesday, off, back]), []);
+  // Another hour is a change.
+  const eleven = { ...back, statement: "The inspection at 118 Fern St is Monday, December 28 at 11 AM." };
+  assert.deepEqual(after([monday, tuesday, off, eleven]), [eleven.statement]);
+  // Corrected since the delivery: what stood then is what it said before.
+  assert.deepEqual(after([{ ...monday, statement: "The inspection is Wednesday." }, tuesday, off, back], [[monday.id, { at: at(23), was: { statement: monday.statement } }]]), []);
+  assert.deepEqual(after([monday, tuesday, off, back], [[monday.id, { at: at(23), was: { statement: "The inspection is Friday." }, earlier: ["The inspection is Friday.", "The inspection is Saturday."] }]]), [back.statement]);
+});

@@ -978,7 +978,7 @@ test("A1 and rule 6: a promise that replaced nothing is withdrawn however it fal
     const { events: [event], ticket, notes: [note] } = await moves(1);
     if (way === "submit") await submit(event, [note.id]);
     else await va("deleteEvent", { event_id: event });
-    assert.deepEqual([ticket.status, threadOf(ticket).at(-1)], ["cancelled", "Patrick cancelled this. It was not promised."], way);
+    assert.deepEqual([ticket.status, threadOf(ticket).at(-1)], ["cancelled", way === "delete" ? 'Patrick deleted "First meeting".' : "Patrick cancelled this. It was not promised."], way);
     if (way === "delete") continue;
     // The submit is taken back, and so is what it called off.
     await va("reopenEvent", { event_id: event });

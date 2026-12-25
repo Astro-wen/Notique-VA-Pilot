@@ -292,6 +292,19 @@ function changesIn(task: AnyTask, notes: ChangeNote[], fixes: Map<string, NoteFi
     }
     return said;
   };
+  /** The whole sentence that stood at the first of the two times. Null where that is not certain. */
+  const stood = (n: ChangeNote): string | null => {
+    let at: ChangeNote | undefined = n;
+    for (const seen = new Set<string>(); at && during(at.created_at); at = known.get(at.supersedes_id ?? "")) {
+      if (seen.has(at.id)) return null;
+      seen.add(at.id);
+    }
+    if (!at || !counts(at)) return null;
+    const fix = fixes.get(at.id);
+    if (!fix || !during(fix.at)) return at.statement;
+    // Corrected more than once: which of the wordings stood then is not known.
+    return (fix.earlier?.length ?? 1) > 1 ? null : (fix.was?.statement ?? null);
+  };
   for (const n of notes) {
     // Of a chain only the newest still stands.
     if (!counts(n) || n.resolved_at || replaced.has(n.id) || n.section === "people") continue;
@@ -309,7 +322,8 @@ function changesIn(task: AnyTask, notes: ChangeNote[], fixes: Map<string, NoteFi
   const kept: Found[] = [];
   // Of two list prices the one the User corrected counts, else the newest.
   // Back at what was said at first is no change.
-  for (const c of found.filter((c) => !c.before || !saysSame(c.note, c.before)).sort((a, b) => Number(b.fixed) - Number(a.fixed) || newest(a, b))) if (!kept.some((k) => sameChange(k, c))) kept.push(c);
+  const back = (c: Found) => (!!c.before && saysSame(c.note, c.before)) || plain(stood(c.note) ?? "") === plain(c.note.statement);
+  for (const c of found.filter((c) => !back(c)).sort((a, b) => Number(b.fixed) - Number(a.fixed) || newest(a, b))) if (!kept.some((k) => sameChange(k, c))) kept.push(c);
   return kept;
 }
 
