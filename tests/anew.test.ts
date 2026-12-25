@@ -65,6 +65,10 @@ test("anew A1: the same sentence with another day is the one open promise it fit
   // With a day of its own nothing but the same words will do.
   assert.equal(to({ statement: "Ruth will email Dale the four homes with a garage by Tuesday, December 29." }), null);
   assert.equal(to({ statement: "Ruth will email Dale the five homes by Tuesday, December 29." }), null);
+  // Not a word of another day.
+  const bare = { ...open, statement: "Ruth will email Dale the four homes.", day: null };
+  assert.equal(to({ statement: bare.statement, follow_up_date: null }, [bare]), null);
+  assert.equal(to({}, [bare]), "monday");
   // The same words about two homes.
   const papers = { ...open, statement: "Ruth will send Dale the disclosures by Monday, December 28.", suggested_task: task("Get the disclosures for 12 Oak St") };
   assert.equal(to({ statement: "Ruth will send Dale the disclosures by Tuesday, December 29.", suggested_task: task("Get the disclosures for 40 Elm St") }, [papers]), null);

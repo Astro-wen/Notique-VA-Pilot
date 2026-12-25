@@ -42,7 +42,8 @@ export function madeAnew(note: Promised & Heard & { follow_up_date?: string | nu
     const [here, there] = [homes(note), homes(o)];
     return !here.length || !there.length || here.some((x) => there.some((y) => samePlace(x, y)));
   });
-  const again = about.filter((o) => sameButDay(note.statement, o.statement));
+  // The very same sentence without a day names no other day, so it says nothing about which promise it is.
+  const again = about.filter((o) => (note.follow_up_date || note.statement !== o.statement) && sameButDay(note.statement, o.statement));
   if (note.follow_up_date || again.length === 1) return again.length === 1 ? again[0] : null;
   const further = (p: Promised) => (`${p.statement} ${p.suggested_task.title}`.match(FURTHER) ?? []).map((w) => w.toLowerCase());
   const same = about.filter((o) => {
