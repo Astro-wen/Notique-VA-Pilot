@@ -6,6 +6,7 @@ import type { Profile, Task } from "@/lib/types";
 import { titleFrom } from "@/lib/server/work";
 import { otherDays } from "@/components/va/words";
 import { amountParts, stillThere } from "@/lib/client/amounts";
+import { expectedOpen } from "@/lib/client/format";
 
 // What one conversation after another does to the work: a request in a note, a promise made anew, a promise dropped.
 // The real handlers run from createEvent to submitEvent, against a database held in memory and a model whose answer
@@ -775,6 +776,19 @@ test("D8: home carries the assistant's question and its request until she answer
   await va("sendTaskMessage", { task_id: cleaners.id, body: "Northlake Tank Services closed in 2011, so there is no copy to get. A tank sweep is $225 and a soil sample is $450. Do you want me to book either one near 14 Elm St. before the listing goes live?", ask: true });
   assert.deepEqual(await questions(), [[cleaners.id, "Do you want me to book either one near 14 Elm St. before the listing goes live?"]]);
 });
+
+test("a question on home carries its request, so an ETA that misses the promised day is still said", () => onDay("2026-12-24T17:00:00Z", async () => {
+  await add(user, "First meeting", "text_upload", [COMPS, CLEANERS]);
+  const [comps, cleaners] = tables.tasks;
+  const said = async () => (await onHome()).map((r) => [r.id, expectedOpen(r.request, USER.timezone)]);
+  await va("setTaskEta", { task_id: comps.id, eta: "2026-12-30T18:00:00.000Z" });
+  await va("sendTaskMessage", { task_id: comps.id, body: "Tulsa St only?", ask: true });
+  await va("sendTaskMessage", { task_id: cleaners.id, body: "For which day?", ask: true });
+  const late = { text: "Expected Wed, Dec 30, 11:00 AM. Promised for Mon, Dec 28.", late: true };
+  assert.deepEqual(await said(), [[comps.id, late], [cleaners.id, null]]);
+  await va("setTaskEta", { task_id: comps.id, eta: "2026-12-27T18:00:00.000Z" });
+  assert.equal((await said())[0][1]?.late, false);
+}));
 
 test("a message stands on home until she opens the request, with or without an ETA, and her own reply ends it too", async () => {
   await add(user, "First meeting", "text_upload", [COMPS, CLEANERS]);

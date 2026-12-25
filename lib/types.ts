@@ -578,6 +578,8 @@ export interface WaitingRow {
   text: string;
   /** Not on finished work: the first name of who asked, wrote or cancelled. Null when that person is not known any more. */
   by?: string | null;
+  /** On a question on a request: that request, for the line about a time that misses its day. */
+  request?: NonNullable<ProjectListItem["with_assistant"]>[number];
 }
 
 /** AI first draft of a ticket's deliverable. Staff only. */

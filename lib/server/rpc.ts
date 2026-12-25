@@ -1572,11 +1572,12 @@ async function projectList(agentId: string, forHer: boolean): Promise<ProjectLis
   const [events, tasks] = [q(eventRows) as any[], q(taskRows) as any[]];
   const going = tasks.filter((t) => ["received", "in_progress"].includes(t.status));
   const [promised, doubts, hers] = await Promise.all([
-    ticketDays(going),
+    ticketDays(tasks.filter((t) => OPEN_WORK.includes(t.status))),
     doubtsOn(going.map((t) => t.id)),
     forHer ? waitingOnHer(agentId, projects, tasks, events.filter((e) => e.status === "submitted").map((e) => e.id)) : null,
   ]);
   const [kinds, moved, older] = await Promise.all([dayKinds(tasks, promised, unread), movedFrom(tasks, promised), etasOlder(tasks, promised)]);
+  const row = (t: Task) => ({ id: t.id, title: t.title, eta: t.eta ?? null, status: t.status, promised: promised.get(t.id)?.day ?? null, day_kind: kinds.get(t.id)?.day_kind ?? null, day_time: kinds.get(t.id)?.day_time ?? null, day_moved: moved.has(t.id), eta_older: older.has(t.id), is_request: promised.get(t.id)?.request ?? false, description: String(t.description ?? "").split("\n")[0], maybe_dropped: doubts.get(t.id) ?? null });
   return projects.map((p) => {
     const ev = events.filter((e) => e.project_id === p.id);
     const last = ev.map((e) => e.occurred_at).sort().pop() ?? null;
@@ -1587,12 +1588,10 @@ async function projectList(agentId: string, forHer: boolean): Promise<ProjectLis
       open_tasks: tasks.filter((t) => t.project_id === p.id && OPEN_WORK.includes(t.status)).length,
       needs_answer: tasks.filter((t) => t.project_id === p.id && t.status === "waiting").length,
       suggested: tasks.filter((t) => t.project_id === p.id && t.status === "suggested").length,
-      with_assistant: going
-        .filter((t) => t.project_id === p.id)
-        .map((t) => ({ id: t.id, title: t.title, eta: t.eta ?? null, status: t.status, promised: promised.get(t.id)?.day ?? null, day_kind: kinds.get(t.id)?.day_kind ?? null, day_time: kinds.get(t.id)?.day_time ?? null, day_moved: moved.has(t.id), eta_older: older.has(t.id), is_request: promised.get(t.id)?.request ?? false, description: String(t.description ?? "").split("\n")[0], maybe_dropped: doubts.get(t.id) ?? null })),
+      with_assistant: going.filter((t) => t.project_id === p.id).map(row),
       // A failed email is left out: nobody uploaded it, and the VA still sees it in the queue.
       failed_events: ev.filter((e) => e.status === "failed" && e.source !== "email").length,
-      ...(hers ? { waiting: hers.waiting.get(p.id) ?? [], to_confirm: hers.confirm.get(p.id) ?? 0 } : {}),
+      ...(hers ? { waiting: (hers.waiting.get(p.id) ?? []).map((r) => (r.kind === "question" ? { ...r, request: row(tasks.find((t) => t.id === r.id)) } : r)), to_confirm: hers.confirm.get(p.id) ?? 0 } : {}),
       last_activity: last,
     };
   });

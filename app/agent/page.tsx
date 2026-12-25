@@ -166,7 +166,7 @@ function AgentApp() {
                   <Card className="mt-3 overflow-hidden" data-tour="home-waiting">
                     <ul className="divide-y divide-line">
                       {waiting.map((p) => (
-                        <Waiting key={p.id} project={p} vaName={va} onRequest={(id) => router.push(`/agent?project=${p.id}&request=${id}`)} onNotes={(id) => router.push(`/agent?project=${p.id}&show=${id ?? "notes"}`)} />
+                        <Waiting key={p.id} project={p} vaName={va} tz={tz} onRequest={(id) => router.push(`/agent?project=${p.id}&request=${id}`)} onNotes={(id) => router.push(`/agent?project=${p.id}&show=${id ?? "notes"}`)} />
                       ))}
                       <StillNeeded answered={doubts} vaName={va} className="px-4" onOpen={(d) => router.push(`/agent?project=${d.project_id}&request=${d.id}`)} onChanged={() => reload(true)} />
                     </ul>

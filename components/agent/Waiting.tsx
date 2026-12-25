@@ -1,6 +1,7 @@
 "use client";
 import { useState } from "react";
 import { ChevronRight } from "lucide-react";
+import { expectedOpen } from "@/lib/client/format";
 import { whoActed } from "@/lib/client/who";
 import type { ProjectListItem, WaitingRow } from "@/lib/types";
 import { Button, cx } from "../ui";
@@ -18,7 +19,7 @@ export function waitingClients(projects: ProjectListItem[]): ProjectListItem[] {
 }
 
 /** What waits on the User at one client, on her home page. Each line opens the thing itself: a request, or the notes on the client page. */
-export function Waiting({ project, vaName, onRequest, onNotes }: { project: ProjectListItem; /** Her assistant's first name. */ vaName: string | null; onRequest: (id: string) => void; /** With the question she tapped, or without one. */ onNotes: (id?: string) => void }) {
+export function Waiting({ project, vaName, tz, onRequest, onNotes }: { project: ProjectListItem; /** Her assistant's first name. */ vaName: string | null; tz?: string | null; onRequest: (id: string) => void; /** With the question she tapped, or without one. */ onNotes: (id?: string) => void }) {
   const [all, setAll] = useState(false);
   const rows = project.waiting ?? [];
   const ready = rows.filter((r) => r.kind === "ready");
@@ -26,19 +27,25 @@ export function Waiting({ project, vaName, onRequest, onNotes }: { project: Proj
   const who = (r: WaitingRow) => whoActed(r.by, vaName);
   const say = (r: WaitingRow): [string, string?] =>
     r.kind === "ready" ? [`Ready: ${r.text}`] : r.kind === "cancelled" ? [`${who(r)} cancelled: ${r.text}`] : [r.kind === "wrote" ? `${who(r)} wrote` : `${who(r)} has a question`, r.text];
-  const lines: { key: string; words: [string, string?]; go: () => void }[] = [
-    ...rows.filter((r) => r.kind !== "ready").map((r) => ({ key: r.id, words: say(r), go: () => (r.kind === "note" ? onNotes(r.id) : onRequest(r.id)) })),
+  // A time that misses the promised day is said here too, so that she can tell her client.
+  const late = (r: WaitingRow) => {
+    const due = r.request && expectedOpen(r.request, tz);
+    return due?.late ? due.text : undefined;
+  };
+  const lines: { key: string; words: [string, string?]; late?: string; go: () => void }[] = [
+    ...rows.filter((r) => r.kind !== "ready").map((r) => ({ key: r.id, words: say(r), late: late(r), go: () => (r.kind === "note" ? onNotes(r.id) : onRequest(r.id)) })),
     ...(project.to_confirm ? [{ key: "confirm", words: [`${project.to_confirm} ${project.to_confirm === 1 ? "note" : "notes"} to confirm`] as [string], go: () => onNotes() }] : []),
     ...shown.map((r) => ({ key: r.id, words: say(r), go: () => onRequest(r.id) })),
   ];
   return (
     <li>
-      {lines.map(({ key, words: [what, text], go }, i) => (
+      {lines.map(({ key, words: [what, text], late, go }, i) => (
         <button key={key} className={cx("btn flex w-full items-center gap-3 px-4 py-3 text-left hover:bg-page", i > 0 && "min-h-11 !pt-1.5", i < lines.length - 1 && "!pb-1.5")} onClick={go}>
           <span className="min-w-0 flex-1">
             {i === 0 ? <span className="mb-0.5 block truncate text-[15px] font-semibold">{project.client_name}</span> : null}
             <span className="block text-sm font-medium tabular-nums [overflow-wrap:anywhere]">{what}</span>
             {text ? <span className="mt-0.5 block text-sm text-ink-2 [overflow-wrap:anywhere]">{text}</span> : null}
+            {late ? <span className="mt-0.5 block text-[13px] tabular-nums text-warn pointer-coarse:text-sm">{late}</span> : null}
           </span>
           <ChevronRight className="h-4 w-4 shrink-0 text-ink-3" aria-hidden />
         </button>
