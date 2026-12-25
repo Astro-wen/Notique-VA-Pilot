@@ -375,9 +375,13 @@ test("A2: a change on the home of the request is listed, whatever the change cal
   for (const t of ["Draft the listing brochure", "Write the listing description for the house", "Pull comps for Connie's house"]) assert.equal(listedOn(appraisal, t).length, 1, t);
   // The address of an office is no home.
   assert.equal(listedOn(changed(["The closing is on January 20 at the title office, 400 Main St.", "The closing is on January 15 at the title office, 400 Main St.", { section: "timeline" }]), "Draft the closing checklist for 1650 Xavier St").length, 1);
-  // Left off only when it is filed under another house number. An address in the sentence alone may be a buyer's, a place or a comparison.
+  // Left off when it is about another address, filed under it or only naming it (rv2-9). An address may also be a buyer's, a place or a comparison.
   assert.deepEqual(listedOn(changed(["2417 Newton St has a new roof.", "2417 Newton St has an old roof.", { ...home, subject: "2417 Newton St" }]), title), []);
-  assert.equal(listedOn(changed(["2417 Newton St has a new roof.", "2417 Newton St has an old roof.", home]), title).length, 1);
+  assert.equal(listedOn(changed(["2417 Newton St has a new roof.", "2417 Newton St has an old roof.", home]), title).length, 0);
+  assert.equal(listedOn(changed(["The photos at 88 Dahlia Court are on January 19 at 10 AM.", "The photos at 88 Dahlia Court are on January 14 at 10 AM.", { section: "timeline" }]), "Draft offer terms for the condo at 40 Oak Street").length, 0);
+  // A note that names no address, or this one beside the other, stays.
+  assert.equal(listedOn(changed(["The photos are on January 19 at 10 AM.", "The photos are on January 14 at 10 AM.", { section: "timeline" }]), "Draft offer terms for the condo at 40 Oak Street").length, 1);
+  assert.equal(listedOn(changed(["The offer on 40 Oak St is $5,000 over 9 Elm St.", "The offer on 40 Oak St is $2,000 over 9 Elm St."]), "Draft offer terms for the condo at 40 Oak Street").length, 1);
   for (const now of ["The house has 3 Trane furnaces.", "Mark Lane replaced the roof of the house in 2019.", "The St Clair house has 4 bedrooms.", "Like 90 Dahlia Court, the house has 4 bedrooms.", "In 2019 Connie put on a new roof."])
     assert.equal(listedOn(changed([now, "The house has 3 bedrooms, 2 furnaces and an old roof.", home]), title).length, 1, now);
   for (const now of ["On January 20 Connie moves out of the house.", "The buyers of 14 Elm St want the house on Dahlia to close January 20.", "The closing of the house, 400 Main St, is on January 20."])

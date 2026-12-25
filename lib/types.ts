@@ -1,3 +1,5 @@
+import type { CorrectedAway } from "./client/amounts";
+
 export type Role = "admin" | "va" | "agent";
 
 export interface Profile {
@@ -328,6 +330,8 @@ export interface ChangedSince {
   checked: boolean;
   /** The User corrected it herself and her words stand. Then it is "Corrected by you" and never "Not checked yet". */
   by_user: boolean;
+  /** With by_user: what the note said before each of her corrections. */
+  earlier?: string[];
 }
 
 /** Messages by a User that wait until a VA replies, changes the ETA or the day, delivers, or says that no reply is needed (noReplyNeeded). */
@@ -589,6 +593,8 @@ export interface TaskDraft {
   saved_file?: { id: string; newer_draft: boolean } | null;
   /** getTask only: the ticket's words, its day or the note behind it changed after the draft was written. */
   request_changed?: boolean;
+  /** getTask only: the amounts and days of this request that the User corrected. The ones the draft still says are named beside it. */
+  corrected_away?: CorrectedAway[];
 }
 
 /* ---------- The VA's daily worklist ---------- */
@@ -676,7 +682,7 @@ export interface TaskDetail {
   /** For staff: the later conversation that the first line of the ticket names. */
   after_event_id?: string;
   /** For staff: what the User was last given here, while no notice of it went out and she has not opened the request. words: a text that says so. */
-  unnoticed?: { kind: "delivered" | "question" | "message"; words: string } | null;
+  unnoticed?: { kind: "delivered" | "question" | "message" | "cancelled" | "reopened"; words: string } | null;
 }
 
 /** The VA's ticket: what is still open about its client. */

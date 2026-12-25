@@ -54,7 +54,7 @@ export interface DayMove {
   statement: string;
 }
 
-const daysIn = (n: { statement: string; follow_up_date?: string | null }, said: string): string[] => {
+export const daysIn = (n: { statement: string; follow_up_date?: string | null }, said: string): string[] => {
   const [year, month, day] = said.slice(0, 10).split("-").map(Number);
   const written = datesInText(n.statement, { year, month, day }).map((d) => new Date(d * 86400000).toISOString().slice(0, 10));
   return n.follow_up_date ? [n.follow_up_date, ...written] : written;

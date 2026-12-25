@@ -1,6 +1,7 @@
 /* A price or a day that changed after a request was written. The request keeps its words, so a screen marks the older
    one in them and says the new one behind it. Nothing stored changes. */
 import type { ChangedSince } from "@/lib/types";
+import { dayForm, longDay } from "@/lib/server/work";
 import { saidDays } from "./figures";
 
 /** $615,000   $1.2 million   $615K */
@@ -58,6 +59,24 @@ function replaced(changes: ChangedSince[]): Map<number, { now: string; said: str
   return found;
 }
 
+/** An amount as she may type it: "$612,000", "612,000" or "612k". */
+const TYPED = new RegExp(`${AMOUNT.source}|\\b\\d{1,3}(?:,\\d{3})+\\b|\\b\\d+\\s?[kK]\\b`, "g");
+
+/** The amounts her correction took out of a sentence, each with the one that stands in its place. Null when that is not certain. */
+function takenOut(before: string, statement: string): Map<number, string | null> {
+  const [was, is] = [before, statement].map((t) => [...t.matchAll(TYPED)].map((m) => m[0]));
+  const rest = (t: string) => t.replace(TYPED, "#").replace(/\s+/g, " ").trim();
+  const inPlace = was.length === is.length && rest(before) === rest(statement);
+  const now = new Set(is.map(worth));
+  const gone = [...amounts(before).keys()].filter((a) => !now.has(a));
+  const come = [...amounts(statement)].filter(([a]) => !was.some((x) => worth(x) === a));
+  return new Map(gone.map((a) => [a, inPlace ? is[was.findIndex((x) => worth(x) === a)] : gone.length === 1 && come.length === 1 ? come[0][1] : null]));
+}
+
+const LISTED = /\b(?:list(?:ed|ing)?\s+(?:price|at|for)|asking)\b/i;
+/** Whether a clause surely speaks of another figure than the sentence she corrected: a loan, a sold price, a list price. What is offered or budgeted may be hers in other words. */
+const anotherFigure = (clause: string, said: string) => !/\b(?:counter\w*|offer\w*|propos\w*|budget)\b/i.test(clause) && (KINDS.some(([here, there]) => here.test(clause) && !there.test(said)) || (LISTED.test(clause) && !LISTED.test(said) && /\b(?:counter|offer)/i.test(said)));
+
 interface Mark {
   start: number;
   end: number;
@@ -65,17 +84,26 @@ interface Mark {
 }
 
 /** Each older amount that stands once in the text, in a clause that speaks of no other kind of figure than the change does. */
-function amountMarks(text: string, changes: ChangedSince[]): Mark[] {
+function amountMarks(text: string, changes: ChangedSince[], own: Correction[]): Mark[] {
   const news = replaced(changes);
-  if (!news.size) return [];
+  // What she corrected on the note the request was written from. Every place that names the older amount means that one.
+  const hers = new Map<number, { now: string; said: string } | null>();
+  for (const c of own)
+    for (const [was, now] of takenOut(c.before ?? "", c.statement)) {
+      const other = hers.get(was);
+      const sure = now && (!other || worth(other.now) === worth(now)) && !changes.some((x) => amounts(x.statement).has(was));
+      hers.set(was, sure && other !== null ? { now, said: `${c.before} ${c.statement}` } : null);
+    }
+  if (!news.size && !hers.size) return [];
   const all = [...text.matchAll(AMOUNT)].map((m) => ({ start: m.index, end: m.index + m[0].length, is: worth(m[0]) }));
   return all.flatMap(({ start, end, is }) => {
-    const change = news.get(is);
-    if (!change || all.filter((a) => a.is === is).length > 1) return [];
+    const mine = hers.get(is);
+    const change = mine ?? news.get(is);
+    if (!change || (!mine && all.filter((a) => a.is === is).length > 1)) return [];
     // "From $615,000 to $599,000" is right as it stands.
     if (amounts(sentenceAt(text, start)).has(worth(change.now))) return [];
     const clause = clauseAt(text, start, end);
-    if (PAST.test(clause) || KINDS.some(([here, there]) => here.test(clause) && !there.test(change.said))) return [];
+    if (PAST.test(clause) || (mine ? anotherFigure(clause, change.said) : KINDS.some(([here, there]) => here.test(clause) && !there.test(change.said)))) return [];
     return [{ start, end, now: change.now }];
   });
 }
@@ -331,10 +359,11 @@ export interface AmountPart {
 
 /**
  * A text in parts, with each amount marked that one of the listed changes has replaced, and each day the User moved.
- * `corrected` are her corrections that are not among the changes: the note of the request itself.
+ * `corrected` are her corrections that are not among the changes: the note of the request itself. Its amounts are
+ * struck by them too.
  */
 export function amountParts(text: string, changes: ChangedSince[] | null | undefined, corrected: Correction[] = [], today = new Date().toLocaleDateString("en-CA"), /** The day of the request, when the text is its instruction: a day moved by hand is struck by this. */ hand: Hand | null = null): AmountPart[] {
-  const marks = [...amountMarks(text, changes ?? []), ...dayMarks(text, (changes ?? []).filter((c) => c.by_user), corrected, today, hand)].sort((a, b) => a.start - b.start);
+  const marks = [...amountMarks(text, changes ?? [], corrected), ...dayMarks(text, (changes ?? []).filter((c) => c.by_user), corrected, today, hand)].sort((a, b) => a.start - b.start);
   const parts: AmountPart[] = [];
   let at = 0;
   for (const m of marks) {
@@ -344,4 +373,32 @@ export function amountParts(text: string, changes: ChangedSince[] | null | undef
   }
   if (at < text.length) parts.push({ text: text.slice(at) });
   return parts;
+}
+
+/* ---------- What a draft still says ---------- */
+
+/** An amount or a day that the User corrected, as a draft must no longer say it. */
+export interface CorrectedAway {
+  /** What the amount is worth, or the day as YYYY-MM-DD. */
+  was: number | string;
+  /** What she put in its place. Null when that is not certain. */
+  now: string | null;
+  /** Her sentence before and after. */
+  said: string;
+}
+
+/** What her correction of one sentence took out of it. The days need the day it is read on. */
+export function correctedAway(before: string, statement: string, today: string): CorrectedAway[] {
+  const said = `${before} ${statement}`;
+  const [was, is] = [before, statement].map((t) => new Map((saidDays(t, today) ?? []).map((d) => [d.day, d])));
+  const [gone, come] = [[...was.keys()].filter((d) => !is.has(d)), [...is.keys()].filter((d) => !was.has(d))];
+  return [...[...takenOut(before, statement)].map(([amount, now]) => ({ was: amount, now, said })), ...gone.map((day) => ({ was: day, now: gone.length === 1 && come.length === 1 ? longDay(come[0]) : null, said }))];
+}
+
+/** Those of them that a text still holds. is: as the text writes it. */
+export function stillThere(text: string, away: CorrectedAway[] | undefined): (CorrectedAway & { is: string })[] {
+  return (away ?? []).flatMap((c) => {
+    const found = typeof c.was === "string" ? dayForm(c.was).exec(text)?.[0] : [...text.matchAll(TYPED)].find((m) => worth(m[0]) === c.was && !anotherFigure(clauseAt(text, m.index, m.index + m[0].length), c.said))?.[0];
+    return found ? [{ ...c, is: found }] : [];
+  });
 }

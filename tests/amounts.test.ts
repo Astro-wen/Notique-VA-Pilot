@@ -1,6 +1,6 @@
 import test from "node:test";
 import assert from "node:assert/strict";
-import { amountParts } from "@/lib/client/amounts";
+import { amountParts, correctedAway, stillThere } from "@/lib/client/amounts";
 import type { ChangedSince } from "@/lib/types";
 
 const change = (before: string | null, statement: string): ChangedSince => ({ before, statement, at: "2026-12-24T18:00:00Z", checked: false, by_user: false });
@@ -392,4 +392,33 @@ test("a day moved by hand strikes the first day in the instruction, when that da
 
 test("V31: what somebody is comfortable offering is an offer", () => {
   assert.equal(read("Summarize the offer terms at $485,000", change("Walt is comfortable offering $485,000 for the house.", "Walt is comfortable offering $480,000 for the house.")), "Summarize the offer terms at ~$485,000~$480,000");
+});
+
+/** The same with her correction of the note the request was written from. */
+const own = (text: string, before: string, statement: string, ...changes: ChangedSince[]) => amountParts(text, changes, [{ before, statement }], "2026-12-25").map((p) => (p.now ? `~${p.text}~${p.now}` : p.text)).join("");
+const LETTER = "Ruth will write a counter offer letter for 12 Cedar Lane at $615,000 by Saturday, January 2.";
+
+test("rv2-1: an amount she corrected on the promise itself is struck wherever the request means it", () => {
+  const to = (price: string) => LETTER.replace("$615,000", price);
+  assert.equal(own("Counter offer price is $615,000. Say $615,000 twice.", LETTER, to("$612,000")), "Counter offer price is ~$615,000~$612,000. Say ~$615,000~$612,000 twice.");
+  assert.equal(own("Counter at $615K", LETTER, to("612,000")), "Counter at ~$615K~612,000");
+  // Another figure of the same size, what was, and a price another note gives now.
+  for (const text of ["The list price is $615,000.", "14 Oak sold for $615,000.", "It was $615,000."]) assert.equal(own(text, LETTER, to("$612,000")), text);
+  assert.equal(own("Counter at $615,000", LETTER, to("$612,000"), change("The list price is $620,000.", "The list price is $615,000.")), "Counter at $615,000");
+  // She corrected the price and the note beside it.
+  assert.equal(own("Counter at $615,000", LETTER, to("$612,000"), change("Harold will counter at $615,000.", "Harold will counter at $612,000.")), "Counter at ~$615,000~$612,000");
+  // Two amounts, each in its place. In a new sentence nobody can tell which is which.
+  assert.equal(own("$615,000 with $10,000 earnest money", "Counter at $615,000 with $10,000 earnest money.", "Counter at $612,000 with $12,000 earnest money."), "~$615,000~$612,000 with ~$10,000~$12,000 earnest money");
+  assert.equal(own("Counter at $615,000", "Counter at $615,000 with $10,000 earnest money.", "Go to $612,000 and $12,000 earnest money."), "Counter at $615,000");
+});
+
+test("rv2-1: what a draft still says of a price or a day she corrected", () => {
+  const says = (draft: string, statement: string) => stillThere(draft, correctedAway(LETTER, statement, "2026-12-25")).map((c) => [c.is, c.now]);
+  const fixed = LETTER.replace("$615,000", "$612,000");
+  assert.deepEqual(says("My seller proposes a counter offer at $615,000.", fixed), [["$615,000", "$612,000"]]);
+  assert.deepEqual(says("We counter at 615,000 dollars net of closing costs.", fixed), [["615,000", "$612,000"]]);
+  assert.deepEqual(says("We counter at $612,000. The home was listed at $615,000 and 9 Elm St sold for $615,000.", fixed), []);
+  assert.deepEqual(says("Terms by Jan 2, please.", LETTER.replace("Saturday, January 2", "Monday, January 4")), [["Jan 2", "Monday, January 4"]]);
+  // She took the price out of it.
+  assert.deepEqual(says("We counter at $615,000.", LETTER.replace(" at $615,000", "")), [["$615,000", null]]);
 });

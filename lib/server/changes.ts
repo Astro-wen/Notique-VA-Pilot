@@ -42,6 +42,8 @@ export interface NoteFix {
   /** What the User wrote. The assistant may have changed it since. */
   statement?: string;
   was?: { statement: string };
+  /** Every wording that her corrections took away. */
+  earlier?: string[];
 }
 
 const plain = (text: string) => text.replace(/\s+/g, " ").replace(/[.\s]+$/, "").trim().toLowerCase();
@@ -117,6 +119,9 @@ const SEARCH = /\b(?:shortlist|for\s+sale|to\s+tour|to\s+see)\b/i;
 /** A step in the sale of one home. A search among other homes does not rest on it. */
 const STEP = /\b(?:inspections?|pre-?listing|stag(?:ing|er)|photographer|photo\s+shoot|yard\s+sign|lockbox|appraisals?|walk-?through)\b/i;
 
+/** "Add the sale of 90 Dahlia Ct to the comps": the address is one to compare with. */
+const comparing = (title: string) => /\b(?:sale|price)\s+of\s+\d/i.test(title) && /\bcomp(?:s|arables?|ar(?:e|ing|isons?))\b/i.test(title);
+
 function shares(request: { title: string; text: string; words: string }, note: ChangeNote, before: string | null, names: string[]): boolean {
   const change = `${note.statement} ${before ?? ""}`;
   const named = amounts(request.text);
@@ -131,7 +136,7 @@ function shares(request: { title: string; text: string; words: string }, note: C
   // And only at its start or behind "for" and "of": "comps near 90 Dahlia Ct" and "print it at 400 Main St" name another place.
   const numbers = (text: string, title: boolean) => [...new Set([...text.matchAll(FULL)].filter((m) => !title || /(?:^|\b(?:for|of)\s+)$/i.test(text.slice(0, m.index))).map((m) => m[1]))];
   // A title that also speaks of "the house" names its address as a comparison, and so does "the sale of".
-  const compared = /\bthe\s+(?:house|home)\b/i.test(request.title) || (/\b(?:sale|price)\s+of\s+\d/i.test(request.title) && /\bcomp(?:s|arables?|ar(?:e|ing|isons?))\b/i.test(request.title));
+  const compared = /\bthe\s+(?:house|home)\b/i.test(request.title) || comparing(request.title);
   const [home, filed] = [compared ? [] : numbers(request.title, true), numbers((note.subject ?? "").replace(OFFICE, " "), false)];
   if (home.length === 1 && filed.length > 0 && !filed.includes(home[0]) && !same) return false;
   // A search names no home, and the change is a step in the sale of a named one.
@@ -145,6 +150,24 @@ function shares(request: { title: string; text: string; words: string }, note: C
   const known = words([...names, ...[...here, ...there].map((x) => x.street)].join(" "));
   const mine = words(request.words);
   return [...words(change)].some((w) => mine.has(w) && !known.has(w));
+}
+
+/** In front of an address that a sentence only compares with, gives as a reason or moves to. */
+const IN_PASSING = /\b(?:to|because|like|unlike|than|near|with|from)\s+$/i;
+/** In front of the address a request is for: "for 40 Oak Street", "for the condo at 40 Oak Street". Behind another word it is a comparison or a print shop. */
+const IS_FOR = /(?:^|\b(?:for|of)\s+(?:(?:the|a|an|her|his|their)\s+(?:\w+\s+){1,2}(?:at|on)\s+)?)$/i;
+/** With this in it, a sentence may mean another home than the address it names. */
+const THE_HOUSE = /\b(?:the|this|our|her|his|their)\s+(?:house|home)\b(?!\s+at\s+\d)/i;
+const fullOf = (text: string, front: (before: string) => boolean) => [...text.matchAll(FULL)].filter((m) => front(text.slice(0, m.index))).map((m) => m[0]);
+
+/** Whether a request is for a street address and a change is about another one, and neither names the other's. The address of an office is no home. */
+function elsewhere(request: { title: string; words: string }, note: ChangeNote, before: string | null): boolean {
+  const change = [note.statement, before ?? "", note.subject ?? ""].join(". ").replace(OFFICE, " ");
+  if (THE_HOUSE.test(request.words) || THE_HOUSE.test(change) || comparing(request.title)) return false;
+  if (!fullOf(request.words.replace(OFFICE, " "), (x) => IS_FOR.test(x)).length || !fullOf(change, (x) => !IN_PASSING.test(x)).length) return false;
+  const [here, there] = [addresses(request.words), addresses(change)];
+  // The same number on a street written another way: "55 Seventh St", "55 7th St".
+  return !here.some((x) => there.some((y) => samePlace(x, y) || (x.number && x.number === y.number)));
 }
 
 /* ---------- One figure, one line ---------- */
@@ -253,7 +276,7 @@ export function changedSince(
   const counts = (n: ChangeNote) => n.verdict !== "declined" && n.verdict !== "insufficient";
   const replaced = new Set(notes.filter(counts).map((n) => n.supersedes_id));
   const firstLine = plain(task.description.split("\n")[0]);
-  const found: (Change & { at: string; fixed: boolean; byUser: boolean })[] = [];
+  const found: (Change & { at: string; fixed: boolean; byUser: boolean; earlier?: string[] })[] = [];
   /**
    * What the chain of a note said when the ticket was opened, for a note that came later: a price that changed twice is
    * compared with the price the ticket names, not with the one in between. Null when no older note counts.
@@ -278,7 +301,7 @@ export function changedSince(
     if (firstLine.includes(plain(n.statement))) continue;
     const fix = fixes.get(n.id);
     if (fix?.was && during(fix.at) && plain(fix.was.statement) !== plain(n.statement)) {
-      if (MATTERS.includes(n.section)) found.push({ note: n, before: atOpening(n) ?? fix.was.statement, at: fix.at, fixed: true, byUser: fix.statement === undefined || plain(fix.statement) === plain(n.statement) });
+      if (MATTERS.includes(n.section)) found.push({ note: n, before: atOpening(n) ?? fix.was.statement, at: fix.at, fixed: true, byUser: fix.statement === undefined || plain(fix.statement) === plain(n.statement), earlier: fix.earlier });
       continue;
     }
     if (!n.supersedes_id || !during(n.created_at)) continue;
@@ -293,8 +316,8 @@ export function changedSince(
   for (const c of found.filter((c) => !c.before || !saysSame(c.note, c.before)).sort((a, b) => Number(b.fixed) - Number(a.fixed) || newest(a, b))) if (!kept.some((k) => sameChange(k, c))) kept.push(c);
   const request = { title: task.title, text: `${task.title} ${task.description}`, words: `${task.title}. ${withoutCorrection(task.description)}` };
   return kept
-    .filter((c) => shares(request, c.note, c.before, names))
+    .filter((c) => !elsewhere(request, c.note, c.before) && shares(request, c.note, c.before, names))
     .sort(newest)
     .slice(0, MOST)
-    .map((c) => ({ statement: c.note.statement, before: c.before, at: c.at, checked: c.note.checked, by_user: c.byUser }));
+    .map((c) => ({ statement: c.note.statement, before: c.before, at: c.at, checked: c.note.checked, by_user: c.byUser, ...(c.byUser && c.earlier ? { earlier: c.earlier } : {}) }));
 }
