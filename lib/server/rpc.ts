@@ -36,6 +36,7 @@ import { mailHandlers } from "./mail/handlers";
 import { doubtLine, doubtsOn, keepLine, keptByUser } from "./doubt";
 import { changedSince, type ChangeNote, type ChangeTask } from "./changes";
 import { namesDay } from "./daykind";
+import { keepsDay, type Heard } from "./keptday";
 import { BY_HAND, NEEDED_BY, actsIn, chainOf, dayKinds, daysSet, hangsOn, logRows, noteKinds, ticketDay, type Act, type LogRow, type PromiseRow, type TicketDay } from "./needed";
 import { afterLine, changeLine, corrected as correctedNote, correctionIn, cutTitle, cutWords, dayChanged, dayRemoved, daySet, kept, sameWork, titleFrom, withCorrection, withoutCorrection, type Changed } from "./work";
 import { byVerify, checkBy, datedWork, dayOf, dueCounts, earlyWork, localDay, promisedDay, worklistHandlers, type TicketNote } from "./worklist";
@@ -787,6 +788,13 @@ async function runExtraction(eventId: string) {
   await db().from("facts").delete().eq("event_id", eventId).eq("origin", "ai");
   const order: Section[] = SECTION_KEYS;
   const sorted = [...result.facts].sort((a, b) => order.indexOf(a.section) - order.indexOf(b.section) || a.lineIdx[0] - b.lineIdx[0]);
+  // What was said about each note, for a promise made anew that names no day.
+  const heard = sorted.map((f): Heard => ({
+    said: f.lineIdx.map((i) => lines[i].text),
+    around: lines.filter((_, i) => !f.lineIdx.includes(i) && f.lineIdx.some((n) => i >= n - 1 && i <= n + 2)).map((l) => l.text),
+    condition: f.follow_up_condition,
+  }));
+  const kept = await daysKept(event, sorted.flatMap((f, i) => (f.section === "next_steps" && !f.follow_up_date && f.supersedes_id ? [{ ...f, ...heard[i], old: f.supersedes_id }] : [])));
   const rows = sorted.map((f, position) => {
     const evidence: Evidence[] = f.lineIdx.map((i) => ({
       line_id: lines[i].id,
@@ -805,7 +813,7 @@ async function runExtraction(eventId: string) {
       change_type: f.change_type,
       changed_from: f.changed_from,
       supersedes_id: f.supersedes_id,
-      follow_up_date: f.follow_up_date,
+      follow_up_date: f.follow_up_date ?? kept.get(f.supersedes_id ?? "") ?? null,
       follow_up_condition: f.follow_up_condition,
       evidence,
       suggested_task: f.suggested_task,
@@ -832,7 +840,7 @@ async function runExtraction(eventId: string) {
     if (error) logDetail("buyer or seller not saved", error);
   }
   // A promise made anew keeps the ticket it already has. Only then is it known which notes still need one.
-  const followed = ready.length ? await followPromises(event, inserted, result.settles) : [];
+  const followed = ready.length ? await followPromises(event, inserted.map((f) => ({ ...f, heard: heard[f.position] })), result.settles) : [];
   // Action items open only once the notes are in place, so a ticket never points at a conversation that is not there.
   const work = ready.length ? await openActionItems(event, inserted.filter((f) => !followed.some((x) => x.to === f.id)).sort((a, b) => a.position - b.position), agentRow?.name ?? null) : { opened: 0, suggested: 0 };
   // Work already open on something this conversation changes gets a note at once, before anyone spends time on it.
@@ -861,8 +869,33 @@ async function correctedNotes(notes: { id: string; statement: string }[]): Promi
 
 type ActionSource = { id: string; section: string; tag: string | null; statement: string; suggested_task: SuggestedTask | null; position: number; evidence: Evidence[] | null; supersedes_id: string | null; follow_up_date: string | null };
 
-type NoteOfWork = Pick<ActionSource, "id" | "section" | "tag" | "statement" | "suggested_task" | "supersedes_id" | "follow_up_date">;
+type NoteOfWork = Pick<ActionSource, "id" | "section" | "tag" | "statement" | "suggested_task" | "supersedes_id" | "follow_up_date"> & { heard?: Heard };
 const OPEN_WORK = ["received", "in_progress", "waiting"];
+
+/**
+ * The days that promises keep when this conversation makes them anew without a word about time, by the older note. It is
+ * the day every screen shows for the older promise. Work that was delivered passes no day on.
+ */
+async function daysKept(event: { id: string; project_id: string }, notes: ({ old: string; tag: string | null; statement: string } & Heard)[]): Promise<Map<string, string>> {
+  const found = new Map<string, string>();
+  if (notes.length === 0) return found;
+  const held = await ticketsOf(event.project_id, notes.map((n) => n.old));
+  const ids = Array.from(new Set([...notes.map((n) => n.old), ...held.flatMap((h) => [...h.notes])]));
+  // A second read of the same conversation does not count what the first one had made of it.
+  const facts = (q(await db().from("facts").select("id,event_id,section,tag,statement,verdict,follow_up_date,created_at").in("id", ids)) as (PromiseRow & { event_id: string; tag: string | null })[]).filter((f) => f.event_id !== event.id);
+  const { acts, arrived } = actsIn(await logOf(BY_HAND, [...ids, ...held.map((h) => h.task.id)]), {});
+  for (const note of notes) {
+    const old = facts.find((f) => f.id === note.old);
+    if (!old || old.section !== "next_steps" || old.tag !== note.tag) continue;
+    const tickets = held.filter((h) => h.notes.has(old.id));
+    const ticket = tickets.find((h) => h.task.status !== "delivered");
+    if (tickets.length && !ticket) continue;
+    const chain = chainOf(ticket?.first ?? old.id, ticket?.notes ?? new Set([old.id]), facts, arrived);
+    const { day } = hangsOn(chain, acts.filter((a) => (a.note ? chain.some((n) => n.id === a.note) : a.ticket === ticket?.task.id)));
+    if (day && keepsDay({ statement: old.statement, day }, note)) found.set(old.id, day);
+  }
+  return found;
+}
 
 /**
  * When a conversation makes an earlier promise anew (another day, price or scope), the open ticket of the old note goes
@@ -898,7 +931,9 @@ async function followPromises(event: { id: string; title: string; project_id: st
     if (!locked) {
       // Without a task the submit would take the ticket for one the VA called off.
       const task = note.suggested_task ?? old.suggested_task ?? { title: mine[0].title, description: withoutCorrection(mine[0].description), category: mine[0].category, est_minutes: mine[0].est_minutes };
-      const patch = { ...(note.suggested_task ? {} : { suggested_task: task }), ...(note.supersedes_id ? {} : { supersedes_id: old.id }) };
+      // A note that says itself what it replaces had its day looked up when it was stored.
+      const day = !note.supersedes_id && !note.follow_up_date && note.heard ? (await daysKept(event, [{ ...note, ...note.heard, old: old.id }])).get(old.id) : null;
+      const patch = { ...(note.suggested_task ? {} : { suggested_task: task }), ...(note.supersedes_id ? {} : { supersedes_id: old.id }), ...(day ? { follow_up_date: day } : {}) };
       if (Object.keys(patch).length) wrote(await db().from("facts").update(patch).eq("id", note.id).select("id"));
     }
     done.push({ from: old.id, to: note.id });

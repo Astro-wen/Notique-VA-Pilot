@@ -103,9 +103,9 @@ const as = (profile: Profile) => (name: string, args: Row) => handlers[name]({ p
 const [user, va] = [as(USER), as(VA)];
 
 /** Adds a conversation and waits until it has been read. facts and settles are what the model makes of it. */
-async function add(who: typeof user, title: string, source: string, facts: Row[], settles: string[] = []): Promise<string> {
+async function add(who: typeof user, title: string, source: string, facts: Row[], settles: string[] = [], text = "Diane: some words that are long enough to be read"): Promise<string> {
   answer = { summary: "A summary.", settles, speakers: {}, facts: facts.map((f) => ({ lines: [1], confidence: 0.9, change_type: "new", ...f })) };
-  const { id } = await who("createEvent", { project_id: PROJECT, title, source, event_type: source, text: "Diane: some words that are long enough to be read", occurred_at: "2026-12-23T20:00:00-07:00" });
+  const { id } = await who("createEvent", { project_id: PROJECT, title, source, event_type: source, text, occurred_at: "2026-12-23T20:00:00-07:00" });
   for (let i = 0; i < 200 && ["processing", "extracting"].includes(tables.events.find((e) => e.id === id)?.status); i += 1) await new Promise((r) => setTimeout(r, 5));
   // The tickets open just after the conversation is ready. The last thing a read writes is its line in the log.
   for (let i = 0; i < 200 && !tables.audit_log.some((a) => a.action === "event.extract" && a.object_id === id); i += 1) await new Promise((r) => setTimeout(r, 5));
@@ -321,12 +321,12 @@ test("P5: ticked again by hand, the earlier promise is settled", async () => {
   assert.deepEqual([comps.status, !!old.resolved_at], ["cancelled", true]);
 });
 
-test("a new promise without a task keeps the one of the old promise, and has no day without one", async () => {
+test("a new promise without a task and without a day keeps those of the old promise", async () => {
   const statement = "Diane will use $479,000 for the comps.";
   const { second, comps } = await connie({ statement, follow_up_date: null });
   const note = factOf(second);
-  assert.deepEqual([note.follow_up_date, note.suggested_task.title], [null, COMPS.suggested_task.title]);
-  assert.equal(comps.description, `After "Connie called": ${statement}\n\n${COMPS.suggested_task.description}`);
+  assert.deepEqual([note.follow_up_date, note.suggested_task.title], ["2026-12-28", COMPS.suggested_task.title]);
+  assert.equal(comps.description, `After "Connie called": ${statement} Due Monday, December 28.\n\n${COMPS.suggested_task.description}`);
   await submit(second);
   assert.equal(comps.status, "received");
 });
@@ -1474,6 +1474,106 @@ test("the morning brief knows an old question behind 200 newer tickets", async (
     delete process.env.EMAIL_FROM;
   });
   assert.match(tables.notifications[0]?.body ?? "", /needs your answer: Old question/);
+});
+
+/* P1: a detail added to an open promise. What the two texts of a checker did to the day, with the notes the model wrote. */
+const HOMES = { ...COMPS, statement: "Diane will email Connie four homes that fit by noon on Friday, December 25.", follow_up_date: "2026-12-25", suggested_task: { title: "Pull four one-story homes", description: "Four that fit, by noon on Friday, December 25.", category: "Listing shortlist" } };
+const GARAGE = { ...HOMES, change_type: "changed", follow_up_date: null, statement: "Diane will email Connie four homes that fit, and only homes with a garage.", lines: [2], suggested_task: { title: "Pull one-story homes with a garage", description: "Only homes with a garage.", category: "Listing shortlist" } };
+const TEXT_1 = "Diane: I will email you four homes that fit by noon tomorrow.";
+const TEXT_2 = "Connie: They all need a garage.\nDiane: Ok, I will only send you homes with a garage.";
+async function garage(over: Row = {}, text = TEXT_2, tied = true, between: (ticket: Row) => unknown = () => {}) {
+  clean();
+  const first = await add(user, "Texts with Connie", "text_upload", [HOMES], [], TEXT_1);
+  const [ticket] = tables.tasks;
+  await between(ticket);
+  const old = factOf(first);
+  const second = await add(user, "Texts with Connie, Dec 24", "text_upload", [{ ...GARAGE, ...(tied ? { supersedes_id: old.id } : {}), ...over }], [old.id], text);
+  return { first, second, ticket, old };
+}
+
+test("P1: a detail added to an open promise keeps its day, on the note and on the ticket", async () => {
+  // As the model wrote it for Dale, with the day repeated and left out of its field, and without it in the sentence.
+  for (const statement of ["Diane will email Connie four homes that fit by noon on Friday, December 25, and will send only homes with a garage.", GARAGE.statement]) {
+    const { second, ticket } = await garage({ statement });
+    for (const checked of [false, true]) {
+      if (checked) await submit(second);
+      assert.deepEqual([tables.tasks.length, ticket.status, factOf(second).follow_up_date, await lists(ticket.id)], [1, "received", "2026-12-25", all("2026-12-25", false)], statement);
+      assert.deepEqual(await kinds(second, ticket.id), ["2026-12-25 by "], statement);
+    }
+  }
+});
+
+test("P1: the hour of the older promise stays with its day", async () => {
+  // Marlene's sales, as the model wrote them.
+  const [was, now] = ["Diane will send Connie three recent sales near the Shoreline house by noon on Friday, December 25.", "Diane will send Connie three recent sales near the Shoreline house, limited to houses with a two-car garage and showing the days on market for each, instead of all recent sales."];
+  const first = await add(user, "Texts", "text_upload", [{ ...HOMES, statement: was }], [], "Diane: I will send you three recent sales near you by noon tomorrow so we can settle the price.");
+  const [ticket] = tables.tasks;
+  await submit(first);
+  assert.deepEqual(await kinds(first, ticket.id), ["2026-12-25 by noon"]);
+  const old = factOf(first).id;
+  const second = await add(user, "Texts, Dec 24", "text_upload", [{ ...GARAGE, statement: now, lines: [1, 2], supersedes_id: old }], [old], "Connie: Diane, one more thing on those recent sales. Only houses with a two car garage please, ours has one.\nDiane: Sure, only with a two car garage.");
+  assert.deepEqual(await kinds(second, ticket.id), ["2026-12-25 by noon"]);
+  await submit(second);
+  assert.deepEqual(await kinds(second, ticket.id), ["2026-12-25 by noon"]);
+  assert.equal(ticket.description.split("\n")[0], `After "Texts, Dec 24": ${now} Due Friday, December 25.`);
+  // The day of a showing stays the day of the showing.
+  clean();
+  const { ticket: showing } = await ruth();
+  const third = await add(user, "Tom wrote", "text_upload", [{ ...SUNDAY, statement: "Diane will set up the second showing of the Wolcott bungalow with the inspector there.", follow_up_date: null, supersedes_id: showing.origin_fact_id }]);
+  assert.deepEqual(await kinds(third, showing.id), ["2026-12-27 for 2 PM"]);
+});
+
+test("P1: a third conversation keeps the day too, and so does the day she had set by hand", async () => {
+  const { second, ticket } = await garage();
+  const third = await add(user, "Connie wrote again", "text_upload", [{ ...GARAGE, statement: "Diane will email Connie four homes with a garage and a yard.", lines: [1], supersedes_id: factOf(second).id }], [], "Diane: And a yard, got it.");
+  assert.deepEqual([factOf(third).follow_up_date, await kinds(third, ticket.id)], ["2026-12-25", ["2026-12-25 by "]]);
+  const moved = await garage({}, TEXT_2, true, (t) => user("updateTask", { task_id: t.id, needed_by: "2026-12-30" }));
+  assert.deepEqual([factOf(moved.second).follow_up_date, await lists(moved.ticket.id)], ["2026-12-30", all("2026-12-30", false)]);
+  assert.deepEqual(await kinds(moved.second, moved.ticket.id), ["2026-12-30 by "]);
+});
+
+test("P1: the day goes when the new words move it, call it off or leave it open", async () => {
+  for (const [statement, text] of [
+    ["Diane will email Connie homes with a garage after the holidays.", "Connie: Ok\nDiane: After the holidays then."],
+    ["Diane will email Connie homes with a garage next Tuesday.", "Connie: Ok\nDiane: I will send them next Tuesday."],
+    [GARAGE.statement, "Connie: No rush on those, by the way.\nDiane: Ok, I will only send you homes with a garage."],
+    [GARAGE.statement, "Connie: Only with a garage.\nDiane: Ok, but I need a few more days."],
+    ["Diane will email Connie homes with a garage by 5 PM.", TEXT_2],
+    ["Diane will email Connie homes with a garage once the lender answers.", TEXT_2],
+  ]) {
+    const { second, ticket } = await garage({ statement }, text);
+    assert.deepEqual([factOf(second).follow_up_date, await lists(ticket.id)], [null, all(null, false)], `${statement} ${text}`);
+  }
+  // A new day is the day.
+  const moved = await garage({ statement: "Diane will email Connie homes with a garage by Monday, December 28.", follow_up_date: "2026-12-28" }, "Connie: Ok\nDiane: Monday then.");
+  assert.deepEqual(await lists(moved.ticket.id), all("2026-12-28", false));
+});
+
+test("P1: what waited on the old promise falls back when the new note is declined, and a day the VA takes away stays away", async () => {
+  const off = await garage();
+  await va("setVerdict", { fact_id: factOf(off.second).id, verdict: "approved", follow_up_date: null });
+  assert.deepEqual(await lists(off.ticket.id), all(null, false));
+  const { second, ticket, old } = await garage();
+  await va("setVerdict", { fact_id: factOf(second).id, verdict: "declined" });
+  assert.deepEqual([ticket.origin_fact_id, await lists(ticket.id)], [old.id, all("2026-12-25", false)]);
+});
+
+test("P1: a promise of the client keeps its day too, and work that was delivered passes none on", async () => {
+  const sign = { section: "next_steps", tag: "Client", subject: "Connie", statement: "Connie will send the survey by noon on Friday, December 25.", follow_up_date: "2026-12-25" };
+  const first = await add(user, "Texts", "text_upload", [sign]);
+  const second = await add(user, "Texts again", "text_upload", [{ ...sign, statement: "Connie will send the survey with the old plat.", follow_up_date: null, supersedes_id: factOf(first).id }]);
+  const [note] = (await va("getEvent", { event_id: second })).facts;
+  assert.deepEqual([note.follow_up_date, note.day_kind, note.day_time], ["2026-12-25", "by", "noon"]);
+  const done = await garage({}, TEXT_2, true, (t) => Object.assign(t, { status: "delivered", delivered_at: "2026-12-24T20:00:00Z" }));
+  assert.equal(factOf(done.second).follow_up_date, null);
+});
+
+test("P1: a new note the model only calls settled keeps the day as well", async () => {
+  const first = await add(user, "First meeting", "text_upload", [COMPS]);
+  const old = factOf(first);
+  const second = await add(user, "Connie called", "text_upload", [{ ...COMPS, statement: "Diane will send comps with a garage.", follow_up_date: null }], [old.id]);
+  const [ticket] = tables.tasks;
+  assert.deepEqual([tables.tasks.length, factOf(second).supersedes_id, await lists(ticket.id)], [1, old.id, all("2026-12-28", false)]);
 });
 
 /* ---------- What a ticket picks up ---------- */

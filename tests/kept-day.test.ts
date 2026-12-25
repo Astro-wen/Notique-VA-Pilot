@@ -1,0 +1,40 @@
+import assert from "node:assert/strict";
+import { test } from "node:test";
+import { keepsDay } from "@/lib/server/keptday";
+
+// When a promise made anew without a day keeps the one it had. The whole way is in tests/followed.test.ts.
+const DALE = { statement: "Barbara will email Dale four homes that fit by noon on Friday, December 25.", day: "2026-12-25" };
+const keeps = (statement: string, said: string[] = ["Ok, I will only send you homes with a garage."], around: string[] = ["Connie says they all need a garage."], condition: string | null = null) => keepsDay(DALE, { statement, said, around, condition });
+const PLAIN = "Barbara will email Dale four homes with a garage.";
+
+test("a detail changes no day", () => {
+  assert.ok(keeps("Barbara will email Dale four homes that fit by noon on Friday, December 25, and will send only homes with a garage."));
+  assert.ok(keeps("Barbara will email Dale four homes with a garage by noon."));
+  assert.ok(keepsDay({ statement: "Joyce will send Marlene three recent sales near the Shoreline house by noon on Friday, December 25.", day: "2026-12-25" }, {
+    statement: "Joyce will send Marlene three recent sales near the Shoreline house, limited to houses with a two-car garage and showing the days on market for each, instead of all recent sales.",
+    said: ["Joyce, one more thing on those recent sales. Only houses with a two car garage please, ours has one.", "Sure, only with a two car garage."], around: ["Can you put the days on market too?"], condition: null,
+  }));
+  for (const statement of [PLAIN, "Barbara will email Dale five homes under $450,000 with a sun room.", "Barbara will email Dale homes that sold in the last six months.", "Barbara will email Dale the two homes at 12 May St and 1905 Elm St."]) assert.ok(keeps(statement), statement);
+  for (const line of ["Connie told me today they all need a garage.", "We don't need the pool, only a garage.", "Don't worry, all of them will have a garage.", "Our house was 30 days on the market."]) assert.ok(keeps(PLAIN, [line], [line]), line);
+});
+
+test("a day that is moved, called off, left open or said anew does not stay", () => {
+  for (const statement of [
+    "Barbara will email Dale four homes with a garage after the holidays.",
+    "Barbara will email Dale four homes with a garage by Saturday, December 26.",
+    "Barbara will email Dale four homes with a garage, moved from Friday, December 25.",
+    "Barbara will email Dale four homes with a garage by 5 PM.",
+    "Barbara will email Dale four homes with a garage next week.",
+    "Barbara will email Dale four homes with a garage on Sat.",
+    "Barbara will email Dale four homes with a garage in January.",
+    "Barbara will email Dale four homes with a garage when Connie is back.",
+    "Barbara will email Dale four homes with a garage soon.",
+    "Barbara will no longer email Dale four homes.",
+  ]) assert.ok(!keeps(statement), statement);
+  for (const line of ["No rush on those.", "It's not urgent.", "Take your time.", "Can we push it to the weekend?", "I need a few more days.", "Let's do another day.", "A day later is fine.", "Don't worry about noon.", "We don't need them anymore.", "Let's hold off on the homes.", "Sooner if you can."]) {
+    assert.ok(!keeps(PLAIN, [line], []), line);
+    assert.ok(!keeps(PLAIN, undefined, [line]), line);
+  }
+  for (const line of ["I will send them by Monday.", "Ok, for Sunday then, with a garage.", "I will send them next week.", "Sometime early next month."]) assert.ok(!keeps(PLAIN, [line]), line);
+  assert.ok(!keeps(PLAIN, undefined, undefined, "the lender's answer"));
+});

@@ -6,6 +6,7 @@
  * The acts by hand are read from the audit log. So is the day of a ticket, which has no column: the newest entry counts.
  */
 import { dayKind, namesDay, type DayKind } from "./daykind";
+import { sameTimes } from "./keptday";
 import { db } from "./supabase";
 import { afterLine, changeLine, dayChanged, daySet, kept, lineWithoutDay, type Changed } from "./work";
 import { isRequest, promisedDay, type TicketNote } from "./worklist";
@@ -79,8 +80,16 @@ function kindOf(statement: string | undefined, day: string, was: string[] | null
 /** The ticket of this chain, oldest note first, after these acts, oldest act first. */
 export function hangsOn(chain: ChainNote[], acts: Act[]): Hangs {
   const { hand, was, ...on } = decide(chain, acts);
-  const statement = chain.find((n) => n.id === on.note)?.statement;
-  return { ...on, kind: !on.day ? null : kindOf(statement, on.day, hand ? was : null) };
+  const at = chain.findIndex((n) => n.id === on.note);
+  const statement = chain[at]?.statement;
+  if (!on.day) return { ...on, kind: null };
+  // A promise made anew without a word about time kept its day. What that day is, and its hour, the older sentence says.
+  const old = chain.slice(0, Math.max(at, 0)).findLast((n) => !n.fallen);
+  if (!hand && old && statement !== undefined && !namesDay(statement, on.day) && sameTimes(statement, old.statement, on.day)) {
+    const before = hangsOn(chain.slice(0, at), acts.filter((a) => a.at < chain[at].at));
+    if (before.day === on.day && before.kind) return { ...on, kind: before.kind };
+  }
+  return { ...on, kind: kindOf(statement, on.day, hand ? was : null) };
 }
 
 function decide(chain: ChainNote[], acts: Act[]): Omit<Hangs, "kind"> & { hand: boolean; was: string[] } {
@@ -237,12 +246,32 @@ export async function dayKinds(tickets: { id: string; origin_fact_id: string | n
 }
 
 /** The same for the day a note has itself, by note. Notes without a day are not in the answer. */
-export async function noteKinds(notes: { id: string; statement: string; follow_up_date?: string | null }[], fail: (error: unknown) => Error): Promise<Map<string, DayKind>> {
+export async function noteKinds(notes: { id: string; statement: string; follow_up_date?: string | null; supersedes_id?: string | null }[], fail: (error: unknown) => Error): Promise<Map<string, DayKind>> {
   const dated = notes.filter((n) => n.follow_up_date);
-  const { acts, arrived } = actsIn(await logRows(BY_HAND, dated.map((n) => n.id), fail), {});
+  // Of a promise that kept its day when it was made anew, the older sentence says what the day is.
+  type Old = { id: string; statement: string; follow_up_date: string | null; supersedes_id: string | null };
+  const olds = new Map<string, Old>();
+  const unnamed = (n: { statement: string; follow_up_date?: string | null; supersedes_id?: string | null }) => (n.supersedes_id && !olds.has(n.supersedes_id) && !namesDay(n.statement, n.follow_up_date as string) ? [n.supersedes_id] : []);
+  for (let next = Array.from(new Set(dated.flatMap(unnamed))); next.length; ) {
+    const found: Old[] = [];
+    // The ids travel in the address of the request, so a long list is read in parts.
+    for (let i = 0; i < next.length; i += 100) {
+      const res = await db().from("facts").select("id,statement,follow_up_date,supersedes_id").in("id", next.slice(i, i + 100));
+      if (res.error) throw fail(res.error);
+      found.push(...((res.data ?? []) as Old[]));
+    }
+    for (const n of found) olds.set(n.id, n);
+    next = Array.from(new Set(found.filter((n) => n.follow_up_date).flatMap(unnamed)));
+  }
+  const { acts, arrived } = actsIn(await logRows(BY_HAND, Array.from(new Set([...dated.map((n) => n.id), ...olds.keys()])), fail), {});
   const was = (id: string) => [...acts.filter((a) => a.note === id && a.day !== undefined).flatMap((a) => [a.from, a.day]).reverse(), arrived.get(id)].filter((d): d is string => !!d);
   const byHand = new Set(acts.filter((a) => a.day !== undefined).map((a) => a.note));
-  return new Map(dated.map((n) => [n.id, kindOf(n.statement, n.follow_up_date as string, byHand.has(n.id) ? was(n.id) : null)]));
+  const kind = (n: { id: string; statement: string; follow_up_date?: string | null; supersedes_id?: string | null }): DayKind => {
+    const [day, old] = [n.follow_up_date as string, olds.get(n.supersedes_id ?? "")];
+    if (old && old.follow_up_date === day && !byHand.has(n.id) && !namesDay(n.statement, day) && sameTimes(n.statement, old.statement, day)) return kind(old);
+    return kindOf(n.statement, day, byHand.has(n.id) ? was(n.id) : null);
+  };
+  return new Map(dated.map((n) => [n.id, kind(n)]));
 }
 
 /** What a day kept for the ticket makes of the day its note has. set is undefined when the ticket goes by its note. */
