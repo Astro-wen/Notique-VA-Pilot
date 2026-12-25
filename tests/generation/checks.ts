@@ -340,6 +340,9 @@ export function checkFollowUp(message: string, client: string, finding: string, 
   say(!/\bguarantee|\bact now\b|\bdon't miss\b|\blast chance\b|\bwill (?:rise|drop|fall|go up|go down)\b/i.test(message), "it presses or makes a promise about the market");
   for (const n of amountsIn(message)) say(given.allowed.amounts.has(n) || amountsIn(finding).includes(n), `it names $${n.toLocaleString("en-US")}, an amount nobody said`);
   for (const d of daysIn(message)) say(daysIn(finding).some((f) => f.day === d.day), `it names ${d.words}, which is no day of what was found`);
-  for (const m of message.matchAll(/\d+(?:\.\d+)?\s?%/g)) say(finding.replace(/\s/g, "").includes(m[0].replace(/\s/g, "")), `it names ${m[0]}, which was not found`);
+  // "At around 7.2%" is a found 7.21% with fewer places. Without such a word, or as another number, it was not found.
+  const places = (n: string) => n.split(".")[1]?.length ?? 0;
+  const found = [...finding.matchAll(/(\d+(?:\.\d+)?)\s?%/g)].map((m) => m[1]);
+  for (const m of message.matchAll(/(\b(?:about|around|roughly)\s+)?\b(\d+(?:\.\d+)?)\s?%/gi)) say(found.some((f) => f === m[2] || (m[1] && places(f) > places(m[2]) && Math.abs(Number(f) - Number(m[2])) <= 0.5 / 10 ** places(m[2]) + 1e-9)), `it names ${m[2]}%, which was not found`);
   return out;
 }

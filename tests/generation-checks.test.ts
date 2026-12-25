@@ -121,6 +121,10 @@ test("a note after a watch keeps to what was found", () => {
   assert.equal(says("Hi Owen and Leah,\n\nThe rate was 6.10% on December 24. Want me to run the numbers for $685,000?\n\nMarian"), "");
   assert.match(says("Hi Owen,\n\nThe rate is 6.10%. I will send the disclosure by Thursday, December 17."), /no day of what was found/);
   assert.match(says("Hi Owen,\n\nThe rate is 5.90%."), /5\.90%, which was not found/);
+  // A found figure with fewer places is that figure, when the note says so.
+  const rounds = (words: string) => checkFollowUp(`Hi Owen,\n\nThe rate was 7.21% on December 24. Want me to run the numbers ${words}?`, "Owen and Leah Pratt", "Freddie Mac put the rate at 7.21% on December 24.", given).join("\n");
+  for (const fine of ["at around 7.2%", "at about 7%"]) assert.equal(rounds(fine), "", fine);
+  for (const wrong of ["at 7.2%", "at around 7.3%", "at about 7.25%", "at around 6%"]) assert.match(rounds(wrong), /which was not found/, wrong);
   assert.match(says("Hi Owen,\n\nThe rate is 6.10% and will rise soon.\n\n[Your Name]"), /a promise about the market/);
 });
 
