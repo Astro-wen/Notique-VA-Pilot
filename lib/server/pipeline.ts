@@ -1,6 +1,6 @@
 import { CHECK_FAILED, DRAFT_FAILED, NOT_FINISHED, NOT_SET_UP, logDetail } from "./log";
 import { SECTION_KEYS, SECTION_TAGS, TASK_SECTIONS, type Section, type SuggestedTask } from "@/lib/types";
-import { CLOSELY, asNotes, askedFor, daysInDoubt, endsWithHer, herName, ofClient, onceEach, oneName, onePlace, onlyMissing, onlyPromised, onlySaid, ordersContact, plainly, roomsToFill, saidOn, stillUnsaid, toCheck, withoutAmount, withoutGuessedNames, withoutPassing, withoutWeekday, workedOut } from "./certain";
+import { CLOSELY, asNotes, askedFor, daysInDoubt, endsWithHer, herName, ofClient, onceEach, oneName, onePlace, onlyMissing, onlyPromised, onlySaid, ordersContact, plainly, roomsToFill, saidOn, stillUnsaid, takenOut, toCheck, withoutAmount, withoutGuessedNames, withoutPassing, withoutWeekday, workedOut } from "./certain";
 import { attends } from "./daykind";
 import { dealForModel } from "./deal";
 import { citesUser } from "./mail/clean";
@@ -601,8 +601,9 @@ ${transcript}`;
     const asked = allowTask && st && typeof st.title === "string" && st.title.trim() ? { title: plain(withoutAmount(withoutWeekday(st.title), String(st.description ?? ""))), description: plain(withoutSource(String(st.description ?? "").trim())) } : null;
     const work = `${asked?.title}. ${asked?.description}`;
     const task = asked && { title: herName(asked.title, input.agentName, work), description: herName(asked.description, input.agentName, work) };
-    // A day or an amount that is certainly not as it was said: the VA looks at the note closely.
-    const doubt = daysInDoubt(statement, eventDay, date) || (!!task && daysInDoubt(work, eventDay, date)) || workedOut(statement, given) || (!!task && stillUnsaid(work, given).length > 0);
+    const wrote = asked ? `${st?.title}. ${st?.description ?? ""}` : "";
+    // A day or an amount that is certainly not as it was said, or a figure that was taken out of the work: the VA looks at the note closely.
+    const doubt = daysInDoubt(statement, eventDay, date) || (!!task && daysInDoubt(work, eventDay, date)) || workedOut(statement, given) || (!!task && stillUnsaid(work, given).length + takenOut(wrote, given).length > 0);
     facts.push({
       section,
       statement: cutWords(statement, 400),
@@ -920,12 +921,14 @@ export async function draftDeliverable(input: { title: string; description: stri
   ])) as { draft?: unknown; gaps?: unknown } | null;
   const given = [input.title, input.description, input.instructions ?? "", input.area ?? "", input.budget ?? "", ...input.facts, ...input.thread].join("\n");
   const written = typeof raw?.draft === "string" ? asNotes(oneName(signed(endsWithHer(raw.draft, input.agentName, input.company), input.agentName), input.agentName, input.category, input)) : "";
-  const body = onePlace(roomsToFill(onlySaid(plainly(written, null), given), given)).trim().slice(0, 6000);
+  const whole = plainly(written, null);
+  const body = onePlace(roomsToFill(onlySaid(whole, given), given)).trim().slice(0, 6000);
   if (!body) throw failed("draft", "the model did not return a draft", DRAFT_FAILED);
   const people = [input.clientName, ...input.facts.filter((f) => f.startsWith("people:"))].join("\n");
   const missing = Array.isArray(raw?.gaps) ? raw.gaps.filter((g): g is string => typeof g === "string" && !!g.trim()) : [];
   // What code knows to be in doubt comes first, so it is never cut off.
-  const doubts = [...stillUnsaid(body, given).map((x) => `No note says “${x}”. Check it.`), ...onlyPromised(body, [...input.facts, ...input.thread, input.instructions ?? ""])];
-  const gaps = [...doubts, ...toCheck(missing, body, input.agentName).map((g) => cutItems(onlyMissing(onlySaid(plainly(g, input.agentName), given), input.agentName, people), 400))].slice(0, 10);
+  const open = toCheck(missing, body, input.agentName).map((g) => plainly(g, input.agentName));
+  const doubts = [...[...new Set([whole, ...open].flatMap((x) => takenOut(x, given)).concat(stillUnsaid(body, given)))].map((x) => `No note says “${x}”. Check it.`), ...onlyPromised(body, [...input.facts, ...input.thread, input.instructions ?? ""])];
+  const gaps = [...doubts, ...open.map((g) => cutItems(onlyMissing(onlySaid(g, given), input.agentName, people), 400))].slice(0, 10);
   return { body, gaps, sources: [], model: lastModelUsed };
 }
