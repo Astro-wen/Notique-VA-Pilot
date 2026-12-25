@@ -1794,13 +1794,17 @@ async function decorateFiles(files: any[]): Promise<FileRow[]> {
   return files.map((f) => ({ ...f, uploaded_by_name: f.uploaded_by ? names[f.uploaded_by] ?? null : null }));
 }
 
-/** The User's files, each delivered one with who delivered it: the first delivery of its ticket after it was saved. */
-async function withDeliverer(files: FileRow[]): Promise<FileRow[]> {
+/**
+ * The User's files, each delivered one with who delivered it: the first delivery of its ticket after it was saved.
+ * Of a request that was delivered again only the files of the latest delivery are here. The request keeps the earlier ones.
+ */
+async function latestDelivered(files: FileRow[]): Promise<FileRow[]> {
   const work = files.filter((f) => f.kind === "deliverable" && f.task_id);
   const acts = await logOf(["task.deliver"], Array.from(new Set(work.map((f) => f.task_id as string))));
-  const by = new Map(work.map((f) => [f.id, acts.find((a) => a.object_id === f.task_id && Date.parse(a.at) >= Date.parse(f.created_at))?.actor_id ?? null]));
-  const names = await nameMap([...by.values()]);
-  return files.map((f) => (by.has(f.id) ? { ...f, delivered_by: names[by.get(f.id) ?? ""] ?? null } : f));
+  const by = new Map(work.map((f) => [f.id, acts.find((a) => a.object_id === f.task_id && Date.parse(a.at) >= Date.parse(f.created_at))]));
+  const names = await nameMap([...by.values()].map((a) => a?.actor_id ?? null));
+  const earlier = (f: FileRow) => work.some((o) => o.task_id === f.task_id && (by.get(o.id)?.at ?? "") > (by.get(f.id)?.at ?? "9"));
+  return files.filter((f) => !earlier(f)).map((f) => (by.has(f.id) ? { ...f, delivered_by: names[by.get(f.id)?.actor_id ?? ""] ?? null } : f));
 }
 
 /**
@@ -2401,7 +2405,7 @@ async function buildProject(project: Project, forAgent: boolean, withUnverified 
     unchecked.length ? db().from("facts").select("*").eq("project_id", project.id).in("event_id", unchecked.map((e) => e.id)).in("verdict", ["pending", "approved", "edited", "insufficient"]).order("position", { ascending: true }) : null,
     decorateTasks(taskRows),
     heldBy(taskRows),
-    decorateFiles(fileRows).then((rows) => (forAgent ? withDeliverer(rows) : rows)),
+    decorateFiles(fileRows).then((rows) => (forAgent ? latestDelivered(rows) : rows)),
     nameMap(Object.values(submittedBy)),
     forAgent ? questionsOn(taskRows.filter((t) => t.status === "waiting"), project.agent_id) : [],
   ]);

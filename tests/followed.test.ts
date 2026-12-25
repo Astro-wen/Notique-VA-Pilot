@@ -2551,6 +2551,31 @@ test("after a change request only the new version is delivered", async () => {
   assert.match(threadOf(comps).at(-1), / delivered the work\.$/);
 });
 
+test("the list of files holds what the latest delivery of a request carried, and the request keeps the earlier one", async () => {
+  await add(user, "First meeting", "text_upload", [COMPS, CLEANERS]);
+  const [comps, cleaners] = tables.tasks;
+  const file = (id: string, task: Row, day: number) => tables.files.push({ id, task_id: task.id, project_id: PROJECT, name: id, kind: "deliverable", status: "delivered", created_at: `2026-12-${day}T18:00:00Z` });
+  const deliver = (task: Row, day: number) => tables.audit_log.push({ actor_id: VA.id, action: "task.deliver", object_id: task.id, detail: {}, at: `2026-12-${day}T18:05:00Z` });
+  file("map", comps, 20);
+  file("list", comps, 20);
+  file("first cleaner", cleaners, 20);
+  file("second cleaner", cleaners, 20);
+  deliver(comps, 20);
+  deliver(cleaners, 20);
+  const listed = async (who: typeof user) => (await who("getProject", { project_id: PROJECT, as_agent: true })).files.map((f: Row) => f.id).sort();
+  const all = ["first cleaner", "list", "map", "second cleaner"];
+  assert.deepEqual(await listed(user), all);
+  file("bigger map", comps, 22);
+  deliver(comps, 22);
+  assert.deepEqual(await listed(user), ["bigger map", "first cleaner", "second cleaner"]);
+  // The VA looks at the same page. The request itself still has every version.
+  assert.deepEqual(await listed(va), await listed(user));
+  assert.deepEqual((await user("getTask", { task_id: comps.id })).files.map((f: Row) => f.id).sort(), ["bigger map", "list", "map"]);
+  // Without the new version the one before is the latest again.
+  tables.files = tables.files.filter((f) => f.id !== "bigger map");
+  assert.deepEqual(await listed(user), all);
+});
+
 test("a ticket names the later conversation that its first line speaks of", async () => {
   await add(user, "First meeting", "text_upload", [COMPS]);
   const [comps] = tables.tasks;
