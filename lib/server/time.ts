@@ -35,16 +35,20 @@ function nthWeekday(year: number, month: number, weekday: number, nth: number): 
 }
 
 /**
- * The US holidays on which nobody works: New Year's Day, Memorial Day, Juneteenth, July 4, Labor Day, Thanksgiving
- * and Christmas Day. One that falls on a weekend is taken on the nearest weekday, as offices do.
+ * The US federal holidays, on which nobody works: New Year's Day, Martin Luther King Jr. Day, Presidents' Day, Memorial
+ * Day, Juneteenth, July 4, Labor Day, Columbus Day, Veterans Day, Thanksgiving and Christmas Day. One that falls on a
+ * weekend is taken on the nearest weekday, as offices do.
  * The day is given as a UTC date whose parts are the calendar day.
  */
 export function isHoliday(day: Date): boolean {
   const [year, month, date, weekday] = [day.getUTCFullYear(), day.getUTCMonth() + 1, day.getUTCDate(), day.getUTCDay()];
+  if (month === 1 && date === nthWeekday(year, 1, 1, 3)) return true;
+  if (month === 2 && date === nthWeekday(year, 2, 1, 3)) return true;
   if (month === 5 && date === nthWeekday(year, 5, 1, -1)) return true;
   if (month === 9 && date === nthWeekday(year, 9, 1, 1)) return true;
+  if (month === 10 && date === nthWeekday(year, 10, 1, 2)) return true;
   if (month === 11 && date === nthWeekday(year, 11, 4, 4)) return true;
-  const fixed = (at: Date) => ["1-1", "6-19", "7-4", "12-25"].includes(`${at.getUTCMonth() + 1}-${at.getUTCDate()}`);
+  const fixed = (at: Date) => ["1-1", "6-19", "7-4", "11-11", "12-25"].includes(`${at.getUTCMonth() + 1}-${at.getUTCDate()}`);
   if (fixed(day)) return true;
   if (weekday === 1) return fixed(new Date(Date.UTC(year, month - 1, date - 1)));
   if (weekday === 5) return fixed(new Date(Date.UTC(year, month - 1, date + 1)));
@@ -65,6 +69,22 @@ export function nextBusinessDayNine(from: Date, tz: string): Date {
   const guess = new Date(target.getTime() - offset * 60000);
   const offsetAtTarget = tzOffsetMinutes(guess, timeZone);
   return new Date(target.getTime() - offsetAtTarget * 60000);
+}
+
+/** The hour the assistant's day ends, on the User's clock. The morning it begins is the 9:00 AM above. */
+const DAY_ENDS = 17;
+
+/**
+ * The day the assistant works next, as YYYY-MM-DD on the User's calendar. Null on a working day until it ends: then
+ * they are there, or come in that morning.
+ */
+export function backOn(now: Date, tz: string): string | null {
+  const timeZone = safeZone(tz);
+  const local = new Date(now.getTime() + tzOffsetMinutes(now, timeZone) * 60000);
+  const free = local.getUTCDay() === 0 || local.getUTCDay() === 6 || isHoliday(local);
+  if (!free && local.getUTCHours() < DAY_ENDS) return null;
+  const next = nextBusinessDayNine(now, timeZone);
+  return new Date(next.getTime() + tzOffsetMinutes(next, timeZone) * 60000).toISOString().slice(0, 10);
 }
 
 /** Monday 00:00 of the current week in the given time zone. */

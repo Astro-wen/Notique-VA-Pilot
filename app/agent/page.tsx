@@ -5,6 +5,7 @@ import { useRouter, useSearchParams } from "next/navigation";
 import { ChevronRight, Plus } from "lucide-react";
 import { rpc } from "@/lib/client/api";
 import { agoWords, byWhen, changedSinceWords, dueOrder, expected, isPast } from "@/lib/client/format";
+import { backBeforeDay } from "@/lib/client/back";
 import type { Project, ProjectListItem, TaskDetail } from "@/lib/types";
 import { AddEventDialog } from "@/components/AddEventDialog";
 import { Authed, useSession } from "@/components/Session";
@@ -12,7 +13,8 @@ import { useAnswered } from "@/components/InPlace";
 import { UserMenu } from "@/components/UserMenu";
 import { AgentProject } from "@/components/agent/Project";
 import { StillNeeded, type Doubt } from "@/components/agent/StillNeeded";
-import { TaskFormDialog } from "@/components/agent/TaskCard";
+import { BeforeBack } from "@/components/agent/BeforeBack";
+import { TaskFormDialog, clientFirst } from "@/components/agent/TaskCard";
 import { ZoneCard, zoneToAsk } from "@/components/agent/ZoneCard";
 import { Coach, userWelcome } from "@/components/Coach";
 import { Button, Card, ErrorNote, Field, Fold, Input, Logo, Modal, SectionTitle, Select, Spinner, composing, cx, useLoad, useToast } from "@/components/ui";
@@ -165,6 +167,11 @@ function AgentApp() {
   const doubts = useAnswered<Doubt>(requests.filter((t) => t.maybe_dropped).map(({ id, title, maybe_dropped, client, project_id }) => ({ id, title, after: maybe_dropped, client, project_id })));
   const asked = new Set(doubts.open.map((d) => d.id));
   const withVa = requests.filter((t) => !asked.has(t.id));
+  // Work whose day comes before the assistant is back. One she is still asked about above waits for that answer.
+  const early = withVa.flatMap((t) => {
+    const line = va && backBeforeDay(t, va, clientFirst(t.client), tz);
+    return line ? [{ id: t.id, project_id: t.project_id, client: t.client, title: t.title, line }] : [];
+  });
   const withShown = allWith || withVa.length <= WITH_SHOWN + 1 ? withVa : withVa.slice(0, WITH_SHOWN);
   const withOrigin = useOrigins(projectId ? [] : withShown);
 
@@ -201,14 +208,15 @@ function AgentApp() {
                 <Button data-tour="add-conversation" variant="primary" size="lg" className="w-full sm:w-auto" icon={<Plus className="h-4 w-4" />} onClick={() => setAdd(true)}>
                   Add conversation
                 </Button>
-                {data.length ? <h1 className="mt-5 text-xl font-semibold">{waiting.length || doubts.open.length ? "Waiting on you" : "Nothing is waiting on you"}</h1> : null}
+                {data.length ? <h1 className="mt-5 text-xl font-semibold">{waiting.length || early.length || doubts.open.length ? "Waiting on you" : "Nothing is waiting on you"}</h1> : null}
               </>
             ) : null}
             {data && data.length ? (
               <>
-                <Fold as="div" open={!!waiting.length || doubts.live} onGone={doubts.sweep}>
+                <Fold as="div" open={!!waiting.length || !!early.length || doubts.live} onGone={doubts.sweep}>
                   <Card className="mt-3 overflow-hidden" data-tour="home-waiting">
                     <ul className="divide-y divide-line">
+                      <BeforeBack rows={early} onOpen={(r) => router.push(`/agent?project=${r.project_id}&request=${r.id}`)} />
                       {waiting.map((p) => {
                         const ideas = p.suggested ? count(p.suggested, "suggested follow-up", "suggested follow-ups") : "";
                         const others = [p.to_confirm ? `${count(p.to_confirm, "note", "notes")} to confirm` : "", p.to_review ? `${count(p.to_review, "finished request", "finished requests")} to review` : ""].filter(Boolean);

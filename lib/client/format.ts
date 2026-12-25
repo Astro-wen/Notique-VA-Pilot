@@ -304,6 +304,18 @@ const CORRECTIONS: [ticket: RegExp, user: string][] = [
 const DAY_SET = / set the day to /;
 const YOU_SET = "You set the day to ";
 
+/** What another VA than her assistant did, as the User reads it. */
+export const NO_NAME = "Your assistant";
+/** How a line about something a VA did goes on behind the name. */
+const BY_A_VA = /^([^":\n]{1,80}?) (?=delivered (?:the work|\d+ items)\.|(?:is checking|checked) "|cancelled this(?:\.| while )|set the day to |removed the day\.)/;
+
+/** A line of the system for the User, who knows one assistant by name. Any other VA in front of it goes without one. `me` and `assistant` are whole names. */
+export function oneAssistant(line: string, me?: string | null, assistant?: string | null): string {
+  const by = BY_A_VA.exec(line)?.[1];
+  if (!by || [me, assistant].some((name) => name && (by === name || by === name.split(" ")[0]))) return line;
+  return NO_NAME + line.slice(by.length);
+}
+
 /** The same text for the User who made the correction: "You corrected this: Dana's budget is $950,000." `me` is the User's name. */
 export function correctionForUser(text: string, me?: string | null): string {
   const mine = me ? `${me.split(" ")[0]} set the day to ` : null;
@@ -319,7 +331,7 @@ export function correctionForTicket(text: string, was: string): string {
     if (start && text.startsWith(user)) return start + text.slice(user.length);
   }
   const by = was.split(DAY_SET)[0];
-  if (/^[^\s:]{1,60}$/.test(by) && by !== was && text.startsWith(YOU_SET)) return `${by} set the day to ${text.slice(YOU_SET.length)}`;
+  for (const said of [YOU_SET, `${NO_NAME} set the day to `]) if (/^[^\s:]{1,60}$/.test(by) && by !== was && text.startsWith(said)) return `${by} set the day to ${text.slice(said.length)}`;
   return text;
 }
 

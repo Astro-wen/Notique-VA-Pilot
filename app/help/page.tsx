@@ -1,8 +1,12 @@
 "use client";
 import { useId, useState } from "react";
+import { useRouter } from "next/navigation";
 import { ArrowLeft, ChevronDown } from "lucide-react";
 import { Authed, useLeave, useSession } from "@/components/Session";
-import { Button, Card, cx, Fold, Logo, PageHeader, SectionTitle } from "@/components/ui";
+import { TaskFormDialog } from "@/components/agent/TaskCard";
+import { Button, Card, cx, Fold, Logo, PageHeader, SectionTitle, useToast } from "@/components/ui";
+import { rpc } from "@/lib/client/api";
+import type { ProjectListItem } from "@/lib/types";
 
 type QA = [question: string, answer: string];
 interface Topic {
@@ -99,6 +103,41 @@ function Question({ q, a }: { q: string; a: string }) {
   );
 }
 
+/** What Help does not answer goes to the assistant as a request, in the dialog of the home page. */
+function Ask({ assistant }: { assistant: string | null }) {
+  const router = useRouter();
+  const toast = useToast();
+  const [projects, setProjects] = useState<ProjectListItem[]>([]);
+  const [open, setOpen] = useState(false);
+  const [busy, setBusy] = useState(false);
+  const name = assistant ?? "your assistant";
+  async function ask() {
+    setBusy(true);
+    try {
+      const list = await rpc<ProjectListItem[]>("listProjects");
+      // A request is about a client. Without one the home page is where to start.
+      if (!list.length) return router.push("/agent");
+      setProjects(list);
+      setOpen(true);
+    } catch (err) {
+      toast((err as Error).message, { tone: "error" });
+    } finally {
+      setBusy(false);
+    }
+  }
+  return (
+    <>
+      <p className="mt-2 flex flex-wrap items-center gap-x-1 px-1 text-sm text-ink-2">
+        Something else?
+        <Button variant="link" className="pointer-coarse:!h-11" busy={busy} onClick={ask}>
+          Ask {name}
+        </Button>
+      </p>
+      <TaskFormDialog open={open} onClose={() => setOpen(false)} projectId="" projects={projects} onSaved={() => toast(`Sent to ${name}.`)} />
+    </>
+  );
+}
+
 function Help() {
   const leave = useLeave();
   const { me } = useSession();
@@ -144,7 +183,7 @@ function Help() {
             ) : null}
           </section>
         ))}
-        {role === "agent" ? <p className="mt-4 px-1 text-sm text-ink-2">Something else? Ask {assistant ?? "your assistant"}.</p> : null}
+        {role === "agent" ? <Ask assistant={assistant} /> : null}
       </main>
     </div>
   );

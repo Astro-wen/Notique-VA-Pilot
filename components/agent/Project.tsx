@@ -560,7 +560,7 @@ export function AgentProject({ projectId, preview, onBack, openRequest, suggesti
               We could not read {data.failedUploads.length === 1 ? `"${data.failedUploads[0].title}"` : `${data.failedUploads.length} files`}. {who} will try again.
             </p>
           ) : null}
-          {latest ? <Latest event={latest} facts={data.facts} due={latest.due_at ?? data.pendingDue} who={who} verifiedBy={data.lastVerified?.by.split(" ")[0]} tz={tz} fixes={fixes} changes={changes} onCorrect={preview ? undefined : correct} /> : null}
+          {latest ? <Latest event={latest} facts={data.facts} due={latest.due_at ?? data.pendingDue} who={who} verifiedBy={data.lastVerified ? data.lastVerified.by.split(" ")[0] || "your assistant" : null} tz={tz} fixes={fixes} changes={changes} onCorrect={preview ? undefined : correct} /> : null}
           {data.watches?.length ? (
             <Card className="px-4 pb-1 pt-3">
               <h2 className="text-[15px] font-semibold">{who} is watching for</h2>

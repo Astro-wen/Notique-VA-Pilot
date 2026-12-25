@@ -715,3 +715,28 @@ test("approving the clear notes in one step leaves out a promise or a request wi
   // With nothing left but those, nothing happens.
   assert.equal((await va("approveConfident", { event_id: EVENT })).approved, 0);
 });
+
+test("a User with two VAs reads one name everywhere, and staff read the real ones", async () => {
+  const second = person("va", "Paolo Santos");
+  tables.profiles.push(second as unknown as Row);
+  // The second VA's row comes first, as a database may give it.
+  tables.assignments = [{ agent_id: USER.id, va_id: second.id, created_at: "2026-12-24T02:25:30+00:00" }, { agent_id: USER.id, va_id: VA.id, created_at: "2026-11-30T17:10:00+00:00" }];
+  const [open] = tables.tasks;
+  Object.assign(tables.events[0], { status: "submitted", submitted_at: "2026-12-24T18:00:00Z", submitted_by: second.id });
+  Object.assign(note(), { verdict: "approved", verified_by: second.id });
+  tables.files = [{ id: randomUUID(), project_id: PROJECT, task_id: open.id, kind: "deliverable", status: "delivered", name: "Homes", uploaded_by: second.id, created_at: "2026-12-24T18:00:00Z" }];
+  tables.task_messages = [VA, second].map((p, i) => ({ id: randomUUID(), task_id: open.id, sender_id: p.id, sender_role: "va", channel: "in_app", body: "Hello", created_at: `2026-12-24T1${i}:00:00Z` }));
+
+  assert.equal((await user("me", {})).assistant, "Patrick Hale");
+  const page = await user("getProject", { project_id: PROJECT });
+  assert.deepEqual([page.va.id, page.va.name, page.lastVerified.by, page.files[0].uploaded_by_name], [VA.id, "Patrick Hale", "", null]);
+  assert.ok(!JSON.stringify(page).includes("Paolo"));
+  const card = await user("getTask", { task_id: open.id });
+  assert.deepEqual([card.messages.map((m: Row) => m.sender_name), card.files[0].uploaded_by_name], [["Patrick Hale", undefined], null]);
+  await assert.rejects(user("updateTask", { task_id: Object.assign(open, { status: "in_progress" }).id, title: "Other" }), { message: "Patrick has already started on this." });
+
+  // The console keeps them.
+  const staffed = await va("getProject", { project_id: PROJECT });
+  assert.deepEqual([staffed.lastVerified.by, staffed.files[0].uploaded_by_name], ["Paolo Santos", "Paolo Santos"]);
+  assert.deepEqual((await va("getTask", { task_id: open.id })).messages.map((m: Row) => m.sender_name), ["Patrick Hale", "Paolo Santos"]);
+});

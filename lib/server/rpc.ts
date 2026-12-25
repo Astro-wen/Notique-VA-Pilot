@@ -4,6 +4,7 @@ import { after } from "next/server";
 import { BUCKET, db } from "./supabase";
 import { channels, normalizePhone, sendEmail, sendSms } from "./notify";
 import { nextBusinessDayNine, startOfWeekIn } from "./time";
+import { namesSheKnows, vasInOrder, type Assignment } from "./assistant";
 import {
   PipelineError,
   checkCondition,
@@ -279,13 +280,17 @@ async function firstEtas(tasks: { id: string; delivered_at: string }[]): Promise
   return first;
 }
 
+/** The one assistant a User knows, with the whole name. Whatever she reads takes the name from here. */
+async function herAssistant(agentId: string): Promise<{ id: string; name: string | null } | null> {
+  const [id] = vasInOrder(q(await db().from("assignments").select("va_id,created_at").eq("agent_id", agentId)) as Assignment[]);
+  return id ? { id, name: (await nameMap([id]))[id] ?? null } : null;
+}
+
 /** The first name of the assistant who serves this user, or the given words when there is none. */
 async function assistantOf(row: { agent_id?: string; project_id: string }, otherwise: string): Promise<string> {
   const agentId = row.agent_id ?? (q(await db().from("projects").select("agent_id").eq("id", row.project_id).maybeSingle()) as { agent_id: string } | null)?.agent_id;
   if (!agentId) return otherwise;
-  const links = q(await db().from("assignments").select("va_id").eq("agent_id", agentId).limit(1)) as { va_id: string }[];
-  const name = links[0] ? (await nameMap([links[0].va_id]))[links[0].va_id] : null;
-  return name?.trim().split(" ")[0] || otherwise;
+  return (await herAssistant(agentId))?.name?.trim().split(" ")[0] || otherwise;
 }
 
 /** The screens look for the word delivered, cancelled or dismissed in this sentence. */
@@ -1425,8 +1430,9 @@ async function withNewMessages(tasks: Task[]): Promise<Task[]> {
   return tasks.map((t) => ({ ...t, new_message: asNew(found.get(t.id)) }));
 }
 
-async function decorateFiles(files: any[]): Promise<FileRow[]> {
-  const names = await nameMap(files.map((f) => f.uploaded_by));
+/** shown: which of the names the reader may see. */
+async function decorateFiles(files: any[], shown = (names: Record<string, string>) => names): Promise<FileRow[]> {
+  const names = shown(await nameMap(files.map((f) => f.uploaded_by)));
   return files.map((f) => ({ ...f, uploaded_by_name: f.uploaded_by ? names[f.uploaded_by] ?? null : null }));
 }
 
@@ -1824,7 +1830,8 @@ async function buildCheckin(p: Profile, agentId: string): Promise<CheckinResult>
   markAsked(items, logs.map((l) => ({ at: l.at, asked: (l.detail?.asked ?? []).map((a) => a.id) })), new Date(), agent.timezone);
 
   const first = (agent.name || "there").split(" ")[0];
-  const mine = (p.name || "your assistant").split(" ")[0];
+  // She knows one assistant. Anybody else who checks in does it without a name.
+  const mine = (await herAssistant(agentId))?.id === p.id ? p.name.split(" ")[0] : null;
   const open = items.filter((it) => !it.asked_today);
   const top = open.slice(0, 6);
   const line = (it: CheckinItem, i: number) => {
@@ -1837,7 +1844,7 @@ async function buildCheckin(p: Profile, agentId: string): Promise<CheckinResult>
     return `${i + 1}. ${it.ask}${it.days >= 2 && !it.ask?.endsWith(KNOWN) ? " Have you asked, or should I draft the message?" : ""}`;
   };
   const message = top.length
-    ? [`Hi ${first}, ${mine} here with today's check-in.`, ...top.map(line), open.length > top.length ? `Plus ${open.length - top.length} more in Notique.` : "", "Which should I do?"].filter(Boolean).join("\n")
+    ? [mine ? `Hi ${first}, ${mine} here with today's check-in.` : `Hi ${first}, here is today's check-in.`, ...top.map(line), open.length > top.length ? `Plus ${open.length - top.length} more in Notique.` : "", "Which should I do?"].filter(Boolean).join("\n")
     : "";
   const reach = await reachFor(agentId).catch(() => null);
   return { items, message, last, history, doneToday, reach: { email: !!reach?.email, sms: !!reach?.sms, emailTo: reach?.emailTo ?? null, smsTo: reach?.smsTo ?? null } };
@@ -1845,8 +1852,8 @@ async function buildCheckin(p: Profile, agentId: string): Promise<CheckinResult>
 
 async function buildProject(project: Project, forAgent: boolean, withUnverified = false): Promise<ProjectDetail> {
   const agentRow = q(await db().from("profiles").select("id,name,timezone").eq("id", project.agent_id).single()) as any;
-  const vaLink = q(await db().from("assignments").select("va_id").eq("agent_id", project.agent_id).limit(1)) as any[];
-  const vaNames = await nameMap(vaLink.map((l) => l.va_id));
+  const assistant = await herAssistant(project.agent_id);
+  const shownNames = (names: Record<string, string>) => (forAgent ? namesSheKnows(names, project.agent_id, assistant?.id) : names);
   const rawEvents = q(await db().from("events").select("*").eq("project_id", project.id).order("occurred_at", { ascending: false })) as any[];
   const allEvents = rawEvents.map((e) => stripEvent(e));
   const submitted = allEvents.filter((e) => e.status === "submitted");
@@ -1867,7 +1874,7 @@ async function buildProject(project: Project, forAgent: boolean, withUnverified 
         .in("verdict", ["approved", "edited", "insufficient", "declined"])
         .order("created_at", { ascending: false }),
     ) as any[];
-    const names = await nameMap(rows.map((r) => r.verified_by));
+    const names = shownNames(await nameMap(rows.map((r) => r.verified_by)));
     const decorated = rows.map((r) => {
       const ev = submitted.find((e) => e.id === r.event_id);
       const speakers = (ev?.speaker_map ?? {}) as Record<string, string>;
@@ -1948,7 +1955,7 @@ async function buildProject(project: Project, forAgent: boolean, withUnverified 
 
   let fileRows = q(await db().from("files").select("*").eq("project_id", project.id).order("created_at", { ascending: false })) as any[];
   if (forAgent) fileRows = fileRows.filter((f) => !(f.kind === "deliverable" && f.status === "draft") && f.kind !== "source");
-  const files = await decorateFiles(fileRows);
+  const files = await decorateFiles(fileRows, shownNames);
 
   const links = q(
     await db().from("share_links").select("id,token,expires_at,revoked_at").eq("project_id", project.id).is("revoked_at", null).gt("expires_at", new Date().toISOString()).order("created_at", { ascending: false }).limit(1),
@@ -1958,14 +1965,14 @@ async function buildProject(project: Project, forAgent: boolean, withUnverified 
   let lastVerified: ProjectDetail["lastVerified"] = null;
   if (lastSubmitted?.submitted_at) {
     const by = submittedBy[lastSubmitted.id];
-    const names = await nameMap([by]);
-    lastVerified = { at: lastSubmitted.submitted_at, by: (by && names[by]) || "the VA team" };
+    const names = shownNames(await nameMap([by]));
+    lastVerified = { at: lastSubmitted.submitted_at, by: (by && names[by]) || (forAgent ? "" : "the VA team") };
   }
 
   return {
     project,
     agent: agentRow,
-    va: vaLink[0] ? { id: vaLink[0].va_id, name: vaNames[vaLink[0].va_id] ?? "Your assistant" } : null,
+    va: assistant ? { id: assistant.id, name: assistant.name ?? "Your assistant" } : null,
     events: forAgent ? rawEvents.filter((e) => e.status === "submitted" || (withUnverified && (e.status === "ready" || e.status === "in_review"))).map((e) => stripEvent(e, true, withUnverified)) : allEvents,
     processingEvents: allEvents.filter((e) => e.status === "processing" || e.status === "extracting").length,
     facts,
@@ -2059,8 +2066,7 @@ export const handlers: Record<string, Handler> = {
     let answered = false;
     if (p.role === "agent") {
       answered = (q(await db().from("audit_log").select("at").eq("action", "profile.timezone").eq("object_id", p.id).eq("actor_id", p.id).limit(1)) as { at: string }[]).length > 0;
-      const links = q(await db().from("assignments").select("va_id").eq("agent_id", p.id).limit(1)) as { va_id: string }[];
-      if (links[0]) assistant = (await nameMap([links[0].va_id]))[links[0].va_id] ?? null;
+      assistant = (await herAssistant(p.id))?.name ?? null;
     }
     return { profile: p, agents: await agentSummaries(p), assistant, timezone_answered: answered };
   },
@@ -2095,11 +2101,11 @@ export const handlers: Record<string, Handler> = {
   async adminListUsers(ctx): Promise<AdminUser[]> {
     admin(ctx);
     const users = q(await db().from("profiles").select("*").order("created_at")) as Profile[];
-    const links = q(await db().from("assignments").select("*")) as { va_id: string; agent_id: string }[];
+    const links = q(await db().from("assignments").select("*")) as (Assignment & { agent_id: string })[];
     const prefs = ((await db().from("contact_prefs").select("*")).data ?? []) as (ContactPrefs & { agent_id: string })[];
     return users.map((u) => {
       const c = prefs.find((x) => x.agent_id === u.id);
-      return { ...u, assigned_agent_ids: links.filter((l) => l.va_id === u.id).map((l) => l.agent_id), contact: c ? { phone: c.phone, notify: c.notify, brief: c.brief } : null };
+      return { ...u, assigned_agent_ids: links.filter((l) => l.va_id === u.id).map((l) => l.agent_id), served_by: vasInOrder(links.filter((l) => l.agent_id === u.id)), contact: c ? { phone: c.phone, notify: c.notify, brief: c.brief } : null };
     });
   },
 
@@ -3330,7 +3336,9 @@ export const handlers: Record<string, Handler> = {
     if (p.role === "agent" && task.status === "dismissed") throw new RpcError("This request no longer exists.", 404);
     const project = q(await db().from("projects").select("*").eq("id", task.project_id).single()) as Project;
     const rawMessages = q(await db().from("task_messages").select("*").eq("task_id", task.id).order("created_at")) as TaskMessage[];
-    const names = await nameMap(rawMessages.map((m) => m.sender_id));
+    const assistant = p.role === "agent" ? await herAssistant(p.id) : null;
+    const shownNames = (all: Record<string, string>) => (p.role === "agent" ? namesSheKnows(all, p.id, assistant?.id) : all);
+    const names = shownNames(await nameMap(rawMessages.map((m) => m.sender_id)));
     // For the VA: which messages still wait. Opening the ticket changes nothing about that.
     const fresh = isStaff(p) && !["cancelled", "dismissed"].includes(task.status) ? (await newMessagesOn([task.id], unread)).get(task.id) ?? [] : [];
     const isNew = new Set(fresh.map((m) => m.id));
@@ -3358,7 +3366,7 @@ export const handlers: Record<string, Handler> = {
     const [shown] = await decorateTasks([task]);
     // Only when the newer sentence writes out the day the ticket has now. Another date in it is no day of this work.
     const said = before && note && (opened?.corrected_from || (shown.promised && namesDay(note.statement, shown.promised))) ? { before, statement: note.statement, day: shown.promised ?? null } : null;
-    return { task: { ...shown, corrected: said, ...(isStaff(p) ? { new_message: asNew(fresh) } : {}), changed_since: (await changesOn([task])).get(task.id) ?? [] }, project, messages, files: await decorateFiles(files), contextEvents: events, ...(draft !== undefined ? { draft } : {}) };
+    return { task: { ...shown, corrected: said, ...(isStaff(p) ? { new_message: asNew(fresh) } : {}), changed_since: (await changesOn([task])).get(task.id) ?? [] }, project, messages, files: await decorateFiles(files, shownNames), contextEvents: events, ...(draft !== undefined ? { draft } : {}) };
   },
 
   /**
@@ -3556,7 +3564,9 @@ export const handlers: Record<string, Handler> = {
 
     if (senderRole === "va" && args.ask === true && task.status === "in_progress") {
       wrote(await db().from("tasks").update({ status: "waiting", ...pauseTimerPatch(task) }).eq("id", task.id).eq("status", "in_progress").select("id"));
-      notifyLater(task.agent_id, "question", `${p.name.split(" ")[0]} has a question`, `${p.name.split(" ")[0]} needs your answer: ${ended(task.title)} ${requestLink(task)}`, p);
+      // The request is with her assistant, and her home page says the same, whichever VA wrote the question.
+      const assistant = await assistantOf(task, "Your assistant");
+      notifyLater(task.agent_id, "question", `${assistant} has a question`, `${assistant} needs your answer: ${ended(task.title)} ${requestLink(task)}`, p);
     } else if (senderRole === "agent" && task.status === "waiting") {
       wrote(await db().from("tasks").update({ status: "in_progress" }).eq("id", task.id).eq("status", "waiting").select("id"));
     }
@@ -3583,7 +3593,8 @@ export const handlers: Record<string, Handler> = {
     }
     await systemMessage(task.id, `${p.name} delivered ${sent.length === 1 ? "the work" : `${sent.length} items`}.`);
     await audit(p, "task.deliver", "task", task.id, { files: sent.length, ...(await readTo(task.id, args)) });
-    notifyLater(task.agent_id, "delivered", `${p.name.split(" ")[0]} finished: ${task.title}`, `${task.title.replace(/[.\s]+$/, "")} is ready. ${requestLink(task)}`, p);
+    const hers = (await herAssistant(task.agent_id))?.id === p.id;
+    notifyLater(task.agent_id, "delivered", `${hers ? `${p.name.split(" ")[0]} finished` : "Ready for you"}: ${task.title}`, `${task.title.replace(/[.\s]+$/, "")} is ready. ${requestLink(task)}`, p);
     return (await decorateTasks([row]))[0];
   },
 
@@ -3673,7 +3684,8 @@ export const handlers: Record<string, Handler> = {
     const channel = ["email", "sms", "both"].includes(args.channel) ? (args.channel as ReachChannel) : null;
     if (!channel) throw new RpcError("Choose email, text or both.");
     const body = longText(args.message, "Message", 1500);
-    const delivery = await reachUser(agentId, "checkin", channel, `Check-in from ${p.name.split(" ")[0]} at Notique`, body, p);
+    const hers = (await herAssistant(agentId))?.id === p.id;
+    const delivery = await reachUser(agentId, "checkin", channel, hers ? `Check-in from ${p.name.split(" ")[0]} at Notique` : "Check-in from Notique", body, p);
     if (delivery.sent.length === 0) throw new RpcError("The message was not sent. Copy it and send it yourself.", 502);
     const current = await buildCheckin(p, agentId);
     await db().from("audit_log").insert({ actor_id: p.id, action: "checkin.sent", object_type: "agent", object_id: agentId, detail: { channel: delivery.sent.includes("sms") ? "text" : "email", count: current.items.length, note: "Sent from Notique", asked: askedIn(args, current.items) } });

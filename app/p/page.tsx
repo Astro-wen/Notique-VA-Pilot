@@ -109,7 +109,7 @@ function Shared() {
                 {view.lastVerified ? (
                   <p className="flex items-center gap-1.5 text-ok">
                     <BadgeCheck className="h-4 w-4 shrink-0" aria-hidden />
-                    Verified by {view.lastVerified.by.split(" ")[0]} on {longDate(view.lastVerified.at, tz)}
+                    Verified {view.lastVerified.by ? `by ${view.lastVerified.by.split(" ")[0]} ` : ""}on {longDate(view.lastVerified.at, tz)}
                   </p>
                 ) : null}
                 <p className="text-ink-3">Prepared for {view.agentName}</p>

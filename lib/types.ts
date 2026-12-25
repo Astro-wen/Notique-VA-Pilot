@@ -514,6 +514,7 @@ export interface ProjectDetail {
   pendingDue?: string | null;
   /** Uploads still being transcribed or read. */
   processingEvents: number;
+  /** by is empty where the reader is not told a name. */
   lastVerified: { at: string; by: string } | null;
   /** Null when the watches table has not been created yet. */
   watches: Watch[] | null;
@@ -668,6 +669,8 @@ export interface ShareView {
 
 export interface AdminUser extends Profile {
   assigned_agent_ids: string[];
+  /** For a User: her VAs, the one she knows as her assistant first. */
+  served_by?: string[];
   contact?: ContactPrefs | null;
 }
 

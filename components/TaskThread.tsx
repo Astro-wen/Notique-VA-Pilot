@@ -2,7 +2,7 @@
 import { useEffect, useLayoutEffect, useRef, useState } from "react";
 import { Send } from "lucide-react";
 import { rpc } from "@/lib/client/api";
-import { CHANNEL_LABEL, correctionForUser, dateTime, inSentence, saidAbove } from "@/lib/client/format";
+import { CHANNEL_LABEL, NO_NAME, correctionForUser, dateTime, inSentence, oneAssistant, saidAbove } from "@/lib/client/format";
 import type { TaskMessage } from "@/lib/types";
 import { Button, Select, Textarea, composing, cx, useDelayedBusy, useToast } from "./ui";
 import { useZone } from "./FileList";
@@ -116,7 +116,7 @@ function forUser(body: string, assistant: string): string {
   m = /^Cancelled: the later conversation "(.+)" made this unnecessary\.$/.exec(body) ?? /^Cancelled\. "(.+)" made this unnecessary\.$/.exec(body);
   if (m) return `Cancelled. After "${m[1]}" this was no longer needed.`;
   m = /^(.+) cancelled this(?: while checking the conversation: it was not actually promised|\. It was not (?:promised|asked for))\.$/.exec(body);
-  if (m) return `${m[1].split(" ")[0]} cancelled this. ${/not asked for\.$/.test(body) ? "You did not ask for it." : "It was not promised."}`;
+  if (m) return `${m[1] === NO_NAME ? m[1] : m[1].split(" ")[0]} cancelled this. ${/not asked for\.$/.test(body) ? "You did not ask for it." : "It was not promised."}`;
   if (/^\S+ still needs this\.$/.test(body)) return "You still need this.";
   return correctionForUser(body);
 }
@@ -154,7 +154,7 @@ function Thread({ unsentKey, taskId, messages, viewer, otherName, disabled, canA
   // System lines name people ("Jarvis cancelled this request"); the person reading their own line sees "You",
   // and the user reads the assistant's first name, as everywhere else.
   const asYou = (text: string) => {
-    const body = flow ? forUser(text, otherName) : text;
+    const body = flow ? forUser(oneAssistant(text, myName, me?.assistant), otherName) : text;
     for (const name of [myName, myFirst]) if (name && body.startsWith(`${name} `)) return `You ${body.slice(name.length + 1)}`;
     const assistant = flow ? me?.assistant : null;
     if (assistant && assistant.includes(" ") && body.startsWith(`${assistant} `)) return `${assistant.split(" ")[0]} ${body.slice(assistant.length + 1)}`;
@@ -293,7 +293,9 @@ function Thread({ unsentKey, taskId, messages, viewer, otherName, disabled, canA
           // A reply the user gave outside the app, written down by the assistant.
           const logged = m.sender_role === "agent" && !m.sender_id;
           const via = m.channel === "call" ? "phone" : (CHANNEL_LABEL[m.channel]?.toLowerCase() ?? m.channel);
-          const who = logged ? (viewer === "va" ? `${otherName}, logged from ${via}, ` : `By ${via}, noted by ${otherName}, `) : mine ? "" : `${m.sender_name?.split(" ")[0] ?? otherName}, `;
+          // The User knows one assistant by name. What another VA wrote stands on the same side without one.
+          const other = !m.sender_name && flow && !!m.sender_id;
+          const who = logged ? (viewer === "va" ? `${otherName}, logged from ${via}, ` : `By ${via}, noted by your assistant, `) : mine || other ? "" : `${m.sender_name?.split(" ")[0] ?? otherName}, `;
           return (
             <Bubble key={m.id} mine={mine} meta={who ? `${who}${inSentence(at)}` : at}>
               <Linked text={m.body} dark={mine} />

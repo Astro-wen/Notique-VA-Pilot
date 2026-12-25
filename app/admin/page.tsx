@@ -577,7 +577,12 @@ function AdminPage() {
   async function match(va: AdminUser, agentId: string, on: boolean) {
     // The tick answers at once. If it does not save, it goes back and says so.
     setMatchError(null);
-    const set = (to: boolean) => patch(va.id, (u) => ({ ...u, assigned_agent_ids: to ? [...u.assigned_agent_ids.filter((id) => id !== agentId), agentId] : u.assigned_agent_ids.filter((id) => id !== agentId) }));
+    const before = users.find((u) => u.id === agentId)?.served_by ?? [];
+    const set = (to: boolean) => {
+      patch(va.id, (u) => ({ ...u, assigned_agent_ids: to ? [...u.assigned_agent_ids.filter((id) => id !== agentId), agentId] : u.assigned_agent_ids.filter((id) => id !== agentId) }));
+      // The newest one comes last. Taken back, the order is what it was.
+      patch(agentId, (u) => ({ ...u, served_by: to === on ? [...before.filter((id) => id !== va.id), ...(to ? [va.id] : [])] : before }));
+    };
     set(on);
     try {
       await rpc("adminSetAssignment", { va_id: va.id, agent_id: agentId, on });
@@ -671,12 +676,14 @@ function AdminPage() {
                     </div>
                     <ul className="divide-y divide-line">
                       {agents.map((u) => {
-                        const served = vas.filter((v) => v.assigned_agent_ids.includes(u.id)).map((v) => v.name);
+                        // The first one is the assistant the User knows by name.
+                        const [assistant, ...also] = (u.served_by ?? []).map((id) => users.find((v) => v.id === id)?.name ?? "").filter(Boolean);
                         return row(
                           u,
                           USER_COLS,
                           <>
-                            <Cell label="Assistant">{served.length ? names(served) : <Badge tone="warn">No assistant yet</Badge>}</Cell>
+                            <Cell label="Assistant">{assistant ? assistant : <Badge tone="warn">No assistant yet</Badge>}
+                              {also.length ? <span className="block text-[13px] text-ink-3">Also {names(also)}</span> : null}</Cell>
                             <Cell label="Time zone">{zoneName(u.timezone)}</Cell>
                             <Cell label="Notices">
                               {(u.contact?.notify ?? "off") === "off" && (u.contact?.brief ?? "off") === "off" ? (
@@ -778,7 +785,7 @@ function AdminPage() {
           people={users}
           onCreated={(u, servedBy) => {
             setArrived(u.id);
-            setData((list) => [...(list ?? []), u].map((x) => (servedBy && x.id === servedBy ? { ...x, assigned_agent_ids: [...x.assigned_agent_ids, u.id] } : x)));
+            setData((list) => [...(list ?? []), servedBy ? { ...u, served_by: [servedBy] } : u].map((x) => (servedBy && x.id === servedBy ? { ...x, assigned_agent_ids: [...x.assigned_agent_ids, u.id] } : u.assigned_agent_ids.includes(x.id) ? { ...x, served_by: [...(x.served_by ?? []), u.id] } : x)));
           }}
         />
       ) : null}

@@ -1,7 +1,8 @@
 "use client";
 import { useEffect, useRef, useState } from "react";
 import { rpc } from "@/lib/client/api";
-import { FEEDBACK_LABEL, MAYBE_DROPPED, changedSinceWords, correctionForTicket, correctionForUser, dateTime, dayName, expected, requestParts, taskState } from "@/lib/client/format";
+import { FEEDBACK_LABEL, MAYBE_DROPPED, changedSinceWords, correctionForTicket, correctionForUser, dateTime, dayName, expected, oneAssistant, requestParts, taskState } from "@/lib/client/format";
+import { backLine } from "@/lib/client/back";
 import type { Correction } from "@/lib/client/amounts";
 import type { FileRow, Task, TaskDetail } from "@/lib/types";
 import { AddFile, FileItem, TextPreview, isShortText } from "../FileList";
@@ -36,7 +37,7 @@ export function TaskFormDialog({ open, onClose, projectId, task, onSaved, projec
     // With one client there is nothing to choose.
     setPid(projectId || (projects?.length === 1 ? projects[0].id : ""));
     setTitle(task?.title ?? "");
-    setDescription(correctionForUser(task?.description ?? "", me?.profile.name));
+    setDescription(correctionForUser(oneAssistant(task?.description ?? "", me?.profile.name, me?.assistant), me?.profile.name));
     setNeeded(was);
     setDated(!!was);
     setByHand(false);
@@ -72,6 +73,8 @@ export function TaskFormDialog({ open, onClose, projectId, task, onSaved, projec
       setBusy(false);
     }
   }
+  // Said, never in the way: she may still choose that day, and do it herself.
+  const away = assistant && needed ? backLine(assistant, needed, task?.day_kind, me?.profile.timezone) : null;
   const canMessage = !!task && !!locked && !/delivered|cancelled|dismissed/.test(locked);
   async function sendAsMessage() {
     if (!task) return;
@@ -155,15 +158,20 @@ export function TaskFormDialog({ open, onClose, projectId, task, onSaved, projec
           <Textarea rows={4} maxLength={2000} value={description} onChange={(e) => setDescription(e.target.value)} placeholder="What it should cover, tone, anything to avoid" />
         </Field>
         {dated ? (
-          <div className="flex items-end gap-3">
-            <Field label={task?.day_kind === "for" ? "Day" : task && was && !task.is_request ? (task.day_kind === "before" ? "Promised before" : "Promised for") : task?.day_kind === "before" ? "Needed before" : "Needed by"}>
-              <Input type="date" className="!w-44 tabular-nums" autoFocus={byHand} value={needed} onChange={(e) => setNeeded(e.target.value)} />
-            </Field>
-            {needed ? (
-              <Button variant="ghost" className="pointer-coarse:!h-11" onClick={() => setNeeded("")}>
-                Clear
-              </Button>
-            ) : null}
+          <div>
+            <div className="flex items-end gap-3">
+              <Field label={task?.day_kind === "for" ? "Day" : task && was && !task.is_request ? (task.day_kind === "before" ? "Promised before" : "Promised for") : task?.day_kind === "before" ? "Needed before" : "Needed by"}>
+                <Input type="date" className="!w-44 tabular-nums" autoFocus={byHand} value={needed} onChange={(e) => setNeeded(e.target.value)} />
+              </Field>
+              {needed ? (
+                <Button variant="ghost" className="pointer-coarse:!h-11" onClick={() => setNeeded("")}>
+                  Clear
+                </Button>
+              ) : null}
+            </div>
+            <p role="status" className={away ? "mt-1.5 text-[13px] text-ink-2" : undefined}>
+              {away}
+            </p>
           </div>
         ) : (
           <Button
@@ -223,7 +231,7 @@ export function CancelRequestDialog({ open, vaName, busy, error, onClose, onConf
 }
 
 /** Who a finished text goes to: the first name when the client is one person, otherwise plain words. */
-function clientFirst(name: string): string {
+export function clientFirst(name: string): string {
   if (/[&,+/]|\b(and|the|family|trust|estate|llc|inc)\b/i.test(name)) return "your client";
   return name.trim().split(/\s+/).find((w) => !/^(mr|mrs|ms|dr|prof)\.?$/i.test(w)) ?? "your client";
 }
@@ -354,7 +362,7 @@ export function TaskCard({ taskId, row, corrected, vaName, tz, preview, startEdi
 
   const request = task?.description.trim() ? (
     <p className="whitespace-pre-wrap break-words text-sm text-ink-2 [overflow-wrap:anywhere]">
-      <Amounts text={preview ? task.description : correctionForUser(task.description, me?.profile.name)} changes={task.changed_since} corrected={[...(corrected ?? []).map((c) => ({ ...c, day: task.promised })), ...(task.corrected ? [task.corrected] : [])]} hand={task} />
+      <Amounts text={preview ? task.description : correctionForUser(oneAssistant(task.description, me?.profile.name, me?.assistant), me?.profile.name)} changes={task.changed_since} corrected={[...(corrected ?? []).map((c) => ({ ...c, day: task.promised })), ...(task.corrected ? [task.corrected] : [])]} hand={task} />
     </p>
   ) : null;
 
