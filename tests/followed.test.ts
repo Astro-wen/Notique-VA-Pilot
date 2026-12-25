@@ -2086,3 +2086,27 @@ test("a cancelled request and a file she added wait on Today until they are open
   await va("vaOpened", { project_id: PROJECT, place: "task", task_id: comps.id });
   assert.deepEqual([await news(), await waiting()], [[], 0]);
 });
+
+test("Verify knows which notes have a ticket already, so it only announces the ones Submit sends the User", async () => {
+  const risk = { section: "risks", statement: "The deck may need a permit." };
+  const task = { title: "List three deck contractors", description: "With typical prices.", category: "Research", est_minutes: null };
+  const event = await add(user, "First meeting", "text_upload", [COMPS, risk]);
+  const [promise, deck] = ["next_steps", "risks"].map((s) => tables.facts.find((f) => f.event_id === event && f.section === s) as Row);
+  const ticketed = async () => (await va("getEvent", { event_id: event })).ticketed;
+  assert.deepEqual(await ticketed(), [promise.id]);
+  await va("setVerdict", { fact_id: promise.id, verdict: "approved" });
+  await va("setVerdict", { fact_id: deck.id, verdict: "edited", statement: risk.statement, suggested_task: task });
+  assert.deepEqual(await ticketed(), [promise.id]);
+  assert.equal((await va("submitEvent", { event_id: event, checks: CHECKS })).suggested_tasks, 1);
+  assert.deepEqual((await ticketed()).sort(), [promise.id, deck.id].sort());
+  // Reopened, the suggestion is taken back, and the next submit sends it again.
+  await va("reopenEvent", { event_id: event });
+  assert.deepEqual(await ticketed(), [promise.id]);
+});
+
+test("a ticket added to a note that takes over a promise with a ticket is not announced as a new one", async () => {
+  const { second, ticket } = await ruth();
+  const note = factOf(second);
+  assert.ok(ticket);
+  assert.ok((await va("getEvent", { event_id: second })).ticketed.includes(note.id));
+});

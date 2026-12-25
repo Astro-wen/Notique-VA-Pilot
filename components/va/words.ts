@@ -295,7 +295,7 @@ export const settlesAfter = (now: string[], before: string[], answer: string[]):
 /** Who has the notes after Submit. Only a verified note is one the User has. */
 export function submittedLine(first: string, client: string, verified: number, toConfirm: number): string {
   if (verified) return `${first} has the notes for ${client}.`;
-  return toConfirm ? `${first} has ${toConfirm} ${toConfirm === 1 ? "note" : "notes"} to confirm.` : `Submitted. No notes for ${first}.`;
+  return toConfirm ? `${first} has ${toConfirm} ${toConfirm === 1 ? "note" : "notes"} to look at.` : `Submitted. No notes for ${first}.`;
 }
 
 /** The summary may still say what the User has corrected: the words of a note changed, not only its day, and nobody rewrote the summary since. */

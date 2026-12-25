@@ -6,7 +6,7 @@ import { rpc } from "@/lib/client/api";
 import { attends } from "@/lib/server/daykind";
 import { SOURCE_LABEL, clock, dateTime, dayName, followUpText, inSentence, noteDay, remaining, toLocalInput } from "@/lib/client/format";
 import { SECTIONS, SECTION_TAGS, TASK_SECTIONS, TASK_CATEGORIES, type CheckKey, type EventChecks, type EventDetail, type EventSource, type Evidence, type Fact, type Section, type SuggestedTask, type Verdict } from "@/lib/types";
-import { Badge, Button, ErrorNote, Field, IconButton, Input, Kbd, Modal, Select, Spinner, Textarea, composing, cx, isTyping, useBackGuard, useToast } from "../ui";
+import { Badge, Button, ErrorNote, Field, Fold, IconButton, Input, Kbd, Modal, Select, Spinner, Textarea, composing, cx, isTyping, motionMs, useBackGuard, useToast } from "../ui";
 import { useSession } from "../Session";
 import type { VaNav } from "./Console";
 import { commitHeld, guardLeaving, useHeld } from "./live";
@@ -113,8 +113,8 @@ function QuoteLine({ ev, note, context, speaker, onJump }: { ev: Evidence; note:
   const [whole, setWhole] = useState(false);
   const shown = useMemo(() => shownOf(ev.quote, note, context), [ev.quote, note, context]);
   return (
-    <div className="rounded-lg bg-page text-[13px] text-ink-2">
-      <button onClick={onJump} className="flex w-full gap-2 rounded-lg px-2.5 py-2 text-left hover:bg-accent-soft" title="Show in transcript">
+    <div className="-mx-2.5 text-[13px] text-ink-2">
+      <button onClick={onJump} className="flex w-full gap-2 rounded-lg px-2.5 py-1 text-left hover:bg-accent-soft" title="Show in transcript">
         <Quote className="mt-0.5 h-3.5 w-3.5 shrink-0 text-ink-3" />
         <span className="min-w-0">
           <span className="font-medium text-ink">{speaker}</span>
@@ -128,6 +128,18 @@ function QuoteLine({ ev, note, context, speaker, onJump }: { ev: Evidence; note:
         </button>
       ) : null}
     </div>
+  );
+}
+
+/** The quotes under a note. They fold away once the note is decided and out of the hand, and open again when it is taken up. */
+function Quotes({ open, children }: { open: boolean; children: React.ReactNode }) {
+  // Nothing moves while the page opens.
+  const [moves, setMoves] = useState(false);
+  useEffect(() => setMoves(true), []);
+  return (
+    <Fold open={open} enter={moves}>
+      <div className="pt-1.5">{children}</div>
+    </Fold>
   );
 }
 
@@ -275,6 +287,9 @@ export function Verify({ nav, eventId }: { nav: VaNav; eventId: string }) {
   const editing = useRef<(Seen & { id: string }) | null>(null);
   // A decision moves the focus on to the next note. The click that made it must not bring the focus back.
   const movedOn = useRef(false);
+  // When the mouse last decided a note, and the note that was last brought into view.
+  const decidedAt = useRef(0);
+  const broughtIn = useRef<string | null>(null);
   const audioRef = useRef<HTMLAudioElement>(null);
   const searchRef = useRef<HTMLInputElement>(null);
   const transcriptRef = useRef<HTMLDivElement>(null);
@@ -492,6 +507,14 @@ export function Verify({ nav, eventId }: { nav: VaNav; eventId: string }) {
     setDetail((d) => (d ? { ...d, facts: d.facts.map((f) => (f.id === next.id ? { ...f, ...next } : f)) } : d));
   }
 
+  /** Brings a note into view, and once more when the quotes around it have folded and moved it. */
+  function bringIn(id: string) {
+    const scroll = () => broughtIn.current === id && document.getElementById(`fact-${id}`)?.scrollIntoView({ block: "nearest", behavior: calm() ? "auto" : "smooth" });
+    broughtIn.current = id;
+    scroll();
+    window.setTimeout(scroll, motionMs("--motion-list-collapse") + 50);
+  }
+
   function focusNextPending(afterId: string) {
     const index = facts.findIndex((f) => f.id === afterId);
     const rest = [...facts.slice(index + 1), ...facts.slice(0, index)];
@@ -499,7 +522,7 @@ export function Verify({ nav, eventId }: { nav: VaNav; eventId: string }) {
     if (next) {
       setFocusId(next.id);
       // Scroll only for keyboard work. With a mouse, moving the page would put a different button under the pointer.
-      if (lastInput.current === "key") document.getElementById(`fact-${next.id}`)?.scrollIntoView({ block: "nearest", behavior: calm() ? "auto" : "smooth" });
+      if (lastInput.current === "key") bringIn(next.id);
     }
   }
 
@@ -540,6 +563,7 @@ export function Verify({ nav, eventId }: { nav: VaNav; eventId: string }) {
       focusNextPending(fact.id);
       movedOn.current = true;
       window.setTimeout(() => (movedOn.current = false), 0);
+      if (lastInput.current === "mouse") decidedAt.current = Date.now();
     }
     // Saves for one fact go out one at a time, so a slow earlier save can never land on top of a later decision.
     const prior = saving.current[fact.id] ?? Promise.resolve();
@@ -853,7 +877,7 @@ export function Verify({ nav, eventId }: { nav: VaNav; eventId: string }) {
       const res = await rpc<{ suggested_tasks: number; accepted: number }>("submitEvent", { event_id: eventId, checks: checksRef.current ?? undefined });
       const asked = facts.filter((f) => f.verdict === "insufficient" && !f.resolved_at).length;
       const verified = res.accepted ? `${plural(res.accepted, "note")} verified` : "No notes verified";
-      leave(`Submitted. ${verified}${asked ? `, ${asked} for ${first} to confirm` : ""}.`, { message: submittedLine(first, detail.project.client_name, res.accepted, asked), reopen: true });
+      leave(`Submitted. ${verified}${asked ? `, ${asked} for ${first}` : ""}.`, { message: submittedLine(first, detail.project.client_name, res.accepted, asked), reopen: true });
     } catch (err) {
       say("submit", (err as Error).message);
     } finally {
@@ -905,7 +929,7 @@ export function Verify({ nav, eventId }: { nav: VaNav; eventId: string }) {
     if (next) {
       setFocusId(next.id);
       // The hand is on the bar below the list, so the list may move: the first note still to decide comes into view.
-      document.getElementById(`fact-${next.id}`)?.scrollIntoView({ block: "nearest", behavior: calm() ? "auto" : "smooth" });
+      bringIn(next.id);
     }
     bulkRun.current = Promise.all(ids.map((id) => saving.current[id]))
       // Each of the counted notes is approved by itself. Those left out are not touched.
@@ -1045,7 +1069,7 @@ export function Verify({ nav, eventId }: { nav: VaNav; eventId: string }) {
         e.preventDefault();
         const next = facts[Math.min(facts.length - 1, Math.max(0, index + (key === "j" ? 1 : -1)))];
         setFocusId(next.id);
-        document.getElementById(`fact-${next.id}`)?.scrollIntoView({ block: "nearest", behavior: calm() ? "auto" : "smooth" });
+        bringIn(next.id);
         return;
       }
       if (readOnly || !current || editId) return;
@@ -1084,6 +1108,8 @@ export function Verify({ nav, eventId }: { nav: VaNav; eventId: string }) {
   const count = (...of: Verdict[]) => facts.filter((f) => of.includes(f.verdict)).length;
   const verified = count("approved", "edited");
   const declined = count("declined");
+  // What the User is asked with Send or not, once this is submitted. A ticket that is there already is not sent again.
+  const toDecide = facts.filter((f) => (f.verdict === "approved" || f.verdict === "edited") && f.suggested_task && TASK_SECTIONS.includes(f.section) && !detail.ticketed?.includes(f.id)).length;
   const toConfirm = facts.filter((f) => f.verdict === "insufficient" && !f.resolved_at).length;
   // The summary was written before these words were corrected.
   const changed = facts.some((f) => isReworded(f) && (f.verdict === "approved" || f.verdict === "edited"));
@@ -1120,7 +1146,7 @@ export function Verify({ nav, eventId }: { nav: VaNav; eventId: string }) {
           </IconButton>
           <div className="min-w-[60%] flex-1 sm:min-w-0">
             <h1 className="truncate text-base font-semibold">{event.title}</h1>
-            <div className="truncate text-xs tabular-nums text-ink-3">
+            <div className="text-xs tabular-nums text-ink-3">
               <button
                 className="text-accent hover:underline"
                 onClick={() => {
@@ -1133,7 +1159,11 @@ export function Verify({ nav, eventId }: { nav: VaNav; eventId: string }) {
               {", "}
               {SOURCE_LABEL[event.source]}
               {event.source === "email" && event.source_name ? `, ${event.source_name.toLowerCase()}` : ""}, {inSentence(dateTime(event.occurred_at, tz))}
-              {!readOnly && detail.position.total > 0 ? `, ${detail.position.index} of ${detail.position.total} to verify` : ""}
+              {!readOnly && detail.position.total > 1 ? (
+                <>
+                  , <span className="whitespace-nowrap">{`${detail.position.index} of ${detail.position.total} to verify`}</span>
+                </>
+              ) : null}
             </div>
           </div>
           {nav.waiting ? (
@@ -1496,6 +1526,10 @@ export function Verify({ nav, eventId }: { nav: VaNav; eventId: string }) {
                           id={`fact-${f.id}`}
                           data-pending-fact={!done && !readOnly ? "" : undefined}
                           data-tour={f.id === (facts.find((x) => x.verdict === "pending") ?? facts[0])?.id ? "fact" : undefined}
+                          onClickCapture={(e) => {
+                            // The notes move up after a decision. The second click of a double click must not decide the one that came under the hand.
+                            if (Date.now() - decidedAt.current < 400) e.stopPropagation();
+                          }}
                           onClick={() => {
                             if (!movedOn.current) setFocusId(f.id);
                           }}
@@ -1577,7 +1611,7 @@ export function Verify({ nav, eventId }: { nav: VaNav; eventId: string }) {
                                     <div className="space-y-2">
                                       <label className="flex items-center gap-2 text-[13px] font-medium">
                                         <input type="checkbox" className="h-4 w-4 accent-[#0d0d0d]" checked={draft.withTask} onChange={(e) => setDraft({ ...draft, withTask: e.target.checked })} />
-                                        Add a ticket from this note
+                                        {detail.ticketed?.includes(f.id) ? "Ticket from this note" : `Suggest a ticket to ${first}`}
                                       </label>
                                       {draft.withTask ? (
                                         <>
@@ -1688,7 +1722,7 @@ export function Verify({ nav, eventId }: { nav: VaNav; eventId: string }) {
                                   </p>
                                 )
                               ) : null}
-                              {quotes ? <div className="mt-2.5">{quotes}</div> : null}
+                              {quotes ? <Quotes open={!done || focused}>{quotes}</Quotes> : null}
                               {f.answer ? (
                                 <div className="mt-2.5 space-y-1 text-sm [overflow-wrap:anywhere]">
                                   {f.answer.question ? (
@@ -1768,7 +1802,7 @@ export function Verify({ nav, eventId }: { nav: VaNav; eventId: string }) {
                                 <p className="mt-2 text-[13px] text-ink-3">
                                   No ticket
                                   <button className="ml-2 font-medium text-accent hover:underline pointer-coarse:min-h-11" onClick={() => addTicket(f)}>
-                                    Add ticket
+                                    Suggest a ticket
                                   </button>
                                 </p>
                               ) : null}
@@ -1827,15 +1861,15 @@ export function Verify({ nav, eventId }: { nav: VaNav; eventId: string }) {
                                         <Button size="sm" variant={focused && quiet ? "primary" : "outline"} icon={<Check className="h-3.5 w-3.5" />} onClick={() => approve(f)}>
                                           Approve {focused ? <Key>A</Key> : null}
                                         </Button>
-                                        <Button size="sm" icon={<Pencil className="h-3.5 w-3.5" />} onClick={() => startEdit(f)}>
+                                        <Button size="sm" variant="ghost" icon={<Pencil className="h-3.5 w-3.5" />} onClick={() => startEdit(f)}>
                                           Edit {focused ? <Key>E</Key> : null}
                                         </Button>
                                       </>
                                     )}
-                                    <Button size="sm" icon={<X className="h-3.5 w-3.5" />} onClick={() => decide(f, "declined")}>
+                                    <Button size="sm" variant="ghost" icon={<X className="h-3.5 w-3.5" />} onClick={() => decide(f, "declined")}>
                                       Decline {focused ? <Key>D</Key> : null}
                                     </Button>
-                                    <Button size="sm" icon={<CircleHelp className="h-3.5 w-3.5" />} onClick={() => decide(f, "insufficient")}>
+                                    <Button size="sm" variant="ghost" icon={<CircleHelp className="h-3.5 w-3.5" />} onClick={() => decide(f, "insufficient")}>
                                       Ask {first} {focused ? <Key>I</Key> : null}
                                     </Button>
                                   </div>
@@ -1881,7 +1915,8 @@ export function Verify({ nav, eventId }: { nav: VaNav; eventId: string }) {
             <div className="sticky bottom-0 z-10 flex flex-wrap items-center gap-3 border-t border-line bg-white px-4 py-3 lg:static">
               {/* Escalate sits apart on the left, away from Submit. */}
               <Button
-                icon={<Flag className="h-4 w-4" />}
+                variant="ghost"
+                className="-ml-3"
                 onClick={() => {
                   say("escalate", null);
                   setEscalate("");
@@ -1937,7 +1972,8 @@ export function Verify({ nav, eventId }: { nav: VaNav; eventId: string }) {
       >
         <div className="space-y-1.5 text-sm tabular-nums text-ink">
           <p>{verified ? `${first} will see ${plural(verified, "verified note")}.` : `${first} will see no verified notes.`}</p>
-          {toConfirm ? <p>{`${plural(toConfirm, "note goes", "notes go")} to ${first} to confirm.`}</p> : null}
+          {toConfirm ? <p>{`${plural(toConfirm, "note goes", "notes go")} to ${first}.`}</p> : null}
+          {toDecide ? <p>{`${plural(toDecide, "ticket goes", "tickets go")} to ${first} to decide.`}</p> : null}
         </div>
         {summary && (declined || changed || passing) ? (
           <div className="mt-4 text-sm">

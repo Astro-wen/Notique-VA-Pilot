@@ -457,6 +457,8 @@ export interface EventDetail {
   verify_by?: VerifyBy | null;
   /** The client's earlier open questions, risks and next steps, so the VA can mark the ones this conversation settles. */
   openItems?: { id: string; section: Section; statement: string; event_title: string }[];
+  /** The notes whose ticket is there already, or whose promise goes on in a newer note. Submit sends the User no ticket from them. */
+  ticketed?: string[];
 }
 
 export type WatchStatus = "active" | "met" | "paused" | "closed";

@@ -259,8 +259,8 @@ test("P4: a date worked out from next weekend is not clear", () => {
 
 test("P5: after Submit the line says who really has the notes", () => {
   assert.equal(submittedLine("Morgan", "Lionel Park", 3, 1), "Morgan has the notes for Lionel Park.");
-  assert.equal(submittedLine("Morgan", "Lionel Park", 0, 1), "Morgan has 1 note to confirm.");
-  assert.equal(submittedLine("Morgan", "Lionel Park", 0, 2), "Morgan has 2 notes to confirm.");
+  assert.equal(submittedLine("Morgan", "Lionel Park", 0, 1), "Morgan has 1 note to look at.");
+  assert.equal(submittedLine("Morgan", "Lionel Park", 0, 2), "Morgan has 2 notes to look at.");
   assert.equal(submittedLine("Morgan", "Lionel Park", 0, 0), "Submitted. No notes for Morgan.");
 });
 

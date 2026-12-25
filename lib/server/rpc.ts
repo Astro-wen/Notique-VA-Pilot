@@ -992,6 +992,14 @@ async function newerThan(notes: { id: string; section: string }[]): Promise<Set<
   return new Set(notes.filter((n) => later.get(n.id)?.some((x) => x.section === n.section && x.verdict !== "declined")).map((n) => n.id));
 }
 
+/** The notes Submit suggests no ticket from: they had one, the promise they replace holds one, or a newer note took them over. */
+async function ticketedNotes(notes: Pick<Fact, "id" | "section" | "supersedes_id">[], held: Held[]): Promise<string[]> {
+  if (notes.length === 0) return [];
+  const [made, later] = await Promise.all([db().from("tasks").select("origin_fact_id").in("origin_fact_id", notes.map((n) => n.id)), newerThan(notes)]);
+  const had = new Set((q(made) as { origin_fact_id: string }[]).map((t) => t.origin_fact_id));
+  return notes.filter((n) => had.has(n.id) || later.has(n.id) || held.some((h) => h.notes.has(n.id) || (!!n.supersedes_id && h.notes.has(n.supersedes_id)))).map((n) => n.id);
+}
+
 /** Which of these notes a newer one that stands has replaced, for the lists. Also one that waits for its check or for the User's answer. */
 async function replacedNotes(ids: string[]): Promise<Set<string>> {
   const found = new Set<string>();
@@ -2986,7 +2994,8 @@ export const handlers: Record<string, Handler> = {
     const factRows = q(await db().from("facts").select("*").eq("event_id", event.id).order("position").order("created_at")) as any[];
     const names = await nameMap([...factRows.map((f) => f.verified_by), ...Object.values(event.checks?.by ?? {})]);
     let facts = await withCorrectedFrom(factRows.map((f) => withDecider(f, names, event.agent_id)));
-    const held = await ticketsOf(event.project_id, facts.map((f) => f.id));
+    const found = await ticketsOf(event.project_id, facts.flatMap((f) => [f.id, ...(f.supersedes_id ? [f.supersedes_id] : [])]));
+    const held = found.filter((h) => facts.some((f) => h.notes.has(f.id)));
     facts = withTicketDay(await withDayKind(facts), await decorateTasks(held.map((h) => h.task)), held);
     const on = await readOnNotes(facts.map((f) => f.id), unread);
     facts = facts.map((f) => ({ ...f, question: on.get(f.id)?.question ?? null, answer: on.get(f.id)?.answer ?? null }));
@@ -3013,7 +3022,7 @@ export const handlers: Record<string, Handler> = {
       }
     }
     const canReopen = event.status === "submitted" && !!event.submitted_at && Date.now() - new Date(event.submitted_at).getTime() < 24 * 3600 * 1000;
-    const openItems = await openItemsFor(event);
+    const [openItems, ticketed] = await Promise.all([openItemsFor(event), ticketedNotes(facts, found)]);
     return {
       event: { ...stripEvent(event), checks: { ...event.checks, by: tickedBy }, review_ms: Number(event.review_ms) },
       project,
@@ -3024,6 +3033,7 @@ export const handlers: Record<string, Handler> = {
       verify_by,
       canReopen,
       openItems,
+      ticketed,
     };
   },
 
