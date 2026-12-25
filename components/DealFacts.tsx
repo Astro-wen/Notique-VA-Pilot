@@ -443,6 +443,74 @@ export function DealFacts({
   );
 }
 
+/** How many closed notes stand at once. */
+const DONE_SHOWN = 20;
+
+/** For the VA: the promises, risks and questions that were closed, folded. Each can be opened again, and is then back in its place. */
+export function DoneNotes({ facts, tz, userName, onResolved }: { facts: Fact[]; tz?: string; userName?: string; /** Opens the note again, or with false closes it, and resolves once the page shows it. */ onResolved: (fact: Fact, undo: boolean) => Promise<unknown> }) {
+  const answered = useAnswered(facts);
+  const [open, setOpen] = useState(false);
+  const [all, setAll] = useState(false);
+  const [busy, setBusy] = useState<string | null>(null);
+  const [failed, setFailed] = useState<{ id: string; message: string } | null>(null);
+  if (answered.list.length === 0) return null;
+  const shown = all ? answered.list : answered.list.slice(0, DONE_SHOWN);
+
+  async function openAgain(fact: Fact) {
+    if (busy) return;
+    setBusy(fact.id);
+    setFailed(null);
+    answered.hold(fact);
+    try {
+      await onResolved(fact, true);
+      answered.settle(fact.id, "Open again.", () => onResolved(fact, false));
+    } catch (err) {
+      answered.release(fact.id);
+      setFailed({ id: fact.id, message: (err as Error).message });
+    } finally {
+      setBusy(null);
+    }
+  }
+
+  return (
+    <section className="overflow-hidden rounded-xl border border-line bg-white">
+      <SectionRow label="Done" count={answered.open.length} open={open} onToggle={() => setOpen(!open)} />
+      <Fold open={open} enter>
+        <div className="divide-y divide-line px-4">
+          {shown.map((f) => (
+            <AnswerRow key={f.id} answered={answered} row={f}>
+              {(held) => (
+                <>
+                  <FactRow
+                    fact={f}
+                    tz={tz}
+                    userName={userName}
+                    action={
+                      <Button size="sm" busy={busy === f.id} disabled={held} onClick={() => void openAgain(f)}>
+                        Open again
+                      </Button>
+                    }
+                  />
+                  {failed?.id === f.id ? (
+                    <p role="alert" className="-mt-1 pb-3 text-[13px] text-bad">
+                      {failed.message}
+                    </p>
+                  ) : null}
+                </>
+              )}
+            </AnswerRow>
+          ))}
+          {shown.length < answered.list.length ? (
+            <Button variant="link" size="sm" className="my-2" onClick={() => setAll(true)}>
+              Show all {answered.list.length}
+            </Button>
+          ) : null}
+        </div>
+      </Fold>
+    </section>
+  );
+}
+
 /** The heading of a section that opens on demand. */
 function SectionRow({ label, count, mark, open, onToggle }: { label: string; count: number; mark?: React.ReactNode; open: boolean; onToggle: () => void }) {
   return (

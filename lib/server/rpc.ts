@@ -97,7 +97,7 @@ import type {
   SuggestedTask,
   WaitingRow,
 } from "@/lib/types";
-import { SECTION_KEYS, SECTION_TAGS, TASK_SECTIONS } from "@/lib/types";
+import { OPEN_SECTIONS, SECTION_KEYS, SECTION_TAGS, TASK_SECTIONS } from "@/lib/types";
 
 export class RpcError extends Error {
   status: number;
@@ -2450,6 +2450,7 @@ async function buildProject(project: Project, forAgent: boolean, withUnverified 
   let historyFacts: Fact[] = [];
   let userDeclined: Fact[] = [];
   let userAnswered: Fact[] = [];
+  let done: Fact[] = [];
   if (submittedIds.length) {
     const decorated = noteRows.map((r) => {
       const ev = submitted.find((e) => e.id === r.event_id);
@@ -2477,6 +2478,16 @@ async function buildProject(project: Project, forAgent: boolean, withUnverified 
     const closed = decorated.filter((f) => f.resolved_at && f.verdict === "insufficient");
     needsInput = needsInput.map((f) => ({ ...f, question: on.get(f.id)?.question ?? null, ...(forAgent ? { asked_by: names[askers.get(f.id) ?? ""] ?? null } : {}) }));
     userAnswered = answeredOf(forAgent ? closed : closed.filter((f) => !on.get(f.id)?.settled), on);
+    if (!forAgent) {
+      // What a later note replaced is history, also where a note that was thrown out stands between the two.
+      const old = new Map(decorated.map((f) => [f.id, f.supersedes_id]));
+      const replaced = new Set<string>();
+      for (const f of [...facts, ...historyFacts, ...closed]) for (let id = f.supersedes_id; id && !replaced.has(id); id = old.get(id) ?? null) replaced.add(id);
+      const moved = (f: Fact) => held.some((h) => h.notes.has(f.id) && h.task.origin_fact_id !== f.id && facts.some((x) => x.id === h.task.origin_fact_id));
+      done = [...historyFacts, ...closed.filter((f) => !on.get(f.id)?.answer || on.get(f.id)?.settled)]
+        .filter((f) => OPEN_SECTIONS.includes(f.section) && !replaced.has(f.id) && !moved(f))
+        .sort((a, b) => (b.resolved_at ?? "").localeCompare(a.resolved_at ?? ""));
+    }
   }
 
   if (unchecked.length) {
@@ -2548,6 +2559,7 @@ async function buildProject(project: Project, forAgent: boolean, withUnverified 
     needsInput,
     userDeclined,
     userAnswered,
+    ...(forAgent ? {} : { closed: done }),
     tasks: forAgent
       ? tasks.map((task) => {
           const t = struck.has(task.id) ? { ...task, title_parts: struck.get(task.id) } : task;

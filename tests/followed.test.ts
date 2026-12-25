@@ -2854,3 +2854,35 @@ test("V52: a delete that fails halfway leaves the conversation verified, and the
   await va("deleteEvent", { event_id: second });
   assert.deepEqual([tables.events.map((e) => e.id), tables.tasks.map((t) => t.origin_fact_id)], [[first], [factOf(first).id, factOf(first, 1).id]]);
 });
+
+test("V80: what was closed is listed for the VA and can be opened again, without what a later note replaced", async () => {
+  const PAY = { section: "next_steps", tag: "Client", subject: "Connie", statement: "Connie will send her pay stubs." };
+  const ROOF = { section: "risks", tag: null, statement: "The roof may need work." };
+  const first = await add(user, "First meeting", "text_upload", [COMPS, PAY, ROOF, { section: "budget", tag: "Budget", statement: "Connie asks $400,000." }]);
+  await submit(first);
+  const [ticket] = tables.tasks;
+  const note = (words: string) => tables.facts.find((f) => f.statement === words) as Row;
+  const promise = note(COMPS.statement);
+  Object.assign(ticket, { status: "delivered", delivered_at: "2026-12-24T09:00:00Z" });
+  const closed = async (who = va) => (await who("getProject", { project_id: PROJECT })).closed?.map((f: Row) => f.statement);
+  assert.deepEqual([await closed(), await closed(user)], [[], undefined]);
+  for (const [at, fact] of [promise, note(PAY.statement), note(ROOF.statement)].entries()) {
+    await va("resolveFact", { fact_id: fact.id });
+    fact.resolved_at = `2026-12-24T1${at}:00:00Z`;
+  }
+  assert.deepEqual(await closed(), [ROOF.statement, PAY.statement, promise.statement]);
+  // Opened again it is back in its place, and its ticket is as it was.
+  const before = JSON.stringify(tables.tasks);
+  await va("resolveFact", { fact_id: promise.id, undo: true });
+  assert.deepEqual([await closed(), JSON.stringify(tables.tasks)], [[ROOF.statement, PAY.statement], before]);
+  assert.ok((await va("getProject", { project_id: PROJECT })).facts.some((f: Row) => f.id === promise.id));
+  // A later note replaces the risk, through one that was thrown out.
+  const second = await add(user, "Roofer called", "text_upload", [{ ...ROOF, statement: "The roof may leak." }]);
+  factOf(second).supersedes_id = note(ROOF.statement).id;
+  await submit(second, [factOf(second).id]);
+  assert.deepEqual(await closed(), [ROOF.statement, PAY.statement]);
+  const third = await add(user, "Roofer came", "text_upload", [{ ...ROOF, statement: "The roof needs $3,000 of work." }]);
+  factOf(third).supersedes_id = factOf(second).id;
+  await submit(third);
+  assert.deepEqual(await closed(), [PAY.statement]);
+});

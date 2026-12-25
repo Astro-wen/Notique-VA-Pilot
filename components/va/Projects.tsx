@@ -8,7 +8,7 @@ import type { EventRow, Fact, Project, ProjectDetail, ProjectListItem, ShareLink
 import { AddEventDialog } from "../AddEventDialog";
 import { RowTitle } from "../Amounts";
 import { ContactsDialog, ContactsLine } from "../ClientContacts";
-import { DealFacts, FactRow } from "../DealFacts";
+import { DealFacts, DoneNotes, FactRow } from "../DealFacts";
 import { profileNote } from "../dealNote";
 import { AddFile, FileItem } from "../FileList";
 import { AnswerRow, useAnswered } from "../InPlace";
@@ -552,6 +552,7 @@ export function ProjectView({ nav, projectId, tab, taskId, note }: { nav: VaNav;
                 settle={(f, { busy, close }) => <SettleAnswer fact={f} checking={data.events.find((e) => e.id === f.event_id)?.status === "submitted" ? undefined : () => nav.go("event", { id: f.event_id })} busy={busy} onDone={close} onSaved={() => reload(true).then(nav.refreshCounts)} />}
               />
             )}
+            <DoneNotes facts={data.closed ?? []} tz={tz} userName={first} onResolved={setResolved} />
           </div>
           {data.events.length ? (
             <Card className="self-start">

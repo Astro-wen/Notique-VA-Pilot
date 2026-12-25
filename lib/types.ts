@@ -551,6 +551,8 @@ export interface ProjectDetail {
   userDeclined?: Fact[];
   /** Notes the user answered in their own words, newest first. They are closed and nothing in them is verified, so they are not among `facts`. */
   userAnswered?: Fact[];
+  /** VA only: the promises, risks and questions that were closed, newest first. One a later note replaced is not here. */
+  closed?: Fact[];
   /** VA view only: what is new here until it is opened: "note:<id>", "files:<client>" and "task:<id>". */
   unopened?: string[];
   tasks: Task[];
