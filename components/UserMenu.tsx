@@ -2,7 +2,7 @@
 import { useEffect, useRef, useState } from "react";
 import Link from "next/link";
 import { usePathname } from "next/navigation";
-import { CircleHelp, KeyRound, Lightbulb, LogOut, Settings2, Workflow } from "lucide-react";
+import { CircleHelp, KeyRound, Lightbulb, LogOut, Settings2 } from "lucide-react";
 import { ChangePassword } from "./ChangePassword";
 import { useSession } from "./Session";
 import { replayTours } from "./Coach";
@@ -72,9 +72,6 @@ export function UserMenu() {
             <div className="truncate text-xs text-ink-3">{profile.email}</div>
           </div>
           <div className="border-t border-line pt-1">
-            <Link role="menuitem" className={item} href={profile.role === "va" ? "/va?view=how" : "/how"} onClick={() => setOpen(false)}>
-              <Workflow className={icon} aria-hidden /> How it works
-            </Link>
             <Link role="menuitem" className={item} href="/help" onClick={() => setOpen(false)}>
               <CircleHelp className={icon} aria-hidden /> Help
             </Link>

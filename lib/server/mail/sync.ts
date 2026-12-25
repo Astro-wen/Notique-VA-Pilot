@@ -877,7 +877,7 @@ function checkResult(raw: unknown): MailCheckResult | null {
   return { filed, conversations, suggested, complete };
 }
 
-/** What the page of email and uploads shows. available is false when the tables are missing, and where practice mail is off. Never throws. */
+/** What the Email page shows. available is false when the tables are missing, and where practice mail is off. Never throws. */
 export async function mailStatus(agentId: string): Promise<MailStatus> {
   const unavailable: MailStatus = { available: false, mailbox: null, senders: [], projects_with_email: 0, projects_total: 0 };
   if (!practiceMailAllowed()) return unavailable;

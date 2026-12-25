@@ -8,7 +8,7 @@ import type { EventRow, EventSource, Project } from "@/lib/types";
 import { Button, ErrorNote, Field, IconButton, Input, Modal, Select, Textarea, cx } from "./ui";
 import { useSession } from "./Session";
 
-export type AddKind = "audio" | "transcript" | "texts" | "note" | "files";
+type AddKind = "audio" | "transcript" | "texts" | "note" | "files";
 
 /** In the order people reach for them. */
 const KINDS: { key: AddKind; name: string; /** Joins it to a client in a title: "Note about Dana Whitfield". */ link: string; icon: React.ReactNode }[] = [
@@ -34,7 +34,6 @@ interface Props {
   projects: Project[];
   agentId?: string;
   defaultProjectId?: string;
-  defaultKind?: AddKind;
   onCreated: (event: EventRow) => void;
   onProjectCreated?: (project: Project) => void;
   /** Dialog heading. The user side calls this adding material. */
@@ -206,7 +205,7 @@ interface Outcome {
   client: string;
 }
 
-export function AddEventDialog({ open, onClose, projects, agentId, defaultProjectId, defaultKind, onCreated, onProjectCreated, heading, userName, onFilesAdded }: Props) {
+export function AddEventDialog({ open, onClose, projects, agentId, defaultProjectId, onCreated, onProjectCreated, heading, userName, onFilesAdded }: Props) {
   const { me } = useSession();
   // With a heading this is the user's own dialog: one thing at a time, plain words, and an ending that says who has it.
   const user = !!heading;
@@ -215,7 +214,7 @@ export function AddEventDialog({ open, onClose, projects, agentId, defaultProjec
   // The day and time are the User's, whatever clock the device keeps. The VA often sits on another side of the world.
   const theirs = me?.agents.find((a) => a.id === agentId);
   const tz = user ? me?.profile.timezone : theirs?.timezone;
-  const firstKind = user ? (defaultKind ?? null) : (defaultKind ?? "audio");
+  const firstKind = user ? null : "audio";
   // Opened on a client's own page: the client is known and stands in the title instead of a field.
   const known = user && defaultProjectId ? (projects.find((p) => p.id === defaultProjectId)?.client_name ?? null) : null;
   const scope = [me?.profile.id ?? "", agentId ?? "", defaultProjectId ?? "", user ? "user" : "staff"].join(":");
@@ -884,7 +883,7 @@ export function AddEventDialog({ open, onClose, projects, agentId, defaultProjec
       </Button>
     ) : user && !kind ? undefined : (
       <>
-        {user && !defaultKind ? (
+        {user ? (
           <Button onClick={() => choose(null)} disabled={busy}>
             Back
           </Button>

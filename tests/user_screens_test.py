@@ -587,7 +587,7 @@ def main():
         # 9. Help asks the assistant, and a day that falls before the assistant is back is said
         page.clock.set_fixed_time("2026-12-25T02:00:00Z")
         page.goto(f"{BASE}/help")
-        page.click("button:has-text('Ask VA1')")
+        page.click("button:has-text('Send VA1 a request')")
         page.wait_for_selector("[data-modal] >> text=New request")
         page.locator("[data-modal] textarea").first.fill("Shortlist of three condos")
         page.click("button:has-text('Add a day you need it by')")

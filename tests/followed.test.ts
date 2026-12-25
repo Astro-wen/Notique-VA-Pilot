@@ -1493,3 +1493,27 @@ test("the ticket shows what a later conversation asked, checked or not, and chan
   assert.equal((await read()).questions.length, 1);
   await assert.rejects(user("clientQuestions", { task_id: ticket.id }), /only available to the VA team/);
 });
+
+test("everyone is told whether this site has email, and the Email page counts the emails of the week", async (t) => {
+  t.after(() => {
+    delete process.env.VERCEL_ENV;
+    delete process.env.PRACTICE_MAIL;
+  });
+  const told = async () => [(await user("me", {})).mail, (await va("me", {})).mail];
+  assert.deepEqual(await told(), [true, true]);
+  process.env.VERCEL_ENV = "production";
+  assert.deepEqual(await told(), [false, false]);
+  process.env.PRACTICE_MAIL = "on";
+  assert.deepEqual(await told(), [true, true]);
+
+  const count = async () => (await va("vaQueue", { agent_id: USER.id })).sources;
+  await add(user, "Texts", "text_upload", []);
+  assert.deepEqual(await count(), { email: { count_week: 0, last_at: null } });
+  await add(user, "Email one", "note", []);
+  await add(user, "Email two", "note", []);
+  const [, one, two] = tables.events;
+  one.source = two.source = "email";
+  one.created_at = new Date(Date.now() - 3600000).toISOString();
+  two.created_at = new Date(Date.now() - 9 * 24 * 3600000).toISOString();
+  assert.deepEqual(await count(), { email: { count_week: 1, last_at: one.created_at } });
+});

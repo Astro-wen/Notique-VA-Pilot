@@ -159,7 +159,7 @@ export function homeFor(role: Role): string {
 }
 
 /** The screens each role can open. A link to anything else leads to the role's home. */
-const SCREENS: Record<Role, string[]> = { agent: ["agent", "help", "how"], va: ["va", "help", "how"], admin: ["va", "admin", "help", "how"] };
+const SCREENS: Record<Role, string[]> = { agent: ["agent", "help"], va: ["va", "help"], admin: ["va", "admin", "help"] };
 
 /** The sign-in address that remembers the screen someone was on, or was sent a link to. */
 export function signInPath(): string {
@@ -179,7 +179,7 @@ export function afterSignIn(role: Role): string {
 let screenNow: string | null = null;
 let screenBefore: string | null = null;
 
-/** For Help and How it works: goes back to the screen the person came from, or home when they arrived here directly. */
+/** For Help: goes back to the screen the person came from, or home when they arrived here directly. */
 export function useLeave(): () => void {
   const router = useRouter();
   const { me } = useSession();

@@ -1,15 +1,16 @@
 "use client";
 import { useCallback, useEffect, useRef, useState } from "react";
+import { useSearchParams } from "next/navigation";
 import { Mail, RefreshCw } from "lucide-react";
 import { rpc } from "@/lib/client/api";
 import { agoWords, dateTime, inSentence, isPast } from "@/lib/client/format";
-import type { MailCheckResult, MailSender, MailStatus, MailboxInfo, Project } from "@/lib/types";
-import { Badge, Button, Card, SectionTitle, Select, cx, motionMs, useLoad, useToast } from "../ui";
+import type { MailCheckResult, MailSender, MailStatus, MailboxInfo, Project, QueueResult } from "@/lib/types";
+import { Button, Card, Empty, ErrorNote, PageHeader, SectionTitle, Select, Spinner, cx, motionMs, useLoad, useToast } from "../ui";
 import type { VaNav } from "./Console";
 import { HeldRow } from "./HeldRow";
 import { useHeld, useLiveRows, type SendOptions } from "./live";
 
-export interface MailState {
+interface MailState {
   status: MailStatus | null;
   /** True once the first answer for this user is in, whatever it was. */
   ready: boolean;
@@ -21,19 +22,17 @@ export interface MailState {
 
 const MORE_WAITING = "There is more email. Check again.";
 
-/** What the last check brought in: "2 new conversations. 1 sender needs a client." */
+/** What the last check brought in: "2 new conversations." Senders without a client are in the list below, so they are not counted here. */
 function checkSummary(result: MailCheckResult | null): string {
   if (!result) return "";
-  const parts: string[] = [];
-  if (result.conversations) parts.push(result.conversations === 1 ? "1 new conversation." : `${result.conversations} new conversations.`);
-  if (result.suggested) parts.push(result.suggested === 1 ? "1 sender needs a client." : `${result.suggested} senders need a client.`);
-  if (parts.length) return parts.join(" ");
+  if (result.conversations) return result.conversations === 1 ? "1 new conversation." : `${result.conversations} new conversations.`;
+  if (result.suggested) return "";
   // A check that had to stop early cannot say there is nothing new.
   return result.complete ? "No new email." : MORE_WAITING;
 }
 
 /** The mailbox of the user being served: its status, and the calls that change it. */
-export function useMail(nav: VaNav, onFiled: () => void): MailState {
+function useMail(nav: VaNav, onFiled: () => void): MailState {
   const agentId = nav.agent.id;
   const { refreshCounts } = nav;
   // The status on screen, with the user it belongs to. A refresh that fails keeps it there.
@@ -124,10 +123,9 @@ function statusLine(status: MailStatus, box: MailboxInfo, checking: boolean, tz:
   return { text: `Checked ${agoWords(box.last_sync_at, tz)}. ${checkSummary(box.last_result)}`.trim() };
 }
 
-/** The Email card on Email and uploads. Not drawn when the server has no mail set up. */
-export function MailCard({ mail, nav, week }: { mail: MailState; nav: VaNav; week: { count_week: number; last_at: string | null } | undefined }) {
-  const status = mail.status;
-  const box = status?.mailbox?.status === "on" ? status.mailbox : null;
+/** The mailbox: connect it, check it, disconnect it. */
+function MailCard({ mail, status, nav, week }: { mail: MailState; status: MailStatus; nav: VaNav; week: QueueResult["sources"]["email"] }) {
+  const box = status.mailbox?.status === "on" ? status.mailbox : null;
   const again = box?.check_again_at ?? null;
 
   // Check now wakes up by itself once the wait is over.
@@ -152,35 +150,29 @@ export function MailCard({ mail, nav, week }: { mail: MailState; nav: VaNav; wee
     if (!at || at === document.body) actions.current?.querySelector<HTMLButtonElement>("button:not(:disabled)")?.focus();
   }, [connected]);
 
-  if (!status || !status.available) return null;
-
   async function swap(key: "connect" | "disconnect") {
     refocus.current = true;
     const ok = await mail.run(key, key === "connect" ? "connectMailbox" : "disconnectMailbox", {});
     if (!ok) refocus.current = false;
   }
 
-  const first = nav.agent.name.split(" ")[0];
   const checking = !!box && (box.syncing || mail.busy === "check");
   const line = box ? statusLine(status, box, checking, nav.agent.timezone) : null;
   const problem = mail.problem && ["check", "connect", "disconnect"].includes(mail.problem.key) ? mail.problem.message : null;
 
   return (
     <Card className={cx("flex flex-col p-4", !box && "border-dashed")}>
-      <div className="flex items-start gap-3">
+      <div className="flex items-center gap-3">
         <div className={cx("flex h-10 w-10 shrink-0 items-center justify-center rounded-lg bg-page", box ? "text-ink-2" : "text-ink-3")}>
           <Mail className="h-5 w-5" />
         </div>
         <div className="min-w-0 flex-1">
-          <div className="flex flex-wrap items-center gap-x-2 gap-y-0.5">
-            <span className="font-semibold">Email</span>
-            <Badge>Practice mailbox</Badge>
-          </div>
-          <div className="text-xs tabular-nums text-ink-3">{box ? weekLine(week?.count_week ?? 0, week?.last_at, nav.agent.timezone) : "Not connected"}</div>
+          <div className="font-semibold">Practice mailbox</div>
+          {box ? <div className="text-xs tabular-nums text-ink-3">{weekLine(week.count_week, week.last_at, nav.agent.timezone)}</div> : null}
         </div>
       </div>
-      <p role="status" className={cx("mt-3 flex-1 text-[13px] tabular-nums", problem || line?.bad ? "text-bad" : "text-ink-2")}>
-        {problem ?? (line ? line.text : `Simulated client email for ${first}, for testing.`)}
+      <p role="status" className={cx("text-[13px] tabular-nums", (problem || line) && "mt-3", problem || line?.bad ? "text-bad" : "text-ink-2")}>
+        {problem ?? line?.text}
       </p>
       <div ref={actions} className="mt-4 flex items-center justify-between gap-2">
         {box ? (
@@ -203,7 +195,7 @@ export function MailCard({ mail, nav, week }: { mail: MailState; nav: VaNav; wee
 }
 
 /** "3 this week, last one 4 hours ago" */
-export function weekLine(count: number, last: string | null | undefined, tz: string): string {
+function weekLine(count: number, last: string | null | undefined, tz: string): string {
   return count ? `${count} this week${count > 1 ? ", last one" : ","} ${agoWords(last, tz)}` : "None this week";
 }
 
@@ -228,7 +220,7 @@ const said = new Map<string, string>();
 const SETTLE_MS = 400;
 
 /** Senders whose name matches a client while their address is on no client's card. The VA says whose they are. */
-export function MailSenders({ mail, nav, projects, inView }: { mail: MailState; nav: VaNav; projects: Project[]; /** Opened to work on these: the list comes into view. */ inView?: boolean }) {
+function MailSenders({ mail, nav, projects, inView }: { mail: MailState; nav: VaNav; projects: Project[]; /** Opened to work on these: the list comes into view. */ inView?: boolean }) {
   const agentId = nav.agent.id;
   const toast = useToast();
   // Neither answer can be taken back on the server, so both wait while Undo is on offer.
@@ -404,6 +396,38 @@ export function MailSenders({ mail, nav, projects, inView }: { mail: MailState; 
           })}
         </ul>
       </Card>
+    </div>
+  );
+}
+
+/** The User's mailbox, and the senders whose client only the VA knows. */
+export function MailPage({ nav }: { nav: VaNav }) {
+  const { data, error, reload } = useLoad(() => rpc<QueueResult>("vaQueue", { agent_id: nav.agent.id }), [nav.agent.id], { refreshMs: 30000 });
+  const mail = useMail(nav, () => {
+    reload(true);
+    nav.refreshCounts();
+  });
+  const toSenders = useSearchParams().get("focus") === "senders";
+  return (
+    <div className="mx-auto max-w-6xl">
+      <PageHeader title="Email" />
+      {error && !data ? (
+        <ErrorNote className="mt-4" message={error} onRetry={() => reload()} />
+      ) : !data || !mail.ready ? (
+        // The page comes up whole.
+        <Spinner />
+      ) : !mail.status?.available ? (
+        <Card className="mt-4">
+          <Empty icon={<Mail className="h-5 w-5" />} title="Email is not available right now" />
+        </Card>
+      ) : (
+        <>
+          <div className="mt-4 max-w-md">
+            <MailCard mail={mail} status={mail.status} nav={nav} week={data.sources.email} />
+          </div>
+          <MailSenders mail={mail} nav={nav} projects={data.projects} inView={toSenders} />
+        </>
+      )}
     </div>
   );
 }

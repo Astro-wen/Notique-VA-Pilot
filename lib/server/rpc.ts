@@ -42,6 +42,7 @@ import { byVerify, checkBy, datedWork, dayOf, dueCounts, earlyWork, localDay, pr
 import { ANSWERED, asNew, firstWords, newMessagesOn, questionIn, type Said } from "./unread";
 import { ANSWER_MAX, ASK, QUESTION_MAX, askWith, readOnNotes, wantsWords } from "./questions";
 import { pendingSenderCount, syncAllMailboxes } from "./mail/sync";
+import { practiceMailAllowed } from "./mail/practice/allowed";
 import type {
   ChangedSince,
   AdminUser,
@@ -2104,7 +2105,7 @@ export const handlers: Record<string, Handler> = {
       answered = (q(await db().from("audit_log").select("at").eq("action", "profile.timezone").eq("object_id", p.id).eq("actor_id", p.id).limit(1)) as { at: string }[]).length > 0;
       assistant = (await herAssistant(p.id))?.name ?? null;
     }
-    return { profile: p, agents: await agentSummaries(p), assistant, timezone_answered: answered };
+    return { profile: p, agents: await agentSummaries(p), assistant, timezone_answered: answered, mail: practiceMailAllowed() };
   },
 
   /** The User's answer to whether the times follow her phone. Keeping the zone is an answer too, and it is asked only once. */
@@ -2639,12 +2640,7 @@ export const handlers: Record<string, Handler> = {
     const weekStart = startOfWeekIn(new Date(), agent.timezone).toISOString();
     const verified = await db().from("events").select("id", { count: "exact", head: true }).eq("agent_id", agentId).eq("status", "submitted").gte("submitted_at", weekStart);
     const weekAgo = new Date(now - 7 * 24 * 3600 * 1000).toISOString();
-    const recent = q(await db().from("events").select("source,created_at").eq("agent_id", agentId).gte("created_at", weekAgo)) as any[];
-    const sources = {} as QueueResult["sources"];
-    for (const key of ["recording", "transcript_upload", "text_upload", "crm", "voice_memo", "note", "email"] as EventSource[]) {
-      const mine = recent.filter((r) => r.source === key);
-      sources[key] = { count_week: mine.length, last_at: mine.map((m) => m.created_at).sort().pop() ?? null };
-    }
+    const emails = q(await db().from("events").select("created_at").eq("agent_id", agentId).eq("source", "email").gte("created_at", weekAgo).order("created_at")) as { created_at: string }[];
 
     return {
       agent,
@@ -2655,7 +2651,7 @@ export const handlers: Record<string, Handler> = {
         ...dueCounts(events, today, agent.timezone),
         verifiedThisWeek: verified.count ?? 0,
       },
-      sources,
+      sources: { email: { count_week: emails.length, last_at: emails.at(-1)?.created_at ?? null } },
       projects,
     };
   },

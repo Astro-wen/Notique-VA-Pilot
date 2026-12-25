@@ -4,7 +4,7 @@ import { useRouter } from "next/navigation";
 import { ArrowLeft, ChevronDown } from "lucide-react";
 import { Authed, useLeave, useSession } from "@/components/Session";
 import { TaskFormDialog } from "@/components/agent/TaskCard";
-import { Button, Card, cx, Fold, Logo, PageHeader, SectionTitle, useToast } from "@/components/ui";
+import { Button, Card, cx, Fold, Logo, PageHeader, SectionTitle, Spinner, useLoad, useToast } from "@/components/ui";
 import { rpc } from "@/lib/client/api";
 import type { ProjectListItem } from "@/lib/types";
 
@@ -16,22 +16,32 @@ interface Topic {
 }
 
 /** What a User asks. Their assistant is named, because that is who they know. */
-function forUser(assistant: string | null): Topic[] {
+function forUser(assistant: string | null, mail: boolean): Topic {
   const name = assistant ?? "your assistant";
   const Name = assistant ?? "Your assistant";
-  return [
-    {
-      questions: [
-        ["When are my notes ready?", `In a few minutes. ${Name} checks them by 9:00 AM the next business day.`],
-        ["What do Unverified and Verified mean?", `${Name} has not checked an Unverified note yet. A Verified note matches what was said.`],
-        ["What is Can you confirm?", `${Name} was not sure about these. Say yes, fix it, or say it is not true.`],
-        ["Why is there a request I did not send?", `You promised it to your client, so it went to ${name}. Cancel it if you do not need it.`],
-        ["How do I change a request?", `Edit it until ${name} starts. After that, send a message.`],
-        [`Does ${name} contact my clients?`, "Never. You send everything yourself."],
-        ["How do I add my email?", `Ask ${name} to connect your mailbox. Only email with your clients is kept.`],
-      ],
-    },
-  ];
+  return {
+    questions: [
+      ["When are my notes ready?", `In a few minutes. ${Name} checks them by 9:00 AM the next business day.`],
+      ["What do Unverified and Verified mean?", `${Name} has not checked an Unverified note yet. A Verified note matches what was said.`],
+      ["Why is there a request I did not send?", `You promised it to your client, so it went to ${name}. Cancel it if you do not need it.`],
+      [`Does ${name} contact my clients?`, "Never. You send everything yourself."],
+      ...(mail ? [["How do I add my email?", `Ask ${name} to connect your mailbox. Only email with your clients is kept.`] satisfies QA] : []),
+    ],
+  };
+}
+
+/** Who does what, in order. A VA reads "you", an admin reads "the VA". */
+function howItWorks(you: boolean): Topic {
+  const who = you ? "You" : "The VA";
+  const s = you ? "" : "s";
+  return {
+    steps: [
+      ["The User adds a conversation", "A recording, a text thread or a note."],
+      [`${who} check${s} every note`, "Approve it, fix it, decline it or ask the User."],
+      [`${who} work${s} the tickets`, "Set the ETA, finish it, deliver it."],
+      ["The User sends it to the client", `${who} never contact${s} a client.`],
+    ],
+  };
 }
 
 const FOR_VA: Topic[] = [
@@ -57,32 +67,24 @@ const FOR_VA: Topic[] = [
       ["Can I contact a client, a lender or another agent?", "No. You prepare, and the User sends."],
     ],
   },
-  {
-    title: "Email",
-    questions: [["Which email does Notique keep?", "Only email with a client's saved address. Other senders with a client's name wait for you to decide."]],
-  },
 ];
 
-const FOR_ADMIN: Topic[] = [
-  {
-    title: "Setting up a pilot",
-    steps: [
-      ["Add the VA", "Choose Add person, then VA."],
-      ["Add each User", "Pick their time zone with care. Their 9:00 AM deadlines follow it."],
-      ["Send the sign-in details", "Copy them when the account is created. Send them yourself."],
-      ["Turn on notices", "Choose Edit on the User's row. Turn on only what they agreed to."],
-    ],
-  },
-  {
-    title: "Accounts",
-    questions: [
-      ["Someone forgot their password.", "Choose Reset password on their row. Send them the new one yourself."],
-      ["A VA sees no Users.", "Tick their Users under Who serves whom."],
-      ["How do I change someone's role?", "Choose Edit on their row. The role is at the bottom."],
-      ["Why can I not delete an account?", "It would delete client data or work history. Reset the password instead."],
-    ],
-  },
-];
+/** Only where a mailbox can be connected. */
+const VA_EMAIL: Topic = {
+  title: "Email",
+  questions: [["Which email does Notique keep?", "Only email with a client's saved address. Other senders with a client's name wait for you to decide."]],
+};
+
+const forAdmin = (notices: boolean): Topic => ({
+  title: "Accounts",
+  questions: [
+    ["Someone forgot their password.", "Choose Reset password on their row. Send them the new one yourself."],
+    ["A VA sees no Users.", "Tick their Users under Who serves whom."],
+    ["How do I change someone's role?", "Choose Edit on their row. The role is at the bottom."],
+    ["Why can I not delete an account?", "It would delete client data or work history. Reset the password instead."],
+    ...(notices ? [["How do I turn on notices?", "Choose Edit on the User's row."] satisfies QA] : []),
+  ],
+});
 
 /** One question. The answer opens under it and closes again. */
 function Question({ q, a }: { q: string; a: string }) {
@@ -100,6 +102,61 @@ function Question({ q, a }: { q: string; a: string }) {
         </p>
       </Fold>
     </li>
+  );
+}
+
+function Section({ topic }: { topic: Topic }) {
+  return (
+    <section className={topic.title ? "mt-6" : "mt-4"}>
+      {topic.title ? <SectionTitle>{topic.title}</SectionTitle> : null}
+      {topic.steps ? (
+        <Card className="mt-2">
+          <ol className="divide-y divide-line">
+            {topic.steps.map(([title, body], k) => (
+              <li key={title} className="flex items-start gap-3 px-4 py-3">
+                <span className="mt-px flex h-6 w-6 shrink-0 items-center justify-center rounded-full bg-ink text-xs font-semibold tabular-nums text-white">{k + 1}</span>
+                <div className="min-w-0">
+                  <div className="font-medium">{title}</div>
+                  <p className="mt-0.5 text-sm text-ink-2">{body}</p>
+                </div>
+              </li>
+            ))}
+          </ol>
+        </Card>
+      ) : null}
+      {topic.questions ? (
+        <Card className="mt-2 overflow-hidden">
+          <ul className="divide-y divide-line">
+            {topic.questions.map(([q, a]) => (
+              <Question key={q} q={q} a={a} />
+            ))}
+          </ul>
+        </Card>
+      ) : null}
+    </section>
+  );
+}
+
+/** What the VAs ask, under one row of the admin's page. */
+function ForVAs({ topics }: { topics: Topic[] }) {
+  const [open, setOpen] = useState(false);
+  const id = useId();
+  return (
+    <div className="mt-6">
+      <Card className="overflow-hidden">
+        <button type="button" aria-expanded={open} aria-controls={id} onClick={() => setOpen(!open)} className="flex min-h-11 w-full items-center gap-3 px-4 py-2.5 text-left font-medium hover:bg-page/60">
+          <span className="min-w-0 flex-1">For your VAs</span>
+          <ChevronDown aria-hidden className={cx("h-4 w-4 shrink-0 text-ink-3", open && "rotate-180")} />
+        </button>
+      </Card>
+      <Fold open={open} enter>
+        <div id={id}>
+          {topics.map((topic) => (
+            <Section key={topic.title} topic={topic} />
+          ))}
+        </div>
+      </Fold>
+    </div>
   );
 }
 
@@ -128,9 +185,9 @@ function Ask({ assistant }: { assistant: string | null }) {
   return (
     <>
       <p className="mt-2 flex flex-wrap items-center gap-x-1 px-1 text-sm text-ink-2">
-        Something else?
+        Need something done?
         <Button variant="link" className="pointer-coarse:!h-11" busy={busy} onClick={ask}>
-          Ask {name}
+          Send {name} a request
         </Button>
       </p>
       <TaskFormDialog open={open} onClose={() => setOpen(false)} projectId="" projects={projects} onSaved={() => toast(`Sent to ${name}.`)} />
@@ -143,7 +200,11 @@ function Help() {
   const { me } = useSession();
   const role = me?.profile.role ?? "agent";
   const assistant = me?.assistant?.trim().split(/\s+/)[0] || null;
-  const topics = role === "agent" ? forUser(assistant) : role === "admin" ? [...FOR_ADMIN, ...FOR_VA] : FOR_VA;
+  const mail = !!me?.mail;
+  const vaTopics = mail ? [...FOR_VA, VA_EMAIL] : FOR_VA;
+  // Only an admin turns on notices, and only where they can go out.
+  const reach = useLoad(async () => (role === "admin" ? rpc<{ email: boolean; sms: boolean }>("reachStatus").catch(() => null) : null), [role]);
+  const topics = role === "agent" ? [forUser(assistant, mail)] : role === "admin" ? [howItWorks(false), forAdmin(!!reach.data && (reach.data.email || reach.data.sms))] : [howItWorks(true), ...vaTopics];
   return (
     <div className="min-h-screen">
       <header className="flex h-14 items-center gap-3 border-b border-line bg-white px-4">
@@ -154,36 +215,16 @@ function Help() {
       </header>
       <main className="mx-auto max-w-2xl px-4 py-6 pb-16">
         <PageHeader title="Help" />
-        {topics.map((topic, i) => (
-          <section key={topic.title ?? i} className={topic.title ? "mt-6" : "mt-4"}>
-            {topic.title ? <SectionTitle>{topic.title}</SectionTitle> : null}
-            {topic.steps ? (
-              <Card className="mt-2">
-                <ol className="divide-y divide-line">
-                  {topic.steps.map(([title, body], k) => (
-                    <li key={title} className="flex items-start gap-3 px-4 py-3">
-                      <span className="mt-px flex h-6 w-6 shrink-0 items-center justify-center rounded-full bg-ink text-xs font-semibold tabular-nums text-white">{k + 1}</span>
-                      <div className="min-w-0">
-                        <div className="font-medium">{title}</div>
-                        <p className="mt-0.5 text-sm text-ink-2">{body}</p>
-                      </div>
-                    </li>
-                  ))}
-                </ol>
-              </Card>
-            ) : null}
-            {topic.questions ? (
-              <Card className="mt-2 overflow-hidden">
-                <ul className="divide-y divide-line">
-                  {topic.questions.map(([q, a]) => (
-                    <Question key={q} q={q} a={a} />
-                  ))}
-                </ul>
-              </Card>
-            ) : null}
-          </section>
-        ))}
-        {role === "agent" ? <Ask assistant={assistant} /> : null}
+        {role === "admin" && reach.loading ? (
+          <Spinner />
+        ) : (
+          <>
+            {topics.map((topic, i) => (
+              <Section key={i} topic={topic} />
+            ))}
+            {role === "agent" ? <Ask assistant={assistant} /> : role === "admin" ? <ForVAs topics={vaTopics} /> : null}
+          </>
+        )}
       </main>
     </div>
   );

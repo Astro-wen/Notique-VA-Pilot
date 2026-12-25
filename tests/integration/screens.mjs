@@ -114,7 +114,7 @@ async function main() {
     async function until(met, ms = 15000) {
       for (const end = Date.now() + ms; Date.now() < end; await sleep(200)) if (await met()) return;
     }
-    const emailCard = (page) => page.locator("main div.rounded-xl", { has: page.getByText("Email", { exact: true }) }).first();
+    const emailCard = (page) => page.locator("main div.rounded-xl", { has: page.getByText("Practice mailbox", { exact: true }) }).first();
     const clean = (problems, allowed = []) => problems.filter((p) => !allowed.some((a) => p.includes(a)));
 
     /* ---------- the VA, at a desk ---------- */
@@ -122,13 +122,13 @@ async function main() {
     const desk = await openAs(va, DESK);
     const page = desk.page;
 
-    await step(1, "The VA signs in and finds Email on Email and uploads, not connected", async (check) => {
+    await step(1, "The VA signs in and finds the mailbox under Email, not connected", async (check) => {
       await page.getByRole("heading", { name: "Today", level: 1 }).waitFor();
-      await section(page, /^Email and uploads/).click();
-      await page.getByRole("heading", { name: "Email and uploads", level: 1 }).waitFor();
+      await section(page, /^Email/).click();
+      await page.getByRole("heading", { name: "Email", level: 1 }).waitFor();
       await page.getByRole("button", { name: "Connect practice mailbox" }).waitFor();
       const text = await emailCard(page).innerText();
-      check("the card says Not connected and what it is", () => assert.match(text, /Email\s+Practice mailbox\s+Not connected\s+Simulated client email for Jarvis, for testing\.\s+Connect practice mailbox/));
+      check("the card offers the practice mailbox and nothing else", () => assert.match(text, /^\s*Practice mailbox\s+Connect practice mailbox\s*$/));
       const waiting = await senders(page).count();
       check("no sender waits", () => assert.equal(waiting, 0));
       await shot(page, "va-sources-not-connected");
@@ -136,11 +136,11 @@ async function main() {
 
     await step(2, "Connect practice mailbox: one press, then the first check", async (check) => {
       await page.getByRole("button", { name: "Connect practice mailbox" }).click();
-      await emailCard(page).getByText(/^Checked .+\. 5 senders need a client\.$/).waitFor({ timeout: 60000 });
+      await emailCard(page).getByText(/^Checked .+\.$/).waitFor({ timeout: 60000 });
       await sendersLeft(page, 5);
       await shot(page, "va-first-check-five-senders");
       const card = await emailCard(page).innerText();
-      check("the card is the practice mailbox, checked, with Check now and Disconnect", () => assert.match(card, /Email\s+Practice mailbox\s+None this week\s+Checked [a-z0-9 ]+\. 5 senders need a client\.\s+Check now\s+Disconnect/));
+      check("the card is the practice mailbox, checked, with Check now and Disconnect", () => assert.match(card, /Practice mailbox\s+None this week\s+Checked [a-z0-9 ]+\.\s+Check now\s+Disconnect/));
       const rows = await page.locator("main ul li", { has: page.getByRole("button", { name: "Add to client" }) }).allInnerTexts();
       check("five rows, each with a name, an address and a count", () => {
         assert.equal(rows.length, 5);
@@ -148,8 +148,8 @@ async function main() {
       });
       const picked = await page.getByLabel("Client for Dana Whitfield").inputValue();
       check("Dana's row already offers Dana's card", () => assert.equal(picked, cards.dana.id));
-      const badge = await section(page, /^Email and uploads/).innerText();
-      check("the sidebar counts the five", () => assert.match(badge, /Email and uploads\s*5/));
+      const badge = await section(page, /^Email/).innerText();
+      check("the sidebar counts the five", () => assert.match(badge, /Email\s*5/));
     });
 
     await step(3, "Add to client: Undo is offered, then the address is saved and the email is filed", async (check) => {
@@ -244,7 +244,7 @@ async function main() {
       await page.goto(`${APP}/va?view=sources`);
       await senders(page).waitFor({ timeout: 30000 });
       await emailCard(page).scrollIntoViewIfNeeded();
-      await fits(check, page, "Email and uploads at 390");
+      await fits(check, page, "Email at 390");
       await shot(page, "va-phone-sources-email-card");
       const rows = page.locator("main ul li", { has: page.getByRole("button", { name: "Not a client" }) });
       await rows.last().scrollIntoViewIfNeeded();

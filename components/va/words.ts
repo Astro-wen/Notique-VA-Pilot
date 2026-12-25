@@ -336,7 +336,7 @@ export function afterSwitch<V extends string>(view: V, ticketOpen: boolean): V |
   return view;
 }
 
-const PLACE = { tasks: "tickets", queue: "conversations", sources: "email and uploads" };
+const PLACE = { tasks: "tickets", queue: "conversations", sources: "email" };
 
 /** The link at the end of a long group on Today. It leaves the page, so it says where it goes. */
 export const openListLabel = (view: keyof typeof PLACE, name: string): string => `Open ${name}'s ${PLACE[view]}`;

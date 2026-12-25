@@ -828,7 +828,7 @@ export function worklistHandlers(kit: ServerKit, changesOn: (tasks: ChangeTask[]
       let senders = senderRes.error || !practiceMailAllowed() ? [] : ((senderRes.data ?? []) as SenderIn[]);
       const emails = [...new Set(senders.flatMap((s) => (s.email ? [s.email] : [])))].slice(0, 300);
       if (emails.length) {
-        // A sender whose address was put on a card a moment ago no longer waits, as on the page of email and uploads.
+        // A sender whose address was put on a card a moment ago no longer waits, as on the Email page.
         const contacts = await db().from("client_contacts").select("agent_id,project_id,value").in("agent_id", ids).eq("kind", "email").in("value", emails);
         const open = new Set(clients.filter((c) => !c.archived_at).map((c) => c.id));
         const onCard = new Set(((contacts.data ?? []) as { agent_id: string; project_id: string; value: string }[]).filter((c) => open.has(c.project_id)).map((c) => `${c.agent_id} ${c.value}`));

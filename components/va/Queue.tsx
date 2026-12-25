@@ -1,16 +1,14 @@
 "use client";
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
-import { useSearchParams } from "next/navigation";
-import { Check, Clock, FileAudio, FileText, Loader2, MessageSquareText, NotebookPen, Plus, Trash2 } from "lucide-react";
+import { Check, Clock, Loader2, Plus, Trash2 } from "lucide-react";
 import { rpc } from "@/lib/client/api";
 import { SOURCE_LABEL, ago, agoWords, dateTime, fromLocalInput, remaining } from "@/lib/client/format";
 import type { EventRow, QueueEvent, QueueResult, Task, VerifyBy } from "@/lib/types";
-import { AddEventDialog, type AddKind } from "../AddEventDialog";
+import { AddEventDialog } from "../AddEventDialog";
 import { Badge, Button, Card, Empty, ErrorNote, Fold, IconButton, PageHeader, SectionTitle, Spinner, cx, useLoad, useToast } from "../ui";
 import type { VaNav } from "./Console";
 import { HeldRow } from "./HeldRow";
 import { useHeld, useLiveRows } from "./live";
-import { MailCard, MailSenders, useMail, weekLine } from "./MailSource";
 import { TicketList, TicketRow } from "./Projects";
 import { byDue } from "./ticketBits";
 
@@ -403,7 +401,7 @@ export function Queue({ nav }: { nav: VaNav }) {
   const quietReload = useCallback(() => reload(true), [reload]);
   const deletes = useDeletes(nav, quietReload);
   const added = useAdded(nav, quietReload, data);
-  const [add, setAdd] = useState<AddKind | null>(null);
+  const [add, setAdd] = useState(false);
   const tz = nav.agent.timezone;
   const first = nav.agent.name.split(" ")[0];
   const rows = data?.processing ?? [];
@@ -418,7 +416,7 @@ export function Queue({ nav }: { nav: VaNav }) {
         title="Conversations"
         right={
           // The dark button on this page is the first conversation to verify.
-          <Button data-tour="add-conversation" icon={<Plus className="h-4 w-4" />} disabled={!data} onClick={() => setAdd("audio")}>
+          <Button data-tour="add-conversation" icon={<Plus className="h-4 w-4" />} disabled={!data} onClick={() => setAdd(true)}>
             Add conversation
           </Button>
         }
@@ -468,78 +466,7 @@ export function Queue({ nav }: { nav: VaNav }) {
         </>
       )}
 
-      <AddEventDialog open={add !== null} defaultKind={add ?? undefined} onClose={() => setAdd(null)} projects={data?.projects ?? []} agentId={nav.agent.id} {...added} />
-    </div>
-  );
-}
-
-/* ---------- Email and uploads ---------- */
-
-type SourceKey = keyof QueueResult["sources"];
-
-// The same four kinds, in the same words, as the Add conversation dialog.
-const SOURCE_CARDS: { kind: AddKind; keys: SourceKey[]; title: string; action: string; icon: React.ReactNode }[] = [
-  { kind: "audio", keys: ["recording", "voice_memo"], title: "Recording", action: "Add recording", icon: <FileAudio className="h-5 w-5" /> },
-  { kind: "transcript", keys: ["transcript_upload"], title: "Transcript", action: "Add transcript", icon: <FileText className="h-5 w-5" /> },
-  { kind: "texts", keys: ["text_upload"], title: "Text messages", action: "Add text messages", icon: <MessageSquareText className="h-5 w-5" /> },
-  { kind: "note", keys: ["note", "crm"], title: "Note", action: "Add note", icon: <NotebookPen className="h-5 w-5" /> },
-];
-
-export function Sources({ nav }: { nav: VaNav }) {
-  const { data, error, reload, ready } = useQueue(nav);
-  const quietReload = useCallback(() => reload(true), [reload]);
-  const deletes = useDeletes(nav, quietReload);
-  const added = useAdded(nav, quietReload, data);
-  const mail = useMail(nav, () => {
-    reload(true);
-    nav.refreshCounts();
-  });
-  const [add, setAdd] = useState<AddKind | null>(null);
-  const toSenders = useSearchParams().get("focus") === "senders";
-  const notReady = { rows: [...(data?.processing ?? []), ...ready], nav, reload: quietReload, deletes };
-  return (
-    <div className="mx-auto max-w-6xl">
-      <PageHeader title="Email and uploads" />
-      {error && !data ? (
-        <ErrorNote className="mt-4" message={error} onRetry={() => reload()} />
-      ) : !data || !mail.ready ? (
-        // The page comes up whole. The Email card is known before the first card is drawn, so nothing is pushed aside later.
-        <Spinner />
-      ) : (
-        <>
-          <div className="mt-4 grid gap-3 sm:grid-cols-2 lg:grid-cols-3">
-            {SOURCE_CARDS.map((s) => {
-              const count = s.keys.reduce((sum, k) => sum + (data.sources[k]?.count_week ?? 0), 0);
-              const last = s.keys
-                .map((k) => data.sources[k]?.last_at)
-                .filter(Boolean)
-                .sort()
-                .pop();
-              return (
-                <Card key={s.title} className="flex flex-col p-4">
-                  <div className="flex items-start gap-3">
-                    <div className="flex h-10 w-10 shrink-0 items-center justify-center rounded-lg bg-page text-ink-2">{s.icon}</div>
-                    <div className="min-w-0 flex-1">
-                      <div className="font-semibold">{s.title}</div>
-                      <div className="text-xs tabular-nums text-ink-3">{weekLine(count, last, nav.agent.timezone)}</div>
-                    </div>
-                  </div>
-                  <div className="mt-auto pt-4">
-                    <Button size="sm" onClick={() => setAdd(s.kind)}>
-                      {s.action}
-                    </Button>
-                  </div>
-                </Card>
-              );
-            })}
-            <MailCard mail={mail} nav={nav} week={data.sources.email} />
-          </div>
-          <MailSenders mail={mail} nav={nav} projects={data.projects} inView={toSenders} />
-          <NotReady className="mt-5" group="failed" {...notReady} />
-          <NotReady className="mt-5" group="preparing" {...notReady} />
-        </>
-      )}
-      <AddEventDialog open={add !== null} defaultKind={add ?? undefined} onClose={() => setAdd(null)} projects={data?.projects ?? []} agentId={nav.agent.id} {...added} />
+      <AddEventDialog open={add} onClose={() => setAdd(false)} projects={data?.projects ?? []} agentId={nav.agent.id} {...added} />
     </div>
   );
 }

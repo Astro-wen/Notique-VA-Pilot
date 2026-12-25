@@ -383,6 +383,8 @@ export interface MeResult {
   assistant?: string | null;
   /** For users: whether they have said which time zone their times are shown in. False for everyone else. */
   timezone_answered: boolean;
+  /** Whether a mailbox can be connected on this site. Without one, no screen speaks of email. */
+  mail: boolean;
 }
 
 export interface QueueEvent extends EventRow {
@@ -428,7 +430,7 @@ export interface QueueResult {
   processing: QueueEvent[];
   ticketsDue: Task[];
   stats: { overdue?: number; dueSoon: number; dueToday: number; verifiedThisWeek: number };
-  sources: Record<EventSource, { count_week: number; last_at: string | null }>;
+  sources: { email: { count_week: number; last_at: string | null } };
   projects: Project[];
 }
 

@@ -2,16 +2,16 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import Link from "next/link";
 import { useRouter, useSearchParams } from "next/navigation";
-import { BarChart3, ClipboardList, DatabaseZap, FolderKanban, Inbox, ListChecks, MessagesSquare, Settings2, Workflow } from "lucide-react";
+import { BarChart3, ClipboardList, FolderKanban, Inbox, ListChecks, Mail, MessagesSquare, Settings2 } from "lucide-react";
 import { rpc } from "@/lib/client/api";
 import { tzAbbr } from "@/lib/client/format";
 import type { AgentSummary, WorkItem } from "@/lib/types";
 import { Coach, vaHelp } from "../Coach";
 import { useSession } from "../Session";
 import { UserMenu } from "../UserMenu";
-import { HowItWorks } from "../HowItWorks";
-import { Card, Empty, Logo, PageHeader, Select, cx } from "../ui";
-import { Queue, Sources } from "./Queue";
+import { Card, Empty, Logo, Select, cx } from "../ui";
+import { MailPage } from "./MailSource";
+import { Queue } from "./Queue";
 import { Verify } from "./Verify";
 import { mustStay } from "./live";
 import { ProjectList, ProjectView } from "./Projects";
@@ -22,7 +22,7 @@ import { AgentPreview } from "./AgentPreview";
 import { Today } from "./Today";
 import { afterSwitch, tabTitle } from "./words";
 
-export type VaView = "today" | "queue" | "event" | "projects" | "project" | "tasks" | "checkin" | "sources" | "qc" | "how" | "preview";
+export type VaView = "today" | "queue" | "event" | "projects" | "project" | "tasks" | "checkin" | "sources" | "qc" | "preview";
 
 export interface VaNav {
   agent: AgentSummary;
@@ -35,16 +35,15 @@ export interface VaNav {
 }
 
 // In the order of the VA's day: the list, then the three kinds of work, then the places to look things up.
-// `apart` starts the second half, which is not daily work.
+// `apart` marks the second half, which is not daily work. Email is there only where a mailbox can be connected.
 const NAV: { key: VaView; label: string; icon: React.ReactNode; also?: VaView[]; apart?: boolean }[] = [
   { key: "today", label: "Today", icon: <ListChecks className="h-4 w-4" /> },
   { key: "queue", label: "Conversations", icon: <Inbox className="h-4 w-4" />, also: ["event"] },
   { key: "tasks", label: "Tickets", icon: <ClipboardList className="h-4 w-4" /> },
   { key: "checkin", label: "Check-in", icon: <MessagesSquare className="h-4 w-4" /> },
   { key: "projects", label: "Clients", icon: <FolderKanban className="h-4 w-4" />, also: ["project", "preview"] },
-  { key: "sources", label: "Email and uploads", icon: <DatabaseZap className="h-4 w-4" />, apart: true },
-  { key: "qc", label: "Quality review", icon: <BarChart3 className="h-4 w-4" /> },
-  { key: "how", label: "How it works", icon: <Workflow className="h-4 w-4" /> },
+  { key: "sources", label: "Email", icon: <Mail className="h-4 w-4" />, apart: true },
+  { key: "qc", label: "Quality review", icon: <BarChart3 className="h-4 w-4" />, apart: true },
 ];
 
 const STORE_KEY = "notique.va.agent";
@@ -54,7 +53,11 @@ export function Console() {
   const router = useRouter();
   const params = useSearchParams();
   const agents = useMemo(() => me?.agents ?? [], [me]);
-  const view = (params.get("view") as VaView) || "today";
+  const mail = !!me?.mail;
+  const sections = NAV.filter((n) => n.key !== "sources" || mail);
+  const asked = (params.get("view") as VaView) || "today";
+  // An old link to the email page, where there is no email: what else it held is on Conversations.
+  const view = asked === "sources" && !mail ? "queue" : asked;
   // A ticket, a client or its preview opened from Today, Tickets or Check-in keeps that section highlighted in the sidebar.
   const from = (view === "project" || view === "preview") && ["today", "tasks", "checkin"].includes(params.get("from") ?? "") ? (params.get("from") as VaView) : null;
   const [agentId, setAgentId] = useState<string | null>(null);
@@ -225,12 +228,12 @@ export function Console() {
       <div className="flex flex-1">
         {!focus ? (
           <nav aria-label="Sections" className="sticky top-14 hidden h-[calc(100vh-3.5rem)] w-60 shrink-0 flex-col gap-1 border-r border-line bg-white p-3 md:flex">
-            {NAV.map((n) => {
+            {sections.map((n, i) => {
               const active = from ? n.key === from : n.key === view || n.also?.includes(view);
               // Today counts what everyone wrote. The others count one User's work, so on Today they are left out.
               const count = n.key === "today" ? waiting : view === "today" ? undefined : n.key === "queue" ? counts?.queue : n.key === "tasks" ? counts?.tasks : n.key === "checkin" ? counts?.checkin : n.key === "sources" ? counts?.mail : undefined;
               return (
-                <button key={n.key} data-tour={`nav-${n.key}`} onClick={() => go(n.key)} aria-current={active ? "page" : undefined} className={cx("flex h-9 shrink-0 items-center gap-2.5 rounded-md px-2.5 text-sm", n.apart && "mt-4", active ? "bg-accent-soft font-semibold text-[#2f55cc]" : "text-ink-2 hover:bg-page")}>
+                <button key={n.key} data-tour={`nav-${n.key}`} onClick={() => go(n.key)} aria-current={active ? "page" : undefined} className={cx("flex h-9 shrink-0 items-center gap-2.5 rounded-md px-2.5 text-sm", n.apart && !sections[i - 1]?.apart && "mt-4", active ? "bg-accent-soft font-semibold text-[#2f55cc]" : "text-ink-2 hover:bg-page")}>
                   {n.icon}
                   <span className="flex-1 whitespace-nowrap text-left">{n.label}</span>
                   {count ? <span className={cx("rounded-full px-1.5 text-xs tabular-nums", active || n.key === "today" ? "bg-accent text-white" : "bg-[#e7e9ec] text-ink-2")}>{count}</span> : null}
@@ -274,16 +277,9 @@ export function Console() {
           ) : view === "checkin" ? (
             <Checkin key={nav.agent.id} nav={nav} />
           ) : view === "sources" ? (
-            <Sources nav={nav} />
+            <MailPage nav={nav} />
           ) : view === "qc" ? (
             <Qc nav={nav} />
-          ) : view === "how" ? (
-            <div className="mx-auto max-w-6xl">
-              <PageHeader title="How Notique works" />
-              <div className="mt-4">
-                <HowItWorks role="va" />
-              </div>
-            </div>
           ) : view === "queue" ? (
             <Queue nav={nav} />
           ) : (
@@ -294,7 +290,7 @@ export function Console() {
 
       {!focus ? (
         <nav ref={strip} aria-label="Sections" className="fixed inset-x-0 bottom-0 z-30 flex overflow-x-auto border-t border-line bg-white [scrollbar-width:none] md:hidden">
-          {NAV.filter((n) => n.key !== "how").map((n) => {
+          {sections.map((n) => {
             const active = from ? n.key === from : n.key === view || n.also?.includes(view);
             return (
               <button key={n.key} data-tour={`nav-${n.key}`} onClick={() => go(n.key)} aria-current={active ? "page" : undefined} className={cx("flex h-14 min-w-[5.5rem] flex-1 shrink-0 flex-col items-center justify-center gap-0.5 whitespace-nowrap px-2 text-xs", active ? "font-semibold text-accent" : "text-ink-3")}>
