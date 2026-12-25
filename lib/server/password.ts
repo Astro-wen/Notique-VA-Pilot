@@ -1,0 +1,47 @@
+/** A person changes the password of their own account, and only with the password they have now. */
+import { createClient } from "@supabase/supabase-js";
+import { SUPABASE_PUBLISHABLE_KEY, SUPABASE_URL } from "@/lib/config";
+import { logDetail } from "./log";
+import type { KitHandler, ServerKit } from "./kit";
+
+const NOT_CHANGED = "The password was not changed. Try again.";
+
+export function passwordHandlers(kit: ServerKit): Record<string, KitHandler> {
+  return {
+    async changePassword(ctx, args) {
+      const p = kit.me(ctx);
+      const { current, password } = args;
+      if (typeof current !== "string" || !current) throw new kit.RpcError("Enter your current password.", 403);
+      // Used exactly as typed, as everywhere a password is set.
+      if (typeof password !== "string" || password.length < 8) throw new kit.RpcError("Use at least 8 characters.", 422);
+      if (password.length > 200) throw new kit.RpcError("Use at most 200 characters.", 422);
+      if (password === current) throw new kit.RpcError("This is the password you have now.", 422);
+
+      // The check is a sign in like any other, by a client made for it alone. The shared one must never carry a person's session.
+      const own = createClient(SUPABASE_URL, SUPABASE_PUBLISHABLE_KEY, { auth: { persistSession: false, autoRefreshToken: false } });
+      const check = await own.auth.signInWithPassword({ email: p.email, password: current });
+      if (check.error?.status === 429) throw new kit.RpcError("Too many tries. Wait a minute, then try again.", 429);
+      if (check.error?.code === "invalid_credentials") throw new kit.RpcError("That is not your current password.", 403);
+      if (check.error || check.data.user?.id !== p.id) {
+        logDetail("current password not checked", check.error ?? "another account answered");
+        throw new kit.RpcError(NOT_CHANGED, 500);
+      }
+
+      // Asked with the session of this screen, so this screen stays signed in. The check's own session ends with the change.
+      const res = await fetch(`${SUPABASE_URL.replace(/\/$/, "")}/auth/v1/user`, {
+        method: "PUT",
+        headers: { apikey: SUPABASE_PUBLISHABLE_KEY, authorization: `Bearer ${ctx.token ?? ""}`, "content-type": "application/json" },
+        body: JSON.stringify({ password }),
+      }).catch(() => null);
+      if (!res?.ok) {
+        await own.auth.signOut({ scope: "local" }).catch(() => {});
+        const said = (await res?.json().catch(() => null)) as { error_code?: string } | null | undefined;
+        if (said?.error_code === "weak_password") throw new kit.RpcError("This password is too easy to guess. Choose another one.", 422);
+        logDetail("password not changed", `${res?.status ?? "no answer"} ${said?.error_code ?? ""}`);
+        throw new kit.RpcError(NOT_CHANGED, 500);
+      }
+      await kit.audit(p, "user.change_password", "profile", p.id);
+      return { ok: true };
+    },
+  };
+}

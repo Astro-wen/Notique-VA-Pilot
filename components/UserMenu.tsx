@@ -2,7 +2,8 @@
 import { useEffect, useRef, useState } from "react";
 import Link from "next/link";
 import { usePathname } from "next/navigation";
-import { CircleHelp, Lightbulb, LogOut, Settings2, Workflow } from "lucide-react";
+import { CircleHelp, KeyRound, Lightbulb, LogOut, Settings2, Workflow } from "lucide-react";
+import { ChangePassword } from "./ChangePassword";
 import { useSession } from "./Session";
 import { replayTours } from "./Coach";
 import { composing, motionMs, usePresence } from "./ui";
@@ -10,6 +11,7 @@ import { composing, motionMs, usePresence } from "./ui";
 export function UserMenu() {
   const { me, signOut } = useSession();
   const [open, setOpen] = useState(false);
+  const [password, setPassword] = useState(false);
   // The menu stays on screen while it closes back into its button.
   const { mounted, closing } = usePresence(open, () => motionMs("--motion-overlay-exit"));
   const ref = useRef<HTMLDivElement>(null);
@@ -55,8 +57,8 @@ export function UserMenu() {
     .join("")
     .toUpperCase();
   const item = "flex h-9 w-full items-center gap-2.5 rounded-md px-2 text-left text-sm text-ink-2 hover:bg-page hover:text-ink pointer-coarse:h-11";
-  // Tips speak about the person someone works with, so without one there are none to show.
-  const tips = profile.role === "agent" ? !!me?.assistant : profile.role === "admin" || !!me?.agents?.length;
+  // Only the console has tips to come back to. They speak about the person someone works with, so without one there are none to show.
+  const tips = profile.role === "admin" || (profile.role === "va" && !!me?.agents?.length);
   const icon = "h-4 w-4 shrink-0 text-ink-3";
   return (
     <div ref={ref} className="relative" data-tour="user-menu">
@@ -82,7 +84,7 @@ export function UserMenu() {
                 className={item}
                 onClick={() => {
                   setOpen(false);
-                  replayTours(profile.id, profile.role === "agent" ? "/agent" : "/va");
+                  replayTours(profile.id, "/va");
                 }}
               >
                 <Lightbulb className={icon} aria-hidden /> Show tips again
@@ -100,6 +102,18 @@ export function UserMenu() {
               className={item}
               onClick={() => {
                 setOpen(false);
+                // The dialog gives the focus back to what had it, and this item is leaving.
+                button.current?.focus();
+                setPassword(true);
+              }}
+            >
+              <KeyRound className={icon} aria-hidden /> Change password
+            </button>
+            <button
+              role="menuitem"
+              className={item}
+              onClick={() => {
+                setOpen(false);
                 signOut();
               }}
             >
@@ -108,6 +122,7 @@ export function UserMenu() {
           </div>
         </div>
       ) : null}
+      <ChangePassword open={password} onClose={() => setPassword(false)} />
     </div>
   );
 }

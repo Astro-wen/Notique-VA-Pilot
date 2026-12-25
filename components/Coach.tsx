@@ -22,7 +22,6 @@ export interface CoachStep {
 
 /* ---------- What has been read ---------- */
 
-const NAMES = ["va", "agent-home"];
 const seenKey = (userId: string, name: string) => `notique.tour.${userId}.${name}`;
 /** For a browser that keeps nothing: what was read is remembered for this visit. */
 const memory = new Map<string, string>();
@@ -50,9 +49,9 @@ function writeSeen(key: string, value: string) {
 /** The places on screen that can show their help again. */
 const live = new Set<() => boolean>();
 
-/** Brings all help back. What belongs to this screen shows now, the rest when it is met again. With nothing here, goes home. */
+/** Brings all help in the console back. What belongs to this screen shows now, the rest when it is met again. With nothing here, goes home. */
 export function replayTours(userId: string, home: string) {
-  for (const name of NAMES) writeSeen(seenKey(userId, name), "0");
+  writeSeen(seenKey(userId, "va"), "0");
   if (![...live].some((again) => again())) window.location.assign(home);
 }
 

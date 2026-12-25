@@ -28,6 +28,7 @@ import { CHECK_FAILED, DRAFT_FAILED, FILE_MISSING, NOT_FINISHED, NOT_SET_UP, NO_
 import { KNOWN, checkinItems, checkinRows, markAsked, questionOn, shortName, withoutGreeting } from "./checkin";
 import { contactHandlers, projectContacts } from "./contacts";
 import { DEAL_TYPES, dealForModel } from "./deal";
+import { passwordHandlers } from "./password";
 import { openQuestions } from "./clientQuestions";
 import { citesUser } from "./mail/clean";
 import { clockTime } from "./mail/dates";
@@ -88,6 +89,8 @@ export class RpcError extends Error {
 
 export interface Ctx {
   profile: Profile | null;
+  /** The session the call came with, for the one change the sign-in service makes in the person's own name. */
+  token?: string;
 }
 
 type Handler = (ctx: Ctx, args: any) => Promise<unknown>;
@@ -4017,4 +4020,5 @@ export const handlers: Record<string, Handler> = {
   ...contactHandlers(kit),
   ...mailHandlers(kit),
   ...worklistHandlers(kit, changesOn, replacedNotes),
+  ...passwordHandlers(kit),
 };

@@ -1,0 +1,109 @@
+import assert from "node:assert/strict";
+import { randomUUID } from "node:crypto";
+import { beforeEach, test } from "node:test";
+import type { Profile } from "@/lib/types";
+
+// The sign-in service held in memory: one account, its password and its sessions. The real handler runs against it.
+const ID = randomUUID();
+const NOW = "spring-2026";
+const NEXT = "harbor light 7";
+let account = { password: NOW, sessions: new Set<string>() };
+let log: Record<string, unknown>[] = [];
+let calls: string[] = [];
+let refuse: { path: string; status: number; body: Record<string, unknown> } | null = null;
+
+process.env.NEXT_PUBLIC_SUPABASE_URL = "http://database.invalid";
+process.env.NEXT_PUBLIC_SUPABASE_PUBLISHABLE_KEY = "publishable";
+process.env.SUPABASE_SECRET_KEY = "unit-test";
+globalThis.fetch = async (input, init) => {
+  const url = new URL(input instanceof Request ? input.url : String(input));
+  const path = `${init?.method ?? "GET"} ${url.pathname}`;
+  const body = typeof init?.body === "string" ? JSON.parse(init.body) : null;
+  const session = new Headers(init?.headers).get("authorization")?.replace("Bearer ", "") ?? "";
+  calls.push(path);
+  if (refuse?.path === path) return Response.json(refuse.body, { status: refuse.status });
+  if (path === "POST /auth/v1/token") {
+    if (body.email !== "ruth@example.invalid" || body.password !== account.password) return Response.json({ code: 400, error_code: "invalid_credentials", msg: "Invalid login credentials" }, { status: 400 });
+    account.sessions.add("check");
+    return Response.json({ access_token: "check", refresh_token: "r", token_type: "bearer", expires_in: 3600, user: { id: ID } });
+  }
+  if (path === "PUT /auth/v1/user") {
+    if (!account.sessions.has(session)) return Response.json({ error_code: "session_not_found" }, { status: 403 });
+    // As the service does: the session that asked stays, every other one of this account ends.
+    account = { password: body.password, sessions: new Set([session]) };
+    return Response.json({ id: ID });
+  }
+  if (path === "POST /auth/v1/logout") {
+    account.sessions.delete(session);
+    return new Response(null, { status: 204 });
+  }
+  if (path === "POST /rest/v1/audit_log") {
+    log.push(body);
+    return new Response(null, { status: 201 });
+  }
+  throw new Error(`unexpected call ${path}`);
+};
+
+const { handlers, PUBLIC_FUNCTIONS } = await import("@/lib/server/rpc");
+const person = (role: Profile["role"]) => ({ id: ID, role, name: "Ruth Hale", email: "ruth@example.invalid" }) as Profile;
+const change = (args: Record<string, unknown>, role: Profile["role"] = "agent") => handlers.changePassword({ profile: person(role), token: "screen" }, args);
+const refused = (args: Record<string, unknown>, status: number, message: string) => assert.rejects(change(args) as Promise<unknown>, { status, message });
+
+beforeEach(() => {
+  account = { password: NOW, sessions: new Set(["screen"]) };
+  log = [];
+  calls = [];
+  refuse = null;
+});
+
+test("every role changes the own password with the current one, and stays signed in on this screen", async () => {
+  for (const role of ["agent", "va", "admin"] as const) {
+    account = { password: NOW, sessions: new Set(["screen"]) };
+    assert.deepEqual(await change({ current: NOW, password: NEXT }, role), { ok: true });
+    assert.equal(account.password, NEXT);
+    // The session of the check is gone too.
+    assert.deepEqual([...account.sessions], ["screen"]);
+  }
+  assert.deepEqual([log.length, log[0].action, log[0].object_id], [3, "user.change_password", ID]);
+  assert.equal(JSON.stringify(log).includes(NEXT) || JSON.stringify(log).includes(NOW), false);
+});
+
+test("a wrong or missing current password changes nothing", async () => {
+  await refused({ current: "winter-2025", password: NEXT }, 403, "That is not your current password.");
+  // Typed exactly, never trimmed.
+  await refused({ current: `${NOW} `, password: NEXT }, 403, "That is not your current password.");
+  assert.equal(calls.includes("PUT /auth/v1/user"), false);
+  calls = [];
+  for (const current of ["", undefined, null, 7, { password: NOW }]) await refused({ current, password: NEXT }, 403, "Enter your current password.");
+  assert.deepEqual(calls, []);
+  assert.deepEqual([account.password, log.length], [NOW, 0]);
+});
+
+test("a new password that is too short, too long or the same is turned down before anything is asked", async () => {
+  await refused({ current: NOW, password: "seven77" }, 422, "Use at least 8 characters.");
+  await refused({ current: NOW }, 422, "Use at least 8 characters.");
+  await refused({ current: NOW, password: "x".repeat(201) }, 422, "Use at most 200 characters.");
+  await refused({ current: NOW, password: NOW }, 422, "This is the password you have now.");
+  assert.deepEqual([calls, account.password], [[], NOW]);
+});
+
+test("nobody signed in changes nothing, and no argument names another account", async () => {
+  await assert.rejects(handlers.changePassword({ profile: null }, { current: NOW, password: NEXT }) as Promise<unknown>, { status: 401 });
+  assert.equal(PUBLIC_FUNCTIONS.has("changePassword"), false);
+  // The password fits, but the account it opens is not the one that asks.
+  const other = { ...person("va"), id: randomUUID() };
+  await assert.rejects(handlers.changePassword({ profile: other, token: "screen" }, { current: NOW, password: NEXT, user_id: ID }) as Promise<unknown>, { status: 500 });
+  assert.equal(account.password, NOW);
+});
+
+test("when the service does not do it, the person reads that, and the session of the check ends", async () => {
+  refuse = { path: "PUT /auth/v1/user", status: 422, body: { error_code: "weak_password" } };
+  await refused({ current: NOW, password: "password1" }, 422, "This password is too easy to guess. Choose another one.");
+  refuse = { path: "PUT /auth/v1/user", status: 500, body: {} };
+  await refused({ current: NOW, password: NEXT }, 500, "The password was not changed. Try again.");
+  assert.deepEqual([[...account.sessions], log.length], [["screen"], 0]);
+  refuse = { path: "POST /auth/v1/token", status: 429, body: { error_code: "over_request_rate_limit" } };
+  await refused({ current: NOW, password: NEXT }, 429, "Too many tries. Wait a minute, then try again.");
+  refuse = { path: "POST /auth/v1/token", status: 500, body: { error_code: "unexpected_failure" } };
+  await refused({ current: NOW, password: NEXT }, 500, "The password was not changed. Try again.");
+});

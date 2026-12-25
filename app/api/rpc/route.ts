@@ -32,6 +32,7 @@ export async function POST(request: Request) {
       if (res.data?.user) {
         const row = await db().from("profiles").select("*").eq("id", res.data.user.id).maybeSingle();
         ctx.profile = (row.data as Profile | null) ?? null;
+        ctx.token = token;
       }
     }
     if (!PUBLIC_FUNCTIONS.has(fn) && !ctx.profile) {
