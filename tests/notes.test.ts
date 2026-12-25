@@ -101,6 +101,7 @@ beforeEach(() => {
     share_links: [],
     client_contacts: [],
     transcript_lines: [],
+    contact_prefs: [],
   };
   stored.clear();
 });
@@ -573,6 +574,7 @@ test("on time is counted against the first ETA the User was given", async () => 
   const again = async (...etas: string[]) => {
     await user("setTaskFeedback", { task_id: task.id, feedback: "revision_requested" });
     for (const eta of etas) await va("setTaskEta", { task_id: task.id, eta });
+    tables.files.push({ id: randomUUID(), task_id: task.id, kind: "deliverable", status: "draft" });
     await va("deliverTask", { task_id: task.id });
   };
   await again("2099-02-01T17:00:00Z");

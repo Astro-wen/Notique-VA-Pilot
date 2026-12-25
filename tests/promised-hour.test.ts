@@ -1,7 +1,7 @@
 import test, { mock } from "node:test";
 import assert from "node:assert/strict";
 import { hourOf } from "@/lib/client/format";
-import { laterThanPromised, promisedPreset } from "@/components/va/promisedHour";
+import { etaPresets, laterThanPromised, promisedPreset } from "@/components/va/promisedHour";
 
 const DENVER = "America/Denver";
 // Wednesday, December 30, 2026, 10:00 AM in Denver.
@@ -48,4 +48,23 @@ test("an ETA later than the promise says so, by the hour only where the promise 
   assert.equal(late(denver("2027-01-07", 17), { promised: "2027-01-07", day_kind: "for", day_time: "10 AM" }), null);
   assert.equal(late(denver("2027-01-08", 9), { promised: "2027-01-07", day_kind: "for", day_time: "10 AM" }), "Later than Thu, Jan 7 at 10 AM");
   assert.equal(late(denver("2026-12-31", 9), { promised: null }), null);
+});
+
+test("the ETA choices are working days", () => {
+  const at = (now: string, more: Partial<Ticket> = {}) => {
+    mock.timers.setTime(Date.parse(now));
+    return etaPresets(ticket({ promised: null, ...more }), DENVER).map((p) => `${p.label} ${p.value}`);
+  };
+  // The evening of Christmas Day, a Friday.
+  assert.deepEqual(at("2026-12-26T01:00:00Z"), ["Mon 9 AM 2026-12-28T09:00", "Mon 5 PM 2026-12-28T17:00", "Tue 5 PM 2026-12-29T17:00"]);
+  // On the holiday itself nothing is offered for today.
+  assert.deepEqual(at("2026-12-25T17:00:00Z").map((p) => p.slice(0, 3)), ["Mon", "Mon", "Tue"]);
+  // A Tuesday morning.
+  assert.deepEqual(at("2026-12-29T17:00:00Z"), ["Today 5 PM 2026-12-29T17:00", "Tomorrow 9 AM 2026-12-30T09:00", "Tomorrow 5 PM 2026-12-30T17:00", "Thu 5 PM 2026-12-31T17:00"]);
+  // Less than half an hour before five.
+  assert.equal(at("2026-12-29T23:45:00Z")[0], "Tomorrow 9 AM 2026-12-30T09:00");
+  // The promised hour leads, once, and not on a day off.
+  const promise = { promised: "2026-12-30", day_time: "5 PM" };
+  assert.deepEqual(at("2026-12-29T17:00:00Z", promise), ["Tomorrow 5 PM 2026-12-30T17:00", "Today 5 PM 2026-12-29T17:00", "Tomorrow 9 AM 2026-12-30T09:00", "Thu 5 PM 2026-12-31T17:00"]);
+  assert.equal(at("2026-12-29T17:00:00Z", { ...promise, promised: "2027-01-02" })[0], "Today 5 PM 2026-12-29T17:00");
 });

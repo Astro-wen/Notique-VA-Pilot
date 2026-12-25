@@ -365,6 +365,8 @@ export function DraftPanel({ taskId, title, deliverables, next, draft, open, use
         </p>
       ) : null}
 
+      {!writing && draft?.request_changed && text.trim() ? <p className="mt-2 text-[13px] font-medium text-warn">The request changed after this draft was written.</p> : null}
+
       {editable || (writing && text.trim()) ? (
         <div ref={box}>
           {/* While a new draft is being written the current text stays in view, and cannot be typed into. */}

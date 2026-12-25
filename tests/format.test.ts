@@ -66,6 +66,8 @@ test("an ETA and a promised day are written in one way, also across the turn of 
   assert.equal(dateTime("2027-01-07T01:00:00Z", LA, true), "Wed, Jan 6, 5:00 PM PST");
   assert.equal(expected({ eta: "2027-01-07T01:00:00Z" }, LA)?.text, "Expected Wed, Jan 6, 5:00 PM");
   assert.equal(expected({ eta: null, promised: "2027-01-07" }, LA)?.text, "Promised for Thu, Jan 7");
+  // Given for the day before it moved: the day stands alone.
+  assert.equal(expected({ eta: "2027-01-07T01:00:00Z", eta_older: true, promised: "2027-01-09" }, LA)?.text, "Promised for Sat, Jan 9");
   assert.equal(dateTime(at(-5 * 24 * HOUR), LA), "Fri, Dec 18, 10:00 AM");
   // One moment, two calendars: still December in Los Angeles, already January in New York.
   assert.equal(dateTime("2027-01-01T06:30:00Z", LA), "Thu, Dec 31, 10:30 PM");

@@ -103,9 +103,10 @@ const lower = (text: string) => text.charAt(0).toLowerCase() + text.slice(1);
  * promised their client, or named when they asked for the work in a note. Null when neither is known.
  * A time after that day or hour says both.
  * A day that was changed says "Now", because the title keeps the words it was opened with. One that was moved back does not.
+ * A time that was given before the day changed is left out until the assistant gives one again.
  */
-export function expected(t: { eta: string | null; promised?: string | null; is_request?: boolean; description?: string; day_moved?: boolean } & DayKind, tz?: string | null): { text: string; late: boolean } | null {
-  if (t.eta) {
+export function expected(t: { eta: string | null; eta_older?: boolean; promised?: string | null; is_request?: boolean; description?: string; day_moved?: boolean } & DayKind, tz?: string | null): { text: string; late: boolean } | null {
+  if (t.eta && !t.eta_older) {
     const missed = etaMisses({ ...t, eta: t.eta }, tz);
     return { text: `${isPast(t.eta) ? "Was expected" : "Expected"} ${inSentence(dateTime(t.eta, tz))}${missed ? `. ${missed}.` : ""}`, late: isPast(t.eta) || !!missed };
   }
@@ -148,8 +149,8 @@ export function changedSinceWords(t: { status?: string; requested_via?: string |
 }
 
 /** For a list sorted by when the work is due: the given time, then the promised day, which lasts until it ends. */
-export function dueOrder(t: { eta: string | null; promised?: string | null }, tz?: string | null): string {
-  return t.eta ? toLocalInput(t.eta, tz ?? DEFAULT_TZ) : t.promised ? `${t.promised}T24` : "9999";
+export function dueOrder(t: { eta: string | null; eta_older?: boolean; promised?: string | null }, tz?: string | null): string {
+  return t.eta && !t.eta_older ? toLocalInput(t.eta, tz ?? DEFAULT_TZ) : t.promised ? `${t.promised}T24` : "9999";
 }
 
 const some = (n: number, unit: string) => `${n} ${unit}${n === 1 ? "" : "s"}`;

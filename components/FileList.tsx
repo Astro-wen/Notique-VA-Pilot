@@ -111,7 +111,7 @@ export function FileItem({ file, canDelete, onDeleted, tz, plain, listed, unname
 const MOST = 10;
 
 /** Upload a file or attach a link. */
-export function AddFile({ projectId, taskId, kind, onAdded, allowLink, label, title }: { projectId: string; taskId?: string; kind: "project" | "attachment" | "deliverable"; onAdded: () => void; allowLink?: boolean; label?: string; /** The heading the buttons stand beside. A message then gets a line of its own under both. */ title?: React.ReactNode }) {
+export function AddFile({ projectId, taskId, kind, onAdded, allowLink, label, title, quiet }: { projectId: string; taskId?: string; kind: "project" | "attachment" | "deliverable"; onAdded: () => void; allowLink?: boolean; label?: string; /** The heading the buttons stand beside. A message then gets a line of its own under both. */ title?: React.ReactNode; /** A line of text to press, for an action few need. */ quiet?: boolean }) {
   const ref = useRef<HTMLInputElement>(null);
   const { me } = useSession();
   const [busy, setBusy] = useState<"file" | "link" | null>(null);
@@ -177,7 +177,7 @@ export function AddFile({ projectId, taskId, kind, onAdded, allowLink, label, ti
 
   const buttons = (
     <div className="flex flex-wrap gap-2">
-      <Button size="sm" icon={<Upload className="h-3.5 w-3.5" />} busy={busy === "file"} onClick={() => ref.current?.click()}>
+      <Button size="sm" variant={quiet ? "link" : undefined} className={quiet ? "!min-h-7 !px-1 !font-normal pointer-coarse:!min-h-11" : undefined} icon={quiet ? undefined : <Upload className="h-3.5 w-3.5" />} busy={busy === "file"} onClick={() => ref.current?.click()}>
         {label ?? "Add file"}
       </Button>
       {allowLink ? (

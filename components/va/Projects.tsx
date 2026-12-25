@@ -395,7 +395,7 @@ export function ProjectView({ nav, projectId, tab, taskId }: { nav: VaNav; proje
               const list = (
                 <TicketList>
                   {g.rows.map((t) => (
-                    <TicketRow key={t.id} task={t} tz={tz} userFirst={first} active={t.id === taskId} onClick={() => setTab("tickets", { task: t.id })} />
+                    <TicketRow key={t.id} task={t} tz={tz} userFirst={first} plain={g.key === "suggested"} active={t.id === taskId} onClick={() => setTab("tickets", { task: t.id })} />
                   ))}
                 </TicketList>
               );

@@ -48,6 +48,9 @@ export function Swap({ a, b, second }: { a: React.ReactNode; b: React.ReactNode;
   );
 }
 
+/** Puts words on the clipboard. False when the browser does not allow it. */
+export const copyWords = (words: string): Promise<boolean> => navigator.clipboard.writeText(words).then(() => true, () => false);
+
 /** Copies text and answers on the button itself. */
 export function CopyButton({ text, label, size = "sm", variant, className, disabled, onResult }: { text: () => string; label: string; size?: "sm" | "md"; variant?: "primary" | "outline" | "ghost"; className?: string; disabled?: boolean; onResult?: (ok: boolean) => void }) {
   const [flashed, flash] = useFlash(2000);
@@ -151,7 +154,7 @@ export function MinutesField({ id, value, onChange, onEnter, label }: { id?: str
       <Input
         id={id}
         aria-label={label}
-        className={cx(rowHSmall, "!w-20 tabular-nums")}
+        className={cx(rowH, "!w-20 tabular-nums")}
         inputMode="numeric"
         maxLength={4}
         value={value}

@@ -4,7 +4,7 @@ import type { ChangedSince } from "@/lib/types";
 import { Linked } from "./TaskThread";
 
 /** The words of a request, with an amount or a day that has changed since struck through and the new one behind it. */
-export function Amounts({ text, changes, corrected, hand }: { text: string; changes?: ChangedSince[] | null; /** The note of the request, when the User corrected it. */ corrected?: Correction[]; /** The request, for its instruction: a day moved by hand is struck. */ hand?: Hand | null }) {
+export function Amounts({ text, changes, corrected, hand, onAfter }: { text: string; changes?: ChangedSince[] | null; /** The note of the request, when the User corrected it. */ corrected?: Correction[]; /** The request, for its instruction: a day moved by hand is struck. */ hand?: Hand | null; /** Opens the later conversation the text begins with: After "...": */ onAfter?: () => void }) {
   return (
     <>
       {amountParts(text, changes, corrected, undefined, hand ?? null).map((part, i) =>
@@ -13,9 +13,24 @@ export function Amounts({ text, changes, corrected, hand }: { text: string; chan
             <s className="text-ink-3">{part.text}</s> {part.now}
           </span>
         ) : (
-          <Linked key={i} text={part.text} />
+          <AfterLinked key={i} text={part.text} onAfter={i === 0 ? onAfter : undefined} />
         ),
       )}
+    </>
+  );
+}
+
+/** The title in `After "...": ` leads to that conversation. */
+function AfterLinked({ text, onAfter }: { text: string; onAfter?: () => void }) {
+  const title = onAfter ? /^After "([^"\n]+)": /.exec(text)?.[1] : undefined;
+  if (!title) return <Linked text={text} />;
+  return (
+    <>
+      After &quot;
+      <button className="text-left text-accent hover:underline" onClick={onAfter}>
+        {title}
+      </button>
+      <Linked text={text.slice(7 + title.length)} />
     </>
   );
 }

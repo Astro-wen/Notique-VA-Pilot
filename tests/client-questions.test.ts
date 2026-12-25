@@ -12,8 +12,13 @@ test("questions noted after the ticket opened come first, the newest first in ea
     "2026-12-15T10:00:00.000Z",
   );
   assert.deepEqual(list.map((q) => q.id), ["latest", "late", "old", "older"]);
-  assert.deepEqual(list.map((q) => q.verified), [false, true, true, true]);
-  assert.deepEqual(list[0], { id: "latest", statement: "latest?", event_id: "e-latest", event_title: "Call latest", event_occurred_at: "2026-12-21T10:00:00+00:00", verified: false });
+  assert.deepEqual(list.map((q) => q.state), ["unverified", "verified", "verified", "verified"]);
+  assert.deepEqual(list[0], { id: "latest", statement: "latest?", event_id: "e-latest", event_title: "Call latest", event_occurred_at: "2026-12-21T10:00:00+00:00", state: "unverified" });
+});
+
+test("a question left for the User waits on them only once its conversation is submitted", () => {
+  const left = (id: string, more: Partial<Fact> = {}) => note(id, "2026-12-20T10:00:00Z", { verdict: "insufficient", ...more });
+  assert.deepEqual(openQuestions([left("asked"), left("later", { unverified: true })], "2026-12-15T10:00:00Z").map((q) => q.state), ["waiting", "unverified"]);
 });
 
 test("only questions that are open are listed", () => {

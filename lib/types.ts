@@ -295,6 +295,8 @@ export interface Task {
   day_time?: string | null;
   /** The day in `promised` differs from the first day this had. Only then is it "Now promised for". */
   day_moved?: boolean;
+  /** The ETA was given before the day in `promised` became what it is. The User is not shown it until the VA gives one again. */
+  eta_older?: boolean;
   /** With day_moved: the first day this had, YYYY-MM-DD. The instruction was written with it. */
   day_first?: string | null;
   /** VA lists and getTask: what the User wrote on it that still waits for a VA. Null when nothing does. Never sent to the User. */
@@ -550,7 +552,7 @@ export interface ProjectListItem extends Project {
   /** Requests the VA is working on, not waiting on the user. */
   in_progress?: number;
   /** Requests the assistant has, for the list across clients on the home screen. */
-  with_assistant?: { id: string; title: string; eta: string | null; status: string; sent_at: string | null; /** The promised day, YYYY-MM-DD, which stands in for a missing eta. */ promised?: string | null; /** The kind of that day, and its time, as on a Task. */ day_kind?: DayWord | null; day_time?: string | null; day_moved?: boolean; /** Something the user asked the assistant for, and not a promise to a client. */ is_request?: boolean; /** The line of its text that says what changed, or nothing. */ description?: string; /** The title of a later conversation after which this may no longer be needed. */ maybe_dropped?: string | null; }[];
+  with_assistant?: { id: string; title: string; eta: string | null; status: string; sent_at: string | null; /** The promised day, YYYY-MM-DD, which stands in for a missing eta. */ promised?: string | null; /** The kind of that day, and its time, as on a Task. */ day_kind?: DayWord | null; day_time?: string | null; day_moved?: boolean; eta_older?: boolean; /** Something the user asked the assistant for, and not a promise to a client. */ is_request?: boolean; /** The line of its text that says what changed, or nothing. */ description?: string; /** The title of a later conversation after which this may no longer be needed. */ maybe_dropped?: string | null; }[];
   /** Uploads that could not be read. */
   failed_events?: number;
   /** Notes that ask the User for a yes or no. */
@@ -583,6 +585,8 @@ export interface TaskDraft {
   edited_at?: string | null;
   /** The file made from this draft that is not sent yet. newer_draft: the draft has changed since it was saved to that file. */
   saved_file?: { id: string; newer_draft: boolean } | null;
+  /** getTask only: the ticket's words, its day or the note behind it changed after the draft was written. */
+  request_changed?: boolean;
 }
 
 /* ---------- The VA's daily worklist ---------- */
@@ -665,13 +669,13 @@ export interface TaskDetail {
   messages: TaskMessage[];
   files: FileRow[];
   contextEvents: { id: string; title: string; occurred_at: string }[];
+  /** For staff: the later conversation that the first line of the ticket names. */
+  after_event_id?: string;
 }
 
 /** The VA's ticket: what is still open about its client. */
 export interface ClientQuestions {
-  /** The client as a sentence names them: "Walter", or a couple by its whole name. */
-  about: string;
-  questions: { id: string; statement: string; event_id: string; event_title: string; event_occurred_at: string | null; /** Its conversation is verified. */ verified: boolean }[];
+  questions: { id: string; statement: string; event_id: string; event_title: string; event_occurred_at: string | null; /** unverified: its conversation is not submitted yet. waiting: the VA asked the User. */ state: "verified" | "unverified" | "waiting" }[];
 }
 
 export interface QcResult {

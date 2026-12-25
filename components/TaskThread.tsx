@@ -25,6 +25,9 @@ export function Linked({ text, dark = false }: { text: string; dark?: boolean })
   );
 }
 
+/** pass_on: the words of the notice, when none went out. */
+type SentMessage = TaskMessage & { pass_on?: string | null };
+
 interface Props {
   taskId: string;
   messages: TaskMessage[];
@@ -32,7 +35,7 @@ interface Props {
   otherName: string;
   disabled?: string | null;
   canAsk?: boolean;
-  onSent: () => void;
+  onSent: (sent?: SentMessage | null) => void;
   /** Time zone for the times. The user's own when left out. */
   tz?: string | null;
   /** What the empty field says, for the user. */
@@ -98,7 +101,7 @@ export function useGrow(box: React.RefObject<HTMLElement | null>, text: string, 
   }, [box, text, max, on]);
 }
 
-/** A line about the ETA. The user's card shows the time itself. */
+/** A line about the ETA in an older thread. The ticket and the user's card show the time itself. */
 const ETA_LINE = /^((A|The) delivery time was (set|updated)|ETA (set|changed))\.$/;
 /** The line a delivery writes. The delivered work itself stands above it. */
 const DELIVERED_LINE = / delivered (the work|\d+ items)\.$/;
@@ -156,13 +159,13 @@ function Thread({ unsentKey, taskId, messages, viewer, otherName, disabled, canA
     if (assistant && assistant.includes(" ") && body.startsWith(`${assistant} `)) return `${assistant.split(" ")[0]} ${body.slice(assistant.length + 1)}`;
     return body;
   };
-  // The user's card shows the time and the delivered work itself. The lines that only repeat them stay out,
+  // The ticket and the user's card show the time and the delivered work itself. The lines that only repeat them stay out,
   // except a delivery that something was said about since.
   const told = Array.isArray(above) ? above : [];
   const repeat = typeof above === "string" ? [...messages].reverse().find((m) => m.sender_role === "system" && m.body.trim() === above) : undefined;
-  let shown = messages.filter((m) => m !== repeat && !(m.sender_role === "system" && saidAbove(m.body, told)) && !(flow && m.sender_role === "system" && ETA_LINE.test(m.body)));
+  let shown = messages.filter((m) => m !== repeat && !(m.sender_role === "system" && saidAbove(m.body, told)) && !(m.sender_role === "system" && ETA_LINE.test(m.body)));
   const end = shown[shown.length - 1];
-  if (flow && end?.sender_role === "system" && DELIVERED_LINE.test(end.body)) shown = shown.slice(0, -1);
+  if (end?.sender_role === "system" && DELIVERED_LINE.test(end.body)) shown = shown.slice(0, -1);
   // Each mode keeps its own text, so words typed as the VA never get filed as the user's reply, or the reverse.
   const [bodies, setBodies] = useState<Unsent>(() => readUnsent(unsentKey));
   // Someone who was only writing down what the user said comes back to those words.
@@ -232,13 +235,13 @@ function Thread({ unsentKey, taskId, messages, viewer, otherName, disabled, canA
     // The newest message on the screen. One that came since is not answered by this.
     const seen = messages[messages.length - 1]?.id ?? null;
     const args = { task_id: taskId, body: text, ask, ...(viewer === "va" ? { seen } : {}), ...(log ? { as_agent: true, channel } : {}) };
-    const call = () => rpc<TaskMessage | null>("sendTaskMessage", args);
+    const call = () => rpc<SentMessage | null>("sendTaskMessage", args);
     try {
       const row = await call();
       setOutgoing((list) => (row?.id ? list.map((o) => (o.key === key ? { ...o, id: row.id } : o)) : list.filter((o) => o.key !== key)));
       // After logging the user's reply, go back to writing as yourself.
       if (log) setMode("send");
-      onSent();
+      onSent(row);
     } catch (err) {
       if (closed()) return sayNotSent(text, call, sentMode);
       // Nothing typed is lost: the words go back into the field they came from.
@@ -254,7 +257,7 @@ function Thread({ unsentKey, taskId, messages, viewer, otherName, disabled, canA
   const earlier = people.filter((i) => i < cut).length;
   // A cancelled request already ends on the line that says so.
   const last = shown[shown.length - 1];
-  const said = flow && !!disabled && last?.sender_role === "system" && /cancelled/i.test(last.body);
+  const said = !!disabled && last?.sender_role === "system" && /cancelled/i.test(last.body);
   const sendButton = (
     <Button size={flow ? "md" : "sm"} variant={viewer === "agent" ? "primary" : "outline"} className={flow ? "pointer-coarse:h-11" : undefined} icon={<Send className="h-3.5 w-3.5" />} onClick={() => send(false)} disabled={!body.trim()}>
       {viewer === "va" && mode === "log" ? "Log reply" : "Send"}
@@ -290,8 +293,9 @@ function Thread({ unsentKey, taskId, messages, viewer, otherName, disabled, canA
           const logged = m.sender_role === "agent" && !m.sender_id;
           const via = m.channel === "call" ? "phone" : (CHANNEL_LABEL[m.channel]?.toLowerCase() ?? m.channel);
           // The User knows one assistant by name. What another VA wrote stands on the same side without one.
+          // Another VA who wrote on this ticket is named to the one who reads it now.
           const other = !m.sender_name && flow && !!m.sender_id;
-          const who = logged ? (viewer === "va" ? `${otherName}, logged from ${via}, ` : `By ${via}, noted by your assistant, `) : mine || other ? "" : `${m.sender_name?.split(" ")[0] ?? otherName}, `;
+          const who = logged ? (viewer === "va" ? `${otherName}, logged from ${via}, ` : `By ${via}, noted by your assistant, `) : mine ? (viewer === "va" && m.sender_id !== me?.profile.id && m.sender_name ? `${m.sender_name.split(" ")[0]}, ` : "") : other ? "" : `${m.sender_name?.split(" ")[0] ?? otherName}, `;
           return (
             <Bubble key={m.id} mine={mine} meta={who ? `${who}${inSentence(at)}` : at}>
               <Linked text={m.body} dark={mine} />
@@ -339,11 +343,11 @@ function Thread({ unsentKey, taskId, messages, viewer, otherName, disabled, canA
             </div>
           ) : (
             <>
-              <Textarea data-kept rows={2} value={body} onChange={(e) => setBody(e.target.value)} aria-label={wording} placeholder={wording} onKeyDown={onKeyDown} />
+              <Textarea data-kept rows={2} value={body} onChange={(e) => setBody(e.target.value)} aria-label={wording} onKeyDown={onKeyDown} />
               <div className="mt-2 flex items-center justify-end gap-2">
                 {mode === "send" && canAsk ? (
                   <Button size="sm" onClick={() => send(true)} disabled={!body.trim()}>
-                    Ask and pause timer
+                    Ask {otherName}
                   </Button>
                 ) : null}
                 {sendButton}

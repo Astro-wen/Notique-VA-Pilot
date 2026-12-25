@@ -25,11 +25,12 @@ import type { ServerKit } from "./kit";
 import { ZONES } from "@/lib/client/zones";
 import { FINISHED, FINISHED_SHOWN } from "@/lib/tickets";
 import { CHECK_FAILED, DRAFT_FAILED, FILE_MISSING, NOT_FINISHED, NOT_SET_UP, NO_SPEECH, NO_TEXT, UNAVAILABLE, conversationProblem, draftProblem, logDetail, watchProblem } from "./log";
-import { KNOWN, checkinItems, checkinRows, markAsked, questionOn, questionToUser, shortName, withoutGreeting } from "./checkin";
+import { KNOWN, checkinItems, checkinRows, markAsked, questionOn, questionToUser, withoutGreeting } from "./checkin";
 import { contactHandlers, projectContacts } from "./contacts";
 import { DEAL_TYPES, dealForModel } from "./deal";
 import { passwordHandlers } from "./password";
 import { openQuestions } from "./clientQuestions";
+import { DRAFTED, olderEtas, requestChanged, type Basis } from "./ticketBasis";
 import { citesUser } from "./mail/clean";
 import { clockTime } from "./mail/dates";
 import { mailHandlers } from "./mail/handlers";
@@ -1450,6 +1451,7 @@ async function projectList(agentId: string, forHer: boolean): Promise<ProjectLis
   const promised = await ticketDays(tasks.filter((t) => ["received", "in_progress"].includes(t.status)));
   const kinds = await dayKinds(tasks, promised, unread);
   const moved = await movedFrom(tasks, promised);
+  const older = await etasOlder(tasks, promised);
   const doubts = await doubtsOn(tasks.filter((t) => ["received", "in_progress"].includes(t.status)).map((t) => t.id));
   const hers = forHer ? await waitingOnHer(agentId, tasks, events.filter((e) => e.status === "submitted").map((e) => e.id)) : null;
   return projects.map((p) => {
@@ -1465,7 +1467,7 @@ async function projectList(agentId: string, forHer: boolean): Promise<ProjectLis
       in_progress: tasks.filter((t) => t.project_id === p.id && ["received", "in_progress"].includes(t.status)).length,
       with_assistant: tasks
         .filter((t) => t.project_id === p.id && ["received", "in_progress"].includes(t.status))
-        .map((t) => ({ id: t.id, title: t.title, eta: t.eta ?? null, status: t.status, sent_at: t.assigned_at ?? null, promised: promised.get(t.id)?.day ?? null, day_kind: kinds.get(t.id)?.day_kind ?? null, day_time: kinds.get(t.id)?.day_time ?? null, day_moved: moved.has(t.id), is_request: promised.get(t.id)?.request ?? false, description: String(t.description ?? "").split("\n")[0], maybe_dropped: doubts.get(t.id) ?? null })),
+        .map((t) => ({ id: t.id, title: t.title, eta: t.eta ?? null, status: t.status, sent_at: t.assigned_at ?? null, promised: promised.get(t.id)?.day ?? null, day_kind: kinds.get(t.id)?.day_kind ?? null, day_time: kinds.get(t.id)?.day_time ?? null, day_moved: moved.has(t.id), eta_older: older.has(t.id), is_request: promised.get(t.id)?.request ?? false, description: String(t.description ?? "").split("\n")[0], maybe_dropped: doubts.get(t.id) ?? null })),
       // A failed email is left out: nobody uploaded it, and the VA still sees it in the queue.
       failed_events: ev.filter((e) => e.status === "failed" && e.source !== "email").length,
       ...(hers ? { waiting: hers.waiting.get(p.id) ?? [], to_confirm: hers.confirm.get(p.id) ?? 0 } : {}),
@@ -1561,6 +1563,12 @@ async function movedFrom(tasks: Task[], days: Map<string, TicketDay>): Promise<M
   }));
 }
 
+/** Which of these tickets have an ETA that was given before their day became the one they have now. */
+async function etasOlder(tasks: { id: string; eta: string | null; status: string }[], days: Map<string, TicketDay>): Promise<Set<string>> {
+  const given = tasks.filter((t) => t.eta && OPEN_WORK.includes(t.status) && days.get(t.id)?.day);
+  return given.length ? olderEtas(await logOf(["task.eta"], given.map((t) => t.id)), days) : new Set();
+}
+
 /** The day a screen sent for a ticket: a day, null for none, or undefined when it sent nothing. */
 const neededIn = (args: any) => sentDay({ ...("needed_by" in args ? { follow_up_date: args.needed_by } : {}) });
 
@@ -1614,8 +1622,10 @@ async function decorateTasks(tasks: Task[]): Promise<Task[]> {
   const kinds = await dayKinds(tasks, promised, unread);
   const moved = await movedFrom(tasks, promised);
   const doubts = await doubtsOn(tasks.filter((t) => OPEN_WORK.includes(t.status)).map((t) => t.id));
+  const older = await etasOlder(tasks, promised);
   return tasks.map((t) => ({
     ...t,
+    eta_older: older.has(t.id),
     promised: promised.get(t.id)?.day ?? null,
     day_kind: kinds.get(t.id)?.day_kind ?? null,
     day_time: kinds.get(t.id)?.day_time ?? null,
@@ -1853,18 +1863,24 @@ async function reachUser(agentId: string, kind: string, want: ReachChannel, subj
   return { sent, failed };
 }
 
-/** Short notice that something is waiting in Notique. Runs after the response so it never slows the VA down. */
-function notifyLater(agentId: string, kind: string, subject: string, body: string, actor: Profile | null) {
-  const run = async () => {
-    const prefs = await contactPrefs(agentId).catch(() => null);
-    if (!prefs || prefs.notify === "off") return;
-    await reachUser(agentId, kind, prefs.notify, subject, body, actor);
-  };
+/** How long the VA waits to hear whether a notice went out. A slower one goes on behind the answer. */
+const NOTICE_MS = 4000;
+
+/**
+ * Short notice that something is waiting in Notique. Answers its words when none went out, so the VA can pass them on.
+ * Null when one did, or when that is not known yet.
+ */
+async function notify(agentId: string, kind: string, subject: string, body: string, actor: Profile | null): Promise<string | null> {
+  const run = async () => (await reachUser(agentId, kind, (await contactPrefs(agentId)).notify, subject, body, actor)).sent.length > 0;
+  const job = run().then((sent) => (sent ? null : body), () => null);
   try {
-    after(() => run().catch(() => {}));
+    after(() => job);
   } catch {
-    void run().catch(() => {});
+    /* Outside a request it goes on by itself. */
   }
+  let timer: ReturnType<typeof setTimeout> | undefined;
+  const late = new Promise<null>((done) => (timer = setTimeout(() => done(null), NOTICE_MS)));
+  return Promise.race([job, late]).finally(() => clearTimeout(timer));
 }
 
 /** The open notes that come up by today, five at most. The day set on the ticket of a note counts before the one the note has. */
@@ -1913,8 +1929,9 @@ export async function sendMorningBriefs(): Promise<{ sent: number; skipped: numb
       const todayDay = localDay(new Date(), agent.timezone);
       const today = userDay(new Date(), agent.timezone);
       const underway = tasks.filter((t) => t.status === "received" || t.status === "in_progress");
-      const promised = await ticketDays(underway.filter((t) => !t.eta));
-      const dueToday = underway.filter((t) => (t.eta ? localDay(new Date(t.eta), agent.timezone) === todayDay : promised.get(t.id)?.day === today));
+      const promised = await ticketDays(underway);
+      const older = await etasOlder(underway, promised);
+      const dueToday = underway.filter((t) => (t.eta && !older.has(t.id) ? localDay(new Date(t.eta), agent.timezone) === todayDay : promised.get(t.id)?.day === today));
       const submitted = q(await db().from("events").select("id").eq("agent_id", row.agent_id).eq("status", "submitted")) as { id: string }[];
       const followUps = submitted.length
         ? await dueFollowUps(submitted.map((e) => e.id).slice(0, 300), tasks, today)
@@ -1975,12 +1992,27 @@ async function savedFile(draft: TaskDraft): Promise<TaskDraft["saved_file"]> {
   return { id: file.id, newer_draft: !!draft.body?.trim() && DRAFT_FILE.exec(file.path)?.[1] !== printOf(draft.body) };
 }
 
+/** Longer than any run can last. A draft that is still being written then never will be. */
+const DRAFT_LOST_MS = 6 * 60 * 1000;
+
 async function loadDraft(taskId: string): Promise<TaskDraft | null | undefined> {
   const res = await db().from("task_drafts").select("*").eq("task_id", taskId).maybeSingle();
   // undefined: the table is not there yet, so the feature stays hidden.
   if (res.error) return undefined;
-  const draft = res.data as TaskDraft | null;
+  let draft = res.data as TaskDraft | null;
+  if (draft?.status === "working" && Date.now() - Date.parse(draft.updated_at) > DRAFT_LOST_MS) {
+    // Kept as failed, so what the VA types by hand can be saved. Only the run that was lost, not one started since.
+    const lost = { status: "failed" as const, error: DRAFT_FAILED, updated_at: new Date().toISOString() };
+    const rows = wrote(await db().from("task_drafts").update(lost).eq("task_id", taskId).eq("status", "working").eq("updated_at", draft.updated_at).select("task_id")) as { task_id: string }[];
+    if (rows.length) draft = { ...draft, ...lost };
+  }
   return draft ? { ...draft, error: draftProblem(draft.error), saved_file: await savedFile(draft) } : null;
+}
+
+/** What a first draft of this ticket is written from. */
+async function basisOf(task: Task): Promise<Basis> {
+  const [note] = task.origin_fact_id ? (q(await db().from("facts").select("statement").eq("id", task.origin_fact_id)) as { statement: string }[]) : [];
+  return { title: task.title, description: task.description, day: (await ticketDays([task])).get(task.id)?.day ?? null, note: note?.statement ?? null };
 }
 
 async function writeDraft(task: Task, instructions: string | null): Promise<void> {
@@ -1988,6 +2020,7 @@ async function writeDraft(task: Task, instructions: string | null): Promise<void
   const claim = await db().from("task_drafts").upsert({ task_id: task.id, status: "working", error: null, updated_at: started }).select("task_id");
   if (claim.error) return;
   try {
+    const basis = await basisOf(task);
     const project = q(await db().from("projects").select("*").eq("id", task.project_id).single()) as Project;
     const known = q(await db().from("events").select("id,status").eq("project_id", project.id).in("status", ["submitted", "ready", "in_review"])) as { id: string; status: string }[];
     const checked = new Set(known.filter((e) => e.status === "submitted").map((e) => e.id));
@@ -2013,7 +2046,8 @@ async function writeDraft(task: Task, instructions: string | null): Promise<void
       today: longDay(userDay(new Date(), user?.timezone ?? "America/Los_Angeles")),
     });
     // Only the run that started last may write, so a slow older run cannot replace a newer draft.
-    await db().from("task_drafts").update({ status: "ready", body: out.body, gaps: out.gaps, sources: out.sources, model: out.model, error: null, edited_at: null, updated_at: new Date().toISOString() }).eq("task_id", task.id).eq("updated_at", started);
+    const rows = wrote(await db().from("task_drafts").update({ status: "ready", body: out.body, gaps: out.gaps, sources: out.sources, model: out.model, error: null, edited_at: null, updated_at: new Date().toISOString() }).eq("task_id", task.id).eq("updated_at", started).select("task_id")) as { task_id: string }[];
+    if (rows.length) await audit(null, DRAFTED, "task", task.id, basis);
   } catch (err) {
     logDetail(`draft for ticket ${task.id} failed`, err);
     await db().from("task_drafts").update({ status: "failed", error: draftProblem((err as Error)?.message) ?? DRAFT_FAILED, updated_at: new Date().toISOString() }).eq("task_id", task.id).eq("updated_at", started);
@@ -3732,7 +3766,14 @@ export const handlers: Record<string, Handler> = {
     const [shown] = await decorateTasks([task]);
     // Only when the newer sentence writes out the day the ticket has now. Another date in it is no day of this work.
     const said = before && note && (opened?.corrected_from || (shown.promised && namesDay(note.statement, shown.promised))) ? { before, statement: note.statement, day: shown.promised ?? null } : null;
-    return { task: { ...shown, corrected: said, ...(isStaff(p) ? { new_message: asNew(fresh) } : {}), changed_since: (await changesOn([task])).get(task.id) ?? [] }, project, messages, files: await decorateFiles(files, shownNames), contextEvents: events, ...(draft !== undefined ? { draft } : {}) };
+    if (draft?.body && OPEN_WORK.includes(task.status)) {
+      const then = (await logOf([DRAFTED], [task.id])).at(-1)?.detail;
+      draft = { ...draft, request_changed: requestChanged(then, { title: task.title, description: task.description, day: shown.promised ?? null, note: note?.statement ?? null }) };
+    }
+    // The first line names a later conversation. Its title there is cut and has no double quotes, see afterLine.
+    const [later] = isStaff(p) && note && note.event_id !== task.origin_event_id && /^After "/.test(task.description) ? (q(await db().from("events").select("id,title").eq("id", note.event_id)) as { id: string; title: string }[]) : [];
+    const after_event_id = later && task.description.startsWith(afterLine(later.title, "")) ? later.id : null;
+    return { task: { ...shown, corrected: said, ...(isStaff(p) ? { new_message: asNew(fresh) } : {}), changed_since: (await changesOn([task])).get(task.id) ?? [] }, project, messages, files: await decorateFiles(files, shownNames), contextEvents: events, ...(after_event_id ? { after_event_id } : {}), ...(draft !== undefined ? { draft } : {}) };
   },
 
   /**
@@ -3871,12 +3912,13 @@ export const handlers: Record<string, Handler> = {
     const eta = str(args.eta, "ETA", 40);
     if (Number.isNaN(Date.parse(eta))) throw new RpcError("Enter a valid date and time.");
     const patch: Record<string, unknown> = { eta: new Date(eta).toISOString() };
+    const days = await ticketDays([task]);
     if (task.status === "received") patch.status = "in_progress";
     const rows = wrote(await db().from("tasks").update(patch).eq("id", task.id).eq("status", task.status).select("*")) as Task[];
     if (rows.length === 0) throw new RpcError(JUST_CHANGED, 409);
     const row = rows[0];
-    if (!task.eta || new Date(task.eta).getTime() !== new Date(eta).getTime()) await audit(p, "task.eta", "task", task.id, { eta: patch.eta, before: task.eta, ...(await readTo(task.id, args)) });
-    await systemMessage(task.id, task.eta ? "ETA changed." : "ETA set.");
+    // The same ETA given again counts only when the day has moved since: then it is meant for the new day.
+    if (!task.eta || new Date(task.eta).getTime() !== new Date(eta).getTime() || (await etasOlder([task], days)).size) await audit(p, "task.eta", "task", task.id, { eta: patch.eta, before: task.eta, day: days.get(task.id)?.day ?? null, ...(await readTo(task.id, args)) });
     return (await decorateTasks([row]))[0];
   },
 
@@ -3910,7 +3952,7 @@ export const handlers: Record<string, Handler> = {
     return (await decorateTasks([rows[0]]))[0];
   },
 
-  async sendTaskMessage(ctx, args): Promise<TaskDetail["messages"][number]> {
+  async sendTaskMessage(ctx, args): Promise<TaskMessage & { pass_on?: string | null }> {
     const p = me(ctx);
     const task = await loadTask(p, args.task_id);
     if (["cancelled", "dismissed", "suggested"].includes(task.status)) throw new RpcError(task.status === "suggested" ? "Send this request first, then you can message about it." : `This was ${task.status === "dismissed" ? "dismissed" : "cancelled"}, so messages are closed.`, 409);
@@ -3928,30 +3970,32 @@ export const handlers: Record<string, Handler> = {
       await db().from("task_messages").insert({ id, task_id: task.id, sender_id: onBehalf ? null : p.id, sender_role: senderRole, channel, body }).select("*").single(),
     ) as any;
 
-    if (senderRole === "va" && args.ask === true && task.status === "in_progress") {
-      wrote(await db().from("tasks").update({ status: "waiting", ...pauseTimerPatch(task) }).eq("id", task.id).eq("status", "in_progress").select("id"));
+    let pass_on: string | null = null;
+    if (senderRole === "va" && args.ask === true && OPEN_WORK.includes(task.status)) {
+      if (task.status !== "waiting") wrote(await db().from("tasks").update({ status: "waiting", ...pauseTimerPatch(task) }).eq("id", task.id).eq("status", task.status).select("id"));
       // Another VA who asks is not named, as in the notice of a delivery.
       const assistant = (await herAssistant(task.agent_id))?.id === p.id ? p.name.split(" ")[0] : "Your assistant";
-      notifyLater(task.agent_id, "question", `${assistant} has a question`, questionText(assistant, ended(task.title), requestLink(task)), p);
+      pass_on = await notify(task.agent_id, "question", `${assistant} has a question`, questionText(assistant, ended(task.title), requestLink(task)), p);
     } else if (senderRole === "agent" && task.status === "waiting") {
       wrote(await db().from("tasks").update({ status: "in_progress" }).eq("id", task.id).eq("status", "waiting").select("id"));
     }
-    return { ...row, sender_name: onBehalf ? undefined : p.name };
+    return { ...row, sender_name: onBehalf ? undefined : p.name, ...(pass_on ? { pass_on } : {}) };
   },
 
-  async deliverTask(ctx, args): Promise<Task> {
+  async deliverTask(ctx, args): Promise<Task & { pass_on?: string | null }> {
     const p = staff(ctx);
     const task = await loadTask(p, args.task_id);
-    if (!["in_progress", "waiting"].includes(task.status)) throw new RpcError(task.status === "received" ? "Set an ETA before delivering." : "This ticket is not open, so it cannot be delivered.");
-    const files = q(await db().from("files").select("id").eq("task_id", task.id).eq("kind", "deliverable")) as any[];
-    if (files.length === 0) throw new RpcError("Add a file or a link before you deliver this.");
+    if (!OPEN_WORK.includes(task.status)) throw new RpcError("This ticket is not open, so it cannot be delivered.");
+    const files = q(await db().from("files").select("status").eq("task_id", task.id).eq("kind", "deliverable")) as { status: string }[];
+    // What the User sent back for changes is not delivered a second time.
+    if (!files.some((f) => f.status === "draft")) throw new RpcError(files.length ? "Add the new version before you deliver this." : "Add a file or a link before you deliver this.");
     // Close the ticket first, on the state we read. Files are published only if that worked.
     const closed = wrote(
       await db().from("tasks").update({ status: "delivered", delivered_at: new Date().toISOString(), agent_feedback: null, ...pauseTimerPatch(task) }).eq("id", task.id).eq("status", task.status).select("*"),
     ) as Task[];
     if (closed.length === 0) throw new RpcError(JUST_CHANGED, 409);
     const row = closed[0];
-    const sent = wrote(await db().from("files").update({ status: "delivered" }).eq("task_id", task.id).eq("kind", "deliverable").select("id")) as any[];
+    const sent = wrote(await db().from("files").update({ status: "delivered" }).eq("task_id", task.id).eq("kind", "deliverable").eq("status", "draft").select("id")) as any[];
     if (sent.length === 0) {
       // The last deliverable was removed while this was running. Put the ticket back.
       await db().from("tasks").update({ status: task.status, delivered_at: null }).eq("id", task.id).eq("status", "delivered");
@@ -3960,8 +4004,8 @@ export const handlers: Record<string, Handler> = {
     await systemMessage(task.id, `${p.name} delivered ${sent.length === 1 ? "the work" : `${sent.length} items`}.`);
     await audit(p, "task.deliver", "task", task.id, { files: sent.length, ...(await readTo(task.id, args)) });
     const hers = (await herAssistant(task.agent_id))?.id === p.id;
-    notifyLater(task.agent_id, "delivered", `${hers ? `${p.name.split(" ")[0]} finished` : "Ready for you"}: ${task.title}`, readyText(task.title, requestLink(task)), p);
-    return (await decorateTasks([row]))[0];
+    const pass_on = await notify(task.agent_id, "delivered", `${hers ? `${p.name.split(" ")[0]} finished` : "Ready for you"}: ${task.title}`, readyText(task.title, requestLink(task)), p);
+    return { ...(await decorateTasks([row]))[0], ...(pass_on ? { pass_on } : {}) };
   },
 
   async setTaskFeedback(ctx, args): Promise<Task> {
@@ -4287,8 +4331,15 @@ export const handlers: Record<string, Handler> = {
     const p = staff(ctx);
     const task = await loadTask(p, args.task_id);
     const project = await loadProject(p, task.project_id);
-    const { facts } = await buildProject(project, false, true);
-    return { about: shortName(project.client_name), questions: openQuestions(facts, task.created_at) };
+    const { facts, needsInput, events } = await buildProject(project, false, true);
+    const unchecked = events.filter((e) => e.status === "ready" || e.status === "in_review");
+    // Marked to ask the User in a conversation that is not submitted yet. It is still open.
+    const left = unchecked.length ? (q(await db().from("facts").select("*").in("event_id", unchecked.map((e) => e.id)).eq("section", "questions").eq("verdict", "insufficient").is("resolved_at", null)) as Fact[]) : [];
+    const named = left.map((f) => {
+      const event = unchecked.find((e) => e.id === f.event_id);
+      return { ...f, unverified: true, event_title: event?.title, event_occurred_at: event?.occurred_at };
+    });
+    return { questions: openQuestions([...facts, ...needsInput, ...named], task.created_at) };
   },
 
   /* ---------- client contacts and email ---------- */

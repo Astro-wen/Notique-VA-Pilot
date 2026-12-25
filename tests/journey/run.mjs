@@ -442,9 +442,9 @@ async function main() {
     });
 
     await step("The VA sets an ETA", async (check) => {
-      await press(desk, desk.getByRole("button", { name: "Tomorrow 5 PM" }));
+      await press(desk, desk.getByRole("button", { name: / 5 PM$/ }).last());
       await press(desk, desk.getByRole("button", { name: "Set ETA" }));
-      await desk.locator("main").getByText(/ sees tomorrow at 5:00/).waitFor();
+      await desk.locator("main").getByRole("button", { name: "Update", exact: true }).waitFor();
       const text = await ticketText();
       check("the ticket is in progress", () => assert.match(text, /In progress/));
       await shot(desk, "va-eta-set");
@@ -481,10 +481,9 @@ async function main() {
       const dialog = desk.getByRole("dialog");
       await dialog.getByRole("textbox").fill("12");
       await press(desk, dialog.getByRole("button", { name: /^Deliver/ }));
-      await dialog.getByRole("button", { name: "Done", exact: true }).waitFor();
-      await shot(desk, "va-delivered");
-      await press(desk, dialog.getByRole("button", { name: "Done", exact: true }));
+      await desk.getByText(/ has it in Notique now\.$/).waitFor();
       await dialog.waitFor({ state: "hidden" });
+      await shot(desk, "va-delivered");
       const text = await ticketText();
       check("the ticket is delivered", () => assert.match(text, /Delivered to/));
     });
