@@ -95,6 +95,11 @@ def handle(fn, a):
     by = lambda rows, key: next(r for r in rows if r["id"] == a[key])
     if fn == "me":
         return ME
+    if fn == "notiqueContact":
+        return S.get("contact")
+    if fn == "updateMe":
+        ME.update(phone=a["phone"], profile=dict(ME["profile"], name=a["name"]))
+        return {"ok": True}
     if fn == "saveMyTimezone":
         ME.update(timezone_answered=True, profile=dict(ME["profile"], timezone=a["timezone"]))
         return ME["profile"]
@@ -679,6 +684,25 @@ def main():
         late = page.locator("[data-tour='home-with'] li", has_text="Shortlist of three condos")
         late.wait_for()
         check("A time after the day she needs it says both", "Expected Mon, Dec 28, 5:00 PM. Needed by Sun, Dec 27." in " ".join(late.inner_text().split()), late.inner_text())
+
+        # 10. Whom she can reach, and her own details
+        page.goto(f"{BASE}/help")
+        page.wait_for_selector("text=Who can see what I add?")
+        check("Help names nobody until the admin has", "Not happy with something?" not in text())
+        S["contact"] = {"name": "Dora", "phone": "+13105550123", "email": None}
+        ME.update(assistant_phone="+13105550147")
+        page.goto(f"{BASE}/help")
+        page.wait_for_selector("text=Not happy with something?")
+        check("Help says whom to text or call", "Text or call Dora at (310) 555 0123." in " ".join(text().split()))
+        page.goto(f"{BASE}/agent")
+        page.click("[aria-label='Account menu']")
+        check("The menu texts and calls the assistant", [page.locator(f"[role=menuitem]:has-text('{w} VA1')").get_attribute("href") for w in ("Text", "Call")] == ["sms:+13105550147", "tel:+13105550147"])
+        page.click("[role=menuitem]:has-text('Your details')")
+        page.wait_for_selector("[data-modal] >> text=Dora can change it.")
+        page.locator("[data-modal] input").nth(1).fill("310 555 0188")
+        page.click("[data-modal] button:text-is('Save')")
+        page.wait_for_selector("text=Saved.")
+        check("She saves her name and her number", last_call("updateMe") == {"name": "Jarvis Lin", "phone": "310 555 0188"}, str(last_call("updateMe")))
         check("No script errors on the page", not errors, "; ".join(errors)[:300])
         notices(browser, session)
         browser.close()
