@@ -239,7 +239,7 @@ export function CancelRequestDialog({ open, vaName, busy, error, onClose, onConf
 }
 
 /** Who a finished text goes to: the first name when the client is one person, otherwise plain words. */
-export function clientFirst(name: string): string {
+function clientFirst(name: string): string {
   if (/[&,+/]|\b(and|the|family|trust|estate|llc|inc)\b/i.test(name)) return "your client";
   return name.trim().split(/\s+/).find((w) => !/^(mr|mrs|ms|dr|prof)\.?$/i.test(w)) ?? "your client";
 }
