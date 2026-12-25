@@ -143,6 +143,8 @@ async function main() {
 
     await step(3, "Add to client: Undo is offered, then the address is saved and the email is filed", async (check) => {
       const row = page.locator("main ul li", { hasText: DANA });
+      // Rows that have just moved take no click for a moment (onRow in MailSource.tsx).
+      await sleep(800);
       await row.getByRole("button", { name: "Add to client" }).click();
       const line = page.locator("main").getByText("Added to Dana Whitfield.", { exact: true });
       await line.waitFor({ timeout: 15000 });
