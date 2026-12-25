@@ -725,7 +725,7 @@ test("approving the clear notes in one step leaves out a promise or a request wi
   assert.equal((await va("approveConfident", { event_id: EVENT })).approved, 0);
 });
 
-test("a User with two VAs reads one name everywhere, and staff read the real ones", async () => {
+test("a User with two VAs reads the name of the one who did it, everywhere", async () => {
   const second = person("va", "Paolo Santos");
   tables.profiles.push(second as unknown as Row);
   // The second VA's row comes first, as a database may give it.
@@ -734,15 +734,16 @@ test("a User with two VAs reads one name everywhere, and staff read the real one
   Object.assign(tables.events[0], { status: "submitted", submitted_at: "2026-12-24T18:00:00Z", submitted_by: second.id });
   Object.assign(note(), { verdict: "approved", verified_by: second.id });
   tables.files = [{ id: randomUUID(), project_id: PROJECT, task_id: open.id, kind: "deliverable", status: "delivered", name: "Homes", uploaded_by: second.id, created_at: "2026-12-24T18:00:00Z" }];
+  // Paolo saved it, and Patrick delivered it.
+  tables.audit_log.push({ actor_id: VA.id, action: "task.deliver", object_id: open.id, detail: {}, at: "2026-12-24T18:05:00Z" });
   tables.task_messages = [VA, second].map((p, i) => ({ id: randomUUID(), task_id: open.id, sender_id: p.id, sender_role: "va", channel: "in_app", body: "Hello", created_at: `2026-12-24T1${i}:00:00Z` }));
 
   assert.equal((await user("me", {})).assistant, "Patrick Hale");
   const page = await user("getProject", { project_id: PROJECT });
-  assert.deepEqual([page.va.id, page.va.name, page.lastVerified.by, page.files[0].uploaded_by_name], [VA.id, "Patrick Hale", "", null]);
-  assert.ok(!JSON.stringify(page).includes("Paolo"));
+  assert.deepEqual([page.va.name, page.lastVerified.by, page.events[0].verified_by, page.files[0].delivered_by], ["Patrick Hale", "Paolo Santos", "Paolo Santos", "Patrick Hale"]);
   const card = await user("getTask", { task_id: open.id });
-  assert.deepEqual([card.messages.map((m: Row) => m.sender_name), card.files[0].uploaded_by_name], [["Patrick Hale", undefined], null]);
-  await assert.rejects(user("updateTask", { task_id: Object.assign(open, { status: "in_progress" }).id, title: "Other" }), { message: "Patrick has already started on this." });
+  assert.deepEqual([card.messages.map((m: Row) => m.sender_name), card.files[0].uploaded_by_name], [["Patrick Hale", "Paolo Santos"], "Paolo Santos"]);
+  await assert.rejects(user("updateTask", { task_id: Object.assign(open, { status: "in_progress" }).id, title: "Other" }), { message: "Work on this has already started." });
 
   // The console keeps them.
   const staffed = await va("getProject", { project_id: PROJECT });
@@ -777,7 +778,7 @@ test("a conversation the VA escalated stays with the User, without its notes and
   assert.deepEqual([page.facts, page.pendingEvents, page.processingEvents], [[], 0, 0]);
 });
 
-test("the notices name her assistant, or nobody when another VA did it", async () => {
+test("the notices name the VA who did it, whoever her assistant is", async () => {
   const second = person("va", "Paolo Santos");
   tables.profiles.push(second as unknown as Row);
   tables.assignments = [{ agent_id: USER.id, va_id: second.id, created_at: "2026-12-24T02:25:30+00:00" }, { agent_id: USER.id, va_id: VA.id, created_at: "2026-11-30T17:10:00+00:00" }];
@@ -786,7 +787,7 @@ test("the notices name her assistant, or nobody when another VA did it", async (
   try {
     for (const [who, asked, done] of [
       [VA, "Patrick has a question", "Patrick finished: Send homes"],
-      [second, "Your assistant has a question", "Ready for you: Send homes"],
+      [second, "Paolo has a question", "Paolo finished: Send homes"],
     ] as [Profile, string, string][]) {
       const as = (name: string, args: Row) => handlers[name]({ profile: who }, args) as Promise<Row>;
       tables.notifications = [];
@@ -799,12 +800,39 @@ test("the notices name her assistant, or nobody when another VA did it", async (
       for (let i = 0; i < 1000 && tables.notifications.length < 2; i += 1) await new Promise((r) => setTimeout(r, 5));
       assert.deepEqual(tables.notifications.map((n) => n.subject), [asked, done]);
       assert.ok(String(tables.notifications[0].body).startsWith(`${asked.replace(" has a question", "")} needs your answer: Send homes.`));
-      assert.ok(!tables.notifications.some((n) => String(n.body).includes("Paolo")));
     }
   } finally {
     delete process.env.RESEND_API_KEY;
     delete process.env.EMAIL_FROM;
   }
+});
+
+test("home and the client page say who asked, wrote and cancelled, and nobody when that person is not known", async () => {
+  const bea = person("va", "Bea Lind");
+  tables.profiles.push(bea as unknown as Row);
+  const at = (minute: number) => `2026-12-25T18:0${minute}:00Z`;
+  const [asked, wrote, gone] = ["waiting", "received", "cancelled"].map((s, i) => ticket(s, { title: `Request ${i}`, created_at: at(0), assigned_at: at(0) }));
+  tables.tasks = [asked, wrote, gone];
+  tables.task_messages = [asked, wrote].map((t) => ({ id: randomUUID(), task_id: t.id, sender_id: bea.id, sender_role: "va", channel: "in_app", body: "With the railing?", created_at: at(1) }));
+  tables.audit_log.push({ actor_id: bea.id, action: "task.cancel", object_id: gone.id, detail: {}, at: at(2) });
+  Object.assign(tables.events[0], { status: "submitted", submitted_at: at(0), submitted_by: VA.id });
+  // Bea wrote the question. Patrick left the other note open for her.
+  const plain = { ...note(), id: randomUUID(), verdict: "insufficient", verified_by: VA.id, resolved_at: null, section: "questions", statement: "Does the shed stay?" };
+  Object.assign(note(), { verdict: "insufficient", verified_by: VA.id, resolved_at: null });
+  tables.facts.push(plain);
+  tables.audit_log.push({ actor_id: bea.id, action: "fact.ask", object_id: NOTE, detail: { question: "By Tuesday?" }, at: at(2) });
+  const rows = async () => (await user("listProjects", {}))[0].waiting.map((w: Row) => [w.kind, w.by]);
+  const page = async () => {
+    const p = await user("getProject", { project_id: PROJECT });
+    return [p.tasks.find((t: Row) => t.id === asked.id).asked_by, ...[NOTE, plain.id].map((id) => p.needsInput.find((f: Row) => f.id === id).asked_by)];
+  };
+  assert.deepEqual((await rows()).sort(), [["cancelled", "Bea"], ["note", "Bea"], ["note", "Patrick"], ["question", "Bea"], ["wrote", "Bea"]]);
+  assert.deepEqual(await page(), ["Bea Lind", "Bea Lind", "Patrick Hale"]);
+  assert.equal((await user("getTask", { task_id: asked.id })).task.asked_by, "Bea Lind");
+  // Her account is gone.
+  tables.profiles = tables.profiles.filter((p) => p.id !== bea.id);
+  assert.deepEqual((await rows()).sort(), [["cancelled", null], ["note", null], ["note", "Patrick"], ["question", null], ["wrote", null]]);
+  assert.deepEqual(await page(), [null, null, "Patrick Hale"]);
 });
 
 /* ---------- a question to the User, and her answer in her own words ---------- */
@@ -896,7 +924,7 @@ test("a question on a statement: the answer moves no day, no ticket and no promi
   assert.equal(row.ask, `I noted this about Dana: "${WRONG}" Is that before closing costs?`);
   // Its row shows the question and the note.
   assert.deepEqual([row.question, row.title], ["Is that before closing costs?", WRONG]);
-  const changed = { status: 409, message: "Patrick just changed the question. Read it again." };
+  const changed = { status: 409, message: "The question just changed. Read it again." };
   await assert.rejects(user("answerFact", { fact_id: NOTE, answer: "yes", asked: null }), changed);
   await assert.rejects(user("answerFact", { fact_id: NOTE, answer: "answer", words: "Yes", asked: "Is it cash?" }), changed);
   const before = asItWas();

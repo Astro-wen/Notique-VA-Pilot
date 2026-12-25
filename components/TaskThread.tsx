@@ -2,7 +2,8 @@
 import { useEffect, useLayoutEffect, useRef, useState } from "react";
 import { Send } from "lucide-react";
 import { rpc } from "@/lib/client/api";
-import { CHANNEL_LABEL, NO_NAME, correctionForUser, dateTime, inSentence, oneAssistant, saidAbove } from "@/lib/client/format";
+import { CHANNEL_LABEL, correctionForUser, dateTime, inSentence, saidAbove } from "@/lib/client/format";
+import { whoActed } from "@/lib/client/who";
 import type { TaskMessage } from "@/lib/types";
 import { Button, Select, Textarea, composing, cx, useDelayedBusy, useToast } from "./ui";
 import { useZone } from "./FileList";
@@ -32,13 +33,14 @@ interface Props {
   taskId: string;
   messages: TaskMessage[];
   viewer: "va" | "agent";
-  otherName: string;
+  /** For the VA: the User's first name. */
+  otherName?: string;
   disabled?: string | null;
   canAsk?: boolean;
   onSent: (sent?: SentMessage | null) => void;
   /** Time zone for the times. The user's own when left out. */
   tz?: string | null;
-  /** What the empty field says, for the user. */
+  /** For the User: what the empty field says. */
   placeholder?: string;
   /** What already stands above, as the ticket keeps it: the line that says what changed, and for the user every change listed under the request. The thread does not say it again. */
   above?: string | string[] | null;
@@ -110,14 +112,15 @@ const DELIVERED_LINE = / delivered (the work|\d+ items)\.$/;
 
 /** The lines the system writes are worded for staff. The user reads the same fact in their own terms.
     Older threads keep the older wording, so both are matched. */
-function forUser(body: string, assistant: string): string {
-  if (/^(Opened automatically because a watched condition was met|Something you were watching for happened)\.$/.test(body)) return `Opened because something ${assistant} was watching for happened.`;
+function forUser(line: string): string {
+  // A delivery keeps the whole name of who did it.
+  const body = line.replace(/^(\S+) .+ (?=delivered (?:the work|\d+ items)\.$)/, "$1 ");
   let m = /^A later conversation, "(.+)", may make this unnecessary\./.exec(body) ?? /^"(.+)" may have changed this\./.exec(body);
   if (m) return `After "${m[1]}" this may no longer be needed.`;
   m = /^Cancelled: the later conversation "(.+)" made this unnecessary\.$/.exec(body) ?? /^Cancelled\. "(.+)" made this unnecessary\.$/.exec(body);
   if (m) return `Cancelled. After "${m[1]}" this was no longer needed.`;
   m = /^(.+) cancelled this(?: while checking the conversation: it was not actually promised|\. It was not (?:promised|asked for))\.$/.exec(body);
-  if (m) return `${m[1] === NO_NAME ? m[1] : m[1].split(" ")[0]} cancelled this. ${/not asked for\.$/.test(body) ? "You did not ask for it." : "It was not promised."}`;
+  if (m) return `${m[1].split(" ")[0]} cancelled this. ${/not asked for\.$/.test(body) ? "You did not ask for it." : "It was not promised."}`;
   if (/^\S+ still needs this\.$/.test(body)) return "You still need this.";
   return correctionForUser(body);
 }
@@ -143,7 +146,7 @@ export function TaskThread(props: Props) {
   return <Thread key={key} unsentKey={key} {...props} />;
 }
 
-function Thread({ unsentKey, taskId, messages, viewer, otherName, disabled, canAsk, onSent, tz, placeholder, above, below }: Props & { unsentKey: string }) {
+function Thread({ unsentKey, taskId, messages, viewer, otherName = "User", disabled, canAsk, onSent, tz, placeholder, above, below }: Props & { unsentKey: string }) {
   const { me } = useSession();
   const toast = useToast();
   const rootRef = useRef<HTMLDivElement>(null);
@@ -152,13 +155,10 @@ function Thread({ unsentKey, taskId, messages, viewer, otherName, disabled, canA
   const myFirst = myName.split(" ")[0];
   // The user reads this as one page: the latest messages, earlier ones on request, no box that scrolls on its own.
   const flow = viewer === "agent";
-  // System lines name people ("Jarvis cancelled this request"); the person reading their own line sees "You",
-  // and the user reads the assistant's first name, as everywhere else.
+  // System lines name people ("Jarvis cancelled this request"); the person reading their own line sees "You".
   const asYou = (text: string) => {
-    const body = flow ? forUser(oneAssistant(text, myName, me?.assistant), otherName) : text;
+    const body = flow ? forUser(text) : text;
     for (const name of [myName, myFirst]) if (name && body.startsWith(`${name} `)) return `You ${body.slice(name.length + 1)}`;
-    const assistant = flow ? me?.assistant : null;
-    if (assistant && assistant.includes(" ") && body.startsWith(`${assistant} `)) return `${assistant.split(" ")[0]} ${body.slice(assistant.length + 1)}`;
     return body;
   };
   // The ticket and the user's card show the time and the delivered work itself. The lines that only repeat them stay out,
@@ -294,10 +294,8 @@ function Thread({ unsentKey, taskId, messages, viewer, otherName, disabled, canA
           // A reply the user gave outside the app, written down by the assistant.
           const logged = m.sender_role === "agent" && !m.sender_id;
           const via = m.channel === "call" ? "phone" : (CHANNEL_LABEL[m.channel]?.toLowerCase() ?? m.channel);
-          // The User knows one assistant by name. What another VA wrote stands on the same side without one.
-          // Another VA who wrote on this ticket is named to the one who reads it now.
-          const other = !m.sender_name && flow && !!m.sender_id;
-          const who = logged ? (viewer === "va" ? `${otherName}, logged from ${via}, ` : `By ${via}, noted by your assistant, `) : mine ? (viewer === "va" && m.sender_id !== me?.profile.id && m.sender_name ? `${m.sender_name.split(" ")[0]}, ` : "") : other ? "" : `${m.sender_name?.split(" ")[0] ?? otherName}, `;
+          // Another VA who wrote on this ticket is named to the one who reads it now, and to the User every one is.
+          const who = logged ? (viewer === "va" ? `${otherName}, logged from ${via}, ` : `By ${via}, noted by ${me?.assistant ? "your assistant" : "Notique"}, `) : mine ? (viewer === "va" && m.sender_id !== me?.profile.id && m.sender_name ? `${m.sender_name.split(" ")[0]}, ` : "") : `${flow ? whoActed(m.sender_name, me?.assistant) : (m.sender_name?.split(" ")[0] ?? otherName)}, `;
           return (
             <Bubble key={m.id} mine={mine} meta={who ? `${who}${inSentence(at)}` : at}>
               <Linked text={m.body} dark={mine} />

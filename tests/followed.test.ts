@@ -807,7 +807,7 @@ test("a request the assistant cancelled stands on home until she opens it once, 
   await va("sendTaskMessage", { task_id: comps.id, body: "I cannot get these." });
   await va("cancelTask", { task_id: comps.id });
   await user("cancelTask", { task_id: cleaners.id });
-  assert.deepEqual(await onHome(), [{ kind: "cancelled", id: comps.id, text: comps.title }]);
+  assert.deepEqual(await onHome(), [{ kind: "cancelled", id: comps.id, text: comps.title, by: "Patrick" }]);
   assert.equal((await user("getTask", { task_id: comps.id })).task.status, "cancelled");
   await user("getTask", { task_id: cleaners.id });
   assert.deepEqual(await onHome(), []);
@@ -832,7 +832,7 @@ test("a note with a question is a question on home, and only the other ones are 
   const home = async () => (await user("listProjects", {}) as unknown as Row[])[0];
   assert.deepEqual([(await home()).waiting, (await home()).to_confirm], [[], 0]);
   await va("submitEvent", { event_id: event, checks: CHECKS });
-  assert.deepEqual([(await home()).waiting, (await home()).to_confirm], [[{ kind: "note", id: open.id, text: open.statement }], 2]);
+  assert.deepEqual([(await home()).waiting, (await home()).to_confirm], [[{ kind: "note", id: open.id, text: open.statement, by: "Patrick" }], 2]);
   await va("setQuestion", { fact_id: price.id, question: "Is that before closing costs?" });
   assert.deepEqual([(await home()).waiting.find((r: Row) => r.id === price.id)?.text, (await home()).to_confirm], ["Is that before closing costs?", 1]);
   await user("answerFact", { fact_id: open.id, answer: "answer", words: "Not yet." });
@@ -1943,7 +1943,7 @@ async function briefToday(): Promise<string> {
   return tables.notifications[0]?.body ?? "";
 }
 
-test("S5 and S6: the brief carries the whole question, and says her assistant only when it was her assistant who asked", async () => {
+test("S5 and S6: the brief carries the whole question, and names the VA who asked", async () => {
   const second = person("va", "Paolo Santos");
   tables.profiles.push(second as unknown as Row);
   tables.assignments = [{ agent_id: USER.id, va_id: VA.id, created_at: "2026-11-30T17:10:00+00:00" }, { agent_id: USER.id, va_id: second.id, created_at: "2026-12-24T02:25:30+00:00" }];
@@ -1953,7 +1953,7 @@ test("S5 and S6: the brief carries the whole question, and says her assistant on
   const fact_id = factOf(event).id;
   await va("setVerdict", { fact_id, verdict: "insufficient" });
   await va("submitEvent", { event_id: event, checks: CHECKS });
-  for (const [who, name] of [[va, "Patrick"], [as(second), "Your assistant"]] as const) {
+  for (const [who, name] of [[va, "Patrick"], [as(second), "Paolo"]] as const) {
     await who("setQuestion", { fact_id, question: null });
     await who("setQuestion", { fact_id, question });
     tables.tasks = [{ ...many(1, "in_progress", "2026-12-20")[0], title: "Update the list" }];
@@ -1962,7 +1962,6 @@ test("S5 and S6: the brief carries the whole question, and says her assistant on
     const body = await briefToday();
     assert.match(body, new RegExp(`\\n1\\. ${name} asks: Walter Nance is pre-approved .*\\.\\.\\. Does that still hold after his job change\\? \\(Connie Alvarado\\)\\n`));
     assert.match(body, new RegExp(`\\n2\\. ${name} needs your answer: Update the list \\(Connie Alvarado\\)\\nAnswer in Notique: `));
-    assert.ok(!body.includes("Paolo"));
   }
 });
 

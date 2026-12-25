@@ -3,6 +3,7 @@ import { useEffect, useLayoutEffect, useRef, useState } from "react";
 import { ChevronDown, ChevronLeft, ChevronRight, Clock, FileText, Plus } from "lucide-react";
 import { ApiError, rpc } from "@/lib/client/api";
 import { MAYBE_DROPPED, SOURCE_LABEL, dateOnly, dateTime, dueOrder, expected, inSentence, projectLine, requestParts } from "@/lib/client/format";
+import { firstName, sendTo, sentTo, whoActed } from "@/lib/client/who";
 import type { EventRow, Fact, FileRow, Project, ProjectDetail, Task } from "@/lib/types";
 import { AddEventDialog } from "../AddEventDialog";
 import { ContactsDialog, ContactsLine } from "../ClientContacts";
@@ -136,7 +137,8 @@ function Requests({
   ideasFirst,
 }: {
   tasks: Task[];
-  vaName: string;
+  /** Her assistant's first name. */
+  vaName: string | null;
   tz: string;
   preview?: boolean;
   onOpen: (id: string) => void;
@@ -251,8 +253,8 @@ function Requests({
                     {!preview ? (
                       <div className="flex flex-wrap gap-2 px-4 pb-3">
                         {/* Outlined: several of these stand on one screen, and none of them is the one next thing. */}
-                        <Button size="sm" busy={busy === `s${t.id}`} onClick={() => void run(t, `s${t.id}`, "assignTask", `Sent to ${vaName}.`)}>
-                          Send to {vaName}
+                        <Button size="sm" busy={busy === `s${t.id}`} onClick={() => void run(t, `s${t.id}`, "assignTask", sentTo(vaName))}>
+                          {sendTo(vaName)}
                         </Button>
                         <Button size="sm" variant="ghost" busy={busy === `d${t.id}`} onClick={() => void run(t, `d${t.id}`, "dismissTask", "Suggestion dismissed.", () => rpc("dismissTask", { task_id: t.id, undo: true }))}>
                           Dismiss
@@ -267,7 +269,7 @@ function Requests({
           </div>
         </section>
       </Fold>
-      {group(`With ${vaName}`, active)}
+      {group(vaName ? `With ${vaName}` : "Your requests", active)}
       {group("Delivered", delivered)}
     </div>
   );
@@ -349,7 +351,7 @@ export function AgentProject({ projectId, preview, onBack, openRequest, atNotes,
   if (!data) return null;
 
   const tz = data.agent.timezone;
-  const vaName = data.va?.name.split(" ")[0] ?? "your assistant";
+  const vaName = firstName(data.va?.name);
   const suggested = data.tasks.filter((t) => t.status === "suggested");
   const waiting = data.tasks.filter((t) => t.status === "waiting");
   const toReview = data.tasks.filter((t) => t.status === "delivered" && !t.agent_feedback);
@@ -382,13 +384,13 @@ export function AgentProject({ projectId, preview, onBack, openRequest, atNotes,
     setTab("tasks");
     if (list.length === 1) setTaskId(list[0].id);
   };
-  const who = vaName === "your assistant" ? "Your assistant" : vaName;
   // Conversations that arrived and are not notes yet.
   const reading = data.pendingEvents - data.events.filter((e) => e.status === "ready" || e.status === "in_review").length;
   // What waits on the user in other places. Notes to confirm are answered right below, so they are not repeated here.
   const attention: { text: string; action: string; go: () => void; primary?: boolean }[] = [];
   const toConfirm = data.needsInput ?? [];
-  if (waiting.length) attention.push({ text: `${who} has ${waiting.length === 1 ? "a question" : `${waiting.length} questions`}`, action: "Answer", go: firstOf(waiting), primary: true });
+  const askers = Array.from(new Set(waiting.map((t) => whoActed(t.asked_by, vaName))));
+  if (waiting.length) attention.push({ text: `${askers.length === 1 ? `${askers[0]} has` : "You have"} ${waiting.length === 1 ? "a question" : `${waiting.length} questions`}${askers.length === 1 ? "" : " to answer"}`, action: "Answer", go: firstOf(waiting), primary: true });
   if (toReview.length) attention.push({ text: `${toReview.length} finished ${toReview.length === 1 ? "request" : "requests"}`, action: "Review", go: firstOf(toReview), primary: !waiting.length });
 
   // What the first line of its request says about a promise.
@@ -406,10 +408,15 @@ export function AgentProject({ projectId, preview, onBack, openRequest, atNotes,
   // Nothing is checked yet, and the newest conversation says when it will be. Then the single notes need not say it.
   const mixed = !latest || latest.status === "submitted" || !withNotes.has(latest.id) || data.facts.some((f) => !f.unverified);
 
+  // Finished work stands under the name of the one who delivered it, the newest first.
+  const done = data.files.filter((f) => f.kind === "deliverable");
+  const deliverer = (f: FileRow) => firstName(f.delivered_by) ?? (vaName ? "your assistant" : "Notique");
+  const deliverers = Array.from(new Set(done.map(deliverer)));
+
   const unread =
     !preview && data.failedUploads?.length ? (
       <p className="text-[13px] text-ink-2 pointer-coarse:text-sm [overflow-wrap:anywhere]">
-        We could not read {data.failedUploads.length === 1 ? `"${data.failedUploads[0].title}"` : `${data.failedUploads.length} files`}. {who} will try again.
+        We could not read {data.failedUploads.length === 1 ? `"${data.failedUploads[0].title}"` : `${data.failedUploads.length} conversations`}. {vaName ?? "We"} will try again.
       </p>
     ) : null;
 
@@ -480,7 +487,7 @@ export function AgentProject({ projectId, preview, onBack, openRequest, atNotes,
 
       {tab === "status" ? (
         <div className="mt-4 space-y-4">
-          <ConfirmItems items={toConfirm} who={who} tz={tz} fixes={answers} lead={!waiting.length && !toReview.length} preview={preview} onChanged={() => reload(true)} />
+          <ConfirmItems items={toConfirm} vaName={vaName} tz={tz} fixes={answers} lead={!waiting.length && !toReview.length} preview={preview} onChanged={() => reload(true)} />
           {/* Without any notes yet, the empty page below says the same. */}
           {reading > 0 && data.facts.length ? (
             <div className="flex items-start gap-2 rounded-xl bg-accent-soft px-3.5 py-2.5 text-[13px] text-[#2f55cc] pointer-coarse:text-sm">
@@ -489,7 +496,7 @@ export function AgentProject({ projectId, preview, onBack, openRequest, atNotes,
             </div>
           ) : null}
           {unread}
-          {latest ? <Latest event={latest} facts={data.facts} due={latest.due_at ?? data.pendingDue} who={who} verifiedBy={data.lastVerified ? data.lastVerified.by.split(" ")[0] || "your assistant" : null} tz={tz} fixes={fixes} changes={changes} onCorrect={preview ? undefined : correct} /> : null}
+          {latest ? <Latest event={latest} facts={data.facts} due={latest.due_at ?? data.pendingDue} vaName={vaName} verifiedBy={firstName(latest.verified_by) ?? (vaName ? "your assistant" : "Notique")} tz={tz} fixes={fixes} changes={changes} onCorrect={preview ? undefined : correct} /> : null}
           {!preview && suggested.length ? (
             // Quiet, as on home: a suggestion waits for nobody.
             <p className="flex items-center justify-between gap-3 px-4 text-[13px] tabular-nums text-ink-2 pointer-coarse:text-sm">
@@ -508,7 +515,7 @@ export function AgentProject({ projectId, preview, onBack, openRequest, atNotes,
           ) : null}
           {data.watches?.length ? (
             <Card className="px-4 pb-1 pt-3">
-              <h2 className="text-[15px] font-semibold">{who} is watching for</h2>
+              <h2 className="text-[15px] font-semibold">Watching for</h2>
               <ul className="mt-1 divide-y divide-line">
                 {data.watches.map((w) => (
                   <li key={w.id} className="py-2.5 text-sm">
@@ -622,7 +629,7 @@ export function AgentProject({ projectId, preview, onBack, openRequest, atNotes,
         <div className="mt-4 space-y-5">
           {(
             [
-              { title: `Delivered by ${vaName}`, rows: data.files.filter((f) => f.kind === "deliverable") },
+              ...deliverers.map((name) => ({ title: `Delivered by ${name}`, rows: done.filter((f) => deliverer(f) === name) })),
               { title: "Client files", rows: data.files.filter((f) => f.kind === "project"), upload: true },
             ] as { title: string; rows: FileRow[]; upload?: boolean }[]
           ).map((group) =>

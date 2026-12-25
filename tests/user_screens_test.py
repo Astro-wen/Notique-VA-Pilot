@@ -86,8 +86,8 @@ def promised(t):
 
 def waiting_rows():
     """What waits on the user, as the server orders it: questions first, then the news she has not opened, then finished work."""
-    asked = [{"kind": "question", "id": S["question"]["task_id"], "text": S["question"]["text"]}] if S.get("question") else []
-    return asked + [{"kind": "note", "id": f["id"], "text": f["statement"]} for f in S["confirm"] if f["section"] == "questions"] + S.get("news", [])
+    asked = [{"kind": "question", "id": S["question"]["task_id"], "text": S["question"]["text"], "by": "VA1"}] if S.get("question") else []
+    return asked + [{"kind": "note", "id": f["id"], "text": f["statement"], "by": "VA1"} for f in S["confirm"] if f["section"] == "questions"] + S.get("news", [])
 
 
 def handle(fn, a):
@@ -106,7 +106,7 @@ def handle(fn, a):
                      failed_events=0, to_confirm=sum(f["section"] != "questions" for f in S["confirm"]), last_activity=NOW)]
     if fn == "getProject":
         return {"project": PROJECT, "agent": {"id": UID, "name": "Jarvis Lin", "timezone": "America/Los_Angeles"}, "va": {"id": "va1", "name": "VA1"},
-                "events": [e for e in (event(EV2, "Texts: add Irvine to the list", "ready"), event(EV1, "Office meeting", "submitted")) if e["id"] != S.get("moved")], "processingEvents": 0,
+                "events": [e for e in (event(EV2, "Texts: add Irvine to the list", "ready"), dict(event(EV1, "Office meeting", "submitted"), verified_by="Aaron Wen")) if e["id"] != S.get("moved")], "processingEvents": 0,
                 "facts": [f for f in S["facts"] if not f["resolved_at"]], "historyFacts": [], "needsInput": S["confirm"], "userDeclined": [], "tasks": [dict(t, promised=promised(t)) for t in visible_tasks()], "files": [],
                 "shareLink": None, "pendingEvents": 1, "pendingDue": "2026-12-15T17:00:00+00:00", "pendingList": [], "lastVerified": {"at": NOW, "by": "Aaron Wen"}, "watches": [], "failedUploads": []}
     if fn == "moveEvent":

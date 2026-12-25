@@ -92,6 +92,8 @@ export interface EventRow {
   created_at: string;
   /** On her own page: the User added it herself. */
   by_user?: boolean;
+  /** On her own page, once it is submitted: who verified it. Null when that person is not known any more. */
+  verified_by?: string | null;
 }
 
 export interface TranscriptLine {
@@ -230,6 +232,8 @@ export interface Fact {
   summary_newer?: boolean;
   /** What the assistant asks the User on this note, in one line. Only until it is answered. */
   question?: string | null;
+  /** On her own page, a note that asks her: who asks. Null when that person is not known any more. */
+  asked_by?: string | null;
   /** What the User answered in their own words, and the question that was put with the note then. */
   answer?: { text: string; question: string | null; at: string } | null;
   /** Client page, promises and requests only: when its ticket was delivered. Null while it is not. */
@@ -309,6 +313,8 @@ export interface Task {
   changed_since?: ChangedSince[];
   /** getTask only: what the note this was opened from said then and says now, when the User corrected it or a later conversation made the promise anew. The ticket keeps its own words. */
   corrected?: { before: string; statement: string; /** The day the request has now. */ day?: string | null } | null;
+  /** To the User, while it waits for her answer: who asked. Null when that person is not known any more. */
+  asked_by?: string | null;
 }
 
 /** A note of the client that replaced or corrected an older one. The ticket's own words are not changed by it. */
@@ -363,6 +369,8 @@ export interface FileRow {
   note: string | null;
   uploaded_role: string | null;
   uploaded_by_name?: string | null;
+  /** On her own page, finished work: who delivered it. Null when that person is not known any more. */
+  delivered_by?: string | null;
   created_at: string;
 }
 
@@ -497,8 +505,6 @@ export interface CheckinResult {
   items: CheckinItem[];
   /** What the user answered in their own words in the last seven days, newest first. */
   answers?: { id: string; project_id: string; project_name: string; title: string; answer: NonNullable<Fact["answer"]> }[];
-  /** Whether the user knows this VA as their assistant. Another one asks without a name. */
-  herAssistant: boolean;
   history: { at: string; by: string; channel: string; count: number; note: string | null; /** The titles of what was asked. */ asked?: string[] }[];
   doneToday: boolean;
   /** Which channels the system can send on, and whether this user agreed to them. */
@@ -570,6 +576,8 @@ export interface WaitingRow {
   /** The request, or the note. */
   id: string;
   text: string;
+  /** Not on finished work: the first name of who asked, wrote or cancelled. Null when that person is not known any more. */
+  by?: string | null;
 }
 
 /** AI first draft of a ticket's deliverable. Staff only. */

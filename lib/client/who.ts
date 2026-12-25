@@ -1,0 +1,19 @@
+/**
+ * The people a User reads about, by first name. A name on her screen is the name of the person who did the thing. Her
+ * assistant is the VA of her earliest assignment. One without an assistant never reads of one.
+ */
+
+/** The first name of somebody, or null when there is nobody. Whether she has an assistant is asked with this too. */
+export const firstName = (whole: string | null | undefined): string | null => whole?.trim().split(/\s+/)[0] || null;
+
+/** Who did something at Notique, at the start of a sentence. `name` is null when that person is not known any more. */
+export const whoActed = (name: string | null | undefined, assistant: string | null | undefined): string => firstName(name) ?? (assistant ? "Your assistant" : "Notique");
+
+/** The button that hands a request over. `assistant` is a first name here and below. */
+export const sendTo = (assistant: string | null): string => (assistant ? `Send to ${assistant}` : "Send request");
+
+/** What the screen says once it went. */
+export const sentTo = (assistant: string | null): string => (assistant ? `Sent to ${assistant}.` : "We have it.");
+
+/** A file the site cannot take. */
+export const tooBigFor = (assistant: string | null, file: string): string => (assistant ? `"${file}" is too big. Ask ${assistant} how to send it.` : `"${file}" is too big to send here.`);

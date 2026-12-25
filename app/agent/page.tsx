@@ -5,6 +5,7 @@ import { useRouter, useSearchParams } from "next/navigation";
 import { ChevronRight, Plus } from "lucide-react";
 import { rpc } from "@/lib/client/api";
 import { agoWords, dueOrder, expected } from "@/lib/client/format";
+import { firstName, sentTo } from "@/lib/client/who";
 import type { Project, ProjectListItem } from "@/lib/types";
 import { AddEventDialog } from "@/components/AddEventDialog";
 import { Authed, useSession } from "@/components/Session";
@@ -111,9 +112,7 @@ function AgentApp() {
   const [allWith, setAllWith] = useState(false);
 
   const tz = me?.profile.timezone;
-  const va = me?.assistant?.split(" ")[0] ?? null;
-  const who = va ?? "Your assistant";
-  const whom = va ?? "your assistant";
+  const va = firstName(me?.assistant);
   const waiting = waitingClients(data ?? []);
   const place = (id: string) => (sent.includes(id) ? sent.indexOf(id) : sent.length);
   const requests = (data ?? []).flatMap((p) => (p.with_assistant ?? []).map((t) => ({ ...t, project_id: p.id, client: p.client_name }))).sort((a, b) => place(a.id) - place(b.id) || dueOrder(a, tz).localeCompare(dueOrder(b, tz)));
@@ -167,9 +166,9 @@ function AgentApp() {
                   <Card className="mt-3 overflow-hidden" data-tour="home-waiting">
                     <ul className="divide-y divide-line">
                       {waiting.map((p) => (
-                        <Waiting key={p.id} project={p} who={who} onRequest={(id) => router.push(`/agent?project=${p.id}&request=${id}`)} onNotes={() => router.push(`/agent?project=${p.id}&show=notes`)} />
+                        <Waiting key={p.id} project={p} vaName={va} onRequest={(id) => router.push(`/agent?project=${p.id}&request=${id}`)} onNotes={() => router.push(`/agent?project=${p.id}&show=notes`)} />
                       ))}
-                      <StillNeeded answered={doubts} vaName={whom} className="px-4" onOpen={(d) => router.push(`/agent?project=${d.project_id}&request=${d.id}`)} onChanged={() => reload(true)} />
+                      <StillNeeded answered={doubts} vaName={va} className="px-4" onOpen={(d) => router.push(`/agent?project=${d.project_id}&request=${d.id}`)} onChanged={() => reload(true)} />
                     </ul>
                   </Card>
                 </Fold>
@@ -240,7 +239,7 @@ function AgentApp() {
                             <span className="min-w-0 flex-1">
                               <span className="block truncate text-sm font-medium pointer-coarse:text-[15px]">{p.client_name}</span>
                               <span className="mt-0.5 block text-[13px] tabular-nums text-ink-3 pointer-coarse:text-sm">{p.last_activity ? `Last conversation ${agoWords(p.last_activity, tz)}` : "No conversations yet"}</span>
-                              {p.failed_events ? <span className="mt-0.5 block text-[13px] tabular-nums text-ink-3 pointer-coarse:text-sm">Could not read {p.failed_events === 1 ? "a file" : `${p.failed_events} files`}</span> : null}
+                              {p.failed_events ? <span className="mt-0.5 block text-[13px] tabular-nums text-ink-3 pointer-coarse:text-sm">Could not read {p.failed_events === 1 ? "a conversation" : `${p.failed_events} conversations`}</span> : null}
                               {p.suggested ? <span className="mt-0.5 block text-[13px] tabular-nums text-ink-3 pointer-coarse:text-sm">{p.suggested === 1 ? "1 suggested follow-up" : `${p.suggested} suggested follow-ups`}</span> : null}
                             </span>
                             <ChevronRight className="h-4 w-4 shrink-0 text-ink-3" aria-hidden />
@@ -264,7 +263,7 @@ function AgentApp() {
         onSaved={(t) => {
           setSent((ids) => [t.id, ...ids]);
           reload(true);
-          toast(va ? `Sent to ${va}.` : "We have it.");
+          toast(sentTo(va));
         }}
       />
       <NewProject

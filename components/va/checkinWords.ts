@@ -27,11 +27,11 @@ function askLine(item: CheckinItem): string {
 /**
  * The message to the User, in the VA's own voice. It is read on a phone between two showings: one thing is one
  * sentence, and two or three are numbered, so each can be answered by its number.
- * mine: the first name of the VA, or null when she knows another one as her assistant.
+ * mine: the first name of the VA.
  */
-export function compose(items: CheckinItem[], userFirst: string, mine: string | null): string {
+export function compose(items: CheckinItem[], userFirst: string, mine: string): string {
   if (items.length === 0) return "";
-  const hello = mine ? `Hi ${userFirst}, it's ${mine}.` : `Hi ${userFirst}.`;
+  const hello = `Hi ${userFirst}, it's ${mine}.`;
   return items.length === 1 ? `${hello} ${askLine(items[0])}` : [hello, ...items.map((it, i) => `${i + 1}. ${askLine(it)}`)].join("\n");
 }
 

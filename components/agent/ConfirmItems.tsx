@@ -3,6 +3,7 @@ import { useEffect, useRef, useState } from "react";
 import { ApiError, rpc } from "@/lib/client/api";
 import { wantsWords } from "@/lib/client/asked";
 import { dayName } from "@/lib/client/format";
+import { sentTo, whoActed } from "@/lib/client/who";
 import type { Fact } from "@/lib/types";
 import { FactRow } from "../DealFacts";
 import { AnswerRow, useAnswered } from "../InPlace";
@@ -68,7 +69,7 @@ function AnswerBox({ label, value, invalid, onChange, onSend }: { label: string;
  * One that is a question is answered in her own words.
  * With `lead` the first "Send answer" is the one dark button of the page. Without it something above comes first.
  */
-export function ConfirmItems({ items, who, tz, fixes, lead, preview, onChanged }: { items: Fact[]; /** The assistant's first name, or "Your assistant". */ who: string; tz: string; fixes: Fixes; lead?: boolean; preview?: boolean; onChanged: () => Promise<unknown> | void }) {
+export function ConfirmItems({ items, vaName, tz, fixes, lead, preview, onChanged }: { items: Fact[]; /** Her assistant's first name. */ vaName: string | null; tz: string; fixes: Fixes; lead?: boolean; preview?: boolean; onChanged: () => Promise<unknown> | void }) {
   const answered = useAnswered(items);
   const [busy, setBusy] = useState<string | null>(null);
   const [errors, setErrors] = useState<Record<string, string>>({});
@@ -129,7 +130,7 @@ export function ConfirmItems({ items, who, tz, fixes, lead, preview, onChanged }
       await rpc("answerFact", { fact_id: fact.id, answer: "answer", words: text, asked: fact.question ?? null });
       keep(fact.id, "");
       await onChanged();
-      answered.settle(fact.id, `Sent to ${who === "Your assistant" ? "your assistant" : who}.`, async () => {
+      answered.settle(fact.id, sentTo(vaName), async () => {
         await rpc("answerFact", { fact_id: fact.id, answer: "undo" });
         keep(fact.id, text);
         await onChanged();
@@ -184,7 +185,7 @@ export function ConfirmItems({ items, who, tz, fixes, lead, preview, onChanged }
                         tz={tz}
                         asUser
                         confirm={{
-                          question: f.question ? `${who} asks: ${f.question}` : null,
+                          question: f.question ? `${whoActed(f.asked_by, vaName)} asks: ${f.question}` : null,
                           field:
                             isQuestion(f) && !preview ? (
                               <AnswerBox label={`Your answer: ${f.question ?? f.statement}`} value={words[f.id] ?? ""} invalid={!!errors[f.id]} onChange={(text) => write(f, text)} onSend={() => void reply(f)} />

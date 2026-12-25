@@ -1,11 +1,11 @@
 "use client";
 import { useId, useState } from "react";
-import { useRouter } from "next/navigation";
 import { ArrowLeft, ChevronDown } from "lucide-react";
 import { Authed, useLeave, useSession } from "@/components/Session";
 import { TaskFormDialog } from "@/components/agent/TaskCard";
 import { Button, Card, cx, Fold, Logo, PageHeader, SectionTitle, Spinner, useLoad, useToast } from "@/components/ui";
 import { rpc } from "@/lib/client/api";
+import { firstName, sentTo } from "@/lib/client/who";
 import type { ProjectListItem } from "@/lib/types";
 
 type QA = [question: string, answer: string];
@@ -15,17 +15,15 @@ interface Topic {
   questions?: QA[];
 }
 
-/** What a User asks. Their assistant is named, because that is who they know. */
+/** What a User asks. Their assistant is named, because that is who they know. Without one, nothing is promised in that name. */
 function forUser(assistant: string | null, mail: boolean): Topic {
-  const name = assistant ?? "your assistant";
-  const Name = assistant ?? "Your assistant";
   return {
     questions: [
-      ["When are my notes ready?", `In a few minutes. ${Name} checks them by 9:00 AM the next business day.`],
-      ["What do Unverified and Verified mean?", `${Name} has not checked an Unverified note yet. A Verified note matches what was said.`],
-      ["Why is there a request I did not send?", `You promised it to your client, so it went to ${name}. Cancel it if you do not need it.`],
-      [`Does ${name} contact my clients?`, "Never. You send everything yourself."],
-      ...(mail ? [["How do I add my email?", `Ask ${name} to connect your mailbox. Only email with your clients is kept.`] satisfies QA] : []),
+      ["When are my notes ready?", `In a few minutes.${assistant ? ` ${assistant} checks them by 9:00 AM the next business day.` : ""}`],
+      ["What do Unverified and Verified mean?", "An Unverified note has not been checked yet. A Verified note matches what was said."],
+      ["Why is there a request I did not send?", `It came from a conversation, or you asked ${assistant ? `${assistant} another way` : "for it another way"}. Cancel it if you do not need it.`],
+      [`Does ${assistant ?? "Notique"} contact my clients?`, "Never. You send everything yourself."],
+      ...(mail && assistant ? [["How do I add my email?", `Ask ${assistant} to connect your mailbox. Only email with your clients is kept.`] satisfies QA] : []),
     ],
   };
 }
@@ -160,37 +158,21 @@ function ForVAs({ topics }: { topics: Topic[] }) {
   );
 }
 
-/** What Help does not answer goes to the assistant as a request, in the dialog of the home page. */
-function Ask({ assistant }: { assistant: string | null }) {
-  const router = useRouter();
+/** What Help does not answer goes to the assistant as a request, in the dialog of the home page. A request is about a client, so it waits for one. */
+function Ask({ assistant }: { assistant: string }) {
   const toast = useToast();
-  const [projects, setProjects] = useState<ProjectListItem[]>([]);
+  const { data: projects } = useLoad(() => rpc<ProjectListItem[]>("listProjects"), []);
   const [open, setOpen] = useState(false);
-  const [busy, setBusy] = useState(false);
-  const name = assistant ?? "your assistant";
-  async function ask() {
-    setBusy(true);
-    try {
-      const list = await rpc<ProjectListItem[]>("listProjects");
-      // A request is about a client. Without one the home page is where to start.
-      if (!list.length) return router.push("/agent");
-      setProjects(list);
-      setOpen(true);
-    } catch (err) {
-      toast((err as Error).message, { tone: "error" });
-    } finally {
-      setBusy(false);
-    }
-  }
+  if (!projects?.length) return null;
   return (
     <>
       <p className="mt-2 flex flex-wrap items-center gap-x-1 px-1 text-sm text-ink-2">
         Need something done?
-        <Button variant="link" className="pointer-coarse:!h-11" busy={busy} onClick={ask}>
-          Send {name} a request
+        <Button variant="link" className="pointer-coarse:!h-11" onClick={() => setOpen(true)}>
+          Send {assistant} a request
         </Button>
       </p>
-      <TaskFormDialog open={open} onClose={() => setOpen(false)} projectId="" projects={projects} onSaved={() => toast(`Sent to ${name}.`)} />
+      <TaskFormDialog open={open} onClose={() => setOpen(false)} projectId="" projects={projects} onSaved={() => toast(sentTo(assistant))} />
     </>
   );
 }
@@ -199,7 +181,7 @@ function Help() {
   const leave = useLeave();
   const { me } = useSession();
   const role = me?.profile.role ?? "agent";
-  const assistant = me?.assistant?.trim().split(/\s+/)[0] || null;
+  const assistant = firstName(me?.assistant);
   const mail = !!me?.mail;
   const vaTopics = mail ? [...FOR_VA, VA_EMAIL] : FOR_VA;
   // Only an admin turns on notices, and only where they can go out.
@@ -222,7 +204,7 @@ function Help() {
             {topics.map((topic, i) => (
               <Section key={i} topic={topic} />
             ))}
-            {role === "agent" ? <Ask assistant={assistant} /> : role === "admin" ? <ForVAs topics={vaTopics} /> : null}
+            {role === "agent" ? assistant ? <Ask assistant={assistant} /> : null : role === "admin" ? <ForVAs topics={vaTopics} /> : null}
           </>
         )}
       </main>

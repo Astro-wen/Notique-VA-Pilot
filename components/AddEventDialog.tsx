@@ -3,6 +3,7 @@ import { useEffect, useId, useRef, useState } from "react";
 import { AlertCircle, Check, ChevronRight, FileAudio, FileText, MessageSquareText, NotebookPen, Paperclip, Trash2, Upload } from "lucide-react";
 import { ApiError, MAX_UPLOAD_MB, rpc, supabase, tooBig, uploadProblem, uploadRefused } from "@/lib/client/api";
 import { byWhen, fileSize, fromLocalInput, toLocalInput, tzAbbr } from "@/lib/client/format";
+import { firstName, tooBigFor } from "@/lib/client/who";
 import { SUPABASE_PUBLISHABLE_KEY, SUPABASE_URL } from "@/lib/config";
 import type { EventRow, EventSource, Project } from "@/lib/types";
 import { Button, ErrorNote, Field, IconButton, Input, Modal, Select, Textarea, cx } from "./ui";
@@ -209,9 +210,7 @@ export function AddEventDialog({ open, onClose, projects, agentId, defaultProjec
   const { me } = useSession();
   // With a heading this is the user's own dialog: one thing at a time, plain words, and an ending that says who has it.
   const user = !!heading;
-  const assistant = me?.assistant?.split(" ")[0] || "your assistant";
-  // Without an assistant nobody is named.
-  const Assistant = me?.assistant ? assistant : "We";
+  const assistant = firstName(me?.assistant);
   // The day and time are the User's, whatever clock the device keeps. The VA often sits on another side of the world.
   const theirs = me?.agents.find((a) => a.id === agentId);
   const tz = user ? me?.profile.timezone : theirs?.timezone;
@@ -394,7 +393,7 @@ export function AddEventDialog({ open, onClose, projects, agentId, defaultProjec
 
   const clientName = () => (projectId === "new" ? newClient.trim() : (projects.find((p) => p.id === projectId)?.client_name ?? made?.client_name ?? "your client"));
 
-  const tooLarge = (file: File) => `"${file.name}" is too big. Ask ${assistant} how to send it.`;
+  const tooLarge = (file: File) => tooBigFor(assistant, file.name);
   /** The user reads who can help with a file that cannot go, never formats or limits to work out. */
   function fileTrouble(file: File): string | null {
     const said = uploadProblem(file);
@@ -765,20 +764,20 @@ export function AddEventDialog({ open, onClose, projects, agentId, defaultProjec
     phase === "done" && outcome ? (
       <div className="py-6 text-center" role="status">
         <div className={cx("mx-auto flex h-12 w-12 items-center justify-center rounded-full", failedRead ? "bg-warn-soft text-warn" : "bg-ok-soft text-ok")}>{failedRead ? <AlertCircle className="h-6 w-6" aria-hidden /> : <Check className="h-6 w-6" aria-hidden />}</div>
-        <h3 className="mt-4 text-[19px] font-semibold">{failedRead ? "We could not read it" : me?.assistant ? `${assistant} has it` : "We have it"}</h3>
+        <h3 className="mt-4 text-[19px] font-semibold">{failedRead ? "We could not read it" : assistant ? `${assistant} has it` : "We have it"}</h3>
         <p className="mx-auto mt-1.5 max-w-xs text-balance text-sm tabular-nums text-ink-2 [overflow-wrap:anywhere]">
           {failedRead
-            ? `${Assistant} will try again.`
+            ? `${assistant ?? "We"} will try again.`
             : outcome.files
               ? `${outcome.files.count === 1 ? "It is" : "They are"} in the files for ${outcome.client}.`
-              : me?.assistant
-                ? `${assistant} checks the notes by ${byWhen(outcome.event?.due_at, me.profile.timezone)}.`
+              : assistant
+                ? `${assistant} checks the notes by ${byWhen(outcome.event?.due_at, me?.profile.timezone)}.`
                 : `The notes show under ${outcome.client} in a few minutes.`}
         </p>
       </div>
     ) : phase === "sending" && progress ? (
       <div className="py-8 text-center" role="status" aria-live="polite">
-        <h3 className="text-[17px] font-semibold">{!user ? "Uploading" : me?.assistant ? `Sending to ${assistant}` : "Sending"}</h3>
+        <h3 className="text-[17px] font-semibold">{!user ? "Uploading" : assistant ? `Sending to ${assistant}` : "Sending"}</h3>
         <div className="mx-auto mt-5 h-1.5 max-w-xs overflow-hidden rounded-full bg-line" role="progressbar" aria-valuemin={0} aria-valuemax={100} aria-valuenow={pct}>
           <div className="h-full rounded-full bg-ink transition-[width] duration-300 ease-out" style={{ width: `${pct}%` }} />
         </div>
@@ -896,7 +895,7 @@ export function AddEventDialog({ open, onClose, projects, agentId, defaultProjec
           </Button>
         )}
         <Button variant="primary" onClick={submit} busy={busy}>
-          {user ? (problem?.where === "send" ? "Try again" : me?.assistant ? `Send to ${assistant}` : "Send") : kind === "files" ? "Add to client" : "Add conversation"}
+          {user ? (problem?.where === "send" ? "Try again" : assistant ? `Send to ${assistant}` : "Send") : kind === "files" ? "Add to client" : "Add conversation"}
         </Button>
       </>
     );

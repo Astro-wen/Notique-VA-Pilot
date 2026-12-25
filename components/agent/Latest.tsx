@@ -33,7 +33,7 @@ export function Latest({
   event,
   facts,
   due,
-  who,
+  vaName,
   verifiedBy,
   tz,
   fixes,
@@ -43,7 +43,8 @@ export function Latest({
   event: EventRow;
   facts: Fact[];
   due?: string | null;
-  who: string;
+  /** Her assistant's first name. */
+  vaName: string | null;
   verifiedBy?: string | null;
   tz: string;
   fixes: Fixes;
@@ -201,7 +202,7 @@ export function Latest({
                     <Fold open={!!f.confirmed_by_user} enter={recent.includes(f.id)}>
                       <p className="flex items-center gap-1.5 pt-1 text-[13px] text-ok pointer-coarse:text-sm" role={recent.includes(f.id) ? "status" : undefined}>
                         <BadgeCheck className="h-4 w-4 shrink-0" aria-hidden />
-                        <span>{passedOn.includes(f.id) ? `Corrected by you. ${who} has the change.` : "Corrected by you"}</span>
+                        <span>{vaName && passedOn.includes(f.id) ? `Corrected by you. ${vaName} has the change.` : "Corrected by you"}</span>
                         {onCorrect && recent.includes(f.id) ? (
                           <Button variant="link" size="sm" className="ml-1.5" busy={busy === f.id} onClick={() => void undo(f)}>
                             Undo
@@ -229,11 +230,11 @@ export function Latest({
       ) : null}
       {fresh ? (
         // Without a note there is nothing to say about checking them.
-        !facts.some((f) => f.event_id === event.id) ? null : isPast(due) ? (
-          <p className="mt-3 text-[13px] text-warn pointer-coarse:text-sm">{who} is late checking the notes.</p>
+        !vaName || !facts.some((f) => f.event_id === event.id) ? null : isPast(due) ? (
+          <p className="mt-3 text-[13px] text-warn pointer-coarse:text-sm">{vaName} is late checking the notes.</p>
         ) : (
           <p className="mt-3 text-[13px] tabular-nums text-ink-2 pointer-coarse:text-sm">
-            {who} will check the notes by {byWhen(due, tz)}.
+            {vaName} will check the notes by {byWhen(due, tz)}.
           </p>
         )
       ) : verifiedBy ? (

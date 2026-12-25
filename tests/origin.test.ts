@@ -28,6 +28,6 @@ test("she reads her own words, and not what was written for the assistant", () =
 });
 
 test("the opening line of a thread is known in both wordings", () => {
-  for (const line of [`Barbara promised this in "${TITLE}".`, `Barbara asked for this in "${TITLE}".`, `Opened automatically from "${TITLE}", where this was promised to the client.`]) assert.ok(OPENED_LINE.test(line), line);
-  for (const line of ["Barbara asked for changes.", "Patrick delivered the work.", "Something you were watching for happened."]) assert.ok(!OPENED_LINE.test(line), line);
+  for (const line of [`Barbara promised this in "${TITLE}".`, `Barbara asked for this in "${TITLE}".`, `Opened automatically from "${TITLE}", where this was promised to the client.`, "Opened automatically because a watched condition was met.", "Something you were watching for happened."]) assert.ok(OPENED_LINE.test(line), line);
+  for (const line of ["Barbara asked for changes.", "Patrick delivered the work."]) assert.ok(!OPENED_LINE.test(line), line);
 });

@@ -288,7 +288,7 @@ export function taskState(status: string, viewer: "va" | "user", name?: string |
     case "suggested":
       return { label: "Suggested follow-up", tone: "neutral" };
     case "received":
-      return { label: forVa ? "New" : `Sent to ${name || "your assistant"}`, tone: "accent" };
+      return { label: forVa ? "New" : name ? `Sent to ${name}` : "Sent", tone: "accent" };
     case "in_progress":
       return { label: "In progress", tone: "neutral" };
     case "waiting":
@@ -323,19 +323,7 @@ const YOU_CORRECTED = "You corrected this: ";
 /** A day set or moved. The User and the assistant can both do that, so only the name in front says who did. */
 const DAY_SAID = [" set the day to ", " changed the day from "];
 
-/** What another VA than her assistant did, as the User reads it. */
-export const NO_NAME = "Your assistant";
-/** How a line about something a VA did goes on behind the name. */
-const BY_A_VA = /^([^":\n]{1,80}?) (?=delivered (?:the work|\d+ items)\.|(?:is checking|checked) "|cancelled this(?:\.| while )|reopened this request\.|set the day to |changed the day from |removed the day\.)/;
-
-/** A line of the system for the User, who knows one assistant by name. Any other VA in front of it goes without one. `me` and `assistant` are whole names. */
-export function oneAssistant(line: string, me?: string | null, assistant?: string | null): string {
-  const by = BY_A_VA.exec(line)?.[1];
-  if (!by || [me, assistant].some((name) => name && (by === name || by === name.split(" ")[0]))) return line;
-  return NO_NAME + line.slice(by.length);
-}
-
-/** The same text as the User reads it: "You corrected this: Dana's budget is $950,000." `me` is the User's name. What the assistant did keeps the assistant's name. */
+/** The same text as the User reads it: "You corrected this: Dana's budget is $950,000." `me` is the User's name. What a VA did keeps the name of that VA. */
 export function correctionForUser(text: string, me?: string | null): string {
   const first = me?.split(" ")[0];
   for (const said of DAY_SAID) if (first && text.startsWith(first + said)) return `You${text.slice(first.length)}`;
@@ -348,7 +336,7 @@ export function correctionForTicket(text: string, was: string): string {
   if (start && text.startsWith(YOU_CORRECTED)) return start + text.slice(YOU_CORRECTED.length);
   for (const said of DAY_SAID) {
     const by = was.split(said)[0];
-    for (const who of ["You", NO_NAME]) if (by !== was && /^[^\s:]{1,60}$/.test(by) && text.startsWith(who + said)) return by + text.slice(who.length);
+    if (by !== was && /^[^\s:]{1,60}$/.test(by) && text.startsWith(`You${said}`)) return by + text.slice(3);
   }
   return text;
 }

@@ -1,9 +1,10 @@
 "use client";
 import { Fragment, useEffect, useRef, useState } from "react";
 import { rpc } from "@/lib/client/api";
-import { MAYBE_DROPPED, changedSinceWords, correctionForTicket, correctionForUser, dateTime, dayName, expected, oneAssistant, requestParts, taskState } from "@/lib/client/format";
+import { MAYBE_DROPPED, changedSinceWords, correctionForTicket, correctionForUser, dateTime, dayName, expected, requestParts, taskState } from "@/lib/client/format";
 import { backLine } from "@/lib/client/back";
 import { OPENED_LINE, forHerToRead, originLine } from "@/lib/client/origin";
+import { firstName, sendTo, sentTo } from "@/lib/client/who";
 import type { Correction } from "@/lib/client/amounts";
 import { OPEN_WORK } from "@/lib/tickets";
 import type { FileRow, Task, TaskDetail } from "@/lib/types";
@@ -22,7 +23,7 @@ const label = "text-[13px] font-semibold text-ink-2 pointer-coarse:text-sm";
 export function TaskFormDialog({ open, onClose, projectId, task, onSaved, projects }: { open: boolean; onClose: () => void; projectId: string; task?: Task | null; onSaved: (task: Task) => void; projects?: { id: string; client_name: string }[] }) {
   const toast = useToast();
   const { me } = useSession();
-  const assistant = me?.assistant?.split(" ")[0];
+  const assistant = firstName(me?.assistant);
   const [title, setTitle] = useState("");
   const [description, setDescription] = useState("");
   // The day is optional. Its field opens on demand, or when the request has one.
@@ -42,7 +43,7 @@ export function TaskFormDialog({ open, onClose, projectId, task, onSaved, projec
     // With one client there is nothing to choose.
     setPid(projectId || (projects?.length === 1 ? projects[0].id : ""));
     setTitle(task?.title ?? "");
-    setDescription(correctionForUser(oneAssistant(task?.description ?? "", me?.profile.name, me?.assistant), me?.profile.name));
+    setDescription(correctionForUser(task?.description ?? "", me?.profile.name));
     setNeeded(was);
     setDated(!!was);
     setByHand(false);
@@ -55,8 +56,8 @@ export function TaskFormDialog({ open, onClose, projectId, task, onSaved, projec
   }, [open, task?.id]);
   const titleBox = useRef<HTMLDivElement>(null);
   useGrow(titleBox, title, 168, open);
-  // The text of a request that a conversation opened is written for the assistant. She changes its name and its day here.
-  const theirs = !!task && task.status !== "suggested" && !forHerToRead(task);
+  // The text of a request or a suggestion that a conversation opened is written for the assistant. She changes its name and its day here.
+  const theirs = !!task && !forHerToRead(task);
   // What the ticket keeps, whichever words its first line uses here.
   const details = () => correctionForTicket(description, task?.description ?? "");
   async function save() {
@@ -85,7 +86,7 @@ export function TaskFormDialog({ open, onClose, projectId, task, onSaved, projec
   const canMessage = !!task && !!locked && !/delivered|cancelled|dismissed/.test(locked);
   async function sendAsMessage() {
     if (!task) return;
-    const parts = [title.trim() !== task.title ? `New title: ${title.trim()}` : "", details().trim() !== task.description.trim() ? details().trim() || "Leave out the details." : "", needed !== was ? (needed ? `Needed by ${dayName(needed)}` : "No day it is needed by.") : ""].filter(Boolean);
+    const parts = [title.trim() !== task.title ? `New title: ${title.trim()}` : "", !theirs && details().trim() !== task.description.trim() ? details().trim() || "Leave out the details." : "", needed !== was ? (needed ? `Needed by ${dayName(needed)}` : "No day it is needed by.") : ""].filter(Boolean);
     if (!parts.length) {
       onClose();
       return;
@@ -117,7 +118,7 @@ export function TaskFormDialog({ open, onClose, projectId, task, onSaved, projec
             </Button>
           ) : locked ? null : (
             <Button variant="primary" busy={busy} onClick={save}>
-              {task ? "Save" : assistant ? `Send to ${assistant}` : "Send request"}
+              {task ? "Save" : sendTo(assistant)}
             </Button>
           )}
         </>
@@ -214,7 +215,7 @@ function deliveryRounds(detail: TaskDetail, files: FileRow[]): { latest: FileRow
 }
 
 /** Asks before a request is cancelled, from the request itself and from its card in the list. */
-export function CancelRequestDialog({ open, vaName, busy, error, onClose, onConfirm }: { open: boolean; vaName: string; busy?: boolean; error?: string | null; onClose: () => void; onConfirm: () => void }) {
+export function CancelRequestDialog({ open, vaName, busy, error, onClose, onConfirm }: { open: boolean; vaName: string | null; busy?: boolean; error?: string | null; onClose: () => void; onConfirm: () => void }) {
   return (
     <Modal
       open={open}
@@ -229,7 +230,7 @@ export function CancelRequestDialog({ open, vaName, busy, error, onClose, onConf
         </>
       }
     >
-      <p className="text-sm text-ink-2">{vaName === "your assistant" ? "Your assistant" : vaName} will stop working on it. It cannot be opened again.</p>
+      <p className="text-sm text-ink-2">{vaName ? `${vaName} will stop working on it. ` : ""}It cannot be opened again.</p>
       {error ? (
         <p role="alert" className="mt-2 text-[13px] text-bad">
           {error}
@@ -250,7 +251,7 @@ function clientFirst(name: string): string {
  * `onSettled` is told when a suggestion was sent or dismissed here. The card is closed by then, and the list
  * puts the line (and Undo) where the row was, then loads itself again.
  */
-export function TaskCard({ taskId, row, corrected, vaName, tz, preview, onClose, onChanged, onSettled }: { taskId: string | null; row?: Task | null; /** The note it came from, when the User corrected it. */ corrected?: Correction[]; vaName: string; tz: string; preview?: boolean; onClose: () => void; onChanged: () => void; onSettled?: (id: string, text: string, undo?: () => Promise<unknown>) => void }) {
+export function TaskCard({ taskId, row, corrected, vaName, tz, preview, onClose, onChanged, onSettled }: { taskId: string | null; row?: Task | null; /** The note it came from, when the User corrected it. */ corrected?: Correction[]; /** Her assistant's first name. */ vaName: string | null; tz: string; preview?: boolean; onClose: () => void; onChanged: () => void; onSettled?: (id: string, text: string, undo?: () => Promise<unknown>) => void }) {
   const toast = useToast();
   const { me } = useSession();
   const { data: loaded, error, loading, reload } = useLoad(() => (taskId ? rpc<TaskDetail>("getTask", { task_id: taskId }) : Promise.resolve(null)), [taskId], { refreshMs: taskId ? 15000 : undefined });
@@ -341,12 +342,14 @@ export function TaskCard({ taskId, row, corrected, vaName, tz, preview, onClose,
   const client = clientFirst(data?.project.client_name ?? "");
   const rounds = data && deliverables.length ? (delivered ? deliveryRounds(data, deliverables) : { latest: [], earlier: [...deliverables].reverse() }) : null;
 
-  const due = task && ["received", "in_progress"].includes(task.status) ? expected(task, tz) : null;
+  // While it waits for her answer, a time that has passed is not said to her: the answer comes first then.
+  const day = task && ["suggested", "received", "in_progress", "waiting"].includes(task.status) ? expected(task, tz) : null;
+  const due = day?.late && task?.status === "waiting" ? null : day;
   const when = !task
     ? ""
     : delivered
       ? dateTime(task.delivered_at, tz)
-      : due
+      : due && !suggested
         ? due.text
         : task.status === "received"
           ? task.maybe_dropped
@@ -359,12 +362,12 @@ export function TaskCard({ taskId, row, corrected, vaName, tz, preview, onClose,
   const amounts = (text: string) =>
     task ? <Amounts text={text} changes={task.changed_since} corrected={[...(corrected ?? []).map((c) => ({ ...c, day: task.promised })), ...(task.corrected ? [task.corrected] : [])]} hand={task} /> : null;
   // What was written for the assistant stays with the assistant. Of that text she reads the line that says what changed.
-  const words = !task ? "" : suggested || forHerToRead(task) ? task.description.trim() : (requestParts(task.description).change ?? "");
+  const words = !task ? "" : forHerToRead(task) ? task.description.trim() : (requestParts(task.description).change ?? "");
   const origin = task && !suggested ? originLine(task) : null;
   const request =
     words || origin ? (
       <div className="space-y-1 text-sm text-ink-2 [overflow-wrap:anywhere]">
-        {words ? <p className="whitespace-pre-wrap">{amounts(preview ? words : correctionForUser(oneAssistant(words, me?.profile.name, me?.assistant), me?.profile.name))}</p> : null}
+        {words ? <p className="whitespace-pre-wrap">{amounts(preview ? words : correctionForUser(words, me?.profile.name))}</p> : null}
         {origin ? <p>{origin}</p> : null}
       </div>
     ) : null;
@@ -391,10 +394,9 @@ export function TaskCard({ taskId, row, corrected, vaName, tz, preview, onClose,
         // Where it came from stands above.
         messages={data.messages.filter((m) => m.sender_role !== "system" || !OPENED_LINE.test(m.body))}
         viewer={preview ? "va" : "agent"}
-        otherName={preview ? "User" : vaName}
         tz={tz}
         above={[requestParts(task.description).change ?? [], (task.changed_since ?? []).map((c) => c.statement)].flat()}
-        placeholder={answerFirst ? `Answer ${vaName}` : undefined}
+        placeholder={answerFirst ? ["Answer", firstName(task.asked_by)].filter(Boolean).join(" ") : ["Message", vaName].filter(Boolean).join(" ")}
         disabled={preview ? "Reply from the ticket." : task.status === "cancelled" ? "This request was cancelled." : null}
         onSent={() => {
           reload(true);
@@ -417,9 +419,10 @@ export function TaskCard({ taskId, row, corrected, vaName, tz, preview, onClose,
           <div>
             <div className="flex flex-wrap items-center gap-x-2 gap-y-1">
               {suggested ? null : <Badge tone={status.tone}>{status.label}</Badge>}
-              {when ? <span className={cx("text-[13px] tabular-nums [overflow-wrap:anywhere] pointer-coarse:text-sm", due?.late ? "text-warn" : "text-ink-2")}>{when}</span> : null}
+              {when ? <span className={cx("text-[13px] tabular-nums [overflow-wrap:anywhere] pointer-coarse:text-sm", due?.late && !suggested ? "text-warn" : "text-ink-2")}>{when}</span> : null}
               {task.maybe_dropped ? <span className="text-[13px] text-warn pointer-coarse:text-sm">{MAYBE_DROPPED}</span> : null}
             </div>
+            {suggested && due ? <p className={cx("mt-1 text-[13px] tabular-nums pointer-coarse:text-sm", due.late ? "text-warn" : "text-ink-2")}>{due.text}</p> : null}
             {requestBelow || !request ? null : <div className="mt-2">{request}</div>}
             {requestBelow ? null : changed}
             {task.maybe_dropped && canCancel ? (
@@ -440,8 +443,8 @@ export function TaskCard({ taskId, row, corrected, vaName, tz, preview, onClose,
           {suggested && !preview ? (
             <div>
               <div className="flex flex-wrap gap-2">
-                <Button variant="primary" busy={busy === "assign"} onClick={() => settle("assign", "assignTask", `Sent to ${vaName}.`)}>
-                  Send to {vaName}
+                <Button variant="primary" busy={busy === "assign"} onClick={() => settle("assign", "assignTask", sentTo(vaName))}>
+                  {sendTo(vaName)}
                 </Button>
                 <Button onClick={() => setEdit(true)}>Edit</Button>
                 <Button
@@ -596,7 +599,7 @@ export function TaskCard({ taskId, row, corrected, vaName, tz, preview, onClose,
           <>
             <Button onClick={() => setRevision(null)}>Cancel</Button>
             <Button variant="primary" busy={busy === "rev"} disabled={!revision?.trim()} onClick={() => run("rev", "setTaskFeedback", { feedback: "revision_requested", note: revision })}>
-              Send to {vaName}
+              {vaName ? `Send to ${vaName}` : "Send"}
             </Button>
           </>
         }

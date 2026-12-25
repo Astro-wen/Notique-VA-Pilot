@@ -1,7 +1,7 @@
 import test, { mock } from "node:test";
 import assert from "node:assert/strict";
 import type { Fact } from "@/lib/types";
-import { FEEDBACK_LABEL, SOURCE_LABEL, ago, agoWords, byWhen, changedSinceWords, correctionForTicket, correctionForUser, dateTime, dayName, dayText, dayUnder, expected, followUpText, noteDay, oldDay, oneAssistant, plainDate, fromLocalInput, inSentence, projectLine, remaining, saidAbove, spanWords, taskState, toLocalInput, tzAbbr } from "@/lib/client/format";
+import { FEEDBACK_LABEL, SOURCE_LABEL, ago, agoWords, byWhen, changedSinceWords, correctionForTicket, correctionForUser, dateTime, dayName, dayText, dayUnder, expected, followUpText, noteDay, oldDay, plainDate, fromLocalInput, inSentence, projectLine, remaining, saidAbove, spanWords, taskState, toLocalInput, tzAbbr } from "@/lib/client/format";
 
 const LA = "America/Los_Angeles";
 // Wednesday, December 23, 2026, 10:00 AM in Los Angeles.
@@ -106,7 +106,8 @@ test("one map names the states, for the VA and for the User", () => {
     assert.deepEqual(view("cancelled"), { label: "Cancelled", tone: "neutral" });
     assert.deepEqual(view("suggested"), { label: "Suggested follow-up", tone: "neutral" });
   }
-  assert.equal(taskState("received", "user").label, "Sent to your assistant");
+  // Without an assistant nobody is named.
+  assert.equal(taskState("received", "user").label, "Sent");
 });
 
 test("sources and feedback are named once", () => {
@@ -240,13 +241,10 @@ test("R7 and H8: the history does not repeat what stands above it", () => {
 });
 
 test("a day her assistant moved never reads You, and goes back to the ticket as it was", () => {
-  const read = (line: string) => correctionForUser(oneAssistant(line, "Morgan Bailey", "Patrick Reyes"), "Morgan Bailey");
+  const read = (line: string) => correctionForUser(line, "Morgan Bailey");
   const his = "Patrick changed the day from Friday, January 8 to Tuesday, January 5.\n\nBook the stager.";
   assert.equal(read(his), his);
   assert.equal(correctionForUser(his), his);
-  const another = his.replace("Patrick", "Paolo");
-  assert.equal(read(another), his.replace("Patrick", "Your assistant"));
-  assert.equal(correctionForTicket(read(another), another), another);
   const hers = his.replace("Patrick", "Morgan");
   assert.equal(read(hers), his.replace("Patrick", "You"));
   assert.equal(correctionForTicket(read(hers), hers), hers);

@@ -1,6 +1,7 @@
 "use client";
 import { useState } from "react";
 import { ChevronRight } from "lucide-react";
+import { whoActed } from "@/lib/client/who";
 import type { ProjectListItem, WaitingRow } from "@/lib/types";
 import { Button, cx } from "../ui";
 
@@ -17,13 +18,14 @@ export function waitingClients(projects: ProjectListItem[]): ProjectListItem[] {
 }
 
 /** What waits on the User at one client, on her home page. Each line opens the thing itself: a request, or the notes on the client page. */
-export function Waiting({ project, who, onRequest, onNotes }: { project: ProjectListItem; /** The assistant's first name, or "Your assistant". */ who: string; onRequest: (id: string) => void; onNotes: () => void }) {
+export function Waiting({ project, vaName, onRequest, onNotes }: { project: ProjectListItem; /** Her assistant's first name. */ vaName: string | null; onRequest: (id: string) => void; onNotes: () => void }) {
   const [all, setAll] = useState(false);
   const rows = project.waiting ?? [];
   const ready = rows.filter((r) => r.kind === "ready");
   const shown = all ? ready : ready.slice(0, SHOWN);
+  const who = (r: WaitingRow) => whoActed(r.by, vaName);
   const say = (r: WaitingRow): [string, string?] =>
-    r.kind === "ready" ? [`Ready: ${r.text}`] : r.kind === "cancelled" ? [`${who} cancelled: ${r.text}`] : [r.kind === "wrote" ? `${who} wrote` : `${who} has a question`, r.text];
+    r.kind === "ready" ? [`Ready: ${r.text}`] : r.kind === "cancelled" ? [`${who(r)} cancelled: ${r.text}`] : [r.kind === "wrote" ? `${who(r)} wrote` : `${who(r)} has a question`, r.text];
   const lines: { key: string; words: [string, string?]; go: () => void }[] = [
     ...rows.filter((r) => r.kind !== "ready").map((r) => ({ key: r.id, words: say(r), go: () => (r.kind === "note" ? onNotes() : onRequest(r.id)) })),
     ...(project.to_confirm ? [{ key: "confirm", words: [`${project.to_confirm} ${project.to_confirm === 1 ? "note" : "notes"} to confirm`] as [string], go: onNotes }] : []),

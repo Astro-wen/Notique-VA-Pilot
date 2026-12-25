@@ -23,7 +23,7 @@ const SEND_MS = 7000;
  * Rows for a "Waiting on you" list: a later conversation may have made these requests unnecessary, and only the
  * User can say so. The parent holds `answered`, so its card stays while a last line still shows.
  */
-export function StillNeeded({ answered, vaName, className, onOpen, onChanged }: { answered: Answered<Doubt>; vaName: string; className?: string; onOpen: (doubt: Doubt) => void; onChanged: () => Promise<unknown> }) {
+export function StillNeeded({ answered, vaName, className, onOpen, onChanged }: { answered: Answered<Doubt>; vaName: string | null; className?: string; onOpen: (doubt: Doubt) => void; onChanged: () => Promise<unknown> }) {
   const [busy, setBusy] = useState<string | null>(null);
   const [failed, setFailed] = useState<{ id: string; message: string } | null>(null);
   const [cancelling, setCancelling] = useState<Doubt | null>(null);
@@ -64,7 +64,7 @@ export function StillNeeded({ answered, vaName, className, onOpen, onChanged }: 
       });
     }, SEND_MS);
     waiting.current.set(doubt.id, timer);
-    answered.settle(doubt.id, `Still with ${vaName}.`, async () => {
+    answered.settle(doubt.id, vaName ? `Still with ${vaName}.` : "You still need this.", async () => {
       if (!waiting.current.has(doubt.id)) throw new Error("This can no longer be undone.");
       window.clearTimeout(timer);
       waiting.current.delete(doubt.id);

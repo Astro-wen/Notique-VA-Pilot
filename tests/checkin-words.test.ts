@@ -14,10 +14,6 @@ test("a check-in about one thing is one sentence, and two or three are numbered"
   assert.equal(compose([], "Morgan", "Patrick"), "");
 });
 
-test("a VA who is not her assistant gives no name", () => {
-  assert.equal(compose([SHED], "Morgan", null), "Hi Morgan. A question about Nora: does the shed stay?");
-});
-
 test("another question is put behind words the VA wrote, and can be taken out again", () => {
   const mine = "Hi Morgan, two quick ones before your showing.\n";
   const more = withLine(mine, SHED);

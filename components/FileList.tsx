@@ -3,6 +3,7 @@ import { useEffect, useLayoutEffect, useRef, useState } from "react";
 import { Check, Copy, Download, ExternalLink, FileText, Link2, Share, Trash2, Upload } from "lucide-react";
 import { openFile, rpc, uploadFile } from "@/lib/client/api";
 import { dateTime, fileSize, inSentence } from "@/lib/client/format";
+import { firstName, tooBigFor } from "@/lib/client/who";
 import type { FileRow } from "@/lib/types";
 import { Badge, Button, Field, Fold, IconButton, Input, Modal, composing, cx, useToast } from "./ui";
 import { useSession } from "./Session";
@@ -22,12 +23,9 @@ export function fileTitle(file: FileRow): string {
 /** What `useHeld` keeps a waiting removal under. A ticket sends these ahead of a delivery with commitHeld("file:"). */
 const heldKey = (id: string) => `file:${id}`;
 
-/** What a browser shows in a tab. Opening anything else saves it. */
-const seenInTab = (file: FileRow) => /^(?:image|text|audio|video)\/|pdf/i.test(file.mime ?? "") || /\.(?:pdf|png|jpe?g|gif|webp|txt|md)$/i.test(file.name);
-
 /**
  * `plain` leaves the box out, for a row that is inside a card already. `listed` is a row of a list in a card. `unnamed`
- * leaves out who added it. `onUsed` runs once the User has it: a file that was saved, or a link that was opened.
+ * leaves out who added it. `onUsed` runs once the User has it: the file or the link was opened or saved.
  */
 export function FileItem({ file, canDelete, onDeleted, tz, plain, listed, unnamed, onUsed }: { file: FileRow; canDelete?: boolean; onDeleted?: () => void; tz?: string | null; plain?: boolean; listed?: boolean; unnamed?: boolean; onUsed?: () => void }) {
   const toast = useToast();
@@ -46,7 +44,7 @@ export function FileItem({ file, canDelete, onDeleted, tz, plain, listed, unname
     try {
       if (file.url) window.open(file.url, "_blank", "noopener");
       else await openFile(file.id, download);
-      if (download || file.url || !seenInTab(file)) onUsed?.();
+      onUsed?.();
     } catch (err) {
       toast((err as Error).message, { tone: "error" });
     }
@@ -140,7 +138,7 @@ export function AddFile({ projectId, taskId, kind, onAdded, allowLink, label, ti
     } catch (err) {
       const status = (err as { status?: number }).status;
       // The user reads who can help, not how to convert a recording.
-      setFileError(me?.profile.role === "agent" && status === 413 && at ? `"${at.name}" is too big. Ask ${me.assistant?.split(" ")[0] || "your assistant"} how to send it.` : (err as Error).message);
+      setFileError(me?.profile.role === "agent" && status === 413 && at ? tooBigFor(firstName(me.assistant), at.name) : (err as Error).message);
       // The ones before it went in.
       if (added || status === 409) onAdded();
     } finally {
@@ -270,6 +268,9 @@ function textParts(text: string): { cols: boolean; text: string }[] {
   return merged.map((g, i) => ({ cols: g.cols, text: g.lines.join("\n") + (!g.cols && i < merged.length - 1 ? "\n" : "") }));
 }
 
+/** How high a long text stands before it is opened, in pixels: max-h-72 below. */
+const SHORT = 288;
+
 /**
  * Shows a delivered text in place. With `sendTo` the phone's own share sheet opens with the text in it, and
  * the person picks how it goes out. Copying is there for every browser. `onUsed` runs after either. `instead` stands
@@ -297,8 +298,11 @@ export function TextPreview({ file, sendTo, onUsed, instead = null }: { file: Fi
   }, [file.id]);
   useLayoutEffect(() => {
     const node = box.current;
-    if (node && !all) setLong(node.scrollHeight > node.clientHeight + 4);
-  }, [text, all]);
+    if (!node) return;
+    // Only when at least two lines would be hidden. The room under the text holds none.
+    const { lineHeight, paddingBottom } = window.getComputedStyle(node);
+    setLong(node.scrollHeight - parseFloat(paddingBottom) - SHORT >= 2 * parseFloat(lineHeight));
+  }, [text]);
   useEffect(() => {
     if (!copied) return;
     const id = window.setTimeout(() => setCopied(false), 2000);
@@ -359,7 +363,7 @@ export function TextPreview({ file, sendTo, onUsed, instead = null }: { file: Fi
   if (failed) return instead;
   return (
     <div className="rounded-lg border border-line bg-white">
-      <div ref={box} className={cx("select-text overflow-hidden whitespace-pre-wrap px-3 py-2.5 text-sm leading-relaxed text-ink [overflow-wrap:anywhere]", !all && "max-h-72")}>
+      <div ref={box} className={cx("select-text overflow-hidden whitespace-pre-wrap px-3 py-2.5 text-sm leading-relaxed text-ink [overflow-wrap:anywhere]", long && !all && "max-h-72")}>
         {text === null ? (
           <span className="text-ink-3">Loading</span>
         ) : (
@@ -375,7 +379,7 @@ export function TextPreview({ file, sendTo, onUsed, instead = null }: { file: Fi
         )}
       </div>
       <div className="flex flex-wrap items-center justify-between gap-2 border-t border-line px-2 py-1.5">
-        {long || all ? (
+        {long ? (
           <Button size="sm" variant="ghost" aria-expanded={all} onClick={() => setAll((v) => !v)}>
             {all ? "Show less" : "Show all"}
           </Button>

@@ -21,5 +21,5 @@ export function originLine(t: Opened): string | null {
   return t.day_kind === "for" ? from : `Opened because you promised this in "${t.origin_event_title}".`;
 }
 
-/** The line a ticket's thread starts with when a conversation opened it. The opened request says it at the top. */
-export const OPENED_LINE = /^(?:Opened automatically from ".+", where this was promised to the client\.|\S+ (?:promised|asked for) this in ".+"\.)/;
+/** The line a ticket's thread starts with when a conversation or a watch opened it. The opened request says it at the top. */
+export const OPENED_LINE = /^(?:Opened automatically from ".+", where this was promised to the client\.|\S+ (?:promised|asked for) this in ".+"\.|Opened automatically because a watched condition was met\.|Something you were watching for happened\.)/;

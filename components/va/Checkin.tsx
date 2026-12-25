@@ -101,7 +101,7 @@ export function Checkin({ nav }: { nav: VaNav }) {
   const picked = asks ? asks.flatMap((key) => live.find((it) => keyOf(it) === key) ?? []) : live.filter((it) => !it.asked_today).slice(0, 1);
   const pickedKeys = picked.map(keyOf);
   // Until the VA edits it, the message follows what it asks about.
-  const message = touched ? typed : compose(picked, first, data?.herAssistant === false ? null : mine);
+  const message = touched ? typed : compose(picked, first, mine);
 
   useGrow(area, data ? message : "", 420);
 

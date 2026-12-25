@@ -1,8 +1,8 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
 import { backLine } from "@/lib/client/back";
-import { correctionForTicket, correctionForUser, oneAssistant } from "@/lib/client/format";
-import { namesSheKnows, vasInOrder } from "@/lib/server/assistant";
+import { firstName, sendTo, sentTo, tooBigFor, whoActed } from "@/lib/client/who";
+import { vasInOrder } from "@/lib/server/assistant";
 import { backOn, isHoliday, nextBusinessDayNine } from "@/lib/server/time";
 
 const LA = "America/Los_Angeles";
@@ -16,25 +16,15 @@ test("her assistant is the VA of the earliest assignment, then the lower id, in 
   ];
   for (const order of [rows, [...rows].reverse()]) assert.deepEqual(vasInOrder(order), ["z", "a", "b", "c"]);
   assert.deepEqual(vasInOrder([]), []);
-  assert.deepEqual(namesSheKnows({ her: "Morgan", first: "Patrick", second: "Paolo" }, "her", "first"), { her: "Morgan", first: "Patrick" });
-  assert.deepEqual(namesSheKnows({ second: "Paolo" }, "her", null), {});
 });
 
-test("a line about what another VA did loses the name, and nothing else changes", () => {
-  const as = (line: string) => oneAssistant(line, "Morgan Bailey", "Patrick Reyes");
-  assert.equal(as("Paolo Santos delivered the work."), "Your assistant delivered the work.");
-  assert.equal(as('Paolo is checking "Texts" again. This is open again.'), 'Your assistant is checking "Texts" again. This is open again.');
-  assert.equal(as("Paolo cancelled this. It was not promised."), "Your assistant cancelled this. It was not promised.");
-  assert.deepEqual([as("Paolo reopened this request."), as("Patrick reopened this request.")], ["Your assistant reopened this request.", "Patrick reopened this request."]);
-  for (const same of ["Patrick Reyes delivered 2 items.", "Patrick set the day to Monday, December 28.", "Morgan removed the day.", "Morgan cancelled this request.", 'Cancelled. "Paolo checked it" made this unnecessary.', "Pull comps."]) assert.equal(as(same), same);
-});
-
-test("the first line of a request another VA set the day on goes back to the ticket as it was", () => {
-  const kept = "Paolo set the day to Monday, December 28.\n\nPull comps.";
-  const shown = correctionForUser(oneAssistant(kept, "Morgan Bailey", "Patrick Reyes"), "Morgan Bailey");
-  assert.equal(shown, "Your assistant set the day to Monday, December 28.\n\nPull comps.");
-  assert.equal(correctionForTicket(shown, kept), kept);
-  assert.equal(correctionForTicket(`${shown} Three.`, kept), `${kept} Three.`);
+test("she reads the first name of the one who did it, and never of an assistant she does not have", () => {
+  assert.deepEqual(["Patrick Reyes", " Bea ", "", null, undefined].map(firstName), ["Patrick", "Bea", null, null, null]);
+  // Known, whoever her assistant is, and also when she has none.
+  assert.deepEqual([whoActed("Bea Lind", "Kai"), whoActed("Bea Lind", null)], ["Bea", "Bea"]);
+  assert.deepEqual([whoActed(null, "Kai"), whoActed(null, null)], ["Your assistant", "Notique"]);
+  assert.deepEqual([sendTo("Kai"), sentTo("Kai"), tooBigFor("Kai", "a.pdf")], ["Send to Kai", "Sent to Kai.", '"a.pdf" is too big. Ask Kai how to send it.']);
+  assert.deepEqual([sendTo(null), sentTo(null), tooBigFor(null, "a.pdf")], ["Send request", "We have it.", '"a.pdf" is too big to send here.']);
 });
 
 test("every federal holiday is skipped, also one that falls on a weekend", () => {

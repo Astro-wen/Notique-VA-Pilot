@@ -21,9 +21,9 @@ export interface Act {
   detail: { up_to?: string | null; cancelled?: boolean } | null;
 }
 
-/** What waits to be opened, by request. message is null on one that was cancelled. */
-function unopenedIn(said: Said[], acts: Act[], userId: string): Map<string, { message: Said | null; at: string }> {
-  const found = new Map<string, { message: Said | null; at: string }>();
+/** What waits to be opened, by request, with who wrote or cancelled it. message is null on one that was cancelled. */
+function unopenedIn(said: Said[], acts: Act[], userId: string): Map<string, { message: Said | null; at: string; by: string | null }> {
+  const found = new Map<string, { message: Said | null; at: string; by: string | null }>();
   const read = new Map<string, number>();
   const seenCancelled = new Set<string>();
   for (const { object_id: id, action, detail } of acts) {
@@ -33,8 +33,8 @@ function unopenedIn(said: Said[], acts: Act[], userId: string): Map<string, { me
   }
   const last = new Map<string, Said>();
   for (const m of said) if (m.sender_role !== "system" && !(Date.parse(m.created_at) <= Date.parse(last.get(m.task_id)?.created_at ?? ""))) last.set(m.task_id, m);
-  for (const [id, m] of last) if (m.sender_role === "va" && m.created_at >= KNOWN_FROM && Date.parse(m.created_at) > (read.get(id) ?? 0)) found.set(id, { message: m, at: m.created_at });
-  for (const a of acts) if (a.action === CANCELLED && a.actor_id !== userId && a.at >= KNOWN_FROM && !seenCancelled.has(a.object_id)) found.set(a.object_id, { message: null, at: a.at });
+  for (const [id, m] of last) if (m.sender_role === "va" && m.created_at >= KNOWN_FROM && Date.parse(m.created_at) > (read.get(id) ?? 0)) found.set(id, { message: m, at: m.created_at, by: m.sender_id });
+  for (const a of acts) if (a.action === CANCELLED && a.actor_id !== userId && a.at >= KNOWN_FROM && !seenCancelled.has(a.object_id)) found.set(a.object_id, { message: null, at: a.at, by: a.actor_id });
   return found;
 }
 
