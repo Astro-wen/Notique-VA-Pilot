@@ -117,7 +117,7 @@ export function oneName(body: string, name: string | null | undefined, category:
 }
 
 /** "[CONFIRM PREAPPROVAL LETTER]" becomes "[ADD: CONFIRM PREAPPROVAL LETTER]", and so does "[Repeat the four lines above ...]". Only that form is marked in the draft and holds back its delivery. */
-export const asNotes = (body: string) => body.replace(/\[(?=(?:CONFIRM|CHECK|VERIFY|INSERT|FILL IN|TBD|REPEAT|Confirm|Check|Verify|Insert|Fill in|Repeat)\b)([^\][]{3,280})\](?!\()/g, "[ADD: $1]");
+export const asNotes = (body: string) => body.replace(/\[(?:CONFIRM|CHECK|VERIFY|INSERT|TBD):\s*(?=[^\][]{3,280}\](?!\())/gi, "[ADD: ").replace(/\[(?=(?:CONFIRM|CHECK|VERIFY|INSERT|FILL IN|TBD|REPEAT|Confirm|Check|Verify|Insert|Fill in|Repeat)\b)([^\][]{3,280})\](?!\()/g, "[ADD: $1]");
 
 /** "Prepare a call sheet for the Friday call with Gwen" without its weekday: the day is stored and shown beside the title. */
 export const withoutWeekday = (title: string) => title.replace(new RegExp(`\\bthe (?:${DAY}) (?=[a-z])`, "g"), "the ").replace(new RegExp(`(?<=\\s)(?:${DAY})['’]s (?=[a-z])`, "g"), "the ");
@@ -142,4 +142,116 @@ export function onlyMissing(gap: string, name: string | null | undefined, people
     .replace(/^((?:Confirm|Check|Verify)\s+(?:the|each|her|his|their)\s+(?:(?!\b(?:is|are|was|were|be|has|have|had|can|will|listed|with)\b)[^;()])+?)\s+with\s+(the\s+(?:lender|clients?|buyers?|sellers?|photographer|inspector|listing\s+agent)|\p{Lu}[\p{L}-]+(?:\s+\p{Lu}[\p{L}-]+)?)(?=\s*(?:\(|[.,;]|$))/u, (all, thing: string, who: string) => (known(who) ? thing : all))
     .replace(new RegExp(`^(?:Confirm|Check|Verify)\\s+with\\s+${not}[^.,;:()]{2,60}?\\s+(?:that|whether)\\s+(?=\\S)`, "u"), "Whether ")
     .replace(new RegExp(`(\\((?:look|find|check|see|search)\\b[^()]*?),?\\s+or\\s+(?:ask|call|email|text|contact)\\s+${not}[^(),;.]*(?=\\))`, "iu"), "$1");
+}
+
+/* ---------- What nobody said ---------- */
+
+const COUNT = ["zero", "one", "two", "three", "four", "five", "six", "seven", "eight", "nine", "ten", "eleven", "twelve"];
+const NUMBER = `(?:\\d{1,2}(?:\\.\\d)?|${COUNT.slice(1).join("|")})`;
+/** "three" and "3" are the same number. */
+const bothWays = (n: string) => {
+  const at = COUNT.indexOf(n.toLowerCase());
+  return at > 0 ? `(?:${n}|${at})` : COUNT[Number(n)] ? `(?:${n}|${COUNT[Number(n)]})` : esc(n);
+};
+/** How each figure of a home is said, by the word the model writes. */
+const FIGURES: Record<string, string> = { bed: "(?:bed|bd\\b|br\\b|\\d\\s?/\\s?\\d)", bath: "(?:bath|ba\\b|\\d\\s?/\\s?\\d)", story: "(?:stor(?:y|ies|ey)|level|floor|rambler|ranch|stairs)", car: "(?:car|garage)" };
+const figureOf = (word: string) => Object.keys(FIGURES).find((k) => word.toLowerCase().startsWith(k)) as string;
+
+/** Whether a number of bedrooms, baths, stories or cars stands in what was given, in any order: "three beds", "3BR", "How many bedrooms? Three". */
+function figureSaid(n: string, word: string, given: string): boolean {
+  const kind = FIGURES[figureOf(word)];
+  const num = `(?<![\\d.$])${bothWays(n)}(?![\\d.])`;
+  // "No stairs" and "a rambler" are a home of one story.
+  if (figureOf(word) === "story" && /^(?:1|one)$/i.test(n) && /\bone[- ](?:level|floor)|\bsingle[- ](?:level|story|floor)|\brambler|\branch\b|\bstairs\b/i.test(given)) return true;
+  return new RegExp(`${num}[^.\\n]{0,25}?${kind}|${kind}[^]{0,60}?${num}`, "i").test(given);
+}
+
+const LIMIT = new RegExp(`(?<=[\\p{L}\\d)])(,?)[ \\t]+(?:(?:ideally|preferably)\\s+)?(?:from|in|within|over|during|for(?:\\s+each\\s+of)?)\\s+(?:about\\s+)?the\\s+(?:(?:last|past|previous)\\s+(?:(${NUMBER}|\\d+|few|several|couple\\s+of)\\s+)?(day|week|month|year)s?|recent\\s+past)(?=[\\s.,;:)]|$)(,?)`, "giu");
+
+/**
+ * A text without what nobody said about a home and without a limit nobody set. "A three-bedroom house" is "a house"
+ * when no line gives the bedrooms, and "three sales from the last six months" is "three sales" when nobody named the
+ * six months. given is everything the model was told.
+ */
+export function onlySaid(text: string, given: string): string {
+  let out = text.replace(LIMIT, (all, before: string, n: string | undefined, unit: string | undefined, after: string) => {
+    const said = unit
+      ? n && !/^(?:few|several|couple)/i.test(n) ? new RegExp(`\\b${bothWays(n)}[\\s-]+${unit}`, "i").test(given) : new RegExp(`\\b(?:last|past|recent|few|several|couple\\s+of)\\s+(?:\\w+\\s+)?${unit}`, "i").test(given)
+      : /\brecent/i.test(given);
+    return said ? all : before ? "" : after;
+  });
+  const adjective = new RegExp(`(\\ban?\\s+)?\\b(?:(${NUMBER})[- ](bedroom|bed|bathroom|bath|story|car)|(single[- ]family|detached|brick|ranch-style|waterfront|turnkey|move-in[- ]ready))(?:,[ \\t]+|[ \\t]+)(\\p{L})`, "giu");
+  // Twice, for "a three-bedroom, two-bath house".
+  for (let i = 0; i < 2; i += 1) out = out.replace(adjective, (all: string, lead: string | undefined, n: string | undefined, figure: string | undefined, kind: string | undefined, next: string) => {
+    if (n && figure ? figureSaid(n, figure, given) : kind && new RegExp(kind.replace(/[- ]/g, "[- ]?"), "i").test(given)) return all;
+    // "A" and "an" go by the word that stands behind them now, and a sentence still starts with a capital.
+    if (lead) return `${lead[0]}${/[aeio]/i.test(next) ? "n" : ""} ${next}`;
+    return /^\p{Lu}/u.test(all) ? next.toUpperCase() : next;
+  });
+  return out;
+}
+
+const ROOMS = new RegExp(`(?<![\\d.$])\\b(${NUMBER})\\s+(bedrooms?|bathrooms?|baths?)\\b(?!\\s*\\])`, "giu");
+/** True when a text gives a number of bedrooms or baths that nobody said: "three bedrooms and two baths". */
+export const roomsNobodySaid = (text: string, given: string) => [...text.matchAll(ROOMS)].some((m) => !figureSaid(m[1], m[2], given));
+
+/** The same in a first draft: there the number becomes a gap that somebody has to fill in before it goes out. */
+export function roomsToFill(body: string, given: string): string {
+  const gap = (word: string) => `[ADD: number of ${/^bath/i.test(word) ? "bathrooms" : "bedrooms"}]`;
+  return body
+    .split(/(\[[^\]]*\])/)
+    .map((part, i) => (i % 2 ? part : part
+      .replace(ROOMS, (all, n: string, word: string) => (figureSaid(n, word, given) ? all : `${gap(word)} ${word}`))
+      .replace(new RegExp(`\\b(bedrooms|bathrooms|baths)(:\\s*)(${NUMBER})(?=\\s*(?:$|[,;\\n]))`, "gim"), (all, word: string, colon: string, n: string) => (figureSaid(n, word, given) ? all : `${word}${colon}${gap(word)}`))))
+    .join("");
+}
+
+/* ---------- Words a person reads ---------- */
+
+/** "So the agent can send it" is "so Barbara can send it". Only where it is certainly the User: "the agent for 12 Elm St" and "ask whether the agent will share it" are somebody else. */
+export function herName(text: string, first: string | null | undefined): string {
+  if (!first) return text;
+  const does = "(?:send|review|share|use|pick|choose|decide|text|email|call|pass|forward|give|show|recommend|quote|answer|talk|ask|meet|fill)";
+  return text.replace(new RegExp(`(?<!\\b(?:whether|if|ask|asks|asking|that)\\s)\\b([Tt])he agent(?=\\s+(?:(?:can|could|may|will|wants?\\s+to|needs?\\s+to|has\\s+to|to)\\s+(?:then\\s+|also\\s+)?${does}\\b)|['’]s\\s+notes\\b)`, "g"), () => first);
+}
+
+const NOTES = "(?:(?:verified|given|known|client|deal)\\s+)*(?:facts?|notes?|(?:deal|client)\\s+profile|profile)";
+/** What is missing, in words for a person. "Pre-photo list: not in the facts" is "Pre-photo list: not known yet". */
+export function plainly(text: string, first: string | null | undefined): string {
+  return herName(text, first)
+    .replace(new RegExp(`,?\\s+(?:since|as|because)\\s+(?:the\\s+${NOTES}\\s+(?:do|does)\\s*(?:not|n['’]t)|[^.;,]{0,60}\\bin\\s+the\\s+${NOTES})\\b[^.;,]*`, "gi"), "")
+    .replace(new RegExp(`\\bnot\\s+(?:(?:given|stated|listed|named|mentioned|shown|included|provided)\\s+)?in\\s+(?:the|her|his)\\s+${NOTES}\\b`, "gi"), "not known yet")
+    .replace(new RegExp(`(^|[.;]\\s+|\\(|:\\s+)the\\s+${NOTES}\\s+(?:do|does)\\s*(?:not|n['’]t)\\s+(?:say|give|state|name|include|mention|show|list|tell)\\s+(?=\\S)`, "gi"), (_, lead: string) => `${lead}${/[(:]/.test(lead) ? "not" : "Not"} known yet: `)
+    // "The one-story need is from unverified notes" says that nobody has checked it.
+    .replace(/\b(?:which\s+)?(come|comes|is|are)\s+from\s+(?:the\s+)?(?:unverified|unchecked|AI)\s+(?:AI\s+)?notes\b/gi, (all, verb: string) => `${/^which/i.test(all) ? "which " : ""}${/^(?:come|are)$/i.test(verb) ? "are" : "is"} unverified`)
+    .replace(/,?\s+(?:(?:and\s+)?came\s+)?from\s+(?:the\s+)?(?:unverified|unchecked|AI)\s+(?:AI\s+)?notes\b/gi, (all) => (/^\s+came/.test(all) ? " are unverified" : ""))
+    .trim();
+}
+
+/** Somebody outside has to answer it: "Carla Dunn must answer this", "Only Joan can say", "(Beth to answer)". */
+const ANSWERS = "(?:answer|confirm|say|tell|decide|know)s?";
+
+const words = (text: string) => [...new Set((text.toLowerCase().match(/[\p{L}\p{N}]+/gu) ?? []).filter((w) => /\d/.test(w) || (w.length > 3 && !/^(?:whether|which|what|when|will|would|could|should|this|that|these|those|their|them|they|with|from|have|does|been|before|after|about|only|must|also|your|there|where|than|then|into|each|please)$/.test(w))).map((w) => w.slice(0, 5)))];
+
+/**
+ * What the assistant can check before the delivery. A point the text itself asks about goes, and so does one that only
+ * somebody outside can answer. The User is not outside: name is hers.
+ */
+export function toCheck(gaps: string[], body: string, name: string | null | undefined): string[] {
+  const her = name?.trim().split(/\s+/)[0];
+  const not = her ? `(?!${esc(her)}(?!\\p{L}))` : "";
+  const outside = `${not}(?:\\p{Lu}[\\p{L}'’-]+(?:\\s+(?:\\p{Lu}[\\p{L}'’-]+|and))*|[Tt]he(?:\\s+(?!public\\b|county\\b|city\\b|state\\b|listing\\s+page\\b)\\p{Ll}+){1,3}|[Ss]he|[Hh]e|[Tt]hey)`;
+  const theirs = new RegExp(
+    `\\b[Oo]nly\\s+${outside}\\s+(?:can|could|will|would|may)?\\s*${ANSWERS}\\b` +
+      `|(?:^|[.;:(,]\\s*|\\b(?:which|so|and|but)\\s+)${outside}\\s+(?:must|has\\s+to|have\\s+to|needs?\\s+to|will\\s+have\\s+to|is\\s+asked\\s+to|are\\s+asked\\s+to|would|to)\\s+${ANSWERS}\\b`,
+    "u",
+  );
+  // The sentences that ask, in a letter as well as on a call sheet.
+  const asked = words(body.split(/(?<=[.?!])\s+|\n/).filter((s) => /\?/.test(s) || /^\W*(?:Please|Could|Can|Would|Ask|Whether|Let me know)\b/.test(s)).join(" "));
+  return gaps.filter((gap) => {
+    if (theirs.test(gap)) return false;
+    const open = /^(?:Whether|If|Which|What|When|How|Who|Why)\b/.test(gap);
+    const of = words(gap.replace(/\([^)]*\)/g, " "));
+    return !of.length || !asked.length || of.filter((w) => asked.includes(w)).length / of.length < (open ? 0.6 : 0.85);
+  });
 }

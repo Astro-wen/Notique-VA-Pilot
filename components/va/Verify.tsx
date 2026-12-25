@@ -3,6 +3,7 @@ import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { useSearchParams } from "next/navigation";
 import { ArrowLeft, Check, CircleHelp, Flag, Loader2, MessageSquare, Pencil, Plus, Quote, RotateCcw, Search, Timer, Trash2, X } from "lucide-react";
 import { rpc } from "@/lib/client/api";
+import { attends } from "@/lib/server/daykind";
 import { SOURCE_LABEL, clock, dateTime, dayName, followUpText, inSentence, noteDay, plainDate, remaining, toLocalInput } from "@/lib/client/format";
 import { SECTIONS, SECTION_TAGS, TASK_SECTIONS, TASK_CATEGORIES, type CheckKey, type EventChecks, type EventDetail, type EventSource, type Evidence, type Fact, type Section, type SuggestedTask, type Verdict } from "@/lib/types";
 import { Badge, Button, ErrorNote, Field, IconButton, Input, Kbd, Modal, Select, Spinner, Textarea, composing, cx, isTyping, useBackGuard, useToast } from "../ui";
@@ -63,7 +64,7 @@ const lacksDay = (f: Fact) => f.section === "next_steps" && (f.tag === "User" ||
 const isConfident = (f: Fact, context: NoteContext) => f.verdict === "pending" && f.origin === "ai" && f.confidence !== null && f.confidence >= 0.8 && !lacksDay(f) && isCarried(f, context);
 
 /** The User promised or asked for something by a day, and no ticket comes from it. What a client promised is not the VA's work. */
-const lacksTicket = (f: Fact, userFirst: string) => f.section === "next_steps" && !f.suggested_task && (isRequest(f) || (!!f.follow_up_date && (f.tag === "User" || (!!f.subject && firstName(f.subject) === userFirst)))) && ["pending", "approved", "edited"].includes(f.verdict);
+const lacksTicket = (f: Fact, userFirst: string) => f.section === "next_steps" && !f.suggested_task && (isRequest(f) || (!attends(f.statement) && !!f.follow_up_date && (f.tag === "User" || (!!f.subject && firstName(f.subject) === userFirst)))) && ["pending", "approved", "edited"].includes(f.verdict);
 
 /** What a decision was made on: the server refuses it when the User has corrected the note since. */
 interface Seen {

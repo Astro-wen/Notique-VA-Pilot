@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
-import { dayKind } from "@/lib/server/daykind";
+import { attends, dayKind } from "@/lib/server/daykind";
 
 const kind = (statement: string, day: string) => { const k = dayKind(statement, day); return k.day_time ? `${k.day_kind} ${k.day_time}` : k.day_kind; };
 const check = (day: string, cases: [string, string][]) => { for (const [statement, want] of cases) assert.equal(kind(statement, day), want, statement); };
@@ -13,7 +13,7 @@ test("DATES-8 A: the cases of the decision", () => {
   ]);
   check("2027-01-09", [
     ["Diane will set up a showing of the Wolcott bungalow on Saturday, January 9 at 11 AM.", "for 11 AM"],
-    ["Morgan will tour homes with Marcus on Saturday, January 9 at 10 AM.", "by"],
+    ["Morgan will tour homes with Marcus on Saturday, January 9 at 10 AM.", "for 10 AM"],
   ]);
   check("2026-12-27", [["Morgan will have the two companies ready before Sunday, December 27.", "before"]]);
 });
@@ -120,8 +120,8 @@ test("A1: the hour of an appointment the work comes after is not the hour of the
     ["Diane will ask Connie about the walkthrough on Monday, December 28 at 4 PM.", "by"],
     // A deadline behind it has its own hour.
     ["After the inspection, Diane will send Connie the repair list by 5 PM on Monday, December 28.", "by 5 PM"],
-    // The hour beside her own work is not shown either: only a deadline has an hour for certain.
-    ["Diane will tour homes with Connie on Monday, December 28 at 10 AM.", "by"],
+    // To be somewhere is an appointment, on its day and at its hour.
+    ["Diane will tour homes with Connie on Monday, December 28 at 10 AM.", "for 10 AM"],
   ]);
 });
 
@@ -288,5 +288,49 @@ test("the fourth check: an hour only for a deadline of this work, and the plain 
     ["Diane will confirm the home inspection for Monday, December 28 at 9 AM.", "for 9 AM"],
     ["Diane will make an appointment with the lender for Monday, December 28 at 3 PM.", "for 3 PM"],
     ["Diane will put the open house on the calendar for Monday, December 28.", "for"],
+  ]);
+});
+
+test("agreeing to meet, to show or to visit is an appointment and no promise of work", () => {
+  for (const yes of [
+    "Barbara will meet Carl and Joan at the rambler on 104th Ave NE on Saturday, December 26 at 11 AM.",
+    "Barbara will meet Denise at the Market St condo on Tuesday, December 29 at 4 PM.",
+    "Joyce will show Dale the condo on Market St at 4 PM on Tuesday, December 29.",
+    "Marian will show Camille 2207 Alder Ct on Monday, December 21 at 2 PM.",
+    "Barbara will meet Carl and Joan and tour the house.",
+    "Barbara will meet Carl to go over the offer.",
+    "Barbara and Denise will visit the townhouse on Slater Ave.",
+    "Morgan will be at the open house.",
+  ]) assert.ok(attends(yes), yes);
+  // Other work in the sentence, or another sense of the word: it stays a promise with its ticket.
+  for (const no of [
+    "Barbara will meet Carl with the comps on Saturday.",
+    "Barbara will meet Carl and send him the list.",
+    "Barbara will meet Carl at the house. She will send the address first.",
+    "Barbara will show Dale the numbers.",
+    "Barbara will show Dale how the house compares.",
+    "Barbara will see if the house is open.",
+    "Barbara will meet the deadline.",
+    "Barbara will visit the county website.",
+    "Barbara will set up a showing of the condo.",
+    "Barbara will bring the disclosures and meet Joan.",
+    "Barbara will tell Carl that the stager will be there.",
+    "Barbara asked for the tax record.",
+  ]) assert.equal(attends(no), false, no);
+  check("2026-12-26", [
+    ["Barbara will meet Carl and Joan at the rambler on 104th Ave NE on Saturday, December 26 at 11 AM.", "for 11 AM"],
+    ["Barbara will meet Carl and Joan at the rambler at 11 AM on Saturday, December 26.", "for 11 AM"],
+    ["Barbara will meet Carl by noon on Saturday, December 26.", "by noon"],
+  ]);
+});
+
+test("the hour of a deadline stands behind a word on which things she sends", () => {
+  check("2026-12-25", [
+    ["Barbara will email Dale four homes that fit by noon on Friday, December 25.", "by noon"],
+    ["Barbara will email Dale and Connie four homes that fit their needs by noon on Friday, December 25.", "by noon"],
+    ["Barbara will email Dale four homes that match by Friday, December 25 at noon.", "by noon"],
+    ["Barbara will email Dale four homes by noon on Friday, December 25.", "by noon"],
+    ["Barbara will tell Dale that he leaves by noon on Friday, December 25.", "by"],
+    ["Barbara will email Dale that they must sign by noon on Friday, December 25.", "by"],
   ]);
 });

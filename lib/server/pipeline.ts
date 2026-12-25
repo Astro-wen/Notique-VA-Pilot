@@ -1,6 +1,7 @@
 import { CHECK_FAILED, DRAFT_FAILED, NOT_FINISHED, NOT_SET_UP, logDetail } from "./log";
 import { SECTION_KEYS, SECTION_TAGS, TASK_SECTIONS, type Section, type SuggestedTask } from "@/lib/types";
-import { CLOSELY, asNotes, askedFor, daysInDoubt, ofClient, onceEach, oneName, onlyMissing, ordersContact, saidOn, withoutGuessedNames, withoutPassing, withoutWeekday, workedOut } from "./certain";
+import { CLOSELY, asNotes, askedFor, daysInDoubt, herName, ofClient, onceEach, oneName, onlyMissing, onlySaid, ordersContact, plainly, roomsNobodySaid, roomsToFill, saidOn, toCheck, withoutGuessedNames, withoutPassing, withoutWeekday, workedOut } from "./certain";
+import { attends } from "./daykind";
 import { dealForModel } from "./deal";
 import { citesUser } from "./mail/clean";
 import { localParts } from "./mail/dates";
@@ -359,13 +360,13 @@ Rules:
 5. Calibrate confidence honestly. Use 0.9 or above only when a speaker states the fact directly and unambiguously. Use 0.7 to 0.85 when you combined two lines, paraphrased loosely, or resolved a pronoun or a spoken number. Use 0.4 to 0.6 when the wording is hedged ("might", "maybe", "not decided"), the speaker is unclear, or a number might belong to another topic. Do not give every fact the same score.
 6. Coverage. Go through the conversation from start to finish and capture what belongs in a section, most useful first. A long first meeting usually yields 30 to 45 facts and never more than 50, a normal call 10 to 25, a text thread 2 to 8. A human checks every fact, so fold closely related minor points into one fact (several small finish preferences, two reasons for the same move, a target date two people remember differently) instead of writing one fact each. Skip small talk and pleasantries. Do not record the same point twice in different sections; pick the best one. Do not pad.
 7. Action items. suggested_task is work a remote assistant can do from documents and online research: pull comparable sales, read HOA documents, confirm a school assignment, look up a tax or fee, build a listing shortlist or a comparison table, draft a recap or follow-up message for the agent to send, prepare a call sheet or an offer terms sheet. The assistant never phones, texts, or emails the client or any third party.
-   a. Put a suggested_task on every next_steps fact tagged "User" where the assistant can do the work or prepare it. These open as tickets for the assistant right away, so the title must name one concrete deliverable. When the promise needs the agent in person or on the phone (calling the listing agent, meeting an inspector), suggest only the preparation, such as a call sheet with the questions to ask, and only when it would save the agent real time.
+   a. Put a suggested_task on every next_steps fact tagged "User" where the assistant can do the work or prepare it. These open as tickets for the assistant right away, so the title must name one concrete deliverable. When the promise needs the agent in person or on the phone (calling the listing agent), suggest only the preparation, such as a call sheet with the questions to ask, and only when it would save the agent real time. Agreeing to meet somebody, to show a home, or to visit one is an appointment and promises no work: leave suggested_task out, unless the agent said what has to be ready for it.
       Put one on every next_steps fact tagged "Request" too: it opens as a ticket the same way.
    b. Put a suggested_task on a question or a risk when research would answer it or reduce it.
    c. Never put a suggested_task on a promise the client made. When the cited lines name a day, use follow_up_date there so the agent is reminded.
    d. Do not suggest work that is already in the list of requested or suggested work above, and do not suggest the same work on two facts. One exception: when this conversation changes a promise the agent made earlier (another day or time, a new scope, a new property, a new area), put a suggested_task for the updated work on the new fact even though the old work is in the list, so the new promise is never left without work.
    e. The title names the work and never a day or a time, because the day is stored and shown beside it: "Draft the showing request for the Wolcott bungalow", not "Draft the showing request for the Wolcott bungalow on Saturday, December 26 at 11 AM". It never names an amount of money either, because a price changes while the work is open: "Estimate net proceeds from selling the Cholla St house", not "Estimate net proceeds from selling the Cholla St house at $615,000".
-   f. Write title and description in the agent's own voice as an instruction to the assistant ("Pull three comparable sales near 14 Maple St from the last four months", "Find out whether..."), never "the agent" in the third person. The description says what to include. Never write a source line such as "Source: call with Dana". Do not repeat a date that will already have passed.
+   f. Write title and description in the agent's own voice as an instruction to the assistant ("Pull recent sales near 14 Maple St", "Find out whether..."), never "the agent" in the third person: where the agent has to be named, use the first name given above, as in "so Sarah can send it". The description says what to include. Title and description state nothing about a property, a person, or a price that no line above says: never "a three-bedroom house" or "a single-family home" when nobody said so. They set no limit nobody set, such as "from the last six months" or "within a mile". Never write a source line such as "Source: call with Dana". Do not repeat a date that will already have passed.
    g. Always write the whole job, as if nothing had been asked before, also when it changes earlier work: "Draft the photographer booking request for the Cholla St house", with everything that holds now in the description. Never "Update the booking request", "Revise", or "instead of the earlier Tuesday slot": the assistant may not have started the earlier work. When the work is to book or arrange something, the description names the day and time it is for.
    h. The assistant does the task, so a task never names the assistant and never says that the result goes to the assistant. When an "Assistant" line above gives a name, that person is the assistant who does every suggested_task: "I'll have Patrick book the photographer" is a promise the agent made, and its task is "Draft the photographer booking request", to be sent to the photographer, never to Patrick.
    i. The assistant prepares and the agent sends. Nobody outside hears from the assistant: not the client, and not a third party such as the other side's agent, a lender, an inspector, a photographer, a title officer, an attorney, or a contractor. A task never tells the assistant to send, text, email, call, tell, ask, remind, book, schedule, or confirm anything with any of them. It asks for the draft, the list, the comparison, or the result that the agent then sends or acts on: "Draft the email to the listing agent asking to confirm the showing time", never "Confirm the time with the listing agent" or "Get the confirmed time from the listing agent". The description keeps to this too: "Ask for Thursday, January 7 at 10 AM", never "Book the photographer for Thursday, January 7 at 10 AM". Looking something up is still the assistant's work: reading a website or a document, or calling a public office such as the county or a school district for a public fact.
@@ -564,9 +565,11 @@ ${transcript}`;
   const rawFacts = Array.isArray(raw?.facts) ? (raw.facts as Record<string, unknown>[]) : [];
   const given = [transcript, prior, ...(input.corrections ?? []).map((c) => c.now), input.project.client_name, input.project.budget ?? "", input.eventTitle, input.agentFullName ?? "", ...(input.openRequests ?? [])].join("\n");
   const asCalled = withoutGuessedNames(rawFacts.filter((f) => f.section === "people" && typeof f.subject === "string").map((f) => f.subject as string), input.project.client_name, given);
+  // The words of a task: only what somebody said, and the User by her name.
+  const hers = (text: string) => herName(onlySaid(asCalled(text), given), input.agentName);
   for (const f of rawFacts) {
     const section = String(f.section ?? "") as Section;
-    const statement = withoutPassing(saidOn(asCalled(String(f.statement ?? "").trim()), eventDay));
+    const statement = herName(withoutPassing(saidOn(asCalled(String(f.statement ?? "").trim()), eventDay)), input.agentName);
     if (!SECTION_KEYS.includes(section) || statement.length < 3) continue;
     const lineIdx = (Array.isArray(f.lines) ? f.lines : [])
       .map((n) => Number(n) - 1)
@@ -583,8 +586,8 @@ ${transcript}`;
     const request = section === "next_steps" && said === "Request";
     const told = request && !input.writtenBy ? "Other" : said;
     // The model sometimes files the User's own promise under somebody else. Then no work would open for it.
-    const hers = !input.fromEmail || unique.every((n) => citesUser([input.lines[n]], input.agentFullName));
-    const own = section === "next_steps" && !request && told !== "User" && hers && promisedBy(input.agentFullName ?? input.agentName, input.project.client_name, f.subject, statement);
+    const fromHer = !input.fromEmail || unique.every((n) => citesUser([input.lines[n]], input.agentFullName));
+    const own = section === "next_steps" && !request && told !== "User" && fromHer && promisedBy(input.agentFullName ?? input.agentName, input.project.client_name, f.subject, statement);
     // The client's own promise under "Other": the name it is filed under is the client's.
     const theirs = section === "next_steps" && !request && told === "Other" && rawTag === "other" && ofClient(f.subject, input.project.client_name, input.agentName);
     const tag = own ? "User" : theirs ? "Client" : told;
@@ -595,9 +598,9 @@ ${transcript}`;
     const date = saysNext(statement) ? null : dayFor(f.follow_up_date, eventDay);
     const supersedes = typeof f.supersedes_id === "string" && priorIds.has(f.supersedes_id) ? f.supersedes_id : null;
     const changed = f.change_type === "changed";
-    const task = allowTask && st && typeof st.title === "string" && st.title.trim() ? { title: withoutWeekday(asCalled(st.title)), description: asCalled(withoutSource(String(st.description ?? "").trim())) } : null;
+    const task = allowTask && st && typeof st.title === "string" && st.title.trim() ? { title: hers(withoutWeekday(st.title)), description: hers(withoutSource(String(st.description ?? "").trim())) } : null;
     // A day or an amount that is certainly not as it was said: the VA looks at the note closely.
-    const doubt = daysInDoubt(statement, eventDay, date) || (!!task && daysInDoubt(`${task.title}. ${task.description}`, eventDay, date)) || workedOut(statement, given);
+    const doubt = daysInDoubt(statement, eventDay, date) || (!!task && daysInDoubt(`${task.title}. ${task.description}`, eventDay, date)) || workedOut(statement, given) || (!!task && roomsNobodySaid(`${task.title}. ${task.description}`, given));
     facts.push({
       section,
       statement: cutWords(statement, 400),
@@ -622,7 +625,7 @@ ${transcript}`;
               category: String(st.category ?? "Research").slice(0, 40),
               est_minutes: Number.isFinite(Number(st.est_minutes)) ? Math.max(5, Math.round(Number(st.est_minutes))) : null,
             }
-          : tag === "Request" || own
+          : tag === "Request" || (own && !attends(statement))
             ? { title: cutTitle(statement.replace(/[.\s]+$/, "")), description: forHerToSend({ title: "", description: statement }, statement, input.agentName, input.project.client_name), category: "Other", est_minutes: null }
             : null,
     });
@@ -638,7 +641,7 @@ ${transcript}`;
   const named = Array.isArray(raw?.settles) ? Array.from(new Set((raw.settles as unknown[]).filter((x): x is string => typeof x === "string"))) : [];
   return {
     facts: trimFacts(onceEach(facts)),
-    summary: typeof raw?.summary === "string" ? cutWords(withoutPassing(asCalled(raw.summary)), 600) : "",
+    summary: typeof raw?.summary === "string" ? cutWords(herName(withoutPassing(asCalled(raw.summary)), input.agentName), 600) : "",
     speakers,
     settles: named.filter((id) => priorIds.has(id)).slice(0, 30),
     dropped: named.filter((id) => loose.some((x) => x.id === id)).slice(0, 30),
@@ -874,17 +877,18 @@ export interface DraftResult {
 
 const DRAFT_PROMPT = `You prepare the first draft of a deliverable for a real estate agent. A human assistant will check and finish it before the agent sees it.
 Rules:
-1. Use only the facts given about this client and deal. A fact marked (unverified) came from AI notes nobody has checked yet: you may use it, and list it in "gaps" as something to confirm. Never invent addresses, prices, listings, names, dates, or numbers.
+1. Use only the facts given about this client and deal. A fact marked (unverified) came from AI notes nobody has checked yet: you may use it, and list it in "gaps" as something to confirm. Never invent addresses, prices, listings, names, dates, or numbers. State nothing about a property, a person, or a price that no fact and no line of the request says, not even a small word that sounds likely: a leak is not "small but steady" and a house is not "a single-family home" or "well kept" because it might be.
 2. Where something is needed that you do not have, write a bracketed placeholder in the text, for example [ADD: three comparable sales near Maple St], and list it in "gaps".
 3. Write the deliverable itself, ready to edit: an email or message in the agent's voice, a checklist, a comparison outline, a call script, or a short research brief, whichever the request calls for. For research (sales, listings, rules, numbers), write the finished brief the assistant will hand to the agent: headings and rows for the findings, with [ADD: ...] where the assistant must fill in what they look up. Never write a message asking the agent, the client, or anyone else to gather the information.
-15. The agent sends every message and makes every call. When the request says to call, text, email, ask, book, or confirm something with the client or anybody else outside, "draft" is the message the agent sends or the script for the agent's own call, and "gaps" never tells the assistant to contact them. What only the client or somebody else outside can answer is named there as what is missing: "Whether Joan wants the sewer scope", never "Confirm with Joan that she wants the sewer scope". Reading a website or calling a public office for a public fact is still the assistant's work.
+15. The agent sends every message and makes every call. When the request says to call, text, email, ask, book, or confirm something with the client or anybody else outside, "draft" is the message the agent sends or the script for the agent's own call, and "gaps" never tells the assistant to contact them. Reading a website or calling a public office for a public fact is still the assistant's work.
 7. End every email and message with the name given as "signed_by", exactly as it is written there. Never sign with a role such as "agent" or "the agent". When "signed_by" is null, sign with [ADD: your name]. Research carries no signature.
 9. Unless the draft is an email or a message, its first line is a short title that names the result, not the task, for example "Three recent sales near 1840 S Field Ct". No date, no "Deliver to" line.
-10. The draft holds only what the agent or their client will read. Anything meant for the assistant, such as what to check, how to search, or that something is unverified, goes in "gaps", never in "draft".
-8. "gaps" lists only what this request needs looked up or confirmed. Do not add items from other topics in the deal profile.
+10. The draft holds only what the agent or their client will read. Anything meant for the assistant, such as what to check, how to search, or that something is unverified, goes in "gaps", never in "draft". Neither of the two speaks of "the facts", "the notes", "the request", or "the agent": what is missing is "not known yet", and the agent is called by the name in "signed_by".
+8. "gaps" lists only what the assistant can look up or check before the draft goes out. It never holds what the draft itself asks somebody, and never what only the client or somebody else outside can answer. Do not add items from other topics in the deal profile.
 4. Plain text. Short paragraphs. No markdown symbols. Under 350 words.
 11. When the request is for a text message (it says text, SMS, or text message), "draft" is that message and nothing else, at most four short lines with the signature as the last of them. No headings, no labels, no list, no title. It says only what the request, or the agent in the messages on it, asks to be said. Never add an instruction, a wish, a reason, or a promise in the agent's voice that the agent did not give, and never tell the client their own facts, dates, or plans back, except as rule 12 says. When something is missing, leave it out of the message and put it in "gaps".
 5. You may use what the client said about their own household and plans when it explains a requirement, for example a downstairs bedroom for a parent. Never recommend, rank, or rule out a neighborhood, building, or school by who lives there, and never describe an area by race, color, religion, national origin, sex, disability, family status, or age.
+16. "brokerage" is the agent's company and "today" is today's date. Never write a placeholder for either, and never list one in "gaps". "today" is only for reckoning: write it nowhere in a message.
 12. A message that asks somebody to bring, sign, send, or do something for a meeting, a showing, or another appointment names its day, time, and place exactly as the verified facts give them, so nobody has to ask which one: "Here is what to bring on Sunday, December 27 at 1 PM to 1187 Fenton Street: ...". Use only the parts the facts give, and leave the others out.
 13. The day the request is promised for or needed by is when the agent wants this draft. It is never a deadline for the person who reads the message, so it stays out of the text unless the request itself says to ask that person for something by a day. A text that is meant to be passed on is written to the person who finally reads it: "Rosa, you would move out by January 31", never "Rosa moves out by January 31".
 14. When "details" begins with a line "Corrected by <name>: ...", "After "...": ..." or "<name> changed the day from ... to ...", that line is newer than the text under it and is the truth. Use its day, time, amount, and names wherever the text under it says otherwise, and write the draft as if the older value had never been said. Do not list the difference in "gaps".
@@ -895,7 +899,7 @@ Return only JSON: {"draft": "...", "gaps": ["..."]}`;
 export const signed = (draft: string, name: string | null | undefined) => draft.replace(/^[ \t]*\[?(?:(?:the|your)[ \t]+)?(?:real estate[ \t]+)?agent\]?[.,]?[ \t]*$/gim, () => name?.trim() || "[ADD: your name]");
 
 /** Drafts a ticket's deliverable from the deal profile. */
-export async function draftDeliverable(input: { title: string; description: string; category: string; clientName: string; dealType: string | null; area: string | null; budget: string | null; facts: string[]; thread: string[]; instructions?: string | null; agentName?: string | null }): Promise<DraftResult> {
+export async function draftDeliverable(input: { title: string; description: string; category: string; clientName: string; dealType: string | null; area: string | null; budget: string | null; facts: string[]; thread: string[]; instructions?: string | null; agentName?: string | null; /** Her brokerage and the day it is for her, so neither is a gap. */ company?: string | null; today?: string | null }): Promise<DraftResult> {
   const raw = (await chatJson([
     { role: "system", content: DRAFT_PROMPT },
     {
@@ -903,6 +907,8 @@ export async function draftDeliverable(input: { title: string; description: stri
       content: JSON.stringify({
         request: { title: input.title, details: input.description, category: input.category },
         signed_by: input.agentName ?? null,
+        ...(input.company ? { brokerage: input.company } : {}),
+        ...(input.today ? { today: input.today } : {}),
         client: { name: input.clientName, ...(input.dealType ? { deal: input.dealType } : {}), area: input.area, budget: input.budget },
         verified_facts: input.facts.slice(0, 40),
         messages_on_this_ticket: input.thread.slice(-8),
@@ -910,9 +916,12 @@ export async function draftDeliverable(input: { title: string; description: stri
       }),
     },
   ])) as { draft?: unknown; gaps?: unknown } | null;
-  const body = typeof raw?.draft === "string" ? asNotes(oneName(signed(raw.draft, input.agentName), input.agentName, input.category, input)).trim().slice(0, 6000) : "";
+  const given = [input.title, input.description, input.instructions ?? "", input.area ?? "", input.budget ?? "", ...input.facts, ...input.thread].join("\n");
+  const written = typeof raw?.draft === "string" ? asNotes(oneName(signed(raw.draft, input.agentName), input.agentName, input.category, input)) : "";
+  const body = roomsToFill(onlySaid(plainly(written, input.agentName), given), given).trim().slice(0, 6000);
   if (!body) throw failed("draft", "the model did not return a draft", DRAFT_FAILED);
   const people = [input.clientName, ...input.facts.filter((f) => f.startsWith("people:"))].join("\n");
-  const gaps = Array.isArray(raw?.gaps) ? raw.gaps.filter((g): g is string => typeof g === "string" && !!g.trim()).map((g) => cutItems(onlyMissing(g, input.agentName, people), 400)).slice(0, 10) : [];
+  const missing = Array.isArray(raw?.gaps) ? raw.gaps.filter((g): g is string => typeof g === "string" && !!g.trim()) : [];
+  const gaps = toCheck(missing, body, input.agentName).map((g) => cutItems(onlyMissing(onlySaid(plainly(g, input.agentName), given), input.agentName, people), 400)).slice(0, 10);
   return { body, gaps, sources: [], model: lastModelUsed };
 }

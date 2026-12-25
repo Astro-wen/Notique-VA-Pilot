@@ -24,6 +24,7 @@ export interface Read { summary: string; notes: Note[]; tickets: Ticket[]; settl
 export const USER = "Marian Doyle";
 export const FIRST = "Marian";
 export const HELPER = "Patrick";
+export const COMPANY = "Doyle Homes";
 
 const MONTHS = ["January", "February", "March", "April", "May", "June", "July", "August", "September", "October", "November", "December"];
 const DAYS = ["Sunday", "Monday", "Tuesday", "Wednesday", "Thursday", "Friday", "Saturday"];
@@ -119,6 +120,19 @@ export function guessedName(text: string, given: Given): string | null {
   return pairs.find((m) => given.people.includes(m[1]) && !given.client.includes(m[1]) && !given.said.includes(m[0]))?.[0] ?? null;
 }
 
+const COUNTS = "one|two|three|four|five|six";
+/** A figure or a kind of home, or a limit on a search, that stands in no form in what was said. */
+export function nobodySaid(text: string, given: string): string | null {
+  const said = (words: RegExp) => words.test(given);
+  for (const m of text.matchAll(new RegExp(`\\b(?:\\d|${COUNTS})[- ](bed|bath|stor|car)[a-z]*`, "gi"))) if (!said(new RegExp(m[1] === "stor" ? "stor(?:y|ies)|level|stairs" : m[1], "i"))) return m[0];
+  for (const m of text.matchAll(/\bsingle[- ]family\b|\bdetached\b|\bsteady\b/gi)) if (!said(new RegExp(m[0], "i"))) return m[0];
+  // A placeholder may say how wide the assistant could look.
+  for (const m of text.replace(/\[[^\]]*\]/g, " ").matchAll(/\b(?:last|past|previous)\s+(?:[\w-]+\s+){0,2}(?:days|weeks|months|years)\b/gi)) if (!said(new RegExp(m[0], "i"))) return m[0];
+  return null;
+}
+/** How the model speaks of what it was given. A person reads "not known yet". */
+export const WORKING = /\bthe (?:verified )?facts\b|\bnot in the (?:\w+ )?(?:notes|profile)\b|\bdeal profile\b|\b(?:AI|unverified|unchecked) notes\b|\bthe agent(?:['’]s notes| (?:can|could|may|will|to) (?:send|ask|review|share|call))\b/i;
+
 /* ---------- Checks on what was read ---------- */
 
 const TAGGED: Record<string, string[]> = {
@@ -131,7 +145,7 @@ export function givenTo(c: Case, words: string, before: { words: string; case: C
   const all = [{ words, case: c }, ...before];
   const amounts = new Set(all.flatMap((x) => [...x.case.amounts, ...amountsIn(x.words)]));
   const days = new Set(all.flatMap((x) => [...x.case.must, ...(x.case.may ?? []), x.case.at.slice(0, 10)]));
-  const said = [...all.flatMap((x) => [x.words, x.case.client, x.case.title]), USER, HELPER].join("\n");
+  const said = [...all.flatMap((x) => [x.words, x.case.client, x.case.title]), USER, HELPER, COMPANY].join("\n");
   const people = [...new Set([...c.client.split(/\s+and\s+|\s+/), ...all.flatMap((x) => x.case.people)])].filter((w) => /^\p{Lu}/u.test(w));
   return { allowed: { amounts, days }, said, people, client: c.client };
 }
@@ -224,6 +238,11 @@ export function checkRead(c: Case, words: string, r: Read, given: Given): string
   for (const t of works) out.push(...checkWork(t, c, given));
   const opened = r.tickets.filter((t) => t.status === "received");
   for (const p of [...c.promises, ...(c.requests ?? [])]) say(opened.some((t) => p.words.test(`${t.title} ${t.description}`) || r.notes.some((n) => n.id === t.origin_fact_id && p.words.test(n.statement))), `no ticket opened for ${p.words}`);
+  for (const w of c.appointments ?? []) {
+    const notes = of("next_steps", "User").filter((n) => w.test(n.statement));
+    say(notes.length > 0, `the appointment is no next step of hers: ${w}`);
+    for (const n of notes) say(!opened.some((t) => t.origin_fact_id === n.id), `rule 7a: a ticket opened for an appointment: "${n.statement}"`);
+  }
   if (c.quiet) say(!works.length && !of("next_steps").length && !of("questions").length && !r.tickets.length, `there is nothing to do, and this was made: ${[...works.map(plainWork), ...of("questions").map((n) => n.statement), ...of("next_steps").map((n) => n.statement)].join("; ")}`);
   if (/^Speaker/.test(c.speaks ?? "")) say(r.speakers[c.speaks!]?.startsWith(FIRST), `${c.speaks} is not known to be ${FIRST}: ${JSON.stringify(r.speakers)}`);
 
@@ -254,6 +273,8 @@ export function checkWork(t: Work, c: Case, given: Given): string[] {
   const told = contacts(t, given.people);
   say(!told, `rule 7i: the assistant is told to contact somebody ("${told}")`);
   out.push(...sentence("suggested work", `${title}. ${t.description}`, c, given.allowed));
+  const unsaid = nobodySaid(`${title}. ${t.description}`, given.said);
+  say(!unsaid, `rule 7f: the work says "${unsaid}", nobody said that`);
   const invented = strangers(t.description, given.said);
   say(!invented.length, `the work names ${invented.join(", ")}, nobody said that`);
   return out;
@@ -293,6 +314,11 @@ export function checkDraft(d: Draft, given: Given): string[] {
   }
   const invented = message ? strangers(d.body.replace(/\[[^\]]*\]/g, " "), `${given.said}\n${d.title}\n${d.description}`) : [];
   say(!invented.length, `rule 1: it names ${invented.join(", ")}, nobody said that`);
+  const unsaid = nobodySaid(d.body, `${given.said}\n${d.title}\n${d.description}`);
+  say(!unsaid, `rule 1: it says "${unsaid}", nobody said that`);
+  for (const text of [d.body, ...d.gaps]) say(!WORKING.test(text), `rule 10: it speaks of what the model was given ("${WORKING.exec(text)?.[0]}"): "${short(text)}"`);
+  for (const g of d.gaps) say(!/\b[Oo]nly \p{Lu}\p{L}+ (?:can|knows)\b|\b(?:must|needs? to|has to|have to) (?:answer|confirm|decide)\b/u.test(g), `rule 8: only somebody outside can answer what is to be checked: "${short(g)}"`);
+  say(!/\[ADD: (?:your |the |her )?(?:brokerage|today)/i.test(d.body), "rule 16: it asks for her brokerage or for today");
   const guessed = guessedName([d.body, ...d.gaps].join("\n"), given);
   say(!guessed, `rule 1: a last name nobody said: ${guessed}`);
   say(lines.length < 2 || lines.at(-1) !== FIRST || lines.at(-2) !== FIRST, "rule 7: her name stands twice under it");

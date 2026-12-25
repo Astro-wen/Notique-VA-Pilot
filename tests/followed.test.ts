@@ -170,6 +170,28 @@ test("a request never goes without a task, and only a note can hold one", async 
   assert.deepEqual([factOf(talk).tag, tables.tasks.length], ["Other", 0]);
 });
 
+/* ---------- An appointment ---------- */
+
+test("agreeing to meet opens no ticket: what could be prepared for it is a suggestion, for that day", async () => {
+  const meet = { section: "next_steps", tag: "User", subject: "Diane", statement: "Diane will meet Connie at the rambler on 104th Ave NE on Saturday, December 26 at 11 AM.", follow_up_date: "2026-12-26" };
+  const event = await add(user, "Texts", "text_upload", [{ ...meet, suggested_task: { title: "Pull the listing details for the 104th Ave NE rambler", description: "Price and size.", category: "Research" } }]);
+  const [idea] = tables.tasks;
+  assert.deepEqual([tables.tasks.length, idea.status, idea.requested_via, threadOf(idea)], [1, "suggested", null, []]);
+  // Nothing of it stands on her home, and the note is the appointment.
+  const [client] = await user("listProjects", {}) as unknown as Row[];
+  assert.deepEqual(client.with_assistant, []);
+  const [note] = (await va("getEvent", { event_id: event })).facts;
+  assert.deepEqual([note.day_kind, note.day_time], ["for", "11 AM"]);
+  await submit(event);
+  assert.deepEqual(tables.tasks.map((t) => t.status), ["suggested"]);
+  // Without an idea of the model nothing is made up. With other work in it, it is a promise of work.
+  tables.tasks = [];
+  await add(user, "More texts", "text_upload", [meet]);
+  assert.equal(tables.tasks.length, 0);
+  await add(user, "Last texts", "text_upload", [{ ...meet, statement: "Diane will meet Connie on Saturday, December 26 and bring the disclosures.", suggested_task: { title: "Print the disclosures", description: "", category: "Document prep" } }]);
+  assert.deepEqual(tables.tasks.map((t) => t.status), ["received"]);
+});
+
 /* ---------- A promise made anew, and one that was dropped ---------- */
 
 const COMPS = { section: "next_steps", tag: "User", subject: "Diane", statement: "Diane will send comps for a $489,000 list price by Monday, December 28.", follow_up_date: "2026-12-28", suggested_task: { title: "Pull comps for the Ivanhoe house", description: "Three sales near a $489,000 list price. Deliver by Monday, December 28.", category: "Research" } };

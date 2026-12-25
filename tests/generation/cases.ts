@@ -29,6 +29,8 @@ export interface Case {
   requests?: { words: RegExp; day: string | null }[];
   /** Promises of the client, which never carry work. */
   theirs?: RegExp[];
+  /** Agreements to meet, to show or to visit. They stand in the notes, and no ticket opens for one. */
+  appointments?: RegExp[];
   /** What stayed open. */
   questions: RegExp[];
   risks?: RegExp[];
@@ -118,5 +120,15 @@ export const CASES: Case[] = [
     file: "14-screenshot", client: "Simone Achterberg", deal: "buyer", source: "text_upload", eventType: "messages", title: "Texts with Simone", at: "2026-12-18T15:30:00-07:00", picture: "14-screenshot.png",
     amounts: [389900], must: ["2026-12-19"], promises: [{ words: /budget/i, day: "2026-12-19" }],
     questions: [], risks: [/dues/i], people: ["Simone"], summary: ["Simone"],
+  },
+  {
+    file: "15-a-showing-agreed", client: "Nadine Kerr", deal: "buyer", source: "text_upload", eventType: "messages", title: "Texts with Nadine", at: "2026-12-17T14:10:00-07:00", speaks: "Marian",
+    amounts: [340000, 329000], must: ["2026-12-18", "2026-12-19"], promises: [{ words: /four/i, day: "2026-12-18", said: /noon/i }], appointments: [/Larkspur/i],
+    questions: [], people: ["Nadine"], summary: ["Nadine"],
+  },
+  {
+    file: "16-seller-with-a-leak", client: "Harlan Voss", deal: "seller", source: "recording", eventType: "meeting", title: "First visit with Harlan", at: "2026-12-16T09:00:00-07:00", speaks: "Marian",
+    amounts: [], must: ["2026-12-21"], promises: [{ words: /stager/i, day: null }, { words: /plumb/i, day: null }, { words: /sales|sold/i, day: "2026-12-21" }],
+    questions: [], risks: [], people: ["Harlan"], summary: ["Harlan"],
   },
 ];

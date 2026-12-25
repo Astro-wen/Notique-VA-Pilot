@@ -36,6 +36,28 @@ const WORK = "(?:add|ask|bring|call|check|collect|compare|confirm|create|deliver
 const MORE_WORK = new RegExp(`(?:\\b(?:and|or|then)|[,;])\\s+(?:(?:then|also|will|to)\\s+)*${WORK}\\b|(?<!\\b(?:who|that|which)\\s)\\bwill\\s+(?:also\\s+|then\\s+)?${WORK}\\b|\\b(?:before|after)\\s+[a-z]+ing\\b`, "i");
 
 const CLOCK = "(?:noon|midnight|\\d{1,2}(?::\\d{2})?(?:\\s*(?:[ap]\\.m\\.|[ap]m\\b))?)";
+/** A home somebody goes to: "the rambler", "2207 Alder Ct", "the open house". */
+const PLACE = "(?:homes?|houses?|condos?|townhouses?|townhomes?|propert(?:y|ies)|places?|units?|apartments?|duplex(?:es)?|bungalows?|ramblers?|cottages?|lofts?|buildings?|lots?|listings?|open\\s+house|\\d+\\s+(?:[NSEW]{1,2}\\s+)?[A-Z0-9][\\p{L}\\d]*)";
+/** "Barbara will meet Carl and Joan", "Morgan will tour homes with", "Joyce will show Dale the condo". */
+const ATTENDS = new RegExp(
+  "^\\s*\\p{Lu}[\\p{L}'’-]+(?:\\s+\\p{Lu}[\\p{L}'’-]+)?(?:\\s+and\\s+(?:the\\s+|her\\s+|his\\s+)?[\\p{L}'’-]+(?:\\s+\\p{Lu}[\\p{L}'’-]+)?)?\\s+(?:will|agreed\\s+to|promised\\s+to|is\\s+going\\s+to|plans\\s+to)\\s+(?:(?:also|then)\\s+)?" +
+    `(?:meet(?:\\s+(?:up\\s+)?with)?\\s+(?!(?:the|a|an|her|his|their|all|every|any)\\s+(?:\\p{L}+\\s+)?(?:deadline|price|terms?|conditions?|requirements?|request|budget|criteria|needs)\\b)\\S|be\\s+(?:there|at)\\b|attend\\s` +
+    `|(?:visit|tour|see|walk|show)\\s+(?!if\\b|whether\\b|how\\b|what\\b|that\\b|why\\b|about\\b|to\\b)(?:(?!\\b(?:how|what|that|why|of|about|for)\\b)[^.!?;,]){0,60}?\\b${PLACE}(?![\\p{L}\\d]))`,
+  "u",
+);
+/** Something she brings along has to be made: "will meet them with the comps". What they go through together there does not count. */
+const BRINGS = /\b(?:with|bring(?:ing)?|and)\s+(?:[^.!?;,\s]+\s+){0,4}?(?:comps|comparables|lists?|sheets?|reports?|disclosures?|paperwork|papers|contracts?|offers?|CMA|packets?|summar(?:y|ies)|comparisons?|documents?|flyers?|brochures?|copies|details)\b/i;
+
+/**
+ * True when a promise is only to be somewhere: to meet somebody, to show or to visit a home. That is an appointment, so
+ * no work was promised. With other work in the same sentence it is a promise of work, and so it is in doubt.
+ */
+export function attends(statement: string): boolean {
+  if (!ATTENDS.test(statement) || BRINGS.test(statement)) return false;
+  const rest = statement.replace(/^[^.!?;,]*?\s(?:will|to)\s+(?:(?:also|then)\s+)?\S+/, "");
+  return !MORE_WORK.test(rest.replace(/\b(?:and|then)\s+(?:then\s+)?(?:tour|visit|walk|see|show|talk|meet|look|go)\b/gi, " "));
+}
+
 /** What may stand between the word that says which day it is and the date: "the morning of", "next", "10 AM". */
 const PART = "(?:the\\s+)?(?:early\\s+|late\\s+)?(?:morning|afternoon|evening|night|weekend|week)\\s+of\\s+";
 const BETWEEN = `(?:(?:this|next|coming)\\s+|${PART}|${CLOCK},?\\s+)*`;
@@ -53,10 +75,14 @@ const ON = new RegExp(`(?:\\b(?:on|for)\\s+${BETWEEN}|\\b${PART})$`, "i");
 const THING_ON = new RegExp(`\\b(?:documents?|docs|papers?|search|signs?|docusign|alerts?|reports?|lockbox|survey|certificate|packet|utilities)\\b[^.!?]*\\bon\\s+${BETWEEN}$`, "i");
 /** Between "will" and the date: a clause of its own, or somebody else's deadline. The hour is then not known to be this work's. */
 const NOT_HERS = /\b(?:that|which|who|not|needs?|wants?|must|is|are|was|were|due|good|valid|extension|if|whether|from)\b|n['\u2019]t\b|\bto\s+(?!(?:the|a|an|her|his|their|my|our|your|its|all|both|each|every|him|them|us|me|you|everyone)\b|\d|[A-Z])[a-z]/;
+/** Which things she sends, "four homes that fit their needs". It says nothing about a day. */
+const WHICH_ONES = /(?<=\p{Ll}s)\s+(?:that|which)\s+(?:fit|match|suit|qualify|meet(?=\s+(?:the|their|her|his)\b))(?:\s+(?:them|him|her(?!\s+(?:needs|wants|budget|criteria|wish\s+list|search|requirements|price\s+range))|(?:the|their|her|his)\s+(?:needs|wants|budget|criteria|wish\s+list|search|requirements|price\s+range)))?(?=\s+(?:by|before|no\s+later)\b)/giu;
 /** A deadline of the work, directly in front of the date. "Until" and "not before" are none. */
 const BY_DAY = new RegExp(`\\b(?:by|no later than|not later than|on or before)\\s+(?:on\\s+|(?:this|next|coming)\\s+)*$`, "i");
 /** The hour in front of the date: "by noon Thursday", "before 5 PM on Friday". */
 const HOUR_FIRST = /\b(?:by|before|no later than)\s+(noon|midnight|(?:1[0-2]|[1-9])(?::[0-5]\d)?\s*(?:[ap]\.m\.|[ap]m))\s*,?\s+(?:on\s+)?(?:(?:this|next)\s+)?$/i;
+/** "At 11 AM on Saturday". */
+const TIME_IN_FRONT = /\bat\s+(noon|midnight|(?:1[0-2]|[1-9])(?::[0-5]\d)?\s*(?:[ap]\.m\.|[ap]m))\s*,?\s+(?:on\s+)?$/i;
 const TO = new RegExp(`\\b(?:re-?schedul|mov)(?:e|ed|ing)\\b[^.!?]*\\sto\\s+${BETWEEN}$`, "i");
 
 /** A time that stands alone, "at 10", has to be one: not "at 10 Elm St", and not the first half of "2 to 4 PM". */
@@ -82,6 +108,8 @@ function kindAt(statement: string, from: number, to: number): DayKind | null {
   const before = statement.slice(sentenceStart(statement.slice(0, from)), from);
   if (DEADLINE.test(before) || TIME_BEFORE.test(before)) return BY;
   if (BEFORE.test(before)) return { day_kind: "before", day_time: null };
+  // An appointment is on its day, and the hour beside it is the hour of the appointment.
+  if (attends(statement.slice(sentenceStart(statement.slice(0, from))))) return { day_kind: "for", day_time: timeBehind(statement.slice(to)) ?? TIME_IN_FRONT.exec(before)?.[1] ?? null };
   if (!ON.test(before) && !TO.test(before)) return null;
   // The last thing to arrange in front of the date is the one the date belongs to.
   const arrange = [...before.matchAll(TO_ARRANGE)].at(-1) ?? null;
@@ -100,7 +128,7 @@ function hourAt(statement: string, from: number, to: number): string | null {
   const before = statement.slice(sentenceStart(statement.slice(0, from)), from);
   // Only the hour of a deadline. The hour beside a tour or a call may be somebody else's, and no sentence tells that for certain.
   const work = before.slice(before.toLowerCase().lastIndexOf(" will ") + 1);
-  if (NOT_HERS.test(work.replace(/\bwill\b/i, " ")) || PASSED_ON.test(before)) return null;
+  if (NOT_HERS.test(work.replace(WHICH_ONES, " ").replace(/\bwill\b/i, " ")) || PASSED_ON.test(before)) return null;
   const first = HOUR_FIRST.exec(before)?.[1];
   if (first) return first;
   return BY_DAY.test(before) ? timeBehind(statement.slice(to)) : null;

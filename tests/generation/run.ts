@@ -21,7 +21,7 @@ import { tmpdir } from "node:os";
 import path from "node:path";
 import type { Profile } from "@/lib/types";
 import { CASES, type Case } from "./cases";
-import { type Draft, type Note, type Ticket, HELPER, USER, checkDraft, checkFollowUp, checkRead, givenTo, strangers } from "./checks";
+import { type Draft, type Note, type Ticket, COMPANY, HELPER, USER, checkDraft, checkFollowUp, checkRead, givenTo, strangers } from "./checks";
 import { type Row, answer, tables } from "./database";
 
 function stop(line: string): never {
@@ -63,7 +63,7 @@ globalThis.fetch = async (input, init) => {
 };
 const { handlers } = await import("@/lib/server/rpc");
 
-const person = (role: Profile["role"], name: string) => ({ id: randomUUID(), role, name, email: `${name.split(" ")[0].toLowerCase()}@doylehomes.example`, timezone: "America/Denver", created_at: "2026-12-01T00:00:00Z" }) as unknown as Profile;
+const person = (role: Profile["role"], name: string) => ({ id: randomUUID(), role, name, email: `${name.split(" ")[0].toLowerCase()}@doylehomes.example`, company: role === "agent" ? COMPANY : null, timezone: "America/Denver", created_at: "2026-12-01T00:00:00Z" }) as unknown as Profile;
 const user = person("agent", USER);
 const va = person("va", `${HELPER} Hale`);
 tables.profiles.push(user as unknown as Row, va as unknown as Row);
@@ -123,7 +123,9 @@ async function converse(c: Case): Promise<Result> {
     const made = await kind.run("first draft", () => as(va)("redraftTask", { task_id: t.id }));
     return { title: t.title, description: t.description, category: t.category, body: made?.body ?? "", gaps: made?.gaps ?? [] };
   }));
-  for (const d of drafts) failures.push(...(d.body ? checkDraft(d, given) : [`draft of "${d.title}": it was not written`]));
+  // The day the draft is written is known to it too, and a search can end on it.
+  const now = { ...given, allowed: { ...given.allowed, days: new Set([...given.allowed.days, new Date().toISOString().slice(0, 10)]) } };
+  for (const d of drafts) failures.push(...(d.body ? checkDraft(d, now) : [`draft of "${d.title}": it was not written`]));
 
   const report = [
     "What was said", "", ...seen.trim().split("\n").map((l) => `    ${l}`), "",

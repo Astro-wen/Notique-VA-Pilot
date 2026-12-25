@@ -35,10 +35,10 @@ import { clockTime } from "./mail/dates";
 import { mailHandlers } from "./mail/handlers";
 import { doubtLine, doubtsOn, keepLine, keptByUser } from "./doubt";
 import { changedSince, type ChangeNote, type ChangeTask } from "./changes";
-import { namesDay } from "./daykind";
+import { attends, namesDay } from "./daykind";
 import { keepsDay, sameButDay, type Heard } from "./keptday";
 import { BY_HAND, NEEDED_BY, actsIn, chainOf, dayKinds, daysSet, hangsOn, logRows, noteKinds, ticketDay, type Act, type LogRow, type PromiseRow, type TicketDay } from "./needed";
-import { afterLine, changeLine, corrected as correctedNote, correctionIn, cutTitle, cutWords, dayChanged, dayRemoved, daySet, kept, sameWork, titleFrom, withCorrection, withoutCorrection, type Changed } from "./work";
+import { afterLine, changeLine, corrected as correctedNote, correctionIn, cutTitle, cutWords, dayChanged, dayRemoved, daySet, kept, longDay, sameWork, titleFrom, withCorrection, withoutCorrection, type Changed } from "./work";
 import { byVerify, checkBy, datedWork, dayOf, dueCounts, earlyWork, localDay, promisedDay, worklistHandlers, type TicketNote } from "./worklist";
 import { ANSWERED, asNew, firstWords, newMessagesOn, questionIn, type Said } from "./unread";
 import { ANSWER_MAX, ASK, QUESTION_MAX, askWith, readOnNotes, wantsWords } from "./questions";
@@ -1098,7 +1098,8 @@ async function openActionItems(event: any, facts: ActionSource[], userName: stri
   let opened = 0;
   let suggested = 0;
   const work = facts.filter((f) => f.suggested_task?.title && TASK_SECTIONS.includes(f.section as Section));
-  const promised = (f: ActionSource) => f.section === "next_steps" && isWork(f.tag) && (event.source !== "email" || citesUser(f.evidence, userName));
+  // To meet somebody or to show a home is an appointment. What could be prepared for it was promised to nobody.
+  const promised = (f: ActionSource) => f.section === "next_steps" && isWork(f.tag) && (f.tag === "Request" || !attends(f.statement)) && (event.source !== "email" || citesUser(f.evidence, userName));
   const auto = new Set(work.filter((f) => promised(f) && !done.has(f.id)).slice(0, AUTO_TICKET_LIMIT));
   // The model is told not to suggest work that was already asked for, and does it anyway.
   const underway = q(await db().from("tasks").select("title,category,description").eq("project_id", event.project_id).in("status", ["received", "in_progress", "waiting"])) as { title: string; category: string; description: string }[];
@@ -1837,6 +1838,7 @@ async function writeDraft(task: Task, instructions: string | null): Promise<void
       : [];
     const facts = factRows.map((f) => ({ section: f.section, statement: checked.has(f.event_id) ? f.statement : `${f.statement} (unverified)` }));
     const thread = q(await db().from("task_messages").select("sender_role,body").eq("task_id", task.id).neq("sender_role", "system").order("created_at")) as { sender_role: string; body: string }[];
+    const user = q(await db().from("profiles").select("name,company,timezone").eq("id", project.agent_id).maybeSingle()) as { name: string; company: string | null; timezone: string | null } | null;
     const out = await draftDeliverable({
       title: task.title,
       description: task.description,
@@ -1848,7 +1850,9 @@ async function writeDraft(task: Task, instructions: string | null): Promise<void
       facts: facts.map((f) => `${f.section}: ${f.statement}`),
       thread: thread.map((m) => `${m.sender_role === "agent" ? "User" : "Assistant"}: ${m.body}`),
       instructions,
-      agentName: ((q(await db().from("profiles").select("name").eq("id", project.agent_id).maybeSingle()) as { name: string } | null)?.name ?? "").split(" ")[0] || null,
+      agentName: (user?.name ?? "").split(" ")[0] || null,
+      company: user?.company ?? null,
+      today: longDay(userDay(new Date(), user?.timezone ?? "America/Los_Angeles")),
     });
     // Only the run that started last may write, so a slow older run cannot replace a newer draft.
     await db().from("task_drafts").update({ status: "ready", body: out.body, gaps: out.gaps, sources: out.sources, model: out.model, error: null, edited_at: null, updated_at: new Date().toISOString() }).eq("task_id", task.id).eq("updated_at", started);
