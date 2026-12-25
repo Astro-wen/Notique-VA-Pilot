@@ -13,6 +13,7 @@ import { Authed, useSession } from "@/components/Session";
 import { useAnswered } from "@/components/InPlace";
 import { UserMenu } from "@/components/UserMenu";
 import { AgentProject } from "@/components/agent/Project";
+import { NoticesCard } from "@/components/agent/Notices";
 import { StillNeeded, type Doubt } from "@/components/agent/StillNeeded";
 import { Waiting, waitingClients } from "@/components/agent/Waiting";
 import { TaskFormDialog } from "@/components/agent/TaskCard";
@@ -173,6 +174,8 @@ function AgentApp() {
                     </ul>
                   </Card>
                 </Fold>
+
+                <NoticesCard />
 
                 {/* Everything the assistant has, across clients, soonest first. */}
                 <section className="mt-7" data-tour="home-with">

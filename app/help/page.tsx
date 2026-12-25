@@ -5,8 +5,10 @@ import { Authed, useLeave, useSession } from "@/components/Session";
 import { TaskFormDialog } from "@/components/agent/TaskCard";
 import { Button, Card, cx, Fold, Logo, PageHeader, SectionTitle, Spinner, useLoad, useToast } from "@/components/ui";
 import { rpc } from "@/lib/client/api";
+import { phoneText } from "@/lib/client/format";
+import { deviceWord, fromIcon, onApplePhone, useNotices, type Here } from "@/lib/client/push";
 import { firstName, sentTo } from "@/lib/client/who";
-import type { ProjectListItem } from "@/lib/types";
+import type { MeResult, ProjectListItem } from "@/lib/types";
 
 type QA = [question: string, answer: string];
 interface Topic {
@@ -15,8 +17,25 @@ interface Topic {
   questions?: QA[];
 }
 
+/** The way a notice comes to her, as the server sends it: her phones first, then email, then text. Null when none does. */
+function howTold(me: MeResult | null, here: Here): string | null {
+  const ways = me?.notices;
+  if (ways?.phone) return here === "on" ? `This ${deviceWord()} shows a notice.` : "A notice shows where you turned notices on.";
+  if (ways?.email) return `You get an email at ${me?.profile.email}.`;
+  return ways?.text && ways.number ? `You get a text at ${phoneText(ways.number)}.` : null;
+}
+
+/** By the phone she holds. On a computer, and once she opened it from there, nobody asks. */
+function homeScreen(): string | null {
+  if (fromIcon()) return null;
+  if (onApplePhone()) return "In Safari, tap Share, then Add to Home Screen.";
+  return /Android/.test(navigator.userAgent) ? "In Chrome, open the menu and tap Add to Home screen." : null;
+}
+
 /** What a User asks. Their assistant is named, because that is who they know. Without one, nothing is promised in that name. */
-function forUser(assistant: string | null, mail: boolean): Topic {
+function forUser(assistant: string | null, mail: boolean, me: MeResult | null, here: Here): Topic {
+  const told = howTold(me, here);
+  const icon = homeScreen();
   return {
     questions: [
       ["When are my notes ready?", `In a few minutes.${assistant ? ` ${assistant} checks them by 9:00 AM the next business day.` : ""}`],
@@ -24,6 +43,8 @@ function forUser(assistant: string | null, mail: boolean): Topic {
       ["Why is there a request I did not send?", `It came from a conversation, or you asked ${assistant ? `${assistant} another way` : "for it another way"}. Cancel it if you do not need it.`],
       [`Does ${assistant ?? "Notique"} contact my clients?`, "Never. You send everything yourself."],
       ...(mail && assistant ? [["How do I add my email?", `Ask ${assistant} to connect your mailbox. Only email with your clients is kept.`] satisfies QA] : []),
+      ...(told ? [["How will I know when something waits on me?", told] satisfies QA] : []),
+      ...(icon ? [["How do I put Notique on my home screen?", icon] satisfies QA] : []),
     ],
   };
 }
@@ -80,7 +101,7 @@ const forAdmin = (notices: boolean): Topic => ({
     ["A VA sees no Users.", "Tick their Users under Who serves whom."],
     ["How do I change someone's role?", "Choose Edit on their row. The role is at the bottom."],
     ["Why can I not delete an account?", "It would delete client data or work history. Reset the password instead."],
-    ...(notices ? [["How do I turn on notices?", "Choose Edit on the User's row."] satisfies QA] : []),
+    ...(notices ? [["How do I turn on notices by email or text?", "Choose Edit on the User's row."] satisfies QA] : []),
   ],
 });
 
@@ -183,10 +204,11 @@ function Help() {
   const role = me?.profile.role ?? "agent";
   const assistant = firstName(me?.assistant);
   const mail = !!me?.mail;
+  const here = useNotices(me);
   const vaTopics = mail ? [...FOR_VA, VA_EMAIL] : FOR_VA;
   // Only an admin turns on notices, and only where they can go out.
   const reach = useLoad(async () => (role === "admin" ? rpc<{ email: boolean; sms: boolean }>("reachStatus").catch(() => null) : null), [role]);
-  const topics = role === "agent" ? [forUser(assistant, mail)] : role === "admin" ? [howItWorks(false), forAdmin(!!reach.data && (reach.data.email || reach.data.sms))] : [howItWorks(true), ...vaTopics];
+  const topics = role === "agent" ? [forUser(assistant, mail, me, here)] : role === "admin" ? [howItWorks(false), forAdmin(!!reach.data && (reach.data.email || reach.data.sms))] : [howItWorks(true), ...vaTopics];
   return (
     <div className="min-h-screen">
       <header className="flex h-14 items-center gap-3 border-b border-line bg-white px-4">

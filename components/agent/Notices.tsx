@@ -1,0 +1,125 @@
+"use client";
+import { useEffect, useRef, useState } from "react";
+import { createPortal } from "react-dom";
+import { deviceWord, keepNotices, notNow, toOffer, turnOff, turnOn, useNotices } from "@/lib/client/push";
+import { firstName } from "@/lib/client/who";
+import type { MeResult } from "@/lib/types";
+import { useSession } from "../Session";
+import { Button, Card, Fold, Modal } from "../ui";
+import { zoneToAsk } from "./ZoneCard";
+
+/** Runs one press at a time, and keeps what went wrong for the place where it was pressed. */
+function usePress(refresh: () => Promise<void>) {
+  const [busy, setBusy] = useState(false);
+  const [failed, setFailed] = useState<string | null>(null);
+  async function press(run: () => Promise<void>) {
+    if (busy) return;
+    setBusy(true);
+    setFailed(null);
+    try {
+      await run();
+      // Help names the way she is told, and that has changed.
+      void refresh();
+    } catch (err) {
+      setFailed((err as Error).message);
+    } finally {
+      setBusy(false);
+    }
+  }
+  return { busy, press, failed: failed ? <p role="alert" className="mt-2 text-[13px] text-bad pointer-coarse:text-sm">{failed}</p> : null };
+}
+
+const Blocked = () => <>Notices are turned off in this {deviceWord()}&apos;s settings.</>;
+
+/** On an iPhone they work only once Notique is opened from the home screen. */
+function Steps() {
+  return (
+    <ol className="mt-2 list-decimal space-y-1 pl-5 text-sm text-ink-2 pointer-coarse:text-[15px]">
+      <li>Tap Share, then Add to Home Screen.</li>
+      <li>Open Notique from there and sign in.</li>
+      <li>Tap Turn on notices.</li>
+    </ol>
+  );
+}
+
+function Offer({ me, assistant }: { me: MeResult; assistant: string }) {
+  const { refresh } = useSession();
+  const here = useNotices(me);
+  // One question at a time: where the times have just been asked about, this waits for the next visit.
+  const [open, setOpen] = useState(() => toOffer(me.profile.id) && !zoneToAsk(me) && (here === "off" || here === "add"));
+  const { busy, press, failed } = usePress(refresh);
+  // Turned on, it has done its work, also when she turns them off again in the window.
+  if (open && here === "on") setOpen(false);
+  const shown = open && here !== "on";
+  // What was said stays on the card while it folds away.
+  const kept = useRef(here);
+  if (shown) kept.current = here;
+  const state = kept.current;
+  return (
+    <Fold open={shown} enter>
+      <div className="pt-5">
+        <Card className="p-4" data-tour="notices">
+          <h2 className="text-[15px] font-semibold">Know when {assistant} needs you</h2>
+          <p className="mt-1 text-sm text-ink-2 pointer-coarse:text-[15px]">{state === "blocked" ? <Blocked /> : `This ${deviceWord()} shows a notice when there is a question or finished work.`}</p>
+          {state === "add" ? <Steps /> : null}
+          <div className="mt-3 flex flex-wrap gap-2">
+            {state === "off" ? (
+              <Button size="sm" className="pointer-coarse:!h-11" busy={busy} onClick={() => void press(() => turnOn(me))}>
+                Turn on notices
+              </Button>
+            ) : null}
+            <Button
+              size="sm"
+              variant={state === "off" ? "ghost" : "outline"}
+              className="pointer-coarse:!h-11"
+              onClick={() => {
+                notNow(me.profile.id);
+                setOpen(false);
+              }}
+            >
+              Not now
+            </Button>
+          </div>
+          {failed}
+        </Card>
+      </div>
+    </Fold>
+  );
+}
+
+/** On her home, once she has an assistant and has closed the welcome: whether this phone should tell her. Asked once. */
+export function NoticesCard() {
+  const { me } = useSession();
+  const assistant = firstName(me?.assistant);
+  return me?.push_key && assistant && me.profile.onboarded_at ? <Offer me={me} assistant={assistant} /> : null;
+}
+
+/** Behind Notices in the account menu: whether they are on for this phone, and the one button that changes it. */
+export function NoticesWindow({ open, onClose }: { open: boolean; onClose: () => void }) {
+  const { me, refresh } = useSession();
+  const here = useNotices(me);
+  const { busy, press, failed } = usePress(refresh);
+  const kept = useRef(false);
+  useEffect(() => {
+    if (!me || kept.current) return;
+    kept.current = true;
+    void keepNotices(me);
+  }, [me]);
+  if (!me || !here) return null;
+  // Outside the header, which keeps everything inside it under the rest of the page.
+  return createPortal(
+    <Modal open={open} onClose={onClose} title="Notices">
+      <p className="text-sm pointer-coarse:text-[15px]" role="status">
+        {here === "blocked" ? <Blocked /> : `Notices are ${here === "on" ? "on" : "off"} for this ${deviceWord()}.`}
+      </p>
+      {here === "add" ? <Steps /> : null}
+      {here === "on" || here === "off" ? (
+        <Button className="mt-4" variant={here === "off" ? "primary" : "outline"} busy={busy} onClick={() => void press(() => (here === "on" ? turnOff(me) : turnOn(me)))}>
+          {here === "on" ? "Turn off" : "Turn on notices"}
+        </Button>
+      ) : null}
+      {failed}
+    </Modal>,
+    document.body,
+  );
+}

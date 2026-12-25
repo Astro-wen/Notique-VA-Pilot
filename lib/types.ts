@@ -409,8 +409,8 @@ export interface MeResult {
   mail: boolean;
   /** For users: the public key a phone needs to turn notices on. Null while notices from the web app are not set up. */
   push_key?: string | null;
-  /** For users: how many of her phones are saved, and whether notices by email and by text are on and connected. */
-  notices?: { phone: number; email: boolean; text: boolean };
+  /** For users: how many of her phones are saved, and whether notices by email and by text are on and connected. number: where a text goes. */
+  notices?: { phone: number; email: boolean; text: boolean; number?: string };
 }
 
 export interface QueueEvent extends EventRow {

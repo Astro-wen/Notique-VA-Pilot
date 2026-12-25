@@ -3,6 +3,7 @@ import { createContext, useCallback, useContext, useEffect, useRef, useState } f
 import { useRouter } from "next/navigation";
 import { rpc, supabase, ApiError, OFFLINE, SESSION_REFUSED } from "@/lib/client/api";
 import type { MeResult, Role } from "@/lib/types";
+import { leavePhone } from "@/lib/client/push";
 import { commitHeld } from "./va/live";
 import { Button, Logo, Spinner } from "./ui";
 
@@ -138,14 +139,15 @@ export function SessionProvider({ children }: { children: React.ReactNode }) {
     leaving.current = true;
     setSignedOut("left");
     // A removal that still offers Undo goes out first, while there is a session to send it with. A slow one does not hold the person here.
-    await Promise.race([commitHeld("").catch(() => {}), new Promise((done) => window.setTimeout(done, 2000))]);
+    // This phone comes off her list for notices the same way.
+    await Promise.race([Promise.all([commitHeld("").catch(() => {}), me ? leavePhone(me).catch(() => {}) : null]), new Promise((done) => window.setTimeout(done, 2000))]);
     // Local scope clears this browser's session even when the network request fails.
     await supabase().auth.signOut({ scope: "local" }).catch(() => {});
     hasMe.current = false;
     leaving.current = false;
     setMe(null);
     setStatus("anon");
-  }, []);
+  }, [me]);
 
   return <SessionContext.Provider value={{ status, me, error, problem, signedOut, refresh, signOut }}>{children}</SessionContext.Provider>;
 }

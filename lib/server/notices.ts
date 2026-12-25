@@ -79,9 +79,10 @@ async function phonesOf(agentId: string): Promise<Device[]> {
 }
 
 /** By which ways a notice comes to her: how many of her phones, and by email or text where that is on and connected. */
-export async function noticeWays(agentId: string): Promise<{ phone: number; email: boolean; text: boolean }> {
+export async function noticeWays(agentId: string): Promise<{ phone: number; email: boolean; text: boolean; number?: string }> {
   const [phones, reach] = await Promise.all([phonesOf(agentId), reachFor(agentId)]);
-  return { phone: phones.length, email: reach.email && uses(reach.prefs.notify, "email"), text: reach.sms && uses(reach.prefs.notify, "sms") };
+  const text = reach.sms && uses(reach.prefs.notify, "sms");
+  return { phone: phones.length, email: reach.email && uses(reach.prefs.notify, "email"), text, ...(text && reach.smsTo ? { number: reach.smsTo } : {}) };
 }
 
 /** The first names a notice can carry, and the VA she knows as her assistant. */

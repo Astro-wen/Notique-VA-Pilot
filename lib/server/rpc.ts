@@ -2632,7 +2632,10 @@ export const handlers: Record<string, Handler> = {
     return { profile: p, agents: await agentSummaries(p), assistant, timezone_answered: answered, mail: practiceMailAllowed(), ...(p.role === "agent" ? { push_key: pushKey(), notices: await noticeWays(p.id).catch(() => ({ phone: 0, email: false, text: false })) } : {}) };
   },
 
-  /** The User turned notices on on this phone. Sent again for a phone that is saved already, it changes nothing and says nothing. */
+  /**
+   * The User turned notices on on this phone. Sent again for a phone that is saved already, it changes nothing and says
+   * nothing. quiet: the page repairs an address that was lost or changed, so she gets no first notice again.
+   */
   async savePushDevice(ctx, args): Promise<{ ok: true }> {
     const p = me(ctx);
     if (p.role !== "agent") throw new RpcError("This action is only available to Users.", 403);
@@ -2643,7 +2646,7 @@ export const handlers: Record<string, Handler> = {
     if (saved?.agent_id === p.id && saved.p256dh === phone.p256dh && saved.auth === phone.auth) return { ok: true };
     // Another User who signs in on this phone takes it over.
     wrote(await db().from("push_devices").upsert({ ...phone, agent_id: p.id }).select("agent_id"));
-    kit.background(() => sendOn(p.id, phone));
+    if (args.quiet !== true) kit.background(() => sendOn(p.id, phone));
     return { ok: true };
   },
 

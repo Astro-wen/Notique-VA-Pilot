@@ -2,16 +2,20 @@
 import { useEffect, useRef, useState } from "react";
 import Link from "next/link";
 import { usePathname } from "next/navigation";
-import { CircleHelp, KeyRound, Lightbulb, LogOut, Settings2 } from "lucide-react";
+import { Bell, CircleHelp, KeyRound, Lightbulb, LogOut, Settings2 } from "lucide-react";
 import { ChangePassword } from "./ChangePassword";
 import { useSession } from "./Session";
 import { replayTours } from "./Coach";
+import { NoticesWindow } from "./agent/Notices";
+import { useNotices } from "@/lib/client/push";
 import { composing, motionMs, usePresence } from "./ui";
 
 export function UserMenu() {
   const { me, signOut } = useSession();
   const [open, setOpen] = useState(false);
   const [password, setPassword] = useState(false);
+  const [notices, setNotices] = useState(false);
+  const here = useNotices(me);
   // The menu stays on screen while it closes back into its button.
   const { mounted, closing } = usePresence(open, () => motionMs("--motion-overlay-exit"));
   const ref = useRef<HTMLDivElement>(null);
@@ -75,6 +79,19 @@ export function UserMenu() {
             <Link role="menuitem" className={item} href="/help" onClick={() => setOpen(false)}>
               <CircleHelp className={icon} aria-hidden /> Help
             </Link>
+            {here ? (
+              <button
+                role="menuitem"
+                className={item}
+                onClick={() => {
+                  setOpen(false);
+                  button.current?.focus();
+                  setNotices(true);
+                }}
+              >
+                <Bell className={icon} aria-hidden /> Notices
+              </button>
+            ) : null}
             {tips ? (
               <button
                 role="menuitem"
@@ -120,6 +137,7 @@ export function UserMenu() {
         </div>
       ) : null}
       <ChangePassword open={password} onClose={() => setPassword(false)} />
+      {me?.push_key ? <NoticesWindow open={notices} onClose={() => setNotices(false)} /> : null}
     </div>
   );
 }

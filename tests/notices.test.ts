@@ -515,6 +515,22 @@ test("turning notices on saves the phone and shows one notice at once, also at n
   assert.equal(tables.push_devices.length, 0);
 });
 
+test("a phone whose address was lost is saved again without a word", async () => {
+  tables.push_devices = [];
+  const { endpoint, p256dh, auth } = phone;
+  await call(RUTH, "savePushDevice", { endpoint, p256dh, auth, quiet: true });
+  await new Promise((r) => setTimeout(r, 20));
+  assert.deepEqual([tables.push_devices.length, pushed.length, states()], [1, 0, []]);
+});
+
+test("her page learns the number a text goes to only where texts are on", async () => {
+  accounts("both");
+  tables.contact_prefs = [{ agent_id: RUTH.id, phone: "+13105550123", notify: "sms", brief: "off" }];
+  assert.deepEqual((await call(RUTH, "me")).notices, { phone: tables.push_devices.length, email: false, text: true, number: "+13105550123" });
+  tables.contact_prefs[0].notify = "off";
+  assert.equal("number" in (await call(RUTH, "me")).notices, false);
+});
+
 test("without an assistant the first notice names nobody", async () => {
   tables.assignments = [];
   await sendOn(RUTH.id, phone);
