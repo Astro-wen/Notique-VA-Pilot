@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
-import { askedFor, asNotes, daysInDoubt, herName, ofClient, onceEach, oneName, onePlace, onlyMissing, onlySaid, ordersContact, plainly, roomsNobodySaid, roomsToFill, saidOn, toCheck, withoutAmount, withoutGuessedNames, withoutPassing, withoutWeekday, workedOut } from "@/lib/server/certain";
+import { askedFor, asNotes, daysInDoubt, endsWithHer, herName, ofClient, onceEach, oneName, onePlace, onlyMissing, onlySaid, ordersContact, plainly, roomsNobodySaid, roomsToFill, saidOn, toCheck, withoutAmount, withoutGuessedNames, withoutPassing, withoutWeekday, workedOut } from "@/lib/server/certain";
 
 // Every first example is what the real model wrote on December 25, 2026, word for word.
 process.env.OPENROUTER_API_KEY = "unit-test";
@@ -121,6 +121,12 @@ test("the same sentence under two sections stands once", () => {
   assert.deepEqual(onceEach([{ section: "needs", statement, suggested_task: null }, other, promise]), [other, promise]);
 });
 
+test("a message ends with her name, and a paper stays where a person goes", () => {
+  assert.equal(endsWithHer("Thank you,\nMarian\nDoyle Homes", "Marian", "Doyle Homes"), "Thank you,\nMarian");
+  for (const same of ["Prepared by\nDoyle Homes", "Thank you,\nMarian"]) assert.equal(endsWithHer(same, "Marian", "Doyle Homes"), same);
+  assert.equal(onlyMissing("Confirm the mortgage payoff of about $212,000 (unverified) with the lender or a current statement.", "Marian"), "Confirm the mortgage payoff of about $212,000 (unverified) with a current statement.");
+});
+
 test("a sentence names the house once", () => {
   assert.equal(onePlace("I'd like to book photos of 418 Juniper Lane on Tuesday, January 19 at 2 PM at 418 Juniper Lane."), "I'd like to book photos of 418 Juniper Lane on Tuesday, January 19 at 2 PM.");
   const two = "I am writing about 418 Juniper Lane. Please meet me at 418 Juniper Lane.";
@@ -131,6 +137,12 @@ test("a title loses the weekday in front of a thing", () => {
   assert.equal(withoutWeekday("Prepare a call sheet for the Friday call with Gwen"), "Prepare a call sheet for the call with Gwen");
   assert.equal(withoutWeekday("Prepare a call sheet for Friday's call with Gwen"), "Prepare a call sheet for the call with Gwen");
   for (const fine of ["Pull the sales near the Friday Harbor condo", "Draft the flyer for the open house on Sunday, December 27"]) assert.equal(withoutWeekday(fine), fine);
+});
+
+test("a message ends with her name, and a paper stays where a person goes", () => {
+  assert.equal(endsWithHer("Thank you,\nMarian\nDoyle Homes", "Marian", "Doyle Homes"), "Thank you,\nMarian");
+  for (const same of ["Prepared by\nDoyle Homes", "Thank you,\nMarian"]) assert.equal(endsWithHer(same, "Marian", "Doyle Homes"), same);
+  assert.equal(onlyMissing("Confirm the mortgage payoff of about $212,000 (unverified) with the lender or a current statement.", "Marian"), "Confirm the mortgage payoff of about $212,000 (unverified) with a current statement.");
 });
 
 test("a sentence names the house once", () => {
@@ -212,6 +224,7 @@ test("the list to check speaks to a person", () => {
   says("Confirm the limits, which are unverified and came from unchecked notes.", "Confirm the limits, which are unverified.");
   says("Confirm that Tamarind St is too close to the highway, since this is recorded only in unverified notes.", "Confirm that Tamarind St is too close to the highway.");
   says("Confirm 55 Harbor Mist Dr is a townhouse in an HOA community (unverified notes say so).", "Confirm 55 Harbor Mist Dr is a townhouse in an HOA community (unverified).");
+  says("Check the deal profile for it before searching.", "Check the client's notes for it before searching.");
   says("The gas stove need is recorded only in unverified notes.", "The gas stove need is unverified.");
   says("Doug Renfro's email address for sending this message: [ADD: Doug Renfro's email address]", "Doug Renfro's email address for sending this message");
   says("These came from AI notes.", "These are unverified.");

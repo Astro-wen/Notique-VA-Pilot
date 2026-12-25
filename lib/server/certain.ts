@@ -122,6 +122,13 @@ export const asNotes = (body: string) => body.replace(/\[(?:CONFIRM|CHECK|VERIFY
 /** "Prepare a call sheet for the Friday call with Gwen" without its weekday: the day is stored and shown beside the title. */
 export const withoutWeekday = (title: string) => title.replace(new RegExp(`\\bthe (?:${DAY}) (?=[a-z])`, "g"), "the ").replace(new RegExp(`(?<=\\s)(?:${DAY})['’]s (?=[a-z])`, "g"), "the ");
 
+/** A message ends with her name. The company the model puts below it goes. */
+export const endsWithHer = (body: string, name: string | null | undefined, company: string | null | undefined) => {
+  const lines = body.trimEnd().split("\n");
+  const above = lines.at(-2)?.trim();
+  return company?.trim() && name && above && (above === name.trim() || above === name.trim().split(/\s+/)[0]) && lines.at(-1)!.trim() === company.trim() ? lines.slice(0, -1).join("\n") : body;
+};
+
 /** "Photos of 418 Juniper Lane on Tuesday at 2 PM at 418 Juniper Lane" names the house once in the sentence. */
 export const onePlace = (text: string) => text.replace(/\b(\d+\s+(?:\p{Lu}[\p{L}.]*\s+){1,3}\p{Lu}\p{L}*)\b([^.?!\n[\]]*?)\s+at\s+\1\b/gu, "$1$2");
 
@@ -147,6 +154,8 @@ export function onlyMissing(gap: string, name: string | null | undefined, people
   return gap
     // "Confirm that the home is listed with Doug Renfro" says something else, so no verb may stand in between.
     .replace(/^((?:Confirm|Check|Verify)\s+(?:the|each|her|his|their)\s+(?:(?!\b(?:is|are|was|were|be|has|have|had|can|will|listed|with)\b)[^;()])+?)\s+with\s+(the\s+(?:lender|clients?|buyers?|sellers?|photographer|inspector|listing\s+agent)|\p{Lu}[\p{L}-]+(?:\s+\p{Lu}[\p{L}-]+)?)(?=\s*(?:\(|[.,;]|$))/u, (all, thing: string, who: string) => (known(who) ? thing : all))
+    // "Confirm the payoff with the lender or a current statement" keeps the statement.
+    .replace(/^((?:Confirm|Check|Verify)\s[^;.]+?\swith)\s+the\s+(?:lender|clients?|buyers?|sellers?|photographer|inspector|listing\s+agent)\s+or\s+(?=(?:an?|the|public|county)\s)/, "$1 ")
     .replace(new RegExp(`^(?:Confirm|Check|Verify)\\s+with\\s+${not}[^.,;:()]{2,60}?\\s+(?:that|whether)\\s+(?=\\S)`, "u"), "Whether ")
     .replace(new RegExp(`(\\((?:look|find|check|see|search)\\b[^()]*?),?\\s+or\\s+(?:ask|call|email|text|contact)\\s+${not}[^(),;.]*(?=\\))`, "iu"), "$1");
 }
@@ -237,6 +246,8 @@ export function plainly(text: string, first: string | null | undefined): string 
     .replace(new RegExp(`\\s+came\\s+from\\s+${UNCHECKED}`, "gi"), " are unverified")
     .replace(new RegExp(`(\\bunverified),?(?:\\s+and)?\\s+(?:are\\s+unverified|(?:came\\s+)?from\\s+${UNCHECKED})`, "gi"), "$1")
     .replace(new RegExp(`,?\\s+(?:in|from)\\s+${UNCHECKED}`, "gi"), "")
+    // What the model was given has names no screen has.
+    .replace(/\b(?:deal|client)\s+profile\b/gi, "client's notes")
     // The list is no form to fill: "Doug's email address: [ADD: Doug's email address]".
     .replace(/\s*:\s*\[ADD\b[^\]]*\](?=[.\s]*$)/, "")
     .trim();
