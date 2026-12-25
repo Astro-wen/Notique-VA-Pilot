@@ -43,7 +43,7 @@ export interface CheckinRows {
   tasks: CheckinTask[];
   notes: CheckinNote[];
   projects: { id: string; client_name: string; is_own?: boolean; archived_at?: string | null }[];
-  /** What is being done already: the open tickets of the VA and the promises the User has made, by client. */
+  /** What is being done already: the open tickets of the VA and the promises the User has made for a day, by client. */
   underway?: { project_id: string; text: string }[];
 }
 
@@ -157,13 +157,11 @@ export function questionToUser(client: string, note: string, user: string): stri
 const ORDER_TO = /^(?:draft|write|prepare|pull|find|make|create|build|list|get|compile|put together)\s+(?:(?:the|a|an)\s+)?(?=\S)/i;
 
 /**
- * Asks whether finished work was of use. It names the file and never the title of the task, which is an order. A file
- * that was saved under that title is called by what it is, or by nothing.
+ * What finished work is called, the newest file first: by its files and never by the title of the task, which is an
+ * order. A file that was saved under that title is called by what it is, or by nothing.
  */
-export function askAboutWork(client: string | null, files: CheckinTask["files"], title = ""): string {
-  // Null when it is about no client: then nobody is named.
-  const who = client === null ? "" : shortName(client) || "your client";
-  const names = (files ?? [])
+export function workNames(files: CheckinTask["files"], title = ""): string[] {
+  return (files ?? [])
     .filter((f) => f.kind === "deliverable" && f.status === "delivered")
     .sort((a, b) => b.created_at.localeCompare(a.created_at))
     .map((f) => f.name.replace(/\.[a-z0-9]{2,5}$/i, "").replace(/"/g, "'").trim())
@@ -173,6 +171,13 @@ export function askAboutWork(client: string | null, files: CheckinTask["files"],
       if (rest !== name) return rest[0].toUpperCase() + rest.slice(1);
       return name.toLowerCase() === title.trim().replace(/"/g, "'").toLowerCase() ? "" : name;
     });
+}
+
+/** Asks whether finished work was of use. */
+export function askAboutWork(client: string | null, files: CheckinTask["files"], title = ""): string {
+  // Null when it is about no client: then nobody is named.
+  const who = client === null ? "" : shortName(client) || "your client";
+  const names = workNames(files, title);
   // Finished without a file: nothing was sent that could work for anybody.
   if (client === null && files && !names.length && title.trim()) return `"${title.trim().replace(/"/g, "'").replace(/\.$/, "")}" is done. Did you see it in Notique?`;
   // A name that has the client in it is not told them twice.
@@ -315,7 +320,7 @@ export async function checkinRows(userIds: string[], fail: (error: unknown) => E
       .order("id")),
     ofUsers(userIds, (part) => db().from("projects").select("id,client_name,is_own,archived_at").in("agent_id", part).order("id")),
     ofUsers(userIds, (part) => db().from("tasks").select("project_id,title,description").in("agent_id", part).in("status", OPEN_WORK).order("created_at", { ascending: false }).order("id")),
-    ofUsers(userIds, (part) => db().from("facts").select("project_id,statement,events!inner(agent_id,status)").in("events.agent_id", part).eq("events.status", "submitted").is("resolved_at", null).eq("section", "next_steps").eq("tag", "User").in("verdict", ["approved", "edited"]).order("created_at", { ascending: false }).order("id")),
+    ofUsers(userIds, (part) => db().from("facts").select("project_id,statement,events!inner(agent_id,status)").in("events.agent_id", part).eq("events.status", "submitted").is("resolved_at", null).eq("section", "next_steps").eq("tag", "User").in("verdict", ["approved", "edited"]).not("follow_up_date", "is", null).order("created_at", { ascending: false }).order("id")),
   ]);
   const error = tasks.error ?? notes.error ?? projects.error ?? open.error ?? promises.error;
   if (error) throw fail(error);

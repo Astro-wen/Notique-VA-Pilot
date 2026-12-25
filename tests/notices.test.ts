@@ -122,7 +122,7 @@ function request(title: string, status = "in_progress"): Row {
 const ask = (task: Row, body = "Which three homes?", who = PATRICK) => call(who, "sendTaskMessage", { task_id: task.id, body, ask: true });
 const write = (task: Row, body = "I start today.", who = PATRICK) => call(who, "sendTaskMessage", { task_id: task.id, body });
 async function deliver(task: Row, who = PATRICK) {
-  tables.files.push({ id: randomUUID(), task_id: task.id, project_id: PROJECT, name: "Homes", kind: "deliverable", status: "draft", created_at: stamp() });
+  tables.files.push({ id: randomUUID(), task_id: task.id, project_id: PROJECT, name: `${task.title} list.pdf`, kind: "deliverable", status: "draft", created_at: stamp() });
   await call(who, "deliverTask", { task_id: task.id });
 }
 const reopen = (task: Row) => call(PATRICK, "setTaskFeedback", { task_id: task.id, feedback: "revision_requested" });
@@ -474,7 +474,7 @@ test("nothing took it: the ticket says so with the text to copy, and nothing is 
   assert.deepEqual([states(), tables.push_devices.length], [["delivered failed"], 1]);
   const notice = await noticeOf(task);
   assert.deepEqual([notice?.kind, notice?.state], ["delivered", "none"]);
-  assert.match(notice?.words ?? "", /^Homes is ready in Notique: https/);
+  assert.match(notice?.words ?? "", /^Homes list is ready in Notique: https/);
   wait(20 * MINUTES);
   await sendAllDue(Date.now() + 1000);
   assert.equal(pushed.length, 2);
@@ -574,7 +574,7 @@ test("the ticket follows a notice: soon, sent, the text again after four hours, 
   const sent = await noticeOf(task);
   assert.deepEqual([sent?.state, sent?.by, sent?.words, Math.round((Date.parse(sent?.at ?? "") - Date.parse(NOON)) / MINUTES)], ["sent", "phone", null, 2]);
   wait(4 * 60 * MINUTES);
-  assert.match((await noticeOf(task))?.words ?? "", /^Homes is ready in Notique/);
+  assert.match((await noticeOf(task))?.words ?? "", /^Homes list is ready in Notique/);
   await opens(task);
   const opened = await noticeOf(task);
   assert.deepEqual([opened?.state, opened?.at, opened?.words], ["opened", tables.audit_log.find((a) => a.action === "task.opened")?.at, null]);
@@ -600,9 +600,10 @@ test("a photo the VA adds for her answers the question, and no time of opening i
 test("a notice that should have left long ago is not said to leave soon", async () => {
   const task = request("Homes");
   await ask(task);
-  wait(15 * MINUTES);
+  // Vercel may start a run up to 15 minutes late, so two runs can be almost 30 minutes apart.
+  wait(33 * MINUTES);
   assert.equal((await noticeOf(task))?.state, "due");
-  wait(10 * MINUTES);
+  wait(5 * MINUTES);
   assert.deepEqual([(await noticeOf(task))?.state, !!(await noticeOf(task))?.words], ["none", true]);
 });
 
@@ -741,7 +742,7 @@ test("finished work is told before the words written after it, by day and across
   assert.deepEqual([shown().map((n) => [n.title, n.body]), states()], [[["Patrick finished a request", "Homes"]], ["delivered sent", "message dropped"]]);
   assert.deepEqual(await lineOf(task), ["delivered", "sent", null]);
   wait(4 * 60 * MINUTES);
-  assert.match((await noticeOf(task))?.words ?? "", /^Homes is ready in Notique/);
+  assert.match((await noticeOf(task))?.words ?? "", /^Homes list is ready in Notique/);
   // She was told of it, so what he writes now is news.
   await write(task, "Any thoughts?");
   assert.deepEqual(await lineOf(task), ["message", "soon", null]);
@@ -755,7 +756,7 @@ test("finished work is told before the words written after it, by day and across
   await deliver(late);
   wait(30 * MINUTES);
   await write(late, "Good night.");
-  assert.deepEqual([(await noticeOf(late))?.state, (await noticeOf(late))?.words?.split(":")[0]], ["held", "Flyer is ready in Notique"]);
+  assert.deepEqual([(await noticeOf(late))?.state, (await noticeOf(late))?.words?.split(":")[0]], ["held", "Flyer list is ready in Notique"]);
   at(MORNING);
   await sendAllDue(Date.now() + 1000);
   assert.deepEqual([shown()[2].title, shown()[2].body, shown().length], ["Patrick finished a request", "Flyer", 3]);
@@ -785,11 +786,11 @@ test("finished work that found no way to her, and words after it: the words stil
   for (const task of [one, two]) {
     await deliver(task);
     await write(task, "Have a look.");
-    assert.deepEqual(await lineOf(task), ["delivered", "none", "One is ready in Notique".replace("One", task.title)]);
+    assert.deepEqual(await lineOf(task), ["delivered", "none", "One list is ready in Notique".replace("One", task.title)]);
   }
   wait(MINUTES);
   await call(PATRICK, "markTold", { task_id: one.id });
-  assert.deepEqual([await lineOf(one), tables.notifications[0].body.split(":")[0]], [["delivered", "hand", null], "One is ready in Notique"]);
+  assert.deepEqual([await lineOf(one), tables.notifications[0].body.split(":")[0]], [["delivered", "hand", null], "One list is ready in Notique"]);
   // Now she has turned notices on.
   Object.assign(tables, { push_devices });
   await write(two, "And the photos.");
@@ -993,8 +994,8 @@ const ago = (ms: number) => new Date(Date.now() - ms).toISOString();
 async function checkin(tasks: Row[], channel: string, changed?: string, page?: Row) {
   const items = (page ?? (await call(PATRICK, "vaCheckin", { agent_id: RUTH.id }))).items.filter((i: Row) => tasks.some((t) => t.id === i.id)) as Row[];
   assert.equal(items.length, tasks.length);
-  const message = changed ?? `Hi Ruth, it's Patrick.\n${items.map((i, n) => `${n + 1}. ${i.ask}`).join("\n")}`;
-  return call(PATRICK, "logCheckin", { agent_id: RUTH.id, channel, asked: items.map((i) => i.id), message, lines: Object.fromEntries(items.map((i) => [i.id, i.ask])) });
+  const message = changed ?? `Hi Ruth, it's Patrick.\n${items.map((i, n) => `${n + 1}. ${i.ask ?? i.title}`).join("\n")}`;
+  return call(PATRICK, "logCheckin", { agent_id: RUTH.id, channel, asked: items.map((i) => i.id), message, lines: Object.fromEntries(items.map((i) => [i.id, i.ask ?? i.title])) });
 }
 
 test("c1: a password set by an admin and a closed account take the phones off the list", async () => {
@@ -1263,4 +1264,170 @@ test("c50, c20: finished without a file has words of its own, on the phone, in a
   ]);
   wait(5 * 60 * MINUTES);
   assert.deepEqual([(await noticeOf(several))?.words, (await noticeOf(away))?.words], mailed.map((m) => m.text));
+});
+
+/* ---------- After the third check (round 29, fourth wave) ---------- */
+
+test("s-2: the same run started twice at one moment sends each User one notice, by day and after a night", async () => {
+  const { GET } = await import("@/app/api/cron/notices/route");
+  process.env.CRON_SECRET = "unit-test-secret";
+  const run = async () => (await GET(new Request("http://app.invalid/api/cron/notices", { headers: { authorization: "Bearer unit-test-secret" } }))).json();
+  const twice = async () => (await Promise.all([run(), run()])).map((r) => r.sent).reduce((a, b) => a + b, 0);
+  const [one, two] = [request("Homes"), request("Sign")];
+  await ask(one);
+  wait(2 * MINUTES);
+  assert.deepEqual([await twice(), pushed.length, states()], [1, 1, ["question sent"]]);
+  // Two that waited for the morning, and one a sender that died left behind.
+  at("2026-12-30T02:30:00.000Z");
+  await ask(two);
+  await write(one, "Good night.");
+  assert.deepEqual([await twice(), pushed.length], [0, 1]);
+  at(MORNING);
+  Object.assign(tables.notifications[1], { status: "sending", send_at: ago(6 * MINUTES) });
+  assert.deepEqual([await twice(), pushed.length, states()], [1, 2, ["question sent", "question sent", "message sent"]]);
+});
+
+const texted = async (task: Row) => {
+  wait(1000);
+  await checkin([task], "text");
+};
+
+test("d30: the check-in puts the open question to her, not the words added to it, and only what it held is dropped", async () => {
+  const task = request("Book the photographer");
+  await ask(task, "Inside and outside?");
+  await write(task, "No hurry.");
+  const [item] = (await call(PATRICK, "vaCheckin", { agent_id: RUTH.id })).items;
+  assert.equal(item.ask, 'A question about "Book the photographer" for Kim Garcia: Inside and outside?');
+  await texted(task);
+  assert.deepEqual(states(), ["question dropped", "message waiting", "question sent"]);
+  assert.deepEqual(await lineOf(task), ["question", "hand", null]);
+  wait(2 * MINUTES);
+  await send();
+  assert.deepEqual(shown().map((n) => [n.title, n.body]), [["Patrick wrote to you", "No hurry."]]);
+  assert.deepEqual(await lineOf(task), ["question", "sent", null]);
+});
+
+test("d30: at night the ticket offers no text for a question that was in the check-in, also when words were added", async () => {
+  at("2026-12-30T02:30:00.000Z");
+  const task = request("Book the photographer");
+  await ask(task, "Inside and outside?");
+  await write(task, "No hurry.");
+  assert.equal((await noticeOf(task))?.state, "held");
+  await texted(task);
+  assert.deepEqual(await lineOf(task), ["question", "hand", null]);
+});
+
+test("d30: of two questions the one that was not in the message still goes out", async () => {
+  const task = request("Book the photographer");
+  await ask(task, "Inside and outside?");
+  await ask(task, "Is Tuesday fine?");
+  await texted(task);
+  assert.deepEqual([states(), await lineOf(task)], [["question waiting", "question dropped", "question sent"], ["question", "soon", null]]);
+  wait(2 * MINUTES);
+  await send();
+  assert.deepEqual(shown().map((n) => n.body), ["Inside and outside?"]);
+});
+
+test("d30: a question too long for the check-in is not in it, so its notice still goes", async () => {
+  const task = request("Book the photographer");
+  await ask(task, `${"The photographer has a long list of rooms. ".repeat(12)}Inside and outside?`);
+  await texted(task);
+  assert.deepEqual(states(), ["question waiting"]);
+});
+
+test("d30: she answered and was asked again: the check-in asks the new question", async () => {
+  const task = request("Book the photographer");
+  await ask(task, "Inside and outside?");
+  await call(RUTH, "sendTaskMessage", { task_id: task.id, body: "Both." });
+  await ask(task, "Fine. Tuesday or Friday?");
+  await write(task, "The light is better on Friday.");
+  const [item] = (await call(PATRICK, "vaCheckin", { agent_id: RUTH.id })).items;
+  assert.match(item.ask, /: Fine\. Tuesday or Friday\?$/);
+});
+
+test("d31: when no way to her is left the ticket says so at once, by day and at night, and offers the text", async () => {
+  const { push_devices } = tables;
+  for (const hour of [NOON, "2026-12-30T02:30:00.000Z"]) {
+    at(hour);
+    tables.push_devices = push_devices;
+    const task = request("Homes");
+    await ask(task);
+    tables.push_devices = [];
+    assert.deepEqual(await lineOf(task), ["question", "none", "Patrick needs your answer"]);
+    // Email is on, or the phone is back: it still goes.
+    accounts("email");
+    assert.notEqual((await noticeOf(task))?.state, "none");
+    accounts("off");
+    assert.equal((await noticeOf(task))?.state, "none");
+    tables.push_devices = push_devices;
+    assert.notEqual((await noticeOf(task))?.state, "none");
+  }
+});
+
+test("d31: she was told before: that line stays when her phones are gone", async () => {
+  const task = request("Homes");
+  await ask(task);
+  wait(2 * MINUTES);
+  await send();
+  tables.push_devices = [];
+  assert.deepEqual(await lineOf(task), ["question", "sent", null]);
+});
+
+test("d32: a notice that was on its way before the work was finished is not the one of the finished work", async () => {
+  const slow = async (then: (task: Row) => Promise<unknown>) => {
+    const task = request("Homes");
+    await ask(task);
+    wait(2 * MINUTES);
+    const first = tables.notifications.at(-1) as Row;
+    Object.assign(first, { status: "sending", send_at: new Date().toISOString() });
+    wait(3000);
+    await then(task);
+    wait(3000);
+    Object.assign(first, { status: "sent", channel: "push", send_at: new Date().toISOString() });
+    // The next one finds no phone that takes it.
+    push[phone.endpoint] = [500, 500];
+    wait(2 * MINUTES);
+    await send();
+    assert.equal(tables.notifications.at(-1)?.status, "failed");
+    return lineOf(task);
+  };
+  assert.deepEqual(await slow((task) => deliver(task)), ["delivered", "none", "Homes list is ready in Notique"]);
+  assert.deepEqual(await slow((task) => ask(task, "With a garage?")), ["question", "none", "Patrick needs your answer"]);
+});
+
+test("d32: a question that took the words behind it along is still said to have been sent", async () => {
+  const task = request("Homes");
+  await ask(task);
+  wait(MINUTES);
+  await write(task, "No hurry.");
+  wait(MINUTES);
+  await send();
+  assert.deepEqual([states(), await lineOf(task)], [["question sent", "message dropped"], ["question", "sent", null]]);
+});
+
+test("d56: the text names the file that was delivered, not the title of the request", async () => {
+  tables.push_devices = [];
+  const words = async (task: Row) => (await noticeOf(task))?.words?.split(": http")[0];
+  const file = (task: Row, name: string) => tables.files.push({ id: randomUUID(), task_id: task.id, project_id: PROJECT, name, kind: "deliverable", status: "draft", created_at: stamp() });
+  const finish = async (title: string, ...names: string[]) => {
+    const task = request(title);
+    for (const name of names) file(task, name);
+    await call(PATRICK, "deliverTask", { task_id: task.id });
+    return task;
+  };
+  const prep = await finish("Draft the room-by-room prep list before the photos", "Room-by-room prep list before the photos.pdf");
+  assert.equal(await words(prep), "Room-by-room prep list before the photos is ready in Notique");
+  assert.equal(await words(await finish("Draft the prep list", "Draft the prep list.txt")), "Prep list is ready in Notique");
+  assert.equal(await words(await finish("Get the papers", "Survey.pdf", "Deed.pdf")), "Deed and one more file are ready in Notique");
+  assert.equal(await words(await finish("Get the papers", "A.pdf", "B.pdf", "C.pdf")), "C and 2 more files are ready in Notique");
+  // The file has the title of the request and no name of its own.
+  assert.equal(await words(await finish("Research the HOA rules", "Research the HOA rules.txt")), "Your request is done: Research the HOA rules. See it in Notique");
+  // Delivered again: only what is new.
+  wait(MINUTES);
+  await opens(prep);
+  await call(RUTH, "setTaskFeedback", { task_id: prep.id, feedback: "revision_requested" });
+  wait(MINUTES);
+  file(prep, "Prep list, shorter.pdf");
+  await call(PATRICK, "deliverTask", { task_id: prep.id });
+  assert.equal(await words(prep), "Prep list, shorter is ready in Notique");
 });

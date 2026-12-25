@@ -94,11 +94,15 @@ const wroteText = (assistant: string, title: string, link: string) => `${assista
 const didText = (did: string) => (assistant: string, title: string, link: string) => `${assistant} ${did} this request: ${title} See it in Notique: ${link}`;
 /** The words for each thing the assistant can do on a request, apart from finishing it. */
 export const GIVEN_TEXT = { question: questionText, message: wroteText, cancelled: didText("cancelled"), reopened: didText("reopened") };
+/** Something is ready, called by its name. */
 export const readyText = (title: string, link: string) => (/\?["'\u201d)]*\s*$/.test(title) ? `Ready in Notique: ${title.trim()} ${link}` : `${title.replace(/[.\s]+$/, "")} is ready in Notique: ${link}`);
 
-/** That a request is finished. how: without a file, see doneWithout. Nothing is ready to take then. */
-export const doneText = (how: "parts" | "words" | null, title: string, link: string): string =>
-  how === "parts" ? `Your notes about several clients are filed, each part with its client. See them in Notique: ${link}` : how === "words" ? `Your request is done: ${ended(title)} See it in Notique: ${link}` : readyText(title, link);
+/** The files that were delivered, by the name of the newest. more: how many came with it. */
+export const filesText = (name: string, more: number, link: string) => (more ? `${name} and ${more === 1 ? "one more file" : `${more} more files`} are ready in Notique: ${link}` : readyText(name, link));
+
+/** That a request is finished, where no file has a name to say. how: "parts" of notes about several clients, see doneWithout. */
+export const doneText = (how: "parts" | "words", title: string, link: string): string =>
+  how === "parts" ? `Your notes about several clients are filed, each part with its client. See them in Notique: ${link}` : `Your request is done: ${ended(title)} See it in Notique: ${link}`;
 
 /** What the VA wrote for the check-in, when Notique sends it. A text the VA sends from their own phone can be answered there. */
 export const checkinText = (message: string, link: string) => `${message}\n\nAnswer in Notique: ${link}`;

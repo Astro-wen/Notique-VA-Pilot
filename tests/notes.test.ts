@@ -1598,3 +1598,17 @@ test("d24 d11: an answer in the User's own words brings the summary back, unless
   await va("settleAnswer", { fact_id: NOTE, from_statement: TOLD, follow_up_date: "2027-01-08" });
   assert.equal(await shows(), false);
 });
+
+test("d20: a promise without a day does not hide the question about its day from Check-in, one with a day does", async () => {
+  tables.events[0].status = "submitted";
+  const note = (section: string, tag: string | null, statement: string, day: string | null): Row => ({ id: randomUUID(), event_id: EVENT, project_id: PROJECT, section, tag, statement, verdict: "approved", verified_at: "2026-12-24T05:00:00Z", created_at: "2026-12-24T04:00:00Z", follow_up_date: day, resolved_at: null });
+  const promise = note("next_steps", "User", "Carla will come by at 10 for the walk-through on next Wednesday.", null);
+  const question = note("questions", null, "Which Wednesday is meant by next Wednesday for the walk-through, said on Friday, December 25?", null);
+  tables.facts = [promise, question];
+  tables.tasks = [];
+  const listed = async () => ((await va("vaCheckin", { agent_id: USER.id })).items as Row[]).map((it) => it.id);
+  assert.deepEqual(await listed(), [question.id]);
+  // The day is known, so the question is answered.
+  promise.follow_up_date = "2026-12-30";
+  assert.deepEqual(await listed(), []);
+});

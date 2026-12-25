@@ -2764,6 +2764,8 @@ async function toldInCheckin(p: Profile, items: CheckinItem[], args: any, email:
   const ids = new Set(askedIn(args, items).map((it) => it.id));
   for (const it of items) {
     if (!ids.has(it.id) || !(it.kind === "waiting" || it.kind === "unreviewed") || !holds(message, it, lines[it.id])) continue;
+    // A question too long for the message is only named there, by the title of its ticket.
+    if (it.kind === "waiting" && !it.ask) continue;
     await tellByHand(p, it.id, { kind: it.kind === "waiting" ? "question" : "delivered", email }).catch((err) => logDetail("told in a check-in", err));
   }
 }
@@ -2800,14 +2802,13 @@ async function buildCheckin(p: Profile, agentId: string): Promise<CheckinResult>
   const waitingIds = items.filter((it) => it.kind === "waiting").map((it) => it.id);
   const from = new Map<string, string>();
   if (waitingIds.length) {
-    const said = await inParts(waitingIds, 100, async (part) => ((await db().from("task_messages").select("task_id,body,sender_role,created_at").in("task_id", part).in("sender_role", ["va", "agent"]).order("created_at", { ascending: false }).limit(1000)).data ?? []) as { task_id: string; body: string; sender_role: string; created_at: string }[]);
+    const said = await inParts(waitingIds, 100, async (part) => ((await db().from("task_messages").select("id,task_id,sender_id,sender_role,body,created_at").in("task_id", part).in("sender_role", ["va", "agent"]).order("created_at", { ascending: false }).limit(1000)).data ?? []) as Said[]);
     for (const id of waitingIds) {
       const since = askedFrom(said.filter((m) => m.task_id === id));
       if (since) from.set(id, since);
     }
-    const asked = said.filter((m) => m.sender_role === "va");
     for (const it of items) {
-      const question = it.kind === "waiting" && questionOn(asked.find((m) => m.task_id === it.id)?.body ?? "", agent.name);
+      const question = it.kind === "waiting" && questionOn(questionIn(said.filter((m) => m.task_id === it.id))?.body ?? "", agent.name);
       // The question itself goes in the message, so a reply from the phone is enough. A very long one stays in Notique.
       if (question && question.length <= 400) it.ask = askOnRequest(it.no_client ? "" : it.project_name, it.title, question);
     }

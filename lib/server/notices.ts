@@ -7,25 +7,27 @@
 import type { ContactPrefs, Notice, ReachChannel, Task } from "@/lib/types";
 import { whoActed, firstName } from "@/lib/client/who";
 import { vasInOrder, type Assignment } from "./assistant";
+import { workNames } from "./checkin";
 import { isClosed } from "./closed";
 import { logDetail } from "./log";
 import { doneWithout } from "@/lib/several";
-import { ASSISTANT_BODY, FILED, GIVEN_TEXT, SITE, channels, doneText, ended, normalizePhone, noticeTitle, plainText, questionText, quoted, requestLink, sendEmail, sendSms, severalWords, type NoticeKind } from "./notify";
+import { ASSISTANT_BODY, FILED, GIVEN_TEXT, SITE, channels, doneText, filesText, ended, normalizePhone, noticeTitle, plainText, questionText, quoted, requestLink, sendEmail, sendSms, severalWords, type NoticeKind } from "./notify";
 import { CANCELLED, KNOWN_FROM, OPENED, REOPENED, givenOn, lastGiven, openedSince, type Given } from "./opened";
 import { pushKey, sendPush, type Device, type PushMessage } from "./push";
 import { db } from "./supabase";
 import { outOfNight } from "./time";
-import type { Said } from "./unread";
+import { questionIn, type Said } from "./unread";
 
 /** How long a notice waits, so a mistake can be taken back and three things become one. */
 export const WAIT_MS = 2 * 60000;
 /** A sender that has not written its result by then has died. */
 const STUCK_MS = 5 * 60000;
 /**
- * What has not left this long after its time counts as lost: the VA then reads that she got no notice. It must be longer
- * than the pause between two runs of the job (15 minutes, vercel.json), or a notice that still goes is called lost.
+ * What has not left this long after its time counts as lost: the VA then reads that she got no notice. The job runs
+ * every 15 minutes (vercel.json), and Vercel may start a run up to 15 minutes late, so two runs can be almost 30 minutes
+ * apart. It must be longer than that, or a notice that still goes is called lost.
  */
-const LOST_MS = 20 * 60000;
+const LOST_MS = 35 * 60000;
 /** She got a notice and has not opened the request: after this time the VA is offered the text again. */
 const UNOPENED_MS = 4 * 3600000;
 
@@ -214,6 +216,22 @@ async function toTell(task: Request, given: Given, said: Said[], all: Row[], fai
 /** The title as a sentence, and why it was cancelled in one more. */
 const about = (task: Request, given: Given) => [ended(task.title), ...(given.reason ? [ended(given.reason.replace(/\s+/g, " ").trim())] : [])].join(" ");
 
+/** That the work is ready, by the name of the file that came with it. The title of a request is often an order: "Draft the prep list". */
+async function readyWords(task: Request, said: Said[]): Promise<string> {
+  const [how, link] = [doneWithout(said), requestLink(task)];
+  if (how) return doneText(how, task.title, link);
+  const [files, given] = await Promise.all([
+    db().from("files").select("name,kind,status,created_at").eq("task_id", task.id).eq("kind", "deliverable").eq("status", "delivered"),
+    db().from("audit_log").select("at").eq("action", "task.deliver").eq("object_id", task.id).order("at", { ascending: false }).limit(2),
+  ]);
+  // Delivered again: what came with the delivery before is not new.
+  const [, earlier] = rows<{ at: string }>(given);
+  const names = workNames(rows<{ name: string; kind: string; status: string; created_at: string }>(files).filter((f) => !earlier || !before(f.created_at, earlier.at)), task.title);
+  const name = names.find(Boolean);
+  // Only the title is known. It stands behind words that fit an order too.
+  return name ? filesText(name, names.length - 1, link) : doneText("words", task.title, link);
+}
+
 /** Of what waits on one request, the row that still tells her something new, and what it tells. Null when none does. */
 async function onRequest(waiting: Row[], name: (id: string | null) => string): Promise<{ row: Row; thing: Thing } | null> {
   const [task] = rows<Request>(await db().from("tasks").select("id,agent_id,project_id,title,status,delivered_at,agent_feedback").eq("id", waiting[0].task_id));
@@ -239,7 +257,7 @@ async function onRequest(waiting: Row[], name: (id: string | null) => string): P
   const thing = { kind, count: 1, by: row.sent_by, who, title, link, body: WRITTEN.includes(kind) ? row.body : task.title };
   if (kind === "delivered") {
     const how = doneWithout(said);
-    const text = doneText(how, task.title, link);
+    const text = await readyWords(task, said);
     return { row, thing: how === "parts" ? { ...thing, title: FILED.title(who), body: FILED.body, subject: FILED.title(who), text } : { ...thing, subject: `${who} finished: ${task.title}`, text } };
   }
   return { row, thing: { ...thing, subject: title, text: GIVEN_TEXT[kind](who, about(task, given), link) } };
@@ -391,7 +409,9 @@ const BY = { push: "phone", email: "email", sms: "text" } as const;
 async function stateOf(found: Row[], agentId: string, now: Date): Promise<Omit<Notice, "kind" | "words"> | null> {
   const on = { at: null, by: null, who: null };
   const waiting = found.filter((r) => QUEUED.includes(r.status)).sort((a, b) => Date.parse(at(b)) - Date.parse(at(a)))[0];
-  if (waiting) {
+  // Every way to her may be gone since it was queued: her password was reset, or she turned notices off.
+  const ways = waiting?.status === "waiting" ? await noticeWays(agentId).catch(() => null) : null;
+  if (waiting && (!ways || ways.phone || ways.email || ways.text)) {
     const [her] = rows<{ timezone: string }>(await db().from("profiles").select("timezone").eq("id", agentId).limit(1));
     const due = new Date(Math.max(Date.parse(at(waiting)), now.getTime()));
     const leaves = outOfNight(due, her?.timezone ?? "");
@@ -407,9 +427,21 @@ async function stateOf(found: Row[], agentId: string, now: Date): Promise<Omit<N
 
 /** A text that tells her what she was given, for the VA to send by hand. It names the one who wrote, as the notice and her screen do. */
 async function handText(task: Request, given: Given, said: Said[]): Promise<string> {
-  if (given.kind === "delivered") return doneText(doneWithout(said), task.title, requestLink(task));
+  if (given.kind === "delivered") return readyWords(task, said);
   const { name } = await peopleOf(task.agent_id, [given.sender_id]);
   return (given.kind === "question" ? questionText : GIVEN_TEXT[given.kind])(name(given.sender_id), about(task, given), requestLink(task));
+}
+
+/**
+ * Of every notice of a request, those that speak of what she was last given. One that was queued before it and left after
+ * it counts only when it took the later ones along: these are dropped then, and have no end of their own.
+ */
+function aboutGiven(all: Row[], given: Given): Row[] {
+  const since = (r: Row) => !before(r.created_at, given.at);
+  const own = all.some((r) => since(r) && r.status !== "dropped");
+  const found = all.filter((r) => r.status !== "sent" || (!before(at(r), given.at) && (!own || since(r))));
+  // Her question was told by hand. That words added to it still go to her phone says nothing about the question.
+  return given.kind === "question" && found.some((r) => r.channel === "hand") ? found.filter((r) => !(r.kind === "message" && QUEUED.includes(r.status))) : found;
 }
 
 /** Whether she was told of what she was last given on this request. Null when there is nothing she could have missed. */
@@ -426,7 +458,7 @@ export async function noticeOn(task: Request, last: Given | null, said: Said[], 
   }
   const given = await toTell(task, last, said, all, fail);
   if (!given) return null;
-  const state = await stateOf(all.filter((r) => r.status !== "sent" || !before(at(r), given.at)), task.agent_id, now);
+  const state = await stateOf(aboutGiven(all, given), task.agent_id, now);
   const late = state?.state === "sent" && now.getTime() - Date.parse(state.at as string) >= UNOPENED_MS;
   return { ...(state ?? { state: "none", at: null, by: null, who: null }), kind: given.kind, given_at: given.at, words: !state || state.state === "held" || late ? await handText(task, given, said) : null };
 }
@@ -448,17 +480,24 @@ export async function noticesOnNotes(agentId: string, factIds: string[], now = n
 
 /**
  * "I texted Ruth": the VA told her by hand, so what still waits about it, or was left behind by a sender that died, does
- * not go out as well. checkin: she was told in a check-in, by text or by email, and of nothing but this kind.
+ * not go out as well. checkin: she was told in a check-in, by text or by email, and of nothing but this kind. Then only the
+ * notice of the question it held stays behind: another question, and words the VA added, she has not read there.
  */
 export async function toldByHand(task: Request, last: Given, said: Said[], vaId: string, fail: (error: unknown) => Error, checkin?: { kind: Given["kind"]; email: boolean }): Promise<void> {
-  const given = await toTell(task, last, said, await ofRequest(task.id), fail);
+  const all = await ofRequest(task.id);
+  const given = await toTell(task, last, said, all, fail);
   if (!given || (checkin && given.kind !== checkin.kind)) return;
   const mine = () => db().from("notifications");
-  const drop = () => mine().update({ status: "dropped" }).eq("task_id", task.id);
+  const held = checkin?.kind === "question" ? quoted(questionIn(said)?.body ?? "") : null;
+  const told = all.filter((r) => !WRITTEN.includes(r.kind) || r.body === held).map((r) => r.id);
+  const drop = () => {
+    const rows = mine().update({ status: "dropped" }).eq("task_id", task.id);
+    return checkin ? rows.in("id", told) : rows;
+  };
   for (const dropped of [await drop().eq("status", "waiting").select("id"), await drop().eq("status", "sending").lt("send_at", new Date(Date.now() - STUCK_MS).toISOString()).select("id")]) if (dropped.error) throw fail(dropped.error);
-  const told = await mine().select("id").eq("task_id", task.id).eq("channel", "hand").gte("send_at", given.at).limit(1);
-  if (told.error) throw fail(told.error);
-  if (told.data.length) return;
+  const known = await mine().select("id").eq("task_id", task.id).eq("channel", "hand").gte("send_at", given.at).limit(1);
+  if (known.error) throw fail(known.error);
+  if (known.data.length) return;
   const res = await mine().insert({ agent_id: task.agent_id, kind: given.kind, channel: "hand", subject: checkin?.email ? "email" : null, body: await handText(task, given, said), status: "sent", sent_by: vaId, task_id: task.id, send_at: new Date().toISOString() });
   if (res.error) throw fail(res.error);
 }
