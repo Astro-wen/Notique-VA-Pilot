@@ -4,6 +4,8 @@
  * with how it stands now. One from before this was kept says nothing.
  */
 import type { LogRow } from "./needed";
+import { dayForm, withoutCorrection } from "./work";
+import { datesInText } from "./worklist";
 
 /** The first draft was written, and from what. */
 export const DRAFTED = "task.draft";
@@ -16,15 +18,67 @@ export interface Basis {
   note: string | null;
 }
 
-/** Whether the request says something else now than when the draft was written. A note that is gone changed nothing the draft could follow. */
+/**
+ * Whether the request says something else now than when the draft was written: its words, its day or its promise. The
+ * line the product writes in front of a request is none of its words. A note that is gone changed nothing the draft
+ * could follow.
+ */
 export function requestChanged(then: Partial<Basis> | null | undefined, now: Basis): boolean {
   if (typeof then?.title !== "string" || typeof then.description !== "string") return false;
   const same = (a: string, b: string) => a.trim() === b.trim();
-  return !same(then.title, now.title) || !same(then.description, now.description) || (then.day ?? null) !== now.day || (!!then.note && !!now.note && !same(then.note, now.note));
+  return !same(then.title, now.title) || !same(withoutCorrection(then.description), withoutCorrection(now.description)) || (then.day ?? null) !== now.day || (!!then.note && !!now.note && !same(then.note, now.note));
 }
 
 /** The tickets whose ETA was given before their day became what it is now. rows are the ETAs given, oldest first. Without a day now there is nothing the ETA could miss. */
 export function olderEtas(rows: Pick<LogRow, "object_id" | "detail">[], days: Map<string, { day: string | null }>): Set<string> {
   const last = new Map(rows.map((r) => [r.object_id, r.detail]));
   return new Set([...last].filter(([id, d]) => d && "day" in d && !!days.get(id)?.day && d.day !== days.get(id)?.day).map(([id]) => id));
+}
+
+/* ---------- A day that moved in another note ---------- */
+
+export interface DatedNote {
+  id: string;
+  statement: string;
+  follow_up_date: string | null;
+  supersedes_id: string | null;
+  created_at: string;
+  /** It counts and no newer note took its place. */
+  stands: boolean;
+}
+
+/** One change: which days it had, and what it says now. of: the notes it is about. */
+export interface DayMove {
+  of: string[];
+  from: string[];
+  statement: string;
+}
+
+const daysIn = (n: { statement: string; follow_up_date?: string | null }, said: string): string[] => {
+  const [year, month, day] = said.slice(0, 10).split("-").map(Number);
+  const written = datesInText(n.statement, { year, month, day }).map((d) => new Date(d * 86400000).toISOString().slice(0, 10));
+  return n.follow_up_date ? [n.follow_up_date, ...written] : written;
+};
+
+/** What was said of a day after `since`: by a newer note in place of an older one, or by the User in place of the old words. */
+export function dayMoves(notes: DatedNote[], fixes: Map<string, { at: string; was?: { statement: string; follow_up_date?: string | null } }>, since: string): DayMove[] {
+  const [known, from] = [new Map(notes.map((n) => [n.id, n])), Date.parse(since)];
+  return notes.filter((n) => n.stands).flatMap((n) => {
+    const now = daysIn(n, n.created_at);
+    const fix = fixes.get(n.id);
+    const [of, was] = [[n.id], fix?.was && Date.parse(fix.at) > from ? daysIn(fix.was, n.created_at) : []];
+    // Of a day that moved twice, every older one is gone.
+    for (let at: DatedNote | undefined = n; at?.supersedes_id && Date.parse(at.created_at) > from && !of.includes(at.supersedes_id); ) {
+      of.push(at.supersedes_id);
+      at = known.get(at.supersedes_id);
+      if (at) was.push(...daysIn(at, at.created_at));
+    }
+    const gone = [...new Set(was)].filter((day) => !now.includes(day));
+    return now.length && gone.length ? [{ of, from: gone, statement: n.statement }] : [];
+  });
+}
+
+/** The moves whose old day this text still names. Not where another note that stands is about that day too: then the text may mean that one. */
+export function stillNamed(text: string, moves: DayMove[], notes: DatedNote[]): DayMove[] {
+  return moves.filter((m) => m.from.some((day) => dayForm(day).test(text) && !notes.some((n) => n.stands && !m.of.includes(n.id) && daysIn(n, n.created_at).includes(day))));
 }

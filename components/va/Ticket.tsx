@@ -765,7 +765,7 @@ export function Ticket({ nav, taskId, onChanged }: { nav: VaNav; taskId: string;
           <div className="mt-2 flex flex-wrap gap-2">
             {(["used_as_is", "edited", "not_used", "revision_requested"] as const).map((f) => (
               <Button key={f} size="sm" className={cx(task.agent_feedback === f && "!border-accent !bg-accent-soft !text-[#2f55cc]")} aria-pressed={task.agent_feedback === f} busy={busy === f} onClick={() => run(f, "setTaskFeedback", { feedback: f })}>
-                {f === "revision_requested" ? "Asked for changes, reopen ticket" : FEEDBACK_LABEL[f]}
+                {f === "revision_requested" ? "Reopen ticket" : FEEDBACK_LABEL[f]}
               </Button>
             ))}
           </div>

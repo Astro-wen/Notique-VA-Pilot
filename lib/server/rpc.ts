@@ -31,7 +31,7 @@ import { contactHandlers, projectContacts } from "./contacts";
 import { DEAL_TYPES, dealForModel } from "./deal";
 import { passwordHandlers } from "./password";
 import { openQuestions } from "./clientQuestions";
-import { DRAFTED, olderEtas, requestChanged, type Basis } from "./ticketBasis";
+import { DRAFTED, dayMoves, olderEtas, requestChanged, stillNamed, type Basis, type DatedNote, type DayMove } from "./ticketBasis";
 import { citesUser } from "./mail/clean";
 import { clockTime } from "./mail/dates";
 import { mailHandlers } from "./mail/handlers";
@@ -41,7 +41,8 @@ import { attends, namesDay } from "./daykind";
 import { madeAnew, ownDay } from "./anew";
 import { keepsDay, sameButDay, type Heard } from "./keptday";
 import { BY_HAND, NEEDED_BY, actsIn, chainOf, dayKinds, daysSet, hangsOn, inParts, logRows, noteKinds, ticketDay, type Act, type LogRow, type PromiseRow, type TicketDay } from "./needed";
-import { afterLine, changeLine, corrected as correctedNote, correctionIn, cutTitle, cutWords, dayChanged, dayRemoved, daySet, kept, longDay, sameWork, titleFrom, withCorrection, withoutCorrection, type Changed } from "./work";
+import { amountParts } from "@/lib/client/amounts";
+import { DAY_LINE, afterLine, changeLine, corrected as correctedNote, correctionIn, correctionLine, cutTitle, cutWords, dayChanged, dayRemoved, daySet, kept, longDay, sameWork, titleFrom, withCorrection, withoutCorrection, type Changed } from "./work";
 import { byVerify, checkBy, datedWork, dayOf, earlyWork, localDay, promisedDay, worklistHandlers, type TicketNote } from "./worklist";
 import { ANSWERED, asNew, firstWords, newMessagesOn, questionIn, type Said } from "./unread";
 import { answersSince, marksOn, newsFrom, placeOf } from "./news";
@@ -542,8 +543,9 @@ async function dayShown(fact: Pick<Fact, "id" | "project_id" | "verdict" | "sect
  * Puts tickets where hangsOn says they belong: on their note, with its day and its first line, and back in the words
  * they had there unless a person has written others since. Every change of a promise ends here, and so does its Undo.
  * said: what the thread says when a ticket goes to another note. gone: notes whose conversation is about to be deleted.
+ * since: a ticket that was delivered then and is open again gets no line about a day that was set before.
  */
-async function settleTickets(held: Held[], { said, gone = [] }: { said?: string; gone?: string[] } = {}): Promise<void> {
+async function settleTickets(held: Held[], { said, gone = [], since }: { said?: string; gone?: string[]; since?: string | null } = {}): Promise<void> {
   if (held.length === 0) return;
   const ids = Array.from(new Set(held.flatMap((h) => [...h.notes])));
   const tasks = held.map((h) => h.task);
@@ -558,6 +560,7 @@ async function settleTickets(held: Held[], { said, gone = [] }: { said?: string;
     // A ticket that opened after a correction tells it only while the note still says what the User wrote.
     const told = (a: Act) => !a.changed || !t.created_at || a.at > t.created_at || a.changed.statement === note(a.note)?.statement;
     const now = hangsOn(chain, acts.filter((a) => (a.note ? notes.has(a.note) : a.ticket === t.id)).map((a) => (told(a) ? a : { ...a, changed: undefined })));
+    if (since && now.line && DAY_LINE.test(now.line) && !acts.some((a) => a.day !== undefined && Date.parse(a.at) > Date.parse(since) && (a.note ? notes.has(a.note) : a.ticket === t.id))) now.line = correctionIn(t.description);
     const to = now.note ?? t.origin_fact_id;
     const moved = to !== t.origin_fact_id;
     const patch: Record<string, unknown> = moved ? { origin_fact_id: to } : {};
@@ -2065,6 +2068,40 @@ async function basisOf(task: Task): Promise<Basis> {
   return { title: task.title, description: task.description, day: (await ticketDays([task])).get(task.id)?.day ?? null, note: note?.statement ?? null };
 }
 
+/** The other notes and tickets of the client whose day moved after `since`, while this text still names the old day. */
+async function movedDays(task: Task, since: string, text: string): Promise<DayMove[]> {
+  type Row = Omit<DatedNote, "stands"> & { verdict: string; resolved_at: string | null };
+  const [facts, tasks] = await Promise.all([
+    db().from("facts").select("id,statement,follow_up_date,supersedes_id,created_at,verdict,resolved_at").eq("project_id", task.project_id).order("created_at", { ascending: false }).limit(1000),
+    db().from("tasks").select("id,title,origin_fact_id").eq("project_id", task.project_id).neq("id", task.id).limit(1000),
+  ]);
+  const rows = (q(facts) as Row[]).map((n) => ({ ...n, counts: !["declined", "insufficient"].includes(n.verdict) }));
+  const replaced = new Set(rows.filter((n) => n.counts).map((n) => n.supersedes_id));
+  const notes = rows.map((n) => ({ ...n, stands: n.counts && !n.resolved_at && !replaced.has(n.id) }));
+  const others = q(tasks) as { id: string; title: string; origin_fact_id: string | null }[];
+  const [fixes, byHand] = await Promise.all([userCorrections(notes.map((n) => n.id)), logOf(BY_HAND, [...notes.map((n) => n.id), ...others.map((t) => t.id)])]);
+  const set = actsIn(byHand, {}).acts.flatMap((a) => {
+    const t = others.find((x) => x.id === a.ticket || (!!a.note && x.origin_fact_id === a.note));
+    return t && a.day && a.from && a.day !== a.from && Date.parse(a.at) > Date.parse(since) ? [{ of: t.origin_fact_id ? [t.origin_fact_id] : [], from: [a.from], statement: `"${t.title}" is set for ${longDay(a.day)} now.` }] : [];
+  });
+  // Its own promise is compared by its day and its words.
+  const moves = [...dayMoves(notes, fixes, since), ...set].filter((m) => !m.of.includes(task.origin_fact_id ?? ""));
+  return stillNamed(text, moves, notes);
+}
+
+/**
+ * A request with what has changed since it was written, as the draft reads it. The lines on top are newer than the
+ * text, and an amount that certainly has a new one is written with it.
+ */
+async function requestNow(task: Task, userName: string): Promise<{ title: string; description: string }> {
+  const changes = (await changesOn([task])).get(task.id) ?? [];
+  const words = (text: string) => amountParts(text, changes).map((part) => part.now ?? part.text).join("");
+  const [line, rest] = [correctionIn(task.description), withoutCorrection(task.description)];
+  const moved = await movedDays(task, task.created_at, `${task.title}\n${rest}`);
+  const newer = new Set([...changes.map((c) => (c.by_user ? correctionLine(userName, c.statement) : afterLine("a later conversation", c.statement))), ...moved.filter((m) => !changes.some((c) => c.statement === m.statement)).map((m) => afterLine("a later conversation", m.statement)), ...(line ? [line] : [])]);
+  return { title: words(task.title), description: [...newer, words(rest)].filter(Boolean).join("\n\n") };
+}
+
 async function writeDraft(task: Task, instructions: string | null): Promise<void> {
   const started = new Date().toISOString();
   const claim = await db().from("task_drafts").upsert({ task_id: task.id, status: "working", error: null, updated_at: started }).select("task_id");
@@ -2075,14 +2112,15 @@ async function writeDraft(task: Task, instructions: string | null): Promise<void
     const known = q(await db().from("events").select("id,status").eq("project_id", project.id).in("status", ["submitted", "ready", "in_review"])) as { id: string; status: string }[];
     const checked = new Set(known.filter((e) => e.status === "submitted").map((e) => e.id));
     const factRows = known.length
-      ? (q(await db().from("facts").select("section,statement,event_id,verdict").eq("project_id", project.id).in("event_id", known.map((e) => e.id)).in("verdict", ["approved", "edited", "pending"]).is("resolved_at", null).order("created_at", { ascending: false }).limit(80)) as { section: string; statement: string; event_id: string; verdict: string }[])
+      ? (q(await db().from("facts").select("id,section,statement,event_id,supersedes_id,verified_by").eq("project_id", project.id).in("event_id", known.map((e) => e.id)).in("verdict", ["approved", "edited", "pending"]).is("resolved_at", null).order("created_at", { ascending: false }).limit(80)) as { id: string; section: string; statement: string; event_id: string; supersedes_id: string | null; verified_by: string | null }[])
       : [];
-    const facts = factRows.map((f) => ({ section: f.section, statement: checked.has(f.event_id) ? f.statement : `${f.statement} (unverified)` }));
+    // Of a note and the one that replaced it only the newer one stands. What the User said herself needs no check.
+    const replaced = new Set(factRows.map((f) => f.supersedes_id));
+    const facts = factRows.filter((f) => !replaced.has(f.id)).map((f) => ({ section: f.section, statement: checked.has(f.event_id) || f.verified_by === project.agent_id ? f.statement : `${f.statement} (unverified)` }));
     const thread = q(await db().from("task_messages").select("sender_role,body").eq("task_id", task.id).neq("sender_role", "system").order("created_at")) as { sender_role: string; body: string }[];
     const user = q(await db().from("profiles").select("name,company,timezone").eq("id", project.agent_id).maybeSingle()) as { name: string; company: string | null; timezone: string | null } | null;
     const out = await draftDeliverable({
-      title: task.title,
-      description: task.description,
+      ...(await requestNow(task, user?.name ?? "")),
       category: task.category,
       clientName: project.client_name,
       dealType: dealForModel(project.deal_type),
@@ -2097,7 +2135,7 @@ async function writeDraft(task: Task, instructions: string | null): Promise<void
     });
     // Only the run that started last may write, so a slow older run cannot replace a newer draft.
     const rows = wrote(await db().from("task_drafts").update({ status: "ready", body: out.body, gaps: out.gaps, sources: out.sources, model: out.model, error: null, edited_at: null, updated_at: new Date().toISOString() }).eq("task_id", task.id).eq("updated_at", started).select("task_id")) as { task_id: string }[];
-    if (rows.length) await audit(null, DRAFTED, "task", task.id, basis);
+    if (rows.length) await audit(null, DRAFTED, "task", task.id, { ...basis, read_at: started });
   } catch (err) {
     logDetail(`draft for ticket ${task.id} failed`, err);
     await db().from("task_drafts").update({ status: "failed", error: draftProblem((err as Error)?.message) ?? DRAFT_FAILED, updated_at: new Date().toISOString() }).eq("task_id", task.id).eq("updated_at", started);
@@ -3762,17 +3800,21 @@ export const handlers: Record<string, Handler> = {
     const note = notes.find((n) => n.id === task.origin_fact_id);
     const opened = notes.find((n) => n.id === held?.first) ?? note;
     const before = opened?.corrected_from ?? (opened && note && opened.id !== note.id ? opened.statement : null);
-    const [shown] = await decorateTasks([task]);
+    const [[shown], changed] = await Promise.all([decorateTasks([task]), changesOn([task])]);
+    const changed_since = changed.get(task.id) ?? [];
     // Only when the newer sentence writes out the day the ticket has now. Another date in it is no day of this work.
     const said = before && note && (opened?.corrected_from || (shown.promised && namesDay(note.statement, shown.promised))) ? { before, statement: note.statement, day: shown.promised ?? null } : null;
     if (draft?.body && OPEN_WORK.includes(task.status)) {
-      const then = (await logOf([DRAFTED], [task.id])).at(-1)?.detail;
-      draft = { ...draft, request_changed: requestChanged(then, { title: task.title, description: task.description, day: shown.promised ?? null, note: note?.statement ?? null }) };
+      // What the draft rests on: the request, what changed for the client, and the days it names.
+      const written = (await logOf([DRAFTED], [task.id])).at(-1);
+      const read = written && (written.detail?.read_at ?? written.at);
+      const request_changed = !!read && (requestChanged(written.detail, { title: task.title, description: task.description, day: shown.promised ?? null, note: note?.statement ?? null }) || changed_since.some((c) => Date.parse(c.at) > Date.parse(read)) || (await movedDays(task, read, `${task.title}\n${withoutCorrection(task.description)}\n${draft.body}`)).length > 0);
+      draft = { ...draft, request_changed };
     }
     // The first line names a later conversation. Its title there is cut and has no double quotes, see afterLine.
     const [later] = isStaff(p) && note && note.event_id !== task.origin_event_id && /^After "/.test(task.description) ? (q(await db().from("events").select("id,title").eq("id", note.event_id)) as { id: string; title: string }[]) : [];
     const after_event_id = later && task.description.startsWith(afterLine(later.title, "")) ? later.id : null;
-    return { task: { ...shown, corrected: said, ...(isStaff(p) ? { new_message: asNew(fresh) } : {}), changed_since: (await changesOn([task])).get(task.id) ?? [] }, project, messages, files: await decorateFiles(files, shownNames), contextEvents: events, ...(after_event_id ? { after_event_id } : {}), ...(draft !== undefined ? { draft } : {}) };
+    return { task: { ...shown, corrected: said, ...(isStaff(p) ? { new_message: asNew(fresh) } : {}), changed_since }, project, messages, files: await decorateFiles(files, shownNames), contextEvents: events, ...(after_event_id ? { after_event_id } : {}), ...(draft !== undefined ? { draft } : {}) };
   },
 
   /**
@@ -4027,8 +4069,8 @@ export const handlers: Record<string, Handler> = {
     const row = rows[0];
     if (feedback === "revision_requested") {
       // While it was delivered its day may have moved. Now its first line can say so.
-      await settleTickets(await heldBy([row]));
-      await systemMessage(task.id, `${p.name.split(" ")[0]} asked for changes.`);
+      await settleTickets(await heldBy([row]), { since: task.delivered_at });
+      await systemMessage(task.id, `${p.name.split(" ")[0]} ${p.role === "agent" ? "asked for changes" : "reopened this request"}.`);
       const note = optStr(args.note, 2000);
       if (note) {
         await db().from("task_messages").insert({ task_id: task.id, sender_id: p.role === "agent" ? p.id : null, sender_role: "agent", channel: p.role === "agent" ? "in_app" : "text", body: note });

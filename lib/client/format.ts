@@ -326,7 +326,7 @@ const DAY_SAID = [" set the day to ", " changed the day from "];
 /** What another VA than her assistant did, as the User reads it. */
 export const NO_NAME = "Your assistant";
 /** How a line about something a VA did goes on behind the name. */
-const BY_A_VA = /^([^":\n]{1,80}?) (?=delivered (?:the work|\d+ items)\.|(?:is checking|checked) "|cancelled this(?:\.| while )|set the day to |changed the day from |removed the day\.)/;
+const BY_A_VA = /^([^":\n]{1,80}?) (?=delivered (?:the work|\d+ items)\.|(?:is checking|checked) "|cancelled this(?:\.| while )|reopened this request\.|set the day to |changed the day from |removed the day\.)/;
 
 /** A line of the system for the User, who knows one assistant by name. Any other VA in front of it goes without one. `me` and `assistant` are whole names. */
 export function oneAssistant(line: string, me?: string | null, assistant?: string | null): string {

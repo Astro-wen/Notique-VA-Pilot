@@ -2031,11 +2031,114 @@ test("a draft remembers the request it was written from", async () => {
   tables.task_drafts = [];
   await va("redraftTask", { task_id: comps.id });
   assert.equal(await changed(), false);
-  comps.description = `After "Second call": five sales now.\n\n${comps.description}`;
+  // rv-2: a line the product wrote in front of the request is no change of it. Other words are.
+  const own = comps.description;
+  comps.description = `Diane set the day to Friday, January 8.\n\n${COMPS.suggested_task.description}`;
+  assert.equal(await changed(), false);
+  comps.description = `${own} And two that are pending.`;
   assert.equal(await changed(), true);
   // One written before this was kept says nothing.
   tables.audit_log = tables.audit_log.filter((a) => a.action !== "task.draft");
   assert.equal(await changed(), false);
+});
+
+test("rv-2: a delivered request that is open again gets no line about a day that did not move", async () => {
+  for (const [who, line] of [[user, "Diane asked for changes."], [va, "Patrick reopened this request."]] as const) {
+    clean();
+    const { id } = await user("createTask", { project_id: PROJECT, title: "Pull three recent sales", description: "Near Tulsa St.", needed_by: "2027-01-08" });
+    const task = tables.tasks.find((t) => t.id === id) as Row;
+    answer = { draft: "Three sales.", gaps: [] };
+    await va("redraftTask", { task_id: id });
+    tables.files.push({ id: randomUUID(), task_id: id, project_id: PROJECT, name: "Sales", kind: "deliverable", status: "draft", created_at: "2026-12-24T22:00:00.000Z" });
+    await va("deliverTask", { task_id: id });
+    // The log of these tests runs ahead of the clock.
+    task.delivered_at = new Date((clock += 1000)).toISOString();
+    await who("setTaskFeedback", { task_id: id, feedback: "revision_requested" });
+    assert.deepEqual([task.status, task.description, threadOf(task).at(-1)], ["in_progress", "Near Tulsa St.", line]);
+    assert.equal((await va("getTask", { task_id: id })).draft.request_changed, false);
+    // One that moved while it was delivered is told.
+    Object.assign(task, { status: "delivered", delivered_at: new Date(clock).toISOString() });
+    tables.audit_log.push({ id: randomUUID(), actor_id: USER.id, action: "task.needed_by", object_type: "task", object_id: id, detail: { needed_by: "2027-01-11", before: "2027-01-08" }, at: new Date((clock += 1000)).toISOString() });
+    await who("setTaskFeedback", { task_id: id, feedback: "revision_requested" });
+    assert.equal(task.description, "Diane changed the day from Friday, January 8 to Monday, January 11.\n\nNear Tulsa St.");
+    assert.equal((await va("getTask", { task_id: id })).draft.request_changed, true);
+  }
+});
+
+/* V31: the offer terms. She corrected the price while the first draft was there, and the rewrite kept the old one. */
+const TERMS = { ...COMPS, statement: "Diane will send Connie the offer terms in plain words on Friday, December 25 so they can read them before signing.", follow_up_date: "2026-12-25", suggested_task: { title: "Draft the plain-language offer terms for Harbor Street", description: "Summarize the offer terms for the Harbor Street house at $485,000 in plain words that Connie can read before signing.", category: "Document prep" } };
+const OFFERED = { section: "budget", tag: "Budget", statement: "Connie is comfortable offering $485,000 for the Harbor Street house." };
+const draftOf = (id: string) => va("getTask", { task_id: id }).then((d) => d.draft.request_changed as boolean);
+/** Writes the draft. The database writes over the one row of a ticket, and the log of these tests runs ahead of the clock. */
+async function redraft(id: string) {
+  tables.task_drafts = [];
+  await va("redraftTask", { task_id: id });
+  tables.audit_log.filter((a) => a.action === "task.draft").at(-1)!.detail.read_at = new Date((clock += 1000)).toISOString();
+}
+
+test("V31: a number the User corrected makes the draft older, and Rewrite writes with hers, checked or not", async () => {
+  const event = await add(user, "Texts", "text_upload", [OFFERED, TERMS]);
+  const [ticket] = tables.tasks;
+  answer = { draft: "An offer of $485,000.", gaps: [] };
+  await redraft(ticket.id);
+  assert.equal(await draftOf(ticket.id), false);
+  const price = tables.facts.find((f) => f.section === "budget") as Row;
+  await user("correctFact", { fact_id: price.id, statement: "Connie is comfortable offering $480,000 for the Harbor Street house." });
+  assert.equal(await draftOf(ticket.id), true);
+  for (const checked of [false, true]) {
+    if (checked) await submit(event);
+    await redraft(ticket.id);
+    const sent = JSON.parse(asked.user);
+    assert.ok(sent.request.details.startsWith("Corrected by Diane: Connie is comfortable offering $480,000 for the Harbor Street house.\n\n"), sent.request.details);
+    assert.doesNotMatch(asked.user, /485,000/);
+    assert.ok(sent.verified_facts.includes("budget: Connie is comfortable offering $480,000 for the Harbor Street house."), sent.verified_facts.join());
+    assert.equal(await draftOf(ticket.id), false);
+  }
+});
+
+test("V31: a later conversation that replaces a note under the draft makes it older, and the rewrite reads only the new one", async () => {
+  const first = await add(user, "Texts", "text_upload", [OFFERED, TERMS]);
+  const [ticket] = tables.tasks;
+  answer = { draft: "An offer of $485,000.", gaps: [] };
+  await redraft(ticket.id);
+  const old = tables.facts.find((f) => f.section === "budget") as Row;
+  await add(user, "Connie called", "text_upload", [{ ...OFFERED, statement: "Connie is comfortable offering $480,000 for the Harbor Street house.", supersedes_id: old.id, change_type: "changed", changed_from: "$485,000" }]);
+  assert.equal(await draftOf(ticket.id), true);
+  answer = { draft: "An offer of $480,000.", gaps: [] };
+  await redraft(ticket.id);
+  assert.match(asked.user, /After \\"a later conversation\\": Connie is comfortable offering \$480,000/);
+  assert.doesNotMatch(asked.user, /485,000/);
+  assert.equal(await draftOf(ticket.id), false);
+  assert.ok(first);
+});
+
+test("V31: a day the draft names and another note moved makes it older", async () => {
+  const photos = { ...COMPS, statement: "Photos at 418 Juniper Lane are set for Thursday, January 14 at 1 in the afternoon.", follow_up_date: "2027-01-14", suggested_task: { title: "Confirm the photographer", description: "", category: "Follow-up draft" } };
+  const stager = { ...CLEANERS, statement: "Diane will ask two home stagers for a price.", suggested_task: { title: "Draft price request emails to two home stagers for 418 Juniper Lane", description: "Draft one email each to two local home stagers.", category: "Follow-up draft" } };
+  const moved = { ...photos, statement: "Diane will shoot the photos at 418 Juniper Lane on Tuesday, January 19 at 2 PM.", follow_up_date: "2027-01-19" };
+  const run = async (body: string, others: Row[], change: (note: Row) => unknown) => {
+    clean();
+    const first = await add(user, "First meeting", "text_upload", [photos, stager, ...others]);
+    const letter = tables.tasks.find((t) => t.title.includes("stagers")) as Row;
+    answer = { draft: body, gaps: [] };
+    await redraft(letter.id);
+    assert.equal(await draftOf(letter.id), false);
+    await change(tables.facts.find((f) => f.event_id === first && f.statement === photos.statement) as Row);
+    return { letter, is: await draftOf(letter.id) };
+  };
+  const later = (note: Row) => add(user, "Connie called", "text_upload", [{ ...moved, supersedes_id: note.id }]);
+  const { letter, is } = await run("The photos are on January 14.", [], later);
+  assert.equal(is, true);
+  // The rewrite is told, once the request itself names the old day.
+  letter.description = "Draft one email each to two local home stagers, before the January 14 photos.";
+  await redraft(letter.id);
+  assert.ok(JSON.parse(asked.user).request.details.startsWith('After "a later conversation": Diane will shoot the photos at 418 Juniper Lane on Tuesday, January 19 at 2 PM.\n\n'));
+  // She moved the day herself, on the note or on the request.
+  assert.equal((await run("The photos are on Jan 14.", [], (note) => user("correctFact", { fact_id: note.id, statement: moved.statement, follow_up_date: "2027-01-19" }))).is, true);
+  assert.equal((await run("The photos are on Jan 14.", [], () => user("updateTask", { task_id: tables.tasks.find((t) => t.title.includes("photographer"))?.id, needed_by: "2027-01-19" }))).is, true);
+  // A draft that does not name the day, and a day that is also another one's.
+  assert.equal((await run("The photos are in January.", [], later)).is, false);
+  assert.equal((await run("The photos are on January 14.", [{ section: "timeline", tag: "Deadline", statement: "The lease ends on January 14." }], later)).is, false);
 });
 
 test("a draft whose run was lost says so, and what the VA types by hand is saved", async () => {

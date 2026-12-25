@@ -29,7 +29,7 @@ const KINDS: [clause: RegExp, change: RegExp][] = [
   [/\bpay(?:ing)?[- ]?offs?\b|\bow(?:ed?|es|ing)\b/i, /\bpay(?:ing)?[- ]?offs?\b|\bow(?:ed?|es|ing)\b|\bloans?\b|\bmortgages?\b|\bbalance\b/i],
   [/\bbudget\b/i, /\bbudget\b|\bceiling\b|\bup to\b|\bat most\b|\b(?:pay|spend|afford)\b/i],
   [/\bearnest\b|\bdeposit\b/i, /\bearnest\b|\bdeposit\b/i],
-  [/\boffer(?:s|ed)?\b/i, /\boffer(?:s|ed)?\b/i],
+  [/\boffer(?:s|ed|ing)?\b/i, /\boffer(?:s|ed|ing)?\b/i],
   [/\bdown[- ]payment\b|\bdown\b(?!\s+to\b)/i, /\bdown[- ]payment\b|\bdown\b(?!\s+to\b)/i],
   [/\brate\b/i, /\brate\b/i],
   [/\bdues\b|\bhoa\b/i, /\bdues\b|\bhoa\b/i],

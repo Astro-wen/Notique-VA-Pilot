@@ -76,7 +76,7 @@ export function cutItems(text: string, max: number): string {
 
 /** The first line of a ticket that the product wrote: a correction, a later conversation, or a day. One at most, the newest. */
 const CORRECTION = /^(?:Corrected by [^\n:]{1,60}: |[^\s:]{1,60} (?:changed the day from|set the day to) (?=[A-Z][a-z]+day, )|After "[^"\n]{1,140}": )[^\n]*(?:\n+|$)/;
-const DAY_LINE = /^[^\s:]{1,60} (?:changed the day from|set the day to) /;
+export const DAY_LINE = /^[^\s:]{1,60} (?:changed the day from|set the day to) /;
 
 const oneLine = (text: string) => text.replace(/\s+/g, " ").trim();
 const firstOf = (name: string | null | undefined) => oneLine((name ?? "").replace(/:/g, " ")).split(" ")[0];
