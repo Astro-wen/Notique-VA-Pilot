@@ -15,8 +15,9 @@ async function readingCost(): Promise<ServiceState["cost"]> {
   try {
     // This asks about the key. It calls no model and costs nothing.
     const res = await fetch(`${OPENROUTER()}/key`, { headers: { authorization: `Bearer ${key}` }, signal: AbortSignal.timeout(5000), cache: "no-store" });
+    if (!res.ok) return null;
     const data = ((await res.json()) as { data?: { usage_monthly?: unknown; limit_remaining?: unknown } } | null)?.data;
-    if (!res.ok || typeof data?.usage_monthly !== "number") return null;
+    if (typeof data?.usage_monthly !== "number") return null;
     return { month: data.usage_monthly, left: typeof data.limit_remaining === "number" ? data.limit_remaining : null };
   } catch (err) {
     logDetail("cost of reading", err);

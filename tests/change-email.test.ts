@@ -12,6 +12,7 @@ let profile: Record<string, unknown> = {};
 let log: Record<string, unknown>[] = [];
 let calls: string[] = [];
 let refuseProfile = false;
+let refuseSignIn = false;
 
 process.env.NEXT_PUBLIC_SUPABASE_URL = "http://database.invalid";
 process.env.SUPABASE_SECRET_KEY = "unit-test";
@@ -21,12 +22,15 @@ globalThis.fetch = async (input, init) => {
   const body = typeof init?.body === "string" ? JSON.parse(init.body) : null;
   calls.push(path);
   if (path === `PUT /auth/v1/admin/users/${ID}`) {
-    if (body.email === "taken@example.invalid") return Response.json({ code: 422, error_code: "email_exists", msg: "A user with this email address has already been registered" }, { status: 422 });
+    if (refuseSignIn) return Response.json({ code: 500, error_code: "unexpected_failure", msg: "Error updating user" }, { status: 500 });
     assert.equal(body.email_confirm, true);
     signIn = body.email;
     return Response.json({ id: ID });
   }
-  if (path === "GET /rest/v1/profiles") return Response.json([profile]);
+  if (path === "GET /rest/v1/profiles") {
+    const asked = url.searchParams.get("email");
+    return Response.json(asked ? (asked === "eq.taken@example.invalid" ? [{ id: randomUUID() }] : []) : [profile]);
+  }
   if (path === "GET /rest/v1/projects") return new Response(null, { status: 206, headers: { "content-range": "*/0" } });
   if (path === "HEAD /rest/v1/projects") return new Response(null, { headers: { "content-range": "*/0" } });
   if (path === "PATCH /rest/v1/profiles") {
@@ -52,6 +56,7 @@ beforeEach(() => {
   log = [];
   calls = [];
   refuseProfile = false;
+  refuseSignIn = false;
 });
 
 test("a new email changes the sign in and the profile together", async () => {
@@ -79,6 +84,12 @@ test("a taken or wrong address changes nothing, also not the role that was sent 
   for (const email of ["ruth", "ruth@example"]) await assert.rejects(update({ email }), { message: "Enter an email address." });
   assert.deepEqual([signIn, profile], [OLD, { id: ID, email: OLD, role: "agent" }]);
   assert.equal(calls.includes("DELETE /rest/v1/assignments"), false);
+});
+
+test("when the sign in service refuses, the profile keeps the old one", async () => {
+  refuseSignIn = true;
+  await assert.rejects(update({ email: NEW }), { message: "The email was not changed. Check it and try again." });
+  assert.deepEqual([profile.email, log], [OLD, []]);
 });
 
 test("a new role still takes the person off Who serves whom", async () => {

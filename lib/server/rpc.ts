@@ -2774,9 +2774,11 @@ export const handlers: Record<string, Handler> = {
       const current = q(await db().from("profiles").select("email").eq("id", id).maybeSingle()) as { email: string } | null;
       if (!current) throw new RpcError("Account not found.", 404);
       if (current.email !== email) {
+        // Asked here, because the sign in service does not say why it refuses an address that is taken.
+        const taken = q(await db().from("profiles").select("id").eq("email", email).limit(1)) as { id: string }[];
+        if (taken.length) throw new RpcError("An account with this email already exists.");
         const moved = await db().auth.admin.updateUserById(id, { email, email_confirm: true });
         if (moved.error) {
-          if (/already/i.test(moved.error.message)) throw new RpcError("An account with this email already exists.");
           logDetail("email not changed", moved.error);
           throw new RpcError("The email was not changed. Check it and try again.");
         }
