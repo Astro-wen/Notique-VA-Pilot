@@ -1,14 +1,14 @@
 "use client";
 import { useId, useState } from "react";
 import Link from "next/link";
-import { Check, Copy, Plus, Trash2 } from "lucide-react";
+import { Check, Copy, Plus } from "lucide-react";
 import { rpc, type ApiError } from "@/lib/client/api";
 import { phoneText } from "@/lib/client/format";
 import { ZONES, zoneName } from "@/lib/client/zones";
 import type { AdminUser, Profile, ReachChannel, Role } from "@/lib/types";
 import { Authed, useSession } from "@/components/Session";
 import { UserMenu } from "@/components/UserMenu";
-import { Badge, Button, Card, composing, cx, ErrorNote, Field, Fold, IconButton, Input, Logo, Modal, PageHeader, SectionTitle, Select, Spinner, useLoad } from "@/components/ui";
+import { Badge, Button, Card, composing, cx, ErrorNote, Field, Fold, Input, Logo, Modal, PageHeader, SectionTitle, Select, Spinner, useLoad } from "@/components/ui";
 
 /* ---------- Words ---------- */
 
@@ -210,15 +210,14 @@ function AddDialog({ open, onClose, people, onCreated }: { open: boolean; onClos
     >
       {done ? (
         <div className="space-y-3">
-          <p className="text-sm text-ink-2">Send this to {first(done.name)} yourself.</p>
           <SignInDetails email={done.email} password={done.password} passwordLabel="Temporary password" />
           {done.unmatched ? <ErrorNote message="The account was created, but who they work with was not saved. Tick it under Who serves whom." /> : null}
         </div>
       ) : (
         <form id={formId} onSubmit={submit} onKeyDown={enterGuard} noValidate className="space-y-4">
-          <div role="radiogroup" aria-label="Role" className="grid grid-cols-3 gap-1 rounded-lg bg-page p-1">
+          <div role="radiogroup" aria-label="Role" className="grid grid-cols-3 rounded-md border border-line-strong p-0.5">
             {(["agent", "va", "admin"] as Role[]).map((r) => (
-              <button key={r} type="button" role="radio" aria-checked={role === r} onClick={() => setRole(r)} className={cx("btn h-8 rounded-md text-[13px] font-medium pointer-coarse:h-11", role === r ? "bg-white text-ink shadow-sm" : "text-ink-2 hover:text-ink")}>
+              <button key={r} type="button" role="radio" aria-checked={role === r} onClick={() => setRole(r)} className={cx("btn h-8 rounded text-sm pointer-coarse:h-10", role === r ? "bg-accent-soft text-[#2f55cc]" : "text-ink-2 hover:bg-black/5")}>
                 {ROLE_LABEL[r]}
               </button>
             ))}
@@ -277,7 +276,8 @@ function AddDialog({ open, onClose, people, onCreated }: { open: boolean; onClos
 
 /* ---------- Edit ---------- */
 
-function EditDialog({ open, onClose, user, self, reach, onSaved }: { open: boolean; onClose: () => void; user: AdminUser; self: boolean; reach: Reach | null; onSaved: (u: AdminUser) => void }) {
+/** `reach` is null where no notice can go out. The dialog then leaves out the notices, and what was chosen for them stays as it is. */
+function EditDialog({ open, onClose, user, self, reach, onSaved, onDelete }: { open: boolean; onClose: () => void; user: AdminUser; self: boolean; reach: Reach | null; onSaved: (u: AdminUser) => void; onDelete: () => void }) {
   const formId = useId();
   const [name, setName] = useState(user.name);
   const [company, setCompany] = useState(user.company ?? "");
@@ -294,12 +294,13 @@ function EditDialog({ open, onClose, user, self, reach, onSaved }: { open: boole
   const newRole = role !== user.role;
   // Company and time zone belong to a User, also to someone who is being made one here.
   const userFields = role === "agent";
+  const notices = reach && isUser && !newRole;
   const texts = uses(notify, "sms") || uses(brief, "sms");
   const missing = {
     name: !name.trim() ? "Enter a name." : null,
-    phone: isUser && !newRole && texts && !phone.trim() ? "Add a mobile number to send texts." : null,
+    phone: notices && texts && !phone.trim() ? "Add a mobile number to send texts." : null,
   };
-  const off = isUser && !newRole ? notConnected(reach, { email: uses(notify, "email") || uses(brief, "email"), sms: texts }) : null;
+  const off = notices ? notConnected(reach, { email: uses(notify, "email") || uses(brief, "email"), sms: texts }) : null;
   const phoneRefused = failed && /mobile number/i.test(failed) ? failed : null;
 
   async function submit(e: React.FormEvent) {
@@ -311,7 +312,7 @@ function EditDialog({ open, onClose, user, self, reach, onSaved }: { open: boole
     setBusy(true);
     try {
       let contact = user.contact ?? null;
-      if (isUser && !newRole) contact = await rpc("adminSetContact", { user_id: user.id, phone, notify, brief });
+      if (notices) contact = await rpc("adminSetContact", { user_id: user.id, phone, notify, brief });
       await rpc("adminUpdateUser", { user_id: user.id, name, ...(userFields ? { company, timezone } : {}), ...(newRole ? { role } : {}) });
       onSaved({ ...user, name: name.trim(), company: userFields ? company.trim() || null : user.company, timezone: userFields ? timezone : user.timezone, role, contact: newRole ? null : contact, assigned_agent_ids: newRole ? [] : user.assigned_agent_ids });
       onClose();
@@ -328,6 +329,11 @@ function EditDialog({ open, onClose, user, self, reach, onSaved }: { open: boole
       title={`Edit ${user.name}`}
       footer={
         <>
+          {self || newRole ? null : (
+            <Button variant="danger" className="mr-auto" disabled={busy} onClick={onDelete}>
+              Delete account
+            </Button>
+          )}
           <Button onClick={onClose}>Cancel</Button>
           <Button type="submit" form={formId} variant="primary" busy={busy}>
             {newRole ? `Save and make ${first(user.name)} ${role === "va" ? "a VA" : role === "admin" ? "an admin" : "a User"}` : "Save"}
@@ -344,12 +350,12 @@ function EditDialog({ open, onClose, user, self, reach, onSaved }: { open: boole
             <Field label="Company (optional)">
               <Input value={company} onChange={(e) => setCompany(e.target.value)} autoComplete="off" />
             </Field>
-            <Field label="Time zone" hint="Their 9:00 AM deadlines follow it.">
+            <Field label="Time zone">
               <ZoneSelect value={timezone} onChange={setTimezone} />
             </Field>
           </div>
         ) : null}
-        {isUser && !newRole ? (
+        {notices ? (
           <div className="space-y-4 border-t border-line pt-4">
             <div>
               <h3 className="text-sm font-semibold">Notices for {first(user.name)}</h3>
@@ -438,10 +444,7 @@ function usePasswordReset(user: AdminUser, onClose: () => void) {
       </>
     ),
     body: done ? (
-      <div className="space-y-3">
-        <p className="text-sm text-ink-2">Send the new password to {first(user.name)} yourself.</p>
-        <SignInDetails email={user.email} password={password} passwordLabel="New password" />
-      </div>
+      <SignInDetails email={user.email} password={password} passwordLabel="New password" />
     ) : (
       <form id={formId} onSubmit={submit} onKeyDown={enterGuard} noValidate className="space-y-4">
         <Field label="New password" hint="At least 8 characters." error={tried && short ? "Use at least 8 characters." : null}>
@@ -519,7 +522,7 @@ function DeleteDialog({ open, onClose, user, onDeleted }: { open: boolean; onClo
         <p className="text-sm text-ink-2">{refused}</p>
       ) : (
         <div className="space-y-3">
-          <p className="text-sm text-ink-2">{user.email} cannot sign in again. This cannot be undone.</p>
+          <p className="text-sm text-ink-2">{user.email} cannot sign in again.</p>
           {failed ? <ErrorNote message={failed} /> : null}
         </div>
       )}
@@ -540,9 +543,10 @@ function Cell({ label, children }: { label: string; children: React.ReactNode })
 }
 
 // The last column is a fixed width, so the headings line up with the rows under them.
-const USER_COLS = "sm:grid-cols-[minmax(0,1.5fr)_minmax(0,1fr)_6.5rem_minmax(0,1fr)_12rem]";
-const VA_COLS = "sm:grid-cols-[minmax(0,1.5fr)_minmax(0,2.5fr)_12rem]";
-const ADMIN_COLS = "sm:grid-cols-[minmax(0,1fr)_12rem]";
+const USER_COLS = "sm:grid-cols-[minmax(0,1.5fr)_minmax(0,1fr)_6.5rem_10.5rem]";
+const NOTICE_COLS = "sm:grid-cols-[minmax(0,1.5fr)_minmax(0,1fr)_6.5rem_minmax(0,1fr)_10.5rem]";
+const PLAIN_COLS = "sm:grid-cols-[minmax(0,1fr)_10.5rem]";
+const IDLE_COLS = "sm:grid-cols-[minmax(0,1fr)_auto_10.5rem]";
 const ROW = "grid grid-cols-1 items-center gap-x-4 gap-y-1 px-4 py-3";
 const HEAD = "hidden border-b border-line px-4 py-2 text-xs font-medium text-ink-3 sm:grid sm:gap-x-4";
 
@@ -565,7 +569,10 @@ function AdminPage() {
   const vas = users.filter((u) => u.role === "va");
   const admins = users.filter((u) => u.role === "admin");
   const myId = me?.profile.id;
-  const off = notConnected(reach.data, {
+  // Where nothing can be sent, no notices are offered.
+  const channels = reach.data && (reach.data.email || reach.data.sms) ? reach.data : null;
+  const userCols = channels ? NOTICE_COLS : USER_COLS;
+  const off = notConnected(channels, {
     email: agents.some((a) => uses(a.contact?.notify, "email") || uses(a.contact?.brief, "email")),
     sms: agents.some((a) => uses(a.contact?.notify, "sms") || uses(a.contact?.brief, "sms")),
   });
@@ -600,13 +607,6 @@ function AdminPage() {
       <Button size="sm" variant="ghost" className="!px-2 pointer-coarse:!h-11" aria-label={`Reset password for ${u.name}`} onClick={() => reset.show(u)}>
         Reset password
       </Button>
-      {u.id === myId ? (
-        <span className="w-8" />
-      ) : (
-        <IconButton label={`Delete ${u.name}`} onClick={() => remove.show(u)}>
-          <Trash2 className="h-4 w-4" />
-        </IconButton>
-      )}
     </div>
   );
 
@@ -647,31 +647,29 @@ function AdminPage() {
         <PageHeader
           title="People"
           right={
-            <Button data-tour="admin-add" variant="primary" icon={<Plus className="h-4 w-4" />} onClick={() => add.show(true)}>
+            <Button variant="primary" icon={<Plus className="h-4 w-4" />} onClick={() => add.show(true)}>
               Add person
             </Button>
           }
         />
         {error && !data ? <ErrorNote className="mt-4" message={error} onRetry={() => reload()} /> : null}
-        {loading && !data ? <Spinner /> : null}
+        {(loading && !data) || (data && reach.loading) ? <Spinner /> : null}
 
-        {data ? (
+        {data && !reach.loading ? (
           <>
             <div>
-              <SectionTitle className="mt-6" count={agents.length}>
-                Users
-              </SectionTitle>
+              <SectionTitle className="mt-6">Users</SectionTitle>
               {off ? <p className="mt-2 rounded-lg bg-warn-soft px-3 py-2.5 text-[13px] text-warn">{off}</p> : null}
-              <Card data-tour="admin-edit" className="mt-2 overflow-hidden">
+              <Card className="mt-2 overflow-hidden">
                 {agents.length === 0 ? (
                   <p className="px-4 py-3 text-[13px] text-ink-3">No Users yet.</p>
                 ) : (
                   <>
-                    <div className={cx(HEAD, USER_COLS)}>
+                    <div className={cx(HEAD, userCols)}>
                       <span>Name</span>
                       <span>Assistant</span>
                       <span>Time zone</span>
-                      <span>Notices</span>
+                      {channels ? <span>Notices</span> : null}
                       <span />
                     </div>
                     <ul className="divide-y divide-line">
@@ -680,18 +678,20 @@ function AdminPage() {
                         const [assistant, ...also] = (u.served_by ?? []).map((id) => users.find((v) => v.id === id)?.name ?? "").filter(Boolean);
                         return row(
                           u,
-                          USER_COLS,
+                          userCols,
                           <>
                             <Cell label="Assistant">{assistant ? assistant : <Badge tone="warn">No assistant yet</Badge>}
                               {also.length ? <span className="block text-[13px] text-ink-3">Also {names(also)}</span> : null}</Cell>
                             <Cell label="Time zone">{zoneName(u.timezone)}</Cell>
-                            <Cell label="Notices">
-                              {(u.contact?.notify ?? "off") === "off" && (u.contact?.brief ?? "off") === "off" ? (
-                                <span className="text-ink-3">Off</span>
-                              ) : (
-                                [u.contact?.notify && u.contact.notify !== "off" ? CHANNEL[u.contact.notify] : null, u.contact?.brief && u.contact.brief !== "off" ? `Morning brief by ${CHANNEL[u.contact.brief].toLowerCase()}` : null].filter(Boolean).join(". ")
-                              )}
-                            </Cell>
+                            {channels ? (
+                              <Cell label="Notices">
+                                {(u.contact?.notify ?? "off") === "off" && (u.contact?.brief ?? "off") === "off" ? (
+                                  <span className="text-ink-3">Off</span>
+                                ) : (
+                                  [u.contact?.notify && u.contact.notify !== "off" ? CHANNEL[u.contact.notify] : null, u.contact?.brief && u.contact.brief !== "off" ? `Morning brief by ${CHANNEL[u.contact.brief].toLowerCase()}` : null].filter(Boolean).join(". ")
+                                )}
+                              </Cell>
+                            ) : null}
                           </>,
                         );
                       })}
@@ -700,78 +700,66 @@ function AdminPage() {
                 )}
               </Card>
 
-              <SectionTitle className="mt-8" count={vas.length}>
-                VAs
-              </SectionTitle>
+              <SectionTitle className="mt-8">VAs</SectionTitle>
               <Card className="mt-2 overflow-hidden">
                 {vas.length === 0 ? (
                   <p className="px-4 py-3 text-[13px] text-ink-3">No VAs yet.</p>
                 ) : (
-                  <>
-                    <div className={cx(HEAD, VA_COLS)}>
-                      <span>Name</span>
-                      <span>Serves</span>
-                      <span />
-                    </div>
-                    <ul className="divide-y divide-line">
-                      {vas.map((u) => {
-                        const serving = agents.filter((a) => u.assigned_agent_ids.includes(a.id)).map((a) => a.name);
-                        return row(
-                          u,
-                          VA_COLS,
-                          <Cell label="Serves">{serving.length ? names(serving) : <Badge tone="warn">Serves no one yet</Badge>}</Cell>,
-                        );
-                      })}
-                    </ul>
-                  </>
+                  <ul className="divide-y divide-line">
+                    {vas.map((u) =>
+                      agents.some((a) => u.assigned_agent_ids.includes(a.id))
+                        ? row(u, PLAIN_COLS, null)
+                        : row(
+                            u,
+                            IDLE_COLS,
+                            <div>
+                              <Badge tone="warn">Serves no one yet</Badge>
+                            </div>,
+                          ),
+                    )}
+                  </ul>
                 )}
               </Card>
             </div>
 
-            <div data-tour="admin-matrix" className="mt-8 w-fit">
-              <SectionTitle>Who serves whom</SectionTitle>
-            </div>
-            {vas.length === 0 || agents.length === 0 ? (
-              <Card className="mt-2">
-                <p className="px-4 py-3 text-[13px] text-ink-3">Add a VA and a User to match them here.</p>
-              </Card>
-            ) : (
-              <Card className="mt-2 overflow-x-auto">
-                <table className="w-full text-left text-sm">
-                  <thead>
-                    <tr className="border-b border-line text-xs text-ink-3">
-                      <th className="px-4 py-2 font-medium">VA</th>
-                      {agents.map((a) => (
-                        <th key={a.id} className="px-2 py-2 text-center font-medium">
-                          {a.name}
-                        </th>
-                      ))}
-                    </tr>
-                  </thead>
-                  <tbody className="divide-y divide-line">
-                    {vas.map((va) => (
-                      <tr key={va.id}>
-                        <td className="whitespace-nowrap px-4 py-1 font-medium">{va.name}</td>
+            {vas.length && agents.length ? (
+              <>
+                <SectionTitle className="mt-8">Who serves whom</SectionTitle>
+                <Card className="mt-2 overflow-x-auto">
+                  <table className="w-full text-left text-sm">
+                    <thead>
+                      <tr className="border-b border-line text-xs text-ink-3">
+                        <th className="px-4 py-2 font-medium">VA</th>
                         {agents.map((a) => (
-                          <td key={a.id} className="px-2 py-1 text-center">
-                            <label className="inline-flex h-9 w-9 cursor-pointer items-center justify-center rounded-md hover:bg-page pointer-coarse:h-11 pointer-coarse:w-11">
-                              <input type="checkbox" aria-label={`${va.name} serves ${a.name}`} className="h-4 w-4 cursor-pointer accent-[#0d0d0d]" checked={va.assigned_agent_ids.includes(a.id)} onChange={(e) => match(va, a.id, e.target.checked)} />
-                            </label>
-                          </td>
+                          <th key={a.id} className="px-2 py-2 text-center font-medium">
+                            {a.name}
+                          </th>
                         ))}
                       </tr>
-                    ))}
-                  </tbody>
-                </table>
-              </Card>
-            )}
+                    </thead>
+                    <tbody className="divide-y divide-line">
+                      {vas.map((va) => (
+                        <tr key={va.id}>
+                          <td className="whitespace-nowrap px-4 py-1 font-medium">{va.name}</td>
+                          {agents.map((a) => (
+                            <td key={a.id} className="px-2 py-1 text-center">
+                              <label className="inline-flex h-9 w-9 cursor-pointer items-center justify-center rounded-md hover:bg-page pointer-coarse:h-11 pointer-coarse:w-11">
+                                <input type="checkbox" aria-label={`${va.name} serves ${a.name}`} className="h-4 w-4 cursor-pointer accent-[#0d0d0d]" checked={va.assigned_agent_ids.includes(a.id)} onChange={(e) => match(va, a.id, e.target.checked)} />
+                              </label>
+                            </td>
+                          ))}
+                        </tr>
+                      ))}
+                    </tbody>
+                  </table>
+                </Card>
+              </>
+            ) : null}
             {matchError ? <ErrorNote className="mt-2" message={matchError} /> : null}
 
-            <SectionTitle className="mt-8" count={admins.length}>
-              Admins
-            </SectionTitle>
+            <SectionTitle className="mt-8">Admins</SectionTitle>
             <Card className="mt-2 overflow-hidden">
-              <ul className="divide-y divide-line">{admins.map((u) => row(u, ADMIN_COLS, null))}</ul>
+              <ul className="divide-y divide-line">{admins.map((u) => row(u, PLAIN_COLS, null))}</ul>
             </Card>
           </>
         ) : null}
@@ -796,7 +784,11 @@ function AdminPage() {
           onClose={edit.close}
           user={edit.value}
           self={edit.value.id === myId}
-          reach={reach.data}
+          reach={channels}
+          onDelete={() => {
+            edit.close();
+            if (edit.value) remove.show(edit.value);
+          }}
           onSaved={(u) => {
             // A role change empties the matches on both sides, as the server does.
             setData((list) => (list ?? []).map((x) => (x.id === u.id ? u : u.role !== edit.value?.role ? { ...x, assigned_agent_ids: x.assigned_agent_ids.filter((id) => id !== u.id) } : x)));
