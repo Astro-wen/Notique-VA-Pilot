@@ -10,6 +10,7 @@ import type { AdminUser, ContactPrefs, Profile, ReachChannel, Role } from "@/lib
 import { Authed, useSession } from "@/components/Session";
 import { UserMenu } from "@/components/UserMenu";
 import { Contact } from "@/components/admin/Contact";
+import { Service } from "@/components/admin/Service";
 import { Badge, Button, Card, composing, cx, ErrorNote, Field, Fold, Input, Logo, Modal, PageHeader, SectionTitle, Select, Spinner, useLoad } from "@/components/ui";
 
 /* ---------- Words ---------- */
@@ -849,6 +850,7 @@ function AdminPage() {
             ) : null}
 
             <Contact />
+            <Service />
           </>
         ) : null}
       </main>

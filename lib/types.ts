@@ -767,6 +767,16 @@ export interface AdminUser extends Profile {
   last_seen_at?: string | null;
 }
 
+/** How the service runs, for the admin. What is missing could not be read. */
+export interface ServiceState {
+  /** null: the daily job never ran. `failed` names its steps that did not work. */
+  daily?: { ran_at: string; late: boolean; failed: string[] } | null;
+  /** Set when the job that sends notices stands still: when it ran last. */
+  notices_since?: string | null;
+  /** In dollars. `left` is null when the key has no limit. */
+  cost: { month: number; left: number | null } | null;
+}
+
 /** A sender whose name matches a client while the address is on no card. */
 export interface MailSender {
   email: string;

@@ -212,7 +212,7 @@ export async function getTranscription(id: string): Promise<SttResult> {
 const DEFAULT_MODELS = ["anthropic/claude-haiku-5.5", "google/gemini-2.5-flash"];
 
 // Read on every call, so a test can point extraction at a local stand in. Override with OPENROUTER_BASE_URL.
-const OPENROUTER = () => (process.env.OPENROUTER_BASE_URL || "https://openrouter.ai/api/v1").replace(/\/+$/, "");
+export const OPENROUTER = () => (process.env.OPENROUTER_BASE_URL || "https://openrouter.ai/api/v1").replace(/\/+$/, "");
 
 type ChatContent = string | ({ type: "text"; text: string } | { type: "image_url"; image_url: { url: string } })[];
 
