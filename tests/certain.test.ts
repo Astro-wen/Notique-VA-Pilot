@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
-import { askedFor, asNotes, daysInDoubt, endsWithHer, herName, ofClient, onceEach, oneName, onePlace, onlyMissing, onlySaid, ordersContact, plainly, roomsNobodySaid, roomsToFill, saidOn, toCheck, withoutAmount, withoutGuessedNames, withoutPassing, withoutWeekday, workedOut } from "@/lib/server/certain";
+import { askedFor, asNotes, daysInDoubt, endsWithHer, herName, ofClient, onceEach, oneName, onePlace, onlyMissing, onlyPromised, onlySaid, ordersContact, plainly, roomsToFill, saidOn, stillUnsaid, toCheck, withoutAmount, withoutGuessedNames, withoutPassing, withoutWeekday, workedOut } from "@/lib/server/certain";
 
 // Every first example is what the real model wrote on December 25, 2026, word for word.
 process.env.OPENROUTER_API_KEY = "unit-test";
@@ -95,6 +95,7 @@ test("what is missing never sends the assistant to somebody outside", () => {
   assert.equal(onlyMissing("Confirm the showing on Saturday, December 19 at 11 AM with Simone Achterberg (not yet verified).", "Marian", people), "Confirm the showing on Saturday, December 19 at 11 AM (not yet verified).");
   assert.equal(onlyMissing("Confirm the rate lock expiration date of January 22 with Yolanda, and whether a longer lock is being priced", "Marian", people), "Confirm the rate lock expiration date of January 22, and whether a longer lock is being priced");
   for (const gap of ["Confirm the home is listed with Doug Renfro.", "Confirm the offer price with Marian.", "Confirm the price with Zillow.", "Confirm the limit with Yolanda's letter."]) assert.equal(onlyMissing(gap, "Marian", people), gap);
+  assert.equal(onlyMissing("Doug Renfro's email address for sending this message: [ADD: Doug Renfro's email address]", "Marian"), "Doug Renfro's email address for sending this message");
   same("Confirm with Marian that the price is final.");
   same("Confirm with the county that the permit was closed.");
   same("The permit number (look it up online or ask the county for it).");
@@ -137,18 +138,6 @@ test("a title loses the weekday in front of a thing", () => {
   assert.equal(withoutWeekday("Prepare a call sheet for the Friday call with Gwen"), "Prepare a call sheet for the call with Gwen");
   assert.equal(withoutWeekday("Prepare a call sheet for Friday's call with Gwen"), "Prepare a call sheet for the call with Gwen");
   for (const fine of ["Pull the sales near the Friday Harbor condo", "Draft the flyer for the open house on Sunday, December 27"]) assert.equal(withoutWeekday(fine), fine);
-});
-
-test("a message ends with her name, and a paper stays where a person goes", () => {
-  assert.equal(endsWithHer("Thank you,\nMarian\nDoyle Homes", "Marian", "Doyle Homes"), "Thank you,\nMarian");
-  for (const same of ["Prepared by\nDoyle Homes", "Thank you,\nMarian"]) assert.equal(endsWithHer(same, "Marian", "Doyle Homes"), same);
-  assert.equal(onlyMissing("Confirm the mortgage payoff of about $212,000 (unverified) with the lender or a current statement.", "Marian"), "Confirm the mortgage payoff of about $212,000 (unverified) with a current statement.");
-});
-
-test("a sentence names the house once", () => {
-  assert.equal(onePlace("I'd like to book photos of 418 Juniper Lane on Tuesday, January 19 at 2 PM at 418 Juniper Lane."), "I'd like to book photos of 418 Juniper Lane on Tuesday, January 19 at 2 PM.");
-  const two = "I am writing about 418 Juniper Lane. Please meet me at 418 Juniper Lane.";
-  assert.equal(onePlace(two), two);
 });
 
 test("a title loses the amount that the text below names", () => {
@@ -201,14 +190,117 @@ test("a home has only what somebody said, and a search only the limits somebody 
 test("a number of rooms nobody said is a gap in a draft and a doubt in a note", () => {
   assert.equal(roomsToFill("Bedrooms: 3\nThe house has three bedrooms and 2 baths.\n[ADD: 3 bedrooms or more]", "418 Juniper Lane"), "Bedrooms: [ADD: number of bedrooms]\nThe house has [ADD: number of bedrooms] bedrooms and [ADD: number of bathrooms] baths.\n[ADD: 3 bedrooms or more]");
   assert.equal(roomsToFill("The house has three bedrooms.", "Dana: it's a 3BR"), "The house has three bedrooms.");
-  assert.ok(roomsNobodySaid("Find homes with three bedrooms.", "Dana: something small"));
-  assert.equal(roomsNobodySaid("Find homes with three bedrooms.", "Dana: 3 bedrooms please"), false);
+  assert.deepEqual(stillUnsaid("Find homes with three bedrooms.", "Dana: something small"), ["three bedrooms"]);
+  assert.deepEqual(stillUnsaid("Find homes with three bedrooms.", "Dana: 3 bedrooms please"), []);
+});
+
+// What a checker saw on December 25: the nets took out figures that were said, in other words.
+const net = (text: string, given: string) => roomsToFill(onlySaid(text, given), given);
+const stays = (text: string, given: string) => { assert.equal(net(text, given), text, given); assert.deepEqual(stillUnsaid(text, given), [], given); };
+
+test("a figure is said in any of the ways people say it", () => {
+  for (const given of ["Dana: it has 3 bedrooms and 2.5 baths", "Dana: three bedrooms, two and a half baths", "It's a 3/2.5", "It's a 3 / 2.5 on Oak", "3 bed 2.5 bath", "3BR, two-and-a-half bath", "3 bd, 2 1/2 ba", "3 bed, 2½ bath", "3 br with two full baths and a half bath"])
+    for (const text of ["a 3-bedroom, 2.5-bath house on Oak", "The house has 3 bedrooms and 2.5 baths.", "a 2.5-bath house", "Bedrooms: 3\nBathrooms: 2.5"]) stays(text, given);
+  stays("Condos with a ground-floor bedroom, 2.5 baths\nBathrooms: two and a half", "Abel: at least a bedroom downstairs for my mother, and two and a half baths");
+  stays("a 3-bedroom, 2-bath house", "3 bed 2 bath");
+  stays("a 1.5-bath condo", "one and a half baths");
+  stays("A home with four bedrooms.", "Rosa: we need three bedrooms plus one for my mom");
+  stays("She wants two bedrooms downstairs", "Rosa: a bedroom for mom and one for us downstairs");
+  stays("Homes with 3 to 4 bedrooms.", "Rosa: 3 to 4 bedrooms");
+  stays("Homes with 3+ bedrooms and 2+ baths.", "Rosa: 3 bedrooms or more, 2 baths or more");
+  stays("two bathrooms", "Rosa: we need a second bathroom");
+  stays("a two-car garage", "Rosa: garage for both cars");
+  stays("Two baths.", "Marian: How many baths? Rosa: 2.");
+});
+
+test("one is no figure, whoever said it how", () => {
+  for (const text of ["Homes with at least one bathroom on the main floor.", "We need at least one bedroom downstairs.", "Bedroom: at least one on the ground floor", "Bedrooms: 1", "a one-story home", "The master has one bath and a bedroom"]) stays(text, "Rosa: I need a bathroom on the main floor");
+});
+
+test("a figure nobody said still goes, and a sentence stays whole", () => {
+  const given = "Dana: something small, 3 bed";
+  assert.equal(net("a 3-bedroom, 2.5-bath house on Oak", given), "a 3-bedroom house on Oak");
+  assert.equal(net("a two-bath, 3-bedroom house", given), "a 3-bedroom house");
+  assert.equal(net("an eight-bedroom, one-story rambler", given), "a one-story rambler");
+  assert.equal(net("Five-bedroom, two-bath homes near Oak", given), "Homes near Oak");
+  assert.equal(net("The house has 3 bedrooms and 2.5 baths.", given), "The house has 3 bedrooms and [ADD: number of bathrooms] baths.");
+  // Nothing whole would be left, so the words stay and the VA is told.
+  for (const [text, left] of [["at least four-bedroom homes", "four-bedroom"], ["a four-bedroom in Reno", "four-bedroom"], ["5-6 bedroom homes", "6 bedroom"], ["Homes with five or six bedrooms.", "six bedrooms"], ["Do not include four-bedroom homes.", "four-bedroom"], ["The data is from the last six months.", "from the last six months"]]) {
+    assert.equal(net(text, given), text);
+    assert.deepEqual(stillUnsaid(text, given), [left]);
+  }
+});
+
+test("a title gets no gap", () => {
+  const given = "Abel: a bedroom downstairs";
+  assert.equal(net("Condos with a ground-floor bedroom, 2.5 baths\n\nBathrooms: 2.5", given), "Condos with a ground-floor bedroom\n\nBathrooms: [ADD: number of bathrooms]");
+  assert.equal(net("Condos with three bedrooms and two baths\n\nNone yet.", given), "Condos\n\nNone yet.");
+  assert.equal(net("Subject: Homes with 3 bedrooms\n\nHi Abel,\n\nHere they are.", given), "Subject: Homes\n\nHi Abel,\n\nHere they are.");
+  const whole = "The 3 bedrooms on Oak and their windows\n\nNone yet.";
+  assert.equal(net(whole, given), whole);
+  assert.deepEqual(stillUnsaid(whole, given), ["3 bedrooms"]);
+});
+
+test("a limit somebody set in other words stays", () => {
+  for (const [text, given] of [
+    ["three sales from the last 12 months", "Rosa: comps from the past year"],
+    ["Pull the utility bills for the last 12 months.", "Rosa: the buyers want a year of utility bills"],
+    ["Find sales in the past 30 days", "Rosa: from the last month only"],
+    ["Three sales from the last six months", "Dana: nothing older than half a year"],
+    ["Compare sales over the past year.", "Dana: the last 12 months"],
+    ["Pull sales in the last 90 days.", "Dana: the last three months"],
+    ["List the repairs made in the last ten years.", "Rosa: the repairs we did since 2016"],
+    ["List homes within the last month of the lease.", "x"],
+  ]) stays(text, given);
+  // Another length, or a price by the month, is no such limit.
+  assert.equal(net("Three sales from the last six months.", "Dana: comps from the past year"), "Three sales.");
+  assert.equal(net("Three sales from the last month.", "Dana: dues are $400 a month"), "Three sales.");
+});
+
+test("a kind of home that a sentence leaves out, asks or compares stays", () => {
+  for (const text of ["Do not include single-family homes.", "Whether it is a single-family home.", "Ask whether it is a single-family home or a condo.", "Find a detached house or a condo.", "Condos instead of single-family homes.", "Homes with a one-car garage or a two-car garage", "Homes with a three-car garage or a two-car garage"]) assert.equal(net(text, "Rosa: no houses, only condos"), text);
+  assert.equal(net("a single-family home", "Dana: we want a house, SFH only"), "a single-family home");
+  assert.equal(net("Find a single-family home in Reno.", "Rosa: a home"), "Find a home in Reno.");
+});
+
+test("what is only promised and stands there as done is a point to check", () => {
+  const notes = ["next_steps: Nell will book the photographer for Thursday, January 14 at 1 PM. (unverified)", "next_steps: Nell will ask a stager to come by and give a quote before the photos, using stagers she already likes.", "next_steps: Nell will send Beth the letter by Friday, January 8."];
+  const says = (body: string, more: string[] = []) => onlyPromised(body, [...notes, ...more]);
+  assert.deepEqual(says("Hi Marge,\n\nThe photographer is booked for Thursday, January 14 at 1 PM."), ["Is the photographer booked? Only a promise is on file."]);
+  assert.deepEqual(says("The photos are booked for Tuesday, January 19 at 10 AM, so the staging needs to be done before then."), ["Are the photos booked? Only a promise is on file."]);
+  assert.deepEqual(says("Professional photos are booked. I've booked the photographer."), ["Are the photos booked? Only a promise is on file.", "Is the photographer booked? Only a promise is on file."]);
+  assert.deepEqual(says("The letter has been sent."), ["Has the letter been sent? Only a promise is on file."]);
+  for (const fine of ["I will book the photographer for Thursday.", "I will send the arrival time once the photographer is booked.", "Is the photographer booked?", "The photographer is not booked yet.", "[ADD: whether the photographer is booked]", "Closing is scheduled for Friday, January 22.", "Exterior paint is scheduled for 2028 and is funded.", "Let me know when each item is done."]) assert.deepEqual(says(fine), [], fine);
+  // Somebody said that it happened, or when it is.
+  for (const said of ["User: I booked the photographer today", "decisions: The photographer is confirmed.", "timeline: The photographer comes on Thursday, January 14."]) assert.deepEqual(says("The photographer is booked.", [said]), [], said);
+  assert.equal(says("The photographer is booked.", ["questions: Has the photographer been booked?"]).length, 1);
 });
 
 test("she is called by her name, and somebody else's agent is not her", () => {
   assert.equal(herName("a short list the agent can send to Carl and Joan Petersen", "Barbara"), "a short list Barbara can send to Carl and Joan Petersen");
   assert.equal(herName("for the agent to send to the photographer", "Barbara"), "for Barbara to send to the photographer");
-  for (const same of ["Ask whether the agent will share the comps.", "Write to the agent for 12 Elm St.", "The listing agent can send it."]) assert.equal(herName(same, "Barbara"), same);
+  assert.equal(herName("Confirm the $340,000 price ceiling and the one-level requirement with the agent.", "Marian"), "Confirm the $340,000 price ceiling and the one-level requirement with Marian.");
+  assert.equal(herName("The search area is not known yet. The agent needs to supply it before listings are searched.", "Marian"), "The search area is not known yet. Marian needs to supply it before listings are searched.");
+  for (const same of [
+    "Ask whether the agent will share the comps.",
+    "Write to the agent for 12 Elm St.",
+    "The listing agent can send it.",
+    "Carla Dunn lists 4417 Linden Ave N. The agent wants to review offers on Monday.",
+    "Call the listing office for 12 Elm St. The agent will send the disclosures by Friday.",
+    "Ask Carla Dunn for the seller's disclosure, which the agent will share after the offer.",
+    "Ask Carla Dunn for a time so the agent can show it.",
+    "Carla Dunn has the keys. The agent will call back.",
+    "The listing is held by Compass and the agent needs to show the home by appointment only.",
+    "Find the listing agent's phone number so the agent can answer about parking.",
+    "The buyer's side has its own agent. The agent will give an answer tomorrow.",
+    "Draft an email that asks the seller side when the agent can meet.",
+    "The insurance agent quoted $1,900. The agent will call back.",
+    "Hi Carla, please let me know when the agent can show the unit.",
+    "Confirm the showing time with the agent.",
+    "Confirm the home is listed with the agent.",
+  ]) assert.equal(herName(same, "Barbara"), same);
+  // The title names the other one, the text does not.
+  assert.equal(herName("So the agent can send it.", "Barbara", "Draft the email to the lender. So the agent can send it."), "So the agent can send it.");
 });
 
 test("the list to check speaks to a person", () => {
@@ -226,8 +318,17 @@ test("the list to check speaks to a person", () => {
   says("Confirm 55 Harbor Mist Dr is a townhouse in an HOA community (unverified notes say so).", "Confirm 55 Harbor Mist Dr is a townhouse in an HOA community (unverified).");
   says("Check the deal profile for it before searching.", "Check the client's notes for it before searching.");
   says("The gas stove need is recorded only in unverified notes.", "The gas stove need is unverified.");
-  says("Doug Renfro's email address for sending this message: [ADD: Doug Renfro's email address]", "Doug Renfro's email address for sending this message");
+  says("Confirm the target date. It came from unverified notes.", "Confirm the target date. It is unverified.");
+  says("Confirm the rate lock with the letter. This came from unchecked AI notes.", "Confirm the rate lock with the letter. This is unverified.");
+  says("Confirm the $460,000 floor. It appears in the request but not in the verified facts.", "Confirm the $460,000 floor. It appears in the request but not in the notes.");
+  says("The client profile lists no area.", "The client's notes list no area.");
+  says("The bank's address, which is not in the facts provided.", "The bank's address, which is not known yet.");
+  says("Confirm that Theo wants three choices sent to him, since this comes from AI notes not yet checked", "Confirm that Theo wants three choices sent to him");
   says("These came from AI notes.", "These are unverified.");
+  says("The verified facts say the buyers offered $472,000, but the request says to counter at $482,000.", "The notes say the buyers offered $472,000, but the request says to counter at $482,000.");
+  says("Work for rooms other than the kitchen. None is in the facts, so the placeholder stays.", "Work for rooms other than the kitchen. None is in the notes, so the placeholder stays.");
+  says("Confirm the year 1990 (from the unverified facts).", "Confirm the year 1990 (unverified).");
+  says("The facts about the leak come from Owen.", "The facts about the leak come from Owen.");
 });
 
 test("what the message asks, and what only somebody outside can answer, is nothing to check", () => {
@@ -238,6 +339,8 @@ test("what the message asks, and what only somebody outside can answer, is nothi
     "Whether the sellers of 4417 Linden Ave N can close on February 19, and if not, their earliest closing date.",
     "Which papers Beth Foss has for 412 Larch St (Beth to answer).",
     "Whether Nell wants any parking requirement beyond having parking. Only Nell can answer this.",
+    "The buyers need to confirm their budget.",
+    "The listing agent must confirm the date.",
     "Insurance status. Public sources may not show this, so the painter must confirm it.",
   ]) assert.equal(left(gone), false, gone);
   for (const stays of [
@@ -245,13 +348,21 @@ test("what the message asks, and what only somebody outside can answer, is nothi
     "Confirm the February 28 rental move-out deadline before it is shared with Carla Dunn.",
     "Whether 4417 Linden Ave N is still for sale.",
     "Which day Joyce prefers. Only Joyce can answer this.",
+    "The assistant has to confirm the MLS number.",
+    "Permit status for the finished basement: check the city or county permit records. Only the permit office can confirm this.",
+    "The listing must say 1,840 square feet.",
+    "The square footage to confirm on the county site",
+    "Square footage to confirm.",
+    "The disclosure must say when the roof was done.",
+    "The agent needs to confirm the search area.",
   ]) assert.ok(left(stays), stays);
 });
 
 test("a request and a draft go through these too, and an appointment gets no work of its own", async () => {
   reply = { summary: "Marian Holt sells. The agent will call her.", facts: [{ section: "next_steps", tag: "User", subject: "Peggy", statement: "Peggy will get prices from two stagers.", lines: [1], confidence: 0.9, suggested_task: { title: "Draft the email to two stagers", description: "Ask for a quote for a three-bedroom house, so the agent can send it.", category: "Follow-up draft" } }, { section: "next_steps", tag: "Other", subject: "Peggy", statement: "Peggy will meet Marian at the house.", lines: [1], confidence: 0.9 }] };
   const out = await extractFacts({ lines: [{ start_ms: null, speaker: "Peggy", text: "I will get you prices from two stagers. I'll meet you at the house." }], eventTitle: "Visit", eventType: "meeting", occurredAt: "2026-12-23T11:00:00-08:00", timezone: "America/Los_Angeles", project: { client_name: "Marian Holt", deal_type: "seller", area: null, budget: null }, priorFacts: [], agentName: "Peggy", agentFullName: "Peggy Sutter" });
-  assert.equal(out.summary, "Marian Holt sells. Peggy will call her.");
+  // Read from a conversation: who "the agent" is there is not certain.
+  assert.equal(out.summary, "Marian Holt sells. The agent will call her.");
   assert.equal(out.facts[0].suggested_task?.description, "Ask for a quote for a house, so Peggy can send it.");
   assert.deepEqual([out.facts[1].tag, out.facts[1].suggested_task], ["User", null]);
 
@@ -265,4 +376,19 @@ test("a request and a draft go through these too, and an appointment gets no wor
   assert.deepEqual(draft.gaps, ["The stager's email address: not known yet."]);
   assert.match(sent, /Sutter Homes/);
   assert.match(sent, /Friday, December 25/);
+});
+
+test("a first draft keeps what was said, never renames an agent in a letter, and tells the VA what is in doubt", async () => {
+  const base = { category: "Follow-up draft", clientName: "Dale Hart", dealType: "buyer", area: null, budget: null, thread: [], agentName: "Barbara", company: "Sutter Homes" };
+  const letter = "Hi Carla,\n\nDale would like to see 4417 Linden Ave N. Could you tell me when the agent can meet us there?\n\nThe house he sold was a 3-bedroom, 2.5-bath house. The photographer is booked for Friday.\n\nBarbara";
+  reply = { draft: letter, gaps: ["The verified facts give no phone number for Carla."] };
+  const mail = await draftDeliverable({ ...base, title: "Draft an email to Carla", description: "Ask Carla Dunn for a showing time.", facts: ["properties: His old house had three bedrooms and two and a half baths.", "next_steps: Barbara will book the photographer for Friday."] });
+  assert.deepEqual([mail.body, mail.gaps], [letter, ["Is the photographer booked? Only a promise is on file.", "The notes give no phone number for Carla."]]);
+  // Its last line keeps its gap.
+  reply = { draft: "Three sales near 9 Oak Ct\n\nPrice: [ADD: sale price]\nSource: [ADD: county record]", gaps: [] };
+  assert.equal((await draftDeliverable({ ...base, category: "Research", title: "Pull three sales", description: "", facts: [] })).body, "Three sales near 9 Oak Ct\n\nPrice: [ADD: sale price]\nSource: [ADD: county record]");
+  const list = "Condos with at least one bedroom on the main floor\n\n1. [ADD: address]\nDo not include single-family homes or at least four-bedroom homes.";
+  reply = { draft: list, gaps: [] };
+  const short = await draftDeliverable({ ...base, category: "Research", title: "Find condos", description: "No houses.", facts: ["needs: Dale needs a bedroom on the main floor for his mother."] });
+  assert.deepEqual([short.body, short.gaps], [list, ["No note says “four-bedroom”. Check it."]]);
 });

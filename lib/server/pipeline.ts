@@ -1,6 +1,6 @@
 import { CHECK_FAILED, DRAFT_FAILED, NOT_FINISHED, NOT_SET_UP, logDetail } from "./log";
 import { SECTION_KEYS, SECTION_TAGS, TASK_SECTIONS, type Section, type SuggestedTask } from "@/lib/types";
-import { CLOSELY, asNotes, askedFor, daysInDoubt, endsWithHer, herName, ofClient, onceEach, oneName, onePlace, onlyMissing, onlySaid, ordersContact, plainly, roomsNobodySaid, roomsToFill, saidOn, toCheck, withoutAmount, withoutGuessedNames, withoutPassing, withoutWeekday, workedOut } from "./certain";
+import { CLOSELY, asNotes, askedFor, daysInDoubt, endsWithHer, herName, ofClient, onceEach, oneName, onePlace, onlyMissing, onlyPromised, onlySaid, ordersContact, plainly, roomsToFill, saidOn, stillUnsaid, toCheck, withoutAmount, withoutGuessedNames, withoutPassing, withoutWeekday, workedOut } from "./certain";
 import { attends } from "./daykind";
 import { dealForModel } from "./deal";
 import { citesUser } from "./mail/clean";
@@ -565,11 +565,11 @@ ${transcript}`;
   const rawFacts = Array.isArray(raw?.facts) ? (raw.facts as Record<string, unknown>[]) : [];
   const given = [transcript, prior, ...(input.corrections ?? []).map((c) => c.now), input.project.client_name, input.project.budget ?? "", input.eventTitle, input.agentFullName ?? "", ...(input.openRequests ?? [])].join("\n");
   const asCalled = withoutGuessedNames(rawFacts.filter((f) => f.section === "people" && typeof f.subject === "string").map((f) => f.subject as string), input.project.client_name, given);
-  // The words of a task: only what somebody said, and the User by her name.
-  const hers = (text: string) => herName(onlySaid(asCalled(text), given), input.agentName);
+  // The words of a task: only what somebody said, and the User by her name where nobody else in it could be "the agent".
+  const plain = (text: string) => onlySaid(asCalled(text), given);
   for (const f of rawFacts) {
     const section = String(f.section ?? "") as Section;
-    const statement = herName(withoutPassing(saidOn(asCalled(String(f.statement ?? "").trim()), eventDay)), input.agentName);
+    const statement = withoutPassing(saidOn(asCalled(String(f.statement ?? "").trim()), eventDay));
     if (!SECTION_KEYS.includes(section) || statement.length < 3) continue;
     const lineIdx = (Array.isArray(f.lines) ? f.lines : [])
       .map((n) => Number(n) - 1)
@@ -598,9 +598,11 @@ ${transcript}`;
     const date = saysNext(statement) ? null : dayFor(f.follow_up_date, eventDay);
     const supersedes = typeof f.supersedes_id === "string" && priorIds.has(f.supersedes_id) ? f.supersedes_id : null;
     const changed = f.change_type === "changed";
-    const task = allowTask && st && typeof st.title === "string" && st.title.trim() ? { title: hers(withoutAmount(withoutWeekday(st.title), String(st.description ?? ""))), description: hers(withoutSource(String(st.description ?? "").trim())) } : null;
+    const asked = allowTask && st && typeof st.title === "string" && st.title.trim() ? { title: plain(withoutAmount(withoutWeekday(st.title), String(st.description ?? ""))), description: plain(withoutSource(String(st.description ?? "").trim())) } : null;
+    const work = `${asked?.title}. ${asked?.description}`;
+    const task = asked && { title: herName(asked.title, input.agentName, work), description: herName(asked.description, input.agentName, work) };
     // A day or an amount that is certainly not as it was said: the VA looks at the note closely.
-    const doubt = daysInDoubt(statement, eventDay, date) || (!!task && daysInDoubt(`${task.title}. ${task.description}`, eventDay, date)) || workedOut(statement, given) || (!!task && roomsNobodySaid(`${task.title}. ${task.description}`, given));
+    const doubt = daysInDoubt(statement, eventDay, date) || (!!task && daysInDoubt(work, eventDay, date)) || workedOut(statement, given) || (!!task && stillUnsaid(work, given).length > 0);
     facts.push({
       section,
       statement: cutWords(statement, 400),
@@ -641,7 +643,7 @@ ${transcript}`;
   const named = Array.isArray(raw?.settles) ? Array.from(new Set((raw.settles as unknown[]).filter((x): x is string => typeof x === "string"))) : [];
   return {
     facts: trimFacts(onceEach(facts)),
-    summary: typeof raw?.summary === "string" ? cutWords(herName(withoutPassing(asCalled(raw.summary)), input.agentName), 600) : "",
+    summary: typeof raw?.summary === "string" ? cutWords(withoutPassing(asCalled(raw.summary)), 600) : "",
     speakers,
     settles: named.filter((id) => priorIds.has(id)).slice(0, 30),
     dropped: named.filter((id) => loose.some((x) => x.id === id)).slice(0, 30),
@@ -877,7 +879,7 @@ export interface DraftResult {
 
 const DRAFT_PROMPT = `You prepare the first draft of a deliverable for a real estate agent. A human assistant will check and finish it before the agent sees it.
 Rules:
-1. Use only the facts given about this client and deal. A fact marked (unverified) came from AI notes nobody has checked yet: you may use it, and list it in "gaps" as something to confirm. Never invent addresses, prices, listings, names, dates, or numbers. State nothing about a property, a person, or a price that no fact and no line of the request says, not even a small word that sounds likely: a leak is not "small but steady" and a house is not "a single-family home" or "well kept" because it might be.
+1. Use only the facts given about this client and deal. A fact marked (unverified) came from AI notes nobody has checked yet: you may use it, and list it in "gaps" as something to confirm. Never invent addresses, prices, listings, names, dates, or numbers. State nothing about a property, a person, or a price that no fact and no line of the request says, not even a small word that sounds likely: a leak is not "small but steady" and a house is not "a single-family home" or "well kept" because it might be. What somebody promised or plans is written as a plan ("I will book the photographer"), never as done ("the photographer is booked"), and a person is called only what a fact calls them, never "his partner" or "her husband" when no fact says it.
 2. Where something is needed that you do not have, write a bracketed placeholder in the text, for example [ADD: three comparable sales near Maple St], and list it in "gaps".
 3. Write the deliverable itself, ready to edit: an email or message in the agent's voice, a checklist, a comparison outline, a call script, or a short research brief, whichever the request calls for. For research (sales, listings, rules, numbers), write the finished brief the assistant will hand to the agent: headings and rows for the findings, with [ADD: ...] where the assistant must fill in what they look up. Never write a message asking the agent, the client, or anyone else to gather the information.
 15. The agent sends every message and makes every call. When the request says to call, text, email, ask, book, or confirm something with the client or anybody else outside, "draft" is the message the agent sends or the script for the agent's own call, and "gaps" never tells the assistant to contact them. Reading a website or calling a public office for a public fact is still the assistant's work.
@@ -918,10 +920,12 @@ export async function draftDeliverable(input: { title: string; description: stri
   ])) as { draft?: unknown; gaps?: unknown } | null;
   const given = [input.title, input.description, input.instructions ?? "", input.area ?? "", input.budget ?? "", ...input.facts, ...input.thread].join("\n");
   const written = typeof raw?.draft === "string" ? asNotes(oneName(signed(endsWithHer(raw.draft, input.agentName, input.company), input.agentName), input.agentName, input.category, input)) : "";
-  const body = onePlace(roomsToFill(onlySaid(plainly(written, input.agentName), given), given)).trim().slice(0, 6000);
+  const body = onePlace(roomsToFill(onlySaid(plainly(written, null), given), given)).trim().slice(0, 6000);
   if (!body) throw failed("draft", "the model did not return a draft", DRAFT_FAILED);
   const people = [input.clientName, ...input.facts.filter((f) => f.startsWith("people:"))].join("\n");
   const missing = Array.isArray(raw?.gaps) ? raw.gaps.filter((g): g is string => typeof g === "string" && !!g.trim()) : [];
-  const gaps = toCheck(missing, body, input.agentName).map((g) => cutItems(onlyMissing(onlySaid(plainly(g, input.agentName), given), input.agentName, people), 400)).slice(0, 10);
+  // What code knows to be in doubt comes first, so it is never cut off.
+  const doubts = [...stillUnsaid(body, given).map((x) => `No note says “${x}”. Check it.`), ...onlyPromised(body, [...input.facts, ...input.thread, input.instructions ?? ""])];
+  const gaps = [...doubts, ...toCheck(missing, body, input.agentName).map((g) => cutItems(onlyMissing(onlySaid(plainly(g, input.agentName), given), input.agentName, people), 400))].slice(0, 10);
   return { body, gaps, sources: [], model: lastModelUsed };
 }

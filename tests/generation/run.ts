@@ -21,7 +21,7 @@ import { tmpdir } from "node:os";
 import path from "node:path";
 import type { Profile } from "@/lib/types";
 import { CASES, type Case } from "./cases";
-import { type Draft, type Note, type Ticket, COMPANY, HELPER, USER, checkDraft, checkFollowUp, checkRead, givenTo, strangers } from "./checks";
+import { type Draft, type Note, type Ticket, COMPANY, HELPER, USER, checkDraft, checkFollowUp, checkRead, givenTo, remarks, strangers } from "./checks";
 import { type Row, answer, tables } from "./database";
 
 function stop(line: string): never {
@@ -72,7 +72,7 @@ const as = (profile: Profile) => (name: string, args: Row) => handlers[name]({ p
 
 /* ---------- One conversation ---------- */
 
-interface Result { case: Case; failures: string[]; report: string[] }
+interface Result { case: Case; failures: string[]; remarks?: string[]; report: string[] }
 const events = new Map<string, string>();
 const cards = new Map<string, string>();
 const read = new Map<string, string>();
@@ -135,7 +135,7 @@ async function converse(c: Case): Promise<Result> {
     ...(tickets.length ? ["Work", "", ...tickets.map((t) => `- ${t.status === "received" ? "Ticket" : "Suggested"}: ${t.title}\n  ${t.description}`)] : ["No work."]), "",
     ...drafts.flatMap((d) => [`First draft: ${d.title}`, "", ...d.body.split("\n").map((l) => `    ${l}`), "", ...(d.gaps.length ? [`Still missing: ${d.gaps.map((g) => `${g}`).join(" | ")}`, ""] : [])]),
   ];
-  return { case: c, failures, report };
+  return { case: c, failures, remarks: remarks(notes), report };
 }
 
 /* ---------- Something she is watching for ---------- */
@@ -176,7 +176,7 @@ for (const wave of [CASES.filter((c) => !c.after), CASES.filter((c) => c.after)]
 results.sort((a, b) => a.case.file.localeCompare(b.case.file));
 const watched = !wanted.length || wanted.includes("01") ? await watching().catch((err) => ({ failures: [`it stopped: ${(err as Error).stack}`], report: [] as string[] })) : null;
 
-const parts = [...results.map((r) => ({ name: r.case.file, ...r })), ...(watched ? [{ name: "a watch", ...watched }] : [])];
+const parts: (Omit<Result, "case"> & { name: string })[] = [...results.map((r) => ({ name: r.case.file, ...r })), ...(watched ? [{ name: "a watch", ...watched }] : [])];
 const failed = parts.reduce((n, p) => n + p.failures.length, 0);
 const sum = (key: "tokensIn" | "tokensOut" | "cost") => calls.reduce((n, x) => n + x[key], 0);
 const money = [
@@ -190,13 +190,14 @@ mkdirSync(out, { recursive: true });
 const file = path.join(out, `generation-${new Date().toISOString().slice(0, 19).replace(/[:T]/g, "-")}.md`);
 writeFileSync(file, [
   "# What the model wrote", "", "Every person and every figure in here is invented.", "", verdict, ...money, "",
-  ...parts.flatMap((p) => [`## ${p.name}`, "", ...(p.failures.length ? ["Failed", "", ...p.failures.map((f) => `- ${f}`), ""] : []), ...p.report]),
+  ...parts.flatMap((p) => [`## ${p.name}`, "", ...(p.failures.length ? ["Failed", "", ...p.failures.map((f) => `- ${f}`), ""] : []), ...(p.remarks?.length ? ["Remarks", "", ...p.remarks.map((f) => `- ${f}`), ""] : []), ...p.report]),
 ].join("\n"));
 writeFileSync(file.replace(/\.md$/, ".json"), JSON.stringify({ calls, events: [...events], read: [...read], tables: { projects: tables.projects, events: tables.events, facts: tables.facts, tasks: tables.tasks, task_drafts: tables.task_drafts, watches: tables.watches } }, null, 1));
 
 for (const p of parts) {
   console.log(`${p.failures.length ? "FAILED" : "ok    "} ${p.name}`);
   for (const f of p.failures) console.log(`         ${f}`);
+  for (const f of p.remarks ?? []) console.log(`  remark ${f}`);
 }
 console.log(`\n${verdict}\n${money.join("\n")}\nEverything it wrote: ${file}`);
 process.exit(failed ? 1 : 0);

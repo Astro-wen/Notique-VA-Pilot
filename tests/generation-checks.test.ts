@@ -1,7 +1,7 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
 import { CASES } from "./generation/cases";
-import { type Note, type Read, amountsIn, checkDraft, checkFollowUp, checkRead, checkWork, contacts, daysIn, givenTo, guessedName, nobodySaid, strangers, WORKING } from "./generation/checks";
+import { type Note, type Read, amountsIn, checkDraft, checkFollowUp, checkRead, checkWork, contacts, daysIn, givenTo, guessedName, nobodySaid, remarks, strangers, WORKING } from "./generation/checks";
 
 // The checks of the generation test (npm run test:gen) themselves: each one has to fail on what it is there for.
 // No model is called here.
@@ -141,6 +141,14 @@ test("what a careful reader accepts is no failure", () => {
   const sheet = (title: string) => checkDraft({ title, description: "", category: "Document prep", body: "Call with Owen\n\nReference: the disclosure.", gaps: [] }, given).filter((l) => /last line/.test(l)).length;
   assert.deepEqual([sheet("Prepare a call sheet for the follow-up call with Owen"), sheet("Draft the follow-up to Owen")], [0, 1]);
   assert.ok(!strangers("Net Proceeds Estimate", "").includes("Estimate"));
+  assert.deepEqual(strangers("Read the CC&Rs and the notes of Vincent.", ""), ["Vincent"]);
+  assert.equal(nobodySaid("tax amounts for past years", "I need the tax history on Bramble Court"), null);
+  assert.equal(nobodySaid("tax amounts for past years", "I need the tax on Bramble Court"), "past years");
+  // A missing tag is a remark. A wrong one is a break.
+  const loved = note({ section: "properties", tag: null, statement: "Leah loved the kitchen." });
+  assert.deepEqual(remarks([loved, note({}), note({ section: "risks", tag: null })]), ['properties: the tag is missing: "Leah loved the kitchen."']);
+  const tagged = (tag: string | null) => checkRead(one, words, { ...good(), notes: [...good().notes, { ...loved, tag }] }, given).filter((l) => /\btag\b/.test(l)).length;
+  assert.deepEqual([tagged(null), tagged("Liked"), tagged("Lovely")], [0, 0, 1]);
   assert.deepEqual(daysIn("before March first, or Monday morning, January 4").map((d) => [d.weekday, d.day]), [[null, "03-01"], ["Monday", "01-04"]]);
   assert.equal(contacts(task("", "Confirm the $400,000 purchase limit from the buyer's stated budget, since it is unverified."), PEOPLE), null);
   assert.ok(contacts(task("", "Confirm the $400,000 purchase limit with the buyer."), PEOPLE));

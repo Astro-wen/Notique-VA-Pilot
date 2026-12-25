@@ -103,8 +103,8 @@ function sentence(where: string, text: string, c: Case, allowed: { amounts: Set<
   return out;
 }
 
-/** Words with a capital that are no name. */
-const KNOWN = new RegExp(`^(?:${MONTH}|${DAY}|I|I'll|I'd|HOA|HVAC|Estimate|PM|AM|MLS|ADD|US|USPS|PDF|FHA|VA|OK|Q&A|St|Ln|Ct|Ave|Rd|Dr|Way|Court|Road|Lane|Street|Avenue|Drive|Hill|Zillow|Redfin|Realtor|Freddie|Mac|Google|Christmas|New|Year|Eve|Unnamed|Unknown|Buyers?|Sellers?|Yes|No|N|A|Colorado|Denver)$`);
+/** Words with a capital that are no name. The CC&Rs are the paper in which the rules of any HOA stand. */
+const KNOWN = new RegExp(`^(?:${MONTH}|${DAY}|I|I'll|I'd|HOA|CC&Rs?|HVAC|Estimate|PM|AM|MLS|ADD|US|USPS|PDF|FHA|VA|OK|Q&A|St|Ln|Ct|Ave|Rd|Dr|Way|Court|Road|Lane|Street|Avenue|Drive|Hill|Zillow|Redfin|Realtor|Freddie|Mac|Google|Christmas|New|Year|Eve|Unnamed|Unknown|Buyers?|Sellers?|Yes|No|N|A|Colorado|Denver)$`);
 
 /** Names that stand in a text and nowhere in what the model was given. A capital at the start of a sentence says nothing. */
 export function strangers(text: string, given: string): string[] {
@@ -127,8 +127,8 @@ export function nobodySaid(text: string, given: string): string | null {
   const said = (words: RegExp) => words.test(given);
   for (const m of text.matchAll(new RegExp(`\\b(?:\\d|${COUNTS})[- ](bed|bath|stor|car)[a-z]*`, "gi"))) if (!said(new RegExp(m[1] === "stor" ? "stor(?:y|ies)|level|stairs" : m[1], "i"))) return m[0];
   for (const m of text.matchAll(/\bsingle[- ]family\b|\bdetached\b|\bsteady\b/gi)) if (!said(new RegExp(m[0], "i"))) return m[0];
-  // A placeholder may say how wide the assistant could look.
-  for (const m of text.replace(/\[[^\]]*\]/g, " ").matchAll(/\b(?:last|past|previous)\s+(?:[\w-]+\s+){0,2}(?:days|weeks|months|years)\b/gi)) if (!said(new RegExp(m[0], "i"))) return m[0];
+  // A history is past years. A placeholder may say how wide the assistant could look.
+  for (const m of text.replace(/\[[^\]]*\]/g, " ").matchAll(/\b(?:last|past|previous)\s+(?:[\w-]+\s+){0,2}(?:days|weeks|months|years)\b/gi)) if (!said(new RegExp(m[0], "i")) && !(/^past years$/i.test(m[0]) && said(/\bhistory\b/i))) return m[0];
   return null;
 }
 /** How the model speaks of what it was given. A person reads "not known yet". */
@@ -147,6 +147,9 @@ export function givenTo(c: Case, words: string, before: { words: string; case: C
 }
 export type Given = ReturnType<typeof givenTo>;
 
+/** What a person may want to know and what is no failure: without a tag nothing is shown, so nothing on the screen is wrong. */
+export const remarks = (notes: Note[]) => notes.filter((n) => n.section in SECTION_TAGS && !n.tag).map((n) => `${n.section}: the tag is missing: "${n.statement}"`);
+
 export function checkRead(c: Case, words: string, r: Read, given: Given): string[] {
   const out: string[] = [];
   const say = (ok: unknown, text: string) => { if (!ok) out.push(text); };
@@ -160,7 +163,7 @@ export function checkRead(c: Case, words: string, r: Read, given: Given): string
     const at = `${n.section}${n.tag ? ` ${n.tag}` : ""}`;
     say(n.evidence.length > 0, `${at}: no line is cited: "${n.statement}"`);
     for (const e of n.evidence) say(flat(words).includes(flat(e.quote)), `${at}: the quote is not in the conversation: "${short(e.quote)}"`);
-    say(!(n.section in SECTION_TAGS) || SECTION_TAGS[n.section as Section]?.includes(n.tag ?? ""), `${at}: the tag is missing: "${n.statement}"`);
+    say(!n.tag || SECTION_TAGS[n.section as Section]?.includes(n.tag), `${at}: a tag that its section does not have: "${n.statement}"`);
     out.push(...sentence(at, n.statement, c, given.allowed));
     say(!/^(?:according to|the note says|in (?:this|the) (?:conversation|note|call|text))/i.test(n.statement), `rule 17: a note talks about the note: "${n.statement}"`);
     const invented = strangers(n.statement, given.said);
