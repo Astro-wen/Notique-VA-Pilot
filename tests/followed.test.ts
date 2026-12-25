@@ -1251,6 +1251,39 @@ test("G9: buyer or seller is filled in once, and never over an answer", async ()
   assert.equal(deal(), "seller");
   await say("Three", "buyer");
   assert.equal(deal(), "seller");
+  // Both is an answer, and so is Other.
+  for (const kind of ["both", "neither"]) {
+    await user("updateProject", { project_id: PROJECT, deal_type: kind });
+    await say(kind, "buyer");
+    assert.equal(deal(), kind);
+  }
+});
+
+test("a client's kind is stored as it was answered, by the User and by the VA", async () => {
+  for (const [who, more] of [[user, {}], [va, { agent_id: USER.id }]] as const) {
+    for (const kind of ["buyer", "seller", "both", "neither", "other"]) {
+      const card = await who("createProject", { client_name: `Client ${kind} ${more.agent_id ?? ""}`, deal_type: kind, ...more });
+      assert.equal(card.deal_type, kind);
+      assert.equal((await who("updateProject", { project_id: PROJECT, deal_type: kind })).deal_type, kind);
+    }
+    // An edit that says nothing about it, or something unknown, changes nothing. A new client nobody described has no answer yet.
+    await who("updateProject", { project_id: PROJECT, deal_type: "both" });
+    assert.equal((await who("updateProject", { project_id: PROJECT, area: "Mesa" })).deal_type, "both");
+    assert.equal((await who("updateProject", { project_id: PROJECT, deal_type: "landlord" })).deal_type, "both");
+    assert.equal((await who("createProject", { client_name: `Client none ${more.agent_id ?? ""}`, ...more })).deal_type, "other");
+  }
+});
+
+test("the model is told of the sale and the purchase, and not to guess one", async () => {
+  const line = async (kind: string) => {
+    tables.projects[0].deal_type = kind;
+    await add(user, `As ${kind}`, "text_upload", []);
+    return /^Client: .*$/m.exec(asked.user)?.[0];
+  };
+  assert.equal(await line("seller"), "Client: Connie Alvarado (seller)");
+  assert.equal(await line("buyer"), "Client: Connie Alvarado (buyer)");
+  for (const kind of ["other", "neither"]) assert.equal(await line(kind), "Client: Connie Alvarado");
+  assert.match((await line("both")) ?? "", /^Client: Connie Alvarado \(buyer and seller: .*the sale and the purchase.*never guess one\)$/);
 });
 
 test("G10: the second conversation with one title has its day behind it, and sent twice it is one", async () => {

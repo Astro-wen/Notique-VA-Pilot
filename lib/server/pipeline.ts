@@ -1,5 +1,6 @@
 import { CHECK_FAILED, DRAFT_FAILED, NOT_FINISHED, NOT_SET_UP, logDetail } from "./log";
 import { SECTION_KEYS, SECTION_TAGS, TASK_SECTIONS, type Section, type SuggestedTask } from "@/lib/types";
+import { dealForModel } from "./deal";
 import { citesUser } from "./mail/clean";
 import { localParts } from "./mail/dates";
 import { cutItems, cutTitle, cutWords, longDay } from "./work";
@@ -530,7 +531,7 @@ export async function extractFacts(input: {
   const helpers = Array.from(new Set(input.assistants ?? [])).filter((name) => name && name !== input.agentName && !nameWords(input.project.client_name).includes(name) && nameWords(transcript).includes(name));
   const loose = input.looseRequests ?? [];
   const user = `Agent: ${input.agentName ?? "not known"}${helpers.length ? `\nAssistant: ${helpers.join(", ")}` : ""}
-Client: ${input.project.client_name}${input.project.deal_type === "other" ? "" : ` (${input.project.deal_type})`}
+Client: ${input.project.client_name}${dealForModel(input.project.deal_type) ? ` (${dealForModel(input.project.deal_type)})` : ""}
 Area: ${input.project.area ?? "not set"}
 Budget on file: ${input.project.budget ?? "not set"}
 Event: ${input.eventTitle} (${input.eventType}), ${eventDay}

@@ -15,7 +15,8 @@ export interface Project {
   id: string;
   agent_id: string;
   client_name: string;
-  deal_type: "buyer" | "seller" | "other";
+  /** "other" means nobody has said yet. "neither" is the answer Other. */
+  deal_type: "buyer" | "seller" | "both" | "neither" | "other";
   area: string | null;
   budget: string | null;
   created_at: string;

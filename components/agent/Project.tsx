@@ -65,7 +65,8 @@ type Settled = { id: string; text: string; undo?: () => Promise<unknown> };
 const KINDS = [
   { value: "buyer", label: "Buyer" },
   { value: "seller", label: "Seller" },
-  { value: "other", label: "Other" },
+  { value: "both", label: "Both" },
+  { value: "neither", label: "Other" },
 ] as const;
 
 /** The line under the client's name. Tapping it opens the choice between buyer and seller right there. */
@@ -73,10 +74,10 @@ function KindLine({ project, line, onSaved }: { project: Project; line: string; 
   const [open, setOpen] = useState(false);
   const [busy, setBusy] = useState<string | null>(null);
   const [failed, setFailed] = useState<string | null>(null);
-  // "Other" is also what a client nobody described is stored as, so the question only rests for this visit.
-  const [other, setOther] = useState(false);
-  const known = project.deal_type !== "other";
-  const picked = known ? project.deal_type : other ? "other" : null;
+  // The question stands until it has an answer, and Other is one.
+  const picked = project.deal_type === "other" ? null : project.deal_type;
+  const other = picked === "neither";
+  const known = picked !== null && !other;
   async function pick(value: string) {
     if (busy) return;
     if (value === picked) return setOpen(false);
@@ -85,7 +86,6 @@ function KindLine({ project, line, onSaved }: { project: Project; line: string; 
     try {
       await rpc("updateProject", { project_id: project.id, deal_type: value });
       await onSaved();
-      setOther(value === "other");
       setOpen(false);
     } catch (err) {
       setFailed((err as Error).message);

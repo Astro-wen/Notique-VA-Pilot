@@ -8,7 +8,7 @@
 import assert from "node:assert/strict";
 import { spawnSync } from "node:child_process";
 import { randomUUID } from "node:crypto";
-import { APP, Refusal, applyAnswerDay, allRows, call, createRunner, cronHeaders, ensureBuild, localSettings, mailTablesExist, makePeople, migrationCommands, removePeople, rpc, serviceClient, signIn, sleep, startApp, zoneAtTen } from "./setup.mjs";
+import { APP, Refusal, applyLaterMigrations, allRows, call, createRunner, cronHeaders, ensureBuild, localSettings, mailTablesExist, makePeople, migrationCommands, removePeople, rpc, serviceClient, signIn, sleep, startApp, zoneAtTen } from "./setup.mjs";
 import { startStandin } from "./standin.mjs";
 
 // What components/TaskThread.tsx (Linked) turns into a link.
@@ -27,7 +27,7 @@ async function main() {
   if (!(await mailTablesExist(admin))) {
     throw new Refusal(["Refusing to run: the client contacts and email tables are missing in the local database. Apply the migration first:", ...migrationCommands().map((c) => `  ${c}`)].join("\n"));
   }
-  applyAnswerDay();
+  applyLaterMigrations();
 
   // The app's own modules are loaded only now, after the guard: lib/config.ts reads the database address when it is loaded.
   const { PRACTICE_SCRIPT, practiceId, practiceMailbox } = await import("@/lib/server/mail/practice/content");
@@ -1031,6 +1031,31 @@ async function main() {
       });
       // A person who wrote a message can only be removed once the message is gone.
       const gone = await admin.from("projects").delete().eq("id", card.id);
+      if (gone.error) throw new Error(gone.error.message);
+    });
+
+    await step(30, "A client's kind is stored as it was answered, and the three older kinds work as before", async (check) => {
+      const kinds = ["buyer", "seller", "other", "both", "neither"];
+      const ids = [];
+      for (const [role, who] of [["the VA", va], ["the user", user]]) {
+        const seen = [];
+        for (const kind of kinds) {
+          const card = await call(who, "createProject", { agent_id: user.id, client_name: `Kind ${kind} of ${role}`, deal_type: kind });
+          ids.push(card.id);
+          for (const next of kinds) seen.push([kind, next, (await call(who, "updateProject", { project_id: card.id, deal_type: next })).deal_type]);
+          const back = await call(who, "updateProject", { project_id: card.id, deal_type: kind });
+          seen.push([kind, kind, back.deal_type]);
+        }
+        check(`${role} creates and edits every kind`, () => assert.ok(seen.every(([, asked, stored]) => asked === stored), JSON.stringify(seen)));
+      }
+      const stored = await admin.from("projects").select("deal_type").in("id", ids);
+      check("the database holds what was answered", () => assert.deepEqual(stored.data.map((p) => p.deal_type).sort(), [...kinds, ...kinds].sort()));
+      // What the database itself takes, whatever code writes to it.
+      const plain = await admin.from("projects").insert({ agent_id: user.id, client_name: "Kind left out" }).select("id,deal_type").single();
+      ids.push(plain.data.id);
+      const wrong = await admin.from("projects").update({ deal_type: "landlord" }).eq("id", plain.data.id);
+      check("the default is unchanged and an unknown kind is refused", () => assert.deepEqual([plain.data.deal_type, wrong.error?.code], ["buyer", "23514"]));
+      const gone = await admin.from("projects").delete().in("id", ids);
       if (gone.error) throw new Error(gone.error.message);
     });
   } finally {

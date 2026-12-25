@@ -36,7 +36,7 @@ function ProjectDialog({ open, onClose, agentId, project, onSaved }: { open: boo
   useEffect(() => {
     if (!open) return;
     setName(project?.client_name ?? "");
-    setDeal(project?.deal_type ?? "");
+    setDeal(project && project.deal_type !== "other" ? project.deal_type : "");
     setArea(project?.area ?? "");
     setBudget(project?.budget ?? "");
     setMissing(false);
@@ -50,7 +50,8 @@ function ProjectDialog({ open, onClose, agentId, project, onSaved }: { open: boo
     setBusy(true);
     setFailed(null);
     try {
-      const args = { client_name: name, deal_type: deal || "other", area, budget };
+      // Left at "Choose", an edit says nothing about it, so an answer the User gave meanwhile stays.
+      const args = { client_name: name, deal_type: deal || (project ? undefined : "other"), area, budget };
       const saved = project ? await rpc<Project>("updateProject", { project_id: project.id, ...args }) : await rpc<Project>("createProject", { agent_id: agentId, ...args });
       onSaved(saved);
       onClose();
@@ -86,10 +87,11 @@ function ProjectDialog({ open, onClose, agentId, project, onSaved }: { open: boo
         <div className="grid grid-cols-2 gap-3">
           <Field label="Deal type">
             <Select value={deal} onChange={(e) => setDeal(e.target.value)}>
-              {project ? null : <option value="">Choose</option>}
+              {project && project.deal_type !== "other" && deal ? null : <option value="">Choose</option>}
               <option value="buyer">Buyer</option>
               <option value="seller">Seller</option>
-              <option value="other">Other</option>
+              <option value="both">Both</option>
+              <option value="neither">Other</option>
             </Select>
           </Field>
           <Field label="Budget or price">

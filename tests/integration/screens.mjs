@@ -11,7 +11,7 @@ import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
 import { createRequire } from "node:module";
-import { APP, Refusal, applyAnswerDay, call, createRunner, ensureBuild, localSettings, mailTablesExist, makePeople, migrationCommands, removePeople, serviceClient, signIn, sleep, startApp, zoneAtTen } from "./setup.mjs";
+import { APP, Refusal, applyLaterMigrations, call, createRunner, ensureBuild, localSettings, mailTablesExist, makePeople, migrationCommands, removePeople, serviceClient, signIn, sleep, startApp, zoneAtTen } from "./setup.mjs";
 import { startStandin } from "./standin.mjs";
 
 const SHOTS = process.env.INT_SHOTS || path.join(os.tmpdir(), "notique-int-screens");
@@ -34,7 +34,7 @@ async function main() {
   if (!(await mailTablesExist(admin))) {
     throw new Refusal(["Refusing to run: the client contacts and email tables are missing in the local database. Apply the migration first:", ...migrationCommands().map((c) => `  ${c}`)].join("\n"));
   }
-  applyAnswerDay();
+  applyLaterMigrations();
   const chromium = loadBrowser();
   const { PRACTICE_PEOPLE } = await import("@/lib/server/mail/practice/people");
   fs.mkdirSync(SHOTS, { recursive: true });

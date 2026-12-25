@@ -26,6 +26,7 @@ import { FINISHED, FINISHED_SHOWN } from "@/lib/tickets";
 import { CHECK_FAILED, DRAFT_FAILED, FILE_MISSING, NOT_FINISHED, NOT_SET_UP, NO_SPEECH, NO_TEXT, UNAVAILABLE, conversationProblem, draftProblem, logDetail, watchProblem } from "./log";
 import { KNOWN, checkinItems, checkinRows, markAsked, questionOn, withoutGreeting } from "./checkin";
 import { contactHandlers, projectContacts } from "./contacts";
+import { DEAL_TYPES, dealForModel } from "./deal";
 import { citesUser } from "./mail/clean";
 import { clockTime } from "./mail/dates";
 import { mailHandlers } from "./mail/handlers";
@@ -1758,7 +1759,7 @@ async function writeDraft(task: Task, instructions: string | null): Promise<void
       description: task.description,
       category: task.category,
       clientName: project.client_name,
-      dealType: project.deal_type === "other" ? null : project.deal_type,
+      dealType: dealForModel(project.deal_type),
       area: project.area,
       budget: project.budget,
       facts: facts.map((f) => `${f.section}: ${f.statement}`),
@@ -2255,7 +2256,7 @@ export const handlers: Record<string, Handler> = {
     const p = me(ctx);
     const agentId = p.role === "agent" ? p.id : str(args.agent_id, "User");
     await assertAgentAccess(p, agentId);
-    const deal = ["buyer", "seller", "other"].includes(args.deal_type) ? args.deal_type : "other";
+    const deal = DEAL_TYPES.includes(args.deal_type) ? args.deal_type : "other";
     const twinProject = await recentTwin<Project>("projects", { agent_id: agentId, client_name: str(args.client_name, "Client name", 80), created_by: p.id });
     if (twinProject) return twinProject;
     const row = wrote(
@@ -2276,7 +2277,7 @@ export const handlers: Record<string, Handler> = {
     if (typeof args.client_name === "string") patch.client_name = str(args.client_name, "Client name", 80);
     if ("area" in args) patch.area = optStr(args.area, 120);
     if ("budget" in args) patch.budget = optStr(args.budget, 60);
-    if (["buyer", "seller", "other"].includes(args.deal_type)) patch.deal_type = args.deal_type;
+    if (DEAL_TYPES.includes(args.deal_type)) patch.deal_type = args.deal_type;
     if (args.archive === true) patch.archived_at = new Date().toISOString();
     return wrote(await db().from("projects").update(patch).eq("id", project.id).select("*").single()) as Project;
   },

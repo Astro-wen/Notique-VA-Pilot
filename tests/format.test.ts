@@ -121,6 +121,8 @@ test("a client whose type is not known has no type in its line", () => {
   assert.equal(projectLine({ deal_type: "other", area: "Edmonds", budget: null }), "Edmonds");
   assert.equal(projectLine({ deal_type: "buyer", area: "Kirkland", budget: "$1.2M" }), "Buyer, Kirkland, $1.2M");
   assert.equal(projectLine({ deal_type: "other", area: null, budget: null }), "");
+  assert.equal(projectLine({ deal_type: "both", area: "Edmonds", budget: null }), "Buying and selling, Edmonds");
+  assert.equal(projectLine({ deal_type: "neither", area: "Edmonds", budget: null }), "Edmonds");
 });
 
 test("a condition that is a sentence of its own does not follow when", () => {

@@ -82,7 +82,8 @@ function NewProject({ open, onClose, onSaved }: { open: boolean; onClose: () => 
               <option value="">Choose</option>
               <option value="buyer">Buyer</option>
               <option value="seller">Seller</option>
-              <option value="other">Other</option>
+              <option value="both">Both</option>
+              <option value="neither">Other</option>
             </Select>
           </Field>
           <Field label="Area">

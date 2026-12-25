@@ -288,7 +288,7 @@ export const FEEDBACK_LABEL: Record<string, string> = {
   revision_requested: "Asked for changes",
 };
 
-const DEAL_LABEL: Record<string, string> = { buyer: "Buyer", seller: "Seller", other: "" };
+const DEAL_LABEL: Record<string, string> = { buyer: "Buyer", seller: "Seller", both: "Buying and selling", neither: "", other: "" };
 
 export function projectLine(p: { deal_type: string; area: string | null; budget: string | null }): string {
   return [DEAL_LABEL[p.deal_type] ?? p.deal_type, p.area, p.budget].filter(Boolean).join(", ")
