@@ -389,3 +389,7 @@ test("a day moved by hand strikes the first day in the instruction, when that da
   assert.equal(mark(`${once}\n\n${showing}`, { day_kind: "for", day_first: null, promised: "2027-01-03" }), `${once}\n\n${showing}`);
   assert.equal(mark(`${once}\n\n${showing}`, { day_kind: "for", day_first: "2027-01-02", promised: "2027-01-02" }), `${once}\n\n${showing}`);
 });
+
+test("V31: what somebody is comfortable offering is an offer", () => {
+  assert.equal(read("Summarize the offer terms at $485,000", change("Walt is comfortable offering $485,000 for the house.", "Walt is comfortable offering $480,000 for the house.")), "Summarize the offer terms at ~$485,000~$480,000");
+});
