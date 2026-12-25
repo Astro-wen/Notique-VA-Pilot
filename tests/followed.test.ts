@@ -2068,6 +2068,12 @@ test("everyone is told whether this site has email, and the Email page counts th
   assert.deepEqual(await count(), { email: { count_week: 1, last_at: one.created_at } });
 });
 
+test("a page opened before the release can still read the answers of Conversations and Check-in", async () => {
+  const queue = await va("vaQueue", { agent_id: USER.id });
+  assert.deepEqual([queue.agent.name, queue.agent.timezone, queue.ticketsDue, queue.stats], [USER.name, USER.timezone, [], { overdue: 0, dueSoon: 0, dueToday: 0, verifiedThisWeek: 0 }]);
+  assert.equal((await va("vaCheckin", { agent_id: USER.id })).message, "");
+});
+
 /* ---------- What a ticket was made from, and what has changed since ---------- */
 
 test("an ETA given before the day moved is not shown to the User until the VA gives one again", async () => {

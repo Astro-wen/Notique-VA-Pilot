@@ -2243,6 +2243,12 @@ async function recentAnswers(agentId: string): Promise<NonNullable<CheckinResult
   return said.map((n) => ({ id: n.id, project_id: n.project_id, project_name: names.get(n.project_id) ?? "", title: n.statement, answer: n.answer }));
 }
 
+/** What a page that was opened before the release still reads in these two answers. It goes after the release. */
+const beforeRelease = {
+  queue: (agent: { name: string; timezone: string }) => ({ agent, ticketsDue: [], stats: { overdue: 0, dueSoon: 0, dueToday: 0, verifiedThisWeek: 0 } }),
+  checkin: { message: "" },
+};
+
 async function buildCheckin(p: Profile, agentId: string): Promise<CheckinResult> {
   const agent = q(await db().from("profiles").select("name,timezone").eq("id", agentId).single()) as { name: string; timezone: string };
   const items = checkinItems(await checkinRows([agentId], (error) => {
@@ -2275,7 +2281,7 @@ async function buildCheckin(p: Profile, agentId: string): Promise<CheckinResult>
   markAsked(items, logs.map((l) => ({ at: l.at, asked: (l.detail?.asked ?? []).map((a) => a.id) })), new Date(), agent.timezone);
 
   const reach = await reachFor(agentId).catch(() => null);
-  return { items, answers, history, doneToday, reach: { email: !!reach?.email, sms: !!reach?.sms, emailTo: reach?.emailTo ?? null, smsTo: reach?.smsTo ?? null } };
+  return { items, answers, history, doneToday, reach: { email: !!reach?.email, sms: !!reach?.sms, emailTo: reach?.emailTo ?? null, smsTo: reach?.smsTo ?? null }, ...beforeRelease.checkin };
 }
 
 const byAnswer = (notes: Fact[]) => [...notes].sort((a, b) => (b.answer?.at ?? "").localeCompare(a.answer?.at ?? ""));
@@ -3074,13 +3080,13 @@ export const handlers: Record<string, Handler> = {
     const today = new Date();
     const weekAgo = new Date(today.getTime() - 7 * 24 * 3600 * 1000).toISOString();
     const [userRow, eventRows, projectRows, emailRows, dated] = await Promise.all([
-      db().from("profiles").select("timezone").eq("id", agentId).eq("role", "agent").maybeSingle(),
+      db().from("profiles").select("name,timezone").eq("id", agentId).eq("role", "agent").maybeSingle(),
       db().from("events").select("*").eq("agent_id", agentId).in("status", ["processing", "extracting", "ready", "in_review", "failed", "escalated"]).order("due_at", { ascending: true }),
       db().from("projects").select("*").eq("agent_id", agentId).is("archived_at", null).order("client_name"),
       db().from("events").select("created_at").eq("agent_id", agentId).eq("source", "email").gte("created_at", weekAgo).order("created_at"),
       datedWork([agentId], replacedNotes),
     ]);
-    const user = q(userRow) as { timezone: string } | null;
+    const user = q(userRow) as { name: string; timezone: string } | null;
     if (!user) throw new RpcError("User not found.", 404);
     const rows = (q(eventRows) as any[]).map((e) => stripEvent(e));
     const projects = q(projectRows) as Project[];
@@ -3106,6 +3112,7 @@ export const handlers: Record<string, Handler> = {
       processing,
       sources: { email: { count_week: emails.length, last_at: emails.at(-1)?.created_at ?? null } },
       projects,
+      ...beforeRelease.queue(user),
     };
   },
 
