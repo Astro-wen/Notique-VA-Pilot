@@ -283,6 +283,9 @@ test("she is called by her name, and somebody else's agent is not her", () => {
   assert.equal(herName("a short list the agent can send to Carl and Joan Petersen", "Barbara"), "a short list Barbara can send to Carl and Joan Petersen");
   assert.equal(herName("for the agent to send to the photographer", "Barbara"), "for Barbara to send to the photographer");
   assert.equal(herName("Confirm the $340,000 price ceiling and the one-level requirement with the agent.", "Marian"), "Confirm the $340,000 price ceiling and the one-level requirement with Marian.");
+  assert.equal(herName("Area for the comparable search is not known; confirm the neighborhood or radius with the agent before searching.", "Marian"), "Area for the comparable search is not known; confirm the neighborhood or radius with Marian before searching.");
+  assert.equal(herName("Check with the agent first, then review the list with the agent so she can pick three.", "Marian"), "Check with Marian first, then review the list with Marian so she can pick three.");
+  assert.equal(herName("Confirm the budget with the agent by Friday.", "Marian"), "Confirm the budget with Marian by Friday.");
   assert.equal(herName("The search area is not known yet. The agent needs to supply it before listings are searched.", "Marian"), "The search area is not known yet. Marian needs to supply it before listings are searched.");
   assert.equal(herName("Confirm with the agent the spring listing month Harlan wants before the bracketed timing is filled in (the spring timeline is unverified).", "Marian"), "Confirm with Marian the spring listing month Harlan wants before the bracketed timing is filled in (the spring timeline is unverified).");
   assert.equal(herName("If no document mentions the washer, write that in each of the three rows so the agent knows the answer is not in the paperwork.", "Marian"), "If no document mentions the washer, write that in each of the three rows so Marian knows the answer is not in the paperwork.");
@@ -304,6 +307,15 @@ test("she is called by her name, and somebody else's agent is not her", () => {
     "Hi Carla, please let me know when the agent can show the unit.",
     "Confirm the showing time with the agent.",
     "Confirm the home is listed with the agent.",
+    // Plain words behind "the agent", and it may still be somebody else.
+    "Confirm with the agent that sold 12 Elm St what it closed for.",
+    "Confirm that 12 Elm St is still available with the agent before the list goes out.",
+    "Confirm the area with the agent before the showing.",
+    "Confirm the lockbox code with the agent before Saturday.",
+    "Confirm the closing date with the lender or the agent before Friday.",
+    "Call Pine Street Realty about the condo, and confirm the dues with the agent before Friday.",
+    "Check with the agent for 12 Elm St, then confirm the price with the agent.",
+    "Write down the name of the agent to call about 12 Elm St.",
   ]) assert.equal(herName(same, "Barbara"), same);
   // The title names the other one, the text does not.
   assert.equal(herName("So the agent can send it.", "Barbara", "Draft the email to the lender. So the agent can send it."), "So the agent can send it.");
@@ -398,4 +410,81 @@ test("a first draft keeps what was said, never renames an agent in a letter, and
   reply = { draft: list, gaps: [] };
   const short = await draftDeliverable({ ...base, category: "Research", title: "Find condos", description: "No houses.", facts: ["needs: Dale needs a bedroom on the main floor for his mother."] });
   assert.deepEqual([short.body, short.gaps], [list, ["No note says “four-bedroom”. Check it."]]);
+});
+
+// Round twenty-five: sentences of our own that the nets took apart, each beside one they must still catch.
+test("days that are no single day are not in doubt, and one day still is", () => {
+  for (const fine of ["The painters work Monday-Friday.", "She prefers a Friday closing.", "Monday, Wednesday and Friday mornings work for Rosa."]) assert.equal(daysInDoubt(fine, "2026-12-16", null), false, fine);
+  for (const open of ["Rosa will call on Friday.", "Monday, Wednesday and Friday work for the photos."]) assert.ok(daysInDoubt(open, "2026-12-16", null), open);
+});
+
+test("a last name said for two people is hers too", () => {
+  for (const said of ["Leah and Owen Pratt want to sell.", "Leah & Owen Pratt want to sell."]) assert.equal(withoutGuessedNames(["Leah Pratt"], "Owen Pratt", said)("Leah Pratt will sign."), "Leah Pratt will sign.");
+  assert.equal(withoutGuessedNames(["Leah Pratt"], "Owen Pratt", "Owen Pratt: my wife Leah will sign")("Leah Pratt will sign."), "Leah will sign.");
+});
+
+test("a title stays a sentence without its weekday or its amount", () => {
+  assert.equal(withoutWeekday("Prepare a call sheet for this Friday's call with Gwen"), "Prepare a call sheet for the call with Gwen");
+  assert.equal(withoutWeekday("Draft a recap of last Sunday's open house"), "Draft a recap of the open house");
+  for (const same of ["Prepare the sheet for the Friday and Saturday showings", "Plan the Monday after Christmas", "Confirm Friday's and Saturday's tours", "Plan for the Tuesday at 2 PM tour", "Find the Sunday hours of the county office"]) assert.equal(withoutWeekday(same), same);
+  const text = "$300,000 $340,000 $15,000";
+  assert.equal(withoutAmount("Find homes priced at around $340,000", text), "Find homes");
+  assert.equal(withoutAmount("Draft the offer at $340,000 for Theo", text), "Draft the offer for Theo");
+  for (const same of ["Find homes over $300,000 and under $340,000 near Reno", "Find homes from $300,000 up to $340,000 in Reno", "Tell Rosa the home is under $340,000", "Draft a reply that Theo will not go over $340,000", "Draft a letter asking for a credit of around $15,000 for the roof"]) assert.equal(withoutAmount(same, text), same);
+});
+
+test("another unit on the same street is another place", () => {
+  for (const same of ["12 Elm Street sold for less than the home at 12 Elm Street, Unit 4.", "The offer for 12 Elm Street is higher than the one at 12 Elm Street North."]) assert.equal(onePlace(same), same);
+  assert.equal(onePlace("Photos of 12 Elm Street on Tuesday at 12 Elm Street."), "Photos of 12 Elm Street on Tuesday.");
+});
+
+test("an answer under its label and an hour in brackets stay in a draft", () => {
+  const plain = { title: "Pull the sales", description: "" };
+  assert.equal(oneName("Sales\n\nSeller's side:\nMarian", "Marian", "Research", plain), "Sales\n\nSeller's side:\nMarian");
+  assert.equal(oneName("Sales\n\nSource: county\nMarian", "Marian", "Research", plain), "Sales\n\nSource: county");
+  assert.equal(asNotes("[Check-in at 3 PM] [Check the price]"), "[Check-in at 3 PM] [ADD: Check the price]");
+});
+
+test("a paper to look in and a public office stay in what is missing", () => {
+  for (const same of ["Confirm with the preapproval letter that the limit is $420,000.", "Confirm with the HOA website that dogs are allowed.", "Check with the listing whether the washer stays.", "Confirm with the permit office that the deck permit was closed."]) assert.equal(onlyMissing(same, "Marian"), same);
+  assert.equal(onlyMissing("Confirm with Beth that the letter is ready.", "Marian"), "Whether the letter is ready.");
+  assert.equal(onlyMissing("Confirm with the listing agent that the washer stays.", "Marian"), "Whether the washer stays.");
+  assert.equal(onlyMissing("Confirm with the building manager that dogs are allowed.", "Marian"), "Whether dogs are allowed.");
+});
+
+test("a kind of home asked for in other words stays", () => {
+  stays("Find single-family homes in Reno.", "Rosa: a house, no condos and no townhomes");
+  stays("Find a detached home in Reno.", "Rosa: no shared walls");
+  stays("Find a waterfront home in Reno.", "Rosa: something on the water");
+  stays("Find move-in ready homes in Reno.", "Rosa: no fixer uppers please");
+  assert.equal(net("Find a detached, waterfront home in Reno.", "Rosa: a condo is fine"), "Find a home in Reno.");
+});
+
+test("a sentence means the same without its limit, or keeps it", () => {
+  stays("List repairs from the last six months.", "Rosa: everything we fixed since June");
+  assert.equal(net("Find three sales from the last six months or so near Oak.", "Rosa: what sold"), "Find three sales near Oak.");
+  for (const [text, left] of [["Do not include sales from the last month.", "from the last month"], ["No home on Fir St sold in the last six months.", "in the last six months"], ["Pull sales from within the last six months.", "within the last six months"]]) {
+    assert.equal(net(text, "Rosa: what sold"), text);
+    assert.deepEqual(stillUnsaid(text, "Rosa: what sold"), [left]);
+  }
+});
+
+test("what a point tells stays when the notes behind it go", () => {
+  for (const [text, want] of [
+    ["Beth's email (beth@foss.example, from unverified notes).", "Beth's email (beth@foss.example, unverified)."],
+    ["Confirm the roof year (unverified notes say 2019).", "Confirm the roof year (2019, unverified)."],
+    ["Confirm the photographer (the name is Lena Ortiz, from AI notes).", "Confirm the photographer (the name is Lena Ortiz, unverified)."],
+    ["Confirm the date (this comes from unverified notes).", "Confirm the date (unverified)."],
+    ["Confirm the earnest money, since the $9,500 is recorded only in unverified notes.", "Confirm the earnest money, since the $9,500 is unverified."],
+    ["Confirm the address, which came from unverified notes.", "Confirm the address, which is unverified."],
+    ["Confirm the showing day against the listing, since the facts are unverified.", "Confirm the showing day against the listing, since the notes are unverified."],
+    ["The survey is not in the notes from Tom.", "The survey is not in the notes from Tom."],
+  ]) assert.equal(plainly(text, "Marian"), want);
+  for (const letter of ["Those are the facts.", "Stick to the facts in the disclosure.", "I am writing because the fence is in the notes from the survey."]) assert.equal(plainly(letter, null), letter);
+});
+
+test("what a paper must say is for the assistant to check", () => {
+  const body = "Hi Beth,\n\nCould you send the letter?\n\nMarian";
+  for (const gap of ["Disclosures must say when the roof was done.", "Contract must say who pays the title fee."]) assert.deepEqual(toCheck([gap], body, "Marian"), [gap]);
+  assert.deepEqual(toCheck(["Rosa must say which bank she uses."], body, "Marian"), []);
 });
