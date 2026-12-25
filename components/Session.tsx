@@ -162,7 +162,7 @@ export function homeFor(role: Role): string {
 const SCREENS: Record<Role, string[]> = { agent: ["agent", "help"], va: ["va", "help"], admin: ["va", "admin", "help"] };
 
 /** The sign-in address that remembers the screen someone was on, or was sent a link to. */
-export function signInPath(): string {
+function signInPath(): string {
   const here = window.location.pathname + window.location.search;
   return ["/", "/agent", "/va", "/login"].includes(here) ? "/login" : `/login?next=${encodeURIComponent(here)}`;
 }

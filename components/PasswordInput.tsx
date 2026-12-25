@@ -1,13 +1,13 @@
 "use client";
 import { useState } from "react";
-import { Input, cx } from "./ui";
+import { Input } from "./ui";
 
 /** A password field that can show what was typed. A temporary password is read off a message and typed once. */
-export function PasswordInput({ className, ...rest }: Omit<React.ComponentProps<"input">, "type">) {
+export function PasswordInput(props: Omit<React.ComponentProps<"input">, "type" | "className">) {
   const [shown, setShown] = useState(false);
   return (
     <span className="relative block">
-      <Input type={shown ? "text" : "password"} className={cx("pr-16", className)} autoCapitalize="none" autoCorrect="off" spellCheck={false} {...rest} />
+      <Input type={shown ? "text" : "password"} className={"pr-16"} autoCapitalize="none" autoCorrect="off" spellCheck={false} {...props} />
       <button
         type="button"
         aria-label={shown ? "Hide password" : "Show password"}

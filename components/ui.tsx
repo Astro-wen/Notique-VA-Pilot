@@ -381,13 +381,12 @@ function caretToEnd(e: React.FocusEvent<HTMLInputElement | HTMLTextAreaElement>)
   }
 }
 
-export function Textarea({ className, onFocus, ...rest }: React.TextareaHTMLAttributes<HTMLTextAreaElement>) {
+export function Textarea({ className, ...rest }: Omit<React.TextareaHTMLAttributes<HTMLTextAreaElement>, "onFocus">) {
   return (
     <textarea
       className={cx(inputBase, "py-2 leading-relaxed", className)}
       onFocus={(e) => {
         if (rest.autoFocus) caretToEnd(e);
-        onFocus?.(e);
       }}
       {...rest}
     />

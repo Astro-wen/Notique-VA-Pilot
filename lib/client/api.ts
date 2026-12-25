@@ -67,7 +67,7 @@ export async function rpc<T = unknown>(fn: string, args: Record<string, unknown>
 
 /** Storage rejects bigger files. The Supabase Free plan is fixed at 50 MB; raise NEXT_PUBLIC_MAX_UPLOAD_MB after upgrading. */
 export const MAX_UPLOAD_MB = Number(process.env.NEXT_PUBLIC_MAX_UPLOAD_MB) || 50;
-export const MAX_UPLOAD_BYTES = MAX_UPLOAD_MB * 1024 * 1024;
+const MAX_UPLOAD_BYTES = MAX_UPLOAD_MB * 1024 * 1024;
 
 /** Why a file cannot be uploaded, in words a user can act on, or null when it is fine. */
 export function uploadProblem(file: File): string | null {

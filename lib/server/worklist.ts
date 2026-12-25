@@ -341,13 +341,13 @@ function whenText(at: Date, now: Date, tz: string): string {
 }
 
 /** A ticket the User wrote on, until a VA has answered. The newest message first. The ticket keeps its own row as well. */
-export function placeMessage(m: NewMessage, now: Date, tz: string): Placed {
+function placeMessage(m: NewMessage, now: Date, tz: string): Placed {
   const at = new Date(m.at);
   return { group: "messages", rank: 0, at: -at.getTime(), reason: m.count > 1 ? `${m.count} new messages` : "New message", tone: "today", when: whenText(at, now, tz) };
 }
 
 /** What a User did on her own, as a row among the new messages: her answer in her words, a request she cancelled, a file she added. */
-export function newsRow(n: News, userFirst: string): Pick<WorkItem, "key" | "kind" | "title" | "about" | "open"> {
+function newsRow(n: News, userFirst: string): Pick<WorkItem, "key" | "kind" | "title" | "about" | "open"> {
   if (n.kind === "cancelled") return { key: `cancelled:${n.id}`, kind: "ticket", title: `${userFirst} cancelled: ${n.text}`, open: { to: "ticket", project_id: n.project_id, task_id: n.id } };
   if (n.kind === "file") return { key: `file:${n.id}`, kind: "client", title: `New file from ${userFirst}: ${n.text}`, about: n.about, open: n.task_id ? { to: "ticket", project_id: n.project_id, task_id: n.task_id } : { to: "client", project_id: n.project_id, tab: "documents" } };
   return { key: `answer:${n.id}`, kind: "note", title: n.text, about: n.about, open: { to: "client", project_id: n.project_id } };
@@ -373,7 +373,7 @@ export function pressing(e: Pick<ConversationIn, "due_at">, now: Date): boolean 
 }
 
 /** Where a conversation to verify stands in its list: by its due time, or by the start of the day of the work inside it when that comes first. */
-export function verifyBy(e: Pick<ConversationIn, "due_at" | "early">, tz: string): number {
+function verifyBy(e: Pick<ConversationIn, "due_at" | "early">, tz: string): number {
   const due = e.due_at ? new Date(e.due_at).getTime() : NaN;
   const day = dayOf(e.early?.day);
   const start = day === null ? Infinity : startOf(day, tz);

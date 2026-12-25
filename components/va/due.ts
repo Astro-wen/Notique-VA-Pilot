@@ -29,7 +29,7 @@ export function soonLabel(tz: string): string {
 export const promisedDay = (task: Task, tz: string) => (etaOf(task) ? null : promisedFor(task, tz));
 
 /** The same whether or not there is an ETA. `text` says what that day is, `late` is how long ago it was, in words. */
-export function promisedFor(task: Task, tz: string): { group: "overdue" | "today" | "soon" | "later"; text: string; late: string | null } | null {
+function promisedFor(task: Task, tz: string): { group: "overdue" | "today" | "soon" | "later"; text: string; late: string | null } | null {
   if (!task.promised) return null;
   const at = Date.parse(task.promised);
   const today = Date.parse(ymd(tz));

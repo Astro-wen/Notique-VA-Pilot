@@ -131,8 +131,7 @@ button:disabled {
 @media (prefers-reduced-motion: reduce) {
   .rise,
   .flash,
-  .animate-spin,
-  .animate-pulse {
+  .animate-spin {
     animation: none !important;
   }
 }

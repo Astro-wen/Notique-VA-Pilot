@@ -476,7 +476,7 @@ const NO_WORK =
  * the subject the model gave is her or empty. Helen Park is another person, and so is a client with her first name.
  * "Helen and Ray Alvarado" are the family of Connie Alvarado.
  */
-export function promisedBy(user: string | null | undefined, client: string, subject: unknown, statement: string): boolean {
+function promisedBy(user: string | null | undefined, client: string, subject: unknown, statement: string): boolean {
   const words = (text: unknown) => (typeof text === "string" ? text.toLowerCase().split(/[^\p{L}\p{N}'-]+/u).filter(Boolean) : []);
   const [first, ...last] = words(user);
   if (!first || words(client).includes(first)) return false;
@@ -702,7 +702,7 @@ function reachesClient(text: string, first: string | null, client: string): bool
  * may stand cannot be told from the words with certainty, so for everybody else outside the rule is in the prompt alone,
  * except where the title itself asks for the draft of a message.
  */
-export function forHerToSend(task: { title: string; description: string }, statement: string, name: string | null | undefined, client: string): string {
+function forHerToSend(task: { title: string; description: string }, statement: string, name: string | null | undefined, client: string): string {
   const first = name?.trim().split(/\s+/)[0] || null;
   if (!reachesClient(task.title, first, client) && !reachesClient(task.description, first, client) && !ordersContact(task.title, task.description)) return cutWords(task.description, 600);
   const last = `Prepare it for ${first ?? "the User"} to send.`;
@@ -749,7 +749,7 @@ export async function transcribeScreenshots(imageUrls: string[]): Promise<string
     .join("\n");
 }
 
-export function formatMs(ms: number): string {
+function formatMs(ms: number): string {
   const total = Math.floor(ms / 1000);
   const h = Math.floor(total / 3600);
   const m = Math.floor((total % 3600) / 60);
