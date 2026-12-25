@@ -51,3 +51,45 @@ test("rs-1: the day a promise names for its own work, and no other", () => {
     "Ruth will send Dale the comps by Friday.",
   ]) assert.equal(day(statement), null, statement);
 });
+
+test("anew A1: the same sentence with another day is the one open promise it fits, whatever the task is called", () => {
+  const open: OpenPromise = { id: "monday", statement: "Ruth will email Dale the four homes by Monday, December 28.", day: "2026-12-28", suggested_task: task("Pull four homes for Dale") };
+  const note = { statement: "Ruth will email Dale the four homes by Tuesday, December 29.", follow_up_date: "2026-12-29" as string | null, suggested_task: task("Send the listings", "Research"), said: ["I will email you the four homes Tuesday."], before: [], around: [], condition: null };
+  const to = (over: Partial<typeof note>, all: OpenPromise[] = [open]) => madeAnew({ ...note, ...over }, all, ["Ruth Ames", "Dale Finch"])?.id ?? null;
+  assert.equal(to({}), "monday");
+  // The day is in the sentence and not in its field, or it can be two days.
+  assert.equal(to({ follow_up_date: null }), "monday");
+  assert.equal(to({ follow_up_date: null, statement: "Ruth will email Dale the four homes next Tuesday." }), "monday");
+  assert.equal(to({}, [open, { ...open, id: "second", day: "2026-12-30" }]), null);
+  assert.equal(to({}, [open, { ...open, id: "other", statement: "Ruth will email Dale the comps by Monday, December 28." }]), "monday");
+  // With a day of its own nothing but the same words will do.
+  assert.equal(to({ statement: "Ruth will email Dale the four homes with a garage by Tuesday, December 29." }), null);
+  assert.equal(to({ statement: "Ruth will email Dale the five homes by Tuesday, December 29." }), null);
+  // The same words about two homes.
+  const papers = { ...open, statement: "Ruth will send Dale the disclosures by Monday, December 28.", suggested_task: task("Get the disclosures for 12 Oak St") };
+  assert.equal(to({ statement: "Ruth will send Dale the disclosures by Tuesday, December 29.", suggested_task: task("Get the disclosures for 40 Elm St") }, [papers]), null);
+});
+
+test("anew A2: further work, a part of the work and work with the same kind of title are not the open promise", () => {
+  const same = (statement: string, title: string, was: string, before: string, category = "Research") =>
+    madeAnew({ statement, suggested_task: task(title, category), said: ["Ok."], before: [], around: [], condition: null }, [{ id: "x", statement: was, day: "2026-12-25", suggested_task: task(before, category) }], ["Ruth Ames", "Dale Finch"])?.id ?? null;
+  for (const [now, title, was, before] of [
+    ["Ruth will also send Dale three more homes with a garage.", "Find homes with a garage", "Ruth will send Dale homes by Friday, December 25.", "Find homes"],
+    ["Ruth will send Dale the contract for the second house.", "Get the contract", "Ruth will send Dale the contract by Friday, December 25.", "Get the contract"],
+    ["Ruth will tell Dale what prices in Tacoma look like.", "Research prices in Tacoma", "Ruth will send Dale recent sales near his house by Friday, December 25.", "Pull recent sales near the house"],
+    ["Ruth will send Dale the disclosures.", "Get the disclosures", "Ruth will send Dale the comps and the disclosures by Friday, December 25.", "Pull the comps and the disclosures"],
+    ["Ruth will call Dale.", "Call Dale", "Ruth will call Dale's lender by Friday, December 25.", "Call the lender"],
+  ]) assert.equal(same(now, title, was, before), null, now);
+  assert.equal(same("Ruth will send Dale homes for no more than $450,000.", "Find homes", "Ruth will send Dale homes by Friday, December 25.", "Find homes"), "x");
+});
+
+test("anew A2: the day of a listing, of an open house or of somebody else is not the day of the work", () => {
+  const day = (statement: string) => ownDay(statement, "2026-12-24");
+  for (const statement of [
+    "Ruth will send Dale the homes listed on January 4.",
+    "Ruth will send Dale the notes for the inspection on January 14.",
+    "Ruth will send Dale the numbers for the closing on January 29.",
+    "Ruth will send the comps and Dale will answer by January 4.",
+  ]) assert.equal(day(statement), null, statement);
+  for (const statement of ["Ruth will have the papers delivered on January 4.", "Ruth will get the photos and will send them by January 4.", "Ruth will send Dale the forms on January 4.", "Ruth will hold the open house on January 4.", "Ruth will send the flyers before the open house on January 4."]) assert.equal(day(statement), "2027-01-04", statement);
+});

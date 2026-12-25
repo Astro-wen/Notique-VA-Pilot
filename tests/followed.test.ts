@@ -1908,6 +1908,49 @@ test("rs-1: in an email only a line of her own is a promise of hers", async () =
   }
 });
 
+/* anew A1: the model links nothing and settles nothing, and calls the task something else. */
+const FOUR = { ...COMPS, statement: "Diane will email Connie the four homes by Monday, December 28 at noon.", follow_up_date: "2026-12-28", suggested_task: { title: "Pull four homes that fit Connie", description: "", category: "Listing shortlist" } };
+const FOUR_ANEW = { ...COMPS, statement: "Diane will email Connie the four homes by Tuesday, December 29 at 3 PM.", follow_up_date: "2026-12-29" as string | null, suggested_task: { title: "Send the listings to Connie", description: "", category: "Research" } };
+
+test("anew A1: the same promise with another day, tied to nothing by the model, moves its one ticket", async () => {
+  // Also when the model left the day out of its field.
+  for (const follow_up_date of ["2026-12-29", null]) {
+    clean();
+    const first = await add(user, "Texts with Connie", "text_upload", [FOUR], [], "Diane: I will email you the four homes Monday.");
+    const [ticket] = tables.tasks;
+    const second = await add(user, "Texts, Dec 24", "text_upload", [{ ...FOUR_ANEW, follow_up_date }], [], "Diane: I will email you the four homes Tuesday.");
+    for (const checked of [false, true]) {
+      if (checked) for (const event of [first, second]) await submit(event);
+      assert.deepEqual([tables.tasks.length, tables.tasks[0].id, ticket.status, ticket.origin_fact_id, factOf(second).supersedes_id], [1, ticket.id, "received", factOf(second).id, factOf(first).id]);
+      assert.deepEqual([await lists(ticket.id), await kinds(second, ticket.id)], [all("2026-12-29", false), ["2026-12-29 by 3 PM"]]);
+      assert.ok(ticket.description.startsWith(`After "Texts, Dec 24": ${FOUR_ANEW.statement}`), ticket.description);
+    }
+  }
+});
+
+test("anew A1: none is tied when two fit, or when the words were said before the open promise", async () => {
+  await add(user, "Texts with Connie", "text_upload", [FOUR], []);
+  await add(user, "Call with Connie", "text_upload", [{ ...FOUR, statement: "Diane will email Connie the comps by Monday, December 28." }]);
+  tables.facts[1].statement = FOUR.statement;
+  const third = await add(user, "Texts, Dec 24", "text_upload", [FOUR_ANEW]);
+  assert.deepEqual([tables.tasks.length, factOf(third).supersedes_id, factOf(third).follow_up_date], [3, null, "2026-12-29"]);
+  clean();
+  const newer = await add(user, "Texts with Connie", "text_upload", [FOUR]);
+  (tables.events.find((e) => e.id === newer) as Row).occurred_at = "2026-12-26T20:00:00-07:00";
+  const older = await add(user, "Older texts", "text_upload", [FOUR_ANEW]);
+  assert.deepEqual([tables.tasks.length, tables.tasks[0].origin_fact_id, factOf(older).supersedes_id], [2, factOf(newer).id, null]);
+});
+
+test("anew A2: delivered work promised once more after its day is over opens a ticket", async () => {
+  const was = { ...FOUR, statement: "Diane will send Connie the new listings by Friday, December 18.", follow_up_date: "2026-12-18" };
+  const first = await add(user, "Last week", "text_upload", [was]);
+  Object.assign(tables.tasks[0], { status: "delivered", delivered_at: "2026-12-18T20:00:00Z" });
+  Object.assign(tables.events[0], { occurred_at: "2026-12-16T20:00:00-07:00" });
+  factOf(first).follow_up_date = "2026-12-18";
+  await add(user, "This week", "text_upload", [{ ...was, statement: "Diane will send Connie the new listings by Monday, December 28.", follow_up_date: "2026-12-28", supersedes_id: factOf(first).id }]);
+  assert.deepEqual(tables.tasks.map((t) => t.status), ["delivered", "received"]);
+});
+
 test("seams-8, rs-4 and sw-3: another day for work that was delivered opens and suggests nothing, and new work still opens", async () => {
   const sales = { ...COMPS, statement: "Diane will send Connie three recent sales near 2214 Osage St before Sunday, December 27.", follow_up_date: "2026-12-27", suggested_task: { title: "Pull three recent comparable sales near 2214 Osage St", description: "Before Sunday, December 27.", category: "Research" } };
   const moved = { ...sales, change_type: "changed", statement: "Diane will send Connie three recent sales near 2214 Osage St on Monday, January 4.", follow_up_date: "2027-01-04", suggested_task: { title: "Pull three recent sales near 2214 Osage St", description: "With sale price, sale date and square footage.", category: "Research" } };

@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
-import { keepsDay, sameButDay } from "@/lib/server/keptday";
+import { hasItAlready, keepsDay, sameButDay } from "@/lib/server/keptday";
 
 // When a promise made anew without a day keeps the one it had. The whole way is in tests/followed.test.ts.
 const DALE = { statement: "Barbara will email Dale four homes that fit by noon on Friday, December 25.", day: "2026-12-25" };
@@ -60,4 +60,44 @@ test("only the day changed: the words of the two promises decide, never the titl
   assert.ok(sameButDay("Ruth will email Dale four homes that fit by Monday, January 4.", dale));
   assert.ok(sameButDay("Ruth will email Dale the four homes that fit on Monday, January 4 instead of Friday.", dale));
   assert.ok(!sameButDay("Ruth will email Dale four homes with a garage that fit by Monday, January 4.", dale));
+});
+
+test("anew A2: a day said without a weekday drops the old one too, and a greeting does not", () => {
+  for (const line of ["I'll have it in a week.", "It will be the 28th.", "Probably end of the week.", "Sometime in January.", "After my trip.", "When I'm back from Tucson.", "I'll do it this afternoon.", "First thing in the morning.", "It'll take a while.", "Let me finish the closing first.", "Not this week.", "Let's wait on that."]) {
+    assert.ok(!keeps(PLAIN, [line], []), line);
+    assert.ok(!keeps(PLAIN, ["Ok"], [line], null, [line]), line);
+  }
+  for (const line of ["Good morning! Ok, only with a garage.", "Connie said this morning that they need a garage.", "Homes that sold in the last six months.", "The one at 12 5th Ave NE has a garage."]) assert.ok(keeps(PLAIN, [line], []), line);
+});
+
+test("anew A2: only the day of the work itself may differ", () => {
+  for (const [now, was] of [
+    ["Ruth will email Dale the four homes next Tuesday.", "Ruth will email Dale the four homes by Monday, December 28."],
+    ["Ruth will email Dale the four homes by 3 PM Tuesday so he can decide.", "Ruth will email Dale the four homes by noon on Monday, December 28 so he can decide."],
+    ["Ruth will book the photographer for Tuesday, January 12 at 10 AM.", "Ruth will book the photographer for Thursday, January 7 at 10 AM."],
+    ["Ruth will call the lender on Thursday, December 31.", "Ruth will call the lender on Monday, December 28."],
+  ]) assert.ok(sameButDay(now, was), now);
+  for (const [now, was] of [
+    ["Ruth will send Dale the notes for the January 21 inspection.", "Ruth will send Dale the notes for the January 14 inspection."],
+    ["Ruth will print the flyers for the open house on Saturday, January 16.", "Ruth will print the flyers for the open house on Saturday, January 9."],
+    ["Ruth will send Dale the homes listed on January 11.", "Ruth will send Dale the homes listed on January 4."],
+    ["Ruth will send Dale homes sold within three months.", "Ruth will send Dale homes sold within six months."],
+    ["Ruth will send Dale directions to the 3 PM showing.", "Ruth will send Dale directions to the 2 PM showing."],
+    ["Ruth will send Dale the tax bill for next year.", "Ruth will send Dale the tax bill for this year."],
+    ["Ruth will send Tom the offer from Dale by Friday.", "Ruth will send Dale the offer from Tom by Friday."],
+    // It does not say what about.
+    ["Ruth will get back to Dale by Thursday, December 31.", "Ruth will get back to Dale by Monday, December 28."],
+  ]) assert.ok(!sameButDay(now, was), now);
+});
+
+test("anew A2: she has work that was delivered, unless it is a new round of it or something to do again", () => {
+  const has = (now: string, was: string, day: string | null = "2026-12-25") => hasItAlready(now, was, day, "2026-12-24");
+  const [now, was] = ["Ruth will email Dale the four homes by Monday, January 4.", "Ruth will email Dale the four homes by Friday, December 25."];
+  assert.ok(has(now, was));
+  assert.ok(has(now, was, "2026-12-24"));
+  assert.ok(has(now, "Ruth will email Dale the four homes.", null));
+  // The old day is over: next week's list.
+  assert.ok(!has(now, was, "2026-12-18"));
+  assert.ok(!has("Ruth will book the photographer for Tuesday, January 12.", "Ruth will book the photographer for Friday, December 25."));
+  assert.ok(!has("Ruth will call the lender by Monday, January 4.", "Ruth will call the lender by Friday, December 25."));
 });

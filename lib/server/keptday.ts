@@ -25,6 +25,12 @@ const MOVED = new RegExp(
 const FOR_A_DAY = new RegExp(`\\b(?:by|before|until|till|due|for|on|after|to|no\\s+later\\s+than)\\s+(?:about\\s+|around\\s+|early\\s+|late\\s+|maybe\\s+|sometime\\s+|then\\s+|on\\s+)*(?:${A_DAY}|${CLOCK})|\\bnext\\s+(?:week|month|weekend|(?:mon|tues|wednes|thurs|fri|satur|sun)day)\\b|\\b(?:some\\s?time|early|late(?:r)?)\\s+(?:${A_DAY})`, "i");
 /** A day or an hour that is only mentioned: "It might be Saturday", "Monday instead?". Today alone is when it was said. */
 const NAMED = new RegExp(`\\b(?:(?:mon|tues|wednes|thurs|fri|satur|sun)days?|weekend|tonight|tomorrow|${MONTHS}\\s+\\d{1,2}(?!\\d))\\b|(?<![\\w$])${CLOCK}`, "i");
+/** The same without a weekday: "in a week", "end of the week", "the 28th then", "after my trip", "let's wait on that". */
+const SOME_TIME = new RegExp(
+  "\\b(?:(?:in|within)\\s+(?:about\\s+|maybe\\s+)?(?:an?|one|two|three|four|five|six|seven|ten|\\d+|a\\s+few|a\\s+couple(?:\\s+of)?)\\s+(?:minutes|hours?|days?|weeks?|months?)|end\\s+of\\s+(?:the\\s+)?(?:business\\s+)?(?:day|week|month|year)|(?:this|in\\s+the)\\s+(?:afternoon|evening)|in\\s+the\\s+morning|not\\s+this\\s+(?:week|month)|next\\s+few\\s+(?:days|weeks)" +
+    `|(?:in|early|mid|late)\\s+${MONTHS}|\\d{1,2}(?:st|nd|rd|th)(?=\\s*(?:[.,;!?]|$|then\\b|instead\\b))|(?:after|when|once)\\s+(?:I|we|my|our)\\b|let\\s+me\\s+[^.!?]*\\bfirst|(?:take|be|need)\\s+a\\s+while|(?:let['\u2019]?s|(?:have|has|need)\\s+to)\\s+wait)\\b`,
+  "i",
+);
 /** Any word about time. The sentence of a note is written from what was said, so one there may be a new time for the work. */
 const TIMED = new RegExp(`\\b(?:${A_DAY}|weekend|morning|afternoon|evening|night|once|after|until|till|before|when|soon|later|earlier|immediately|right\\s+away|eventually|first\\s+thing|by\\s+(?:the|her|his|their|then|now|end|closing|lunch(?:time)?|early|mid|late|${MONTHS})|(?:in|early|mid|late)\\s+${MONTHS}|will\\s+not|wo\\w+n['\\u2019]t|no\\s+longer)\\b|(?<![\\w$])${CLOCK}`, "i");
 /** "Fri" alone, which is no day when it is written small: "a sun room". */
@@ -53,17 +59,50 @@ export interface Heard {
 /** Whether the promise keeps the day it had. */
 export function keepsDay(old: { statement: string; day: string }, note: { statement: string } & Heard): boolean {
   if (note.condition || !sameTimes(note.statement, old.statement, old.day)) return false;
-  const names = (line: string) => NAMED.test(line) || SHORT_DAY.test(line);
+  const names = (line: string) => NAMED.test(line) || SOME_TIME.test(line) || SHORT_DAY.test(line);
   return !note.said.some((line) => MOVED.test(line) || FOR_A_DAY.test(line) || names(line)) && !note.before.some(names) && !note.around.some((line) => MOVED.test(line));
 }
 
-const ANY_TIME = new RegExp(`(?:\\b(?:instead\\s+of|rather\\s+than|moved\\s+from)\\s+)?(?:(?:(?:mon|tues|wednes|thurs|fri|satur|sun)day,?\\s+)?${MONTHS}\\s+\\d{1,2}(?:st|nd|rd|th)?(?:,?\\s+\\d{4})?(?!\\d)|\\b(?:${A_DAY}|${CLOCK}))`, "gi");
+const ANY_TIME = new RegExp(`(?:\\b(?:instead\\s+of|rather\\s+than|moved\\s+from)\\s+)?(?:(?:this|next)\\s+(?=(?:mon|tues|wednes|thurs|fri|satur|sun)day))?(?:(?:(?:mon|tues|wednes|thurs|fri|satur|sun)day,?\\s+)?${MONTHS}\\s+\\d{1,2}(?:st|nd|rd|th)?(?:,?\\s+\\d{4})?(?!\\d)|\\b(?:${A_DAY}|${CLOCK}))`, "gi");
 /** Words that only lead to a day, or say nothing. */
 const SMALL = /^(?:a|an|the|by|on|before|until|at|now|instead)$/;
-export const wordsOf = (text: string) => new Set(text.replace(ANY_TIME, " ").toLowerCase().split(/[^\p{L}\p{N}$.,'\u2019-]+/u).map((w) => w.replace(/^[.,'\u2019-]+|[.,'\u2019-]+$/g, "")).filter((w) => w && !SMALL.test(w)));
+const inWords = (text: string) => text.toLowerCase().split(/[^\p{L}\p{N}$.,'\u2019-]+/u).map((w) => w.replace(/^[.,'\u2019-]+|[.,'\u2019-]+$/g, "")).filter((w) => w && !SMALL.test(w));
+export const wordsOf = (text: string) => new Set(inWords(text.replace(ANY_TIME, " ")));
+
+/** Things that have a day of their own. To hold the open house or to do something before it is work for that day. */
+const EVENT = "(?:open\\s+house|inspection|closing|showing|tour|meeting|appointment|appraisal|walk-?\\s?through|visit|party|auction|hearing)s?";
+/** In front of a date that belongs to something else than the work: "listed on", "sold within", "for the inspection on". */
+export const OF_A_THING = new RegExp(`\\b(?:\\p{L}{3,}ed|sold|built|held|(?:for|from|about|of)\\s+(?:[^\\s.,;]+\\s+){0,3}${EVENT})\\s+(?:on|at|in|within|for|since)\\s+(?:${CLOCK},?\\s+(?:on\\s+)?)?$`, "iu");
+/** To book or to move something for a day: that day is the one of the work. */
+const ARRANGES = /\b(?:will|to|and|then|also)\s+(?:book|(?:re-?)?schedule|arrange|order|reserve|move|set\s+up|line\s+up)\b|\b(?:booked|scheduled|arranged|ordered|reserved|moved|set\s+up|lined\s+up)\b/i;
+/** What may come behind the day of the work. Behind "the 3 PM" and "the January 14" comes the thing it is the day of. */
+const BEHIND = new RegExp(`^(?:\\s*(?:[.,;!?)]|$)|\\s+(?:(?:at|on|by|before|instead|rather|moved|so|and|or|if|once|because|since|with|for|to|then|morning|afternoon|evening|night)\\b|(?:(?:this|next)\\s+)?(?:${A_DAY}|${CLOCK})))`, "i");
+
+/** The words in their order, without the day and the hour of the work itself. The day of anything else stays one of them. */
+function worksWords(text: string): string[] {
+  const its = ARRANGES.test(text);
+  return inWords(text.replace(ANY_TIME, (time: string, at: number) => {
+    const [before, behind] = [text.slice(0, at), text.slice(at + time.length)];
+    const others = !/\b(?:by|no\s+later\s+than)\s+$/i.test(before) && (!BEHIND.test(behind) || (!its && (OF_A_THING.test(`${before}${/^(?:in|within|after)\s/i.test(time) ? "in " : ""}`) || /\b(?:for|of|from|since|between|through|to)\s+$/i.test(before))));
+    return others ? time : " ";
+  }));
+}
+
+/** Only that she will be in touch. Two of those can be about anything. */
+export const IN_TOUCH = /^(?:will|be|also|again|call|text|email|message|write|send|give|get|reach|contact|talk|speak|follow|check|let|know|touch|update|updates|answer|reply|respond|tell|ask|back|up|out|to|with|in|and|him|her|them|news|soon)$/;
 
 /** Whether a promise says word for word what the older one said, but for the day. */
 export function sameButDay(statement: string, before: string): boolean {
-  const [now, was] = [wordsOf(statement), wordsOf(before)];
-  return now.size === was.size && [...now].every((w) => was.has(w));
+  const names = new Set(statement.match(/\b[A-Z][a-z'\u2019]+/g)?.map((w) => w.toLowerCase()));
+  const now = worksWords(statement);
+  return now.join(" ") === worksWords(before).join(" ") && now.some((w) => !IN_TOUCH.test(w) && !names.has(w));
+}
+
+/**
+ * Whether work that was delivered is all that a promise in the same words with another day asks for. Not when the old day
+ * is over: then it is promised once more, like the new listings of every week. Not when there is nothing she could have by
+ * now either: a photographer booked for another day, a call. day: the one the older promise had. said: the day of the conversation.
+ */
+export function hasItAlready(statement: string, before: string, day: string | null, said: string): boolean {
+  return (!day || day >= said) && !ARRANGES.test(statement) && !/\bwill\s+(?:(?:also|then)\s+)?(?:call|phone|talk|speak|ask|remind|check|meet|follow|pay|post|run|host|hold)\b/i.test(statement) && sameButDay(statement, before);
 }
