@@ -15,6 +15,7 @@ import { inParts } from "./needed";
 import { accountHolds } from "./ownCard";
 import { deleteTranscription } from "./pipeline";
 import { BUCKET, db } from "./supabase";
+import { WROTE_ABOUT } from "./userNotes";
 
 const NOT_SAVED = "That was not saved. Try again.";
 const NOT_ALL = "Not everything was deleted. Try again.";
@@ -62,7 +63,7 @@ const WORK: [table: string, column: string][] = [
   ["mailboxes", "connected_by"],
   ["mail_senders", "decided_by"],
   ["task_drafts", "edited_by"],
-  ["user_notes", "updated_by"],
+  WROTE_ABOUT,
 ];
 
 /** Whether a VA or an admin has done work that stays. */

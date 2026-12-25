@@ -3,7 +3,8 @@ import { useEffect, useState } from "react";
 import { noticeWords } from "@/lib/client/format";
 import type { Notice } from "@/lib/types";
 
-const press = "btn min-h-7 font-medium text-accent hover:underline pointer-coarse:min-h-11";
+/** The margin keeps it clear of the bar with Deliver, which stays at the foot of the ticket. */
+const press = "btn min-h-7 scroll-mb-20 font-medium text-accent hover:underline pointer-coarse:min-h-11";
 
 /** That it was sent. It comes where the hand has just pressed, so in its first second it takes no press. */
 function Texted({ first, onTold }: { first: string; onTold: () => void }) {

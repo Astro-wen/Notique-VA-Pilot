@@ -8,6 +8,8 @@ import { UUID, type KitHandler, type ServerKit } from "./kit";
 import type { Profile, UserNote } from "@/lib/types";
 
 const MAX = 4000;
+/** The column that names who wrote last, for the count of what somebody did. */
+export const WROTE_ABOUT: [table: string, column: string] = ["user_notes", "updated_by"];
 type Row = { body: string; updated_by: string | null; updated_at: string };
 
 export function userNoteHandlers(kit: ServerKit): Record<string, KitHandler> {
