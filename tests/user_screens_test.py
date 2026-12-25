@@ -707,12 +707,14 @@ def main():
         # 10. Whom she can reach, and her own details
         page.goto(f"{BASE}/help")
         page.wait_for_selector("text=Who can see what I add?")
-        check("Help names nobody until the admin has", "Not happy with something?" not in text())
+        check("Help names nobody until the admin has", "Not happy with something?" not in text() and "How do I stop" not in text())
         S["contact"] = {"name": "Dora", "phone": "+13105550123", "email": None}
         ME.update(assistant_phone="+13105550147")
         page.goto(f"{BASE}/help")
         page.wait_for_selector("text=Not happy with something?")
         check("Help says whom to text or call", "Text or call Dora at (310) 555 0123." in " ".join(text().split()))
+        page.click("text=How do I stop, or get a copy of my notes and files?")
+        check("Help says how she stops and takes a copy", "Tell Dora. You get your clients, notes and files, and we delete everything here if you ask." in " ".join(text().split()), text())
         page.goto(f"{BASE}/agent")
         page.click("[aria-label='Account menu']")
         check("The menu texts and calls the assistant", [page.locator(f"[role=menuitem]:has-text('{w} VA1')").get_attribute("href") for w in ("Text", "Call")] == ["sms:+13105550147", "tel:+13105550147"])

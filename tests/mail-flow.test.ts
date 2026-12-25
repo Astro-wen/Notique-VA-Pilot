@@ -114,6 +114,10 @@ function listValues(inner: string): string[] {
 function condition(column: string, expr: string): ((row: Row) => boolean) | null {
   const value = (row: Row) => row[column] ?? null;
   if (expr === "is.null") return (row) => value(row) === null;
+  if (expr.startsWith("not.")) {
+    const other = condition(column, expr.slice(4));
+    return other && ((row) => !other(row));
+  }
   if (expr.startsWith("eq.")) return (row) => value(row) !== null && String(value(row)) === expr.slice(3);
   if (expr.startsWith("lt.")) return (row) => value(row) !== null && Date.parse(String(value(row))) < Date.parse(expr.slice(3));
   if (expr.startsWith("in.(") && expr.endsWith(")")) {

@@ -1127,7 +1127,7 @@ test("move: a conversation is read again under the right client, and nothing of 
   assert.deepEqual([connies.events.length, connies.facts.length, connies.tasks.length], [0, 0, 0]);
   assert.deepEqual([gils.events.map((e: Row) => [e.id, e.by_user]), gils.facts.length, gils.tasks.map((t: Row) => t.title)], [[[event, true]], 1, [CLEANERS.suggested_task.title]]);
   const log = tables.audit_log.filter((a) => a.action === "event.move");
-  assert.deepEqual(log.map((a) => [a.actor_id, a.object_id, a.detail]), [[USER.id, event, { from: PROJECT, to: GIL, title: "Texts with Connie Alvarado" }]]);
+  assert.deepEqual(log.map((a) => [a.actor_id, a.object_id, { ...a.detail, gone: [...a.detail.gone].sort() }]), [[USER.id, event, { agent_id: USER.id, from: PROJECT, to: GIL, title: "Texts with Connie Alvarado", gone: [...old].sort() }]]);
 });
 
 test("move: to a new client by name, and only to another client of the same User. A past one comes back", async () => {

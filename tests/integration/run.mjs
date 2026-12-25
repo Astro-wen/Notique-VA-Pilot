@@ -1318,6 +1318,105 @@ async function main() {
       check("not once the client is a past one", () => assert.deepEqual(past.coming, []));
       await wrote(admin.from("projects").delete().eq("id", client.id));
     });
+
+    await step(36, "Somebody leaves: closed everywhere, open again as before, a copy, then nothing is left and nobody else lost a row", async (check) => {
+      const set = await makePeople(admin, "America/Los_Angeles");
+      const { user: ruth, va: tess, other: boss } = set;
+      let gone = false;
+      const ok = async (query) => {
+        const res = await query;
+        if (res.error) throw new Error(res.error.message);
+        return res.data;
+      };
+      try {
+        await ok(admin.from("profiles").update({ role: "admin" }).eq("id", boss.id));
+        for (const person of [ruth, tess, boss]) await signIn(settings, person);
+        const client = await call(ruth, "createProject", { client_name: "Olive Marsh", deal_type: "buyer" });
+        const task = await call(ruth, "createTask", { project_id: client.id, title: "Find three homes" });
+        const upload = await call(ruth, "createUpload", { project_id: client.id, name: "Offer.txt" });
+        await ok(admin.storage.from("files").uploadToSignedUrl(upload.path, upload.token, Buffer.from("The offer."), { contentType: "text/plain" }));
+        await call(ruth, "addFile", { project_id: client.id, kind: "project", name: "Offer.txt", path: upload.path });
+        await call(tess, "createWatch", { project_id: client.id, condition: "The price changes" });
+        await call(tess, "connectMailbox", { agent_id: ruth.id });
+        await call(boss, "adminSetContact", { user_id: ruth.id, phone: "", notify: "off", brief: "email" });
+        const link = await call(tess, "createShareLink", { project_id: client.id });
+        // Verified notes that replace each other. The database locks them for as long as their conversation is there.
+        const said = [];
+        for (const [i, statement] of ["Olive can go to $370,000.", "Olive can go to $390,000."].entries()) {
+          const event = await ok(admin.from("events").insert({ project_id: client.id, agent_id: ruth.id, title: `Call ${i + 1}`, event_type: "call", source: "note", occurred_at: new Date(Date.now() - (2 - i) * 3600000).toISOString(), status: "in_review", created_by: ruth.id }).select("id").single());
+          await ok(admin.from("transcript_lines").insert({ event_id: event.id, idx: 0, speaker: "Olive", text: statement }));
+          const fact = await ok(admin.from("facts").insert({ event_id: event.id, project_id: client.id, section: "budget", statement, verdict: "approved", verified_by: tess.id, verified_at: new Date().toISOString(), origin: "ai", supersedes_id: said.at(-1)?.fact ?? null, change_type: i ? "changed" : "new", evidence: [], position: i }).select("id").single());
+          said.push({ event: event.id, fact: fact.id });
+        }
+        await ok(admin.from("events").update({ status: "submitted", submitted_at: new Date().toISOString(), submitted_by: tess.id }).in("id", said.map((s) => s.event)));
+        await ok(admin.from("audit_log").insert({ actor_id: ruth.id, action: "fact.correct", object_type: "fact", object_id: said[1].fact, detail: { statement: "Olive can go to $395,000." } }));
+        for (let i = 0; i < 80 && (await ok(admin.from("mailboxes").select("sync_started_at").eq("agent_id", ruth.id).single())).sync_started_at; i += 1) await sleep(250);
+        await ok(admin.from("mailboxes").update({ last_sync_at: "2026-01-01T00:00:00Z" }).eq("agent_id", ruth.id));
+
+        await call(boss, "adminSetClosed", { user_id: ruth.id, closed: true });
+        const out = await rpc(ruth, "me");
+        check("a closed User is turned away", () => assert.match(refusal(out), /^401 This account is closed\./));
+        const shared = await rpc(null, "shareView", { token: link.token });
+        const tried = await Promise.all([rpc(tess, "getProject", { project_id: client.id }), rpc(tess, "getTask", { task_id: task.id }), rpc(boss, "getProject", { project_id: client.id }), rpc(boss, "mailStatus", { agent_id: ruth.id })]);
+        check("the share link is over, and neither the VA nor an admin works in the account", () => assert.deepEqual([shared.status, ...tried.map(refusal)], [404, ...tried.map(() => "403 This account is closed.")]));
+        const lists = JSON.stringify([await call(tess, "me"), await call(tess, "vaWorklist"), await call(boss, "vaWorklist")]);
+        check("no list has a closed User", () => assert.ok(!lists.includes(ruth.id)));
+        const job = await fetch(`${APP}/api/cron/daily`, { headers: cronHeaders() });
+        const [watch, box, notes] = [await ok(admin.from("watches").select("last_checked_at").eq("agent_id", ruth.id).single()), await ok(admin.from("mailboxes").select("last_sync_at").eq("agent_id", ruth.id).single()), await ok(admin.from("notifications").select("kind").eq("agent_id", ruth.id))];
+        check("the daily job checks no watch and no mailbox, and sends no brief", () => assert.deepEqual([job.status, watch.last_checked_at, Date.parse(box.last_sync_at), notes], [200, null, Date.parse("2026-01-01T00:00:00Z"), []]));
+
+        await call(boss, "adminSetClosed", { user_id: ruth.id, closed: false });
+        const back = await call(ruth, "me");
+        const again = await rpc(null, "shareView", { token: link.token });
+        check("open again, all is as it was, the assistant too", () => assert.deepEqual([back.assistant, again.status], [tess.name, 200]));
+
+        const refused = await rpc(boss, "adminSetClosed", { user_id: tess.id, closed: true });
+        const since = (await ok(admin.from("assignments").select("created_at").eq("agent_id", ruth.id).single())).created_at;
+        await call(tess, "setTaskEta", { task_id: task.id, eta: new Date(Date.now() + 86400000).toISOString() });
+        await call(tess, "taskTimer", { task_id: task.id, action: "start" });
+        await call(boss, "adminSetClosed", { user_id: tess.id, closed: true, successor_id: va.id });
+        const links = await ok(admin.from("assignments").select("va_id,created_at").eq("agent_id", ruth.id));
+        const timer = await ok(admin.from("tasks").select("timer_started_at").eq("id", task.id).single());
+        check("a VA who leaves hands the Users on, with the day, and the timer stops", () => assert.deepEqual([refusal(refused), links, timer.timer_started_at], ["400 Choose who takes over.", [{ va_id: va.id, created_at: since }], null]));
+
+        const list = await call(boss, "adminExport", { user_id: ruth.id });
+        const copy = await call(boss, "adminExport", { user_id: ruth.id, project_id: client.id });
+        const file = await (await fetch(copy.files[0].url)).text();
+        check("the copy has the words, the notes and the files", () => assert.deepEqual([list.clients, copy.notes.map((n) => n.statement), copy.earlier.length, copy.conversations.map((c) => c.lines[0].text), copy.requests.map((r) => r.title), file], [[{ id: client.id, files: 1 }], ["Olive can go to $390,000.", "Olive can go to $370,000."], 0, ["Olive can go to $390,000.", "Olive can go to $370,000."], ["Find three homes"], "The offer."]));
+        const byVa = await rpc(va, "adminExport", { user_id: ruth.id });
+        check("only an admin gets it", () => assert.equal(byVa.status, 403));
+
+        // Who served the one who left is in the log under the VA. That row goes too.
+        const theirs = async () => {
+          const rows = await everything();
+          return { ...rows, audit_log: JSON.parse(rows.audit_log).filter((r) => r.detail?.agent_id !== ruth.id) };
+        };
+        const others = await theirs();
+        const wrong = await rpc(boss, "adminDeleteUser", { user_id: ruth.id, confirm: "Ruth" });
+        const worked = await rpc(boss, "adminDeleteUser", { user_id: tess.id });
+        check("another name deletes nothing, and a VA who did work stays", () => assert.deepEqual([wrong.status, worked.status], [400, 400]));
+        const holds = await call(boss, "adminAccountHolds", { user_id: ruth.id });
+        await call(boss, "adminDeleteUser", { user_id: ruth.id, confirm: ruth.name });
+        gone = true;
+        const left = {};
+        for (const table of ["projects", "events", "tasks", "watches", "mailboxes", "mail_messages", "mail_senders", "client_contacts", "contact_prefs", "assignments", "notifications", "push_devices"]) left[table] = (await ok(admin.from(table).select("agent_id").eq("agent_id", ruth.id))).length;
+        for (const table of ["facts", "files", "share_links"]) left[table] = (await ok(admin.from(table).select("id").eq("project_id", client.id))).length;
+        left.lines = (await ok(admin.from("transcript_lines").select("id").in("event_id", said.map((s) => s.event)))).length;
+        left.profiles = (await ok(admin.from("profiles").select("id").eq("id", ruth.id))).length;
+        left.storage = (await ok(admin.storage.from("files").list(ruth.id))).length;
+        const signs = await admin.auth.admin.getUserById(ruth.id);
+        check("nothing is left in any table, in storage or of the sign in", () => assert.deepEqual([Object.entries(left).filter(([, n]) => n), !!signs.data?.user], [[], false]));
+        const log = await ok(admin.from("audit_log").select("actor_id,action,detail").or(`actor_id.eq.${ruth.id},object_id.in.(${[ruth.id, client.id, task.id, ...said.flatMap((s) => [s.event, s.fact])].join(",")})`));
+        check("the log keeps one row, with the counts and no name", () => assert.deepEqual(log, [{ actor_id: boss.id, action: "user.delete", detail: { role: "agent", clients: 1, requests: 1, files: 1, conversations: holds.conversations } }]));
+        const after = await theirs();
+        check("the other User has every row", () => assert.deepEqual(after, others));
+      } finally {
+        // Notes stay locked until their conversation is gone.
+        await admin.from("events").delete().eq("agent_id", ruth.id);
+        await admin.from("projects").delete().eq("agent_id", ruth.id);
+        await removePeople(admin, gone ? { ...set, user: null } : set);
+      }
+    });
   } finally {
     if (app) await app.stop();
     fs.rmSync(pushDir, { recursive: true, force: true });

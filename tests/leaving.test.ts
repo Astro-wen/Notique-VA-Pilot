@@ -1,0 +1,317 @@
+import assert from "node:assert/strict";
+import { randomUUID } from "node:crypto";
+import { beforeEach, test } from "node:test";
+import { strFromU8, unzipSync } from "fflate";
+import type { Fact, Profile } from "@/lib/types";
+import { freeName, makeCopy, notesText, type ClientCopy } from "@/lib/client/copyOfUser";
+
+// Somebody leaves. The real handlers run against a database, a storage and a sign in service held in memory.
+// eslint-disable-next-line @typescript-eslint/no-explicit-any
+type Row = Record<string, any>;
+let tables: Record<string, Row[]> = {};
+let stored: string[] = [];
+let transcripts: Record<string, number> = {};
+/** Runs once, right after this table was changed. */
+let meanwhile: { table: string; run: () => void } | null = null;
+
+function passes(row: Row, column: string, expr: string): boolean {
+  if (column === "or") return expr.slice(1, -1).split(",").some((p) => passes(row, p.slice(0, p.indexOf(".")), p.slice(p.indexOf(".") + 1)));
+  if (expr.startsWith("not.")) return !passes(row, column, expr.slice(4));
+  const [field, inner] = column.split("->>");
+  const raw = inner ? row[field]?.[inner] : row[field];
+  const value = raw === null || raw === undefined ? null : String(raw);
+  if (expr === "is.null") return value === null;
+  const [op, wanted] = [expr.slice(0, expr.indexOf(".")), expr.slice(expr.indexOf(".") + 1)];
+  if (op === "neq") return value !== wanted;
+  if (value === null) return false;
+  if (op === "eq") return value === wanted;
+  if (op === "in") return wanted.slice(1, -1).split(",").map((v) => v.replace(/^"|"$/g, "")).includes(value);
+  throw new Error(`unknown filter ${column}=${expr}`);
+}
+
+function database(url: URL, init: RequestInit | undefined): Response {
+  const name = url.pathname.slice("/rest/v1/".length);
+  const rows = (tables[name] ??= []);
+  const method = init?.method ?? "GET";
+  const body = typeof init?.body === "string" ? JSON.parse(init.body) : null;
+  const filters = [...url.searchParams].filter(([k]) => !["select", "order", "columns", "limit", "offset", "on_conflict"].includes(k));
+  let out = rows.filter((r) => filters.every(([k, v]) => passes(r, k, v)));
+  if (method === "POST")
+    out = (Array.isArray(body) ? body : [body]).map((sent: Row) => {
+      const same = name === "assignments" && rows.find((r) => r.va_id === sent.va_id && r.agent_id === sent.agent_id);
+      if (same) return Object.assign(same, sent);
+      const row = { id: randomUUID(), ...sent };
+      rows.push(row);
+      return row;
+    });
+  if (method === "PATCH") for (const r of out) Object.assign(r, body);
+  if (method === "DELETE") tables[name] = rows.filter((r) => !out.includes(r));
+  if (method !== "GET" && meanwhile?.table === name) {
+    const { run } = meanwhile;
+    meanwhile = null;
+    run();
+  }
+  const total = out.length;
+  const from = Number(url.searchParams.get("offset") ?? 0);
+  if (method === "GET") out = out.slice(from, from + Number(url.searchParams.get("limit") ?? 1000));
+  const single = (new Headers(init?.headers).get("accept") ?? "").includes("vnd.pgrst.object+json");
+  if (single && out.length !== 1) return Response.json({ code: "PGRST116", message: "no single row" }, { status: 406 });
+  if (method === "HEAD") return new Response(null, { headers: { "content-range": `*/${total}` } });
+  return Response.json(single ? out[0] : out);
+}
+
+/** Lists one folder, as storage does: a folder has no id. */
+function storage(url: URL, init: RequestInit | undefined): Response {
+  const body = JSON.parse(String(init?.body));
+  if (init?.method === "DELETE") {
+    stored = stored.filter((p) => !body.prefixes.includes(p));
+    return Response.json([]);
+  }
+  const under = stored.filter((p) => p.startsWith(`${body.prefix}/`)).map((p) => p.slice(body.prefix.length + 1));
+  const names = [...new Set(under.map((p) => p.split("/")[0]))].map((n) => ({ name: n, id: under.includes(n) ? randomUUID() : null }));
+  return Response.json(names.slice(body.offset, body.offset + body.limit));
+}
+
+process.env.NEXT_PUBLIC_SUPABASE_URL = "http://database.invalid";
+process.env.SUPABASE_SECRET_KEY = "unit-test";
+process.env.ASSEMBLYAI_API_KEY = "unit-test";
+globalThis.fetch = async (input, init) => {
+  const url = new URL(input instanceof Request ? input.url : String(input));
+  if (url.hostname === "files.invalid") return url.pathname === "/gone" ? new Response(null, { status: 404 }) : new Response(`bytes of ${url.pathname}`);
+  if (url.hostname === "api.assemblyai.com") {
+    const id = url.pathname.split("/").at(-1) as string;
+    const status = transcripts[id] ?? 404;
+    if (status === 200) delete transcripts[id];
+    return Response.json({}, { status });
+  }
+  if (url.pathname.startsWith("/storage/")) return storage(url, init);
+  if (url.pathname.startsWith("/auth/v1/admin/users/")) {
+    const id = url.pathname.split("/").at(-1);
+    tables.profiles = tables.profiles.filter((p) => p.id !== id);
+    return Response.json({});
+  }
+  return database(url, init);
+};
+console.error = () => {};
+
+const { handlers } = await import("@/lib/server/rpc");
+const { reachFor } = await import("@/lib/server/notices");
+
+const person = (role: Profile["role"], name: string) => ({ id: randomUUID(), role, name, email: `${name.split(" ")[0].toLowerCase()}@example.invalid`, timezone: "America/Los_Angeles", closed_at: null }) as unknown as Profile;
+const RUTH = person("agent", "Ruth Ames");
+const DORA = person("agent", "Dora Lane");
+const TESS = person("va", "Tess Moe");
+const TOBY = person("va", "Toby Cole");
+const LENA = person("admin", "Lena Park");
+const ADA = person("admin", "Ada Boss");
+const call = (who: Profile, name: string, args: Row = {}) => handlers[name]({ profile: who }, args) as Promise<Row>;
+const row = (p: Profile) => tables.profiles.find((x) => x.id === p.id);
+const links = () => tables.assignments.map((l) => [l.va_id === TOBY.id ? "Toby" : "Tess", l.agent_id === RUTH.id ? "Ruth" : "Dora", l.created_at]).sort();
+
+beforeEach(() => {
+  [stored, transcripts, meanwhile] = [[], {}, null];
+  tables = {
+    profiles: [RUTH, DORA, TESS, TOBY, LENA, ADA].map((p) => ({ ...p })) as unknown as Row[],
+    assignments: [
+      { va_id: TESS.id, agent_id: RUTH.id, created_at: "2026-11-01T00:00:00Z" },
+      { va_id: TESS.id, agent_id: DORA.id, created_at: "2026-11-02T00:00:00Z" },
+      { va_id: TOBY.id, agent_id: DORA.id, created_at: "2026-10-01T00:00:00Z" },
+    ],
+    audit_log: [],
+  };
+});
+
+test("a VA who leaves hands the Users on with their days, and an earlier day of the new VA stays", async () => {
+  await assert.rejects(call(LENA, "adminSetClosed", { user_id: TESS.id, closed: true }), { message: "Choose who takes over." });
+  await assert.rejects(call(LENA, "adminSetClosed", { user_id: TESS.id, closed: true, successor_id: DORA.id }), { message: "Choose another VA." });
+  assert.equal(row(TESS)?.closed_at, null);
+  await call(LENA, "adminSetClosed", { user_id: TESS.id, closed: true, successor_id: TOBY.id });
+  assert.deepEqual(links(), [["Toby", "Dora", "2026-10-01T00:00:00Z"], ["Toby", "Ruth", "2026-11-01T00:00:00Z"]]);
+  assert.ok(row(TESS)?.closed_at);
+  // A closed VA takes over nobody.
+  await assert.rejects(call(LENA, "adminSetClosed", { user_id: TOBY.id, closed: true, successor_id: TESS.id }), { message: "Choose another VA." });
+  await call(LENA, "adminSetClosed", { user_id: TOBY.id, closed: true, successor_id: null });
+  assert.deepEqual(links(), []);
+  await call(LENA, "adminSetClosed", { user_id: TESS.id, closed: false });
+  assert.deepEqual([row(TESS)?.closed_at, links()], [null, []]);
+});
+
+test("only the timers that can be this VA's are stopped", async () => {
+  const started = new Date(Date.now() - 60000).toISOString();
+  tables.tasks = [RUTH, DORA].map((u) => ({ id: randomUUID(), agent_id: u.id, logged_ms: 1000, timer_started_at: started }));
+  await call(LENA, "adminSetClosed", { user_id: TESS.id, closed: true, successor_id: null });
+  assert.equal(tables.tasks[0].timer_started_at, null);
+  assert.ok(tables.tasks[0].logged_ms >= 61000 && tables.tasks[0].logged_ms < 70000);
+  // Toby serves Dora as well.
+  assert.equal(tables.tasks[1].timer_started_at, started);
+});
+
+test("nobody closes the own account, and one admin always stays", async () => {
+  await assert.rejects(call(LENA, "adminSetClosed", { user_id: LENA.id, closed: true }), { message: "You cannot close your own account." });
+  await assert.rejects(call(LENA, "adminDeleteUser", { user_id: LENA.id }), { message: "You cannot delete your own account." });
+  await assert.rejects(call(TESS, "adminSetClosed", { user_id: RUTH.id, closed: true }), { status: 403 });
+  // At the same moment the other one closes this one.
+  const other = () => (meanwhile = { table: "profiles", run: () => Object.assign(row(LENA) as Row, { closed_at: "2026-12-26T00:00:00Z" }) });
+  other();
+  await assert.rejects(call(LENA, "adminSetClosed", { user_id: ADA.id, closed: true }), { message: "The last admin stays." });
+  assert.equal(row(ADA)?.closed_at, null);
+  Object.assign(row(LENA) as Row, { closed_at: null });
+  other();
+  await assert.rejects(call(LENA, "adminUpdateUser", { user_id: ADA.id, name: ADA.name, role: "va" }), { message: "The last admin stays." });
+  assert.equal(row(ADA)?.role, "admin");
+});
+
+test("a closed User gets no notice, and no VA", async () => {
+  process.env.RESEND_API_KEY = "unit-test";
+  process.env.EMAIL_FROM = "Notique <hello@example.invalid>";
+  tables.contact_prefs = [{ agent_id: RUTH.id, phone: null, notify: "email", brief: "email" }];
+  assert.equal((await reachFor(RUTH.id)).email, true);
+  await call(LENA, "adminSetClosed", { user_id: RUTH.id, closed: true });
+  assert.equal((await reachFor(RUTH.id)).email, false);
+  await assert.rejects(call(LENA, "adminSetAssignment", { va_id: TOBY.id, agent_id: RUTH.id, on: true }));
+  // The old one is kept, so that opening the account again brings everything back.
+  assert.equal(links().length, 3);
+  delete process.env.RESEND_API_KEY;
+  delete process.env.EMAIL_FROM;
+});
+
+test("everything of a User goes, a step that fails leaves the person closed, and the next try ends it", async () => {
+  const mine = (u: Profile) => {
+    const [project, event, deleted, note, oldNote, task] = Array.from({ length: 6 }, () => randomUUID());
+    (tables.projects ??= []).push({ id: project, agent_id: u.id, client_name: "Olive Marsh", is_own: false });
+    (tables.events ??= []).push({ id: event, agent_id: u.id, project_id: project, stt_id: `stt-${u.name.split(" ")[0]}` });
+    (tables.tasks ??= []).push({ id: task, agent_id: u.id, project_id: project });
+    (tables.facts ??= []).push({ id: note, event_id: event, project_id: project });
+    tables.audit_log.push(
+      { id: 1, actor_id: u.id, action: "fact.correct", object_type: "fact", object_id: note, detail: { statement: "Olive has $395,000." } },
+      { id: 2, actor_id: TESS.id, action: "task.open", object_type: "task", object_id: task, detail: { title: "Find a home" } },
+      // Of a conversation that was deleted while the account was open: its notes, and its transcript that would not go.
+      { id: 3, actor_id: TESS.id, action: "event.delete", object_type: "event", object_id: deleted, detail: { agent_id: u.id, title: "Call with Olive", gone: [oldNote], transcript_left: `old-${u.name.split(" ")[0]}` } },
+      { id: 4, actor_id: TESS.id, action: "event.submit", object_type: "event", object_id: deleted, detail: {} },
+      { id: 5, actor_id: TESS.id, action: "fact.settle", object_type: "fact", object_id: oldNote, detail: { statement: "Olive said more." } },
+      { id: 6, actor_id: LENA.id, action: "assignment.add", object_type: "profile", object_id: TESS.id, detail: { agent_id: u.id } },
+    );
+    stored.push(`${u.id}/${project}/offer.pdf`, `${u.id}/${project}/more/plan.pdf`);
+    transcripts[`stt-${u.name.split(" ")[0]}`] = transcripts[`old-${u.name.split(" ")[0]}`] = 200;
+  };
+  mine(RUTH);
+  mine(DORA);
+  const dora = () => JSON.stringify([...["projects", "events", "tasks", "facts"].map((t) => tables[t].at(-1)), tables.audit_log.filter((r) => r.action !== "user.close" && r.action !== "user.delete").slice(-6), stored.slice(-2), transcripts["stt-Dora"]]);
+  const before = dora();
+  assert.deepEqual(await call(LENA, "adminAccountHolds", { user_id: RUTH.id }), { clients: 1, conversations: 1, requests: 1, files: 2, work: false });
+  await assert.rejects(call(LENA, "adminDeleteUser", { user_id: RUTH.id, confirm: "Ruth" }), { message: "Type Ruth Ames to delete." });
+  assert.equal(row(RUTH)?.closed_at, null);
+
+  transcripts["stt-Ruth"] = 500;
+  await assert.rejects(call(LENA, "adminDeleteUser", { user_id: RUTH.id, confirm: "Ruth Ames" }), { message: "Not everything was deleted. Try again." });
+  assert.ok(row(RUTH)?.closed_at);
+  // The number of the transcript is still known.
+  assert.equal(tables.events.length, 2);
+
+  transcripts["stt-Ruth"] = 200;
+  await call(LENA, "adminDeleteUser", { user_id: RUTH.id, confirm: " Ruth Ames " });
+  assert.deepEqual([row(RUTH), tables.projects.length, tables.events.length, stored.length, Object.keys(transcripts).sort()], [undefined, 1, 1, 2, ["old-Dora", "stt-Dora"]]);
+  assert.equal(dora(), before);
+  const left = tables.audit_log.filter((r) => JSON.stringify(r).includes(RUTH.id));
+  assert.deepEqual(left.map((r) => [r.actor_id, r.action, r.detail]), [[LENA.id, "user.delete", { role: "agent", clients: 1, conversations: 1, requests: 1, files: 2 }]]);
+  assert.ok(!JSON.stringify(tables).includes("Ruth"));
+});
+
+test("a VA who did work cannot be deleted, one who did none goes", async () => {
+  tables.facts = [{ id: randomUUID(), verified_by: TESS.id }];
+  await assert.rejects(call(LENA, "adminDeleteUser", { user_id: TESS.id, successor_id: null }), { message: "Tess Moe has done work here. Close the account instead." });
+  await call(LENA, "adminDeleteUser", { user_id: TOBY.id, successor_id: null });
+  assert.equal(row(TOBY), undefined);
+  assert.ok(row(TESS));
+});
+
+/* ---------- The copy ---------- */
+
+const note = (more: Partial<Fact>) => ({ id: randomUUID(), section: "budget", statement: "Olive can go to $390,000.", event_occurred_at: "2026-12-24T20:00:00Z", follow_up_date: null, follow_up_condition: null, evidence: [], ...more }) as Fact;
+const client = (more: Partial<ClientCopy> = {}): ClientCopy =>
+  ({ project: { id: "p", client_name: "Olive Marsh", deal_type: "buyer", area: "Ballard", budget: null, is_own: false }, contacts: [], notes: [], waiting: [], answered: [], earlier: [], conversations: [], requests: [], files: [], links: [], ...more }) as unknown as ClientCopy;
+
+test("Notes.txt says who the client is, the notes by section, the requests and the words", () => {
+  const text = notesText(
+    client({
+      contacts: [{ kind: "phone", value: "+12065550188", person: "Olive" }] as ClientCopy["contacts"],
+      notes: [note({}), note({ section: "next_steps", statement: "Ruth will send the plan.", follow_up_date: "2026-12-28", unverified: true })],
+      conversations: [{ title: "First call", source: "recording", occurred_at: "2026-12-24T20:00:00Z", summary: "They talked.", lines: [{ speaker: "Olive", text: "We can go to 390." }] }],
+      requests: [{ title: "Find a home", description: "Three of them.", status: "delivered", delivered_at: "2026-12-25T20:00:00Z", messages: [{ at: "2026-12-24T21:00:00Z", by: "Tess Moe", body: "Which area?" }] }] as unknown as ClientCopy["requests"],
+      links: [{ name: "Listing", url: "https://example.com/1" }],
+    }),
+    "America/Los_Angeles",
+    ["Offer.pdf"],
+  );
+  assert.equal(
+    text.replace(/^\uFEFF/, "").replace(/\r\n/g, "\n"),
+    `Olive Marsh
+Buyer, Ballard
+206 555 0188 (Olive)
+
+
+BUDGET AND FINANCING
+
+- Olive can go to $390,000.
+  Said Thu, Dec 24, 2026
+
+
+PROMISES
+
+- Ruth will send the plan.
+  Unverified
+  Due Mon, Dec 28, 2026
+  Said Thu, Dec 24, 2026
+
+
+REQUESTS
+
+- Find a home
+  Delivered Fri, Dec 25, 2026
+  Three of them.
+  Thu, Dec 24, 2026, 1:00 PM, Tess Moe
+    Which area?
+
+
+CONVERSATIONS
+
+First call
+Recording, Thu, Dec 24, 2026, 12:00 PM
+
+They talked.
+
+Olive: We can go to 390.
+
+
+LINKS
+
+- Listing
+  https://example.com/1
+
+
+FILES THAT COULD NOT BE ADDED
+
+- Offer.pdf
+`,
+  );
+});
+
+test("a file gets a name every computer takes, and no two are the same", () => {
+  const taken = new Set<string>();
+  assert.deepEqual(["a/b:c.pdf", "A b c.pdf", "..", "x".repeat(200) + ".pdf"].map((n) => freeName(n, taken)), ["a b c.pdf", "A b c 2.pdf", "File", `${"x".repeat(100)}.pdf`]);
+});
+
+test("the zip has a folder for each client, and names what could not be fetched", async () => {
+  const cards: Record<string, ClientCopy> = {
+    one: client({ files: [{ name: "Offer.pdf", url: "http://files.invalid/offer" }, { name: "Lost.pdf", url: "http://files.invalid/gone" }, { name: "Never.pdf", url: null }] }),
+    two: client(),
+    own: client({ project: { client_name: "Ruth", is_own: true } as ClientCopy["project"] }),
+  };
+  const heard: number[] = [];
+  const { zip, missing } = await makeCopy({ name: "Ruth Ames", timezone: "America/Los_Angeles", clients: ["one", "two", "own"].map((id) => ({ id, files: 0 })) }, async (id) => cards[id], (n) => heard.push(n));
+  const files = unzipSync(new Uint8Array(await zip.arrayBuffer()));
+  assert.deepEqual(Object.keys(files).sort(), ["Olive Marsh 2/Notes.txt", "Olive Marsh/Files/Offer.pdf", "Olive Marsh/Notes.txt"]);
+  assert.equal(strFromU8(files["Olive Marsh/Files/Offer.pdf"]), "bytes of /offer");
+  assert.match(strFromU8(files["Olive Marsh/Notes.txt"]), /- Lost\.pdf\r\n- Never\.pdf/);
+  assert.deepEqual([missing, heard], [2, [1, 2, 3]]);
+});
