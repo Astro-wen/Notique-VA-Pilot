@@ -1005,7 +1005,7 @@ def notices(browser, session):
 
     def read(page, state, **more):
         told.clear()
-        told.update(state=state, **more)
+        told.update(state=state, given_at=NOW, **more)
         page.goto(f"{BASE}/va?view=project&agent={UID}&id={PID}&tab=tickets&task={request}")
         page.wait_for_selector("text=Which part of Irvine?")
         page.wait_for_timeout(300)
