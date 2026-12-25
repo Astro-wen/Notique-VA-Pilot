@@ -6,6 +6,10 @@ const SEASON = "(?:[sS]pring|[sS]ummer|[fF]all|[aA]utumn|[wW]inter)";
 const DAY = "(?:Mon|Tues|Wednes|Thurs|Fri|Satur|Sun)day";
 const TIME = "\\d{1,2}(?::\\d{2})?\\s?(?:[aApP][mM]\\b|[aApP]\\.[mM]\\.)";
 const STREET = "(?:St|Ave|Pl|Rd|Dr|Ln|Ct|Way|Blvd|Row|Lane|Court|Street|Avenue|Place|Road|Drive|Terrace|Circle)";
+/** What follows a house number: "Harbor Ln", "N 5th Ave". Case counts. */
+export const STREET_NEXT = "\\s+(?:[NSEW]{1,2}\\.?\\s+)?(?:(?:[A-Z][A-Za-z'\u2019]*|\\d+(?:st|nd|rd|th))\\s+){1,3}(?:St|Ave|Pl|Rd|Dr|Ln|Ct|Way|Blvd|Row|Ter|Cir|Pkwy|Hwy|Trl|Lane|Court|Street|Avenue|Place|Road|Drive|Terrace|Circle|Boulevard|Parkway|Highway|Trail)\\b";
+/** Behind a month and a number that has no weekday in front: June who is shown 27 Harbor Ln names no date. */
+const NO_HOUSE = `(?!${STREET_NEXT})`;
 /** A month with no day behind it: "June", "June 2027". "June 12" is a date of its own. */
 const MONTH_ALONE = `${MONTH}\\b(?!\\.?\\s+\\d{1,2}(?:st|nd|rd|th)?\\b)(?:\\s+\\d{4}\\b)?`;
 
@@ -15,7 +19,7 @@ const FIGURE = [
   // 6.25%   5 percent
   "\\d+(?:\\.\\d+)?\\s?(?:%|percent\\b)",
   // Monday, December 28 at noon   January 29, 2027   Dec 3
-  `(?:${DAY},?\\s+)?\\b${MONTH}\\.?\\s+\\d{1,2}(?:st|nd|rd|th)?\\b(?:,\\s+\\d{4}\\b)?(?:\\s+at\\s+(?:${TIME}|noon|midnight))?`,
+  `(?:${DAY},?\\s+${MONTH}\\.?\\s+\\d{1,2}|\\b${MONTH}\\.?\\s+\\d{1,2}(?!\\d)${NO_HOUSE})(?:st|nd|rd|th)?\\b(?:,\\s+\\d{4}\\b)?(?:\\s+at\\s+(?:${TIME}|noon|midnight))?`,
   // end of June   the end of the month
   `\\b(?:[eE]nd|[mM]iddle|[bB]eginning|[sS]tart)\\s+of\\s+(?:(?:the|this|next)\\s+(?:week|month|year)\\b|(?:the\\s+)?${SEASON}\\b|${MONTH_ALONE})`,
   // early January   mid March 2027
@@ -180,6 +184,7 @@ function mentions(text: string, today: string, due?: string | null): Mention[] {
     }
     // "Dana may 5 times out of ten" is not a date.
     if (g.month === "may" && !g.dow && !/\b(?:by|on|than|until|before|after)\s+$/i.test(head)) continue;
+    if (g.month && !g.dow && new RegExp(`^${STREET_NEXT}`).test(tail)) continue;
     const slash = !!g.m && !g.y;
     if (slash && !g.dow && (!DATE_NEXT.test(head) || FRACTION.test(tail))) continue;
     const month = g.month ? MONTH_NAMES.findIndex((m) => m.slice(0, 3).toLowerCase() === g.month.slice(0, 3).toLowerCase()) + 1 : Number(g.m);

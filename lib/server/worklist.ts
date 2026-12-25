@@ -13,6 +13,7 @@ import { asNew, newMessagesOn } from "./unread";
 import { db } from "./supabase";
 import { practiceMailAllowed } from "./mail/practice/allowed";
 import { dayText as dayIn, missesDay, spanWords, tzAbbr, wantedText } from "@/lib/client/format";
+import { STREET_NEXT } from "@/lib/client/figures";
 import { standsAt } from "@/lib/ticketOrder";
 import { CLOSED, FINISHED, OPEN_CONVERSATION, OPEN_WORK } from "@/lib/tickets";
 
@@ -216,7 +217,8 @@ export function dayReason(day: number, today: number): { reason: string; tone: W
 }
 
 const MONTHS = ["jan", "feb", "mar", "apr", "may", "jun", "jul", "aug", "sep", "oct", "nov", "dec"];
-const WRITTEN_DATE = /\b(January|February|March|April|May|June|July|August|September|October|November|December|Jan|Feb|Mar|Apr|Jun|Jul|Aug|Sept|Sep|Oct|Nov|Dec)\.?\s+(\d{1,2})(?!\d)(?:st|nd|rd|th)?(?:,?\s+(\d{4})(?!\d))?/g;
+/** June who is shown 27 Harbor Ln names no date, unless a weekday stands in front. */
+const WRITTEN_DATE = new RegExp(`${/\b(January|February|March|April|May|June|July|August|September|October|November|December|Jan|Feb|Mar|Apr|Jun|Jul|Aug|Sept|Sep|Oct|Nov|Dec)\.?\s+(\d{1,2})(?!\d)/.source}(?!(?<!day,?\\s+[A-Z][a-z]+\\.?\\s+\\d{1,2})${STREET_NEXT})(?:st|nd|rd|th)?(?:,?\\s+(\\d{4})(?!\\d))?`, "g");
 
 /**
  * The days written in a sentence as a month and a day: "January 15", "Jan 15, 2027", "Friday, January 22".

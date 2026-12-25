@@ -2,7 +2,7 @@
    the title for a ticket, and which lines of a first draft are still to fill in. Pure functions. */
 export { titleFrom } from "@/lib/server/work";
 export { wantedText } from "@/lib/client/format";
-import { saidDays } from "@/lib/client/figures";
+import { saidDays, STREET_NEXT } from "@/lib/client/figures";
 import { dayText, missesDay } from "@/lib/client/format";
 import { OPEN_WORK } from "@/lib/tickets";
 import type { Fact, Task } from "@/lib/types";
@@ -318,7 +318,19 @@ const DATES = new RegExp(`(?:\\b(?:Mon|Tue|Wed|Thu|Fri|Sat|Sun)[a-z]*\\.?,?\\s+)
 
 /** The days a note names by their date, each once, to choose from when it has none. `said` is the day of the conversation. */
 export function daysNamed(statement: string, said: string): string[] {
-  return Array.from(new Set((statement.match(DATES) ?? []).flatMap((d) => saidDays(d, said)?.map((x) => x.day) ?? [])));
+  // "June 27 Harbor Ln" is a client and a house.
+  const house = (m: RegExpMatchArray) => /^[A-Z][a-z]+ \d+$/.test(m[0]) && new RegExp(`^${STREET_NEXT}`).test(statement.slice((m.index ?? 0) + m[0].length));
+  return Array.from(new Set([...statement.matchAll(DATES)].flatMap((m) => (house(m) ? [] : (saidDays(m[0], said)?.map((x) => x.day) ?? [])))));
+}
+
+/**
+ * A promise made anew that kept its day, while its sentence names another one: "a letter saying the photos are on January
+ * 19", due January 4. The days it names, for the VA to choose from until the note is decided.
+ */
+export function otherDays(note: Pick<Fact, "section" | "tag" | "verdict" | "statement" | "supersedes_id" | "follow_up_date" | "follow_up_condition">, said: string): string[] {
+  if (note.section !== "next_steps" || (note.tag !== "User" && note.tag !== "Request") || note.verdict !== "pending" || !note.supersedes_id || !note.follow_up_date || note.follow_up_condition) return [];
+  const named = daysNamed(note.statement, said);
+  return named.includes(note.follow_up_date) ? [] : named;
 }
 
 /** The name of the browser tab, with the messages that wait in front of it. */

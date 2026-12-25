@@ -1,6 +1,8 @@
 import test from "node:test";
 import assert from "node:assert/strict";
 import { figureParts, hasFigures, withoutRepeats } from "@/lib/client/figures";
+import { datesInText, namesMore } from "@/lib/server/worklist";
+import { daysNamed } from "@/components/va/words";
 
 const found = (text: string) => figureParts(text).filter((p) => p.figure).map((p) => p.text);
 const left = (statements: string[], keep: string[] = []) => withoutRepeats(statements.map((statement) => ({ statement })), (n) => keep.includes(n.statement)).map((n) => n.statement);
@@ -75,4 +77,13 @@ test("K7: a promise, a request or a note with a day is never a repeat", () => {
     { statement: "The contingency runs to December 30.", section: "timeline", follow_up_date: null },
   ];
   assert.deepEqual(withoutRepeats(notes, () => false), notes.slice(0, 4));
+});
+
+test("sw2-5: a client called June and a house number are no date, on the screen and on the server", () => {
+  const note = "Ruth will show June 27 Harbor Ln on Saturday, January 2 at 11 AM.";
+  assert.deepEqual(found(note), ["Saturday, January 2 at 11 AM"]);
+  assert.deepEqual([datesInText(note, { year: 2026, month: 12, day: 25 }).length, namesMore(note), daysNamed(note, "2026-12-25")], [1, false, ["2027-01-02"]]);
+  // Behind a weekday it is one, and so it is where no street follows.
+  assert.deepEqual(found("Main St closes Monday, December 28. Send June 5 homes by June 27, or on Dec 28 at Harbor Ln."), ["Monday, December 28", "June 5", "June 27", "Dec 28"]);
+  assert.deepEqual(found("On Monday, December 28 Main St closes."), ["Monday, December 28"]);
 });
