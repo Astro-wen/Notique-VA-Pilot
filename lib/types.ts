@@ -763,6 +763,8 @@ export interface AdminUser extends Profile {
   served_by?: string[];
   /** devices: on how many phones a User turned notices on. */
   contact?: (ContactPrefs & { devices?: number }) | null;
+  /** When this person was last here. null: never signed in. Missing: it could not be read. */
+  last_seen_at?: string | null;
 }
 
 /** A sender whose name matches a client while the address is on no card. */

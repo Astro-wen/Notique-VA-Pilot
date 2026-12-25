@@ -4,7 +4,7 @@ import Link from "next/link";
 import { Check, Copy, Plus } from "lucide-react";
 import { rpc, type ApiError } from "@/lib/client/api";
 import { newPassword, passwordProblem } from "@/lib/password";
-import { phoneText } from "@/lib/client/format";
+import { dateOnly, phoneText } from "@/lib/client/format";
 import { ZONES, zoneName } from "@/lib/client/zones";
 import type { AdminUser, ContactPrefs, Profile, ReachChannel, Role } from "@/lib/types";
 import { Authed, useSession } from "@/components/Session";
@@ -565,11 +565,11 @@ function DeleteDialog({ open, onClose, user, onDeleted }: { open: boolean; onClo
 
 /* ---------- Page ---------- */
 
-/** A value in a row. On a phone, where the column headings are gone, it carries its own label. */
+/** A value in a row. On a phone and a tablet, where the column headings are gone, it carries its own label. */
 function Cell({ label, children }: { label: string; children: React.ReactNode }) {
   return (
     <div className="min-w-0 text-[13px] text-ink-2">
-      <span className="text-ink-3 sm:hidden">{label}: </span>
+      <span className="text-ink-3 lg:hidden">{label}: </span>
       {children}
     </div>
   );
@@ -582,12 +582,27 @@ function noticesOf(u: AdminUser, on: Reach | null): string | null {
   return [way, on && brief !== "off" ? `Morning brief by ${CHANNEL[brief].toLowerCase()}` : null].filter(Boolean).join(". ") || null;
 }
 
-// The last column is a fixed width, so the headings line up with the rows under them.
-const USER_COLS = "sm:grid-cols-[minmax(0,1.5fr)_minmax(0,1fr)_6.5rem_minmax(0,1fr)_10.5rem]";
-const PLAIN_COLS = "sm:grid-cols-[minmax(0,1fr)_10.5rem]";
-const IDLE_COLS = "sm:grid-cols-[minmax(0,1fr)_auto_10.5rem]";
+const weekAgo = (iso: string) => Date.now() - Date.parse(iso) >= 7 * 86400000;
+
+/** When this person was last here, in the days of whoever reads it. A User who stays away turns amber. */
+function LastHere({ user }: { user: AdminUser }) {
+  const at = user.last_seen_at;
+  // Not known. The place in the row stays empty.
+  if (at === undefined) return <div className="hidden lg:block" />;
+  const away = user.role === "agent" && !!at && weekAgo(at);
+  return (
+    <Cell label="Last here">
+      {at ? <span className={cx("tabular-nums", away && "font-medium text-warn")}>{dateOnly(at, Intl.DateTimeFormat().resolvedOptions().timeZone)}</span> : <Badge tone="warn">Not signed in yet</Badge>}
+    </Cell>
+  );
+}
+
+// The last columns are a fixed width, so the headings line up with the rows under them.
+const USER_COLS = "lg:grid-cols-[minmax(0,1.5fr)_minmax(0,1fr)_6.5rem_minmax(0,1fr)_7.5rem_10.5rem]";
+const VA_COLS = "lg:grid-cols-[minmax(0,1fr)_8.5rem_7.5rem_10.5rem]";
+const PLAIN_COLS = "lg:grid-cols-[minmax(0,1fr)_7.5rem_10.5rem]";
 const ROW = "grid grid-cols-1 items-center gap-x-4 gap-y-1 px-4 py-3";
-const HEAD = "hidden border-b border-line px-4 py-2 text-xs font-medium text-ink-3 sm:grid sm:gap-x-4";
+const HEAD = "hidden border-b border-line px-4 py-2 text-xs font-medium text-ink-3 lg:grid lg:gap-x-4";
 
 function AdminPage() {
   const { me } = useSession();
@@ -639,7 +654,7 @@ function AdminPage() {
 
   const actions = (u: AdminUser) => (
     // Reset password has a column of its own, so Edit stands under Edit where there is none.
-    <div className="-ml-2 flex items-center sm:ml-0 sm:grid sm:grid-cols-[auto_minmax(7.25rem,max-content)] sm:justify-end sm:justify-items-end">
+    <div className="-ml-2 flex items-center lg:ml-0 lg:grid lg:grid-cols-[auto_minmax(7.25rem,max-content)] lg:justify-end lg:justify-items-end">
       <Button size="sm" variant="ghost" className="!px-2 pointer-coarse:!h-11" aria-label={`Edit ${u.name}`} onClick={() => edit.show(u)}>
         Edit
       </Button>
@@ -668,6 +683,7 @@ function AdminPage() {
       <div key={saved?.id === u.id ? saved.n : 0} className={cx(ROW, cols, saved?.id === u.id && "flash")}>
         {who(u)}
         {cells}
+        <LastHere user={u} />
         {actions(u)}
       </div>
     </Fold>
@@ -712,6 +728,7 @@ function AdminPage() {
                       <span>Assistant</span>
                       <span>Time zone</span>
                       <span>Notices</span>
+                      <span>Last here</span>
                       <span />
                     </div>
                     <ul className="divide-y divide-line">
@@ -739,19 +756,29 @@ function AdminPage() {
                 {vas.length === 0 ? (
                   <p className="px-4 py-3 text-[13px] text-ink-3">No VAs yet.</p>
                 ) : (
-                  <ul className="divide-y divide-line">
-                    {vas.map((u) =>
-                      agents.some((a) => u.assigned_agent_ids.includes(a.id))
-                        ? row(u, PLAIN_COLS, null)
-                        : row(
-                            u,
-                            IDLE_COLS,
+                  <>
+                    <div className={cx(HEAD, VA_COLS)}>
+                      <span>Name</span>
+                      <span />
+                      <span>Last here</span>
+                      <span />
+                    </div>
+                    <ul className="divide-y divide-line">
+                      {vas.map((u) =>
+                        row(
+                          u,
+                          VA_COLS,
+                          agents.some((a) => u.assigned_agent_ids.includes(a.id)) ? (
+                            <div className="hidden lg:block" />
+                          ) : (
                             <div>
                               <Badge tone="warn">Serves no one yet</Badge>
-                            </div>,
+                            </div>
                           ),
-                    )}
-                  </ul>
+                        ),
+                      )}
+                    </ul>
+                  </>
                 )}
               </Card>
             </div>
@@ -793,6 +820,11 @@ function AdminPage() {
 
             <SectionTitle className="mt-8">Admins</SectionTitle>
             <Card className="mt-2 overflow-hidden">
+              <div className={cx(HEAD, PLAIN_COLS)}>
+                <span>Name</span>
+                <span>Last here</span>
+                <span />
+              </div>
               <ul className="divide-y divide-line">{admins.map((u) => row(u, PLAIN_COLS, null))}</ul>
             </Card>
 

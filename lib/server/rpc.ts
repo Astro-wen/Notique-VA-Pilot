@@ -35,6 +35,7 @@ import { contactHandlers, projectContacts } from "./contacts";
 import { DEAL_TYPES, dealForModel } from "./deal";
 import { passwordHandlers } from "./password";
 import { emailAddress, siteHandlers, waysFor } from "./site";
+import { lastHere } from "./seen";
 import { openQuestions } from "./clientQuestions";
 import { DRAFTED, dayMoves, daysIn, olderEtas, requestChanged, stillNamed, type Basis, type DatedNote, type DayMove } from "./ticketBasis";
 import { citesUser } from "./mail/clean";
@@ -2688,9 +2689,10 @@ export const handlers: Record<string, Handler> = {
     const links = q(await db().from("assignments").select("*")) as (Assignment & { agent_id: string })[];
     const prefs = ((await db().from("contact_prefs").select("*")).data ?? []) as (ContactPrefs & { agent_id: string })[];
     const phones = ((await db().from("push_devices").select("agent_id")).data ?? []) as { agent_id: string }[];
+    const here = await lastHere(users);
     return users.map((u) => {
       const c = prefs.find((x) => x.agent_id === u.id);
-      return { ...u, assigned_agent_ids: links.filter((l) => l.va_id === u.id).map((l) => l.agent_id), served_by: vasInOrder(links.filter((l) => l.agent_id === u.id)), contact: c || u.role === "agent" ? { phone: c?.phone ?? null, notify: c?.notify ?? "off", brief: c?.brief ?? "off", devices: phones.filter((d) => d.agent_id === u.id).length } : null };
+      return { ...u, assigned_agent_ids: links.filter((l) => l.va_id === u.id).map((l) => l.agent_id), served_by: vasInOrder(links.filter((l) => l.agent_id === u.id)), contact: c || u.role === "agent" ? { phone: c?.phone ?? null, notify: c?.notify ?? "off", brief: c?.brief ?? "off", devices: phones.filter((d) => d.agent_id === u.id).length } : null, last_seen_at: here.get(u.id) };
     });
   },
 
