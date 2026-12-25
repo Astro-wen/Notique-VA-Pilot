@@ -8,10 +8,16 @@ interface MisfiledConversation {
   id: string;
   project_id: string;
   agent_id: string;
+  status?: string;
+  /** Of a recording. */
+  duration_sec?: number | null;
 }
 
-/** A conversation that was added to the wrong client: move it to the right one, or delete it. Open while there is one. */
-export function WrongClientDialog({ event, canDelete, onClose, onMoved, onDeleted }: { event: MisfiledConversation | null; canDelete?: boolean; onClose: () => void; onMoved: (event: MisfiledConversation, client: string) => void; onDeleted?: (event: MisfiledConversation) => void }) {
+/**
+ * A conversation that was added to the wrong client: move it to the right one, or delete it. Open while there is one.
+ * With `deleting` it only asks whether to delete it. Where that cannot be, it says why and offers nothing.
+ */
+export function WrongClientDialog({ event, canDelete, deleting = false, checker, onClose, onMoved, onDeleted }: { event: MisfiledConversation | null; canDelete?: boolean; deleting?: boolean; /** For the User: who checks a verified one again after the move. Null where nobody is assigned. */ checker?: string | null; onClose: () => void; onMoved: (event: MisfiledConversation, client: string) => void; onDeleted?: (event: MisfiledConversation) => void }) {
   const [clients, setClients] = useState<ProjectListItem[] | null>(null);
   const [to, setTo] = useState("");
   const [name, setName] = useState("");
@@ -19,6 +25,8 @@ export function WrongClientDialog({ event, canDelete, onClose, onMoved, onDelete
   const [asking, setAsking] = useState(false);
   const [busy, setBusy] = useState(false);
   const [failed, setFailed] = useState<string | null>(null);
+  // Why it cannot be deleted, null when it can, undefined while nobody knows yet.
+  const [why, setWhy] = useState<string | null | undefined>(undefined);
 
   // Every opening starts empty. The page behind may load the same conversation anew while it is open.
   const { id, project_id: from, agent_id: agent } = event ?? {};
@@ -28,9 +36,10 @@ export function WrongClientDialog({ event, canDelete, onClose, onMoved, onDelete
     setTo("");
     setName("");
     setChecked(false);
-    setAsking(false);
+    setAsking(deleting);
     setFailed(null);
     let here = true;
+    if (deleting) return;
     rpc<ProjectListItem[]>("listProjects", { agent_id: agent }).then(
       (rows) => here && setClients(rows.filter((c) => c.id !== from).sort((a, b) => a.client_name.localeCompare(b.client_name))),
       (err: Error) => here && setFailed(err.message),
@@ -38,7 +47,19 @@ export function WrongClientDialog({ event, canDelete, onClose, onMoved, onDelete
     return () => {
       here = false;
     };
-  }, [id, from, agent]);
+  }, [id, from, agent, deleting]);
+  useEffect(() => {
+    if (!id || !asking) return;
+    setWhy(undefined);
+    let here = true;
+    rpc<{ why: string | null }>("deleteRefused", { event_id: id }).then(
+      (r) => here && setWhy(r.why),
+      (err: Error) => here && setWhy(err.message),
+    );
+    return () => {
+      here = false;
+    };
+  }, [id, asking]);
 
   async function run(call: () => Promise<void>) {
     if (busy) return;
@@ -80,14 +101,17 @@ export function WrongClientDialog({ event, canDelete, onClose, onMoved, onDelete
               disabled={busy}
               onClick={() => {
                 setFailed(null);
-                setAsking(false);
+                if (deleting || why) onClose();
+                else setAsking(false);
               }}
             >
-              Keep it
+              {why ? "Close" : "Keep"}
             </Button>
-            <Button variant="danger" busy={busy} onClick={remove}>
-              Delete
-            </Button>
+            {why ? null : (
+              <Button variant="danger" busy={busy} disabled={why === undefined} onClick={remove}>
+                Delete
+              </Button>
+            )}
           </>
         ) : (
           <>
@@ -115,7 +139,7 @@ export function WrongClientDialog({ event, canDelete, onClose, onMoved, onDelete
       }
     >
       {asking ? (
-        <p className="text-sm text-ink-2">This cannot be undone.</p>
+        <p className="text-sm text-ink-2 [overflow-wrap:anywhere]" role="status">{why ?? `${event?.duration_sec ? "The recording" : "The conversation"} and its notes are deleted for good.`}</p>
       ) : (
         <div className="space-y-4">
           <Field label="Move to" error={checked && !to ? "Choose the client." : null}>
@@ -139,6 +163,7 @@ export function WrongClientDialog({ event, canDelete, onClose, onMoved, onDelete
               <Input autoFocus value={name} maxLength={80} onChange={(e) => setName(e.target.value)} onKeyDown={(e) => e.key === "Enter" && !composing(e) && move()} />
             </Field>
           ) : null}
+          {checker !== undefined && event?.status === "submitted" ? <p className="text-sm text-ink-2">{checker ? `${checker} checks it again.` : "It is checked again."}</p> : null}
         </div>
       )}
       {failed ? (

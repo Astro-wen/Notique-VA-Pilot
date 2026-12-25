@@ -19,6 +19,7 @@ import {
   isWork,
   lastModelUsed,
   parseTranscriptText,
+  deleteTranscription,
   startTranscription,
   transcribeScreenshots,
   userDay,
@@ -1160,10 +1161,14 @@ const NOT_TRUE_ON_NEW = "fact.not_true";
 
 const TASK_WORDS = ["title", "description", "category"] as const;
 
-/** What the thread of a ticket says when a later conversation turns out not to change it. */
-const standsAsItWas = (p: Profile, title: string) => `${p.name.split(" ")[0]} checked "${title}". This stands as it was.`;
+/** What a person did with a conversation, for the threads of the tickets it had touched. */
+type Did = "checked" | "deleted" | "moved";
+const didWith = (p: Profile, title: string, did: Did) => `${p.name.split(" ")[0]} ${did} "${title}"${did === "moved" ? " to another client" : ""}.`;
 
-const stillNeeded = (p: Profile, title: string) => `${p.name.split(" ")[0]} checked "${title}". This is still needed.`;
+/** What the thread of a ticket says when a later conversation turns out not to change it. The doubts know both lines, see doubt.ts. */
+const standsAsItWas = (p: Profile, title: string, did: Did = "checked") => `${didWith(p, title, did)} This stands as it was.`;
+
+const stillNeeded = (p: Profile, title: string, did: Did = "checked") => `${didWith(p, title, did)} This is still needed.`;
 
 /** Keeps what the product wrote into a ticket, so a later change can tell whether a person has edited it since. va: the words are the VA's. */
 const wroteTicket = (t: { id: string; title: string; description: string }, va = false) => audit(null, "task.open", "task", t.id, { title: t.title, description: withoutCorrection(t.description), ...(va ? { va } : {}) });
@@ -1538,16 +1543,16 @@ async function ticketsLeaving(p: Profile, event: { id: string; agent_id?: string
 }
 
 /** The notes of a conversation let go of the notes and the tickets of its client. */
-async function letGo(p: Profile, event: { id: string; project_id: string; title: string }, notes: OldNote[], newer: { id: string; supersedes_id: string }[], leaving: Leaving): Promise<void> {
+async function letGo(p: Profile, event: { id: string; project_id: string; title: string }, notes: OldNote[], newer: { id: string; supersedes_id: string }[], leaving: Leaving, did: Did): Promise<void> {
   const ids = notes.map((n) => n.id);
-  await settleNotes(event.project_id, ids, { said: standsAsItWas(p, event.title), gone: ids });
+  await settleNotes(event.project_id, ids, { said: standsAsItWas(p, event.title, did), gone: ids });
   for (const t of leaving.staying) wrote(await db().from("tasks").update({ origin_event_id: t.event_id }).eq("id", t.id).select("id"));
   // Work that began a moment ago stays.
   if (leaving.gone.length) wrote(await db().from("tasks").delete().in("id", leaving.gone).in("status", ["suggested", "received", "cancelled", "dismissed"]).is("eta", null).select("id"));
   for (const f of newer) wrote(await db().from("facts").update({ supersedes_id: notes.find((n) => n.id === f.supersedes_id)?.supersedes_id ?? null }).eq("id", f.id).select("id"));
   // What it had put in doubt is needed after all.
   const open = q(await db().from("tasks").select("id").eq("project_id", event.project_id).in("status", OPEN_WORK)) as { id: string }[];
-  for (const [id, title] of await doubtsOn(open.map((t) => t.id))) if (title === event.title) await systemMessage(id, stillNeeded(p, event.title));
+  for (const [id, title] of await doubtsOn(open.map((t) => t.id))) if (title === event.title) await systemMessage(id, stillNeeded(p, event.title, did));
 }
 
 /** The app names a conversation after its client. On another client it takes that name instead. */
@@ -3184,19 +3189,59 @@ export const handlers: Record<string, Handler> = {
     const event = await loadEvent(p, args.event_id);
     const hers = p.role === "agent";
     const ask = hers ? `Ask ${await assistantOf(event, "Notique")} to delete it.` : "";
-    if (hers && ((event as any).created_by !== p.id || event.status === "submitted")) throw new RpcError(ask, 403);
-    if (event.status === "submitted") throw new RpcError("Reopen this conversation before you delete it.");
+    if (hers && (event as any).created_by !== p.id) throw new RpcError(ask, 403);
     // Its notes fall. A ticket goes back to the newest note of its promise that stands, and without one it is withdrawn.
     const notes = q(await db().from("facts").select("id,tag,supersedes_id").eq("event_id", event.id)) as OldNote[];
     const leaving = await ticketsLeaving(p, event, notes);
-    // What the VA calls off stays on her list as cancelled.
-    await letGo(p, event, notes, await newerNotesOf(notes, ask), hers ? leaving : { ...leaving, gone: [] });
-    if (!hers) await withdraw(p.name.split(" ")[0], notes);
-    const paths = Array.from(new Set([event.audio_path, event.source_path, ...(await screenshotsOf(event.id))].filter(Boolean))) as string[];
-    if (paths.length) await db().storage.from(BUCKET).remove(paths);
-    wrote(await db().from("events").delete().eq("id", event.id).select("id"));
-    await audit(p, "event.delete", "event", event.id, { title: event.title });
+    const newer = await newerNotesOf(notes, ask);
+    // Claimed first, so nobody works on it meanwhile. Its notes are locked while it is submitted.
+    const submitted = event.status === "submitted";
+    const to = (status: string) => db().from("events").update({ status, status_changed_at: new Date().toISOString() }).eq("id", event.id);
+    if (submitted && (wrote(await to("in_review").eq("status", "submitted").select("id")) as { id: string }[]).length === 0) throw new RpcError(CONVERSATION_CHANGED, 409);
+    const sttId = (event as any).stt_id as string | null;
+    try {
+      if (submitted) await takeSubmitBack(event, standsAsItWas(p, event.title, "deleted"));
+      // What the VA calls off stays on her list as cancelled.
+      await letGo(p, event, notes, newer, hers ? leaving : { ...leaving, gone: [] }, "deleted");
+      if (!hers) await withdraw(p.name.split(" ")[0], notes);
+      const paths = Array.from(new Set([event.audio_path, event.source_path, ...(await screenshotsOf(event.id))].filter(Boolean))) as string[];
+      const files = paths.length ? await db().storage.from(BUCKET).remove(paths) : null;
+      if (files?.error) logDetail("recording not deleted", files.error);
+      wrote(await db().from("events").delete().eq("id", event.id).select("id"));
+    } catch (err) {
+      if (submitted) await to("submitted").eq("status", "in_review");
+      throw err;
+    }
+    // The service that wrote the recording out keeps a copy of both. What it did not delete can be deleted there by its number.
+    const left = sttId
+      ? await deleteTranscription(sttId).then(
+          () => null,
+          (err) => {
+            logDetail("transcript not deleted", err);
+            return sttId;
+          },
+        )
+      : null;
+    await audit(p, "event.delete", "event", event.id, { title: event.title, ...(left ? { transcript_left: left } : {}) });
     return { ok: true };
+  },
+
+  /** Why this conversation cannot be deleted, as deleteEvent would say it, or null. For the window that asks. */
+  async deleteRefused(ctx, args): Promise<{ why: string | null }> {
+    const p = me(ctx);
+    const event = await loadEvent(p, args.event_id);
+    const hers = p.role === "agent";
+    const ask = hers ? `Ask ${await assistantOf(event, "Notique")} to delete it.` : "";
+    if (hers && (event as any).created_by !== p.id) return { why: ask };
+    const notes = q(await db().from("facts").select("id,tag,supersedes_id").eq("event_id", event.id)) as OldNote[];
+    try {
+      await ticketsLeaving(p, event, notes);
+      await newerNotesOf(notes, ask);
+    } catch (err) {
+      if (err instanceof RpcError && err.status === 409) return { why: err.message };
+      throw err;
+    }
+    return { why: null };
   },
 
   /**
@@ -3207,7 +3252,8 @@ export const handlers: Record<string, Handler> = {
     const p = me(ctx);
     const event = await loadEvent(p, args.event_id);
     const ask = p.role === "agent" ? `Ask ${await assistantOf(event, "Notique")} to move it.` : "";
-    if (ask && ["submitted", "escalated"].includes(event.status)) throw new RpcError(ask, 403);
+    // One the VA has verified goes back to the VA, who checks it again where it belongs.
+    if (ask && (event.status === "escalated" || (event.status === "submitted" && (event as any).created_by !== p.id))) throw new RpcError(ask, 403);
     if (["processing", "extracting"].includes(event.status)) throw new RpcError("This conversation is still being read. Try again in a few minutes.", 409);
     const from = q(await db().from("projects").select("*").eq("id", event.project_id).single()) as Project;
     const chosen = args.project_id ? await loadProject(p, args.project_id) : null;
@@ -3222,8 +3268,8 @@ export const handlers: Record<string, Handler> = {
     const claimed = wrote(await db().from("events").update({ status: "extracting", status_changed_at: now.toISOString(), error: null }).eq("id", event.id).eq("status", event.status).eq("project_id", from.id).select("id")) as { id: string }[];
     if (claimed.length === 0) throw new RpcError(CONVERSATION_CHANGED, 409);
     try {
-      if (event.status === "submitted") await takeSubmitBack(event, standsAsItWas(p, event.title));
-      await letGo(p, event, notes, newer, leaving);
+      if (event.status === "submitted") await takeSubmitBack(event, standsAsItWas(p, event.title, "moved"));
+      await letGo(p, event, notes, newer, leaving, "moved");
       for (const t of leaving.history) {
         wrote(await db().from("tasks").update({ project_id: to.id, status: t.status }).eq("id", t.id).select("id"));
         wrote(await db().from("files").update({ project_id: to.id }).eq("task_id", t.id).select("id"));

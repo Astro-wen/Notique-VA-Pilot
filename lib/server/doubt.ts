@@ -13,8 +13,8 @@ export interface ThreadLine {
 }
 
 const RAISED = [/^"(.+)" may have changed this\./, /^A later conversation, "(.+)", may make this unnecessary\./];
-/** The ticket followed a new promise, the VA found that it still stands, or the User said so. */
-const SETTLED = [/^\S+ still needs this\.$/, /^After ".+": /, /^\S+ checked ".+"\. This (?:is still needed|stands as it was)\.$/];
+/** The ticket followed a new promise, the VA found that it still stands, the conversation is gone, or the User said so. */
+const SETTLED = [/^\S+ still needs this\.$/, /^After ".+": /, /^\S+ (?:checked|deleted|moved) ".+"(?: to another client)?\. This (?:is still needed|stands as it was)\.$/];
 
 export const doubtLine = (title: string) => `"${title}" may have changed this. Check it first.`;
 

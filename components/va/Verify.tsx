@@ -227,7 +227,7 @@ export function Verify({ nav, eventId }: { nav: VaNav; eventId: string }) {
   const [hot, setHot] = useState<string | null>(null);
   const [confirm, setConfirm] = useState(false);
   const [escalate, setEscalate] = useState<string | null>(null);
-  const [misfiled, setMisfiled] = useState(false);
+  const [misfiled, setMisfiled] = useState<"move" | "delete" | null>(null);
   // The notes the bulk button has just approved, while Undo for them is on offer.
   const [bulk, setBulk] = useState<{ ids: string[]; undoing: boolean } | null>(null);
   const bulkRun = useRef<Promise<boolean>>(Promise.resolve(true));
@@ -1210,9 +1210,14 @@ export function Verify({ nav, eventId }: { nav: VaNav; eventId: string }) {
             </Badge>
           ) : null}
           {!preparing ? (
-            <Button size="sm" variant="ghost" onClick={() => (quiet ? setMisfiled(true) : openEdit())}>
-              Wrong client
-            </Button>
+            <span className="flex">
+              <Button size="sm" variant="ghost" onClick={() => (quiet ? setMisfiled("move") : openEdit())}>
+                Wrong client
+              </Button>
+              <Button size="sm" variant="ghost" onClick={() => (quiet ? setMisfiled("delete") : openEdit())}>
+                Delete
+              </Button>
+            </span>
           ) : null}
           <IconButton label="Keyboard shortcuts" onClick={() => setShowKeys(true)}>
             <CircleHelp className="h-4 w-4" />
@@ -2062,8 +2067,8 @@ export function Verify({ nav, eventId }: { nav: VaNav; eventId: string }) {
 
       <WrongClientDialog
         event={misfiled ? event : null}
-        canDelete={event.status !== "submitted"}
-        onClose={() => setMisfiled(false)}
+        deleting={misfiled === "delete"}
+        onClose={() => setMisfiled(null)}
         onMoved={(_, client) => gone(`Moved to ${client}.`)}
         onDeleted={() => gone("Conversation deleted.")}
       />

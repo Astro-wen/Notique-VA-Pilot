@@ -632,7 +632,7 @@ export function AgentProject({ projectId, preview, onBack, openRequest, show, on
                       ) : (
                         <p className="text-[13px] text-ink-3 pointer-coarse:text-sm">No new notes.</p>
                       )}
-                      {!preview && (e.status === "ready" || e.status === "in_review") ? (
+                      {!preview && (e.status === "ready" || e.status === "in_review" || (e.status === "submitted" && e.by_user)) ? (
                         <Button variant="ghost" size="sm" className="-mr-3 !font-normal !text-ink-3" onClick={() => setMisfiled(e)}>
                           Wrong client
                         </Button>
@@ -710,7 +710,7 @@ export function AgentProject({ projectId, preview, onBack, openRequest, show, on
         onChanged={() => reload(true)}
         onSettled={(id, text, undo) => setSettled({ id, text, undo })}
       />
-      <WrongClientDialog event={misfiled} canDelete={!!misfiled?.by_user} onClose={() => setMisfiled(null)} onMoved={(e, client) => left(e.id, `Moved to ${client}.`)} onDeleted={(e) => left(e.id, "Conversation deleted.")} />
+      <WrongClientDialog event={misfiled} canDelete={!!misfiled?.by_user} checker={vaName} onClose={() => setMisfiled(null)} onMoved={(e, client) => left(e.id, `Moved to ${client}.`)} onDeleted={(e) => left(e.id, "Conversation deleted.")} />
       {!preview && data.contacts ? <ContactsDialog open={contactsOpen} onClose={() => setContactsOpen(false)} projectId={projectId} client={data.project.client_name} contacts={data.contacts} onChanged={() => reload(true)} onRename={rename} /> : null}
       <TaskFormDialog
         open={newTask}

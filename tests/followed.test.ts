@@ -85,6 +85,13 @@ function database(url: URL, init: RequestInit | undefined): Response {
   return Response.json(single ? out[0] : out, { status: method === "POST" ? 201 : 200 });
 }
 
+/** What was asked of the service that writes recordings out, and what it answers. */
+let wroteOut: { asked: string[]; status: number } = { asked: [], status: 200 };
+function transcripts(url: URL, init: RequestInit | undefined): Response {
+  wroteOut.asked.push(`${init?.method} ${url.pathname}`);
+  return Response.json({}, { status: wroteOut.status });
+}
+
 process.env.NEXT_PUBLIC_SUPABASE_URL = "http://database.invalid";
 process.env.SUPABASE_SECRET_KEY = "unit-test";
 process.env.OPENROUTER_BASE_URL = "http://model.invalid";
@@ -92,12 +99,14 @@ process.env.OPENROUTER_API_KEY = "standin";
 globalThis.fetch = async (input, init) => {
   const url = new URL(input instanceof Request ? input.url : String(input));
   if (url.hostname === "database.invalid") return database(url, init);
+  if (url.hostname === "api.assemblyai.com") return transcripts(url, init);
   const { messages } = JSON.parse(String(init?.body));
   asked = { system: messages[0].content, user: messages[1].content };
   return Response.json({ choices: [{ message: { content: JSON.stringify(answer) } }] });
 };
 
 const { handlers, runDueWatches, sendMorningBriefs, titleOnClient } = await import("@/lib/server/rpc");
+const { doubtLine, doubtsIn } = await import("@/lib/server/doubt");
 
 const person = (role: Profile["role"], name: string) => ({ id: randomUUID(), role, name, email: "x@example.invalid", timezone: "America/Phoenix" }) as unknown as Profile;
 const USER = person("agent", "Diane Cole");
@@ -493,7 +502,7 @@ test("when the new note is declined or its conversation deleted, the ticket is a
       await submit(second, [factOf(second).id]);
     }
     assert.deepEqual([comps.origin_fact_id, comps.title, comps.description, comps.status], [old.id, COMPS.suggested_task.title, COMPS.suggested_task.description, "received"]);
-    assert.equal(threadOf(comps).at(-1), 'Patrick checked "Connie called". This stands as it was.');
+    assert.equal(threadOf(comps).at(-1), `Patrick ${back === "delete" ? "deleted" : "checked"} "Connie called". This stands as it was.`);
     if (back === "decline") {
       assert.equal(threadOf(cleaners).at(-1), 'Patrick checked "Connie called". This is still needed.');
       assert.equal((await va("vaTasks", { agent_id: USER.id }) as unknown as Row[]).find((t) => t.id === cleaners.id)?.maybe_dropped, null);
@@ -1176,7 +1185,7 @@ test("rs-9, ru-6 and rv-5: move and delete are refused with the true reason, for
   assert.deepEqual(tables.tasks.map((t) => [t.id, t.project_id, t.status]), [[kept.id, GIL, "cancelled"]]);
 });
 
-test("move: a submitted conversation is the VA's to move, and what its submit did is taken back", async () => {
+test("move: a submitted conversation somebody else added is the VA's to move, and what its submit did is taken back", async () => {
   gil();
   const first = await add(user, "First meeting", "text_upload", [COMPS, CLEANERS]);
   await submit(first);
@@ -1186,6 +1195,7 @@ test("move: a submitted conversation is the VA's to move, and what its submit di
   await submit(second);
   assert.deepEqual([comps.origin_fact_id, cleaners.status, !!factOf(first).resolved_at], [factOf(second).id, "cancelled", true]);
   Object.assign(eventOf(second), { submitted_at: "2026-11-01T00:00:00Z", due_at: "2026-11-02T17:00:00Z" });
+  eventOf(second).created_by = VA.id;
   const before = snapshot();
   await assert.rejects(user("moveEvent", { event_id: second, project_id: GIL }), { status: 403, message: "Ask Patrick to move it." });
   await assert.rejects(user("deleteEvent", { event_id: second }), { status: 403, message: "Ask Patrick to delete it." });
@@ -1194,7 +1204,7 @@ test("move: a submitted conversation is the VA's to move, and what its submit di
   await move(va, second, { project_id: GIL }, [NEW_COMPS]);
   assert.deepEqual([comps.origin_fact_id, comps.description, comps.project_id, cleaners.status], [factOf(first).id, COMPS.suggested_task.description, PROJECT, "received"]);
   assert.deepEqual([factOf(first).resolved_at, factOf(first, 1).resolved_at], [null, null]);
-  assert.deepEqual(threadOf(cleaners).at(-1), 'Patrick checked "Gil called". This stands as it was.');
+  assert.deepEqual(threadOf(cleaners).at(-1), 'Patrick moved "Gil called" to another client. This stands as it was.');
   const row = eventOf(second);
   assert.deepEqual([row.project_id, row.status, row.submitted_at, row.submitted_by, row.due_at > "2026-12"], [GIL, "ready", null, null, true]);
   assert.deepEqual((await user("getProject", { project_id: PROJECT })).tasks.map((t: Row) => [t.id, t.maybe_dropped]).sort(), [[comps.id, null], [cleaners.id, null]].sort());
@@ -1218,7 +1228,7 @@ test("move: a doubt it had raised is over, and one that is read or held by the V
   gil();
   const { second, cleaners } = await connie();
   await move(user, second, { project_id: GIL });
-  assert.equal(threadOf(cleaners).at(-1), 'Diane checked "Connie called". This is still needed.');
+  assert.equal(threadOf(cleaners).at(-1), 'Diane moved "Connie called" to another client. This is still needed.');
   eventOf(second).status = "extracting";
   await assert.rejects(user("moveEvent", { event_id: second, project_id: PROJECT }), { message: "This conversation is still being read. Try again in a few minutes." });
   eventOf(second).status = "escalated";
@@ -2740,4 +2750,107 @@ test("U79: home and the request say that something changed since finished work, 
   assert.deepEqual([await seen(), await seen(va)], [[[true], [TUESDAY]], [[true], [TUESDAY]]]);
   ticket.agent_feedback = "used_as_is";
   assert.deepEqual(await seen(), [[], []]);
+});
+
+/** Two submitted conversations of hers: the second answers one promise of the first and drops the other. */
+async function verified() {
+  const first = await add(user, "First meeting", "text_upload", [COMPS, CLEANERS]);
+  await submit(first);
+  const [comps, cleaners] = tables.tasks;
+  const second = await add(user, "Gil called", "text_upload", [{ ...NEW_COMPS, supersedes_id: factOf(first).id }], [factOf(first).id, factOf(first, 1).id]);
+  await submit(second);
+  // Long after the 24 hours to reopen.
+  Object.assign(eventOf(second), { submitted_at: "2026-11-01T00:00:00Z" });
+  return { first, second, comps, cleaners };
+}
+
+test("U45: she moves a verified conversation she added, and it is checked again there", async () => {
+  gil();
+  const { first, second, comps, cleaners } = await verified();
+  await move(user, second, { project_id: GIL }, [NEW_COMPS]);
+  assert.deepEqual([eventOf(second).project_id, eventOf(second).status, eventOf(second).submitted_at], [GIL, "ready", null]);
+  assert.deepEqual([comps.origin_fact_id, cleaners.status, factOf(first).resolved_at, factOf(first, 1).resolved_at], [factOf(first).id, "received", null, null]);
+  assert.equal(threadOf(cleaners).at(-1), 'Diane moved "Gil called" to another client. This stands as it was.');
+});
+
+test("U46, V52 and H13: a verified conversation is deleted by her and by the VA at any time, and what it had changed stands as before", async () => {
+  for (const [who, name] of [[user, "Diane"], [va, "Patrick"]] as const) {
+    clean();
+    const { first, second, comps, cleaners } = await verified();
+    assert.deepEqual(await who("deleteRefused", { event_id: second }), { why: null });
+    await who("deleteEvent", { event_id: second });
+    assert.deepEqual(tables.events.map((e) => [e.id, e.status]), [[first, "submitted"]]);
+    assert.deepEqual(tables.facts.map((f) => [f.id, f.resolved_at]), [[factOf(first).id, null], [factOf(first, 1).id, null]]);
+    assert.deepEqual([comps.origin_fact_id, comps.status, comps.description, cleaners.status], [factOf(first).id, "received", COMPS.suggested_task.description, "received"]);
+    assert.equal(threadOf(cleaners).at(-1), `${name} deleted "Gil called". This stands as it was.`);
+    // Nothing is left in doubt, for her and for the VA.
+    for (const as of [user, va]) assert.deepEqual((await as("getProject", { project_id: PROJECT })).tasks.map((t: Row) => t.maybe_dropped ?? null), [null, null]);
+  }
+});
+
+test("V52: the window knows before the press why a verified conversation cannot go, and nothing changes", async () => {
+  const { first, second, comps } = await verified();
+  const newer = 'changed a note from this conversation.';
+  assert.deepEqual(await va("deleteRefused", { event_id: first }), { why: `"Gil called" ${newer} Reopen "Gil called" first.` });
+  assert.deepEqual(await user("deleteRefused", { event_id: first }), { why: `"Gil called" ${newer} Ask Patrick to delete it.` });
+  const own = tables.tasks.find((t) => t.origin_event_id === first && t.id === comps.id) as Row;
+  Object.assign(own, { eta: "2026-12-28T17:00:00Z", origin_event_id: second });
+  tables.facts = tables.facts.filter((f) => f.event_id !== first);
+  const before = snapshot();
+  for (const [who, way] of [[user, "Ask Patrick to cancel it first."], [va, "Cancel the ticket first."]] as const) {
+    const why = `Work on "${own.title}" has started. ${way}`;
+    assert.deepEqual(await who("deleteRefused", { event_id: second }), { why });
+    await assert.rejects(who("deleteEvent", { event_id: second }), { status: 409, message: why });
+  }
+  assert.equal(snapshot(), before);
+  eventOf(second).created_by = VA.id;
+  assert.deepEqual(await user("deleteRefused", { event_id: second }), { why: "Ask Patrick to delete it." });
+});
+
+test("V52: the service that wrote a recording out is asked to delete it too, and its failure holds nothing up", async () => {
+  process.env.ASSEMBLYAI_API_KEY = "standin";
+  const silent = mock.method(console, "error", () => {});
+  try {
+    for (const [status, left] of [[200, undefined], [404, undefined], [500, "rec1"]] as const) {
+      clean();
+      wroteOut = { asked: [], status };
+      const event = await add(user, "First meeting", "text_upload", []);
+      eventOf(event).stt_id = "rec1";
+      await va("deleteEvent", { event_id: event });
+      assert.deepEqual([wroteOut.asked, tables.events.length, tables.audit_log.find((a) => a.action === "event.delete")?.detail.transcript_left], [["DELETE /v2/transcript/rec1"], 0, left]);
+    }
+    assert.deepEqual(silent.mock.calls.map((c) => String(c.arguments[0])).filter((x) => x.startsWith("transcript not deleted")).map((x) => /\(500\)$/.test(x)), [true]);
+  } finally {
+    silent.mock.restore();
+    delete process.env.ASSEMBLYAI_API_KEY;
+  }
+});
+
+test("H13: a doubt is over once the conversation behind it is checked, deleted or moved", async () => {
+  const lines = (last: string) => [{ task_id: "t", sender_role: "system", body: doubtLine("Texts with Dora") }, { task_id: "t", sender_role: "system", body: last }];
+  assert.equal(doubtsIn(lines("Ruth read this.")).size, 1);
+  for (const did of ['checked "Texts with Dora".', 'deleted "Texts with Dora".', 'moved "Texts with Dora" to another client.']) for (const end of ["This is still needed.", "This stands as it was."]) assert.equal(doubtsIn(lines(`Ruth ${did} ${end}`)).size, 0, did);
+  const { second, cleaners } = await connie();
+  await user("deleteEvent", { event_id: second });
+  assert.equal(threadOf(cleaners).at(-1), 'Diane deleted "Connie called". This is still needed.');
+  assert.equal((await user("getProject", { project_id: PROJECT })).tasks.find((t: Row) => t.id === cleaners.id).maybe_dropped ?? null, null);
+});
+
+test("V52: a delete that fails halfway leaves the conversation verified, and the next one goes through", async () => {
+  const { first, second } = await verified();
+  const real = globalThis.fetch;
+  globalThis.fetch = async (input, init) => {
+    const url = new URL(input instanceof Request ? input.url : String(input));
+    return url.pathname === "/rest/v1/events" && init?.method === "DELETE" ? Response.json({ message: "down" }, { status: 400 }) : real(input, init);
+  };
+  const silent = mock.method(console, "error", () => {});
+  try {
+    await assert.rejects(va("deleteEvent", { event_id: second }));
+  } finally {
+    globalThis.fetch = real;
+    silent.mock.restore();
+  }
+  assert.equal(eventOf(second).status, "submitted");
+  await va("deleteEvent", { event_id: second });
+  assert.deepEqual([tables.events.map((e) => e.id), tables.tasks.map((t) => t.origin_fact_id)], [[first], [factOf(first).id, factOf(first, 1).id]]);
 });

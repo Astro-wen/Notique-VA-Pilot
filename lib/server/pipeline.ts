@@ -173,6 +173,12 @@ export async function startTranscription(audioUrl: string, webhookUrl?: string |
   return body.id as string;
 }
 
+/** Asks the service to delete what it wrote out, and the recording it was sent. Done as well when it has neither any more. */
+export async function deleteTranscription(id: string): Promise<void> {
+  const res = await fetch(`${AAI}/transcript/${id}`, { method: "DELETE", headers: { authorization: aaiKey() }, signal: AbortSignal.timeout(10000) });
+  if (!res.ok && res.status !== 404) throw Object.assign(new Error(res.statusText), { code: res.status });
+}
+
 export interface SttResult {
   status: "queued" | "processing" | "completed" | "error";
   error?: string;

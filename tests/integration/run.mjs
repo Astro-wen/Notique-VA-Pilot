@@ -1111,23 +1111,31 @@ async function main() {
       check("the VA cannot delete it either", () => assert.equal(refusal(undeleted), `409 Work on "${ticket.title}" has started. Cancel the ticket first.`));
       const cleared = await admin.from("tasks").update({ eta: null, status: "received" }).eq("id", ticket.id);
       if (cleared.error) throw new Error(cleared.error.message);
-      // Submitted, its notes are locked by the database, and only the VA can move it.
-      const open = await call(va, "getEvent", { event_id: made.id });
-      for (const f of open.facts) await call(va, "setVerdict", { fact_id: f.id, verdict: "approved" });
-      await call(va, "submitEvent", { event_id: made.id, checks: { consent: true, pii: true, fair_housing: true, type_match: true } });
+      // Submitted, its notes are locked by the database. She can still move what she added herself.
+      const verify = async () => {
+        const open = await call(va, "getEvent", { event_id: made.id });
+        for (const f of open.facts) await call(va, "setVerdict", { fact_id: f.id, verdict: "approved" });
+        await call(va, "submitEvent", { event_id: made.id, checks: { consent: true, pii: true, fair_housing: true, type_match: true } });
+      };
+      await verify();
+      await admin.from("events").update({ created_by: va.id }).eq("id", made.id);
       const hers = await rpc(user, "moveEvent", { event_id: made.id, project_id: right.id });
-      check("once it is submitted she asks the VA", () => assert.equal(refusal(hers), `403 Ask ${va.name.split(" ")[0]} to move it.`));
-      const moved = await rpc(va, "moveEvent", { event_id: made.id, project_id: right.id });
-      check("the VA moves it", () => assert.equal(moved.status, 200, moved.error ?? ""));
+      check("once it is submitted she asks the VA to move what somebody else added", () => assert.equal(refusal(hers), `403 Ask ${va.name.split(" ")[0]} to move it.`));
+      await admin.from("events").update({ created_by: user.id }).eq("id", made.id);
+      const moved = await rpc(user, "moveEvent", { event_id: made.id, project_id: right.id });
+      check("she moves what she added herself", () => assert.equal(moved.status, 200, moved.error ?? ""));
       const row = await settled(made.id);
       check("it was read again there, under the name of that client", () => assert.deepEqual([row.project_id, row.status, row.title, row.submitted_at], [right.id, "ready", "Texts with Abel Moreno", null]));
       const after = await pages();
       check("both client pages say so", () => assert.deepEqual(after, [[0, 0], [0, 0], [1, 1], [1, 1]]));
       const old = await admin.from("facts").select("id").eq("project_id", wrong.id);
       check("no note is left on the wrong client", () => assert.deepEqual(old.data, []));
+      // Verified and long past the 24 hours to reopen.
+      await verify();
+      await admin.from("events").update({ submitted_at: "2026-11-01T00:00:00Z" }).eq("id", made.id);
       const deleted = await rpc(user, "deleteEvent", { event_id: made.id });
       const last = await pages();
-      check("she deletes what she added, and its work goes too", () => assert.deepEqual([deleted.status, last], [200, [[0, 0], [0, 0], [0, 0], [0, 0]]]));
+      check("she deletes what she added, also once it is verified, and its work goes too", () => assert.deepEqual([deleted.status, last], [200, [[0, 0], [0, 0], [0, 0], [0, 0]]]));
       const gone = await admin.from("projects").delete().in("id", [wrong.id, right.id]);
       if (gone.error) throw new Error(gone.error.message);
     });

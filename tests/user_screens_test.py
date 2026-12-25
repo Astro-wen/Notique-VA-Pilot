@@ -117,6 +117,8 @@ def handle(fn, a):
     if fn == "moveEvent":
         S["moved"] = a["event_id"]
         return {"project_id": "p2", "client_name": a["client_name"]}
+    if fn == "deleteRefused":
+        return {"why": None}
     if fn == "pollProject":
         return {"working": 0, "changed": False}
     if fn == "getTask":
@@ -650,8 +652,25 @@ def main():
         page.click("[role=tab]:has-text('Conversations')")
         wrong = page.locator("main button:text-is('Wrong client')")
         wrong.first.wait_for()
-        check("Only a conversation nobody has verified can be moved by the User", wrong.count() == 1)
-        wrong.click()
+        check("A verified conversation somebody else added cannot be moved by the User", wrong.count() == 1)
+        S["earlier"] = [dict(event("e0000007-0000-4000-8000-000000000007", "Her own verified call", "submitted"), verified_by="Aaron Wen", by_user=True)]
+        page.reload()
+        page.click("[role=tab]:has-text('Conversations')")
+        page.wait_for_selector("text=Her own verified call")
+        check("A verified one she added herself can", wrong.count() == 2)
+        wrong.nth(1).click()
+        page.wait_for_selector("[data-modal] select")
+        check("The window says who checks it again", "VA1 checks it again." in page.inner_text("[data-modal]"), page.inner_text("[data-modal]"))
+        page.click("[data-modal] button:text-is('Delete')")
+        page.wait_for_selector("[data-modal] button:text-is('Keep')")
+        check("Deleting says that it is for good", "are deleted for good." in page.inner_text("[data-modal]"))
+        page.click("[data-modal] button:text-is('Keep')")
+        page.click("[data-modal] button:text-is('Cancel')")
+        S.pop("earlier")
+        page.reload()
+        page.click("[role=tab]:has-text('Conversations')")
+        page.wait_for_selector("text=Her own verified call", state="detached")
+        wrong.first.click()
         page.select_option("[data-modal] select", "new")
         page.click("[data-modal] button:text-is('Move')")
         check("A new client needs a name", last_call("moveEvent") is None and "Enter the client name." in page.inner_text("[data-modal]"))
