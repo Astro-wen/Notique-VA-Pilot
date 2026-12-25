@@ -3,6 +3,7 @@
  * "by noon tomorrow", so the day and its hour stay. They go when the new words move the day, call it off or name another
  * one. In doubt they go too, and the VA is asked. No day is ever read out of a sentence here.
  */
+import type { SuggestedTask } from "@/lib/types";
 import { dayForm } from "./work";
 
 const MONTHS = "(?:January|February|March|April|May|June|July|August|September|October|November|December|Jan|Feb|Mar|Apr|Jun|Jul|Aug|Sept|Sep|Oct|Nov|Dec)\\b\\.?";
@@ -50,4 +51,16 @@ export interface Heard {
 export function keepsDay(old: { statement: string; day: string }, note: { statement: string } & Heard): boolean {
   if (note.condition || !sameTimes(note.statement, old.statement, old.day)) return false;
   return !note.said.some((line) => MOVED.test(line) || FOR_A_DAY.test(line)) && !note.around.some((line) => MOVED.test(line));
+}
+
+const ANY_TIME = new RegExp(`(?:(?:mon|tues|wednes|thurs|fri|satur|sun)day,?\\s+)?${MONTHS}\\s+\\d{1,2}(?:st|nd|rd|th)?(?:,?\\s+\\d{4})?(?!\\d)|\\b(?:${A_DAY}|${CLOCK})`, "gi");
+/** Words that only lead to a day, or say nothing. */
+const SMALL = /^(?:a|an|the|by|on|before|until|at|now|instead)$/;
+const wordsOf = (text: string) => new Set(text.replace(ANY_TIME, " ").toLowerCase().split(/[^\p{L}\p{N}$.,'\u2019-]+/u).map((w) => w.replace(/^[.,'\u2019-]+|[.,'\u2019-]+$/g, "")).filter((w) => w && !SMALL.test(w)));
+
+/** Whether a promise says word for word what the older one said, but for the day. titles: what the older work was called. */
+export function sameButDay(note: { statement: string; suggested_task: SuggestedTask | null }, old: { statement: string; suggested_task: SuggestedTask | null }, titles: string[]): boolean {
+  const [now, was] = [wordsOf(note.statement), wordsOf(old.statement)];
+  const known = wordsOf([old.statement, old.suggested_task?.title ?? "", ...titles].join(" "));
+  return now.size === was.size && [...now].every((w) => was.has(w)) && [...wordsOf(note.suggested_task?.title ?? "")].every((w) => known.has(w));
 }

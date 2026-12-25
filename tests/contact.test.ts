@@ -49,14 +49,35 @@ test("a text or an email from Notique says where the answer goes, because nobody
   const link = "https://notiqueva.vercel.app/agent?project=1&request=2";
   assert.equal(questionText("Paolo", "Draft the offer for 12 Elm St.", link), `Paolo needs your answer: Draft the offer for 12 Elm St. Answer in Notique: ${link}`);
   assert.equal(readyText("Pull three comparable sales.", link), `Pull three comparable sales is ready in Notique: ${link}`);
+  // S9: a title that asks stays a question.
+  assert.equal(readyText("Is the Cholla St house sold?", link), `Ready in Notique: Is the Cholla St house sold? ${link}`);
   assert.equal(checkinText("Hi Morgan, it's Paolo. Should I pull the sales?", link), `Hi Morgan, it's Paolo. Should I pull the sales?\n\nAnswer in Notique: ${link}`);
 });
 
 test("the morning brief ends with the link, also when its lines are long", () => {
   const link = "https://notiqueva.vercel.app/agent";
   assert.equal(briefText("Morgan", ["Coming today: Pull the sales (Owen Marsh)"], link), `Good morning Morgan. One thing for today:\n1. Coming today: Pull the sales (Owen Marsh)\nOpen Notique: ${link}`);
-  for (const line of ["Can you confirm: A fenced yard. (Owen Marsh)", "Paolo needs your answer: Pull the sales", "Should Paolo do this? Pull the sales", "Should your assistant do this? Pull the sales"])
+  for (const line of ["Can you confirm: A fenced yard. (Owen Marsh)", "Paolo needs your answer: Pull the sales", "Should Paolo do this? Pull the sales", "Should your assistant do this? Pull the sales", "Patrick asks: Nora asked whether the shed stays. Is it the metal shed or the wood one? (Nora Pell)", "Your assistant asks: Does the shed stay?"])
     assert.ok(briefText("Morgan", ["Ready for you: The list", line], link).endsWith(`\nAnswer in Notique: ${link}`), line);
+  assert.ok(briefText("Morgan", ["Follow up today: The buyer asks: is the shed staying"], link).endsWith(`\nOpen Notique: ${link}`));
   const long = briefText("Morgan", Array.from({ length: 6 }, () => `Can you confirm: ${"a word ".repeat(80)}`), link);
   assert.ok(long.length <= 1500 && long.endsWith(link));
+});
+
+test("S5: the brief cuts the note and never the question behind it", () => {
+  const link = "https://notiqueva.vercel.app/agent";
+  const note = "Walter Nance is pre-approved with First Harbor Lending for up to $720,000 on a 30 year fixed loan at 6.1 percent, and he would like to stay under $4,300 a month including the HOA, the taxes and the insurance.";
+  const line = (question: string, words = note, client = "Walter Nance") => ({ who: "Patrick", note: words, question, client });
+  const [, asked, last] = briefText("Morgan", [line("Does that still hold after his job change?")], link).split("\n");
+  assert.match(asked, /^1\. Patrick asks: Walter Nance is pre-approved .+ percent.*\.\.\. Does that still hold after his job change\? \(Walter Nance\)$/);
+  assert.ok(asked.length <= 203, String(asked.length));
+  assert.equal(last, `Answer in Notique: ${link}`);
+  // One that is long by itself stands alone, and a short note is not cut.
+  const long = `${"Is it the metal shed or the wood one ".repeat(5)}now?`;
+  assert.equal(briefText("Morgan", [line(long)], link).split("\n")[1], `1. Patrick asks: ${long} (Walter Nance)`);
+  assert.equal(briefText("Morgan", [line("Metal or wood?", "The shed stays.", "")], link).split("\n")[1], "1. Patrick asks: The shed stays. Metal or wood?");
+  // The longest brief there is still ends with the link in one text, both questions whole.
+  const q = `${"word ".repeat(39)}now?`;
+  const full = briefText("Morgan", [line(q), line(q), ...Array.from({ length: 4 }, () => `Ready for you: ${"a word ".repeat(60)}`)], link);
+  assert.ok(full.length <= 1500 && full.endsWith(link) && full.split(q).length === 3, String(full.length));
 });

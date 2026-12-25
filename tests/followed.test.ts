@@ -92,7 +92,7 @@ globalThis.fetch = async (input, init) => {
   return Response.json({ choices: [{ message: { content: JSON.stringify(answer) } }] });
 };
 
-const { handlers, sendMorningBriefs } = await import("@/lib/server/rpc");
+const { handlers, runDueWatches, sendMorningBriefs } = await import("@/lib/server/rpc");
 
 const person = (role: Profile["role"], name: string) => ({ id: randomUUID(), role, name, email: "x@example.invalid", timezone: "America/Phoenix" }) as unknown as Profile;
 const USER = person("agent", "Diane Cole");
@@ -1574,6 +1574,69 @@ test("P1: a new note the model only calls settled keeps the day as well", async 
   const second = await add(user, "Connie called", "text_upload", [{ ...COMPS, statement: "Diane will send comps with a garage.", follow_up_date: null }], [old.id]);
   const [ticket] = tables.tasks;
   assert.deepEqual([tables.tasks.length, factOf(second).supersedes_id, await lists(ticket.id)], [1, old.id, all("2026-12-28", false)]);
+});
+
+test("seams-8: another day for work that was delivered is suggested, and new work still opens", async () => {
+  const sales = { ...COMPS, statement: "Diane will send Connie three recent sales near 2214 Osage St before Sunday, December 27.", follow_up_date: "2026-12-27", suggested_task: { title: "Pull three recent comparable sales near 2214 Osage St", description: "Before Sunday, December 27.", category: "Research" } };
+  const moved = { ...sales, change_type: "changed", statement: "Diane will send Connie three recent sales near 2214 Osage St on Monday, January 4.", follow_up_date: "2027-01-04", suggested_task: { title: "Pull three recent sales near 2214 Osage St", description: "With sale price, sale date and square footage.", category: "Research" } };
+  const run = async (status: string, over: Row = {}) => {
+    clean();
+    const first = await add(user, "First meeting", "text_upload", [sales]);
+    Object.assign(tables.tasks[0], { status, ...(status === "delivered" ? { delivered_at: "2026-12-24T20:00:00Z" } : {}) });
+    const second = await add(user, "Connie called", "text_upload", [{ ...moved, ...over, supersedes_id: factOf(first).id }]);
+    const seen = tables.tasks.map((t) => t.status);
+    await submit(second);
+    assert.deepEqual(tables.tasks.map((t) => t.status), seen);
+    return seen;
+  };
+  assert.deepEqual(await run("delivered"), ["delivered", "suggested"]);
+  assert.deepEqual(await run("received"), ["received"]);
+  assert.deepEqual(await run("delivered", { statement: "Diane will send Connie three recent sales near 2214 Osage St with a garage on Monday, January 4." }), ["delivered", "received"]);
+});
+
+/** What the brief says today, with this VA as her assistant. The letter itself fails, and what it would have said is on record. */
+async function briefToday(): Promise<string> {
+  tables.contact_prefs = [{ agent_id: USER.id, phone: null, notify: "off", brief: "email" }];
+  tables.notifications = [];
+  Object.assign(process.env, { RESEND_API_KEY: "unit-test", EMAIL_FROM: "x@example.invalid" });
+  await sendMorningBriefs().finally(() => {
+    delete process.env.RESEND_API_KEY;
+    delete process.env.EMAIL_FROM;
+  });
+  return tables.notifications[0]?.body ?? "";
+}
+
+test("S5 and S6: the brief carries the whole question, and says her assistant only when it was her assistant who asked", async () => {
+  const second = person("va", "Paolo Santos");
+  tables.profiles.push(second as unknown as Row);
+  tables.assignments = [{ agent_id: USER.id, va_id: VA.id, created_at: "2026-11-30T17:10:00+00:00" }, { agent_id: USER.id, va_id: second.id, created_at: "2026-12-24T02:25:30+00:00" }];
+  const statement = "Walter Nance is pre-approved with First Harbor Lending for up to $720,000 on a 30 year fixed loan at 6.1 percent, and he would like to stay under $4,300 a month including the HOA, the taxes and the insurance.";
+  const question = "Does that still hold after his job change?";
+  const event = await add(user, "Texts", "text_upload", [{ section: "budget", tag: "Financing", statement }]);
+  const fact_id = factOf(event).id;
+  await va("setVerdict", { fact_id, verdict: "insufficient" });
+  await va("submitEvent", { event_id: event, checks: CHECKS });
+  for (const [who, name] of [[va, "Patrick"], [as(second), "Your assistant"]] as const) {
+    await who("setQuestion", { fact_id, question: null });
+    await who("setQuestion", { fact_id, question });
+    tables.tasks = [{ ...many(1, "in_progress", "2026-12-20")[0], title: "Update the list" }];
+    tables.task_messages = [];
+    await who("sendTaskMessage", { task_id: tables.tasks[0].id, body: "Which three?", ask: true });
+    const body = await briefToday();
+    assert.match(body, new RegExp(`\\n1\\. ${name} asks: Walter Nance is pre-approved .*\\.\\.\\. Does that still hold after his job change\\? \\(Connie Alvarado\\)\\n`));
+    assert.match(body, new RegExp(`\\n2\\. ${name} needs your answer: Update the list \\(Connie Alvarado\\)\\nAnswer in Notique: `));
+    assert.ok(!body.includes("Paolo"));
+  }
+});
+
+test("L6: no check of a watch starts that the end of the daily job could cut off", async () => {
+  const watch = { id: randomUUID(), project_id: PROJECT, agent_id: USER.id, condition: "The rate falls under 6 percent", status: "active", last_checked_at: null, last_result: null, task_id: null, created_at: "2026-12-01T00:00:00Z" };
+  answer = { met: false, summary: "Not yet.", sources: [] };
+  tables.watches = [{ ...watch }];
+  assert.deepEqual(await runDueWatches(Date.now() + 229000), { checked: 0, met: 0, skipped: 1 });
+  assert.equal(tables.watches[0].last_checked_at, null);
+  assert.deepEqual(await runDueWatches(Date.now() + 235000), { checked: 1, met: 0, skipped: 0 });
+  assert.ok(tables.watches[0].last_checked_at);
 });
 
 /* ---------- What a ticket picks up ---------- */

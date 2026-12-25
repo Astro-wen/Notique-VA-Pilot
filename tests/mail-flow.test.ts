@@ -1395,7 +1395,7 @@ test("connectMailbox writes one row, starts a check and answers at once", async 
 
 test("on the live site practice mail is off, and nothing invented reaches a User's record", async (t) => {
   t.after(() => {
-    delete process.env.VERCEL_ENV;
+    Object.assign(process.env, { NODE_ENV: "test" });
     delete process.env.PRACTICE_MAIL;
   });
   // Connected before the site went live, with senders waiting.
@@ -1406,7 +1406,7 @@ test("on the live site practice mail is off, and nothing invented reaches a User
   requests = [];
   audits = [];
 
-  process.env.VERCEL_ENV = "production";
+  Object.assign(process.env, { NODE_ENV: "production" });
   const nothing = { available: false, mailbox: null, senders: [], projects_with_email: 0, projects_total: 0 };
   assert.deepEqual(await handlers.mailStatus(by(VA), { agent_id: USER.id }), nothing);
   assert.equal(await pendingSenderCount(USER.id), 0);

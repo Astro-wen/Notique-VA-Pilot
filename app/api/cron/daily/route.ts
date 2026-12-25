@@ -34,8 +34,7 @@ export async function GET(request: Request) {
     const briefs = await sendMorningBriefs().catch(() => ({ sent: 0, skipped: 0 }));
     // New client email. No paid read starts later than 170 seconds into the job.
     const mail = await syncMail(started + 170000).catch(() => ({ mailboxes: 0, filed: 0, conversations: 0, suggested: 0, skipped: 0 }));
-    const left = 285000 - (Date.now() - started);
-    const watches = left > 15000 ? await runDueWatches(Math.min(150000, left - 5000)) : { checked: 0, met: 0, skipped: 0 };
+    const watches = await runDueWatches(started + maxDuration * 1000);
     return new Response(JSON.stringify({ ok: true, events, briefs, mail, watches }), { headers: { "content-type": "application/json", "cache-control": "no-store" } });
   } catch (err) {
     console.error("daily job failed", err);

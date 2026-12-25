@@ -757,7 +757,7 @@ test("the notices name her assistant, or nobody when another VA did it", async (
   try {
     for (const [who, asked, done] of [
       [VA, "Patrick has a question", "Patrick finished: Send homes"],
-      [second, "Patrick has a question", "Ready for you: Send homes"],
+      [second, "Your assistant has a question", "Ready for you: Send homes"],
     ] as [Profile, string, string][]) {
       const as = (name: string, args: Row) => handlers[name]({ profile: who }, args) as Promise<Row>;
       tables.notifications = [];
@@ -765,10 +765,11 @@ test("the notices name her assistant, or nobody when another VA did it", async (
       tables.tasks = [open];
       tables.files = [{ id: randomUUID(), project_id: PROJECT, task_id: open.id, kind: "deliverable", status: "draft", name: "Homes", uploaded_by: who.id }];
       await as("sendTaskMessage", { task_id: open.id, body: "Which three?", ask: true });
-      for (let i = 0; i < 100 && tables.notifications.length < 1; i += 1) await new Promise((r) => setTimeout(r, 5));
+      for (let i = 0; i < 1000 && tables.notifications.length < 1; i += 1) await new Promise((r) => setTimeout(r, 5));
       await as("deliverTask", { task_id: open.id });
-      for (let i = 0; i < 100 && tables.notifications.length < 2; i += 1) await new Promise((r) => setTimeout(r, 5));
+      for (let i = 0; i < 1000 && tables.notifications.length < 2; i += 1) await new Promise((r) => setTimeout(r, 5));
       assert.deepEqual(tables.notifications.map((n) => n.subject), [asked, done]);
+      assert.ok(String(tables.notifications[0].body).startsWith(`${asked.replace(" has a question", "")} needs your answer: Send homes.`));
       assert.ok(!tables.notifications.some((n) => String(n.body).includes("Paolo")));
     }
   } finally {

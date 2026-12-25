@@ -181,7 +181,7 @@ export async function startApp(settings, standinUrl, extra = {}) {
   const log = fs.openSync(logPath, "w");
   const child = spawn(process.execPath, ["node_modules/next/dist/bin/next", "start", "-p", String(PORT)], {
     cwd: ROOT,
-    env: cleanEnv(settings, { NODE_ENV: "production", ...(standinUrl ? { OPENROUTER_BASE_URL: standinUrl, OPENROUTER_API_KEY: "standin" } : {}), CRON_SECRET, ...extra }),
+    env: cleanEnv(settings, { NODE_ENV: "production", PRACTICE_MAIL: "on", ...(standinUrl ? { OPENROUTER_BASE_URL: standinUrl, OPENROUTER_API_KEY: "standin" } : {}), CRON_SECRET, ...extra }),
     stdio: ["ignore", log, log],
   });
   let exited = false;

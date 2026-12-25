@@ -1,9 +1,9 @@
 /**
- * Whether the practice mailbox may be used here. Its mail is invented, and on the live site it would file invented
- * clients into a real User's record. So it is off there unless the owner sets PRACTICE_MAIL to "on".
+ * Whether the practice mailbox may be used here. Its mail is invented, and on a deployed site it would file invented
+ * clients into a real User's record. So every production build has it off, a preview included, unless PRACTICE_MAIL is "on".
  */
 export function practiceMailAllowed(env: Record<string, string | undefined> = process.env): boolean {
-  return env.VERCEL_ENV !== "production" || env.PRACTICE_MAIL?.trim() === "on";
+  return env.PRACTICE_MAIL?.trim() === "on" || env.NODE_ENV !== "production";
 }
 
-export const PRACTICE_MAIL_OFF = "Practice email is off on the live site.";
+export const PRACTICE_MAIL_OFF = "Practice email is off.";

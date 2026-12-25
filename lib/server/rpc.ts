@@ -2,7 +2,7 @@
 import { createHash, createHmac, randomBytes, randomUUID } from "node:crypto";
 import { after } from "next/server";
 import { BUCKET, db } from "./supabase";
-import { briefText, channels, checkinText, normalizePhone, questionText, readyText, sendEmail, sendSms } from "./notify";
+import { briefText, channels, checkinText, normalizePhone, questionText, readyText, sendEmail, sendSms, type BriefLine } from "./notify";
 import { nextBusinessDayNine, startOfWeekIn } from "./time";
 import { namesSheKnows, vasInOrder, type Assignment } from "./assistant";
 import {
@@ -36,7 +36,7 @@ import { mailHandlers } from "./mail/handlers";
 import { doubtLine, doubtsOn, keepLine, keptByUser } from "./doubt";
 import { changedSince, type ChangeNote, type ChangeTask } from "./changes";
 import { namesDay } from "./daykind";
-import { keepsDay, type Heard } from "./keptday";
+import { keepsDay, sameButDay, type Heard } from "./keptday";
 import { BY_HAND, NEEDED_BY, actsIn, chainOf, dayKinds, daysSet, hangsOn, logRows, noteKinds, ticketDay, type Act, type LogRow, type PromiseRow, type TicketDay } from "./needed";
 import { afterLine, changeLine, corrected as correctedNote, correctionIn, cutTitle, cutWords, dayChanged, dayRemoved, daySet, kept, sameWork, titleFrom, withCorrection, withoutCorrection, type Changed } from "./work";
 import { byVerify, checkBy, datedWork, dayOf, dueCounts, earlyWork, localDay, promisedDay, worklistHandlers, type TicketNote } from "./worklist";
@@ -842,7 +842,8 @@ async function runExtraction(eventId: string) {
   // A promise made anew keeps the ticket it already has. Only then is it known which notes still need one.
   const followed = ready.length ? await followPromises(event, inserted.map((f) => ({ ...f, heard: heard[f.position] })), result.settles) : [];
   // Action items open only once the notes are in place, so a ticket never points at a conversation that is not there.
-  const work = ready.length ? await openActionItems(event, inserted.filter((f) => !followed.some((x) => x.to === f.id)).sort((a, b) => a.position - b.position), agentRow?.name ?? null) : { opened: 0, suggested: 0 };
+  const unfollowed = inserted.filter((f) => !followed.some((x) => x.to === f.id)).sort((a, b) => a.position - b.position);
+  const work = ready.length ? await openActionItems(event, unfollowed, agentRow?.name ?? null, await doneBefore(event.project_id, unfollowed)) : { opened: 0, suggested: 0 };
   // Work already open on something this conversation changes gets a note at once, before anyone spends time on it.
   const overtaken = (Array.from(new Set([...result.facts.map((f) => f.supersedes_id).filter(Boolean), ...result.settles])) as string[]).filter((id) => !followed.some((x) => x.from === id));
   if (ready.length && (overtaken.length || result.dropped.length)) {
@@ -1067,6 +1068,23 @@ async function startedOn(tickets: { id: string; logged_ms?: number }[]): Promise
   return new Set([...([...(drafts.data ?? []), ...q(files), ...q(messages)] as { task_id: string }[]).map((r) => r.task_id), ...tickets.filter((t) => Number(t.logged_ms) > 0).map((t) => t.id)]);
 }
 
+/**
+ * The promises whose work was delivered already and that say nothing new but another day. To send it again is hers to
+ * decide, so it is suggested and opens no second ticket. A new number, home or word is new work.
+ */
+async function doneBefore(projectId: string, notes: ActionSource[]): Promise<Set<string>> {
+  const again = notes.filter((f) => f.section === "next_steps" && isWork(f.tag) && f.supersedes_id && f.follow_up_date && f.suggested_task);
+  if (again.length === 0) return new Set();
+  const ids = again.map((f) => f.supersedes_id as string);
+  const olds = q(await db().from("facts").select("id,tag,statement,suggested_task,follow_up_date").in("id", ids)) as Pick<ActionSource, "id" | "tag" | "statement" | "suggested_task" | "follow_up_date">[];
+  const held = await ticketsOf(projectId, ids);
+  return new Set(again.filter((f) => {
+    const old = olds.find((o) => o.id === f.supersedes_id);
+    const tickets = held.filter((h) => h.notes.has(f.supersedes_id as string)).map((h) => h.task);
+    return !!old && old.tag === f.tag && old.follow_up_date !== f.follow_up_date && tickets.length > 0 && tickets.every((t) => t.status === "delivered") && sameButDay(f, old, tickets.map((t) => t.title));
+  }).map((f) => f.id));
+}
+
 /** How many tickets one conversation may open on its own. Anything beyond that waits for one tap from the user. */
 const AUTO_TICKET_LIMIT = 6;
 
@@ -1076,12 +1094,12 @@ const AUTO_TICKET_LIMIT = 6;
  * Other ideas show as suggestions the user sends with one tap.
  * Email is written by anyone, so there a promise opens a ticket only when one of its lines is the user's own sent mail.
  */
-async function openActionItems(event: any, facts: ActionSource[], userName: string | null): Promise<{ opened: number; suggested: number }> {
+async function openActionItems(event: any, facts: ActionSource[], userName: string | null, done: Set<string>): Promise<{ opened: number; suggested: number }> {
   let opened = 0;
   let suggested = 0;
   const work = facts.filter((f) => f.suggested_task?.title && TASK_SECTIONS.includes(f.section as Section));
   const promised = (f: ActionSource) => f.section === "next_steps" && isWork(f.tag) && (event.source !== "email" || citesUser(f.evidence, userName));
-  const auto = new Set(work.filter(promised).slice(0, AUTO_TICKET_LIMIT));
+  const auto = new Set(work.filter((f) => promised(f) && !done.has(f.id)).slice(0, AUTO_TICKET_LIMIT));
   // The model is told not to suggest work that was already asked for, and does it anyway.
   const underway = q(await db().from("tasks").select("title,category,description").eq("project_id", event.project_id).in("status", ["received", "in_progress", "waiting"])) as { title: string; category: string; description: string }[];
   // The promises first, so a suggestion can be compared with the tickets this conversation opened itself.
@@ -1566,9 +1584,14 @@ async function runWatch(watch: Watch, actor: Profile | null): Promise<Watch> {
   return saved[0] ?? (q(await db().from("watches").select("*").eq("id", watch.id).single()) as Watch);
 }
 
-/** Daily job: checks every active watch that has not been checked in the last 20 hours. */
-export async function runDueWatches(budgetMs = 240000): Promise<{ checked: number; met: number; skipped: number }> {
-  const started = Date.now();
+/** The longest one watch can take: two tries of 90 seconds, 45 for the draft, and the database. */
+const WATCH_MS = 230000;
+
+/**
+ * Daily job: checks every active watch that has not been checked in the last 20 hours. ends: when the job is cut off.
+ * A watch that is cut off is lost for the day, or stays met without a ticket, so none starts that could be.
+ */
+export async function runDueWatches(ends: number): Promise<{ checked: number; met: number; skipped: number }> {
   const cutoff = new Date(Date.now() - 20 * 3600 * 1000).toISOString();
   const res = await db().from("watches").select("*").eq("status", "active").or(`last_checked_at.is.null,last_checked_at.lt.${cutoff}`).order("last_checked_at", { ascending: true, nullsFirst: true }).limit(60);
   if (res.error) return { checked: 0, met: 0, skipped: 0 };
@@ -1576,7 +1599,7 @@ export async function runDueWatches(budgetMs = 240000): Promise<{ checked: numbe
   let checked = 0;
   let met = 0;
   for (const w of rows) {
-    if (Date.now() - started > budgetMs) break;
+    if (ends - Date.now() < WATCH_MS) break;
     // Claim before the paid search, so overlapping runs do not check the same watch twice.
     let claim = db().from("watches").update({ last_checked_at: new Date().toISOString() }).eq("id", w.id).eq("status", "active");
     claim = w.last_checked_at ? claim.eq("last_checked_at", w.last_checked_at) : claim.is("last_checked_at", null);
@@ -1714,7 +1737,8 @@ export async function sendMorningBriefs(): Promise<{ sent: number; skipped: numb
         continue;
       }
       const agent = q(await db().from("profiles").select("name,timezone").eq("id", row.agent_id).single()) as { name: string; timezone: string };
-      const assistant = await assistantOf({ agent_id: row.agent_id, project_id: "" }, "Your assistant");
+      const hers = await herAssistant(row.agent_id);
+      const assistant = hers?.name?.trim().split(" ")[0] || "Your assistant";
       const projects = q(await db().from("projects").select("id,client_name").eq("agent_id", row.agent_id)) as { id: string; client_name: string }[];
       const pname = (id: string) => projects.find((x) => x.id === id)?.client_name ?? "";
       const of = () => db().from("tasks").select("id,title,status,project_id,agent_feedback,delivered_at,eta,origin_fact_id").eq("agent_id", row.agent_id);
@@ -1736,16 +1760,26 @@ export async function sendMorningBriefs(): Promise<{ sent: number; skipped: numb
       const followUps = submitted.length
         ? await dueFollowUps(submitted.map((e) => e.id).slice(0, 300), tasks, today)
         : [];
-      const lines: string[] = [];
+      const lines: BriefLine[] = [];
       const item = (t: { title: string; project_id: string }) => `${t.title}${pname(t.project_id) ? ` (${pname(t.project_id)})` : ""}`;
       const unsure = submitted.length
         ? (q(await db().from("facts").select("id,section,statement,project_id").in("event_id", submitted.map((e) => e.id).slice(0, 300)).eq("verdict", "insufficient").is("resolved_at", null).limit(3)) as any[])
         : [];
       for (const f of followUps) lines.push(`Follow up today: ${f.statement}${pname(f.project_id) ? ` (${pname(f.project_id)})` : ""}`);
       const onUnsure = await readOnNotes(unsure.map((f) => f.id), unread);
-      for (const f of unsure.slice(0, 2)) lines.push(`${wantsWords(f, onUnsure.get(f.id)?.question) ? `${assistant} asks` : "Can you confirm"}: ${askWith(f.statement, onUnsure.get(f.id)?.question)}${pname(f.project_id) ? ` (${pname(f.project_id)})` : ""}`);
+      // What another VA asked is not said to come from her assistant.
+      const by = (id: string | null | undefined) => (!id || id === hers?.id ? assistant : "Your assistant");
+      const written = await logOf([ASK], unsure.map((f) => f.id));
+      for (const f of unsure.slice(0, 2)) {
+        const question = onUnsure.get(f.id)?.question;
+        const client = pname(f.project_id);
+        if (question) lines.push({ who: by(written.findLast((r) => r.object_id === f.id)?.actor_id), note: f.statement, question: askWith("", question).trim(), client });
+        else if (wantsWords(f, null)) lines.push({ who: assistant, note: "", question: f.statement, client });
+        else lines.push(`Can you confirm: ${f.statement}${client ? ` (${client})` : ""}`);
+      }
       for (const t of ready.slice(0, 3)) lines.push(`Ready for you: ${item(t)}`);
-      for (const t of waiting.slice(0, 3)) lines.push(`${assistant} needs your answer: ${item(t)}`);
+      const said = waiting.length ? (q(await db().from("task_messages").select("id,task_id,sender_id,sender_role,body,created_at").in("task_id", waiting.slice(0, 3).map((t) => t.id)).in("sender_role", ["agent", "va"]).order("created_at", { ascending: false }).limit(1000)) as Said[]) : [];
+      for (const t of waiting.slice(0, 3)) lines.push(`${by(questionIn(said.filter((m) => m.task_id === t.id))?.sender_id)} needs your answer: ${item(t)}`);
       for (const t of dueToday.slice(0, 2)) lines.push(`Coming today: ${item(t)}`);
       for (const t of suggested.slice(0, 3)) lines.push(`Should ${assistant === "Your assistant" ? "your assistant" : assistant} do this? ${item(t)}`);
       if (lines.length === 0) {
@@ -3689,8 +3723,8 @@ export const handlers: Record<string, Handler> = {
 
     if (senderRole === "va" && args.ask === true && task.status === "in_progress") {
       wrote(await db().from("tasks").update({ status: "waiting", ...pauseTimerPatch(task) }).eq("id", task.id).eq("status", "in_progress").select("id"));
-      // The request is with her assistant, and her home page says the same, whichever VA wrote the question.
-      const assistant = await assistantOf(task, "Your assistant");
+      // Another VA who asks is not named, as in the notice of a delivery.
+      const assistant = (await herAssistant(task.agent_id))?.id === p.id ? p.name.split(" ")[0] : "Your assistant";
       notifyLater(task.agent_id, "question", `${assistant} has a question`, questionText(assistant, ended(task.title), requestLink(task)), p);
     } else if (senderRole === "agent" && task.status === "waiting") {
       wrote(await db().from("tasks").update({ status: "in_progress" }).eq("id", task.id).eq("status", "waiting").select("id"));

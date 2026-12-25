@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
-import { keepsDay } from "@/lib/server/keptday";
+import { keepsDay, sameButDay } from "@/lib/server/keptday";
 
 // When a promise made anew without a day keeps the one it had. The whole way is in tests/followed.test.ts.
 const DALE = { statement: "Barbara will email Dale four homes that fit by noon on Friday, December 25.", day: "2026-12-25" };
@@ -37,4 +37,14 @@ test("a day that is moved, called off, left open or said anew does not stay", ()
   }
   for (const line of ["I will send them by Monday.", "Ok, for Sunday then, with a garage.", "I will send them next week.", "Sometime early next month."]) assert.ok(!keeps(PLAIN, [line]), line);
   assert.ok(!keeps(PLAIN, undefined, undefined, "the lender's answer"));
+});
+
+test("only the day changed: the words of Gwen's two promises, and what is new work", () => {
+  const task = (title: string) => ({ title, description: "", category: "Research", est_minutes: null });
+  const old = { statement: "Morgan will send Gwen three recent sales near 2214 Osage St before Sunday, December 27.", suggested_task: task("Pull three recent comparable sales near 2214 Osage St") };
+  const same = (statement: string, title = "Pull three recent sales near 2214 Osage St") => sameButDay({ statement, suggested_task: task(title) }, old, []);
+  assert.ok(same("Morgan will send Gwen three recent sales near 2214 Osage St on Monday, January 4."));
+  assert.ok(same("Morgan will send Gwen the three recent sales near 2214 Osage St by noon tomorrow."));
+  for (const statement of ["Morgan will send Gwen four recent sales near 2214 Osage St on Monday, January 4.", "Morgan will send Gwen three recent sales near 1840 Field Ct on Monday, January 4.", "Morgan will send Gwen three recent sales near 2214 Osage St with a garage on Monday, January 4.", "Morgan will send Gwen recent sales near 2214 Osage St on Monday, January 4."]) assert.ok(!same(statement), statement);
+  assert.ok(!same("Morgan will send Gwen three recent sales near 2214 Osage St on Monday, January 4.", "Refresh the three recent sales near 2214 Osage St"));
 });

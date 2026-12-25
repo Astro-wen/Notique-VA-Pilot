@@ -36,7 +36,7 @@ export function mailHandlers(kit: ServerKit): Record<string, KitHandler> {
     return { p, agentId };
   }
 
-  /** On the live site there is no practice mail, so nothing about it can be started there. */
+  /** Where practice mail is off, nothing about it can be started. */
   function assertPractice(): void {
     if (!practiceMailAllowed()) throw new kit.RpcError(PRACTICE_MAIL_OFF, 403);
   }

@@ -78,18 +78,35 @@ export async function sendSms(to: string, body: string): Promise<void> {
 /** The assistant asked something on a request. The title is a sentence of its own. */
 export const questionText = (assistant: string, title: string, link: string) => `${assistant} needs your answer: ${title} Answer in Notique: ${link}`;
 
-export const readyText = (title: string, link: string) => `${title.replace(/[.\s]+$/, "")} is ready in Notique: ${link}`;
+export const readyText = (title: string, link: string) => (/\?["'\u201d)]*\s*$/.test(title) ? `Ready in Notique: ${title.trim()} ${link}` : `${title.replace(/[.\s]+$/, "")} is ready in Notique: ${link}`);
 
 /** What the VA wrote for the check-in, when Notique sends it. A text the VA sends from their own phone can be answered there. */
 export const checkinText = (message: string, link: string) => `${message}\n\nAnswer in Notique: ${link}`;
 
+/** A line of the brief. One with a question from the VA has it apart: the note in front of it can be cut, the question never. */
+export type BriefLine = string | { who: string; note: string; question: string; client: string };
+
 /** A line of the brief that waits for a word from the User. */
-const ASKS = /^(?:Can you confirm: |Should .+ do this\? |.+ needs your answer: )/;
+const ASKS = /^(?:Can you confirm: |Should .+ do this\? |[^:]+ (?:needs your answer|asks): )/;
+
+/** One line in at most that many characters. A question that is longer by itself stands alone, and whole. */
+function briefLine(line: BriefLine, most: number): string {
+  const cut = (text: string, max: number) => (text.length > max ? `${cutWords(text, max - 3)}...` : text);
+  if (typeof line === "string") return cut(line, most);
+  const [lead, end] = [`${line.who} asks: `, `${line.question}${line.client ? ` (${cut(line.client, 60)})` : ""}`];
+  const room = most - lead.length - end.length - 1;
+  // A few words of a note say nothing.
+  return room >= Math.min(line.note.length, 40) ? `${lead}${cut(line.note, room)} ${end}` : `${lead}${end}`;
+}
+
+/** The longest text one message can carry, with a little to spare. */
+const BRIEF_MAX = 1450;
 
 /** The morning brief. A long line is cut, so a text never loses the link at its end. */
-export const briefText = (first: string, lines: string[], link: string) =>
-  [
-    `Good morning ${first}. ${lines.length === 1 ? "One thing" : `${lines.length} things`} for today:`,
-    ...lines.map((l, i) => `${i + 1}. ${l.length > 200 ? `${cutWords(l, 197)}...` : l}`),
-    `${lines.some((l) => ASKS.test(l)) ? "Answer in" : "Open"} Notique: ${link}`,
-  ].join("\n");
+export function briefText(first: string, lines: BriefLine[], link: string): string {
+  const [head, foot] = [`Good morning ${first}. ${lines.length === 1 ? "One thing" : `${lines.length} things`} for today:`, `${lines.some((l) => typeof l !== "string" || ASKS.test(l)) ? "Answer in" : "Open"} Notique: ${link}`];
+  const at = (most: number) => [head, ...lines.map((l, i) => `${i + 1}. ${briefLine(l, most)}`), foot].join("\n");
+  const full = at(200);
+  // Two long questions take their room from the other lines.
+  return full.length <= BRIEF_MAX ? full : at(200 - Math.ceil((full.length - BRIEF_MAX) / Math.max(1, lines.filter((l) => typeof l === "string").length)));
+}
