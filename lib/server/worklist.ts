@@ -11,7 +11,8 @@ import { keepOpened, marksOn, newsFrom, type News } from "./news";
 import { asNew, newMessagesOn } from "./unread";
 import { db } from "./supabase";
 import { practiceMailAllowed } from "./mail/practice/allowed";
-import { dayText as dayIn, spanWords } from "@/lib/client/format";
+import { dayText as dayIn, spanWords, tzAbbr, wantedText } from "@/lib/client/format";
+import { OPEN_WORK } from "@/lib/tickets";
 
 // The VA's daily worklist: one list across every user the VA serves, read from what is already stored.
 // The rules are the pure functions in the first half of this file. The handler at the end only fetches rows.
@@ -31,7 +32,6 @@ const GROUPS: WorkGroupKey[] = ["messages", "tickets", "eta", "conversations", "
 const ADMIN_GROUPS: WorkGroupKey[] = ["escalated", ...GROUPS.filter((key) => key !== "escalated")];
 
 const DAY_MS = 86400000;
-const OPEN_TICKET = ["received", "in_progress", "waiting"];
 const TO_VERIFY = ["ready", "in_review"];
 /** A conversation in one of these states is still in hand, so its client is not quiet. */
 const UNFINISHED = ["processing", "extracting", "ready", "in_review", "failed", "escalated"];
@@ -170,27 +170,9 @@ function dayWords(day: number, today: number): string {
   return day === today ? "today" : day === today - 1 ? "yesterday" : dayText(day, today);
 }
 
-/** The day a ticket is wanted by, as its row says it: "Promised for Mon, Dec 28", "Needed before Sun, Dec 27", "For Thu, Jan 7 at 10 AM". */
-function wantedText(t: Pick<TicketIn, "is_request" | "day_kind" | "day_time">, words: string, past: boolean): string {
-  if (t.day_kind === "for") return `${past ? "Was for" : "For"} ${words}${t.day_time ? ` at ${t.day_time}` : ""}`;
-  if (t.day_kind === "before") return `${t.is_request ? "Needed" : "Promised"} before ${words}`;
-  return `${t.is_request ? "Needed by" : "Promised for"} ${words}${t.day_time ? ` at ${t.day_time}` : ""}`;
-}
-
-/** "PST" */
-function zoneName(at: Date, tz: string): string {
-  let format: Intl.DateTimeFormat;
-  try {
-    format = new Intl.DateTimeFormat("en-US", { timeZone: tz, timeZoneName: "short" });
-  } catch {
-    format = new Intl.DateTimeFormat("en-US", { timeZone: "America/Los_Angeles", timeZoneName: "short" });
-  }
-  return format.formatToParts(at).find((p) => p.type === "timeZoneName")?.value ?? "";
-}
-
 /** "5:00 PM PST" */
 function timeText(at: Date, tz: string): string {
-  return `${clockTime(at, tz)} ${zoneName(at, tz)}`.trim();
+  return `${clockTime(at, tz)} ${tzAbbr(tz, at)}`.trim();
 }
 
 /** How many calendar days late something is where the user is. 0 for the first 24 hours, which are told in hours. */
@@ -307,7 +289,7 @@ export interface Placed {
  * Wherever a waiting ticket is listed, the row says who it waits on.
  */
 export function placeTicket(t: TicketIn, now: Date, tz: string, userFirst: string): Placed | null {
-  if (!OPEN_TICKET.includes(t.status)) return null;
+  if (!OPEN_WORK.includes(t.status)) return null;
   const today = localDay(now, tz);
   const waiting = t.status === "waiting";
   const eta = t.eta ? new Date(t.eta) : null;
@@ -480,7 +462,7 @@ export function placeCheckin(count: number, last: Date | null, now: Date, tz: st
  * A day that has passed is not coming up, so it is not listed.
  */
 export function noteDay(n: NoteIn, now: Date, tz: string): number | null {
-  if (n.tickets.some((s) => OPEN_TICKET.includes(s) || s === "delivered")) return null;
+  if (n.tickets.some((s) => OPEN_WORK.includes(s) || s === "delivered")) return null;
   const today = localDay(now, tz);
   const near = (day: number) => day >= today && day - today <= SOON_DAYS;
   const dated = dayOf(n.follow_up_date);
@@ -512,7 +494,7 @@ export function quietDays(last: Date, now: Date, tz: string): number | null {
  */
 export function clientsInHand(input: Pick<WorklistInput, "tickets" | "conversations" | "notes" | "watched">, now: Date, tzOf: (userId: string) => string): Set<string> {
   const busy = new Set<string>(input.watched);
-  for (const t of input.tickets) if (OPEN_TICKET.includes(t.status)) busy.add(t.project_id);
+  for (const t of input.tickets) if (OPEN_WORK.includes(t.status)) busy.add(t.project_id);
   for (const e of input.conversations) if (e.project_id && UNFINISHED.includes(e.status)) busy.add(e.project_id);
   for (const n of input.notes) {
     const day = dayOf(n.follow_up_date);
@@ -726,7 +708,7 @@ export function worklistHandlers(kit: ServerKit, changesOn: (tasks: ChangeTask[]
         return new kit.RpcError("The number of messages did not load. Try again.", 500);
       };
       const rest = Promise.all([newsFrom(ids, p, failed), p.role === "admin" ? db().from("events").select("id").in("agent_id", ids).eq("status", "escalated").limit(ROWS) : null]);
-      const written = rows<{ task_id: string }>(await db().from("task_messages").select("task_id,tasks!inner(agent_id,status)").in("tasks.agent_id", ids).in("tasks.status", [...OPEN_TICKET, "delivered"]).eq("sender_role", "agent").not("sender_id", "is", null).order("created_at", { ascending: false }).limit(ROWS));
+      const written = rows<{ task_id: string }>(await db().from("task_messages").select("task_id,tasks!inner(agent_id,status)").in("tasks.agent_id", ids).in("tasks.status", [...OPEN_WORK, "delivered"]).eq("sender_role", "agent").not("sender_id", "is", null).order("created_at", { ascending: false }).limit(ROWS));
       const [waiting, [news, escalated]] = await Promise.all([newMessagesOn([...new Set(written.map((m) => m.task_id))], failed), rest]);
       return { waiting: waiting.size + news.length + (escalated ? rows<{ id: string }>(escalated).length : 0) };
     },
@@ -768,7 +750,7 @@ export function worklistHandlers(kit: ServerKit, changesOn: (tasks: ChangeTask[]
 
       const [clientRes, ticketRes, ticketActivityRes, conversationRes, conversationActivityRes, messageRes, noteRes, watchRes, senderRes, asked, checkedRes, dated, writtenRes, news] = await Promise.all([
         db().from("projects").select("id,agent_id,client_name,created_at,archived_at").in("agent_id", ids).order("created_at", { ascending: false }).limit(ROWS),
-        db().from("tasks").select("id,number,project_id,agent_id,title,description,status,eta,created_at,assigned_at,delivered_at,origin_fact_id,note:facts(section,tag,verdict,follow_up_date)").in("agent_id", ids).in("status", OPEN_TICKET).order("created_at", { ascending: true }).limit(ROWS),
+        db().from("tasks").select("id,number,project_id,agent_id,title,description,status,eta,created_at,assigned_at,delivered_at,origin_fact_id,note:facts(section,tag,verdict,follow_up_date)").in("agent_id", ids).in("status", OPEN_WORK).order("created_at", { ascending: true }).limit(ROWS),
         db().from("tasks").select("project_id,created_at,assigned_at,delivered_at").in("agent_id", ids).or(`created_at.gte.${since},assigned_at.gte.${since},delivered_at.gte.${since}`).order("created_at", { ascending: false }).limit(ROWS),
         db().from("events").select("id,project_id,agent_id,title,status,due_at,created_at").in("agent_id", ids).in("status", UNFINISHED).order("due_at", { ascending: true }).limit(ROWS),
         db().from("events").select("project_id,occurred_at").in("agent_id", ids).gte("occurred_at", since).order("occurred_at", { ascending: false }).limit(ROWS),
@@ -794,7 +776,7 @@ export function worklistHandlers(kit: ServerKit, changesOn: (tasks: ChangeTask[]
         db().from("audit_log").select("object_id,at").eq("action", "checkin.sent").in("object_id", ids).order("at", { ascending: false }).limit(ROWS),
         datedWork(ids, replacedNotes),
         // Tickets their User has written on, also delivered ones. Which messages still wait is worked out below.
-        db().from("task_messages").select("task_id,tasks!inner(id,number,project_id,agent_id,title,description,status,eta,created_at,assigned_at,delivered_at)").in("tasks.agent_id", ids).in("tasks.status", [...OPEN_TICKET, "delivered"]).eq("sender_role", "agent").not("sender_id", "is", null).order("created_at", { ascending: false }).limit(ROWS),
+        db().from("task_messages").select("task_id,tasks!inner(id,number,project_id,agent_id,title,description,status,eta,created_at,assigned_at,delivered_at)").in("tasks.agent_id", ids).in("tasks.status", [...OPEN_WORK, "delivered"]).eq("sender_role", "agent").not("sender_id", "is", null).order("created_at", { ascending: false }).limit(ROWS),
         newsFrom(ids, p, (error) => {
           logDetail("worklist news", error);
           return new kit.RpcError("The list did not load. Try again.", 500);
