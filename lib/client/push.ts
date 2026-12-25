@@ -39,6 +39,8 @@ function choose(userId: string, choice: "on" | "off" | null) {
 
 /** An iPhone or an iPad. The iPad says it is a Mac, which has no touch screen. */
 export const onApplePhone = () => /iPhone|iPad|iPod/.test(navigator.userAgent) || (/Macintosh/.test(navigator.userAgent) && navigator.maxTouchPoints > 1);
+/** How she puts Notique on her home screen. On an iPhone, Safari 26 and later keeps Share behind a menu button. Its number stands after "Version/", the one of iOS no longer moves. */
+export const shareStep = () => (/iPhone/.test(navigator.userAgent) && Number(/Version\/(\d+)/.exec(navigator.userAgent)?.[1]) >= 26 ? "Tap the menu button in Safari, then Share, then Add to Home Screen." : "Tap Share, then Add to Home Screen.");
 /** Opened from the icon on the home screen. */
 export const fromIcon = () => window.matchMedia("(display-mode: standalone)").matches || (navigator as { standalone?: boolean }).standalone === true;
 /** What she holds, as the screens call it. */

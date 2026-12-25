@@ -7,7 +7,7 @@ import { TaskFormDialog } from "@/components/agent/TaskCard";
 import { Button, Card, cx, Fold, Logo, PageHeader, SectionTitle, Spinner, useLoad, useToast } from "@/components/ui";
 import { rpc } from "@/lib/client/api";
 import { phoneText } from "@/lib/client/format";
-import { deviceWord, fromIcon, onApplePhone, useNotices, type Here } from "@/lib/client/push";
+import { deviceWord, fromIcon, onApplePhone, shareStep, useNotices, type Here } from "@/lib/client/push";
 import { firstName, sentTo } from "@/lib/client/who";
 import type { MeResult, ProjectListItem } from "@/lib/types";
 
@@ -29,7 +29,7 @@ function howTold(me: MeResult | null, here: Here): string | null {
 /** By the phone she holds. On a computer, and once she opened it from there, nobody asks. */
 function homeScreen(): string | null {
   if (fromIcon()) return null;
-  if (onApplePhone()) return "In Safari, tap Share, then Add to Home Screen.";
+  if (onApplePhone()) return shareStep();
   return /Android/.test(navigator.userAgent) ? "In Chrome, open the menu and tap Add to Home screen." : null;
 }
 

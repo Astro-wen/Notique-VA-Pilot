@@ -1,7 +1,7 @@
 "use client";
 import { useEffect, useRef, useState } from "react";
 import { createPortal } from "react-dom";
-import { deviceWord, keepNotices, notNow, toOffer, turnOff, turnOn, useNotices } from "@/lib/client/push";
+import { deviceWord, keepNotices, notNow, shareStep, toOffer, turnOff, turnOn, useNotices } from "@/lib/client/push";
 import { firstName } from "@/lib/client/who";
 import type { MeResult } from "@/lib/types";
 import { useSession } from "../Session";
@@ -29,13 +29,11 @@ function usePress(refresh: () => Promise<void>) {
   return { busy, press, failed: failed ? <p role="alert" className="mt-2 text-[13px] text-bad pointer-coarse:text-sm">{failed}</p> : null };
 }
 
-const Blocked = () => <>Notices are turned off in this {deviceWord()}&apos;s settings.</>;
-
 /** On an iPhone they work only once Notique is opened from the home screen. */
 function Steps() {
   return (
     <ol className="mt-2 list-decimal space-y-1 pl-5 text-sm text-ink-2 pointer-coarse:text-[15px]">
-      <li>Tap Share, then Add to Home Screen.</li>
+      <li>{shareStep()}</li>
       <li>Open Notique from there and sign in.</li>
       <li>Tap Turn on notices.</li>
     </ol>
@@ -48,9 +46,10 @@ function Offer({ me, assistant }: { me: MeResult; assistant: string }) {
   // One question at a time: where the times have just been asked about, this waits for the next visit.
   const [open, setOpen] = useState(() => toOffer(me.profile.id) && !zoneToAsk(me) && (here === "off" || here === "add"));
   const { busy, press, failed } = usePress(refresh);
-  // Turned on, it has done its work, also when she turns them off again in the window.
-  if (open && here === "on") setOpen(false);
-  const shown = open && here !== "on";
+  // Turned on, it has done its work, also when she turns them off again in the window. After a no to the phone's own question it has nothing left to ask.
+  const answered = here === "on" || here === "blocked";
+  if (open && answered) setOpen(false);
+  const shown = open && !answered;
   // What was said stays on the card while it folds away.
   const kept = useRef(here);
   if (shown) kept.current = here;
@@ -60,7 +59,7 @@ function Offer({ me, assistant }: { me: MeResult; assistant: string }) {
       <div className="pt-5">
         <Card className="p-4" data-tour="notices">
           <h2 className="text-[15px] font-semibold">Know when {assistant} needs you</h2>
-          <p className="mt-1 text-sm text-ink-2 pointer-coarse:text-[15px]">{state === "blocked" ? <Blocked /> : `This ${deviceWord()} shows a notice when there is a question or finished work.`}</p>
+          <p className="mt-1 text-sm text-ink-2 pointer-coarse:text-[15px]">This {deviceWord()} shows a notice when there is a question or finished work.</p>
           {state === "add" ? <Steps /> : null}
           <div className="mt-3 flex flex-wrap gap-2">
             {state === "off" ? (
@@ -110,7 +109,7 @@ export function NoticesWindow({ open, onClose }: { open: boolean; onClose: () =>
   return createPortal(
     <Modal open={open} onClose={onClose} title="Notices">
       <p className="text-sm pointer-coarse:text-[15px]" role="status">
-        {here === "blocked" ? <Blocked /> : `Notices are ${here === "on" ? "on" : "off"} for this ${deviceWord()}.`}
+        {here === "blocked" ? `Notices are turned off in this ${deviceWord()}'s settings.` : `Notices are ${here === "on" ? "on" : "off"} for this ${deviceWord()}.`}
       </p>
       {here === "add" ? <Steps /> : null}
       {here === "on" || here === "off" ? (

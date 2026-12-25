@@ -802,16 +802,19 @@ export function useLoad<T>(loader: () => Promise<T>, deps: unknown[], options?: 
   const seq = useRef(0);
   const newest = useRef<Promise<void>>(Promise.resolve());
   const filled = useRef(false);
+  const started = useRef(0);
 
-  const run = useCallback(async (quiet: boolean) => {
+  /** back: she came back to the page. The same answer is then not drawn anew. */
+  const run = useCallback(async (quiet: boolean, back = false) => {
     const mine = ++seq.current;
+    started.current = Date.now();
     if (!quiet) setLoading(true);
     try {
       const result = await loaderRef.current();
       // A newer load took over. Whoever waited for this one waits for what the page will show.
       if (mine !== seq.current) return void (await newest.current);
       filled.current = true;
-      setData(result);
+      setData((shown) => (back && JSON.stringify(shown) === JSON.stringify(result) ? shown : result));
       setError(null);
     } catch (err) {
       if (mine !== seq.current) return void (await newest.current);
@@ -839,8 +842,18 @@ export function useLoad<T>(loader: () => Promise<T>, deps: unknown[], options?: 
     const id = window.setInterval(() => {
       if (document.visibilityState === "visible") reload(true);
     }, options.refreshMs);
-    return () => window.clearInterval(id);
-  }, [options?.refreshMs, reload]);
+    // Back in front, or a notice was tapped while the page was open (public/sw.js): what it shows has to be true now.
+    const back = () => {
+      if (document.visibilityState === "visible" && Date.now() - started.current >= 2000) newest.current = run(true, true);
+    };
+    document.addEventListener("visibilitychange", back);
+    navigator.serviceWorker?.addEventListener("message", back);
+    return () => {
+      window.clearInterval(id);
+      document.removeEventListener("visibilitychange", back);
+      navigator.serviceWorker?.removeEventListener("message", back);
+    };
+  }, [options?.refreshMs, reload, run]);
 
   return { data, setData, error, loading, reload };
 }

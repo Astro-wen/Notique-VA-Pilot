@@ -595,10 +595,10 @@ function Cell({ label, children }: { label: string; children: React.ReactNode })
   );
 }
 
-/** How a User is told: on her phone when she turned notices on there, else by what is chosen here and connected. Null when by nothing. */
+/** How a User is told: by notices on a phone or a computer where she turned them on, else by what is chosen here and connected. Null when by nothing. */
 function noticesOf(u: AdminUser, on: Reach | null): string | null {
   const { devices = 0, notify = "off", brief = "off" } = u.contact ?? {};
-  const way = devices ? "On her phone" : on && notify !== "off" ? CHANNEL[notify] : null;
+  const way = devices ? "On" : on && notify !== "off" ? CHANNEL[notify] : null;
   return [way, on && brief !== "off" ? `Morning brief by ${CHANNEL[brief].toLowerCase()}` : null].filter(Boolean).join(". ") || null;
 }
 

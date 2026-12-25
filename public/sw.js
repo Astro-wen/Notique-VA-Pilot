@@ -23,6 +23,8 @@ async function open({ pathname, search }) {
   try {
     const shown = await page.focus();
     if (shown.url !== address) await shown.navigate(address);
+    // Already there, it reads again what it shows (useLoad in components/ui.tsx).
+    else shown.postMessage("notice");
   } catch {
     // A page this file has not taken over cannot be sent anywhere from here.
     await self.clients.openWindow(address);

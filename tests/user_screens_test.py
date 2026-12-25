@@ -858,6 +858,24 @@ def notices(browser, session):
     check("Turned off in the phone's settings there is no card, and the window says so", page.locator(CARD).count() == 0 and window(page) == "Notices are turned off in this phone's settings." and page.locator("[data-modal] button:has-text('Turn')").count() == 0)
     ctx.close()
 
+    ctx, page = opened(start="let said = 'default'; Object.defineProperty(Notification, 'permission', { get: () => said }); Notification.requestPermission = async () => (said = 'denied');")
+    page.goto(f"{BASE}/agent")
+    page.wait_for_selector(CARD)
+    page.click("button:text-is('Turn on notices')")
+    page.wait_for_selector(CARD, state="detached")
+    check("After a no to the phone's own question the card is gone, and the window says why", window(page) == "Notices are turned off in this phone's settings." and not saved())
+    # Back in front, home is read again at once, and not twice
+    page.click("[data-modal] button[aria-label='Close']")
+    page.wait_for_timeout(2100)
+    lists = lambda: sum(f == "listProjects" for f, _ in S["calls"])
+    count = lists()
+    page.evaluate("document.querySelector('[data-tour=project-list]').kept = 1; document.dispatchEvent(new Event('visibilitychange'))")
+    page.wait_for_timeout(500)
+    page.evaluate("document.dispatchEvent(new Event('visibilitychange'))")
+    page.wait_for_timeout(500)
+    check("Back in front, home is read again once, and stands as it was", lists() == count + 1 and page.evaluate("document.querySelector('[data-tour=project-list]').kept") == 1, f"{lists() - count}")
+    ctx.close()
+
     # Turned on, a notice comes, and a tap on it opens the request
     ctx, page = opened(["notifications"])
     page.goto(f"{BASE}/agent")
@@ -898,6 +916,11 @@ def notices(browser, session):
     deliver("b")
     said = worker.evaluate(TAP, "b")
     check("Already there, the page only comes to the front", page.url == BASE + to and said == [["focus", BASE + to]], str(said))
+    page.wait_for_timeout(2100)
+    count = sum(f == "getTask" for f, _ in S["calls"])
+    deliver("c")
+    worker.evaluate(TAP, "c")
+    check("And it reads the request again at once", sum(f == "getTask" for f, _ in S["calls"]) == count + 1)
 
     # Help, the window, and signing out
     ME["notices"] = {"phone": 1, "email": False, "text": False}
@@ -929,11 +952,18 @@ def notices(browser, session):
     page.goto(f"{BASE}/agent")
     page.wait_for_selector(CARD)
     steps = page.locator("[data-tour=notices] li").all_inner_texts()
-    check("On an iPhone the card gives three steps and no button that cannot work", steps == ["Tap Share, then Add to Home Screen.", "Open Notique from there and sign in.", "Tap Turn on notices."] and page.locator("[data-tour=notices] button").all_inner_texts() == ["Not now"], str(steps))
+    check("On an iPhone the card gives three steps and no button that cannot work", steps == ["Tap the menu button in Safari, then Share, then Add to Home Screen.", "Open Notique from there and sign in.", "Tap Turn on notices."] and page.locator("[data-tour=notices] button").all_inner_texts() == ["Not now"], str(steps))
     page.goto(f"{BASE}/help")
     page.wait_for_selector("text=When are my notes ready?")
     check("With no notice on, Help does not say how she is told", page.locator("text=How will I know").count() == 0)
     check("Help says how to put Notique on the home screen", page.locator("button:has-text('How do I put Notique on my home screen?')").count() == 1)
+    page.click("button:has-text('How do I put Notique on my home screen?')")
+    check("Help has the same first step as the card", steps[0] in page.inner_text("main"))
+    ctx.close()
+    ctx, page = opened(user_agent=IPHONE.replace("Version/26.0", "Version/18.6"))
+    page.goto(f"{BASE}/agent")
+    page.wait_for_selector(CARD)
+    check("Before Safari 26 the first step starts at Share", page.locator("[data-tour=notices] li").first.inner_text() == "Tap Share, then Add to Home Screen.")
     ctx.close()
     ctx, page = opened(["notifications"], "Object.defineProperty(navigator, 'standalone', { value: true });", user_agent=IPHONE)
     page.goto(f"{BASE}/agent")
@@ -977,9 +1007,10 @@ def notices(browser, session):
         page.clock.set_fixed_time(NOW)
         for state, more, line, copies in (
             ("soon", {}, "Jarvis gets a notice in a minute or two.", False),
-            ("held", {"at": "2026-12-15T16:00:00Z", "words": words}, "Jarvis gets a notice at 8:00 AM", True),
-            ("sent", {"at": NOW, "by": "phone"}, "Notice sent to Jarvis's phone at 9:10 AM.", False),
-            ("sent", {"at": "2026-12-14T13:00:00Z", "by": "phone", "words": words}, "Notice sent to Jarvis's phone at 5:00 AM.", True),
+            ("due", {}, "Jarvis gets a notice soon.", False),
+            ("held", {"at": "2026-12-15T16:00:00Z", "words": words}, "Jarvis gets a notice at 8:00 AM PST.", True),
+            ("sent", {"at": NOW, "by": "phone"}, "Notice sent to Jarvis at 9:10 AM.", False),
+            ("sent", {"at": "2026-12-14T13:00:00Z", "by": "phone", "words": words}, "Notice sent to Jarvis at 5:00 AM.", True),
             ("hand", {"at": NOW, "who": "Patrick"}, "Patrick texted Jarvis at 9:10 AM.", False),
             ("opened", {"at": NOW}, "Jarvis opened this at 9:10 AM.", False),
             ("none", {"words": words}, "Jarvis got no notice of this.", True),
@@ -988,14 +1019,22 @@ def notices(browser, session):
                 continue
             read(page, state, **more)
             body = " ".join(page.inner_text("main").split())
-            check(f"{size['width']} wide, the ticket: {line}{' Copy a text' if copies else ''}", line in body and page.locator(f"button:text-is('{COPY}')").count() == int(copies) and page.locator("button:text-is('I texted her')").count() == 0, body[-500:])
-        page.click(f"button:text-is('{COPY}')")
-        page.wait_for_selector("button:text-is('I texted her')")
+            check(f"{size['width']} wide, the ticket: {line}{' Copy a text' if copies else ''}", line in body and page.locator(f"button:text-is('{COPY}')").count() == int(copies) and page.locator("button:text-is('I texted Jarvis')").count() == 0, body[-500:])
+        spot = page.locator(f"button:text-is('{COPY}')")
+        spot.scroll_into_view_if_needed()
+        box = spot.bounding_box()
+        where = (box["x"] + box["width"] / 2, box["y"] + box["height"] / 2)
+        count = sum(f == "markTold" for f, _ in S["calls"])
+        page.mouse.click(*where)
+        page.wait_for_timeout(300)
+        page.mouse.click(*where)
+        held = page.locator("button:text-is('I texted Jarvis')").is_disabled()
+        check(f"{size['width']} wide, pressed twice 300 ms apart the copy press stands still and nothing says that he texted", spot.bounding_box() == box and held and sum(f == "markTold" for f, _ in S["calls"]) == count, str([box, spot.bounding_box(), held]))
         check(f"{size['width']} wide, the copied text names the request and carries its link", page.evaluate("navigator.clipboard.readText()") == words)
         check(f"{size['width']} wide, nothing on the ticket reaches past the side", page.evaluate("document.documentElement.scrollWidth <= innerWidth"))
-        page.click("button:text-is('I texted her')")
+        page.click("button:text-is('I texted Jarvis')")
         page.wait_for_selector("text=Patrick texted Jarvis at 9:10 AM.")
-        check(f"{size['width']} wide, I texted her writes it on the ticket", last_call("markTold") == {"task_id": request} and page.locator(f"button:text-is('{COPY}')").count() == 0)
+        check(f"{size['width']} wide, I texted Jarvis writes it on the ticket", last_call("markTold") == {"task_id": request} and page.locator(f"button:text-is('{COPY}')").count() == 0)
         ctx.close()
     check("No script errors in the notices", not errors, "; ".join(errors)[:300])
     ME.clear()
