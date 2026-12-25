@@ -43,6 +43,12 @@ function passes(row: Row, column: string, expr: string): boolean {
   throw new Error(`unknown filter ${column}=${expr}`);
 }
 
+/** "a.is.null,b.eq.x,and(c.is.null,d.lte.y)": true when one of these holds for the row. */
+function anyOf(row: Row, list: string): boolean {
+  const holds = (one: string) => passes(row, one.slice(0, one.indexOf(".")), one.slice(one.indexOf(".") + 1));
+  return (list.match(/and\([^)]*\)|[^,]+/g) ?? []).some((one) => (one.startsWith("and(") ? one.slice(4, -1).split(",").every(holds) : holds(one)));
+}
+
 function database(url: URL, init: RequestInit | undefined): Response {
   const name = url.pathname.slice("/rest/v1/".length);
   if (!tables[name]) throw new Error(`unexpected table ${name}`);
@@ -60,6 +66,9 @@ function database(url: URL, init: RequestInit | undefined): Response {
     });
     tables[name].push(...out);
   }
+  // The rules do not judge a write again, so there an "or" counts.
+  const either = method === "PATCH" ? url.searchParams.get("or") : null;
+  if (either) out = out.filter((r) => anyOf(r, either.slice(1, -1)));
   if (method === "PATCH") {
     // As the trigger does: the notes of a submitted conversation are locked, apart from the mark that closes them.
     // The User's answer to one that was left for them may change it, and be taken back.
@@ -2989,4 +2998,84 @@ test("H23: a delivered file goes only from a ticket that is open again, and only
   tables.files.push({ ...file, id: randomUUID(), status: "draft" });
   await va("deleteFile", { file_id: tables.files[0].id });
   assert.equal(threadOf(task).length, 1);
+});
+
+/* ---------- Two VAs on one draft ---------- */
+
+/** A ticket with a draft that Patrick and Gil have both open, as it was loaded. */
+async function draftOfTwo() {
+  const GIL = person("va", "Gil Boyd");
+  tables.profiles.push(GIL as unknown as Row);
+  tables.assignments.push({ agent_id: USER.id, va_id: GIL.id });
+  const gil = as(GIL);
+  const task = await user("createTask", { project_id: PROJECT, title: "Write the offer summary" });
+  const written = new Date(Date.now() - 60000).toISOString();
+  tables.task_drafts.push({ task_id: task.id, status: "ready", body: "As written.", gaps: [], sources: [], model: null, error: null, updated_at: written, edited_at: null, edited_by: null });
+  const later = () => new Promise((r) => setTimeout(r, 3));
+  return { GIL, gil, task, row: tables.task_drafts[0], written, later };
+}
+
+test("V68: a save over what somebody else changed since is refused, and writes nothing", async () => {
+  const { gil, task, row, written, later } = await draftOfTwo();
+  const first = await gil("saveDraftText", { task_id: task.id, body: "Gil's words.", base: written });
+  assert.deepEqual([first.ok, first.version, row.body], [true, row.edited_at, "Gil's words."]);
+  await later();
+  const refused = await va("saveDraftText", { task_id: task.id, body: "Patrick's words.", base: written });
+  assert.deepEqual(refused, { ok: false, changed: { by: "Gil", body: "Gil's words.", version: first.version } });
+  assert.equal(row.body, "Gil's words.");
+  // Who changed it last is told to the others, and not to Gil.
+  const seen = async (who: typeof va) => (await who("getTask", { task_id: task.id })).draft.changed_by;
+  assert.deepEqual([await seen(va), await seen(gil)], ["Gil", null]);
+  // A page from before the release sends no state and saves as it did.
+  assert.equal((await va("saveDraftText", { task_id: task.id, body: "Old page." })).ok, true);
+});
+
+test("V68: Keep mine writes over the text that was shown, and not over a later one", async () => {
+  const { gil, task, row, written, later } = await draftOfTwo();
+  await gil("saveDraftText", { task_id: task.id, body: "Gil's words.", base: written });
+  const { changed } = await va("saveDraftText", { task_id: task.id, body: "Mine.", base: written });
+  await later();
+  await gil("saveDraftText", { task_id: task.id, body: "Gil's words, longer.", base: changed.version });
+  const again = await va("saveDraftText", { task_id: task.id, body: "Mine.", base: changed.version });
+  assert.deepEqual([again.ok, again.changed.body], [false, "Gil's words, longer."]);
+  await later();
+  assert.equal((await va("saveDraftText", { task_id: task.id, body: "Mine.", base: again.changed.version })).ok, true);
+  assert.equal(row.body, "Mine.");
+  assert.equal((await gil("saveDraftText", { task_id: task.id, body: "Gil's words, longer.", base: changed.version })).ok, false);
+});
+
+test("V68: after Gil's text is used, the own text can come back over it", async () => {
+  const { gil, task, row, written, later } = await draftOfTwo();
+  await gil("saveDraftText", { task_id: task.id, body: "Gil's words.", base: written });
+  const { changed } = await va("saveDraftText", { task_id: task.id, body: "Mine.", base: written });
+  await later();
+  assert.equal((await va("saveDraftText", { task_id: task.id, body: "Mine.", base: changed.version })).ok, true);
+  assert.equal(row.body, "Mine.");
+});
+
+test("V68: fast saves and two tabs of one person never raise the question", async () => {
+  const { task, row, written, later } = await draftOfTwo();
+  for (const body of ["O", "On", "One", "One tab."]) {
+    assert.equal((await va("saveDraftText", { task_id: task.id, body, base: written })).ok, true);
+    await later();
+  }
+  assert.equal((await va("saveDraftText", { task_id: task.id, body: "The other tab.", base: written })).ok, true);
+  assert.equal(row.body, "The other tab.");
+});
+
+test("V68: a new draft is not written over what somebody else changed, and is itself a change to the others", async () => {
+  const { GIL, gil, task, row, written, later } = await draftOfTwo();
+  answer = { draft: "Written again.", gaps: [] };
+  await gil("saveDraftText", { task_id: task.id, body: "Gil's words.", base: written });
+  await assert.rejects(va("redraftTask", { task_id: task.id, base: written }), { message: "Gil changed this draft.", status: 409 });
+  assert.deepEqual([row.body, row.status], ["Gil's words.", "ready"]);
+  await later();
+  const next = await gil("redraftTask", { task_id: task.id, base: row.edited_at });
+  assert.deepEqual([next.status, next.body, row.edited_by, row.edited_at], ["ready", "Written again.", GIL.id, null]);
+  await later();
+  const refused = await va("saveDraftText", { task_id: task.id, body: "Mine.", base: written });
+  assert.deepEqual([refused.ok, refused.changed.body], [false, "Written again."]);
+  // While it is being written nobody saves, as before.
+  row.status = "working";
+  await assert.rejects(va("saveDraftText", { task_id: task.id, body: "Mine.", base: row.updated_at }), /being written again/);
 });

@@ -4,25 +4,32 @@ import { Loader2, RefreshCw } from "lucide-react";
 import { stillThere } from "@/lib/client/amounts";
 import { wrongWeekdays } from "@/lib/client/weekdays";
 import { rpc } from "@/lib/client/api";
-import type { FileRow, TaskDraft } from "@/lib/types";
+import { dateTime, inSentence } from "@/lib/client/format";
+import type { DraftSaved, FileRow, TaskDraft } from "@/lib/types";
 import { Button, Fold, Input, Textarea, composing, cx } from "../ui";
 import { commitHeld } from "./live";
 import { Swap, heading, rowH, useFlash } from "./ticketBits";
 import { notesIn, openGaps, openNotes, workName, type FirstNotes } from "./words";
 
 /* What the VA typed is also kept in this browser until the server has it, so a dropped connection,
-   a reload or a closed tab loses nothing. `stamp` names the written draft the edits belong to. */
+   a reload or a closed tab loses nothing. `stamp` names the written draft the edits belong to,
+   `base` the state of it that they were typed over. */
 const keepKey = (taskId: string) => `notique.draft.${taskId}`;
-function readKept(taskId: string): { stamp: string; body: string } | null {
+interface KeptDraft {
+  stamp: string;
+  body: string;
+  base?: string | null;
+}
+function readKept(taskId: string): KeptDraft | null {
   try {
     const raw = window.localStorage.getItem(keepKey(taskId));
-    const kept = raw ? (JSON.parse(raw) as { stamp?: unknown; body?: unknown }) : null;
-    return kept && typeof kept.stamp === "string" && typeof kept.body === "string" ? { stamp: kept.stamp, body: kept.body } : null;
+    const kept = raw ? (JSON.parse(raw) as { stamp?: unknown; body?: unknown; base?: unknown }) : null;
+    return kept && typeof kept.stamp === "string" && typeof kept.body === "string" ? { stamp: kept.stamp, body: kept.body, base: typeof kept.base === "string" ? kept.base : null } : null;
   } catch {
     return null;
   }
 }
-function keep(taskId: string, value: { stamp: string; body: string } | null) {
+function keep(taskId: string, value: KeptDraft | null) {
   try {
     if (value) window.localStorage.setItem(keepKey(taskId), JSON.stringify(value));
     else window.localStorage.removeItem(keepKey(taskId));
@@ -98,7 +105,7 @@ export interface DraftFile {
  * First draft of the deliverable, written for the VA. The VA edits it here and saves it as a deliverable.
  * The user never sees this panel or its text until the VA delivers.
  */
-export function DraftPanel({ taskId, title, deliverables, next, draft, open, userFirst, onFile, onSaved, onChanged }: { taskId: string; title: string; /** The files on the ticket now. */ deliverables: { id: string; title: string }[]; /** Saving the draft is the next thing to do on this ticket. */ next: boolean; draft: TaskDraft | null; open: boolean; userFirst: string; /** Told each time the draft and its file part or meet again. */ onFile: (file: DraftFile) => void; onSaved: () => void | Promise<void>; onChanged: () => void | Promise<void> }) {
+export function DraftPanel({ taskId, title, deliverables, next, draft, open, userFirst, tz, onFile, onSaved, onChanged }: { taskId: string; title: string; /** The files on the ticket now. */ deliverables: { id: string; title: string }[]; /** Saving the draft is the next thing to do on this ticket. */ next: boolean; draft: TaskDraft | null; open: boolean; userFirst: string; tz: string; /** Told each time the draft and its file part or meet again. */ onFile: (file: DraftFile) => void; onSaved: () => void | Promise<void>; onChanged: () => void | Promise<void> }) {
   const [text, setText] = useState("");
   const textRef = useRef(text);
   textRef.current = text;
@@ -141,6 +148,32 @@ export function DraftPanel({ taskId, title, deliverables, next, draft, open, use
   const serverSaves = editable;
   const serverSavesRef = useRef(serverSaves);
   serverSavesRef.current = serverSaves;
+  // The state of the draft that the box was filled from or saved to last. The server refuses to write over a later one of somebody else.
+  const version = editable ? draft.edited_at ?? draft.updated_at : null;
+  const base = useRef<string | null>(null);
+  // Somebody else changed the draft under words typed here. Nothing is saved until the VA has chosen.
+  const [theirs, setTheirs] = useState<{ by: string; body: string; version: string } | null>(null);
+  const asking = useRef(false);
+  function ask(changed: { by: string; body: string; version: string }) {
+    asking.current = true;
+    setTheirs(changed);
+    setSaveState("idle");
+    if (textRef.current.trim() && stampRef.current) keep(taskId, { stamp: stampRef.current, body: textRef.current, base: base.current });
+  }
+  /** The box takes this text, which is what the draft says now. */
+  function take(body: string, at: string, edited = true) {
+    asking.current = false;
+    setTheirs(null);
+    base.current = at;
+    typed.current = false;
+    dirty.current = edited;
+    if (timer.current) window.clearTimeout(timer.current);
+    timer.current = null;
+    pending.current = null;
+    keep(taskId, null);
+    setText(body);
+    setSaveState("idle");
+  }
 
   // Edits go to the server about a second after typing stops, and right away when leaving.
   // One save runs at a time, so an older one can never land on top of a newer one.
@@ -148,7 +181,7 @@ export function DraftPanel({ taskId, title, deliverables, next, draft, open, use
   flush.current = async () => {
     if (timer.current) window.clearTimeout(timer.current);
     timer.current = null;
-    if (saving.current) return;
+    if (saving.current || asking.current) return;
     while (pending.current) {
       const job = pending.current;
       if (!serverSavesRef.current) {
@@ -159,7 +192,19 @@ export function DraftPanel({ taskId, title, deliverables, next, draft, open, use
       saving.current = true;
       setSaveState("saving");
       try {
-        const { saved_file: now } = await rpc<{ saved_file?: TaskDraft["saved_file"] }>("saveDraftText", { task_id: job.taskId, body: job.body });
+        const answer = await rpc<DraftSaved>("saveDraftText", { task_id: job.taskId, body: job.body, base: base.current });
+        if (!answer.ok) {
+          // The same words from two people are no question.
+          if (answer.changed.body === textRef.current) take(answer.changed.body, answer.changed.version);
+          else {
+            pending.current ??= job;
+            ask(answer.changed);
+          }
+          void onChanged();
+          return;
+        }
+        base.current = answer.version;
+        const now = answer.saved_file;
         if (now && !now.newer_draft && job.body.trim()) setFile((f) => (f?.id === now.id && f.text === null ? { ...f, text: job.body } : f));
         if (readKept(job.taskId)?.body === job.body) keep(job.taskId, null);
         if (!pending.current) setSaveState("saved");
@@ -189,13 +234,39 @@ export function DraftPanel({ taskId, title, deliverables, next, draft, open, use
 
   // Load a new draft into the editor, but never over text the VA is changing.
   useEffect(() => {
-    if (!editable || !draft) return;
-    if (dirty.current) {
-      // The draft changed under text that is still the VA's own (writing again failed). The kept copy follows it.
-      if (readKept(taskId)) keep(taskId, { stamp: draft.updated_at, body: textRef.current });
+    if (!editable || !draft || !version) return;
+    const body = draft.body ?? "";
+    const other = draft.changed_by ? { by: draft.changed_by, body, version } : null;
+    if (base.current !== null) {
+      const kept = readKept(taskId);
+      if (Date.parse(version) > Date.parse(base.current)) {
+        // Newer than what stands here. A box nobody typed in takes it, and so does one that says the same.
+        if ((!typed.current && !pending.current && !saving.current) || textRef.current === body) return take(body, version, !!draft.edited_at);
+        if (other) return ask(other);
+        base.current = version;
+        if (asking.current) {
+          // Answered in another tab.
+          asking.current = false;
+          setTheirs(null);
+          void flush.current();
+        }
+      }
+      // Writing again failed, or the VA changed it in another tab: the text here is still the VA's own, and the kept copy follows.
+      if (kept) keep(taskId, { stamp: draft.updated_at, body: textRef.current, base: base.current });
       return;
     }
+    base.current = version;
     const kept = readKept(taskId);
+    if (kept && other && kept.stamp === draft.updated_at && kept.body !== body && !(kept.base && Date.parse(kept.base) >= Date.parse(version))) {
+      // Typed earlier and never saved, and somebody else changed the draft since.
+      setText(kept.body);
+      textRef.current = kept.body;
+      dirty.current = true;
+      typed.current = true;
+      base.current = kept.base ?? draft.updated_at;
+      pending.current = { taskId, body: kept.body };
+      return ask(other);
+    }
     if (kept && kept.stamp === draft.updated_at && kept.body !== (draft.body ?? "")) {
       // Typed earlier and never reached the server. It comes back as it was left, and is saved now.
       setText(kept.body);
@@ -211,7 +282,7 @@ export function DraftPanel({ taskId, title, deliverables, next, draft, open, use
     // Edits saved earlier, even in another visit, count as the VA's work: writing again must say so first.
     if (draft.edited_at) dirty.current = true;
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [taskId, stamp]);
+  }, [taskId, stamp, version]);
 
   const [began, setBegan] = useState<FirstNotes & { of: string }>({ notes: [], all: false, of: "" });
   const editedAt = draft?.edited_at ?? null;
@@ -286,7 +357,7 @@ export function DraftPanel({ taskId, title, deliverables, next, draft, open, use
     setText(next);
     setProblem(null);
     pending.current = { taskId, body: next };
-    if (stampRef.current) keep(taskId, { stamp: stampRef.current, body: next });
+    if (stampRef.current) keep(taskId, { stamp: stampRef.current, body: next, base: base.current });
     setSaveState("idle");
     if (timer.current) window.clearTimeout(timer.current);
     timer.current = window.setTimeout(() => void flush.current(), 1200);
@@ -299,7 +370,8 @@ export function DraftPanel({ taskId, title, deliverables, next, draft, open, use
     try {
       // What was typed reaches the server first, so the server never holds the older of two copies.
       await flush.current();
-      const next = await rpc<TaskDraft | null>("redraftTask", { task_id: taskId, instructions });
+      if (asking.current) return;
+      const next = await rpc<TaskDraft | null>("redraftTask", { task_id: taskId, instructions, base: base.current });
       setRewriteFailed(next?.status === "failed");
       if (next?.status === "ready") {
         // The new draft takes the place of what was in the box. The earlier words can be brought back.
@@ -307,6 +379,8 @@ export function DraftPanel({ taskId, title, deliverables, next, draft, open, use
         timer.current = null;
         pending.current = null;
         dirty.current = false;
+        typed.current = false;
+        base.current = next.updated_at;
         keep(taskId, null);
         setText(next.body ?? "");
         setReplaced(mine);
@@ -318,9 +392,26 @@ export function DraftPanel({ taskId, title, deliverables, next, draft, open, use
       await onChanged();
     } catch (err) {
       setProblem({ at: "redraft", message: (err as Error).message });
+      // Somebody else changed it a moment ago: the box shows their words.
+      if ((err as { status?: number }).status === 409) void onChanged();
     } finally {
       setBusy(null);
     }
+  }
+
+  function takeTheirs() {
+    if (!theirs) return;
+    if (text.trim()) setReplaced(text);
+    take(theirs.body, theirs.version);
+  }
+
+  function keepMine() {
+    if (!theirs) return;
+    base.current = theirs.version;
+    asking.current = false;
+    setTheirs(null);
+    pending.current = { taskId, body: text };
+    void flush.current();
   }
 
   function bringBack() {
@@ -340,6 +431,7 @@ export function DraftPanel({ taskId, title, deliverables, next, draft, open, use
   async function save(quiet = false): Promise<void> {
     const fail = (message: string) => setProblem({ at: "save", message });
     setProblem(null);
+    if (theirs) return fail(`${theirs.by} changed this draft.`);
     if (!text.trim()) return fail("The draft is empty.");
     const notes = openNotes(text);
     if (notes.length) {
@@ -355,6 +447,7 @@ export function DraftPanel({ taskId, title, deliverables, next, draft, open, use
     setBusy("save");
     try {
       await flush.current();
+      if (asking.current) return;
       // The file made from this draft was removed a moment ago. It goes first, or the removal would take the new words with it.
       await commitHeld("file:");
       const saved = await rpc<FileRow>("saveTextDeliverable", { task_id: taskId, text, name });
@@ -397,6 +490,20 @@ export function DraftPanel({ taskId, title, deliverables, next, draft, open, use
 
       {editable || (writing && text.trim()) ? (
         <div ref={box}>
+          {/* Above the box, where it is seen: the lower edge is often under the bar with Deliver. */}
+          <Fold open={!writing && !!theirs}>
+            <div className="pt-2">
+              <div role="alert" className="flex flex-wrap items-center gap-2 rounded-lg bg-warn-soft px-3 py-2">
+                <p className="min-w-0 flex-1 basis-40 text-[13px] font-medium text-ink">{theirs?.by} changed this draft.</p>
+                <Button size="sm" onClick={takeTheirs}>
+                  Use {theirs?.by}&apos;s text
+                </Button>
+                <Button size="sm" onClick={keepMine}>
+                  Keep mine
+                </Button>
+              </div>
+            </div>
+          </Fold>
           {/* While a new draft is being written the current text stays in view, and cannot be typed into. */}
           <Textarea className={cx("mt-2 font-[450]", writing && "opacity-60")} rows={byHand ? 6 : 12} aria-label="First draft" readOnly={writing} value={text} onChange={(e) => edit(e.target.value)} onBlur={() => void flush.current()} />
           <div className="mt-1 flex min-h-5 flex-wrap items-center gap-x-3 text-xs text-ink-3" aria-live="polite">
@@ -423,6 +530,9 @@ export function DraftPanel({ taskId, title, deliverables, next, draft, open, use
                   Restore my text
                 </button>
               </span>
+            ) : null}
+            {!writing && !theirs && saveState === "idle" && draft?.changed_by && version && !typed.current ? (
+              <span className="tabular-nums">{`Last changed by ${draft.changed_by} ${inSentence(dateTime(version, tz)).replace(/, (?=\d+:)/, " at ")}.`}</span>
             ) : null}
           </div>
           {!writing && (draft?.status === "ready" || old.length + days.length > 0) ? (
@@ -472,7 +582,7 @@ export function DraftPanel({ taskId, title, deliverables, next, draft, open, use
                   }
                 }}
               />
-              <Button className={rowH} icon={<RefreshCw className="h-3.5 w-3.5" />} onClick={redraft}>
+              <Button className={rowH} icon={<RefreshCw className="h-3.5 w-3.5" />} disabled={!!theirs} onClick={redraft}>
                 {!draft ? "Write a draft" : dirty.current && text.trim() ? "Replace my text" : "Rewrite draft"}
               </Button>
               {draft ? (
@@ -482,7 +592,7 @@ export function DraftPanel({ taskId, title, deliverables, next, draft, open, use
               ) : null}
             </>
           ) : (
-            <Button className={rowH} icon={<RefreshCw className="h-3.5 w-3.5" />} onClick={() => setRewrite(true)}>
+            <Button className={rowH} icon={<RefreshCw className="h-3.5 w-3.5" />} disabled={!!theirs} onClick={() => setRewrite(true)}>
               Rewrite draft
             </Button>
           )}
@@ -494,7 +604,7 @@ export function DraftPanel({ taskId, title, deliverables, next, draft, open, use
                 </label>
                 <Input id={`file-name-${taskId}`} className={cx(rowH, "min-w-0 flex-1 xl:max-w-80")} maxLength={100} value={shownName} disabled={sameAsSaved} onChange={(e) => setFileName(e.target.value)} />
               </div>
-              <Button className={cx(rowH, "shrink-0")} variant={next ? "primary" : "outline"} busy={busy === "save"} disabled={sameAsSaved} onClick={() => void save()}>
+              <Button className={cx(rowH, "shrink-0")} variant={next ? "primary" : "outline"} busy={busy === "save"} disabled={sameAsSaved || !!theirs} onClick={() => void save()}>
                 <Swap a={stale ? "Update file" : "Save to deliverables"} b="Saved to deliverables" second={(flashed === "save" && !stale) || sameAsSaved} />
               </Button>
             </div>

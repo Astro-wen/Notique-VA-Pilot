@@ -633,6 +633,10 @@ export interface TaskDraft {
   updated_at: string;
   /** Set once the VA has changed the text. */
   edited_at?: string | null;
+  /** Who changed it last, or had it written again. */
+  edited_by?: string | null;
+  /** The first name of that person, for everybody else. */
+  changed_by?: string | null;
   /** The file made from this draft that is not sent yet. newer_draft: the draft has changed since it was saved to that file. */
   saved_file?: { id: string; newer_draft: boolean } | null;
   /** getTask only: the ticket's words, its day or the note behind it changed after the draft was written. */
@@ -640,6 +644,9 @@ export interface TaskDraft {
   /** getTask only: the amounts and days of this request that the User corrected. The ones the draft still says are named beside it. */
   corrected_away?: CorrectedAway[];
 }
+
+/** The answer to a save. changed: somebody else changed the draft since it was loaded, so nothing was saved. This is it now. */
+export type DraftSaved = { ok: true; version: string; saved_file?: TaskDraft["saved_file"] } | { ok: false; changed: { by: string; body: string; version: string } };
 
 /* ---------- The VA's daily worklist ---------- */
 

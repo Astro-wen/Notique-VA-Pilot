@@ -99,6 +99,7 @@ import type {
   ClientQuestions,
   ReachChannel,
   TaskDraft,
+  DraftSaved,
   SuggestedTask,
   WaitingRow,
 } from "@/lib/types";
@@ -2238,7 +2239,28 @@ async function savedFile(draft: TaskDraft): Promise<TaskDraft["saved_file"]> {
 /** Longer than any run can last. A draft that is still being written then never will be. */
 const DRAFT_LOST_MS = 6 * 60 * 1000;
 
-async function loadDraft(taskId: string): Promise<TaskDraft | null | undefined> {
+/** The state of a draft: when somebody changed it last, or when it was written. */
+const draftVersion = (draft: Pick<TaskDraft, "edited_at" | "updated_at">) => draft.edited_at ?? draft.updated_at;
+
+/**
+ * Which drafts this person may write over, for the statement that writes: one nobody else changed last, or one that is
+ * still as it was loaded. base: the state it was loaded in. Without it, from a page opened before there was one, any.
+ */
+function notChangedSince(personId: string, base: unknown): string {
+  const at = typeof base === "string" ? Date.parse(base) : NaN;
+  if (Number.isNaN(at)) return "task_id.not.is.null";
+  const then = new Date(at).toISOString();
+  return `edited_by.is.null,edited_by.eq.${personId},edited_at.lte.${then},and(edited_at.is.null,updated_at.lte.${then})`;
+}
+
+/** The first name of whoever changed the draft last, when that is not this person. */
+async function changedBy(draft: TaskDraft, personId: string): Promise<string | null> {
+  const by = draft.edited_by;
+  return by && by !== personId ? firstName((await nameMap([by]))[by]) : null;
+}
+
+/** personId: who reads it. */
+async function loadDraft(taskId: string, personId: string): Promise<TaskDraft | null | undefined> {
   const res = await db().from("task_drafts").select("*").eq("task_id", taskId).maybeSingle();
   // undefined: the table is not there yet, so the feature stays hidden.
   if (res.error) return undefined;
@@ -2249,7 +2271,7 @@ async function loadDraft(taskId: string): Promise<TaskDraft | null | undefined> 
     const rows = wrote(await db().from("task_drafts").update(lost).eq("task_id", taskId).eq("status", "working").eq("updated_at", draft.updated_at).select("task_id")) as { task_id: string }[];
     if (rows.length) draft = { ...draft, ...lost };
   }
-  return draft ? { ...draft, error: draftProblem(draft.error), saved_file: await savedFile(draft) } : null;
+  return draft ? { ...draft, error: draftProblem(draft.error), saved_file: await savedFile(draft), changed_by: await changedBy(draft, personId) } : null;
 }
 
 /** What a first draft of this ticket is written from. */
@@ -2352,10 +2374,19 @@ async function requestNow(task: Task, userName: string, today: string): Promise<
   return { title: words(task.title), description: [...newer, withoutCorrection(words(task.description))].filter(Boolean).join("\n\n"), changes: changes.map((c) => c.statement) };
 }
 
-async function writeDraft(task: Task, instructions: string | null): Promise<void> {
+/** asked: who had it written, and with `over` that there is a draft already, loaded in the state `base`. False when somebody else changed that draft since. */
+async function writeDraft(task: Task, instructions: string | null, asked?: { by: string; over: boolean; base: unknown }): Promise<boolean> {
   const started = new Date().toISOString();
-  const claim = await db().from("task_drafts").upsert({ task_id: task.id, status: "working", error: null, updated_at: started }).select("task_id");
-  if (claim.error) return;
+  const start = { status: "working", error: null, updated_at: started };
+  if (asked?.over) {
+    // The check and the claim are one statement, so nothing can be saved between them.
+    const over = await db().from("task_drafts").update(start).eq("task_id", task.id).or(notChangedSince(asked.by, asked.base)).select("task_id");
+    if (over.error) return true;
+    if (over.data.length === 0) return false;
+  } else {
+    const claim = await db().from("task_drafts").upsert({ task_id: task.id, ...start }).select("task_id");
+    if (claim.error) return true;
+  }
   try {
     const basis = await basisOf(task);
     const project = q(await db().from("projects").select("*").eq("id", task.project_id).single()) as Project;
@@ -2386,12 +2417,13 @@ async function writeDraft(task: Task, instructions: string | null): Promise<void
       today: longDay(today),
     });
     // Only the run that started last may write, so a slow older run cannot replace a newer draft.
-    const rows = wrote(await db().from("task_drafts").update({ status: "ready", body: out.body, gaps: out.gaps, sources: out.sources, model: out.model, error: null, edited_at: null, updated_at: new Date().toISOString() }).eq("task_id", task.id).eq("updated_at", started).select("task_id")) as { task_id: string }[];
+    const rows = wrote(await db().from("task_drafts").update({ status: "ready", body: out.body, gaps: out.gaps, sources: out.sources, model: out.model, error: null, edited_at: null, edited_by: asked?.by ?? null, updated_at: new Date().toISOString() }).eq("task_id", task.id).eq("updated_at", started).select("task_id")) as { task_id: string }[];
     if (rows.length) await audit(null, DRAFTED, "task", task.id, { ...basis, changes, read_at: started });
   } catch (err) {
     logDetail(`draft for ticket ${task.id} failed`, err);
     await db().from("task_drafts").update({ status: "failed", error: draftProblem((err as Error)?.message) ?? DRAFT_FAILED, updated_at: new Date().toISOString() }).eq("task_id", task.id).eq("updated_at", started);
   }
+  return true;
 }
 
 /** Starts a first draft as soon as a ticket is open, so it is waiting when the VA picks it up. */
@@ -4325,14 +4357,14 @@ export const handlers: Record<string, Handler> = {
     let files = q(await db().from("files").select("*").eq("task_id", task.id).order("created_at")) as any[];
     if (p.role === "agent") files = files.filter((f) => !(f.kind === "deliverable" && f.status === "draft"));
     const events = q(await db().from("events").select("id,title,occurred_at").eq("project_id", task.project_id).eq("status", "submitted").order("occurred_at", { ascending: false }).limit(6)) as any[];
-    let draft = isStaff(p) && task.requested_via !== SEVERAL ? await loadDraft(task.id) : undefined;
+    let draft = isStaff(p) && task.requested_via !== SEVERAL ? await loadDraft(task.id, p.id) : undefined;
     // The AI writes the first draft when the VA first opens the ticket, not when the ticket is created,
     // so no draft is paid for on a ticket that gets cancelled first. The insert is the claim: only one opener starts it.
     if (draft === null && OPEN_WORK.includes(task.status) && !noDraft(task.requested_via)) {
       const claim = await db().from("task_drafts").insert({ task_id: task.id, status: "working", updated_at: new Date().toISOString() }).select("task_id");
       if (!claim.error) {
         draftLater(task);
-        draft = await loadDraft(task.id);
+        draft = await loadDraft(task.id, p.id);
       }
     }
     const [[shown], changed, after] = await Promise.all([decorateTasks([task]), changesOn([task]), changesOn([task].filter(unused), changedAfter)]);
@@ -4739,14 +4771,17 @@ export const handlers: Record<string, Handler> = {
 
   /** Writes the first draft again, optionally with a short instruction from the VA. */
   /** Keeps the VA's edits to the AI first draft, so a reload or a switch to another ticket loses nothing. */
-  async saveDraftText(ctx, args) {
+  async saveDraftText(ctx, args): Promise<DraftSaved> {
     const p = staff(ctx);
     const task = await loadTask(p, args.task_id);
     if (typeof args.body !== "string") throw new RpcError(NOT_SAVED);
     // Also when the last attempt to write it failed: what the VA types then is still theirs to keep.
-    const rows = wrote(await db().from("task_drafts").update({ body: args.body.slice(0, 20000), edited_at: new Date().toISOString() }).eq("task_id", task.id).in("status", ["ready", "failed"]).select("*")) as TaskDraft[];
-    if (rows.length === 0) throw new RpcError("The draft is being written again, so this was not saved.", 409);
-    return { ok: true, saved_file: await savedFile(rows[0]) };
+    const rows = wrote(await db().from("task_drafts").update({ body: args.body.slice(0, 20000), edited_at: new Date().toISOString(), edited_by: p.id }).eq("task_id", task.id).in("status", ["ready", "failed"]).or(notChangedSince(p.id, args.base)).select("*")) as TaskDraft[];
+    if (rows.length) return { ok: true, version: draftVersion(rows[0]), saved_file: await savedFile(rows[0]) };
+    // Somebody else changed it since it was loaded. The VA chooses, with the other text at hand.
+    const now = await loadDraft(task.id, p.id);
+    if (now?.changed_by && now.status !== "working") return { ok: false, changed: { by: now.changed_by, body: now.body ?? "", version: draftVersion(now) } };
+    throw new RpcError("The draft is being written again, so this was not saved.", 409);
   },
 
   async redraftTask(ctx, args): Promise<TaskDraft | null> {
@@ -4754,10 +4789,13 @@ export const handlers: Record<string, Handler> = {
     const task = await loadTask(p, args.task_id);
     if (!OPEN_WORK.includes(task.status)) throw new RpcError("This ticket is closed.");
     if (task.requested_via === SEVERAL) throw new RpcError("Notes about several clients need no draft.");
-    const existing = await loadDraft(task.id);
+    const existing = await loadDraft(task.id, p.id);
     if (existing === undefined) throw new RpcError(NOT_SET_UP, 503);
-    await writeDraft(task, optStr(args.instructions, 400));
-    return (await loadDraft(task.id)) ?? null;
+    if (!(await writeDraft(task, optStr(args.instructions, 400), { by: p.id, over: existing !== null, base: args.base }))) {
+      const by = (await loadDraft(task.id, p.id))?.changed_by;
+      throw new RpcError(by ? `${by} changed this draft.` : JUST_CHANGED, 409);
+    }
+    return (await loadDraft(task.id, p.id)) ?? null;
   },
 
   /**
