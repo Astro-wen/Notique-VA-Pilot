@@ -51,6 +51,9 @@ export function saidOn(text: string, said: string): string {
   });
 }
 
+/** "To sign tonight, Friday, December 18" keeps the date alone, because "tonight" is wrong a day later. */
+export const withoutPassing = (text: string) => text.replace(new RegExp(`(?<=\\S\\s)(?:tonight|today|tomorrow),\\s+(?=(?:${DAY}),?\\s+(?:${MONTH})\\s+\\d)`, "g"), "");
+
 const money = (text: string) =>
   [...text.matchAll(/\$\s?(\d[\d,]*(?:\.\d+)?)\s*(k|m|thousand|million)?\b/gi)].map((m) => Math.round(Number(m[1].replace(/,/g, "")) * (/^(?:k|thousand)$/i.test(m[2] ?? "") ? 1e3 : m[2] ? 1e6 : 1)));
 
@@ -113,11 +116,15 @@ export function oneName(body: string, name: string | null | undefined, category:
   return !message && /^(?:Research|Listing shortlist|Comparison table)$/.test(category) ? text.replace(new RegExp(`\\n\\s*(?:Prepared by:?\\s+)?${esc(first)}\\s*$`), "").trimEnd() : text;
 }
 
-/** "[CONFIRM PREAPPROVAL LETTER]" becomes "[ADD: CONFIRM PREAPPROVAL LETTER]". Only that form is marked in the draft and holds back its delivery. */
-export const asNotes = (body: string) => body.replace(/\[(?=(?:CONFIRM|CHECK|VERIFY|INSERT|FILL IN|TBD)\b)([^\][]{3,280})\](?!\()/g, "[ADD: $1]");
+/** "[CONFIRM PREAPPROVAL LETTER]" becomes "[ADD: CONFIRM PREAPPROVAL LETTER]", and so does "[Repeat the four lines above ...]". Only that form is marked in the draft and holds back its delivery. */
+export const asNotes = (body: string) => body.replace(/\[(?=(?:CONFIRM|CHECK|VERIFY|INSERT|FILL IN|TBD|REPEAT|Confirm|Check|Verify|Insert|Fill in|Repeat)\b)([^\][]{3,280})\](?!\()/g, "[ADD: $1]");
 
 /** "Prepare a call sheet for the Friday call with Gwen" without its weekday: the day is stored and shown beside the title. */
 export const withoutWeekday = (title: string) => title.replace(new RegExp(`\\bthe (?:${DAY}) (?=[a-z])`, "g"), "the ").replace(new RegExp(`(?<=\\s)(?:${DAY})['’]s (?=[a-z])`, "g"), "the ");
+
+/** The same sentence under two sections stands once, where its promise and its work are. */
+export const onceEach = <T extends { section: string; statement: string; suggested_task: unknown }>(facts: T[]) =>
+  facts.filter((f) => f.section === "next_steps" || f.suggested_task || !facts.some((g) => g.section === "next_steps" && g.statement === f.statement));
 
 const PUBLIC = "(?:the\\s+)?(?:county|city|town|state|school|district|assessor|recorder)\\b";
 /**

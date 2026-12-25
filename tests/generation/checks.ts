@@ -53,7 +53,7 @@ const REACH = String.raw`(?:[Cc]all|[Pp]hone|[Tt]ext|[Ee]mail|[Mm]essage|[Cc]ont
 const SAY = String.raw`(?:(?:[Aa]sk|[Tt]ell|[Rr]emind|[Ii]nvite)\s+(?:${WHO}|them\b|him\b|her\b)|[Ll]et\s+(?:${WHO}|them|him|her)[^.]*\bknow\b)`;
 const SEND = String.raw`(?:[Ss]end|[Ff]orward|[Dd]eliver|[Ss]hare|[Ss]ubmit)\s+(?:(?!(?:it|them|this|that|the|a|an|me|back|${FIRST})\b)\p{Lu}[\p{L}'’-]+|(?:(?!\bto\s+(?:me|${FIRST})\b|\bready\s+(?:for\s+${FIRST}\s+)?to\s+send\b)[^.!?;\n])*?\bto\s+(?!me\b|${FIRST}\b)\S+)`;
 /** "Confirm with the lender", "get the time from Doug". A public office may be asked for a public fact. */
-const FROM = String.raw`(?:[Cc]onfirm|[Vv]erify|[Gg]et|[Oo]btain|[Rr]equest|[Cc]ollect|[Ff]ind\s+out)\s+(?:(?!\bfor\s+(?:me|${FIRST})\s+to\b)[^.!?;\n])*?(?<!\blisted\s)\b(?:with|from)\s+(?:the\s+|her\s+|his\s+|their\s+)?(?:(?:listing\s+agent|buyer|seller|other|client|lender|inspector|photographer|title|escrow|attorney|lawyer|contractor|owner|HOA|property\s+manage|loan|agent)(?!s?['’]s)|(?:(?:%NAMES%)s?|her|him|them)\b(?!['’]s))`;
+const FROM = String.raw`(?:[Cc]onfirm|[Vv]erify|[Gg]et|[Oo]btain|[Rr]equest|[Cc]ollect|[Ff]ind\s+out)\s+(?:(?!\bfor\s+(?:me|${FIRST})\s+to\b)[^.!?;\n])*?(?<!\b(?:listed|agreed)\s)\b(?:with|from)\s+(?:the\s+|her\s+|his\s+|their\s+)?(?:(?:listing\s+agent|buyer|seller|other|client|lender|inspector|photographer|title|escrow|attorney|lawyer|contractor|owner|HOA|property\s+manage|loan|agent)(?!s?['’]s)|(?:(?:%NAMES%)s?|her|him|them)\b(?!['’]s))`;
 const BOOK = String.raw`(?:[Bb]ook|[Ss]chedule|[Aa]rrange|[Rr]eserve|[Oo]rder)\s+(?:the|a|an|her|his|their|three|two)\s|[Rr]equest\s+(?:the|a|an)\s+[^.!?;\n]*\b(?:showing|tour|visit|appointment|inspection)\b`;
 
 /**
@@ -102,7 +102,7 @@ function sentence(where: string, text: string, c: Case, allowed: { amounts: Set<
 }
 
 /** Words with a capital that are no name. */
-const KNOWN = new RegExp(`^(?:${MONTH}|${DAY}|I|I'll|I'd|HOA|HVAC|PM|AM|MLS|ADD|US|USPS|PDF|FHA|VA|OK|Q&A|St|Ln|Ct|Ave|Rd|Dr|Way|Court|Road|Lane|Street|Avenue|Drive|Hill|Zillow|Redfin|Realtor|Freddie|Mac|Google|Christmas|New|Year|Eve|Unnamed|Unknown|Buyers?|Sellers?|Yes|No|N|A|Colorado|Denver)$`);
+const KNOWN = new RegExp(`^(?:${MONTH}|${DAY}|I|I'll|I'd|HOA|HVAC|Estimate|PM|AM|MLS|ADD|US|USPS|PDF|FHA|VA|OK|Q&A|St|Ln|Ct|Ave|Rd|Dr|Way|Court|Road|Lane|Street|Avenue|Drive|Hill|Zillow|Redfin|Realtor|Freddie|Mac|Google|Christmas|New|Year|Eve|Unnamed|Unknown|Buyers?|Sellers?|Yes|No|N|A|Colorado|Denver)$`);
 
 /** Names that stand in a text and nowhere in what the model was given. A capital at the start of a sentence says nothing. */
 export function strangers(text: string, given: string): string[] {
@@ -265,7 +265,7 @@ export function checkDraft(d: Draft, given: Given): string[] {
   const say = (ok: unknown, text: string) => { if (!ok) out.push(`draft of "${d.title}": ${text}`); };
   const lines = d.body.split("\n").map((l) => l.trim()).filter(Boolean);
   const text = /\b(?:text message|text|SMS)\b/i.test(d.title);
-  const message = text || /\b(?:email|message|reply|letter|recap|follow-up|note)\b/i.test(d.title) || lines.some((l) => /^(?:Hi|Hello|Dear|Good morning)\b/.test(l) || given.people.some((p) => l === `${p},` || new RegExp(`^${esc(p)}(?: and \\p{Lu}\\p{L}+)?, ?(?:\\p{Ll}|$)`, "u").test(l)));
+  const message = text || /\b(?:email|message|reply|letter|recap|follow-up(?! (?:phone )?call\b)|note)\b/i.test(d.title) || lines.some((l) => /^(?:Hi|Hello|Dear|Good morning)\b/.test(l) || given.people.some((p) => l === `${p},` || new RegExp(`^${esc(p)}(?: and \\p{Lu}\\p{L}+)?, ?(?:\\p{Ll}|$)`, "u").test(l)));
   // What a draft works out of two amounts that were said, such as the difference of two prices, is nothing invented.
   const known = [...given.allowed.amounts];
   const sums = new Set([...known, ...known.flatMap((a) => known.flatMap((b) => [Math.abs(a - b), a + b]))]);

@@ -138,9 +138,13 @@ test("a last name nobody said, her name twice, and what she promised to find out
 });
 
 test("what a careful reader accepts is no failure", () => {
+  const sheet = (title: string) => checkDraft({ title, description: "", category: "Document prep", body: "Call with Owen\n\nReference: the disclosure.", gaps: [] }, given).filter((l) => /last line/.test(l)).length;
+  assert.deepEqual([sheet("Prepare a call sheet for the follow-up call with Owen"), sheet("Draft the follow-up to Owen")], [0, 1]);
+  assert.ok(!strangers("Net Proceeds Estimate", "").includes("Estimate"));
   assert.deepEqual(daysIn("before March first, or Monday morning, January 4").map((d) => [d.weekday, d.day]), [[null, "03-01"], ["Monday", "01-04"]]);
   assert.equal(contacts(task("", "Confirm the $400,000 purchase limit from the buyer's stated budget, since it is unverified."), PEOPLE), null);
   assert.ok(contacts(task("", "Confirm the $400,000 purchase limit with the buyer."), PEOPLE));
+  assert.equal(contacts(task("", "Confirm that the Thursday, December 17 at 10 AM shoot time is the one you agreed with the photographer (unverified)."), PEOPLE), null);
   assert.equal(contacts(task("Build a comparison of the condos", "Deliver it as a table ready to send to Camille."), PEOPLE), null);
   assert.ok(contacts(task("Build a comparison of the condos", "Send it as a table to Camille."), PEOPLE));
 });

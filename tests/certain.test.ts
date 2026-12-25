@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
-import { asNotes, askedFor, daysInDoubt, oneName, onlyMissing, ofClient, ordersContact, saidOn, withoutGuessedNames, withoutWeekday, workedOut } from "@/lib/server/certain";
+import { askedFor, asNotes, daysInDoubt, ofClient, onceEach, oneName, onlyMissing, ordersContact, saidOn, withoutGuessedNames, withoutPassing, withoutWeekday, workedOut } from "@/lib/server/certain";
 
 // Every first example is what the real model wrote on December 25, 2026, word for word.
 process.env.OPENROUTER_API_KEY = "unit-test";
@@ -103,7 +103,21 @@ test("what is missing never sends the assistant to somebody outside", () => {
 
 test("a note for the VA in another form is one the screen knows", () => {
   assert.equal(asNotes("Preapproved for up to $420,000 [CONFIRM PREAPPROVAL LETTER]\nPrice: [ADD: price]"), "Preapproved for up to $420,000 [ADD: CONFIRM PREAPPROVAL LETTER]\nPrice: [ADD: price]");
+  assert.equal(asNotes("[Repeat the four lines above for each tax year found.]"), "[ADD: Repeat the four lines above for each tax year found.]");
   assert.equal(asNotes("See [Exhibit A] and [CHECK the map](https://a.example)"), "See [Exhibit A] and [CHECK the map](https://a.example)");
+});
+
+test("tonight goes when its date stands behind it", () => {
+  const said = "Marian will write up the counteroffer at $482,000 with no credit and the porch swing excluded, and have it ready for Walter to sign tonight, Friday, December 18.";
+  assert.equal(withoutPassing(said), said.replace("tonight, ", ""));
+  assert.equal(withoutPassing("Walter signs tonight."), "Walter signs tonight.");
+});
+
+test("the same sentence under two sections stands once", () => {
+  const statement = "Marian asked for the HOA rules for 930 Bramble Court, especially parking, by Tuesday, December 22.";
+  const promise = { section: "next_steps", statement, suggested_task: { title: "Pull the HOA rules" } };
+  const other = { section: "needs", statement: "A gas stove.", suggested_task: null };
+  assert.deepEqual(onceEach([{ section: "needs", statement, suggested_task: null }, other, promise]), [other, promise]);
 });
 
 test("a title loses the weekday in front of a thing", () => {
