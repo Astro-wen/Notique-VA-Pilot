@@ -374,8 +374,8 @@ export function vaHelp(me: MeResult | null, user: string | null, view: string): 
   return [
     ...(admin ? [] : [{ id: "today", on: '[data-tour="today"] button', title: `You assist ${all}`, body: one ? "This is your work for today. Start at the top." : "This is your work for all of them today. Start at the top." }]),
     { id: "note", on: '[data-tour="fact"][data-pending-fact]', title: "Is this what was said?", body: `Check each note against the conversation. If you cannot tell, ask ${who}.` },
-    // It opens upward, over what the User wrote, so it waits until that is answered.
-    { id: "eta", on: 'main:not(:has([data-tour="ticket-message"])) [data-tour="ticket-eta"]', title: "Set an ETA", body: "Then finish the draft below and deliver it." },
+    // It stands beside, over the list of tickets, so the draft can be read. Where there is no room it opens upward, over what the User wrote, so it waits until that is answered.
+    { id: "eta", on: 'main:not(:has([data-tour="ticket-message"])) [data-tour="ticket-eta"]', title: "Set an ETA", body: "Then finish the draft below and deliver it.", side: "left" },
     { id: "deliver", on: '[data-tour="ticket-deliver"]', title: `This goes to ${who}`, body: `${who} reads it and sends it to the client. You never contact the client yourself.` },
     { id: "checkin", on: '[data-tour="checkin"]', title: `Check in with ${who} once a day`, body: "Ask about up to three things that are waiting." },
     ...(one || !["queue", "checkin"].includes(view) ? [] : [{ id: "switch", on: '[data-tour="agent-select"]', title: `This is ${who}'s work`, body: "Switch to another User here.", side: "left" as const }]),

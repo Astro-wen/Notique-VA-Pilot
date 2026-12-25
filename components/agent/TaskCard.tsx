@@ -9,6 +9,7 @@ import { addToRequest, fileMark, notThrough, type FilesSent } from "@/lib/client
 import { firstName, sendTo, sentTo } from "@/lib/client/who";
 import type { Correction } from "@/lib/client/amounts";
 import { NONE, NO_CLIENT, currentClients } from "@/lib/ownCard";
+import { deliveryRounds, earlierLabel } from "@/lib/client/rounds";
 import { PARTS_PUT, SEVERAL } from "@/lib/several";
 import { CLOSED, OPEN_WORK } from "@/lib/tickets";
 import type { FileRow, Task, TaskDetail } from "@/lib/types";
@@ -278,19 +279,6 @@ export function TaskFormDialog({ open, onClose, projectId, task, onSaved, projec
       </div>
     </Modal>
   );
-}
-
-/**
- * The files of the latest delivery, newest first, and the ones an earlier delivery carried. The thread
- * records each delivery, so a file saved after the delivery before last belongs to the latest one.
- */
-function deliveryRounds(detail: TaskDetail, files: FileRow[]): { latest: FileRow[]; earlier: FileRow[] } {
-  const newestFirst = [...files].sort((a, b) => b.created_at.localeCompare(a.created_at));
-  const delivered = detail.messages.filter((m) => m.sender_role === "system" && /^[^:"]+ delivered /.test(m.body)).map((m) => m.created_at).sort();
-  const before = delivered.length > 1 ? delivered[delivered.length - 2] : null;
-  if (!before) return { latest: newestFirst, earlier: [] };
-  const latest = newestFirst.filter((f) => f.created_at > before);
-  return latest.length ? { latest, earlier: newestFirst.filter((f) => f.created_at <= before) } : { latest: newestFirst, earlier: [] };
 }
 
 /** She opened finished work from the list of files. It counts as used as it does inside the request: only the latest delivery does. */
@@ -608,7 +596,7 @@ export function TaskCard({ taskId, row, corrected, vaName, tz, preview, onClose,
               {rounds.earlier.length ? (
                 <div className="mt-3">
                   <Button size="sm" variant="ghost" className="-ml-3" aria-expanded={showEarlier} onClick={() => setShowEarlier((v) => !v)}>
-                    {showEarlier ? "Hide earlier versions" : rounds.earlier.length === 1 ? "Show 1 earlier version" : `Show ${rounds.earlier.length} earlier versions`}
+                    {earlierLabel(rounds.earlier.length, showEarlier)}
                   </Button>
                   {showEarlier ? (
                     <div className="mt-2 space-y-2">

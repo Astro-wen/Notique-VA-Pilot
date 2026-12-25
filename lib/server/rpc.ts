@@ -2,7 +2,7 @@
 import { createHash, createHmac, randomBytes, randomUUID } from "node:crypto";
 import { after } from "next/server";
 import { BUCKET, db } from "./supabase";
-import { SITE, briefText, channels, checkinText, ended, normalizePhone, questionText, readyText, requestLink, sendEmail, sendSms, type BriefLine } from "./notify";
+import { SITE, briefText, channels, checkinText, normalizePhone, readyText, requestLink, sendEmail, sendSms, type BriefLine } from "./notify";
 import { WAIT_MS, noticeOn, noticeWays, noticesOnNotes, queueNotice, reachFor, sendDue, sendOn, toldByHand, type NewNotice } from "./notices";
 import { deviceFrom, pushKey } from "./push";
 import { nextBusinessDayNine, startOfWeekIn } from "./time";
@@ -4789,7 +4789,7 @@ export const handlers: Record<string, Handler> = {
     return (await decorateTasks([rows[0]]))[0];
   },
 
-  async sendTaskMessage(ctx, args): Promise<TaskMessage & { pass_on?: string | null }> {
+  async sendTaskMessage(ctx, args): Promise<TaskMessage> {
     const p = me(ctx);
     const task = await loadTask(p, args.task_id);
     if (["cancelled", "dismissed", "suggested"].includes(task.status)) throw new RpcError(task.status === "suggested" ? "Send this request first, then you can message about it." : `This was ${task.status === "dismissed" ? "dismissed" : "cancelled"}, so messages are closed.`, 409);
@@ -4807,16 +4807,15 @@ export const handlers: Record<string, Handler> = {
       await db().from("task_messages").insert({ id, task_id: task.id, sender_id: onBehalf ? null : p.id, sender_role: senderRole, channel, body }).select("*").single(),
     ) as any;
 
-    let pass_on: string | null = null;
     if (senderRole === "va" && args.ask === true && OPEN_WORK.includes(task.status)) {
       if (task.status !== "waiting") wrote(await db().from("tasks").update({ status: "waiting", ...pauseTimerPatch(task) }).eq("id", task.id).eq("status", task.status).select("id"));
-      if (!(await notify({ agent_id: task.agent_id, kind: "question", by: p.id, task_id: task.id, text: body }))) pass_on = questionText(p.name.split(" ")[0], ended(task.title), requestLink(task));
+      await notify({ agent_id: task.agent_id, kind: "question", by: p.id, task_id: task.id, text: body });
     } else if (senderRole === "va") {
       await notify({ agent_id: task.agent_id, kind: "message", by: p.id, task_id: task.id, text: body });
     } else if (task.status === "waiting") {
       wrote(await db().from("tasks").update({ status: "in_progress" }).eq("id", task.id).eq("status", "waiting").select("id"));
     }
-    return { ...row, sender_name: onBehalf ? undefined : p.name, ...(pass_on ? { pass_on } : {}) };
+    return { ...row, sender_name: onBehalf ? undefined : p.name };
   },
 
   async deliverTask(ctx, args): Promise<Task & { pass_on?: string | null }> {

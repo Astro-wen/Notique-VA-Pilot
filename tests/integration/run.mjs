@@ -1171,10 +1171,9 @@ async function main() {
       const client = await call(user, "createProject", { client_name: "Olive Marsh" });
       const task = await call(user, "createTask", { project_id: client.id, title: "Find three homes" });
       const notice = async () => (await call(va, "getTask", { task_id: task.id })).notice;
-      const asked = await call(va, "sendTaskMessage", { task_id: task.id, body: "With a garage?", ask: true });
+      await call(va, "sendTaskMessage", { task_id: task.id, body: "With a garage?", ask: true });
       const held = await notice();
       check("a question in her night is held until 8:00 AM, with the text to copy", () => {
-        assert.equal(asked.pass_on, undefined);
         assert.equal(held.state, "held");
         assert.equal(new Intl.DateTimeFormat("en-US", { timeZone: tz, hour: "numeric", minute: "2-digit" }).format(new Date(held.at)).replace(/\s/, " "), "8:00 AM");
         assert.match(held.words, /needs your answer: Find three homes\./);

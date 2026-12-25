@@ -190,7 +190,7 @@ test("nothing leaves from 8 PM to 8 AM on her clock, also on the days the clocks
 
 test("a question waits two minutes, shows on her phone with his words, and opens the request", async () => {
   const task = request("Send three homes to Kim Garcia");
-  assert.equal((await ask(task, "Which  three\nhomes?")).pass_on, undefined);
+  await ask(task, "Which  three\nhomes?");
   assert.equal(tables.notifications[0].send_at, "2026-12-29T17:02:00.000Z");
   await send();
   assert.deepEqual([pushed.length, states()], [0, ["question waiting"]]);
@@ -556,7 +556,8 @@ test("with no key set everything is as before: no key for her page, nothing in t
   delete process.env.VAPID_PRIVATE_KEY;
   const task = request("Homes");
   assert.equal((await call(RUTH, "me")).push_key, null);
-  assert.match((await ask(task)).pass_on, /^Patrick needs your answer: Homes\./);
+  await ask(task);
+  assert.match((await noticeOf(task))?.words ?? "", /^Patrick needs your answer: Homes\./);
   await write(task);
   assert.deepEqual([states(), (await noticeOf(task))?.state], [[], "none"]);
   await assert.rejects(call(RUTH, "savePushDevice", { endpoint: phone.endpoint, p256dh: phone.p256dh, auth: phone.auth }), /not set up yet/);
@@ -1208,4 +1209,27 @@ test("c53: cancelled once more before she heard that it was open again: she is n
   wait(2 * MINUTES);
   await send();
   assert.deepEqual([shown().length, shown()[4].title], [5, "Patrick cancelled a request"]);
+});
+
+test("c49: each thing the line speaks of has its own moment, also when its words are the same", async () => {
+  tables.push_devices = [];
+  const task = request("Order the yard sign");
+  const line = async () => { const n = await noticeOf(task); return [n?.given_at, n?.words] as const; };
+  const cancel = () => call(PATRICK, "cancelTask", { task_id: task.id, reason: "The seller has one." });
+  await cancel();
+  const one = await line();
+  assert.deepEqual(await line(), one);
+  wait(MINUTES);
+  await call(PATRICK, "reopenTask", { task_id: task.id });
+  const back = await line();
+  wait(MINUTES);
+  await cancel();
+  const two = await line();
+  assert.equal(two[1], one[1]);
+  assert.equal(new Set([one[0], back[0], two[0]]).size, 3);
+  // Two questions on one request read the same in the text, and are two questions.
+  const other = request("Homes");
+  const asked = async (body: string) => { await ask(other, body); return noticeOf(other); };
+  const [first, next] = [await asked("Which three?"), await asked("With a garage?")];
+  assert.deepEqual([first?.words === next?.words, first?.given_at === next?.given_at], [true, false]);
 });

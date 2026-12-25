@@ -3,6 +3,7 @@ import { useEffect, useId, useRef, useState } from "react";
 import { ChevronDown, FileText, ImagePlus, Link2, Pause, Pencil, Play, Send, Trash2 } from "lucide-react";
 import { rpc, uploadFile } from "@/lib/client/api";
 import { CHANNEL_LABEL, FEEDBACK_LABEL, clock, dateOnly, dateTime, fromLocalInput, inSentence, minutes, remaining, taskNo, taskState, toLocalInput, tzAbbr } from "@/lib/client/format";
+import { deliveryRounds, earlierLabel } from "@/lib/client/rounds";
 import { REASON_MAX } from "@/lib/cancelled";
 import { SEVERAL } from "@/lib/several";
 import { NONE, NO_CLIENT } from "@/lib/ownCard";
@@ -258,8 +259,13 @@ export function Ticket({ nav, taskId, onChanged }: { nav: VaNav; taskId: string;
   const [eta, setEta] = useState("");
   const [busy, setBusy] = useState<string | null>(null);
   const [fail, setFail] = useState<{ key: string; message: string } | null>(null);
-  // The text for the User was copied, for what she was given last. Something new she is given starts over.
-  const [copied, setCopied] = useState(false);
+  // The thing whose text for the User was copied, by when it happened. Something new she is given starts over.
+  const [copied, setCopied] = useState<string | null>(null);
+  const givenAt = useRef<string | null>(null);
+  useEffect(() => {
+    givenAt.current = data?.notice?.given_at ?? null;
+  });
+  const [showEarlier, setShowEarlier] = useState(false);
   const [flashed, flash] = useFlash();
   const [confirm, setConfirm] = useState<"deliver" | "cancel" | null>(null);
   // Why the ticket is cancelled, for the User. A press without it says so on the field.
@@ -315,6 +321,7 @@ export function Ticket({ nav, taskId, onChanged }: { nav: VaNav; taskId: string;
     setFail(null);
     setTypedMinutes(null);
     setAskTime(false);
+    setShowEarlier(false);
   }, [task?.id]);
   useEffect(() => {
     // A background refresh must not replace a time the VA is in the middle of entering.
@@ -374,6 +381,8 @@ export function Ticket({ nav, taskId, onChanged }: { nav: VaNav; taskId: string;
   const deliverables = listed.filter((f) => !hidden.includes(`file:${f.id}`));
   // What goes out with the next delivery. A file the User sent back for changes is not part of it.
   const ready = deliverables.filter((f) => f.status === "draft");
+  // After a second delivery: what the User has now, and what the first one carried, as on her side.
+  const rounds = task.status === "delivered" ? deliveryRounds(data, listed) : null;
   const stale = ready.find((f) => f.id === draftFile?.stale) ?? null;
   // The file was made from a draft that was written before the request changed.
   const fromDraft = ready.some((f) => f.id === data.draft?.saved_file?.id);
@@ -457,19 +466,18 @@ export function Ticket({ nav, taskId, onChanged }: { nav: VaNav; taskId: string;
   /** Says what happened. When no notice went out to the User, its words are there to be sent by hand. */
   function tell(message: string, answer: unknown) {
     const words = (answer as { pass_on?: string | null } | null)?.pass_on;
-    setCopied(false);
     toast(message, words ? { action: { label: `Copy a text for ${first}`, run: () => copyText(words) } } : undefined);
   }
 
   function copyText(words: string) {
     void copyWords(words).then((ok) => {
-      if (ok) setCopied(true);
+      if (ok) setCopied(givenAt.current);
       toast(ok ? "Copied." : "Not copied.", ok ? undefined : { tone: "error" });
     });
   }
 
   /** Under what she was last given: whether she was told of it, and when she opened it. */
-  const noticeLine = data.notice ? <NoticeLine notice={data.notice} first={first} tz={tz} copied={copied} onCopy={copyText} onTold={() => void run("told", "markTold", {})} /> : null;
+  const noticeLine = data.notice ? <NoticeLine notice={data.notice} first={first} tz={tz} copied={!!copied && copied === data.notice.given_at} onCopy={copyText} onTold={() => void run("told", "markTold", {})} /> : null;
 
   /** The question after a timer was left running. Earlier time counts too, so the answer is the whole of it. */
   const timeQuestion = loggedBefore ? "How long did you work in all?" : "How long did you work?";
@@ -806,11 +814,17 @@ export function Ticket({ nav, taskId, onChanged }: { nav: VaNav; taskId: string;
         <div>
           <h3 className={heading}>Deliverables</h3>
           <div className="mt-2 space-y-2">
-            {listed.map((f) => (
+            {(rounds?.latest ?? listed).map((f) => (
               <Fold key={f.id} open enter={!known.current?.has(f.id)}>
                 <FileItem file={f} tz={tz} plain canDelete={f.status === "draft" || open} onDeleted={() => reload(true)} />
               </Fold>
             ))}
+            {rounds?.earlier.length ? (
+              <Button size="sm" variant="ghost" className="-ml-3" aria-expanded={showEarlier} onClick={() => setShowEarlier((v) => !v)}>
+                {earlierLabel(rounds.earlier.length, showEarlier)}
+              </Button>
+            ) : null}
+            {showEarlier ? rounds?.earlier.map((f) => <FileItem key={f.id} file={f} tz={tz} plain />) : null}
             {open ? <AddFile projectId={task.project_id} taskId={task.id} kind="deliverable" allowLink onAdded={() => reload(true)} /> : null}
           </div>
         </div>
@@ -844,11 +858,9 @@ export function Ticket({ nav, taskId, onChanged }: { nav: VaNav; taskId: string;
               canAsk={open}
               disabled={task.status === "cancelled" ? "This ticket was cancelled." : null}
               below={data.notice && data.notice.kind !== "delivered" ? <div className={cx("mt-1.5 flex flex-col", ["question", "message"].includes(data.notice.kind) ? "items-end" : "items-center")}>{noticeLine}<Failed fail={fail} keys={["told"]} /></div> : null}
-              onSent={(answer) => {
-                setCopied(false);
+              onSent={() => {
                 reload(true);
                 onChanged();
-                if (answer?.pass_on) tell(`${first} got no notice of this.`, answer);
               }}
             />
           </div>
@@ -865,7 +877,7 @@ export function Ticket({ nav, taskId, onChanged }: { nav: VaNav; taskId: string;
               Update file
             </Button>
           ) : null}
-          <Button data-tour="ticket-deliver" variant={(ready.length || several) && !stale ? "primary" : "outline"} icon={several ? undefined : <Send className="h-4 w-4" />} disabled={ready.length === 0 && !several} onClick={() => {
+          <Button data-tour={several || data.project.is_own ? undefined : "ticket-deliver"} variant={(ready.length || several) && !stale ? "primary" : "outline"} icon={several ? undefined : <Send className="h-4 w-4" />} disabled={ready.length === 0 && !several} onClick={() => {
               setTypedMinutes(null);
               setAskTime(false);
               setFail(null);

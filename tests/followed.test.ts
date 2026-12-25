@@ -2477,12 +2477,15 @@ test("a ticket nobody gave an ETA can be asked about and delivered, and no ETA i
   comps.timer_started_at = null;
   assert.equal(comps.status, "received");
   // No notice is set up, so the VA gets its words to send by hand.
-  const sent = await va("sendTaskMessage", { task_id: comps.id, body: "Which three?", ask: true });
+  tables.notifications = [];
+  const words = async () => (await va("getTask", { task_id: comps.id })).notice.words;
+  await va("sendTaskMessage", { task_id: comps.id, body: "Which three?", ask: true });
   assert.equal(comps.status, "waiting");
-  assert.match(sent.pass_on, /needs your answer: /);
-  assert.match((await va("sendTaskMessage", { task_id: comps.id, body: "And with a garage?", ask: true })).pass_on, /needs your answer: /);
+  assert.match(await words(), /needs your answer: /);
+  await va("sendTaskMessage", { task_id: comps.id, body: "And with a garage?", ask: true });
+  assert.match(await words(), /needs your answer: /);
   assert.equal(comps.status, "waiting");
-  assert.equal((await va("sendTaskMessage", { task_id: comps.id, body: "Take your time." })).pass_on, undefined);
+  await va("sendTaskMessage", { task_id: comps.id, body: "Take your time." });
   await user("sendTaskMessage", { task_id: comps.id, body: "Any three." });
   assert.deepEqual([comps.status, comps.eta], ["in_progress", null]);
   comps.status = "received";

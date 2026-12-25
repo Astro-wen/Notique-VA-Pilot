@@ -807,6 +807,8 @@ export interface Notice {
   kind: "delivered" | "question" | "message" | "cancelled" | "reopened" | "notes";
   /** soon: within its two minutes. due: its time has come, and it waits for the next run of the job. */
   state: "soon" | "due" | "held" | "sent" | "hand" | "opened" | "none";
+  /** On a ticket: when that happened. It tells one question or one cancelling from the next. */
+  given_at?: string;
   /** When it leaves (held), left (sent, hand) or was opened. ISO. */
   at: string | null;
   /** With hand: "email" when the VA wrote one, else it was a text. */

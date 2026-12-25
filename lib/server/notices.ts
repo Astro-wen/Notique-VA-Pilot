@@ -423,7 +423,7 @@ export async function noticeOn(task: Request, last: Given | null, said: Said[], 
   if (!given) return null;
   const state = await stateOf(all.filter((r) => r.status !== "sent" || !before(at(r), given.at)), task.agent_id, now);
   const late = state?.state === "sent" && now.getTime() - Date.parse(state.at as string) >= UNOPENED_MS;
-  return { ...(state ?? { state: "none", at: null, by: null, who: null }), kind: given.kind, words: !state || state.state === "held" || late ? await handText(task, given) : null };
+  return { ...(state ?? { state: "none", at: null, by: null, who: null }), kind: given.kind, given_at: given.at, words: !state || state.state === "held" || late ? await handText(task, given) : null };
 }
 
 /** The same for notes that wait for her answer, by note. A note of a conversation she got no notice of is not in it. */

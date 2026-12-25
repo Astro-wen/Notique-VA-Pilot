@@ -27,9 +27,6 @@ export function Linked({ text, dark = false }: { text: string; dark?: boolean })
   );
 }
 
-/** pass_on: the words of the notice, when none went out. */
-type SentMessage = TaskMessage & { pass_on?: string | null };
-
 interface Props {
   taskId: string;
   messages: TaskMessage[];
@@ -38,7 +35,7 @@ interface Props {
   otherName?: string;
   disabled?: string | null;
   canAsk?: boolean;
-  onSent: (sent?: SentMessage | null) => void;
+  onSent: () => void;
   /** Time zone for the times. The user's own when left out. */
   tz?: string | null;
   /** For the User: what the empty field says. */
@@ -238,13 +235,13 @@ function Thread({ unsentKey, taskId, messages, viewer, otherName = "User", disab
     // The newest message on the screen. One that came since is not answered by this.
     const seen = messages[messages.length - 1]?.id ?? null;
     const args = { task_id: taskId, body: text, ask, ...(viewer === "va" ? { seen } : {}), ...(log ? { as_agent: true, channel } : {}) };
-    const call = () => rpc<SentMessage | null>("sendTaskMessage", args);
+    const call = () => rpc<TaskMessage | null>("sendTaskMessage", args);
     try {
       const row = await call();
       setOutgoing((list) => (row?.id ? list.map((o) => (o.key === key ? { ...o, id: row.id } : o)) : list.filter((o) => o.key !== key)));
       // After logging the user's reply, go back to writing as yourself.
       if (log) setMode("send");
-      onSent(row);
+      onSent();
     } catch (err) {
       if (closed()) return sayNotSent(text, call, sentMode);
       // Nothing typed is lost: the words go back into the field they came from.
