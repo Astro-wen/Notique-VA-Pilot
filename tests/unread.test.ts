@@ -47,9 +47,9 @@ test("D8: the question is what the VA asked since the User last wrote", () => {
   assert.equal(questionIn([ask, said("a", at(15))]), null);
 });
 
-test("I1: a row says since when, how many, and the first line of the last one", () => {
+test("I1: a row says how many, and the first line of the last one", () => {
   const messages = newIn([said("b", at(15), { body: "It is Sunday at 2 now, not Saturday.\nI need the text today please." }), said("a", at(14))], []).get("t");
-  assert.deepEqual(asNew(messages), { since: at(14), at: at(15), count: 2, text: "It is Sunday at 2 now, not Saturday…" });
+  assert.deepEqual(asNew(messages), { at: at(15), count: 2, text: "It is Sunday at 2 now, not Saturday…" });
   assert.equal(asNew(undefined), null);
   assert.equal(firstWords("Bettina moved us up. I need this today by 3 please."), "Bettina moved us up. I need this today by 3 please.");
   assert.equal(firstWords("Bettina moved us up tomorrow", 24), "Bettina moved us up…");

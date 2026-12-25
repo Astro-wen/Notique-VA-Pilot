@@ -879,11 +879,11 @@ function checkResult(raw: unknown): MailCheckResult | null {
 
 /** What the Email page shows. available is false when the tables are missing, and where practice mail is off. Never throws. */
 export async function mailStatus(agentId: string): Promise<MailStatus> {
-  const unavailable: MailStatus = { available: false, mailbox: null, senders: [], projects_with_email: 0, projects_total: 0 };
+  const unavailable: MailStatus = { available: false, mailbox: null, senders: [], projects_with_email: 0 };
   if (!practiceMailAllowed()) return unavailable;
   try {
     const [box, waiting, cards, contacts] = await Promise.all([
-      db().from("mailboxes").select("address,status,connected_at,sync_started_at,last_sync_at,last_result,last_error").eq("agent_id", agentId).maybeSingle(),
+      db().from("mailboxes").select("status,sync_started_at,last_sync_at,last_result,last_error").eq("agent_id", agentId).maybeSingle(),
       db().from("mail_senders").select("email,name,message_count,last_sent_at,suggested_project_id").eq("agent_id", agentId).eq("state", "suggested").limit(1000),
       db().from("projects").select("id").eq("agent_id", agentId).is("archived_at", null),
       db().from("client_contacts").select("project_id,value").eq("agent_id", agentId).eq("kind", "email"),
@@ -906,9 +906,7 @@ export async function mailStatus(agentId: string): Promise<MailStatus> {
       .slice(0, SENDERS_SHOWN);
 
     const row = box.data as {
-      address: string;
       status: string;
-      connected_at: string;
       sync_started_at: string | null;
       last_sync_at: string | null;
       last_result: unknown;
@@ -920,10 +918,7 @@ export async function mailStatus(agentId: string): Promise<MailStatus> {
       available: true,
       mailbox: row
         ? {
-            provider: "practice",
-            address: row.address,
             status: row.status === "on" ? "on" : "off",
-            connected_at: row.connected_at,
             last_sync_at: row.last_sync_at,
             // A check that started longer ago than the lock lasts is dead, not running.
             syncing: Boolean(row.sync_started_at) && now - time(row.sync_started_at) < MAIL.SYNC_LOCK_MS,
@@ -935,7 +930,6 @@ export async function mailStatus(agentId: string): Promise<MailStatus> {
         : null,
       senders,
       projects_with_email: withEmail.size,
-      projects_total: open.size,
     };
   } catch {
     return unavailable;

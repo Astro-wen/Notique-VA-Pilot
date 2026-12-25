@@ -63,7 +63,7 @@ export function newIn(said: Said[], answered: Answered[]): Map<string, Said[]> {
 export function asNew(messages: Said[] | undefined): NewMessage | null {
   if (!messages?.length) return null;
   const last = messages[messages.length - 1];
-  return { since: messages[0].created_at, at: last.created_at, count: messages.length, text: firstWords(last.body) };
+  return { at: last.created_at, count: messages.length, text: firstWords(last.body) };
 }
 
 /** The same, read for these tickets. */

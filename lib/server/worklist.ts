@@ -391,11 +391,11 @@ export function checkBy(e: Pick<ConversationIn, "due_at" | "early">, now: Date, 
   const today = localDay(now, tz);
   if (e.early && !pressing(e, now)) {
     const day = dayOf(e.early.day) as number;
-    return { day: e.early.day, at: null, text: day === today ? "Verify today" : `Verify by ${dayText(day, today)}`, reason: e.early.text, tone: day < today ? "late" : day === today ? "today" : "plain" };
+    return { text: day === today ? "Verify today" : `Verify by ${dayText(day, today)}`, reason: e.early.text, tone: day < today ? "late" : day === today ? "today" : "plain" };
   }
   if (!known) return null;
   const { when, tone } = dueText(known, now, tz);
-  return { day: new Date(localDay(known, tz) * DAY_MS).toISOString().slice(0, 10), at: known.toISOString(), text: `Verify by ${when.replace(/^Today, /, "today, ")}`, reason: null, tone };
+  return { text: `Verify by ${when.replace(/^Today, /, "today, ")}`, reason: null, tone };
 }
 
 /** The first moment of a calendar day in a time zone. */
@@ -541,7 +541,6 @@ export function buildWorklist(input: WorklistInput, now: Date): Worklist {
   const whose = (userId: string, projectId: string | null) => ({
     user_id: userId,
     user_name: users.get(userId)?.name ?? "",
-    project_id: projectId,
     client: (projectId && clients.get(projectId)?.client_name) || null,
   });
   const add = (placed: Placed, item: Omit<WorkItem, "reason" | "tone" | "when">, tie: Tie = {}) => rows[placed.group].push({ rank: placed.rank, day: placed.day ?? 0, at: placed.at, tie, item: { ...item, reason: placed.reason, tone: placed.tone, when: placed.when } });

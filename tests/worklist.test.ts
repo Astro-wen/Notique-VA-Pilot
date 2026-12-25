@@ -190,9 +190,9 @@ test("a check-in is listed until it is done on the user's today", () => {
   assert.equal(placeCheckin(4, la(22, 23, 30), NOW, DENVER), null);
 
   const list = buildWorklist(input({ checkins: [{ user_id: JARVIS.id, count: 2, last_at: null }, { user_id: MORGAN.id, count: 5, last_at: null }] }), NOW);
-  assert.deepEqual(group(list, "checkins").items.map((i) => [i.key, i.kind, i.title, i.project_id, i.client, i.open]), [
-    [`checkin:${MORGAN.id}`, "checkin", "Morgan Bailey", null, null, { to: "checkin" }],
-    [`checkin:${JARVIS.id}`, "checkin", "Jarvis Reed", null, null, { to: "checkin" }],
+  assert.deepEqual(group(list, "checkins").items.map((i) => [i.key, i.kind, i.title, i.client, i.open]), [
+    [`checkin:${MORGAN.id}`, "checkin", "Morgan Bailey", null, { to: "checkin" }],
+    [`checkin:${JARVIS.id}`, "checkin", "Jarvis Reed", null, { to: "checkin" }],
   ]);
 });
 
@@ -440,7 +440,6 @@ test("a row says whose it is, what it is, why now and where it leads", () => {
     kind: "ticket",
     user_id: JARVIS.id,
     user_name: "Jarvis Reed",
-    project_id: "card-dana",
     client: "Dana Whitfield",
     title: "Send Dana the Kirkland shortlist",
     maybe_dropped: null,
@@ -578,7 +577,7 @@ test("a group is cut at the cap and still says how many there are", () => {
 });
 
 test("what a User did on her own stands among the new messages, the newest first, and opens where it is", () => {
-  const message = { since: la(23, 10).toISOString(), at: la(23, 10).toISOString(), count: 1, text: "Three is enough." };
+  const message = { at: la(23, 10).toISOString(), count: 1, text: "Three is enough." };
   const did = (kind: "answer" | "cancelled" | "file", hour: number, text: string, about: string | null = null) => ({ kind, id: kind, agent_id: JARVIS.id, project_id: "card-dana", at: la(23, hour).toISOString(), text, about });
   const list = buildWorklist(input({ tickets: [ticket({ new_message: message })], news: [did("answer", 12, "Only the metal one.", "Does the shed stay?"), did("cancelled", 11, "Book the stager"), did("file", 9, "roof.pdf"), { ...did("file", 8, "sign.jpg", "Order the sign"), id: "sign", task_id: "t9" }] }), NOW);
   assert.deepEqual(group(list, "messages").items.map((i) => [i.key, i.title, i.about ?? null, i.client, i.when, i.open]), [
@@ -629,17 +628,17 @@ test("a conversation has one day to be verified by, with the reason when work in
   const by = (due_at: string | null, day?: string, now = NOW) => {
     const e = conversation({ due_at });
     const got = checkBy({ ...e, early: day ? earlyWork(e, [{ day, what: "promise" }], now, LA) : null }, now, LA);
-    return got && [got.day, got.at !== null, got.text, got.reason, got.tone];
+    return got && [got.text, got.reason, got.tone];
   };
   const monday = la(28, 9).toISOString();
-  assert.deepEqual(by(monday, "2026-12-23"), ["2026-12-23", false, "Verify today", "Has a promise for today", "today"]);
-  assert.deepEqual(by(monday, "2026-12-26"), ["2026-12-26", false, "Verify by Sat, Dec 26", "Has a promise for Sat, Dec 26", "plain"]);
-  assert.deepEqual(by(monday, "2026-12-23", la(24, 8)), ["2026-12-23", false, "Verify by Wed, Dec 23", "Has a promise for yesterday", "late"]);
-  assert.deepEqual(by(monday, "2026-12-30"), ["2026-12-28", true, "Verify by Mon, Dec 28, 9:00 AM PST", null, "plain"]);
-  assert.deepEqual(by(la(23, 17).toISOString()), ["2026-12-23", true, "Verify by 5:00 PM PST", null, "today"]);
+  assert.deepEqual(by(monday, "2026-12-23"), ["Verify today", "Has a promise for today", "today"]);
+  assert.deepEqual(by(monday, "2026-12-26"), ["Verify by Sat, Dec 26", "Has a promise for Sat, Dec 26", "plain"]);
+  assert.deepEqual(by(monday, "2026-12-23", la(24, 8)), ["Verify by Wed, Dec 23", "Has a promise for yesterday", "late"]);
+  assert.deepEqual(by(monday, "2026-12-30"), ["Verify by Mon, Dec 28, 9:00 AM PST", null, "plain"]);
+  assert.deepEqual(by(la(23, 17).toISOString()), ["Verify by 5:00 PM PST", null, "today"]);
   // A check that is late already says so itself.
-  assert.deepEqual(by(la(23, 9).toISOString(), "2026-12-23"), ["2026-12-23", true, "Verify by today, 9:00 AM PST", null, "late"]);
-  assert.deepEqual(by(null, "2026-12-26")?.[2], "Verify by Sat, Dec 26");
+  assert.deepEqual(by(la(23, 9).toISOString(), "2026-12-23"), ["Verify by today, 9:00 AM PST", null, "late"]);
+  assert.deepEqual(by(null, "2026-12-26")?.[0], "Verify by Sat, Dec 26");
   assert.equal(by(null), null);
 });
 
@@ -802,7 +801,7 @@ test("Tickets says it whenever the User reads that an ETA misses her day", (t) =
 });
 
 test("I1: tickets a User wrote on come first on Today, the newest message on top, and keep their own row", () => {
-  const wrote = (hour: number, count = 1) => ({ since: la(23, hour).toISOString(), at: la(23, hour, 10).toISOString(), count, text: "I need this today by 3 please." });
+  const wrote = (hour: number, count = 1) => ({ at: la(23, hour, 10).toISOString(), count, text: "I need this today by 3 please." });
   const later = ticket({ id: "teller", title: "Prepare the listing agreement review sheet", eta: null, promised: "2026-12-29", new_message: wrote(9) });
   const list = buildWorklist(input({ tickets: [later, ticket({ id: "done", status: "delivered", new_message: wrote(11, 2) }), ticket({ id: "quiet", eta: la(23, 15).toISOString() })] }), NOW);
   assert.equal(list.groups[0].key, "messages");
@@ -810,7 +809,7 @@ test("I1: tickets a User wrote on come first on Today, the newest message on top
     ["message:done", "2 new messages", "Today, 11:10 AM PST", "I need this today by 3 please."],
     ["message:teller", "New message", "Today, 9:10 AM PST", "I need this today by 3 please."],
   ]);
-  assert.deepEqual(group(list, "dates").items.map((i) => [i.key, i.new_message?.since]), [["ticket:teller", la(23, 9).toISOString()]]);
+  assert.deepEqual(group(list, "dates").items.map((i) => [i.key, i.new_message?.at]), [["ticket:teller", la(23, 9, 10).toISOString()]]);
   assert.deepEqual(group(list, "tickets").items.map((i) => [i.key, i.new_message]), [["ticket:quiet", null]]);
 });
 

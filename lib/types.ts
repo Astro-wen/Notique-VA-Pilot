@@ -332,8 +332,6 @@ export interface ChangedSince {
 
 /** Messages by a User that wait until a VA replies, changes the ETA or the day, delivers, or says that no reply is needed (noReplyNeeded). */
 export interface NewMessage {
-  /** When the first of them was written. */
-  since: string;
   /** When the last of them was written. */
   at: string;
   count: number;
@@ -418,10 +416,6 @@ export interface QueueEvent extends EventRow {
  * inside it when that comes first. Queue, Today and the top of the conversation all say this and nothing else.
  */
 export interface VerifyBy {
-  /** YYYY-MM-DD in the user's time zone. */
-  day: string;
-  /** The exact time, when the check itself decides. Null when a promise or request does. */
-  at: string | null;
   /** "Verify today", "Verify by Sat, Dec 26" */
   text: string;
   /** Why it is that early: "Has a promise for today". Null when the check itself decides. */
@@ -505,7 +499,7 @@ export interface CheckinResult {
   items: CheckinItem[];
   /** What the user answered in their own words in the last seven days, newest first. */
   answers?: { id: string; project_id: string; project_name: string; title: string; answer: NonNullable<Fact["answer"]> }[];
-  history: { at: string; by: string; channel: string; count: number; note: string | null; /** The titles of what was asked. */ asked?: string[] }[];
+  history: { at: string; by: string; channel: string; count: number; /** The titles of what was asked. */ asked?: string[] }[];
   doneToday: boolean;
   /** Which channels the system can send on, and whether this user agreed to them. */
   reach: { email: boolean; sms: boolean; emailTo: string | null; smsTo: string | null };
@@ -533,7 +527,7 @@ export interface ProjectDetail {
   files: FileRow[];
   shareLink: ShareLink | null;
   pendingEvents: number;
-  pendingList?: { id: string; title: string; occurred_at: string; source: string; due_at: string | null }[];
+  pendingList?: { id: string; title: string; occurred_at: string; source: string }[];
   /** When the last conversation still being verified is due. */
   pendingDue?: string | null;
   /** Uploads still being transcribed or read. */
@@ -558,7 +552,7 @@ export interface ProjectListItem extends Project {
   /** Suggested follow-ups the user has not sent or dismissed. */
   suggested?: number;
   /** Requests the assistant has, for the list across clients on the home screen. */
-  with_assistant?: { id: string; title: string; eta: string | null; status: string; sent_at: string | null; /** The promised day, YYYY-MM-DD, which stands in for a missing eta. */ promised?: string | null; /** The kind of that day, and its time, as on a Task. */ day_kind?: DayWord | null; day_time?: string | null; day_moved?: boolean; eta_older?: boolean; /** Something the user asked the assistant for, and not a promise to a client. */ is_request?: boolean; /** The line of its text that says what changed, or nothing. */ description?: string; /** The title of a later conversation after which this may no longer be needed. */ maybe_dropped?: string | null; }[];
+  with_assistant?: { id: string; title: string; eta: string | null; status: string; /** The promised day, YYYY-MM-DD, which stands in for a missing eta. */ promised?: string | null; /** The kind of that day, and its time, as on a Task. */ day_kind?: DayWord | null; day_time?: string | null; day_moved?: boolean; eta_older?: boolean; /** Something the user asked the assistant for, and not a promise to a client. */ is_request?: boolean; /** The line of its text that says what changed, or nothing. */ description?: string; /** The title of a later conversation after which this may no longer be needed. */ maybe_dropped?: string | null; }[];
   /** Uploads that could not be read. */
   failed_events?: number;
   /** Notes that ask the User for a yes or no. */
@@ -627,7 +621,6 @@ export interface WorkItem {
   user_id: string;
   user_name: string;
   /** The client, when the row belongs to one. */
-  project_id: string | null;
   client: string | null;
   /** What it is. */
   title: string;
@@ -721,8 +714,6 @@ export interface AdminUser extends Profile {
   contact?: ContactPrefs | null;
 }
 
-export type MailProvider = "practice";
-
 /** A sender whose name matches a client while the address is on no card. */
 export interface MailSender {
   email: string;
@@ -745,11 +736,7 @@ export interface MailCheckResult {
 }
 
 export interface MailboxInfo {
-  provider: MailProvider;
-  /** The user's own address in this mailbox. */
-  address: string;
   status: "on" | "off";
-  connected_at: string;
   last_sync_at: string | null;
   /** True while a check is running. */
   syncing: boolean;
@@ -765,7 +752,6 @@ export interface MailStatus {
   mailbox: MailboxInfo | null;
   /** Senders waiting for the VA to pick a client. */
   senders: MailSender[];
-  /** How many unarchived cards hold at least one email address, and how many cards there are. */
+  /** How many unarchived cards hold at least one email address. */
   projects_with_email: number;
-  projects_total: number;
 }

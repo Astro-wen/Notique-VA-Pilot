@@ -102,7 +102,7 @@ def handle(fn, a):
         ts = visible_tasks()
         return [dict(PROJECT, event_count=2, pending_events=1, open_tasks=len(ts), needs_answer=int(bool(S.get("question"))), waiting=waiting_rows(),
                      suggested=sum(t["status"] == "suggested" for t in ts), in_progress=sum(t["status"] == "received" for t in ts),
-                     with_assistant=[{"id": t["id"], "title": t["title"], "eta": t["eta"], "status": t["status"], "sent_at": NOW, "promised": promised(t), "day_kind": t.get("day_kind"), "day_time": t.get("day_time"), "is_request": bool(t.get("is_request")), "description": t["description"].split("\n")[0], "maybe_dropped": t.get("maybe_dropped")} for t in ts if t["status"] == "received"],
+                     with_assistant=[{"id": t["id"], "title": t["title"], "eta": t["eta"], "status": t["status"], "promised": promised(t), "day_kind": t.get("day_kind"), "day_time": t.get("day_time"), "is_request": bool(t.get("is_request")), "description": t["description"].split("\n")[0], "maybe_dropped": t.get("maybe_dropped")} for t in ts if t["status"] == "received"],
                      failed_events=0, to_confirm=sum(f["section"] != "questions" for f in S["confirm"]), last_activity=NOW)]
     if fn == "getProject":
         return {"project": PROJECT, "agent": {"id": UID, "name": "Jarvis Lin", "timezone": "America/Los_Angeles"}, "va": {"id": "va1", "name": "VA1"},

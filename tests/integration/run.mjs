@@ -319,16 +319,17 @@ async function main() {
     await step(5, "Before the mailbox is connected", async (check) => {
       const status = await mailStatus();
       check("available with no mailbox", () => assert.deepEqual([status.available, status.mailbox, status.senders], [true, null, []]));
-      check("four cards, none with an address", () => assert.deepEqual([status.projects_total, status.projects_with_email], [4, 0]));
+      check("no card has an address", () => assert.equal(status.projects_with_email, 0));
     });
 
     await step(6, "Day one on empty cards: five senders wait and nothing is filed", async (check) => {
       const started = await rpc(va, "connectMailbox", { agent_id: user.id });
+      const box = await mailboxRow();
       check("connectMailbox answers with a check running", () => {
         assert.equal(started.status, 200, started.error ?? "");
         // The lock is taken with .or("sync_started_at.is.null,sync_started_at.lt.<timestamp>"). A check that runs is a real PostgREST accepting it.
-        assert.deepEqual([started.data.mailbox.status, started.data.mailbox.syncing, started.data.mailbox.provider], ["on", true, "practice"]);
-        assert.equal(started.data.mailbox.address, user.email);
+        assert.deepEqual([started.data.mailbox.status, started.data.mailbox.syncing], ["on", true]);
+        assert.deepEqual([box.provider, box.address], ["practice", user.email]);
       });
       const status = await settle();
       check("the check ended well", () => {
@@ -477,7 +478,7 @@ async function main() {
       });
       check("the stand in received exactly 4 requests", () => assert.equal(snap.calls.length, 4));
       check("the three adds became one check", () => assert.deepEqual(status.mailbox.last_result, { filed: 5, conversations: 2, suggested: 0, complete: true }));
-      check("nobody waits any more, and all four cards have an address", () => assert.deepEqual([status.senders.length, status.projects_with_email, status.projects_total], [0, 4, 4]));
+      check("nobody waits any more, and all four cards have an address", () => assert.deepEqual([status.senders.length, status.projects_with_email], [0, 4]));
     });
 
     await step(12, "The lines of those four conversations", async (check) => {
@@ -971,7 +972,8 @@ async function main() {
       });
       const status = await settle();
       const snap = await snapshot();
-      check("the connect date is unchanged", () => assert.equal((status.mailbox.connected_at ?? "").slice(0, 23), connectedAt.slice(0, 23)));
+      const connectedNow = (await mailboxRow()).connected_at;
+      check("the connect date is unchanged", () => assert.equal((connectedNow ?? "").slice(0, 23), connectedAt.slice(0, 23)));
       check("the fake Dana waits again", () => {
         assert.equal(status.mailbox.last_error, null);
         assert.deepEqual(status.senders.map((s) => [s.email, s.message_count]), [[address("dana_fake"), 1]]);
@@ -1003,10 +1005,10 @@ async function main() {
       check("Today opens with it, in her words", () => {
         const item = groups[0].items[0];
         assert.deepEqual([item.key, item.title, item.new_message.text], [`message:${task.id}`, task.title, sent.body]);
-        assert.equal(groups.find((g) => g.key === "eta").items.find((i) => i.key === `ticket:${task.id}`).new_message.since, sent.created_at);
+        assert.equal(groups.find((g) => g.key === "eta").items.find((i) => i.key === `ticket:${task.id}`).new_message.at, sent.created_at);
       });
       check("the ticket and its row say it, and she is not told", () => {
-        assert.equal(listed.new_message.since, sent.created_at);
+        assert.equal(listed.new_message.at, sent.created_at);
         assert.deepEqual(opened.messages.filter((m) => m.is_new).map((m) => m.id), [sent.id]);
         assert.ok(!("new_message" in hers.task) && hers.messages.every((m) => !("is_new" in m)));
       });

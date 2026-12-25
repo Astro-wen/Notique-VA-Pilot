@@ -1239,7 +1239,7 @@ test("the daily job checks every connected mailbox, the one that waited longest 
 });
 
 test("mailStatus shows the mailbox, the waiting senders and the cards with an address", async () => {
-  assert.deepEqual(await mailStatus(USER.id), { available: true, mailbox: null, senders: [], projects_with_email: 0, projects_total: 4 });
+  assert.deepEqual(await mailStatus(USER.id), { available: true, mailbox: null, senders: [], projects_with_email: 0 });
 
   connect();
   await check();
@@ -1249,10 +1249,7 @@ test("mailStatus shows the mailbox, the waiting senders and the cards with an ad
   const status = await mailStatus(USER.id);
   assert.equal(status.available, true);
   assert.deepEqual(status.mailbox, {
-    provider: "practice",
-    address: USER_ADDRESS,
     status: "on",
-    connected_at: T0,
     last_sync_at: DAY_ONE.toISOString(),
     syncing: false,
     last_error: null,
@@ -1268,7 +1265,7 @@ test("mailStatus shows the mailbox, the waiting senders and the cards with an ad
     last_sent_at: zonedInstant(2026, 12, 23, 15, 30, TZ).toISOString(),
     suggested_project_id: MERCER.id,
   });
-  assert.deepEqual([status.projects_with_email, status.projects_total], [1, 4]);
+  assert.equal(status.projects_with_email, 1);
 
   // After the cooldown the check can run again. A lock is shown as running only while it is young.
   mock.timers.setTime(DAY_ONE.getTime() + MAIL.CHECK_COOLDOWN_MS);
@@ -1287,13 +1284,13 @@ test("mailStatus shows the mailbox, the waiting senders and the cards with an ad
 
 test("before the migration nothing breaks and every mail action says what is missing", async () => {
   for (const table of MAIL_TABLES) tables.delete(table);
-  assert.deepEqual(await mailStatus(USER.id), { available: false, mailbox: null, senders: [], projects_with_email: 0, projects_total: 0 });
+  assert.deepEqual(await mailStatus(USER.id), { available: false, mailbox: null, senders: [], projects_with_email: 0 });
   assert.equal(await pendingSenderCount(USER.id), 0);
   assert.equal(await takeMailLock(USER.id), false);
   assert.deepEqual(await check(), { ok: false, busy: false, filed: 0, conversations: 0, suggested: 0, complete: false });
   assert.deepEqual(await syncAllMailboxes(kit, Date.now() + 170000), { mailboxes: 0, filed: 0, conversations: 0, suggested: 0, skipped: 0 });
 
-  assert.deepEqual(await handlers.mailStatus(by(VA), { agent_id: USER.id }), { available: false, mailbox: null, senders: [], projects_with_email: 0, projects_total: 0 });
+  assert.deepEqual(await handlers.mailStatus(by(VA), { agent_id: USER.id }), { available: false, mailbox: null, senders: [], projects_with_email: 0 });
   await refused(handlers.connectMailbox(by(VA), { agent_id: USER.id }), 503, NOT_SET_UP);
   await refused(handlers.disconnectMailbox(by(VA), { agent_id: USER.id }), 503, NOT_SET_UP);
   await refused(handlers.checkMail(by(VA), { agent_id: USER.id }), 503, NOT_SET_UP);
@@ -1339,10 +1336,9 @@ test("connectMailbox writes one row, starts a check and answers at once", async 
   assert.equal(rowsOf("mailboxes").length, 0);
 
   const status = (await handlers.connectMailbox(by(VA), { agent_id: USER.id, url: "https://elsewhere.example/mcp" })) as MailStatus;
-  assert.deepEqual([status.available, status.mailbox?.status, status.mailbox?.syncing, status.mailbox?.address], [true, "on", true, USER_ADDRESS]);
-  assert.equal(status.mailbox?.connected_at, DAY_ONE.toISOString());
+  assert.deepEqual([status.available, status.mailbox?.status, status.mailbox?.syncing], [true, "on", true]);
   const row = mailbox();
-  assert.deepEqual([row.provider, row.address, row.status, row.connected_by], ["practice", USER_ADDRESS, "on", VA.id]);
+  assert.deepEqual([row.provider, row.address, row.status, row.connected_by, row.connected_at], ["practice", USER_ADDRESS, "on", VA.id, DAY_ONE.toISOString()]);
   // Nobody can point the server at a mail server address. None is stored.
   assert.ok(!JSON.stringify(row).includes("elsewhere"));
   assert.deepEqual(audits, [{ actor: VA.id, action: "mailbox.connect", type: "profile", id: USER.id, detail: { provider: "practice" } }]);
@@ -1374,7 +1370,7 @@ test("on the live site practice mail is off, and nothing invented reaches a User
   audits = [];
 
   Object.assign(process.env, { NODE_ENV: "production" });
-  const nothing = { available: false, mailbox: null, senders: [], projects_with_email: 0, projects_total: 0 };
+  const nothing = { available: false, mailbox: null, senders: [], projects_with_email: 0 };
   assert.deepEqual(await handlers.mailStatus(by(VA), { agent_id: USER.id }), nothing);
   assert.equal(await pendingSenderCount(USER.id), 0);
   await refused(handlers.connectMailbox(by(VA), { agent_id: USER.id }), 403, PRACTICE_MAIL_OFF);
@@ -1402,7 +1398,7 @@ test("disconnect keeps the row and the connect date, and no waiting sender stays
   audits = [];
 
   const off = (await handlers.disconnectMailbox(by(VA), { agent_id: USER.id })) as MailStatus;
-  assert.deepEqual([off.mailbox?.status, off.mailbox?.connected_at, off.senders.length], ["off", T0, 0]);
+  assert.deepEqual([off.mailbox?.status, mailbox().connected_at, off.senders.length], ["off", T0, 0]);
   assert.deepEqual(rowsOf("mail_senders").map((s) => [s.state, s.email, s.name]), [["dismissed", null, null]]);
   assert.deepEqual(audits.map((a) => [a.actor, a.action, a.type, a.id]), [[VA.id, "mailbox.disconnect", "profile", USER.id]]);
   await refused(handlers.checkMail(by(VA), { agent_id: USER.id }), 400, "Connect a mailbox first.");
@@ -1410,7 +1406,7 @@ test("disconnect keeps the row and the connect date, and no waiting sender stays
   // Connecting again goes on where the story was. The dismissed sender is not offered again.
   travel(1);
   const on = (await handlers.connectMailbox(by(VA), { agent_id: USER.id })) as MailStatus;
-  assert.deepEqual([on.mailbox?.status, on.mailbox?.connected_at, on.mailbox?.syncing], ["on", T0, true]);
+  assert.deepEqual([on.mailbox?.status, mailbox().connected_at, on.mailbox?.syncing], ["on", T0, true]);
   await settle();
   assert.deepEqual(
     rowsOf("mail_senders").filter((s) => s.state === "suggested").map((s) => s.email).sort(),

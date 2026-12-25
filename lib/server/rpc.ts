@@ -1542,7 +1542,7 @@ async function projectList(agentId: string, forHer: boolean): Promise<ProjectLis
       suggested: tasks.filter((t) => t.project_id === p.id && t.status === "suggested").length,
       with_assistant: going
         .filter((t) => t.project_id === p.id)
-        .map((t) => ({ id: t.id, title: t.title, eta: t.eta ?? null, status: t.status, sent_at: t.assigned_at ?? null, promised: promised.get(t.id)?.day ?? null, day_kind: kinds.get(t.id)?.day_kind ?? null, day_time: kinds.get(t.id)?.day_time ?? null, day_moved: moved.has(t.id), eta_older: older.has(t.id), is_request: promised.get(t.id)?.request ?? false, description: String(t.description ?? "").split("\n")[0], maybe_dropped: doubts.get(t.id) ?? null })),
+        .map((t) => ({ id: t.id, title: t.title, eta: t.eta ?? null, status: t.status, promised: promised.get(t.id)?.day ?? null, day_kind: kinds.get(t.id)?.day_kind ?? null, day_time: kinds.get(t.id)?.day_time ?? null, day_moved: moved.has(t.id), eta_older: older.has(t.id), is_request: promised.get(t.id)?.request ?? false, description: String(t.description ?? "").split("\n")[0], maybe_dropped: doubts.get(t.id) ?? null })),
       // A failed email is left out: nobody uploaded it, and the VA still sees it in the queue.
       failed_events: ev.filter((e) => e.status === "failed" && e.source !== "email").length,
       ...(hers ? { waiting: hers.waiting.get(p.id) ?? [], to_confirm: hers.confirm.get(p.id) ?? 0 } : {}),
@@ -2259,10 +2259,10 @@ async function buildCheckin(p: Profile, agentId: string): Promise<CheckinResult>
     it.ask = askWith(it.ask, it.question);
   }
   const answers = await recentAnswers(agentId);
-  const logs = ((await db().from("audit_log").select("actor_id,detail,at").eq("action", "checkin.sent").eq("object_id", agentId).order("at", { ascending: false }).limit(60)).data ?? []) as { actor_id: string | null; detail: { channel?: string; count?: number; note?: string | null; asked?: { id: string; title: string }[] } | null; at: string }[];
+  const logs = ((await db().from("audit_log").select("actor_id,detail,at").eq("action", "checkin.sent").eq("object_id", agentId).order("at", { ascending: false }).limit(60)).data ?? []) as { actor_id: string | null; detail: { channel?: string; count?: number; asked?: { id: string; title: string }[] } | null; at: string }[];
   const shown = logs.slice(0, 8);
   const names = await nameMap(shown.map((l) => l.actor_id));
-  const history = shown.map((l) => ({ at: l.at, by: (l.actor_id && names[l.actor_id]) || "VA", channel: l.detail?.channel ?? "text", count: l.detail?.count ?? 0, note: l.detail?.note ?? null, asked: (l.detail?.asked ?? []).map((a) => a.title) }));
+  const history = shown.map((l) => ({ at: l.at, by: (l.actor_id && names[l.actor_id]) || "VA", channel: l.detail?.channel ?? "text", count: l.detail?.count ?? 0, asked: (l.detail?.asked ?? []).map((a) => a.title) }));
   const last = history[0];
   // "Today" is the user's calendar day, not a rolling window.
   const doneToday = !!last && userDay(last.at, agent.timezone) === userDay(new Date(), agent.timezone);
@@ -2434,7 +2434,7 @@ async function buildProject(project: Project, forAgent: boolean, withUnverified 
     // What the user sent that is still being verified, so it shows on the timeline right away.
     pendingList: allEvents
       .filter((e) => (withUnverified ? ["processing", "extracting"] : BEING_CHECKED).includes(e.status))
-      .map((e) => ({ id: e.id, title: e.title, occurred_at: e.occurred_at, source: e.source, due_at: e.due_at ?? null })),
+      .map((e) => ({ id: e.id, title: e.title, occurred_at: e.occurred_at, source: e.source })),
     lastVerified,
     watches,
     // A failed email is not shown to the user, who did not add it and can do nothing about it.
