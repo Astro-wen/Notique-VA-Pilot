@@ -474,7 +474,8 @@ export function TaskCard({ taskId, row, corrected, vaName, tz, preview, onClose,
     ) : null;
 
   // The words of the request stay as they were. What the client's notes say now stands under them.
-  const changed = task?.changed_since?.length ? (
+  // Finished work says above itself what changed since. What changed before was the assistant's to work in.
+  const changed = task?.changed_since?.length && !delivered ? (
     <div className="mt-3">
       <h4 className={label}>{changedSinceWords(task)}</h4>
       <ul className="mt-1 list-disc space-y-1 pl-4 text-sm text-ink marker:text-ink-3">
