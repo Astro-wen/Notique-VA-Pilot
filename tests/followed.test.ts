@@ -672,21 +672,21 @@ test("a ticket says what changed for the client since it was opened, and its wor
   assert.deepEqual((await user("getTask", { task_id: cleaners.id })).task.changed_since, []);
 });
 
-test("CS: every list of requests says how many changes one has", async () => {
+test("CS: the User's list of requests says how many changes one has", async () => {
   const first = await add(user, "First meeting", "text_upload", [{ section: "budget", statement: "The list price is $489,000." }, COMPS, CLEANERS]);
   const [comps, cleaners] = tables.tasks;
   const counts = async () => {
-    const lists = [(await user("getProject", { project_id: PROJECT })).tasks, (await va("getProject", { project_id: PROJECT })).tasks, await va("vaTasks", { agent_id: USER.id })] as Row[][];
+    const lists = [(await user("getProject", { project_id: PROJECT })).tasks] as Row[][];
     return lists.map((list) => [comps, cleaners].map((t) => list.find((x) => x.id === t.id)?.changed_count));
   };
-  assert.deepEqual(await counts(), Array(3).fill([0, 0]));
+  assert.deepEqual(await counts(), [[0, 0]]);
   await user("correctFact", { fact_id: factOf(first).id, statement: "The list price is $479,000." });
-  assert.deepEqual(await counts(), Array(3).fill([1, 0]));
+  assert.deepEqual(await counts(), [[1, 0]]);
   const [change] = (await user("getTask", { task_id: comps.id })).task.changed_since;
   assert.deepEqual([change.checked, change.by_user], [false, true]);
   // G3: a suggestion says it like a request.
   comps.status = "suggested";
-  assert.deepEqual(await counts(), Array(3).fill([1, 0]));
+  assert.deepEqual(await counts(), [[1, 0]]);
 });
 
 test("M1: a message of the User waits in every list of the VA until it is answered, and the User never sees that", async () => {
@@ -2043,4 +2043,46 @@ test("a ticket names the later conversation that its first line speaks of", asyn
   assert.equal(await later(), second);
   comps.description = `After "Another call": five sales.`;
   assert.equal(await later(), undefined);
+});
+
+/* ---------- New until it is opened ---------- */
+
+test("a request is New and then Changed in every list of the VA until it is opened, and the User never sees that", async () => {
+  const first = await add(user, "First meeting", "text_upload", [{ section: "budget", statement: "The list price is $489,000." }, COMPS, CLEANERS]);
+  const [comps] = tables.tasks;
+  const open = (key: string, extra: Row = {}) => va("vaOpened", { project_id: PROJECT, place: key, ...extra });
+  const marks = async () => {
+    const page = await va("getProject", { project_id: PROJECT });
+    const today = (await va("vaWorklist", {})).groups.flatMap((g: Row) => g.items).find((i: Row) => i.key === `ticket:${comps.id}`);
+    return [page.tasks.find((t: Row) => t.id === comps.id).mark, (await va("vaTasks", { agent_id: USER.id }) as unknown as Row[]).find((t) => t.id === comps.id)?.mark, today?.mark, page.unopened.includes(`task:${comps.id}`)];
+  };
+  assert.deepEqual(await marks(), ["New", "New", "New", true]);
+  // Somebody else's ticket cannot be opened under this client.
+  await assert.rejects(open("task", { task_id: randomUUID() }), { status: 404 });
+  await open("task", { task_id: comps.id });
+  assert.deepEqual(await marks(), [null, null, null, false]);
+  await user("correctFact", { fact_id: factOf(first).id, statement: "The list price is $479,000." });
+  assert.deepEqual(await marks(), ["Changed", "Changed", "Changed", true]);
+  await open("task", { task_id: comps.id });
+  assert.deepEqual(await marks(), [null, null, null, false]);
+  const hers = await user("getProject", { project_id: PROJECT });
+  assert.ok(!("unopened" in hers) && hers.tasks.every((t: Row) => !("mark" in t)));
+  await assert.rejects(user("vaOpened", { project_id: PROJECT, place: "files" }), { status: 403 });
+});
+
+test("a cancelled request and a file she added wait on Today until they are opened, and the number beside Today counts them", async () => {
+  await add(user, "First meeting", "text_upload", [COMPS]);
+  const [comps] = tables.tasks;
+  const news = async () => (await va("vaWorklist", {})).groups.find((g: Row) => g.key === "messages").items.map((i: Row) => i.title);
+  const waiting = async () => (await va("vaMessages", {})).waiting;
+  assert.deepEqual([await news(), await waiting()], [[], 0]);
+  await user("cancelTask", { task_id: comps.id });
+  await user("addFile", { project_id: PROJECT, kind: "project", name: "roof.pdf", url: "https://example.com/roof.pdf" });
+  // One on a request is seen there, and what the VA adds is no news.
+  await va("addFile", { project_id: PROJECT, kind: "project", name: "mine.pdf", url: "https://example.com/mine.pdf" });
+  assert.deepEqual([(await news()).sort(), await waiting()], [[`Diane cancelled: ${comps.title}`, "New file from Diane: roof.pdf"], 2]);
+  await va("vaOpened", { project_id: PROJECT, place: "files" });
+  assert.deepEqual([await news(), await waiting()], [[`Diane cancelled: ${comps.title}`], 1]);
+  await va("vaOpened", { project_id: PROJECT, place: "task", task_id: comps.id });
+  assert.deepEqual([await news(), await waiting()], [[], 0]);
 });

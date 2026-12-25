@@ -82,7 +82,7 @@ const RIGHT = "Dana's budget is $950,000.";
 const user = (name: string, args: Row) => handlers[name]({ profile: USER }, args) as Promise<Row>;
 const va = (name: string, args: Row) => handlers[name]({ profile: VA }, args) as Promise<Row>;
 const note = () => tables.facts[0];
-const ticket = (status: string, extra: Row = {}): Row => ({ id: randomUUID(), number: 1, project_id: PROJECT, agent_id: USER.id, title: "Send homes", description: "Three homes in Ballard.", status, category: "Research", origin_fact_id: NOTE, logged_ms: 600000, timer_started_at: null, eta: null, ...extra });
+const ticket = (status: string, extra: Row = {}): Row => ({ id: randomUUID(), number: 1, project_id: PROJECT, agent_id: USER.id, title: "Send homes", description: "Three homes in Ballard.", status, category: "Research", origin_fact_id: NOTE, logged_ms: 600000, timer_started_at: null, eta: null, created_at: "2026-12-24T04:00:00Z", ...extra });
 
 beforeEach(() => {
   lockedDay = false;
@@ -864,6 +864,11 @@ test("an answer closes the question in every list, is kept as her own words, and
   assert.deepEqual(await mine(), []);
   const [said] = (await va("vaCheckin", { agent_id: USER.id })).answers;
   assert.deepEqual([said.title, said.project_name, said.answer.text], [GARAGE, "Dana Whitfield", words]);
+  // Today has it too, until a VA has opened the client.
+  const today = async () => (await va("vaWorklist", {})).groups.find((g: Row) => g.key === "messages").items.map((i: Row) => [i.title, i.about, i.client]);
+  assert.deepEqual(await today(), [[words, GARAGE, "Dana Whitfield"]]);
+  await va("vaOpened", { project_id: PROJECT, place: "status" });
+  assert.deepEqual(await today(), []);
   assert.equal((await va("getEvent", { event_id: EVENT })).facts.find((f: Row) => f.id === NOTE).answer.text, words);
   const page = await va("getProject", { project_id: PROJECT });
   assert.deepEqual([page.needsInput, page.userAnswered.map((f: Row) => [f.id, f.answer.text])], [[], [[NOTE, words]]]);

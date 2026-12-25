@@ -2,6 +2,7 @@
 import { useEffect, useState } from "react";
 import { ArrowLeft, ChevronRight, Eye, FolderKanban, Link2, Pencil, Plus } from "lucide-react";
 import { rpc } from "@/lib/client/api";
+import { byFinished } from "@/lib/tickets";
 import { MAYBE_DROPPED, FEEDBACK_LABEL, SOURCE_LABEL, agoWords, dateOnly, dateTime, inSentence, minutes, taskNo, projectLine } from "@/lib/client/format";
 import type { EventRow, Fact, Project, ProjectDetail, ProjectListItem, ShareLink, Task } from "@/lib/types";
 import { AddEventDialog } from "../AddEventDialog";
@@ -14,7 +15,7 @@ import { Badge, Button, Card, Empty, ErrorNote, Field, Fold, IconButton, Input, 
 import { AnsweredNote } from "./AnsweredNote";
 import type { VaNav } from "./Console";
 import { NewTicketDialog, Ticket } from "./Ticket";
-import { CopyButton, afterPromise, byDue, rowH, ticketDue } from "./ticketBits";
+import { CopyButton, NewMark, afterPromise, byDue, rowH, ticketDue } from "./ticketBits";
 import { Watches } from "./Watches";
 
 /** Where a conversation stands. */
@@ -223,12 +224,15 @@ export function TicketRow({ task, active, onClick, tz, userFirst, showProject, p
   const tone = due.tone === "bad" ? "font-medium text-bad" : due.tone === "warn" ? "font-medium text-warn" : "text-ink-3";
   // The ETA is later than the day the User gave. That day is said as well.
   const early = afterPromise(task, tz);
-  // `plain` is for a row under a heading that already says where it stands ("New, no ETA yet").
+  // `plain` is for a row under a heading that already says where it stands ("Needs an ETA").
   return (
-    <button onClick={onClick} aria-current={active ? "true" : undefined} className={cx("btn flex w-full items-start gap-2.5 px-3 py-2.5 text-left", active ? "bg-accent-soft" : "hover:bg-[#fafafa]")}>
+    <button onClick={onClick} aria-current={active ? "true" : undefined} className={cx("btn flex w-full items-start gap-2.5 px-4 py-2.5 text-left", active ? "bg-accent-soft" : "hover:bg-[#fafafa]")}>
       <span className="mt-0.5 w-12 shrink-0 font-mono text-xs tabular-nums text-ink-3">{taskNo(task.number)}</span>
       <span className="min-w-0 flex-1">
-        <span className={cx("text-sm font-medium", showProject ? "block sm:truncate" : "line-clamp-3")}>{task.title}</span>
+        <span className="flex items-start gap-2">
+          <span className={cx("min-w-0 text-sm font-medium", showProject ? "sm:truncate" : "line-clamp-3")}>{task.title}</span>
+          {task.mark ? <NewMark mark={task.mark} className="mt-0.5" /> : null}
+        </span>
         {task.new_message ? <span className="block text-xs font-medium text-warn">New message from {userFirst}</span> : null}
         <span className="block truncate text-xs tabular-nums text-ink-3">
           {showProject ? task.project_name : null}
@@ -288,6 +292,18 @@ export function ProjectView({ nav, projectId, tab, taskId }: { nav: VaNav; proje
     }, 8000);
     return () => window.clearInterval(id);
   }, [working, projectId, reload, nav.refreshCounts]); // eslint-disable-line react-hooks/exhaustive-deps
+  // What stands on this page is no longer new, also when it arrived while the page was open.
+  const place = tab === "profile" ? "status" : tab === "documents" ? "files" : taskId ? "task" : null;
+  const isNew = !!place && !!data?.unopened?.includes(`${place}:${place === "task" ? taskId : projectId}`);
+  useEffect(() => {
+    if (!isNew) return;
+    rpc("vaOpened", { project_id: projectId, place, task_id: taskId })
+      .then(() => {
+        reload(true);
+        nav.refreshCounts();
+      })
+      .catch(() => {});
+  }, [isNew, projectId, place, taskId, reload, nav.refreshCounts]); // eslint-disable-line react-hooks/exhaustive-deps
   if (error && !data) return <ErrorNote message={error} onRetry={() => reload()} />;
   if (loading && !data) return <Spinner />;
   if (!data) return null;
@@ -300,7 +316,7 @@ export function ProjectView({ nav, projectId, tab, taskId }: { nav: VaNav; proje
   const setTab = (key: string, extra?: Record<string, string | undefined>) => nav.go("project", { id: projectId, tab: key, from, ...extra });
   const current = ["tickets", "profile", "documents", "watches", "completed"].includes(tab) ? tab : "tickets";
   const openTasks = data.tasks.filter((t) => ["received", "in_progress", "waiting"].includes(t.status)).sort(byDue(tz, first));
-  const delivered = data.tasks.filter((t) => t.status === "delivered");
+  const delivered = data.tasks.filter((t) => t.status === "delivered").sort(byFinished);
   const selected = taskId ? data.tasks.find((t) => t.id === taskId) ?? null : null;
   const documents = data.files.filter((f) => f.kind === "project" || f.kind === "attachment");
   const groups: { key: string; label: string; rows: Task[]; folded?: boolean }[] = [

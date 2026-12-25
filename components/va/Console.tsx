@@ -81,7 +81,7 @@ export function Console() {
 
   const agent = agents.find((a) => a.id === agentId) ?? null;
 
-  // It counts everyone's messages, so it is no part of the counts of one User.
+  // It counts what all the Users wrote and did, so it is no part of the counts of one User.
   const [waiting, setWaiting] = useState(0);
   const refreshWaiting = useCallback(() => {
     rpc<{ waiting: number }>("vaMessages")
@@ -159,7 +159,7 @@ export function Console() {
     const to = item.open;
     const whose = { agent: item.user_id };
     if (to.to === "ticket") go("project", { id: to.project_id, tab: "tickets", task: to.task_id, from: "today", at: item.key.startsWith("message:") ? "thread" : undefined, ...whose });
-    else if (to.to === "client") go("project", { id: to.project_id, tab: "profile", from: "today", ...whose });
+    else if (to.to === "client") go("project", { id: to.project_id, tab: to.tab ?? "profile", from: "today", ...whose });
     else if (to.to === "conversation") go("event", { id: to.event_id, from: "today", ...whose });
     else if (to.to === "checkin") go("checkin", whose);
     else if (to.to === "sources") go("sources", { focus: "senders", ...whose });
@@ -207,7 +207,7 @@ export function Console() {
         </Link>
         <span className="hidden rounded-md bg-page px-2 py-0.5 text-xs font-medium text-ink-2 sm:inline">VA Console</span>
         <div className="ml-auto flex items-center gap-3">
-          {agents.length > 0 && agent ? (
+          {agents.length > 0 && agent && view !== "today" ? (
             <label data-tour="agent-select" className="flex items-center gap-2 text-[13px] text-ink-3">
               <span className="hidden sm:inline">User</span>
               <Select aria-label="User" className="!h-8 !w-auto max-w-56 font-medium text-ink sm:max-w-72" value={agent.id} onChange={(e) => chooseAgent(e.target.value)}>

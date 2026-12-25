@@ -257,6 +257,9 @@ export const TASK_CATEGORIES = [
   "Other",
 ] as const;
 
+/** On a ticket in the lists of the VA: nobody has opened it yet, or a later conversation changed it since. */
+export type TicketMark = "New" | "Changed";
+
 export interface Task {
   id: string;
   number: number;
@@ -299,6 +302,8 @@ export interface Task {
   eta_older?: boolean;
   /** With day_moved: the first day this had, YYYY-MM-DD. The instruction was written with it. */
   day_first?: string | null;
+  /** VA lists: what is new on it since a VA opened it. Never sent to the User. */
+  mark?: TicketMark | null;
   /** VA lists and getTask: what the User wrote on it that still waits for a VA. Null when nothing does. Never sent to the User. */
   new_message?: NewMessage | null;
   /** getTask only: what changed for the client since this was opened and before it was delivered, newest first, five at most. */
@@ -521,6 +526,8 @@ export interface ProjectDetail {
   userDeclined?: Fact[];
   /** Notes the user answered in their own words, newest first. They are closed and nothing in them is verified, so they are not among `facts`. */
   userAnswered?: Fact[];
+  /** VA view only: what is new here until it is opened: "status", "files" and "task:<id>". */
+  unopened?: string[];
   tasks: Task[];
   files: FileRow[];
   shareLink: ShareLink | null;
@@ -595,7 +602,7 @@ export interface TaskDraft {
 export type WorkKind = "ticket" | "conversation" | "checkin" | "note" | "client" | "sender";
 
 /** The parts of the list, in the order they are shown. messages are tickets a User wrote on. conversations are the ones that can be verified now, failed the ones that could not be prepared. */
-export type WorkGroupKey = "messages" | "tickets" | "conversations" | "failed" | "checkins" | "dates" | "quiet" | "senders" | "escalated";
+export type WorkGroupKey = "messages" | "tickets" | "eta" | "conversations" | "failed" | "checkins" | "dates" | "quiet" | "senders" | "escalated";
 
 /** How pressing a row is: overdue, due today, waiting on the user, or none of these. */
 export type WorkTone = "late" | "today" | "waiting" | "plain";
@@ -606,7 +613,8 @@ export type WorkTarget =
   | { to: "conversation"; event_id: string }
   | { to: "queue" }
   | { to: "checkin" }
-  | { to: "client"; project_id: string }
+  /** tab: the page of the client it is on, Deal status when it is left out. */
+  | { to: "client"; project_id: string; tab?: "documents" }
   | { to: "sources" };
 
 /** One row of the worklist. */
@@ -628,10 +636,12 @@ export interface WorkItem {
   /** The date behind the reason, in words, in the user's time zone. */
   when: string | null;
   open: WorkTarget;
-  /** Tickets only: what the User wrote on it that still waits for a VA. The rows of the group messages always have it. */
+  /** Tickets only: what the User wrote on it that still waits for a VA. */
   new_message?: NewMessage | null;
-  /** Tickets only: how many changes "Changed since ..." lists for it. */
-  changed_count?: number;
+  /** An answer of the User only: the question she was asked, or the note. */
+  about?: string | null;
+  /** Tickets only: what is new on it since a VA opened it. */
+  mark?: TicketMark | null;
   /** Tickets only: the title of a later conversation after which this may no longer be needed. */
   maybe_dropped?: string | null;
 }

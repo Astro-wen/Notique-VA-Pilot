@@ -249,11 +249,27 @@ test("a ticket without an ETA is listed, and the promised day stands in for the 
   assert.equal(placeTicket(ticket({ status: "received", promised: "2027-01-08" }), NOW, LA, "Jarvis"), null);
 
   const plain = placeTicket(ticket({ status: "received" }), NOW, LA, "Jarvis");
-  assert.deepEqual({ rank: plain?.rank, reason: plain?.reason, tone: plain?.tone, when: plain?.when }, { rank: 2, reason: "No ETA yet", tone: "plain", when: "Opened Sun, Dec 20" });
+  assert.deepEqual({ group: plain?.group, reason: plain?.reason, tone: plain?.tone, when: plain?.when }, { group: "eta", reason: "Opened Sun, Dec 20", tone: "plain", when: null });
 
   // A suggestion the user sent on two days later was opened when it was sent, not when it was suggested.
   const sent = placeTicket(ticket({ status: "received", assigned_at: la(22, 9).toISOString() }), NOW, LA, "Jarvis");
-  assert.deepEqual({ at: sent?.at, when: sent?.when }, { at: la(22, 9).getTime(), when: "Opened yesterday" });
+  assert.deepEqual({ at: sent?.at, reason: sent?.reason }, { at: la(22, 9).getTime(), reason: "Opened yesterday" });
+});
+
+test("a ticket due before the next working day stands with the tickets due, after what is due today", () => {
+  // Thursday, December 24. Friday is Christmas Day, so the next working day is Monday, December 28.
+  const thursday = la(24, 13);
+  const place = (over: Partial<TicketIn>, now = thursday) => placeTicket(ticket(over), now, LA, "Jarvis");
+  const where = (over: Partial<TicketIn>, now = thursday) => [place(over, now)?.group, place(over, now)?.rank];
+  assert.deepEqual([place({ eta: la(25, 12).toISOString() })?.reason, place({ eta: la(25, 12).toISOString() })?.when], ["Due tomorrow", "Fri, Dec 25, 12:00 PM PST"]);
+  for (const over of [{ eta: la(25, 12).toISOString() }, { promised: "2026-12-27" }, { promised: "2026-12-28", day_kind: "before" as const }, { eta: la(30, 12).toISOString(), promised: "2026-12-26" }]) assert.deepEqual(where(over), ["tickets", 2]);
+  for (const over of [{ eta: la(28, 12).toISOString() }, { promised: "2026-12-28" }]) assert.deepEqual(where(over), ["dates", 0]);
+  // One that waits on the User is after the ones the VA can work on.
+  assert.deepEqual(where({ status: "waiting", promised: "2026-12-26" }), ["tickets", 3]);
+  // On a plain Wednesday tomorrow is a working day.
+  assert.deepEqual(where({ promised: "2026-12-24" }, NOW), ["dates", 0]);
+  const list = buildWorklist(input({ tickets: [ticket({ id: "waits", status: "waiting", eta: la(24, 15).toISOString() }), ticket({ id: "friday", promised: "2026-12-25" }), ticket({ id: "today", promised: "2026-12-24" }), ticket({ id: "none" })] }), thursday);
+  assert.deepEqual(["tickets", "eta"].map((key) => group(list, key).items.map((i) => i.key)), [["ticket:today", "ticket:friday", "ticket:waits"], ["ticket:none"]]);
 });
 
 test("work the user asked for is needed by its day, and only a promise is promised for it", () => {
@@ -302,7 +318,7 @@ test("a conversation that could not be prepared has a group of its own", () => {
 });
 
 test("an escalated conversation is in the last group and says who it waits on", () => {
-  assert.deepEqual(placeConversation(conversation({ status: "escalated", created_at: la(22, 10).toISOString() }), NOW, LA), { group: "escalated", rank: 0, at: la(22, 10).getTime(), reason: "Escalated, waiting on your Notique lead", tone: "waiting", when: "Added yesterday" });
+  assert.deepEqual(placeConversation(conversation({ status: "escalated", created_at: la(22, 10).toISOString() }), NOW, LA), { group: "escalated", rank: 0, at: la(22, 10).getTime(), reason: "Waiting on your Notique lead", tone: "waiting", when: "Added yesterday" });
 });
 
 test("a conversation that is being prepared or submitted is left out", () => {
@@ -389,11 +405,14 @@ test("a client with something in hand is not quiet", () => {
 
 test("the groups come in the order the VA works them, even when empty", () => {
   const list = buildWorklist(input({ clients: [] }), NOW);
-  assert.deepEqual(list.groups.map((g) => g.key), ["messages", "tickets", "conversations", "failed", "checkins", "dates", "quiet", "senders", "escalated"]);
+  assert.deepEqual(list.groups.map((g) => g.key), ["messages", "tickets", "eta", "conversations", "failed", "checkins", "dates", "quiet", "senders", "escalated"]);
+  // Nobody but an admin can go on with an escalated conversation.
+  const admins = buildWorklist(input({ admin: true, conversations: [conversation({ status: "escalated" })] }), NOW);
+  assert.deepEqual([admins.groups[0].key, admins.groups[0].items[0].reason, admins.groups.length], ["escalated", "Waiting on you", 10]);
   assert.ok(list.groups.every((g) => g.items.length === 0 && g.total === 0));
 });
 
-test("tickets are ordered: late, due today, new, then waiting on the user", () => {
+test("tickets are ordered: late, due today, then waiting on the user, and the ones without a day are on their own", () => {
   const list = buildWorklist(
     input({
       tickets: [
@@ -411,7 +430,8 @@ test("tickets are ordered: late, due today, new, then waiting on the user", () =
     }),
     NOW,
   );
-  assert.deepEqual(group(list, "tickets").items.map((i) => i.key), ["ticket:promised-late", "ticket:overdue", "ticket:today", "ticket:promised-today", "ticket:older", "ticket:new", "ticket:waiting"]);
+  assert.deepEqual(group(list, "tickets").items.map((i) => i.key), ["ticket:promised-late", "ticket:overdue", "ticket:today", "ticket:promised-today", "ticket:waiting"]);
+  assert.deepEqual(group(list, "eta").items.map((i) => i.key), ["ticket:older", "ticket:new"]);
   assert.deepEqual(group(list, "dates").items.map((i) => i.key), ["ticket:next-week"]);
 });
 
@@ -427,7 +447,7 @@ test("a row says whose it is, what it is, why now and where it leads", () => {
     title: "Send Dana the Kirkland shortlist",
     maybe_dropped: null,
     new_message: null,
-    changed_count: 0,
+    mark: null,
     reason: "Overdue by 20 hours",
     tone: "late",
     when: "Tue, Dec 22, 5:00 PM PST",
@@ -552,11 +572,23 @@ test("senders that need a client are listed newest first and open the data sourc
 
 test("a group is cut at the cap and still says how many there are", () => {
   const many = Array.from({ length: GROUP_CAP + 12 }, (_, i) => ticket({ id: `t${String(i).padStart(2, "0")}`, status: "received", created_at: new Date(la(1).getTime() + i * 60000).toISOString() }));
-  const tickets = group(buildWorklist(input({ tickets: many }), NOW), "tickets");
+  const tickets = group(buildWorklist(input({ tickets: many }), NOW), "eta");
   assert.equal(tickets.items.length, GROUP_CAP);
   assert.equal(tickets.total, GROUP_CAP + 12);
   // The oldest come first, so the cut leaves out the newest.
   assert.equal(tickets.items[0].key, "ticket:t00");
+});
+
+test("what a User did on her own stands among the new messages, the newest first, and opens where it is", () => {
+  const message = { since: la(23, 10).toISOString(), at: la(23, 10).toISOString(), count: 1, text: "Three is enough." };
+  const did = (kind: "answer" | "cancelled" | "file", hour: number, text: string, about: string | null = null) => ({ kind, id: kind, agent_id: JARVIS.id, project_id: "card-dana", at: la(23, hour).toISOString(), text, about });
+  const list = buildWorklist(input({ tickets: [ticket({ new_message: message })], news: [did("answer", 12, "Only the metal one.", "Does the shed stay?"), did("cancelled", 11, "Book the stager"), did("file", 9, "roof.pdf")] }), NOW);
+  assert.deepEqual(group(list, "messages").items.map((i) => [i.key, i.title, i.about ?? null, i.client, i.when, i.open]), [
+    ["answer:answer", "Only the metal one.", "Does the shed stay?", "Dana Whitfield", "Today, 12:00 PM PST", { to: "client", project_id: "card-dana" }],
+    ["cancelled:cancelled", "Jarvis cancelled: Book the stager", null, "Dana Whitfield", "Today, 11:00 AM PST", { to: "ticket", project_id: "card-dana", task_id: "cancelled" }],
+    ["message:t1", "Send Dana the Kirkland shortlist", null, "Dana Whitfield", "Today, 10:00 AM PST", { to: "ticket", project_id: "card-dana", task_id: "t1" }],
+    ["file:file", "New file from Jarvis: roof.pdf", null, "Dana Whitfield", "Today, 9:00 AM PST", { to: "client", project_id: "card-dana", tab: "documents" }],
+  ]);
 });
 
 test("rows of a user the VA does not serve are left out", () => {

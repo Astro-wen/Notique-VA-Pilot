@@ -23,7 +23,7 @@ import {
 } from "./pipeline";
 import type { ServerKit } from "./kit";
 import { ZONES } from "@/lib/client/zones";
-import { FINISHED, FINISHED_SHOWN } from "@/lib/tickets";
+import { FINISHED_SHOWN, byFinished, joinTickets } from "@/lib/tickets";
 import { CHECK_FAILED, DRAFT_FAILED, FILE_MISSING, NOT_FINISHED, NOT_SET_UP, NO_SPEECH, NO_TEXT, UNAVAILABLE, conversationProblem, draftProblem, logDetail, watchProblem } from "./log";
 import { KNOWN, checkinItems, checkinRows, markAsked, questionOn, questionToUser, withoutGreeting } from "./checkin";
 import { contactHandlers, projectContacts } from "./contacts";
@@ -42,6 +42,7 @@ import { BY_HAND, NEEDED_BY, actsIn, chainOf, dayKinds, daysSet, hangsOn, logRow
 import { afterLine, changeLine, corrected as correctedNote, correctionIn, cutTitle, cutWords, dayChanged, dayRemoved, daySet, kept, longDay, sameWork, titleFrom, withCorrection, withoutCorrection, type Changed } from "./work";
 import { byVerify, checkBy, datedWork, dayOf, dueCounts, earlyWork, localDay, promisedDay, worklistHandlers, type TicketNote } from "./worklist";
 import { ANSWERED, asNew, firstWords, newMessagesOn, questionIn, type Said } from "./unread";
+import { answersSince, marksOn, newsFrom, placeOf } from "./news";
 import { OPENED, unopenedOn } from "./opened";
 import { ANSWER_MAX, ASK, QUESTION_MAX, askWith, readOnNotes } from "./questions";
 import { wantsWords } from "@/lib/client/asked";
@@ -418,6 +419,13 @@ async function changesOn(tasks: ChangeTask[]): Promise<Map<string, ChangedSince[
 async function withChangedCount(tasks: Task[]): Promise<Task[]> {
   const found = await changesOn(tasks.filter((t) => !["cancelled", "dismissed"].includes(t.status)));
   return tasks.map((t) => ({ ...t, changed_count: found.get(t.id)?.length ?? 0 }));
+}
+
+/** The tickets of a VA's list with what is new on each since a VA opened it. */
+async function withMarks(p: Profile, tasks: Task[]): Promise<Task[]> {
+  const open = tasks.filter((t) => OPEN_WORK.includes(t.status));
+  const marks = await marksOn(open, await changesOn(open), p, unread);
+  return tasks.map((t) => ({ ...t, mark: marks.get(t.id) ?? null }));
 }
 
 /** The notes with what each of them said before its User corrected it, while the User's own wording is what it says now. */
@@ -2081,20 +2089,10 @@ function askedIn(args: any, items: CheckinItem[]): { id: string; title: string }
 
 /** What the User answered in her own words in the last seven days, newest first. */
 async function recentAnswers(agentId: string): Promise<NonNullable<CheckinResult["answers"]>> {
-  const since = new Date(Date.now() - 7 * 86400000).toISOString();
-  const said = q(await db().from("audit_log").select("object_id").eq("action", "fact.answer").eq("actor_id", agentId).gte("at", since).order("at", { ascending: false }).limit(100)) as { object_id: string }[];
-  const ids = Array.from(new Set(said.map((r) => r.object_id)));
-  if (ids.length === 0) return [];
-  const notes = q(await db().from("facts").select("id,project_id,statement").in("id", ids).eq("verdict", "insufficient").not("resolved_at", "is", null)) as { id: string; project_id: string; statement: string }[];
-  if (notes.length === 0) return [];
-  const [on, projects] = await Promise.all([readOnNotes(notes.map((n) => n.id), unread), db().from("projects").select("id,client_name").in("id", Array.from(new Set(notes.map((n) => n.project_id))))]);
-  const names = new Map((q(projects) as { id: string; client_name: string }[]).map((x) => [x.id, x.client_name]));
-  return notes
-    .flatMap((n) => {
-      const answer = on.get(n.id)?.answer;
-      return answer && answer.at >= since ? [{ id: n.id, project_id: n.project_id, project_name: names.get(n.project_id) ?? "", title: n.statement, answer }] : [];
-    })
-    .sort((a, b) => b.answer.at.localeCompare(a.answer.at));
+  const said = await answersSince([agentId], new Date(Date.now() - 7 * 86400000).toISOString(), unread);
+  if (said.length === 0) return [];
+  const names = new Map((q(await db().from("projects").select("id,client_name").in("id", Array.from(new Set(said.map((n) => n.project_id))))) as { id: string; client_name: string }[]).map((x) => [x.id, x.client_name]));
+  return said.map((n) => ({ id: n.id, project_id: n.project_id, project_name: names.get(n.project_id) ?? "", title: n.statement, answer: n.answer }));
 }
 
 async function buildCheckin(p: Profile, agentId: string): Promise<CheckinResult> {
@@ -2619,8 +2617,10 @@ export const handlers: Record<string, Handler> = {
     const asUser = p.role === "agent" || args.as_agent === true;
     const detail = await buildProject(project, asUser, asUser);
     // Contacts and what a note said before a correction are read here and not in buildProject, which the public share page also uses.
-    const tasks = await withChangedCount(detail.tasks);
-    return { ...detail, tasks: asUser ? tasks : await withNewMessages(tasks), facts: await withCorrectedFrom(detail.facts), contacts: await projectContacts(project.id) };
+    const tasks = asUser ? await withChangedCount(detail.tasks) : await withNewMessages(await withMarks(p, detail.tasks));
+    const news = asUser ? [] : (await newsFrom([project.agent_id], p, unread)).filter((n) => n.project_id === project.id);
+    const unopened = [...new Set([...news.map(placeOf), ...tasks.filter((t) => t.mark).map((t) => `task:${t.id}`)])];
+    return { ...detail, ...(asUser ? {} : { unopened }), tasks, facts: await withCorrectedFrom(detail.facts), contacts: await projectContacts(project.id) };
   },
 
   /* ---------- uploads and files ---------- */
@@ -4038,17 +4038,19 @@ export const handlers: Record<string, Handler> = {
     return (await decorateTasks([feedback === "revision_requested" ? await loadTask(p, row.id) : row]))[0];
   },
 
-  /** Every ticket that is not finished, and the newest finished ones. One more than the list shows tells it that there are older ones. */
+  /** Every ticket that is not finished, and the ones finished last. One more than the list shows tells it that there are older ones. */
   async vaTasks(ctx, args): Promise<Task[]> {
     const p = staff(ctx);
     const agentId = str(args.agent_id, "User");
     await assertAgentAccess(p, agentId);
-    const [going, finished] = await Promise.all([
+    const finished = (status: string, by: string) => db().from("tasks").select("*").eq("agent_id", agentId).eq("status", status).order(by, { ascending: false, nullsFirst: false }).limit(FINISHED_SHOWN + 1);
+    const [going, delivered, cancelled] = await Promise.all([
       db().from("tasks").select("*").eq("agent_id", agentId).in("status", ["suggested", ...OPEN_WORK]).order("created_at", { ascending: false }),
-      db().from("tasks").select("*").eq("agent_id", agentId).in("status", FINISHED).order("created_at", { ascending: false }).limit(FINISHED_SHOWN + 1),
+      finished("delivered", "delivered_at"),
+      finished("cancelled", "created_at"),
     ]);
-    const rows = [...(q(going) as Task[]), ...(q(finished) as Task[])].sort((a, b) => Date.parse(b.created_at) - Date.parse(a.created_at));
-    return withNewMessages(await withChangedCount(await decorateTasks(rows)));
+    const done = [...(q(delivered) as Task[]), ...(q(cancelled) as Task[])].sort(byFinished).slice(0, FINISHED_SHOWN + 1);
+    return withNewMessages(await withMarks(p, await decorateTasks(joinTickets(q(going) as Task[], done))));
   },
 
   async vaCounts(ctx, args) {

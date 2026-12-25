@@ -1147,7 +1147,7 @@ export function Verify({ nav, eventId }: { nav: VaNav; eventId: string }) {
                 nav.go("today");
               }}
             >
-              {plural(nav.waiting, "new message")}
+              {nav.waiting} new on Today
             </Button>
           ) : null}
           {!readOnly && by?.reason ? (

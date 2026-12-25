@@ -2,13 +2,13 @@
 import { useState } from "react";
 import { ClipboardList, Plus } from "lucide-react";
 import { rpc } from "@/lib/client/api";
-import { cutFinished } from "@/lib/tickets";
+import { byFinished, cutFinished } from "@/lib/tickets";
 import type { ProjectListItem, Task } from "@/lib/types";
 import { Button, Card, Empty, ErrorNote, PageHeader, SectionTitle, Spinner, Tabs, cx, useLoad } from "../ui";
 import { NewTicketDialog } from "./Ticket";
 import type { VaNav } from "./Console";
 import { TicketList, TicketRow } from "./Projects";
-import { DUE_ORDER, byDue, ticketDue, type DueGroup } from "./ticketBits";
+import { DUE_ORDER, byDue, soonLabel, ticketDue, type DueGroup } from "./ticketBits";
 
 type Filter = "open" | "suggested" | "delivered" | "all";
 
@@ -23,15 +23,15 @@ export function TasksView({ nav }: { nav: VaNav }) {
   const sets: Record<Filter, Task[]> = {
     open: all.filter((t) => ["received", "in_progress", "waiting"].includes(t.status)).sort(byDue(tz, first)),
     suggested: all.filter((t) => t.status === "suggested"),
-    delivered: all.filter((t) => t.status === "delivered"),
+    delivered: all.filter((t) => t.status === "delivered").sort(byFinished),
     all,
   };
   const rows = sets[filter];
   const open = (t: Task) => nav.go("project", { id: t.project_id, tab: "tickets", from: "tasks", task: t.id });
-  // Under "New, no ETA yet" and "Waiting on" the heading has already said where the ticket stands, unless its day is here or has passed.
+  // Under "Needs an ETA" and "Waiting on" the heading has already said where the ticket stands, unless its day is here or has passed.
   const row = (t: Task, plain = false) => <TicketRow key={t.id} task={t} tz={tz} userFirst={first} showProject plain={plain} onClick={() => open(t)} />;
   // Open tickets are grouped by what to do first.
-  const labels: Record<DueGroup, string> = { overdue: "Overdue", today: "Due today", new: "New, no ETA yet", later: "Later", waiting: `Waiting on ${first}` };
+  const labels: Record<DueGroup, string> = { overdue: "Overdue", today: "Due today", soon: soonLabel(tz), new: "Needs an ETA", later: "Later", waiting: `Waiting on ${first}` };
   const groups = DUE_ORDER.map((key) => ({ key, rows: sets.open.filter((t) => ticketDue(t, tz, first).group === key) })).filter((g) => g.rows.length);
   return (
     <div className="mx-auto max-w-6xl">

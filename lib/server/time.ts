@@ -83,8 +83,13 @@ export function backOn(now: Date, tz: string): string | null {
   const local = new Date(now.getTime() + tzOffsetMinutes(now, timeZone) * 60000);
   const free = local.getUTCDay() === 0 || local.getUTCDay() === 6 || isHoliday(local);
   if (!free && local.getUTCHours() < DAY_ENDS) return null;
-  const next = nextBusinessDayNine(now, timeZone);
-  return new Date(next.getTime() + tzOffsetMinutes(next, timeZone) * 60000).toISOString().slice(0, 10);
+  return nextWorkDay(now, timeZone);
+}
+
+/** The first working day after today, as YYYY-MM-DD on the User's calendar. */
+export function nextWorkDay(now: Date, tz: string): string {
+  const next = nextBusinessDayNine(now, tz);
+  return new Date(next.getTime() + tzOffsetMinutes(next, safeZone(tz)) * 60000).toISOString().slice(0, 10);
 }
 
 /** Monday 00:00 of the current week in the given time zone. */

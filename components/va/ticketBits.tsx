@@ -2,8 +2,9 @@
 import { useCallback, useEffect, useRef, useState } from "react";
 import { Check, ClipboardCopy } from "lucide-react";
 import { dateTime, inSentence, remaining, spanWords } from "@/lib/client/format";
-import type { Task } from "@/lib/types";
-import { Button, Input, composing, cx } from "../ui";
+import type { Task, TicketMark } from "@/lib/types";
+import { nextWorkDay } from "@/lib/server/time";
+import { Badge, Button, Input, composing, cx } from "../ui";
 import { dayLine, missedDay, wantedText } from "./words";
 
 /** A label inside a card. A section of the page itself is a SectionTitle. */
@@ -12,6 +13,13 @@ export const heading = "text-[13px] font-semibold text-ink";
 /** A field and the button beside it share one height, also on a touch screen where fields are taller. */
 export const rowH = "!h-9 pointer-coarse:!h-11";
 export const rowHSmall = "!h-8 pointer-coarse:!h-11";
+
+/** Beside the title of a ticket until a VA opens it. */
+export const NewMark = ({ mark, className }: { mark: TicketMark; className?: string }) => (
+  <Badge tone={mark === "New" ? "accent" : "warn"} className={cx("!min-h-0 !py-0", className)}>
+    {mark}
+  </Badge>
+);
 
 /** For a moment after an action, the button that was pressed says what happened. */
 export function useFlash(ms = 1800): [string | null, (key: string) => void] {
@@ -74,10 +82,10 @@ export function CopyButton({ text, label, size = "sm", variant, className, disab
   );
 }
 
-export type DueGroup = "overdue" | "today" | "new" | "later" | "waiting";
+export type DueGroup = "overdue" | "today" | "soon" | "new" | "later" | "waiting";
 
-const ymd = (tz: string) => {
-  const of = (zone?: string) => new Intl.DateTimeFormat("en-CA", { timeZone: zone, year: "numeric", month: "2-digit", day: "2-digit" }).format(new Date());
+const ymd = (tz: string, at = new Date()) => {
+  const of = (zone?: string) => new Intl.DateTimeFormat("en-CA", { timeZone: zone, year: "numeric", month: "2-digit", day: "2-digit" }).format(at);
   try {
     return of(tz);
   } catch {
@@ -85,16 +93,25 @@ const ymd = (tz: string) => {
   }
 };
 
+/** The days after today that cannot wait for later: tomorrow, and every day before the next working day. */
+const soonEnd = (tz: string) => Math.max(Date.parse(ymd(tz)) + 86400000, Date.parse(nextWorkDay(new Date(), tz)) - 86400000);
+
+/** The heading over them: "Due tomorrow", or "Due before Monday" when that is further than tomorrow. */
+export function soonLabel(tz: string): string {
+  const [last, today] = [soonEnd(tz), Date.parse(ymd(tz))];
+  return last === today + 86400000 ? "Due tomorrow" : `Due before ${new Date(last + 86400000).toLocaleDateString("en-US", { weekday: "long", timeZone: "UTC" })}`;
+}
+
 /** The day the User promised the client, for a ticket with no ETA yet. */
 export const promisedDay = (task: Task, tz: string) => (task.eta ? null : promisedFor(task, tz));
 
 /** The same whether or not there is an ETA. `text` says what that day is, `late` is how long ago it was, in words. */
-export function promisedFor(task: Task, tz: string): { group: "overdue" | "today" | "later"; text: string; late: string | null } | null {
+export function promisedFor(task: Task, tz: string): { group: "overdue" | "today" | "soon" | "later"; text: string; late: string | null } | null {
   if (!task.promised) return null;
   const at = Date.parse(task.promised);
   const today = Date.parse(ymd(tz));
   const text = wantedText(task, dayLine(task.promised, ymd(tz)), at < today);
-  return { group: at < today ? "overdue" : at === today ? "today" : "later", text, late: at < today ? spanWords(at, today, "UTC") : null };
+  return { group: at < today ? "overdue" : at === today ? "today" : at - (task.day_kind === "before" ? 86400000 : 0) <= soonEnd(tz) ? "soon" : "later", text, late: at < today ? spanWords(at, today, "UTC") : null };
 }
 
 /** "Promised for today", on an open ticket whose ETA comes after the day the User gave. Null when it is in time. */
@@ -121,17 +138,17 @@ export function openDue(task: Task, tz: string, userFirst: string): { group: Due
     const promised = promisedDay(task, tz);
     if (!promised) return { group: "new", text: "No ETA yet", tone: "plain" };
     if (promised.late) return { group: "overdue", text: `Overdue by ${promised.late}`, tone: "bad" };
-    return promised.group === "today" ? { group: "today", text: "Due today", tone: "warn" } : { group: "later", text: promised.text, tone: "plain" };
+    return promised.group === "today" ? { group: "today", text: "Due today", tone: "warn" } : { group: promised.group, text: promised.text, tone: "plain" };
   }
   const when = dateTime(task.eta, tz);
   if (new Date(task.eta).getTime() < Date.now()) return { group: "overdue", text: remaining(task.eta, tz)?.text ?? "Overdue", tone: "bad" };
   // The ETA is still ahead, so it is said plainly. The day it misses stands beside it in colour.
   if (missedDay(task, tz)) return { group: promisedFor(task, tz)?.group ?? "later", text: `Due ${inSentence(when)}`, tone: "plain" };
-  return when.startsWith("Today") ? { group: "today", text: `Due ${inSentence(when)}`, tone: "warn" } : { group: "later", text: `Due ${inSentence(when)}`, tone: "plain" };
+  return when.startsWith("Today") ? { group: "today", text: `Due ${inSentence(when)}`, tone: "warn" } : { group: Date.parse(ymd(tz, new Date(task.eta))) <= soonEnd(tz) ? "soon" : "later", text: `Due ${inSentence(when)}`, tone: "plain" };
 }
 
-/** Open tickets in the order to work them: what is overdue, what is due today, new ones, the rest, then what waits on the User. */
-export const DUE_ORDER: DueGroup[] = ["overdue", "today", "new", "later", "waiting"];
+/** Open tickets in the order to work them: what is overdue, due today and due before the next working day, the ones without a day, the rest, then what waits on the User. */
+export const DUE_ORDER: DueGroup[] = ["overdue", "today", "soon", "new", "later", "waiting"];
 
 /** A promise runs to the end of its day, so it sorts after an ETA on the same day. Once missed it is late by the whole day, so it sorts before. */
 const dueAt = (task: Task, tz: string, late: boolean) => {

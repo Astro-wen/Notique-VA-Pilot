@@ -5,11 +5,13 @@ import { rpc } from "@/lib/client/api";
 import { MAYBE_DROPPED } from "@/lib/client/format";
 import type { AgentSummary, WorkGroup, WorkGroupKey, WorkItem, Worklist } from "@/lib/types";
 import { Card, Empty, ErrorNote, Fold, PageHeader, SectionTitle, Spinner, cx } from "../ui";
+import { NewMark } from "./ticketBits";
 import { openListLabel } from "./words";
 
 const HEADING: Record<WorkGroupKey, string> = {
   messages: "New messages",
   tickets: "Tickets due",
+  eta: "Needs an ETA",
   conversations: "Conversations to verify",
   failed: "Could not be prepared",
   checkins: "Check in with",
@@ -72,7 +74,10 @@ function WorkRow({ item, who, onOpen }: { item: WorkItem; who: string | null; on
     <button type="button" onClick={() => onOpen(item)} className="btn flex w-full flex-col gap-x-4 gap-y-1 px-4 py-3 text-left !-outline-offset-2 hover:bg-[#fafafa] sm:flex-row sm:items-baseline">
       {who ? <span className="hidden w-20 shrink-0 truncate text-[13px] text-ink-2 sm:block">{who}</span> : null}
       <span className="min-w-0 flex-1">
-        <span className="block text-sm font-medium text-ink">{item.title}</span>
+        <span className="block text-sm font-medium text-ink">
+          {item.title}
+          {item.mark ? <NewMark mark={item.mark} className="ml-2" /> : null}
+        </span>
         {client || who ? (
           <span className={cx("block text-[13px] text-ink-3", !client && "sm:hidden")}>
             {client}
@@ -90,17 +95,20 @@ function WorkRow({ item, who, onOpen }: { item: WorkItem; who: string | null; on
   );
 }
 
-/** What a User wrote on a ticket: her words are the row, and the ticket stands under them. */
+/**
+ * What a User wrote on a ticket or answered on a note: her words are the row, and what they are about stands under them.
+ * A request she cancelled and a file she added are rows here too, with the client under them.
+ */
 function MessageRow({ item, who, onOpen }: { item: WorkItem; who: string; onOpen: (item: WorkItem) => void }) {
   const several = (item.new_message?.count ?? 1) > 1;
   return (
     <button type="button" onClick={() => onOpen(item)} className="btn flex w-full flex-col gap-x-4 gap-y-1 px-4 py-3 text-left !-outline-offset-2 hover:bg-[#fafafa] sm:flex-row sm:items-baseline">
       <span className="hidden w-20 shrink-0 truncate text-[13px] text-ink-2 sm:block">{who}</span>
       <span className="min-w-0 flex-1">
-        <span className="block text-sm font-medium text-ink [overflow-wrap:anywhere]">{item.new_message?.text}</span>
+        <span className="block text-sm font-medium text-ink [overflow-wrap:anywhere]">{item.new_message?.text ?? item.title}</span>
         <span className="block text-[13px] text-ink-3">
           <span className="sm:hidden">{who}, </span>
-          {item.title}
+          {item.new_message ? item.title : [item.client, item.about].filter(Boolean).join(": ")}
         </span>
       </span>
       <span className="flex shrink-0 flex-wrap items-baseline gap-x-2 sm:block sm:text-right">
@@ -183,7 +191,8 @@ export function Today({ viewerId, users, onOpen, onList }: { viewerId: string; u
   const left = (g: Shown[number]) => g.rows.filter((r) => !r.gone).length;
   const leaving = (shown ?? []).some((g) => g.rows.some((r) => r.gone));
   const allDone = shown !== null && shown.every((g) => left(g) === 0);
-  const nothingDue = shown !== null && !allDone && shown.every((g) => !["messages", "tickets", "conversations", "failed", "checkins"].includes(g.key) || left(g) === 0);
+  // What stands above "Coming up" is what there is to do now.
+  const nothingDue = shown !== null && !allDone && shown.slice(0, shown.findIndex((g) => g.key === "dates")).every((g) => left(g) === 0);
 
   return (
     <div className="mx-auto max-w-6xl">
