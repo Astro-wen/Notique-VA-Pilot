@@ -24,6 +24,7 @@ import {
 } from "./pipeline";
 import { UUID, type ServerKit } from "./kit";
 import { ZONES } from "@/lib/client/zones";
+import { passwordProblem } from "@/lib/password";
 import { FINISHED_SHOWN, OPEN_WORK, byFinished, joinTickets } from "@/lib/tickets";
 import { CHECK_FAILED, DRAFT_FAILED, FILE_MISSING, NOT_FINISHED, NOT_SET_UP, NO_SPEECH, NO_TEXT, UNAVAILABLE, conversationProblem, draftProblem, logDetail, watchProblem } from "./log";
 import { checkinItems, checkinRows, markAsked, questionOn, questionToUser, withoutGreeting } from "./checkin";
@@ -194,8 +195,16 @@ function uid(v: unknown, label: string, gone = `${label} not found.`): string {
 /** Passwords are used exactly as typed. Trimming would make the saved password differ from what the admin entered. */
 function password(v: unknown, label: string): string {
   if (typeof v !== "string" || v.length < 8) throw new RpcError(`${label} must be at least 8 characters.`);
-  if (v.length > 200) throw new RpcError(`${label} is too long.`);
+  if (passwordProblem(v)) throw new RpcError(`${label} must be at most 72 characters.`);
   return v;
+}
+
+/** A User's mobile number as it is kept, or null when none was entered. */
+function mobileNumber(v: unknown): string | null {
+  const raw = optStr(v, 30);
+  const phone = raw ? normalizePhone(raw) : null;
+  if (raw && !phone) throw new RpcError("Enter the mobile number with area code, for example 310 555 0123.");
+  return phone;
 }
 
 function timezone(v: unknown): string {
@@ -1049,8 +1058,8 @@ async function newerAccepted(notes: { id: string }[]): Promise<LaterNote[]> {
 }
 
 /**
- * A note the VA declines answers nothing, so the earlier notes it replaces are unticked under "Did this answer any
- * earlier questions?". The VA can tick them again. Taking the decline back ticks what it had unticked.
+ * A note the VA declines answers nothing, so the earlier notes it replaces are unticked under "Did this settle
+ * anything earlier?". The VA can tick them again. Taking the decline back ticks what it had unticked.
  * Answers what is ticked now.
  */
 async function untickReplaced(p: Profile, event: { id: string; settles?: unknown }, fact: { id: string; supersedes_id: string | null }, declined: boolean): Promise<string[]> {
@@ -2206,7 +2215,11 @@ async function buildCheckin(p: Profile, agentId: string): Promise<CheckinResult>
   }
   // The VA's own question on a note is what the check-in asks.
   const asks = await readOnNotes(items.filter((it) => it.kind === "confirm").map((it) => it.id), unread);
-  for (const it of items) if (it.kind === "confirm" && it.ask) it.ask = askWith(it.ask, asks.get(it.id)?.question);
+  for (const it of items) {
+    if (it.kind !== "confirm" || !it.ask) continue;
+    it.question = asks.get(it.id)?.question ?? null;
+    it.ask = askWith(it.ask, it.question);
+  }
   const answers = await recentAnswers(agentId);
   const logs = ((await db().from("audit_log").select("actor_id,detail,at").eq("action", "checkin.sent").eq("object_id", agentId).order("at", { ascending: false }).limit(60)).data ?? []) as { actor_id: string | null; detail: { channel?: string; count?: number; note?: string | null; asked?: { id: string; title: string }[] } | null; at: string }[];
   const shown = logs.slice(0, 8);
@@ -2509,6 +2522,8 @@ export const handlers: Record<string, Handler> = {
     const role = str(args.role, "Role", 10);
     if (!["admin", "va", "agent"].includes(role)) throw new RpcError("Choose User, VA or Admin.");
     const pw = password(args.password, "Temporary password");
+    // Read before the account exists, so a wrong number creates nothing.
+    const phone = role === "agent" ? mobileNumber(args.phone) : null;
     const created = await db().auth.admin.createUser({ email, password: pw, email_confirm: true });
     if (created.error || !created.data.user) {
       if (/already/i.test(created.error?.message ?? "")) throw new RpcError("An account with this email already exists.");
@@ -2524,8 +2539,16 @@ export const handlers: Record<string, Handler> = {
       logDetail("profile not saved", insert.error);
       throw new RpcError(NOT_SAVED, 500);
     }
+    if (phone) {
+      const saved = await db().from("contact_prefs").insert({ agent_id: created.data.user.id, phone });
+      if (saved.error) {
+        await db().auth.admin.deleteUser(created.data.user.id);
+        logDetail("mobile number not saved", saved.error);
+        throw new RpcError(NOT_SAVED, 500);
+      }
+    }
     await audit(p, "user.create", "profile", created.data.user.id, { role });
-    return insert.data;
+    return { ...insert.data, contact: phone ? { phone, notify: "off", brief: "off" } : null };
   },
 
   async adminUpdateUser(ctx, args) {
@@ -2616,6 +2639,8 @@ export const handlers: Record<string, Handler> = {
   async adminResetPassword(ctx, args) {
     const p = admin(ctx);
     const id = str(args.user_id, "User");
+    // The own one is changed with the password it has now.
+    if (id === p.id) throw new RpcError("Change your own password in the account menu.", 403);
     const pw = password(args.password, "New password");
     const res = await db().auth.admin.updateUserById(id, { password: pw });
     if (res.error) {
@@ -4141,9 +4166,7 @@ export const handlers: Record<string, Handler> = {
     const options = ["off", "email", "sms", "both"];
     const notify = options.includes(args.notify) ? args.notify : "off";
     const brief = options.includes(args.brief) ? args.brief : "off";
-    const raw = optStr(args.phone, 30);
-    const phone = raw ? normalizePhone(raw) : null;
-    if (raw && !phone) throw new RpcError("Enter the mobile number with area code, for example 310 555 0123.");
+    const phone = mobileNumber(args.phone);
     if (!phone && [notify, brief].some((v) => v === "sms" || v === "both")) throw new RpcError("Add a mobile number before turning on texts.");
     const res = await db().from("contact_prefs").upsert({ agent_id: agentId, phone, notify, brief, updated_at: new Date().toISOString() }).select("phone,notify,brief").single();
     if (res.error) {

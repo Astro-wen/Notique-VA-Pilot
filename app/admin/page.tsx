@@ -3,6 +3,7 @@ import { useId, useState } from "react";
 import Link from "next/link";
 import { Check, Copy, Plus } from "lucide-react";
 import { rpc, type ApiError } from "@/lib/client/api";
+import { passwordProblem } from "@/lib/password";
 import { phoneText } from "@/lib/client/format";
 import { ZONES, zoneName } from "@/lib/client/zones";
 import type { AdminUser, Profile, ReachChannel, Role } from "@/lib/types";
@@ -127,6 +128,16 @@ function SignInDetails({ email, password, passwordLabel }: { email: string; pass
   );
 }
 
+const phoneRefusal = (failed: string | null) => (failed && /mobile number/i.test(failed) ? failed : null);
+
+function PhoneField({ value, onChange, error }: { value: string; onChange: (phone: string) => void; error: string | null }) {
+  return (
+    <Field label="Mobile number (optional)" error={error}>
+      <Input value={value} onChange={(e) => onChange(e.target.value)} placeholder="310 555 0123" inputMode="tel" autoComplete="off" />
+    </Field>
+  );
+}
+
 const enterGuard = (e: React.KeyboardEvent) => {
   if (e.key === "Enter" && composing(e)) e.preventDefault();
 };
@@ -140,6 +151,7 @@ function AddDialog({ open, onClose, people, onCreated }: { open: boolean; onClos
   const [role, setRole] = useState<Role>("agent");
   const [name, setName] = useState("");
   const [email, setEmail] = useState("");
+  const [phone, setPhone] = useState("");
   const [company, setCompany] = useState("");
   const [timezone, setTimezone] = useState("America/Los_Angeles");
   const [password, setPassword] = useState("");
@@ -154,10 +166,11 @@ function AddDialog({ open, onClose, people, onCreated }: { open: boolean; onClos
   const missing = {
     name: !name.trim() ? "Enter a name." : null,
     email: !/^\S+@\S+\.\S+$/.test(email.trim()) ? "Enter an email address." : null,
-    password: password.length < 8 ? "Use at least 8 characters." : null,
+    password: passwordProblem(password),
     assistant: role === "agent" && vas.length > 1 && !assistant ? "Choose an assistant, or No assistant yet." : null,
   };
   const emailTaken = failed && /email/i.test(failed) ? failed : null;
+  const phoneRefused = phoneRefusal(failed);
 
   async function submit(e: React.FormEvent) {
     e.preventDefault();
@@ -166,10 +179,10 @@ function AddDialog({ open, onClose, people, onCreated }: { open: boolean; onClos
     setFailed(null);
     if (Object.values(missing).some(Boolean)) return;
     setBusy(true);
-    let created: Profile;
+    let created: Pick<AdminUser, "contact"> & Profile;
     try {
-      // Company and time zone belong to a User. Nothing in the product reads them for a VA or an admin.
-      created = await rpc<Profile>("adminCreateUser", { name, email, role, password, ...(role === "agent" ? { company, timezone } : {}) });
+      // Mobile number, company and time zone belong to a User. Nothing in the product reads them for a VA or an admin.
+      created = await rpc<typeof created>("adminCreateUser", { name, email, role, password, ...(role === "agent" ? { phone, company, timezone } : {}) });
     } catch (err) {
       setFailed((err as Error).message);
       setBusy(false);
@@ -185,7 +198,7 @@ function AddDialog({ open, onClose, people, onCreated }: { open: boolean; onClos
     } catch {
       unmatched = true;
     }
-    onCreated({ ...created, assigned_agent_ids: unmatched ? [] : served, contact: null }, unmatched ? null : vaId);
+    onCreated({ ...created, assigned_agent_ids: unmatched ? [] : served, contact: created.contact ?? null }, unmatched ? null : vaId);
     setDone({ name: created.name, email: created.email, password, unmatched });
     setBusy(false);
   }
@@ -229,14 +242,17 @@ function AddDialog({ open, onClose, people, onCreated }: { open: boolean; onClos
             <Input type="email" inputMode="email" autoCapitalize="none" spellCheck={false} value={email} onChange={(e) => setEmail(e.target.value)} autoComplete="off" />
           </Field>
           {role === "agent" ? (
-            <div className="grid gap-4 sm:grid-cols-2 sm:gap-3">
-              <Field label="Company (optional)">
-                <Input value={company} onChange={(e) => setCompany(e.target.value)} autoComplete="off" />
-              </Field>
-              <Field label="Time zone" hint="Their 9:00 AM deadlines follow it.">
-                <ZoneSelect value={timezone} onChange={setTimezone} />
-              </Field>
-            </div>
+            <>
+              <PhoneField value={phone} onChange={setPhone} error={phoneRefused} />
+              <div className="grid gap-4 sm:grid-cols-2 sm:gap-3">
+                <Field label="Company (optional)">
+                  <Input value={company} onChange={(e) => setCompany(e.target.value)} autoComplete="off" />
+                </Field>
+                <Field label="Time zone" hint="Their 9:00 AM deadlines follow it.">
+                  <ZoneSelect value={timezone} onChange={setTimezone} />
+                </Field>
+              </div>
+            </>
           ) : null}
           <Field label="Temporary password" hint="At least 8 characters." error={tried ? missing.password : null}>
             <Input className="font-mono" value={password} onChange={(e) => setPassword(e.target.value)} autoComplete="off" autoCapitalize="none" spellCheck={false} />
@@ -267,7 +283,7 @@ function AddDialog({ open, onClose, people, onCreated }: { open: boolean; onClos
               </div>
             </fieldset>
           ) : null}
-          {failed && !emailTaken ? <ErrorNote message={failed} /> : null}
+          {failed && !emailTaken && !phoneRefused ? <ErrorNote message={failed} /> : null}
         </form>
       )}
     </Modal>
@@ -283,7 +299,8 @@ function EditDialog({ open, onClose, user, self, reach, onSaved, onDelete }: { o
   const [company, setCompany] = useState(user.company ?? "");
   const [timezone, setTimezone] = useState(user.timezone);
   const [role, setRole] = useState<Role>(user.role);
-  const [phone, setPhone] = useState(user.contact?.phone ? phoneText(user.contact.phone) : "");
+  const phoneBefore = user.contact?.phone ? phoneText(user.contact.phone) : "";
+  const [phone, setPhone] = useState(phoneBefore);
   const [notify, setNotify] = useState<ReachChannel>(user.contact?.notify ?? "off");
   const [brief, setBrief] = useState<ReachChannel>(user.contact?.brief ?? "off");
   const [tried, setTried] = useState(false);
@@ -294,14 +311,17 @@ function EditDialog({ open, onClose, user, self, reach, onSaved, onDelete }: { o
   const newRole = role !== user.role;
   // Company and time zone belong to a User, also to someone who is being made one here.
   const userFields = role === "agent";
-  const notices = reach && isUser && !newRole;
+  const reachable = isUser && !newRole;
+  const notices = reach && reachable;
   const texts = uses(notify, "sms") || uses(brief, "sms");
   const missing = {
     name: !name.trim() ? "Enter a name." : null,
     phone: notices && texts && !phone.trim() ? "Add a mobile number to send texts." : null,
   };
   const off = notices ? notConnected(reach, { email: uses(notify, "email") || uses(brief, "email"), sms: texts }) : null;
-  const phoneRefused = failed && /mobile number/i.test(failed) ? failed : null;
+  const phoneRefused = phoneRefusal(failed);
+  // Without a number no text can go out. Where notices are not shown, texts chosen earlier go with it.
+  const kept = (c: ReachChannel): ReachChannel => (notices || phone.trim() ? c : c === "sms" ? "off" : c === "both" ? "email" : c);
 
   async function submit(e: React.FormEvent) {
     e.preventDefault();
@@ -312,7 +332,7 @@ function EditDialog({ open, onClose, user, self, reach, onSaved, onDelete }: { o
     setBusy(true);
     try {
       let contact = user.contact ?? null;
-      if (notices) contact = await rpc("adminSetContact", { user_id: user.id, phone, notify, brief });
+      if (notices || (reachable && phone.trim() !== phoneBefore)) contact = await rpc("adminSetContact", { user_id: user.id, phone, notify: kept(notify), brief: kept(brief) });
       await rpc("adminUpdateUser", { user_id: user.id, name, ...(userFields ? { company, timezone } : {}), ...(newRole ? { role } : {}) });
       onSaved({ ...user, name: name.trim(), company: userFields ? company.trim() || null : user.company, timezone: userFields ? timezone : user.timezone, role, contact: newRole ? null : contact, assigned_agent_ids: newRole ? [] : user.assigned_agent_ids });
       onClose();
@@ -345,6 +365,7 @@ function EditDialog({ open, onClose, user, self, reach, onSaved, onDelete }: { o
         <Field label="Name" error={tried ? missing.name : null}>
           <Input value={name} onChange={(e) => setName(e.target.value)} autoComplete="off" />
         </Field>
+        {reachable ? <PhoneField value={phone} onChange={setPhone} error={phoneRefused ?? (tried ? missing.phone : null)} /> : null}
         {userFields ? (
           <div className="grid gap-4 sm:grid-cols-2 sm:gap-3">
             <Field label="Company (optional)">
@@ -363,9 +384,6 @@ function EditDialog({ open, onClose, user, self, reach, onSaved, onDelete }: { o
                 Turn on only what {first(user.name)} agreed to. Emails go to {user.email}.
               </p>
             </div>
-            <Field label="Mobile number" error={phoneRefused ?? (tried ? missing.phone : null)}>
-              <Input value={phone} onChange={(e) => setPhone(e.target.value)} placeholder="310 555 0123" inputMode="tel" autoComplete="off" />
-            </Field>
             <div className="grid gap-4 sm:grid-cols-2 sm:gap-3">
               <Field label="Finished work and questions">
                 <ChannelSelect value={notify} onChange={setNotify} />
@@ -411,14 +429,14 @@ function usePasswordReset(user: AdminUser, onClose: () => void) {
   const [busy, setBusy] = useState(false);
   const [failed, setFailed] = useState<string | null>(null);
   const [done, setDone] = useState(false);
-  const short = password.length < 8;
+  const problem = passwordProblem(password);
 
   async function submit(e: React.FormEvent) {
     e.preventDefault();
     if (busy) return;
     setTried(true);
     setFailed(null);
-    if (short) return;
+    if (problem) return;
     setBusy(true);
     try {
       await rpc("adminResetPassword", { user_id: user.id, password });
@@ -447,7 +465,7 @@ function usePasswordReset(user: AdminUser, onClose: () => void) {
       <SignInDetails email={user.email} password={password} passwordLabel="New password" />
     ) : (
       <form id={formId} onSubmit={submit} onKeyDown={enterGuard} noValidate className="space-y-4">
-        <Field label="New password" hint="At least 8 characters." error={tried && short ? "Use at least 8 characters." : null}>
+        <Field label="New password" hint="At least 8 characters." error={tried ? problem : null}>
           <Input autoFocus className="font-mono" value={password} onChange={(e) => setPassword(e.target.value)} autoComplete="off" autoCapitalize="none" spellCheck={false} />
         </Field>
         {failed ? <ErrorNote message={failed} /> : null}
@@ -600,13 +618,17 @@ function AdminPage() {
   }
 
   const actions = (u: AdminUser) => (
-    <div className="-ml-2 flex items-center sm:ml-0 sm:justify-end">
+    // Reset password has a column of its own, so Edit stands under Edit where there is none.
+    <div className="-ml-2 flex items-center sm:ml-0 sm:grid sm:grid-cols-[auto_minmax(7.25rem,max-content)] sm:justify-end sm:justify-items-end">
       <Button size="sm" variant="ghost" className="!px-2 pointer-coarse:!h-11" aria-label={`Edit ${u.name}`} onClick={() => edit.show(u)}>
         Edit
       </Button>
-      <Button size="sm" variant="ghost" className="!px-2 pointer-coarse:!h-11" aria-label={`Reset password for ${u.name}`} onClick={() => reset.show(u)}>
-        Reset password
-      </Button>
+      {/* The own password is changed in the account menu, with the one it has now. */}
+      {u.id === myId ? null : (
+        <Button size="sm" variant="ghost" className="!px-2 pointer-coarse:!h-11" aria-label={`Reset password for ${u.name}`} onClick={() => reset.show(u)}>
+          Reset password
+        </Button>
+      )}
     </div>
   );
 
@@ -658,6 +680,7 @@ function AdminPage() {
           <>
             <div>
               <SectionTitle className="mt-6">Users</SectionTitle>
+              {reach.data && !channels ? <p className="mt-0.5 text-[13px] text-ink-2">Email and texts are not connected. Your assistants tell Users themselves.</p> : null}
               {off ? <p className="mt-2 rounded-lg bg-warn-soft px-3 py-2.5 text-[13px] text-warn">{off}</p> : null}
               <Card className="mt-2 overflow-hidden">
                 {agents.length === 0 ? (

@@ -892,7 +892,10 @@ test("a question on a statement: the answer moves no day, no ticket and no promi
   // Without a question there is nothing to answer.
   await assert.rejects(user("answerFact", { fact_id: NOTE, answer: "answer", words: "Yes" }));
   await va("setQuestion", { fact_id: NOTE, question: "Is that before closing costs?" });
-  assert.equal((await va("vaCheckin", { agent_id: USER.id })).items.find((it: Row) => it.id === NOTE).ask, `I noted this about Dana: "${WRONG}" Is that before closing costs?`);
+  const row = (await va("vaCheckin", { agent_id: USER.id })).items.find((it: Row) => it.id === NOTE);
+  assert.equal(row.ask, `I noted this about Dana: "${WRONG}" Is that before closing costs?`);
+  // Its row shows the question and the note.
+  assert.deepEqual([row.question, row.title], ["Is that before closing costs?", WRONG]);
   const changed = { status: 409, message: "Patrick just changed the question. Read it again." };
   await assert.rejects(user("answerFact", { fact_id: NOTE, answer: "yes", asked: null }), changed);
   await assert.rejects(user("answerFact", { fact_id: NOTE, answer: "answer", words: "Yes", asked: "Is it cash?" }), changed);
