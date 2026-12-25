@@ -122,6 +122,13 @@ export const asNotes = (body: string) => body.replace(/\[(?:CONFIRM|CHECK|VERIFY
 /** "Prepare a call sheet for the Friday call with Gwen" without its weekday: the day is stored and shown beside the title. */
 export const withoutWeekday = (title: string) => title.replace(new RegExp(`\\bthe (?:${DAY}) (?=[a-z])`, "g"), "the ").replace(new RegExp(`(?<=\\s)(?:${DAY})['’]s (?=[a-z])`, "g"), "the ");
 
+/** "Photos of 418 Juniper Lane on Tuesday at 2 PM at 418 Juniper Lane" names the house once in the sentence. */
+export const onePlace = (text: string) => text.replace(/\b(\d+\s+(?:\p{Lu}[\p{L}.]*\s+){1,3}\p{Lu}\p{L}*)\b([^.?!\n[\]]*?)\s+at\s+\1\b/gu, "$1$2");
+
+/** "Build a shortlist in Fairmont, up to $560,000" without the amount, which can change while the work is open. Only when the text below names it too. */
+export const withoutAmount = (title: string, description: string) =>
+  title.replace(/,?\s+(?:priced\s+)?(?:under|below|over|above|at|around|about|near|up\s+to|at\s+or\s+under)\s+(\$\d[\d,]*(?:\.\d+)?(?:\s?[kKmM]\b)?)(?=\s+(?:for|in|near|with)\b|\s*$)/g, (all, amount: string) => (description.includes(amount) ? "" : all));
+
 /** The same sentence under two sections stands once, where its promise and its work are. */
 export const onceEach = <T extends { section: string; statement: string; suggested_task: unknown }>(facts: T[]) =>
   facts.filter((f) => f.section === "next_steps" || f.suggested_task || !facts.some((g) => g.section === "next_steps" && g.statement === f.statement));
@@ -216,15 +223,22 @@ export function herName(text: string, first: string | null | undefined): string 
 }
 
 const NOTES = "(?:(?:verified|given|known|client|deal)\\s+)*(?:facts?|notes?|(?:deal|client)\\s+profile|profile)";
+const UNCHECKED = "(?:the\\s+|her\\s+)?(?:unverified|unchecked|AI)\\s+(?:AI\\s+)?notes\\b";
 /** What is missing, in words for a person. "Pre-photo list: not in the facts" is "Pre-photo list: not known yet". */
 export function plainly(text: string, first: string | null | undefined): string {
   return herName(text, first)
     .replace(new RegExp(`,?\\s+(?:since|as|because)\\s+(?:the\\s+${NOTES}\\s+(?:do|does)\\s*(?:not|n['’]t)|[^.;,]{0,60}\\bin\\s+the\\s+${NOTES})\\b[^.;,]*`, "gi"), "")
     .replace(new RegExp(`\\bnot\\s+(?:(?:given|stated|listed|named|mentioned|shown|included|provided)\\s+)?in\\s+(?:the|her|his)\\s+${NOTES}\\b`, "gi"), "not known yet")
     .replace(new RegExp(`(^|[.;]\\s+|\\(|:\\s+)the\\s+${NOTES}\\s+(?:do|does)\\s*(?:not|n['’]t)\\s+(?:say|give|state|name|include|mention|show|list|tell)\\s+(?=\\S)`, "gi"), (_, lead: string) => `${lead}${/[(:]/.test(lead) ? "not" : "Not"} known yet: `)
-    // "The one-story need is from unverified notes" says that nobody has checked it.
-    .replace(/\b(?:which\s+)?(come|comes|is|are)\s+from\s+(?:the\s+)?(?:unverified|unchecked|AI)\s+(?:AI\s+)?notes\b/gi, (all, verb: string) => `${/^which/i.test(all) ? "which " : ""}${/^(?:come|are)$/i.test(verb) ? "are" : "is"} unverified`)
-    .replace(/,?\s+(?:(?:and\s+)?came\s+)?from\s+(?:the\s+)?(?:unverified|unchecked|AI)\s+(?:AI\s+)?notes\b/gi, (all) => (/^\s+came/.test(all) ? " are unverified" : ""))
+    // "Since it is recorded only in unverified notes" says that nobody has checked it. That is why it stands in the list.
+    .replace(new RegExp(`,?\\s+(?:since|as|because)\\s+[^.;]{0,60}?\\b(?:in|from)\\s+${UNCHECKED}`, "gi"), "")
+    .replace(new RegExp(`\\((?!unverified\\b[^()]*from)[^()]*\\b${UNCHECKED}[^()]*\\)`, "gi"), "(unverified)")
+    .replace(new RegExp(`\\b(?:(is|are|was|were)\\s+(?:\\p{L}+\\s+){0,2}?(?:in|from)|(comes?)\\s+(?:only\\s+)?from)\\s+${UNCHECKED}`, "giu"), (_, be?: string, come?: string) => `${be ?? (/s$/i.test(come!) ? "is" : "are")} unverified`)
+    .replace(new RegExp(`\\s+came\\s+from\\s+${UNCHECKED}`, "gi"), " are unverified")
+    .replace(new RegExp(`(\\bunverified),?(?:\\s+and)?\\s+(?:are\\s+unverified|(?:came\\s+)?from\\s+${UNCHECKED})`, "gi"), "$1")
+    .replace(new RegExp(`,?\\s+(?:in|from)\\s+${UNCHECKED}`, "gi"), "")
+    // The list is no form to fill: "Doug's email address: [ADD: Doug's email address]".
+    .replace(/\s*:\s*\[ADD\b[^\]]*\](?=[.\s]*$)/, "")
     .trim();
 }
 

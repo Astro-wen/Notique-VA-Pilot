@@ -1,6 +1,6 @@
 import { CHECK_FAILED, DRAFT_FAILED, NOT_FINISHED, NOT_SET_UP, logDetail } from "./log";
 import { SECTION_KEYS, SECTION_TAGS, TASK_SECTIONS, type Section, type SuggestedTask } from "@/lib/types";
-import { CLOSELY, asNotes, askedFor, daysInDoubt, herName, ofClient, onceEach, oneName, onlyMissing, onlySaid, ordersContact, plainly, roomsNobodySaid, roomsToFill, saidOn, toCheck, withoutGuessedNames, withoutPassing, withoutWeekday, workedOut } from "./certain";
+import { CLOSELY, asNotes, askedFor, daysInDoubt, herName, ofClient, onceEach, oneName, onePlace, onlyMissing, onlySaid, ordersContact, plainly, roomsNobodySaid, roomsToFill, saidOn, toCheck, withoutAmount, withoutGuessedNames, withoutPassing, withoutWeekday, workedOut } from "./certain";
 import { attends } from "./daykind";
 import { dealForModel } from "./deal";
 import { citesUser } from "./mail/clean";
@@ -343,7 +343,7 @@ Sections and their tags:
 motivation: only the reasons for the move itself: why the client is buying or selling, and why now. A job change, a school start, a lease ending, a household getting bigger or smaller, an investment goal. This sets urgency and is the best opening for a follow-up. No tag.
 needs: what the property must be. Area, property type, size, layout, features, condition. One requirement per fact. Every needs fact carries a tag: "Must have", "Nice to have", or "Deal breaker", judged from how the client said it. A requirement the client relaxed becomes "Nice to have".
 budget: tag "Budget" for what they want to spend: price ceiling, monthly payment limit, an offer amount they are considering. Tag "Financing" for their ability to pay: pre-approval amount and lender, down payment and where it comes from, cash share, gift money, a rate quote, whether a current home has to sell first.
-people: every person who matters to the deal, the clients themselves included, exactly one fact per person, with their role. Every people fact carries a tag. When a person has two roles, pick the tag that matters most and say both in the statement. Subject is the name, or a description such as "Jenny's mother" when no name was said. Tag "Decision maker", "Pays", "Can veto", "Influences", "Lender", "Attorney", "Other agent", or "Other". The statement says who they are and what part they play, for example "Jenny's mother: may move in next year and is giving part of the down payment".
+people: every person who matters to the deal, the clients themselves included, exactly one fact per person, with their role. The first one is the client named above, also when the talk is only about an offer or a showing, unless an earlier fact already says who they are. Every people fact carries a tag. When a person has two roles, pick the tag that matters most and say both in the statement. Subject is the name, or a description such as "Jenny's mother" when no name was said. Tag "Decision maker", "Pays", "Can veto", "Influences", "Lender", "Attorney", "Other agent", or "Other". The statement says who they are and what part they play, for example "Jenny's mother: may move in next year and is giving part of the down payment".
 properties: each property that was seen or discussed and how the client reacted to it. Subject is the address or name as said. Tag "Liked", "Disliked", "Concern", "Ruled out", or "Detail" (a plain fact about the property such as its list price, HOA dues, or roof age). One fact per reaction, with the reason. What a client says about a real property is the truest sign of what they want, so capture every reaction.
 decisions: what was decided and why. Offer price and terms, strategy, a search area dropped or added, how they will proceed. Ruling out one property belongs in properties with tag "Ruled out".
 timeline: the client's own target dates and hard deadlines for the move or sale: when they want to be in, a lease end, a job or school start, a closing target. Tag "Target" or "Deadline". Put the date in the statement. When people gave different targets, write one fact with the range and who said what. An appointment such as a showing is a commitment, not timeline.
@@ -598,7 +598,7 @@ ${transcript}`;
     const date = saysNext(statement) ? null : dayFor(f.follow_up_date, eventDay);
     const supersedes = typeof f.supersedes_id === "string" && priorIds.has(f.supersedes_id) ? f.supersedes_id : null;
     const changed = f.change_type === "changed";
-    const task = allowTask && st && typeof st.title === "string" && st.title.trim() ? { title: hers(withoutWeekday(st.title)), description: hers(withoutSource(String(st.description ?? "").trim())) } : null;
+    const task = allowTask && st && typeof st.title === "string" && st.title.trim() ? { title: hers(withoutAmount(withoutWeekday(st.title), String(st.description ?? ""))), description: hers(withoutSource(String(st.description ?? "").trim())) } : null;
     // A day or an amount that is certainly not as it was said: the VA looks at the note closely.
     const doubt = daysInDoubt(statement, eventDay, date) || (!!task && daysInDoubt(`${task.title}. ${task.description}`, eventDay, date)) || workedOut(statement, given) || (!!task && roomsNobodySaid(`${task.title}. ${task.description}`, given));
     facts.push({
@@ -918,7 +918,7 @@ export async function draftDeliverable(input: { title: string; description: stri
   ])) as { draft?: unknown; gaps?: unknown } | null;
   const given = [input.title, input.description, input.instructions ?? "", input.area ?? "", input.budget ?? "", ...input.facts, ...input.thread].join("\n");
   const written = typeof raw?.draft === "string" ? asNotes(oneName(signed(raw.draft, input.agentName), input.agentName, input.category, input)) : "";
-  const body = roomsToFill(onlySaid(plainly(written, input.agentName), given), given).trim().slice(0, 6000);
+  const body = onePlace(roomsToFill(onlySaid(plainly(written, input.agentName), given), given)).trim().slice(0, 6000);
   if (!body) throw failed("draft", "the model did not return a draft", DRAFT_FAILED);
   const people = [input.clientName, ...input.facts.filter((f) => f.startsWith("people:"))].join("\n");
   const missing = Array.isArray(raw?.gaps) ? raw.gaps.filter((g): g is string => typeof g === "string" && !!g.trim()) : [];
