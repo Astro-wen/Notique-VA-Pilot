@@ -1,6 +1,6 @@
 "use client";
 import { createClient, type SupabaseClient } from "@supabase/supabase-js";
-import { NOT_YOURS } from "@/lib/words";
+import { userGone } from "@/lib/words";
 import { SUPABASE_PUBLISHABLE_KEY, SUPABASE_URL } from "@/lib/config";
 
 let client: SupabaseClient | null = null;
@@ -70,7 +70,7 @@ export async function rpc<T = unknown>(fn: string, args: Record<string, unknown>
   if (!res.ok || !answer) {
     // The server no longer accepts this session. The session keeper hears it and decides what the person sees.
     if (res.status === 401 && typeof window !== "undefined") window.dispatchEvent(new Event(SESSION_REFUSED));
-    if (res.status === 403 && answer?.error === NOT_YOURS && typeof window !== "undefined") window.dispatchEvent(new Event(USER_REFUSED));
+    if (res.status === 403 && userGone(answer?.error) && typeof window !== "undefined") window.dispatchEvent(new Event(USER_REFUSED));
     throw new ApiError(answer?.error ?? "That did not work. Try again in a moment.", res.status, { client: answer?.client, code: answer?.code });
   }
   return answer.data as T;

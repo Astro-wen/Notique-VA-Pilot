@@ -177,7 +177,7 @@ test("a closed User gets no notice, and no VA", async () => {
 
 test("everything of a User goes, a step that fails leaves the person closed, and the next try ends it", async () => {
   const mine = (u: Profile) => {
-    const [project, event, deleted, note, oldNote, task] = Array.from({ length: 6 }, () => randomUUID());
+    const [project, event, deleted, note, oldNote, task, oldClient] = Array.from({ length: 7 }, () => randomUUID());
     (tables.projects ??= []).push({ id: project, agent_id: u.id, client_name: "Olive Marsh", is_own: false });
     (tables.events ??= []).push({ id: event, agent_id: u.id, project_id: project, stt_id: `stt-${u.name.split(" ")[0]}` });
     (tables.tasks ??= []).push({ id: task, agent_id: u.id, project_id: project });
@@ -190,13 +190,16 @@ test("everything of a User goes, a step that fails leaves the person closed, and
       { id: 4, actor_id: TESS.id, action: "event.submit", object_type: "event", object_id: deleted, detail: {} },
       { id: 5, actor_id: TESS.id, action: "fact.settle", object_type: "fact", object_id: oldNote, detail: { statement: "Olive said more." } },
       { id: 6, actor_id: LENA.id, action: "assignment.add", object_type: "profile", object_id: TESS.id, detail: { agent_id: u.id } },
+      // Of an empty client that was deleted.
+      { id: 7, actor_id: TESS.id, action: "project.past", object_type: "project", object_id: oldClient, detail: null },
+      { id: 8, actor_id: TESS.id, action: "project.delete", object_type: "project", object_id: oldClient, detail: { agent_id: u.id, client_name: "Olive Marsh Jr." } },
     );
     stored.push(`${u.id}/${project}/offer.pdf`, `${u.id}/${project}/more/plan.pdf`);
     transcripts[`stt-${u.name.split(" ")[0]}`] = transcripts[`old-${u.name.split(" ")[0]}`] = 200;
   };
   mine(RUTH);
   mine(DORA);
-  const dora = () => JSON.stringify([...["projects", "events", "tasks", "facts"].map((t) => tables[t].at(-1)), tables.audit_log.filter((r) => r.action !== "user.close" && r.action !== "user.delete").slice(-6), stored.slice(-2), transcripts["stt-Dora"]]);
+  const dora = () => JSON.stringify([...["projects", "events", "tasks", "facts"].map((t) => tables[t].at(-1)), tables.audit_log.filter((r) => r.action !== "user.close" && r.action !== "user.delete").slice(-8), stored.slice(-2), transcripts["stt-Dora"]]);
   const before = dora();
   assert.deepEqual(await call(LENA, "adminAccountHolds", { user_id: RUTH.id }), { clients: 1, conversations: 1, requests: 1, files: 2, work: false });
   await assert.rejects(call(LENA, "adminDeleteUser", { user_id: RUTH.id, confirm: "Ruth" }), { message: "Type Ruth Ames to delete." });
@@ -215,11 +218,18 @@ test("everything of a User goes, a step that fails leaves the person closed, and
   const left = tables.audit_log.filter((r) => JSON.stringify(r).includes(RUTH.id));
   assert.deepEqual(left.map((r) => [r.actor_id, r.action, r.detail]), [[LENA.id, "user.delete", { role: "agent", clients: 1, conversations: 1, requests: 1, files: 2 }]]);
   assert.ok(!JSON.stringify(tables).includes("Ruth"));
+  // What is left in the log about clients that are gone is the other User's.
+  assert.deepEqual(tables.audit_log.filter((r) => r.object_type === "project").length, 2);
 });
 
 test("a VA who did work cannot be deleted, one who did none goes", async () => {
   tables.facts = [{ id: randomUUID(), verified_by: TESS.id }];
   await assert.rejects(call(LENA, "adminDeleteUser", { user_id: TESS.id, successor_id: null }), { message: "Tess Moe has done work here. Close the account instead." });
+  tables.task_drafts = [{ task_id: randomUUID(), edited_by: TOBY.id }];
+  await assert.rejects(call(LENA, "adminDeleteUser", { user_id: TOBY.id, successor_id: null }), { message: "Toby Cole has done work here. Close the account instead." });
+  [tables.task_drafts, tables.user_notes] = [[], [{ agent_id: RUTH.id, updated_by: TOBY.id }]];
+  await assert.rejects(call(LENA, "adminDeleteUser", { user_id: TOBY.id, successor_id: null }), { message: "Toby Cole has done work here. Close the account instead." });
+  tables.user_notes = [];
   await call(LENA, "adminDeleteUser", { user_id: TOBY.id, successor_id: null });
   assert.equal(row(TOBY), undefined);
   assert.ok(row(TESS));

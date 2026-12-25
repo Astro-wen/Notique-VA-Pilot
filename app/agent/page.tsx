@@ -256,7 +256,7 @@ function AgentApp() {
                   <Finished projects={data} tz={tz} onOpen={(project, request) => router.push(`/agent?project=${project}&request=${request}`)} />
                   {/* What is finished there has no other way in. */}
                   {own ? (
-                    <Button variant="link" size="sm" className="mt-1" onClick={() => router.push(`/agent?project=${own.id}`)}>
+                    <Button variant="link" size="sm" className="mt-3" onClick={() => router.push(`/agent?project=${own.id}`)}>
                       {OWN_CARD}
                     </Button>
                   ) : null}

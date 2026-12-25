@@ -5,6 +5,7 @@ import { Mail, Phone } from "lucide-react";
 import { rpc } from "@/lib/client/api";
 import { dayName, phoneText, toLocalInput } from "@/lib/client/format";
 import type { AgentSummary, UserNote } from "@/lib/types";
+import { userGone } from "@/lib/words";
 import { Button, ErrorNote, Modal, Spinner, Textarea, useLoad, useToast } from "../ui";
 
 /** The link beside the User's name, and the window behind it: how to reach the User, and what the VAs wrote down for each other. */
@@ -50,8 +51,8 @@ export function AboutUser({ user }: { user: AgentSummary }) {
     }
   }
 
-  // Not there until the server knows of it.
-  if (!data && !error) return null;
+  // Not there until the server knows of it, nor on work of a User who was taken away.
+  if (!data && (!error || userGone(error))) return null;
   const note = newer ?? data;
   return (
     <>

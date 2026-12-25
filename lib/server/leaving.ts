@@ -61,6 +61,8 @@ const WORK: [table: string, column: string][] = [
   ["client_contacts", "created_by"],
   ["mailboxes", "connected_by"],
   ["mail_senders", "decided_by"],
+  ["task_drafts", "edited_by"],
+  ["user_notes", "updated_by"],
 ];
 
 /** Whether a VA or an admin has done work that stays. */
@@ -121,7 +123,7 @@ async function wipe(id: string): Promise<void> {
     files = left;
   }
 
-  const about = [id, ...[...cards, ...talks, ...tasks, ...watches, ...notes].map((r) => r.id), ...logged.flatMap((l) => [...(["event", "task", "fact"].includes(l.object_type) ? [l.object_id] : []), ...(l.detail?.gone ?? [])])];
+  const about = [id, ...[...cards, ...talks, ...tasks, ...watches, ...notes].map((r) => r.id), ...logged.flatMap((l) => [...(["project", "event", "task", "fact"].includes(l.object_type) ? [l.object_id] : []), ...(l.detail?.gone ?? [])])];
   await inParts([...new Set(about)], 100, async (part) => rows(await db().from("audit_log").delete().in("object_id", part)));
   rows(await db().from("audit_log").delete().eq("detail->>agent_id", id));
   rows(await db().from("audit_log").delete().eq("actor_id", id));

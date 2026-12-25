@@ -5,7 +5,7 @@ import { stillThere } from "@/lib/client/amounts";
 import { wrongWeekdays } from "@/lib/client/weekdays";
 import { rpc } from "@/lib/client/api";
 import { dateTime, inSentence } from "@/lib/client/format";
-import { NOT_YOURS } from "@/lib/words";
+import { userGone } from "@/lib/words";
 import type { DraftSaved, FileRow, TaskDraft } from "@/lib/types";
 import { Button, Fold, Input, Textarea, composing, cx } from "../ui";
 import { commitHeld } from "./live";
@@ -213,7 +213,7 @@ export function DraftPanel({ taskId, title, deliverables, next, draft, open, use
         setNotYours(false);
         if (!pending.current) setSaveState("saved");
       } catch (err) {
-        setNotYours((err as Error).message === NOT_YOURS);
+        setNotYours(userGone((err as Error).message));
         // Nothing is dropped: the text stays in the box and in this browser, and the save is tried again.
         if (!pending.current) pending.current = job;
         setSaveState("failed");

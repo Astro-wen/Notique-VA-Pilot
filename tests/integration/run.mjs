@@ -1337,6 +1337,7 @@ async function main() {
         await ok(admin.storage.from("files").uploadToSignedUrl(upload.path, upload.token, Buffer.from("The offer."), { contentType: "text/plain" }));
         await call(ruth, "addFile", { project_id: client.id, kind: "project", name: "Offer.txt", path: upload.path });
         await call(tess, "createWatch", { project_id: client.id, condition: "The price changes" });
+        await call(tess, "saveUserNote", { agent_id: ruth.id, body: "Likes a call before noon." });
         await call(tess, "connectMailbox", { agent_id: ruth.id });
         await call(boss, "adminSetContact", { user_id: ruth.id, phone: "", notify: "off", brief: "email" });
         const link = await call(tess, "createShareLink", { project_id: client.id });
@@ -1379,6 +1380,8 @@ async function main() {
         const timer = await ok(admin.from("tasks").select("timer_started_at").eq("id", task.id).single());
         check("a VA who leaves hands the Users on, with the day, and the timer stops", () => assert.deepEqual([refusal(refused), links, timer.timer_started_at], ["400 Choose who takes over.", [{ va_id: va.id, created_at: since }], null]));
 
+        // A past client is left out of every list, and it is in the copy.
+        await call(ruth, "updateProject", { project_id: client.id, archive: true });
         const list = await call(boss, "adminExport", { user_id: ruth.id });
         const copy = await call(boss, "adminExport", { user_id: ruth.id, project_id: client.id });
         const file = await (await fetch(copy.files[0].url)).text();
@@ -1399,7 +1402,7 @@ async function main() {
         await call(boss, "adminDeleteUser", { user_id: ruth.id, confirm: ruth.name });
         gone = true;
         const left = {};
-        for (const table of ["projects", "events", "tasks", "watches", "mailboxes", "mail_messages", "mail_senders", "client_contacts", "contact_prefs", "assignments", "notifications", "push_devices"]) left[table] = (await ok(admin.from(table).select("agent_id").eq("agent_id", ruth.id))).length;
+        for (const table of ["projects", "events", "tasks", "watches", "mailboxes", "mail_messages", "mail_senders", "client_contacts", "contact_prefs", "assignments", "notifications", "push_devices", "user_notes"]) left[table] = (await ok(admin.from(table).select("agent_id").eq("agent_id", ruth.id))).length;
         for (const table of ["facts", "files", "share_links"]) left[table] = (await ok(admin.from(table).select("id").eq("project_id", client.id))).length;
         left.lines = (await ok(admin.from("transcript_lines").select("id").in("event_id", said.map((s) => s.event)))).length;
         left.profiles = (await ok(admin.from("profiles").select("id").eq("id", ruth.id))).length;

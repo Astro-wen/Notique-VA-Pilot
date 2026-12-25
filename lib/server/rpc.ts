@@ -62,7 +62,7 @@ import { hasFigures, saysAgain } from "@/lib/client/figures";
 import { DAY_LINE, afterLine, changeLine, corrected as correctedNote, correctionIn, correctionLine, cutTitle, cutWords, dayChanged, dayRemoved, daySet, kept, longDay, sameWork, titleFrom, withCorrection, withoutCorrection, type Changed } from "./work";
 import { byVerify, checkBy, datedWork, dayOf, earlyWork, localDay, promisedDay, worklistHandlers, type TicketNote } from "./worklist";
 import { ANSWERED, asNew, firstWords, newMessagesOn, questionIn, type Said } from "./unread";
-import { NOT_YOURS } from "@/lib/words";
+import { NOT_YOURS, USER_CLOSED } from "@/lib/words";
 import { FEEDBACK, answersSince, marksOn, newsFrom, placeOf } from "./news";
 import { ESCALATED, LEAD_ANSWER, escalatedBy, leadAnswers } from "./escalation";
 import { CANCELLED, OPENED, REOPENED, calledOff, firstOpened, givenOn, openedSince, unopenedOn } from "./opened";
@@ -271,7 +271,7 @@ async function assertAgentAccess(p: Profile, agentId: string): Promise<void> {
     return;
   }
   // Also for an admin, who opens the account again to work in it.
-  if (await closedAccount(agentId).catch((err) => { throw unread(err); })) throw new RpcError("This account is closed.", 403);
+  if (await closedAccount(agentId).catch((err) => { throw unread(err); })) throw new RpcError(USER_CLOSED, 403);
   if (p.role === "admin") return;
   const rows = q(await db().from("assignments").select("agent_id").eq("va_id", p.id).eq("agent_id", agentId));
   if (!rows || (rows as any[]).length === 0) throw new RpcError(NOT_YOURS, 403);
@@ -3133,7 +3133,7 @@ export const handlers: Record<string, Handler> = {
     const project = await loadClient(p, args.project_id);
     if (!(await hasNothing(project.id))) throw new RpcError("This client is not empty any more. Move the client to past clients.", 409);
     wrote(await db().from("projects").delete().eq("id", project.id).select("id"));
-    await audit(p, "project.delete", "project", project.id, { client_name: project.client_name });
+    await audit(p, "project.delete", "project", project.id, { agent_id: project.agent_id, client_name: project.client_name });
     return { ok: true };
   },
 
