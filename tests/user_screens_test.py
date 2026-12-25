@@ -552,6 +552,13 @@ def main():
         idea.wait_for()
         box = idea.bounding_box()
         check("See opens the requests at the suggestions", page.locator("[role=tab][aria-selected=true]").inner_text().startswith("Requests") and 56 <= box["y"] < 700, str(box))
+        S["confirm"] = [dict(fact(8, "questions", None, None, words), verdict="insufficient", id=f"question-{n}") for n, words in enumerate(("Is it her mother who may help?", "Will the piano come along?", "Which Wednesday is the walk through?"))]
+        page.goto(f"{BASE}/agent")
+        page.click("[data-tour='home-waiting'] button:has-text('Which Wednesday')")
+        page.wait_for_selector("#to-confirm textarea")
+        first = page.locator("#to-confirm textarea").first
+        box = first.bounding_box()
+        check("The question she tapped on home is the first one, with its answer box in view", "Which Wednesday" in first.get_attribute("aria-label") and page.locator("#to-confirm textarea").count() == 3 and 56 <= box["y"] < 500, str(box))
         S["confirm"] = []
         S["tasks"] = [t for t in S["tasks"] if t["title"] not in ("List three title companies", "Order the sign")]
         page.reload()

@@ -275,7 +275,7 @@ function Requests({
   );
 }
 
-export function AgentProject({ projectId, preview, onBack, openRequest, atNotes, onRequestClosed }: { projectId: string; preview?: boolean; onBack?: () => void; /** The request named in the address. */ openRequest?: string | null; /** Opens the page at the notes that wait for her answer. */ atNotes?: boolean; /** That request was closed, so the address should drop it. */ onRequestClosed?: () => void }) {
+export function AgentProject({ projectId, preview, onBack, openRequest, show, onRequestClosed }: { projectId: string; preview?: boolean; onBack?: () => void; /** The request named in the address. */ openRequest?: string | null; /** Opens the page at the notes that wait for her answer: "notes", or the id of the one she tapped, which stands on top. */ show?: string | null; /** That request was closed, so the address should drop it. */ onRequestClosed?: () => void }) {
   const { data, error, loading, reload } = useLoad(() => rpc<ProjectDetail>("getProject", { project_id: projectId, as_agent: true }), [projectId], { refreshMs: 30000 });
   // A request tapped on home opens right away.
   const [tab, setTab] = useState<Tab>(openRequest ? "tasks" : "status");
@@ -297,7 +297,7 @@ export function AgentProject({ projectId, preview, onBack, openRequest, atNotes,
   const [ideasFirst, setIdeasFirst] = useState(false);
   const [settled, setSettled] = useState<Settled | null>(null);
   // Where the page opens. After that it is hers to scroll.
-  const toNotes = useRef(!!atNotes);
+  const toNotes = useRef(!!show);
   useLayoutEffect(() => {
     if (!toNotes.current || !data) return;
     toNotes.current = false;
@@ -388,7 +388,7 @@ export function AgentProject({ projectId, preview, onBack, openRequest, atNotes,
   const reading = data.pendingEvents - data.events.filter((e) => e.status === "ready" || e.status === "in_review").length;
   // What waits on the user in other places. Notes to confirm are answered right below, so they are not repeated here.
   const attention: { text: string; asks?: string; action: string; go: () => void; primary?: boolean }[] = [];
-  const toConfirm = data.needsInput ?? [];
+  const toConfirm = [...(data.needsInput ?? [])].sort((a, b) => Number(b.id === show) - Number(a.id === show));
   const askers = Array.from(new Set(waiting.map((t) => whoActed(t.asked_by, vaName))));
   if (waiting.length) attention.push({ text: `${askers.length === 1 ? `${askers[0]} has` : "You have"} ${waiting.length === 1 ? "a question" : `${waiting.length} questions`}${askers.length === 1 ? "" : " to answer"}`, asks: waiting.length === 1 ? waiting[0].question : undefined, action: "Answer", go: firstOf(waiting), primary: true });
   if (toReview.length) attention.push({ text: `${toReview.length} finished ${toReview.length === 1 ? "request" : "requests"}`, action: "Review", go: firstOf(toReview), primary: !waiting.length });
