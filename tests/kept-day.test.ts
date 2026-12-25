@@ -163,3 +163,47 @@ test("rs2-6 and sw2-1: work she does again is new with a later day, and a name i
   // Two names that change places are a difference.
   assert.ok(!sameButDay("Ruth will send Tom the offer from Dale by Friday.", "Ruth will send Dale the offer from Tom by Friday.", ["Ruth Ames", "Dale Finch"]));
 });
+
+test("vp-1: what the letter says or holds is no day of the letter, and when it is sent is", () => {
+  // Cora's two texts, with both notes as the model wrote them.
+  const letter = { statement: "Ruth will send the stager a letter saying the photos are on Thursday, January 14, by Monday, January 4.", day: "2027-01-04" };
+  const now = "Ruth will send the stager a letter saying the photos are on Tuesday, January 19 at 10 AM.";
+  const after = (reply: string, cited: number[], cora = "The photographer moved the photos to Tuesday, January 19 at 10 AM.") => stays(now, [], heardAbout([{ speaker: "Cora", text: cora }, { speaker: "Ruth", text: reply }], cited, "Ruth Ames", "Cora Lane"), letter);
+  for (const reply of [
+    "Thanks, I have the new day for the letter to the stager.",
+    "Ok, I will tell the stager January 19 in the letter.",
+    "Got it, the letter will say January 19.",
+    "I will put the new date in the letter to the stager.",
+    "I will update the letter with the new time.",
+    "I will update the letter with the new date.",
+    "I will say in the letter that the photos are on January 19.",
+    "Ok, I will change the date in the letter to January 19.",
+    "Perfect, I will let the stager know it is January 19.",
+    "January 19, noted for the letter.",
+  ]) for (const cited of [[0, 1], [1], [0]]) assert.ok(after(reply, cited), `${reply} ${cited}`);
+  for (const reply of [
+    "I will send the letter on the 19th instead.",
+    "I need until Wednesday for the letter.",
+    "Let's move the letter to Tuesday.",
+    "I will need another day for the letter.",
+    "I will write the letter Tuesday.",
+    // It says the new day, and it is done on another one.
+    "I will update the letter with the new date by Wednesday.",
+    "I will send the letter with the new date on Wednesday.",
+    "The letter will say January 19 and go out Wednesday.",
+    "I need until Wednesday to put the new date in the letter.",
+  ]) for (const cited of [[0, 1], [1]]) assert.ok(!after(reply, cited), `${reply} ${cited}`);
+  assert.ok(!after("Thanks, I have the new day for the letter.", [0, 1], "Can you send the letter to the stager on Wednesday instead?"));
+});
+
+test("vp-1: a goodbye in the same line names no day", () => {
+  for (const line of ["Ok, homes with a garage. See you Monday!", "Ok, homes with a garage. Have a great weekend!"]) assert.ok(stays(GARAGE, [line]), line);
+  for (const line of ["Ok, homes with a garage. I will have them when I see you Monday.", "Ok, homes with a garage. See you Monday with the list."]) assert.ok(!stays(GARAGE, [line]), line);
+});
+
+test("vp-3: more of what a home has is a detail, and more homes are a second job", () => {
+  const second = (line: string) => secondJob("Ruth will send Dale homes with more storage and bedrooms.", [line]);
+  for (const line of ["Ok, I will only send you homes with more storage.", "Ok, only homes with more bedrooms.", "Ok, homes with more than three bedrooms."]) assert.ok(!second(line), line);
+  // "Too" cannot be told from "Riverside too".
+  for (const line of ["Ok, a garage too then.", "I will send you three more homes.", "I'll come back with more homes."]) assert.ok(second(line), line);
+});

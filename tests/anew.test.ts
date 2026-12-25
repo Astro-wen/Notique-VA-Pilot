@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
-import { madeAnew, ownDay, settledAnew, type OpenPromise } from "@/lib/server/anew";
+import { anotherJob, madeAnew, ownDay, settledAnew, type OpenPromise } from "@/lib/server/anew";
 
 // Which open promise a new one without a day is, and the day a sentence names. The whole way is in tests/followed.test.ts.
 const task = (title: string, category = "Listing shortlist", description = "") => ({ title, category, description, est_minutes: null });
@@ -142,4 +142,41 @@ test("vp-2: somebody or somewhere a bare promise does not name is a second job, 
   assert.equal(next("Ruth will send Dale recent sales in downtown by Friday, December 25.", "Pull recent sales in downtown", sales), null);
   // A detail of the same work is still the same promise.
   assert.equal(next("Ruth will send Dale only homes with a garage by Friday, December 25.", "Find homes with a garage", homes), "bare");
+});
+
+test("vp-2: another kind, person or place is a second job, and a price, a time or the client's own name is a detail", () => {
+  const next = (was: string, now: string) => madeAnew({ statement: `Ruth will ${now}.`, suggested_task: task("Pull them"), said: ["Ok."], before: [], around: [], condition: null }, [{ id: "old", statement: `Ruth will ${was} by Friday, December 25.`, day: "2026-12-25", suggested_task: task("Pull them") }], ["Ruth Ames", "Dale Finch"])?.id ?? null;
+  for (const [was, now] of [
+    ["send Dale recent sales in Maplewood", "send Dale recent condo sales in Maplewood"],
+    ["email Dale four homes that fit", "email Dale four rental homes that fit"],
+    ["send Dale recent sales", "send Dale recent downtown sales"],
+    ["send Dale homes", "send Dale homes for Dale's tenant"],
+    ["send Dale homes", "send Dale homes for two friends"],
+    ["send Dale homes", "send Dale homes for his tenant in the morning"],
+  ]) assert.equal(next(was, now), null, now);
+  for (const [was, now] of [
+    ["send Dale homes", "send Dale homes for no more than $450,000"],
+    ["send Dale homes", "send Dale homes for under $450,000"],
+    ["send Dale homes", "send Dale homes at or under $450,000"],
+    ["send Dale homes", "send Dale homes in his price range"],
+    ["send Dale homes", "send Dale homes in the morning"],
+    ["send Dale homes", "send Dale homes at noon"],
+    ["send Dale homes", "send Dale homes in two weeks"],
+    ["send the homes", "send the homes for Dale"],
+    ["send Dale recent sales in Maplewood", "send Dale recent sales in Maplewood with a garage"],
+    ["send Dale homes", "send Dale homes with more storage"],
+    ["send Dale homes", "send Dale and Connie homes with a garage"],
+  ]) assert.equal(next(was, now), "old", now);
+});
+
+test("linked by the model: somebody or somewhere else is another job, unless she says it takes the place of the old one", () => {
+  const other = (was: string, now: string, said = "Ok.") => anotherJob({ statement: `Ruth will ${now}.`, suggested_task: task("Pull them"), said: [said] }, { statement: `Ruth will ${was} by Friday, December 25.`, suggested_task: task("Pull them") }, ["Ruth Ames", "Dale Finch"]);
+  for (const [was, now] of [["send Dale homes", "send Dale homes for his mother"], ["send Dale recent sales in Maplewood", "send Dale recent sales in Riverside"], ["send Dale homes", "send Joan three homes"]]) assert.ok(other(was, now), now);
+  for (const [was, now, said] of [
+    ["send Dale recent sales in Maplewood", "send Dale recent sales in Riverside", "I will look in Riverside instead."],
+    ["send Dale homes", "send Dale only homes near a school"],
+    ["send Dale the comps", "send Dale the comps by Monday, December 28, since Tom has to work"],
+    ["send the stager a letter saying the photos are on January 14", "send the stager a letter saying the photos are at the lake house"],
+    ["send Dale comps", "send Dale comps for a $479,000 list price"],
+  ]) assert.ok(!other(was, now, said), now);
 });

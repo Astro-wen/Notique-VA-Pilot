@@ -40,8 +40,8 @@ import { mailHandlers } from "./mail/handlers";
 import { doubtLine, doubtsOn, keepLine, keptByUser } from "./doubt";
 import { changedSince, type ChangeNote, type ChangeTask } from "./changes";
 import { attends, namesDay } from "./daykind";
-import { madeAnew, ownDay, settledAnew } from "./anew";
-import { dayOfAnEvent, hasItAlready, heardAbout, keepsDay, secondJob, type Heard } from "./keptday";
+import { anotherJob, madeAnew, ownDay, settledAnew } from "./anew";
+import { dayOfAnEvent, hasItAlready, heardAbout, keepsDay, objectOf, secondJob, type Heard } from "./keptday";
 import { BY_HAND, NEEDED_BY, actsIn, chainOf, dayKinds, daysSet, hangsOn, inParts, logRows, noteKinds, ticketDay, type Act, type LogRow, type PromiseRow, type TicketDay } from "./needed";
 import { newestCorrections } from "@/lib/client/format";
 import { amountParts, correctedAway, stillThere, type CorrectedAway } from "@/lib/client/amounts";
@@ -823,7 +823,7 @@ async function runExtraction(eventId: string) {
   // What was said about each note, for a promise made anew that names no day.
   const told = lines.map((l) => ({ speaker: String(result.speakers?.[l.speaker] ?? l.speaker ?? ""), text: String(l.text) }));
   const heard = sorted.map((f): Heard => ({ ...heardAbout(told, f.lineIdx, agentRow?.name ?? null, project.client_name), condition: f.follow_up_condition }));
-  const apart = await tieAnew(event, project, agentRow?.name ?? null, sorted.map((f, i) => ({ f, heard: heard[i], speakers: f.lineIdx.map((n) => ({ speaker: lines[n].speaker })) })), prior);
+  const apart = await tieAnew(event, project, agentRow?.name ?? null, sorted.map((f, i) => ({ f, heard: heard[i], speakers: f.lineIdx.map((n) => ({ speaker: lines[n].speaker })) })), prior, result.settles);
   const said = userDay(event.occurred_at, agentRow?.timezone ?? "America/Los_Angeles");
   const settles = result.settles.filter((id) => !apart.has(id));
   // The day of the photos or the closing is no day of the promise, also when the model took it for one.
@@ -892,16 +892,38 @@ async function runExtraction(eventId: string) {
 /**
  * A promise of hers that the model did not tie to the older one it is, is tied to it here. From there on it is a promise
  * made anew like every other: one ticket, with its new day, or with the day it had when it names none.
- * The other way round, a promise that is a second job in her own words ("too", "also") replaces none, whatever the model
- * says. Answers the older promises that stand for that reason, also when the model called them settled.
+ * The other way round, a promise that is a second job in her own words ("too", "also"), or for somebody or somewhere the
+ * older one does not name ("homes for his mother"), replaces none, whatever the model says. Answers the older promises that stand for that reason, also when the model called them settled.
  */
-async function tieAnew(event: any, project: Project, userName: string | null, notes: { f: ExtractedFact; heard: Heard; speakers: { speaker: string | null }[] }[], prior: { id: string; section: string }[]): Promise<Set<string>> {
+async function tieAnew(event: any, project: Project, userName: string | null, notes: { f: ExtractedFact; heard: Heard; speakers: { speaker: string | null }[] }[], prior: { id: string; section: string }[], settles: string[]): Promise<Set<string>> {
   const apart = new Set<string>();
   const seconds = notes.filter(({ f, heard }) => f.section === "next_steps" && isWork(f.tag) && secondJob(f.statement, heard.said.filter((line) => !heard.others?.includes(line))));
   for (const { f } of seconds) {
     if (!f.supersedes_id || !prior.some((x) => x.id === f.supersedes_id && x.section === "next_steps")) continue;
     apart.add(f.supersedes_id);
     Object.assign(f, { supersedes_id: null, change_type: "new", changed_from: null });
+  }
+  const rest = notes.filter(({ f }) => f.section === "next_steps" && isWork(f.tag) && f.suggested_task && !attends(f.statement));
+  const claimed = Array.from(new Set([...rest.map(({ f }) => f.supersedes_id), ...(rest.some(({ f }) => !f.supersedes_id) ? settles : [])])).filter((id): id is string => prior.some((x) => x.id === id && x.section === "next_steps"));
+  type Claim = { id: string; tag: string | null; statement: string; suggested_task: SuggestedTask | null; supersedes_id: string | null };
+  const every = claimed.length ? (q(await db().from("facts").select("id,tag,statement,suggested_task,supersedes_id").eq("project_id", project.id).eq("section", "next_steps").limit(1000)) as Claim[]) : [];
+  // What the notes before it named counts as named: Maplewood, when the newest one only says "with a garage".
+  const earlier = (o: Claim, seen: string[] = []): string => {
+    const was = every.find((x) => x.id === o.supersedes_id && !seen.includes(x.id));
+    return was ? `${was.statement} ${was.suggested_task?.title ?? ""} ${earlier(was, [...seen, o.id, was.id])}` : "";
+  };
+  const claims = every.filter((o) => claimed.includes(o.id) && isWork(o.tag) && o.suggested_task);
+  for (const { f, heard } of rest) {
+    const [note, task] = [{ statement: f.statement, suggested_task: f.suggested_task as SuggestedTask, ...heard }, f.suggested_task as SuggestedTask];
+    for (const o of claims) {
+      const work = o.suggested_task as SuggestedTask;
+      const old = { statement: o.statement, suggested_task: { ...work, description: `${work.description} ${earlier(o)}` } };
+      const tied = f.supersedes_id === o.id;
+      // One that is only called settled stands when it is the same kind of work. Any other was really settled.
+      if ((!tied && (f.supersedes_id || !settles.includes(o.id) || !(sameWork(task, work) || (objectOf(f.statement) ?? "") === objectOf(o.statement)))) || !anotherJob(note, old, [userName ?? "", project.client_name])) continue;
+      apart.add(o.id);
+      if (tied) Object.assign(f, { supersedes_id: null, change_type: "new", changed_from: null });
+    }
   }
   // What another note of this conversation really replaces is replaced.
   const standing = () => new Set([...apart].filter((id) => !notes.some((n) => n.f.supersedes_id === id)));

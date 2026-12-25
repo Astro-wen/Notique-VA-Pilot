@@ -4,7 +4,7 @@
  */
 import type { SuggestedTask } from "@/lib/types";
 import { dayKind } from "./daykind";
-import { CLOCK, IN_TOUCH, keepsDay, objectOf, OF_A_THING, OTHERS, sameButDay, sameTimes, secondJob, withoutTimes, wordsOf, type Heard } from "./keptday";
+import { CLOCK, IN_TOUCH, keepsDay, MORE, objectOf, OF_A_THING, OTHERS, sameButDay, sameTimes, secondJob, thingOf, withoutTimes, wordsOf, type Heard } from "./keptday";
 import { addresses, dayForm, samePlace } from "./work";
 import { datesInText, namesMore } from "./worklist";
 
@@ -22,13 +22,51 @@ export interface OpenPromise extends Promised {
 const NO_THING = /^(?:will|also|then|only|just|and|or|to|of|for|with|in|near|that|which|who|all|each|every|her|his|their|its|them|him|it|send|email|text|share|get|give|forward|deliver|pull|find|build|make|prepare|draft|write|create|research|look|up|like|fit|fits|match|matching|new|more|some|list|lists|shortlist|information|info|details|names|options|one|two|three|four|five|six|seven|eight|nine|ten|\d+)$/;
 
 /** A further piece of work beside the one that is open: "also", "another list", "three more homes", "the second house". */
-const FURTHER = /\b(?:also|another|others?|second|third|additional|extra|separate|too|as\s+well|again|else|more(?!\s+than))\b/gi;
+const FURTHER = new RegExp(`\\b(?:also|another|others?|second|third|additional|extra|separate|too|as\\s+well|again|else)\\b|${MORE.source}`, "gi");
 
-/** Who the work is for, or where: "for his tenant", "in downtown", "at the lake". The word behind it, and the one after. A price is neither: "for no more than $450,000". */
-const FOR_OR_WHERE = /\b(?:for|in|at|near|around)\s+(?!(?:no|not|less|more|under|over|about|up|least|most|only)\b)(?:(?:his|her|their|my|our|a|an|the|some)\s+)?([\p{L}'\u2019-]+)(?:\s+([\p{L}'\u2019-]+))?/giu;
+/**
+ * Who the work is for, or where: "for his tenant", "in downtown", "at the lake". The word behind it, and the one after.
+ * Not a price, a time, how it is done or the home of the client: "for no more than $450,000", "in the morning", "in
+ * writing", "near his home".
+ */
+const FOR_OR_WHERE = /\b(?:for|in|at|near|around)\s+(?!(?:no|not|less|more|under|over|about|up|least|most|only|or)\b)(?!(?:(?:his|her|their|the|a|an|this|that|each|every|any|good|great|very)\s+)*(?:last|past|next|coming|morning|afternoon|evening|meantime|time|day|week|month|year|price|budget|range|low|mid|high|upper|sale|review|free|person|writing|detail|full|total|general|case|condition|shape|each|(?<=\b(?:his|her|their)\s+)(?:home|house|place))\b)(?:(?:his|her|their|my|our|a|an|the|some)\s+)?([\p{L}'\u2019-]+)(?:\s+([\p{L}'\u2019-]+))?/giu;
+/** "In the morning", not "in the morning sun". */
+const PART_OF_DAY = /\s+in\s+the\s+(?:morning|afternoon|evening)(?=\s*(?:[.,;]|$))/i;
+/** Behind one of these, the next word says who or where: "for Dale's tenant", "for two friends". */
+const OPENS = /(?:['\u2019]s?|^(?:all|each|every|new|more|some|one|two|three|four|five|six|seven|eight|nine|ten))$/i;
 
 /** Somebody the work was not for so far: "homes for his mother". */
 const SOMEBODY = /^(?:mother|father|mom|dad|parents?|sister|brother|son|daughter|kids?|children|cousin|aunt|uncle|friends?|neighbou?rs?|colleague|boss|partner|wife|husband|family|in-laws?)(?:['\u2019]s?)?$/;
+
+/**
+ * Whether a text about work names somebody or somewhere that the older promise does not: "homes for his mother", "sales in
+ * Riverside", "homes for his tenant". Then it is a second job, whoever ties the two together. Who gets it beside the
+ * client is none: "will send Dale and Connie". names: the names of the User and the client.
+ */
+function namesElse(text: string, old: Promised, names: string[]): boolean {
+  const bare = (w: string) => w.toLowerCase().replace(/['\u2019]s?$/, "");
+  const people = new Set([...wordsOf(names.join(" "))].map(bare));
+  const known = new Set([...wordsOf(`${old.statement} ${old.suggested_task.title} ${old.suggested_task.description}`)].map(bare));
+  const isNew = (w: string) => !NO_THING.test(bare(w)) && !people.has(bare(w)) && !known.has(bare(w)) && wordsOf(w).size > 0;
+  const work = withoutTimes(text, " ; ").replace(/(?<=\bwill\s+(?:(?:also|then|only|now)\s+)*\p{Ll}+\s+)(\p{Lu}[\p{L}'\u2019-]*)\s+and\s+(\p{Lu}[\p{L}'\u2019-]*|(?:his|her|their)\s+\p{Ll}+)/gu, (both, one: string, other: string) => (people.has(bare(one)) || people.has(bare(other)) ? " " : both));
+  // "An ADU" and "the HOA" are neither.
+  const named = (work.match(/(?<=\S\s+)\p{Lu}[\p{L}'\u2019-]+/gu) ?? []).filter((w) => !/^\p{Lu}+s?$/u.test(w));
+  const some = [...wordsOf(work)].filter((w) => SOMEBODY.test(w));
+  const where = [...work.matchAll(FOR_OR_WHERE)].flatMap(([, one, next]) => (next && OPENS.test(one) ? [one, next] : [one]));
+  return [...named, ...some, ...where].some(isNew);
+}
+
+/** The older one gives way in her own words, or hers narrow it: "Riverside instead", "forget the condos", "only homes near a school". */
+const GIVES_WAY = /\b(?:instead|rather\s+than|no\s+longer|any\s?more|never\s?mind|forget|cancel\w*|will\s+only|only\s+(?:the\s+)?(?:homes|houses|condos|places|listings|sales|ones))\b/i;
+
+/**
+ * Whether a new promise is another job than the older one that the model tied it to or called settled. Not when the words
+ * say that it takes its place. Why it is done and what a letter says are no part of the work: "since Tom has to work".
+ */
+export function anotherJob(note: Promised & Partial<Heard>, old: Promised, names: string[]): boolean {
+  if (sameButDay(note.statement, old.statement, names) || [note.statement, ...(note.said ?? []), ...(note.before ?? [])].some((s) => GIVES_WAY.test(s))) return false;
+  return namesElse(note.statement.split(/\b(?:since|because|saying|telling|asking|(?:says?|tells?|asks?)\s+that)\b/i)[0], old, names);
+}
 
 /**
  * The open promise that a new one is, when the model did not say so. It says the same but for the day. Or it says
@@ -46,7 +84,8 @@ export function madeAnew(note: Promised & Heard & { follow_up_date?: string | nu
     return !here.length || !there.length || here.some((x) => there.some((y) => samePlace(x, y)));
   });
   // The very same sentence without a day names no other day, so it says nothing about which promise it is.
-  const again = about.filter((o) => (note.follow_up_date || note.statement !== o.statement) && sameButDay(note.statement, o.statement, names));
+  const words = note.statement.replace(PART_OF_DAY, "");
+  const again = about.filter((o) => (note.follow_up_date || note.statement !== o.statement) && sameButDay(words, o.statement, names));
   if (again.length) return again.length === 1 ? again[0] : null;
   const further = (p: Promised) => (`${p.statement} ${p.suggested_task.title}`.match(FURTHER) ?? []).map((w) => w.toLowerCase());
   /** Whether the one text says everything the other one does. */
@@ -61,13 +100,9 @@ export function madeAnew(note: Promised & Heard & { follow_up_date?: string | nu
   });
   const adds = (o: OpenPromise) => {
     if (!says(note.statement, o.statement)) return false;
-    // Another place or another person is no detail.
+    // Another place or another person is no detail, and neither is another kind of the same thing: "condo sales", "rental homes".
     const old = new Set(things(`${o.statement} ${o.suggested_task.title} ${o.suggested_task.description}`));
-    const named = new Set((note.statement.match(/(?<=\S\s+)\p{Lu}[\p{L}'\u2019-]+/gu) ?? []).map((w) => w.toLowerCase()));
-    if (things(note.statement).some((w) => !old.has(w) && (named.has(w) || SOMEBODY.test(w)))) return false;
-    // Neither is somebody or somewhere the old one does not name, also in small letters: "for his tenant", "in downtown".
-    const beyond = [...withoutTimes(note.statement).matchAll(FOR_OR_WHERE)].flatMap((m) => things(`${m[1]} ${m[2] ?? ""}`));
-    return !beyond.some((w) => !old.has(w));
+    return !namesElse(note.statement, o, names) && things(thingOf(note.statement)).every((w) => old.has(w));
   };
   const named = same.filter((o) => o.day && (note.follow_up_date ? note.follow_up_date === o.day : dayForm(o.day).test(note.statement)) && sameTimes(note.statement, o.statement, o.day));
   const fits = named.length || note.follow_up_date ? named : same.filter((o) => o.day && keepsDay({ statement: o.statement, day: o.day }, note));
@@ -81,11 +116,8 @@ export function madeAnew(note: Promised & Heard & { follow_up_date?: string | nu
 export function settledAnew(note: Promised, heard: Heard | undefined, old: Promised, names: string[]): boolean {
   if (heard && secondJob(note.statement, heard.said.filter((line) => !heard.others?.includes(line)))) return false;
   if (sameButDay(note.statement, old.statement, names)) return true;
-  const known = `${names.join(" ")} ${old.statement} ${old.suggested_task.title} ${old.suggested_task.description}`.toLowerCase();
-  const added = (withoutTimes(note.statement).match(/(?<=\S\s+)\p{Lu}[\p{L}'\u2019-]+/gu) ?? []).some((w) => !known.includes(w.toLowerCase().replace(/['\u2019]s$/, "")));
-  const person = [...wordsOf(note.statement)].some((w) => SOMEBODY.test(w) && !wordsOf(old.statement).has(w));
   const thing = objectOf(note.statement);
-  return !added && !person && !!thing && thing === objectOf(old.statement);
+  return !namesElse(note.statement, old, names) && !!thing && thing === objectOf(old.statement);
 }
 
 /** Directly in front of the date: "by", "on", "by noon,". */

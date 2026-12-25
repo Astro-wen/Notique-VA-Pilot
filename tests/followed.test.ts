@@ -1997,6 +1997,48 @@ test("rs2-1: a second job stands beside the first one, whatever the model links 
   }
 });
 
+test("linked by the model: homes for his mother and sales in Riverside stand beside the older promise, and Riverside instead takes its place", async () => {
+  const homes = { ...COMPS, statement: "Diane will send Connie homes by Tuesday, December 29.", follow_up_date: "2026-12-29", suggested_task: { title: "Find homes", description: "", category: "Listing shortlist" } };
+  const mother = { ...homes, lines: [2], statement: "Diane will send Connie homes for his mother.", follow_up_date: null, suggested_task: { ...homes.suggested_task, title: "Find homes for his mother" } };
+  const run = async (was: Row, now: Row, links: boolean, settles: boolean, text: string) => {
+    clean();
+    const first = await add(user, "Texts with Connie", "text_upload", [was], [], "Diane: I will send them by Tuesday.");
+    const old = factOf(first);
+    const second = await add(user, "Texts, Dec 24", "text_upload", [{ ...now, ...(links ? { supersedes_id: old.id, change_type: "changed" } : {}) }], settles ? [old.id] : [], text);
+    for (const event of [first, second]) await submit(event);
+    return { old, note: factOf(second) };
+  };
+  for (const [links, settles] of [[true, false], [true, true], [false, true]]) for (const [was, now, text] of [
+    [homes, mother, "Connie: Tom's mother is looking as well.\nDiane: I will send you some homes for his mother."],
+    [MAPLE, RIVER, "Connie: What are houses going for in Riverside?\nDiane: I will send you the recent sales in Riverside."],
+  ] as [Row, Row, string][]) {
+    const { old, note } = await run(was, now, links, settles, text);
+    assert.deepEqual(tables.tasks.map((t) => [t.title, t.status, t.origin_fact_id]), [[was.suggested_task.title, "received", old.id], [now.suggested_task.title, "received", note.id]], `${links} ${settles} ${text}`);
+    assert.deepEqual([note.supersedes_id, note.follow_up_date, old.resolved_at, await lists(tables.tasks[0].id)], [null, null, null, all("2026-12-29", false)]);
+  }
+  const { note, old } = await run(MAPLE, RIVER, true, true, "Connie: Not Maplewood. Can you look in Riverside instead?\nDiane: I will send you the recent sales in Riverside.");
+  assert.deepEqual([tables.tasks.length, note.supersedes_id, tables.tasks[0].origin_fact_id], [1, old.id, note.id]);
+});
+
+test("linked by the model: a place that an earlier note of the promise named is not new", async () => {
+  const first = await add(user, "Texts with Connie", "text_upload", [MAPLE], [], "Diane: I will send you the recent sales in Maplewood by Tuesday.");
+  const garage = { ...MAPLE, lines: [1], follow_up_date: null, change_type: "changed", statement: "Diane will send Connie the recent sales with a garage.", suggested_task: { ...MAPLE.suggested_task, title: "Pull recent sales with a garage" } };
+  const second = await add(user, "Texts, Dec 24", "text_upload", [{ ...garage, supersedes_id: factOf(first).id }], [], "Diane: Only with a garage, got it.");
+  const third = await add(user, "Texts, later", "text_upload", [{ ...garage, statement: "Diane will send Connie the recent Maplewood sales with a garage and a yard.", supersedes_id: factOf(second).id }], [], "Diane: And a yard, got it.");
+  assert.deepEqual([tables.tasks.length, factOf(third).supersedes_id, factOf(third).follow_up_date], [1, factOf(second).id, "2026-12-29"]);
+});
+
+test("vp-1: Ruth has the new day for the letter, and the letter keeps January 4", async () => {
+  const letter = { ...COMPS, statement: "Diane will send the stager a letter saying the photos are on Thursday, January 14, by Monday, January 4.", follow_up_date: "2027-01-04" as string | null, suggested_task: { title: "Draft the letter to the stager confirming the photo date", description: "", category: "Follow-up draft" } };
+  for (const [reply, day] of [["Thanks, I have the new day for the letter to the stager.", "2027-01-04"], ["Ok, I will tell the stager January 19 in the letter.", "2027-01-04"], ["I need until Wednesday for the letter.", null]]) {
+    clean();
+    const first = await add(user, "Texts", "text_upload", [letter], [], "Diane: I will send the stager a letter that says the photos are on January 14, by Monday, January 4.");
+    const second = await add(user, "More texts", "text_upload", [{ ...letter, lines: [1, 2], change_type: "changed", follow_up_date: null, supersedes_id: factOf(first).id, statement: "Diane will send the stager a letter saying the photos are on Tuesday, January 19 at 10 AM." }], [], `Connie: The photographer moved the photos to Tuesday, January 19 at 10 AM.\nDiane: ${reply}`);
+    const [note] = (await va("getEvent", { event_id: second })).facts;
+    assert.deepEqual([tables.tasks.length, note.follow_up_date, otherDays(note, "2026-12-23")], [1, day, day ? ["2027-01-19"] : []], reply as string);
+  }
+});
+
 test("rs2-2: the house by the park keeps the noon of the four homes", async () => {
   const first = await add(user, "Texts with Connie", "text_upload", [SHORTLIST], [], TEXT_1);
   const second = await add(user, "Texts, Dec 24", "text_upload", [{ ...ONLY_GARAGE, statement: "Diane will send Connie only homes with a garage, four homes that fit like the house by the park.", supersedes_id: factOf(first).id }], [factOf(first).id], TEXT_3);
