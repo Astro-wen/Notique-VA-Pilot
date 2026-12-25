@@ -114,7 +114,7 @@ test("rs2-1: the same kind of work is not the same job", () => {
     ["Ruth will send Dale a price reduction plan for his home.", "Draft a price reduction plan", "I'll send you a price plan for your place.", "Ruth will send Dale recent sales near his home by Friday, January 8.", "Pull recent sales near his home"],
   ]) assert.deepEqual(to(now, title, said, was, before, category), [null, false], now);
   const fit = "Ruth will email Dale four homes that fit by noon on Friday, January 8.";
-  assert.equal(to("Ruth will send Dale homes for his mother.", "Build a shortlist of homes for Dale's mother", "I'll send you some homes for your mother.", fit, "Build a shortlist of four homes like the one by the park", "Listing shortlist")[0], null);
+  assert.deepEqual(to("Ruth will send Dale homes for his mother.", "Build a shortlist of homes for Dale's mother", "I'll send you some homes for your mother.", fit, "Build a shortlist of four homes like the one by the park", "Listing shortlist"), [null, false]);
   // The garage is a detail of the same homes, also when the model writes the old day into its field.
   assert.deepEqual(to("Ruth will only send Dale homes with a garage.", "Find homes with a garage", "Ok, I will only send you homes with a garage.", fit, "Build a shortlist of four homes like the one by the park", "Listing shortlist"), ["x", true]);
   assert.equal(is({ statement: "Ruth will email Dale four homes with a garage that fit by noon, Friday, December 25.", follow_up_date: "2026-12-25" } as Partial<typeof GARAGE>), "dale");

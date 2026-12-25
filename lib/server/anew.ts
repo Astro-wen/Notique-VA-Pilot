@@ -77,8 +77,9 @@ export function settledAnew(note: Promised, heard: Heard | undefined, old: Promi
   if (sameButDay(note.statement, old.statement, names)) return true;
   const known = `${names.join(" ")} ${old.statement} ${old.suggested_task.title} ${old.suggested_task.description}`.toLowerCase();
   const added = (withoutTimes(note.statement).match(/(?<=\S\s+)\p{Lu}[\p{L}'\u2019-]+/gu) ?? []).some((w) => !known.includes(w.toLowerCase().replace(/['\u2019]s$/, "")));
+  const person = [...wordsOf(note.statement)].some((w) => SOMEBODY.test(w) && !wordsOf(old.statement).has(w));
   const thing = objectOf(note.statement);
-  return !added && !!thing && thing === objectOf(old.statement);
+  return !added && !person && !!thing && thing === objectOf(old.statement);
 }
 
 /** Directly in front of the date: "by", "on", "by noon,". */
