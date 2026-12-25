@@ -271,18 +271,6 @@ export function ProjectView({ nav, projectId, tab, taskId }: { nav: VaNav; proje
   const [resolving, setResolving] = useState<string | null>(null);
   const [stuck, setStuck] = useState<{ id: string; message: string } | null>(null);
   const unsure = useAnswered(data?.needsInput ?? []);
-  // Beside the list there is always a ticket: the first open one, put in the address like one that was pressed. A phone
-  // shows one of the two at a time, and there the list comes first.
-  const noneChosen = !["profile", "documents", "watches", "completed"].includes(tab) && !taskId;
-  useEffect(() => {
-    if (!noneChosen || data?.project.id !== projectId || !window.matchMedia("(min-width: 64rem)").matches) return;
-    const next = data.tasks.filter((t) => OPEN_WORK.includes(t.status)).sort(byDue(data.agent.timezone, data.agent.name.split(" ")[0]))[0];
-    if (!next) return;
-    const params = new URLSearchParams(window.location.search);
-    params.set("tab", "tickets");
-    params.set("task", next.id);
-    window.history.replaceState(null, "", `/va?${params}`);
-  }, [noneChosen, data, projectId]);
   // Opened from an address that names nobody, or the wrong User. Only when a client is loaded, so a choice in the header stands.
   const owner = data?.agent.id;
   useEffect(() => {
