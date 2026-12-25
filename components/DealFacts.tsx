@@ -112,7 +112,7 @@ export function FactRow({ fact, tz, action, asUser, userName, sourced, mixed = t
             {confirm?.buttons}
             {asUser ? (
               opens ? (
-                <button onClick={() => setOpen((v) => !v)} aria-expanded={open} aria-label={sourced || !when ? undefined : `${when}, source`} className={cx("btn -mx-1 inline-flex h-7 items-center gap-1 rounded-md px-1 text-[13px] tabular-nums text-ink-3 hover:text-ink pointer-coarse:h-11", confirm ? "pointer-coarse:-mb-2" : "pointer-coarse:-my-2")}>
+                <button onClick={() => setOpen((v) => !v)} aria-expanded={open} aria-label={sourced || !when ? undefined : `${when}, source`} className={cx("btn -mx-1 inline-flex h-7 items-center gap-1 rounded-md px-1 text-[13px] tabular-nums text-ink-3 hover:text-ink pointer-coarse:h-11", confirm ? "pointer-coarse:-my-1" : "pointer-coarse:-my-2")}>
                   {sourced || !when ? "Quote" : when}
                   {chevron}
                 </button>
