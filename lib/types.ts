@@ -246,7 +246,7 @@ export interface Fact {
   /** On her own page, a note that asks her: who asks. Null when that person is not known any more. */
   asked_by?: string | null;
   /** What the User answered in their own words, and the question that was put with the note then. */
-  answer?: { text: string; question: string | null; at: string } | null;
+  answer?: { text: string; question: string | null; at: string; /** She said that a verified note is not right: with what is right as text, or only that it is not true. */ not_right?: "words" | "no"; /** The day she gave with it, or null for none. */ day?: string | null } | null;
   /** Client page, promises and requests only: when its ticket was delivered. Null while it is not. */
   work_delivered_at?: string | null;
 }

@@ -106,7 +106,7 @@ export function useFixes(list: string, tz?: string | null): Fixes {
 const wheels = () => window.CSS?.supports?.("-webkit-touch-callout", "none") ?? false;
 
 /** One note being fixed where it stands: the sentence, and Due for a note that can have a day. */
-export function FixNote({ fact, fixes, label, busy, error, onSave, onCancel, onTyped }: { fact: Fact; fixes: Fixes; label: string; busy?: boolean; error?: string | null; onSave: () => void; onCancel: () => void; /** Something changed, so an error said before has been heard. */ onTyped: () => void }) {
+export function FixNote({ fact, fixes, label, busy, error, onSave, onCancel, onTyped, beside }: { fact: Fact; fixes: Fixes; label: string; busy?: boolean; error?: string | null; onSave: () => void; onCancel: () => void; /** Something changed, so an error said before has been heard. */ onTyped: () => void; /** Another way to answer, between Save and Cancel. */ beside?: React.ReactNode }) {
   const { text, day, asked, base, hers } = fixes.of(fact);
   // The day of a showing or a shoot is no deadline.
   const arranged = fact.day_kind === "for";
@@ -151,6 +151,7 @@ export function FixNote({ fact, fixes, label, busy, error, onSave, onCancel, onT
         onSave();
       }}
       onCancel={onCancel}
+      beside={beside}
       alsoChanged={day !== (fact.follow_up_date ?? "")}
     >
       {canHaveDay(fact) ? (

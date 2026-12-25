@@ -1127,3 +1127,86 @@ test("a VA who opens the conversation again puts the answer into the note, or as
   await va("submitEvent", { event_id: EVENT, checks: CHECKED });
   assert.equal((await user("getProject", { project_id: PROJECT })).needsInput.length, 1);
 });
+
+test("U57 and V81: she says a verified note is not right, the VA is told and settles it, and Undo brings back the exact note", async () => {
+  const [OLD, SAID, HERS] = ["Dana can go up to $370,000.", "Dana can go up to $385,000.", "Dana can go up to $380,000."];
+  const EARLIER = randomUUID();
+  Object.assign(note(), { section: "budget", tag: "Budget", statement: SAID, verdict: "edited", verified_by: VA.id, verified_at: "2026-12-20T09:00:00Z", follow_up_date: null, suggested_task: null, resolved_at: null, supersedes_id: EARLIER });
+  tables.facts.push({ ...note(), id: EARLIER, statement: OLD, verdict: "approved", supersedes_id: null, resolved_at: "2026-12-20T09:00:00Z" });
+  Object.assign(tables.events[0], { status: "submitted", submitted_at: "2026-12-20T09:00:00Z" });
+  tables.tasks = [];
+  const [before, whole] = [JSON.stringify(note()), JSON.stringify(tables.facts)];
+  const today = async () => ((await va("vaWorklist", {})).groups.find((g: Row) => g.key === "messages")?.items ?? []).map((i: Row) => [i.title, i.about, i.open.note]);
+  const page = async (as: typeof va) => {
+    const p = await as("getProject", { project_id: PROJECT });
+    return [p.facts.map((f: Row) => f.statement), p.userAnswered.map((f: Row) => [f.statement, f.answer.text, f.answer.not_right])];
+  };
+  tables.share_links.push({ id: randomUUID(), token: "t", project_id: PROJECT, revoked_at: null, expires_at: "2099-01-01T00:00:00Z" });
+  const shared = async () => JSON.stringify(await handlers.shareView({ profile: null } as never, { token: "t" }));
+
+  await assert.rejects(user("answerFact", { fact_id: NOTE, answer: "not_right", from_statement: "Something older", statement: HERS }), { status: 409 });
+  await assert.rejects(va("answerFact", { fact_id: NOTE, answer: "not_right", from_statement: SAID, statement: HERS }), { status: 403 });
+  await user("answerFact", { fact_id: NOTE, answer: "not_right", from_statement: SAID, statement: HERS });
+  // The words, the checker and the time of the note are as they were. Neither it nor the note it replaced is shared.
+  assert.deepEqual([note().statement, note().verified_by, note().verified_at], [SAID, VA.id, "2026-12-20T09:00:00Z"]);
+  assert.deepEqual([await page(user), await page(va)], [[[], [[SAID, HERS, "words"]]], [[], [[SAID, HERS, "words"]]]]);
+  assert.equal(/\$3[78][05],000/.test(await shared()), false);
+  assert.deepEqual(await today(), [[`Jarvis said this is not true: ${SAID}`, HERS, NOTE]]);
+  await user("answerFact", { fact_id: NOTE, answer: "undo" });
+  assert.deepEqual([JSON.stringify(note()), JSON.stringify(tables.facts)], [before, whole]);
+  assert.deepEqual([await today(), (await page(user))[0]], [[], [SAID]]);
+
+  // Not true alone. Opened once, it leaves Today and stays on the client until the VA has settled it.
+  await user("answerFact", { fact_id: NOTE, answer: "not_right", from_statement: SAID });
+  assert.deepEqual([await today(), (await page(va))[1]], [[[`Jarvis said this is not true: ${SAID}`, null, NOTE]], [[SAID, "This is not true.", "no"]]]);
+  await va("vaOpened", { project_id: PROJECT, place: "note", note_id: NOTE });
+  assert.deepEqual([await today(), (await page(va))[1].length], [[], 1]);
+  await va("settleAnswer", { fact_id: NOTE, from_statement: SAID, statement: HERS });
+  assert.deepEqual([await page(user), await page(va)], [[[HERS], []], [[HERS], []]]);
+  // What she said was about the old words.
+  assert.equal((await user("getProject", { project_id: PROJECT })).facts[0].answer, undefined);
+  await assert.rejects(user("answerFact", { fact_id: NOTE, answer: "undo" }), { status: 409 });
+
+  await user("answerFact", { fact_id: NOTE, answer: "not_right", from_statement: HERS });
+  await va("settleAnswer", { fact_id: NOTE, from_statement: HERS, remove: true });
+  assert.deepEqual([note().verdict, note().verified_by, await page(user), await page(va)], ["declined", VA.id, [[], []], [[], []]]);
+  // A promise and a question have their own ways.
+  for (const section of ["next_steps", "questions"]) {
+    Object.assign(note(), { section, verdict: "approved", resolved_at: null });
+    await assert.rejects(user("answerFact", { fact_id: NOTE, answer: "not_right", from_statement: HERS }), { status: 409 });
+  }
+});
+
+test("V81: a note she was asked about and says is not true is told on Today, one row each, until it is opened or taken back", async () => {
+  Object.assign(note(), { section: "people", tag: null, statement: "Glenn pays.", verdict: "insufficient", verified_by: VA.id, verified_at: "2026-12-24T09:00:00Z", resolved_at: null, follow_up_date: null, suggested_task: null, supersedes_id: null });
+  const SECOND = randomUUID();
+  tables.facts.push({ ...note(), id: SECOND, statement: "Glenn is her brother." });
+  tables.events[0].status = "submitted";
+  tables.tasks = [];
+  const today = async () => ((await va("vaWorklist", {})).groups.find((g: Row) => g.key === "messages")?.items ?? []).map((i: Row) => i.title).sort();
+  const [ONE, TWO] = ["Jarvis said this is not true: Glenn is her brother.", "Jarvis said this is not true: Glenn pays."];
+  for (const fact_id of [NOTE, SECOND]) await user("answerFact", { fact_id, answer: "no" });
+  assert.deepEqual(await today(), [ONE, TWO]);
+  await va("vaOpened", { project_id: PROJECT, place: "note", note_id: SECOND });
+  assert.deepEqual(await today(), [TWO]);
+  await user("answerFact", { fact_id: NOTE, answer: "undo" });
+  assert.deepEqual(await today(), []);
+});
+
+test("U57: a note nobody has checked goes when she says it is not true, the older one stands again, and Undo brings it back", async () => {
+  const EARLIER = randomUUID();
+  Object.assign(note(), { section: "budget", tag: "Budget", statement: "Dana can go up to $385,000.", verdict: "pending", verified_by: null, verified_at: null, follow_up_date: null, suggested_task: null, resolved_at: null, supersedes_id: EARLIER });
+  const first = { ...tables.events[0], id: randomUUID(), title: "First call", status: "submitted" };
+  tables.events.push(first);
+  tables.events[0].status = "ready";
+  tables.tasks = [];
+  tables.facts.push({ ...note(), id: EARLIER, event_id: first.id, statement: "Dana can go up to $370,000.", verdict: "approved", supersedes_id: null });
+  const [before, FROM] = [JSON.stringify(tables.facts), "Dana can go up to $385,000."];
+  const mine = async () => (await user("getProject", { project_id: PROJECT })).facts.map((f: Row) => f.statement);
+  assert.deepEqual(await mine(), [FROM]);
+  await user("correctFact", { fact_id: NOTE, not_true: true, from_statement: FROM });
+  assert.deepEqual([note().verdict, note().verified_by, await mine()], ["declined", USER.id, ["Dana can go up to $370,000."]]);
+  await user("correctFact", { fact_id: NOTE, undo: true });
+  assert.deepEqual([JSON.stringify(tables.facts), await mine()], [before, [FROM]]);
+  await assert.rejects(user("correctFact", { fact_id: EARLIER, not_true: true, from_statement: "Dana can go up to $370,000." }), { status: 409 });
+});

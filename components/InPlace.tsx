@@ -164,7 +164,7 @@ export function AnswerRow<T extends { id: string }>({ answered, row, as = "div",
  * A note edited where it stands. The text is the caller's, so a refresh of the page behind never wipes it.
  * While the text differs from what was there, the Back button stays on the page and says why.
  */
-export function EditInPlace({ label, value, original, onChange, onSave, onCancel, busy, error, max = 400, alsoChanged, children }: { label: string; value: string; original: string; onChange: (text: string) => void; onSave: () => void; onCancel: () => void; busy?: boolean; error?: string | null; max?: number; /** Something in `children` differs from what was there. */ alsoChanged?: boolean; /** Another field of the same note, between the text and the buttons. */ children?: React.ReactNode }) {
+export function EditInPlace({ label, value, original, onChange, onSave, onCancel, busy, error, max = 400, alsoChanged, children, beside }: { label: string; value: string; original: string; onChange: (text: string) => void; onSave: () => void; onCancel: () => void; busy?: boolean; error?: string | null; max?: number; /** Something in `children` differs from what was there. */ alsoChanged?: boolean; /** Another field of the same note, between the text and the buttons. */ children?: React.ReactNode; /** Another way to answer, between Save and Cancel. */ beside?: React.ReactNode }) {
   const [blocked, setBlocked] = useState(false);
   const changed = value.trim() !== original.trim() || !!alsoChanged;
   useBackGuard(changed, () => setBlocked(true));
@@ -205,6 +205,7 @@ export function EditInPlace({ label, value, original, onChange, onSave, onCancel
         <Button size="sm" variant="primary" busy={busy} onClick={onSave}>
           Save
         </Button>
+        {beside}
         {/* Not greyed for the moment a save takes: it would only flicker. */}
         <Button size="sm" variant="ghost" onClick={() => !busy && onCancel()}>
           Cancel

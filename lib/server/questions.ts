@@ -13,6 +13,8 @@ export const ASK = "fact.ask";
 export const SETTLED = "fact.done";
 export const QUESTION_MAX = 200;
 export const ANSWER_MAX = 400;
+/** Her answer on a verified note when she pressed Not true and wrote nothing. */
+export const NOT_TRUE = "This is not true.";
 
 export interface OnNote {
   /** What the VA asks and nobody has answered yet. */
@@ -43,7 +45,7 @@ export function onNotes(rows: NoteRow[]): Map<string, OnNote> {
     else if (r.action === "fact.answer") {
       before.set(r.object_id, now);
       // Yes, Fix and Not true settle the question too, without words of their own.
-      found.set(r.object_id, { question: null, answer: d.answer === "answer" ? { text: String(d.words ?? ""), question: d.question || null, at: r.at } : now.answer });
+      found.set(r.object_id, { question: null, answer: d.answer === "answer" ? { text: String(d.words ?? ""), question: d.question || null, at: r.at, ...(d.not_right ? { not_right: d.not_right, ...("day" in d ? { day: d.day } : {}) } : {}) } : now.answer });
     } else if (r.action === "fact.answer_undo") {
       const was = before.get(r.object_id);
       if (was) found.set(r.object_id, { question: now.question ?? was.question, answer: was.answer });

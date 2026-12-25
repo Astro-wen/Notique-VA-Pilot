@@ -57,8 +57,8 @@ import { ANSWERED, asNew, firstWords, newMessagesOn, questionIn, type Said } fro
 import { answersSince, marksOn, newsFrom, placeOf } from "./news";
 import { OPENED, REOPENED, givenOn, openedSince, unopenedOn } from "./opened";
 import { firstName, whoActed } from "@/lib/client/who";
-import { ANSWER_MAX, ASK, QUESTION_MAX, SETTLED, askWith, readOnNotes } from "./questions";
-import { wantsWords } from "@/lib/client/asked";
+import { ANSWER_MAX, ASK, NOT_TRUE, QUESTION_MAX, SETTLED, askWith, readOnNotes } from "./questions";
+import { canSayNotRight, wantsWords } from "@/lib/client/asked";
 import { pendingSenderCount, syncAllMailboxes } from "./mail/sync";
 import { practiceMailAllowed } from "./mail/practice/allowed";
 import type {
@@ -1154,6 +1154,9 @@ async function newerNotesOf(notes: { id: string }[], ask = ""): Promise<{ id: st
   if (locked) throw new RpcError(`"${locked.title}" changed a note from this conversation. ${ask || `Reopen "${locked.title}" first.`}`, 409);
   return newer;
 }
+
+/** The User said that a note nobody has checked yet is not true. */
+const NOT_TRUE_ON_NEW = "fact.not_true";
 
 const TASK_WORDS = ["title", "description", "category"] as const;
 
@@ -2434,7 +2437,8 @@ async function buildProject(project: Project, forAgent: boolean, withUnverified 
   // Her answer stays under the note once the VA has approved or edited it. A note she put right or confirmed since has her own last word.
   const withAnswer = (f: Fact): Fact => {
     const answer = ["approved", "edited"].includes(f.verdict) && !f.confirmed_by_user && on.get(f.id)?.answer;
-    return answer ? { ...f, answer } : f;
+    // What she said is not right was about the note as it was before.
+    return answer && !answer.not_right ? { ...f, answer } : f;
   };
   let facts: Fact[] = [];
   let needsInput: Fact[] = [];
@@ -3816,8 +3820,8 @@ export const handlers: Record<string, Handler> = {
 
   /**
    * The VA settles a note the User answered in her own words, from Deal status and at any time: as it stands, or in the
-   * words the VA gives it. A promise can get another day with it (follow_up_date, a day or null). from_statement is what
-   * the screen showed. The note then stands as one the VA verified, and closes what it replaces.
+   * words the VA gives it. A note with a day can get another one with it (follow_up_date, a day or null). from_statement is
+   * what the screen showed. remove: she said it is not true, and it goes. Otherwise the note then stands as one the VA verified, and closes what it replaces.
    */
   async settleAnswer(ctx, args): Promise<{ ok: true }> {
     const p = staff(ctx);
@@ -3829,14 +3833,19 @@ export const handlers: Record<string, Handler> = {
     if (!answered || fact.statement !== args.from_statement || (await newerAccepted([fact])).length) throw new RpcError(NOTE_CHANGED, 409);
     const statement = args.statement === undefined ? (fact.statement as string) : str(args.statement, "The wording", 400);
     const held = await dayHeld(fact);
-    const day = fact.section === "next_steps" ? sentDay(args) : undefined;
-    const moved = day !== undefined && day !== held;
-    const verdict = moved || statement !== fact.statement ? "edited" : "approved";
+    const day = sentDay(args);
+    const moved = day !== undefined && day !== held && !args.remove;
+    const verdict = args.remove ? "declined" : moved || statement !== fact.statement ? "edited" : "approved";
     // One write, so nothing is half saved. The database allows it on a submitted conversation because a note left for the User is decided.
     const saved = await db().from("facts").update({ verdict, statement, verified_by: p.id, verified_at: new Date().toISOString(), resolved_at: null, ...(moved ? { follow_up_date: day } : {}) }).eq("id", fact.id).eq("verdict", "insufficient").eq("statement", fact.statement).not("resolved_at", "is", null).select("id");
     if ((wrote(saved) as { id: string }[]).length === 0) throw new RpcError(NOTE_CHANGED, 409);
     await audit(p, "fact.settle", "fact", fact.id, { verdict, statement, before_statement: fact.statement });
     if (moved) await audit(p, "fact.day", "fact", fact.id, { day, before: fact.follow_up_date ?? null, only: false, same: false });
+    if (verdict === "declined") {
+      await settleNotes(fact.project_id, [fact.id], { said: standsAsItWas(p, event.title) });
+      await withdraw(p.name.split(" ")[0], [fact]);
+      return { ok: true };
+    }
     // It counts like a note approved at submit: what it replaces is closed, and its work is suggested once.
     const over = await earlierNotes([fact]);
     if (over.length) {
@@ -3859,6 +3868,8 @@ export const handlers: Record<string, Handler> = {
    * follow_up_date (a day, or null for none) goes with the answer as in correctFact. The day the note has now is sent back.
    * answer "answer" with words: she answers a question in her own words. The note is closed and stays as it is, her words
    * are kept beside it. asked: the VA's question her screen showed, or null for none.
+   * answer "not_right": a verified note is not right. statement (and follow_up_date) is what is right, without it the note is
+   * not true. The note keeps its words and who verified it, and goes back to the VA as one she answered. See settleAnswer.
    */
   async answerFact(ctx, args) {
     const p = me(ctx);
@@ -3875,7 +3886,7 @@ export const handlers: Record<string, Handler> = {
     const [last] = answer === "undo" || answer === "answer" ? (q(await db().from("audit_log").select("actor_id,action,detail,at").in("action", ["fact.answer", "fact.answer_undo"]).eq("object_id", fact.id).order("at", { ascending: false }).limit(1)) as { actor_id: string; action: string; detail: any; at: string }[]) : [];
     if (answer === "undo" && last?.action === "fact.answer" && last.detail?.answer === "answer") {
       if (fact.verdict !== "insufficient" || !fact.resolved_at || last.actor_id !== p.id || Date.now() - new Date(last.at).getTime() > 15 * 60 * 1000) throw new RpcError("This answer can no longer be undone.", 409);
-      const back = wrote(await db().from("facts").update({ resolved_at: null }).eq("id", fact.id).eq("verdict", "insufficient").not("resolved_at", "is", null).select("id")) as { id: string }[];
+      const back = wrote(await db().from("facts").update({ resolved_at: null, ...(last.detail.not_right ? { verdict: last.detail.before_verdict } : {}) }).eq("id", fact.id).eq("verdict", "insufficient").not("resolved_at", "is", null).select("id")) as { id: string }[];
       if (back.length === 0) throw new RpcError(gone, 409);
       const resolved = (last.detail.resolved ?? []) as string[];
       if (resolved.length) wrote(await db().from("facts").update({ resolved_at: null }).in("id", resolved).select("id"));
@@ -3902,6 +3913,20 @@ export const handlers: Record<string, Handler> = {
       const on = await settleNotes(fact.project_id, [fact.id], { said: took });
       if (d.answer === "fix") await sayOn(on, (standing && changeLine(p.name, standing)) ?? took);
       else if (d.cancelled?.length) await sayOn(on.filter((t) => d.cancelled.includes(t.id)), took);
+      return { ok: true };
+    }
+
+    if (answer === "not_right") {
+      if (!["approved", "edited"].includes(fact.verdict) || fact.resolved_at || !canSayNotRight(fact) || fact.statement !== args.from_statement) throw new RpcError(NOTE_CHANGED, 409);
+      const words = args.statement === undefined ? NOT_TRUE : str(args.statement, "The wording", 400);
+      const day = args.statement === undefined ? undefined : sentDay(args);
+      const standing = (await userCorrections([fact.id])).get(fact.id) ?? null;
+      const put = (from: string, to: string, resolved_at: string | null) => db().from("facts").update({ verdict: to, resolved_at }).eq("id", fact.id).eq("verdict", from).eq("statement", fact.statement);
+      if ((wrote(await put(fact.verdict, "insufficient", now).is("resolved_at", null).select("id")) as { id: string }[]).length === 0) throw new RpcError(NOTE_CHANGED, 409);
+      const said = await db().from("audit_log").insert({ actor_id: p.id, action: "fact.answer", object_type: "fact", object_id: fact.id, detail: { answer: "answer", words, question: null, not_right: args.statement === undefined ? "no" : "words", ...(day === undefined ? {} : { day }), before_verdict: fact.verdict, standing } }).select("id");
+      // Her words live only there.
+      if (said.error) await put("insufficient", fact.verdict, null);
+      wrote(said);
       return { ok: true };
     }
 
@@ -4021,6 +4046,7 @@ export const handlers: Record<string, Handler> = {
    * follow_up_date (a day, or null for none) can be corrected with it or on its own. Both are stored as they were sent:
    * nothing is read out of the sentence. The tickets opened from the note say it in their first line.
    * requests: how many tickets the assistant already has that now carry the correction.
+   * not_true: nothing in it is right, so it goes as if the VA had declined it. Undo brings it back.
    */
   async correctFact(ctx, args) {
     const p = me(ctx);
@@ -4028,8 +4054,28 @@ export const handlers: Record<string, Handler> = {
     const fact = q(await db().from("facts").select("*").eq("id", uid(args.fact_id, "Note", NOTE_GONE)).maybeSingle()) as any;
     if (!fact) throw new RpcError(NOTE_GONE, 404);
     await loadProject(p, fact.project_id);
-    const event = q(await db().from("events").select("status,occurred_at").eq("id", fact.event_id).maybeSingle()) as { status: string; occurred_at: string } | null;
-    if (!event || !["ready", "in_review"].includes(event.status) || !["pending", "approved", "edited"].includes(fact.verdict) || fact.resolved_at) throw new RpcError(NOTE_CHANGED, 409);
+    const event = q(await db().from("events").select("id,title,settles,status,occurred_at").eq("id", fact.event_id).maybeSingle()) as { id: string; title: string; settles: unknown; status: string; occurred_at: string } | null;
+    if (!event || !["ready", "in_review"].includes(event.status) || !["pending", "approved", "edited", ...(args.undo ? ["declined"] : [])].includes(fact.verdict) || fact.resolved_at) throw new RpcError(NOTE_CHANGED, 409);
+
+    const first = p.name.split(" ")[0];
+    if (args.not_true) {
+      if (!canSayNotRight(fact) || fact.statement !== args.from_statement) throw new RpcError(NOTE_CHANGED, 409);
+      const saved = await db().from("facts").update({ verdict: "declined", verified_by: p.id, verified_at: new Date().toISOString() }).eq("id", fact.id).eq("statement", fact.statement).eq("verdict", fact.verdict).select("id");
+      if (saved.error?.message.includes("EVENT_LOCKED") || (wrote(saved) as { id: string }[]).length === 0) throw new RpcError(NOTE_CHANGED, 409);
+      await audit(p, NOT_TRUE_ON_NEW, "fact", fact.id, { before_verdict: fact.verdict, before_verified_by: fact.verified_by ?? null, before_verified_at: fact.verified_at ?? null });
+      await untickReplaced(p, event, fact, true);
+      await settleNotes(fact.project_id, [fact.id], { said: `${first} said that "${event.title}" is not right about this. This stands as it was.` });
+      return { ok: true, requests: 0 };
+    }
+    if (args.undo && fact.verdict === "declined") {
+      const [d] = (q(await db().from("audit_log").select("detail").eq("action", NOT_TRUE_ON_NEW).eq("object_id", fact.id).order("at", { ascending: false }).limit(1)) as { detail: any }[]).map((r) => r.detail);
+      if (!d || fact.verified_by !== p.id) throw new RpcError("This can no longer be undone.", 409);
+      const back = await db().from("facts").update({ verdict: d.before_verdict, verified_by: d.before_verified_by, verified_at: d.before_verified_at }).eq("id", fact.id).eq("verdict", "declined").eq("verified_by", p.id).select("id");
+      if (back.error?.message.includes("EVENT_LOCKED") || (wrote(back) as { id: string }[]).length === 0) throw new RpcError(NOTE_CHANGED, 409);
+      await untickReplaced(p, event, fact, false);
+      await settleNotes(fact.project_id, [fact.id]);
+      return { ok: true, requests: 0 };
+    }
 
     if (args.undo) {
       const log = ((await db().from("audit_log").select("action,detail,at").in("action", ["fact.correct", "fact.correct_undo"]).eq("object_id", fact.id).order("at", { ascending: false }).limit(1)).data ?? []) as { action: string; detail: any; at: string }[];

@@ -120,9 +120,15 @@ interface Act {
   detail: { answer?: string } | null;
 }
 
+const answerActs = async (userIds: string[], since: string, fail: Fail) => rowsOf<Act>(await db().from("audit_log").select("action,actor_id,object_id,at,detail").eq("action", "fact.answer").in("actor_id", userIds).gte("at", since).order("at", { ascending: false }).limit(1000), fail);
+
 /** What these Users answered since then, newest first. One that was taken back, or whose note the VA settled since, is left out. */
 export async function answersSince(userIds: string[], since: string, fail: Fail): Promise<NoteAnswer[]> {
-  const said = rowsOf<Act>(await db().from("audit_log").select("action,actor_id,object_id,at,detail").eq("action", "fact.answer").in("actor_id", userIds).gte("at", since).order("at", { ascending: false }).limit(1000), fail).filter((r) => r.detail?.answer === "answer");
+  return standingAnswers(await answerActs(userIds, since, fail), since, fail);
+}
+
+async function standingAnswers(acts: Act[], since: string, fail: Fail): Promise<NoteAnswer[]> {
+  const said = acts.filter((r) => r.detail?.answer === "answer");
   const by = new Map(said.map((r) => [r.object_id, r.actor_id]));
   if (by.size === 0) return [];
   const [notes, on] = await Promise.all([inParts<{ id: string; project_id: string; statement: string }>([...by.keys()], (part) => db().from("facts").select("id,project_id,statement").in("id", part).eq("verdict", "insufficient"), fail), readOnNotes([...by.keys()], fail)]);
@@ -134,32 +140,46 @@ export async function answersSince(userIds: string[], since: string, fail: Fail)
     .sort((a, b) => b.answer.at.localeCompare(a.answer.at));
 }
 
+/** The notes they were asked about and said are not true. One they took back stands again, so it is left out. */
+async function saidNotTrue(acts: Act[], fail: Fail): Promise<News[]> {
+  const said = new Map<string, Act>();
+  for (const a of acts) if (!said.has(a.object_id)) said.set(a.object_id, a);
+  const no = [...said.values()].filter((a) => a.detail?.answer === "no").map((a) => a.object_id);
+  const notes = await inParts<{ id: string; project_id: string; statement: string; verified_by: string | null }>(no, (part) => db().from("facts").select("id,project_id,statement,verified_by").in("id", part).eq("verdict", "declined"), fail);
+  return notes.flatMap((n): News[] => {
+    const act = said.get(n.id) as Act;
+    return n.verified_by === act.actor_id ? [{ kind: "not_true", id: n.id, agent_id: act.actor_id, project_id: n.project_id, at: act.at, text: firstWords(n.statement), about: null }] : [];
+  });
+}
+
 /** One thing a User did, as a row of Today. */
 export interface News {
-  kind: "answer" | "cancelled" | "file";
+  kind: "answer" | "not_true" | "cancelled" | "file";
   /** The note, the ticket or the file. */
   id: string;
   agent_id: string;
   project_id: string;
   at: string;
-  /** Her words, the title of the request, or the name of the file. */
+  /** Her words, the note she says is not true, the title of the request, or the name of the file. */
   text: string;
-  /** What she answered, for an answer, and the request a file was added to. */
+  /** What she answered, for an answer, what is right in her words, and the request a file was added to. */
   about: string | null;
   /** That request. */
   task_id?: string;
 }
 
 /** The place where a VA sees it. Opening that place is what clears it, for an answer the note itself. */
-export const placeOf = (n: Pick<News, "kind" | "id" | "project_id" | "task_id">): string => (n.kind === "cancelled" || n.task_id ? `task:${n.task_id ?? n.id}` : n.kind === "answer" ? `note:${n.id}` : `files:${n.project_id}`);
+export const placeOf = (n: Pick<News, "kind" | "id" | "project_id" | "task_id">): string => (n.kind === "cancelled" || n.task_id ? `task:${n.task_id ?? n.id}` : n.kind === "answer" || n.kind === "not_true" ? `note:${n.id}` : `files:${n.project_id}`);
 
 /** What these Users did that has not been opened yet, newest first. */
 export async function newsFrom(userIds: string[], viewer: Viewer, fail: Fail): Promise<News[]> {
   if (userIds.length === 0) return [];
   const since = new Date(Date.now() - NEWS_DAYS * DAY_MS).toISOString();
   type Ticket = { id: string; agent_id: string; project_id: string; title: string };
-  const [answers, cancels, files] = await Promise.all([
-    answersSince(userIds, since, fail),
+  const acts = answerActs(userIds, since, fail);
+  const [answers, untrue, cancels, files] = await Promise.all([
+    acts.then((all) => standingAnswers(all, since, fail)),
+    acts.then((all) => saidNotTrue(all, fail)),
     (async () => {
       const acts = rowsOf<Act>(await db().from("audit_log").select("action,actor_id,object_id,at,detail").eq("action", "task.cancel").in("actor_id", userIds).gte("at", since).order("at", { ascending: false }).limit(1000), fail);
       const at = new Map(acts.map((a) => [a.object_id, a.at]));
@@ -176,7 +196,11 @@ export async function newsFrom(userIds: string[], viewer: Viewer, fail: Fail): P
         .map((f): News => ({ kind: "file", id: f.id, agent_id: f.uploaded_by, project_id: f.project_id, at: f.created_at, text: f.name, about: tickets.get(f.task_id ?? "")?.title ?? null, ...(f.task_id ? { task_id: f.task_id } : {}) }));
     })(),
   ]);
-  const all = [...answers.map((a): News => ({ kind: "answer", id: a.id, agent_id: a.agent_id, project_id: a.project_id, at: a.answer.at, text: firstWords(a.answer.text), about: a.answer.question ?? a.statement })), ...cancels, ...files];
+  const news = ({ id, agent_id, project_id, statement, answer }: NoteAnswer): News =>
+    answer.not_right
+      ? { kind: "not_true", id, agent_id, project_id, at: answer.at, text: firstWords(statement), about: answer.not_right === "words" ? answer.text : null }
+      : { kind: "answer", id, agent_id, project_id, at: answer.at, text: firstWords(answer.text), about: answer.question ?? statement };
+  const all: News[] = [...answers.map(news), ...untrue, ...cancels, ...files];
   if (all.length === 0) return [];
   const opened = lastOpened(await openings([...new Set(all.map((n) => placeOf(n).split(":")[1]))], fail), viewer);
   return all.filter((n) => Date.parse(n.at) > (opened.get(placeOf(n)) ?? 0)).sort((a, b) => Date.parse(b.at) - Date.parse(a.at));

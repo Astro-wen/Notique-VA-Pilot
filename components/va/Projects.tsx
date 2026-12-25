@@ -530,8 +530,10 @@ export function ProjectView({ nav, projectId, tab, taskId, note }: { nav: VaNav;
               <section className="rounded-xl border border-line bg-white px-4 pt-3">
                 <SectionTitle count={data.userDeclined.length}>{first} said these are not true</SectionTitle>
                 <div className="divide-y divide-line">
-                  {data.userDeclined.slice(0, 10).map((f) => (
-                    <FactRow key={f.id} fact={f} tz={tz} userName={first} />
+                  {data.userDeclined.filter((f, i) => i < 10 || f.id === note).map((f) => (
+                    <div key={f.id} id={`note-${f.id}`} className="-mx-2 rounded-lg px-2">
+                      <FactRow fact={f} tz={tz} userName={first} />
+                    </div>
                   ))}
                 </div>
               </section>

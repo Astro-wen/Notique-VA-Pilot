@@ -1,9 +1,12 @@
 "use client";
-import { useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import { BadgeCheck, CalendarClock, Check, ChevronDown, CircleDashed } from "lucide-react";
 import { namesOldAmount, saysAgain } from "@/lib/client/figures";
+import { canSayNotRight } from "@/lib/client/asked";
 import { clock, dateOnly, dayUnder, inSentence, oldDay } from "@/lib/client/format";
 import { OPEN_SECTIONS, PROFILE_GROUPS, type Fact } from "@/lib/types";
+import { sentTo } from "@/lib/client/who";
+import { FixNote, type Correction, type Fixes } from "./agent/FixNote";
 import { criterion } from "./criterion";
 import { ordered, underTitles } from "./dealNote";
 import { AnswerRow, useAnswered } from "./InPlace";
@@ -37,7 +40,7 @@ function tagLabel(fact: Fact, user?: string | null): string | null {
  * The User reads "Unverified" on a note only with `mixed`, when others beside it are checked, and never "Verified".
  * She reads no label either: the sentence says it. Only under Criteria she reads how firm a note is, beside its date. The VA reads a mark only on a note that is not simply verified, and none on one the User said is not true.
  */
-export function FactRow({ fact, tz, action, asUser, userName, sourced, mixed = true, change, confirm, lineAction }: { fact: Fact; tz?: string; action?: React.ReactNode; /** On a phone this stands at the end of the date line, in place of `action`. */ lineAction?: React.ReactNode; asUser?: boolean; userName?: string; sourced?: boolean; mixed?: boolean; /** The line of its request that says what changed, for the User. */ change?: string | null; /** The User is asked about this note: the question stands above it, and the ways to answer above its source. */ confirm?: { question?: React.ReactNode; field?: React.ReactNode; buttons?: React.ReactNode } }) {
+export function FactRow({ fact, tz, action, asUser, userName, sourced, mixed = true, change, confirm, lineAction, inside }: { fact: Fact; tz?: string; action?: React.ReactNode; /** On a phone this stands at the end of the date line, in place of `action`. */ lineAction?: React.ReactNode; /** Stands under the quote of an opened note. */ inside?: React.ReactNode; asUser?: boolean; userName?: string; sourced?: boolean; mixed?: boolean; /** The line of its request that says what changed, for the User. */ change?: string | null; /** The User is asked about this note: the question stands above it, and the ways to answer above its source. */ confirm?: { question?: React.ReactNode; field?: React.ReactNode; buttons?: React.ReactNode } }) {
   const [open, setOpen] = useState(false);
   const label = asUser ? null : tagLabel(fact, userName);
   const firm = asUser ? criterion(fact) : null;
@@ -96,12 +99,12 @@ export function FactRow({ fact, tz, action, asUser, userName, sourced, mixed = t
           )}
           {quote && !beside ? <> {quote}</> : null}
         </p>
-        {fact.answer && asUser ? <p className="mt-1 text-[15px] leading-snug [overflow-wrap:anywhere]">You answered: {fact.answer.text}</p> : null}
+        {fact.answer && asUser ? <p className="mt-1 text-[15px] leading-snug [overflow-wrap:anywhere]">You {fact.answer.not_right ? "said" : "answered"}: {fact.answer.text}</p> : null}
         {fact.answer && !asUser ? (
           <div className="mt-1.5 text-sm [overflow-wrap:anywhere]">
             {fact.answer.question ? <p className="text-ink-2">{fact.answer.question}</p> : null}
             <p className="font-medium">
-              {userName ?? "User"} answered: {fact.answer.text}
+              {userName ?? "User"} {fact.answer.not_right ? "said" : "answered"}: {fact.answer.text}
             </p>
           </div>
         ) : null}
@@ -158,6 +161,7 @@ export function FactRow({ fact, tz, action, asUser, userName, sourced, mixed = t
                 <span className="block">{ev.quote}</span>
               </blockquote>
             ))}
+            {inside}
           </div>
         </Fold>
       </div>
@@ -168,6 +172,19 @@ export function FactRow({ fact, tz, action, asUser, userName, sourced, mixed = t
 
 /** Work the User asked for is done once its ticket is delivered. A promise still has to reach the client. */
 const isDelivered = (f: Fact) => f.tag === "Request" && !!f.work_delivered_at;
+
+/** How long Undo stays beside what she just said about a note. */
+const UNDO_MS = 8000;
+
+/** What the User says about a note by herself: what is right, or that nothing in it is. */
+export interface NotRight {
+  fixes: Fixes;
+  /** Her assistant's first name. */
+  vaName: string | null;
+  /** Saves what is right, or null for not true. Both resolve once the page shows it, and throw with a sentence for the person. */
+  say: (fact: Fact, to: Correction | null) => Promise<unknown>;
+  undo: (fact: Fact) => Promise<unknown>;
+}
 
 /** What she promised comes first for the User. The rest keeps its order. */
 const USER_GROUPS = [...PROFILE_GROUPS].sort((a, b) => Number(b.key === "next_steps") - Number(a.key === "next_steps"));
@@ -189,6 +206,7 @@ export function DealFacts({
   changes,
   replies = [],
   settle,
+  notRight,
 }: {
   facts: Fact[];
   tz?: string;
@@ -205,6 +223,8 @@ export function DealFacts({
   replies?: Fact[];
   /** For the VA: what stands under such a note to settle it. `close` marks it resolved. */
   settle?: (fact: Fact, how: { busy: boolean; close: () => void }) => React.ReactNode;
+  /** For the User: an opened note has "Not right". */
+  notRight?: NotRight;
 }) {
   const answered = useAnswered([...facts, ...replies.filter((f) => !asUser || f.section !== "questions")]);
   const questions = asUser ? replies.filter((f) => f.section === "questions") : [];
@@ -212,6 +232,39 @@ export function DealFacts({
   const [failed, setFailed] = useState<{ id: string; message: string } | null>(null);
   const [chosen, setChosen] = useState<Record<string, boolean>>({});
   const unanswered = new Set(answered.open.map((f) => f.id));
+  // What she said about a note that stays where it is. The note is kept as it was then, for Undo.
+  const [said, setSaid] = useState<{ fact: Fact; text: string } | null>(null);
+  const saidFor = useRef(0);
+  useEffect(() => () => window.clearTimeout(saidFor.current), []);
+
+  /** Sends what she says about a note, or with null takes it back. A note nobody has checked goes when it is not true. Any other one stays, with her words. */
+  async function tell(fact: Fact, to: Correction | "no" | null) {
+    if (!notRight || busy) return;
+    const { fixes, vaName, say, undo } = notRight;
+    if (to && to !== "no") {
+      if (fixes.same(fact)) return fixes.stop(fact.id);
+      const missing = fixes.missing(fact);
+      if (missing) return setFailed({ id: fact.id, message: missing });
+    }
+    const goes = to === "no" && !!fact.unverified;
+    setBusy(`${fact.id}:${to === "no" ? "no" : "say"}`);
+    setFailed(null);
+    window.clearTimeout(saidFor.current);
+    if (goes) answered.hold(fact);
+    try {
+      if (!to) await undo(fact);
+      else await say(fact, to === "no" ? null : to);
+      if (to) fixes.stop(fact.id);
+      if (goes) answered.settle(fact.id, "Removed.", () => undo(fact));
+      setSaid(to && !goes ? { fact, text: fact.unverified ? "Saved." : sentTo(vaName) } : null);
+      if (to && !goes) saidFor.current = window.setTimeout(() => setSaid(null), UNDO_MS);
+    } catch (err) {
+      if (goes) answered.release(fact.id);
+      setFailed({ id: fact.id, message: (err as Error).message });
+    } finally {
+      setBusy(null);
+    }
+  }
 
   async function close(fact: Fact) {
     if (!resolveInPlace) return;
@@ -257,6 +310,28 @@ export function DealFacts({
                   <AnswerRow key={f.id} answered={answered} row={f}>
                     {(held) => (
                       <div id={`note-${f.id}`} className="-mx-2 rounded-lg px-2">
+                        {notRight?.fixes.open === f.id && !unsettled ? (
+                          <div className="py-3">
+                            <p className="mb-2 text-[15px] font-semibold">What is right?</p>
+                            <FixNote
+                              fact={f}
+                              fixes={notRight.fixes}
+                              label="What is right?"
+                              busy={busy === `${f.id}:say`}
+                              onTyped={() => setFailed(null)}
+                              onSave={() => void tell(f, notRight.fixes.result(f))}
+                              onCancel={() => {
+                                notRight.fixes.stop(f.id);
+                                setFailed(null);
+                              }}
+                              beside={
+                                <Button size="sm" variant="ghost" busy={busy === `${f.id}:no`} onClick={() => void tell(f, "no")}>
+                                  Not true
+                                </Button>
+                              }
+                            />
+                          </div>
+                        ) : (
                         <FactRow
                           fact={f}
                           tz={tz}
@@ -265,6 +340,22 @@ export function DealFacts({
                           sourced={!!one}
                           mixed={mixed}
                           change={changes?.get(f.id)}
+                          inside={
+                            notRight && !unsettled && canSayNotRight(f) ? (
+                              <Button
+                                variant="ghost"
+                                size="sm"
+                                className="-ml-3 !font-normal !text-ink-3"
+                                onClick={() => {
+                                  if (busy) return;
+                                  setFailed(null);
+                                  notRight.fixes.start(f.id);
+                                }}
+                              >
+                                Not right
+                              </Button>
+                            ) : null
+                          }
                           lineAction={
                             asUser && canClose ? (
                               <Button variant="link" size="sm" className="!text-ink-2" busy={busy === f.id} disabled={held} onClick={() => void close(f)}>
@@ -285,6 +376,16 @@ export function DealFacts({
                             ) : null
                           }
                         />
+                        )}
+                        <Fold open={said?.fact.id === f.id} enter>
+                          <p className="flex items-center gap-2 pb-3 text-[13px] text-ink-2 pointer-coarse:text-sm" role="status">
+                            <Check className="h-4 w-4 shrink-0 text-ok" aria-hidden />
+                            {said?.fact.id === f.id ? said.text : null}
+                            <Button variant="link" size="sm" busy={busy === `${f.id}:say`} onClick={() => said && void tell(said.fact, null)}>
+                              Undo
+                            </Button>
+                          </p>
+                        </Fold>
                         {unsettled && settle ? settle(f, { busy: held || busy === f.id, close: () => void close(f) }) : null}
                         {failed?.id === f.id ? (
                           <p role="alert" className="-mt-1 pb-3 text-[13px] text-bad pointer-coarse:text-sm">

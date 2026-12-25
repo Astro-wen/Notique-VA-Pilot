@@ -8,7 +8,7 @@ import type { EventRow, Fact, FileRow, Project, ProjectDetail, Task } from "@/li
 import { AddEventDialog } from "../AddEventDialog";
 import { RowTitle } from "../Amounts";
 import { ContactsDialog, ContactsLine } from "../ClientContacts";
-import { DealFacts, FactRow } from "../DealFacts";
+import { DealFacts, FactRow, type NotRight } from "../DealFacts";
 import { ConfirmItems } from "./ConfirmItems";
 import { AnswerRow, useAnswered } from "../InPlace";
 import { useFixes, type Correction } from "./FixNote";
@@ -307,6 +307,7 @@ export function AgentProject({ projectId, preview, onBack, openRequest, show, on
   // What she is typing into a Fix box stays while she looks at another tab or another client.
   const fixes = useFixes(`${projectId}.notes`, data?.agent.timezone);
   const answers = useFixes(`${projectId}.confirm`, data?.agent.timezone);
+  const rights = useFixes(`${projectId}.right`, data?.agent.timezone);
 
   // Closing the request takes it out of the address. The person stays on Requests, where it was.
   const shownProject = useRef(projectId);
@@ -374,6 +375,27 @@ export function AgentProject({ projectId, preview, onBack, openRequest, show, on
     }
     await reload(true);
     return answer;
+  };
+
+  // The same for a note she opened herself. One that was verified goes back to the assistant with her words.
+  const notRight: NotRight = {
+    fixes: rights,
+    vaName,
+    say: async (fact, to) => {
+      if (fact.unverified && to) return correct(fact, to);
+      try {
+        await (fact.unverified ? rpc("correctFact", { fact_id: fact.id, not_true: true, from_statement: fact.statement }) : rpc("answerFact", { fact_id: fact.id, answer: "not_right", from_statement: fact.statement, ...to }));
+      } catch (err) {
+        if (err instanceof ApiError && err.status === 409) await reload(true);
+        throw err;
+      }
+      await reload(true);
+    },
+    undo: async (fact) => {
+      if (fact.unverified) return correct(fact, null);
+      await rpc("answerFact", { fact_id: fact.id, answer: "undo" });
+      await reload(true);
+    },
   };
 
   const rename = async (name: string) => {
@@ -558,7 +580,7 @@ export function AgentProject({ projectId, preview, onBack, openRequest, show, on
               </Card>
             )
           ) : (
-            <DealFacts facts={data.facts} tz={tz} resolveInPlace={preview ? undefined : resolve} asUser collapsible mixed={mixed} changes={changes} replies={data.userAnswered} />
+            <DealFacts facts={data.facts} tz={tz} resolveInPlace={preview ? undefined : resolve} asUser collapsible mixed={mixed} changes={changes} replies={data.userAnswered} notRight={preview ? undefined : notRight} />
           )}
         </div>
       ) : null}
