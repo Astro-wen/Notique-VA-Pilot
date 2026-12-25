@@ -123,14 +123,17 @@ export function FactRow({ fact, tz, action, asUser, userName, sourced, mixed = t
             ) : null}
           </div>
         ) : null}
-        {day && asUser ? (
+        {asUser && (day || delivered) ? (
           <p className="mt-1.5 flex items-center gap-1.5 text-[13px] tabular-nums text-ink-2 pointer-coarse:text-sm">
             <CalendarClock className="h-3.5 w-3.5 shrink-0 text-ink-3" />
-            {day}
+            <span className="flex flex-wrap gap-x-3">
+              {day ? <span>{day}</span> : null}
+              {delivered ? <span>{delivered}</span> : null}
+            </span>
           </p>
         ) : null}
         {confirm?.field ? <div className="mt-2.5">{confirm.field}</div> : null}
-        {asUser && (confirm?.buttons || lineAction || opens || firm || delivered || mark) ? (
+        {asUser && (confirm?.buttons || lineAction || opens || firm || mark) ? (
           <div className={cx("flex flex-wrap items-center gap-x-3", confirm ? "mt-2.5" : "mt-1 gap-y-1.5")}>
             {confirm?.buttons}
             {opens ? (
@@ -140,7 +143,6 @@ export function FactRow({ fact, tz, action, asUser, userName, sourced, mixed = t
               </button>
             ) : null}
             {firm ? <span className="text-[13px] text-ink-2 pointer-coarse:text-sm">{firm}</span> : null}
-            {delivered ? <span className="text-[13px] tabular-nums text-ink-2 pointer-coarse:text-sm">{delivered}</span> : null}
             {mark}
             {lineAction ? <span className="ml-auto sm:hidden">{lineAction}</span> : null}
           </div>
