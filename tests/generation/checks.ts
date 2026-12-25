@@ -95,7 +95,7 @@ function sentence(where: string, text: string, c: Case, allowed: { amounts: Set<
     else if (d.weekday && DAYS[new Date(`${real}T00:00:00Z`).getUTCDay()] !== d.weekday) say(`${d.words} is not a ${d.weekday}`);
   }
   for (const n of amountsIn(text)) if (!allowed.amounts.has(n)) say(`names $${n.toLocaleString("en-US")}, an amount nobody said`);
-  if (/\bthe agent\b/i.test(text)) say('rule 11: says "the agent" instead of her name');
+  if (/\bthe agent\b/i.test(text)) say('rules 7f and 11: says "the agent" instead of her name');
   for (const n of c.never ?? []) if (n.words.test(text) && !(n.inSummary && where === "summary")) say(n.why);
   return out;
 }
