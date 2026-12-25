@@ -1,0 +1,115 @@
+"use client";
+import { useState } from "react";
+import { createPortal } from "react-dom";
+import { Mail, Phone } from "lucide-react";
+import { rpc } from "@/lib/client/api";
+import { dayName, phoneText, toLocalInput } from "@/lib/client/format";
+import type { AgentSummary, UserNote } from "@/lib/types";
+import { Button, ErrorNote, Modal, Spinner, Textarea, useLoad, useToast } from "../ui";
+
+/** The link beside the User's name, and the window behind it: how to reach the User, and what the VAs wrote down for each other. */
+export function AboutUser({ user }: { user: AgentSummary }) {
+  const first = user.name.split(" ")[0];
+  const toast = useToast();
+  const { data, error, reload } = useLoad(() => rpc<UserNote | null>("userNote", { agent_id: user.id }), [user.id]);
+  const [open, setOpen] = useState(false);
+  // The words typed here, with the version they were typed over. Null until somebody types.
+  const [draft, setDraft] = useState<{ body: string; seen: string | null } | null>(null);
+  /** Somebody saved while this was being typed. */
+  const [newer, setNewer] = useState<UserNote | null>(null);
+  const [busy, setBusy] = useState(false);
+  const [failed, setFailed] = useState<string | null>(null);
+
+  function show() {
+    setDraft(null);
+    setNewer(null);
+    setFailed(null);
+    setOpen(true);
+    void reload(true);
+  }
+
+  async function save() {
+    if (!draft) return setOpen(false);
+    setBusy(true);
+    setFailed(null);
+    try {
+      const res = await rpc<{ saved: boolean; note: UserNote }>("saveUserNote", { agent_id: user.id, body: draft.body, seen: draft.seen });
+      if (res.saved) {
+        await reload(true);
+        setOpen(false);
+        toast("Saved.");
+      } else {
+        setNewer(res.note);
+        // Once it was read, Save puts the words below in its place.
+        setDraft({ ...draft, seen: res.note.updated_at });
+      }
+    } catch (err) {
+      setFailed((err as Error).message);
+    } finally {
+      setBusy(false);
+    }
+  }
+
+  // Not there until the server knows of it.
+  if (!data && !error) return null;
+  const note = newer ?? data;
+  return (
+    <>
+      <Button variant="link" size="sm" className="shrink-0" onClick={show}>
+        About {first}
+      </Button>
+      {/* Out of the header, which lies under the sections on a phone and would give the window its grey. */}
+      {createPortal(
+        <Modal
+          open={open}
+          onClose={() => setOpen(false)}
+          title={`About ${first}`}
+          footer={
+            note ? (
+              <>
+                <Button onClick={() => setOpen(false)}>Cancel</Button>
+                <Button variant="primary" busy={busy} onClick={() => void save()}>
+                  Save
+                </Button>
+              </>
+            ) : null
+          }
+        >
+          {note ? (
+            <div className="space-y-4">
+              <div className="flex flex-wrap gap-x-4 gap-y-1 text-sm">
+                {note.phone ? (
+                  <a href={`tel:${note.phone}`} className="btn inline-flex items-center gap-1.5 text-accent hover:underline">
+                    <Phone className="h-3.5 w-3.5" aria-hidden />
+                    {phoneText(note.phone)}
+                  </a>
+                ) : null}
+                <a href={`mailto:${note.email}`} className="btn inline-flex min-w-0 items-center gap-1.5 text-accent hover:underline">
+                  <Mail className="h-3.5 w-3.5 shrink-0" aria-hidden />
+                  <span className="min-w-0 break-words">{note.email}</span>
+                </a>
+              </div>
+              {newer ? (
+                <div role="alert" className="rounded-lg bg-warn-soft px-3 py-2.5 text-sm">
+                  <p className="font-medium text-warn">{newer.updated_by ?? "Somebody"} changed this. Read it first.</p>
+                  <p className="mt-1 max-h-60 overflow-y-auto whitespace-pre-wrap [overflow-wrap:anywhere]">{newer.body || "The text was removed."}</p>
+                </div>
+              ) : null}
+              <div>
+                <Textarea autoFocus rows={7} maxLength={4000} aria-label={`About ${first}`} value={draft?.body ?? note.body} onChange={(e) => setDraft({ body: e.target.value, seen: draft ? draft.seen : note.updated_at })} />
+                <p className="mt-1.5 text-[13px] text-ink-3">{first} cannot see this.</p>
+                {note.updated_at ? <p className="text-[13px] tabular-nums text-ink-3">{`Last changed ${note.updated_by ? `by ${note.updated_by}, ` : ""}${dayName(toLocalInput(note.updated_at, user.timezone).slice(0, 10))}`}</p> : null}
+              </div>
+              {failed ? <ErrorNote message={failed} /> : null}
+            </div>
+          ) : error ? (
+            <ErrorNote message={error} onRetry={() => void reload()} />
+          ) : (
+            <Spinner />
+          )}
+        </Modal>,
+        document.body,
+      )}
+    </>
+  );
+}

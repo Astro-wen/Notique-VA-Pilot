@@ -20,6 +20,7 @@ import { Qc } from "./Qc";
 import { Checkin } from "./Checkin";
 import { AgentPreview } from "./AgentPreview";
 import { Today } from "./Today";
+import { AboutUser } from "./AboutUser";
 import { afterSwitch, tabTitle } from "./words";
 
 export type VaView = "today" | "queue" | "event" | "projects" | "project" | "tasks" | "checkin" | "sources" | "qc" | "preview";
@@ -208,10 +209,11 @@ export function Console() {
   }
 
   const focus = view === "event";
-  // A conversation goes back to where it was opened: Today, a ticket, or else the queue.
+  // A conversation goes back to where it was opened: Today, a ticket, Quality review, or else the queue.
   const goBack = () => {
     if (params.get("from") === "today") go("today");
     else if (params.get("from") === "ticket" && params.get("project")) go("project", { id: params.get("project") ?? undefined, tab: params.get("tab") ?? "tickets", task: params.get("task") ?? undefined, from: params.get("via") ?? undefined });
+    else if (params.get("from") === "qc") go("qc", { range: params.get("range") ?? undefined, open: params.get("open") ?? undefined });
     else go("queue");
   };
   const verifyNav: VaNav | null = nav && { ...nav, /* What is wrong everywhere is no message that came in. */ waiting: me?.profile.role === "admin" ? 0 : waiting, go: (next, extra) => (next === "queue" ? goBack() : go(next, extra)) };
@@ -230,16 +232,16 @@ export function Console() {
         <Link href="/va" aria-label="Today" onClick={(e) => mustStay() && e.preventDefault()}>
           <Logo />
         </Link>
-        <div className="ml-auto flex items-center gap-3">
+        <div className="ml-auto flex min-w-0 items-center gap-3">
           {agents.length > 0 && agent && view !== "today" ? (
-            <div data-tour="agent-select" className="flex items-center gap-2 text-[13px] text-ink-3">
+            <div data-tour="agent-select" className="flex min-w-0 items-center gap-2 text-[13px] text-ink-3">
               {agents.length === 1 ? (
                 <span className="text-sm font-medium text-ink">
                   <span className="sr-only">User </span>
                   {agent.name}
                 </span>
               ) : (
-                <Select aria-label="User" className="!h-8 !w-auto max-w-56 font-medium text-ink sm:max-w-72" value={agent.id} onChange={(e) => chooseAgent(e.target.value)}>
+                <Select aria-label="User" className="!h-8 !w-auto min-w-0 max-w-56 font-medium text-ink sm:max-w-72" value={agent.id} onChange={(e) => chooseAgent(e.target.value)}>
                   {agents.includes(agent) ? null : (
                     <option value={agent.id} hidden>
                       {agent.name}
@@ -253,6 +255,7 @@ export function Console() {
                   ))}
                 </Select>
               )}
+              <AboutUser user={agent} />
               <span className="hidden text-xs md:inline">{tzAbbr(agent.timezone)}</span>
             </div>
           ) : null}

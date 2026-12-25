@@ -1,10 +1,13 @@
 "use client";
 import { useState } from "react";
+import { useSearchParams } from "next/navigation";
+import { ChevronRight } from "lucide-react";
 import { rpc } from "@/lib/client/api";
 import { FEEDBACK_LABEL, minutes } from "@/lib/client/format";
 import type { QcResult } from "@/lib/types";
 import { Card, ErrorNote, PageHeader, SectionTitle, Spinner, Tabs, cx, useLoad } from "../ui";
 import type { VaNav } from "./Console";
+import { CorrectedList } from "./CorrectedList";
 
 type Range = "week" | "all";
 
@@ -17,20 +20,30 @@ function Stat({ label, value }: { label: string; value: string | number | null }
   );
 }
 
-/** One line of a breakdown: the count and its share stand in their own columns, so a list reads down like a table. */
-function Bar({ label, value, total }: { label: string; value: number; total: number }) {
+/** One line of a breakdown: the count and its share stand in their own columns, so a list reads down like a table. With onToggle it opens what it counts. */
+function Bar({ label, value, total, open, onToggle }: { label: string; value: number; total: number; open?: boolean; onToggle?: () => void }) {
   const pct = total ? Math.round((value / total) * 100) : 0;
-  return (
-    <div>
+  const line = (
+    <>
       <div className="flex items-baseline gap-3 text-[13px] tabular-nums">
-        <span className="flex-1 text-ink-2">{label}</span>
+        <span className="flex flex-1 items-center gap-1 text-ink-2">
+          {label}
+          {onToggle ? <ChevronRight className={cx("h-3.5 w-3.5 text-ink-3", open && "rotate-90")} aria-hidden /> : null}
+        </span>
         <span className={cx("font-semibold", value === 0 && "text-ink-3")}>{value}</span>
         <span className="w-10 text-right text-ink-3">{pct}%</span>
       </div>
       <div className="mt-1 h-1.5 rounded-full bg-page">
         <div className="h-1.5 rounded-full bg-ink" style={{ width: `${pct}%` }} />
       </div>
-    </div>
+    </>
+  );
+  return onToggle ? (
+    <button className="btn block w-full rounded-sm text-left" aria-expanded={!!open} onClick={onToggle}>
+      {line}
+    </button>
+  ) : (
+    <div>{line}</div>
   );
 }
 
@@ -38,7 +51,10 @@ function Bar({ label, value, total }: { label: string; value: number; total: num
 const span = (m: number | null) => (m === null ? null : m < 0.5 ? "Under 1 min" : minutes(m * 60000));
 
 export function Qc({ nav }: { nav: VaNav }) {
-  const [range, setRange] = useState<Range>("week");
+  // Back from a conversation, the page is as it was left.
+  const params = useSearchParams();
+  const [range, setRange] = useState<Range>(params.get("range") === "all" ? "all" : "week");
+  const [open, setOpen] = useState(params.get("open"));
   // Both ranges come in together, so switching between them is instant.
   const { data: both, error, loading, reload } = useLoad(
     async () => {
@@ -76,10 +92,10 @@ export function Qc({ nav }: { nav: VaNav }) {
             <Stat label="Average time per conversation" value={span(data.avgReviewMinutes)} />
             <Stat label="Time worked" value={data.totalMinutes === 0 && !data.eventsVerified && !data.tasksDelivered ? null : span(data.totalMinutes)} />
             <Stat label="Tickets delivered" value={data.tasksDelivered} />
-            <Stat label="Delivered on time" value={data.onTimeRate === null ? null : `${data.onTimeRate}%`} />
+            <Stat label="Delivered by the day needed" value={data.byDayRate === null ? null : `${data.byDayRate}%`} />
             <Stat label="Average time on a ticket" value={span(data.avgTaskMinutes)} />
           </div>
-          <div className="mt-4 grid gap-4 lg:grid-cols-2">
+          <div className="mt-4 grid items-start gap-4 lg:grid-cols-2">
             <Card className="space-y-3 p-4">
               <SectionTitle count={aiTotal}>Notes checked</SectionTitle>
               {aiTotal === 0 ? (
@@ -87,8 +103,12 @@ export function Qc({ nav }: { nav: VaNav }) {
               ) : (
                 <>
                   <Bar label="Approved as written" value={v.approved} total={aiTotal} />
-                  <Bar label="Edited" value={v.edited} total={aiTotal} />
-                  <Bar label="Declined" value={v.declined} total={aiTotal} />
+                  {(["edited", "declined"] as const).map((k) => (
+                    <div key={`${nav.agent.id}${range}${k}`}>
+                      <Bar label={k === "edited" ? "Edited" : "Declined"} value={v[k]} total={aiTotal} open={open === k} onToggle={v[k] ? () => setOpen(open === k ? null : k) : undefined} />
+                      {open === k && v[k] ? <CorrectedList agentId={nav.agent.id} tz={nav.agent.timezone} range={range} verdict={k} onOpen={(id) => nav.go("event", { id, from: "qc", range, open: k })} /> : null}
+                    </div>
+                  ))}
                   <Bar label={`Asked ${first}`} value={v.insufficient} total={aiTotal} />
                 </>
               )}

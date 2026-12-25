@@ -103,6 +103,7 @@ beforeEach(() => {
     client_contacts: [],
     transcript_lines: [],
     contact_prefs: [],
+    user_notes: [],
   };
   stored.clear();
 });
@@ -563,25 +564,28 @@ test("saving the draft again replaces the file that is not sent yet, and a sent 
   assert.equal(stored.size, 2);
 });
 
-test("on time is counted against the first ETA the User was given", async () => {
-  const task = Object.assign(tables.tasks[0], { status: "in_progress", eta: "2026-12-18T17:00:00Z", delivered_at: null });
-  const rate = async () => (await va("vaQc", { agent_id: USER.id, range: "all" })).onTimeRate;
-  await va("setTaskEta", { task_id: task.id, eta: "2099-01-01T17:00:00Z" });
-  tables.files = [{ id: randomUUID(), task_id: task.id, kind: "deliverable", status: "draft" }];
+test("delivered by the day needed counts only tickets with such a day, and their first delivery", async () => {
+  const task = Object.assign(tables.tasks[2], { origin_fact_id: null, delivered_at: "2026-12-24T18:00:00Z" });
   tables.tasks = [task];
-  await va("deliverTask", { task_id: task.id });
-  assert.equal(await rate(), 0);
-  // The User asks for changes: the next ETA is a new promise, and moving that one does not count either.
-  const again = async (...etas: string[]) => {
-    await user("setTaskFeedback", { task_id: task.id, feedback: "revision_requested" });
-    for (const eta of etas) await va("setTaskEta", { task_id: task.id, eta });
-    tables.files.push({ id: randomUUID(), task_id: task.id, kind: "deliverable", status: "draft" });
-    await va("deliverTask", { task_id: task.id });
-  };
-  await again("2099-02-01T17:00:00Z");
+  const rate = async () => (await va("vaQc", { agent_id: USER.id, range: "all" })).byDayRate;
+  assert.equal(await rate(), null);
+  const needed = (day: string, at: string) => tables.audit_log.push({ action: "task.needed_by", object_type: "task", object_id: task.id, detail: { needed_by: day }, at });
+  needed("2026-12-24", "2026-12-20T10:00:00Z");
   assert.equal(await rate(), 100);
-  await again("2026-01-01T17:00:00Z", "2099-03-01T17:00:00Z");
+  // Noon in London is still the day before for this User, so it is the User's day that counts.
+  task.delivered_at = "2026-12-25T07:59:00Z";
+  assert.equal(await rate(), 100);
+  task.delivered_at = "2026-12-25T08:01:00Z";
   assert.equal(await rate(), 0);
+  // An ETA given early is no day the User needed, and a second delivery does not make the first one late.
+  task.eta = "2027-01-30T10:00:00Z";
+  assert.equal(await rate(), 0);
+  for (const at of ["2026-12-23T18:00:00Z", "2026-12-25T08:01:00Z"]) tables.audit_log.push({ action: "task.deliver", object_type: "task", object_id: task.id, detail: {}, at });
+  assert.equal(await rate(), 100);
+  // The day of a showing is no deadline.
+  tables.tasks.push(Object.assign(ticket("delivered"), { delivered_at: "2026-12-26T18:00:00Z" }));
+  Object.assign(note(), { verdict: "approved", tag: "User", statement: "Jarvis will confirm the showing on Thursday, December 24 at 10 AM.", follow_up_date: "2026-12-24" });
+  assert.equal(await rate(), 100);
 });
 
 const checks = { pii: true, fair_housing: true, type_match: true };
@@ -1343,4 +1347,77 @@ test("an admin answers an escalated conversation, the VA reads it with the name,
   await va("escalateEvent", { event_id: EVENT, note: "And the third?" });
   await va("reopenEvent", { event_id: EVENT, answer: "Mine." });
   assert.equal((await va("getEvent", { event_id: EVENT })).lead_answer, null);
+});
+
+test("what a VA writes about a User is read by the next VA, and a newer text is never written over unread", async () => {
+  tables.contact_prefs = [{ agent_id: USER.id, phone: "+13105550142" }];
+  const read = () => va("userNote", { agent_id: USER.id });
+  assert.deepEqual(await read(), { email: USER.email, phone: "+13105550142", body: "", updated_at: null, updated_by: null });
+  const first = await va("saveUserNote", { agent_id: USER.id, body: " Short texts, never calls before 10. ", seen: null });
+  assert.deepEqual([first.saved, first.note.body, first.note.updated_by], [true, "Short texts, never calls before 10.", "Patrick"]);
+  // The same words again are no change.
+  assert.equal((await va("saveUserNote", { agent_id: USER.id, body: first.note.body, seen: null })).note.updated_at, first.note.updated_at);
+  // Somebody else saved in between.
+  const gil = person("va", "Gil Marsh");
+  tables.profiles.push(gil as unknown as Row);
+  Object.assign(tables.user_notes[0], { body: "Emails only.", updated_by: gil.id, updated_at: "2026-12-26T10:00:00Z" });
+  const beaten = await va("saveUserNote", { agent_id: USER.id, body: "Mine.", seen: first.note.updated_at });
+  assert.deepEqual([beaten.saved, beaten.note.body, beaten.note.updated_by], [false, "Emails only.", "Gil"]);
+  assert.equal(tables.user_notes[0].body, "Emails only.");
+  assert.equal((await va("saveUserNote", { agent_id: USER.id, body: "Mine.", seen: beaten.note.updated_at })).saved, true);
+  // A person who left has no name here.
+  tables.user_notes[0].updated_by = null;
+  assert.deepEqual([(await read()).body, (await read()).updated_by], ["Mine.", null]);
+  assert.equal(tables.audit_log.some((r) => JSON.stringify(r).includes("Mine.")), false);
+  await assert.rejects(va("saveUserNote", { agent_id: USER.id, body: "x".repeat(4001), seen: null }), /at most 4000 characters\. It is 4001 now/);
+});
+
+test("a text about a User reaches neither the User nor a VA who does not serve the User, and no other code reads it", async () => {
+  await va("saveUserNote", { agent_id: USER.id, body: "SECRETWORDS", seen: null });
+  tables.push_devices = [];
+  for (const name of ["userNote", "saveUserNote"]) await assert.rejects(user(name, { agent_id: USER.id, body: "Mine", seen: null }), /only available to the VA team/);
+  await assert.rejects(handlers.userNote({ profile: person("va", "Olga Lund") }, { agent_id: USER.id }), /not assigned to you/);
+  for (const [name, args] of [["me", {}], ["listProjects", {}], ["getProject", { project_id: PROJECT }]] as const) assert.equal(JSON.stringify(await user(name, args)).includes("SECRETWORDS"), false, name);
+  const { readdirSync, readFileSync } = await import("node:fs");
+  const files = ["lib", "app"].flatMap((dir) => readdirSync(dir, { recursive: true }).map((f) => `${dir}/${f}`)).filter((f) => /\.tsx?$/.test(f));
+  assert.deepEqual(files.filter((f) => readFileSync(f, "utf8").includes("user_notes")), ["lib/server/userNotes.ts"]);
+});
+
+test("Quality review shows what the notes said before, the newest decision first, and leaves out unchanged words", async () => {
+  Object.assign(tables.events[0], { status: "submitted", submitted_at: "2026-12-24T10:00:00Z" });
+  const row = (n: number, extra: Row): Row => ({ ...note(), id: randomUUID(), verdict: "edited", statement: `Now ${n}`, ai_statement: `Was ${n}`, verified_at: `2026-12-24T09:00:${String(n).padStart(2, "0")}Z`, ...extra });
+  tables.facts = [...Array.from({ length: 23 }, (_, n) => row(n, {})), row(30, { ai_statement: "Now 30" }), row(31, { origin: "va" }), row(32, { verdict: "declined", statement: "Not so" , ai_statement: "Not so" })];
+  const get = (verdict: string, from = 0) => va("vaCorrected", { agent_id: USER.id, range: "all", verdict, from });
+  const page = await get("edited");
+  assert.deepEqual([page.notes.length, page.more, page.same_words], [20, 3, 1]);
+  const { id, ...top } = page.notes[0];
+  assert.ok(id);
+  assert.deepEqual(top, { event_id: EVENT, was: "Was 22", now: "Now 22", client: "Dana Whitfield", title: "Budget call", occurred_at: "2026-12-24T04:00:00Z" });
+  assert.deepEqual([(await get("edited", 20)).notes.map((n: Row) => n.now), (await get("edited", 20)).more], [["Now 2", "Now 1", "Now 0"], 0]);
+  assert.deepEqual((await get("declined")).notes.map((n: Row) => n.was), ["Not so"]);
+  // As many as the count beside the line.
+  assert.equal((await va("vaQc", { agent_id: USER.id, range: "all" })).verdicts.edited, page.notes.length + page.more + page.same_words);
+  await assert.rejects(user("vaCorrected", { agent_id: USER.id }), /only available to the VA team/);
+});
+
+test("the client page gives the summary of the last verified conversation only while the notes still say the same", async () => {
+  const talk = async () => (await va("getProject", { project_id: PROJECT })).last_talk;
+  assert.equal(await talk(), null);
+  Object.assign(tables.events[0], { status: "submitted", submitted_at: "2026-12-24T10:00:00Z", summary: "Dana has $900,000." });
+  Object.assign(note(), { verdict: "approved", verified_at: "2026-12-24T09:00:00Z" });
+  assert.deepEqual(await talk(), { event_id: EVENT, summary: "Dana has $900,000." });
+  // A conversation nobody has verified yet is not the one that is told.
+  tables.events.unshift({ ...tables.events[0], id: randomUUID(), status: "in_review", summary: "Not checked.", occurred_at: "2026-12-25T04:00:00Z" });
+  assert.equal((await talk()).event_id, EVENT);
+  Object.assign(note(), { verdict: "edited", statement: RIGHT });
+  assert.deepEqual(await talk(), { event_id: EVENT, summary: null });
+  // Somebody rewrote the summary after that.
+  tables.audit_log.push({ action: "event.summary", object_type: "event", object_id: EVENT, detail: null, at: "2026-12-24T09:30:00Z" });
+  assert.equal((await talk()).summary, "Dana has $900,000.");
+  Object.assign(note(), { verdict: "declined", verified_at: "2026-12-24T11:00:00Z" });
+  assert.equal((await talk()).summary, null);
+  // She said that it is not right, and nobody has settled it yet.
+  Object.assign(note(), { verdict: "insufficient", statement: WRONG, resolved_at: "2026-12-24T12:00:00Z" });
+  assert.equal((await talk()).summary, null);
+  assert.equal("last_talk" in (await user("getProject", { project_id: PROJECT })), false);
 });

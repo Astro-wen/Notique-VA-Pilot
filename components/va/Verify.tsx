@@ -219,7 +219,7 @@ export function Verify({ nav, eventId }: { nav: VaNav; eventId: string }) {
   const myFirst = me ? firstName(me.name) : "";
   // Where the conversation was opened, and so where it goes back to. Console reads the same address.
   const params = useSearchParams();
-  const from = params.get("from") === "today" ? "today" : params.get("from") === "ticket" ? "ticket" : null;
+  const from = params.get("from") === "today" ? "today" : params.get("from") === "ticket" ? "ticket" : params.get("from") === "qc" ? "qc" : null;
   const [detail, setDetail] = useState<EventDetail | null>(null);
   const answers = useAnswers(detail);
   const [error, setError] = useState<string | null>(null);
@@ -1108,7 +1108,7 @@ export function Verify({ nav, eventId }: { nav: VaNav; eventId: string }) {
     return () => window.removeEventListener("keydown", onKey);
   });
 
-  const backLabel = from === "today" ? "Back to Today" : from === "ticket" ? "Back to the ticket" : "Back to Conversations";
+  const backLabel = from === "today" ? "Back to Today" : from === "ticket" ? "Back to the ticket" : from === "qc" ? "Back to Quality review" : "Back to Conversations";
   if (error && !detail) {
     return (
       <div className="mx-auto max-w-md p-6">

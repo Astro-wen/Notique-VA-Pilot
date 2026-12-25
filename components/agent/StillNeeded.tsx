@@ -19,11 +19,21 @@ export interface Doubt {
 /** A little shorter than the line with Undo stays. */
 const SEND_MS = 7000;
 
+function Question({ doubt }: { doubt: Doubt }) {
+  return (
+    <>
+      {doubt.client ? <span className="block [overflow-wrap:anywhere] text-[15px] font-semibold">{doubt.client}</span> : null}
+      <span className="mt-0.5 block text-sm">{stillNeed(doubt.title)}</span>
+      {doubt.after ? <span className="mt-0.5 block text-[13px] text-ink-3 pointer-coarse:text-sm">After &quot;{doubt.after}&quot;</span> : null}
+    </>
+  );
+}
+
 /**
  * Rows for a "Waiting on you" list: a later conversation may have made these requests unnecessary, and only the
  * User can say so. The parent holds `answered`, so its card stays while a last line still shows.
  */
-export function StillNeeded({ answered, vaName, className, onOpen, onChanged }: { answered: Answered<Doubt>; vaName: string | null; className?: string; onOpen: (doubt: Doubt) => void; onChanged: () => Promise<unknown> }) {
+export function StillNeeded({ answered, vaName, className, preview, onOpen, onChanged }: { answered: Answered<Doubt>; vaName: string | null; className?: string; /** For staff who look at her page: the rows without anything to press. */ preview?: boolean; onOpen: (doubt: Doubt) => void; onChanged: () => Promise<unknown> }) {
   const [busy, setBusy] = useState<string | null>(null);
   const [failed, setFailed] = useState<{ id: string; message: string } | null>(null);
   const [cancelling, setCancelling] = useState<Doubt | null>(null);
@@ -92,6 +102,13 @@ export function StillNeeded({ answered, vaName, className, onOpen, onChanged }: 
     }
   }
 
+  if (preview)
+    return answered.list.map((d) => (
+      <li key={d.id} className="py-3">
+        <Question doubt={d} />
+      </li>
+    ));
+
   return (
     <>
       {answered.list.map((d) => (
@@ -100,9 +117,7 @@ export function StillNeeded({ answered, vaName, className, onOpen, onChanged }: 
             <div className={className}>
               <div className="py-3">
                 <button className="btn block w-full text-left" onClick={() => onOpen(d)}>
-                  {d.client ? <span className="block [overflow-wrap:anywhere] text-[15px] font-semibold">{d.client}</span> : null}
-                  <span className="mt-0.5 block text-sm">{stillNeed(d.title)}</span>
-                  {d.after ? <span className="mt-0.5 block text-[13px] text-ink-3 pointer-coarse:text-sm">After &quot;{d.after}&quot;</span> : null}
+                  <Question doubt={d} />
                 </button>
                 <div className="mt-2 flex flex-wrap gap-2">
                   <Button size="sm" className="pointer-coarse:!h-11" onClick={() => keep(d)}>

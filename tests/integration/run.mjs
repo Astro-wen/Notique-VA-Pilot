@@ -199,6 +199,7 @@ async function main() {
         tasks: byAgent("tasks", "id"),
         notifications: byAgent("notifications", "id"),
         push_devices: byAgent("push_devices", "endpoint"),
+        user_notes: byAgent("user_notes", "agent_id"),
         job_runs: () => admin.from("job_runs").select("*").order("name"),
         watches: byAgent("watches", "id"),
         transcript_lines: () => admin.from("transcript_lines").select("*").in("event_id", list(events)).order("id"),

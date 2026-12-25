@@ -54,7 +54,7 @@ import { attends, namesDay } from "./daykind";
 import { anotherJob, madeAnew, ownDay, settledAnew } from "./anew";
 import { dayOfAnEvent, hasItAlready, heardAbout, keepsDay, objectOf, secondJob, type Heard } from "./keptday";
 import { BY_HAND, NEEDED_BY, actsIn, chainOf, dayKinds, daysSet, hangsOn, inParts, logRows, noteKinds, ticketDay, type Act, type LogRow, type PromiseRow, type TicketDay } from "./needed";
-import { newestCorrections } from "@/lib/client/format";
+import { missesDay, newestCorrections } from "@/lib/client/format";
 import { amountParts, correctedAway, stillThere, type AmountPart, type CorrectedAway } from "@/lib/client/amounts";
 import { hasFigures, saysAgain } from "@/lib/client/figures";
 import { DAY_LINE, afterLine, changeLine, corrected as correctedNote, correctionIn, correctionLine, cutTitle, cutWords, dayChanged, dayRemoved, daySet, kept, longDay, sameWork, titleFrom, withCorrection, withoutCorrection, type Changed } from "./work";
@@ -64,6 +64,8 @@ import { NOT_YOURS } from "@/lib/words";
 import { FEEDBACK, answersSince, marksOn, newsFrom, placeOf } from "./news";
 import { ESCALATED, LEAD_ANSWER, escalatedBy, leadAnswers } from "./escalation";
 import { CANCELLED, OPENED, REOPENED, calledOff, firstOpened, givenOn, openedSince, unopenedOn } from "./opened";
+import { userNoteHandlers } from "./userNotes";
+import { lastTalk } from "./lastTalk";
 import { firstName, whoActed } from "@/lib/client/who";
 import { clientNamed, fromPast, hasNothing, toPast } from "./pastClients";
 import { comingUp } from "./comingUp";
@@ -75,6 +77,7 @@ import { practiceMailAllowed } from "./mail/practice/allowed";
 import type {
   ChangedSince,
   AdminUser,
+  CorrectedNotes,
   AgentSummary,
   EventChecks,
   EventDetail,
@@ -332,25 +335,6 @@ async function nameMap(ids: (string | null | undefined)[]): Promise<Record<strin
   if (unique.length === 0) return {};
   const rows = q(await db().from("profiles").select("id,name").in("id", unique)) as { id: string; name: string }[];
   return Object.fromEntries(rows.map((r) => [r.id, r.name]));
-}
-
-/**
- * The first time the User was given for each delivered ticket, so moving a late ETA does not make the work on time.
- * After the User asked for changes the count starts again with the first ETA given for the new round.
- * A ticket whose changes were not on record is left out: only its last ETA is known.
- */
-async function firstEtas(tasks: { id: string; delivered_at: string }[]): Promise<Map<string, string>> {
-  const first = new Map<string, string>();
-  const rows = await inParts(tasks.map((t) => t.id), 100, async (part) => q(await db().from("audit_log").select("object_id,action,detail,at").in("action", ["task.eta", "task.deliver"]).in("object_id", part).order("at", { ascending: true }).limit(1000)) as { object_id: string; action: string; detail: { eta?: string; before?: string | null } | null; at: string }[]);
-  for (const t of tasks) {
-    const mine = rows.filter((r) => r.object_id === t.id);
-    const delivered = mine.filter((r) => r.action === "task.deliver");
-    const round = delivered.length > 1 ? delivered[delivered.length - 2].at : "";
-    const given = mine.find((r) => r.action === "task.eta" && r.at > round);
-    const eta = given && ((!round && given.detail?.before) || given.detail?.eta);
-    if (eta) first.set(t.id, eta);
-  }
-  return first;
 }
 
 /** The assistant of a User, with the whole name. What somebody did carries the name of the one who did it. */
@@ -3173,11 +3157,11 @@ export const handlers: Record<string, Handler> = {
     const asUser = p.role === "agent" || args.as_agent === true;
     // Contacts and what a note said before a correction are read here and not in buildProject, which the public share page also uses.
     const [detail, contacts, allNews] = await Promise.all([buildProject(project, asUser, asUser), projectContacts(project.id), asUser ? [] : newsFrom([project.agent_id], p, unread)]);
-    const [tasks, facts] = await Promise.all([asUser ? detail.tasks : withMarks(p, detail.tasks).then(withNewMessages), withCorrectedFrom(detail.facts)]);
+    const [tasks, facts, last_talk] = await Promise.all([asUser ? detail.tasks : withMarks(p, detail.tasks).then(withNewMessages), withCorrectedFrom(detail.facts), asUser ? null : lastTalk(detail.events, unread)]);
     const news = allNews.filter((n) => n.project_id === project.id);
     const unopened = [...new Set([...news.map(placeOf), ...tasks.filter((t) => t.mark).map((t) => `task:${t.id}`)])];
     const empty = !project.is_own && detail.events.length + detail.tasks.length + detail.files.length === 0 && contacts?.length === 0 && (await hasNothing(project.id));
-    return { ...detail, ...(asUser ? {} : { unopened }), tasks, facts, contacts, empty };
+    return { ...detail, ...(asUser ? {} : { unopened, last_talk }), tasks, facts, contacts, empty };
   },
 
   /* ---------- uploads and files ---------- */
@@ -5008,24 +4992,53 @@ export const handlers: Record<string, Handler> = {
     const events = q(await db().from("events").select("id,review_ms").eq("agent_id", agentId).eq("status", "submitted").gte("submitted_at", since)) as any[];
     const ids = events.map((e) => e.id);
     const facts = await fetchNotes(ids, "verdict,origin");
-    const tasks = q(await db().from("tasks").select("id,logged_ms,eta,delivered_at,agent_feedback,status").eq("agent_id", agentId).eq("status", "delivered").gte("delivered_at", since)) as any[];
+    const tasks = q(await db().from("tasks").select("id,origin_fact_id,logged_ms,delivered_at,agent_feedback").eq("agent_id", agentId).eq("status", "delivered").gte("delivered_at", since)) as any[];
     const verdicts = { pending: 0, approved: 0, edited: 0, declined: 0, insufficient: 0 } as Record<Verdict, number>;
     for (const f of facts) if (f.origin === "ai") verdicts[f.verdict as Verdict] += 1;
     const feedback = { used_as_is: 0, edited: 0, not_used: 0, revision_requested: 0, none: 0 } as QcResult["feedback"];
     for (const t of tasks) feedback[(t.agent_feedback ?? "none") as keyof QcResult["feedback"]] += 1;
     const reviewMs = events.reduce((sum, e) => sum + Number(e.review_ms), 0);
     const taskMs = tasks.reduce((sum, t) => sum + Number(t.logged_ms), 0);
-    const withEta = tasks.filter((t) => t.eta && t.delivered_at);
-    const first = await firstEtas(withEta);
+    // Only a day the work was needed or promised by counts. The day of a showing is none. The first delivery is the one that met it or not.
+    const days = await ticketDays(tasks);
+    const [kinds, deliveries] = await Promise.all([dayKinds(tasks, days, unread), logOf(["task.deliver"], tasks.filter((t) => days.get(t.id)?.day).map((t) => t.id))]);
+    const wanted = tasks.map((t) => ({ promised: days.get(t.id)?.day, ...kinds.get(t.id), at: deliveries.find((r) => r.object_id === t.id)?.at ?? t.delivered_at })).filter((t) => t.promised && t.day_kind !== "for");
     return {
       eventsVerified: events.length,
       avgReviewMinutes: events.length ? Math.round((reviewMs / events.length / 60000) * 10) / 10 : null,
       verdicts,
       tasksDelivered: tasks.length,
       avgTaskMinutes: tasks.length ? Math.round((taskMs / tasks.length / 60000) * 10) / 10 : null,
-      onTimeRate: withEta.length ? Math.round((withEta.filter((t) => new Date(t.delivered_at) <= new Date(first.get(t.id) ?? t.eta)).length / withEta.length) * 100) : null,
+      byDayRate: wanted.length ? Math.round((wanted.filter((t) => !missesDay(t, t.at, timezone)).length / wanted.length) * 100) : null,
       feedback,
       totalMinutes: Math.round((reviewMs + taskMs) / 60000),
+    };
+  },
+
+  /** What stands behind "Edited" and "Declined" in vaQc: the same notes, as they came and as they are. from: how many the screen has. */
+  async vaCorrected(ctx, args): Promise<CorrectedNotes> {
+    const p = staff(ctx);
+    const agentId = str(args.agent_id, "User");
+    await assertAgentAccess(p, agentId);
+    const verdict = args.verdict === "declined" ? "declined" : "edited";
+    const { timezone } = q(await db().from("profiles").select("timezone").eq("id", agentId).single()) as { timezone: string };
+    const since = args.range === "all" ? "1970-01-01T00:00:00Z" : startOfWeekIn(new Date(), timezone).toISOString();
+    const events = q(await db().from("events").select("id,title,occurred_at,project_id").eq("agent_id", agentId).eq("status", "submitted").gte("submitted_at", since)) as Pick<EventRow, "id" | "title" | "occurred_at" | "project_id">[];
+    const all = ((await fetchNotes(events.map((e) => e.id), "id,event_id,origin,verdict,statement,ai_statement,verified_at")) as Pick<Fact, "id" | "event_id" | "origin" | "verdict" | "statement" | "ai_statement" | "verified_at">[])
+      .filter((f) => f.origin === "ai" && f.verdict === verdict)
+      .sort((a, b) => (b.verified_at ?? "").localeCompare(a.verified_at ?? ""));
+    const worded = all.filter((f) => verdict === "declined" || (f.ai_statement ?? f.statement).trim() !== f.statement.trim());
+    const from = Math.max(0, Math.floor(Number(args.from)) || 0);
+    const page = worded.slice(from, from + 20);
+    const shown = events.filter((e) => page.some((f) => f.event_id === e.id));
+    const clients = shown.length ? (q(await db().from("projects").select("id,client_name").in("id", Array.from(new Set(shown.map((e) => e.project_id))))) as { id: string; client_name: string }[]) : [];
+    return {
+      notes: page.map((f) => {
+        const event = shown.find((e) => e.id === f.event_id)!;
+        return { id: f.id, event_id: f.event_id, was: f.ai_statement ?? f.statement, now: f.statement, client: clients.find((c) => c.id === event.project_id)?.client_name ?? "", title: event.title, occurred_at: event.occurred_at };
+      }),
+      more: worded.length - from - page.length,
+      same_words: all.length - worded.length,
     };
   },
 
@@ -5125,4 +5138,5 @@ export const handlers: Record<string, Handler> = {
   ...worklistHandlers(kit, changeTimes, replacedNotes, struckRows),
   ...passwordHandlers(kit),
   ...siteHandlers(kit, mobileNumber),
+  ...userNoteHandlers(kit),
 };

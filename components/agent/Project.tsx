@@ -529,7 +529,7 @@ export function AgentProject({ projectId, preview, onBack, openRequest, show, on
         ]}
       />
 
-      {!preview && at === "status" ? (
+      {at === "status" ? (
         <Fold open={attention.length > 0 || doubts.live} onGone={doubts.sweep}>
         <Card data-tour="waiting" className="mt-4 px-4 pb-1 pt-3">
           <h2 className="text-[15px] font-semibold">Waiting on you</h2>
@@ -540,12 +540,14 @@ export function AgentProject({ projectId, preview, onBack, openRequest, show, on
                   {a.text}
                   {a.asks ? <span className="mt-0.5 block text-ink-2">{a.asks}</span> : null}
                 </span>
-                <Button size="sm" variant={a.primary ? "primary" : "outline"} className="shrink-0" onClick={a.go}>
-                  {a.action}
-                </Button>
+                {preview ? null : (
+                  <Button size="sm" variant={a.primary ? "primary" : "outline"} className="shrink-0" onClick={a.go}>
+                    {a.action}
+                  </Button>
+                )}
               </li>
             ))}
-            <StillNeeded answered={doubts} vaName={vaName} onOpen={(d) => setTaskId(d.id)} onChanged={() => reload(true)} />
+            <StillNeeded answered={doubts} vaName={vaName} preview={preview} onOpen={(d) => setTaskId(d.id)} onChanged={() => reload(true)} />
           </ul>
         </Card>
         </Fold>

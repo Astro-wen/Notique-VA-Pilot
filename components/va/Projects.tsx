@@ -381,6 +381,7 @@ export function ProjectView({ nav, projectId, tab, taskId, note }: { nav: VaNav;
   const begun = data.facts.length > 0 || data.events.length > 0 || !!data.shareLink;
   const due = (e: EventRow) => Date.parse(e.due_at ?? "") || Infinity;
   const toVerify = data.events.filter((e) => ["ready", "in_review"].includes(e.status)).sort((a, b) => (due(a) < due(b) ? -1 : 1))[0];
+  const lastTalk = data.events.find((e) => e.id === data.last_talk?.event_id);
   const replies = data.userAnswered ?? [];
   // A verified note the User said is not right is in doubt until it is settled, so it is not passed on.
   const copied = [...data.facts, ...replies.filter((f) => !f.answer?.not_right)];
@@ -538,6 +539,17 @@ export function ProjectView({ nav, projectId, tab, taskId, note }: { nav: VaNav;
       {current === "profile" ? (
         <div className={cx("mt-4 grid grid-cols-1 gap-4", begun && "lg:grid-cols-[minmax(0,1fr)_320px]")}>
           <div className="space-y-4">
+            {lastTalk ? (
+              <Card className="px-4 py-3">
+                {/* A newer one that nobody has verified yet is among the conversations beside this. */}
+                <SectionTitle>{data.events[0].id === lastTalk.id ? "Last conversation" : "Last verified conversation"}</SectionTitle>
+                <button className="btn mt-1 block text-left text-sm font-medium [overflow-wrap:anywhere] hover:text-accent" onClick={() => nav.go("event", { id: lastTalk.id })}>
+                  {lastTalk.title}
+                  <span className="ml-2 font-normal tabular-nums text-ink-3">{dateOnly(lastTalk.occurred_at, tz)}</span>
+                </button>
+                {data.last_talk?.summary ? <p className="mt-1 text-sm text-ink-2 [overflow-wrap:anywhere]">{data.last_talk.summary}</p> : null}
+              </Card>
+            ) : null}
             {begun ? (
               <div className="flex flex-wrap items-center gap-x-2 gap-y-1">
                 <p className="mr-auto text-[13px] tabular-nums text-ink-3">{data.lastVerified ? `Last verified ${inSentence(dateTime(data.lastVerified.at, tz))} by ${data.lastVerified.by}` : null}</p>

@@ -592,6 +592,8 @@ export interface ProjectDetail {
   contacts?: ClientContact[] | null;
   /** Nothing hangs on this client, so it can be deleted. */
   empty?: boolean;
+  /** VA only: the newest verified conversation. summary is null when notes were changed after it was written. */
+  last_talk?: { event_id: string; summary: string | null } | null;
 }
 
 export interface ProjectListItem extends Project {
@@ -817,7 +819,8 @@ export interface QcResult {
   verdicts: Record<Verdict, number>;
   tasksDelivered: number;
   avgTaskMinutes: number | null;
-  onTimeRate: number | null;
+  /** Of the tickets with a day they were needed or promised by, the share whose first delivery met it, in percent. */
+  byDayRate: number | null;
   feedback: Record<AgentFeedback | "none", number>;
   totalMinutes: number;
 }
@@ -894,4 +897,24 @@ export interface MailStatus {
   senders: MailSender[];
   /** How many unarchived cards hold at least one email address. */
   projects_with_email: number;
+}
+
+/** What the VAs wrote down about a User, with how to reach the User. Never sent to the User. */
+export interface UserNote {
+  phone: string | null;
+  email: string;
+  body: string;
+  /** Null while nobody has written anything. */
+  updated_at: string | null;
+  /** The first name of who changed it last. Null when that person is not known any more. */
+  updated_by: string | null;
+}
+
+/** One page of the notes a VA edited or declined, the one decided last first. */
+export interface CorrectedNotes {
+  notes: { id: string; event_id: string; /** The words the note came with. */ was: string; /** The words it has now. */ now: string; client: string; title: string; occurred_at: string }[];
+  /** How many come after these. */
+  more: number;
+  /** Edited, and their words stayed the same. They are not among the notes. */
+  same_words: number;
 }
