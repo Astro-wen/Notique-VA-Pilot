@@ -11,6 +11,15 @@ export interface Profile {
   timezone: string;
   onboarded_at: string | null;
   created_at: string;
+  /** For a VA: the address Users may write to. */
+  write_to?: string | null;
+}
+
+/** The person at Notique anybody can ask, as the admin named them. Shown on the sign in page, so it is public. */
+export interface NotiqueContact {
+  name: string;
+  phone: string | null;
+  email: string | null;
 }
 
 export interface Project {
@@ -403,6 +412,11 @@ export interface MeResult {
   agents: AgentSummary[];
   /** For users: the name of the VA assigned to them, if any. */
   assistant?: string | null;
+  /** For users: their own mobile number. */
+  phone?: string | null;
+  /** For users: the number and the address of that VA, when the admin entered them. */
+  assistant_phone?: string | null;
+  assistant_email?: string | null;
   /** For users: whether they have said which time zone their times are shown in. False for everyone else. */
   timezone_answered: boolean;
   /** Whether a mailbox can be connected on this site. Without one, no screen speaks of email. */

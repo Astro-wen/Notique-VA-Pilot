@@ -3,7 +3,7 @@ import { randomUUID } from "node:crypto";
 import { beforeEach, test } from "node:test";
 import type { Profile } from "@/lib/types";
 
-// The number the VA texts, from Add person. The accounts and the tables are held in memory.
+// The number of a User or a VA, from Add person. The accounts and the tables are held in memory.
 type Row = Record<string, unknown>;
 let accounts: string[] = [];
 let contacts: Row[] = [];
@@ -48,9 +48,10 @@ test("a User is added with her mobile number, or without one, and no notice is t
   assert.deepEqual((await create({ phone: "310 555 0123" })).contact, { phone: "+13105550123", notify: "off", brief: "off" });
   assert.deepEqual(contacts, [{ agent_id: accounts[0], phone: "+13105550123" }]);
   assert.equal((await create({ phone: " " })).contact, null);
-  // Only a User has one.
-  assert.equal((await create({ role: "va", phone: "310 555 0123" })).contact, null);
-  assert.deepEqual([accounts.length, contacts.length], [3, 1]);
+  // A VA has one too, for the Users they serve. An admin has none.
+  assert.equal(((await create({ role: "va", phone: "310 555 0123" })).contact as Row).phone, "+13105550123");
+  assert.equal((await create({ role: "admin", phone: "310 555 0123" })).contact, null);
+  assert.deepEqual([accounts.length, contacts.length], [4, 2]);
 });
 
 test("a number that cannot be right, or cannot be saved, leaves no account behind", async () => {

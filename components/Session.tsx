@@ -5,6 +5,7 @@ import { rpc, supabase, ApiError, OFFLINE, SESSION_REFUSED } from "@/lib/client/
 import type { MeResult, Role } from "@/lib/types";
 import { leavePhone } from "@/lib/client/push";
 import { commitHeld } from "./va/live";
+import { AskContact, useContact } from "./AskContact";
 import { Button, Logo, Spinner } from "./ui";
 
 interface SessionState {
@@ -200,6 +201,11 @@ export function SessionLoading() {
   );
 }
 
+/** Asked for only when it is said. */
+function AskNotique() {
+  return <AskContact contact={useContact()} />;
+}
+
 /** Shown in place of a screen when the account could not be loaded. Says what happened and what to do. */
 export function SessionProblem() {
   const { problem, refresh, signOut } = useSession();
@@ -217,7 +223,7 @@ export function SessionProblem() {
   }, [problem, retry]);
 
   const title = problem === "offline" ? "You are offline" : problem === "account" ? "This account is not ready yet" : "Notique did not load";
-  const body = problem === "offline" ? "Check your connection." : problem === "account" ? "Ask your Notique contact." : null;
+  const body = problem === "offline" ? "Check your connection." : problem === "account" ? <AskNotique /> : null;
   return (
     <main className="mx-auto flex min-h-screen w-full max-w-sm flex-col px-6 pt-[16vh]" role="alert">
       <Logo className="text-lg" />

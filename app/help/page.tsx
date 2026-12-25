@@ -1,6 +1,7 @@
 "use client";
 import { useId, useState } from "react";
 import { ArrowLeft, ChevronDown } from "lucide-react";
+import { AskContact, useContact } from "@/components/AskContact";
 import { Authed, useLeave, useSession } from "@/components/Session";
 import { TaskFormDialog } from "@/components/agent/TaskCard";
 import { Button, Card, cx, Fold, Logo, PageHeader, SectionTitle, Spinner, useLoad, useToast } from "@/components/ui";
@@ -33,17 +34,20 @@ function homeScreen(): string | null {
 }
 
 /** What a User asks. Their assistant is named, because that is who they know. Without one, nothing is promised in that name. */
-function forUser(assistant: string | null, mail: boolean, me: MeResult | null, here: Here): Topic {
+function forUser(assistant: string | null, mail: boolean, address: string | null, me: MeResult | null, here: Here): Topic {
   const told = howTold(me, here);
   const icon = homeScreen();
+  const email =
+    mail && assistant ? `Ask ${assistant} to connect your mailbox. Only email with your clients is kept.` : assistant && address ? `Forward it to ${assistant} at ${address}.` : "Take a screenshot of it. Tap Add conversation, then Text messages.";
   return {
     questions: [
       ["When are my notes ready?", `In a few minutes.${assistant ? ` ${assistant} checks them by 9:00 AM the next business day.` : ""}`],
       ["What do Unverified and Verified mean?", "An Unverified note has not been checked yet. A Verified note matches what was said."],
       ["Why is there a request I did not send?", `It came from a conversation, or you asked ${assistant ? `${assistant} another way` : "for it another way"}. Cancel it if you do not need it.`],
       [`Does ${assistant ?? "Notique"} contact my clients?`, "Never. You send everything yourself."],
-      ...(mail && assistant ? [["How do I add my email?", `Ask ${assistant} to connect your mailbox. Only email with your clients is kept.`] satisfies QA] : []),
+      ["How do I add an email?", email],
       ...(told ? [["How will I know when something waits on me?", told] satisfies QA] : []),
+      ["Who can see what I add?", `${assistant ? `${assistant} and the` : "The"} Notique team. Other agents cannot. Outside services write out your recordings and draft your notes.`],
       ...(icon ? [["How do I put Notique on my home screen?", icon] satisfies QA] : []),
     ],
   };
@@ -116,7 +120,7 @@ function Question({ q, a }: { q: string; a: string }) {
         <ChevronDown aria-hidden className={cx("h-4 w-4 shrink-0 text-ink-3", open && "rotate-180")} />
       </button>
       <Fold open={open} enter>
-        <p id={id} className="px-4 pb-3.5 text-sm text-ink-2">
+        <p id={id} className="px-4 pb-3.5 text-sm text-ink-2 [overflow-wrap:anywhere]">
           {a}
         </p>
       </Fold>
@@ -198,6 +202,16 @@ function Ask({ assistant }: { assistant: string }) {
   );
 }
 
+/** The way past the assistant, once the admin has named somebody. */
+function Unhappy() {
+  const contact = useContact();
+  return contact ? (
+    <p className="mt-2 px-1 text-sm text-ink-2">
+      Not happy with something? <AskContact contact={contact} />
+    </p>
+  ) : null;
+}
+
 function Help() {
   const leave = useLeave();
   const { me } = useSession();
@@ -208,7 +222,7 @@ function Help() {
   const vaTopics = mail ? [...FOR_VA, VA_EMAIL] : FOR_VA;
   // Only an admin turns on notices, and only where they can go out.
   const reach = useLoad(async () => (role === "admin" ? rpc<{ email: boolean; sms: boolean }>("reachStatus").catch(() => null) : null), [role]);
-  const topics = role === "agent" ? [forUser(assistant, mail, me, here)] : role === "admin" ? [howItWorks(false), forAdmin(!!reach.data && (reach.data.email || reach.data.sms))] : [howItWorks(true), ...vaTopics];
+  const topics = role === "agent" ? [forUser(assistant, mail, me?.assistant_email ?? null, me, here)] : role === "admin" ? [howItWorks(false), forAdmin(!!reach.data && (reach.data.email || reach.data.sms))] : [howItWorks(true), ...vaTopics];
   return (
     <div className="min-h-screen">
       <header className="flex h-14 items-center gap-3 border-b border-line bg-white px-4">
@@ -227,6 +241,7 @@ function Help() {
               <Section key={i} topic={topic} />
             ))}
             {role === "agent" ? assistant ? <Ask assistant={assistant} /> : null : role === "admin" ? <ForVAs topics={vaTopics} /> : null}
+            {role === "agent" ? <Unhappy /> : null}
           </>
         )}
       </main>

@@ -4,6 +4,8 @@ import Link from "next/link";
 import { useRouter } from "next/navigation";
 import { rpc, supabase, ApiError, OFFLINE } from "@/lib/client/api";
 import { afterSignIn, neverArrived, useSession } from "@/components/Session";
+import { AskContact, useContact } from "@/components/AskContact";
+import { askContact } from "@/lib/client/contact";
 import { PasswordInput } from "@/components/PasswordInput";
 import { Button, Card, composing, ErrorNote, Field, Input, Logo } from "@/components/ui";
 
@@ -18,6 +20,7 @@ function signInProblem(err: { name?: string; status?: number; message?: string }
 export default function LoginPage() {
   const router = useRouter();
   const { status, me, refresh, problem, signedOut } = useSession();
+  const contact = useContact();
   const [email, setEmail] = useState("");
   const [password, setPassword] = useState("");
   const [busy, setBusy] = useState(false);
@@ -54,7 +57,7 @@ export default function LoginPage() {
   }
 
   // The password was right but the account could not be opened.
-  const accountError = status === "error" ? (problem === "offline" ? OFFLINE : problem === "account" ? "This account is not ready yet. Ask your Notique contact." : "Notique is not available right now. Try again in a few minutes.") : null;
+  const accountError = status === "error" ? (problem === "offline" ? OFFLINE : problem === "account" ? `This account is not ready yet. ${askContact(contact)}` : "Notique is not available right now. Try again in a few minutes.") : null;
   const shown = error ?? accountError;
   // What is known before anyone presses anything. A failed try says the same, so then this steps aside.
   const notice = shown ? null : site?.trouble === "offline" ? OFFLINE : site?.trouble === "down" ? "Notique is not available right now. Try again in a few minutes." : signedOut === "ended" ? "You were signed out." : null;
@@ -97,7 +100,9 @@ export default function LoginPage() {
           </Button>
         </form>
       </Card>
-      <p className="mt-4 px-1 text-[13px] text-ink-2">Forgot your password? Ask your Notique contact.</p>
+      <p className="mt-4 px-1 text-[13px] text-ink-2">
+        Forgot your password? <AskContact contact={contact} />
+      </p>
     </main>
   );
 }

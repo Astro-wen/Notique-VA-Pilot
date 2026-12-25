@@ -34,6 +34,7 @@ import { askOnRequest, checkinItems, checkinRows, markAsked, questionOn, questio
 import { contactHandlers, projectContacts } from "./contacts";
 import { DEAL_TYPES, dealForModel } from "./deal";
 import { passwordHandlers } from "./password";
+import { emailAddress, siteHandlers, waysFor } from "./site";
 import { openQuestions } from "./clientQuestions";
 import { DRAFTED, dayMoves, daysIn, olderEtas, requestChanged, stillNamed, type Basis, type DatedNote, type DayMove } from "./ticketBasis";
 import { citesUser } from "./mail/clean";
@@ -206,7 +207,7 @@ function password(v: unknown, label: string): string {
   return v;
 }
 
-/** A User's mobile number as it is kept, or null when none was entered. */
+/** A mobile number as it is kept, or null when none was entered. */
 function mobileNumber(v: unknown): string | null {
   const raw = optStr(v, 30);
   const phone = raw ? normalizePhone(raw) : null;
@@ -2586,7 +2587,7 @@ export function syncMail(deadlineAt: number) {
 /* Handlers                                                            */
 /* ------------------------------------------------------------------ */
 
-export const PUBLIC_FUNCTIONS = new Set(["setupStatus", "setupAdmin", "shareView"]);
+export const PUBLIC_FUNCTIONS = new Set(["setupStatus", "setupAdmin", "shareView", "notiqueContact"]);
 
 export const handlers: Record<string, Handler> = {
   /* ---------- setup and session ---------- */
@@ -2625,11 +2626,14 @@ export const handlers: Record<string, Handler> = {
     const p = me(ctx);
     let assistant: string | null = null;
     let answered = false;
+    let ways = {};
     if (p.role === "agent") {
       answered = (q(await db().from("audit_log").select("at").eq("action", "profile.timezone").eq("object_id", p.id).eq("actor_id", p.id).limit(1)) as { at: string }[]).length > 0;
-      assistant = (await herAssistant(p.id))?.name ?? null;
+      const hers = await herAssistant(p.id);
+      assistant = hers?.name ?? null;
+      ways = await waysFor(p.id, hers?.id ?? null);
     }
-    return { profile: p, agents: await agentSummaries(p), assistant, timezone_answered: answered, mail: practiceMailAllowed(), ...(p.role === "agent" ? { push_key: pushKey(), notices: await noticeWays(p.id).catch(() => ({ phone: 0, email: false, text: false })) } : {}) };
+    return { profile: p, agents: await agentSummaries(p), assistant, ...ways, timezone_answered: answered, mail: practiceMailAllowed(), ...(p.role === "agent" ? { push_key: pushKey(), notices: await noticeWays(p.id).catch(() => ({ phone: 0, email: false, text: false })) } : {}) };
   },
 
   /**
@@ -2698,7 +2702,7 @@ export const handlers: Record<string, Handler> = {
     if (!["admin", "va", "agent"].includes(role)) throw new RpcError("Choose User, VA or Admin.");
     const pw = password(args.password, "Temporary password");
     // Read before the account exists, so a wrong number creates nothing.
-    const phone = role === "agent" ? mobileNumber(args.phone) : null;
+    const phone = role === "admin" ? null : mobileNumber(args.phone);
     const created = await db().auth.admin.createUser({ email, password: pw, email_confirm: true });
     if (created.error || !created.data.user) {
       if (/already/i.test(created.error?.message ?? "")) throw new RpcError("An account with this email already exists.");
@@ -2733,6 +2737,7 @@ export const handlers: Record<string, Handler> = {
     if (typeof args.name === "string") patch.name = str(args.name, "Name", 80);
     if ("company" in args) patch.company = optStr(args.company, 120);
     if (typeof args.timezone === "string") patch.timezone = timezone(args.timezone);
+    if ("write_to" in args) patch.write_to = emailAddress(kit, args.write_to);
     if (typeof args.role === "string") {
       if (!["admin", "va", "agent"].includes(args.role)) throw new RpcError("Choose User, VA or Admin.");
       const current = q(await db().from("profiles").select("role").eq("id", id).maybeSingle()) as { role: string } | null;
@@ -2749,6 +2754,9 @@ export const handlers: Record<string, Handler> = {
         }
         // Old assignments no longer make sense under the new role.
         await db().from("assignments").delete().or(`va_id.eq.${id},agent_id.eq.${id}`);
+        // A number given for one role is not shown to the people of the other.
+        wrote(await db().from("contact_prefs").delete().eq("agent_id", id).select("agent_id"));
+        patch.write_to = null;
         patch.role = args.role;
       }
     }
@@ -4401,8 +4409,9 @@ export const handlers: Record<string, Handler> = {
     const p = admin(ctx);
     const agentId = uid(args.user_id, "Account");
     const target = q(await db().from("profiles").select("role").eq("id", agentId).maybeSingle()) as { role: string } | null;
-    if (target?.role !== "agent") throw new RpcError("Only a User has contact settings.");
-    const options = ["off", "email", "sms", "both"];
+    if (target?.role !== "agent" && target?.role !== "va") throw new RpcError("Only a User or a VA has contact settings.");
+    // A VA has a number and never gets a notice.
+    const options = target.role === "agent" ? ["off", "email", "sms", "both"] : [];
     const notify = options.includes(args.notify) ? args.notify : "off";
     const brief = options.includes(args.brief) ? args.brief : "off";
     const phone = mobileNumber(args.phone);
@@ -4675,4 +4684,5 @@ export const handlers: Record<string, Handler> = {
   ...mailHandlers(kit),
   ...worklistHandlers(kit, changeTimes, replacedNotes, struckRows),
   ...passwordHandlers(kit),
+  ...siteHandlers(kit, mobileNumber),
 };

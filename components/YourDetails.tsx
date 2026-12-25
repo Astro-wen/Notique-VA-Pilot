@@ -1,0 +1,83 @@
+"use client";
+import { useId, useState } from "react";
+import { createPortal } from "react-dom";
+import { rpc } from "@/lib/client/api";
+import { phoneText } from "@/lib/client/format";
+import { useContact } from "./AskContact";
+import { useSession } from "./Session";
+import { Button, composing, ErrorNote, Field, Input, Modal, useToast } from "./ui";
+
+function Form({ id, onBusy, onClose }: { id: string; onBusy: (busy: boolean) => void; onClose: () => void }) {
+  const { me, refresh } = useSession();
+  const toast = useToast();
+  const contact = useContact();
+  const phoneBefore = me?.phone ? phoneText(me.phone) : "";
+  const [name, setName] = useState(me?.profile.name ?? "");
+  const [phone, setPhone] = useState(phoneBefore);
+  const [failed, setFailed] = useState<string | null>(null);
+  const about = !failed ? null : /a name\./.test(failed) ? "name" : /mobile number/.test(failed) ? "phone" : "save";
+
+  async function save(e: React.FormEvent) {
+    e.preventDefault();
+    if (!name.trim()) return setFailed("Enter a name.");
+    onBusy(true);
+    setFailed(null);
+    try {
+      await rpc("updateMe", { name, ...(phone.trim() !== phoneBefore ? { phone } : {}) });
+      await refresh();
+      onClose();
+      toast("Saved.");
+    } catch (err) {
+      setFailed((err as Error).message);
+    } finally {
+      onBusy(false);
+    }
+  }
+
+  return (
+    <form
+      id={id}
+      noValidate
+      onSubmit={save}
+      onKeyDown={(e) => {
+        if (e.key === "Enter" && composing(e)) e.preventDefault();
+      }}
+      className="space-y-4"
+    >
+      <Field label="Name" error={about === "name" ? failed : null}>
+        <Input autoComplete="name" maxLength={80} value={name} onChange={(e) => setName(e.target.value)} />
+      </Field>
+      <Field label="Mobile number" error={about === "phone" ? failed : null}>
+        <Input type="tel" autoComplete="tel" value={phone} onChange={(e) => setPhone(e.target.value)} />
+      </Field>
+      <div>
+        <div className="text-[13px] font-medium text-ink-2">Email</div>
+        <div className="mt-1 [overflow-wrap:anywhere]">{me?.profile.email}</div>
+        {contact ? <p className="mt-1 text-[13px] text-ink-2">{contact.name} can change it.</p> : null}
+      </div>
+      {about === "save" ? <ErrorNote message={failed!} /> : null}
+    </form>
+  );
+}
+
+/** What a User keeps right about herself. Opened from the account menu. */
+export function YourDetails({ open, onClose }: { open: boolean; onClose: () => void }) {
+  const id = useId();
+  const [busy, setBusy] = useState(false);
+  // Outside the header, which keeps everything inside it under the rest of the page.
+  return createPortal(
+    <Modal
+      open={open}
+      onClose={onClose}
+      title="Your details"
+      footer={
+        <Button type="submit" form={id} variant="primary" busy={busy}>
+          Save
+        </Button>
+      }
+    >
+      <Form id={id} onBusy={setBusy} onClose={onClose} />
+    </Modal>,
+    document.body,
+  );
+}

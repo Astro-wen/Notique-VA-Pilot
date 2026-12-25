@@ -9,6 +9,7 @@ import { ZONES, zoneName } from "@/lib/client/zones";
 import type { AdminUser, ContactPrefs, Profile, ReachChannel, Role } from "@/lib/types";
 import { Authed, useSession } from "@/components/Session";
 import { UserMenu } from "@/components/UserMenu";
+import { Contact } from "@/components/admin/Contact";
 import { Badge, Button, Card, composing, cx, ErrorNote, Field, Fold, Input, Logo, Modal, PageHeader, SectionTitle, Select, Spinner, useLoad } from "@/components/ui";
 
 /* ---------- Words ---------- */
@@ -130,9 +131,10 @@ function SignInDetails({ email, password, passwordLabel }: { email: string; pass
 
 const phoneRefusal = (failed: string | null) => (failed && /mobile number/i.test(failed) ? failed : null);
 
-function PhoneField({ value, onChange, error }: { value: string; onChange: (phone: string) => void; error: string | null }) {
+/** A VA's number is read by the Users they serve, so the field says so. */
+function PhoneField({ value, onChange, error, va }: { value: string; onChange: (phone: string) => void; error: string | null; va?: boolean }) {
   return (
-    <Field label="Mobile number (optional)" error={error}>
+    <Field label="Mobile number (optional)" hint={va ? "Their Users can call and text it." : undefined} error={error}>
       <Input value={value} onChange={(e) => onChange(e.target.value)} placeholder="310 555 0123" inputMode="tel" autoComplete="off" />
     </Field>
   );
@@ -181,8 +183,8 @@ function AddDialog({ open, onClose, people, onCreated }: { open: boolean; onClos
     setBusy(true);
     let created: Pick<AdminUser, "contact"> & Profile;
     try {
-      // Mobile number, company and time zone belong to a User. Nothing in the product reads them for a VA or an admin.
-      created = await rpc<typeof created>("adminCreateUser", { name, email, role, password, ...(role === "agent" ? { phone, company, timezone } : {}) });
+      // Company and time zone belong to a User. Nothing in the product reads them for a VA or an admin.
+      created = await rpc<typeof created>("adminCreateUser", { name, email, role, password, ...(role === "agent" ? { phone, company, timezone } : role === "va" ? { phone } : {}) });
     } catch (err) {
       setFailed((err as Error).message);
       setBusy(false);
@@ -253,6 +255,8 @@ function AddDialog({ open, onClose, people, onCreated }: { open: boolean; onClos
                 </Field>
               </div>
             </>
+          ) : role === "va" ? (
+            <PhoneField va value={phone} onChange={setPhone} error={phoneRefused} />
           ) : null}
           <Field label="Temporary password" hint="At least 8 characters." error={tried ? missing.password : null}>
             <Input className="font-mono" value={password} onChange={(e) => setPassword(e.target.value)} autoComplete="off" autoCapitalize="none" spellCheck={false} />
@@ -303,6 +307,7 @@ function EditDialog({ open, onClose, user, self, reach, onSaved, onDelete }: { o
   const [phone, setPhone] = useState(phoneBefore);
   const [notify, setNotify] = useState<ReachChannel>(user.contact?.notify ?? "off");
   const [brief, setBrief] = useState<ReachChannel>(user.contact?.brief ?? "off");
+  const [writeTo, setWriteTo] = useState(user.write_to ?? "");
   const [tried, setTried] = useState(false);
   const [busy, setBusy] = useState(false);
   const [failed, setFailed] = useState<string | null>(null);
@@ -311,12 +316,14 @@ function EditDialog({ open, onClose, user, self, reach, onSaved, onDelete }: { o
   const newRole = role !== user.role;
   // Company and time zone belong to a User, also to someone who is being made one here.
   const userFields = role === "agent";
+  const isVa = user.role === "va" && !newRole;
   const reachable = isUser && !newRole;
   const notices = reach && reachable;
   const texts = uses(notify, "sms") || uses(brief, "sms");
   const missing = {
     name: !name.trim() ? "Enter a name." : null,
     phone: notices && texts && !phone.trim() ? "Add a mobile number to send texts." : null,
+    writeTo: isVa && writeTo.trim() && !/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(writeTo.trim()) ? "Enter an email address." : null,
   };
   const off = notices ? notConnected(reach, { email: uses(notify, "email") || uses(brief, "email"), sms: texts }) : null;
   const phoneRefused = phoneRefusal(failed);
@@ -332,9 +339,9 @@ function EditDialog({ open, onClose, user, self, reach, onSaved, onDelete }: { o
     setBusy(true);
     try {
       let contact = user.contact ?? null;
-      if (notices || (reachable && phone.trim() !== phoneBefore)) contact = { ...contact, ...(await rpc<ContactPrefs>("adminSetContact", { user_id: user.id, phone, notify: kept(notify), brief: kept(brief) })) };
-      await rpc("adminUpdateUser", { user_id: user.id, name, ...(userFields ? { company, timezone } : {}), ...(newRole ? { role } : {}) });
-      onSaved({ ...user, name: name.trim(), company: userFields ? company.trim() || null : user.company, timezone: userFields ? timezone : user.timezone, role, contact: newRole ? null : contact, assigned_agent_ids: newRole ? [] : user.assigned_agent_ids });
+      if (notices || ((reachable || isVa) && phone.trim() !== phoneBefore)) contact = { ...contact, ...(await rpc<ContactPrefs>("adminSetContact", { user_id: user.id, phone, notify: kept(notify), brief: kept(brief) })) };
+      await rpc("adminUpdateUser", { user_id: user.id, name, ...(userFields ? { company, timezone } : {}), ...(isVa ? { write_to: writeTo } : {}), ...(newRole ? { role } : {}) });
+      onSaved({ ...user, name: name.trim(), company: userFields ? company.trim() || null : user.company, timezone: userFields ? timezone : user.timezone, role, contact: newRole ? null : contact, write_to: isVa ? writeTo.trim() || null : null, assigned_agent_ids: newRole ? [] : user.assigned_agent_ids });
       onClose();
     } catch (err) {
       setFailed((err as Error).message);
@@ -366,6 +373,14 @@ function EditDialog({ open, onClose, user, self, reach, onSaved, onDelete }: { o
           <Input value={name} onChange={(e) => setName(e.target.value)} autoComplete="off" />
         </Field>
         {reachable ? <PhoneField value={phone} onChange={setPhone} error={phoneRefused ?? (tried ? missing.phone : null)} /> : null}
+        {isVa ? (
+          <>
+            <PhoneField va value={phone} onChange={setPhone} error={phoneRefused} />
+            <Field label="Email Users can write to (optional)" error={tried ? missing.writeTo : null}>
+              <Input type="email" inputMode="email" autoCapitalize="none" spellCheck={false} value={writeTo} onChange={(e) => setWriteTo(e.target.value)} autoComplete="off" />
+            </Field>
+          </>
+        ) : null}
         {userFields ? (
           <div className="grid gap-4 sm:grid-cols-2 sm:gap-3">
             <Field label="Company (optional)">
@@ -780,6 +795,8 @@ function AdminPage() {
             <Card className="mt-2 overflow-hidden">
               <ul className="divide-y divide-line">{admins.map((u) => row(u, PLAIN_COLS, null))}</ul>
             </Card>
+
+            <Contact />
           </>
         ) : null}
       </main>

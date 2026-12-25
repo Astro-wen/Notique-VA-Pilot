@@ -1,6 +1,8 @@
 import { db, ConfigError } from "@/lib/server/supabase";
 import { handlers, PUBLIC_FUNCTIONS, RpcError, type Ctx } from "@/lib/server/rpc";
 import { PipelineError } from "@/lib/server/pipeline";
+import { notiqueContact } from "@/lib/server/site";
+import { askContact } from "@/lib/client/contact";
 import type { Profile } from "@/lib/types";
 
 export const maxDuration = 300;
@@ -36,7 +38,7 @@ export async function POST(request: Request) {
       }
     }
     if (!PUBLIC_FUNCTIONS.has(fn) && !ctx.profile) {
-      return json({ error: token ? "This account is not ready yet. Ask your Notique contact." : "Please sign in again." }, 401);
+      return json({ error: token ? `This account is not ready yet. ${askContact(await notiqueContact().catch(() => null))}` : "Please sign in again." }, 401);
     }
     const data = await handler(ctx, args);
     return json({ data: data ?? null });
