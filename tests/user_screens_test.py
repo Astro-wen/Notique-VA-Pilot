@@ -107,7 +107,7 @@ def handle(fn, a):
         ts = visible_tasks()
         return [dict(PROJECT, event_count=2, pending_events=1, open_tasks=len(ts), needs_answer=int(bool(S.get("question"))), waiting=waiting_rows(),
                      suggested=sum(t["status"] == "suggested" for t in ts), in_progress=sum(t["status"] == "received" for t in ts),
-                     with_assistant=[{"id": t["id"], "title": t["title"], "title_parts": t.get("title_parts"), "eta": t["eta"], "status": t["status"], "promised": promised(t), "day_kind": t.get("day_kind"), "day_time": t.get("day_time"), "is_request": bool(t.get("is_request")), "description": t["description"].split("\n")[0], "maybe_dropped": t.get("maybe_dropped")} for t in ts if t["status"] == "received"],
+                     with_assistant=[{"id": t["id"], "title": t["title"], "title_parts": t.get("title_parts"), "eta": t["eta"], "status": t["status"], "promised": promised(t), "day_kind": t.get("day_kind"), "day_time": t.get("day_time"), "is_request": bool(t.get("is_request")), "seen_by": t.get("seen_by"), "description": t["description"].split("\n")[0], "maybe_dropped": t.get("maybe_dropped")} for t in ts if t["status"] == "received"],
                      failed_events=0, to_confirm=sum(f["section"] != "questions" for f in S["confirm"]), last_activity=NOW)]
     if fn == "getProject":
         return {"project": PROJECT, "agent": {"id": UID, "name": "Jarvis Lin", "timezone": "America/Los_Angeles"}, "va": {"id": "va1", "name": "VA1"},
@@ -722,6 +722,44 @@ def main():
         page.click("[data-modal] button:text-is('Save')")
         page.wait_for_selector("text=Saved.")
         check("She saves her name and her number", last_call("updateMe") == {"name": "Jarvis Lin", "phone": "310 555 0188"}, str(last_call("updateMe")))
+
+        # 11. A request about no client, with an hour and a file that does not go through, and one note about several clients
+        S["tasks"][-1].update(status="cancelled")
+        page.goto(f"{BASE}/agent")
+        page.click("button:has-text('New request')")
+        choice = page.locator("[data-modal] select").first
+        choice.select_option(label="No client")
+        page.locator("[data-modal] textarea").first.fill("Flyer for the open house")
+        page.click("button:has-text('Add a day you need it by')")
+        check("The hour is asked for only once there is a day", page.locator("[data-modal] input[type=time]").count() == 0)
+        page.fill("[data-modal] input[type=date]", "2026-12-28")
+        page.fill("[data-modal] input[type=time]", "15:00")
+        page.set_input_files("[data-modal] input[type=file]", {"name": "report.pdf", "mimeType": "application/pdf", "buffer": b"%PDF-1.4"})
+        before = sum(f == "createTask" for f, _ in S["calls"])
+        page.click("button:has-text('Send to VA1')")
+        page.wait_for_selector('[data-modal] >> text=Your request was sent. "report.pdf" did not go through.')
+        sent = last_call("createTask")
+        check("It goes with no client, its day and its hour", (sent["project_id"], sent["needed_by"], sent["needed_time"]) == ("none", "2026-12-28", "15:00"), str(sent))
+        page.click("[data-modal] button:text-is('Try again')")
+        page.wait_for_timeout(800)
+        check("Trying the file again makes no second request", sum(f == "createTask" for f, _ in S["calls"]) == before + 1)
+        page.locator("[data-modal] button:text-is('Close')").last.click()
+        S["tasks"][-1].update(seen_by="VA1", needed_by=None)
+        page.goto(f"{BASE}/agent")
+        seen = page.locator("[data-tour='home-with'] li", has_text="Flyer for the open house")
+        seen.wait_for()
+        check("A request the assistant opened says so", "VA1 has seen it" in seen.inner_text(), seen.inner_text())
+        page.click("[data-tour='add-conversation']")
+        page.click("[data-modal] button:has-text('Note')")
+        options = page.locator("[data-modal] select option").all_inner_texts()
+        check("Several clients stands just before New client", options[-2:] == ["Several clients", "New client"], str(options))
+        page.locator("[data-modal] select").select_option(label="Several clients")
+        page.fill("[data-modal] textarea", "Nora wants an estimate. The Jensens want a second visit.")
+        page.click("button:has-text('Send to VA1')")
+        page.wait_for_selector("[data-modal] >> text=VA1 puts each part with its client.")
+        sent = last_call("createTask")
+        check("Notes about several clients become one request, and no conversation", last_call("createEvent") is None and (sent["project_id"], sent["title"], sent.get("several"), sent["description"]) == ("none", "Notes about several clients", True, "Nora wants an estimate. The Jensens want a second visit."), str(sent))
+        page.click("[data-modal] button:text-is('Done')")
         check("No script errors on the page", not errors, "; ".join(errors)[:300])
         notices(browser, session)
         browser.close()

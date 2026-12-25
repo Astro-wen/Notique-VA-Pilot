@@ -172,7 +172,7 @@ test("the form says that the request went and which file did not", () => {
 /* ---------- somebody has seen it, and an hour ---------- */
 
 const { hourChanged, hourSaid, withHour } = await import("@/lib/server/hour");
-const { firstOpened } = await import("@/lib/server/seen");
+const { firstOpened } = await import("@/lib/server/opened");
 const { NEEDED_BY, dayKinds, daysSet, actsIn } = await import("@/lib/server/needed");
 const { notStarted, withBack } = await import("@/lib/client/back");
 const { hourOf } = await import("@/lib/client/format");

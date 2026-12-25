@@ -1226,6 +1226,47 @@ async function main() {
       await setZone(tz);
       await write(admin.from("projects").delete().eq("id", client.id));
     });
+
+    await step(33, "A request about no client stands on one card of hers that is no client, with its hour, its opening and no draft where none is wanted", async (check) => {
+      const ask = (title, more = {}) => call(user, "createTask", { project_id: "none", title, ...more });
+      const [one, two] = await Promise.all([ask("Order a sign rider", { needed_by: "2030-01-10", needed_time: "15:00" }), ask("Book a car wash")]);
+      const own = await admin.from("projects").select("id,is_own").eq("agent_id", user.id).eq("is_own", true);
+      check("two sent at once make one card", () => assert.deepEqual([own.data.length, one.project_id, two.project_id], [1, own.data[0]?.id, own.data[0]?.id]));
+      const card = own.data[0].id;
+      const queue = await call(va, "vaQueue", { agent_id: user.id });
+      check("the VA is not offered it as a client", () => assert.ok(!queue.projects.some((p) => p.id === card)));
+      const refused = [await rpc(user, "createEvent", { project_id: card, title: "Note", source: "note", text: "A note that belongs to a client." }), await rpc(user, "updateProject", { project_id: card, client_name: "Somebody" }), await rpc(va, "createShareLink", { project_id: card })];
+      check("nothing of a client can be done with it", () => assert.ok(refused.every((r) => /Choose a client\.$/.test(refusal(r))), JSON.stringify(refused.map(refusal))));
+      const theirs = await rpc(other, "getTask", { task_id: one.id });
+      check("another User cannot read it", () => assert.ok([403, 404].includes(theirs.status), String(theirs.status)));
+
+      const row = async (id) => (await call(user, "listProjects", {})).flatMap((p) => p.with_assistant).find((t) => t.id === id);
+      const sent = await row(one.id);
+      check("home has its day and its hour, and nobody has seen it", () => assert.deepEqual([sent.promised, sent.day_time, sent.seen_by], ["2030-01-10", "3 PM", undefined]));
+      await call(user, "updateTask", { task_id: one.id, title: "Order two sign riders" });
+      const renamed = await row(one.id);
+      check("a new title keeps the hour", () => assert.deepEqual([renamed.title, renamed.day_time], ["Order two sign riders", "3 PM"]));
+      await call(user, "updateTask", { task_id: one.id, needed_by: "2030-01-10", needed_time: "09:30" });
+      const later = await call(user, "getTask", { task_id: one.id });
+      check("another hour is kept, and the thread says it", () => assert.deepEqual([later.task.day_time, later.messages.at(-1)?.body], ["9:30 AM", `${user.name.split(" ")[0]} set the hour to 9:30 AM.`]));
+      const wrong = await rpc(user, "updateTask", { task_id: one.id, needed_by: "2030-01-10", needed_time: "soon" });
+      check("what is no hour is refused", () => assert.match(refusal(wrong), /Choose an hour\.$/));
+
+      const first = va.name.split(" ")[0];
+      await call(va, "vaOpened", { project_id: card, place: "task", task_id: one.id });
+      const [seen, hers, ticket] = [await row(one.id), await call(user, "getTask", { task_id: one.id }), await call(va, "getTask", { task_id: one.id })];
+      check("opened by the VA, she reads that it was seen", () => assert.deepEqual([seen.seen_by, hers.task.seen_by, hers.va_opened], [first, first, undefined]));
+      check("the ticket says who opened it", () => assert.equal(ticket.va_opened?.name, first));
+
+      const several = await ask("Notes about several clients", { description: "Nora wants an estimate. The Jensens want a second visit.", several: true });
+      const upload = await call(user, "createUpload", { project_id: "none", name: "Notes.txt" });
+      check("a file for it goes to the same card", () => assert.equal(upload.path.split("/")[1], card));
+      const read = await call(va, "getTask", { task_id: several.id });
+      const drafts = await admin.from("task_drafts").select("task_id").eq("task_id", several.id);
+      check("notes about several clients get no first draft", () => assert.deepEqual([several.requested_via, read.draft ?? null, drafts.data.length], ["several", null, 0]));
+      const gone = await admin.from("projects").delete().eq("id", card);
+      if (gone.error) throw new Error(gone.error.message);
+    });
   } finally {
     if (app) await app.stop();
     fs.rmSync(pushDir, { recursive: true, force: true });
