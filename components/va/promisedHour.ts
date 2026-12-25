@@ -1,7 +1,7 @@
 /** The ETA against the day and the hour the User promised. Only what is certain counts: a promise that shows no full hour has its day alone. */
 import { dayText, fromLocalInput, promisedAt, toLocalInput } from "@/lib/client/format";
 import { isHoliday } from "@/lib/server/time";
-import type { Task } from "@/lib/types";
+import type { Task, TaskMessage } from "@/lib/types";
 import { missedDay } from "./words";
 
 type Promised = Pick<Task, "eta" | "promised" | "status" | "is_request" | "day_kind" | "day_time">;
@@ -48,3 +48,11 @@ export function laterThanPromised(task: Promised, tz: string, eta: string | null
   if (task.day_kind === "for") return `Later than ${day}${time}`;
   return `Later than ${task.is_request ? "needed" : "promised"}: ${task.day_kind === "before" ? "before " : ""}${day}${task.day_kind === "before" ? "" : time}`;
 }
+
+/**
+ * Whether the User still has to hear why it is late: the ETA that is set is later than promised, and no VA has written
+ * since it was set. A time that is only
+ * picked, or that was set for an earlier day, the User does not see: a reason would go out without the new day.
+ */
+export const whyIsOpen = (task: Promised & Pick<Task, "eta_older">, tz: string, picked: string | null, setAt: string | undefined, messages: Pick<TaskMessage, "sender_role" | "created_at">[]): boolean =>
+  !picked && !task.eta_older && !!laterThanPromised(task, tz, task.eta) && !messages.some((m) => m.sender_role === "va" && !!setAt && Date.parse(m.created_at) > Date.parse(setAt));

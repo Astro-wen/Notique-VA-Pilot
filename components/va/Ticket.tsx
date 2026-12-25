@@ -16,7 +16,7 @@ import { Badge, Button, ErrorNote, Field, Fold, IconButton, Input, Modal, Select
 import type { VaNav } from "./Console";
 import { DraftPanel, type DraftFile } from "./DraftPanel";
 import { commitHeld, useHeld } from "./live";
-import { etaPresets, laterThanPromised } from "./promisedHour";
+import { etaPresets, laterThanPromised, whyIsOpen } from "./promisedHour";
 import { NoticeLine } from "./NoticeLine";
 import { OpenQuestions } from "./OpenQuestions";
 import { MinutesField, Swap, afterPromise, copyWords, heading, openDue, promisedDay, rowH, rowHSmall, useFlash } from "./ticketBits";
@@ -405,6 +405,9 @@ export function Ticket({ nav, taskId, onChanged }: { nav: VaNav; taskId: string;
   const others = data.contextEvents.filter((e) => e.id !== task.origin_event_id && e.id !== data.after_event_id);
   const later = data.after_event_id;
 
+  /** "today at 11:56 AM" */
+  const when = (at: string) => inSentence(dateTime(at, tz)).replace(/, (?=\d+:)/, " at ");
+
   /** The hand goes to the message box, with the thread in view. */
   function reply() {
     const box = document.querySelector<HTMLTextAreaElement>('[data-tour="ticket-thread"] textarea');
@@ -554,7 +557,8 @@ export function Ticket({ nav, taskId, onChanged }: { nav: VaNav; taskId: string;
             )}
           </p>
         ) : null}
-        {data.va_opened && ["in_app", "several"].includes(task.requested_via ?? "") ? <p className="mt-0.5 text-[13px] tabular-nums text-ink-3">{data.va_opened.name} opened it {inSentence(dateTime(data.va_opened.at, tz)).replace(/, (?=\d+:)/, " at ")}.</p> : null}
+        {data.sent ? <p className="mt-0.5 text-[13px] tabular-nums text-ink-3">{`${data.sent.name} ${data.sent.logged ? "logged" : "sent"} it ${when(data.sent.at)}.`}</p> : null}
+        {data.va_opened && ["in_app", "several"].includes(task.requested_via ?? "") ? <p className="mt-0.5 text-[13px] tabular-nums text-ink-3">{data.va_opened.name} opened it {when(data.va_opened.at)}.</p> : null}
         <div className="-ml-1 mt-1.5 flex flex-wrap items-center gap-x-4 gap-y-1 empty:hidden">
           {open ? (
             <span className="relative inline-flex items-center">
@@ -683,7 +687,7 @@ export function Ticket({ nav, taskId, onChanged }: { nav: VaNav; taskId: string;
                 ) : null}
                 {tooLate ? <span className="block font-medium text-warn">{tooLate}</span> : null}
               </p>
-              {tooLate || due.group === "overdue" || promised?.group === "overdue" ? (
+              {whyIsOpen(task, tz, picked, data.eta_set_at, data.messages) ? (
                 <Button size="sm" variant="link" onClick={reply}>
                   Tell {first} why it is late
                 </Button>

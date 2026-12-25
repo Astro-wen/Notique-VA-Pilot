@@ -1,7 +1,7 @@
 import test, { mock } from "node:test";
 import assert from "node:assert/strict";
 import { hourOf } from "@/lib/client/format";
-import { etaPresets, laterThanPromised, promisedPreset } from "@/components/va/promisedHour";
+import { etaPresets, laterThanPromised, promisedPreset, whyIsOpen } from "@/components/va/promisedHour";
 
 const DENVER = "America/Denver";
 // Wednesday, December 30, 2026, 10:00 AM in Denver.
@@ -70,4 +70,20 @@ test("the ETA choices are working days", () => {
   const promise = { promised: "2026-12-30", day_time: "5 PM" };
   assert.deepEqual(at("2026-12-29T17:00:00Z", promise), ["Tomorrow 5 PM 2026-12-30T17:00", "Today 5 PM 2026-12-29T17:00", "Tomorrow 9 AM 2026-12-30T09:00", "Thu 5 PM 2026-12-31T17:00"]);
   assert.equal(at("2026-12-29T17:00:00Z", { ...promise, promised: "2027-01-02" })[0], "Today 5 PM 2026-12-29T17:00");
+});
+
+test("c28, c43, c59: the way to say why it is late stands once the later time is set, until a VA has written since", () => {
+  mock.timers.setTime(Date.parse("2026-12-30T17:00:00Z"));
+  const [set, after, before] = ["2026-12-30T17:10:00Z", "2026-12-30T17:12:00Z", "2026-12-30T17:05:00Z"];
+  const [late, inTime] = [denver("2026-12-31", 17), denver("2026-12-30", 11)];
+  const wrote = (created_at: string, sender_role: "va" | "agent" | "system" = "va") => [{ sender_role, created_at }];
+  const open = (eta: string | null, picked: string | null, messages: ReturnType<typeof wrote> = [], setAt: string | undefined = set) => whyIsOpen(ticket({ eta }), DENVER, picked, setAt, messages);
+  assert.equal(open(null, late), false);
+  assert.equal(open(late, null), true);
+  assert.equal(open(late, denver("2027-01-04", 17)), false);
+  assert.equal(open(inTime, null), false);
+  assert.equal(open(late, null, wrote(before)), true);
+  assert.equal(open(late, null, wrote(after)), false);
+  // What the User wrote, or the product, is no reason given.
+  assert.deepEqual([open(late, null, wrote(after, "agent")), open(late, null, wrote(after, "system"))], [true, true]);
 });

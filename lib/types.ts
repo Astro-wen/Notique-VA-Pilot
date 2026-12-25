@@ -791,6 +791,10 @@ export interface TaskDetail {
   after_event_id?: string;
   /** For staff: the VA who opened it first, and when. Not there while no VA has. */
   va_opened?: { name: string; at: string };
+  /** For staff: who sent it, or with logged the VA who wrote it down for the User, and when. Not there when nobody did. */
+  sent?: { name: string; at: string; logged: boolean };
+  /** For staff: when the ETA it has now was set. */
+  eta_set_at?: string;
   /** For staff: a VA or an admin cancelled it, so it can be opened again. */
   can_reopen?: true;
   /** For staff: whether the User was told of what she was last given here. Null when there is nothing she could have missed. */

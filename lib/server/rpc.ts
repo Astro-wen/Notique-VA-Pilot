@@ -65,6 +65,7 @@ import { ANSWERED, asNew, firstWords, newMessagesOn, questionIn, type Said } fro
 import { NOT_YOURS, USER_CLOSED } from "@/lib/words";
 import { FEEDBACK, answersSince, marksOn, newsFrom, placeOf } from "./news";
 import { ESCALATED, LEAD_ANSWER, escalatedBy, leadAnswers } from "./escalation";
+import { sentBy } from "./sentBy";
 import { CANCELLED, OPENED, REOPENED, calledOff, firstOpened, givenOn, openedSince, unopenedOn } from "./opened";
 import { userNoteHandlers } from "./userNotes";
 import { lastTalk, withSummariesThatHold } from "./lastTalk";
@@ -4563,7 +4564,11 @@ export const handlers: Record<string, Handler> = {
     const first = (await firstOpened([task.id], unread)).get(task.id);
     const opener = first ? (await nameMap([first.by]))[first.by ?? ""] : null;
     const opened = first && opener ? { name: firstName(opener) ?? opener, at: first.at } : null;
-    return { ...(isStaff(p) && opened ? { va_opened: opened } : {}), ...(isStaff(p) && (await calledOff(task, unread)) ? { can_reopen: true as const } : {}), task: { ...shown, ...(!isStaff(p) && opened && task.status === "received" ? { seen_by: opened.name } : {}), corrected: said, ...(isStaff(p) ? { new_message: asNew(fresh) } : task.status === "waiting" ? { asked_by: names[questionIn(rawMessages as Said[])?.sender_id ?? ""] ?? null } : {}), changed_since, changed_after: after.get(task.id) ?? [] }, ...(isStaff(p) ? { notice: await noticeOn(task, given, rawMessages, unread) } : {}), project, messages, files: await decorateFiles(files), contextEvents: events, ...(after_event_id ? { after_event_id } : {}), ...(draft !== undefined ? { draft } : {}) };
+    const acts = isStaff(p) ? await logOf(["task.assign", "task.eta"], [task.id]) : [];
+    const by = isStaff(p) ? sentBy(task, acts.findLast((a) => a.action === "task.assign")) : null;
+    const sender = by && firstName((await nameMap([by.id]))[by.id]);
+    const etaSet = task.eta ? acts.findLast((a) => a.action === "task.eta")?.at : undefined;
+    return { ...(by && sender ? { sent: { name: sender, at: by.at, logged: by.logged } } : {}), ...(etaSet ? { eta_set_at: etaSet } : {}), ...(isStaff(p) && opened ? { va_opened: opened } : {}), ...(isStaff(p) && (await calledOff(task, unread)) ? { can_reopen: true as const } : {}), task: { ...shown, ...(!isStaff(p) && opened && task.status === "received" ? { seen_by: opened.name } : {}), corrected: said, ...(isStaff(p) ? { new_message: asNew(fresh) } : task.status === "waiting" ? { asked_by: names[questionIn(rawMessages as Said[])?.sender_id ?? ""] ?? null } : {}), changed_since, changed_after: after.get(task.id) ?? [] }, ...(isStaff(p) ? { notice: await noticeOn(task, given, rawMessages, unread) } : {}), project, messages, files: await decorateFiles(files), contextEvents: events, ...(after_event_id ? { after_event_id } : {}), ...(draft !== undefined ? { draft } : {}) };
   },
 
   /**

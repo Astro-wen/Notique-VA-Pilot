@@ -3415,3 +3415,40 @@ test("A21: an admin's Late has a request no VA opened, not one a VA opened that 
   assert.deepEqual(late.map((i: Row) => i.key), [`late:ticket:${left.id}`]);
   assert.match(late[0].reason, /^Waiting since /);
 });
+
+test("c8: the ticket says who sent it or wrote it down, and when, for each way a request can come", async () => {
+  const sent = async (id: string) => {
+    const d = await va("getTask", { task_id: id });
+    return d.sent ? [d.sent.name, d.sent.logged, d.sent.at] : null;
+  };
+  const rowOf = (id: string) => tables.tasks.find((t) => t.id === id) as Row;
+  const app = await user("createTask", { project_id: PROJECT, title: "Homes" });
+  assert.deepEqual(await sent(app.id), ["Diane", false, rowOf(app.id).assigned_at]);
+  assert.equal("sent" in (await user("getTask", { task_id: app.id })), false);
+  const logged = await va("createTask", { project_id: PROJECT, title: "Order a sign", description: "Two feet wide.", requested_via: "text" });
+  assert.deepEqual(await sent(logged.id), ["Patrick", true, rowOf(logged.id).assigned_at]);
+  // An idea of the VA: nobody sent it until the User says yes, here or by text.
+  const idea = async (title: string) => (await va("createTask", { project_id: PROJECT, suggest: true, title, description: "I would ask." })).id as string;
+  const [here, byText] = [await idea("Call the school"), await idea("Book a cleaner")];
+  assert.equal(await sent(here), null);
+  await user("assignTask", { task_id: here });
+  assert.deepEqual(await sent(here), ["Diane", false, rowOf(here).assigned_at]);
+  await va("assignTask", { task_id: byText, requested_via: "text" });
+  assert.deepEqual(await sent(byText), ["Patrick", true, rowOf(byText).assigned_at]);
+  rowOf(app.id).requested_via = "several";
+  assert.equal((await sent(app.id))?.[0], "Diane");
+  // What came out of a conversation or a watch, nobody sent.
+  for (const via of ["auto", "watch"]) {
+    Object.assign(rowOf(app.id), { requested_via: via, created_by: via === "watch" ? VA.id : null });
+    assert.equal(await sent(app.id), null);
+  }
+});
+
+test("c43: the ticket knows when its ETA was set", async () => {
+  const { id } = await user("createTask", { project_id: PROJECT, title: "Homes" });
+  assert.equal("eta_set_at" in (await va("getTask", { task_id: id })), false);
+  await va("setTaskEta", { task_id: id, eta: "2027-01-08T17:00:00Z" });
+  const at = tables.audit_log.findLast((a) => a.action === "task.eta")?.at;
+  assert.equal((await va("getTask", { task_id: id })).eta_set_at, at);
+  assert.equal("eta_set_at" in (await user("getTask", { task_id: id })), false);
+});
