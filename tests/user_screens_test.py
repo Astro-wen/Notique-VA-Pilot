@@ -102,7 +102,7 @@ def handle(fn, a):
         ts = visible_tasks()
         return [dict(PROJECT, event_count=2, pending_events=1, open_tasks=len(ts), needs_answer=int(bool(S.get("question"))), waiting=waiting_rows(),
                      suggested=sum(t["status"] == "suggested" for t in ts), in_progress=sum(t["status"] == "received" for t in ts),
-                     with_assistant=[{"id": t["id"], "title": t["title"], "eta": t["eta"], "status": t["status"], "promised": promised(t), "day_kind": t.get("day_kind"), "day_time": t.get("day_time"), "is_request": bool(t.get("is_request")), "description": t["description"].split("\n")[0], "maybe_dropped": t.get("maybe_dropped")} for t in ts if t["status"] == "received"],
+                     with_assistant=[{"id": t["id"], "title": t["title"], "title_parts": t.get("title_parts"), "eta": t["eta"], "status": t["status"], "promised": promised(t), "day_kind": t.get("day_kind"), "day_time": t.get("day_time"), "is_request": bool(t.get("is_request")), "description": t["description"].split("\n")[0], "maybe_dropped": t.get("maybe_dropped")} for t in ts if t["status"] == "received"],
                      failed_events=0, to_confirm=sum(f["section"] != "questions" for f in S["confirm"]), last_activity=NOW)]
     if fn == "getProject":
         return {"project": PROJECT, "agent": {"id": UID, "name": "Jarvis Lin", "timezone": "America/Los_Angeles"}, "va": {"id": "va1", "name": "VA1"},
@@ -275,10 +275,12 @@ def main():
         check("One tap on what Bea wrote opens that request", "request=t0000001" in page.url)
         S.pop("news")
         moved.update(title=moved["title"] + " up to $790,000", description=f"Jarvis changed the day from Wednesday, December 16 to Thursday, December 17.\n\n{words} up to $790,000", changed_since=[{"statement": "Dana can pay $815,000.", "before": "Dana can pay $790,000.", "at": NOW, "checked": False, "by_user": False}, {"statement": "Dana wants a yard.", "before": None, "at": NOW, "checked": False, "by_user": True}])
+        moved.update(title_parts=[{"text": moved["title"][:-8]}, {"text": "$790,000", "now": "$815,000"}])
         page.goto(f"{BASE}/agent")
         page.locator("[data-tour='home-with'] li", has_text="now promised for Thu, Dec 17").wait_for()
         check("A request whose day was changed says so on home", "Build the Tustin" in page.locator("[data-tour='home-with'] li", has_text="now promised for Thu, Dec 17").inner_text())
         row = page.locator("[data-tour='home-with'] button", has_text="Build the Tustin and Irvine shortlist")
+        check("An old amount in a title is struck on home, with the new one behind it", row.locator("s").all_inner_texts() == ["$790,000"] and "up to $790,000 $815,000" in row.inner_text(), row.inner_text())
         check("Home leaves out that something changed. The opened request says what", "Changed since" not in page.inner_text("[data-tour='home-with']"))
         row.click()
         page.wait_for_selector("[data-modal] >> text=Changed since you promised this")
@@ -287,7 +289,7 @@ def main():
         check("A change she corrected herself says so", sheet.count("Corrected by you") == 1, sheet)
         check("An amount in the name that changed since is struck through, with the new one behind it", page.locator("[data-modal] h2 s").all_inner_texts() == ["$790,000"] and "up to $790,000 $815,000" in sheet, sheet)
         check("The request says where it came from, and not what was written for the assistant", sheet.count('You promised this in "Texts: add Irvine to the list".') == 1 and "Details for" not in sheet, sheet)
-        moved.update(title=moved["title"].replace(" up to $790,000", ""), description=words, changed_since=[])
+        moved.update(title=moved["title"].replace(" up to $790,000", ""), description=words, changed_since=[], title_parts=None)
         page.wait_for_selector("[data-modal] >> text=Build the Tustin and Irvine shortlist")
         check("A request on home opens that request", "request=t0000002" in page.url)
         page.click("[data-modal] button[aria-label='Close']")

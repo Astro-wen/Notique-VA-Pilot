@@ -2531,6 +2531,29 @@ test("sw2-4: a request that the VA cancelled or opened again says that she got n
   assert.equal(await said(two), null);
 });
 
+test("her lists strike an old price in a title as the opened request does, and only while it is old", async () => {
+  const event = await add(user, "Texts", "text_upload", [{ ...COUNTER, suggested_task: { ...COUNTER.suggested_task, title: "Draft the $615,000 counter offer" } }, CLEANERS]);
+  const [ticket] = tables.tasks;
+  const parts = (t: Row) => t.title_parts?.map((p: Row) => (p.now ? `~${p.text}~${p.now}` : p.text)).join("");
+  const lists = async () => {
+    const home = (await user("listProjects", {}) as unknown as Row[])[0];
+    const mine = (await user("getProject", { project_id: PROJECT })).tasks;
+    return [[...home.with_assistant, ...home.waiting], mine].map((rows: Row[]) => rows.map(parts).filter(Boolean));
+  };
+  const both = (title: string) => [[title], [title]];
+  assert.deepEqual(await lists(), [[], []]);
+  const fix = (price: string) => user("correctFact", { fact_id: factOf(event).id, statement: COUNTER.statement.replace("$615,000", price) });
+  await fix("$612,000");
+  assert.deepEqual(await lists(), both("Draft the ~$615,000~$612,000 counter offer"));
+  await fix("$610,000");
+  assert.deepEqual(await lists(), both("Draft the ~$615,000~$610,000 counter offer"));
+  // Finished work is named on home under what waits on her.
+  Object.assign(ticket, { status: "delivered", delivered_at: new Date((clock += 1000)).toISOString() });
+  assert.deepEqual(await lists(), both("Draft the ~$615,000~$610,000 counter offer"));
+  await fix("$615,000");
+  assert.deepEqual(await lists(), [[], []]);
+});
+
 test("rv2-2, rv2-7: her correction of the ticket's own promise marks it Changed, and the thread keeps only the newest", async () => {
   const event = await add(user, "Texts", "text_upload", [{ ...COUNTER, statement: COUNTER.statement.replace("Saturday, January 2", "Saturday, December 26"), follow_up_date: "2026-12-26" }]);
   const [ticket] = tables.tasks;

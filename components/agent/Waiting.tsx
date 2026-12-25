@@ -4,6 +4,7 @@ import { ChevronRight } from "lucide-react";
 import { expectedOpen } from "@/lib/client/format";
 import { whoActed } from "@/lib/client/who";
 import type { ProjectListItem, WaitingRow } from "@/lib/types";
+import { RowTitle } from "../Amounts";
 import { Button, cx } from "../ui";
 
 /** Finished work of one client shown before "Show all". */
@@ -25,14 +26,15 @@ export function Waiting({ project, vaName, tz, onRequest, onNotes }: { project: 
   const ready = rows.filter((r) => r.kind === "ready");
   const shown = all ? ready : ready.slice(0, SHOWN);
   const who = (r: WaitingRow) => whoActed(r.by, vaName);
-  const say = (r: WaitingRow): [string, string?] =>
-    r.kind === "ready" ? [`Ready: ${r.text}`] : r.kind === "cancelled" ? [`${who(r)} cancelled: ${r.text}`] : [r.kind === "wrote" ? `${who(r)} wrote` : `${who(r)} has a question`, r.text];
+  const title = (r: WaitingRow) => <RowTitle title={r.text} parts={r.title_parts} />;
+  const say = (r: WaitingRow): [React.ReactNode, string?] =>
+    r.kind === "ready" ? [<>Ready: {title(r)}</>] : r.kind === "cancelled" ? [<>{who(r)} cancelled: {title(r)}</>] : [r.kind === "wrote" ? `${who(r)} wrote` : `${who(r)} has a question`, r.text];
   // A time that misses the promised day is said here too, so that she can tell her client.
   const late = (r: WaitingRow) => {
     const due = r.request && expectedOpen(r.request, tz);
     return due?.late ? due.text : undefined;
   };
-  const lines: { key: string; words: [string, string?]; late?: string; go: () => void }[] = [
+  const lines: { key: string; words: [React.ReactNode, string?]; late?: string; go: () => void }[] = [
     ...rows.filter((r) => r.kind !== "ready").map((r) => ({ key: r.id, words: say(r), late: late(r), go: () => (r.kind === "note" ? onNotes(r.id) : onRequest(r.id)) })),
     ...(project.to_confirm ? [{ key: "confirm", words: [`${project.to_confirm} ${project.to_confirm === 1 ? "note" : "notes"} to confirm`] as [string], go: () => onNotes() }] : []),
     ...shown.map((r) => ({ key: r.id, words: say(r), go: () => onRequest(r.id) })),

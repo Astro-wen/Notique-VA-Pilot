@@ -6,6 +6,7 @@ import { MAYBE_DROPPED, SOURCE_LABEL, dateOnly, dateTime, dueOrder, expectedOpen
 import { firstName, sendTo, sentTo, whoActed } from "@/lib/client/who";
 import type { EventRow, Fact, FileRow, Project, ProjectDetail, Task } from "@/lib/types";
 import { AddEventDialog } from "../AddEventDialog";
+import { RowTitle } from "../Amounts";
 import { ContactsDialog, ContactsLine } from "../ClientContacts";
 import { DealFacts, FactRow } from "../DealFacts";
 import { ConfirmItems } from "./ConfirmItems";
@@ -36,7 +37,7 @@ function TaskRow({ task, tz, onOpen }: { task: Task; tz: string; onOpen: () => v
   return (
     <button className="btn flex w-full items-center gap-3 px-4 py-3 text-left hover:bg-page" onClick={onOpen}>
       <span className="min-w-0 flex-1">
-        <span className="block text-sm font-medium pointer-coarse:text-[15px] [overflow-wrap:anywhere]">{task.title}</span>
+        <span className="block text-sm font-medium pointer-coarse:text-[15px] [overflow-wrap:anywhere]"><RowTitle title={task.title} parts={task.title_parts} /></span>
         {time ? <span className={cx("mt-0.5 block text-[13px] tabular-nums pointer-coarse:text-sm", time.late ? "text-warn" : "text-ink-2")}>{time.text}</span> : null}
         {task.maybe_dropped ? <span className="mt-0.5 block text-[13px] text-warn pointer-coarse:text-sm">{MAYBE_DROPPED}</span> : null}
       </span>

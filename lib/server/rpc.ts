@@ -44,8 +44,8 @@ import { anotherJob, madeAnew, ownDay, settledAnew } from "./anew";
 import { dayOfAnEvent, hasItAlready, heardAbout, keepsDay, objectOf, secondJob, type Heard } from "./keptday";
 import { BY_HAND, NEEDED_BY, actsIn, chainOf, dayKinds, daysSet, hangsOn, inParts, logRows, noteKinds, ticketDay, type Act, type LogRow, type PromiseRow, type TicketDay } from "./needed";
 import { newestCorrections } from "@/lib/client/format";
-import { amountParts, correctedAway, stillThere, type CorrectedAway } from "@/lib/client/amounts";
-import { saysAgain } from "@/lib/client/figures";
+import { amountParts, correctedAway, stillThere, type AmountPart, type CorrectedAway } from "@/lib/client/amounts";
+import { hasFigures, saysAgain } from "@/lib/client/figures";
 import { DAY_LINE, afterLine, changeLine, corrected as correctedNote, correctionIn, correctionLine, cutTitle, cutWords, dayChanged, dayRemoved, daySet, kept, longDay, sameWork, titleFrom, withCorrection, withoutCorrection, type Changed } from "./work";
 import { byVerify, checkBy, datedWork, dayOf, earlyWork, localDay, promisedDay, worklistHandlers, type TicketNote } from "./worklist";
 import { ANSWERED, asNew, firstWords, newMessagesOn, questionIn, type Said } from "./unread";
@@ -1577,7 +1577,10 @@ async function projectList(agentId: string, forHer: boolean): Promise<ProjectLis
     forHer ? waitingOnHer(agentId, projects, tasks, events.filter((e) => e.status === "submitted").map((e) => e.id)) : null,
   ]);
   const [kinds, moved, older] = await Promise.all([dayKinds(tasks, promised, unread), movedFrom(tasks, promised), etasOlder(tasks, promised)]);
-  const row = (t: Task) => ({ id: t.id, title: t.title, eta: t.eta ?? null, status: t.status, promised: promised.get(t.id)?.day ?? null, day_kind: kinds.get(t.id)?.day_kind ?? null, day_time: kinds.get(t.id)?.day_time ?? null, day_moved: moved.has(t.id), eta_older: older.has(t.id), is_request: promised.get(t.id)?.request ?? false, description: String(t.description ?? "").split("\n")[0], maybe_dropped: doubts.get(t.id) ?? null });
+  // The rows she reads the title of.
+  const read = new Set([...going.map((t) => t.id), ...[...(hers?.waiting.values() ?? [])].flat().flatMap((r) => (["ready", "cancelled"].includes(r.kind) ? [r.id] : []))]);
+  const struck = hers ? await struckTitles(tasks.filter((t) => read.has(t.id)).map((t) => ({ ...t, promised: promised.get(t.id)?.day ?? null, day_kind: kinds.get(t.id)?.day_kind ?? null, day_first: moved.get(t.id) ?? null }))) : new Map<string, AmountPart[]>();
+  const row = (t: Task) => ({ id: t.id, title: t.title, eta: t.eta ?? null, status: t.status, promised: promised.get(t.id)?.day ?? null, day_kind: kinds.get(t.id)?.day_kind ?? null, day_time: kinds.get(t.id)?.day_time ?? null, day_moved: moved.has(t.id), eta_older: older.has(t.id), is_request: promised.get(t.id)?.request ?? false, description: String(t.description ?? "").split("\n")[0], maybe_dropped: doubts.get(t.id) ?? null, title_parts: struck.get(t.id) });
   return projects.map((p) => {
     const ev = events.filter((e) => e.project_id === p.id);
     const last = ev.map((e) => e.occurred_at).sort().pop() ?? null;
@@ -1591,7 +1594,7 @@ async function projectList(agentId: string, forHer: boolean): Promise<ProjectLis
       with_assistant: going.filter((t) => t.project_id === p.id).map(row),
       // A failed email is left out: nobody uploaded it, and the VA still sees it in the queue.
       failed_events: ev.filter((e) => e.status === "failed" && e.source !== "email").length,
-      ...(hers ? { waiting: (hers.waiting.get(p.id) ?? []).map((r) => (r.kind === "question" ? { ...r, request: row(tasks.find((t) => t.id === r.id)) } : r)), to_confirm: hers.confirm.get(p.id) ?? 0 } : {}),
+      ...(hers ? { waiting: (hers.waiting.get(p.id) ?? []).map((r) => (r.kind === "question" ? { ...r, request: row(tasks.find((t) => t.id === r.id)) } : struck.has(r.id) && r.kind !== "wrote" ? { ...r, title_parts: struck.get(r.id) } : r)), to_confirm: hers.confirm.get(p.id) ?? 0 } : {}),
       last_activity: last,
     };
   });
@@ -2234,6 +2237,20 @@ async function awayOn(task: Task, promise: Awaited<ReturnType<typeof promiseOf>>
   return once.filter((c) => !stillThere(stands, [c]).length && (typeof c.was !== "string" || !notes.some((n) => n.stands && daysIn(n, n.created_at).includes(c.was as string))));
 }
 
+/** The titles of these requests in which an amount or a day has a new one, in parts, by the rule that strikes them on the opened request. */
+async function struckTitles(tasks: Task[]): Promise<Map<string, AmountPart[]>> {
+  const named = tasks.filter((t) => hasFigures(t.title));
+  if (named.length === 0) return new Map();
+  const [changes, promises, [her]] = await Promise.all([changesOn(named), Promise.all(named.map((t) => promiseOf(t, t.promised ?? null))), db().from("profiles").select("timezone").eq("id", named[0].agent_id).then((r) => q(r) as { timezone: string }[])]);
+  return new Map(named.flatMap((t, i) => {
+    const { note, said, fixes } = promises[i];
+    // Her correction of the note itself, while her words still stand.
+    const own = note && fixes.get(note.id);
+    const parts = amountParts(t.title, changes.get(t.id), [...(note && own?.was && own.statement === note.statement ? [{ before: own.was.statement, statement: note.statement, day: t.promised }] : []), ...(said ? [said] : [])], userDay(new Date(), her.timezone), t);
+    return parts.some((p) => p.now) ? [[t.id, parts] as const] : [];
+  }));
+}
+
 /**
  * A request with what has changed since it was written, as the draft reads it. The lines on top are newer than the
  * text, and an amount or a day that certainly has a new one is written with it, by the rule that strikes it on the screen.
@@ -2413,8 +2430,9 @@ async function buildProject(project: Project, forAgent: boolean, withUnverified 
   // What she answered stays on her page while the VA has its conversation open again.
   const answeredAgain = forAgent ? uncheckedRows.filter((r) => r.resolved_at && r.verdict === "insufficient") : [];
   const askers = forAgent ? await askersOf(noteRows.filter((r) => r.verdict === "insufficient" && !r.resolved_at)) : new Map<string, string | null>();
-  const [names, on] = await Promise.all([
+  const [names, struck, on] = await Promise.all([
     nameMap([...noteRows.map((r) => r.verified_by), ...askers.values(), ...asked.map((a) => a.by)]),
+    forAgent ? struckTitles(tasks) : new Map<string, AmountPart[]>(),
     // The VA's question goes with the note.
     readOnNotes([...noteRows.filter((r) => r.verdict !== "declined"), ...uncheckedRows].map((r) => r.id), unread),
   ]);
@@ -2528,7 +2546,8 @@ async function buildProject(project: Project, forAgent: boolean, withUnverified 
     userDeclined,
     userAnswered,
     tasks: forAgent
-      ? tasks.map((t) => {
+      ? tasks.map((task) => {
+          const t = struck.has(task.id) ? { ...task, title_parts: struck.get(task.id) } : task;
           if (t.status !== "waiting") return t;
           const on = asked.find((a) => a.task.id === t.id);
           return { ...t, asked_by: names[on?.by ?? ""] ?? null, question: on?.text };

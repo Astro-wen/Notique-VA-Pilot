@@ -1,4 +1,4 @@
-import type { CorrectedAway } from "./client/amounts";
+import type { AmountPart, CorrectedAway } from "./client/amounts";
 
 export type Role = "admin" | "va" | "agent";
 
@@ -317,6 +317,8 @@ export interface Task {
   corrected?: { before: string; statement: string; /** The day the request has now. */ day?: string | null } | null;
   /** To the User, while it waits for her answer: who asked. Null when that person is not known any more. */
   asked_by?: string | null;
+  /** On her lists, only where an amount or a day in the title has a new one: the title in parts, struck as the opened request strikes it. */
+  title_parts?: AmountPart[];
   /** On her client page, while it waits for her answer: what was asked, in one line, as on home. */
   question?: string;
 }
@@ -558,7 +560,7 @@ export interface ProjectListItem extends Project {
   /** Suggested follow-ups the user has not sent or dismissed. */
   suggested?: number;
   /** Requests the assistant has, for the list across clients on the home screen. */
-  with_assistant?: { id: string; title: string; eta: string | null; status: string; /** The promised day, YYYY-MM-DD, which stands in for a missing eta. */ promised?: string | null; /** The kind of that day, and its time, as on a Task. */ day_kind?: DayWord | null; day_time?: string | null; day_moved?: boolean; eta_older?: boolean; /** Something the user asked the assistant for, and not a promise to a client. */ is_request?: boolean; /** The line of its text that says what changed, or nothing. */ description?: string; /** The title of a later conversation after which this may no longer be needed. */ maybe_dropped?: string | null; }[];
+  with_assistant?: { id: string; title: string; eta: string | null; status: string; /** The promised day, YYYY-MM-DD, which stands in for a missing eta. */ promised?: string | null; /** The kind of that day, and its time, as on a Task. */ day_kind?: DayWord | null; day_time?: string | null; day_moved?: boolean; eta_older?: boolean; /** Something the user asked the assistant for, and not a promise to a client. */ is_request?: boolean; /** The line of its text that says what changed, or nothing. */ description?: string; /** The title of a later conversation after which this may no longer be needed. */ maybe_dropped?: string | null; /** As on a Task. */ title_parts?: AmountPart[]; }[];
   /** Uploads that could not be read. */
   failed_events?: number;
   /** Notes that ask the User for a yes or no. */
@@ -578,6 +580,8 @@ export interface WaitingRow {
   text: string;
   /** Not on finished work: the first name of who asked, wrote or cancelled. Null when that person is not known any more. */
   by?: string | null;
+  /** The title in text in parts, as on a Task. */
+  title_parts?: AmountPart[];
   /** On a question on a request: that request, for the line about a time that misses its day. */
   request?: NonNullable<ProjectListItem["with_assistant"]>[number];
 }

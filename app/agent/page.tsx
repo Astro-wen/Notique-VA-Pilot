@@ -8,6 +8,7 @@ import { agoWords, dueOrder, expected } from "@/lib/client/format";
 import { firstName, sentTo } from "@/lib/client/who";
 import type { Project, ProjectListItem } from "@/lib/types";
 import { AddEventDialog } from "@/components/AddEventDialog";
+import { RowTitle } from "@/components/Amounts";
 import { Authed, useSession } from "@/components/Session";
 import { useAnswered } from "@/components/InPlace";
 import { UserMenu } from "@/components/UserMenu";
@@ -194,7 +195,7 @@ function AgentApp() {
                           <Fold as="li" key={t.id} open enter={sent.includes(t.id)}>
                             <button className={row} onClick={() => router.push(`/agent?project=${t.project_id}&request=${t.id}`)}>
                               <span className="min-w-0 flex-1">
-                                <span className="block text-sm font-medium pointer-coarse:text-[15px]">{t.title}</span>
+                                <span className="block text-sm font-medium pointer-coarse:text-[15px]"><RowTitle title={t.title} parts={t.title_parts} /></span>
                                 {/* On the phone the day has a line of its own. */}
                                 <span className="mt-0.5 block text-[13px] tabular-nums text-ink-2 pointer-coarse:text-sm">
                                   <span className="block sm:inline">

@@ -1,5 +1,5 @@
 "use client";
-import { amountParts, type Correction, type Hand } from "@/lib/client/amounts";
+import { amountParts, type AmountPart, type Correction, type Hand } from "@/lib/client/amounts";
 import type { ChangedSince } from "@/lib/types";
 import { Linked } from "./TaskThread";
 
@@ -9,15 +9,24 @@ export function Amounts({ text, changes, corrected, hand, onAfter }: { text: str
     <>
       {amountParts(text, changes, corrected, undefined, hand ?? null).map((part, i) =>
         part.now ? (
-          <span key={i} className="tabular-nums">
-            <s className="text-ink-3">{part.text}</s> {part.now}
-          </span>
+          <Struck key={i} part={part} />
         ) : (
           <AfterLinked key={i} text={part.text} onAfter={i === 0 ? onAfter : undefined} />
         ),
       )}
     </>
   );
+}
+
+const Struck = ({ part }: { part: AmountPart }) => (
+  <span className="tabular-nums">
+    <s className="text-ink-3">{part.text}</s> {part.now}
+  </span>
+);
+
+/** The title of a request in a list, struck where the server found a new amount or day. */
+export function RowTitle({ title, parts }: { title: string; parts?: AmountPart[] }) {
+  return parts ? parts.map((part, i) => (part.now ? <Struck key={i} part={part} /> : part.text)) : title;
 }
 
 /** The title in `After "...": ` leads to that conversation. */
