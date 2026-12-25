@@ -79,7 +79,7 @@ export async function sendSms(to: string, body: string): Promise<void> {
 export const questionText = (assistant: string, title: string, link: string) => `${assistant} needs your answer: ${title} Answer in Notique: ${link}`;
 
 /** The same for a plain message, which sends no notice of its own. */
-export const wroteText = (assistant: string, title: string, link: string) => `${assistant} wrote to you about this: ${title} Read it in Notique: ${link}`;
+const wroteText = (assistant: string, title: string, link: string) => `${assistant} wrote to you about this: ${title} Read it in Notique: ${link}`;
 /** That it was cancelled, or that the work on it goes on. Neither sends a notice. */
 const didText = (did: string) => (assistant: string, title: string, link: string) => `${assistant} ${did} this request: ${title} See it in Notique: ${link}`;
 /** The words for each thing the assistant can do on a request, apart from finishing it. */

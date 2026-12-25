@@ -173,7 +173,7 @@ const isDelivered = (f: Fact) => f.tag === "Request" && !!f.work_delivered_at;
 const USER_GROUPS = [...PROFILE_GROUPS].sort((a, b) => Number(b.key === "next_steps") - Number(a.key === "next_steps"));
 
 /**
- * The client profile grouped by section. Shared by the VA profile, the user view, and the share page.
+ * The client profile grouped by section. Shared by the VA profile and the user view.
  * With `resolveInPlace` an open item is closed where it stands: the row gives way to one line with Undo.
  * With `collapsible` the sections are the rows of one card and open on demand.
  * `mixed` is false when the page already says, once, that nothing here is checked yet.
