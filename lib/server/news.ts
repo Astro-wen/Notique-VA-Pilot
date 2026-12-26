@@ -16,7 +16,7 @@ const DAY_MS = 86400000;
 const TOGETHER_MS = 15 * 60000;
 /** What a User said about finished work. */
 export const FEEDBACK = "task.feedback";
-/** What a User did longer ago than this is no longer news for a VA, also when nobody opened it. For an admin it is late then all the same. */
+/** A cancelled request, or work that was not used, is no longer news after this. An answer and a file wait until a VA opens them: for an admin they are late. */
 const NEWS_DAYS = 14;
 
 /** What can be opened: a ticket, a note she answered and a client's files. */
@@ -181,14 +181,15 @@ export interface News {
 /** The place where a VA sees it. Opening that place is what clears it, for an answer the note itself. */
 export const placeOf = (n: Pick<News, "kind" | "id" | "project_id" | "task_id">): string => (n.kind === "cancelled" || n.kind === "not_used" || n.task_id ? `task:${n.task_id ?? n.id}` : n.kind === "answer" || n.kind === "not_true" ? `note:${n.id}` : `files:${n.project_id}`);
 
-/** What these Users did that has not been opened yet, newest first. everything: however long ago it was. */
+/** What these Users did that has not been opened yet, newest first. everything: also a cancelled request and work that was not used, however long ago. */
 export async function newsFrom(userIds: string[], viewer: Viewer, fail: Fail, everything = false): Promise<News[]> {
   if (userIds.length === 0) return [];
   const since = new Date(everything ? 0 : Date.now() - NEWS_DAYS * DAY_MS).toISOString();
+  const ever = new Date(0).toISOString();
   type Ticket = { id: string; agent_id: string; project_id: string; title: string };
-  const acts = answerActs(userIds, since, fail);
+  const acts = answerActs(userIds, ever, fail);
   const [answers, untrue, cancels, unused, files] = await Promise.all([
-    acts.then((all) => standingAnswers(all, since, fail)),
+    acts.then((all) => standingAnswers(all, ever, fail)),
     acts.then((all) => saidNotTrue(all, fail)),
     (async () => {
       const acts = await everyOf<Act>(userIds, (part) => db().from("audit_log").select("action,actor_id,object_id,at,detail").eq("action", "task.cancel").in("actor_id", part).gte("at", since).order("at", { ascending: false }).order("id"), fail);
@@ -205,7 +206,7 @@ export async function newsFrom(userIds: string[], viewer: Viewer, fail: Fail, ev
     })(),
     (async () => {
       // One that hangs on a conversation is seen there. One on a request is news while that is open.
-      const added = await everyOf<{ id: string; project_id: string; task_id: string | null; name: string; created_at: string; uploaded_by: string }>(userIds, (part) => db().from("files").select("id,project_id,task_id,name,created_at,uploaded_by").in("kind", ["project", "attachment"]).is("event_id", null).in("uploaded_by", part).gte("created_at", since).order("created_at", { ascending: false }).order("id"), fail);
+      const added = await everyOf<{ id: string; project_id: string; task_id: string | null; name: string; created_at: string; uploaded_by: string }>(userIds, (part) => db().from("files").select("id,project_id,task_id,name,created_at,uploaded_by").in("kind", ["project", "attachment"]).is("event_id", null).in("uploaded_by", part).order("created_at", { ascending: false }).order("id"), fail);
       const on = [...new Set(added.flatMap((f) => f.task_id ?? []))];
       const tickets = new Map((await inParts<Ticket & { created_at: string; created_by: string | null }>(on, (part) => db().from("tasks").select("id,agent_id,project_id,title,created_at,created_by").in("id", part).in("status", OPEN_WORK), fail)).map((t) => [t.id, t]));
       return added

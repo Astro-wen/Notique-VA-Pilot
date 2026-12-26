@@ -2,7 +2,7 @@
 import { useCallback, useEffect, useState } from "react";
 import { ChevronRight } from "lucide-react";
 import { rpc } from "@/lib/client/api";
-import { dateOnly, tzAbbr } from "@/lib/client/format";
+import { clockWithZone, dateOnly } from "@/lib/client/format";
 import type { DoneItem } from "@/lib/types";
 import { RowTitle } from "../Amounts";
 import { Button, Card, ErrorNote, Fold, Spinner, cx } from "../ui";
@@ -27,8 +27,6 @@ export function FoldedLine({ title, count, open, onToggle, children }: { title: 
 
 // What this person had open here, for the way back from a row.
 let kept: { who: string; week: boolean; items: DoneItem[] | null } | null = null;
-
-const zone = () => Intl.DateTimeFormat().resolvedOptions().timeZone;
 
 /** The start of the VA's own day, so many days back. */
 function dayStart(back: number): string {
@@ -60,7 +58,8 @@ export function DoneToday({ viewerId, label, onOpen }: { viewerId: string; /** T
     kept = open ? { who: viewerId, week, items } : null;
   }, [open, week, items, viewerId]);
 
-  const day = (item: DoneItem) => dateOnly(item.at, zone());
+  // In the time of the User, as on the ticket and in every other row.
+  const day = (item: DoneItem) => dateOnly(item.at, item.timezone);
   const days = [...new Set((items ?? []).map(day))];
 
   const row = (item: DoneItem) => {
@@ -78,7 +77,7 @@ export function DoneToday({ viewerId, label, onOpen }: { viewerId: string; /** T
             {who ? <span className="sm:hidden">{`, for ${who}`}</span> : null}
           </span>
         </span>
-        <span className="shrink-0 text-[13px] tabular-nums text-ink-2">{`${new Date(item.at).toLocaleTimeString("en-US", { hour: "numeric", minute: "2-digit" })} ${tzAbbr(zone(), new Date(item.at))}`}</span>
+        <span className="shrink-0 text-[13px] tabular-nums text-ink-2">{`${week || day(item) === "Today" ? "" : `${day(item)}, `}${clockWithZone(item.at, item.timezone)}`}</span>
       </button>
     );
   };

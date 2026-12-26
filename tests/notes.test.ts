@@ -19,6 +19,7 @@ const parts = (list: string) => list.match(/(?:[^,()]|\([^()]*(?:\([^()]*\)[^()]
 
 function passes(row: Row, column: string, expr: string): boolean {
   if (column === "or") return parts(expr.slice(1, -1)).some((p) => (p.startsWith("and(") ? parts(p.slice(4, -1)) : [p]).every((x) => x.startsWith("or(") ? passes(row, "or", x.slice(2)) : passes(row, x.split(".")[0], x.slice(x.indexOf(".") + 1))));
+  if (column.startsWith("tasks.")) return passes(tables.tasks.find((t) => t.id === row.task_id) ?? {}, column.slice(6), expr);
   if (column.startsWith("events.")) return passes(tables.events.find((e) => e.id === row.event_id) ?? {}, column.slice(7), expr);
   if (expr.startsWith("not.")) return !passes(row, column, expr.slice(4));
   const [field, key] = column.split("->>");
@@ -29,6 +30,7 @@ function passes(row: Row, column: string, expr: string): boolean {
   if (expr.startsWith("gte.")) return value !== null && value >= expr.slice(4);
   if (expr.startsWith("lte.")) return value !== null && value <= expr.slice(4);
   if (expr.startsWith("gt.")) return value !== null && value > expr.slice(3);
+  if (expr.startsWith("like.%")) return value !== null && value.endsWith(expr.slice(6));
   if (expr.startsWith("in.(")) return value !== null && expr.slice(4, -1).split(",").map((v) => v.replace(/^"|"$/g, "")).includes(value);
   if (expr.startsWith("imatch.")) return value !== null && new RegExp(expr.slice(8, -1).replace("[[:space:]]", "\\s"), "i").test(value);
   if (expr.startsWith("match.")) return value !== null && new RegExp(expr.slice(6)).test(value);
@@ -1712,4 +1714,74 @@ test("e51: a suggestion whose own question the User answered is not chosen by it
   // Undo, and it waits for an answer again.
   await user("answerFact", { fact_id: NOTE, answer: "undo" });
   assert.equal((await idea()).answered, undefined);
+});
+
+/* ---------- Round 29, wave 5 ---------- */
+
+const loggedNow = async (range: "week" | "all" = "week") => (await va("vaQc", { agent_id: USER.id, range })) as Row;
+const daysAgo = (n: number) => new Date(Date.now() - n * 86400000).toISOString();
+
+test("e29: time worked keeps the minutes of work that is sent back, and Quality review counts the sending back", async () => {
+  const task = ticket("in_progress", { logged_ms: 0, created_at: new Date().toISOString(), origin_fact_id: null });
+  tables.tasks = [task];
+  tables.files.push({ id: randomUUID(), task_id: task.id, project_id: PROJECT, name: "Sign", kind: "deliverable", status: "draft", created_at: new Date().toISOString() });
+  await va("taskTimer", { task_id: task.id, action: "add", minutes: 12 });
+  assert.deepEqual([(await loggedNow()).totalMinutes, (await loggedNow()).tasksDelivered, (await loggedNow()).avgTaskMinutes], [12, 0, null]);
+  await va("deliverTask", { task_id: task.id });
+  const came = await loggedNow();
+  assert.deepEqual([came.totalMinutes, came.tasksDelivered, came.avgTaskMinutes, came.feedback.none, came.feedback.revision_requested], [12, 1, 12, 1, 0]);
+  await user("setTaskFeedback", { task_id: task.id, feedback: "revision_requested", note: "Bigger, please." });
+  for (const range of ["week", "all"] as const) {
+    const back = await loggedNow(range);
+    assert.deepEqual([back.totalMinutes, back.tasksDelivered, back.avgTaskMinutes, back.feedback.none, back.feedback.revision_requested], [12, 0, null, 0, 1]);
+  }
+  // Delivered again it is a delivery, and that it was sent back stays.
+  tables.files.push({ id: randomUUID(), task_id: task.id, project_id: PROJECT, name: "Sign 2", kind: "deliverable", status: "draft", created_at: new Date().toISOString() });
+  await va("deliverTask", { task_id: task.id });
+  const again = await loggedNow();
+  assert.deepEqual([again.totalMinutes, again.tasksDelivered, again.feedback.none, again.feedback.revision_requested], [12, 1, 1, 1]);
+  // What staff open again nobody sent back.
+  await va("setTaskFeedback", { task_id: task.id, feedback: "revision_requested" });
+  assert.equal((await loggedNow()).feedback.revision_requested, 1);
+});
+
+test("e29: this week has the minutes that were logged this week, not the older ones of open work", async () => {
+  const task = ticket("in_progress", { logged_ms: 0, created_at: daysAgo(40), assigned_at: daysAgo(40), origin_fact_id: null });
+  tables.tasks = [task];
+  await va("taskTimer", { task_id: task.id, action: "add", minutes: 60 });
+  for (const a of tables.audit_log) a.at = daysAgo(20);
+  await va("taskTimer", { task_id: task.id, action: "add", minutes: 5 });
+  assert.deepEqual([(await loggedNow()).totalMinutes, (await loggedNow("all")).totalMinutes], [5, 65]);
+  // Corrected, the difference counts.
+  await va("taskTimer", { task_id: task.id, action: "set", minutes: 62 });
+  assert.deepEqual([(await loggedNow()).totalMinutes, (await loggedNow("all")).totalMinutes], [2, 62]);
+  // From before minutes were on record: with the week it was finished in, as always, and not at all where nobody can say.
+  tables.audit_log = [];
+  assert.deepEqual([(await loggedNow()).totalMinutes, (await loggedNow("all")).totalMinutes], [null, 62]);
+  Object.assign(task, { status: "delivered", delivered_at: new Date().toISOString() });
+  assert.equal((await loggedNow()).totalMinutes, 62);
+  // A conversation counts from the first minute, also before it is submitted.
+  Object.assign(tables.events[0], { review_ms: 180000, created_at: new Date().toISOString() });
+  assert.deepEqual([(await loggedNow()).totalMinutes, (await loggedNow()).eventsVerified], [65, 0]);
+});
+
+test("e71: taking a User away from a VA stops the timer of that VA, and not one somebody else started", async () => {
+  const [lena, owen] = [person("admin", "Lena Park"), person("va", "Owen Pratt")];
+  tables.profiles.push(lena as unknown as Row, owen as unknown as Row);
+  tables.notices = [];
+  tables.assignments = [{ agent_id: USER.id, va_id: VA.id, created_at: daysAgo(9) }, { agent_id: USER.id, va_id: owen.id, created_at: daysAgo(1) }];
+  const [mine, his, old] = [ticket("in_progress", { logged_ms: 0 }), ticket("in_progress", { logged_ms: 0 }), ticket("in_progress", { logged_ms: 0, timer_started_at: daysAgo(0.01) })];
+  tables.tasks = [mine, his, old];
+  await va("taskTimer", { task_id: mine.id, action: "start" });
+  await handlers.taskTimer({ profile: owen }, { task_id: his.id, action: "start" });
+  const take = (va_id: string) => handlers.adminSetAssignment({ profile: lena }, { va_id, agent_id: USER.id, on: false });
+  mine.timer_started_at = daysAgo(1 / 24);
+  tables.audit_log.find((a) => a.action === "task.timer_start" && a.object_id === mine.id)!.detail.at = mine.timer_started_at;
+  await take(VA.id);
+  assert.equal(mine.timer_started_at, null);
+  assert.equal(Math.round(mine.logged_ms / 60000), 60);
+  // Another VA still serves the User, so nobody can say whose the old one is.
+  assert.ok(his.timer_started_at && old.timer_started_at);
+  await take(owen.id);
+  assert.deepEqual([his.timer_started_at, old.timer_started_at], [null, null]);
 });

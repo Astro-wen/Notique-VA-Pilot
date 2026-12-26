@@ -31,10 +31,11 @@ export const promisedDay = (task: Task, tz: string) => (etaOf(task) ? null : pro
 /** The same whether or not there is an ETA. `text` says what that day is, `late` is how long ago it was, in words. */
 function promisedFor(task: Task, tz: string): { group: "overdue" | "today" | "soon" | "later"; text: string; late: string | null } | null {
   if (!task.promised || task.day_met) return null;
-  const at = Date.parse(task.promised);
+  // "Before Monday" is due the day before.
+  const at = Date.parse(task.promised) - (task.day_kind === "before" ? 86400000 : 0);
   const today = Date.parse(ymd(tz));
-  const text = wantedText(task, dayLine(task.promised, ymd(tz)), at < today);
-  return { group: at < today ? "overdue" : at === today ? "today" : at - (task.day_kind === "before" ? 86400000 : 0) <= soonEnd(tz) ? "soon" : "later", text, late: at < today ? spanWords(at, today, "UTC") : null };
+  const text = wantedText(task, dayLine(task.promised, ymd(tz)), Date.parse(task.promised) < today);
+  return { group: at < today ? "overdue" : at === today ? "today" : at <= soonEnd(tz) ? "soon" : "later", text, late: at < today ? spanWords(at, today, "UTC") : null };
 }
 
 /** "Promised for today", on an open ticket whose ETA comes after the day the User gave. Null when it is in time. */

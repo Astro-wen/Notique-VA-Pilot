@@ -57,7 +57,7 @@ import { attends, namesDay } from "./daykind";
 import { anotherJob, madeAnew, ownDay, settledAnew } from "./anew";
 import { dayOfAnEvent, hasItAlready, heardAbout, keepsDay, objectOf, secondJob, type Heard } from "./keptday";
 import { BY_HAND, NEEDED_BY, actsIn, chainOf, dayKinds, daysSet, everyOf, hangsOn, inParts, logRows, noteKinds, ticketDay, type Act, type LogRow, type PromiseRow, type TicketDay } from "./needed";
-import { missesDay, newestCorrections } from "@/lib/client/format";
+import { isPast, missesDay, newestCorrections } from "@/lib/client/format";
 import { amountParts, asItStands, correctedAway, stillThere, type AmountPart, type CorrectedAway } from "@/lib/client/amounts";
 import { hasFigures, saysAgain } from "@/lib/client/figures";
 import { DAY_LINE, afterLine, changeLine, corrected as correctedNote, correctionIn, correctionLine, cutTitle, cutWords, dayChanged, dayRemoved, daySet, kept, lineForDraft, longDay, sameWork, titleFrom, withCorrection, withoutCorrection, type Changed } from "./work";
@@ -67,7 +67,8 @@ import { NOT_YOURS, USER_CLOSED } from "@/lib/words";
 import { FEEDBACK, answersSince, keepOpened, knownFromStart, marksOn, newsFrom, placeOf } from "./news";
 import { ESCALATED, LEAD_ANSWER, escalatedBy, leadAnswers } from "./escalation";
 import { sentBy } from "./sentBy";
-import { metDays } from "./cameBack";
+import { metDays, sentBack } from "./cameBack";
+import { LOGGED, STARTED, runningOf, workedSince } from "./timers";
 import { lostUsers } from "./lostUsers";
 import { lastWord } from "@/lib/lastWord";
 import { withoutFile } from "./done";
@@ -417,6 +418,12 @@ function pauseTimerPatch(task: Task): Record<string, unknown> {
   if (!task.timer_started_at) return {};
   const add = Math.max(0, Date.now() - new Date(task.timer_started_at).getTime());
   return { logged_ms: Number(task.logged_ms) + Math.min(add, 12 * 3600 * 1000), timer_started_at: null };
+}
+
+/** Keeps when minutes were logged on a ticket, which itself has only their sum. */
+async function logTime(p: Profile, task: Pick<Task, "id" | "logged_ms">, now: unknown): Promise<void> {
+  const ms = now === undefined ? 0 : Number(now) - Number(task.logged_ms);
+  if (ms) await audit(p, LOGGED, "task", task.id, { ms });
 }
 
 /** A User's own wording for a note, while it still stands. due is there only when the User changed the day. */
@@ -3502,6 +3509,12 @@ export const handlers: Record<string, Handler> = {
     if (args.on) {
       wrote(await db().from("assignments").upsert({ va_id, agent_id }).select("va_id"));
     } else {
+      // Nobody could reach the timer afterwards, so it stops first.
+      for (const t of (await runningOf(va_id, agent_id, unread)) as Task[]) {
+        const patch = pauseTimerPatch(t);
+        const stopped = wrote(await db().from("tasks").update(patch).eq("id", t.id).eq("timer_started_at", t.timer_started_at as string).select("id")) as { id: string }[];
+        if (stopped.length) await logTime(p, t, patch.logged_ms);
+      }
       wrote(await db().from("assignments").delete().eq("va_id", va_id).eq("agent_id", agent_id).select("va_id"));
     }
     await audit(p, args.on ? "assignment.add" : "assignment.remove", "profile", va_id, { agent_id });
@@ -5107,8 +5120,10 @@ export const handlers: Record<string, Handler> = {
     const asked = task.status !== "suggested";
     const reason = isStaff(p) && asked ? optStr(args.reason, REASON_MAX) : null;
     if (CLOSED.includes(task.status)) throw new RpcError(alreadyClosed(p, task), 409);
-    const done = wrote(await db().from("tasks").update({ status: "cancelled", ...pauseTimerPatch(task) }).eq("id", task.id).eq("status", task.status).select("id")) as any[];
+    const pause = pauseTimerPatch(task);
+    const done = wrote(await db().from("tasks").update({ status: "cancelled", ...pause }).eq("id", task.id).eq("status", task.status).select("id")) as any[];
     if (done.length === 0) throw new RpcError(JUST_CHANGED, 409);
+    await logTime(p, task, pause.logged_ms);
     await systemMessage(task.id, cancelledLine(p.name.split(" ")[0], reason));
     await audit(p, CANCELLED, "task", task.id, { before: task.status, ...(reason ? { reason } : {}) });
     if (isStaff(p) && asked) await notify({ agent_id: task.agent_id, kind: "cancelled", by: p.id, task_id: task.id });
@@ -5173,6 +5188,8 @@ export const handlers: Record<string, Handler> = {
     if (Object.keys(patch).length === 0) return (await decorateTasks([task]))[0];
     const rows = wrote(await db().from("tasks").update(patch).eq("id", task.id).eq("status", task.status).select("*")) as Task[];
     if (rows.length === 0) throw new RpcError(JUST_CHANGED, 409);
+    if (patch.timer_started_at) await audit(p, STARTED, "task", task.id, { at: patch.timer_started_at });
+    await logTime(p, task, patch.logged_ms);
     if (args.action === "set") await audit(p, "task.time_set", "task", task.id, { before_ms: Number(task.logged_ms), before_timer_started_at: task.timer_started_at, after_ms: patch.logged_ms });
     return (await decorateTasks([rows[0]]))[0];
   },
@@ -5229,6 +5246,7 @@ export const handlers: Record<string, Handler> = {
     ) as Task[];
     if (closed.length === 0) throw new RpcError(JUST_CHANGED, 409);
     const row = closed[0];
+    await logTime(p, task, row.logged_ms);
     const sent = wrote(await db().from("files").update({ status: "delivered" }).eq("task_id", task.id).eq("kind", "deliverable").eq("status", "draft").select("id")) as any[];
     if (sent.length === 0 && !without) {
       // The last deliverable was removed while this was running. Put the ticket back.
@@ -5251,8 +5269,8 @@ export const handlers: Record<string, Handler> = {
     if (feedback === "revision_requested") {
       patch.status = "in_progress";
       patch.delivered_at = null;
-      // That time was given for the work that came. For the changes nobody has given one yet.
-      patch.eta = null;
+      // That time was given for the work that came. For the changes nobody has given one yet. One still ahead stands when staff open it again: the work had not come.
+      if (!isStaff(p) || isPast(task.eta)) patch.eta = null;
     }
     // The User's screen says this when she copies, saves or sends the work. It never takes the place of "Edited it", which somebody chose.
     const took = p.role === "agent" && feedback === "used_as_is";
@@ -5498,12 +5516,22 @@ export const handlers: Record<string, Handler> = {
     const ids = events.map((e) => e.id);
     const facts = await fetchNotes(ids, "verdict,origin");
     const tasks = await everyRow((from, to) => db().from("tasks").select("id,origin_fact_id,logged_ms,delivered_at,agent_feedback").eq("agent_id", agentId).eq("status", "delivered").gte("delivered_at", since).order("id").range(from, to));
+    // The time counts every minute logged since then, also on work that is not finished or open again.
+    const [openEvents, timed, back] = await Promise.all([
+      everyRow((from, to) => db().from("events").select("id,review_ms,created_at").eq("agent_id", agentId).neq("status", "submitted").gt("review_ms", 0).order("id").range(from, to)),
+      everyRow((from, to) => db().from("tasks").select("id,logged_ms,created_at,assigned_at,status,delivered_at").eq("agent_id", agentId).gt("logged_ms", 0).order("id").range(from, to)),
+      sentBack(agentId, since, unread),
+    ]);
     const verdicts = { pending: 0, approved: 0, edited: 0, declined: 0, insufficient: 0 } as Record<Verdict, number>;
     for (const f of facts) if (f.origin === "ai") verdicts[f.verdict as Verdict] += 1;
-    const feedback = { used_as_is: 0, edited: 0, not_used: 0, revision_requested: 0, none: 0 } as QcResult["feedback"];
+    const feedback = { used_as_is: 0, edited: 0, not_used: 0, revision_requested: back, none: 0 } as QcResult["feedback"];
     for (const t of tasks) feedback[(t.agent_feedback ?? "none") as keyof QcResult["feedback"]] += 1;
     const reviewMs = events.reduce((sum, e) => sum + Number(e.review_ms), 0);
     const taskMs = tasks.reduce((sum, t) => sum + Number(t.logged_ms), 0);
+    const workedMs =
+      reviewMs +
+      workedSince(openEvents.map((e) => ({ id: e.id, ms: Number(e.review_ms), began: e.created_at, done: null })), await logOf(["event.submit"], openEvents.map((e) => e.id)), since, "event.submit") +
+      workedSince(timed.map((t) => ({ id: t.id, ms: Number(t.logged_ms), began: t.assigned_at ?? t.created_at, done: t.status === "delivered" ? t.delivered_at : null })), await logOf([LOGGED, "task.deliver"], timed.map((t) => t.id)), since, "task.deliver");
     // Work nobody logged time on says nothing about how long it took.
     const average = (total: number, times: number[]) => (total ? Math.round((total / times.filter((ms) => ms > 0).length / 60000) * 10) / 10 : null);
     // Only a day the work was needed or promised by counts. The day of a showing is none. The first delivery is the one that met it or not.
@@ -5518,7 +5546,7 @@ export const handlers: Record<string, Handler> = {
       avgTaskMinutes: average(taskMs, tasks.map((t) => Number(t.logged_ms))),
       byDayRate: wanted.length ? Math.round((wanted.filter((t) => !missesDay(t, t.at, timezone)).length / wanted.length) * 100) : null,
       feedback,
-      totalMinutes: reviewMs + taskMs ? Math.round((reviewMs + taskMs) / 60000) : null,
+      totalMinutes: workedMs ? Math.round(workedMs / 60000) : null,
     };
   },
 

@@ -19,7 +19,7 @@ import { vasInOrder } from "./assistant";
 import { correctedNotes } from "./correctedNotes";
 import { DAILY_LATE } from "./service";
 import { SENT } from "./sentBy";
-import { backAt, metDays } from "./cameBack";
+import { backAt, lapsedAt, metDays } from "./cameBack";
 import { firstName } from "@/lib/client/who";
 import { practiceMailAllowed } from "./mail/practice/allowed";
 import { dayText as dayIn, missesDay, spanWords, tzAbbr, wantedText } from "@/lib/client/format";
@@ -103,6 +103,8 @@ export interface TicketIn {
   requested_via?: string | null;
   /** When it was opened again after it was finished or cancelled. Read for an admin only, where it has no ETA. */
   back_at?: string | null;
+  /** Since when its ETA counts no more. Read for an admin only, with eta_older. */
+  lapsed_at?: string | null;
 }
 
 export interface ConversationIn {
@@ -344,7 +346,7 @@ export interface Placed {
  * An ETA after today and within SOON_DAYS is coming up. A later one is not on the list.
  * A ticket without an ETA stays on the list until it has one, whatever its state. While its day is still ahead it is listed under
  * what it needs, an ETA, however near that day is: the nearest day first, then the ones without a day by age. Of those, what no VA
- * has opened comes first and what waits on the user last. None of what is new is cut off.
+ * has opened comes first and what waits on the user last. What is new is always sent, also from behind the cut.
  * An ETA that misses the promised day (missesDay) gives way to it. The row goes by the promised day then: it is due
  * on that day and overdue after it, whatever the ETA says. It names both. An ETA given before the day changed plays no part.
  * Inside a group the tickets stand as on the page Tickets (standsAt).
@@ -357,10 +359,10 @@ export function placeTicket(t: TicketIn, now: Date, tz: string, userFirst: strin
   const eta = t.eta && !t.eta_older ? new Date(t.eta) : null;
   const back = dayOf(nextWorkDay(now, tz)) as number;
   /** Due after today: with the tickets due when the next working day would be too late, else coming up. */
-  const ahead = (day: number, last: number, row: Omit<Placed, "group" | "rank">): Placed | null => (last < back ? { group: "tickets", rank: waiting ? 3 : 2, ...row } : day - today <= SOON_DAYS ? { group: "dates", rank: 0, day, ...row } : null);
-  /** "Before Monday" has to be done the day before. */
-  const lastDay = (day: number) => (t.day_kind === "before" ? day - 1 : day);
-  /** What the row says of a promised day. */
+  const ahead = (day: number, row: Omit<Placed, "group" | "rank">): Placed | null => (day < back ? { group: "tickets", rank: waiting ? 3 : 2, ...row } : day - today <= SOON_DAYS ? { group: "dates", rank: 0, day, ...row } : null);
+  /** The hour as every row says one, "6 PM HST". */
+  const hour = (day: number) => ({ day_time: t.day_time ? `${t.day_time} ${tzAbbr(tz, new Date(day * DAY_MS + DAY_MS / 2))}` : null });
+  /** What the row says of the last day it is in time. */
   const dueOn = (day: number): { reason: string; tone: WorkTone } => {
     const { reason, tone }: { reason: string; tone: WorkTone } = day < today ? { reason: `Overdue by ${today - day === 1 ? "1 day" : `${today - day} days`}`, tone: "late" } : { reason: `Due ${dayReason(day, today).reason.toLowerCase()}`, tone: day === today ? "today" : "plain" };
     return waiting ? { reason: `${reason}, waiting on ${userFirst}`, tone: "waiting" } : { reason, tone };
@@ -368,31 +370,33 @@ export function placeTicket(t: TicketIn, now: Date, tz: string, userFirst: strin
 
   const { rank, at } = standsAt(t, now, tz);
   const promised = dayOf(t.promised);
+  /** "Before Monday" has to be done the day before, so that is the day it is due. */
+  const last = promised !== null && t.day_kind === "before" ? promised - 1 : promised;
   if (eta) {
     const day = localDay(eta, tz);
     const due = dueText(eta, now, tz);
-    const first = missesDay(t, t.eta as string, tz) ? promised : null;
-    // On the promised day itself an ETA that has passed is late by the hour.
+    const first = missesDay(t, t.eta as string, tz) ? last : null;
+    // On the last day itself an ETA that has passed is late by the hour.
     const byDay = first !== null && !(first === today && due.tone === "late");
     const row = {
       at,
       ...(byDay ? dueOn(first) : { reason: waiting ? `${due.reason}, waiting on ${userFirst}` : due.reason, tone: waiting ? ("waiting" as const) : due.tone }),
       ...(byDay && first >= today ? { tone: "late" as const } : {}),
       // Both are named. The time of the ETA is said when it is all that misses.
-      when: first === null ? due.when : `ETA ${dayWords(day, today)}${day === first ? `, ${timeText(eta, tz)}` : ""}. ${wantedText(t, dayWords(first, today), first < today)}.`,
+      when: first === null || promised === null ? due.when : `ETA ${dayWords(day, today)}${day === promised ? `, ${timeText(eta, tz)}` : ""}. ${wantedText({ ...t, ...hour(promised) }, dayWords(promised, today), promised < today)}.`,
     };
     const shown = first ?? day;
-    if (shown > today) return ahead(shown, first === null ? shown : lastDay(shown), row);
+    if (shown > today) return ahead(shown, row);
     if (waiting) return { group: "tickets", rank: 3, ...row };
     return { group: "tickets", rank: (byDay ? first < today : due.tone === "late") ? 0 : 1, ...row };
   }
 
   const opened = new Date(t.assigned_at ?? t.created_at);
-  if (promised !== null) {
-    const row = { at, ...dueOn(promised), when: wantedText(t, promised === today ? "today" : dayText(promised, today), promised < today) };
-    if (promised > today) return { group: "eta", rank: -2, ...row };
+  if (promised !== null && last !== null) {
+    const row = { at, ...dueOn(last), when: wantedText({ ...t, ...hour(promised) }, promised === today ? "today" : dayText(promised, today), promised < today) };
+    if (last > today) return { group: "eta", rank: -2, ...row };
     if (waiting) return { group: "tickets", rank: 3, ...row };
-    return { group: "tickets", rank: promised < today ? 0 : 1, ...row };
+    return { group: "tickets", rank: last < today ? 0 : 1, ...row };
   }
   // "Opened" is what a VA does, here and on the ticket. What came out of a conversation, nobody sent.
   const since = `${SENT.includes(t.requested_via ?? "") ? "Sent" : "Since"} ${dayWords(localDay(opened, tz), today)}`;
@@ -408,10 +412,10 @@ function whenText(at: Date, now: Date, tz: string): string {
 /** Something from a User that waits too long for a VA. */
 const waitingSince = (at: number, now: Date, tz: string): Pick<Placed, "at" | "reason" | "tone" | "when"> => ({ at, reason: `Waiting since ${dayText(localDay(new Date(at), tz), localDay(now, tz))}`, tone: "late", when: null });
 
-/** A request somebody sent that waits for its ETA. */
-const lacksEta = (t: Pick<TicketIn, "status" | "eta" | "requested_via">) => !t.eta && ["received", "in_progress"].includes(t.status) && SENT.includes(t.requested_via ?? "");
-/** Since when: when it was sent, or opened again. */
-const askedAt = (t: Pick<TicketIn, "assigned_at" | "created_at" | "back_at">) => Date.parse(t.back_at ?? t.assigned_at ?? t.created_at);
+/** A request somebody sent that waits for its ETA. One given before its day changed is none. */
+const lacksEta = (t: Pick<TicketIn, "status" | "eta" | "eta_older" | "requested_via">) => (!t.eta || !!t.eta_older) && ["received", "in_progress"].includes(t.status) && SENT.includes(t.requested_via ?? "");
+/** Since when: when it was sent, or opened again, or when its ETA counted no more. Where nobody can say when that was, it is not late. */
+const askedAt = (t: Pick<TicketIn, "eta_older" | "assigned_at" | "created_at" | "back_at" | "lapsed_at">) => (t.eta_older ? Date.parse(t.lapsed_at ?? "") : Date.parse(t.back_at ?? t.assigned_at ?? t.created_at));
 
 /** A ticket the User wrote on, until a VA has answered. The newest message first. The ticket keeps its own row as well. */
 function placeMessage(m: NewMessage, now: Date, tz: string): Placed {
@@ -610,12 +614,14 @@ interface Tie {
 function cut(key: WorkGroupKey, rows: Ranked[]): WorkGroup {
   const sorted = [...rows].sort((a, b) => a.rank - b.rank || a.day - b.day || a.at - b.at || (a.tie.number ?? 0) - (b.tie.number ?? 0) || (a.tie.created_at ?? "").localeCompare(b.tie.created_at ?? "") || a.item.key.localeCompare(b.item.key));
   const view = FULL_LIST[key];
-  // A new request is never cut off. It stands here until a VA has opened it.
-  const items = sorted.slice(0, view ? Math.max(GROUP_CAP, key === "eta" ? sorted.filter((r) => r.item.mark === "New").length : 0) : undefined).map((r) => r.item);
+  // A new request is never cut off, wherever it stands. It is here until a VA has opened it.
+  const sent = (r: Ranked, at: number) => !view || at < GROUP_CAP || r.item.mark === "New";
+  const items = sorted.filter(sent).map((r) => r.item);
   const users = new Map<string, { user_id: string; user_name: string; total: number; hidden: number }>();
-  for (const [at, { item }] of sorted.entries()) {
+  for (const [at, row] of sorted.entries()) {
+    const { item } = row;
     const u = users.get(item.user_id) ?? { user_id: item.user_id, user_name: item.user_name, total: 0, hidden: 0 };
-    users.set(item.user_id, { ...u, total: u.total + 1, hidden: u.hidden + (at < items.length ? 0 : 1) });
+    users.set(item.user_id, { ...u, total: u.total + 1, hidden: u.hidden + (sent(row, at) ? 0 : 1) });
   }
   return { key, items, total: sorted.length, more: view && items.length < sorted.length ? { view, users: [...users.values()].filter((u) => u.hidden > 0).sort((a, b) => b.hidden - a.hidden || a.user_name.localeCompare(b.user_name)) } : null };
 }
@@ -641,7 +647,8 @@ export function buildWorklist(input: WorklistInput, now: Date): Worklist {
     if (!user) continue;
     const placed = placeTicket(t, now, user.timezone, user.name.split(" ")[0] || "the User");
     const row = { kind: "ticket" as const, ...whose(t.agent_id, t.project_id), title: t.title, ...(t.title_parts ? { title_parts: t.title_parts } : {}), maybe_dropped: t.maybe_dropped ?? null, new_message: t.new_message ?? null, mark: t.mark ?? null, open: { to: "ticket" as const, project_id: t.project_id, task_id: t.id } };
-    if (placed) add(placed, { key: `ticket:${t.id}`, ...row }, { number: t.number });
+    // What the User wrote stands among the new messages already.
+    if (placed) add(placed, { key: `ticket:${t.id}`, ...row, new_message: null }, { number: t.number });
     if (t.new_message) add(placeMessage(t.new_message, now, user.timezone), { key: `message:${t.id}`, ...row }, { number: t.number });
     if (!input.admin) continue;
     const since = Date.parse(t.waits_since ?? "");
@@ -984,11 +991,12 @@ export function worklistHandlers(kit: ServerKit, changesOn: (tasks: ChangeTask[]
         leadAnswers(rows<ConversationIn>(conversationRes).filter((e) => e.status === "in_review").map((e) => e.id), failed),
         forAdmin ? backAt(ticketRows.filter(lacksEta).map((t) => t.id), failed) : null,
       ]);
+      const lapsed = forAdmin ? await lapsedAt(ticketRows.filter((t) => older.has(t.id)), failed) : null;
       // A delivered ticket is on the list only for a message the User wrote since.
       const answered = [...written.values()].filter((t) => t.status === "delivered" && unread.has(t.id));
       const tickets = ticketRows.map((t): TicketIn => {
         const { day, request } = days.get(t.id) ?? { day: null, request: false };
-        return { ...t, promised: met.has(t.id) ? null : day, ...kinds.get(t.id), back_at: back?.get(t.id) ?? null, eta_older: older.has(t.id), is_request: request, new_message: asNew(unread.get(t.id)), waits_since: unread.get(t.id)?.[0].created_at ?? null, mark: marks.get(t.id) ?? null, title_parts: titles.get(t.id), maybe_dropped: doubts.get(t.id) ?? null };
+        return { ...t, promised: met.has(t.id) ? null : day, ...kinds.get(t.id), back_at: back?.get(t.id) ?? null, lapsed_at: lapsed?.get(t.id) ?? null, eta_older: older.has(t.id), is_request: request, new_message: asNew(unread.get(t.id)), waits_since: unread.get(t.id)?.[0].created_at ?? null, mark: marks.get(t.id) ?? null, title_parts: titles.get(t.id), maybe_dropped: doubts.get(t.id) ?? null };
       });
       const delivered = answered.map((t): TicketIn => ({ ...t, promised: null, new_message: asNew(unread.get(t.id)), waits_since: unread.get(t.id)?.[0].created_at ?? null, title_parts: titles.get(t.id) }));
       const zone = new Map(users.map((u) => [u.id, u.timezone]));

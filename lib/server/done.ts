@@ -64,13 +64,13 @@ export async function withoutFile(tasks: Pick<Task, "id" | "status" | "project_i
 }
 
 /** Both kinds together, as Today lists them for this viewer. */
-export async function doneSince(users: { id: string; name: string }[], since: string, viewerId: string, struck: (tickets: { id: string; title: string }[]) => Promise<Map<string, AmountPart[]>>, fail: Fail): Promise<DoneItem[]> {
+export async function doneSince(users: { id: string; name: string; timezone: string }[], since: string, viewerId: string, struck: (tickets: { id: string; title: string }[]) => Promise<Map<string, AmountPart[]>>, fail: Fail): Promise<DoneItem[]> {
   if (users.length === 0) return [];
   const ids = users.map((u) => u.id);
   const [tickets, conversations] = await Promise.all([deliveredSince(ids, since, fail), verifiedSince(ids, since, fail)]);
   const titles = await struck(tickets);
-  const names = new Map(users.map((u) => [u.id, u.name]));
+  const whose = new Map(users.map((u) => [u.id, u]));
   return [...tickets, ...conversations]
     .sort((a, b) => Date.parse(b.at) - Date.parse(a.at))
-    .map((d) => ({ key: `${d.kind}:${d.id}`, title: d.title, ...(titles.has(d.id) ? { title_parts: titles.get(d.id) } : {}), user_id: d.agent_id, user_name: names.get(d.agent_id) ?? "", client: d.client, at: d.at, by: d.actor_id === viewerId ? null : d.by, open: d.open }));
+    .map((d) => ({ key: `${d.kind}:${d.id}`, title: d.title, ...(titles.has(d.id) ? { title_parts: titles.get(d.id) } : {}), user_id: d.agent_id, user_name: whose.get(d.agent_id)?.name ?? "", client: d.client, at: d.at, timezone: whose.get(d.agent_id)?.timezone ?? "America/Los_Angeles", by: d.actor_id === viewerId ? null : d.by, open: d.open }));
 }

@@ -758,7 +758,7 @@ export interface WorkItem {
   /** The date behind the reason, in words, in the user's time zone. */
   when: string | null;
   open: WorkTarget;
-  /** Tickets only: what the User wrote on it that still waits for a VA. */
+  /** Among the new messages: what the User wrote on the ticket. Under Late: that there is one. The ticket's own row leaves it to them. */
   new_message?: NewMessage | null;
   /** An answer of the User only: the question she was asked, or the note. */
   about?: string | null;
@@ -801,8 +801,9 @@ export interface DoneItem {
   user_id: string;
   user_name: string;
   client: string;
-  /** When it was done. */
+  /** When it was done, and the time zone of the User. */
   at: string;
+  timezone: string;
   /** The first name of who did it, when it was somebody else than the one who asks. */
   by: string | null;
   open: WorkTarget;
@@ -875,7 +876,7 @@ export interface QcResult {
   /** Of the tickets with a day they were needed or promised by, the share whose first delivery met it, in percent. */
   byDayRate: number | null;
   feedback: Record<AgentFeedback | "none", number>;
-  /** Null when no time was logged. */
+  /** All the time logged, also on work that is not finished. Null when none was. */
   totalMinutes: number | null;
 }
 

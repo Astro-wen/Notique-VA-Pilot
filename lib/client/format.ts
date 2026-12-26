@@ -54,6 +54,9 @@ export function dateTime(iso: string | null | undefined, tz?: string | null, wit
   return `${day} ${time}${withZone ? ` ${tzAbbr(zone, d)}` : ""}`;
 }
 
+/** "4:30 PM PST" */
+export const clockWithZone = (iso: string, tz?: string | null): string => `${new Intl.DateTimeFormat("en-US", { timeZone: safeTz(tz), hour: "numeric", minute: "2-digit" }).format(new Date(iso))} ${tzAbbr(tz, new Date(iso))}`;
+
 export function dateOnly(iso: string | null | undefined, tz?: string | null): string {
   if (!iso) return "";
   const zone = safeTz(tz);
@@ -168,9 +171,9 @@ export function changedSinceWords(t: { status?: string; requested_via?: string |
   return t.is_request || t.requested_via !== undefined ? "Changed since you asked" : null;
 }
 
-/** For a list sorted by when the work is due: the given time, then the promised day, which lasts until it ends. */
-export function dueOrder(t: { eta: string | null; eta_older?: boolean; promised?: string | null; day_met?: boolean }, tz?: string | null): string {
-  return t.eta && !t.eta_older ? toLocalInput(t.eta, tz ?? DEFAULT_TZ) : t.promised && !t.day_met ? `${t.promised}T24` : "9999";
+/** For a list sorted by when the work is due: the given time, then the promised day, which lasts until it ends. "Before Sunday" ends where Sunday starts. */
+export function dueOrder(t: { eta: string | null; eta_older?: boolean; promised?: string | null; day_met?: boolean } & Pick<DayKind, "day_kind">, tz?: string | null): string {
+  return t.eta && !t.eta_older ? toLocalInput(t.eta, tz ?? DEFAULT_TZ) : t.promised && !t.day_met ? `${t.promised}T${t.day_kind === "before" ? "00" : "24"}` : "9999";
 }
 
 const some = (n: number, unit: string) => `${n} ${unit}${n === 1 ? "" : "s"}`;

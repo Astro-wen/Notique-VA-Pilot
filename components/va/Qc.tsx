@@ -79,7 +79,7 @@ export function Qc({ nav }: { nav: VaNav }) {
   const fbTotal = data ? Object.values(data.feedback).reduce((a, b) => a + b, 0) : 0;
   const first = nav.agent.name.split(" ")[0];
   const when = range === "week" ? "this week" : "yet";
-  const nothing = !!data && !data.eventsVerified && !aiTotal && !data.tasksDelivered && !fbTotal;
+  const nothing = !!data && !data.eventsVerified && !aiTotal && !data.tasksDelivered && !fbTotal && data.totalMinutes === null;
   return (
     <div className="mx-auto max-w-6xl">
       <PageHeader title="Quality review" />
