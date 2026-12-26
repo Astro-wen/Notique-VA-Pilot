@@ -492,6 +492,25 @@ test("what a point tells stays when the notes behind it go", () => {
   for (const letter of ["Those are the facts.", "Stick to the facts in the disclosure.", "I am writing because the fence is in the notes from the survey."]) assert.equal(plainly(letter, null), letter);
 });
 
+test("e63: only it, one or them is no thing to name, and a small letter stands behind a semicolon", () => {
+  for (const [text, want] of [
+    ["Confirm which property the pipe inspection is for; the notes do not state it.", "Confirm which property the pipe inspection is for."],
+    ["Confirm the fee. The facts do not give one.", "Confirm the fee."],
+    ["Confirm the fee; the notes do not list them; then call.", "Confirm the fee; then call."],
+    ["Confirm the fee; the notes do not state it, so ask.", "Confirm the fee; not known yet, so ask."],
+    ["The notes do not give one.", "Not known yet."],
+    ["Email (the notes do not give one)", "Email (not known yet)"],
+    ["Confirm the fee; the notes do not state the amount.", "Confirm the fee; not known yet: the amount."],
+    ["The notes do not state the amount.", "Not known yet: the amount."],
+  ]) assert.equal(plainly(text, "Marian"), want);
+});
+
+test("e68: the User's name where the agent makes the calls or confirms the figures", () => {
+  assert.equal(herName("Do not contact them; the agent will make those calls.", "Barbara"), "Do not contact them; Barbara will make those calls.");
+  assert.equal(herName("Record the source and date of every figure so the agent can confirm them before sending.", "Barbara"), "Record the source and date of every figure so Barbara can confirm them before sending.");
+  for (const same of ["Email the listing agent so the agent can confirm it.", "Ask Carla Dunn for a time so the agent can confirm it.", "Find out whether the agent can confirm it.", "Ask when the agent will make those calls.", "Write to 12 Elm St so the agent can confirm it."]) assert.equal(herName(same, "Barbara"), same);
+});
+
 test("what a paper must say is for the assistant to check", () => {
   const body = "Hi Beth,\n\nCould you send the letter?\n\nMarian";
   for (const gap of ["Disclosures must say when the roof was done.", "Contract must say who pays the title fee."]) assert.deepEqual(toCheck([gap], body, "Marian"), [gap]);

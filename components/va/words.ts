@@ -255,21 +255,26 @@ const PLACEHOLDER = /(?:\b(?:and\s+)?(?:fill(?:s|ed)?|replace|leave|add|note\s+(
 const FILL_IN = /\bfill\s+(?:in|it|them|out|the|each|every|all)\b/i;
 /** What a thing is for, and how it is to be: "the exact wording to use in the order, so it can be sent". None of it is a thing to fill in. */
 const FILLER = /\bto\s+(?:use|include|put|write|show|print|list|name|state|give)\b(?:\s+(?:in|on|for|with)\s+(?:the|this|your|an?)\s+[\p{L}-]+)?|\b(?:in|into|on|for)\s+(?:the|this|your)\s+(?:draft|order|letter|email|message|text|flyer|document|list|table|summary|request|checklist|brief)\b|\bso\s+(?:that\s+)?(?:the|this|it|you|they)\s+[^.;]*|\bbefore\s+(?:(?:you|the\s+[\p{L}-]+|this|it)\s+)?(?:send|sending|deliver|delivering|goes|is\s+sent|is\s+delivered)\b[^.;,]*|\b(?:exact|correct|right|final|actual|current|full)\b/giu;
+/** "Confirm the city and ZIP for 14 Birch Court": which home it is about, and no thing of its own. */
+const FOR_A_HOME = /\bfor\s+\d+\w?\s+(?:\p{Lu}[\p{L}'’]*\.?\s*)+/gu;
 /** The words of the things such a line speaks of. */
-const thingsIn = (line: string): string[] => stems(line.replace(PLACEHOLDER, " ").replace(FILLER, " ").replace(ASKS_TO_CHECK_ALL, " "));
+const thingsIn = (line: string): string[] => stems(line.replace(PLACEHOLDER, " ").replace(FILLER, " ").replace(FOR_A_HOME, " ").replace(/\bZIP code\b/gi, "ZIP").replace(ASKS_TO_CHECK_ALL, " "));
 
 const LOOK_UP = /^\s*(?:look(?:ing)?\s+up|find(?:ing)?\s+out)\b/i;
 /** Behind these words stand where to look, what it is for and what else to do. The thing itself stands in front. */
 const BEHIND_IT = /[.;,]|\b(?:on|from|at|in|with|through|against|using|of|for|near|that|which|who|so|since|before|including|if|and\s+(?:fill|record|note|add|use|check|put))\b/i;
 /** Said of any thing that is looked up. */
 const ANY = /\b(?:each|every|recent|latest|typical|usual|average|published|public|online|local|names?)\b/gi;
-/** The words of the one thing a line asks to look up: "Look up the monthly HOA dues on the website" asks for the monthly HOA dues. */
-function lookedUp(line: string): string[] {
-  const parts = line.replace(LOOK_UP, "").replace(FILLER, " ").replace(ANY, " ").split(BEHIND_IT);
+/** "For each company", "of every mover" */
+const FOR_EACH = /\b(?:for|of|from|on)\s+(?:each|every|all|both)\b[^.;,]*/gi;
+/** The words of the one thing a line asks to look up: "Look up the monthly HOA dues on the website" asks for the monthly HOA dues. The phone number and the email address are two things, each with its own words. */
+function lookedUp(line: string): string[][] {
+  // Whose it is does not count: once the company has a name, "Look up the reviews for each company" is still to be done.
+  const parts = line.replace(LOOK_UP, "").replace(FILLER, " ").replace(FOR_EACH, " ").replace(ANY, " ").split(BEHIND_IT);
   // "The name of the inspector" is no thing until it says whose.
-  let words: string[] = [];
-  for (const [i] of parts.entries()) if (words.length < 2) words = stems(parts.slice(0, i + 1).join(" "));
-  return words;
+  let thing = "";
+  for (const part of parts) if (stems(thing).length < 2) thing += ` ${part}`;
+  return thing.split(/\band\b/i).map(stems);
 }
 
 /** The bracketed notes a draft was written with. `all` is false when some may have been filled in before they were seen. */
@@ -292,8 +297,7 @@ export function openGaps(gaps: string[], text: string, first: FirstNotes): strin
     const filled = (w: string) => own.some((n) => stems(bare(n)).includes(w));
     // A thing to look up is seldom named with the very words of its note, so half of them are enough. A note without a word can have been for anything.
     if (LOOK_UP.test(gap) && !own.some((n) => now.includes(n))) {
-      const thing = lookedUp(gap);
-      return thing.filter(filled).length * 2 < thing.length && !(!now.length && first.notes.some((n) => !bare(n).trim()));
+      return lookedUp(gap).some((thing) => thing.filter(filled).length * 2 < thing.length) && !(!now.length && first.notes.some((n) => !bare(n).trim()));
     }
     if (ASKS_TO_CHECK.test(gap) && !own.some((n) => now.includes(n))) return !own.length || thingsIn(gap).some((w) => !filled(w));
     if (own.length) return own.some((n) => now.includes(n));

@@ -464,7 +464,7 @@ export function herName(text: string, first: string | null | undefined, around =
     return /\b[Aa]sks?\s+\p{Lu}/u.test(before) || new RegExp(ABOUT_A_HOME, "i").test(before) ? all : `${so} ${first}`;
   });
   if (A_LISTING.test(around)) return text;
-  const does = "(?:send|review|share|use|pick|choose|decide|text|email|call|pass|forward|give|show|recommend|quote|answer|talk|ask|meet|fill|supply|tell)";
+  const does = "(?:send|review|share|use|pick|choose|decide|text|email|call|pass|forward|give|show|recommend|quote|answer|talk|ask|meet|fill|supply|tell|make\\s+(?:the|those|these|that)\\s+(?:phone\\s+)?calls?|(?<=\\bso\\s+(?:that\\s+)?the\\s+agent\\s+can\\s+)confirm\\s+(?:them|it|these|those))";
   const she = new RegExp(`(?<!\\b(?:whether|if|ask|asks|asking|confirms?|that|when|which|whom|who|where)\\s)\\b([Tt])he agent(?=\\s+(?:(?:can|could|may|will|wants?\\s+to|needs?\\s+to|has\\s+to|(?<=\\b(?:for|[Rr]eminds?|wants?|needs?)\\s+[Tt]he agent\\s+)to)\\s+(?:then\\s+|also\\s+)?${does}\\b|knows\\b))`, "g");
   return text
     // "Carla Dunn has the keys. The agent will call", "Ask Carla for a time so the agent can show it": then it may be Carla.
@@ -493,7 +493,9 @@ export function plainly(text: string, first: string | null | undefined): string 
     .replace(new RegExp(`,?\\s+(?:since|as|because)\\s+(?:the\\s+${NOTES}\\s+(?:do|does)\\s*(?:not|n['’]t)|[^.;,\\d]{0,60}\\bin\\s+the\\s+${NOTES}\\b${NOT_HERS})\\b[^.;,]*`, "gi"), "")
     .replace(new RegExp(`\\bnot\\s+(?:(?:given|stated|listed|named|mentioned|shown|included|provided)\\s+)?in\\s+(?:the|her|his)\\s+${NOTES}\\b${NOT_HERS}(?:\\s+yet\\b)?`, "gi"), "not known yet")
     .replace(/\bbut\s+not\s+known\s+yet\b/gi, "but not in the notes")
-    .replace(new RegExp(`(^|[.;]\\s+|\\(|:\\s+)the\\s+${NOTES}\\s+(?:do|does)\\s*(?:not|n['’]t)\\s+(?:say|give|state|name|include|mention|show|list|tell)\\s+(?=\\S)`, "gi"), (_, lead: string) => `${lead}${/[(:]/.test(lead) ? "not" : "Not"} known yet: `)
+    // "Confirm which home it is for; the notes do not state it": the half in front says it all.
+    .replace(new RegExp(`(^|[.;]\\s+|\\(|:\\s+)the\\s+${NOTES}\\s+(?:do|does)\\s*(?:not|n['’]t)\\s+(?:say|give|state|name|include|mention|show|list|tell)\\s+(?:it|one|them)(?:\\s+yet)?(?=\\s*(?:([.;,)])|$))([.;](?=\\s|$))?`, "gi"), (_, lead: string, end = "", stop = "") => (/^[.;]/.test(lead) && end !== "," ? (lead[0] === "." || !end ? "." : end) : `${lead}${/[(:;]/.test(lead) ? "not" : "Not"} known yet${stop}`))
+    .replace(new RegExp(`(^|[.;]\\s+|\\(|:\\s+)the\\s+${NOTES}\\s+(?:do|does)\\s*(?:not|n['’]t)\\s+(?:say|give|state|name|include|mention|show|list|tell)\\s+(?=\\S)`, "gi"), (_, lead: string) => `${lead}${/[(:;]/.test(lead) ? "not" : "Not"} known yet: `)
     // "Since it is recorded only in unverified notes" says that nobody has checked it. That is why it stands in the list.
     .replace(new RegExp(`,?\\s+(?:since|as|because)\\s+[^.;\\d]{0,60}?\\b(?:in|from)\\s+${UNCHECKED}`, "gi"), "")
     .replace(new RegExp(`\\((?!unverified\\b[^()]*from)([^()]*?)\\b${UNCHECKED}([^()]*)\\)`, "gi"), (_, before: string, after: string) => {

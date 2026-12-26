@@ -102,3 +102,28 @@ test("e5: a line that asks for the older day of a note with an address is not sh
   assert.equal(read("Confirm the inspection on January 12 with the seller.", [], [moved]), null);
   for (const line of ["Confirm the closing on January 12.", "Confirm the inspection at 40 Oak Road on January 12."]) assert.equal(read(line, [], [moved]), line);
 });
+
+/** Whether the line still stands once these notes are filled in. */
+const stands = (line: string, notes: string[], filled: string[]) => {
+  const draft = notes.map((n) => `Row: [ADD: ${n}]`).join("\n");
+  return at([line], draft, filled.reduce((t, n) => t.replace(`[ADD: ${n}]`, "done"), draft)).length > 0;
+};
+
+test("e36: a line that asks to look something up stays until that thing itself is filled in", () => {
+  const reviews = "Look up recent online reviews for each company.";
+  assert.equal(stands(reviews, ["company name", "price"], ["company name"]), true);
+  assert.equal(stands(reviews, ["company name", "price"], ["company name", "price"]), true);
+  assert.equal(stands(reviews, ["company name", "recent reviews"], ["company name", "recent reviews"]), false);
+  const agent = "Look up the listing agent's phone number and email address.";
+  const both = ["listing agent's phone number", "listing agent's email address", "price"];
+  assert.equal(stands(agent, both.filter((n) => !/email/.test(n)), [both[0]]), true);
+  assert.equal(stands(agent, both, both.slice(0, 2)), false);
+});
+
+test("e35: the home a line is about is no thing of its own, and what else it asks still is", () => {
+  const line = "Confirm the city and ZIP code for 14 Birch Court.";
+  assert.equal(stands(line, ["city and ZIP", "price"], []), true);
+  assert.equal(stands(line, ["city and ZIP", "price"], ["city and ZIP"]), false);
+  assert.equal(stands("Confirm the city, ZIP and HOA dues for 14 Birch Court.", ["city and ZIP", "price"], ["city and ZIP"]), true);
+  assert.equal(stands("Check the offer for a home warranty.", ["offer", "price"], ["offer"]), true);
+});
