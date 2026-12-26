@@ -2,6 +2,7 @@
 import { useEffect, useState } from "react";
 import { ArrowLeft, ChevronRight, Eye, FolderKanban, Link2, Pencil, Plus } from "lucide-react";
 import { rpc } from "@/lib/client/api";
+import { NOT_YOURS } from "@/lib/words";
 import { clientOf, clientsOnly, currentClients } from "@/lib/ownCard";
 import { OPEN_WORK, byFinished } from "@/lib/tickets";
 import { MAYBE_DROPPED, FEEDBACK_LABEL, SOURCE_LABEL, agoWords, dateOnly, dateTime, inSentence, minutes, taskNo, projectLine } from "@/lib/client/format";
@@ -345,7 +346,6 @@ export function ProjectView({ nav, projectId, tab, taskId, note }: { nav: VaNav;
     return () => window.clearInterval(id);
   }, [working, projectId, reload, nav.refreshCounts]); // eslint-disable-line react-hooks/exhaustive-deps
   // What stands on this page is no longer new, also when it arrived while the page was open.
-  // An answer in Deal status is opened by itself: only the note the VA came for.
   const place = tab === "profile" ? (note ? "note" : null) : tab === "documents" ? "files" : taskId ? "task" : null;
   const isNew = !!place && !!data?.unopened?.includes(`${place}:${place === "task" ? taskId : place === "note" ? note : projectId}`);
   useEffect(() => {
@@ -357,6 +357,30 @@ export function ProjectView({ nav, projectId, tab, taskId, note }: { nav: VaNav;
       })
       .catch(() => {});
   }, [isNew, projectId, place, taskId, note, reload, nav.refreshCounts]); // eslint-disable-line react-hooks/exhaustive-deps
+  // An answer the VA reads in Deal status is opened too, once it has come into view.
+  const unread = tab === "profile" ? (data?.unopened ?? []).filter((p) => p.startsWith("note:") && p !== `note:${note}`).map((p) => p.slice(5)).join(" ") : "";
+  useEffect(() => {
+    if (!unread) return;
+    const watch = new IntersectionObserver(
+      (entries) => {
+        const read = entries.filter((e) => e.isIntersecting).map((e) => e.target);
+        if (!read.length) return;
+        read.forEach((row) => watch.unobserve(row));
+        Promise.all(read.map((row) => rpc("vaOpened", { project_id: projectId, place: "note", note_id: row.id.replace("note-", "") })))
+          .then(() => {
+            reload(true);
+            nav.refreshCounts();
+          })
+          .catch(() => {});
+      },
+      { threshold: 0.5 },
+    );
+    for (const id of unread.split(" ")) {
+      const row = document.getElementById(`note-${id}`);
+      if (row) watch.observe(row);
+    }
+    return () => watch.disconnect();
+  }, [unread, projectId, reload, nav.refreshCounts]); // eslint-disable-line react-hooks/exhaustive-deps
   // Opened from an answer on Today or in Check-in: the note comes into view and is marked for a moment.
   const loaded = !!data;
   useEffect(() => {
@@ -364,6 +388,12 @@ export function ProjectView({ nav, projectId, tab, taskId, note }: { nav: VaNav;
     row?.scrollIntoView({ block: "center", behavior: "auto" });
     row?.classList.add("flash");
   }, [loaded, note]);
+  // This User was taken away, so there is nothing to show and nothing to try again.
+  const gone = !data && error === NOT_YOURS;
+  useEffect(() => {
+    if (gone) window.history.replaceState(null, "", "/va");
+  }, [gone]);
+  if (gone) return <Spinner />;
   if (error && !data) return <ErrorNote message={error} onRetry={() => reload()} />;
   if (loading && !data) return <Spinner />;
   if (!data) return null;

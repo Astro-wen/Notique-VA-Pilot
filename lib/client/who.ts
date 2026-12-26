@@ -17,3 +17,8 @@ export const sentTo = (assistant: string | null): string => (assistant ? `Sent t
 
 /** A file the site cannot take. */
 export const tooBigFor = (assistant: string | null, file: string): string => (assistant ? `"${file}" is too big. Ask ${assistant} how to send it.` : `"${file}" is too big to send here.`);
+
+/** "Ana", "Ana and Ben", "Ana, Ben and Cy". */
+export function names(list: string[]): string {
+  return list.length <= 1 ? (list[0] ?? "") : `${list.slice(0, -1).join(", ")} and ${list[list.length - 1]}`;
+}

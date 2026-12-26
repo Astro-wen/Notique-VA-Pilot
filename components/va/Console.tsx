@@ -3,8 +3,9 @@ import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import Link from "next/link";
 import { useRouter, useSearchParams } from "next/navigation";
 import { BarChart3, ClipboardList, FolderKanban, Inbox, ListChecks, Mail, MessagesSquare, Settings2, X } from "lucide-react";
-import { rpc } from "@/lib/client/api";
+import { USER_REFUSED, rpc } from "@/lib/client/api";
 import { tzAbbr } from "@/lib/client/format";
+import { names } from "@/lib/client/who";
 import type { AgentSummary, MeResult, WorkItem } from "@/lib/types";
 import { Coach, vaHelp } from "../Coach";
 import { useSession } from "../Session";
@@ -86,7 +87,7 @@ function useLost(me: MeResult | null) {
       // Without a store the sentence shows once more next time.
     }
   }, [told]);
-  return { users: state.users, names: state.said.map((u) => u.name.split(" ")[0]).join(" and "), open: state.open, close: () => setState((s) => ({ ...s, open: false })) };
+  return { users: state.users, names: names(state.said.map((u) => u.name.split(" ")[0])), open: state.open, close: () => setState((s) => ({ ...s, open: false })) };
 }
 
 export function Console() {
@@ -129,6 +130,16 @@ export function Console() {
   useEffect(() => {
     if (listGone) router.replace("/va");
   }, [listGone, router]);
+
+  // The address of a User who was taken away. Its page has nothing to show, so it gives way to Today, before it says so in red. One that was open already stays.
+  const asks = params.get("agent");
+  const notTheirs = me?.profile.role === "va" && HOLDS.includes(view) && !!asks && asks !== agentId && !agents.some((a) => a.id === asks);
+  useEffect(() => {
+    if (!notTheirs) return;
+    const leave = () => window.history.replaceState(null, "", "/va");
+    window.addEventListener(USER_REFUSED, leave);
+    return () => window.removeEventListener(USER_REFUSED, leave);
+  }, [notTheirs]);
 
   // It counts what all the Users wrote and did, so it is no part of the counts of one User.
   const [waiting, setWaiting] = useState(0);

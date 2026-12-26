@@ -3,16 +3,12 @@ import { useId, useState } from "react";
 import { ChevronDown } from "lucide-react";
 import { rpc } from "@/lib/client/api";
 import { freeName, makeCopy, type ClientCopy, type CopyList } from "@/lib/client/copyOfUser";
+import { names } from "@/lib/client/who";
 import type { AccountHolds, AdminUser } from "@/lib/types";
 import { Button, Card, composing, cx, ErrorNote, Field, Fold, Input, Modal, Select, useLoad, useToast } from "@/components/ui";
 
 const first = (name: string) => name.trim().split(/\s+/)[0] || name;
 const count = (n: number, one: string, many = `${one}s`) => (n ? [`${n} ${n === 1 ? one : many}`] : []);
-
-/** "Ana", "Ana and Ben", "Ana, Ben and Cy". */
-export function names(list: string[]): string {
-  return list.length <= 1 ? (list[0] ?? "") : `${list.slice(0, -1).join(", ")} and ${list[list.length - 1]}`;
-}
 
 /* ---------- A copy ---------- */
 
