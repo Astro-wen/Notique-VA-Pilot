@@ -215,7 +215,7 @@ export function Latest({
                     {f.change_type === "changed" && f.changed_from && !saysAgain(f) && !namesOldAmount(f) ? <p className="mt-0.5 text-[13px] tabular-nums text-warn pointer-coarse:text-sm">{changedFrom(f.changed_from)}</p> : null}
                     {old ? (
                       <p className="mt-0.5 text-[13px] tabular-nums text-ink pointer-coarse:text-sm">{noteDay(f, true)}</p>
-                    ) : f.follow_up_date && (f.confirmed_by_user || !namesDay(f.statement, f.follow_up_date, said)) ? <p className="mt-0.5 text-[13px] tabular-nums text-ink-2 pointer-coarse:text-sm">{noteDay(f)}</p> : null}
+                    ) : f.follow_up_date && !namesDay(f.statement, f.follow_up_date, said) ? <p className="mt-0.5 text-[13px] tabular-nums text-ink-2 pointer-coarse:text-sm">{noteDay(f)}</p> : null}
                     {/* Arrives softly when the correction was made just now. One that was already there is simply there. */}
                     <Fold open={fresh && !!f.confirmed_by_user} enter={recent.includes(f.id)}>
                       <p className="flex items-center gap-1.5 pt-1 text-[13px] text-ok pointer-coarse:text-sm" role={recent.includes(f.id) ? "status" : undefined}>

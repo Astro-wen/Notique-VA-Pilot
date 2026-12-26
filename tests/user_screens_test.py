@@ -406,7 +406,7 @@ def main():
         c = last_call("correctFact") or {}
         check("A corrected date sends the wording and the day", c.get("statement", "").endswith("Friday, December 18.") and c.get("follow_up_date") == "2026-12-18", str(c))
         check("The correction says the assistant has it", "Corrected by you. VA1 has the change." in text())
-        check("The new day stands once, under the corrected note, and the promise names it itself", text().count("Due Fri, Dec 18") == 1 and "Dec 17" not in text(), str(text().count("Due Fri, Dec 18")))
+        check("The new day stands in the corrected sentence, and not once more under it", "list on Friday, December 18." in text() and "Due Fri, Dec 18" not in text() and "Dec 17" not in text(), text()[:600])
         check("The summary strikes the older day, with the new one behind it", before and SUMMARY.replace("December 17.", "December 17 Friday, December 18.") in text() and "Thursday, December 17" in page.locator("s").all_inner_texts() and "Written before your correction." not in text(), str(page.locator("s").all_inner_texts()))
         undo("Corrected by you")
         check("Undo brings the old day back", (last_call("correctFact") or {}).get("undo") is True and "list on Thursday, December 17" in text() and SUMMARY in text())
