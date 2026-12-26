@@ -289,6 +289,38 @@ test("a property reads what the home is before what was thought of it, and a nee
   assert.deepEqual(order.filter((x) => !/have|breaker/.test(x)), ["Detail", "Liked", "Disliked", "Concern", "Ruled out"]);
 });
 
+test("ev-ev2: the copied deal status says how firm a criterion is and which home a note is about", () => {
+  const note = (section: string, tag: string | null, statement: string, over: Partial<Fact> = {}) => ({ section, tag, statement, subject: null, verdict: "approved", follow_up_date: null, follow_up_condition: null, ...over }) as Fact;
+  const line = (f: Fact) => profileNote("Dana Whitfield", [f], null).split("\n").at(-1)?.slice(3);
+  assert.equal(line(note("needs", "Deal breaker", "HOA dues over $450 a month.")), "Deal breaker: HOA dues over $450 a month.");
+  assert.equal(line(note("needs", "Must have", "A garage is a must have.")), "A garage is a must have.");
+  assert.equal(line(note("needs", null, "A quiet street.")), "A quiet street.");
+  // The User put it in other words since, and the label was given to the old ones.
+  assert.equal(line(note("needs", "Deal breaker", "Dues up to $500 are fine.", { confirmed_by_user: true, corrected_from: "HOA dues over $450 a month." })), "Dues up to $500 are fine.");
+  const home = (tag: string, subject: string | null, statement: string, over: Partial<Fact> = {}) => line(note("properties", tag, statement, { subject, ...over }));
+  assert.equal(home("Liked", "13207 NE 129th Pl", "Two floors and a fenced yard."), "13207 NE 129th Pl: Two floors and a fenced yard.");
+  assert.equal(home("Ruled out", "7315 NE 182nd St", "Ruled out after the tour. The furnace room smelled of oil."), "7315 NE 182nd St: Ruled out after the tour. The furnace room smelled of oil.");
+  assert.equal(home("Ruled out", "19120 112th Ave NE #B", "Three floors with the bedrooms on top."), "19120 112th Ave NE #B, ruled out: Three floors with the bedrooms on top.");
+  assert.equal(home("Ruled out", null, "The one by the school."), "Ruled out: The one by the school.");
+  assert.equal(home("Ruled out", "5 Oak St", "They would see it again.", { confirmed_by_user: true, corrected_from: "Too dark." }), "5 Oak St: They would see it again.");
+  // A home that the sentence names is not said twice.
+  assert.equal(home("Detail", "8 Birch Court", "Dana wants to see 8 Birch Court on Thursday."), "Dana wants to see 8 Birch Court on Thursday.");
+  assert.equal(home("Detail", "412 Fir St, Shoreline", "412 Fir St in Shoreline is the house Harold is selling."), "412 Fir St in Shoreline is the house Harold is selling.");
+  assert.equal(home("Detail", "12 Elm St", "It is cheaper than 412 Elm St."), "12 Elm St: It is cheaper than 412 Elm St.");
+  assert.equal(home("Detail", "12 Elm St", "It is near 12 Elmwood Dr."), "12 Elm St: It is near 12 Elmwood Dr.");
+  // Another section keeps its sentence as it is.
+  assert.equal(line(note("people", "Pays", "She pays half.", { subject: "Elena" })), "She pays half.");
+});
+
+test("ev-ev2: a condition in the copied deal status reads as on the screen", () => {
+  const line = (follow_up_condition: string, follow_up_date: string | null = null) => /\(.*\)$/.exec(profileNote("Dana Whitfield", [{ section: "next_steps", tag: "Other", subject: "Rachel", statement: "Rachel will reissue the letter.", follow_up_date, follow_up_condition } as Fact], null))?.[0];
+  assert.equal(line("once the gift is documented"), "(follow up when the gift is documented)");
+  assert.equal(line("the garage is permitted"), "(follow up when the garage is permitted)");
+  assert.equal(line("as soon as the buyers answer"), "(follow up as soon as the buyers answer)");
+  assert.equal(line("depends on the condo in Edmonds"), "(depends on the condo in Edmonds)");
+  assert.equal(line("before the photos", "2026-12-30"), "(follow up on Wed, Dec 30, 2026, or sooner before the photos)");
+});
+
 test("M1: the browser tab says how many messages wait, and nothing when none does", () => {
   assert.deepEqual([tabTitle(0), tabTitle(1), tabTitle(19)], ["Notique", "(1) Notique", "(19) Notique"]);
 });

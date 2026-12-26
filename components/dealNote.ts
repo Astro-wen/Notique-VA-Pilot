@@ -1,7 +1,8 @@
 /* The deal status as text, for "Copy deal status". */
-import { dayName, noteDay, plainDate, toLocalInput } from "@/lib/client/format";
+import { dayName, followUpText, noteDay, plainDate, toLocalInput } from "@/lib/client/format";
 import { asNow } from "@/lib/client/promises";
 import { PROFILE_GROUPS, SECTION_TAGS, type Fact, type Section } from "@/lib/types";
+import { criterion, reworded } from "./criterion";
 
 /** Items in reading order inside a section: must haves before nice to haves, her promises first, and what a home is before what was thought of it. */
 export function ordered(rows: Fact[], sections: Section[]): Fact[] {
@@ -28,6 +29,20 @@ export function underTitles(rows: Fact[], by: (f: Fact) => string | null | undef
 /** What the User was asked about a note and what she said, for a note she answered in her own words. */
 const answerText = (f: Fact, userFirst: string) => (f.answer ? `${/[.?!]$/.test(f.statement.trim()) ? "" : "."}${f.answer.question ? ` ${f.answer.question.trim()}` : ""} ${userFirst} answered: ${f.answer.text}` : "");
 
+/** What the screen says beside the sentence and nobody could know without it: how firm a criterion is, and which home a note is about. */
+function before(f: Fact): string {
+  const firm = criterion(f);
+  if (firm) return `${firm}: `;
+  if (f.section !== "properties") return "";
+  const home = f.subject?.trim() ?? "";
+  // "412 Fir St in Shoreline" names "412 Fir St, Shoreline": the number and the first word of the street are enough.
+  const short = /^\d+\w*\s+(?:[NSEW]{1,2}\.?\s+)?[^\s,]+/i.exec(home)?.[0] ?? home;
+  const words = (text: string) => ` ${text.toLowerCase().replace(/[^\p{L}\p{N}]+/gu, " ").trim()} `;
+  const named = !home || words(f.statement).includes(words(short));
+  const out = f.tag === "Ruled out" && !/\brul(?:e|es|ed|ing)\b[^.]*\bout\b/i.test(f.statement) && !reworded(f);
+  return named ? (out ? "Ruled out: " : "") : `${home}${out ? ", ruled out" : ""}: `;
+}
+
 /** It is pasted and read on another day, so it has the date and never "Today". */
 export function profileNote(clientName: string, facts: Fact[], verified: { at: string; by: string } | null, tz?: string, userFirst = "User"): string {
   const lines: string[] = [`${clientName}: deal status`];
@@ -37,8 +52,8 @@ export function profileNote(clientName: string, facts: Fact[], verified: { at: s
     if (rows.length === 0) continue;
     lines.push("", `${g.label}:`);
     rows.forEach((f, i) => {
-      const follow = f.follow_up_date && f.section === "next_steps" && !f.follow_up_condition ? ` (${noteDay(f, false, plainDate(f.follow_up_date)).replace(/^[A-Z]/, (c) => c.toLowerCase())})` : f.follow_up_date ? ` (follow up ${plainDate(f.follow_up_date)})` : f.follow_up_condition ? ` (follow up when ${f.follow_up_condition})` : "";
-      lines.push(`${i + 1}. ${f.statement_parts ? asNow(f.statement_parts) : f.statement}${follow}${answerText(f, userFirst)}${f.unverified ? " (unverified)" : ""}`);
+      const follow = f.follow_up_date && f.section === "next_steps" && !f.follow_up_condition ? ` (${noteDay(f, false, plainDate(f.follow_up_date)).replace(/^[A-Z]/, (c) => c.toLowerCase())})` : f.follow_up_condition ? ` (${followUpText(f.follow_up_date ? plainDate(f.follow_up_date) : null, f.follow_up_condition).replace(/^[A-Z]/, (c) => c.toLowerCase())})` : f.follow_up_date ? ` (follow up ${plainDate(f.follow_up_date)})` : "";
+      lines.push(`${i + 1}. ${before(f)}${f.statement_parts ? asNow(f.statement_parts) : f.statement}${follow}${answerText(f, userFirst)}${f.unverified ? " (unverified)" : ""}`);
     });
   }
   return lines.join("\n");
