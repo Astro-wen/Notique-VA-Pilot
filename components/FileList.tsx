@@ -4,6 +4,7 @@ import { Check, Copy, Download, ExternalLink, FileText, Link2, Share, Trash2, Up
 import { ApiError, openFile, rpc, uploadFile } from "@/lib/client/api";
 import { shareOf } from "@/lib/client/finished";
 import { dateTime, fileSize, inSentence } from "@/lib/client/format";
+import { fileMark } from "@/lib/client/requestFiles";
 import { firstName, tooBigFor } from "@/lib/client/who";
 import type { FileRow } from "@/lib/types";
 import { Badge, Button, Field, Fold, IconButton, Input, Modal, composing, cx, useBackCloses, useToast } from "./ui";
@@ -140,6 +141,13 @@ export function AddFile({ projectId, taskId, kind, onAdded, allowLink, label, ti
   // What went wrong shows beside the button that was pressed.
   const [fileError, setFileError] = useState<string | null>(null);
   const [linkError, setLinkError] = useState<string | null>(null);
+  // Chosen again after a lost answer, a file is still the same one.
+  const tried = useRef(new Map<string, string>());
+  const idOf = (what: string) => {
+    const id = tried.current.get(what) ?? crypto.randomUUID();
+    tried.current.set(what, id);
+    return id;
+  };
 
   async function upload(list: FileList | null) {
     if (!list || list.length === 0) return;
@@ -151,7 +159,8 @@ export function AddFile({ projectId, taskId, kind, onAdded, allowLink, label, ti
       for (const file of Array.from(list).slice(0, MOST)) {
         at = file;
         const up = await uploadFile(projectId, file);
-        await rpc("addFile", { project_id: projectId, task_id: taskId, kind, name: up.name, path: up.path, size: up.size, mime: up.mime });
+        await rpc("addFile", { id: idOf(fileMark(file)), project_id: projectId, task_id: taskId, kind, name: up.name, path: up.path, size: up.size, mime: up.mime });
+        tried.current.delete(fileMark(file));
         added += 1;
       }
       if (list.length > MOST) setFileError(`Up to ${MOST} at a time. Add the rest now.`);
@@ -176,8 +185,10 @@ export function AddFile({ projectId, taskId, kind, onAdded, allowLink, label, ti
     if (!withScheme) return setLinkError(clean ? "That does not look like a link. Paste the whole address." : "Paste the link first.");
     setLinkError(null);
     setBusy("link");
+    const link = { name: name.trim() || withScheme.replace(/^https?:\/\//, "").slice(0, 60), url: withScheme };
     try {
-      await rpc("addFile", { project_id: projectId, task_id: taskId, kind, name: name.trim() || withScheme.replace(/^https?:\/\//, "").slice(0, 60), url: withScheme });
+      await rpc("addFile", { id: idOf(`${link.name} ${link.url}`), project_id: projectId, task_id: taskId, kind, ...link });
+      tried.current.delete(`${link.name} ${link.url}`);
       setLinkOpen(false);
       onAdded();
     } catch (err) {

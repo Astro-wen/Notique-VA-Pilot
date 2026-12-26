@@ -101,6 +101,27 @@ test("a file whose first answer was lost is the file that is there", async () =>
   await assert.rejects(as(ruth, "addFile", { ...file, path: `${ruth.id}/${client}/talk.m4a` }), { message: "That file is already here." });
 });
 
+test("a file chosen again after a lost answer stays one file, and what was uploaded the second time is cleared away", async () => {
+  const id = randomUUID();
+  const file = (path: string, over: Row = {}): Row => ({ id, project_id: client, task_id: request, kind: "attachment", name: "plan.pdf", path: `${ruth.id}/${client}/${path}`, size: 9, mime: "application/pdf", ...over });
+  const first = await as(grace, "addFile", file("1-plan.pdf"));
+  assert.equal((await as(grace, "addFile", file("2-plan.pdf"))).id, first.id);
+  assert.deepEqual([rows("files").map((f) => f.path), removed], [[`${ruth.id}/${client}/1-plan.pdf`], [`${ruth.id}/${client}/2-plan.pdf`]]);
+  // The very same upload is never cleared away, and another request or person gets nothing of it.
+  await as(grace, "addFile", file("1-plan.pdf"));
+  assert.equal(removed.length, 1);
+  await assert.rejects(as(grace, "addFile", file("3-plan.pdf", { task_id: other })), { status: 500 });
+  await assert.rejects(as(ruth, "addFile", file("3-plan.pdf")), { status: 500 });
+  const link = { id: randomUUID(), project_id: client, kind: "project", name: "Listing", url: "https://docs.example.com/listing" };
+  assert.equal((await as(ruth, "addFile", link)).id, (await as(ruth, "addFile", link)).id);
+  // What stands on a row is never cleared away, whatever id comes with it.
+  await assert.rejects(as(ruth, "addFile", file("1-plan.pdf", { id: link.id })), { message: "That file is already here." });
+  assert.equal(removed.length, 1);
+  // Chosen again on purpose it is another file.
+  await as(grace, "addFile", file("4-plan.pdf", { id: randomUUID() }));
+  assert.equal(rows("files").length, 3);
+});
+
 /* ---------- a message ---------- */
 
 test("the same thing again keeps its id, and another thing gets a new one", () => {

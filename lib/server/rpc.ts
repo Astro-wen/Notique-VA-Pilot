@@ -4151,10 +4151,18 @@ export const handlers: Record<string, Handler> = {
       const usedEvent = q(await db().from("events").select("id").or(`audio_path.eq.${path},source_path.eq.${path}`).limit(1)) as any[];
       if (usedFile.length || usedEvent.length) throw new RpcError("That file is already here.");
     }
+    const id = triedId(args.id);
+    const first = await sentBefore("files", id, { uploaded_by: p.id, project_id: project.id, task_id: taskId });
+    if (first) {
+      // Chosen again after a lost answer. By now it is known that nothing uses the second upload.
+      if (path) await db().storage.from(BUCKET).remove([path]);
+      return (await decorateFiles([first]))[0];
+    }
     const row = wrote(
       await db()
         .from("files")
         .insert({
+          id,
           project_id: project.id,
           task_id: taskId,
           event_id: eventId,
