@@ -17,8 +17,10 @@ export interface CopyList {
 export interface ClientCopy {
   project: Project;
   contacts: ClientContact[];
-  /** What stands now. */
+  /** What is checked and stands now. */
   notes: Fact[];
+  /** What nobody has checked yet. */
+  unchecked: Fact[];
   /** What the assistant asks the User about. */
   waiting: Fact[];
   /** What the User answered. */
@@ -30,8 +32,15 @@ export interface ClientCopy {
   /** What is watched for this client, as the User's own page says it. */
   watches: Pick<Watch, "condition" | "status" | "met_at">[];
   /** url is null for a file that is gone from storage. */
-  files: { name: string; url: string | null }[];
-  links: { name: string; url: string }[];
+  files: (Saved & { url: string | null })[];
+  links: (Saved & { url: string })[];
+}
+
+/** A file or a link, with the words written with it and the request it belongs to. */
+interface Saved {
+  name: string;
+  note?: string | null;
+  request?: string | null;
 }
 
 /** The card that holds the requests about no client. */
@@ -60,7 +69,7 @@ export function notesText(c: ClientCopy, tz: string, missing: string[] = []): st
   };
   const note = (f: Fact, more: (string | null | undefined)[] = []) => {
     const said = f.event_occurred_at ? `Said ${day(f.event_occurred_at, tz)}` : null;
-    const under = [f.unverified ? "Unverified" : null, dayUnder(f, tz, false, plainDate) || null, said, f.changed_from ? `Before: ${f.changed_from}` : null, ...more].filter(Boolean) as string[];
+    const under = [dayUnder(f, tz, false, plainDate) || null, said, f.changed_from ? `Before: ${f.changed_from}` : null, ...more].filter(Boolean) as string[];
     return [`- ${f.statement}`, ...under.map((l) => `  ${l}`)].join("\n");
   };
 
@@ -69,9 +78,11 @@ export function notesText(c: ClientCopy, tz: string, missing: string[] = []): st
   parts.push([own ? OWN : c.project.client_name, ...who].join("\n"));
 
   for (const s of SECTIONS) part(s.label, c.notes.filter((f) => f.section === s.key).map((f) => note(f)));
+  const talk = (f: Fact) => [f.answer?.question ? `Question: ${f.answer.question}` : f.question ? `Question: ${f.question}` : null, f.answer?.text ? `Answer: ${f.answer.text}` : null];
+  part("Not checked yet", c.unchecked.map((f) => note(f, talk(f))));
   part("To confirm", c.waiting.map((f) => note(f, [f.question ? `Question: ${f.question}` : null])));
   part("Answered", c.answered.map((f) => note(f, [f.answer?.question ? `Question: ${f.answer.question}` : null, f.answer?.text ? `Answer: ${f.answer.text}` : null])));
-  part("Earlier notes", c.earlier.map((f) => note(f)));
+  part("Earlier notes", c.earlier.map((f) => note(f, talk(f))));
 
   part("Watching for", c.watches.flatMap((w) => [`- ${w.condition}`, ...(w.status === "met" && w.met_at ? [`  Happened ${day(w.met_at, tz)}`] : [])]));
 
@@ -92,7 +103,8 @@ export function notesText(c: ClientCopy, tz: string, missing: string[] = []): st
     "Conversations",
     c.conversations.map((e) => [`${e.title}`, [SOURCE_LABEL[e.source], moment(e.occurred_at, tz)].filter(Boolean).join(", "), ...(e.summary ? ["", e.summary] : []), ...(e.lines.length ? ["", ...e.lines.map((l) => (l.speaker ? `${l.speaker}: ${l.text}` : l.text))] : []), "", ""].join("\n")),
   );
-  part("Links", c.links.map((l) => `- ${l.name}\n  ${l.url}`));
+  part("Files", c.files.map((f) => [`- ${f.name}`, ...aboutFile(f)].join("\n")));
+  part("Links", c.links.map((l) => [`- ${l.name}`, `  ${l.url}`, ...aboutFile(l)].join("\n")));
   part("Files that could not be added", missing.map((name) => `- ${name}`));
   // Windows opens it with the line ends it knows, and with the letters it has.
   return `\uFEFF${parts.map((p) => p.trimEnd()).join("\n\n\n")}\n`.replace(/\r?\n/g, "\r\n");
@@ -103,6 +115,8 @@ function dayOf(t: Task, tz: string): string | null {
   const at = t.status === "delivered" ? t.delivered_at : t.status === "received" ? (t.assigned_at ?? t.created_at) : null;
   return at && day(at, tz);
 }
+
+const aboutFile = (f: Saved): string[] => [...(f.request ? [`  Request: ${f.request}`] : []), ...(f.note?.trim() ? [indent(f.note)] : [])];
 
 const indent = (text: string, by = 2) => text.trim().split(/\r?\n/).map((l) => (l ? " ".repeat(by) + l : l)).join("\n");
 
@@ -142,16 +156,20 @@ export async function makeCopy(list: CopyList, read: (clientId: string) => Promi
     const folder = freeName(c.project.is_own ? OWN : c.project.client_name, folders);
     const names = new Set<string>();
     const missing: string[] = [];
+    const saved: ClientCopy["files"] = [];
     // One after the other: a recording can be 50 MB, and all of them at once would not fit in memory.
     for (const f of c.files) {
       const bytes = await bytesOf(f.url);
       // Pictures, recordings and PDFs do not get smaller, so they go in as they are.
-      if (bytes) put(new ZipPassThrough(`${folder}/Files/${freeName(f.name, names)}`), bytes);
-      else missing.push(f.name);
+      if (bytes) {
+        const name = freeName(f.name, names);
+        put(new ZipPassThrough(`${folder}/Files/${name}`), bytes);
+        saved.push({ ...f, name });
+      } else missing.push([f.name, ...aboutFile(f)].join("\n"));
       onFile((done += 1));
     }
     lost += missing.length;
-    put(new ZipDeflate(`${folder}/Notes.txt`), strToU8(notesText(c, list.timezone, missing)));
+    put(new ZipDeflate(`${folder}/Notes.txt`), strToU8(notesText({ ...c, files: saved }, list.timezone, missing)));
   }
   zip.end();
   if (broken) throw broken;

@@ -15,6 +15,7 @@ import { logDetail } from "./log";
 import { inParts } from "./needed";
 import { accountHolds } from "./ownCard";
 import { deleteTranscription } from "./pipeline";
+import { readOnNotes } from "./questions";
 import { BUCKET, db } from "./supabase";
 import { WROTE_ABOUT } from "./userNotes";
 
@@ -152,33 +153,42 @@ interface Talk {
   speaker_map: Record<string, string> | null;
 }
 
+/** A file or a link as it was put there: with the words written with it, and on which request. */
+interface Saved {
+  name: string;
+  note: string | null;
+  task_id: string | null;
+}
+
 const ending = (path: string) => /\.[A-Za-z0-9]{1,8}$/.exec(path)?.[0] ?? "";
 
 /** The files of one client: what the User and the VAs put there, the recordings, and what conversations were read from. First drafts stay out, as on the User's own page. */
-async function filesOn(projectId: string): Promise<{ talks: Talk[]; files: { name: string; path: string }[]; links: { name: string; url: string }[] }> {
+async function filesOn(projectId: string): Promise<{ talks: Talk[]; files: (Saved & { path: string })[]; links: (Saved & { url: string })[] }> {
   const [saved, talks] = await Promise.all([
-    every<{ name: string; path: string | null; url: string | null; kind: string; status: string }>((from, to) => db().from("files").select("name,path,url,kind,status").eq("project_id", projectId).order("created_at").order("id").range(from, to)),
+    every<Saved & { path: string | null; url: string | null; kind: string; status: string }>((from, to) => db().from("files").select("name,path,url,kind,status,note,task_id").eq("project_id", projectId).order("created_at").order("id").range(from, to)),
     every<Talk>((from, to) => db().from("events").select("id,title,source,occurred_at,raw_text,audio_path,source_path,source_name,speaker_map").eq("project_id", projectId).order("occurred_at").order("id").range(from, to)),
   ]);
   const shots = await inParts(talks.map((t) => t.id), 100, async (part) => rows<{ object_id: string; detail: { image_paths?: string[] } | null }>(await db().from("audit_log").select("object_id,detail").eq("action", "event.create").in("object_id", part)));
   const kept = saved.filter((f) => !(f.kind === "deliverable" && f.status === "draft"));
-  const files = new Map<string, string>();
-  const add = (path: string | null | undefined, name: string) => {
-    if (path && !files.has(path)) files.set(path, name);
+  const files = new Map<string, Saved>();
+  const add = (path: string | null | undefined, name: string, more: Omit<Saved, "name"> = { note: null, task_id: null }) => {
+    if (path && !files.has(path)) files.set(path, { name, ...more });
   };
-  for (const f of kept) add(f.path, f.name);
+  for (const f of kept) add(f.path, f.name, { note: f.note, task_id: f.task_id });
   for (const t of talks) {
     const pictures = shots.find((s) => s.object_id === t.id)?.detail?.image_paths ?? [];
     add(t.audio_path, `${t.title}${ending(t.audio_path ?? "")}`);
     pictures.forEach((path, i) => add(path, `${t.title}${pictures.length > 1 ? ` ${i + 1}` : ""}${ending(path)}`));
     add(t.source_path, t.source_name ?? `${t.title}${ending(t.source_path ?? "")}`);
   }
-  return { talks, files: [...files].map(([path, name]) => ({ path, name })), links: kept.flatMap((f) => (f.url ? [{ name: f.name, url: f.url }] : [])) };
+  return { talks, files: [...files].map(([path, f]) => ({ path, ...f })), links: kept.flatMap((f) => (f.url ? [{ name: f.name, note: f.note, task_id: f.task_id, url: f.url }] : [])) };
 }
 
 /** What rpc.ts lends: how a client is read for its User, the lines of a conversation, and what goes with a change of assistant. */
 export interface LeavingParts {
   buildProject(project: Project, forAgent: boolean, withUnverified: boolean): Promise<ProjectDetail>;
+  withDays(projectId: string, notes: Fact[]): Promise<Fact[]>;
+  decorateTasks(tasks: Task[]): Promise<Task[]>;
   fetchLines(eventId: string): Promise<{ speaker: string; text: string }[]>;
   nameMap(ids: (string | null)[]): Promise<Record<string, string>>;
   herAssistant(agentId: string): Promise<{ id: string } | null>;
@@ -186,8 +196,32 @@ export interface LeavingParts {
   pauseTimerPatch(task: Task): Record<string, unknown>;
 }
 
+/**
+ * Every note of a client but the ones that were thrown out, each in one place. The User's page hides a checked note while a
+ * later conversation that would settle it waits for its check. The copy does not: what is checked stands as checked.
+ */
+async function notesOf(project: Project, detail: ProjectDetail, parts: LeavingParts): Promise<Pick<ClientCopy, "notes" | "unchecked" | "waiting" | "answered" | "earlier">> {
+  const [checked, rows] = await Promise.all([
+    parts.buildProject(project, true, false),
+    every<Fact>((from, to) => db().from("facts").select("*").eq("project_id", project.id).neq("verdict", "declined").order("created_at", { ascending: false }).order("position").order("id").range(from, to)),
+  ]);
+  const drafts = detail.facts.filter((f) => f.unverified);
+  const [waiting, answered] = [detail.needsInput ?? [], detail.userAnswered ?? []];
+  const there = new Set([...waiting, ...answered].map((f) => f.id));
+  const [notes, earlier] = [checked.facts, checked.historyFacts ?? []].map((list) => list.filter((f) => !there.has(f.id)));
+  for (const f of [...drafts, ...notes, ...earlier]) there.add(f.id);
+  // What no page shows: a note that an unchecked one replaces, one that only gave its ticket on, one of a conversation that waits on an admin.
+  const left = rows.filter((f) => !there.has(f.id));
+  const on = await readOnNotes(left.map((f) => f.id), (error) => error as Error);
+  const at = new Map(detail.events.map((e) => [e.id, e]));
+  const rest = (await parts.withDays(project.id, left)).map((f) => ({ ...f, question: on.get(f.id)?.question ?? null, answer: on.get(f.id)?.answer ?? null, event_occurred_at: at.get(f.event_id)?.occurred_at }));
+  const old = (f: Fact) => !!f.resolved_at || at.get(f.event_id)?.status === "submitted";
+  const plain = (list: Fact[]) => list.map((f) => ({ ...f, evidence: [], confidence: null, ai_statement: null }));
+  return { notes: plain(notes), unchecked: plain([...drafts, ...rest.filter((f) => !old(f))]), waiting: plain(waiting), answered: plain(answered), earlier: plain([...earlier, ...rest.filter(old)]) };
+}
+
 async function copyOf(project: Project, parts: LeavingParts): Promise<ClientCopy> {
-  const [detail, contacts, { talks, files, links }, cancelled] = await Promise.all([
+  const [detail, contacts, { talks, files, links }, off] = await Promise.all([
     parts.buildProject(project, true, true),
     projectContacts(project.id),
     filesOn(project.id),
@@ -195,6 +229,7 @@ async function copyOf(project: Project, parts: LeavingParts): Promise<ClientCopy
     every<Task>((from, to) => db().from("tasks").select("*").eq("project_id", project.id).eq("status", "cancelled").not("assigned_at", "is", null).order("id").range(from, to)),
   ]);
   if (!contacts) throw new Error("the contacts could not be read");
+  const [notes, cancelled] = await Promise.all([notesOf(project, detail, parts), parts.decorateTasks(off)]);
   // As the User's page: a summary that no longer agrees with its notes is not in the copy either.
   const events = await withSummariesThatHold(detail.events, new Set(), () => new Error("the summaries could not be checked"));
   const requests = [...detail.tasks.filter((t) => t.status !== "suggested"), ...cancelled].sort((a, b) => b.created_at.localeCompare(a.created_at));
@@ -208,19 +243,16 @@ async function copyOf(project: Project, parts: LeavingParts): Promise<ClientCopy
   const signed = files.length ? await db().storage.from(BUCKET).createSignedUrls(files.map((f) => f.path), 3600) : null;
   if (signed?.error) throw signed.error;
   const address = new Map((signed?.data ?? []).map((s) => [s.path, s.error ? null : s.signedUrl]));
-  const plain = (notes: Fact[] | undefined) => (notes ?? []).map((f) => ({ ...f, evidence: [] }));
+  const about = (f: Saved) => ({ name: f.name, note: f.note, request: requests.find((t) => t.id === f.task_id)?.title ?? null });
   return {
     project,
     contacts,
-    notes: plain(detail.facts),
-    waiting: plain(detail.needsInput),
-    answered: plain(detail.userAnswered),
-    earlier: plain(detail.historyFacts),
+    ...notes,
     conversations,
     requests: requests.map((t) => ({ ...t, messages: newestCorrections(said.filter((m) => m.task_id === t.id)).map((m) => ({ at: m.created_at, by: names[m.sender_id ?? ""] ?? null, body: m.body })) })),
     watches: (detail.watches ?? []).map((w) => ({ condition: w.condition, status: w.status, met_at: w.met_at })),
-    files: files.map((f) => ({ name: f.name, url: address.get(f.path) ?? null })),
-    links,
+    files: files.map((f) => ({ ...about(f), url: address.get(f.path) ?? null })),
+    links: links.map((f) => ({ ...about(f), url: f.url })),
   };
 }
 

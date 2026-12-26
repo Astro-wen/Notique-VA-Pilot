@@ -655,12 +655,17 @@ async function dayHeld(fact: { id: string; project_id: string; verdict?: string;
 
 /** The same with what kind of day it is, as the screens show both. */
 async function dayShown(fact: Pick<Fact, "id" | "project_id" | "verdict" | "section" | "tag" | "statement" | "follow_up_date">): Promise<Pick<Fact, "follow_up_date" | "day_kind" | "day_time">> {
-  const held = await ticketsOf(fact.project_id, [fact.id]);
+  const [{ follow_up_date, day_kind, day_time }] = await withDays(fact.project_id, [fact as Fact]);
+  return { follow_up_date, day_kind, day_time };
+}
+
+/** The same for many notes of one client. */
+async function withDays(projectId: string, notes: Fact[]): Promise<Fact[]> {
+  const held = await ticketsOf(projectId, notes.map((f) => f.id));
   const tasks = held.map((h) => h.task);
   const days = await ticketDays(tasks);
   const kinds = await dayKinds(tasks, days, unread);
-  const [{ follow_up_date, day_kind, day_time }] = withTicketDay(await withDayKind([fact as Fact]), tasks.map((t) => ({ ...t, promised: days.get(t.id)?.day ?? null, ...kinds.get(t.id) })), held);
-  return { follow_up_date, day_kind, day_time };
+  return withTicketDay(await withDayKind(notes), tasks.map((t) => ({ ...t, promised: days.get(t.id)?.day ?? null, ...kinds.get(t.id) })), held);
 }
 
 /**
@@ -5370,5 +5375,5 @@ export const handlers: Record<string, Handler> = {
   ...passwordHandlers(kit),
   ...siteHandlers(kit, mobileNumber),
   ...userNoteHandlers(kit),
-  ...leavingHandlers(kit, { buildProject, fetchLines, nameMap, herAssistant, tellAssistant, pauseTimerPatch }),
+  ...leavingHandlers(kit, { buildProject, withDays, decorateTasks, fetchLines, nameMap, herAssistant, tellAssistant, pauseTimerPatch }),
 };

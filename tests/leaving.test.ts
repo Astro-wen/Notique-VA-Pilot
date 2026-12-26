@@ -243,17 +243,19 @@ test("a VA who did work cannot be deleted, one who did none goes", async () => {
 
 const note = (more: Partial<Fact>) => ({ id: randomUUID(), section: "budget", statement: "Olive can go to $390,000.", event_occurred_at: "2026-12-24T20:00:00Z", follow_up_date: null, follow_up_condition: null, evidence: [], ...more }) as Fact;
 const client = (more: Partial<ClientCopy> = {}): ClientCopy =>
-  ({ project: { id: "p", client_name: "Olive Marsh", deal_type: "buyer", area: "Ballard", budget: null, is_own: false }, contacts: [], notes: [], waiting: [], answered: [], earlier: [], watches: [], conversations: [], requests: [], files: [], links: [], ...more }) as unknown as ClientCopy;
+  ({ project: { id: "p", client_name: "Olive Marsh", deal_type: "buyer", area: "Ballard", budget: null, is_own: false }, contacts: [], notes: [], unchecked: [], waiting: [], answered: [], earlier: [], watches: [], conversations: [], requests: [], files: [], links: [], ...more }) as unknown as ClientCopy;
 
 test("Notes.txt says who the client is, the notes by section, the requests and the words", () => {
   const text = notesText(
     client({
       contacts: [{ kind: "phone", value: "+12065550188", person: "Olive" }] as ClientCopy["contacts"],
-      notes: [note({}), note({ section: "next_steps", statement: "Ruth will send the plan.", follow_up_date: "2026-12-28", unverified: true })],
+      notes: [note({}), note({ section: "next_steps", statement: "Ruth will send the plan.", follow_up_date: "2026-12-28" })],
+      unchecked: [note({ section: "next_steps", statement: "Ruth will call the lender.", unverified: true })],
+      files: [{ name: "IMG_2034.txt", url: null, note: "Inspection of the old roof" }, { name: "Photo list.txt", url: null, request: "Order photos" }, { name: "Plan.pdf", url: null, note: null, request: null }],
       conversations: [{ title: "First call", source: "recording", occurred_at: "2026-12-24T20:00:00Z", summary: "They talked.", lines: [{ speaker: "Olive", text: "We can go to 390." }] }],
       watches: [{ condition: "The price of 118 Fern St changes", status: "met", met_at: "2026-12-25T20:00:00Z" }, { condition: "A home with a fenced yard is listed", status: "active", met_at: null }],
       requests: [{ title: "Find a home", description: "Three of them.", status: "delivered", delivered_at: "2026-12-25T20:00:00Z", messages: [{ at: "2026-12-24T21:00:00Z", by: "Tess Moe", body: "Which area?" }] }] as unknown as ClientCopy["requests"],
-      links: [{ name: "Listing", url: "https://example.com/1" }],
+      links: [{ name: "Listing", url: "https://example.com/1", request: "Find a home", note: "The one with the yard" }],
     }),
     "America/Los_Angeles",
     ["Offer.pdf"],
@@ -274,8 +276,13 @@ BUDGET AND FINANCING
 PROMISES
 
 - Ruth will send the plan.
-  Unverified
   Due Mon, Dec 28, 2026
+  Said Thu, Dec 24, 2026
+
+
+NOT CHECKED YET
+
+- Ruth will call the lender.
   Said Thu, Dec 24, 2026
 
 
@@ -305,10 +312,21 @@ They talked.
 Olive: We can go to 390.
 
 
+FILES
+
+- IMG_2034.txt
+  Inspection of the old roof
+- Photo list.txt
+  Request: Order photos
+- Plan.pdf
+
+
 LINKS
 
 - Listing
   https://example.com/1
+  Request: Find a home
+  The one with the yard
 
 
 FILES THAT COULD NOT BE ADDED
@@ -325,17 +343,18 @@ test("a file gets a name every computer takes, and no two are the same", () => {
 
 test("the zip has a folder for each client, and names what could not be fetched", async () => {
   const cards: Record<string, ClientCopy> = {
-    one: client({ files: [{ name: "Offer.pdf", url: "http://files.invalid/offer" }, { name: "Lost.pdf", url: "http://files.invalid/gone" }, { name: "Never.pdf", url: null }] }),
+    one: client({ files: [{ name: "Offer.pdf", url: "http://files.invalid/offer" }, { name: "offer.pdf", url: "http://files.invalid/offer2", note: "The second one" }, { name: "Lost.pdf", url: "http://files.invalid/gone", note: "Of the roof" }, { name: "Never.pdf", url: null }] }),
     two: client(),
     own: client({ project: { client_name: "Ruth", is_own: true } as ClientCopy["project"] }),
   };
   const heard: number[] = [];
   const { zip, missing } = await makeCopy({ name: "Ruth Ames", timezone: "America/Los_Angeles", clients: ["one", "two", "own"].map((id) => ({ id, files: 0 })) }, async (id) => cards[id], (n) => heard.push(n));
   const files = unzipSync(new Uint8Array(await zip.arrayBuffer()));
-  assert.deepEqual(Object.keys(files).sort(), ["Olive Marsh 2/Notes.txt", "Olive Marsh/Files/Offer.pdf", "Olive Marsh/Notes.txt"]);
+  assert.deepEqual(Object.keys(files).sort(), ["Olive Marsh 2/Notes.txt", "Olive Marsh/Files/Offer.pdf", "Olive Marsh/Files/offer 2.pdf", "Olive Marsh/Notes.txt"]);
   assert.equal(strFromU8(files["Olive Marsh/Files/Offer.pdf"]), "bytes of /offer");
-  assert.match(strFromU8(files["Olive Marsh/Notes.txt"]), /- Lost\.pdf\r\n- Never\.pdf/);
-  assert.deepEqual([missing, heard], [2, [1, 2, 3]]);
+  assert.match(strFromU8(files["Olive Marsh/Notes.txt"]), /FILES\r\n\r\n- Offer\.pdf\r\n- offer 2\.pdf\r\n  The second one\r\n/);
+  assert.match(strFromU8(files["Olive Marsh/Notes.txt"]), /- Lost\.pdf\r\n  Of the roof\r\n- Never\.pdf/);
+  assert.deepEqual([missing, heard], [2, [1, 2, 3, 4]]);
 });
 
 /** Ruth with one client, two conversations and three requests. */
@@ -359,7 +378,7 @@ function ruthsClient() {
 test("the copy has every note of a client, the file a conversation was read from, and what was cancelled", async () => {
   const project = ruthsClient();
   const copy = (await call(LENA, "adminExport", { user_id: RUTH.id, project_id: project })) as unknown as ClientCopy;
-  assert.equal(new Set(copy.notes.map((n) => n.statement)).size, 3301);
+  assert.deepEqual([copy.notes, copy.unchecked].map((list) => new Set(list.map((n) => n.statement)).size), [2300, 1001]);
   assert.deepEqual(copy.files.map((f) => [f.name, !!f.url]).sort(), [["Olive call.docx", true], ["Second.vtt", false]]);
   // The last of the 2300 notes of the first call got other words after its summary was written. That summary is left out.
   tables.events.forEach((e) => Object.assign(e, { summary: "They talked." }));
@@ -382,4 +401,61 @@ test("the copy has every note of a client, the file a conversation was read from
   Sent Fri, Dec 25, 2026
 `));
   assert.ok(!/Never sent|Not wanted/.test(text));
+});
+
+test("d3: every note is in the copy once, whatever a waiting conversation would change", async () => {
+  const project = ruthsClient();
+  const [checked, fresh] = tables.events;
+  const waits = { ...fresh, id: randomUUID(), title: "Third call", status: "escalated" };
+  tables.events.push(waits);
+  const fact = (event: Row, statement: string, verdict: string, more: Row = {}): Row => ({ id: randomUUID(), project_id: project, event_id: event.id, section: "next_steps", tag: "User", statement, verdict, evidence: [], position: 0, confidence: 0.9, resolved_at: null, supersedes_id: null, created_at: "2026-12-24T20:10:00Z", follow_up_date: null, ...more });
+  const plan = fact(checked, "Ruth will send the plan.", "approved");
+  const visit = fact(checked, "The visit is on Monday.", "approved", { section: "timeline", tag: null });
+  const taxes = fact(checked, "The taxes are $4,000.", "edited", { section: "budget", tag: null });
+  const pat = fact(checked, "Who is Pat?", "insufficient", { section: "questions", tag: null });
+  const price = fact(checked, "Olive can go to $380,000.", "approved", { section: "budget", tag: null, resolved_at: "2026-12-24T21:00:00Z" });
+  const newVisit = fact(fresh, "The visit is on Tuesday.", "pending", { section: "timeline", tag: null, supersedes_id: visit.id });
+  const newPlan = fact(fresh, "Ruth will send the new plan.", "approved", { supersedes_id: plan.id });
+  const asked = fact(fresh, "Does Olive have a lender?", "insufficient", { section: "questions", tag: null });
+  tables.facts = [plan, visit, taxes, pat, price, newVisit, newPlan, asked, fact(waits, "Olive is upset.", "pending", { section: "risks", tag: null }), fact(checked, "Nobody said this.", "declined"), fact(fresh, "Nor this.", "declined")];
+  Object.assign(fresh, { settles: [plan.id, visit.id, taxes.id, pat.id] });
+  // The promise has its ticket, and the ticket went on to the new note.
+  Object.assign(tables.tasks[1], { origin_fact_id: newPlan.id });
+  tables.audit_log.push({ id: "1", action: "task.follow", object_type: "task", object_id: tables.tasks[1].id, at: "2026-12-24T22:00:00Z", detail: { from: plan.id, to: newPlan.id, before: {}, after: {} } });
+  const copy = (await call(LENA, "adminExport", { user_id: RUTH.id, project_id: project })) as unknown as ClientCopy;
+  const said = (list: Fact[]) => list.map((f) => f.statement).sort();
+  assert.deepEqual(
+    [copy.notes, copy.unchecked, copy.waiting, copy.answered, copy.earlier].map(said),
+    [["Ruth will send the plan.", "The taxes are $4,000.", "The visit is on Monday."], ["Does Olive have a lender?", "Olive is upset.", "Ruth will send the new plan.", "The visit is on Tuesday."], [copy.waiting[0].statement], [], ["Olive can go to $380,000."]],
+  );
+  assert.equal(copy.waiting[0].id, pat.id);
+  const text = notesText(copy, "America/Los_Angeles").replace(/\r\n/g, "\n");
+  for (const f of tables.facts) assert.equal(text.split(`- ${f.statement}\n`).length - 1, f.verdict === "declined" ? 0 : 1, f.statement);
+  assert.match(text, /PROMISES\n\n- Ruth will send the plan\./);
+  // Once everything is checked, what was replaced is an earlier note.
+  Object.assign(fresh, { status: "submitted", submitted_at: "2026-12-25T21:00:00Z" });
+  for (const f of [plan, visit, taxes, pat]) f.resolved_at = "2026-12-25T21:00:00Z";
+  newVisit.verdict = "approved";
+  const later = (await call(LENA, "adminExport", { user_id: RUTH.id, project_id: project })) as unknown as ClientCopy;
+  const all = [later.notes, later.unchecked, later.waiting, later.answered, later.earlier].flat();
+  assert.deepEqual([all.length, new Set(all.map((f) => f.id)).size, said(later.notes)], [9, 9, ["Ruth will send the new plan.", "The visit is on Tuesday."]]);
+});
+
+test("d60 and d61: a file has its words and its request, and a cancelled request its day", async () => {
+  const project = ruthsClient();
+  tables.facts = [];
+  const [notary, sign] = tables.tasks;
+  const file = (name: string, more: Row) => ({ id: randomUUID(), project_id: project, task_id: null, kind: "project", status: "delivered", name, note: null, url: null, path: `${RUTH.id}/${project}/${name}`, created_at: "2026-12-24T20:10:00Z", ...more });
+  tables.files = [file("IMG_2034.txt", { note: "Inspection of the old roof" }), file("Photo list.txt", { kind: "deliverable", task_id: sign.id }), file("First try.txt", { kind: "deliverable", status: "draft", task_id: sign.id }), file("Listing", { path: null, url: "https://example.com/1", task_id: notary.id, note: "The one with the yard" })];
+  stored.push(`${RUTH.id}/${project}/IMG_2034.txt`, `${RUTH.id}/${project}/Photo list.txt`);
+  tables.audit_log.push({ id: "1", action: "task.needed_by", object_type: "task", object_id: notary.id, at: "2026-12-24T22:00:00Z", detail: { needed_by: "2026-12-30" } });
+  const copy = (await call(LENA, "adminExport", { user_id: RUTH.id, project_id: project })) as unknown as ClientCopy;
+  const text = notesText(copy, "America/Los_Angeles").replace(/\r\n/g, "\n");
+  for (const lines of [
+    "- IMG_2034.txt\n  Inspection of the old roof\n",
+    `- Photo list.txt\n  Request: ${sign.title}\n`,
+    "- Listing\n  https://example.com/1\n  Request: Find a notary\n  The one with the yard\n",
+    "- Find a notary\n  Cancelled\n  Needed by Wed, Dec 30, 2026\n",
+  ]) assert.ok(text.includes(lines), lines);
+  assert.doesNotMatch(text, /First try/);
 });
