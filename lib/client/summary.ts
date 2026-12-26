@@ -4,7 +4,7 @@ import { dayForm, longDay } from "@/lib/server/work";
 import { amountParts, correctedAway, namesGone, stillThere, type CorrectedAway } from "./amounts";
 import { saidDays } from "./figures";
 
-type Note = Pick<Fact, "section" | "statement" | "ai_statement"> & { verdict: string } & Partial<Pick<Fact, "follow_up_date" | "day_was">>;
+type Note = Pick<Fact, "statement" | "ai_statement"> & { section: string; verdict: string } & Partial<Pick<Fact, "follow_up_date" | "day_was">>;
 
 const NUMBER = /\d[\d,]*(?:\.\d+)?(?:\s?(?:million|thousand|k|m)\b)?/gi;
 /** What the numbers of a text are worth, also without the sign: "660", "1.2 million". */
