@@ -381,23 +381,27 @@ export function Verify({ nav, eventId }: { nav: VaNav; eventId: string }) {
   useEffect(() => {
     serving.current = nav.serve;
   });
+  const show = useCallback((data: EventDetail) => {
+    checksRef.current = data.event.checks ?? {};
+    for (const f of data.facts) if (isCorrectedBy(f, data.event.agent_id)) corrected.current[f.id] = f.statement;
+    for (const f of data.facts) seen.current[f.id] = seenOf(f);
+    // The minutes of this visit are counted here already, so they are not taken once more from the server.
+    setDetail((d) => (d?.event.id === data.event.id ? { ...data, event: { ...data.event, review_ms: d.event.review_ms } } : data));
+    // Opened from an address that names nobody, or the wrong User.
+    serving.current(data.event.agent_id);
+    setError(null);
+    setFocusId((cur) => cur ?? data.facts.find((f) => f.verdict === "pending")?.id ?? data.facts[0]?.id ?? null);
+  }, []);
   const load = useCallback(async () => {
     try {
       const data = await rpc<EventDetail>("getEvent", { event_id: eventId });
-      checksRef.current = data.event.checks ?? {};
-      for (const f of data.facts) if (isCorrectedBy(f, data.event.agent_id)) corrected.current[f.id] = f.statement;
-      for (const f of data.facts) seen.current[f.id] = seenOf(f);
-      setDetail(data);
-      // Opened from an address that names nobody, or the wrong User.
-      serving.current(data.event.agent_id);
-      setError(null);
-      setFocusId((cur) => cur ?? data.facts.find((f) => f.verdict === "pending")?.id ?? data.facts[0]?.id ?? null);
+      show(data);
       return data;
     } catch (err) {
       setError((err as Error).message);
       return null;
     }
-  }, [eventId]);
+  }, [eventId, show]);
 
   useEffect(() => {
     setDetail(null);
@@ -416,16 +420,31 @@ export function Verify({ nav, eventId }: { nav: VaNav; eventId: string }) {
 
   // Coming back to this tab shows what changed elsewhere (another window, a submit), unless an edit is open.
   const quietRef = useRef(quiet);
+  const shown = useRef(detail);
   useEffect(() => {
     quietRef.current = quiet;
+    shown.current = detail;
   });
   useEffect(() => {
     const onShow = () => {
       if (document.visibilityState === "visible" && quietRef.current) load();
     };
+    // And every 30 seconds, as Today does. What was decided or ticked here meanwhile is newer than the answer.
+    const again = async () => {
+      const before = shown.current;
+      if (document.visibilityState !== "visible" || !quietRef.current || !before) return;
+      await Promise.all([checkQueue.current, settleQueue.current, bulkRun.current, ...Object.values(saving.current)]);
+      const data = await rpc<EventDetail>("getEvent", { event_id: eventId }).catch(() => null);
+      // The recording keeps its address, or it would start anew.
+      if (data && shown.current === before && quietRef.current) show({ ...data, audioUrl: before.audioUrl ?? data.audioUrl });
+    };
+    const timer = window.setInterval(() => void again(), 30000);
     document.addEventListener("visibilitychange", onShow);
-    return () => document.removeEventListener("visibilitychange", onShow);
-  }, [load]);
+    return () => {
+      window.clearInterval(timer);
+      document.removeEventListener("visibilitychange", onShow);
+    };
+  }, [load, show, eventId]);
 
   const loadedId = detail?.event.id;
   // Words that were typed and not saved, before a sign in or a reload: their note opens again with them.
