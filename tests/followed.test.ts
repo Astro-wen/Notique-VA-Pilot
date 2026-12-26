@@ -5707,6 +5707,25 @@ stillDay("h3: a promise that only calls, pays or writes to the inspector by the 
   assert.deepEqual(["email the comps to the appraiser by", "call the appraiser on", "meet the appraiser at 9 Elm Way on", "send the appraiser to the house by"].map((work) => otherThing(value, given(`Diane will ${work} Wednesday, December 30.`))), [true, true, false, true]);
 });
 
+stillDay("zr1: the inspector who is called, paid or handed something at an office, or before the older day, is not the inspection either", async () => {
+  for (const work of [
+    "call the inspector at the office on Wednesday, January 6.",
+    "call the inspector from the house on Wednesday, January 6.",
+    "pay the inspector at the office on Wednesday, January 6.",
+    "send the inspector the keys from the office on Wednesday, January 6.",
+    "give the inspector the code for the property on Wednesday, January 6.",
+    "write to the inspector at the office on Wednesday, January 6.",
+    "send the inspector to the house before Wednesday, January 6.",
+  ]) assert.deepEqual(await toldOf((await visitMoved(`Diane will ${work}`)).id, VISIT_DRAFT), VISIT_LINE, work);
+  // Sent to the place, brought there or met there on that day, the inspector is still the inspection.
+  for (const work of [
+    "send the inspector over to the house on Wednesday, January 6.",
+    "bring the inspector to the house on Wednesday, January 6.",
+    "meet the inspector at the house on Wednesday, January 6.",
+    "ask the inspector to come to the house on Wednesday, January 6.",
+  ]) assert.deepEqual(await toldOf((await visitMoved(`Diane will ${work}`)).id, VISIT_DRAFT), [], work);
+});
+
 stillDay("g2: the older day is struck in the request also when the promise was made anew with other words around it", async () => {
   const again = (day: string) => ({ ...PHOTO_EMAIL, statement: PHOTO_EMAIL.statement.replace("Wednesday, December 30 at 11 AM", day), change_type: "changed", supersedes_id: undefined as string | undefined, suggested_task: undefined });
   for (const day of ["Thursday, December 31 at 1 PM", "Thursday, December 31"]) {

@@ -51,6 +51,11 @@ const AT_A_PLACE = new RegExp(`\\b(?:(?:over|back|out|down|up)\\s+)?(?:to|at|int
 /** Who a sentence begins with and what they do: "Dora will send", "Nell comes". Neither is a thing. */
 const WHO_DOES = /^\s*(?:The\s+)?\p{Lu}[\p{L}'\u2019-]*(?:\s+(?:and\s+)?\p{Lu}[\p{L}'\u2019-]*)*\s+(?:will\s+(?:(?:also|then|be)\s+)*\p{L}+|(?:comes?|goes|go|drives?|stops?|meets?|visits?|arrives?)(?!\p{L}))/u;
 
+/** Somebody who is only called, paid, written to or handed something, wherever that is done: "call the inspector at the office on", "send the inspector the keys from the office on". Sent to a place is another matter. */
+const ONLY_REACHED = new RegExp(`\\b(?:call|phone|ring|text|email|e-mail|message|write|talk|speak|pay|ask|tell|remind|thank|give|send|mail|forward|hand)\\s+(?:(?:to|with)\\s+)?(?:${OWNERS}\\s+)?(?:home\\s+)?(?:inspectors?|appraisers?)\\b(?!\\s+(?:(?:over|back|out|down|up|in)\\s+)?(?:to|into|inside)\\b)`, "iu");
+/** A day the work is to be done before is no day anybody is there. */
+const AHEAD_OF = /\bbefore\s+$/i;
+
 export interface DayThing {
   /** The word that carries the day: "session". */
   word: string | undefined;
@@ -72,7 +77,7 @@ export function thingOf(sentence: string, day: string, read: string): DayThing |
   const bare = withoutPlaces(before).replace(AT_A_PLACE, " ");
   const loose = bare !== before && thingsIn(bare.replace(WHO_DOES, "")).length === 0;
   const front = phrase(loose ? before : bare);
-  return { word: carrier(front), loose, there: bare !== before && !DEADLINE.test(before), words: thingsIn(front), all: thingsIn(bare) };
+  return { word: carrier(front), loose, there: bare !== before && !DEADLINE.test(before) && !AHEAD_OF.test(before) && !ONLY_REACHED.test(before), words: thingsIn(front), all: thingsIn(bare) };
 }
 
 /** Who does a thing says it too: the photographer always, the inspector and the appraiser where they are at the place on that day. Somebody who is only called, paid or written to is another matter. */
