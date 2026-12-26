@@ -28,8 +28,8 @@ type Tab = "status" | "timeline" | "tasks" | "files";
 
 /** How a conversation came in, and when. Its card holds notes, so it is not called a transcript. */
 function cameOn(e: { source: string; occurred_at: string }, tz: string): string {
-  const when = dateTime(e.occurred_at, tz);
-  return e.source === "transcript_upload" ? when : `${SOURCE_LABEL[e.source] ?? "Conversation"}, ${inSentence(when)}`;
+  const when = inSentence(dateTime(e.occurred_at, tz));
+  return e.source === "transcript_upload" ? when[0].toUpperCase() + when.slice(1) : `${SOURCE_LABEL[e.source] ?? "Conversation"}, ${when}`;
 }
 
 /** When the work was or will be there, or was called off. */
