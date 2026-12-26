@@ -12,8 +12,8 @@ import { Button, cx } from "../ui";
 /** Finished work of one client shown before "Show all". */
 const SHOWN = 3;
 
-/** What comes first across clients: a question, a message, a cancelled request, a note to confirm, finished work. */
-const ORDER = { question: 0, note: 0, wrote: 1, cancelled: 2, confirm: 3, ready: 4 };
+/** What comes first across clients: a question, a message, work that was taken back, a cancelled request, a note to confirm, finished work. */
+const ORDER = { question: 0, note: 0, wrote: 1, taken_back: 2, cancelled: 2, confirm: 3, ready: 4 };
 
 /** The clients something waits on her for, the most pressing first. */
 export function waitingClients(projects: ProjectListItem[]): ProjectListItem[] {
@@ -31,7 +31,7 @@ export function Waiting({ project, vaName, tz, onRequest, onNotes }: { project: 
   const title = (r: WaitingRow) => <RowTitle title={r.text} parts={r.title_parts} />;
   const thing = (r: WaitingRow) => <RowTitle title={asThing(r.text)} parts={r.title_parts?.map((p, i) => (i || p.now !== undefined ? p : { ...p, text: asThing(p.text) }))} />;
   const say = (r: WaitingRow): [React.ReactNode, string?] =>
-    r.kind === "ready" ? [<>{r.no_file ? <>Done: {title(r)}</> : <>Ready: {thing(r)}</>}</>] : r.kind === "cancelled" ? [<>{who(r)} cancelled: {title(r)}</>] : [r.kind === "wrote" ? `${who(r)} wrote` : r.asker_left ? "A question for you" : `${who(r)} has a question`, r.text];
+    r.kind === "ready" ? [<>{r.no_file ? <>Done: {title(r)}</> : <>Ready: {thing(r)}</>}</>] : r.kind === "cancelled" || r.kind === "taken_back" ? [<>{who(r)} {r.kind === "cancelled" ? "cancelled" : "took back"}: {title(r)}</>] : [r.kind === "wrote" ? `${who(r)} wrote` : r.asker_left ? "A question for you" : `${who(r)} has a question`, r.text];
   // When it is expected is said here, as a request that asks stands nowhere else on home.
   const when = (r: WaitingRow) => (r.request && expectedOpen(r.request, tz)) || undefined;
   const lines: { key: string; words: [React.ReactNode, string?]; when?: { text: string; late: boolean }; go: () => void }[] = [

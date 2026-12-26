@@ -6952,3 +6952,49 @@ stillDay("es-es-1, also-p6: while the newer conversation is escalated a request 
   await va("reopenEvent", { event_id: second });
   assert.deepEqual([await changes(user), await changes(va), await coming()], before);
 });
+
+stillDay("es-es-2: work that was taken back stands on home until the User has opened the request", async () => {
+  const task = await user("createTask", { project_id: PROJECT, title: "Write the repair request" });
+  const row = tables.tasks.find((t) => t.id === task.id) as Row;
+  const tick = () => { clock += 60000; mock.timers.setTime(clock); };
+  const deliver = () => { tick(); Object.assign(row, { status: "delivered", delivered_at: new Date(clock).toISOString() }); const file = { id: randomUUID(), project_id: PROJECT, task_id: task.id, kind: "deliverable", status: "delivered", name: "Repair request.txt", path: null, url: "https://example.com", uploaded_by: VA.id, uploaded_role: "va", created_at: row.delivered_at }; tables.files.push(file); return file; };
+  const kinds = async () => (await onHome()).filter((w) => w.id === task.id).map((w) => [w.kind, w.text, w.by ?? null]);
+  const open = async (who = user) => { tick(); await who("getTask", { task_id: task.id }); };
+  const file = deliver();
+  await open();
+  row.agent_feedback = "used_as_is";
+  // Opened again, and she looks before the file goes.
+  row.status = "in_progress";
+  await open();
+  assert.deepEqual(await kinds(), []);
+  tick();
+  await va("deleteFile", { file_id: file.id });
+  const TOLD = [["taken_back", "Write the repair request", "Patrick"]];
+  assert.deepEqual(await kinds(), TOLD);
+  // The client page does not say that Patrick wrote, and a look of the VA changes nothing.
+  assert.equal("wrote" in (await user("getProject", { project_id: PROJECT })).tasks[0], false);
+  await open(va);
+  assert.deepEqual(await kinds(), TOLD);
+  // A message beside it is one row.
+  tick();
+  await va("sendTaskMessage", { task_id: task.id, body: "I found a mistake in it." });
+  assert.deepEqual((await kinds()).map((k) => k[0]), ["wrote"]);
+  await open();
+  assert.deepEqual(await kinds(), []);
+  // Again, and then the new version is there.
+  const second = deliver();
+  row.status = "in_progress";
+  tick();
+  await va("deleteFile", { file_id: second.id });
+  assert.deepEqual(await kinds(), TOLD);
+  row.agent_feedback = null;
+  const third = deliver();
+  assert.deepEqual((await kinds()).map((k) => k[0]), ["ready"]);
+  // Without a message, opening it is enough.
+  row.status = "in_progress";
+  tick();
+  await va("deleteFile", { file_id: third.id });
+  assert.deepEqual(await kinds(), TOLD);
+  await open();
+  assert.deepEqual(await kinds(), []);
+});

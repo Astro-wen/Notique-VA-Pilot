@@ -1,6 +1,6 @@
 /**
- * What the assistant did on a request that the User has not opened since: a message that is the last word on it, or
- * that it was cancelled. Her home page shows it until she opens the request. The audit log keeps how far she had read.
+ * What the assistant did on a request that the User has not opened since: a message that is the last word on it, that it
+ * was cancelled, or that delivered work was taken back. Her home page shows it until she opens the request. The audit log keeps how far she had read.
  */
 import { stillAsked } from "@/lib/lastWord";
 import { OPEN_WORK } from "@/lib/tickets";
@@ -15,10 +15,12 @@ export const OPENED = "task.opened";
 export const CANCELLED = "task.cancel";
 /** A VA opened a delivered or a cancelled request again. */
 export const REOPENED = "task.reopen";
+/** A VA removed a delivered file from a request that is open again. */
+export const TAKEN_BACK = "file.take_back";
 /** Openings are on record from this day on. Whether she saw what is older nobody can say, so it raises nothing. */
 export const KNOWN_FROM = "2026-12-25T00:00:00Z";
 
-/** A line of the log about a request: one of the three above. */
+/** A line of the log about a request: one of the four above. */
 export interface Act {
   object_id: string;
   actor_id: string | null;
@@ -28,9 +30,13 @@ export interface Act {
   detail: { up_to?: string | null; cancelled?: boolean } | null;
 }
 
-/** What waits to be opened, by request, with who wrote or cancelled it. message is null on one that was cancelled. */
-function unopenedIn(said: Said[], acts: Act[], userId: string): Map<string, { message: Said | null; at: string; by: string | null }> {
-  const found = new Map<string, { message: Said | null; at: string; by: string | null }>();
+type Unopened = { message: Said | null; taken?: true; at: string; by: string | null };
+/** What waits to be opened, by request, with who wrote, cancelled it or took work back. message is null on one that was cancelled and where work was taken back, which says so with taken. */
+function unopenedIn(said: Said[], acts: Act[], userId: string): Map<string, Unopened> {
+  const found = new Map<string, Unopened>();
+  // Work that was taken back counts from the moment she last looked, whatever else she had read.
+  const taken = new Map<string, Act>();
+  const looked = new Map<string, number>();
   const read = new Map<string, number>();
   // The last cancelling and the last look at a cancelled request. One that was opened again since is no news.
   const off = new Map<string, Act>();
@@ -41,12 +47,15 @@ function unopenedIn(said: Said[], acts: Act[], userId: string): Map<string, { me
     const { object_id: id, action, detail } = a;
     if (action === CANCELLED && !(Date.parse(a.at) <= Date.parse(off.get(id)?.at ?? ""))) off.set(id, a);
     if (action === REOPENED) later(back, a);
+    if (action === TAKEN_BACK && !(Date.parse(a.at) <= Date.parse(taken.get(id)?.at ?? ""))) taken.set(id, a);
     if (action !== OPENED) continue;
+    later(looked, a);
     read.set(id, Math.max(read.get(id) ?? 0, Date.parse(detail?.up_to ?? "") || 0));
     if (detail?.cancelled) later(seenCancelled, a);
   }
   const last = new Map<string, Said>();
   for (const m of said) if (m.sender_role !== "system" && !(Date.parse(m.created_at) <= Date.parse(last.get(m.task_id)?.created_at ?? ""))) last.set(m.task_id, m);
+  for (const [id, a] of taken) if (a.at >= KNOWN_FROM && Date.parse(a.at) > (looked.get(id) ?? 0)) found.set(id, { message: null, taken: true, at: a.at, by: a.actor_id });
   for (const [id, m] of last) if (m.sender_role === "va" && m.created_at >= KNOWN_FROM && Date.parse(m.created_at) > (read.get(id) ?? 0)) found.set(id, { message: m, at: m.created_at, by: m.sender_id });
   for (const [id, a] of off) if (a.actor_id !== userId && a.at >= KNOWN_FROM && Date.parse(a.at) > Math.max(seenCancelled.get(id) ?? 0, back.get(id) ?? 0)) found.set(id, { message: null, at: a.at, by: a.actor_id });
   return found;
@@ -56,7 +65,7 @@ function unopenedIn(said: Said[], acts: Act[], userId: string): Map<string, { me
 export async function unopenedOn(taskIds: string[], userId: string, fail: (error: unknown) => Error) {
   const [said, acts] = await Promise.all([
     everyOf<Said>(taskIds, (ids) => db().from("task_messages").select("id,task_id,sender_id,sender_role,body,created_at").in("task_id", ids).in("sender_role", ["agent", "va"]).gte("created_at", KNOWN_FROM).order("created_at", { ascending: false }).order("id"), fail),
-    everyOf<Act>(taskIds, (ids) => db().from("audit_log").select("object_id,actor_id,action,at,detail").in("action", [OPENED, CANCELLED, REOPENED]).in("object_id", ids).order("at", { ascending: false }).order("id", { ascending: false }), fail),
+    everyOf<Act>(taskIds, (ids) => db().from("audit_log").select("object_id,actor_id,action,at,detail").in("action", [OPENED, CANCELLED, REOPENED, TAKEN_BACK]).in("object_id", ids).order("at", { ascending: false }).order("id", { ascending: false }), fail),
   ]);
   return unopenedIn(said, acts, userId);
 }

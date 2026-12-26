@@ -78,7 +78,7 @@ import { LOGGED, STARTED, runningOf, workedSince } from "./timers";
 import { lostUsers } from "./lostUsers";
 import { lastWord } from "@/lib/lastWord";
 import { withoutFile } from "./done";
-import { CANCELLED, EDITED, OPENED, REOPENED, calledOff, firstOpened, givenOn, lastChanged, openedSince, unopenedOn } from "./opened";
+import { CANCELLED, EDITED, OPENED, REOPENED, TAKEN_BACK, calledOff, firstOpened, givenOn, lastChanged, openedSince, unopenedOn } from "./opened";
 import { userNoteHandlers } from "./userNotes";
 import { lastTalk, leavesIt, withSummariesThatHold, type SummaryNote } from "./lastTalk";
 import { stillUnread } from "./secondCopy";
@@ -2123,7 +2123,7 @@ async function projectList(agentId: string, forHer: boolean): Promise<ProjectLis
   const finished = hers ? await finishedFor(tasks, new Set([...hers.waiting.values()].flat().map((r) => r.id))) : new Map<string, NonNullable<ProjectListItem["finished"]>>();
   const [kinds, moved, older, seen, met] = await Promise.all([dayKinds(tasks, promised, unread), movedFrom(tasks, promised), etasOlder(tasks, promised), forHer ? seenBy(going) : new Map<string, string>(), metDays(tasks, promised, unread)]);
   // The rows she reads the title of.
-  const read = new Set([...going.map((t) => t.id), ...[...(hers?.waiting.values() ?? [])].flat().flatMap((r) => (["ready", "cancelled"].includes(r.kind) ? [r.id] : [])), ...[...finished.values()].flat().map((t) => t.id)]);
+  const read = new Set([...going.map((t) => t.id), ...[...(hers?.waiting.values() ?? [])].flat().flatMap((r) => (["ready", "cancelled", "taken_back"].includes(r.kind) ? [r.id] : [])), ...[...finished.values()].flat().map((t) => t.id)]);
   const struck = hers ? await struckTitles(tasks.filter((t) => read.has(t.id)).map((t) => ({ ...t, promised: promised.get(t.id)?.day ?? null, day_kind: kinds.get(t.id)?.day_kind ?? null, day_first: moved.get(t.id) ?? null })), true) : new Map<string, AmountPart[]>();
   const row = (t: Task) => ({ id: t.id, title: t.title, eta: t.eta ?? null, status: t.status, promised: promised.get(t.id)?.day ?? null, day_kind: kinds.get(t.id)?.day_kind ?? null, day_time: kinds.get(t.id)?.day_time ?? null, day_moved: moved.has(t.id), day_met: met.has(t.id), eta_older: older.has(t.id), is_request: promised.get(t.id)?.request ?? false, description: String(t.description ?? "").split("\n")[0], maybe_dropped: doubts.get(t.id) ?? null, title_parts: struck.get(t.id), ...(seen.has(t.id) ? { seen_by: seen.get(t.id) } : {}) });
   return projects.map((p) => {
@@ -2152,8 +2152,8 @@ async function comingFor(agentId: string, projectIds: string[], settled: Set<str
 }
 
 /**
- * What waits on the User, by client, in the order home shows it: questions, messages she has not opened, requests that
- * were cancelled, finished work. confirm counts the notes that ask for a yes or no instead of an answer in her words.
+ * What waits on the User, by client, in the order home shows it: questions, messages she has not opened, work that was
+ * taken back, requests that were cancelled, finished work. confirm counts the notes that ask for a yes or no instead of an answer in her words.
  */
 async function waitingOnHer(agentId: string, projects: Project[], tasks: Task[], submittedIds: string[]): Promise<{ waiting: Map<string, WaitingRow[]>; confirm: Map<string, number> }> {
   const reviewed = (t: Task) => t.status === "delivered" && !!t.agent_feedback;
@@ -2187,7 +2187,8 @@ async function waitingOnHer(agentId: string, projects: Project[], tasks: Task[],
   }
   const news = quiet.flatMap((task) => (unopened.has(task.id) ? [{ task, ...unopened.get(task.id)! }] : [])).sort(newest);
   for (const { task, message, by: id } of news) if (task.status !== "cancelled" && message) add(task.project_id, { kind: "wrote", id: task.id, text: firstWords(message.body), by: by(id) });
-  for (const { task, message, by: id } of news) if (task.status === "cancelled" && !message) add(task.project_id, { kind: "cancelled", id: task.id, text: task.title, by: by(id) });
+  for (const { task, taken, by: id } of news) if (taken && ["received", "in_progress"].includes(task.status)) add(task.project_id, { kind: "taken_back", id: task.id, text: task.title, by: by(id) });
+  for (const { task, message, taken, by: id } of news) if (task.status === "cancelled" && !message && !taken) add(task.project_id, { kind: "cancelled", id: task.id, text: task.title, by: by(id) });
   const done = tasks.filter((t) => t.status === "delivered" && !t.agent_feedback).map((task) => ({ task, at: task.delivered_at ?? task.created_at }));
   for (const { task } of done.sort(newest)) add(task.project_id, { kind: "ready", id: task.id, text: task.title, ...(bare.has(task.id) ? { no_file: true } : {}) });
   return { waiting, confirm };
@@ -2204,7 +2205,7 @@ async function forHerPage(tasks: Task[], project: Project): Promise<{ tasks: Tas
   const [names, struck, acts] = await Promise.all([nameMap([...unopened.values()].map((n) => n.by)), struckTitles(cancelled, true), logOf([CANCELLED, WITHDRAWN], cancelled.map((t) => t.id))]);
   const offAt = new Map(acts.map((a) => [a.object_id, a.at]));
   return {
-    tasks: tasks.map((t) => (unopened.has(t.id) ? { ...t, wrote: firstName(names[unopened.get(t.id)?.by ?? ""]) } : t)),
+    tasks: tasks.map((t) => (unopened.has(t.id) && !unopened.get(t.id)?.taken ? { ...t, wrote: firstName(names[unopened.get(t.id)?.by ?? ""]) } : t)),
     cancelled: cancelled.map((t) => ({ ...t, ...(struck.has(t.id) ? { title_parts: struck.get(t.id) } : {}), ...(offAt.has(t.id) ? { cancelled_at: offAt.get(t.id) } : {}) })),
   };
 }
@@ -4227,7 +4228,7 @@ export const handlers: Record<string, Handler> = {
     if (back) {
       const name = String(row.name).replace(/\.(txt|md)$/i, "").replace(/"/g, "'");
       await systemMessage(row.task_id, `${p.name.split(" ")[0]} took back "${name}".`);
-      await audit(p, "file.take_back", "task", row.task_id, { file_id: row.id, name });
+      await audit(p, TAKEN_BACK, "task", row.task_id, { file_id: row.id, name });
     }
     if (row.path) {
       const others = q(await db().from("files").select("id").eq("path", row.path).limit(1)) as any[];
@@ -5494,7 +5495,7 @@ export const handlers: Record<string, Handler> = {
     // Now she has read it, so home no longer says that it is new. Finished work counts too: the VA's ticket tells until then.
     const given = await givenOn(task, rawMessages, unread);
     const news = task.status === "cancelled" || rawMessages.findLast((m) => m.sender_role !== "system")?.sender_role === "va";
-    if (p.role === "agent" && ((news && (await unopenedOn([task.id], p.id, unread)).has(task.id)) || ((given?.kind === "delivered" || given?.kind === "reopened") && !(await openedSince(task, given.at, unread))))) await audit(p, OPENED, "task", task.id, { up_to: rawMessages.at(-1)?.created_at ?? null, cancelled: task.status === "cancelled" });
+    if (p.role === "agent" && (((news || ["received", "in_progress"].includes(task.status)) && (await unopenedOn([task.id], p.id, unread)).has(task.id)) || ((given?.kind === "delivered" || given?.kind === "reopened") && !(await openedSince(task, given.at, unread))))) await audit(p, OPENED, "task", task.id, { up_to: rawMessages.at(-1)?.created_at ?? null, cancelled: task.status === "cancelled" });
     let files = q(await db().from("files").select("*").eq("task_id", task.id).order("created_at")) as any[];
     if (!works) files = files.filter((f) => !(f.kind === "deliverable" && f.status === "draft"));
     const events = q(await db().from("events").select("id,title,occurred_at").eq("project_id", task.project_id).eq("status", "submitted").order("occurred_at", { ascending: false }).limit(6)) as any[];

@@ -695,15 +695,15 @@ export interface ComingUp {
 }
 
 /**
- * One thing that waits on the User: a question on a request, one on a note, a message or a cancelled request she has
- * not opened yet, or finished work. text is what was asked or written, or else the title of the request.
+ * One thing that waits on the User: a question on a request, one on a note, a message, work that was taken back or a
+ * cancelled request she has not opened yet, or finished work. text is what was asked or written, or else the title of the request.
  */
 export interface WaitingRow {
-  kind: "question" | "note" | "wrote" | "cancelled" | "ready";
+  kind: "question" | "note" | "wrote" | "taken_back" | "cancelled" | "ready";
   /** The request, or the note. */
   id: string;
   text: string;
-  /** Not on finished work: the first name of who asked, wrote or cancelled. Null when that person is not known any more. */
+  /** Not on finished work: the first name of who asked, wrote, cancelled or took back. Null when that person is not known any more. */
   by?: string | null;
   /** Who asked does not serve this User any more, so the row names nobody. */
   asker_left?: true;
