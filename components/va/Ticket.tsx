@@ -245,6 +245,20 @@ function Failed({ fail, keys, className }: { fail: { key: string; message: strin
   );
 }
 
+/** What the User wrote, with its time. */
+function Wrote({ message, first, tz }: { message: TaskMessage; first: string; tz: string }) {
+  return (
+    <div>
+      <h3 className="text-[13px] font-semibold text-ink">
+        {first} wrote <span className="font-normal tabular-nums text-ink-2">{inSentence(dateTime(message.created_at, tz))}</span>
+      </h3>
+      <p className="whitespace-pre-wrap text-sm text-ink [overflow-wrap:anywhere]">
+        <Linked text={message.body} />
+      </p>
+    </div>
+  );
+}
+
 function FileLine({ file }: { file: FileRow }) {
   const Icon = file.url ? Link2 : FileText;
   return (
@@ -265,6 +279,8 @@ export function Ticket({ nav, taskId, onChanged }: { nav: VaNav; taskId: string;
   const [showEarlier, setShowEarlier] = useState(false);
   const [flashed, flash] = useFlash();
   const [confirm, setConfirm] = useState<"deliver" | "cancel" | null>(null);
+  // The newest message when the dialog to deliver was opened. What came since is not answered by the delivery, and shows in the dialog.
+  const [seenAtOpen, setSeenAtOpen] = useState<string | null>(null);
   // Why the ticket is cancelled, for the User. A press without it says so on the field.
   const [reason, setReason] = useState("");
   const [noReason, setNoReason] = useState(false);
@@ -411,6 +427,7 @@ export function Ticket({ nav, taskId, onChanged }: { nav: VaNav; taskId: string;
   const corrected = task.corrected ? [task.corrected] : [];
   if (waiting) wroteLast.current = data.messages.filter((m) => m.is_new);
   const wrote = wroteLast.current;
+  const since = data.messages.slice(data.messages.findIndex((m) => m.id === seenAtOpen) + 1).filter((m) => m.sender_role === "agent" && m.sender_id);
   const things = ready.some((f) => f.url) ? "items" : "files";
   const origin = task.origin_event_id && task.origin_event_title ? { id: task.origin_event_id, title: task.origin_event_title } : null;
   const asked = task.requested_via && ["text", "email", "call"].includes(task.requested_via) ? `${first} asked ${task.requested_via === "call" ? "on a call" : `by ${CHANNEL_LABEL[task.requested_via].toLowerCase()}`}` : null;
@@ -453,7 +470,7 @@ export function Ticket({ nav, taskId, onChanged }: { nav: VaNav; taskId: string;
 
   async function deliver() {
     if (longRun && minutesText === "") return setFail({ key: "deliver", message: "Enter the minutes you worked." });
-    const done = await run("deliver", "deliverTask", { seen }, async () => {
+    const done = await run("deliver", "deliverTask", { seen: seenAtOpen }, async () => {
       // A file that was removed must be gone before the rest is sent.
       await commitHeld("file:").catch(() => {
         throw new Error("The removed file could not be deleted. Try again.");
@@ -598,14 +615,7 @@ export function Ticket({ nav, taskId, onChanged }: { nav: VaNav; taskId: string;
         <div data-tour="ticket-message" className="flex flex-wrap items-center justify-between gap-x-4 gap-y-2 rounded-lg bg-warn-soft px-3 py-2.5">
           <div className="min-w-0 flex-1 basis-60 space-y-2">
             {wrote.map((m) => (
-              <div key={m.id}>
-                <h3 className="text-[13px] font-semibold text-ink">
-                  {first} wrote <span className="font-normal tabular-nums text-ink-2">{inSentence(dateTime(m.created_at, tz))}</span>
-                </h3>
-                <p className="whitespace-pre-wrap text-sm text-ink [overflow-wrap:anywhere]">
-                  <Linked text={m.body} />
-                </p>
-              </div>
+              <Wrote key={m.id} message={m} first={first} tz={tz} />
             ))}
           </div>
           {task.status !== "cancelled" ? (
@@ -881,6 +891,7 @@ export function Ticket({ nav, taskId, onChanged }: { nav: VaNav; taskId: string;
               setTypedMinutes(null);
               setAskTime(false);
               setFail(null);
+              setSeenAtOpen(seen);
               setConfirm("deliver");
             }}>
             {noFile ? "Done" : `Deliver to ${first}`}
@@ -930,6 +941,11 @@ export function Ticket({ nav, taskId, onChanged }: { nav: VaNav; taskId: string;
       >
         {confirm === "deliver" ? (
           <div className="space-y-3 text-sm text-ink-2">
+            <div aria-live="polite" className="space-y-2 rounded-lg bg-warn-soft px-3 py-2.5 empty:hidden">
+              {since.map((m) => (
+                <Wrote key={m.id} message={m} first={first} tz={tz} />
+              ))}
+            </div>
             {noFile ? <p>{several ? `Done tells ${first} that each part is with its client.` : `Done tells ${first} that this request is finished.`}</p> : null}
             {ready.length ? (
               <ul className="space-y-1.5">
