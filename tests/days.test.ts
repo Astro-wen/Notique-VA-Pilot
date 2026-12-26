@@ -102,6 +102,31 @@ test("A5: what an outside sender writes in an email never becomes the User's pro
   assert.equal((await readAs(own, { ...CAROL, agentFullName: null }, mail)).tag, "Other");
 });
 
+test("o21: work the User says they will do is a promise with its ticket, also where the model filed it as a decision", async () => {
+  const line = (text: string, speaker = "Diane") => [{ start_ms: null, speaker, text }];
+  const offer = "I will write the offer for 14 Birch Lane with $450,000 and closing on January 29.";
+  const decided = (statement: string, text = offer, over: object = {}, speaker = "Diane") => readAs({ section: "decisions", tag: undefined, subject: undefined, statement }, over, line(text, speaker));
+  const kind = async (note: Promise<{ section: string; tag: string | null; suggested_task: unknown }>) => { const n = await note; return [n.section, n.tag, !!n.suggested_task]; };
+  const said = "Diane will write the offer for 14 Birch Lane at $450,000 with closing on January 29.";
+  for (const speaker of ["Diane", "Diane Cole", "Me"]) assert.deepEqual(await kind(decided(said, offer, {}, speaker)), ["next_steps", "User", true]);
+  assert.deepEqual(await kind(readAs({ section: "decisions", tag: "User", subject: "Diane", statement: said }, {}, line(offer))), ["next_steps", "User", true]);
+  // A decision, somebody else's words, no first person, and a client with the User's name.
+  for (const [statement, text] of [["Diane will list the house at $615,000.", "I will list it at 615"], ["Diane will not send flyers.", "I will not send flyers"], ["Diane will hire movers.", "I will hire movers"], ["Connie will write the offer.", offer], ["Diane will get $20,000 at closing.", "I'll get 20,000"], [said, "Diane writes the offer"]]) assert.deepEqual(await kind(decided(statement, text)), ["decisions", null, false], statement);
+  assert.deepEqual(await kind(decided(said, offer, {}, "Connie")), ["decisions", null, false]);
+  assert.deepEqual(await kind(decided(said, offer, { project: { client_name: "Diane Moore", deal_type: "seller", area: null, budget: null } })), ["decisions", null, false]);
+  assert.deepEqual(await kind(decided(said, offer, CAROL)), ["decisions", null, false]);
+  assert.deepEqual(await kind(decided(said, offer, CAROL, "Diane Cole")), ["next_steps", "User", true]);
+});
+
+test("o21: a promise the model wrote down as well opens one ticket", async () => {
+  const both = [{ section: "decisions", statement: "Diane will write the offer at $450,000.", lines: [1], confidence: 0.9 }, { section: "next_steps", tag: "User", subject: "Diane", statement: "Diane will write the offer for 14 Birch Lane.", lines: [1], confidence: 0.9 }];
+  const real = globalThis.fetch;
+  globalThis.fetch = async () => Response.json({ choices: [{ message: { content: JSON.stringify({ facts: both }) } }] });
+  const out = await extractFacts({ lines: [{ start_ms: null, speaker: "Diane", text: "I will write the offer for 14 Birch Lane" }], eventTitle: "Call", eventType: "call", occurredAt: "2026-12-24T10:00:00-07:00", timezone: "America/Phoenix", priorFacts: [], ...CAROL, fromEmail: false });
+  globalThis.fetch = real;
+  assert.deepEqual(out.facts.map((f) => f.section), ["decisions", "next_steps"]);
+});
+
 test("A6: somebody else's promise, and a sentence that promises no work, stay as the model filed them", async () => {
   for (const [statement, subject] of [
     ["Diane Park will send the loan estimate by December 29.", "Diane Park"],

@@ -478,6 +478,9 @@ const saysNext = (statement: string) =>
   /\bnext\s+(?:weekend|(?:mon|tues|wednes|thurs|fri|satur|sun)day)\b/i.test(statement) &&
   !/\b(?:jan|feb|mar|apr|may|jun|jul|aug|sept?|oct|nov|dec)[a-z]*\.?\s+\d|\d\/\d|\bthe\s+\d{1,2}(?:st|nd|rd|th)\b/i.test(statement);
 
+/** "Carol will write the offer": work, and not "will list the house at $615,000", "will hire movers" or "will get $20,000". */
+const saysWork = (statement: string) => /^[^.,;]*?\bwill\s+(?:write|send|draft|prepare|email|call|find|look\s+for|get(?!\s+(?:about\s+)?\$)|book|order)\b/.test(statement);
+
 /** The calendar day of an instant where the User is, as YYYY-MM-DD: the day their screens show for it. */
 export function userDay(at: string | Date, timezone: string): string {
   const p = localParts(new Date(at), timezone);
@@ -635,8 +638,10 @@ ${transcript}`;
   const heard = given.replace(transcript, () => input.lines.map((l) => l.text).join("\n"));
   const rightDate = (text: string) => withoutWrongDate(text, eventDay, heard);
   const plain = (text: string) => onlySaid(withoutOnFile(rightDate(withoutPassing(asCalled(text)))), given, year);
+  const herOwnWords = (line: RawLine) =>
+    (input.fromEmail ? citesUser([line], input.agentFullName) : [input.agentFullName, input.agentName, "Me"].includes(line.speaker)) && /\b(?:I|we)(?:['’]ll|\s+will)\b/i.test(line.text);
   for (const f of rawFacts) {
-    const section = String(f.section ?? "") as Section;
+    let section = String(f.section ?? "") as Section;
     const dated = withoutPassing(saidOn(asCalled(String(f.statement ?? "").trim()), eventDay));
     const statement = rightDate(dated);
     if (!SECTION_KEYS.includes(section) || statement.length < 3) continue;
@@ -645,17 +650,20 @@ ${transcript}`;
       .filter((n) => Number.isInteger(n) && n >= 0 && n < input.lines.length);
     const unique = Array.from(new Set(lineIdx)).slice(0, 4);
     if (unique.length === 0) continue;
+    const fromHer = !input.fromEmail || unique.every((n) => citesUser([input.lines[n]], input.agentFullName));
+    // "I will write the offer for 14 Birch Lane", filed as a decision, is the User's promise. Not where the model wrote the promise down as well.
+    const moved = section === "decisions" && fromHer && saysWork(statement) && unique.some((n) => herOwnWords(input.lines[n])) && promisedBy(input.agentFullName ?? input.agentName, input.project.client_name, f.subject, statement) && !rawFacts.some((g) => g.section === "next_steps" && Array.isArray(g.lines) && g.lines.some((n) => unique.includes(Number(n) - 1)));
+    if (moved) section = "next_steps";
     const conf = Number(f.confidence);
     const st = f.suggested_task as Record<string, unknown> | undefined;
     const tags = TAGS[section];
-    const rawTag = typeof f.tag === "string" ? f.tag.trim().toLowerCase() : "";
+    const rawTag = !moved && typeof f.tag === "string" ? f.tag.trim().toLowerCase() : "";
     // A commitment with no clear owner is filed under the client's side, so it never opens a ticket by mistake.
     const said = tags ? tags.find((t) => t.toLowerCase() === rawTag) ?? (section === "next_steps" ? "Other" : null) : null;
     // Only a note by the User or the VA can ask the assistant for work. Nobody else's words open a ticket.
     const request = section === "next_steps" && said === "Request";
     const told = request && !input.writtenBy ? "Other" : said;
     // The model sometimes files the User's own promise under somebody else. Then no work would open for it.
-    const fromHer = !input.fromEmail || unique.every((n) => citesUser([input.lines[n]], input.agentFullName));
     const own = section === "next_steps" && !request && told !== "User" && fromHer && promisedBy(input.agentFullName ?? input.agentName, input.project.client_name, f.subject, statement);
     // The client's own promise under "Other": the name it is filed under is the client's.
     const theirs = section === "next_steps" && !request && told === "Other" && rawTag === "other" && ofClient(f.subject, input.project.client_name, input.agentName);
