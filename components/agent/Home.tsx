@@ -127,15 +127,15 @@ export function Home({
                       <button className={row} onClick={() => onOpen(t.project_id, { request: t.id })}>
                         <span className="min-w-0 flex-1">
                           <span className="block text-sm font-medium pointer-coarse:text-[15px]"><RowTitle title={t.title} parts={t.title_parts} /></span>
-                          {/* On the phone the day has a line of its own. */}
+                          {/* On the phone, and for who looks at it, the day has a line of its own. */}
                           <span className="mt-0.5 block text-[13px] tabular-nums text-ink-2 pointer-coarse:text-sm">
                             {t.client ? (
-                              <span className="block sm:inline">
+                              <span className={cx("block", acts && "sm:inline")}>
                                 {t.client}
-                                <span className="hidden sm:inline">, </span>
+                                <span className={cx("hidden", acts && "sm:inline")}>, </span>
                               </span>
                             ) : null}
-                            <span className={cx("block first-letter:uppercase", t.client && "sm:inline", when?.late && "text-warn")}>{when ? withBack(when.text[0].toLowerCase() + when.text.slice(1), { ...t, eta: t.eta, status: t.status as Task["status"] }, va, tz) : t.status === "in_progress" ? "in progress" : t.seen_by ? notStarted(t) : "not started yet"}</span>
+                            <span className={cx("block first-letter:uppercase", t.client && acts && "sm:inline", when?.late && "text-warn")}>{when ? withBack(when.text[0].toLowerCase() + when.text.slice(1), { ...t, eta: t.eta, status: t.status as Task["status"] }, va, tz) : t.status === "in_progress" ? "in progress" : t.seen_by ? notStarted(t) : "not started yet"}</span>
                           </span>
                         </span>
                         <ChevronRight className="h-4 w-4 shrink-0 text-ink-3" aria-hidden />
