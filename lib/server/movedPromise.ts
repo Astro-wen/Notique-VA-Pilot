@@ -56,6 +56,8 @@ export interface DayThing {
   word: string | undefined;
   /** Only somebody at a place stands in front of the day: "Dora will be at the house on". That names no thing. */
   loose: boolean;
+  /** Somebody is sent to a place, met or let in there on the day: "send the inspector to the house on". A day the work is only due by is not that. */
+  there: boolean;
   /** The words of the phrase the day belongs to. */
   words: string[];
   /** All words of the sentence in front of the day. */
@@ -70,21 +72,21 @@ export function thingOf(sentence: string, day: string, read: string): DayThing |
   const bare = withoutPlaces(before).replace(AT_A_PLACE, " ");
   const loose = bare !== before && thingsIn(bare.replace(WHO_DOES, "")).length === 0;
   const front = phrase(loose ? before : bare);
-  return { word: carrier(front), loose, words: thingsIn(front), all: thingsIn(bare) };
+  return { word: carrier(front), loose, there: bare !== before && !DEADLINE.test(before), words: thingsIn(front), all: thingsIn(bare) };
 }
 
-/** Who does a thing says it too: the photographer, the inspector, the appraiser. */
-const one = (w: string) => (/^(?:photo|picture|shoot|session)/.test(w) ? "photo" : /^(?:inspect|apprais)/.exec(w)?.[0] ?? w.replace(/s$/, ""));
+/** Who does a thing says it too: the photographer always, the inspector and the appraiser where they are at the place on that day. Somebody who is only called, paid or written to is another matter. */
+const one = (w: string, there = true) => (/^(?:photo|picture|shoot|session)/.test(w) ? "photo" : (there || !/^(?:inspector|appraiser)/.test(w) ? /^(?:inspect|apprais)/.exec(w)?.[0] : undefined) ?? w.replace(/s$/, ""));
 /** Whether two things are certainly not the same: each has a word that carries its day, and the sentences share none in front of it. */
 export function otherThing(a: DayThing | null, b: DayThing | null): boolean {
   if (!a?.word || !b?.word) return false;
-  const [mine, theirs] = [a, b].map((x) => [x.word as string, ...x.all].map(one));
+  const [mine, theirs] = [a, b].map((x) => [x.word as string, ...x.all].map((w) => one(w, x.there)));
   return !mine.some((w) => theirs.includes(w));
 }
 /** Whether a promise that names no thing with its day speaks of this one nowhere. Then its day is another matter. */
 export const saysNothingOf = (thing: DayThing, sentence: string): boolean => {
-  const said = (sentence.toLowerCase().match(/\p{L}{4,}/gu) ?? []).map(one);
-  return ![thing.word as string, ...thing.all].map(one).some((w) => said.includes(w));
+  const said = (sentence.toLowerCase().match(/\p{L}{4,}/gu) ?? []).map((w) => one(w));
+  return ![thing.word as string, ...thing.all].map((w) => one(w)).some((w) => said.includes(w));
 };
 /** The words by which a sentence is known to speak of a thing. */
 export const wordsOf = (thing: DayThing): string[] => Array.from(new Set([...(thing.word ? [thing.word.replace(/s$/, "")] : []), ...thing.words]));

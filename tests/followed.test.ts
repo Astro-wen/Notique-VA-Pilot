@@ -5674,6 +5674,39 @@ stillDay("g2: a note that gives the older day to the photo session itself still 
   assert.deepEqual(await toldOf((await photosMoved({ section: "timeline", statement: "It is on Wednesday, December 30." })).id, PHOTO_DRAFT), []);
 });
 
+/* ---------- After the last check: somebody who is only called, paid or written to is not the thing ---------- */
+
+const VISIT = { section: "timeline", statement: "The home inspection at 58 Lindell Avenue is on Wednesday, January 6 at 10 AM." };
+const VISIT_EMAIL = { section: "next_steps", tag: "User", subject: "Diane", statement: "Diane will email Connie by Monday, January 4 to confirm the home inspection on Wednesday, January 6 at 10 AM.", follow_up_date: "2027-01-04", suggested_task: { title: "Draft the confirmation email", description: "Draft an email confirming the home inspection on Wednesday, January 6 at 10 AM.", category: "Follow-up draft" } };
+const VISIT_DRAFT = "I am confirming the home inspection at 58 Lindell Avenue on Wednesday, January 6 at 10 AM.";
+const VISIT_LINE = [["Wednesday, January 6", "Friday, January 8", true]];
+/** The inspection moves in a second conversation, while this other promise of the first one keeps the older day. Gives the ticket of the email. */
+const visitMoved = async (other: string) => {
+  clean();
+  await submit(await add(user, "First call", "text_upload", [VISIT, VISIT_EMAIL, { section: "next_steps", tag: "User", subject: "Diane", statement: other, follow_up_date: "2027-01-06", suggested_task: { title: "Do it", description: "As said.", category: "Other" } }]));
+  const [ticket] = tables.tasks;
+  answer = { draft: "Hello.", gaps: [] };
+  await redraft(ticket.id);
+  const id = (tables.facts.find((f) => f.statement === VISIT.statement) as Row).id;
+  await submit(await add(user, "Second call", "text_upload", [{ ...VISIT, statement: VISIT.statement.replace("Wednesday, January 6", "Friday, January 8"), supersedes_id: id, change_type: "changed", changed_from: "Wednesday, January 6" }]));
+  return ticket;
+};
+
+stillDay("h3: a promise that only calls, pays or writes to the inspector by the older day does not hide that the inspection moved", async () => {
+  for (const work of [
+    "email the inspector the gate code for 58 Lindell Avenue by Wednesday, January 6.",
+    "send the inspector the gate code by Wednesday, January 6.",
+    "call the inspector on Wednesday, January 6.",
+    "ask the inspector about the attic by Wednesday, January 6.",
+    "pay the inspector by Wednesday, January 6.",
+  ]) assert.deepEqual(await toldOf((await visitMoved(`Diane will ${work}`)).id, VISIT_DRAFT), VISIT_LINE, work);
+  // Sent to the place or let in there on that day, the inspector is the inspection: the older day may still be meant.
+  for (const work of ["send the inspector to the house on Wednesday, January 6.", "let the inspector in at the house on Wednesday, January 6.", "meet the inspector at 58 Lindell Avenue on Wednesday, January 6."]) assert.deepEqual(await toldOf((await visitMoved(`Diane will ${work}`)).id, VISIT_DRAFT), [], work);
+  const given = (s: string) => thingOf(s, "2026-12-30", "2026-12-26");
+  const value = given("The appraisal at 9 Elm Way is on Wednesday, December 30.");
+  assert.deepEqual(["email the comps to the appraiser by", "call the appraiser on", "meet the appraiser at 9 Elm Way on", "send the appraiser to the house by"].map((work) => otherThing(value, given(`Diane will ${work} Wednesday, December 30.`))), [true, true, false, true]);
+});
+
 stillDay("g2: the older day is struck in the request also when the promise was made anew with other words around it", async () => {
   const again = (day: string) => ({ ...PHOTO_EMAIL, statement: PHOTO_EMAIL.statement.replace("Wednesday, December 30 at 11 AM", day), change_type: "changed", supersedes_id: undefined as string | undefined, suggested_task: undefined });
   for (const day of ["Thursday, December 31 at 1 PM", "Thursday, December 31"]) {

@@ -32,7 +32,7 @@ const TAG_TONE: Record<string, "neutral" | "ok" | "accent" | "bad" | "warn"> = {
 function tagLabel(fact: Fact, user?: string | null): string | null {
   if (fact.section === "next_steps") {
     if (fact.tag === "Request") return `${user?.split(" ")[0] || "User"} asked`;
-    if (fact.tag === "User") return `${fact.subject || "User"} promised`;
+    if (fact.tag === "User") return `${fact.subject || user?.split(" ")[0] || "User"} promised`;
     if (fact.tag === "Client") return `${fact.subject || "Client"} promised`;
     return fact.subject ? `${fact.subject} promised` : null;
   }
