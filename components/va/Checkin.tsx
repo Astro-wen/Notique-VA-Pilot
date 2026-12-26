@@ -3,6 +3,7 @@ import { useEffect, useRef, useState } from "react";
 import { Check, MessagesSquare, Send } from "lucide-react";
 import { rpc } from "@/lib/client/api";
 import { CHANNEL_LABEL, dateOnly, dateTime, inSentence, noticeWords, phoneText } from "@/lib/client/format";
+import { sameTry, type Try } from "@/lib/client/tries";
 import type { CheckinItem, CheckinResult } from "@/lib/types";
 import { AnswerRow, useAnswered } from "../InPlace";
 import { useSession } from "../Session";
@@ -86,6 +87,8 @@ export function Checkin({ nav }: { nav: VaNav }) {
   const [whole, setWhole] = useState<string[]>([]);
   // For a moment after a message went out a second press sends nothing: by then the next question is in the box.
   const [flashed, flash] = useFlash();
+  // Logged or sent again after a lost answer, the same message is one check-in.
+  const tried = useRef<Try | null>(null);
   const area = useRef<HTMLDivElement>(null);
   const tz = nav.agent.timezone;
   const first = nav.agent.name.split(" ")[0];
@@ -146,6 +149,7 @@ export function Checkin({ nav }: { nav: VaNav }) {
 
   /** What the message asked is on record. The next item is up, and its message is ready. */
   function moveOn(forUser: string) {
+    tried.current = null;
     setTouched(false);
     setTyped("");
     setAsks(null);
@@ -153,12 +157,17 @@ export function Checkin({ nav }: { nav: VaNav }) {
   }
   const asked = () => ({ message, asked: message.trim() ? picked.map((it) => it.id) : [], lines: Object.fromEntries(picked.map((it) => [it.id, it.ask ?? it.title])) });
 
+  function again<T extends object>(fn: string, what: T): T & { id: string } {
+    tried.current = sameTry(tried.current, { fn, ...what });
+    return { ...what, id: tried.current.id };
+  }
+
   async function log() {
     setBusy("log");
     setFail(null);
     try {
       const forUser = nav.agent.id;
-      const next = await rpc<CheckinResult>("logCheckin", { agent_id: forUser, channel, ...asked() });
+      const next = await rpc<CheckinResult>("logCheckin", again("log", { agent_id: forUser, channel, ...asked() }));
       // Ignore the answer if the VA has switched to another user in the meantime.
       if (current.current !== forUser) return;
       setData(next);
@@ -180,7 +189,7 @@ export function Checkin({ nav }: { nav: VaNav }) {
     setSent(null);
     try {
       const forUser = nav.agent.id;
-      const next = await rpc<CheckinResult & { delivery: { sent: string[]; failed: string[] } }>("sendCheckin", { agent_id: forUser, channel: via, ...asked() });
+      const next = await rpc<CheckinResult & { delivery: { sent: string[]; failed: string[] } }>("sendCheckin", again("send", { agent_id: forUser, channel: via, ...asked() }));
       if (current.current !== forUser) return;
       setData(next);
       nav.refreshCounts();

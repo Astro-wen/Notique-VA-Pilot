@@ -18,8 +18,15 @@ let removed: string[] = [];
 const answer = (status: number, body: unknown) => new Response(body === null ? null : JSON.stringify(body), { status, headers: { "content-type": "application/json" } });
 
 function holds(row: Row, key: string, want: string): boolean {
-  if (key === "or") return want.slice(1, -1).split(",").some((part) => holds(row, part.slice(0, part.indexOf(".")), part.slice(part.indexOf(".") + 1)));
-  const has = row[key] === undefined || row[key] === null ? null : String(row[key]);
+  // A list of conditions in brackets, one of which may be a list again.
+  if (key === "or" || key === "and") {
+    const parts = want.slice(1, -1).split(/,(?![^(]*\))/).map((part) => (/^(or|and)\(/.test(part) ? holds(row, part.slice(0, part.indexOf("(")), part.slice(part.indexOf("("))) : holds(row, part.slice(0, part.indexOf(".")), part.slice(part.indexOf(".") + 1))));
+    return key === "or" ? parts.some(Boolean) : parts.every(Boolean);
+  }
+  // A column, or one value inside it: detail->>try.
+  const [column, inside] = key.split("->>");
+  const found = inside ? (row[column] as Row | null)?.[inside] : row[column];
+  const has = found === undefined || found === null ? null : String(found);
   if (want.startsWith("not.")) return !holds(row, key, want.slice(4));
   if (want === "is.null") return has === null;
   if (want.startsWith("in.(")) return want.slice(4, -1).split(",").map((v) => v.replace(/^"|"$/g, "")).includes(has ?? "");
@@ -50,7 +57,7 @@ async function standIn(input: RequestInfo | URL, init?: RequestInit): Promise<Re
       meanwhile = null;
       run();
     }
-    const row: Row = { id: randomUUID(), created_at: new Date().toISOString(), ...(JSON.parse(String(init?.body)) as Row) };
+    const row: Row = { id: randomUUID(), created_at: new Date().toISOString(), at: new Date().toISOString(), ...(JSON.parse(String(init?.body)) as Row) };
     if (rows(table).some((r) => r.id === row.id)) return answer(409, { code: "23505", message: "duplicate key value violates unique constraint", details: null, hint: null });
     rows(table).push(row);
     return one ? answer(201, row) : answer(201, [row]);
@@ -242,4 +249,40 @@ test("changes that were asked for already are not refused, and other words are",
   rows("tasks")[0].status = "delivered";
   await ask("Sign it Ruth.");
   assert.equal(wrote().filter((b) => b === "Sign it Ruth.").length, 2);
+});
+
+/* ---------- a note of the VA and a check-in ---------- */
+
+test("a note added again after a lost answer is one note, in the words that were sent last", async () => {
+  const [event, line, id] = [randomUUID(), randomUUID(), randomUUID()];
+  rows("events").push({ id: event, project_id: client, agent_id: ruth.id, status: "in_review" });
+  rows("transcript_lines").push({ id: line, event_id: event, idx: 1, start_ms: null, speaker: "Dana", text: "I want a fenced yard." });
+  const add = (statement: string, over: Row = {}) => as(grace, "addFact", { id, event_id: event, section: "needs", statement, line_ids: [line], ...over });
+  assert.equal((await add("Dana wants a yard.")).id, id);
+  assert.equal((await add("Dana wants a yard.")).id, id);
+  const last = await add("Dana wants a fenced yard.");
+  assert.deepEqual([last.id, last.verified_by_name, rows("facts").map((f) => f.statement)], [id, "Grace Lim", ["Dana wants a fenced yard."]]);
+  assert.notEqual((await add("Dana wants a fenced yard.", { id: randomUUID() })).id, id);
+  // Submitted since: the note went with it.
+  rows("events")[0].status = "submitted";
+  assert.equal((await add("Dana wants a fenced yard.")).id, id);
+  await assert.rejects(add("Another", { id: randomUUID() }));
+  assert.equal(rows("facts").length, 2);
+});
+
+test("a check-in logged or sent again after a lost answer is one check-in", async () => {
+  const id = randomUUID();
+  const log = (over: Row = {}) => as(grace, "logCheckin", { id, agent_id: ruth.id, channel: "text", asked: [], ...over });
+  const sent = () => rows("audit_log").filter((r) => r.action === "checkin.sent").length;
+  assert.equal((await log()).doneToday, true);
+  await log();
+  assert.equal(sent(), 1);
+  await log({ id: randomUUID() });
+  assert.equal(sent(), 2);
+  // The message of this id went out already. Nothing is sent again: here nothing can be, so a second sending would be refused.
+  const out = randomUUID();
+  rows("audit_log").push({ actor_id: grace.id, action: "checkin.sent", object_id: ruth.id, at: new Date().toISOString(), detail: { channel: "text", try: out } });
+  const again = await as(grace, "sendCheckin", { id: out, agent_id: ruth.id, channel: "sms", message: "Hi Ruth, did the work do?" });
+  assert.deepEqual([again.delivery, sent()], [{ sent: ["sms"], failed: [] }, 3]);
+  await assert.rejects(as(grace, "sendCheckin", { id: randomUUID(), agent_id: ruth.id, channel: "sms", message: "Hi Ruth" }), { status: 502 });
 });

@@ -3376,6 +3376,11 @@ async function toldInCheckin(p: Profile, items: CheckinItem[], args: any, email:
   }
 }
 
+/** Whether the check-in with this id is on record: the VA pressed again because the first answer was lost. */
+async function checkinSent(p: Profile, agentId: string, id: string): Promise<boolean> {
+  return (q(await db().from("audit_log").select("id").eq("action", "checkin.sent").eq("actor_id", p.id).eq("object_id", agentId).eq("detail->>try", id).limit(1)) as unknown[]).length > 0;
+}
+
 /** Writes on a ticket that the VA told its User by hand. Nothing is written when there is nothing the User has to be told. */
 async function tellByHand(p: Profile, taskId: unknown, checkin?: { kind: "question" | "delivered"; email: boolean }): Promise<void> {
   const task = await loadTask(p, taskId);
@@ -5938,11 +5943,14 @@ export const handlers: Record<string, Handler> = {
     await assertAgentAccess(p, agentId);
     const channel = ["email", "sms", "both"].includes(args.channel) ? (args.channel as ReachChannel) : null;
     if (!channel) throw new RpcError("Choose email, text or both.");
+    const id = triedId(args.id);
+    // It went out already and only the answer was lost, so nobody gets it twice.
+    if (await checkinSent(p, agentId, id)) return { ...(await buildCheckin(p, agentId)), delivery: { sent: channel === "both" ? ["email", "sms"] : [channel], failed: [] } };
     const body = checkinText(longText(args.message, "Message", 1400), `${SITE()}/agent`);
     const delivery = await reachUser(agentId, "checkin", channel, `Check-in from ${p.name.split(" ")[0]} at Notique`, body, p);
     if (delivery.sent.length === 0) throw new RpcError("The message was not sent. Copy it and send it yourself.", 502);
     const current = await buildCheckin(p, agentId);
-    await db().from("audit_log").insert({ actor_id: p.id, action: "checkin.sent", object_type: "agent", object_id: agentId, detail: { channel: delivery.sent.includes("sms") ? "text" : "email", count: current.items.length, note: "Sent from Notique", asked: askedIn(args, current.items) } });
+    await db().from("audit_log").insert({ actor_id: p.id, action: "checkin.sent", object_type: "agent", object_id: agentId, detail: { channel: delivery.sent.includes("sms") ? "text" : "email", count: current.items.length, note: "Sent from Notique", asked: askedIn(args, current.items), try: id } });
     await toldInCheckin(p, current.items, args, !delivery.sent.includes("sms"));
     return { ...(await buildCheckin(p, agentId)), delivery };
   },
@@ -6035,8 +6043,10 @@ export const handlers: Record<string, Handler> = {
     const agentId = str(args.agent_id, "User");
     await assertAgentAccess(p, agentId);
     const channel = ["text", "email", "call"].includes(args.channel) ? args.channel : "text";
+    const id = triedId(args.id);
     const current = await buildCheckin(p, agentId);
-    const logged = await db().from("audit_log").insert({ actor_id: p.id, action: "checkin.sent", object_type: "agent", object_id: agentId, detail: { channel, count: current.items.length, asked: askedIn(args, current.items) } });
+    if (await checkinSent(p, agentId, id)) return current;
+    const logged = await db().from("audit_log").insert({ actor_id: p.id, action: "checkin.sent", object_type: "agent", object_id: agentId, detail: { channel, count: current.items.length, asked: askedIn(args, current.items), try: id } });
     if (logged.error) throw new RpcError(NOT_SAVED, 500);
     if (channel !== "call") await toldInCheckin(p, current.items, args, channel === "email");
     return buildCheckin(p, agentId);
