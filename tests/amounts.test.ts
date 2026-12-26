@@ -768,3 +768,22 @@ test("k4: a changed list price without an address strikes the older one in the w
   assert.equal(read("Draft the offer letter to buy 118 Fern Street, with the price ceiling of $370,000.", change("Connie can go up to $370,000.", "Connie can go up to $380,000.")), "Draft the offer letter to buy 118 Fern Street, with the price ceiling of ~$370,000~$380,000.");
   assert.equal(read("Ask whether the seller of 12 Cedar Lane would take $489,000.", change("Connie wants to offer $489,000.", "Connie wants to offer $479,000.")), "Ask whether the seller of 12 Cedar Lane would take ~$489,000~$479,000.");
 });
+
+test("k5: a draft that gives the older amount to another house gets no line, and one that gives it to the client's own keeps it", () => {
+  const line = (body: string, before: string, statement: string, noted = true) => stillThere(body, correctedAway(before, statement, "2026-12-26").map((c) => ({ ...c, newer: true as const, ...(noted ? { noted: true as const } : {}) }))).length;
+  const budget = ["Dana's budget is up to $600,000.", "Dana's budget is up to $650,000."] as const;
+  const maple = ["Dana wants to list 18 Maple Court at $600,000.", "Dana wants to list 18 Maple Court at $650,000."] as const;
+  const listed = ["The list price is $600,000.", "The list price is $650,000."] as const;
+  for (const body of ["9 Oak Street is listed at $600,000.", "We will see 9 Oak Street, listed at $600,000, on Tuesday.", "Hi Dana,\n\nWe start at 9 Oak St. in Ballard, listed at $600,000.\n\nRuth", "You liked the $600,000 condo on Pine Street."]) {
+    for (const note of [budget, maple]) assert.equal(line(body, note[0], note[1]), 0, body);
+    // The house of a price note without an address may be this one. And the note of the request itself speaks of the house of the request.
+    assert.equal(line(body, ...listed), 1, body);
+    assert.equal(line(body, maple[0], maple[1], false), 1, body);
+  }
+  // It, right behind the one house. A house that is listed is no budget.
+  const tour = "Our tour of 9 Oak Street is on Tuesday, December 29 at 2 PM. It is listed at $600,000.";
+  assert.deepEqual([budget, maple, listed].map((note) => line(tour, note[0], note[1])), [0, 1, 1]);
+  assert.equal(line("9 Oak Street fits your budget. It is listed at $600,000.", ...budget), 0);
+  for (const body of ["Your budget is $600,000.", "9 Oak Street is listed at $600,000. Your budget is $600,000.", "I will send you homes up to $600,000 like 9 Oak Street.", "We tour 9 Oak Street and look at homes listed at $600,000.", "Here is the plan.\n\nIt is listed at $600,000.", "We tour 9 Oak Street and 12 Elm Street. It is listed at $600,000.", "Price: $600,000"]) assert.equal(line(body, ...budget), 1, body);
+  for (const body of ["18 Maple Court will be listed at $600,000.", "18 Maple Court is listed at $600,000.", "Your home will be listed at $600,000.", "After 9 Oak Street sold, your home is listed at $600,000.", "After 9 Oak Street sold, the home is listed at $600,000.", "9 Oak Street and 18 Maple Court, listed at $600,000.", "I was at 9 Oak Street, and we list at $600,000."]) assert.equal(line(body, ...maple), 1, body);
+});

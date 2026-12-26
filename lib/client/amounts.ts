@@ -614,6 +614,8 @@ export interface CorrectedAway {
   but?: string[];
   /** With `but`: other words for the thing. They count only in a sentence that has none of the words above. */
   also?: string[];
+  /** An amount of another note than the one the request was written from. The price of another house does not count. */
+  noted?: true;
   /** It was the deadline of another promise. Only a sentence that promises this thing, with every word of it, by that day counts. */
   due?: true;
 }
@@ -703,10 +705,21 @@ export function correctedAway(before: string, statement: string, today: string):
   return [...[...takenOut(before, statement)].map(([amount, now]) => ({ was: amount, now, said })), ...gone.map((day) => ({ was: day, now: gone.length === 1 && come.length === 1 ? longDay(come[0]) : null, said }))];
 }
 
+/** Whether a draft gives this amount to another house: "9 Oak Street is listed at $600,000". Beside a list price without an address it may be the client's own. */
+function priceElsewhere(text: string, start: number, end: number, said: string): boolean {
+  const budget = LIMIT.test(said) && !LISTED.test(said);
+  if (priceOfHouse(text, start, end)) return (budget || housesIn(said).length > 0) && ofAnotherHouse(text, start, end, said, false);
+  // "Our tour of 9 Oak Street is on Tuesday. It is listed at $600,000." A house that is listed is no budget.
+  const from = sentenceStart(text.slice(0, start));
+  if (!budget || housesIn(said).length || !/^\s*It(?:\s+is|['\u2019]s)\s+(?:now\s+|currently\s+)?(?:listed|priced)\s+(?:at|for)\s+$/.test(text.slice(from, start)) || /\n\s*$/.test(text.slice(0, from))) return false;
+  const before = text.slice(0, from).trimEnd();
+  return housesIn(before.slice(sentenceStart(before.slice(0, -1)))).length === 1;
+}
+
 /** Those of them that a text still holds. is: as the text writes it. */
 export function stillThere(text: string, away: CorrectedAway[] | undefined): (CorrectedAway & { is: string })[] {
   return (away ?? []).flatMap((c) => {
-    const found = typeof c.was === "string" ? (c.was.length === 4 ? bareYears(text).filter((y) => y.year === c.was).map((y) => [y.start, y.year] as const) : [...text.matchAll(dayForm(c.was))].map((m) => [m.index, m[0]] as const)).find(([at, is]) => ofIt(text, at, at + is.length, c))?.[1] : [...text.matchAll(TYPED)].find((m) => worth(m[0]) === c.was && !anotherFigure(clauseAt(text, m.index, m.index + m[0].length), c.said))?.[0];
+    const found = typeof c.was === "string" ? (c.was.length === 4 ? bareYears(text).filter((y) => y.year === c.was).map((y) => [y.start, y.year] as const) : [...text.matchAll(dayForm(c.was))].map((m) => [m.index, m[0]] as const)).find(([at, is]) => ofIt(text, at, at + is.length, c))?.[1] : [...text.matchAll(TYPED)].find((m) => worth(m[0]) === c.was && !anotherFigure(clauseAt(text, m.index, m.index + m[0].length), c.said) && !(c.noted && priceElsewhere(text, m.index, m.index + m[0].length, c.said)))?.[0];
     return found ? [{ ...c, is: found }] : [];
   });
 }

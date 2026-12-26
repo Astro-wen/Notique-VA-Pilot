@@ -6414,3 +6414,15 @@ stillDay("j22: the day somebody is called about the inspection is right beside t
   const mail = await visitMoved(`Diane will email the inspector the gate code by ${D}.`);
   assert.deepEqual(await toldOf(mail.id, `I will call the inspector about the home inspection on ${D}.`), VISIT_LINE);
 });
+
+stillDay("k5: a draft that gives the older budget to a house on the tour is told nothing, and one that says it of the budget is", async () => {
+  const budget = { section: "budget", tag: "Budget", statement: "Connie's budget is up to $600,000." };
+  await submit(await add(user, "Call", "text_upload", [budget, { ...PLUMBERS, statement: "Diane will email Connie about the tour of 9 Oak Street, listed at $600,000, by Monday, December 28.", suggested_task: { title: "Write the tour email", description: "Say that 9 Oak Street is listed at $600,000.", category: "Follow-up draft" } }]));
+  const [ticket] = tables.tasks;
+  answer = { draft: "Hello.", gaps: [] };
+  await redraft(ticket.id);
+  await submit(await add(user, "Second call", "text_upload", [{ ...budget, statement: "Connie's budget is up to $650,000.", supersedes_id: tables.facts[0].id, change_type: "changed" }]));
+  assert.deepEqual(await toldOf(ticket.id, "Our tour of 9 Oak Street is on Monday, December 28. It is listed at $600,000."), []);
+  assert.deepEqual(await toldOf(ticket.id, "9 Oak Street is listed at $600,000."), []);
+  assert.deepEqual(await toldOf(ticket.id, "9 Oak Street is listed at $600,000. Your budget is $600,000."), [["$600,000", "$650,000", true]]);
+});

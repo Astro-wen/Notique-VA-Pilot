@@ -2988,7 +2988,7 @@ async function awayOn(task: Task, promise: Awaited<ReturnType<typeof promiseOf>>
     // Two things can have left the same day: one line speaks of both when they went to one day.
     .map((c, _, all) => (c.of ? { ...c, of: Array.from(new Set(all.filter((x) => x.was === c.was && x.now === c.now).flatMap((x) => x.of ?? []))) } : c))
     .filter((c, i, all) => all.findIndex((x) => x.was === c.was && (!x.of || x.now === c.now)) === i)
-    .map(({ was, now, said, newer, moved: by, of, but, also }) => ({ was, now, said, ...(newer ? { newer } : {}), ...(by ? { moved: by } : {}), ...(of ? { of, but, ...(also?.length ? { also } : {}) } : {}) }));
+    .map(({ was, now, said, newer, moved: by, by: change, of, but, also }) => ({ was, now, said, ...(newer ? { newer } : {}), ...(change && typeof was === "number" ? { noted: true as const } : {}), ...(by ? { moved: by } : {}), ...(of ? { of, but, ...(also?.length ? { also } : {}) } : {}) }));
   // Of a note the VA removed because the User said that it is not true.
   const gone = changes.flatMap((c) => (c.checked && c.away) || []).filter((c, i, all) => c.was !== day && !corrected.some((x) => x.was === c.was) && all.findIndex((x) => x.was === c.was) === i);
   // The promise of this very request gives up its older day where the marks of the request strike it in its sentence as well.
