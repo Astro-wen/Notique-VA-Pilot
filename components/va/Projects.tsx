@@ -185,7 +185,7 @@ export function ProjectList({ nav }: { nav: VaNav }) {
       {list.map((p) => {
         const talks = p.event_count + p.pending_events;
         return (
-          <button key={p.id} onClick={() => nav.go("project", { id: p.id })} className="btn rounded-xl border border-line bg-white p-4 text-left hover:bg-[#fafafa]">
+          <button key={p.id} onClick={() => nav.go("project", { id: p.id, tab: "profile" })} className="btn rounded-xl border border-line bg-white p-4 text-left hover:bg-[#fafafa]">
             <div className="flex items-center justify-between gap-2">
               <div className="min-w-0 truncate text-[15px] font-semibold">{p.client_name}</div>
               {p.pending_events ? <Badge tone="warn">{p.pending_events} to verify</Badge> : null}

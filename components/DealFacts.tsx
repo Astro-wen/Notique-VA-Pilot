@@ -186,6 +186,9 @@ export interface NotRight {
 
 /** What she promised comes first for the User. The rest keeps its order. */
 const USER_GROUPS = [...PROFILE_GROUPS].sort((a, b) => Number(b.key === "next_steps") - Number(a.key === "next_steps"));
+/** For the VA the promises, the price and the homes. The rest keeps its order. */
+const VA_FIRST = ["next_steps", "budget", "properties"];
+const VA_GROUPS = [...VA_FIRST.flatMap((key) => PROFILE_GROUPS.filter((g) => g.key === key)), ...PROFILE_GROUPS.filter((g) => !VA_FIRST.includes(g.key))];
 
 /**
  * The client profile grouped by section. Shared by the VA profile and the user view.
@@ -358,7 +361,7 @@ export function DealFacts({
 
   return (
     <div className={collapsible ? "divide-y divide-line overflow-hidden rounded-xl border border-line bg-white" : "space-y-4"}>
-      {(asUser ? USER_GROUPS : PROFILE_GROUPS).map((g) => {
+      {(asUser ? USER_GROUPS : VA_GROUPS).map((g) => {
         const rows = ordered(answered.list.filter((f) => g.sections.includes(f.section)), g.sections);
         if (rows.length === 0) return null;
         const count = rows.filter((f) => unanswered.has(f.id)).length;
