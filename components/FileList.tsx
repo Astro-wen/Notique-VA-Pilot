@@ -262,6 +262,8 @@ export function AddFile({ projectId, taskId, kind, onAdded, allowLink, label, ti
 /** True for a short text file that reads better on screen than as a download. */
 export function isShortText(file: FileRow): boolean {
   if (file.url || !file.path) return false;
+  // A table with commas is a file for a spreadsheet, not words to read.
+  if (/\bcsv\b/i.test(file.mime ?? "") || /\.csv$/i.test(file.name)) return false;
   const text = (file.mime ?? "").startsWith("text/") || /\.(txt|md)$/i.test(file.name);
   return text && (file.size ?? 0) <= 100 * 1024;
 }
