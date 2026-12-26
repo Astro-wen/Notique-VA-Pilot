@@ -508,3 +508,15 @@ test("e47, e50, e55: the copy knows what is checked, what was corrected, and whi
   assert.ok(text.includes("- Ruth will send the plan.\n  Due Tue, Jan 5, 2027\n"), text);
   assert.deepEqual(copy.notes.find((f) => f.id === moved.id)?.follow_up_date, "2027-01-11");
 });
+
+test("f55: the copy says which day a promise has now, as the page does", () => {
+  const promise = (more: Row = {}) => ({ id: "p1", section: "next_steps", tag: "User", statement: "Ruth will order the lockbox by Monday, January 4.", follow_up_date: "2027-01-06", day_time: "3 PM", event_occurred_at: "2026-12-24T20:00:00Z", verdict: "approved", evidence: [], ...more });
+  const said = (note: Row, description = "Ruth changed the day from Monday, January 4 to Wednesday, January 6 at 3 PM.\n\nFor the house.") => {
+    const text = notesText(client({ notes: [note] as unknown as ClientCopy["notes"], requests: [{ title: "Order the lockbox", description, origin_fact_id: "p1", status: "received", messages: [] }] as unknown as ClientCopy["requests"] }), "America/Los_Angeles").replace(/\r\n/g, "\n");
+    return text.split("PROMISES\n\n")[1].split("\n").slice(0, 3);
+  };
+  assert.deepEqual(said(promise()), ["- Ruth will order the lockbox by Monday, January 4.", "  Now due Wed, Jan 6, 2027 at 3 PM", "  Said Thu, Dec 24, 2026"]);
+  // One whose sentence names no day, or the day it has, was not written with another one.
+  assert.equal(said(promise({ statement: "Ruth will order the lockbox." }), "For the house.")[1], "  Due Wed, Jan 6, 2027 at 3 PM");
+  assert.equal(said(promise({ statement: "Ruth will order the lockbox by Wednesday, January 6." }), "For the house.")[1], "  Said Thu, Dec 24, 2026");
+});

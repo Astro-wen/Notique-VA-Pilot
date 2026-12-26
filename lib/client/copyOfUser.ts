@@ -4,7 +4,7 @@
  */
 import { strToU8, Zip, ZipDeflate, ZipPassThrough } from "fflate";
 import { SECTIONS, type ClientContact, type Fact, type Project, type Task, type Watch } from "@/lib/types";
-import { dayUnder, phoneText, plainDate, projectLine, SOURCE_LABEL, taskState, toLocalInput, wantedText } from "./format";
+import { dayUnder, oldDay, phoneText, plainDate, projectLine, requestParts, SOURCE_LABEL, taskState, toLocalInput, wantedText } from "./format";
 
 /** The User, and how many files each client has. */
 export interface CopyList {
@@ -68,9 +68,12 @@ export function notesText(c: ClientCopy, tz: string, missing: string[] = []): st
   const part = (title: string, lines: string[]) => {
     if (lines.length) parts.push(`${title.toUpperCase()}\n\n${lines.join("\n")}`);
   };
+  // A promise that still names the day it had says which one it is now, as on the page.
+  const change = new Map(c.requests.map((t) => [t.origin_fact_id, requestParts(t.description).change]));
+  const moved = (f: Fact) => !f.follow_up_condition && !!oldDay(f, change.get(f.id), tz);
   const note = (f: Fact, more: (string | null | undefined)[] = []) => {
     const said = f.event_occurred_at ? `Said ${day(f.event_occurred_at, tz)}` : null;
-    const under = [dayUnder(f, tz, false, plainDate) || null, said, f.changed_from ? `Before: ${f.changed_from}` : null, ...more].filter(Boolean) as string[];
+    const under = [dayUnder(f, tz, moved(f), plainDate) || null, said, f.changed_from ? `Before: ${f.changed_from}` : null, ...more].filter(Boolean) as string[];
     return [`- ${f.statement}`, ...under.map((l) => `  ${l}`)].join("\n");
   };
 

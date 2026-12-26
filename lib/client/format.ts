@@ -98,7 +98,7 @@ export function dayWords(what: "Promised" | "Needed" | "Due", day: string, { day
 
 /** The day line under a note: "Due Wed, Dec 30". With `moved` it says that this is the day now. `shown` is as in dayWords. */
 export const noteDay = (note: DayKind & { follow_up_date: string | null }, moved = false, shown?: string): string =>
-  !note.follow_up_date ? "" : moved ? `Now ${lower(dayWords("Due", note.follow_up_date, note))}` : dayWords("Due", note.follow_up_date, note, shown);
+  !note.follow_up_date ? "" : moved ? `Now ${lower(dayWords("Due", note.follow_up_date, note, shown))}` : dayWords("Due", note.follow_up_date, note, shown);
 
 const lower = (text: string) => text.charAt(0).toLowerCase() + text.slice(1);
 

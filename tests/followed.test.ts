@@ -5412,3 +5412,22 @@ test("f72: a note the User was asked about counts as asked in Quality review, al
   await va("settleAnswer", { fact_id: shed.id, from_statement: shed.statement, statement: "The shed goes." });
   assert.deepEqual([shed.verdict, await counts()], ["edited", [1, 1, 0, 2]]);
 });
+
+test("f52: the name a computer gives a second copy is the same name", async () => {
+  const at = (minute: number) => new Date(Date.parse("2026-12-26T02:00:00Z") + minute * 60000).toISOString();
+  const talkOf = (title: string, status: string, minute: number) => tables.events.push({ id: randomUUID(), project_id: PROJECT, agent_id: USER.id, title, source: "transcript_upload", status, event_type: "call", audio_path: null, source_path: "a/x.docx", occurred_at: at(minute), created_at: at(minute), error: "This file could not be read." });
+  const told = async (...talks: [string, string][]) => {
+    tables.events = [];
+    talks.forEach(([title, status], minute) => talkOf(title, status, minute));
+    return (await user("getProject", { project_id: PROJECT })).failedUploads.map((f: Row) => f.title);
+  };
+  assert.deepEqual(await told(["Porch notes", "failed"], ["Porch notes (1)", "ready"]), []);
+  assert.deepEqual(await told(["Porch notes (1)", "failed"], ["Porch notes (2)", "submitted"]), []);
+  assert.deepEqual(await told(["Porch notes (1)", "failed"], ["Porch notes", "ready"]), []);
+  assert.deepEqual(await told(["Porch notes", "failed"], ["Porch notes (1), Dec 25, 6:03 PM", "ready"]), []);
+  // An older one, another name, a year, and recordings that nobody named.
+  assert.deepEqual(await told(["Porch notes (1)", "ready"], ["Porch notes", "failed"]), ["Porch notes"]);
+  assert.deepEqual(await told(["Porch notes", "failed"], ["Porch notes (back)", "ready"]), ["Porch notes"]);
+  assert.deepEqual(await told(["Taxes", "failed"], ["Taxes (2025)", "ready"]), ["Taxes"]);
+  assert.deepEqual(await told(["Recording with Connie Alvarado", "failed"], ["Recording with Connie Alvarado (1)", "ready"]), ["Recording with Connie Alvarado"]);
+});
