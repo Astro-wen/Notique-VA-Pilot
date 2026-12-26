@@ -52,7 +52,7 @@ import { clockTime } from "./mail/dates";
 import { mailHandlers } from "./mail/handlers";
 import { doubtLine, doubtsOn, keepLine, keptByUser, type Kept } from "./doubt";
 import { mayMove, olderDay } from "@/lib/client/otherDay";
-import { WORDS, changedAfter, changedSince, dueMoved, maybePlace, placesIn, sameFigures, stepsIn, stillStands, unused, wordSteps, type ChangeNote, type ChangeTask, type DueMoved, type WordStep } from "./changes";
+import { WORDS, changedAfter, changedSince, dueMoved, maybePlace, placesIn, sameFigures, stepsIn, stillStands, unused, withoutLeftDay, wordSteps, type ChangeNote, type ChangeTask, type DueMoved, type WordStep } from "./changes";
 import { attends, namesDay } from "./daykind";
 import { endedWords } from "./endedWords";
 import { alsoOf, otherThing, saysNothingOf, sentenceNow, thingMoved, thingOf, wordsOf } from "./movedPromise";
@@ -2953,17 +2953,28 @@ async function awayOn(task: Task, promise: Awaited<ReturnType<typeof promiseOf>>
   }).filter((c) => c.was !== day);
   // What one of the newer sentences says stands. A day that another note gives to the same thing may be meant by that one.
   const newer = changes.filter((c) => !c.away || c.before);
-  const news = newer.map((c) => c.statement).join("\n");
+  const news = newer.map((c) => withoutLeftDay(c.statement)).join("\n");
   // A changed promise that still names the older amount does not keep it.
   const saying = (c: CorrectedAway & { by?: ChangedSince }) => (c.by && typeof c.was === "number" ? newer.filter((x) => !repeatsOlder(x, c.by!)).map((x) => x.statement).join("\n") : news);
   // The promise itself only repeats what another note said. It counts where it was said after that changed.
   const promised = (c: CorrectedAway & { by?: ChangedSince }) => !!note && (!c.by || Date.parse(note.created_at) > Date.parse(c.by.at) || (!!fix?.was && Date.parse(fix.at) > Date.parse(c.by.at) && !stillThere(fix.was.statement, [c]).length));
-  const repeats = (n: DatedNote, c: CorrectedAway & { by?: ChangedSince }) => !!c.by && n.section === "next_steps" && n.follow_up_date !== c.was && Date.parse(n.created_at) <= Date.parse(c.by.at) && amountParts(n.statement, [{ ...c.by, by_user: true }], [], today).some((p) => p.now && stillThere(p.text, [c]).length > 0);
-  // An older note of the very thing that the later one gives another day, as the ticket strikes it.
-  const outdated = (n: DatedNote, c: CorrectedAway & { by?: ChangedSince }) => !!c.by && c.by.older_day === c.was && Date.parse(n.created_at) < Date.parse(c.by.at) && olderDay([n.statement], c.by.statement, null, c.by.at.slice(0, 10))?.day === c.was;
+  // What gives the thing another day: the change of another note, or what this promise tells of it now, "to confirm the home inspection on January 8".
+  const since = (c: CorrectedAway & { by?: ChangedSince }): ChangedSince | undefined => {
+    const d = c.by || !note ? undefined : saidDays(note.statement, today)?.find((x) => longDay(x.day) === c.now);
+    const thing = d && /\b(?:to\s+confirm|confirming|about)\s.*?((?:the|her|his|their)\s(?!.*\b(?:the|her|his|their)\s).*)$/i.exec(note!.statement.slice(0, d.start))?.[1];
+    return c.by ?? (thing ? { statement: thing + note!.statement.slice(d!.start), before: thing + longDay(c.was as string), at: fix?.was && Date.parse(fix.at) > Date.parse(note!.created_at) ? fix.at : note!.created_at, checked: true, by_user: true } : undefined);
+  };
+  // A note from before that, which still says the older day of this thing and of nothing else: its words are struck as those of the ticket are. A promise that is due on that day keeps it.
+  const stale = (n: DatedNote, c: CorrectedAway & { by?: ChangedSince }) => {
+    const by = since(c);
+    const [d, second] = (saidDays(n.statement, n.created_at.slice(0, 10)) ?? []).filter((x) => x.day === c.was);
+    // "The inspection and the appraisal are on January 6" still says it of the other one.
+    if (!by || !d || second || /\p{Ll}{3,}\s+and\s+[^.]*$/u.test(n.statement.slice(0, d.start)) || Date.parse(n.created_at) > Date.parse(by.at)) return false;
+    return ((n.section !== "next_steps" || n.follow_up_date !== c.was) && amountParts(n.statement, [{ ...by, by_user: true, older_day: undefined }], [], today).some((p) => p.now && stillThere(p.text, [c]).length > 0)) || (Date.parse(n.created_at) < Date.parse(by.at) && olderDay([n.statement], by.statement, null, by.at.slice(0, 10))?.day === c.was);
+  };
   // Of a promise moved by hand the older day in its sentence stands no more.
   const left = (n: DatedNote, day: string) => moved.some((m) => m.note === n.id && m.from === day);
-  const standing = (c: CorrectedAway & { by?: ChangedSince }) => notes.filter((n) => (n.stands || (n.kept && n.by_hand === c.was)) && (n.id !== note?.id || promised(c)) && [...daysIn(n, n.created_at), n.by_hand].includes(c.was as string) && !left(n, c.was as string) && !repeats(n, c) && !outdated(n, c));
+  const standing = (c: CorrectedAway & { by?: ChangedSince }) => notes.filter((n) => (n.stands || (n.kept && n.by_hand === c.was)) && (n.id !== note?.id || promised(c)) && [...daysIn({ ...n, statement: withoutLeftDay(n.statement) }, n.created_at), n.by_hand].includes(c.was as string) && !left(n, c.was as string) && !stale(n, c));
   // The other things that have this day. Null when one of them may be the same thing: then nothing is said of it.
   const apart = (c: CorrectedAway & { by?: ChangedSince }, except?: string): Pick<CorrectedAway, "of" | "but" | "also"> | null => {
     const day = c.was as string;

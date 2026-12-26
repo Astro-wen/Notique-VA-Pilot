@@ -6426,3 +6426,58 @@ stillDay("k5: a draft that gives the older budget to a house on the tour is told
   assert.deepEqual(await toldOf(ticket.id, "9 Oak Street is listed at $600,000."), []);
   assert.deepEqual(await toldOf(ticket.id, "9 Oak Street is listed at $600,000. Your budget is $600,000."), [["$600,000", "$650,000", true]]);
 });
+
+stillDay("k6: a note that still gives the older day to the very thing that moved does not keep the line away, and one that gives it to another thing does", async () => {
+  const [D, N] = ["Wednesday, January 6 at 10 AM", "Friday, January 8 at 9 AM"];
+  const EMAIL: Row = { section: "next_steps", tag: "User", subject: "Diane", statement: `Diane will email Abe Lowe by Monday, December 28 to confirm the home inspection at 31 Alder Lane on ${D}.`, follow_up_date: "2026-12-28", suggested_task: { title: "Draft the email to Abe Lowe confirming the home inspection", description: `Draft the email to Abe Lowe confirming the home inspection at 31 Alder Lane on ${D}, for Diane to review and send.`, category: "Follow-up draft" } };
+  const HOME: Row = { section: "next_steps", tag: "Client", subject: "Connie", statement: `Connie will be home for the home inspection at 31 Alder Lane on ${D}.`, follow_up_date: "2027-01-06" };
+  const said = (statement: string, section = "people"): Row => ({ section, tag: "Other", statement });
+  const ABE = said(`Abe Lowe is the home inspector for 31 Alder Lane, with the inspection set for ${D}.`);
+  const LINE = [["Wednesday, January 6", "Friday, January 8", true]];
+  const draft = (thing: string) => `I am writing to confirm the ${thing} on Wednesday, January 6 at 10 AM.`;
+  /** The first conversation, and the note that the second one replaces. */
+  const run = async (others: Row[], moves: Row, second: Row[] = []) => {
+    clean();
+    await submit(await add(user, "First call", "text_upload", [EMAIL, moves, ...others]));
+    const [ticket] = tables.tasks;
+    answer = { draft: "Hello.", gaps: [] };
+    await redraft(ticket.id);
+    await submit(await add(user, "Second call", "text_upload", [{ ...moves, statement: moves.statement.replace(D, N), ...(moves.follow_up_date ? { follow_up_date: "2027-01-08" } : {}), supersedes_id: (tables.facts.find((f) => f.statement === moves.statement) as Row).id, change_type: "changed" }, ...second]));
+    const { task } = await va("getTask", { task_id: ticket.id });
+    assert.ok(amountParts(task.description, task.changed_since, [], "2026-12-26", task as Task).some((p) => p.now), "the instruction strikes it");
+    return (body: string) => toldOf(ticket.id, body);
+  };
+  const TIMELINE = said(`The home inspection at 31 Alder Lane is on ${D}.`, "timeline");
+  for (const [others, moves] of [[[ABE], HOME], [[ABE, TIMELINE], HOME], [[ABE, HOME], TIMELINE], [[said(`The inspection is on ${D}.`, "timeline")], HOME]] as [Row[], Row][]) {
+    const told = await run(others, moves);
+    assert.deepEqual(await told(draft("home inspection")), LINE, others[0].statement);
+    assert.deepEqual(await told(draft("home inspection").replace("Wednesday, January 6 at 10 AM", N)), []);
+  }
+  // The newer conversation may say itself which day is over.
+  for (const x of [said("Should the email to Abe confirm the new Friday, January 8 at 9 AM inspection instead of Wednesday, January 6?", "questions"), said("The home inspection at 31 Alder Lane moved from Wednesday, January 6 to Friday, January 8 at 9 AM.", "timeline")]) assert.deepEqual(await (await run([ABE], HOME, [x]))(draft("home inspection")), LINE, x.statement);
+  // Another thing on that day, the inspection of another house, and one note that gives the day to two things.
+  for (const [other, right] of [
+    [`The appraisal at 31 Alder Lane is on ${D}.`, "appraisal"],
+    [`The septic inspection at 31 Alder Lane is on ${D}.`, "septic inspection"],
+    [`The home inspection at 9 Oak Street is on ${D}.`, "home inspection at 9 Oak Street"],
+    [`The home inspection and the appraisal are on ${D}.`, "appraisal"],
+    [`The appraisal and the home inspection are on ${D}.`, "appraisal"],
+  ]) assert.deepEqual(await (await run([ABE, said(other, "timeline")], HOME))(draft(right)), [], other);
+});
+
+stillDay("k6: the same where the User corrects the day in the promise of the request itself", async () => {
+  const D = "Wednesday, January 6 at 10 AM";
+  const statement = `Diane will email Abe Lowe to confirm the home inspection at 31 Alder Lane on ${D}.`;
+  const run = async (other: string) => {
+    clean();
+    const event = await add(user, "First call", "text_upload", [{ section: "next_steps", tag: "User", subject: "Diane", statement, follow_up_date: "2027-01-06", suggested_task: { title: "Draft the email to Abe Lowe confirming the home inspection", description: `Draft the email to Abe Lowe confirming the home inspection at 31 Alder Lane on ${D}, for Diane to review and send.`, category: "Follow-up draft" } }, { section: "people", tag: "Other", statement: other }]);
+    const [ticket] = tables.tasks;
+    answer = { draft: "Hello.", gaps: [] };
+    await redraft(ticket.id);
+    await user("correctFact", { fact_id: (tables.facts.find((f) => f.statement === statement) as Row).id, statement: statement.replace(D, "Friday, January 8 at 9 AM"), follow_up_date: "2027-01-08" });
+    await submit(event);
+    return (body: string) => toldOf(ticket.id, body);
+  };
+  assert.deepEqual(await (await run(`Abe Lowe is the home inspector for 31 Alder Lane, with the inspection set for ${D}.`))("The home inspection is on Wednesday, January 6."), [["Wednesday, January 6", "Friday, January 8", false]]);
+  assert.deepEqual(await (await run(`Abe Lowe has the septic inspection set for ${D}.`))("The septic inspection is on Wednesday, January 6."), []);
+});

@@ -699,8 +699,10 @@ const DAYS_BEFORE = `(?:(?:(?:Mon|Tues|Wednes|Thurs|Fri|Satur|Sun)day,?\\s+)?(?:
 const AGREED = new RegExp(`,?\\s+(?:which\\s+${PEOPLE}\\s+agreed\\s+to|and\\s+${PEOPLE}\\s+(?:agreed|(?:is|are)\\s+free\\s+then))(?=\\s*(?:[,.]|$))`, "gu");
 /** Which day it was before. */
 const LEFT_DAY = new RegExp(`,?\\s+(?:(?:instead\\s+of|rather\\s+than|moved\\s+from)\\s+${DAYS_BEFORE}|\\(was\\s+${DAYS_BEFORE}\\))`, "g");
+/** A sentence without the day it says something moved from. */
+export const withoutLeftDay = (text: string) => text.replace(LEFT_DAY, " ");
 /** A note as it stands, without the day it says it moved from. */
-const standing = (n: ChangeNote): ChangeNote => ({ ...n, statement: n.statement.replace(LEFT_DAY, " ") });
+const standing = (n: ChangeNote): ChangeNote => ({ ...n, statement: withoutLeftDay(n.statement) });
 /** Setting a day up and passing on a new one: "will book the photographer for", "will tell the photographer that the photo visit is now". No place, number, person or thing. */
 const ARRANGES = /\bwill\s+(?:book|schedule|confirm|tell|ask|remind)\b/gi;
 /** Setting a thing for a day, in front of that day: "Ruth set the inspection for", "Ruth has the inspection set for", "is set up for". */
