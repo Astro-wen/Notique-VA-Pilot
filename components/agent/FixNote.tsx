@@ -37,6 +37,8 @@ export interface Fixes {
   missing: (f: Fact) => string | null;
   /** What to send. */
   result: (f: Fact) => Correction;
+  /** Opens the box of a note with what was typed about it in another list. */
+  take: (f: Fact, typed: Fix) => void;
 }
 
 interface Kept {
@@ -98,6 +100,10 @@ export function useFixes(list: string, tz?: string | null): Fixes {
     result: (f) => {
       const day = dayToSave(of(f));
       return { statement: of(f).text.trim(), ...(day === undefined ? {} : { follow_up_date: day }) };
+    },
+    take: (f, typed) => {
+      setFixes((all) => ({ ...all, [f.id]: typed }));
+      setOpen(f.id);
     },
   };
 }

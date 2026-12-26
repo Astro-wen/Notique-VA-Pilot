@@ -2,7 +2,7 @@
 import { useEffect, useLayoutEffect, useRef, useState } from "react";
 import { ChevronDown, ChevronLeft, ChevronRight, Clock, FileText, Pencil, Plus } from "lucide-react";
 import { ApiError, rpc } from "@/lib/client/api";
-import { isAnswer } from "@/lib/client/asked";
+import { canSayNotRight, isAnswer } from "@/lib/client/asked";
 import { MAYBE_DROPPED, SOURCE_LABEL, dateOnly, dateTime, dueOrder, expectedOpen, inSentence, projectLine, requestParts } from "@/lib/client/format";
 import { notStarted, withBack } from "@/lib/client/back";
 import { namedAs } from "@/lib/client/finished";
@@ -372,6 +372,33 @@ export function AgentProject({ projectId, preview, onBack, onDeleted, openReques
   const fixes = useFixes(`${projectId}.notes`, data?.agent.timezone);
   const answers = useFixes(`${projectId}.confirm`, data?.agent.timezone);
   const rights = useFixes(`${projectId}.right`, data?.agent.timezone);
+
+  // The assistant checked the conversation while she was fixing a note of it. The box that fixes an unchecked note goes with that,
+  // so her words move into Not right on the same note, and one line says that they are not saved.
+  const fixing = useRef<Fact | null>(null);
+  useEffect(() => {
+    const id = fixes.open;
+    if (!data || !id) return;
+    const note = [...data.facts, ...(data.historyFacts ?? []), ...(data.needsInput ?? []), ...(data.userAnswered ?? [])].find((f) => f.id === id);
+    if (note?.unverified) {
+      fixing.current = note;
+      return;
+    }
+    const before = fixing.current?.id === id ? fixing.current : null;
+    fixing.current = null;
+    fixes.stop(id);
+    if (!note) {
+      if (!before || !fixes.same(before)) toast("Not saved. This note no longer exists.", { tone: "error" });
+      return;
+    }
+    if (fixes.same(note)) return;
+    const typed = fixes.of(note);
+    if (data.facts.includes(note) && canSayNotRight(note)) rights.take(note, typed);
+    const words = typed.text.trim();
+    toast(`Not saved: "${words.length > 60 ? `${words.slice(0, 60).trimEnd()}...` : words}"`, { tone: "error" });
+    // Only when the page has something new, or another box opens.
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [data, fixes.open]);
 
   // Closing the request takes it out of the address. The person stays on Requests, where it was.
   const shownProject = useRef(projectId);

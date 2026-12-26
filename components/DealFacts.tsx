@@ -263,6 +263,16 @@ export function DealFacts({
   // It is open without the movement of a tap, so the page can go to the note at once.
   const [arrived] = useState(() => PROFILE_GROUPS.find((g) => g.sections.some((s) => [...facts, ...replies].some((f) => f.id === at && f.section === s)))?.key);
   const [chosen, setChosen] = useState<Record<string, boolean>>(arrived ? { [arrived]: true } : {});
+  // A section stands open while a note in it has an open box, so what she typed is in sight. She can still close it.
+  const boxed = notRight?.fixes.open;
+  useEffect(() => {
+    const fact = collapsible && boxed ? [...facts, ...replies].find((f) => f.id === boxed) : null;
+    const key = fact && PROFILE_GROUPS.find((g) => g.sections.includes(fact.section))?.key;
+    if (!key || chosen[key]) return;
+    setChosen((c) => ({ ...c, [key]: true }));
+    // Once for each box that opens.
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [boxed]);
   const unanswered = new Set(answered.open.map((f) => f.id));
   // What she said about a note that stays where it is. The note is kept as it was then, for Undo.
   const [said, setSaid] = useState<{ fact: Fact; text: string } | null>(null);
