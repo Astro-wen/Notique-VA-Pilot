@@ -273,7 +273,7 @@ function ShareDialog({ open, onClose, projectId, link, userFirst, tz, onChanged 
   }
   return (
     <Modal open={open} onClose={onClose} title="Share link">
-      <p className="text-sm text-ink-2">Anyone with this link can read it. Send it to {userFirst} only.</p>
+      <p className="text-sm text-ink-2">Anyone with this link can read every checked note. Send it to {userFirst} only, never to a client.</p>
       {link ? (
         <div className="mt-4 space-y-3">
           <div className="flex gap-2">
