@@ -2330,6 +2330,40 @@ test("rv-2: a delivered request that is open again gets no line about a day that
   }
 });
 
+test("hd-1: a long message and a long note for changes arrive whole, and one that is too long is refused before anything changes", async () => {
+  const { id } = await user("createTask", { project_id: PROJECT, title: "Pull three recent sales" });
+  const task = tables.tasks.find((t) => t.id === id) as Row;
+  const [long, tooLong] = [`${"word ".repeat(1360)}stop`, `${"word ".repeat(4000)}stop`];
+  for (const who of [user, va]) {
+    await who("sendTaskMessage", { task_id: id, body: long });
+    assert.equal(threadOf(task).at(-1), long);
+    await assert.rejects(who("sendTaskMessage", { task_id: id, body: tooLong }), { message: "Message can be at most 20000 characters. It is 20004 now." });
+  }
+  Object.assign(task, { status: "delivered", delivered_at: "2026-12-24T17:00:00.000Z" });
+  const before = threadOf(task).length;
+  await assert.rejects(user("setTaskFeedback", { task_id: id, feedback: "revision_requested", note: tooLong }), { message: "Your note can be at most 20000 characters. It is 20004 now." });
+  assert.deepEqual([task.status, threadOf(task).length], ["delivered", before]);
+  await user("setTaskFeedback", { task_id: id, feedback: "revision_requested", note: long });
+  assert.deepEqual([task.status, threadOf(task).at(-1)], ["in_progress", long]);
+});
+
+test("also-p5: a note for changes that is not stored is not passed over in silence", async () => {
+  const { id } = await user("createTask", { project_id: PROJECT, title: "Pull three recent sales" });
+  const task = tables.tasks.find((t) => t.id === id) as Row;
+  Object.assign(task, { status: "delivered", delivered_at: "2026-12-24T17:00:00.000Z" });
+  const real = globalThis.fetch;
+  globalThis.fetch = async (input, init) => (String(init?.body).includes('"body":"Two bedrooms') ? Response.json({ message: "down" }, { status: 500 }) : real(input, init));
+  try {
+    await assert.rejects(user("setTaskFeedback", { task_id: id, feedback: "revision_requested", note: "Two bedrooms, not three." }));
+  } finally {
+    globalThis.fetch = real;
+  }
+  // Nothing was given up: the work is still there to be sent back, with the words.
+  assert.equal(task.status, "delivered");
+  await user("setTaskFeedback", { task_id: id, feedback: "revision_requested", note: "Two bedrooms, not three." });
+  assert.equal(threadOf(task).filter((m) => m === "Two bedrooms, not three.").length, 1);
+});
+
 /* V31: the offer terms. She corrected the price while the first draft was there, and the rewrite kept the old one. */
 const TERMS = { ...COMPS, statement: "Diane will send Connie the offer terms in plain words on Friday, December 25 so they can read them before signing.", follow_up_date: "2026-12-25", suggested_task: { title: "Draft the plain-language offer terms for Harbor Street", description: "Summarize the offer terms for the Harbor Street house at $485,000 in plain words that Connie can read before signing.", category: "Document prep" } };
 const OFFERED = { section: "budget", tag: "Budget", statement: "Connie is comfortable offering $485,000 for the Harbor Street house." };

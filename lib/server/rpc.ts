@@ -5776,7 +5776,8 @@ export const handlers: Record<string, Handler> = {
     const first = await sentBefore("task_messages", id, whose);
     if (first) return said(first);
     if (["cancelled", "dismissed", "suggested"].includes(task.status)) throw new RpcError(task.status === "suggested" ? "Send this request first, then you can message about it." : `This was ${task.status === "dismissed" ? "dismissed" : "cancelled"}, so messages are closed.`, 409);
-    const body = str(args.body, "Message", 4000);
+    // Refused when it is too long, never cut: what stands at the end can be what matters.
+    const body = longText(args.body, "Message", 20000);
     const staffUser = isStaff(p);
     const channel = onBehalf ? str(args.channel, "Channel", 10) : staffUser && typeof args.channel === "string" ? args.channel : "in_app";
     if (!["in_app", "text", "email", "call"].includes(channel)) throw new RpcError("Choose how they replied.");
@@ -5848,6 +5849,8 @@ export const handlers: Record<string, Handler> = {
     if (task.status !== "delivered") throw new RpcError(`This ${p.role === "agent" ? "request" : "ticket"} is not delivered yet.`);
     const feedback = str(args.feedback, "Feedback", 30);
     if (!["used_as_is", "edited", "not_used", "revision_requested"].includes(feedback)) throw new RpcError(DID_NOT_WORK);
+    // Read before anything changes, so words that are too long leave the work as it was.
+    const note = optLongText(args.note, "Your note", 20000);
     const patch: Record<string, unknown> = { agent_feedback: feedback };
     if (feedback === "revision_requested") {
       patch.status = "in_progress";
@@ -5871,9 +5874,11 @@ export const handlers: Record<string, Handler> = {
       await settleTickets(await heldBy([row]), { since: task.delivered_at });
       await systemMessage(task.id, `${p.name.split(" ")[0]} ${p.role === "agent" ? "asked for changes" : "reopened this request"}.`);
       if (isStaff(p)) await audit(p, REOPENED, "task", task.id);
-      const note = optStr(args.note, 2000);
       if (note) {
-        await db().from("task_messages").insert({ task_id: task.id, sender_id: p.role === "agent" ? p.id : null, sender_role: "agent", channel: p.role === "agent" ? "in_app" : "text", body: note });
+        const said = await db().from("task_messages").insert({ task_id: task.id, sender_id: p.role === "agent" ? p.id : null, sender_role: "agent", channel: p.role === "agent" ? "in_app" : "text", body: note }).select("id");
+        // Open again without the words, nobody would know what to change. It is put back, so the same words can be sent again.
+        if (said.error) await db().from("tasks").update({ status: "delivered", delivered_at: task.delivered_at, agent_feedback: task.agent_feedback, eta: task.eta }).eq("id", task.id).eq("status", "in_progress");
+        wrote(said);
       }
       if (isStaff(p)) await notify({ agent_id: task.agent_id, kind: "reopened", by: p.id, task_id: task.id });
     }

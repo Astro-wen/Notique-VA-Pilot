@@ -52,7 +52,7 @@ export function TaskFormDialog({ open, onClose, projectId, task, onSaved, projec
   const clients = currentClients(projects ?? []).sort((a, b) => a.client_name.localeCompare(b.client_name));
   const [pid, setPid] = useState(projectId);
   // What is missing shows under its own field. What the server refused shows above the buttons.
-  const [missing, setMissing] = useState<{ client?: string; title?: string }>({});
+  const [missing, setMissing] = useState<{ client?: string; title?: string; details?: string }>({});
   const [failed, setFailed] = useState<string | null>(null);
   // What goes with a new request. Once the request is made only what is missing is sent again, never the request.
   const [files, setFiles] = useState<File[]>([]);
@@ -148,9 +148,10 @@ export function TaskFormDialog({ open, onClose, projectId, task, onSaved, projec
     const gaps = {
       client: !task && !pid ? "Choose a client." : undefined,
       title: title.trim() ? undefined : "Say what you need.",
+      details: !theirs && (task ? details() : description).trim().length > 2000 ? "This is too long. Put the rest in a file or a message." : undefined,
     };
     setMissing(gaps);
-    if (gaps.client || gaps.title) return;
+    if (Object.values(gaps).some(Boolean)) return;
     setFailed(null);
     setBusy(true);
     const marks = files.map(fileMark);
@@ -297,9 +298,10 @@ export function TaskFormDialog({ open, onClose, projectId, task, onSaved, projec
           </Field>
         </div>
         {theirs ? null : (
-          <Field label="Details (optional)">
-            <Textarea rows={4} maxLength={2000} value={description} onChange={(e) => {
+          <Field label="Details (optional)" error={missing.details}>
+            <Textarea rows={4} value={description} onChange={(e) => {
                 setDescription(e.target.value);
+                setMissing((m) => ({ ...m, details: undefined }));
                 setRestored(false);
               }} placeholder="What it should cover, tone, anything to avoid" />
           </Field>

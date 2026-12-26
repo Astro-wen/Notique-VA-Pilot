@@ -186,7 +186,7 @@ export function NewTicketDialog({ open, suggest = false, onClose, projectId, age
           <Input value={title} onChange={(e) => change({ title: e.target.value })} maxLength={140} placeholder="Shortlist 3 bed homes near Lincoln Elementary" />
         </Field>
         <Field label={suggest ? "What you would do" : `What ${first} asked for`} error={checked && !description.trim() ? (suggest ? "Write what you would do." : `Write what ${first} asked for.`) : null}>
-          <Textarea rows={3} maxLength={2000} value={description} onChange={(e) => change({ description: e.target.value })} />
+          <Textarea rows={3} value={description} onChange={(e) => change({ description: e.target.value })} />
         </Field>
         <div className="grid grid-cols-2 gap-3">
           <Field label="Category">
