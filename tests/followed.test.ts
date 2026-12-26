@@ -9,7 +9,7 @@ import { sentenceNow, thingMoved } from "@/lib/server/movedPromise";
 import { yearReplaced } from "@/lib/client/years";
 import { otherDays } from "@/components/va/words";
 import { amountParts, stillThere } from "@/lib/client/amounts";
-import { changeForUser, expectedOpen } from "@/lib/client/format";
+import { changeForUser, correctionForUser, dayNeededBy, expectedOpen } from "@/lib/client/format";
 import { cancelledFor } from "@/lib/cancelled";
 
 // What one conversation after another does to the work: a request in a note, a promise made anew, a promise dropped.
@@ -5118,4 +5118,21 @@ test("f22: a year is replaced only when the two sentences are certain", () => {
     ["The deck is from 2016.", "The furnace is from 2018."],
     ["The deck is 2016 square feet.", "The deck is 2018 square feet."],
   ]) assert.equal(change(a, b), null, a);
+});
+
+test("f29: a person reads which day was moved, where the words of the request name none, and the stored line stays as it is", async () => {
+  const text = await user("createTask", { project_id: PROJECT, title: "Write a text to Connie about the inspection", description: "Tell Connie the day, the hour and the address.", needed_by: "2026-12-28" });
+  const named = await user("createTask", { project_id: PROJECT, title: "Send me the comps by Monday, December 28", description: "Three sales.", needed_by: "2026-12-28" });
+  const shown = async (id: string, as = va) => { const t = await ticketOf(as, id); return [t.only_needed ?? false, dayNeededBy(correctionForUser(t.description, as === user ? "Diane" : null), t).split("\n")[0]]; };
+  assert.equal((await shown(text.id))[0], false);
+  for (const t of [text, named]) await user("updateTask", { task_id: t.id, needed_by: "2026-12-29" });
+  assert.deepEqual(await shown(text.id), [true, "Diane changed the day this is needed by from Monday, December 28 to Tuesday, December 29."]);
+  assert.deepEqual(await shown(text.id, user), [true, "You changed the day this is needed by from Monday, December 28 to Tuesday, December 29."]);
+  assert.match((tables.tasks.find((t) => t.id === text.id) as Row).description, /^Diane changed the day from Monday, December 28 to Tuesday, December 29\.\n/);
+  assert.deepEqual(await shown(named.id), [false, "Diane changed the day from Monday, December 28 to Tuesday, December 29."]);
+  // A promise is due on its day: that is no day it is needed by.
+  await submit(await add(user, "Call", "text_upload", [PLUMBERS]));
+  const promise = tables.tasks.at(-1) as Row;
+  await user("updateTask", { task_id: promise.id, needed_by: "2026-12-30" });
+  assert.equal((await shown(promise.id))[0], false);
 });

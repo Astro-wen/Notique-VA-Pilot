@@ -2,7 +2,7 @@
 import { useEffect, useLayoutEffect, useRef, useState } from "react";
 import { Send } from "lucide-react";
 import { rpc } from "@/lib/client/api";
-import { CHANNEL_LABEL, correctionForUser, dateTime, inSentence, saidAbove } from "@/lib/client/format";
+import { CHANNEL_LABEL, correctionForUser, dayNeededBy, dateTime, inSentence, saidAbove } from "@/lib/client/format";
 import { cancelledFor } from "@/lib/cancelled";
 import { whoActed } from "@/lib/client/who";
 import type { TaskMessage } from "@/lib/types";
@@ -44,6 +44,8 @@ interface Props {
   above?: string | string[] | null;
   /** Stands right under the last message. */
   below?: React.ReactNode;
+  /** The request, for the line that says its day was moved. */
+  request?: { only_needed?: boolean };
 }
 
 /** What is typed and not sent yet: a message, and as the VA also what the user said elsewhere. */
@@ -144,7 +146,7 @@ export function TaskThread(props: Props) {
   return <Thread key={key} unsentKey={key} {...props} />;
 }
 
-function Thread({ unsentKey, taskId, messages, viewer, otherName = "User", disabled, canAsk, onSent, tz, placeholder, above, below }: Props & { unsentKey: string }) {
+function Thread({ unsentKey, taskId, messages, viewer, otherName = "User", disabled, canAsk, onSent, tz, placeholder, above, below, request }: Props & { unsentKey: string }) {
   const { me } = useSession();
   const toast = useToast();
   const rootRef = useRef<HTMLDivElement>(null);
@@ -287,7 +289,7 @@ function Thread({ unsentKey, taskId, messages, viewer, otherName = "User", disab
             return (
               <div key={m.id} className="space-y-2">
                 <div className="text-center text-xs text-ink-3 pointer-coarse:text-[13px]">
-                  {off?.line ?? asYou(m.body)} <span className="whitespace-nowrap tabular-nums">{at}</span>
+                  {off?.line ?? dayNeededBy(asYou(m.body), request)} <span className="whitespace-nowrap tabular-nums">{at}</span>
                 </div>
                 {off ? <Bubble mine={false}>{off.reason}</Bubble> : null}
               </div>

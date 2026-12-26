@@ -665,3 +665,9 @@ test("what is missing names nobody to get it from", () => {
   ]) says(same, same);
 });
 
+
+test("f61: what waits for the User's yes names the User, and a listing agent is left alone", () => {
+  assert.equal(herName("Card wording, which the agent must approve", "June"), "Card wording, which June must approve");
+  for (const verb of ["has to approve", "needs to approve", "should approve"]) assert.equal(herName(`The basket total, which the agent ${verb}.`, "June"), `The basket total, which June ${verb}.`);
+  for (const same of ["The showing time, which the agent must approve.", "Ask Carla Dunn about the sign, which the agent must approve.", "The listing agent must approve the time."]) assert.equal(herName(same, "June"), same);
+});

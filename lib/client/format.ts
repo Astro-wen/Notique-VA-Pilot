@@ -366,6 +366,9 @@ export function correctionForTicket(text: string, was: string): string {
   return text;
 }
 
+/** Only for the eye, "changed the day this is needed by from": where the request is about something with a day of its own, the moved day could be taken for that one. Everything that reads the line knows the stored words. */
+export const dayNeededBy = (text: string, task: { only_needed?: boolean } | null | undefined): string => (task?.only_needed ? text.replace(/^([^\s:]{1,60} changed the day) from /, "$1 this is needed by from ") : text);
+
 /** The first line of a ticket when something changed after it was opened: a correction, another day, a newer conversation. */
 const CHANGE_LINES = [CORRECTED, /^[^\s:]{1,60} (?:changed the day from|set the day to) /, /^After ".+?": /];
 

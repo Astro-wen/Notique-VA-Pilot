@@ -850,6 +850,7 @@ export function Ticket({ nav, taskId, onChanged }: { nav: VaNav; taskId: string;
               taskId={task.id}
               messages={history}
               viewer="va"
+              request={task}
               otherName={first}
               tz={tz}
               canAsk={open}

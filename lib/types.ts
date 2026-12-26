@@ -316,6 +316,8 @@ export interface Task {
   origin_event_title?: string | null;
   /** The day in `promised` is when the user needs this ("Needed by"), and not a day promised to a client ("Promised for"). */
   is_request?: boolean;
+  /** Its first line tells of a moved day that its own words never name. Shown to a person, that line says which day it is. See dayNeededBy. */
+  only_needed?: boolean;
   /** Open tickets only: the title of a later conversation after which this may no longer be needed. */
   maybe_dropped?: string | null;
   /** The day the user promised the client, or needs it by, as YYYY-MM-DD. It is the due day while there is no ETA. */

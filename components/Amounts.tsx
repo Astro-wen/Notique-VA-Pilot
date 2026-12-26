@@ -1,17 +1,18 @@
 "use client";
 import { amountParts, type AmountPart, type Correction, type Hand } from "@/lib/client/amounts";
+import { dayNeededBy } from "@/lib/client/format";
 import type { ChangedSince } from "@/lib/types";
 import { Linked } from "./TaskThread";
 
 /** The words of a request, with an amount or a day that has changed since struck through and the new one behind it. */
-export function Amounts({ text, changes, corrected, hand, onAfter }: { text: string; changes?: ChangedSince[] | null; /** The note of the request, when the User corrected it. */ corrected?: Correction[]; /** The request, for its instruction: a day moved by hand is struck. */ hand?: Hand | null; /** Opens the later conversation the text begins with: After "...": */ onAfter?: () => void }) {
+export function Amounts({ text, changes, corrected, hand, onAfter }: { text: string; changes?: ChangedSince[] | null; /** The note of the request, when the User corrected it. */ corrected?: Correction[]; /** The request, for its instruction: a day moved by hand is struck. */ hand?: (Hand & { only_needed?: boolean }) | null; /** Opens the later conversation the text begins with: After "...": */ onAfter?: () => void }) {
   return (
     <>
       {amountParts(text, changes, corrected, undefined, hand ?? null).map((part, i) =>
         part.now !== undefined ? (
           <Struck key={i} part={part} />
         ) : (
-          <AfterLinked key={i} text={part.text} onAfter={i === 0 ? onAfter : undefined} />
+          <AfterLinked key={i} text={i === 0 ? dayNeededBy(part.text, hand) : part.text} onAfter={i === 0 ? onAfter : undefined} />
         ),
       )}
     </>

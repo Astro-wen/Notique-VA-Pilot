@@ -493,6 +493,7 @@ export function TaskCard({ taskId, row, corrected, vaName, tz, preview, onClose,
         // Where it came from stands above.
         messages={data.messages.filter((m) => m !== parts && (m.sender_role !== "system" || !OPENED_LINE.test(m.body)))}
         viewer={preview ? "va" : "agent"}
+        request={task}
         tz={tz}
         above={[requestParts(task.description).change ?? [], (task.changed_since ?? []).map((c) => c.statement)].flat()}
         placeholder={[answerFirst ? "Answer" : "Message", vaName].filter(Boolean).join(" ")}

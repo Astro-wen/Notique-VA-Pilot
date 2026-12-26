@@ -2192,6 +2192,13 @@ function withTicketDay<T extends { id: string; section: string; tag?: string | n
   return notes.map((f) => (f.section === "next_steps" && isWork(f.tag) && f.verdict !== "declined" ? { ...f, ...days.get(f.id) } : f));
 }
 
+/** Whether the day at the head of this request was moved and its own words name no day it could be: "Tell them the day and the hour". */
+function onlyNeeded(t: Task): boolean {
+  const read = t.created_at.slice(0, 10);
+  const days = saidDays((correctionIn(t.description)?.match(/ changed the day from (.+)$/)?.[1] ?? "").replace(/ to (?=[A-Z][a-z]+day, )/, "\n"), read) ?? [];
+  return days.length > 0 && !days.some((d) => namesDay(`${t.title}\n${withoutCorrection(t.description)}`, d.day)) && !t.origin_fact_id;
+}
+
 async function decorateTasks(tasks: Task[], /** For the User's own page. */ hers = false): Promise<Task[]> {
   if (tasks.length === 0) return [];
   // The ids travel in the address of the request, so a long list is read in parts.
@@ -2217,6 +2224,7 @@ async function decorateTasks(tasks: Task[], /** For the User's own page. */ hers
     day_met: met.has(t.id),
     day_first: moved.get(t.id) ?? null,
     is_request: promised.get(t.id)?.request ?? false,
+    ...(promised.get(t.id)?.request && kinds.get(t.id)?.day_kind === "by" && onlyNeeded(t) ? { only_needed: true } : {}),
     maybe_dropped: doubts.get(t.id) ?? null,
     logged_ms: Number(t.logged_ms),
     project_name: clientOf(projects.find((p) => p.id === t.project_id)),
