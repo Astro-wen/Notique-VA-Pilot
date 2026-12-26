@@ -2883,7 +2883,7 @@ async function promisesOf(tasks: Task[], moved: MovedPromise[]) {
     // Moved by hand: the sentence says the older day, and a request without one is due on it.
     const hand = moved.find((m) => m.note === note?.id && m.to === day);
     if (hand) said = { before: before ?? hand.statement, statement: hand.now, day, by_hand: true };
-    else if (!said && day && task.day_first && task.day_kind === "by" && / changed the day from /.test(correctionIn(task.description) ?? "")) said = { before: `Due ${longDay(task.day_first)}.`, statement: `Due ${longDay(day)}.`, day, by_hand: true };
+    else if (!said && day && task.day_first && task.day_kind === "by" && / changed the day from /.test(correctionIn(task.description) ?? "")) said = { before: `Due ${longDay(task.day_first)}.`, statement: `Due ${longDay(day)}${task.day_time ? ` at ${task.day_time}` : ""}.`, day, by_hand: true };
     // The day of another thing that the promise names: "the checklist for the photo visit on".
     const older = note && checked.has(note.event_id) ? facts.filter((n) => n.id !== note.id && hold?.notes.has(n.id) && n.verdict !== "declined" && Date.parse(n.created_at) < Date.parse(note.created_at)) : [];
     const others = older.flatMap((n) => thingMoved(n.statement, note!.statement, [day, task.day_first], n.created_at.slice(0, 10)) ?? []);
@@ -3010,7 +3010,8 @@ function movedDaysOf(task: Task, said: DayCorrection | null, moved: MovedPromise
   return [
     ...(by && task.promised ? own.map((was) => ({ was, now: longDay(task.promised as string), said: mine?.statement ?? text, moved: by })) : []),
     // "A list" and "the details" can be of anything.
-    ...moved.filter((m) => m !== mine && !own.includes(m.from)).flatMap((m) => { const of = ownThings(m.statement); return of.length ? [{ was: m.from, now: longDay(m.to), said: m.statement, moved: m.by, of }] : []; }),
+    // The day of a promise without a sentence of its own is taken out later, by its own note. It hides no other promise that had the same day.
+    ...moved.filter((m) => m !== mine && (!own.includes(m.from) || (!mine && !!task.origin_fact_id))).flatMap((m) => { const of = ownThings(m.statement); return of.length ? [{ was: m.from, now: longDay(m.to), said: m.statement, moved: m.by, of }] : []; }),
   ];
 }
 

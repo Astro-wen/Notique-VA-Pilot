@@ -528,3 +528,56 @@ test("f20: an amount typed without its sign is struck, and one that is a size is
   const lot = { before: "They want a 12,000 sq ft lot at a good price.", statement: "They want a 15,000 sq ft lot at a good price." };
   assert.equal(marked(amountParts("Find a 12,000 sq ft lot at a good price.", [], [lot], "2026-12-25")), "Find a 12,000 sq ft lot at a good price.");
 });
+
+/** An instruction whose promise moved by hand, with the day of both sentences written where # stands. */
+const movedByHand = (text: string, promise: string, [old, now]: [string, string], [from, to]: [string, string], day_kind = "by") => marked(amountParts(text.replaceAll("#", old), null, [{ before: promise.replace("#", old), statement: promise.replace("#", now), day: to, by_hand: true }], "2026-12-26", { day_kind, day_first: from, promised: to }));
+
+test("I1: the older day of a promise is struck behind by, whoever sends it, and its hour goes with it", () => {
+  const days = [["Tuesday, December 29 at 3 PM", "Thursday, December 31 at 11 AM"], ["2026-12-29", "2026-12-31"]] as [[string, string], [string, string]];
+  const promise = "Ruth will send Helen the listing description by #.";
+  const read = (text: string, said = promise, kind = "by") => movedByHand(text, said, ...days, kind);
+  const struck = `~${days[0][0]}~${days[0][1]}`;
+  for (const text of [
+    "Write a listing description. Ruth will review it and send it to Helen by #.",
+    "Jarvis will review and send it by #.",
+    "Ruth will send the text to Helen by #.",
+    "Ruth reviews it and sends it by #.",
+    "Put it in a short message Ruth can send to Owen and Priya by #.",
+    "Two paragraphs, ready to send to Helen by #.",
+    "Ask the agent for the text, so it can be sent to Helen by #.",
+    "Say that Paula's tax forms will reach Dana from Ruth by #.",
+    "Say that the listing description will reach Dana by #.",
+    "Ruth will send it to Helen no later than #.",
+    "Ruth will send it to Helen not later than #.",
+    "Ruth will send it to Helen on or before #.",
+    "Ruth will send it to Helen before #.",
+    "Send it to Helen before #.",
+    "Order it by #.",
+  ]) assert.equal(read(text), text.replace("#", struck), text);
+  // No promise sentence is known for certain: only what names no other work.
+  const due = (text: string) => read(text, "Due #.");
+  for (const text of ["Say that Paula's signed tax forms will reach Dana from Nora by #.", "Nora will review and send it by #."]) assert.equal(due(text), text.replace("#", struck), text);
+  // The line of her correction and the deadline below it are both the promise.
+  assert.equal(read("Corrected by Ruth: Ruth will send Helen the listing description by #.\n\nThree paragraphs. Deliver by #."), `Corrected by Ruth: Ruth will send Helen the listing description by ${struck}.\n\nThree paragraphs. Deliver by ${struck}.`);
+  // The same day, given to somebody or something else.
+  for (const text of [
+    "June will send it to Tom by #.",
+    "Helen will review it and send it to Tom by #.",
+    "Helen will sign it and return it by #.",
+    "The lender needs it by #.",
+    "Say that the appraiser's report will reach Dana by #.",
+    "Say that the keys will reach Dana from Tom by #.",
+    "Remind Paula that Tom will review and send it by #.",
+    "The contract says Ruth will send the deposit by #.",
+    "Ask the lender for papers that are ready to send to Tom by #.",
+    "Ask if they can be sent by #.",
+    "Say that Ruth will send the offer closing by #.",
+    "Ruth will have an answer from the lender by #.",
+    "Write a listing description for the open house on #.",
+    "The inspection is on #. Ruth will send it.",
+    "Offers are due by #.",
+  ]) assert.equal(read(text), text.replace("#", days[0][0]), text);
+  // Before a day can be the day a thing happens on. The word has to be the same.
+  assert.equal(read("Put it in a message Ruth can send to Gwen before #.", "Ruth will send Gwen three sales before #.", "before"), `Put it in a message Ruth can send to Gwen before ${struck}.`);
+  assert.equal(read("Put it in a message Ruth can send to Gwen before the closing on #.", "Ruth will send Gwen three sales before the closing on #.", "before"), `Put it in a message Ruth can send to Gwen before the closing on ${days[0][0]}.`);
+});

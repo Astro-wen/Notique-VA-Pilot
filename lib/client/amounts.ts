@@ -194,7 +194,7 @@ const DO = new RegExp(
 );
 /** A clause of its own, or somebody else's deadline: "the lender needs", "offers are due", "remind Connie to sign", "an extension". */
 const NOT_ITS_OWN = /\b(?:that|which|who|whose|if|whether|when|while|once|until|unless|because|since|not|is|are|was|were|be|been|am|needs?|wants?|must|has|have|had|asked|expects?|will|would|should|can|could|may|might|due|good|valid|extension)\b|n['\u2019]t\b|\bto\s+(?!(?:the|a|an|her|his|their|my|our|your|its|all|both|each|every|him|them|us|me|you|everyone)\b|\d|\p{Lu})\p{Ll}/u;
-const BY_WORD = /(?:^|\s)(?:by|due|no later than)\s+(?:on\s+)?(?:(?:this|next)\s+)?$/i;
+const BY_WORD = /(?:^|\s)(?:by|before|due|no later than|not later than|on or before)\s+(?:on\s+)?(?:(?:this|next)\s+)?$/i;
 /** What she sends on herself: "so I can send them to Rosalie by", "for me to send by". */
 const HER_OWN = /(?:\bso\s+(?:that\s+)?(?:I|we)\s+can\s+send|\bfor\s+(?:me|us)\s+to\s+(?:review\s+and\s+)?send)(?:\s+(?!(?:before|after|when|once|if|that|which|who|so|because|until|while|and|or|but|with|for|about|is|are|due|asking|requesting|offering|confirming|calling|saying|telling|reminding|stating|proposing|inviting)\b|to\s+(?!(?:me|us|him|her|them|the|a|an|his|their|my|our)\b)\p{Ll})[\p{L}\d'\u2019.$-]+){0,7}$/u;
 /** "The papers the seller promised by": what somebody else did by a day. */
@@ -209,7 +209,7 @@ const WHOM = `(?:me|us|him|her|them|${NAME}(?:\\s+(?:and\\s+)?${NAME}){0,3}|(?:t
  * "Send Connie the HOA documents". A thing with a deadline of its own in front of "by" is none: "a plan for listing",
  * "the offer with a closing", "three rentals available".
  */
-const SEND = `(?:${cap("send|email|e-mail|text|mail|deliver|forward|share|return|submit|upload|post|finish|complete|print")})`;
+const SEND = `(?:${cap("send|email|e-mail|text|mail|deliver|forward|share|return|submit|upload|post|finish|complete|print|order")})`;
 // The last word of what is sent is the thing itself: "an offer closing by", "two homes ready by" and "the contract Connie signs by" end on somebody else's day.
 const WHAT = `(?:\\s+(?:it|them|this|these|that|everything|all|both)(?:\\s+(?:back|over))?|(?:\\s+(?:me|us|${NAME}(?:\\s+and\\s+${NAME})?))?\\s+(?:the|a|an|her|his|their|my|our|\\d+|two|three|four|five)\\s+(?:${OBJ}\\s+){0,4}?(?!\\p{L}+ing\\b|(?:ready|vacant|signed|signs|sign|accepts?|returns?)\\b)${OBJ})`;
 // Behind "and" the verb needs what is sent or to whom: "for signature and return by" is the client's deadline. "And submit a bid by" is the vendor's.
@@ -345,15 +345,31 @@ function speaksOfIt(before: string, behind: string, was: string, is: string): bo
 }
 /** Behind a day that surely moved a place may stand as well: "at the Birch Hollow Road house". */
 const AT_PLACE = new RegExp(`^,?\\s+at\\s+${PLACE}`, "u");
+/** "Walter will review it and send it to Tom by", "Paula's tax forms will reach Dana from Nora by", "ready to send to Nadia by". */
+const REVIEWED = new RegExp(`(?<![\\p{L}'\u2019-])(${NAME})\\s+(?:will|can)\\s+review\\s+(?:(?:it|them)\\s+)?and\\s+(?:send|email|text)(?:\\s+(?:it|them))?(?:\\s+to\\s+${WHOM})?$`, "u");
+const REACHES = new RegExp(`\\bwill\\s+reach\\s+${WHOM}(?:\\s+from\\s+(${NAME}))?$`, "u");
+const TO_BE_SENT = new RegExp(`\\b(?:(?<!\\b(?:is|are|be)\\s+)ready\\s+to\\s+send|so\\s+(?:that\\s+)?(?:it|they)\\s+can\\s+be\\s+sent)(?:\\s+to\\s+${WHOM})?$`, "u");
 /**
- * "So Ruth can send the names to June by": the deadline of this very work, when the promise says that Ruth will do it.
+ * "So Ruth can send the names to June by", "Ruth will send it to June by": the deadline of this very work, when the promise says that Ruth will do it.
  * What she sends must be the thing itself: "an offer closing by" and "two homes ready by" end on somebody else's day.
+ * Somebody else counts only where the sentence begins with the one who reviews it and sends it, and it does not go to that person.
  */
 function herDeadline(before: string, was: string, is: string): boolean {
+  const word = BY_WORD.exec(before);
+  if (!word) return false;
+  const clause = before.slice(0, word.index);
   const who = /^(\p{Lu}[\p{L}'\u2019-]*) will\b/u;
   const name = who.exec(was)?.[1];
-  if (!name || who.exec(is)?.[1] !== name) return false;
-  const sends = new RegExp(`(?:\\bso\\s+(?:that\\s+)?${name}\\s+can|\\bfor\\s+${name}\\s+to)\\s+(?:review\\s+(?:it\\s+)?and\\s+)?(?:send|email|text|give|get|share)\\b(.{0,60}?)\\s+by\\s+(?:on\\s+)?$`, "u").exec(before);
+  const promises = !!name && who.exec(is)?.[1] === name;
+  if (TO_BE_SENT.test(clause)) return true;
+  const reviews = REVIEWED.exec(clause)?.[1];
+  if (reviews) return reviews === name || (/^\p{Lu}[^\s]*\s+(?:will|can)\b/u.test(clause) && !new RegExp(`(?<!\\p{L})${reviews}(?!\\p{L})`, "u").test(`${was} ${is}`));
+  const reaches = REACHES.exec(clause);
+  if (reaches && !/\b(?:the|an?)\s+\p{Ll}+['\u2019]/u.test(clause)) return reaches[1] ? !name || (promises && reaches[1] === name) : ownThings(was).some((w) => ownThings(clause).includes(w));
+  // What a paper says of her by a day is another matter.
+  if (!promises || /\b(?:says|said|states|requires?d?)\b/i.test(clause)) return false;
+  const verb = "(?:send|email|text|give|share|order)";
+  const sends = new RegExp(`^[^]*(?<![\\p{L}'\u2019-])(?:(?:for\\s+${name}\\s+to|${name}\\s+can)\\s+(?:review\\s+(?:(?:it|them)\\s+)?and\\s+)?(?:${verb}|get)|${name}\\s+will\\s+(?:review\\s+(?:(?:it|them)\\s+)?and\\s+)?${verb}|${name}\\s+(?:reviews\\s+(?:it|them)\\s+and\\s+)?(?:sends|emails|texts))\\b(.{0,60}?)$`, "u").exec(clause);
   return !!sends && !NOT_ITS_OWN.test(sends[1]) && !ASKS.test(sends[1]) && !/(?:\p{L}ing|ready|vacant|signed|signs?|accepts?|returns?|before|after|once)\b/u.test(sends[1]) && !HAS_ITS_DAY.test(sends[1]);
 }
 
@@ -404,14 +420,20 @@ function dayMarks(text: string, facts: Correction[], own: Correction[], today: s
   for (const day of line ? new Set([hand?.day_first, saidDays(line[1], today)?.[0]?.day]) : [])
     if (day && day !== hand?.promised && !moves.has(day)) moves.set(day, [{ day, time: "", to: `${hand?.promised} `, now: line![2], whole: true }]);
   const days = moves.size ? saidDays(text, today) ?? [] : [];
-  const markOf = (move: Move): Mark[] => {
+  // Of a deadline each place counts by itself: the words in front of it say whose it is.
+  const marksOf = (move: Move): Mark[] => {
+    const every = days.filter((d) => d.day === move.day);
+    return move.own && every.length > 1 && hand?.day_kind !== "for" ? every.flatMap((d) => markOf(move, d)) : markOf(move);
+  };
+  const markOf = (move: Move, only?: (typeof days)[number]): Mark[] => {
     // "From December 29 to December 30" is right as it stands.
-    const here = days.filter((d) => d.day === move.day && !days.some((x) => (x.day === move.day ? `${x.day} ${x.time}` === move.to : move.to.startsWith(x.day)) && sentenceAt(text, x.start) === sentenceAt(text, d.start)));
+    const here = days.filter((d) => d.day === move.day && (!only || d === only) && !days.some((x) => (x.day === move.day ? `${x.day} ${x.time}` === move.to : move.to.startsWith(x.day)) && sentenceAt(text, x.start) === sentenceAt(text, d.start)));
     const [d] = here;
     const sure = () => {
       if (!move.own || !hand?.promised || !move.to.startsWith(hand.promised)) return false;
       const [front, behind] = [text.slice(sentenceStart(text.slice(0, d.start)), d.start), restOfSentence(text, d.end)];
-      if (hand.day_kind === "by") return herDeadline(front, ...move.own);
+      // "Before" can be the day a thing happens on. Only the same word directly in front of it counts there.
+      if (hand.day_kind === "by" || (hand.day_kind === "before" && /\bbefore\s+$/i.test(front))) return herDeadline(front, ...move.own);
       const due = move.own.some((x) => (saidDays(x, today) ?? []).some((y) => ANY_DEADLINE.test(x.slice(0, y.start)) || /\bbefore\s+(?:\p{L}+\s+){0,3}$/iu.test(x.slice(0, y.start))));
       return hand.day_kind === "for" && !due && speaksOfIt(front, behind, ...move.own);
     };
@@ -442,7 +464,7 @@ function dayMarks(text: string, facts: Correction[], own: Correction[], today: s
     return [{ start: d.start, end: d.end, now: move.now }];
   };
   // Two sentences can say the same move. One of them may use other words than the text.
-  return [...moves.values()].flatMap((said) => (said ?? []).map(markOf).find((marks) => marks.length > 0) ?? []);
+  return [...moves.values()].flatMap((said) => (said ?? []).map(marksOf).find((marks) => marks.length > 0) ?? []);
 }
 
 /** The amounts and days of a note that is no longer true. The day of the request, and any deadline, is another matter. */
