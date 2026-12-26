@@ -1,7 +1,7 @@
 "use client";
 import { useEffect, useRef, useState } from "react";
 import { createPortal } from "react-dom";
-import { deviceWord, keepNotices, notNow, shareStep, toOffer, turnOff, turnOn, useNotices } from "@/lib/client/push";
+import { allowSteps, deviceWord, keepNotices, notNow, shareStep, toOffer, turnOff, turnOn, useNotices } from "@/lib/client/push";
 import { firstName } from "@/lib/client/who";
 import type { MeResult } from "@/lib/types";
 import { useSession } from "../Session";
@@ -30,12 +30,14 @@ function usePress(refresh: () => Promise<void>) {
 }
 
 /** On an iPhone they work only once Notique is opened from the home screen. */
-function Steps() {
+const addSteps = () => [shareStep(), "Open Notique from there and sign in.", "Tap Turn on notices."];
+
+function Steps({ of }: { of: string[] }) {
   return (
     <ol className="mt-2 list-decimal space-y-1 pl-5 text-sm text-ink-2 pointer-coarse:text-[15px]">
-      <li>{shareStep()}</li>
-      <li>Open Notique from there and sign in.</li>
-      <li>Tap Turn on notices.</li>
+      {of.map((step) => (
+        <li key={step}>{step}</li>
+      ))}
     </ol>
   );
 }
@@ -60,7 +62,7 @@ function Offer({ me, assistant }: { me: MeResult; assistant: string }) {
         <Card className="p-4" data-tour="notices">
           <h2 className="text-[15px] font-semibold">Know when {assistant} needs you</h2>
           <p className="mt-1 text-sm text-ink-2 pointer-coarse:text-[15px]">This {deviceWord()} shows a notice when there is a question or finished work.</p>
-          {state === "add" ? <Steps /> : null}
+          {state === "add" ? <Steps of={addSteps()} /> : null}
           <div className="mt-3 flex flex-wrap gap-2">
             {state === "off" ? (
               <Button size="sm" className="pointer-coarse:!h-11" busy={busy} onClick={() => void press(() => turnOn(me))}>
@@ -111,7 +113,7 @@ export function NoticesWindow({ open, onClose }: { open: boolean; onClose: () =>
       <p className="text-sm pointer-coarse:text-[15px]" role="status">
         {here === "blocked" ? `Notices are turned off in this ${deviceWord()}'s settings.` : `Notices are ${here === "on" ? "on" : "off"} for this ${deviceWord()}.`}
       </p>
-      {here === "add" ? <Steps /> : null}
+      {here === "add" || here === "blocked" ? <Steps of={here === "add" ? addSteps() : allowSteps()} /> : null}
       {here === "on" || here === "off" ? (
         <Button className="mt-4" variant={here === "off" ? "primary" : "outline"} busy={busy} onClick={() => void press(() => (here === "on" ? turnOff(me) : turnOn(me)))}>
           {here === "on" ? "Turn off" : "Turn on notices"}

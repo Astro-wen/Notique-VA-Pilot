@@ -41,6 +41,14 @@ function choose(userId: string, choice: "on" | "off" | null) {
 export const onApplePhone = () => /iPhone|iPad|iPod/.test(navigator.userAgent) || (/Macintosh/.test(navigator.userAgent) && navigator.maxTouchPoints > 1);
 /** How she puts Notique on her home screen. On an iPhone, Safari 26 and later keeps Share behind a menu button. Its number stands after "Version/", the one of iOS no longer moves. */
 export const shareStep = () => (/iPhone/.test(navigator.userAgent) && Number(/Version\/(\d+)/.exec(navigator.userAgent)?.[1]) >= 26 ? "Tap the menu button in Safari, then Share, then Add to Home Screen." : "Tap Share, then Add to Home Screen.");
+/** How she lets Notique show notices again after a no, by what she holds. */
+export function allowSteps(): string[] {
+  if (onApplePhone()) return ["Open Settings, then Notifications.", "Tap Notique and turn on Allow Notifications.", "Open Notique again and tap Turn on notices."];
+  if (deviceWord() === "computer") return ["Click the icon to the left of the web address.", "Allow notifications for this site.", "Open Notique again and click Turn on notices."];
+  return fromIcon()
+    ? ["Open Settings, then Apps, then Notique.", "Tap Notifications and turn them on.", "Open Notique again and tap Turn on notices."]
+    : ["Tap the icon to the left of the web address.", "Tap Permissions, then Notifications, and allow them.", "Open Notique again and tap Turn on notices."];
+}
 /** Opened from the icon on the home screen. */
 export const fromIcon = () => window.matchMedia("(display-mode: standalone)").matches || (navigator as { standalone?: boolean }).standalone === true;
 /** What she holds, as the screens call it. */
@@ -57,9 +65,12 @@ const listen = (tell: () => void) => {
   heard.add(tell);
   // She may come back from the phone's own settings.
   document.addEventListener("visibilitychange", tell);
+  // The browser's own sheet over the page does not hide the page, it only takes the focus.
+  window.addEventListener("focus", tell);
   return () => {
     heard.delete(tell);
     document.removeEventListener("visibilitychange", tell);
+    window.removeEventListener("focus", tell);
   };
 };
 
