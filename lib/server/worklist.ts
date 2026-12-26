@@ -18,6 +18,8 @@ import { leadAnswers } from "./escalation";
 import { vasInOrder } from "./assistant";
 import { correctedNotes } from "./correctedNotes";
 import { DAILY_LATE } from "./service";
+import { SENT } from "./sentBy";
+import { backAt, metDays } from "./cameBack";
 import { firstName } from "@/lib/client/who";
 import { practiceMailAllowed } from "./mail/practice/allowed";
 import { dayText as dayIn, missesDay, spanWords, tzAbbr, wantedText } from "@/lib/client/format";
@@ -97,6 +99,10 @@ export interface TicketIn {
   title_parts?: AmountPart[];
   /** What is new on it since a VA opened it. */
   mark?: TicketMark | null;
+  /** How it was asked for. Null for a ticket the product opened. */
+  requested_via?: string | null;
+  /** When it was opened again after it was finished or cancelled. Read for an admin only, where it has no ETA. */
+  back_at?: string | null;
 }
 
 export interface ConversationIn {
@@ -177,8 +183,8 @@ export interface WorklistInput {
   admin?: boolean;
   /** For an admin: the first name of the assistant of each User who has one, and what was delivered lately. */
   assistants?: Map<string, string>;
-  /** For an admin: the requests, the files and the answers no VA has opened, whoever else looked at them. */
-  unopened?: { tickets: Set<string>; news: News[] };
+  /** For an admin: the files and the answers no VA has opened, whoever else looked at them. */
+  unopened?: News[];
   finished?: (Finished & { title_parts?: AmountPart[] })[];
 }
 
@@ -328,13 +334,13 @@ export interface Placed {
  * Overdue: its ETA has passed. The one that is the most days late comes first. Due today: its ETA falls on the user's today.
  * No ETA: when it was opened from a promise to the client, the promised day stands in for the ETA in every rule here,
  * and after that day the ticket is overdue by whole days. With neither it is listed under what it needs, an ETA, however new it is.
- * Before the next working day: due after today, on a day nobody works or the one before it comes to the same, so it stands
- * with what is due, after what is due today. "Before Monday" means the day before it.
+ * Before the next working day: its ETA is after today, on a day nobody works or the one before it comes to the same, so it
+ * stands with what is due, after what is due today. "Before Monday" means the day before it.
  * Waiting on the user with an ETA: listed only once its due day is today or past, after the tickets the VA can work on.
  * An ETA after today and within SOON_DAYS is coming up. A later one is not on the list.
- * A ticket without an ETA stays on the list until it has one, whatever its day and its state: one whose day is too far for Coming up
- * is listed under what it needs, an ETA. What no VA has opened comes first there and none of it is cut off, what waits on the user
- * comes last, and the ones with a day stand by that day after the ones without.
+ * A ticket without an ETA stays on the list until it has one, whatever its state. While its day is still ahead it is listed under
+ * what it needs, an ETA, however near that day is: the nearest day first, then the ones without a day by age. Of those, what no VA
+ * has opened comes first and what waits on the user last. None of what is new is cut off.
  * An ETA that misses the promised day (missesDay) gives way to it. The row goes by the promised day then: it is due
  * on that day and overdue after it, whatever the ETA says. It names both. An ETA given before the day changed plays no part.
  * Inside a group the tickets stand as on the page Tickets (standsAt).
@@ -380,11 +386,12 @@ export function placeTicket(t: TicketIn, now: Date, tz: string, userFirst: strin
   const opened = new Date(t.assigned_at ?? t.created_at);
   if (promised !== null) {
     const row = { at, ...dueOn(promised), when: wantedText(t, promised === today ? "today" : dayText(promised, today), promised < today) };
-    if (promised > today) return ahead(promised, lastDay(promised), row) ?? { group: "eta", rank: waiting ? 1 : t.mark === "New" ? -1 : 0, ...row };
+    if (promised > today) return { group: "eta", rank: -2, ...row };
     if (waiting) return { group: "tickets", rank: 3, ...row };
     return { group: "tickets", rank: promised < today ? 0 : 1, ...row };
   }
-  const since = `Opened ${dayWords(localDay(opened, tz), today)}`;
+  // "Opened" is what a VA does, here and on the ticket. What came out of a conversation, nobody sent.
+  const since = `${SENT.includes(t.requested_via ?? "") ? "Sent" : "Since"} ${dayWords(localDay(opened, tz), today)}`;
   return { group: "eta", rank: waiting ? 1 : rank, at, reason: waiting ? `${since}, waiting on ${userFirst}` : since, tone: waiting ? "waiting" : "plain", when: null };
 }
 
@@ -396,6 +403,11 @@ function whenText(at: Date, now: Date, tz: string): string {
 
 /** Something from a User that waits too long for a VA. */
 const waitingSince = (at: number, now: Date, tz: string): Pick<Placed, "at" | "reason" | "tone" | "when"> => ({ at, reason: `Waiting since ${dayText(localDay(new Date(at), tz), localDay(now, tz))}`, tone: "late", when: null });
+
+/** A request somebody sent that waits for its ETA. */
+const lacksEta = (t: Pick<TicketIn, "status" | "eta" | "requested_via">) => !t.eta && ["received", "in_progress"].includes(t.status) && SENT.includes(t.requested_via ?? "");
+/** Since when: when it was sent, or opened again. */
+const askedAt = (t: Pick<TicketIn, "assigned_at" | "created_at" | "back_at">) => Date.parse(t.back_at ?? t.assigned_at ?? t.created_at);
 
 /** A ticket the User wrote on, until a VA has answered. The newest message first. The ticket keeps its own row as well. */
 function placeMessage(m: NewMessage, now: Date, tz: string): Placed {
@@ -621,10 +633,11 @@ export function buildWorklist(input: WorklistInput, now: Date): Worklist {
     if (placed?.reason.startsWith("Overdue")) late(placed, { key: `ticket:${t.id}`, ...row }, { number: t.number });
     // On a ticket that is late already the row says that there is a new message.
     else if (now.getTime() - since > WAITED_MS) late(waitingSince(since, now, user.timezone), { key: `message:${t.id}`, ...row, new_message: null }, { number: t.number });
-    else if (input.unopened?.tickets.has(t.id) && now.getTime() - Date.parse(t.assigned_at ?? t.created_at) > WAITED_MS) late(waitingSince(Date.parse(t.assigned_at ?? t.created_at), now, user.timezone), { key: `ticket:${t.id}`, ...row }, { number: t.number });
+    // A request that still has no ETA, opened or not. While it waits on the User's answer it is not the VA's move.
+    else if (lacksEta(t) && now.getTime() - askedAt(t) > WAITED_MS) late(waitingSince(askedAt(t), now, user.timezone), { key: `ticket:${t.id}`, ...row }, { number: t.number });
   }
 
-  for (const n of input.unopened?.news ?? []) {
+  for (const n of input.unopened ?? []) {
     const user = users.get(n.agent_id);
     const since = Date.parse(n.since ?? n.at);
     if (!user || !["file", "answer", "not_true"].includes(n.kind) || now.getTime() - since <= WAITED_MS) continue;
@@ -811,7 +824,9 @@ export function worklistHandlers(kit: ServerKit, changesOn: (tasks: ChangeTask[]
     // Not known is not the same as late.
     if (jobRes.error) logDetail("job runs", jobRes.error);
     const since = ((jobRes.data ?? []) as { ran_at: string }[])[0]?.ran_at ?? null;
-    const late = !jobRes.error && (!since || now.getTime() - Date.parse(since) > DAILY_LATE);
+    // Before the first run the first account counts: on the first evening nothing is wrong yet.
+    const from = since ?? (jobRes.error ? undefined : ((await db().from("profiles").select("created_at").order("created_at", { ascending: true }).limit(1)).data as { created_at: string }[] | null)?.[0]?.created_at);
+    const late = !!from && now.getTime() - Date.parse(from) > DAILY_LATE;
     return { assistants, finished, daily_late: late ? { since } : undefined };
   }
 
@@ -910,7 +925,7 @@ export function worklistHandlers(kit: ServerKit, changesOn: (tasks: ChangeTask[]
         p.role === "admin" ? newsFrom(ids, NO_VIEWER, (error) => {
           logDetail("worklist news", error);
           return new kit.RpcError("The list did not load. Try again.", 500);
-        }) : [],
+        }, true) : [],
         correctedNotes("events.agent_id", ids, (error) => {
           logDetail("worklist corrected notes", error);
           return new kit.RpcError("The list did not load. Try again.", 500);
@@ -935,12 +950,12 @@ export function worklistHandlers(kit: ServerKit, changesOn: (tasks: ChangeTask[]
       let senders = senderRes.error || !practiceMailAllowed() ? [] : ((senderRes.data ?? []) as SenderIn[]);
       const emails = [...new Set(senders.flatMap((s) => (s.email ? [s.email] : [])))];
 
-      const [{ days, kinds, older }, unread, marks, titles, doubts, replaced, moved, contacts, answers, unopened] = await Promise.all([
+      const [{ days, kinds, older, met }, unread, marks, titles, doubts, replaced, moved, contacts, answers, back] = await Promise.all([
         daysSet(ticketRows.map((t) => t.id), failed).then(async (set) => {
           const days = new Map(ticketRows.map((t) => [t.id, ticketDay(Array.isArray(t.note) ? t.note[0] : t.note, set.get(t.id))]));
           const given = ticketRows.filter((t) => t.eta && days.get(t.id)?.day).map((t) => t.id);
-          const [kinds, etas] = await Promise.all([dayKinds(ticketRows, days, failed), given.length ? logRows(["task.eta"], given, failed) : []]);
-          return { days, kinds, older: olderEtas(etas, days) };
+          const [kinds, etas, met] = await Promise.all([dayKinds(ticketRows, days, failed), given.length ? logRows(["task.eta"], given, failed) : [], metDays(ticketRows, days, failed)]);
+          return { days, kinds, older: olderEtas(etas, days), met };
         }),
         newMessagesOn([...written.keys()], failed),
         changesOn(ticketRows).then((changes) => marksOn(ticketRows, changes, p, failed)),
@@ -950,13 +965,13 @@ export function worklistHandlers(kit: ServerKit, changesOn: (tasks: ChangeTask[]
         daysSet(noteRows.map((n) => suggested(n.tasks)).filter(Boolean), failed),
         emails.length ? inParts(emails, 40, async (part) => (((await db().from("client_contacts").select("agent_id,project_id,value").eq("kind", "email").in("value", part)).data ?? []) as { agent_id: string; project_id: string; value: string }[])) : null,
         leadAnswers(rows<ConversationIn>(conversationRes).filter((e) => e.status === "in_review").map((e) => e.id), failed),
-        forAdmin ? marksOn(ticketRows.filter((t) => ["in_app", "several"].includes(t.requested_via ?? "")), new Map(), NO_VIEWER, failed) : null,
+        forAdmin ? backAt(ticketRows.filter(lacksEta).map((t) => t.id), failed) : null,
       ]);
       // A delivered ticket is on the list only for a message the User wrote since.
       const answered = [...written.values()].filter((t) => t.status === "delivered" && unread.has(t.id));
       const tickets = ticketRows.map((t): TicketIn => {
         const { day, request } = days.get(t.id) ?? { day: null, request: false };
-        return { ...t, promised: day, ...kinds.get(t.id), eta_older: older.has(t.id), is_request: request, new_message: asNew(unread.get(t.id)), waits_since: unread.get(t.id)?.[0].created_at ?? null, mark: marks.get(t.id) ?? null, title_parts: titles.get(t.id), maybe_dropped: doubts.get(t.id) ?? null };
+        return { ...t, promised: met.has(t.id) ? null : day, ...kinds.get(t.id), back_at: back?.get(t.id) ?? null, eta_older: older.has(t.id), is_request: request, new_message: asNew(unread.get(t.id)), waits_since: unread.get(t.id)?.[0].created_at ?? null, mark: marks.get(t.id) ?? null, title_parts: titles.get(t.id), maybe_dropped: doubts.get(t.id) ?? null };
       });
       const delivered = answered.map((t): TicketIn => ({ ...t, promised: null, new_message: asNew(unread.get(t.id)), waits_since: unread.get(t.id)?.[0].created_at ?? null, title_parts: titles.get(t.id) }));
       const zone = new Map(users.map((u) => [u.id, u.timezone]));
@@ -1000,7 +1015,7 @@ export function worklistHandlers(kit: ServerKit, changesOn: (tasks: ChangeTask[]
       const checked = rows<{ object_id: string; at: string }>(checkedRes);
       const checkins = users.map((u) => ({ user_id: u.id, count: checkinItems(asked, u.id, now, u.timezone).length, last_at: checked.find((c) => c.object_id === u.id)?.at ?? null }));
 
-      const list = buildWorklist({ users, clients, tickets: [...tickets, ...delivered], conversations, notes, watched: rows<{ project_id: string }>(watchRes).map((w) => w.project_id), lastActivity, activityComplete, senders, checkins, news, ...(forAdmin ? { admin: true, assistants: forAdmin.assistants, unopened: { tickets: new Set([...(unopened ?? [])].filter(([, mark]) => mark === "New").map(([id]) => id)), news: unopenedNews }, finished: forAdmin.finished.map((f) => ({ ...f, title_parts: titles.get(f.id) })) } : {}) }, now);
+      const list = buildWorklist({ users, clients, tickets: [...tickets, ...delivered], conversations, notes, watched: rows<{ project_id: string }>(watchRes).map((w) => w.project_id), lastActivity, activityComplete, senders, checkins, news, ...(forAdmin ? { admin: true, assistants: forAdmin.assistants, unopened: unopenedNews, finished: forAdmin.finished.map((f) => ({ ...f, title_parts: titles.get(f.id) })) } : {}) }, now);
       return forAdmin?.daily_late ? { ...list, daily_late: forAdmin.daily_late } : list;
     },
   };

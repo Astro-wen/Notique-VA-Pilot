@@ -30,7 +30,7 @@ export const promisedDay = (task: Task, tz: string) => (etaOf(task) ? null : pro
 
 /** The same whether or not there is an ETA. `text` says what that day is, `late` is how long ago it was, in words. */
 function promisedFor(task: Task, tz: string): { group: "overdue" | "today" | "soon" | "later"; text: string; late: string | null } | null {
-  if (!task.promised) return null;
+  if (!task.promised || task.day_met) return null;
   const at = Date.parse(task.promised);
   const today = Date.parse(ymd(tz));
   const text = wantedText(task, dayLine(task.promised, ymd(tz)), at < today);

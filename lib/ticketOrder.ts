@@ -1,7 +1,7 @@
 import { fromLocalInput, missesDay, toLocalInput } from "./client/format";
 import type { Task } from "./types";
 
-type Placed = Pick<Task, "number" | "eta" | "eta_older" | "promised" | "day_kind" | "day_time" | "mark" | "assigned_at" | "created_at">;
+type Placed = Pick<Task, "number" | "eta" | "eta_older" | "promised" | "day_met" | "day_kind" | "day_time" | "mark" | "assigned_at" | "created_at">;
 
 /** Where an open ticket stands among those of its group: lower rank first, then earlier, then the lower number. */
 export interface Standing {
@@ -18,7 +18,7 @@ export interface Standing {
  */
 export function standsAt(t: Placed, now: Date, tz: string): Standing {
   const eta = t.eta && !t.eta_older ? t.eta : null;
-  if (t.promised && (!eta || missesDay(t, eta, tz))) {
+  if (t.promised && !t.day_met && (!eta || missesDay(t, eta, tz))) {
     const whole = t.day_kind === "before" || t.promised < toLocalInput(now.toISOString(), tz).slice(0, 10);
     const at = fromLocalInput(`${t.promised}T${whole ? "00:00" : "23:59"}`, tz)?.getTime() ?? 0;
     // An ETA that misses only the hour is still the earlier of the two.

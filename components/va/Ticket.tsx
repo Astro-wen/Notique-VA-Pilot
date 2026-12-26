@@ -6,6 +6,7 @@ import { CHANNEL_LABEL, FEEDBACK_LABEL, clock, dateOnly, dateTime, fromLocalInpu
 import { deliveryRounds, earlierLabel } from "@/lib/client/rounds";
 import { REASON_MAX } from "@/lib/cancelled";
 import { SEVERAL } from "@/lib/several";
+import { lastWord } from "@/lib/lastWord";
 import { NONE, NO_CLIENT } from "@/lib/ownCard";
 import { CLOSED, OPEN_WORK } from "@/lib/tickets";
 import { TASK_CATEGORIES, type FileRow, type Task, type TaskDetail, type TaskMessage } from "@/lib/types";
@@ -380,10 +381,11 @@ export function Ticket({ nav, taskId, onChanged }: { nav: VaNav; taskId: string;
   // After a second delivery: what the User has now, and what the first one carried, as on her side.
   const rounds = task.status === "delivered" ? deliveryRounds(data, listed) : null;
   const stale = ready.find((f) => f.id === draftFile?.stale) ?? null;
-  // What is about no client can need only an answer: once a VA has written one, it is done without a file, as such notes are.
+  // What is about no client can need only an answer: once that is the last word, it is done without a file, as such notes are.
   const own = !!data.project.is_own;
   const byWords = own && !several && !deliverables.length;
-  const answered = byWords && data.messages.some((m) => m.sender_role === "va");
+  const last = byWords ? lastWord(task.status, data.messages) : null;
+  const answered = last === "answer";
   const noFile = several || answered;
   // The file was made from a draft that was written before the request changed.
   const fromDraft = ready.some((f) => f.id === data.draft?.saved_file?.id);
@@ -736,7 +738,7 @@ export function Ticket({ nav, taskId, onChanged }: { nav: VaNav; taskId: string;
         <div className="flex flex-wrap items-center gap-x-5 gap-y-1 text-[13px] tabular-nums text-ink-2">
           {task.delivered_at ? (
             <span>
-              {several || byWords ? "Finished" : `Delivered to ${first}`} {inSentence(dateTime(task.delivered_at, tz))}
+              {several || byWords ? "Finished" : `Delivered to ${first}`} {inSentence(dateTime(task.delivered_at, tz, true))}
             </span>
           ) : null}
           {task.status === "delivered" && !askTime ? (
@@ -865,7 +867,7 @@ export function Ticket({ nav, taskId, onChanged }: { nav: VaNav; taskId: string;
       {open ? (
         <div className="sticky bottom-0 -mx-4 flex flex-wrap items-center justify-end gap-3 border-t border-line bg-white px-4 py-3">
           <span className={cx("min-w-0 flex-1 basis-40 text-[13px] tabular-nums", stale ? "text-warn" : "truncate text-ink-3")} aria-live="polite">
-            {stale && draftFile?.problem ? <span className="text-bad">{draftFile.problem}</span> : stale ? (ready.length === 1 ? "The draft is newer than the file." : `The draft is newer than ${fileTitle(stale)}.`) : ready.length || noFile ? null : deliverables.length ? "Add the new version first." : own ? `Write to ${first} or add a deliverable first.` : "Add a deliverable first."}
+            {stale && draftFile?.problem ? <span className="text-bad">{draftFile.problem}</span> : stale ? (ready.length === 1 ? "The draft is newer than the file." : `The draft is newer than ${fileTitle(stale)}.`) : ready.length || noFile ? null : deliverables.length ? "Add the new version first." : last === "asked" ? `${first} has not answered your question yet.` : own ? `Write to ${first} or add a deliverable first.` : "Add a deliverable first."}
           </span>
           {stale ? (
             <Button variant="primary" busy={busy === "file"} onClick={() => void updateFile()}>

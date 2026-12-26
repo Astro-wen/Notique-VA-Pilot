@@ -51,17 +51,41 @@ const STORE_KEY = "notique.va.agent";
 /** Pages that can hold something typed for one User. They stay open when that User is taken away. */
 const HOLDS: VaView[] = ["project", "event", "checkin", "preview"];
 
-/** The Users who were taken from this VA while the page was open. Not known is not the same as taken: only a new list of Users says it. */
+/** The changes this VA has read, by User and time, in this browser. */
+const READ_KEY = "notique.va.lost";
+const lostKey = (u: { id: string; at: string }) => `${u.id} ${u.at}`;
+function readLost(): string[] {
+  try {
+    const kept: unknown = JSON.parse(window.localStorage.getItem(READ_KEY) ?? "[]");
+    return Array.isArray(kept) ? kept.filter((k) => typeof k === "string") : [];
+  } catch {
+    return [];
+  }
+}
+
+/** The Users who were taken from this VA, while the page was open or since the last visit. Not known is not the same as taken: only a new list of Users says it. */
 function useLost(me: MeResult | null) {
-  const [state, setState] = useState<{ me: MeResult | null; users: AgentSummary[]; /** The ones the notice names: not one that was closed before. */ said: AgentSummary[]; open: boolean }>({ me, users: [], said: [], open: false });
+  const [state, setState] = useState<{ me: MeResult | null; users: AgentSummary[]; /** The ones the notice names: not one that was closed before. */ said: { id: string; name: string }[]; open: boolean }>({ me: null, users: [], said: [], open: false });
   if (me !== state.me) {
     const now = me?.agents ?? [];
     const same = me?.profile.role === "va" && state.me?.profile.id === me.profile.id;
     const gone = same ? (state.me?.agents ?? []).filter((a) => !now.some((b) => b.id === a.id)) : [];
-    const still = (list: AgentSummary[]) => (same ? list.filter((a) => !now.some((b) => b.id === a.id)) : []);
-    const said = [...(state.open || !gone.length ? still(state.said) : []), ...gone];
-    setState({ me, users: [...still(state.users), ...gone], said, open: gone.length > 0 || (state.open && said.length > 0) });
+    const still = <T extends { id: string }>(list: T[]) => (same ? list.filter((a) => !now.some((b) => b.id === a.id)) : []);
+    const read = me?.lost?.length ? readLost() : [];
+    const away = (me?.lost ?? []).filter((u) => !read.includes(lostKey(u)) && ![...gone, ...state.said].some((a) => a.id === u.id));
+    const fresh = [...gone, ...away];
+    const said = [...(state.open || !fresh.length ? still(state.said) : []), ...fresh];
+    setState({ me, users: [...still(state.users), ...gone], said, open: fresh.length > 0 || (state.open && said.length > 0) });
   }
+  const told = state.me?.lost;
+  useEffect(() => {
+    if (!told?.length) return;
+    try {
+      window.localStorage.setItem(READ_KEY, JSON.stringify([...new Set([...readLost(), ...told.map(lostKey)])].slice(-50)));
+    } catch {
+      // Without a store the sentence shows once more next time.
+    }
+  }, [told]);
   return { users: state.users, names: state.said.map((u) => u.name.split(" ")[0]).join(" and "), open: state.open, close: () => setState((s) => ({ ...s, open: false })) };
 }
 
@@ -301,8 +325,8 @@ export function Console() {
             <Card className="mx-auto mt-10 max-w-md">
               <Empty
                 icon={<Inbox className="h-5 w-5" />}
-                title={lost.users.length ? `You no longer work with ${lost.names}` : "No Users assigned yet"}
-                body={me?.profile.role === "admin" ? "Add a User in Admin." : lost.users.length ? "Everything you saved is still there. Ask your admin." : "Ask your admin to add a User for you."}
+                title={lost.names ? `You no longer work with ${lost.names}` : me?.had_users ? "No Users assigned" : "No Users assigned yet"}
+                body={me?.profile.role === "admin" ? "Add a User in Admin." : lost.names ? "Everything you saved is still there. Ask your admin." : "Ask your admin to add a User for you."}
                 action={
                   me?.profile.role === "admin" ? (
                     <Link href="/admin" className="inline-flex h-9 items-center rounded-md bg-ink px-4 text-sm font-medium text-white">

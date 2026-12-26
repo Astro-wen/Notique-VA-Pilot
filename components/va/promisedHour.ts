@@ -1,10 +1,10 @@
 /** The ETA against the day and the hour the User promised. Only what is certain counts: a promise that shows no full hour has its day alone. */
-import { dayText, fromLocalInput, promisedAt, toLocalInput } from "@/lib/client/format";
+import { dayText, fromLocalInput, missesDay, promisedAt, toLocalInput } from "@/lib/client/format";
 import { isHoliday } from "@/lib/server/time";
 import type { Task, TaskMessage } from "@/lib/types";
 import { missedDay } from "./words";
 
-type Promised = Pick<Task, "eta" | "promised" | "status" | "is_request" | "day_kind" | "day_time">;
+type Promised = Pick<Task, "eta" | "promised" | "day_met" | "status" | "is_request" | "day_kind" | "day_time">;
 
 /** "today", "tomorrow", "yesterday" or "Thu, Jan 7", where the User is. */
 function nearDay(ymd: string, tz: string): string {
@@ -31,11 +31,15 @@ export function etaPresets(task: Promised, tz: string): { label: string; value: 
     label: `${away === 0 ? "Today" : away === 1 ? "Tomorrow" : day(away).toLocaleDateString("en-US", { weekday: "short", timeZone: "UTC" })} ${hour}`,
     value: `${day(away).toISOString().slice(0, 10)}T${hour === "9 AM" ? "09" : "17"}:00`,
   });
+  const ahead = (p: { value: string }) => (fromLocalInput(p.value, tz)?.getTime() ?? 0) > Date.now() + 30 * 60 * 1000;
   const [next, second] = [1, 2, 3, 4, 5, 6, 7].filter((away) => works(day(away)));
   const promised = promisedPreset(task, tz);
-  const first = promised && works(new Date(`${promised.value.slice(0, 10)}T00:00:00Z`)) ? [promised] : [];
-  const rest = [...(works(day(0)) ? [at(0, "5 PM")] : []), at(next, "9 AM"), at(next, "5 PM"), at(second, "5 PM")];
-  return [...first, ...rest.filter((p) => p.value !== first[0]?.value && (fromLocalInput(p.value, tz)?.getTime() ?? 0) > Date.now() + 30 * 60 * 1000)];
+  const rest = [...(works(day(0)) ? [at(0, "5 PM")] : []), at(next, "9 AM"), at(next, "5 PM"), at(second, "5 PM")].filter(ahead);
+  // Of a day without an hour, on a day nobody works, every other choice may come after it. Then the end of that day leads.
+  const last = task.promised && !promised && (task.day_kind ?? "by") !== "for" ? at((Date.parse(task.promised) - today) / 86400000 - (task.day_kind === "before" ? 1 : 0), "5 PM") : null;
+  const misses = (p: { value: string }) => missesDay(task, (fromLocalInput(p.value, tz) as Date).toISOString(), tz);
+  const first = promised ?? (last && ahead(last) && !misses(last) && rest.every(misses) ? last : null);
+  return [...(first ? [first] : []), ...rest.filter((p) => p.value !== first?.value)];
 }
 
 /** "Later than promised: today at noon", or "Later than Thu, Jan 7 at 10 AM" for the day of a showing. Null when the ETA is in time. */

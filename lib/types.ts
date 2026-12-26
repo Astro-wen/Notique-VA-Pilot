@@ -93,6 +93,8 @@ export interface EventRow {
   status: EventStatus;
   status_changed_at: string;
   error: string | null;
+  /** To staff, on one that could not be prepared: a second try can never help. */
+  no_retry?: boolean;
   due_at: string | null;
   audio_path: string | null;
   source_name: string | null;
@@ -322,6 +324,8 @@ export interface Task {
   day_moved?: boolean;
   /** The ETA was given before the day in `promised` became what it is. The User is not shown it until the VA gives one again. */
   eta_older?: boolean;
+  /** The work came once, was sent back, and the day in `promised` has passed since: it is not late by that day. */
+  day_met?: boolean;
   /** With day_moved: the first day this had, YYYY-MM-DD. The instruction was written with it. */
   day_first?: string | null;
   /** VA lists: what is new on it since a VA opened it. Never sent to the User. */
@@ -430,6 +434,9 @@ export interface MeResult {
   profile: Profile;
   /** For VAs and admins: users they can serve. Empty for users. */
   agents: AgentSummary[];
+  /** For VAs: the Users who were taken from them in the last 14 days, by first name, and whether they ever had one. */
+  lost?: { id: string; name: string; at: string }[];
+  had_users?: boolean;
   /** For users: the name of the VA assigned to them, if any. */
   assistant?: string | null;
   /** For users: their own mobile number. */
@@ -618,7 +625,7 @@ export interface ProjectListItem extends Project {
   /** Suggested follow-ups the user has not sent or dismissed. */
   suggested?: number;
   /** Requests the assistant has, for the list across clients on the home screen. */
-  with_assistant?: { id: string; title: string; eta: string | null; status: string; /** The promised day, YYYY-MM-DD, which stands in for a missing eta. */ promised?: string | null; /** The kind of that day, and its time, as on a Task. */ day_kind?: DayWord | null; day_time?: string | null; day_moved?: boolean; eta_older?: boolean; /** Something the user asked the assistant for, and not a promise to a client. */ is_request?: boolean; /** The line of its text that says what changed, or nothing. */ description?: string; /** The title of a later conversation after which this may no longer be needed. */ maybe_dropped?: string | null; /** As on a Task. */ title_parts?: AmountPart[]; seen_by?: string; }[];
+  with_assistant?: { id: string; title: string; eta: string | null; status: string; /** The promised day, YYYY-MM-DD, which stands in for a missing eta. */ promised?: string | null; /** The kind of that day, and its time, as on a Task. */ day_kind?: DayWord | null; day_time?: string | null; day_moved?: boolean; day_met?: boolean; eta_older?: boolean; /** Something the user asked the assistant for, and not a promise to a client. */ is_request?: boolean; /** The line of its text that says what changed, or nothing. */ description?: string; /** The title of a later conversation after which this may no longer be needed. */ maybe_dropped?: string | null; /** As on a Task. */ title_parts?: AmountPart[]; seen_by?: string; }[];
   /** Uploads that could not be read. */
   failed_events?: number;
   /** Notes that ask the User for a yes or no. */

@@ -8,6 +8,8 @@ import { everyOf } from "./needed";
 import { db } from "./supabase";
 import { cutWords } from "./work";
 
+export { questionIn } from "@/lib/lastWord";
+
 /** A reply (then message is its id), a changed day, or "No reply needed". */
 export const ANSWERED = "task.answered";
 const ACTS = [ANSWERED, "task.eta", "task.deliver"];
@@ -73,12 +75,4 @@ export async function newMessagesOn(taskIds: string[], fail: (error: unknown) =>
     everyOf<Answered>(taskIds, (ids) => db().from("audit_log").select("object_id,at,detail").in("action", ACTS).in("object_id", ids).order("at").order("id"), fail),
   ]);
   return newIn(said, answered);
-}
-
-/** The question a ticket waits on: what the VA asked last since the User wrote. */
-export function questionIn(said: Said[]): Said | null {
-  const newest = [...said].sort((a, b) => Date.parse(b.created_at) - Date.parse(a.created_at));
-  const hers = newest.findIndex((m) => m.sender_role === "agent");
-  const open = (hers === -1 ? newest : newest.slice(0, hers)).filter((m) => m.sender_role === "va");
-  return open.find((m) => m.body.includes("?")) ?? open[0] ?? null;
 }

@@ -3,7 +3,6 @@ import { useCallback, useEffect, useRef, useState } from "react";
 import { ArrowRightLeft, Check, Clock, Loader2, Plus, Trash2 } from "lucide-react";
 import { rpc } from "@/lib/client/api";
 import { SOURCE_LABEL, ago, agoWords, dateTime, remaining } from "@/lib/client/format";
-import { UNREADABLE } from "@/lib/server/log";
 import type { EventRow, QueueEvent, QueueResult, VerifyBy } from "@/lib/types";
 import { AddEventDialog } from "../AddEventDialog";
 import { useSession } from "../Session";
@@ -190,7 +189,7 @@ function NotReady({ group, rows, nav, reload, deletes, className }: { group: Gro
                 ) : (
                   <div className="flex items-center gap-1.5">
                     {/* The answer is written on the conversation, where the reason and the notes are. */}
-                    {group === "failed" && e.error === UNREADABLE ? null : (
+                    {group === "failed" && e.no_retry ? null : (
                       <Button size="sm" busy={!!busy[e.id]} onClick={() => (group === "escalated" && admin ? nav.go("event", { id: e.id }) : act(group === "failed" ? "retryEvent" : "reopenEvent", e.id))}>
                         {group === "failed" ? "Try again" : admin ? "Answer" : "Reopen"}
                       </Button>
@@ -337,7 +336,7 @@ function useAdded(nav: VaNav, reload: () => Promise<void>, data: QueueResult | n
       fresh.current = e.id;
       void reload();
       nav.refreshCounts();
-      if (e.status === "failed") toast("This could not be prepared. Try again.", { tone: "error" });
+      if (e.status === "failed") toast((e.no_retry && e.error) || "This could not be prepared. Try again.", { tone: "error" });
     },
   };
 }

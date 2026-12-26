@@ -66,6 +66,9 @@ import { NOT_YOURS, USER_CLOSED } from "@/lib/words";
 import { FEEDBACK, answersSince, marksOn, newsFrom, placeOf } from "./news";
 import { ESCALATED, LEAD_ANSWER, escalatedBy, leadAnswers } from "./escalation";
 import { sentBy } from "./sentBy";
+import { metDays } from "./cameBack";
+import { lostUsers } from "./lostUsers";
+import { lastWord } from "@/lib/lastWord";
 import { CANCELLED, OPENED, REOPENED, calledOff, firstOpened, givenOn, openedSince, unopenedOn } from "./opened";
 import { userNoteHandlers } from "./userNotes";
 import { lastTalk, withSummariesThatHold } from "./lastTalk";
@@ -817,10 +820,15 @@ async function systemMessage(taskId: string, body: string) {
   await db().from("task_messages").insert({ task_id: taskId, sender_role: "system", channel: "in_app", body });
 }
 
+const IMAGE = /\.(png|jpe?g|webp|gif|heic)$/i;
+
+/** A second try can never help. A screenshot or a recording is read by a model, which may find words the next time. */
+const triedInVain = (e: any): boolean => e.error === UNREADABLE || (e.error === NO_TEXT && !e.audio_path && !IMAGE.test(e.source_path ?? ""));
+
 function stripEvent(e: any, forAgent = false, withUnverified = false): EventRow {
   const { raw_text: _r, stt_id: _s, source_path: _p, submitted_by: _b, created_by: _c, ...rest } = e;
   void _r; void _s; void _p; void _b; void _c;
-  if (!forAgent) return { ...rest, error: conversationProblem(rest.error) } as EventRow;
+  if (!forAgent) return { ...rest, error: conversationProblem(rest.error), ...(rest.status === "failed" && triedInVain(e) ? { no_retry: true } : {}) } as EventRow;
   // Internal review data stays on the VA side. The AI summary shows before verification only where the caller asks for it.
   const showSummary = rest.status === "submitted" || (withUnverified && (rest.status === "ready" || rest.status === "in_review"));
   return { ...rest, settles: [], summary: showSummary ? rest.summary : null, checks: {}, review_ms: 0, escalation_note: null, audio_path: null, speaker_map: {}, error: rest.status === "failed" ? conversationProblem(rest.error) : null } as EventRow;
@@ -1648,7 +1656,7 @@ async function readAgain(event: { id: string; audio_path: string | null; raw_tex
   } else if (event.source_path) {
     // A screenshot thread or an uploaded file that could not be read the first time.
     const kept = await screenshotsOf(event.id);
-    const images = kept.length ? kept : /\.(png|jpe?g|webp|gif|heic)$/i.test(event.source_path) ? [event.source_path] : [];
+    const images = kept.length ? kept : IMAGE.test(event.source_path) ? [event.source_path] : [];
     await setEventStatus(event.id, "extracting", { error: null });
     await ingestSource(event.id, images.length ? { imagePaths: images } : { filePath: event.source_path });
   } else {
@@ -1904,11 +1912,11 @@ async function projectList(agentId: string, forHer: boolean): Promise<ProjectLis
     forHer ? comingFor(agentId, projects.filter((p) => !p.is_own && !p.archived_at).map((p) => p.id), settled) : [],
   ]);
   const finished = hers ? await finishedFor(tasks, new Set([...hers.waiting.values()].flat().map((r) => r.id))) : new Map<string, NonNullable<ProjectListItem["finished"]>>();
-  const [kinds, moved, older, seen] = await Promise.all([dayKinds(tasks, promised, unread), movedFrom(tasks, promised), etasOlder(tasks, promised), forHer ? seenBy(going) : new Map<string, string>()]);
+  const [kinds, moved, older, seen, met] = await Promise.all([dayKinds(tasks, promised, unread), movedFrom(tasks, promised), etasOlder(tasks, promised), forHer ? seenBy(going) : new Map<string, string>(), metDays(tasks, promised, unread)]);
   // The rows she reads the title of.
   const read = new Set([...going.map((t) => t.id), ...[...(hers?.waiting.values() ?? [])].flat().flatMap((r) => (["ready", "cancelled"].includes(r.kind) ? [r.id] : [])), ...[...finished.values()].flat().map((t) => t.id)]);
   const struck = hers ? await struckTitles(tasks.filter((t) => read.has(t.id)).map((t) => ({ ...t, promised: promised.get(t.id)?.day ?? null, day_kind: kinds.get(t.id)?.day_kind ?? null, day_first: moved.get(t.id) ?? null })), true) : new Map<string, AmountPart[]>();
-  const row = (t: Task) => ({ id: t.id, title: t.title, eta: t.eta ?? null, status: t.status, promised: promised.get(t.id)?.day ?? null, day_kind: kinds.get(t.id)?.day_kind ?? null, day_time: kinds.get(t.id)?.day_time ?? null, day_moved: moved.has(t.id), eta_older: older.has(t.id), is_request: promised.get(t.id)?.request ?? false, description: String(t.description ?? "").split("\n")[0], maybe_dropped: doubts.get(t.id) ?? null, title_parts: struck.get(t.id), ...(seen.has(t.id) ? { seen_by: seen.get(t.id) } : {}) });
+  const row = (t: Task) => ({ id: t.id, title: t.title, eta: t.eta ?? null, status: t.status, promised: promised.get(t.id)?.day ?? null, day_kind: kinds.get(t.id)?.day_kind ?? null, day_time: kinds.get(t.id)?.day_time ?? null, day_moved: moved.has(t.id), day_met: met.has(t.id), eta_older: older.has(t.id), is_request: promised.get(t.id)?.request ?? false, description: String(t.description ?? "").split("\n")[0], maybe_dropped: doubts.get(t.id) ?? null, title_parts: struck.get(t.id), ...(seen.has(t.id) ? { seen_by: seen.get(t.id) } : {}) });
   return projects.map((p) => {
     const ev = events.filter((e) => e.project_id === p.id);
     const last = ev.map((e) => e.occurred_at).sort().pop() ?? null;
@@ -2112,7 +2120,7 @@ async function decorateTasks(tasks: Task[]): Promise<Task[]> {
     doubtsOn(tasks.filter((t) => OPEN_WORK.includes(t.status)).map((t) => t.id)),
   ]);
   const [projects, events] = [q(projectRows) as any[], eventRows ? (q(eventRows) as any[]) : []];
-  const [kinds, moved, older] = await Promise.all([dayKinds(tasks, promised, unread), movedFrom(tasks, promised), etasOlder(tasks, promised)]);
+  const [kinds, moved, older, met] = await Promise.all([dayKinds(tasks, promised, unread), movedFrom(tasks, promised), etasOlder(tasks, promised), metDays(tasks, promised, unread)]);
   return tasks.map((t) => ({
     ...t,
     eta_older: older.has(t.id),
@@ -2120,6 +2128,7 @@ async function decorateTasks(tasks: Task[]): Promise<Task[]> {
     day_kind: kinds.get(t.id)?.day_kind ?? null,
     day_time: kinds.get(t.id)?.day_time ?? null,
     day_moved: moved.has(t.id),
+    day_met: met.has(t.id),
     day_first: moved.get(t.id) ?? null,
     is_request: promised.get(t.id)?.request ?? false,
     maybe_dropped: doubts.get(t.id) ?? null,
@@ -3032,7 +3041,7 @@ async function buildProject(project: Project, forAgent: boolean, withUnverified 
     lastVerified,
     watches,
     // A failed email is not shown to the user, who did not add it and can do nothing about it.
-    failedUploads: rawEvents.filter((e) => e.status === "failed" && !(forAgent && e.source === "email")).map((e) => ({ id: e.id as string, title: e.title as string, ...(e.error === UNREADABLE ? { unreadable: true as const } : {}) })),
+    failedUploads: rawEvents.filter((e) => e.status === "failed" && !(forAgent && e.source === "email")).map((e) => ({ id: e.id as string, title: e.title as string, ...(triedInVain(e) ? { unreadable: true as const } : {}) })),
   };
 }
 
@@ -3117,7 +3126,8 @@ export const handlers: Record<string, Handler> = {
       given = hers && (await newAssistant(p, hers.id, unread)) ? firstName(hers.name) : null;
       ways = await waysFor(p.id, hers?.id ?? null);
     }
-    return { profile: p, agents: await agentSummaries(p), assistant, ...(given ? { new_assistant: given } : {}), ...ways, timezone_answered: answered, mail: practiceMailAllowed(), ...(p.role === "agent" ? { push_key: pushKey(), notices: await noticeWays(p.id).catch(() => ({ phone: 0, email: false, text: false })) } : {}) };
+    const agents = await agentSummaries(p);
+    return { profile: p, agents, ...(p.role === "va" ? await lostUsers(p.id, agents.map((a) => a.id), unread) : {}), assistant, ...(given ? { new_assistant: given } : {}), ...ways, timezone_answered: answered, mail: practiceMailAllowed(), ...(p.role === "agent" ? { push_key: pushKey(), notices: await noticeWays(p.id).catch(() => ({ phone: 0, email: false, text: false })) } : {}) };
   },
 
   /**
@@ -3426,7 +3436,7 @@ export const handlers: Record<string, Handler> = {
     const project = await loadProject(p, args.project_id);
     const asUser = p.role === "agent" || args.as_agent === true;
     // Contacts and what a note said before a correction are read here and not in buildProject, which the public share page also uses.
-    const [detail, contacts, allNews] = await Promise.all([buildProject(project, asUser, asUser), projectContacts(project.id), asUser ? [] : newsFrom([project.agent_id], p, unread)]);
+    const [detail, contacts, allNews] = await Promise.all([buildProject(project, asUser, asUser), projectContacts(project.id), asUser ? [] : newsFrom([project.agent_id], p, unread, true)]);
     const [{ tasks, ...off }, facts, last_talk] = await Promise.all([asUser ? forHerPage(detail.tasks, project) : withMarks(p, detail.tasks).then(withNewMessages).then((tasks) => ({ tasks })), withCorrectedFrom(detail.facts).then((notes) => (asUser ? notes : withLateDays(notes))), asUser ? null : lastTalk(detail.events, unread)]);
     const news = allNews.filter((n) => n.project_id === project.id);
     const unopened = [...new Set([...news.map(placeOf), ...tasks.filter((t) => t.mark).map((t) => `task:${t.id}`)])];
@@ -5019,10 +5029,11 @@ export const handlers: Record<string, Handler> = {
     const several = task.requested_via === SEVERAL;
     // What is about no client can need only an answer. Once a VA wrote one, that is the work.
     const own = !several && !files.length && (q(await db().from("projects").select("is_own").eq("id", task.project_id).single()) as Pick<Project, "is_own">).is_own;
-    const answered = !!own && (q(await db().from("task_messages").select("id").eq("task_id", task.id).eq("sender_role", "va").limit(1)) as { id: string }[]).length > 0;
+    const last = own ? lastWord(task.status, q(await db().from("task_messages").select("sender_role,body,created_at").eq("task_id", task.id).neq("sender_role", "system").order("created_at", { ascending: false }).limit(1000)) as Said[]) : null;
+    const answered = last === "answer";
     const without = several || answered;
     // What the User sent back for changes is not delivered a second time.
-    if (!without && !files.some((f) => f.status === "draft")) throw new RpcError(files.length ? "Add the new version before you deliver this." : own ? "Write a message, or add a file or a link, before you finish this." : "Add a file or a link before you deliver this.");
+    if (!without && !files.some((f) => f.status === "draft")) throw new RpcError(files.length ? "Add the new version before you deliver this." : last === "asked" ? `${firstName((await nameMap([task.agent_id]))[task.agent_id]) ?? "The User"} has not answered your question yet.` : own ? "Write a message, or add a file or a link, before you finish this." : "Add a file or a link before you deliver this.");
     // Close the ticket first, on the state we read. Files are published only if that worked.
     const closed = wrote(
       await db().from("tasks").update({ status: "delivered", delivered_at: new Date().toISOString(), agent_feedback: null, ...pauseTimerPatch(task) }).eq("id", task.id).eq("status", task.status).select("*"),
@@ -5051,6 +5062,8 @@ export const handlers: Record<string, Handler> = {
     if (feedback === "revision_requested") {
       patch.status = "in_progress";
       patch.delivered_at = null;
+      // That time was given for the work that came. For the changes nobody has given one yet.
+      patch.eta = null;
     }
     // The User's screen says this when she copies, saves or sends the work. It never takes the place of "Edited it", which somebody chose.
     const took = p.role === "agent" && feedback === "used_as_is";

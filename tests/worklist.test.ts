@@ -244,20 +244,23 @@ test("a ticket without an ETA is listed, and the promised day stands in for the 
   assert.equal(today?.at, la(23, 23, 59).getTime());
 
   const ahead = placeTicket(ticket({ status: "received", promised: "2026-12-29" }), NOW, LA, "Jarvis");
-  assert.deepEqual({ group: ahead?.group, reason: ahead?.reason, tone: ahead?.tone, when: ahead?.when }, { group: "dates", reason: "Due in 6 days", tone: "plain", when: "Promised for Tue, Dec 29" });
+  assert.deepEqual({ group: ahead?.group, reason: ahead?.reason, tone: ahead?.tone, when: ahead?.when }, { group: "eta", reason: "Due in 6 days", tone: "plain", when: "Promised for Tue, Dec 29" });
   assert.equal(placeTicket(ticket({ status: "received", promised: "2026-12-24" }), NOW, LA, "Jarvis")?.reason, "Due tomorrow");
-  // Too far ahead for Coming up. It still needs an ETA.
+  // However far.
   const far = placeTicket(ticket({ status: "received", promised: "2027-01-08" }), NOW, LA, "Jarvis");
   assert.deepEqual([far?.group, far?.reason, far?.when], ["eta", "Due in 16 days", "Promised for Fri, Jan 8"]);
   // One with an ETA that far is not on the list.
   assert.equal(placeTicket(ticket({ status: "received", eta: la(38).toISOString(), promised: "2027-01-08" }), NOW, LA, "Jarvis"), null);
 
   const plain = placeTicket(ticket({ status: "received" }), NOW, LA, "Jarvis");
-  assert.deepEqual({ group: plain?.group, reason: plain?.reason, tone: plain?.tone, when: plain?.when }, { group: "eta", reason: "Opened Sun, Dec 20", tone: "plain", when: null });
+  assert.deepEqual({ group: plain?.group, reason: plain?.reason, tone: plain?.tone, when: plain?.when }, { group: "eta", reason: "Since Sun, Dec 20", tone: "plain", when: null });
 
   // A suggestion the user sent on two days later was opened when it was sent, not when it was suggested.
   const sent = placeTicket(ticket({ status: "received", assigned_at: la(22, 9).toISOString() }), NOW, LA, "Jarvis");
-  assert.deepEqual({ at: sent?.at, reason: sent?.reason }, { at: la(22, 9).getTime(), reason: "Opened yesterday" });
+  assert.deepEqual({ at: sent?.at, reason: sent?.reason }, { at: la(22, 9).getTime(), reason: "Since yesterday" });
+  // Of a request somebody sent, that it was sent. "Opened" is what a VA does.
+  for (const how of ["in_app", "several", "text", "email", "call"]) assert.equal(placeTicket(ticket({ status: "received", requested_via: how }), NOW, LA, "Jarvis")?.reason, "Sent Sun, Dec 20");
+  for (const how of ["auto", "watch"]) assert.equal(placeTicket(ticket({ status: "received", requested_via: how }), NOW, LA, "Jarvis")?.reason, "Since Sun, Dec 20");
 });
 
 test("a ticket due before the next working day stands with the tickets due, after what is due today", () => {
@@ -266,14 +269,16 @@ test("a ticket due before the next working day stands with the tickets due, afte
   const place = (over: Partial<TicketIn>, now = thursday) => placeTicket(ticket(over), now, LA, "Jarvis");
   const where = (over: Partial<TicketIn>, now = thursday) => [place(over, now)?.group, place(over, now)?.rank];
   assert.deepEqual([place({ eta: la(25, 12).toISOString() })?.reason, place({ eta: la(25, 12).toISOString() })?.when], ["Due tomorrow", "Fri, Dec 25, 12:00 PM PST"]);
-  for (const over of [{ eta: la(25, 12).toISOString() }, { promised: "2026-12-27" }, { promised: "2026-12-28", day_kind: "before" as const }, { eta: la(30, 12).toISOString(), promised: "2026-12-26" }]) assert.deepEqual(where(over), ["tickets", 2]);
-  for (const over of [{ eta: la(28, 12).toISOString() }, { promised: "2026-12-28" }]) assert.deepEqual(where(over), ["dates", 0]);
+  for (const over of [{ eta: la(25, 12).toISOString() }, { eta: la(31, 12).toISOString(), promised: "2026-12-28", day_kind: "before" as const }, { eta: la(30, 12).toISOString(), promised: "2026-12-26" }]) assert.deepEqual(where(over), ["tickets", 2]);
+  assert.deepEqual(where({ eta: la(28, 12).toISOString() }), ["dates", 0]);
+  // Without an ETA it needs one, however near its day is.
+  for (const promised of ["2026-12-25", "2026-12-27", "2026-12-28"]) assert.deepEqual(where({ promised }), ["eta", -2]);
   // One that waits on the User is after the ones the VA can work on.
-  assert.deepEqual(where({ status: "waiting", promised: "2026-12-26" }), ["tickets", 3]);
+  assert.deepEqual(where({ status: "waiting", eta: la(26, 12).toISOString() }), ["tickets", 3]);
   // On a plain Wednesday tomorrow is a working day.
-  assert.deepEqual(where({ promised: "2026-12-24" }, NOW), ["dates", 0]);
+  assert.deepEqual(where({ eta: la(24, 12).toISOString() }, NOW), ["dates", 0]);
   const list = buildWorklist(input({ tickets: [ticket({ id: "waits", status: "waiting", eta: la(24, 15).toISOString() }), ticket({ id: "friday", promised: "2026-12-25" }), ticket({ id: "today", promised: "2026-12-24" }), ticket({ id: "none" })] }), thursday);
-  assert.deepEqual(["tickets", "eta"].map((key) => group(list, key).items.map((i) => i.key)), [["ticket:today", "ticket:friday", "ticket:waits"], ["ticket:none"]]);
+  assert.deepEqual(["tickets", "eta"].map((key) => group(list, key).items.map((i) => i.key)), [["ticket:today", "ticket:waits"], ["ticket:friday", "ticket:none"]]);
 });
 
 test("work the user asked for is needed by its day, and only a promise is promised for it", () => {
@@ -295,7 +300,7 @@ test("a ticket waiting on the user is listed only once its ETA is today or past,
   assert.equal(placeTicket(ticket({ status: "waiting", eta: la(23, 17).toISOString() }), NOW, LA, "Jarvis")?.reason, "Due today, waiting on Jarvis");
   // Without an ETA it stays on the list, behind the ones the VA can work on.
   const without = [ticket({ status: "waiting" }), ticket({ status: "waiting", promised: "2027-01-19" })].map((t) => placeTicket(t, NOW, LA, "Jarvis"));
-  assert.deepEqual(without.map((x) => [x?.group, x?.rank, x?.reason, x?.tone]), [["eta", 1, "Opened Sun, Dec 20, waiting on Jarvis", "waiting"], ["eta", 1, "Due in 27 days, waiting on Jarvis", "waiting"]]);
+  assert.deepEqual(without.map((x) => [x?.group, x?.rank, x?.reason, x?.tone]), [["eta", 1, "Since Sun, Dec 20, waiting on Jarvis", "waiting"], ["eta", -2, "Due in 27 days, waiting on Jarvis", "waiting"]]);
   const promised = placeTicket(ticket({ status: "waiting", promised: "2026-12-20" }), NOW, LA, "Jarvis");
   assert.deepEqual([promised?.group, promised?.rank, promised?.reason, promised?.tone], ["tickets", 3, "Overdue by 3 days, waiting on Jarvis", "waiting"]);
   const ahead = placeTicket(ticket({ status: "waiting", eta: la(26, 17).toISOString() }), NOW, LA, "Jarvis");
@@ -706,8 +711,8 @@ test("an ETA given before the day changed plays no part: the row goes by the day
     const t = placeTicket(ticket({ eta: la(24, 17).toISOString(), eta_older: true, promised, ...over }), NOW, LA, "Jarvis");
     return t && [t.group, t.reason, t.when, t.tone];
   };
-  assert.deepEqual(row("2026-12-29"), ["dates", "Due in 6 days", "Now promised for Tue, Dec 29", "plain"]);
-  assert.deepEqual(row("2026-12-29", { is_request: true, status: "waiting" }), ["dates", "Due in 6 days, waiting on Jarvis", "Now needed by Tue, Dec 29", "waiting"]);
+  assert.deepEqual(row("2026-12-29"), ["eta", "Due in 6 days", "Now promised for Tue, Dec 29", "plain"]);
+  assert.deepEqual(row("2026-12-29", { is_request: true, status: "waiting" }), ["eta", "Due in 6 days, waiting on Jarvis", "Now needed by Tue, Dec 29", "waiting"]);
   assert.deepEqual(row("2026-12-23"), ["tickets", "Due today", "Now promised for today", "today"]);
   assert.deepEqual(row("2026-12-21"), ["tickets", "Overdue by 2 days", "Promised for Mon, Dec 21", "late"]);
   assert.deepEqual(row("2026-12-29", { eta_older: false })?.slice(1, 3), ["Due tomorrow", "Thu, Dec 24, 5:00 PM PST"]);
@@ -716,7 +721,7 @@ test("an ETA given before the day changed plays no part: the row goes by the day
 test("V48: a ticket without an ETA stands on Today until it has one, opened or not, whatever its day", () => {
   const far = (over: Partial<TicketIn> = {}) => placeTicket(ticket({ status: "received", promised: "2027-01-20", is_request: true, ...over }), NOW, LA, "Jarvis");
   assert.deepEqual([far({ mark: "New" })?.group, far({ mark: "New" })?.reason, far({ mark: "New" })?.when], ["eta", "Due in 28 days", "Needed by Wed, Jan 20"]);
-  assert.deepEqual([far(), far({ mark: "Changed" })].map((x) => [x?.group, x?.rank, x?.when]), [["eta", 0, "Needed by Wed, Jan 20"], ["eta", 0, "Needed by Wed, Jan 20"]]);
+  assert.deepEqual([far(), far({ mark: "Changed" })].map((x) => [x?.group, x?.rank, x?.when]), [["eta", -2, "Needed by Wed, Jan 20"], ["eta", -2, "Needed by Wed, Jan 20"]]);
   // With one it follows the rules of its ETA, and closed it is gone.
   assert.deepEqual([far({ eta: la(29).toISOString() })?.group, far({ eta: la(35).toISOString() }), far({ status: "cancelled" }), far({ status: "delivered" })], ["dates", null, null, null]);
   // Neither is cut off by a long list of older ones.
@@ -725,8 +730,14 @@ test("V48: a ticket without an ETA stands on Today until it has one, opened or n
   assert.deepEqual([shown.length, ...shown.slice(0, 2).sort()], [30, "ticket:far", "ticket:none"]);
   const many = Array.from({ length: 35 }, (_, i) => ticket({ id: `n${i}`, status: "received", mark: "New" }));
   assert.equal(group(buildWorklist(input({ tickets: [...older, ...many] }), NOW), "eta").items.length, 35);
-  // A nearer one stands where its day puts it.
-  assert.equal(far({ mark: "New", promised: "2026-12-29" })?.group, "dates");
+  // d80: the nearest day first, then the ones without a day by age. Due today or late keeps its place.
+  const list = buildWorklist(input({ tickets: [
+    ticket({ id: "young", created_at: la(22).toISOString() }), ticket({ id: "old", created_at: la(12).toISOString() }), ticket({ id: "asks", status: "waiting", created_at: la(2).toISOString() }),
+    ticket({ id: "jan", promised: "2027-01-08" }), ticket({ id: "tomorrow", promised: "2026-12-24" }), ticket({ id: "dec-29", promised: "2026-12-29" }),
+    ticket({ id: "today", promised: "2026-12-23" }), ticket({ id: "late", promised: "2026-12-21" }),
+  ] }), NOW);
+  const ids = (key: string) => group(list, key).items.map((i) => i.key.slice(7));
+  assert.deepEqual([ids("eta"), ids("tickets")], [["tomorrow", "dec-29", "jan", "old", "young", "asks"], ["late", "today"]]);
 });
 
 test("coming up is sorted by the day each row shows, for Users in every time zone", () => {
@@ -736,7 +747,7 @@ test("coming up is sorted by the day each row shows, for Users in every time zon
       clients: [client({}), renee],
       tickets: [
         // Promised for Dec 26 without a time, and an ETA that misses its promise for Dec 25.
-        ticket({ id: "promised-26", status: "received", promised: "2026-12-26" }),
+        ticket({ id: "promised-26", eta: la(29, 9).toISOString(), promised: "2026-12-26" }),
         ticket({ id: "missed-25", eta: la(29, 9).toISOString(), promised: "2026-12-25" }),
         // Early on Dec 27 in Denver is still Dec 26 in Los Angeles.
         ticket({ id: "denver-27", eta: zonedInstant(2026, 12, 27, 0, 30, DENVER).toISOString(), agent_id: MORGAN.id, project_id: "card-renee" }),
@@ -776,7 +787,7 @@ test("rows due at the same moment stand on Today as they do in Queue and Tickets
   const today = buildWorklist(input({ tickets: [...tickets, ...promised], conversations }), NOW);
   const ids = (key: string) => group(today, key).items.map((i) => i.key.split(":")[1]);
   assert.deepEqual(ids("tickets"), ["b", "c", "a"]);
-  assert.deepEqual(ids("dates"), ["e", "d"]);
+  assert.deepEqual(ids("eta"), ["e", "d"]);
   assert.deepEqual(ids("conversations"), ["b", "d", "c", "a"]);
   assert.deepEqual(ids("conversations"), [...conversations].sort(byVerify(LA, NOW)).map((e) => e.id));
 });
@@ -790,13 +801,15 @@ test("open tickets stand in one order on Today and on Tickets", (t) => {
   const all = etas.flatMap((eta) => promises.flatMap((promised) => (promised ? kinds : [{}]).flatMap((kind) => ["in_progress", "waiting"].map((status) => ({ eta, promised, ...kind, status })))));
   // The numbers run another way than the days, and two are opened at another time than their number says.
   const tickets = all.map((over, i) => ticket({ id: `t${i}`, number: (i * 37) % all.length, created_at: la(1 + (i % 19)).toISOString(), mark: i % 3 ? null : "New", ...over }));
+  // Without an ETA, the ones with a day come first on Today and last on Tickets. Each of the two parts has one order.
+  const partOf = (x: TicketIn, key?: string) => (key === "eta" && !x.promised ? "eta, no day" : key);
   const onToday = (list: TicketIn[]) => buildWorklist(input({ tickets: list }), NOW).groups.filter((g) => g.items.length);
   const seen = new Set<string>();
   // "Coming up" keeps a ticket that waits among the others, by its day. Tickets has a heading for those.
   for (const status of ["in_progress", "waiting"]) {
     const groups = new Map<string, TicketIn[]>();
     for (const x of (tickets.filter((x) => x.status === status) as unknown as Task[]).sort(byDue(LA, "Jarvis")) as unknown as TicketIn[]) {
-      const key = onToday([x])[0]?.key;
+      const key = partOf(x, onToday([x])[0]?.key);
       if (key) groups.set(key, [...(groups.get(key) ?? []), x]);
     }
     for (const [key, page] of groups) {
@@ -808,7 +821,7 @@ test("open tickets stand in one order on Today and on Tickets", (t) => {
       }
     }
   }
-  assert.deepEqual([...seen].sort(), ["dates", "eta", "tickets"]);
+  assert.deepEqual([...seen].sort(), ["dates", "eta", "eta, no day", "tickets"]);
 });
 
 test("a row that goes by its promised day stands at that day on both pages", (t) => {
@@ -824,7 +837,7 @@ test("a row that goes by its promised day stands at that day on both pages", (t)
   assert.deepEqual(both(ticket({ id: "newer", number: 1, created_at: la(22).toISOString() }), ticket({ id: "older", number: 2 }), ticket({ id: "new", number: 3, created_at: la(23, 8).toISOString(), mark: "New" })), ["new", "older", "newer"]);
   // A new one with a day far off stands at that day too, whenever it was opened.
   const far = (id: string, number: number, promised: string | null, day: number) => ticket({ id, number, promised, created_at: la(day).toISOString(), mark: "New" });
-  assert.deepEqual(both(far("jan-9", 1, "2027-01-09", 20), far("jan-5", 2, "2027-01-05", 22), far("no-day", 3, null, 23)), ["no-day", "jan-5", "jan-9"]);
+  assert.deepEqual(both(far("jan-9", 1, "2027-01-09", 20), far("jan-5", 2, "2027-01-05", 22)), ["jan-5", "jan-9"]);
 });
 
 test("Tickets says it whenever the User reads that an ETA misses her day", (t) => {
@@ -848,7 +861,7 @@ test("I1: tickets a User wrote on come first on Today, the newest message on top
     ["message:done", "2 new messages", "Today, 11:10 AM PST", "I need this today by 3 please."],
     ["message:teller", "New message", "Today, 9:10 AM PST", "I need this today by 3 please."],
   ]);
-  assert.deepEqual(group(list, "dates").items.map((i) => [i.key, i.new_message?.at]), [["ticket:teller", la(23, 9, 10).toISOString()]]);
+  assert.deepEqual(group(list, "eta").items.map((i) => [i.key, i.new_message?.at]), [["ticket:teller", la(23, 9, 10).toISOString()]]);
   assert.deepEqual(group(list, "tickets").items.map((i) => [i.key, i.new_message]), [["ticket:quiet", null]]);
 });
 
@@ -934,31 +947,34 @@ test("U61: a date of a past client is not coming up", () => {
 
 test("A21: what no VA has opened for more than a day is late on an admin's list, with the VA it is with", () => {
   const news = (over: Partial<News>): News => ({ kind: "file", id: "f1", agent_id: JARVIS.id, project_id: "card-dana", at: la(18, 9).toISOString(), text: "survey.pdf", about: null, ...over });
-  const asked = (id: string, day: number, over: Partial<TicketIn> = {}) => ticket({ id, title: id, status: "received", created_at: la(day, 9).toISOString(), ...over });
-  const unopened = {
-    tickets: new Set(["old", "today", "overdue"]),
-    news: [
-      news({}),
-      news({ id: "f2", at: la(23, 9).toISOString() }),
-      // Three on one request, the last one this morning.
-      news({ id: "f3", task_id: "t9", at: la(23, 9).toISOString(), count: 3, since: la(20, 9).toISOString() }),
-      news({ id: "n1", kind: "answer", text: "Yes, both.", at: la(17, 9).toISOString() }),
-      news({ id: "n2", kind: "not_true", at: la(21, 9).toISOString() }),
-      news({ id: "c1", kind: "cancelled" }),
-      news({ id: "u1", kind: "not_used" }),
-    ],
-  };
-  const tickets = [asked("old", 15), asked("today", 23), asked("opened", 15), asked("overdue", 15, { eta: la(20).toISOString() })];
+  const asked = (id: string, day: number, over: Partial<TicketIn> = {}) => ticket({ id, title: id, status: "received", requested_via: "in_app", created_at: la(day, 9).toISOString(), ...over });
+  const unopened = [
+    news({}),
+    news({ id: "f2", at: la(23, 9).toISOString() }),
+    // Three on one request, the last one this morning.
+    news({ id: "f3", task_id: "t9", at: la(23, 9).toISOString(), count: 3, since: la(20, 9).toISOString() }),
+    news({ id: "n1", kind: "answer", text: "Yes, both.", about: "Are both on the title?", at: la(17, 9).toISOString() }),
+    news({ id: "n2", kind: "not_true", at: la(21, 9).toISOString() }),
+    news({ id: "c1", kind: "cancelled" }),
+    news({ id: "u1", kind: "not_used" }),
+  ];
+  // d27: a request without an ETA, opened or not. Not while the User has to answer, nor what came out of a conversation.
+  const tickets = [
+    asked("old", 14, { status: "in_progress" }), asked("today", 23), asked("asks", 15, { status: "waiting" }), asked("auto", 15, { requested_via: "auto" }), asked("has eta", 15, { eta: la(29).toISOString() }),
+    asked("back", 1, { status: "in_progress", back_at: la(22, 9).toISOString() }), asked("back today", 1, { status: "in_progress", back_at: la(23, 9).toISOString() }), asked("overdue", 15, { eta: la(20).toISOString() }),
+  ];
   const given = input({ admin: true, assistants: new Map([[JARVIS.id, "Tess"]]), tickets, unopened });
   const late = group(buildWorklist(given, NOW), "late").items;
   assert.deepEqual(late.map((i) => [i.key, i.reason]), [
-    ["late:ticket:old", "Waiting since Tue, Dec 15"],
+    ["late:ticket:old", "Waiting since Mon, Dec 14"],
     ["late:answer:n1", "Waiting since Thu, Dec 17"],
     ["late:file:f1", "Waiting since Fri, Dec 18"],
     ["late:file:f3", "Waiting since Sun, Dec 20"],
     ["late:ticket:overdue", "Overdue by 3 days"],
     ["late:not_true:n2", "Waiting since Mon, Dec 21"],
+    ["late:ticket:back", "Waiting since Tue, Dec 22"],
   ]);
+  assert.equal(late.find((i) => i.key === "late:answer:n1")?.about, "Are both on the title?");
   assert.ok(late.every((i) => i.va === "Tess" && i.tone === "late"));
   // The VA's own list has no such group.
   assert.ok(!buildWorklist({ ...given, admin: undefined }, NOW).groups.some((g) => g.key === "late"));

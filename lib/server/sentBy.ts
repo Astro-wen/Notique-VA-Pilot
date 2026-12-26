@@ -3,7 +3,7 @@ import type { Task } from "@/lib/types";
 import type { LogRow } from "./needed";
 
 /** A person sent these. What came out of a conversation or a watch, nobody sent. */
-const SENT = ["in_app", "several", "text", "email", "call"];
+export const SENT = ["in_app", "several", "text", "email", "call"];
 
 /**
  * yes: the log row of the yes to a suggestion, whoever gave it or wrote it down. Null when nobody sent it, when it is

@@ -3413,12 +3413,14 @@ test("V48: the day of an open promise can be set after its conversation was subm
   await assert.rejects(put(va, open, ymd), locked);
 });
 
-test("A21: an admin's Late has a request no VA opened, not one a VA opened that changed since", async () => {
+test("d27: an admin's Late has every request without an ETA, opened or not, until it has one or waits on the User", async () => {
   const ago = (hours: number) => new Date(Date.now() - hours * 3600000).toISOString();
   const lena = person("admin" as "va", "Lena Hart");
   tables.profiles.push(lena as unknown as Row);
+  tables.job_runs = [];
   const [left, seen] = [await user("createTask", { project_id: PROJECT, title: "Find a sign" }), await user("createTask", { project_id: PROJECT, title: "Pull the comps" })];
   for (const t of tables.tasks) Object.assign(t, { created_at: ago(72), assigned_at: ago(72) });
+  tables.tasks.find((t) => t.id === left.id)!.assigned_at = ago(73);
   tables.audit_log.push(
     { id: randomUUID(), actor_id: VA.id, action: "va.opened", object_type: "task", object_id: seen.id, at: ago(60), detail: { role: "va" } },
     { id: randomUUID(), actor_id: null, action: "task.follow", object_type: "task", object_id: seen.id, at: ago(50), detail: { event_id: randomUUID() } },
@@ -3427,8 +3429,118 @@ test("A21: an admin's Late has a request no VA opened, not one a VA opened that 
   );
   const { groups } = await as(lena)("vaWorklist", {});
   const late = groups.find((g: Row) => g.key === "late")?.items ?? [];
-  assert.deepEqual(late.map((i: Row) => i.key), [`late:ticket:${left.id}`]);
+  assert.deepEqual(late.map((i: Row) => i.key), [`late:ticket:${left.id}`, `late:ticket:${seen.id}`]);
   assert.match(late[0].reason, /^Waiting since /);
+  const keys = async () => ((await as(lena)("vaWorklist", {})).groups.find((g: Row) => g.key === "late")?.items ?? []).map((i: Row) => i.key);
+  await va("setTaskEta", { task_id: left.id, eta: new Date(Date.now() + 3600000).toISOString() });
+  await va("sendTaskMessage", { task_id: seen.id, body: "Which street?", ask: true });
+  assert.deepEqual(await keys(), []);
+  // Sent back for changes it waits from then on, not from the day it was first sent.
+  await va("cancelTask", { task_id: seen.id });
+  await va("addFile", { project_id: PROJECT, task_id: left.id, kind: "deliverable", name: "Sign", url: "https://example.com/sign" });
+  await va("deliverTask", { task_id: left.id });
+  await user("setTaskFeedback", { task_id: left.id, feedback: "revision_requested" });
+  assert.deepEqual(await keys(), []);
+  for (const m of tables.task_messages) if (/asked for changes\.$/.test(m.body)) m.created_at = ago(30);
+  assert.deepEqual(await keys(), [`late:ticket:${left.id}`]);
+});
+
+test("d42: a file nobody opened for three weeks is late for the admin, and opening its place clears it", async () => {
+  const lena = person("admin" as "va", "Lena Hart");
+  tables.profiles.push(lena as unknown as Row);
+  tables.job_runs = [];
+  await user("addFile", { project_id: PROJECT, kind: "project", name: "roof.pdf", url: "https://example.com/roof.pdf" });
+  tables.files[0].created_at = new Date(Date.now() - 21 * 86400000).toISOString();
+  const late = async () => ((await as(lena)("vaWorklist", {})).groups.find((g: Row) => g.key === "late")?.items ?? []).map((i: Row) => i.title);
+  assert.deepEqual(await late(), ["New file from Diane: roof.pdf"]);
+  // It is no news for the VA any more, but the client page still says that nobody opened the place.
+  assert.ok(!(await va("vaWorklist", {})).groups.some((g: Row) => g.items.some((i: Row) => /roof\.pdf/.test(i.title))));
+  const { unopened } = await va("getProject", { project_id: PROJECT });
+  assert.deepEqual(unopened, [`files:${PROJECT}`]);
+  await va("vaOpened", { project_id: PROJECT, place: "files" });
+  assert.deepEqual(await late(), []);
+});
+
+test("d8: the daily check is late 26 hours after the first account or the last run, and not before", async () => {
+  const lena = person("admin" as "va", "Lena Hart");
+  const ago = (hours: number) => new Date(Date.now() - hours * 3600000).toISOString();
+  tables.profiles = [USER, VA, lena].map((p) => ({ ...(p as unknown as Row), created_at: ago(20) }));
+  tables.job_runs = [];
+  const late = async () => !!(await as(lena)("vaWorklist", {})).daily_late;
+  assert.equal(await late(), false);
+  tables.profiles[1].created_at = ago(27);
+  assert.equal(await late(), true);
+  tables.job_runs = [{ name: "daily", ran_at: ago(25) }];
+  assert.equal(await late(), false);
+  tables.job_runs[0].ran_at = ago(27);
+  assert.equal(await late(), true);
+});
+
+test("d23: a time set before the delivery counts no more once changes are asked, nor does a day that has passed", async () => {
+  const day = (n: number) => new Date(Date.now() + n * 86400000).toLocaleDateString("en-CA", { timeZone: USER.timezone ?? "America/Los_Angeles" });
+  const { id } = await user("createTask", { project_id: PROJECT, title: "Find a sign", needed_by: day(3) });
+  await va("setTaskEta", { task_id: id, eta: new Date(Date.now() + 3600000).toISOString() });
+  await va("addFile", { project_id: PROJECT, task_id: id, kind: "deliverable", name: "Sign", url: "https://example.com/sign" });
+  await va("deliverTask", { task_id: id });
+  await user("setTaskFeedback", { task_id: id, feedback: "revision_requested" });
+  const place = async () => (await va("vaWorklist", {})).groups.filter((g: Row) => g.items.some((i: Row) => i.key === `ticket:${id}`)).map((g: Row) => [g.key, g.items.find((i: Row) => i.key === `ticket:${id}`).reason]);
+  const { task } = await user("getTask", { task_id: id });
+  assert.deepEqual([task.eta, task.promised, task.day_met], [null, day(3), false]);
+  assert.deepEqual(await place(), [["eta", "Due in 3 days"]]);
+  // The day passes. The work came before it, so nobody is late by it.
+  for (const a of tables.audit_log) if (a.object_id === id && a.action === "task.needed_by") Object.assign(a, { at: new Date(Date.now() - 9 * 86400000).toISOString(), detail: { ...a.detail, needed_by: day(-2) } });
+  assert.deepEqual(await place(), [["eta", "Sent today"]]);
+  const again = (await user("getTask", { task_id: id })).task;
+  assert.deepEqual([again.promised, again.day_met], [day(-2), true]);
+  assert.equal(expectedOpen(again, USER.timezone), null);
+  // A new time counts, and so does a new day.
+  await va("setTaskEta", { task_id: id, eta: new Date(Date.now() - 3600000).toISOString() });
+  assert.match((await place())[0][1], /^Overdue by 1 hour/);
+});
+
+test("d48: done without a file needs an answer as the last word, and the server says the same", async () => {
+  const { id } = await user("createTask", { project_id: "none", title: "I am away from Dec 28 to Jan 4" });
+  await assert.rejects(va("deliverTask", { task_id: id }), /Write a message, or add a file or a link/);
+  await va("sendTaskMessage", { task_id: id, body: "Which days?", ask: true });
+  await assert.rejects(va("deliverTask", { task_id: id }), /Diane has not answered your question yet\./);
+  await user("sendTaskMessage", { task_id: id, body: "Both of them." });
+  await assert.rejects(va("deliverTask", { task_id: id }), /Write a message, or add a file or a link/);
+  await va("sendTaskMessage", { task_id: id, body: "Noted, thank you." });
+  await va("deliverTask", { task_id: id });
+  assert.equal(tables.tasks.find((t) => t.id === id)?.status, "delivered");
+});
+
+test("d21: a VA is told once which User was taken away, and not of one who is back or closed", async () => {
+  const removed = (agent_id: string, days: number, action = "assignment.remove") => tables.audit_log.push({ id: randomUUID(), action, object_type: "assignment", object_id: VA.id, detail: { agent_id }, at: new Date(Date.now() - days * 86400000).toISOString() });
+  assert.deepEqual([(await va("me", {})).lost, (await va("me", {})).had_users], [undefined, true]);
+  tables.assignments = [];
+  assert.equal((await va("me", {})).had_users, false);
+  removed(USER.id, 1);
+  assert.deepEqual((await va("me", {})).lost.map((l: Row) => [l.id, l.name]), [[USER.id, "Diane"]]);
+  assert.equal((await va("me", {})).had_users, true);
+  assert.equal((await user("me", {})).lost, undefined);
+  tables.audit_log = [];
+  removed(USER.id, 15);
+  assert.equal((await va("me", {})).lost, undefined);
+  // Given and taken by turns, only where it stands now counts.
+  tables.audit_log = [];
+  removed(USER.id, 3); removed(USER.id, 2, "assignment.add");
+  tables.assignments = [{ agent_id: USER.id, va_id: VA.id }];
+  assert.equal((await va("me", {})).lost, undefined);
+});
+
+test("d63: staff read why a file could not be prepared, and are not offered a second try that cannot help", async () => {
+  const read = async (over: Row) => {
+    const id = randomUUID();
+    tables.events.push({ id, project_id: PROJECT, agent_id: USER.id, title: "Blank", source: "transcript_upload", status: "failed", event_type: "call", audio_path: null, source_path: null, occurred_at: new Date().toISOString(), created_at: new Date().toISOString(), ...over });
+    const { event } = await va("getEvent", { event_id: id });
+    return [event.error, event.no_retry ?? false];
+  };
+  const NONE = "There is no text in this file. Ask for another copy.";
+  assert.deepEqual(await read({ error: NONE, source_path: "a/Blank.txt" }), [NONE, true]);
+  assert.deepEqual(await read({ error: NONE, source_path: "a/shot.png" }), [NONE, false]);
+  assert.deepEqual(await read({ error: NONE, audio_path: "a/call.m4a" }), [NONE, false]);
+  assert.deepEqual(await read({ error: "socket hang up", source_path: "a/Blank.txt" }), ["This did not finish.", false]);
 });
 
 test("c8: the ticket says who sent it or wrote it down, and when, for each way a request can come", async () => {

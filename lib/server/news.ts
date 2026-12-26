@@ -16,7 +16,7 @@ const DAY_MS = 86400000;
 const TOGETHER_MS = 15 * 60000;
 /** What a User said about finished work. */
 export const FEEDBACK = "task.feedback";
-/** What a User did longer ago than this is no longer news, also when nobody opened it. */
+/** What a User did longer ago than this is no longer news for a VA, also when nobody opened it. For an admin it is late then all the same. */
 const NEWS_DAYS = 14;
 
 /** What can be opened: a ticket, a note she answered and a client's files. */
@@ -179,10 +179,10 @@ export interface News {
 /** The place where a VA sees it. Opening that place is what clears it, for an answer the note itself. */
 export const placeOf = (n: Pick<News, "kind" | "id" | "project_id" | "task_id">): string => (n.kind === "cancelled" || n.kind === "not_used" || n.task_id ? `task:${n.task_id ?? n.id}` : n.kind === "answer" || n.kind === "not_true" ? `note:${n.id}` : `files:${n.project_id}`);
 
-/** What these Users did that has not been opened yet, newest first. */
-export async function newsFrom(userIds: string[], viewer: Viewer, fail: Fail): Promise<News[]> {
+/** What these Users did that has not been opened yet, newest first. everything: however long ago it was. */
+export async function newsFrom(userIds: string[], viewer: Viewer, fail: Fail, everything = false): Promise<News[]> {
   if (userIds.length === 0) return [];
-  const since = new Date(Date.now() - NEWS_DAYS * DAY_MS).toISOString();
+  const since = new Date(everything ? 0 : Date.now() - NEWS_DAYS * DAY_MS).toISOString();
   type Ticket = { id: string; agent_id: string; project_id: string; title: string };
   const acts = answerActs(userIds, since, fail);
   const [answers, untrue, cancels, unused, files] = await Promise.all([

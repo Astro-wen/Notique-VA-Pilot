@@ -2,7 +2,7 @@
 import { useCallback, useEffect, useState } from "react";
 import { ChevronRight } from "lucide-react";
 import { rpc } from "@/lib/client/api";
-import { dateOnly } from "@/lib/client/format";
+import { dateOnly, tzAbbr } from "@/lib/client/format";
 import type { DoneItem } from "@/lib/types";
 import { RowTitle } from "../Amounts";
 import { Button, Card, ErrorNote, Fold, Spinner, cx } from "../ui";
@@ -78,7 +78,7 @@ export function DoneToday({ viewerId, label, onOpen }: { viewerId: string; /** T
             {who ? <span className="sm:hidden">{`, for ${who}`}</span> : null}
           </span>
         </span>
-        <span className="shrink-0 text-[13px] tabular-nums text-ink-2">{new Date(item.at).toLocaleTimeString("en-US", { hour: "numeric", minute: "2-digit" })}</span>
+        <span className="shrink-0 text-[13px] tabular-nums text-ink-2">{`${new Date(item.at).toLocaleTimeString("en-US", { hour: "numeric", minute: "2-digit" })} ${tzAbbr(zone(), new Date(item.at))}`}</span>
       </button>
     );
   };

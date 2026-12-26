@@ -106,12 +106,12 @@ const lower = (text: string) => text.charAt(0).toLowerCase() + text.slice(1);
  * A day that was changed says "Now", because the title keeps the words it was opened with. One that was moved back does not.
  * A time that was given before the day changed is left out until the assistant gives one again.
  */
-export function expected(t: { eta: string | null; eta_older?: boolean; promised?: string | null; is_request?: boolean; description?: string; day_moved?: boolean } & DayKind, tz?: string | null): { text: string; late: boolean } | null {
+export function expected(t: { eta: string | null; eta_older?: boolean; promised?: string | null; day_met?: boolean; is_request?: boolean; description?: string; day_moved?: boolean } & DayKind, tz?: string | null): { text: string; late: boolean } | null {
   if (t.eta && !t.eta_older) {
     const missed = etaMisses({ ...t, eta: t.eta }, tz);
     return { text: `${isPast(t.eta) ? "Was expected" : "Expected"} ${inSentence(dateTime(t.eta, tz))}${missed ? `. ${missed}.` : ""}`, late: isPast(t.eta) || !!missed };
   }
-  if (!t.promised) return null;
+  if (!t.promised || t.day_met) return null;
   const late = t.promised < dayKey(new Date(), safeTz(tz));
   // A day that has passed says so in words, like the time above.
   const words = dayWords(t.is_request ? "Needed" : "Promised", t.promised, late ? { day_kind: t.day_kind } : t);
@@ -141,15 +141,15 @@ export function promisedAt(t: { promised?: string | null } & DayKind): string | 
 }
 
 /** Whether an ETA misses the promised day: it is on a later day, or on that day after its hour. "Before Sunday" is missed on Sunday already. The User's line and every screen of the VA go by this. */
-export function missesDay(t: { promised?: string | null } & DayKind, eta: string, tz?: string | null): boolean {
-  if (!t.promised) return false;
+export function missesDay(t: { promised?: string | null; day_met?: boolean } & DayKind, eta: string, tz?: string | null): boolean {
+  if (!t.promised || t.day_met) return false;
   const at = toLocalInput(eta, safeTz(tz));
   const hour = promisedAt(t);
   return hour ? at > hour : t.day_kind === "before" ? at.slice(0, 10) >= t.promised : at.slice(0, 10) > t.promised;
 }
 
 /** "Promised for Mon, Dec 28" when the time the assistant gave misses that day. Null when it is in time. */
-function etaMisses(t: { eta: string; promised?: string | null; is_request?: boolean } & DayKind, tz?: string | null): string | null {
+function etaMisses(t: { eta: string; promised?: string | null; day_met?: boolean; is_request?: boolean } & DayKind, tz?: string | null): string | null {
   if (!t.promised || !missesDay(t, t.eta, tz)) return null;
   const past = t.promised < dayKey(new Date(), safeTz(tz));
   const words = dayWords(t.is_request ? "Needed" : "Promised", t.promised, past ? { day_kind: t.day_kind } : t);
@@ -169,8 +169,8 @@ export function changedSinceWords(t: { status?: string; requested_via?: string |
 }
 
 /** For a list sorted by when the work is due: the given time, then the promised day, which lasts until it ends. */
-export function dueOrder(t: { eta: string | null; eta_older?: boolean; promised?: string | null }, tz?: string | null): string {
-  return t.eta && !t.eta_older ? toLocalInput(t.eta, tz ?? DEFAULT_TZ) : t.promised ? `${t.promised}T24` : "9999";
+export function dueOrder(t: { eta: string | null; eta_older?: boolean; promised?: string | null; day_met?: boolean }, tz?: string | null): string {
+  return t.eta && !t.eta_older ? toLocalInput(t.eta, tz ?? DEFAULT_TZ) : t.promised && !t.day_met ? `${t.promised}T24` : "9999";
 }
 
 const some = (n: number, unit: string) => `${n} ${unit}${n === 1 ? "" : "s"}`;

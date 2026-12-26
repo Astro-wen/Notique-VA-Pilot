@@ -352,7 +352,7 @@ export const dayLine = (ymd: string, today: string): string => (ymd === today ? 
 export const etaOf = (task: Pick<Task, "eta" | "eta_older">): string | null => (task.eta_older ? null : task.eta);
 
 /** The day the User gave, on an open ticket whose ETA misses it. That day comes first then, so the ticket is listed by it, as on Today. */
-export const missedDay = (task: Pick<Task, "eta" | "eta_older" | "promised" | "status" | "day_kind" | "day_time">, tz: string, eta = etaOf(task)): string | null =>
+export const missedDay = (task: Pick<Task, "eta" | "eta_older" | "promised" | "day_met" | "status" | "day_kind" | "day_time">, tz: string, eta = etaOf(task)): string | null =>
   eta && task.promised && OPEN_WORK.includes(task.status) && missesDay(task, eta, tz) ? task.promised : null;
 
 const DATES = new RegExp(`(?:\\b(?:Mon|Tue|Wed|Thu|Fri|Sat|Sun)[a-z]*\\.?,?\\s+)?(?:${FULL_DATE.source})(?:,?\\s+20\\d{2}\\b)?`, "gi");

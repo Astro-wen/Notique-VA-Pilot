@@ -66,10 +66,18 @@ test("the ETA choices are working days", () => {
   assert.deepEqual(at("2026-12-29T17:00:00Z"), ["Today 5 PM 2026-12-29T17:00", "Tomorrow 9 AM 2026-12-30T09:00", "Tomorrow 5 PM 2026-12-30T17:00", "Thu 5 PM 2026-12-31T17:00"]);
   // Less than half an hour before five.
   assert.equal(at("2026-12-29T23:45:00Z")[0], "Tomorrow 9 AM 2026-12-30T09:00");
-  // The promised hour leads, once, and not on a day off.
+  // The promised hour leads, once, also on a day off.
   const promise = { promised: "2026-12-30", day_time: "5 PM" };
   assert.deepEqual(at("2026-12-29T17:00:00Z", promise), ["Tomorrow 5 PM 2026-12-30T17:00", "Today 5 PM 2026-12-29T17:00", "Tomorrow 9 AM 2026-12-30T09:00", "Thu 5 PM 2026-12-31T17:00"]);
-  assert.equal(at("2026-12-29T17:00:00Z", { ...promise, promised: "2027-01-02" })[0], "Today 5 PM 2026-12-29T17:00");
+  assert.equal(at("2026-12-29T17:00:00Z", { ...promise, promised: "2027-01-02" })[0], "Sat, Jan 2 at 5 PM 2027-01-02T17:00");
+  assert.deepEqual(at("2026-12-26T01:00:00Z", { promised: "2026-12-25", day_time: "11 PM" }), ["Today 11 PM 2026-12-25T23:00", "Mon 9 AM 2026-12-28T09:00", "Mon 5 PM 2026-12-28T17:00", "Tue 5 PM 2026-12-29T17:00"]);
+  // Once it has passed there is nothing to lead with.
+  assert.equal(at("2026-12-29T17:00:00Z", { promised: "2026-12-29", day_time: "9 AM" })[0], "Today 5 PM 2026-12-29T17:00");
+  // A day without an hour leads only when every other choice comes after it.
+  assert.equal(at("2026-12-26T01:00:00Z", { promised: "2026-12-26", day_time: null, day_kind: "by" })[0], "Tomorrow 5 PM 2026-12-26T17:00");
+  assert.equal(at("2026-12-25T17:00:00Z", { promised: "2026-12-26", day_time: null, day_kind: "before" })[0], "Today 5 PM 2026-12-25T17:00");
+  assert.equal(at("2026-12-26T01:00:00Z", { promised: "2026-12-28", day_time: null, day_kind: "by" })[0], "Mon 9 AM 2026-12-28T09:00");
+  assert.equal(at("2026-12-26T01:00:00Z", { promised: "2026-12-26", day_time: null, day_kind: "for" })[0], "Mon 9 AM 2026-12-28T09:00");
 });
 
 test("c28, c43, c59: the way to say why it is late stands once the later time is set, until a VA has written since", () => {
