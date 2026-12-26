@@ -6,7 +6,7 @@ import { shareOf } from "@/lib/client/finished";
 import { dateTime, fileSize, inSentence } from "@/lib/client/format";
 import { firstName, tooBigFor } from "@/lib/client/who";
 import type { FileRow } from "@/lib/types";
-import { Badge, Button, Field, Fold, IconButton, Input, Modal, composing, cx, useToast } from "./ui";
+import { Badge, Button, Field, Fold, IconButton, Input, Modal, composing, cx, useBackCloses, useToast } from "./ui";
 import { CHANGED_AFTER } from "./ChangedAfter";
 import { useSession } from "./Session";
 import { useHeld } from "./va/live";
@@ -38,6 +38,9 @@ export function FileItem({ file, canDelete, onDeleted, tz, plain, listed, unname
   const key = heldKey(file.id);
   const gone = hidden.includes(key);
   const [back, setBack] = useState(false);
+  // A short text is read here, not in a bare page of the browser.
+  const [reading, setReading] = useState(false);
+  useBackCloses(reading, () => setReading(false));
   const deleted = useRef(onDeleted);
   useEffect(() => {
     deleted.current = onDeleted;
@@ -50,6 +53,10 @@ export function FileItem({ file, canDelete, onDeleted, tz, plain, listed, unname
     } catch (err) {
       toast((err as Error).message, { tone: "error" });
     }
+  }
+  function read() {
+    setReading(true);
+    onUsed?.();
   }
   function remove() {
     setBack(true);
@@ -72,7 +79,7 @@ export function FileItem({ file, canDelete, onDeleted, tz, plain, listed, unname
       <Fold open={!gone} enter={back}>
         <div className={cx("flex items-center gap-3", box, !plain && (listed ? "py-2.5" : "py-2"))}>
           <div className="flex h-8 w-8 shrink-0 items-center justify-center rounded-md bg-page text-ink-3">{file.url ? <Link2 className="h-4 w-4" /> : <FileText className="h-4 w-4" />}</div>
-          <button type="button" className="btn group min-w-0 flex-1 text-left" onClick={() => open(false)}>
+          <button type="button" className="btn group min-w-0 flex-1 text-left" onClick={() => (isShortText(file) ? read() : open(false))}>
             <div className="line-clamp-2 pointer-coarse:line-clamp-4 text-sm font-medium text-ink [overflow-wrap:anywhere] group-hover:text-accent">{name}</div>
             <div className="text-xs tabular-nums text-ink-3 pointer-coarse:text-sm">{[by, by ? inSentence(dateTime(file.created_at, zone)) : dateTime(file.created_at, zone), big ? fileSize(file.size) : ""].filter(Boolean).join(", ")}</div>
             {file.note ? <div className="line-clamp-2 text-xs text-ink-2 pointer-coarse:text-sm">{file.note}</div> : null}
@@ -104,6 +111,17 @@ export function FileItem({ file, canDelete, onDeleted, tz, plain, listed, unname
           </Button>
         </div>
       </Fold>
+      <Modal open={reading} onClose={() => setReading(false)} title={<span className="block pr-3 [overflow-wrap:anywhere]">{name}</span>} wide>
+        <TextPreview
+          file={file}
+          whole
+          instead={
+            <Button icon={<Download className="h-4 w-4" />} onClick={() => open(true)}>
+              Download
+            </Button>
+          }
+        />
+      </Modal>
     </>
   );
 }
@@ -301,9 +319,9 @@ const SHORT = 288;
 /**
  * Shows a delivered text in place. With `sendTo` the phone's own share sheet opens with the text in it, and
  * the person picks how it goes out. Copying is there for every browser. `onUsed` runs after either. `instead` stands
- * in its place when the text cannot be loaded.
+ * in its place when the text cannot be loaded. `whole` shows a long text without a tap.
  */
-export function TextPreview({ file, sendTo, onUsed, instead = null }: { file: FileRow; sendTo?: string; onUsed?: () => void; instead?: React.ReactNode }) {
+export function TextPreview({ file, sendTo, onUsed, instead = null, whole }: { file: FileRow; sendTo?: string; onUsed?: () => void; instead?: React.ReactNode; whole?: boolean }) {
   const toast = useToast();
   const [text, setText] = useState<string | null>(null);
   const [failed, setFailed] = useState(false);
@@ -341,8 +359,8 @@ export function TextPreview({ file, sendTo, onUsed, instead = null }: { file: Fi
     if (!node) return;
     // Only when at least two lines would be hidden. The room under the text holds none.
     const { lineHeight, paddingBottom } = window.getComputedStyle(node);
-    setLong(node.scrollHeight - parseFloat(paddingBottom) - SHORT >= 2 * parseFloat(lineHeight));
-  }, [text]);
+    setLong(!whole && node.scrollHeight - parseFloat(paddingBottom) - SHORT >= 2 * parseFloat(lineHeight));
+  }, [text, whole]);
   useEffect(() => {
     if (!copied) return;
     const id = window.setTimeout(() => setCopied(false), 2000);
