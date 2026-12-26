@@ -346,6 +346,9 @@ export function saysAgain(note: { statement: string; changed_from: string | null
   return old.every((x) => said.has(x));
 }
 
+/** The line under a note that says something else now. The older day is often kept as it was said: "by Thursday, December 31". "Before the open house" needs its word. */
+export const changedFrom = (was: string): string => `Changed from ${was.trim().replace(/^(?:on or before|by|on|before)\s+(?!(?:the|an?|her|his|their)\b)/i, "")}`;
+
 /** Whether a note names its older amount itself, "$2,500, down from $6,500", so "Changed from" under it adds nothing. */
 export function namesOldAmount(note: { statement: string; changed_from: string | null }): boolean {
   const figures = (text: string) => figureParts(text).filter((p) => p.figure).map((p) => p.text);

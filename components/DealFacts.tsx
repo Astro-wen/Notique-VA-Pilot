@@ -1,7 +1,7 @@
 "use client";
 import { useEffect, useRef, useState } from "react";
 import { BadgeCheck, CalendarClock, Check, ChevronDown, CircleDashed } from "lucide-react";
-import { namesOldAmount, saysAgain } from "@/lib/client/figures";
+import { changedFrom, namesOldAmount, saysAgain } from "@/lib/client/figures";
 import { withOldDay } from "@/lib/client/promises";
 import { canSayNotRight, isAnswer } from "@/lib/client/asked";
 import { clock, dateOnly, dayUnder, inSentence, oldDay } from "@/lib/client/format";
@@ -108,7 +108,7 @@ export function FactRow({ fact, tz, action, asUser, userName, sourced, mixed = t
             {label ? <Badge tone={TAG_TONE[fact.tag ?? ""] ?? (fact.section === "next_steps" && (fact.tag === "User" || fact.tag === "Request") ? "accent" : "neutral")}>{label}</Badge> : null}
             {changed ? (
               <Badge tone="warn" className="!whitespace-normal pointer-coarse:text-[13px]">
-                {fact.changed_from ? `Changed from ${fact.changed_from}` : "Updated"}
+                {fact.changed_from ? changedFrom(fact.changed_from) : "Updated"}
               </Badge>
             ) : null}
             {beside ? (

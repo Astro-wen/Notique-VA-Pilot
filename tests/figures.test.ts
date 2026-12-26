@@ -1,6 +1,6 @@
 import test from "node:test";
 import assert from "node:assert/strict";
-import { figureParts, hasFigures, withoutRepeats } from "@/lib/client/figures";
+import { changedFrom, figureParts, hasFigures, withoutRepeats } from "@/lib/client/figures";
 import { datesInText, namesMore } from "@/lib/server/worklist";
 import { daysNamed } from "@/components/va/words";
 
@@ -93,4 +93,11 @@ test("f20: an amount typed without its sign is a figure in a sentence about mone
   assert.deepEqual(found("They sold for 1,250,000, and her sister will pay 20,000 of it."), ["1,250,000", "20,000"]);
   for (const text of ["The house has 2,400 square feet and is priced to sell.", "They offer on a 12,000 sq ft lot.", "The price is fair for a 12,000-square-foot lot.", "45,000 people live there and rents are low.", "She walks about 15,000 steps at no cost.", "A lot of 10,000 to 12,000 square feet at that price.", "The fee is 9,500.", "The offer stands. The town has 45,000."]) assert.equal(hasFigures(text), false, text);
   assert.deepEqual(left(["Their top budget is $640,000.", "The budget is 640,000."]), ["Their top budget is $640,000."]);
+});
+
+test("j27: the line under a note that changed names the older day without by, on or before", () => {
+  for (const was of ["by Thursday, December 31", "on Thursday, December 31", "Before Thursday, December 31", "on or before Thursday, December 31", "Thursday, December 31"]) assert.equal(changedFrom(was), "Changed from Thursday, December 31");
+  assert.equal(changedFrom("$900,000"), "Changed from $900,000");
+  assert.equal(changedFrom("before the open house"), "Changed from before the open house");
+  assert.equal(changedFrom("One bath"), "Changed from One bath");
 });

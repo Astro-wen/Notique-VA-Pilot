@@ -3,7 +3,7 @@ import { Suspense, useEffect } from "react";
 import { useSearchParams } from "next/navigation";
 import { BadgeCheck } from "lucide-react";
 import { rpc } from "@/lib/client/api";
-import { namesOldAmount } from "@/lib/client/figures";
+import { changedFrom, namesOldAmount } from "@/lib/client/figures";
 import { dayUnder, plainDate, projectLine } from "@/lib/client/format";
 import { PROFILE_GROUPS, type Fact, type ShareView } from "@/lib/types";
 import { criterion } from "@/components/criterion";
@@ -19,7 +19,7 @@ function longDate(iso: string, tz: string): string {
 function Statement({ fact, tz }: { fact: Fact; tz: string }) {
   const firm = criterion(fact);
   const due = dayUnder(fact, tz, false, plainDate);
-  const changed = fact.change_type === "changed" && fact.changed_from && !namesOldAmount(fact) ? `Changed from ${fact.changed_from}` : "";
+  const changed = fact.change_type === "changed" && fact.changed_from && !namesOldAmount(fact) ? changedFrom(fact.changed_from) : "";
   return (
     <li className="py-3">
       <p className="text-[15px] leading-relaxed [overflow-wrap:anywhere]">{fact.statement}</p>
