@@ -1,4 +1,4 @@
-import { CHECK_FAILED, DRAFT_FAILED, NOT_FINISHED, NOT_SET_UP, UNREADABLE, logDetail } from "./log";
+import { CHECK_FAILED, DRAFT_FAILED, NOT_FINISHED, NOT_SET_UP, STOPPED, UNREADABLE, logDetail } from "./log";
 import { SECTION_KEYS, SECTION_TAGS, TASK_SECTIONS, type Section, type SuggestedTask } from "@/lib/types";
 import { CLOSELY, asDaySaid, asNotes, askedFor, daysInDoubt, endsWithHer, herName, herPurpose, numbersLeftOut, ofClient, onceEach, oneName, onePlace, onlyMissing, onlyPromised, onlySaid, ordersContact, plainly, roomsToFill, saidOn, stillUnsaid, takenOut, toCheck, whichDay, withoutAmount, withoutGuessedNames, withoutGuessedStreets, withoutOnFile, withoutPassing, withoutWeekday, withoutWrongDate, workedOut } from "./certain";
 import { attends } from "./daykind";
@@ -15,6 +15,12 @@ function failed(where: string, detail: unknown, shown: string = NOT_FINISHED): P
   logDetail(where, detail);
   return new PipelineError(shown);
 }
+
+/**
+ * Whether a service turned the account down, not this one piece of work: no money left, or a key it does not take.
+ * A key at its own limit gets 403, and an empty account for recordings 400, so there the words tell it.
+ */
+const refused = (status: number, said: unknown): boolean => status === 401 || status === 402 || (status >= 400 && status < 500 && /(key|budget) limit exceeded|insufficient credits|account balance is/i.test(String(said ?? "")));
 
 export interface RawLine {
   start_ms: number | null;
@@ -231,7 +237,7 @@ export async function startTranscription(audioUrl: string, webhookUrl?: string |
   });
   const body = await res.json().catch(() => ({}));
   if (!res.ok || !body.id) {
-    throw failed("transcription did not start", `${res.status} ${body.error ?? res.statusText}`);
+    throw failed("transcription did not start", `${res.status} ${body.error ?? res.statusText}`, refused(res.status, body.error) ? STOPPED : undefined);
   }
   return body.id as string;
 }
@@ -258,6 +264,7 @@ export async function getTranscription(id: string): Promise<SttResult> {
   }
   const body = await res.json().catch(() => ({}));
   if (res.status === 429 || res.status >= 500) return { status: "processing" };
+  if (refused(res.status, body.error)) throw failed("transcription", `${res.status} ${body.error ?? res.statusText}`, STOPPED);
   if (!res.ok) return { status: "error", error: body.error ?? res.statusText };
   if (body.status === "error") return { status: "error", error: body.error ?? "Transcription failed" };
   if (body.status !== "completed") return { status: body.status === "queued" ? "queued" : "processing" };
@@ -331,7 +338,7 @@ async function chatJson(messages: { role: "system" | "user"; content: ChatConten
       continue;
     }
     lastError = body?.error?.message ?? res.statusText ?? "Unknown error";
-    if (res.status === 401 || res.status === 402) break;
+    if (refused(res.status, lastError)) throw failed("model", lastError, STOPPED);
   }
   throw failed("model", lastError);
 }
@@ -928,7 +935,7 @@ export async function checkCondition(condition: string, timezone: string): Promi
     const content: unknown = message?.content;
     if (!res.ok || typeof content !== "string" || !content.trim()) {
       lastError = body?.error?.message ?? res.statusText ?? "Unknown error";
-      if (res.status === 401 || res.status === 402) break;
+      if (refused(res.status, lastError)) throw failed("check of a watch", lastError, STOPPED);
       continue;
     }
     const parsed = parseLooseJson(content) as { met?: unknown; summary?: unknown; sources?: unknown } | null;

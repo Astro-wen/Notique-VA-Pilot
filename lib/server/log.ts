@@ -17,6 +17,8 @@ export const UNREADABLE = "This file could not be read. Ask for another copy.";
 export const NOT_FINISHED = "We could not read this conversation.";
 export const FILE_MISSING = "The file is missing. Delete this and add it again.";
 export const NOT_SET_UP = "This is not set up yet. Tell your admin.";
+/** The service turns every request down: the account is empty, or the key is refused. */
+export const STOPPED = "This is not working right now. Tell your admin.";
 export const CHECK_FAILED = "The check did not work. Try again.";
 export const DRAFT_FAILED = "The draft could not be written. Try again, or write it yourself.";
 export const UNAVAILABLE = "Notique is not available right now. Try again in a few minutes.";
@@ -27,8 +29,8 @@ function oneOf(known: string[], otherwise: string) {
 }
 
 /** Why a conversation could not be prepared, safe to show. */
-export const conversationProblem = oneOf([NO_TEXT, NO_SPEECH, UNREADABLE, FILE_MISSING, NOT_SET_UP], NOT_FINISHED);
+export const conversationProblem = oneOf([NO_TEXT, NO_SPEECH, UNREADABLE, FILE_MISSING, NOT_SET_UP, STOPPED], NOT_FINISHED);
 /** Why the check of a watch did not work, safe to show. */
-export const watchProblem = oneOf([NOT_SET_UP], CHECK_FAILED);
+export const watchProblem = oneOf([NOT_SET_UP, STOPPED], CHECK_FAILED);
 /** Why a first draft is missing, safe to show. */
-export const draftProblem = oneOf([NOT_SET_UP], DRAFT_FAILED);
+export const draftProblem = oneOf([NOT_SET_UP, STOPPED], DRAFT_FAILED);
