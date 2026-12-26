@@ -563,14 +563,14 @@ async function changesOn(tasks: ChangeTask[], since: typeof changedSince = chang
   return new Map(tasks.map((t) => [t.id, (found.get(t.id) ?? []).map((c) => (c.away ? { ...c, away: c.away.filter((a) => !stillStands(a, standing.filter((n) => n.project_id === t.project_id))) } : c))]));
 }
 
-/** Work the User sent back for changes, as it was delivered. Its file stays with her until the new version comes. */
-async function withTheVa(tasks: ChangeTask[]): Promise<ChangeTask[]> {
-  const back = tasks.filter((t) => t.status !== "delivered" && t.agent_feedback === "revision_requested");
-  const acts = await logOf(["task.deliver"], back.map((t) => t.id));
-  return back.flatMap((t) => {
-    const at = acts.findLast((a) => a.object_id === t.id)?.at;
-    return at ? [{ ...t, status: "delivered", delivered_at: at, agent_feedback: null }] : [];
-  });
+/** Written when delivered work is sent back for changes. detail.changed: whether its row in Files said then that something changed. */
+const SENT_BACK = "task.sent_back";
+
+/** The work that was sent back while its row said that something changed. Its file stays with the User as it was until the new version comes, and so does the mark. */
+async function markedBack(tasks: ChangeTask[]): Promise<Set<string>> {
+  const back = tasks.filter((t) => t.status !== "delivered" && t.agent_feedback === "revision_requested").map((t) => t.id);
+  const acts = await logOf([SENT_BACK], back);
+  return new Set(back.filter((id) => acts.findLast((a) => a.object_id === id)?.detail?.changed === true));
 }
 
 /** What the promise behind each of these tickets says now, and the day of the conversation it was opened from, or its own day without one. */
@@ -585,16 +585,18 @@ async function openedOn(tasks: ChangeTask[]): Promise<Map<string, Pick<ChangeTas
   return new Map(rows.map((r) => [r.id, { promise: notes.find((n) => n.id === r.origin_fact_id)?.statement ?? null, said_on: (events.find((e) => e.id === r.origin_event_id)?.occurred_at ?? r.created_at).slice(0, 10) }]));
 }
 
-/** What each of these tickets says at the VA's or was delivered with: the draft while it is open, and the text that was sent. Not one whose work is a file or a link. */
+/** What each of these tickets says at the VA's or was delivered with: the draft while it is open, and the text of the latest delivery. Not one whose work is a file or a link. */
 async function textsOf(tasks: ChangeTask[]): Promise<Map<string, string>> {
   const done = tasks.filter((t) => t.status === "delivered").map((t) => t.id);
-  const [drafts, files] = await Promise.all([
+  const [drafts, files, acts] = await Promise.all([
     // Without the table there are no drafts.
     inParts(tasks.map((t) => t.id), 100, async (ids) => ((await db().from("task_drafts").select("task_id,body").in("task_id", ids)).data ?? []) as { task_id: string; body: string | null }[]),
-    inParts(done, 100, async (ids) => q(await db().from("files").select("task_id,path").in("task_id", ids).eq("kind", "deliverable")) as { task_id: string; path: string | null }[]),
+    inParts(done, 100, async (ids) => q(await db().from("files").select("task_id,path,created_at").in("task_id", ids).eq("kind", "deliverable")) as { task_id: string; path: string | null; created_at: string }[]),
+    logOf(["task.deliver"], done),
   ]);
+  const latest = ofLatest(files, acts);
   return new Map(drafts.flatMap(({ task_id, body }) => {
-    const sent = files.filter((f) => f.task_id === task_id);
+    const sent = latest.filter((f) => f.task_id === task_id);
     // Sent as it stands in the draft. Then the words are known without the file.
     const known = !done.includes(task_id) || (sent.length > 0 && !!body && sent.every((f) => DRAFT_FILE.exec(f.path ?? "")?.[1] === printOf(body)));
     return body?.trim() && known ? [[task_id, body] as const] : [];
@@ -2330,8 +2332,14 @@ async function latestDelivered(files: FileRow[]): Promise<FileRow[]> {
   const acts = await logOf(["task.deliver"], Array.from(new Set(work.map((f) => f.task_id as string))));
   const by = new Map(work.map((f) => [f.id, acts.find((a) => a.object_id === f.task_id && Date.parse(a.at) >= Date.parse(f.created_at))]));
   const names = await nameMap([...by.values()].map((a) => a?.actor_id ?? null));
-  const earlier = (f: FileRow) => work.some((o) => o.task_id === f.task_id && (by.get(o.id)?.at ?? "") > (by.get(f.id)?.at ?? "9"));
-  return files.filter((f) => !earlier(f)).map((f) => (by.has(f.id) ? { ...f, delivered_by: names[by.get(f.id)?.actor_id ?? ""] ?? null } : f));
+  const latest = new Set(ofLatest(work, acts));
+  return files.filter((f) => !by.has(f.id) || latest.has(f)).map((f) => (by.has(f.id) ? { ...f, delivered_by: names[by.get(f.id)?.actor_id ?? ""] ?? null } : f));
+}
+
+/** Of the delivered files of these tickets those of the latest delivery of each. A file went out with the first delivery after it was saved. */
+function ofLatest<T extends { task_id: string | null; created_at: string }>(files: T[], acts: { object_id: string; at: string }[]): T[] {
+  const went = new Map(files.map((f) => [f, acts.find((a) => a.object_id === f.task_id && Date.parse(a.at) >= Date.parse(f.created_at))?.at]));
+  return files.filter((f) => !files.some((o) => o.task_id === f.task_id && (went.get(o) ?? "") > (went.get(f) ?? "9")));
 }
 
 /**
@@ -3238,14 +3246,15 @@ async function buildProject(project: Project, forAgent: boolean, withUnverified 
   const answeredAgain = forAgent ? uncheckedRows.filter((r) => r.resolved_at && r.verdict === "insufficient") : [];
   const askers = forAgent ? await askersOf(noteRows.filter((r) => r.verdict === "insufficient" && !r.resolved_at)) : new Map<string, string | null>();
   const left = await leftHer(project.agent_id, [...askers.values(), ...asked.map((a) => a.by)]);
-  const [names, struck, on, seen, changed] = await Promise.all([
+  const [names, struck, on, seen, changed, stillMarked] = await Promise.all([
     nameMap([...noteRows.map((r) => r.verified_by), ...askers.values(), ...asked.map((a) => a.by)]),
     forAgent ? struckTitles(tasks, true) : new Map<string, AmountPart[]>(),
     // The VA's question goes with the note.
     readOnNotes([...noteRows.filter((r) => r.verdict !== "declined"), ...uncheckedRows].map((r) => r.id), unread),
     forAgent ? seenBy(tasks) : new Map<string, string>(),
     // The finished work she has a file of says on that file what the opened request says.
-    forAgent ? withTheVa(taskRows).then((back) => changesOn([...taskRows.filter((t) => t.status === "delivered"), ...back].filter((t) => files.some((f) => f.kind === "deliverable" && f.task_id === t.id)), changedAfter)) : new Map<string, ChangedSince[]>(),
+    forAgent ? changesOn(taskRows.filter((t) => t.status === "delivered" && files.some((f) => f.kind === "deliverable" && f.task_id === t.id)), changedAfter) : new Map<string, ChangedSince[]>(),
+    forAgent ? markedBack(taskRows) : new Set<string>(),
   ]);
 
   // Her answer stays under the note once the VA has approved or edited it. A note she put right or confirmed since has her own last word.
@@ -3388,7 +3397,7 @@ async function buildProject(project: Project, forAgent: boolean, withUnverified 
           return { ...t, asked_by: names[on?.by ?? ""] ?? null, ...(left.has(on?.by ?? "") ? { asker_left: true as const } : {}), question: on?.text };
         })
       : tasks,
-    files: files.map((f) => (f.kind === "deliverable" && changed.get(f.task_id ?? "")?.length ? { ...f, changed: true as const } : f)),
+    files: files.map((f) => (f.kind === "deliverable" && (changed.get(f.task_id ?? "")?.length || stillMarked.has(f.task_id ?? "")) ? { ...f, changed: true as const } : f)),
     shareLink: linkRes ? (q(linkRes) as any[])[0] ?? null : null,
     pendingEvents: allEvents.filter((e) => BEING_CHECKED.includes(e.status)).length,
     pendingDue: allEvents.filter((e) => BEING_CHECKED.includes(e.status) && e.due_at).map((e) => e.due_at as string).sort().pop() ?? null,
@@ -5515,6 +5524,7 @@ export const handlers: Record<string, Handler> = {
       // That time was given for the work that came. For the changes nobody has given one yet. One still ahead stands when staff open it again: the work had not come.
       if (!isStaff(p) || isPast(task.eta)) patch.eta = null;
     }
+    const marked = feedback === "revision_requested" && !!(await changesOn([task], changedAfter)).get(task.id)?.length;
     // The User's screen says this when she copies, saves or sends the work. It never takes the place of "Edited it", which somebody chose.
     const took = p.role === "agent" && feedback === "used_as_is";
     const write = db().from("tasks").update(patch).eq("id", task.id).eq("status", "delivered");
@@ -5525,6 +5535,7 @@ export const handlers: Record<string, Handler> = {
     // The VA reads it on Today. What a VA recorded for her is no news there.
     if (p.role === "agent" && feedback === "not_used" && task.agent_feedback !== feedback) await audit(p, FEEDBACK, "task", task.id, { feedback });
     if (feedback === "revision_requested") {
+      await audit(p, SENT_BACK, "task", task.id, { changed: marked });
       // While it was delivered its day may have moved. Now its first line can say so.
       await settleTickets(await heldBy([row]), { since: task.delivered_at });
       await systemMessage(task.id, `${p.name.split(" ")[0]} ${p.role === "agent" ? "asked for changes" : "reopened this request"}.`);

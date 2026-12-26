@@ -1,6 +1,6 @@
 import { lastWord } from "@/lib/lastWord";
 import assert from "node:assert/strict";
-import { randomUUID } from "node:crypto";
+import { createHash, randomUUID } from "node:crypto";
 import { beforeEach, mock, test } from "node:test";
 import { cutFinished } from "@/lib/tickets";
 import type { Profile, Task } from "@/lib/types";
@@ -5448,4 +5448,65 @@ stillDay("a later note that gives the appraisal another day names the old one in
   assert.deepEqual(await run("The appraisal at 14 Birch Court is on Thursday, December 31 at 2 PM."), [["Thursday, December 31", "Tuesday, January 5", true]]);
   // The appraisal of another home still has that day.
   assert.deepEqual(await run("The appraisal at 9 Elm Street is on Thursday, December 31 at 2 PM."), []);
+});
+
+/* ---------- Round 29, the last repair ---------- */
+
+const PRINT = (text: string) => createHash("sha256").update(text.trim()).digest("hex").slice(0, 12);
+
+/** Finished work of hers, delivered with these texts, one version after the other. */
+function deliveredTexts(...texts: string[]): { task: Row; send: (text: string) => void } {
+  const at = () => new Date((clock += 1000)).toISOString();
+  const task: Row = { id: randomUUID(), number: 90 + tables.tasks.length, project_id: PROJECT, agent_id: USER.id, title: "Write to Glenn about the dues", description: "Short.", status: "delivered", requested_via: "in_app", origin_fact_id: null, origin_event_id: null, eta: null, logged_ms: 0, assigned_at: at(), created_at: at(), delivered_at: null, agent_feedback: null };
+  tables.tasks.push(task);
+  const send = (text: string) => {
+    tables.task_drafts = [...tables.task_drafts.filter((d) => d.task_id !== task.id), { task_id: task.id, status: "ready", body: text }];
+    tables.files.push({ id: randomUUID(), project_id: PROJECT, task_id: task.id, event_id: null, kind: "deliverable", status: "delivered", name: "Work.txt", path: `x/y/${randomUUID()}-text-${PRINT(text)}-deliverable.txt`, url: null, size: 9, mime: "text/plain", note: null, uploaded_by: VA.id, uploaded_role: "va", created_at: at() });
+    Object.assign(task, { status: "delivered", delivered_at: at(), agent_feedback: null });
+    tables.audit_log.push({ id: randomUUID(), actor_id: VA.id, action: "task.deliver", object_type: "task", object_id: task.id, detail: { files: 1 }, at: task.delivered_at });
+  };
+  texts.forEach(send);
+  return { task, send };
+}
+const CEDAR_THURSDAY = { section: "properties", tag: "Detail", subject: "27 Cedar Ln", statement: "The inspection at 27 Cedar Ln is on Thursday, December 31 at 9 AM." };
+const CEDAR_SATURDAY = { ...CEDAR_THURSDAY, statement: "The inspection at 27 Cedar Ln is on Saturday, January 2 at 11 AM.", change_type: "changed" };
+const changesOnIt = async (task: Row) => (await user("getTask", { task_id: task.id })).task.changed_after.map((c: Row) => c.statement);
+const marksOnFiles = async (task: Row) => (await user("getProject", { project_id: PROJECT })).files.filter((f: Row) => f.task_id === task.id).map((f: Row) => !!f.changed);
+
+stillDay("g13: the words of finished work are those of its newest version, however often it was delivered", async () => {
+  const first = await add(user, "First call", "text_upload", [CEDAR_THURSDAY]);
+  await submit(first);
+  const old = "The dues are $210.";
+  const names = "See you at the inspection on Thursday at 9.";
+  const works = [[names], [old, names], [names, old], [old, names, names]].map((texts) => deliveredTexts(...texts).task);
+  for (const task of works) await user("setTaskFeedback", { task_id: task.id, feedback: "used_as_is" });
+  await submit(await add(user, "Second call", "text_upload", [{ ...CEDAR_SATURDAY, supersedes_id: factOf(first).id }]));
+  // The day the first version named is not in the one she has.
+  for (const [i, told] of [true, true, false, true].entries()) assert.deepEqual([await changesOnIt(works[i]), await marksOnFiles(works[i])], told ? [[CEDAR_SATURDAY.statement], [true]] : [[], [false]], String(i));
+});
+
+stillDay("g22: work that is sent back keeps the state its row in Files had, until the new version comes", async () => {
+  const first = await add(user, "First call", "text_upload", [CEDAR_THURSDAY]);
+  await submit(first);
+  // One names the day, one has nothing to do with it, and one was not used yet, so it is told everything.
+  const named = deliveredTexts("See you at the inspection on Thursday at 9.");
+  const apart = deliveredTexts("The drive takes 41 minutes at 6:15 PM.");
+  const unopened = deliveredTexts("The drive takes 24 minutes at 6:15 PM.");
+  const early = deliveredTexts("The inspection on Thursday at 9 is on.");
+  for (const { task } of [named, apart, early]) await user("setTaskFeedback", { task_id: task.id, feedback: "used_as_is" });
+  await user("setTaskFeedback", { task_id: early.task.id, feedback: "revision_requested" });
+  await submit(await add(user, "Second call", "text_upload", [{ ...CEDAR_SATURDAY, supersedes_id: factOf(first).id }]));
+  const marks = async () => (await Promise.all([named, apart, unopened, early].map(({ task }) => marksOnFiles(task)))).flat();
+  const before = [true, false, true, false];
+  assert.deepEqual(await marks(), before);
+  for (const { task } of [named, apart, unopened]) await user("setTaskFeedback", { task_id: task.id, feedback: "revision_requested" });
+  assert.deepEqual(await marks(), before);
+  // What the VA writes on the draft meanwhile is not the file she has.
+  for (const d of tables.task_drafts) d.body = "Something new.";
+  assert.deepEqual(await marks(), before);
+  // The new version has a state of its own, also when it is sent back again.
+  named.send("The dues are $210.");
+  assert.deepEqual(await marks(), [false, false, true, false]);
+  await user("setTaskFeedback", { task_id: named.task.id, feedback: "revision_requested" });
+  assert.deepEqual(await marks(), [false, false, true, false]);
 });
