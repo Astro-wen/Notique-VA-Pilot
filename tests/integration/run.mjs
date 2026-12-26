@@ -1027,7 +1027,8 @@ async function main() {
       check("Today opens with it, in her words", () => {
         const item = groups[0].items[0];
         assert.deepEqual([item.key, item.title, item.new_message.text], [`message:${task.id}`, task.title, sent.body]);
-        assert.equal(groups.find((g) => g.key === "eta").items.find((i) => i.key === `ticket:${task.id}`).new_message.at, sent.created_at);
+        // The ticket's own row does not say it a second time.
+        assert.equal(groups.find((g) => g.key === "eta").items.find((i) => i.key === `ticket:${task.id}`).new_message, null);
       });
       check("the ticket and its row say it, and she is not told", () => {
         assert.equal(listed.new_message.at, sent.created_at);
