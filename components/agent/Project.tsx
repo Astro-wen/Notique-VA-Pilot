@@ -311,8 +311,8 @@ function Requests({
       {cancelled.length ? (
         <Card className="overflow-hidden">
           <button className="btn flex min-h-11 w-full items-center gap-3 px-4 py-2.5 text-left hover:bg-page" aria-expanded={showCancelled} onClick={() => setShowCancelled(!showCancelled)}>
-            <span className="min-w-0 flex-1 text-sm font-medium pointer-coarse:text-[15px]">
-              Cancelled<span className="ml-2 text-[13px] font-normal tabular-nums text-ink-3">{cancelled.length}</span>
+            <span className="min-w-0 flex-1 text-sm font-medium tabular-nums pointer-coarse:text-[15px]">
+              {cancelled.length} cancelled {cancelled.length === 1 ? "request" : "requests"}
             </span>
             <ChevronDown className={cx("h-4 w-4 shrink-0 text-ink-3 transition-transform", showCancelled && "rotate-180")} aria-hidden />
           </button>

@@ -1343,7 +1343,7 @@ def her_requests(browser, session):
     page.goto(f"{BASE}/agent?project={PID}")
     page.click("[role=tab]:has-text('Requests')")
     page.wait_for_selector("text=No requests yet")
-    check("Without any there is no folded row", "Cancelled" not in main())
+    check("Without any there is no folded row", "cancelled request" not in main())
 
     S["tasks"] = [dict(task(1, "in_progress", "in_app", "Pull recent sales"), wrote="VA1"), dict(task(2, "waiting", "in_app", "Order the yard sign"), asked_by="Toby Finch")]
     page.goto(f"{BASE}/agent?project={PID}")
