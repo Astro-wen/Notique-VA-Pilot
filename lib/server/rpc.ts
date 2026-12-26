@@ -2977,7 +2977,7 @@ async function awayOn(task: Task, promise: Awaited<ReturnType<typeof promiseOf>>
       // Of a promise moved by hand, the sentence with the day it has now.
       const said = moved.find((m) => m.note === n.id && m.to === day)?.now ?? n.statement;
       const x = thingOf(said, day, n.created_at.slice(0, 10));
-      if (x?.word && !x.loose) return otherThing(thing, x) ? wordsOf(x) : null;
+      if (x?.word && !x.loose) return otherThing(thing, x) ? [...wordsOf(x), ...(/\bwill\s+call\b/i.test(said) ? ["call"] : [])] : null;
       return (x?.loose || n.section === "next_steps") && saysNothingOf(thing, said) ? thingsIn(said) : null;
     });
     return theirs.every((x) => x) ? { of: wordsOf(thing), but: theirs.flatMap((x) => x!), also: alsoOf(thing) } : null;

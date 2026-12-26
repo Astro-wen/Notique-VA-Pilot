@@ -644,6 +644,9 @@ function ofIt(text: string, start: number, end: number, c: CorrectedAway): boole
   const front = find(c.but ?? [], cut).length && !A_DATE.test(cut) ? cut : all;
   if (c.due && !dueOfIt(front, restOfSentence(text, end), c.said, c.of)) return false;
   const [mine, others] = [find(c.of, front), find(c.but ?? [], front)];
+  // "I will call the inspector about the home inspection on": another promise is to call the inspector on this day.
+  const called = c.but?.includes("call") && /\bcall\s+(?:\p{L}+\s+){0,2}?(\p{L}+)\s+about\s+(?:\p{L}+\s+){0,4}$/iu.exec(front)?.[1];
+  if (called && find(c.but!, called).length) return false;
   if (mine.length || others.length) return Math.max(-1, ...mine) > Math.max(-1, ...others);
   const behind = restOfSentence(text, end);
   const [first, other] = [find(c.of, behind), find(c.but ?? [], behind)].map((at) => Math.min(Infinity, ...at));

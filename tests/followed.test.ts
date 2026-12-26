@@ -6404,3 +6404,13 @@ stillDay("j7: a promise that names its own day in front of what the email says i
   assert.deepEqual(await bank(`I will send you Connie's bank statements by ${D}.`), []);
   assert.deepEqual(await (await run(`asking for the closing on ${D}`, `Write to Dana about the closing. Diane will send it by ${D}.`))(`Could we close on ${D}?`), []);
 });
+
+stillDay("j22: the day somebody is called about the inspection is right beside the promise to call on that day", async () => {
+  const D = "Wednesday, January 6";
+  const call = await visitMoved(`Diane will call the inspector about the house on ${D}.`);
+  for (const right of [`I will call the inspector about the home inspection on ${D}.`, `On ${D} I will call the inspector about the home inspection.`]) assert.deepEqual(await toldOf(call.id, right), [], right);
+  for (const old of [VISIT_DRAFT, `I am writing to the inspector about the home inspection on ${D}.`, `The home inspection is on ${D}, so please call me before that.`]) assert.deepEqual(await toldOf(call.id, old), VISIT_LINE, old);
+  // Nobody promised to call that day: then it may be the day of the inspection.
+  const mail = await visitMoved(`Diane will email the inspector the gate code by ${D}.`);
+  assert.deepEqual(await toldOf(mail.id, `I will call the inspector about the home inspection on ${D}.`), VISIT_LINE);
+});
