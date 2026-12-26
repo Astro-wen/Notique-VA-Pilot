@@ -1,7 +1,8 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
 import { compose, firstToAsk, withLine, withoutLine } from "@/components/va/checkinWords";
-import { askAboutNote, askedFrom, questionToUser, waitFromQuestion } from "@/lib/server/checkin";
+import { askAboutNote, askedFrom, questionToUser, waitFromQuestion, saysWho } from "@/lib/server/checkin";
+import { askWith } from "@/lib/server/questions";
 import type { CheckinItem } from "@/lib/types";
 
 const item = (kind: CheckinItem["kind"], over: Partial<CheckinItem> = {}): CheckinItem => ({ kind, id: kind, project_id: "p", project_name: "Nora Blake", title: "Request two years of HOA minutes", days: 1, task_id: null, ...over });
@@ -71,4 +72,21 @@ test("the question which of two days was meant is put to the User", () => {
   assert.equal(questionToUser("Lydia Marsh", asks, "Denise Hart"), "Do you mean Friday, January 1 or Friday, January 8 for the photos?");
   assert.equal(askAboutNote("Lydia Marsh", asks, true, "Denise Hart"), "A question about Lydia: do you mean Friday, January 1 or Friday, January 8 for the photos?");
   assert.equal(askAboutNote("Lydia Marsh", "Is it Friday, January 1 or Friday, January 8 for the showing at 14 Fern Lane?", true, "Denise Hart"), "A question about Lydia: is it Friday, January 1 or Friday, January 8 for the showing at 14 Fern Lane?");
+});
+
+test("va3-F5: a question of the VA that names the client goes alone in place of the open question, and else stands behind the note", () => {
+  const put = (note: string, own: string | null, question = true, client = "Megan and Tom Price", user = "Carol Hendricks") => askWith(askAboutNote(client, note, question, user), own, !!own && saysWho(own, client, user));
+  const NOTE = "Have Megan and Tom settled on the earnest money amount, 10 or 15?";
+  const OWN = "Is the earnest money 10 or 15 thousand dollars? Megan and Tom wanted to look at it again.";
+  assert.equal(put(NOTE, OWN), OWN);
+  assert.equal(put(NOTE, "Did Megan and Tom say 10 or 15"), "Did Megan and Tom say 10 or 15?");
+  // Without the note in front nobody knows whose money it is.
+  assert.equal(put(NOTE, "Is it 10 or 15?"), `${NOTE} Is it 10 or 15?`);
+  // A statement is what the question is about.
+  assert.equal(put("The earnest money is 15 thousand dollars.", OWN, false), `I noted this about Megan and Tom Price: "The earnest money is 15 thousand dollars." ${OWN}`);
+  assert.equal(put(NOTE, null), NOTE);
+  // One that still talks about the User is quoted, and goes too.
+  assert.equal(put("Will the seller let Carol in?", "Will the seller of Dana let you in on Friday?", true, "Dana Whitfield"), "Will the seller of Dana let you in on Friday?");
+  // A client with the first name of the User may be the User.
+  assert.equal(put("Is the loan ready?", "Has Carol signed?", true, "Carol Reed"), "A question about Carol: is the loan ready? Has Carol signed?");
 });

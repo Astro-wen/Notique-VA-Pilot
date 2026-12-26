@@ -66,7 +66,12 @@ export async function readOnNotes(ids: string[], fail: (error: unknown) => Error
 
 const asked = (line: string) => (/[.?!]$/.test(line) ? line : `${line}?`);
 
-/** The check-in puts the VA's own question behind the note, in place of "Is that still right?". */
-export function askWith(ask: string, question: string | null | undefined): string {
-  return question ? `${ask.replace(/\s*(?:Is that still right|Do you know yet)\?$/, "")} ${asked(question)}` : ask;
+/**
+ * The check-in puts the VA's own question behind the note, in place of "Is that still right?". Where the note is a question
+ * itself, both would ask the same, so one that stands `alone`, because it says who it is about, goes alone.
+ */
+export function askWith(ask: string, question: string | null | undefined, alone = false): string {
+  if (!question) return ask;
+  const note = ask.replace(/\s*(?:Is that still right|Do you know yet)\?$/, "");
+  return alone && /\?"?$/.test(note) ? asked(question) : `${note} ${asked(question)}`;
 }

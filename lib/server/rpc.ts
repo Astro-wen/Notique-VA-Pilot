@@ -33,7 +33,7 @@ import { CHECK_KEYS, checksFor } from "@/lib/checks";
 import { BEING_CHECKED, CLOSED, FINISHED_SHOWN, OPEN_CONVERSATION, OPEN_WORK, byFinished, joinTickets } from "@/lib/tickets";
 import { CHECK_FAILED, DRAFT_FAILED, FILE_MISSING, NOT_FINISHED, NOT_SET_UP, NO_SPEECH, NO_TEXT, UNAVAILABLE, UNREADABLE, conversationProblem, draftProblem, logDetail, watchProblem } from "./log";
 import { withoutWrongDays } from "./certain";
-import { askOnRequest, askedFrom, checkinItems, checkinRows, holds, markAsked, toldOn, waitFromQuestion, questionOn, questionToUser, withoutGreeting } from "./checkin";
+import { askOnRequest, askedFrom, checkinItems, checkinRows, holds, markAsked, toldOn, waitFromQuestion, questionOn, questionToUser, withoutGreeting, saysWho } from "./checkin";
 import { contactHandlers, projectContacts } from "./contacts";
 import { accountHolds, ownCard } from "./ownCard";
 import { SEVERAL, finishedLine, noDraft, partsPut } from "../several";
@@ -3438,7 +3438,7 @@ async function buildCheckin(p: Profile, agentId: string): Promise<CheckinResult>
   for (const it of items) {
     if (it.kind !== "confirm" || !it.ask) continue;
     it.question = asks.get(it.id)?.question ?? null;
-    it.ask = askWith(it.ask, it.question);
+    it.ask = askWith(it.ask, it.question, saysWho(it.question ?? "", it.project_name, agent.name));
   }
   // What the User has answered is not chosen by itself. Work that was suggested after the answer still has to be asked about.
   const ideas = items.filter((it) => it.kind === "suggested").map((it) => it.id);

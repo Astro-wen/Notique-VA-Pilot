@@ -90,6 +90,9 @@ function namesClient(text: string, client: string): boolean {
   return names(name);
 }
 
+/** Whether a question of the VA says by itself which client it is about. A name the client shares with the User does not. */
+export const saysWho = (question: string, client: string, user: string): boolean => namesClient(question, client) && !namesClient(withoutGreeting(question, user), user);
+
 const YOU: Record<string, string> = { does: "do", has: "have", is: "are" };
 
 /**
