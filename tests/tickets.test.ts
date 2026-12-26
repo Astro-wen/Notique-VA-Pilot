@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
-import { changedAfter, changedSince, stillStands, type ChangeNote, type WordStep, wordSteps } from "@/lib/server/changes";
+import { changedAfter, changedSince, placesIn, stillStands, type ChangeNote, type WordStep, wordSteps } from "@/lib/server/changes";
 import { doubtLine, doubtsIn, keepLine } from "@/lib/server/doubt";
 import { NEEDED_BY, actsIn, hangsOn, ticketDay, type Act, type ChainNote, type LogRow } from "@/lib/server/needed";
 import { amountParts } from "@/lib/client/amounts";
@@ -892,4 +892,66 @@ test("f64: words the VA wrote after an answer to a question are from the answer,
   const marks = (...rows: ReturnType<typeof row>[]) => changedSince(task({ title: "Send homes up to $610,000", description: "Send homes up to $610,000." }), [top], new Map([[top.id, wordSteps(rows)]])).map((c) => [c.by_user, c.answered]);
   assert.deepEqual(marks(answer({ not_right: "words" }), settle), [[true, undefined]]);
   assert.deepEqual(marks(answer(), settle), [[true, true]]);
+});
+
+/* ---------- Round 29, the last repair ---------- */
+
+test("g23: that somebody set a thing for a day tells of the day alone", () => {
+  const text = "Dear Dana, thank you for having me over. Ruth";
+  const told = (before: string, statement: string, section = "next_steps") => onDone(moves(section, before, statement), text).length === 1;
+  const now = "The home inspection is Thursday, December 31 at 1 PM.";
+  for (const before of [
+    "Ruth set the home inspection for Tuesday, December 29 at 10 AM.",
+    "Ruth set the home inspection for Wednesday, December 30 at 10 AM, and Dana is free then.",
+    "Ruth set up the home inspection for Tuesday, December 29 at 10 AM.",
+    "Ruth and Dana have set the home inspection for Tuesday, December 29.",
+    "Ruth has the home inspection set for Tuesday, December 29 at 10 AM.",
+    "The home inspection is set for Tuesday, December 29 at 10 AM.",
+    "The home inspection is set up for Tuesday, December 29 at 10 AM.",
+    "Ruth set the home inspection for 10 AM on Tuesday, December 29.",
+  ]) for (const section of ["next_steps", "timeline"]) assert.deepEqual([told(before, now, section), told(now, before, section)], [false, false], before);
+  assert.equal(told("Ruth set the visit at 14 Birch St. for Tuesday, December 29.", "The visit at 14 Birch St. is Thursday, December 31."), false);
+  // Another thing, number, place or reason is still told, and so is what was set and has no day.
+  for (const [before, after] of [
+    ["Ruth set the home inspection for Tuesday, December 29.", "The roof inspection is Thursday, December 31."],
+    ["Ruth set three showings for Tuesday, December 29.", "Ruth set five showings for Thursday, December 31."],
+    ["Ruth set the meeting at the coffee shop for Tuesday, December 29.", "The meeting at the title office is Thursday, December 31."],
+    ["Ruth set the home inspection for Tuesday, December 29.", "The home inspection is Thursday, December 31 at 1 PM, because the inspector can only come then."],
+    ["Ruth set the price for Dana on Tuesday, December 29.", "The price for Dana on Thursday, December 31."],
+  ]) assert.ok(told(before, after), after);
+  // Where the text names the old day it is told all the same.
+  assert.equal(onDone(moves("next_steps", "Ruth set the home inspection for Tuesday, December 29 at 10 AM.", now), "See you on December 29.").length, 1);
+});
+
+test("g24: capital words behind a number are a place only where something says so", () => {
+  const signs = moves("decisions", "Tess wants yard signs on the corner.", "Tess wants no yard signs on the corner.");
+  const cabinets = moves("decisions", "Tess wants new kitchen cabinets.", "Tess no longer wants new kitchen cabinets.");
+  const on = (notes: ChangeNote[], title: string, places: string[] = [], description = "") => {
+    const over = { title, description };
+    const open = changedSince(task(over), notes, new Map(), ["Tess Moor", "Ruth Ames"], places).length;
+    const used = changedAfter(task({ ...over, status: "delivered", delivered_at: at(20), agent_feedback: "used_as_is" }), notes, new Map(), ["Tess Moor", "Ruth Ames"], places).length;
+    return [open, used];
+  };
+  assert.deepEqual(on(signs, "Order 25 Yard Signs"), [1, 1]);
+  assert.deepEqual(on(signs, "Order 25 yard signs"), [1, 1]);
+  assert.deepEqual(on(cabinets, "Get 12 Kitchen Cabinet Quotes"), [1, 1]);
+  assert.deepEqual(on(cabinets, "Get 3 Kitchen Cabinet Quotes"), [1, 1]);
+  // A house whose street has no street word, with one digit too, where the change names it.
+  const boxes = moves("decisions", "Tess stores boxes at 9 Fox Hollow.", "Tess stores no boxes at 9 Fox Hollow any more.");
+  assert.deepEqual(on(boxes, "Draft the listing text for 9 Fox Hollow"), [0, 0]);
+  const movers = (now: string, more: Partial<ChangeNote> = {}) => moves("decisions", "Tess will hire movers for the move from 41 Quail Ridge.", now, more);
+  for (const title of ["Draft the listing text for 41 Quail Ridge", "Draft the pre-photo checklist for 41 Quail Ridge"]) {
+    assert.deepEqual(on(movers("Tess will not hire movers for the move from 41 Quail Ridge."), title), [0, 0], title);
+    assert.deepEqual(on(movers("Tess will not hire movers. A brother is lending a truck."), title), [0, 0], title);
+  }
+  // The change says the name without its number. What another note, the card or another request says decides.
+  const ridge = moves("decisions", "Tess wants the Quail Ridge fence painted.", "Tess wants no Quail Ridge fence painted.");
+  const text = "Draft the listing text for 41 Quail Ridge";
+  assert.deepEqual([on(ridge, text), on(ridge, text, ["41 quail ridge"]), on(ridge, text, ["12 quail ridge"])], [[1, 1], [0, 0], [1, 1]]);
+  assert.deepEqual(on(signs, "Order 25 Yard Signs", ["41 quail ridge"]), [1, 1]);
+  // Its own words still count beside the name.
+  assert.deepEqual(on(moves("properties", "Tess likes the ridge view.", "Tess no longer likes the ridge view."), text, ["41 quail ridge"], "Mention the view.")[0], 1);
+  assert.deepEqual(placesIn(["Tess moved from 41 Quail Ridge.", "The roof of 9 Fox Hollow leaks.", "They toured 12 Twin Oaks.", "12 Twin Oaks", "Tess lives at 12 Twin Oaks.", "Call at 10 AM Tuesday, December 28 Ruth is free."], true), ["41 quail ridge", "9 fox hollow", "12 twin oaks", "12 twin oaks"]);
+  // The title of a request can be written large as a whole.
+  assert.deepEqual(placesIn(["Find movers for 41 Quail Ridge", "Order 25 Yard Signs", "Order 25 Yard Sign Frames", "Get quotes for 25 Yard Signs", "Paint 41 Quail Ridge"], false), ["41 quail ridge"]);
 });

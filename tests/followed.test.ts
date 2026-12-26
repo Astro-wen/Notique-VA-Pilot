@@ -5510,3 +5510,20 @@ stillDay("g22: work that is sent back keeps the state its row in Files had, unti
   await user("setTaskFeedback", { task_id: named.task.id, feedback: "revision_requested" });
   assert.deepEqual(await marks(), [false, false, true, false]);
 });
+
+stillDay("g24: a name like 41 Quail Ridge is a place where a checked note, the card or another request of the client says so", async () => {
+  const FENCE = { section: "decisions", tag: null, subject: null, statement: "Connie wants the Quail Ridge fence painted." };
+  const listed = async (how: string) => {
+    clean();
+    const first = await add(user, "First call", "text_upload", [FENCE, ...(how === "note" || how === "declined" ? [{ ...FENCE, section: "properties", statement: "The kitchen at 41 Quail Ridge is new." }] : [])]);
+    const fence = tables.facts.find((f) => f.statement === FENCE.statement) as Row;
+    await submit(first, how === "declined" ? tables.facts.filter((f) => f !== fence).map((f) => f.id) : []);
+    if (how === "card") tables.projects[0].area = "41 Quail Ridge";
+    if (how === "request") await user("createTask", { project_id: PROJECT, title: "Find movers for 41 Quail Ridge", description: "Two of them." });
+    const own = await user("createTask", { project_id: PROJECT, title: "Draft the listing text for 41 Quail Ridge", description: "Warm." });
+    const signs = await user("createTask", { project_id: PROJECT, title: "Order 25 Yard Signs", description: "Soon." });
+    await submit(await add(user, "Second call", "text_upload", [{ ...FENCE, statement: "Connie wants no Quail Ridge fence painted, and no yard signs.", supersedes_id: fence.id, change_type: "changed" }]));
+    return Promise.all([own, signs].map(async (t) => (await user("getTask", { task_id: t.id })).task.changed_since.length));
+  };
+  assert.deepEqual([await listed("nothing"), await listed("declined"), await listed("note"), await listed("card"), await listed("request")], [[1, 1], [1, 1], [0, 1], [0, 1], [0, 1]]);
+});

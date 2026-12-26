@@ -218,10 +218,30 @@ const OFFICE = /\b(?:office|company|escrow|bank|attorney|courthouse|city hall|no
 /** A house number, a street name and a street word: "88 Dahlia Court". */
 const FULL = /\b(\d{1,6})\s+(?:[NSEW]\.?\s+)?(?:[A-Z][A-Za-z']+\s+|\d+(?:st|nd|rd|th)\s+){1,3}(?:Street|St|Avenue|Ave|Court|Ct|Road|Rd|Drive|Dr|Lane|Ln|Place|Pl|Boulevard|Blvd|Way|Terrace|Ter|Circle|Cir|Parkway|Pkwy|Highway|Hwy)\b/g;
 /**
- * Where something is: a house number and the capital words behind it, up to and with a street word. Without one the next
- * two capital words: "41 Quail Ridge". The day of a month is no house number, and neither is one digit alone: "3 Lender Quotes".
+ * A number and the next two capital words, without a street word: "41 Quail Ridge", and as well "25 Yard Signs". The day of
+ * a month is no house number. It is a place only where a text says so. See placesIn.
  */
-const WHERE = new RegExp(`${FULL.source}|(?<!\\b(?:Jan|Feb|Mar|Apr|May|Jun|Jul|Aug|Sep|Oct|Nov|Dec)[a-z]*\\.?\\s+)\\b\\d{2,6}(?!\\s*[AP]M\\b)(?:\\s+[NSEW]\\.?)?(?:\\s+[A-Z][A-Za-z']+){1,2}`, "g");
+const NUMBERED = /(?<!\b(?:Jan|Feb|Mar|Apr|May|Jun|Jul|Aug|Sep|Oct|Nov|Dec)[a-z]*\.?\s+)\b\d{1,6}(?!\s*[AP]M\b)(?:\s+[NSEW]\.?)?(?:\s+[A-Z][A-Za-z']+){1,2}/g;
+const nameOfPlace = (text: string) => text.replace(/'s$/, "").replace(/\s+/g, " ").toLowerCase();
+/** Whether a request names something like this, that only another text can tell to be a place. */
+export const maybePlace = (text: string) => text.replace(FULL, " ").search(NUMBERED) >= 0;
+/**
+ * The places without a street word that these texts name: "41 quail ridge". Behind "at", "near" and "from", or alone, it is one.
+ * Several of a thing are none. Otherwise a note writes only names large, and a request can write everything large, so there
+ * it has to be what the work is for.
+ */
+export function placesIn(texts: string[], notes: boolean): string[] {
+  return texts.flatMap((text) =>
+    [...text.matchAll(NUMBERED)]
+      .filter((m) => {
+        const [front, behind] = [text.slice(0, m.index), text.slice(m.index + m[0].length)];
+        if (/\b(?:at|near|from)\s+$/i.test(front) || m[0] === text.trim()) return true;
+        const whole = nameOfPlace(m[0] + (/^(?:\s+[A-Z][A-Za-z']+)*/.exec(behind)?.[0] ?? ""));
+        return !/[^s]s$/.test(whole) && (notes || /\b(?:for|of)\s+$/i.test(front));
+      })
+      .map((m) => nameOfPlace(m[0])),
+  );
+}
 /** A search among homes to buy. "Similar homes that sold nearby" is none. */
 const SEARCH = /\b(?:shortlist|for\s+sale|to\s+tour|to\s+see)\b/i;
 /** A step in the sale of one home. A search among other homes does not rest on it. */
@@ -230,7 +250,7 @@ const STEP = /\b(?:inspections?|pre-?listing|stag(?:ing|er)|photographer|photo\s
 /** "Add the sale of 90 Dahlia Ct to the comps": the address is one to compare with. */
 const comparing = (title: string) => /\b(?:sale|price)\s+of\s+\d/i.test(title) && /\bcomp(?:s|arables?|ar(?:e|ing|isons?))\b/i.test(title);
 
-function shares(request: { title: string; text: string; words: string }, note: ChangeNote, before: string | null, names: string[], used = false): boolean {
+function shares(request: { title: string; text: string; words: string }, note: ChangeNote, before: string | null, names: string[], places: string[], used = false): boolean {
   const change = `${note.statement} ${before ?? ""}`;
   const named = amounts(request.text);
   if (amounts(change).some((a) => named.includes(a))) return true;
@@ -250,7 +270,10 @@ function shares(request: { title: string; text: string; words: string }, note: C
   if (home.length === 1 && filed.length > 0 && !filed.includes(home[0]) && !same) return false;
   // A search names no home, and the change is a step in the sale of a named one.
   if (!here.length && there.length > 0 && topic === "home" && SEARCH.test(request.title) && STEP.test(change) && !STEP.test(request.title)) return false;
-  const known = words([...names, ...[...here, ...there].map((x) => x.street), ...(`${request.words}\n${change}`.match(WHERE) ?? [])].join(" "));
+  const said = `${request.words}\n${change}`;
+  const stand = [...places, ...placesIn([before ?? "", ...(note.checked ? [note.statement, note.subject ?? ""] : [])], true)];
+  const numbered = (said.match(NUMBERED) ?? []).map(nameOfPlace);
+  const known = words([...names, ...[...here, ...there].map((x) => x.street), ...(said.match(FULL) ?? []), ...stand.filter((x) => numbered.some((n) => n === x || n.startsWith(`${x} `)))].join(" "));
   const mine = words(request.words);
   // Of a promise neither the street nor what is done with the thing says what it is about.
   const idle = note.section === PROMISES ? words((change.match(STREET) ?? []).join(" ")) : new Set<string>();
@@ -559,15 +582,16 @@ export function stillStands(away: CorrectedAway, notes: { section: string; state
 
 /**
  * What changed after the ticket was opened and before it was delivered, the newest first, where it touches the work.
- * names are the people whose names say nothing about the work.
+ * names are the people whose names say nothing about the work. places: see placesIn, from the checked notes, the card and the
+ * other requests of this client.
  */
-export function changedSince(task: AnyTask, notes: ChangeNote[], steps: Map<string, WordStep[]>, names: string[] = []): ChangedSince[] {
+export function changedSince(task: AnyTask, notes: ChangeNote[], steps: Map<string, WordStep[]>, names: string[] = [], places: string[] = []): ChangedSince[] {
   // A delivery that was sent back is open again.
   const to = task.status === "delivered" && task.delivered_at ? Date.parse(task.delivered_at) : Infinity;
   const request = requestOf(task);
   // What the draft says counts for the old day and the old amount only: its other words can be about anything.
   const says = ownWords(task);
-  const kept = changesIn(task, notes, steps, Date.parse(task.created_at), to).filter((c) => (!c.early || namesFigure(says, c)) && !elsewhere(request, c.note, c.before) && (namesOld(says, c, task.created_at) || shares(request, c.note, c.before, names)));
+  const kept = changesIn(task, notes, steps, Date.parse(task.created_at), to).filter((c) => (!c.early || namesFigure(says, c)) && !elsewhere(request, c.note, c.before) && (namesOld(says, c, task.created_at) || shares(request, c.note, c.before, names, places)));
   return shown(withOtherDays({ ...task, text: null }, notes, kept, Date.parse(task.created_at), to, names[0]));
 }
 
@@ -653,9 +677,12 @@ const LEFT_DAY = new RegExp(`,?\\s+(?:(?:instead\\s+of|rather\\s+than|moved\\s+f
 const standing = (n: ChangeNote): ChangeNote => ({ ...n, statement: n.statement.replace(LEFT_DAY, " ") });
 /** Setting a day up and passing on a new one: "will book the photographer for", "will tell the photographer that the photo visit is now". No place, number, person or thing. */
 const ARRANGES = /\bwill\s+(?:book|schedule|confirm|tell|ask|remind)\b/gi;
+/** Setting a thing for a day, in front of that day: "Ruth set the inspection for", "Ruth has the inspection set for", "is set up for". */
+const FOR_DAY = `(?=(?:(?![.;]\\s+\\p{Lu}).)*?\\bfor\\s+(?:(?:\\d{1,2}(?::\\d{2})?\\s?[AaPp]\\.?[Mm]\\.?|noon)\\s+on\\s+)?${DAYS_BEFORE})`;
+const SETS = new RegExp(`\\b(?:${PEOPLE}\\s+)?(?:(?:has|have|had)\\s+)?set\\s+(?:up\\s+)?${FOR_DAY}|\\b${PEOPLE}\\s+(?:has|have|had)\\s+(?=(?:(?![.;]\\s+\\p{Lu}).)*?\\bset\\s+(?:up\\s+)?${FOR_DAY})`, "gu");
 /** A sentence without its days and hours, and without what only tells of them. */
 const withoutDays = (text: string) => plain(
-  text.replace(LEFT_DAY, " ").replace(AGREED, " ").replace(DATED, " ").replace(CLOCK, " ").replace(ARRANGES, "will").replace(/\bphoto (?:visit|session|shoot|appointment)\b/gi, "photographer")
+  text.replace(LEFT_DAY, " ").replace(AGREED, " ").replace(SETS, " ").replace(DATED, " ").replace(CLOCK, " ").replace(ARRANGES, "will").replace(/\bphoto (?:visit|session|shoot|appointment)\b/gi, "photographer")
     .replace(/\b(?:is|are|was|were|has|have|been|now|set|moved|to|for|on|at|the|an?|that)\b|[,.]/gi, " "),
 ).replace(/(?<=\bphotographer\b.*)\bphotographer\s?/g, "");
 /** Whether a text names any day or hour, in any way. */
@@ -675,7 +702,7 @@ const SHORT_DAY = /\b(?:March|May|Mon|Tues?|Wed|Thu(?:rs)?|Fri|Sat|Sun)\b/;
  * day at all. Work that names the old day or the old amount anywhere is always told. Of work she has used only that is
  * told, and what touches it by the rule of an open ticket, where the address of the home alone is not enough.
  */
-export function changedAfter(task: AnyTask, notes: ChangeNote[], steps: Map<string, WordStep[]>, names: string[] = []): ChangedSince[] {
+export function changedAfter(task: AnyTask, notes: ChangeNote[], steps: Map<string, WordStep[]>, names: string[] = [], places: string[] = []): ChangedSince[] {
   if (!task.delivered_at) return [];
   const from = Date.parse(task.delivered_at);
   const used = !!task.agent_feedback;
@@ -684,7 +711,7 @@ export function changedAfter(task: AnyTask, notes: ChangeNote[], steps: Map<stri
   const apart = (c: Found) => !!task.text && ((!namesMoney(task.text) && onlyMoney(c)) || (!namesDay(task.text) && onlyDay(c)));
   // Nobody here knows what a file says, so what the first check put right in an amount or a day may stand in it.
   const inFile = (c: Found) => !task.text && movedFigure(c.stood ?? c.before ?? "", c.note);
-  const touches = (c: Found) => !used || (!elsewhere(request, c.note, c.before) && shares(request, c.note, c.before, names, true));
+  const touches = (c: Found) => !used || (!elsewhere(request, c.note, c.before) && shares(request, c.note, c.before, names, places, true));
   const kept = changesIn(task, notes, steps, from, Infinity).filter((c) => (!c.early || namesFigure(says, c) || inFile(c)) && (namesOld(says, c, task.created_at) || (!apart(c) && touches(c))));
   return shown(withOtherDays(task, notes, kept, from, Infinity, names[0]));
 }

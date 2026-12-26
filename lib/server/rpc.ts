@@ -52,7 +52,7 @@ import { clockTime } from "./mail/dates";
 import { mailHandlers } from "./mail/handlers";
 import { doubtLine, doubtsOn, keepLine, keptByUser } from "./doubt";
 import { mayMove, olderDay } from "@/lib/client/otherDay";
-import { WORDS, changedAfter, changedSince, sameFigures, stepsIn, stillStands, unused, wordSteps, type ChangeNote, type ChangeTask, type WordStep } from "./changes";
+import { WORDS, changedAfter, changedSince, maybePlace, placesIn, sameFigures, stepsIn, stillStands, unused, wordSteps, type ChangeNote, type ChangeTask, type WordStep } from "./changes";
 import { attends, namesDay } from "./daykind";
 import { endedWords } from "./endedWords";
 import { otherThing, sentenceNow, thingMoved, thingOf, wordsOf } from "./movedPromise";
@@ -554,8 +554,9 @@ async function changesOn(tasks: ChangeTask[], since: typeof changedSince = chang
   for (const n of [...known.values()].sort((x, y) => Date.parse(y.created_at) - Date.parse(x.created_at) || x.id.localeCompare(y.id))) {
     if (status.has(n.event_id)) notes.set(n.project_id, [...(notes.get(n.project_id) ?? []), { ...n, event_title: titles.get(n.event_id), event_day: days.get(n.event_id), checked: !n.waits && status.get(n.event_id) === "submitted" }]);
   }
-  const texts = await textsOf(tasks.filter((t) => notes.has(t.project_id)));
-  const found = new Map(tasks.map((t) => [t.id, since({ ...t, ...opened.get(t.id), text: texts.get(t.id) ?? null }, notes.get(t.project_id) ?? [], steps, [client.get(t.project_id) ?? "", names[t.agent_id] ?? ""])]));
+  const looked = tasks.filter((t) => notes.has(t.project_id));
+  const [texts, places] = await Promise.all([textsOf(looked), placesOf(looked)]);
+  const found = new Map(tasks.map((t) => [t.id, since({ ...t, ...opened.get(t.id), text: texts.get(t.id) ?? null }, notes.get(t.project_id) ?? [], steps, [client.get(t.project_id) ?? "", names[t.agent_id] ?? ""], places(t))]));
   // What a note that is no longer true took away counts only where no other note still says it.
   const gone = Array.from(new Set(tasks.filter((t) => found.get(t.id)?.some((c) => c.away)).map((t) => t.project_id)));
   if (gone.length === 0) return found;
@@ -571,6 +572,20 @@ async function markedBack(tasks: ChangeTask[]): Promise<Set<string>> {
   const back = tasks.filter((t) => t.status !== "delivered" && t.agent_feedback === "revision_requested").map((t) => t.id);
   const acts = await logOf([SENT_BACK], back);
   return new Set(back.filter((id) => acts.findLast((a) => a.object_id === id)?.detail?.changed === true));
+}
+
+/** The places without a street word, "41 Quail Ridge", that stand in the checked notes, on the card and in the other requests of the client of a ticket that names something like it. See placesIn. */
+async function placesOf(tasks: ChangeTask[]): Promise<(task: ChangeTask) => string[]> {
+  const ids = Array.from(new Set(tasks.filter((t) => maybePlace(`${t.title}. ${t.description}`)).map((t) => t.project_id)));
+  if (!ids.length) return () => [];
+  const [notes, cards, others] = await Promise.all([
+    everyOf<{ project_id: string; statement: string; subject: string | null }>(ids, (part) => db().from("facts").select("project_id,statement,subject,events!inner(status)").eq("events.status", "submitted").in("project_id", part).in("verdict", ["approved", "edited"]).order("id"), unread),
+    inParts(ids, 100, async (part) => q(await db().from("projects").select("id,client_name,area").in("id", part)) as { id: string; client_name: string; area: string | null }[]),
+    everyOf<{ id: string; project_id: string; title: string; description: string }>(ids, (part) => db().from("tasks").select("id,project_id,title,description").in("project_id", part).order("id"), unread),
+  ]);
+  const said = new Map(ids.map((id) => [id, placesIn([...notes.filter((n) => n.project_id === id).flatMap((n) => [n.statement, n.subject ?? ""]), ...cards.filter((c) => c.id === id).flatMap((c) => [c.client_name, c.area ?? ""])], true)]));
+  const asked = others.map((t) => ({ ...t, places: placesIn([t.title, t.description], false) }));
+  return (task) => [...(said.get(task.project_id) ?? []), ...asked.filter((t) => t.project_id === task.project_id && t.id !== task.id).flatMap((t) => t.places)];
 }
 
 /** What the promise behind each of these tickets says now, and the day of the conversation it was opened from, or its own day without one. */
