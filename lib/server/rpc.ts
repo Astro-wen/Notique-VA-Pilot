@@ -2129,6 +2129,26 @@ async function askersOf(notes: { id: string; verified_by?: string | null }[]): P
   return new Map(notes.map((f) => [f.id, written.findLast((r) => r.object_id === f.id)?.actor_id ?? f.verified_by ?? null]));
 }
 
+/**
+ * Of these notes the ones the User was asked about, also after the VA settled them. A question reached the User when the
+ * conversation was submitted with it. What she says about a checked note on her own is no answer.
+ */
+async function askedAbout(notes: Pick<Fact, "id" | "event_id" | "verdict" | "verified_at">[]): Promise<Set<string>> {
+  const asked = new Set(notes.filter((f) => f.verdict === "insufficient").map((f) => f.id));
+  const rows = await logOf([ASK, "fact.answer"], notes.filter((f) => !asked.has(f.id)).map((f) => f.id));
+  for (const r of rows) if (r.action === "fact.answer" && !r.detail?.not_right) asked.add(r.object_id);
+  // The VA learned the answer in another way: the question went out before the note was decided.
+  const last = new Map(rows.filter((r) => r.action === ASK).map((r) => [r.object_id, r]));
+  const left = notes.filter((f) => !asked.has(f.id) && !!last.get(f.id)?.detail?.question);
+  const turns = await logOf(["event.submit", "event.reopen"], [...new Set(left.map((f) => f.event_id))]);
+  for (const f of left) {
+    const [from, to] = [Date.parse(last.get(f.id)?.at ?? ""), Date.parse(f.verified_at ?? "")];
+    const own = turns.filter((t) => t.object_id === f.event_id);
+    if (own.some((t, n) => t.action === "event.submit" && Date.parse(t.at) < to && !(Date.parse(own[n + 1]?.at ?? "") <= from))) asked.add(f.id);
+  }
+  return asked;
+}
+
 /** What was asked on these waiting tickets and by whom, the question that has waited longest first. */
 async function questionsOn(tasks: Task[], agentId: string): Promise<{ task: Task; text: string; at: string; by: string | null }[]> {
   if (tasks.length === 0) return [];
@@ -5735,7 +5755,7 @@ export const handlers: Record<string, Handler> = {
     const since = args.range === "all" ? "1970-01-01T00:00:00Z" : startOfWeekIn(new Date(), timezone).toISOString();
     const events = await everyRow((from, to) => db().from("events").select("id,review_ms").eq("agent_id", agentId).eq("status", "submitted").gte("submitted_at", since).order("id").range(from, to));
     const ids = events.map((e) => e.id);
-    const facts = await fetchNotes(ids, "verdict,origin");
+    const facts = ((await fetchNotes(ids, "id,event_id,verdict,origin,verified_at")) as Pick<Fact, "id" | "event_id" | "verdict" | "origin" | "verified_at">[]).filter((f) => f.origin === "ai");
     const tasks = await everyRow((from, to) => db().from("tasks").select("id,origin_fact_id,logged_ms,delivered_at,agent_feedback").eq("agent_id", agentId).eq("status", "delivered").gte("delivered_at", since).order("id").range(from, to));
     // The time counts every minute logged since then, also on work that is not finished or open again.
     const [openEvents, timed, back] = await Promise.all([
@@ -5744,7 +5764,8 @@ export const handlers: Record<string, Handler> = {
       sentBack(agentId, since, unread),
     ]);
     const verdicts = { pending: 0, approved: 0, edited: 0, declined: 0, insufficient: 0 } as Record<Verdict, number>;
-    for (const f of facts) if (f.origin === "ai") verdicts[f.verdict as Verdict] += 1;
+    const asked = await askedAbout(facts);
+    for (const f of facts) verdicts[asked.has(f.id) ? "insufficient" : f.verdict] += 1;
     const feedback = { used_as_is: 0, edited: 0, not_used: 0, revision_requested: back, none: 0 } as QcResult["feedback"];
     for (const t of tasks) feedback[(t.agent_feedback ?? "none") as keyof QcResult["feedback"]] += 1;
     const reviewMs = events.reduce((sum, e) => sum + Number(e.review_ms), 0);
@@ -5780,8 +5801,11 @@ export const handlers: Record<string, Handler> = {
     const { timezone } = q(await db().from("profiles").select("timezone").eq("id", agentId).single()) as { timezone: string };
     const since = args.range === "all" ? "1970-01-01T00:00:00Z" : startOfWeekIn(new Date(), timezone).toISOString();
     const events = (await everyRow((from, to) => db().from("events").select("id,title,occurred_at,project_id").eq("agent_id", agentId).eq("status", "submitted").gte("submitted_at", since).order("id").range(from, to))) as Pick<EventRow, "id" | "title" | "occurred_at" | "project_id">[];
-    const all = ((await fetchNotes(events.map((e) => e.id), "id,event_id,origin,verdict,statement,ai_statement,verified_at")) as Pick<Fact, "id" | "event_id" | "origin" | "verdict" | "statement" | "ai_statement" | "verified_at">[])
-      .filter((f) => f.origin === "ai" && f.verdict === verdict)
+    const checked = ((await fetchNotes(events.map((e) => e.id), "id,event_id,origin,verdict,statement,ai_statement,verified_at")) as Pick<Fact, "id" | "event_id" | "origin" | "verdict" | "statement" | "ai_statement" | "verified_at">[]).filter((f) => f.origin === "ai" && f.verdict === verdict);
+    // One the User was asked about counts there and not here.
+    const asked = await askedAbout(checked);
+    const all = checked
+      .filter((f) => !asked.has(f.id))
       .sort((a, b) => (b.verified_at ?? "").localeCompare(a.verified_at ?? ""));
     const worded = all.filter((f) => verdict === "declined" || (f.ai_statement ?? f.statement).trim() !== f.statement.trim());
     const from = Math.max(0, Math.floor(Number(args.from)) || 0);

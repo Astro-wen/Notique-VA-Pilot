@@ -5360,3 +5360,55 @@ test("f69: an answer the VA has opened stays on Today until it is settled, and o
   await va("settleAnswer", { fact_id: note.id, from_statement: note.statement, statement: "The roof was replaced in 2018." });
   assert.deepEqual(await seen(), { fresh: [], still: [], late: [], number: 0 });
 });
+
+test("f72: a note the User was asked about counts as asked in Quality review, also after it is settled", async () => {
+  tables.notifications = [];
+  const first = await add(user, "Walk", "text_upload", ["The roof was replaced in 2019.", "The furnace is from 2011.", "The fence stays.", "The shed stays."].map((statement) => ({ section: "properties", statement })));
+  await submit(first);
+  const [roof, furnace, fence, shed] = ["roof", "furnace", "fence", "shed"].map((w) => tables.facts.find((f) => f.event_id === first && f.statement.includes(w)) as Row);
+  const log = (action: string, note: Row, detail: Row, by = VA.id) => tables.audit_log.push({ id: randomUUID(), at: new Date((clock += 1000)).toISOString(), actor_id: by, action, object_type: "fact", object_id: note.id, detail });
+  const counts = async () => {
+    const [qc, ...lists] = [await va("vaQc", { agent_id: USER.id, range: "all" }), await va("vaCorrected", { agent_id: USER.id, range: "all", verdict: "edited" }), await va("vaCorrected", { agent_id: USER.id, range: "all", verdict: "declined" })];
+    const { approved, edited, declined, insufficient } = qc.verdicts;
+    // As many as the list behind the line has.
+    assert.deepEqual([edited, declined], lists.map((l) => l.notes.length + l.more + l.same_words));
+    return [approved, edited, declined, insufficient];
+  };
+  assert.deepEqual(await counts(), [4, 0, 0, 0]);
+  Object.assign(roof, { verdict: "insufficient", resolved_at: null });
+  log("fact.ask", roof, { question: "2018 or 2019?", before: null });
+  assert.deepEqual(await counts(), [3, 0, 0, 1]);
+  await user("answerFact", { fact_id: roof.id, answer: "answer", asked: "2018 or 2019?", words: "No, make it 2018." });
+  assert.deepEqual(await counts(), [3, 0, 0, 1]);
+  await va("settleAnswer", { fact_id: roof.id, from_statement: roof.statement, statement: "The roof was replaced in 2018." });
+  assert.deepEqual([roof.verdict, await counts()], ["edited", [3, 0, 0, 1]]);
+  // Left for the User without words of the VA, and answered with a yes.
+  Object.assign(furnace, { verdict: "insufficient", resolved_at: null });
+  await user("answerFact", { fact_id: furnace.id, answer: "yes" });
+  assert.deepEqual([furnace.verdict, await counts()], ["approved", [2, 0, 0, 2]]);
+  // The question was taken away again, and what the User said about a checked note nobody had asked about.
+  log("fact.ask", fence, { question: "Does it stay?", before: null });
+  log("fact.ask", fence, { question: null, before: "Does it stay?" });
+  assert.deepEqual(await counts(), [2, 0, 0, 2]);
+  // Asked and approved before the conversation was submitted, so it never went out. After the submit it did.
+  const at = () => new Date((clock += 1000)).toISOString();
+  Object.assign(tables.events.find((e) => e.id === first)!, { status: "submitted" });
+  tables.audit_log = tables.audit_log.filter((a) => !(a.object_id === first && a.action.startsWith("event.")));
+  log("fact.ask", fence, { question: "Does it stay?", before: null });
+  fence.verified_at = at();
+  const turn = (action: string) => tables.audit_log.push({ id: randomUUID(), at: at(), actor_id: VA.id, action, object_type: "event", object_id: first, detail: null });
+  turn("event.submit");
+  assert.deepEqual(await counts(), [2, 0, 0, 2]);
+  turn("event.reopen");
+  fence.verified_at = at();
+  assert.deepEqual(await counts(), [1, 0, 0, 3]);
+  // Asked while it was open again, and decided before it went out.
+  tables.audit_log = tables.audit_log.filter((a) => a.object_id !== fence.id);
+  log("fact.ask", fence, { question: "Does it stay?", before: null });
+  fence.verified_at = at();
+  turn("event.submit");
+  assert.deepEqual(await counts(), [2, 0, 0, 2]);
+  await user("answerFact", { fact_id: shed.id, answer: "not_right", from_statement: shed.statement, statement: "The shed goes." });
+  await va("settleAnswer", { fact_id: shed.id, from_statement: shed.statement, statement: "The shed goes." });
+  assert.deepEqual([shed.verdict, await counts()], ["edited", [1, 1, 0, 2]]);
+});
