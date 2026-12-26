@@ -2,6 +2,7 @@ import test from "node:test";
 import assert from "node:assert/strict";
 import { profileNote, underTitles } from "@/components/dealNote";
 import type { Fact } from "@/lib/types";
+import { workNames } from "@/lib/server/checkin";
 import { afterSwitch, dayLine, daysNamed, etaOf, isCarried, missedDay, notesIn, openGaps, openListLabel, proofOf, quotesFor, relativeDay, settlesAfter, shownOf, submittedLine, summaryIsOlder, tabTitle, tickedRows, titleFrom, toDo, wantedText, workName, isOneThing, isOrder } from "@/components/va/words";
 
 const PRUITT =
@@ -377,4 +378,39 @@ test("f18: a name that is no thing gives way to the title of the request", () =>
   no("Cleaner before the photos", "Book a cleaner before the photos");
   no("HOA fee", "Look up the HOA fee");
   yes("HOA fee", "What are the dues at Alder Court?");
+});
+
+/* ---------- Round 29, the last repair ---------- */
+
+test("g29: a second order behind the thing, and a person who is to be told something, are no name of a thing", () => {
+  const names = (file: string, title: string) => workNames([{ name: `${file}.txt`, kind: "deliverable", status: "delivered", created_at: "2026-12-26" }] as never, title);
+  // Such a title is kept whole by the panel, and a file that was saved with the rest of it gives way to the title as well.
+  for (const [title, saved] of [
+    ["Update Dana on the inspection", "Dana on the inspection"],
+    ["Update Dana and Joe about the photos", "Dana and Joe about the photos"],
+    ["Update Mrs. Lee", "Mrs. Lee"],
+    ["Update the seller on the inspection", "Seller on the inspection"],
+    ["Write a letter to the seller and mail it", "Letter to the seller and mail it"],
+    ["Write a welcome letter, then mail it", "Welcome letter, then mail it"],
+    ["Draft the letter to Nora and email her", "Letter to Nora and email her"],
+    ["Draft the letter to Nora and then text Joe", "Letter to Nora and then text Joe"],
+    ["Prepare the sign for the yard and print two copies", "Sign for the yard and print two copies"],
+    ["Prepare the letter for the lender and post it", "Letter for the lender and post it"],
+    ["Prepare the letter for the lender and call", "Letter for the lender and call"],
+  ]) assert.deepEqual([workName(title), names(title, title), names(saved, title)], [title, [""], [""]], title);
+  for (const title of ["Remind Dana of the visit", "Tell Dana about the visit", "Ask Dana for the keys", "Thank Dana for the tour", "Email Dana about the visit", "Text Dana the address", "Call Dana about the keys"]) assert.deepEqual(names(title, title), [""], title);
+  assert.deepEqual(names("Thank Dana for the tour", "Write to Dana"), [""]);
+  // What is updated, and a text that is one, are things.
+  for (const [title, name] of [
+    ["Update the listing price", "Listing price"],
+    ["Update the listing text for 5 Bay Rd", "Listing text for 5 Bay Rd"],
+    ["Update Dana's net sheet", "Dana's net sheet"],
+    ["Draft a thank you note to Dana", "Thank you note to Dana"],
+    ["Draft the text to Walt about schools", "Text to Walt about schools"],
+    ["Write a letter to the seller", "Letter to the seller"],
+    ["Prepare the call sheet for Nora", "Call sheet for Nora"],
+  ]) assert.deepEqual([workName(title), names(name, title)], [name, [name]], title);
+  // The file of an email and a text is still named after them.
+  assert.equal(workName("Draft an email and text to the sellers"), "Email and text to the sellers");
+  assert.deepEqual(names("List of three photographers", "Find photographers"), ["List of three photographers"]);
 });

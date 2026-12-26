@@ -319,6 +319,15 @@ const BEHIND_THING = /\s(?:for|of|in|at|about|near|with|from|to|on|up to|out of|
 /** "HOA documents and summarize the dues": a second thing to do. */
 const AND_DO = new RegExp(`(?:,|\\band|\\bthen)\\s+(?:then\\s+|also\\s+)?${MAKE.source.slice(1)}`, "i");
 
+/** "And mail it", ", then call": sending it on is a second thing to do as well. */
+const AND_SEND = /\b(?:and|then)\s+(?:then\s+|also\s+)?(?:mail|email|text|call|print|send|post)(?=\s|$)/i;
+/** The same where it is certainly no thing: "An email and text to the sellers" are two. */
+const AND_SEND_IT = new RegExp(`\\bthen\\s+(?:also\\s+)?(?:mail|email|text|call|print|send|post)\\b|${AND_SEND.source}(?:$|\\s+(?:(?:it|them|this|these|him|her|one|a|an|the|my|our|their|all|both|two|three|four|five|six|\\d+|copies)\\b|\\p{Lu}\\p{Ll}))`, "u");
+const PERSON = "\\p{Lu}[\\p{L}'\u2019-]*\\p{Ll}\\.?(?:\\s+(?:(?:and|&)\\s+)?\\p{Lu}[\\p{L}'\u2019-]*\\p{Ll})*";
+const ROLE = "(?:the|my|our|both)\\s+(?:seller|buyer|client|owner|tenant|landlord|lender|agent|inspector|photographer|stager|appraiser|contractor|neighbor|couple|family)s?";
+/** Somebody is to be told something: "Remind Dana", "Update Dana on the inspection". "Update Dana's net sheet" and "Update the listing price" are about a thing. */
+const TO_SOMEBODY = new RegExp(`^(?:(?:[Rr]emind|[Tt]ell|[Aa]sk|[Tt]hank|[Ee]mail|[Tt]ext|[Cc]all)\\s+${PERSON}|[Uu]pdate\\s+(?:${PERSON}|${ROLE})(?=[.\\s]*$|\\s+(?:on|about|that|when|if|with|for|by|before|after)\\s))`, "u");
+
 /** The title of a task as the end of a question: "Request two years of HOA minutes." gives "request two years of HOA minutes". Null when it does not start with something to do. */
 export function toDo(ticket: string): string | null {
   const title = ticket.trim().replace(/[.\s]+$/, "");
@@ -336,7 +345,7 @@ export function workName(ticket: string): string {
   if ((/^compare/i.test(verb) && /\b(?:with|to|against)\b/i.test(rest)) || (/^(?:check|confirm)/i.test(verb) && /\b(?:is|are|was|has|have)\b/i.test(rest))) return title;
   // "Write the seller a note", "Get hold of the listing agent", "Pull the HOA documents and summarize the dues".
   const gets = /^the\s+(?=\p{Ll})/u.test(rest) && GETS_IT.test(rest.replace(/^the\s+/, "").split(BEHIND_THING)[0] + " ");
-  if (gets || /^hold\s/i.test(rest) || AND_DO.test(rest)) return title;
+  if (gets || /^hold\s/i.test(rest) || AND_DO.test(rest) || AND_SEND_IT.test(rest) || TO_SOMEBODY.test(title)) return title;
   rest = rest.replace(/^(?:a|an|the|some)\s+(?=\S)/i, "");
   return rest ? rest.charAt(0).toUpperCase() + rest.slice(1) : title;
 }
@@ -360,7 +369,7 @@ const SEVERAL = /^(?:two|three|four|five|six|seven|eight|nine|ten|several|some|a
 
 /**
  * Whether a name certainly stands in "<name> is ready": the whole name of one thing. "HOA documents for 31 Alder Court" are
- * several, "Seller a note" is none, and what a title alone names has to be something that its request asks to make.
+ * several, "Seller a note" is none, and what a title alone names has to be something that its request asks to make. Where the request is to tell somebody something, no name is certain.
  */
 export function isOneThing(name: string, title: string): boolean {
   const text = name.trim();
@@ -368,7 +377,7 @@ export function isOneThing(name: string, title: string): boolean {
   const thing = text.split(BEHIND_THING)[0];
   const words = thing.replace(/\([^)]*\)/g, " ").match(/[\p{L}'\u2019]+/gu) ?? [];
   if (!words.length || text.length >= NAME_MAX - 1 || /^hold\s/i.test(text) || (SEVERAL.test(text) && words.some((w) => PLURAL.test(w))) || /[.!?]\s+\p{Lu}/u.test(text)) return false;
-  if (GETS_IT.test(`${thing} `) || AND_DO.test(text) || /&|\sand\s/i.test(thing) || PLURAL.test(words[words.length - 1])) return false;
+  if (GETS_IT.test(`${thing} `) || AND_DO.test(text) || AND_SEND.test(text) || TO_SOMEBODY.test(text) || TO_SOMEBODY.test(title.trim()) || /&|\sand\s/i.test(thing) || PLURAL.test(words[words.length - 1])) return false;
   return MAKES_IT.test(title.trim()) || namedAs(name, title) || !namedAs(name, workName(title));
 }
 
