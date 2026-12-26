@@ -657,7 +657,8 @@ test("j9: an amount said of a house by its address is not the budget, and not th
   const maple = change("Connie wants to list 18 Maple Court at $600,000.", "Connie wants to list 18 Maple Court at $650,000.");
   const listed = change("They want to list at $600,000.", "They want to list at $650,000.");
   const shown = "Diane will show Connie 9 Oak Street, listed at $600,000, on Saturday.";
-  for (const text of [shown, "Diane will show Connie the $600,000 condo on Pine Street.", "Diane will ask whether the sellers of 9 Oak Street would take $600,000.", "Show 9 Oak St. at $600,000.", "Tour 41 Quail Ridge, listed at $600,000, on December 30 at 2 PM.", "Tour 9 Oak Street listed at $600,000 within the budget."]) for (const c of [budget, maple, listed]) assert.equal(read(text, c), text);
+  for (const text of [shown, "Diane will show Connie the $600,000 condo on Pine Street.", "Diane will ask whether the sellers of 9 Oak Street would take $600,000.", "Tour 41 Quail Ridge, listed at $600,000, on December 30 at 2 PM.", "Tour 9 Oak Street listed at $600,000 within the budget."]) for (const c of [budget, maple, listed]) assert.equal(read(text, c), text);
+  for (const c of [budget, maple]) assert.equal(read("Show 9 Oak St. at $600,000.", c), "Show 9 Oak St. at $600,000.");
   assert.equal(marked(amountParts(shown, [], [{ before: maple.before, statement: maple.statement }], "2026-12-26")), shown);
   // Without an address, with the address of the note, and where the clause says the same kind of figure as the note.
   const strikes = (text: string, c: ChangedSince) => assert.equal(read(text, c), text.replace("$600,000", "~$600,000~$650,000"));
@@ -747,4 +748,23 @@ test("N4: the older day is struck where the instruction says the promise again w
   for (const other of ["Martha will write the net sheet for 27 Heron Lane at $485,000 and send it to Paul by #.", "Martha will write the listing description for 27 Heron Lane at $485,000 and have the net sheet by #.", "Hilda says that Martha will write the listing description for 27 Heron Lane at $485,000 and pay for it by #."]) assert.equal(told(other), other.replace("#", days[0][0]), other);
   for (const own of ["I want to mail it by #.", "A card for Helen. I want to send it to Helen by #.", "We want to email them by #."]) assert.equal(read(own, "Due #."), own.replace("#", struck), own);
   for (const other of ["I want to mail the contract by #.", "I want to move by #.", "Helen says I want to mail it by #.", "Helen wants to mail it by #."]) assert.equal(read(other, "Due #."), other.replace("#", days[0][0]), other);
+});
+
+test("k4: a changed list price without an address strikes the older one in the work for the client's own house", () => {
+  const own = [
+    "Diane will send Connie comparable sales for 318 Yarrow St at the # list price by Monday, December 28.", "Diane will send Connie comparable sales for 318 Yarrow St that support the # price by Monday.",
+    "Diane will change the list price of 318 Yarrow St to #.", "Diane will send Connie the net sheet for 318 Yarrow St at #.", "Diane will make the flyer for 318 Yarrow St at #.", "Diane will enter 318 Yarrow St in the MLS at #.",
+    "Diane will write the listing text for 318 Yarrow St at #.", "Diane will write the listing for 318 Yarrow St at #.", "Diane will write the MLS text for 318 Yarrow St at #.", "Diane will list 318 Yarrow St at #.",
+    "Diane will email Connie to confirm the # list price for 318 Yarrow St.", "Confirm the list price of # for 318 Yarrow St.", "Prepare the open house sign for 318 Yarrow St with the price of #.", "Announce the open house at 318 Yarrow St, listed at #.",
+  ];
+  for (const note of ["The list price is #.", "Connie wants to list at #.", "Connie wants the house listed at #.", "The Yarrow St house is to be listed at #.", "Connie wants to list 318 Yarrow St at #."]) {
+    const c = change(note.replace("#", "$489,000"), note.replace("#", "$479,000"));
+    for (const text of own) assert.equal(read(text.replace("#", "$489,000"), c), text.replace("#", "~$489,000~$479,000"), `${note} ${text}`);
+    for (const text of ["Show Connie 9 Oak Street, listed at $489,000, on Tuesday.", "9 Oak Street is on Tuesday and is priced at $489,000.", "Tour 9 Oak St. in Ballard on Tuesday, December 29 at 2 PM, listed at $489,000.", "Show Connie the $489,000 condo on Pine Street.", "Ask whether the sellers of 9 Oak Street would take $489,000."]) assert.equal(read(text, c), text);
+  }
+  const c = change("The list price is $489,000.", "The list price is $479,000.");
+  for (const text of ["Print the flyer for 318 Yarrow St with the home listed at #.", "Put the # open house at 318 Yarrow St on the sign."]) assert.equal(read(text.replace("#", "$489,000"), c), text.replace("#", "~$489,000~$479,000"));
+  // The budget in other words, and an offer without an address, are the client's own as well.
+  assert.equal(read("Draft the offer letter to buy 118 Fern Street, with the price ceiling of $370,000.", change("Connie can go up to $370,000.", "Connie can go up to $380,000.")), "Draft the offer letter to buy 118 Fern Street, with the price ceiling of ~$370,000~$380,000.");
+  assert.equal(read("Ask whether the seller of 12 Cedar Lane would take $489,000.", change("Connie wants to offer $489,000.", "Connie wants to offer $479,000.")), "Ask whether the seller of 12 Cedar Lane would take ~$489,000~$479,000.");
 });

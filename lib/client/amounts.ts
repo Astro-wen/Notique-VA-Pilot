@@ -90,27 +90,42 @@ interface Mark {
 }
 
 /** The houses a text names by their address: "9 Oak Street", "the condo on Pine Street", "41 Quail Ridge". The day of a month and an hour are no house number. */
-function housesIn(text: string): { number?: string; street: string }[] {
+function housesIn(text: string): { number?: string; street: string; end: number }[] {
   const [named, dated] = ["(?:\\p{Lu}[\\p{L}'\u2019-]*|\\d+(?:st|nd|rd|th))", "(?:Jan|Feb|Mar|Apr|May|Jun|Jul|Aug|Sep|Oct|Nov|Dec)[a-z]*\\.?\\s+"];
   const number = "(?<![\\d$,.#])(\\d{1,6})\\s+(?:[NSEW]\\.?\\s+)?";
   const [withStreet, without] = [`(?:${number})?(${named}\\s+(?:${named}\\s+){0,2}?)${STREET}(?!\\p{L})`, `(?<!${dated})${number}(?!(?:[AP]M|[A-Z][a-z]+day)(?!\\p{L}))(\\p{Lu}\\p{Ll}*[^s\\P{Ll}](?:\\s+\\p{Lu}\\p{Ll}*[^s\\P{Ll}])?)(?!\\p{L})`];
-  return [...text.matchAll(new RegExp(`${withStreet}|${without}`, "gu"))].map((m) => ({ number: m[1] ?? m[3], street: (m[2] ?? m[4]).trim().split(/\s+/).at(-1)!.toLowerCase() }));
+  return [...text.matchAll(new RegExp(`${withStreet}|${without}`, "gu"))].map((m) => ({ number: m[1] ?? m[3], street: (m[2] ?? m[4]).trim().split(/\s+/).at(-1)!.toLowerCase(), end: m.index + m[0].length }));
 }
-/** The work of a sale: the house is the client's own, which a note such as "They want to list at $530,000" need not name. */
-const OWN_SALE = /\bselling\b|\blisting\s+(?:text|description|copy|agreement)\b|\b(?:will|to)\s+(?:list|put)\b/i;
+/** What the client can spend at most: "The budget is $600,000", "Dana can go up to $600,000", "They are approved for $600,000". */
+const LIMIT = /\b(?:budget|ceiling|limit|approved|top\s+(?:price|figure|dollar)|(?:can|could|will|would)\s+(?:now\s+)?(?:go|stretch)\s+(?:up\s+)?to|(?:up\s+to|under|at\s+most|no\s+more\s+than)(?=\s+\$)|spend)\b/i;
+/** Whether an amount is the price of a house beside its address: "9 Oak Street, listed at $600,000", "the $600,000 condo on Pine Street". */
+function priceOfHouse(text: string, start: number, end: number): boolean {
+  const front = text.slice(sentenceStart(text.slice(0, start)), start);
+  const at = housesIn(front).at(-1)?.end;
+  // Between them only its day, its town or its unit: "9 Oak Street in Ballard is listed at".
+  if (at !== undefined && /^\.?,?(?:\s+is)?(?:\s+(?:unit|on|in|at|\p{Lu}\p{L}*|#?\d[\p{L}\d:]*),?)*(?:\s+(?:which|that|and|it|is|now|currently|still))*\s+\(?(?:listed|priced)\s+(?:at|for)\s+$/u.test(front.slice(at))) return true;
+  const behind = /^\s+(?:(?!open\b)[\p{L}-]+\s+){0,3}?(?:house|home|condo|unit|property|townhome|townhouse|ranch|bungalow|duplex)\s+(?:on|at)\s+/iu.exec(restOfSentence(text, end))?.[0].length;
+  return behind !== undefined && housesIn(text.slice(end + behind).split(/[,;]|\band\b/)[0]).length > 0;
+}
 /**
  * Whether an amount is said of a house that the changed note does not name: "9 Oak Street, listed at $600,000", when the
- * budget changed or the price of 18 Maple Court. Where the note names none, a clause that says the same kind of figure means
- * that one: "the offer for 14 Birch Lane with $450,000". sure: the text was written from the note.
+ * budget changed or the price of 18 Maple Court. A note without an address is of the client's own sale, budget or offer. Then
+ * it is another house only beside its price, or where the note is a budget and the clause says no budget. sure: the text was
+ * written from the note.
  */
 function ofAnotherHouse(text: string, start: number, end: number, said: string, sure: boolean): boolean {
-  const here = housesIn(text.slice(sentenceStart(text.slice(0, start)), end) + restOfSentence(text, end).split(/;|\b(?:and|but|while|similar|like|near)\b/i)[0]);
+  const front = text.slice(sentenceStart(text.slice(0, start)), start);
+  const here = housesIn(front + text.slice(start, end) + restOfSentence(text, end).split(/;|\b(?:and|but|while|similar|like|near)\b/i)[0]);
   if (!here.length) return false;
   const there = housesIn(said);
   if (there.length) return !here.some((x) => there.some((y) => (x.number && y.number ? x.number === y.number : x.street === y.street)));
+  if (sure) return false;
+  const own = LISTED.test(said);
+  // Only the client's own open house is announced, and only somebody else's seller is asked what they would take.
+  if (own && /\bsellers?\s+of\b.*\b(?:take|accept)\s+$/i.test(front)) return true;
+  if (priceOfHouse(text, start, end)) return !(own && /\bannounce\s+(?:the|an|our)\s+open\s+house\b/i.test(front));
   const clause = clauseAt(text.replace(/\bwith\b/gi, "  at"), start, end);
-  const same = !/\b(?:listed|list price|asking price)\b/i.test(clause) && KINDS.some(([of, by]) => of.test(clause) && by.test(said));
-  return !sure && !same && !(OWN_SALE.test(clause) && LISTED.test(said));
+  return !own && LIMIT.test(said) && !/\b(?:ceiling|top\s+price)\b/i.test(clause) && !KINDS.some(([of, by]) => of.test(clause) && by.test(said));
 }
 
 /** Whether a changed promise only repeats the older amount of this change, which came after the promise was made. Deal status strikes it there. */
