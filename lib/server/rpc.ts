@@ -4816,7 +4816,12 @@ export const handlers: Record<string, Handler> = {
   async addFact(ctx, args): Promise<Fact> {
     const p = staff(ctx);
     const event = await loadEvent(p, args.event_id);
-    if (event.status === "submitted") throw new RpcError(SUBMITTED);
+    const id = triedId(args.id);
+    const first = await sentBefore<any>("facts", id, { event_id: event.id, origin: "va", verified_by: p.id });
+    if (event.status === "submitted") {
+      if (first) return withDecider(first, { [p.id]: p.name }, event.agent_id);
+      throw new RpcError(SUBMITTED);
+    }
     const section = str(args.section, "Section", 20) as Section;
     if (!SECTION_KEYS.includes(section)) throw new RpcError("Choose a section.");
     const tag = typeof args.tag === "string" && (SECTION_TAGS[section] ?? []).includes(args.tag) ? args.tag : null;
@@ -4825,26 +4830,22 @@ export const handlers: Record<string, Handler> = {
     const lines = q(await db().from("transcript_lines").select("*").eq("event_id", event.id).in("id", lineIds).order("idx")) as any[];
     if (lines.length === 0) throw new RpcError("Tick the lines that say this first.");
     const evidence: Evidence[] = lines.map((l) => ({ line_id: l.id, idx: l.idx, start_ms: l.start_ms, speaker: l.speaker, quote: l.text }));
-    const row = wrote(
-      await db()
-        .from("facts")
-        .insert({
-          event_id: event.id,
-          project_id: event.project_id,
-          section,
-          statement: str(args.statement, "The wording", 400),
-          tag,
-          subject: optStr(args.subject, 80),
-          verdict: "approved",
-          origin: "va",
-          evidence,
-          verified_by: p.id,
-          verified_at: new Date().toISOString(),
-          position: 1000,
-        })
-        .select("*")
-        .single(),
-    ) as any;
+    const values = {
+      event_id: event.id,
+      project_id: event.project_id,
+      section,
+      statement: str(args.statement, "The wording", 400),
+      tag,
+      subject: optStr(args.subject, 80),
+      verdict: "approved",
+      origin: "va",
+      evidence,
+      verified_by: p.id,
+      verified_at: new Date().toISOString(),
+      position: 1000,
+    };
+    // Added again after a lost answer it is one note, in the words that were sent last.
+    const row = wrote(await (first ? db().from("facts").update(values).eq("id", id) : db().from("facts").insert({ id, ...values })).select("*").single()) as any;
     return withDecider({ ...row, confidence: null }, { [p.id]: p.name }, event.agent_id);
   },
 

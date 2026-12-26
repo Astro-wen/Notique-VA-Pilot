@@ -246,7 +246,7 @@ export function Verify({ nav, eventId }: { nav: VaNav; eventId: string }) {
   const [editId, setEditId] = useState<string | null>(null);
   const [draft, setDraft] = useState<Draft | null>(null);
   const [selected, setSelected] = useState<string[]>([]);
-  const [adding, setAdding] = useState<{ section: Section; statement: string } | null>(null);
+  const [adding, setAdding] = useState<{ id: string; section: Section; statement: string } | null>(null);
   const [search, setSearch] = useState("");
   const [hot, setHot] = useState<string | null>(null);
   const [confirm, setConfirm] = useState(false);
@@ -861,9 +861,9 @@ export function Verify({ nav, eventId }: { nav: VaNav; eventId: string }) {
     say("adding", null);
     setBusy(true);
     try {
-      const fact = await rpc<Fact>("addFact", { event_id: eventId, section: adding.section, statement: adding.statement, line_ids: selected });
+      const fact = await rpc<Fact>("addFact", { id: adding.id, event_id: eventId, section: adding.section, statement: adding.statement, line_ids: selected });
       // Append to the latest state. Other decisions may have been saved while this request was running.
-      setDetail((d) => (d ? { ...d, facts: [...d.facts, fact] } : d));
+      setDetail((d) => (d ? { ...d, facts: [...d.facts.filter((f) => f.id !== fact.id), fact] } : d));
       setAdding(null);
       setSelected([]);
       setFocusId(fact.id);
@@ -1525,7 +1525,7 @@ export function Verify({ nav, eventId }: { nav: VaNav; eventId: string }) {
                         Clear
                       </Button>
                     ) : null}
-                    <Button size="sm" icon={<Plus className="h-3.5 w-3.5" />} onClick={() => (selected.length ? setAdding({ section: "decisions", statement: "" }) : say("lines", "Tick the lines that say it."))}>
+                    <Button size="sm" icon={<Plus className="h-3.5 w-3.5" />} onClick={() => (selected.length ? setAdding({ id: crypto.randomUUID(), section: "decisions", statement: "" }) : say("lines", "Tick the lines that say it."))}>
                       {selected.length ? `Add note from ${plural(selected.length, "line")}` : "Add note"}
                     </Button>
                   </div>
