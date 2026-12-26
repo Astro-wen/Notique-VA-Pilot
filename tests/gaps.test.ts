@@ -40,6 +40,12 @@ test("d19: the same for a day, and for what a newer note says", () => {
   assert.equal(read(line, [], [{ ...newer, checked: false }]), line);
 });
 
+test("a line that asks for the price of a note the VA removed is not shown", () => {
+  const removed = { ...change("", "Ruth said this is not true: Mark offers $450,000 for 12 Pine Street."), before: null, away: correctedAway("Mark offers $450,000 for 12 Pine Street.", "", TODAY) } as ChangedSince;
+  assert.equal(read("Check that the draft shows the $450,000 offer price.", [], [removed]), null);
+  assert.equal(read("Confirm the $10,000 deposit.", [], [removed]), "Confirm the $10,000 deposit.");
+});
+
 const at = (gaps: string[], draft: string, now: string) => openGaps(gaps, now, { notes: notesIn(draft), all: true });
 
 test("d16 d76: a line that asks to fill a placeholder goes with the last bracket", () => {

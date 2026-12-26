@@ -532,7 +532,7 @@ async function changesOn(tasks: ChangeTask[], since: typeof changedSince = chang
   // What a note that is no longer true took away counts only where no other note still says it.
   const gone = Array.from(new Set(tasks.filter((t) => found.get(t.id)?.some((c) => c.away)).map((t) => t.project_id)));
   if (gone.length === 0) return found;
-  const standing = await inParts(gone, 100, async (ids) => q(await db().from("facts").select("project_id,section,statement").in("project_id", ids).in("verdict", ["approved", "edited", "pending"]).is("resolved_at", null).order("created_at", { ascending: false }).limit(1000)) as { project_id: string; section: string; statement: string }[]);
+  const standing = await everyOf<{ project_id: string; section: string; statement: string }>(gone, (ids) => db().from("facts").select("project_id,section,statement").in("project_id", ids).in("verdict", ["approved", "edited", "pending"]).is("resolved_at", null).order("id"), unread);
   return new Map(tasks.map((t) => [t.id, (found.get(t.id) ?? []).map((c) => (c.away ? { ...c, away: c.away.filter((a) => !stillStands(a, standing.filter((n) => n.project_id === t.project_id))) } : c))]));
 }
 
@@ -2673,9 +2673,8 @@ async function requestNow(task: Task, userName: string, today: string): Promise<
 
 /** What the User answered to the questions on the notes of this client, in the User's own words, the newest first. An answer to a question that a later note replaced is over. */
 async function answersFor(projectId: string, eventIds: string[], userName: string): Promise<string[]> {
-  if (eventIds.length === 0) return [];
   type Row = { id: string; section: string; statement: string; supersedes_id: string | null; verdict: string; resolved_at: string | null };
-  const rows = q(await db().from("facts").select("id,section,statement,supersedes_id,verdict,resolved_at").eq("project_id", projectId).in("event_id", eventIds).order("created_at", { ascending: false }).limit(1000)) as Row[];
+  const rows = await everyOf<Row>(eventIds, (part) => db().from("facts").select("id,section,statement,supersedes_id,verdict,resolved_at").eq("project_id", projectId).in("event_id", part).order("id"), unread);
   const replaced = new Set(rows.filter((n) => !["declined", "insufficient"].includes(n.verdict)).map((n) => n.supersedes_id));
   // Of a note that stands the sentence counts, and the answer beside it.
   const notes = rows.filter((n) => !replaced.has(n.id) && (n.verdict === "insufficient" ? n.resolved_at : ["approved", "edited"].includes(n.verdict) && !n.resolved_at));

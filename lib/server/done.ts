@@ -58,11 +58,7 @@ async function withNames(done: Omit<Finished, "by">[], fail: Fail): Promise<Fini
 /** The finished tickets among these that carry no file: notes about several clients, and an answer on what is about no client (ownIds: those cards). */
 export async function withoutFile(tasks: Pick<Task, "id" | "status" | "project_id" | "requested_via">[], ownIds: string[], fail: Fail): Promise<Set<string>> {
   const may = tasks.filter((t) => t.status === "delivered" && (t.requested_via === SEVERAL || ownIds.includes(t.project_id))).map((t) => t.id);
-  const files = await inParts(may, 100, async (ids) => {
-    const res = await db().from("files").select("task_id").in("task_id", ids).eq("kind", "deliverable");
-    if (res.error) throw fail(res.error);
-    return (res.data ?? []) as { task_id: string }[];
-  });
+  const files = await everyOf<{ task_id: string }>(may, (part) => db().from("files").select("task_id").in("task_id", part).eq("kind", "deliverable").order("id"), fail);
   const has = new Set(files.map((f) => f.task_id));
   return new Set(may.filter((id) => !has.has(id)));
 }

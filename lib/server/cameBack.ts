@@ -1,6 +1,6 @@
 /** What is open again after it came once: a User asked for changes on finished work, or it was opened again by hand. */
 import { OPEN_WORK } from "@/lib/tickets";
-import { inParts, logRows, NEEDED_BY, type TicketDay } from "./needed";
+import { everyOf, inParts, logRows, NEEDED_BY, type TicketDay } from "./needed";
 import { db } from "./supabase";
 import { localDay, dayOf } from "./worklist";
 
@@ -34,11 +34,7 @@ const BACK = / (?:asked for changes|reopened this request)\.$/;
 
 /** When these tickets were last opened again. One that never was is not in it. */
 export async function backAt(taskIds: string[], fail: Fail): Promise<Map<string, string>> {
-  const lines = await inParts(taskIds, 60, async (part) => {
-    const res = await db().from("task_messages").select("task_id,body,created_at").eq("sender_role", "system").in("task_id", part).order("created_at", { ascending: false }).limit(1000);
-    if (res.error) throw fail(res.error);
-    return (res.data ?? []) as { task_id: string; body: string; created_at: string }[];
-  });
+  const lines = await everyOf<{ task_id: string; body: string; created_at: string }>(taskIds, (part) => db().from("task_messages").select("task_id,body,created_at").eq("sender_role", "system").in("task_id", part).order("created_at", { ascending: false }).order("id"), fail);
   const found = new Map<string, string>();
   for (const m of lines) if (BACK.test(m.body) && !found.has(m.task_id)) found.set(m.task_id, m.created_at);
   return found;

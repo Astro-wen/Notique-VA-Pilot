@@ -4,7 +4,7 @@
  */
 import { OPEN_WORK } from "@/lib/tickets";
 import type { Task } from "@/lib/types";
-import { NEEDED_BY, everyOf, inParts } from "./needed";
+import { NEEDED_BY, everyOf, logRows } from "./needed";
 import { db } from "./supabase";
 import { questionIn, type Said } from "./unread";
 
@@ -129,19 +129,13 @@ export const EDITED = "task.edit";
  * on it, its day, its hour, its words, and a file that was added. Zero for one that is as it was sent.
  */
 export async function lastChanged(taskIds: string[], fail: (error: unknown) => Error): Promise<Map<string, number>> {
-  const read = await inParts(taskIds, 60, async (ids) => {
-    const [said, acts, files] = await Promise.all([
-      db().from("task_messages").select("task_id,created_at").in("task_id", ids).in("sender_role", ["agent", "system"]).order("created_at", { ascending: false }).limit(1000),
-      db().from("audit_log").select("object_id,at").in("action", [EDITED, NEEDED_BY, "task.follow"]).in("object_id", ids).order("at", { ascending: false }).limit(1000),
-      db().from("files").select("task_id,created_at").in("task_id", ids).eq("kind", "attachment").order("created_at", { ascending: false }).limit(1000),
-    ]);
-    const bad = said.error ?? acts.error ?? files.error;
-    if (bad) throw fail(bad);
-    return [
-      ...((acts.data ?? []) as { object_id: string; at: string }[]).map((r) => [r.object_id, r.at] as const),
-      ...([...(said.data ?? []), ...(files.data ?? [])] as { task_id: string; created_at: string }[]).map((r) => [r.task_id, r.created_at] as const),
-    ];
-  });
+  type Row = { task_id: string; created_at: string };
+  const [said, acts, files] = await Promise.all([
+    everyOf<Row>(taskIds, (ids) => db().from("task_messages").select("task_id,created_at").in("task_id", ids).in("sender_role", ["agent", "system"]).order("id"), fail),
+    logRows([EDITED, NEEDED_BY, "task.follow"], taskIds, fail),
+    everyOf<Row>(taskIds, (ids) => db().from("files").select("task_id,created_at").in("task_id", ids).eq("kind", "attachment").order("id"), fail),
+  ]);
+  const read = [...acts.map((r) => [r.object_id, r.at] as const), ...[...said, ...files].map((r) => [r.task_id, r.created_at] as const)];
   const last = new Map(taskIds.map((id) => [id, 0]));
   for (const [id, at] of read) last.set(id, Math.max(last.get(id) ?? 0, Date.parse(at)));
   return last;

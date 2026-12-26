@@ -4007,7 +4007,7 @@ test("d40: only a day that was put on a promise after the submit says that it ca
   await submit(first);
   const open = factOf(first);
   const put = (follow_up_date: string | null) => va("setVerdict", { fact_id: open.id, day_only: true, from_follow_up_date: open.follow_up_date ?? null, follow_up_date });
-  const late = async (who = va) => (await who("getProject", { project_id: PROJECT })).facts.map((f: Row) => [f.follow_up_date ?? null, f.late_day ?? false]);
+  const late = async (who = va) => (await who("getProject", { project_id: PROJECT })).facts.sort((a: Row, b: Row) => (a.id === open.id ? -1 : b.id === open.id ? 1 : 0)).map((f: Row) => [f.follow_up_date ?? null, f.late_day ?? false]);
   assert.deepEqual(await late(), [[null, false], [other, false]]);
   await put(ymd);
   assert.deepEqual(await late(), [[ymd, true], [other, false]]);
@@ -4092,4 +4092,21 @@ test("d5, d49, d6: work finished without a file says so in every list, and a can
   await user("cancelTask", { task_id: sign.id });
   const cancelled = (await user("getProject", { project_id: PROJECT })).cancelled.find((t: Row) => t.id === sign.id);
   assert.equal(cancelled.cancelled_at, tables.audit_log.findLast((a) => a.action === "task.cancel" && a.object_id === sign.id)!.at);
+});
+
+test("a draft of a client with hundreds of verified conversations is written, with the answers of the User", async () => {
+  const event = await add(user, "Offer call", "text_upload", [LETTER, { section: "questions", statement: "Which Wednesday is the walk through?" }]);
+  const question = tables.facts.find((f) => f.section === "questions") as Row;
+  await va("setVerdict", { fact_id: question.id, verdict: "insufficient" });
+  await va("setVerdict", { fact_id: tables.facts.find((f) => f.section === "next_steps")?.id, verdict: "approved" });
+  await va("submitEvent", { event_id: event, checks: CHECKS });
+  await user("answerFact", { fact_id: question.id, answer: "answer", asked: null, words: "Wednesday, December 30." });
+  // The newer conversations alone fill more than one page.
+  const more = manyOf(1100, (i) => talk(i, "submitted", { created_at: new Date(Date.now() + i).toISOString() }));
+  tables.events.push(...more);
+  tables.facts.push(...more.map((e, i) => ({ id: randomUUID(), created_at: e.created_at, ...noted(e.id, { statement: `Note ${i}.` }) })));
+  answer = { draft: "A letter.", gaps: [] };
+  await redraft(tables.tasks[0].id);
+  assert.equal(tables.task_drafts[0].status, "ready");
+  assert.deepEqual(JSON.parse(asked.user).verified_facts.filter((f: string) => f.startsWith("answer:")), ['answer: "Which Wednesday is the walk through?" Diane answered: "Wednesday, December 30."']);
 });

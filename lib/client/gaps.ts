@@ -16,7 +16,7 @@ export function gapNow(line: string, away: CorrectedAway[] | undefined, changes:
   // What nobody has checked yet changes nothing here. Whoever made a change, the same rule finds its day.
   const sure = changes.filter((c) => c.checked || c.by_user).map((c) => ({ ...c, by_user: true }));
   const parts: (AmountPart & { old?: boolean })[] = amountParts(line, sure, corrected).flatMap((part) => {
-    if (part.now) return [{ ...part, old: true }];
+    if (part.now !== undefined) return [{ ...part, old: true }];
     const found = (away ?? []).flatMap((c) => stillThere(part.text, [c])).sort((a, b) => part.text.indexOf(a.is) - part.text.indexOf(b.is))[0];
     if (!found) return [part];
     const at = part.text.indexOf(found.is);
