@@ -244,7 +244,7 @@ function ToVerify({ rows, nav, tz }: { rows: QueueEvent[]; nav: VaNav; tz: strin
   }, [done]);
 
   if (list.length === 0 && !done) {
-    return <Empty icon={<Clock className="h-5 w-5" />} title="Nothing left to verify" />;
+    return <Empty icon={<Clock className="h-5 w-5" />} title="No conversations to verify" />;
   }
 
   const first = rows[0]?.id;
