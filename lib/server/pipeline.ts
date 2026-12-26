@@ -1,6 +1,6 @@
 import { CHECK_FAILED, DRAFT_FAILED, NOT_FINISHED, NOT_SET_UP, UNREADABLE, logDetail } from "./log";
 import { SECTION_KEYS, SECTION_TAGS, TASK_SECTIONS, type Section, type SuggestedTask } from "@/lib/types";
-import { CLOSELY, asNotes, askedFor, daysInDoubt, endsWithHer, herName, herPurpose, ofClient, onceEach, oneName, onePlace, onlyMissing, onlyPromised, onlySaid, ordersContact, plainly, roomsToFill, saidOn, stillUnsaid, takenOut, toCheck, withoutAmount, withoutGuessedNames, withoutPassing, withoutWeekday, workedOut } from "./certain";
+import { CLOSELY, asNotes, askedFor, daysInDoubt, endsWithHer, herName, herPurpose, ofClient, onceEach, oneName, onePlace, onlyMissing, onlyPromised, onlySaid, ordersContact, plainly, roomsToFill, saidOn, stillUnsaid, takenOut, toCheck, whichDay, withoutAmount, withoutGuessedNames, withoutPassing, withoutWeekday, workedOut } from "./certain";
 import { attends } from "./daykind";
 import { dealForModel } from "./deal";
 import { citesUser } from "./mail/clean";
@@ -669,7 +669,8 @@ ${transcript}`;
     const doubt = daysInDoubt(statement, eventDay, date) || (!!task && daysInDoubt(work, eventDay, date)) || workedOut(statement, given) || (!!task && stillUnsaid(work, given, year).length + takenOut(wrote, given, year).length > 0);
     facts.push({
       section,
-      statement: cutWords(statement, 400),
+      // The checks above read the words of the model.
+      statement: cutWords(section === "questions" ? whichDay(statement, eventDay) : statement, 400),
       lineIdx: unique,
       confidence: Math.min(doubt ? CLOSELY : 1, Number.isFinite(conf) ? Math.max(0, conf) : 0.5),
       change_type: changed ? "changed" : "new",

@@ -230,7 +230,9 @@ function topics(text: string): Set<string> {
  * two thirds of what the question is on. The same house is not enough.
  */
 export function covers(work: string, question: string): boolean {
-  const [has, on] = [topics(work), [...topics(question)]];
+  // "Is it Friday, January 1 or Friday, January 8 for the photos?" asks which "next Friday" of the promise is meant (whichDay).
+  const which = /\b(?:is it|mean)\s+(?:the weekend of )?\w+day, \w+ \d+ or (?:the weekend of )?\w+day, \w+ \d+/i;
+  const [has, on] = [topics(work), [...topics(question.replace(which, "mean next"))]];
   const both = on.filter((w) => has.has(w)).length;
   return both >= 2 && both * 3 >= on.length * 2;
 }

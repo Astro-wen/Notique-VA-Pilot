@@ -2,6 +2,7 @@
  * What is certainly wrong in a text the model wrote. Nothing here invents: a word that cannot be true is taken out, or
  * the note is marked for the VA to look at closely, or it is left as it is. Pure functions, so they can be tested.
  */
+import { longDay } from "./work";
 
 /** Below 0.6 a note says "Check closely" in Verify, and nobody can approve it as it stands. */
 export const CLOSELY = 0.5;
@@ -49,6 +50,22 @@ export function saidOn(text: string, said: string): string {
     const same = YEAR.findIndex((x) => x.toLowerCase() === month.toLowerCase()) + 1 === Number(said.slice(5, 7)) && Number(n) === Number(said.slice(8));
     return same && day.toLowerCase() !== weekday(said).toLowerCase() ? `${lead}${date}` : all;
   });
+}
+
+/**
+ * "Which Friday does Denise mean by next Friday for the photos, said on Saturday, December 26?" names the two days instead:
+ * "Does Denise mean Friday, January 1 or Friday, January 8 for the photos?" They are the first such day after the
+ * conversation and the one a week later. Any other question only loses when it was said. Said on another day, it stays.
+ */
+export function whichDay(question: string, said: string): string {
+  const when = new RegExp(`,\\s+said\\s+on\\s+(?:(?:${DAY}),?\\s+)?(${MONTH})\\s+(\\d{1,2})(?:,?\\s+\\d{4})?(?=\\?$)`).exec(question);
+  if (when && (YEAR.indexOf(when[1]) + 1 !== Number(said.slice(5, 7)) || Number(when[2]) !== Number(said.slice(8)))) return question;
+  const text = when ? question.replace(when[0], "") : question;
+  const m = new RegExp(`^Which\\s+(${DAY}|weekend)\\s+(?:is\\s+meant|(do|does|did)\\s+(\\S[^?]*?)\\s+mean)\\s+by\\s+next\\s+\\1(\\s+[^?]*)?\\?$`).exec(text);
+  if (!m || new RegExp(`\\b(?:${MONTH})\\s+\\d`).test(m[4] ?? "")) return text;
+  const first = [1, 2, 3, 4, 5, 6, 7].map((n) => addDays(said, n)).find((d) => weekday(d) === (m[1] === "weekend" ? "Saturday" : m[1])) as string;
+  const [one, other] = [first, addDays(first, 7)].map((d) => `${m[1] === "weekend" ? "the weekend of " : ""}${longDay(d)}`);
+  return `${m[2] ? `${m[2][0].toUpperCase()}${m[2].slice(1)} ${m[3]} mean` : "Is it"} ${one} or ${other}${m[4] ?? ""}?`;
 }
 
 /** "To sign tonight, Friday, December 18" keeps the date alone, because "tonight" is wrong a day later. So does "by Monday, Monday, December 21". */

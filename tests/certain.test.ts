@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
-import { askedFor, asNotes, daysInDoubt, endsWithHer, herName, herPurpose, ofClient, onceEach, oneName, onePlace, onlyMissing, onlyPromised, onlySaid, ordersContact, plainly, roomsToFill, saidOn, stillUnsaid, takenOut, toCheck, withoutAmount, withoutGuessedNames, withoutPassing, withoutWeekday, workedOut } from "@/lib/server/certain";
+import { askedFor, asNotes, daysInDoubt, endsWithHer, herName, herPurpose, ofClient, onceEach, oneName, onePlace, onlyMissing, onlyPromised, onlySaid, ordersContact, plainly, roomsToFill, saidOn, stillUnsaid, takenOut, toCheck, whichDay, withoutAmount, withoutGuessedNames, withoutPassing, withoutWeekday, workedOut } from "@/lib/server/certain";
 
 // Every first example is what the real model wrote on December 25, 2026, word for word.
 process.env.OPENROUTER_API_KEY = "unit-test";
@@ -40,6 +40,20 @@ test("the wrong weekday of the conversation itself goes, its date is certain", (
   assert.equal(saidOn(ask, "2026-12-18"), ask);
   assert.equal(saidOn(ask.replace("Wednesday", "Thursday"), "2026-12-17"), ask.replace("Wednesday", "Thursday"));
   assert.equal(saidOn("June visits by Wednesday, December 17.", "2026-12-17"), "June visits by Wednesday, December 17.");
+});
+
+test("the question which day was meant names the two days", () => {
+  const asks = (text: string, want: string, said = "2026-12-26") => assert.equal(whichDay(text, said), want);
+  asks("Which Friday is meant by next Friday for the showing at 418 Larkspur Bend, said on Saturday, December 26?", "Is it Friday, January 1 or Friday, January 8 for the showing at 418 Larkspur Bend?");
+  asks("Which Friday does Denise mean by next Friday, said on Saturday, December 26?", "Does Denise mean Friday, January 1 or Friday, January 8?");
+  asks("Which Friday does Gloria mean by next Friday at 3 PM, said on December 26?", "Does Gloria mean Friday, January 1 or Friday, January 8 at 3 PM?");
+  // Said on the weekday itself, and about a weekend.
+  asks("Which Friday is meant by next Friday for the HOA documents, said on Friday, December 25?", "Is it Friday, January 1 or Friday, January 8 for the HOA documents?", "2026-12-25");
+  asks("Which weekend does Nora mean by next weekend, said on Thursday, December 24?", "Does Nora mean the weekend of Saturday, December 26 or the weekend of Saturday, January 2?", "2026-12-24");
+  asks("Which day does Wang Lijuan want to see 52 Willow Ct again, said on Saturday, December 26?", "Which day does Wang Lijuan want to see 52 Willow Ct again?");
+  // No day is worked out from words that were said on another day, and none where the question names one.
+  for (const same of ["Which Friday is meant by next Friday, said on Thursday, December 24?", "Is next Friday, said on Saturday, December 26, Friday, January 8 for the photos?", "Which lender does Denise use?"]) asks(same, same);
+  asks("Which Friday is meant by next Friday, January 8, said on Saturday, December 26?", "Which Friday is meant by next Friday, January 8?");
 });
 
 test("an amount the model worked out is known from one that was said", () => {

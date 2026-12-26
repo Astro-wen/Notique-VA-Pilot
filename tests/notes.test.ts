@@ -1669,6 +1669,14 @@ test("d20: a promise without a day does not hide the question about its day from
   // The day is known, so the question is answered.
   promise.follow_up_date = "2026-12-30";
   assert.deepEqual(await listed(), []);
+  // The same with the two days in the question, also when little else is said.
+  for (const [said, asks] of [["Carla will come by at 10 for the walk-through on next Wednesday.", "Is it Wednesday, December 30 or Wednesday, January 6 for the walk-through?"], ["Carla will book the photos for next Wednesday.", "Does Denise mean Wednesday, December 30 or Wednesday, January 6 for the photos?"]]) {
+    Object.assign(promise, { statement: said, follow_up_date: null });
+    question.statement = asks;
+    assert.deepEqual(await listed(), [question.id], asks);
+    promise.follow_up_date = "2026-12-30";
+    assert.deepEqual(await listed(), [], asks);
+  }
 });
 
 test("d25: until the VA has settled it, the User says again what is right, and Undo brings back what was said before", async () => {

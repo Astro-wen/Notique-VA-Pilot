@@ -1,7 +1,7 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
 import { compose, firstToAsk, withLine, withoutLine } from "@/components/va/checkinWords";
-import { askedFrom, waitFromQuestion } from "@/lib/server/checkin";
+import { askAboutNote, askedFrom, questionToUser, waitFromQuestion } from "@/lib/server/checkin";
 import type { CheckinItem } from "@/lib/types";
 
 const item = (kind: CheckinItem["kind"], over: Partial<CheckinItem> = {}): CheckinItem => ({ kind, id: kind, project_id: "p", project_name: "Nora Blake", title: "Request two years of HOA minutes", days: 1, task_id: null, ...over });
@@ -64,4 +64,11 @@ test("a question waits from the VA's first message since the User last wrote, in
   const items = [item("old", 9, { asked_at: "2026-12-19T01:00:00Z" }), item("new", 1), item("told", 1)];
   waitFromQuestion(items, new Map([["old", "2026-12-22T18:00:00Z"], ["new", "2026-12-19T18:00:00Z"], ["told", "2026-12-24T18:00:00Z"]]), new Map([["told", "2026-12-24T18:10:00Z"]]), new Date("2026-12-24T20:00:00Z"), "America/Los_Angeles");
   assert.deepEqual(items.map((i) => [i.id, i.days, i.asked_today, !!i.asked_at]), [["new", 5, false, false], ["old", 2, false, false], ["told", 0, true, true]]);
+});
+
+test("the question which of two days was meant is put to the User", () => {
+  const asks = "Does Denise mean Friday, January 1 or Friday, January 8 for the photos?";
+  assert.equal(questionToUser("Lydia Marsh", asks, "Denise Hart"), "Do you mean Friday, January 1 or Friday, January 8 for the photos?");
+  assert.equal(askAboutNote("Lydia Marsh", asks, true, "Denise Hart"), "A question about Lydia: do you mean Friday, January 1 or Friday, January 8 for the photos?");
+  assert.equal(askAboutNote("Lydia Marsh", "Is it Friday, January 1 or Friday, January 8 for the showing at 14 Fern Lane?", true, "Denise Hart"), "A question about Lydia: is it Friday, January 1 or Friday, January 8 for the showing at 14 Fern Lane?");
 });
