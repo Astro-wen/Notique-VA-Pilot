@@ -6356,3 +6356,30 @@ stillDay("j19: of two promises that left the same day and share a word, a draft 
   assert.deepEqual(await list(`I will send you the signed lease forms by ${D}.`), [[D, "Monday, January 4", "Diane"]]);
   assert.deepEqual(await list(`I will send you the signed forms by ${D}.`), []);
 });
+
+stillDay("j8: a thing that a conversation moved and somebody moved by hand after that is told once, with the day it has now", async () => {
+  // This request speaks of the stagers, so its own list of changes has them too.
+  const ABOUT = { ...CLEAR_LIST, statement: "Diane will write to Connie about the home stagers.", suggested_task: { title: "Write to Connie about the home stagers", description: "Say that Diane will send the names of two home stagers by Wednesday, December 30.", category: "Follow-up draft" } };
+  const run = async (hand?: string, first?: string, others: Row[] = []) => {
+    clean();
+    await submit(await add(user, "First call", "text_upload", [ABOUT, TWO_STAGERS, ...others]));
+    const ticket = tables.tasks.find((t) => t.title === ABOUT.suggested_task.title) as Row;
+    answer = { draft: "Hello.", gaps: [] };
+    await redraft(ticket.id);
+    const move = (day: string) => user("updateTask", { task_id: (tables.tasks.find((t) => t.title === "Find two home stagers") as Row).id, needed_by: day });
+    if (first) await move(first);
+    await submit(await add(user, "Second call", "text_upload", [{ ...TWO_STAGERS, statement: STAGERS_NOW, follow_up_date: "2027-01-05", suggested_task: undefined, supersedes_id: (tables.facts.find((f) => f.statement === TWO_STAGERS.statement) as Row).id, change_type: "changed" }]));
+    if (hand) await move(hand);
+    assert.ok((await va("getTask", { task_id: ticket.id })).task.changed_since.length > 0);
+    return (day: string) => toldOf(ticket.id, `I will send you the names of two home stagers by ${day}.`);
+  };
+  assert.deepEqual(await (await run())("Wednesday, December 30"), STAGERS_LINE);
+  const told = await run("2027-01-08");
+  assert.deepEqual(await told("Wednesday, December 30"), [["Wednesday, December 30", "Friday, January 8", "Diane"]]);
+  assert.deepEqual(await told("Friday, January 8"), []);
+  // Also beside a promise that keeps the first day.
+  assert.deepEqual(await (await run("2027-01-08", undefined, [thatDay("The cleaners come on Wednesday, December 30.")]))("Wednesday, December 30"), [["Wednesday, December 30", "Friday, January 8", "Diane"]]);
+  // Back on the first day, that day is right. A move by hand before the conversation is over.
+  assert.deepEqual(await (await run("2026-12-30"))("Wednesday, December 30"), []);
+  assert.deepEqual(await (await run(undefined, "2027-01-08"))("Wednesday, December 30"), STAGERS_LINE);
+});

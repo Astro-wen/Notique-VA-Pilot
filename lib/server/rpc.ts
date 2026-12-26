@@ -2945,7 +2945,12 @@ async function awayOn(task: Task, promise: Awaited<ReturnType<typeof promiseOf>>
     ...between,
     // The day of another thing in the promise itself, which a later conversation gave anew.
     ...promise.others.map((x) => ({ was: x.was, now: longDay(x.to), said: `${x.before} ${x.statement}`, newer: true as const })),
-  ].filter((c) => c.was !== day);
+  ].flatMap((c: CorrectedAway & { by?: ChangedSince }) => {
+    // Moved by hand after that conversation: the day it has now, and not the one in between.
+    const since = c.by && moved.find((m) => m.statement === c.by!.statement && longDay(m.from) === c.now);
+    if (!since) return [c];
+    return since.to === c.was ? [] : [{ ...c, now: longDay(since.to), newer: undefined, moved: since.by }];
+  }).filter((c) => c.was !== day);
   // What one of the newer sentences says stands. A day that another note gives to the same thing may be meant by that one.
   const newer = changes.filter((c) => !c.away || c.before);
   const news = newer.map((c) => c.statement).join("\n");
@@ -2983,7 +2988,7 @@ async function awayOn(task: Task, promise: Awaited<ReturnType<typeof promiseOf>>
     // Two things can have left the same day: one line speaks of both when they went to one day.
     .map((c, _, all) => (c.of ? { ...c, of: Array.from(new Set(all.filter((x) => x.was === c.was && x.now === c.now).flatMap((x) => x.of ?? []))) } : c))
     .filter((c, i, all) => all.findIndex((x) => x.was === c.was && (!x.of || x.now === c.now)) === i)
-    .map(({ was, now, said, newer, of, but, also }) => ({ was, now, said, ...(newer ? { newer } : {}), ...(of ? { of, but, ...(also?.length ? { also } : {}) } : {}) }));
+    .map(({ was, now, said, newer, moved: by, of, but, also }) => ({ was, now, said, ...(newer ? { newer } : {}), ...(by ? { moved: by } : {}), ...(of ? { of, but, ...(also?.length ? { also } : {}) } : {}) }));
   // Of a note the VA removed because the User said that it is not true.
   const gone = changes.flatMap((c) => (c.checked && c.away) || []).filter((c, i, all) => c.was !== day && !corrected.some((x) => x.was === c.was) && all.findIndex((x) => x.was === c.was) === i);
   // The promise of this very request gives up its older day where the marks of the request strike it in its sentence as well.
