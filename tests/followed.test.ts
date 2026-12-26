@@ -3379,10 +3379,10 @@ test("U33: a note she corrected stays among what comes up with her words and the
   assert.deepEqual(await coming(), [[ymd, hers, false, false]]);
 });
 
-/** The day so many days from today in Los Angeles: as it is stored, and as a sentence says it. */
+/** The day so many days from today where the people of these tests live: as it is stored, and as a sentence says it. */
 function soonDay(n: number): [string, string] {
   const at = new Date(Date.now() + n * 86400000);
-  const format = (locale: string, more: Intl.DateTimeFormatOptions) => at.toLocaleDateString(locale, { timeZone: "America/Los_Angeles", ...more });
+  const format = (locale: string, more: Intl.DateTimeFormatOptions) => at.toLocaleDateString(locale, { timeZone: USER.timezone ?? "America/Los_Angeles", ...more });
   return [format("en-CA", {}), format("en-US", { weekday: "long", month: "long", day: "numeric" })];
 }
 
@@ -5584,11 +5584,32 @@ test("g1: the answer counts after the tick by hand too, and what the User writes
 });
 
 test("g1: another conversation asks anew, and does not undo what the User answered about the first one", async () => {
-  const { ticket, old, second, shown } = await stagers(false);
+  const { ticket, old, shown } = await stagers(false);
   await user("keepTask", { task_id: ticket.id });
   const third = await add(user, "Connie called", "text_upload", [{ section: "people", tag: "Influencer", statement: "Connie's sister is a stager." }], [old.id]);
   const ticks = async (id: string) => (await va("getEvent", { event_id: id })).event.settles;
   assert.deepEqual([await shown(), await ticks(third)], [[[], "said", []], [old.id]]);
   await submit(third);
   assert.equal(ticket.status, "cancelled");
+});
+
+stillDay("g4: a promise the VA kept beside the note that replaces it is read with its moved day, for the draft writer and over a draft", async () => {
+  const run = async (later: boolean, keep: boolean) => {
+    clean();
+    await submit(await add(user, "Call", "text_upload", [PLUMBERS]));
+    const [ticket] = tables.tasks;
+    if (later) {
+      const second = await add(user, "Second call", "text_upload", [{ section: "properties", tag: "Detail", statement: "The list must hold only plumbers from Burbank.", supersedes_id: tables.facts[0].id, change_type: "changed", changed_from: "three plumbers" }]);
+      if (keep) await va("updateEventMeta", { event_id: second, settles: [] });
+      else await user("keepTask", { task_id: ticket.id });
+      await submit(second);
+    }
+    await user("updateTask", { task_id: ticket.id, needed_by: "2026-12-30" });
+    answer = { draft: "Three plumbers.", gaps: [] };
+    await redraft(ticket.id);
+    return [ticket.status, detailsOf().split("\n\n").at(-1), await toldOf(ticket.id, "I will email you a list of three plumbers by Monday, December 28.")];
+  };
+  const moved = ["received", `Three plumbers near the house, so Diane can email them to Connie by ${NEW_DAY}.`, [["Monday, December 28", NEW_DAY, "Diane"]]];
+  // Without a later note, with one the VA unticked, and with one the User still needs the request after.
+  assert.deepEqual([await run(false, false), await run(true, true), await run(true, false)], [moved, moved, moved]);
 });

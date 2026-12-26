@@ -46,6 +46,8 @@ export interface DatedNote {
   created_at: string;
   /** It counts and no newer note took its place. */
   stands: boolean;
+  /** A newer note took its place, and it was left open when that one was submitted: the VA had it unticked, or the User still needs it. */
+  kept?: boolean;
   /** Nobody threw it out. */
   said?: boolean;
   /** It was accepted, and its conversation is submitted. */

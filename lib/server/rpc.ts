@@ -2792,7 +2792,9 @@ async function datedNotes(projectId: string): Promise<DatedNote[]> {
   const rows = ((await everyRow((from, to) => db().from("facts").select("id,event_id,section,statement,follow_up_date,supersedes_id,created_at,verdict,resolved_at").eq("project_id", projectId).order("created_at", { ascending: false }).order("id").range(from, to))) as Row[]).map((n) => ({ ...n, counts: !["declined", "insufficient"].includes(n.verdict) }));
   const replaced = new Set(rows.filter((n) => n.counts).map((n) => n.supersedes_id));
   const submitted = new Set(((await everyRow((from, to) => db().from("events").select("id").eq("project_id", projectId).eq("status", "submitted").order("id").range(from, to))) as { id: string }[]).map((e) => e.id));
-  return rows.map((n) => ({ ...n, stands: n.counts && !n.resolved_at && !replaced.has(n.id), said: n.counts, checked: ["approved", "edited"].includes(n.verdict) && submitted.has(n.event_id), waits: n.verdict === "insufficient" && !!n.resolved_at }));
+  // Submit closes what a note replaces, but for what is not ticked.
+  const waiting = new Set(rows.filter((n) => n.counts && !submitted.has(n.event_id)).map((n) => n.supersedes_id));
+  return rows.map((n) => ({ ...n, stands: n.counts && !n.resolved_at && !replaced.has(n.id), kept: n.counts && !n.resolved_at && replaced.has(n.id) && !waiting.has(n.id), said: n.counts, checked: ["approved", "edited"].includes(n.verdict) && submitted.has(n.event_id), waits: n.verdict === "insufficient" && !!n.resolved_at }));
 }
 
 /** The other notes and tickets of the client whose day moved after `since`, while this text still names the old day. */
@@ -2824,7 +2826,7 @@ interface MovedPromise {
 
 /** Every such promise of a client that stands. One whose sentence does not certainly give that day to the promise itself is not among them. See sentenceNow. */
 async function movedPromises(projectId: string, known?: DatedNote[]): Promise<MovedPromise[]> {
-  const notes = (known ?? (await datedNotes(projectId))).filter((n) => n.stands && n.section === "next_steps");
+  const notes = (known ?? (await datedNotes(projectId))).filter((n) => (n.stands || n.kept) && n.section === "next_steps");
   if (notes.length === 0) return [];
   const tasks = (await everyRow((from, to) => db().from("tasks").select("*").eq("project_id", projectId).in("status", [...OPEN_WORK, "suggested", "delivered"]).not("origin_fact_id", "is", null).order("id").range(from, to))) as Task[];
   const held = (await heldBy(tasks)).filter((h) => notes.some((n) => n.id === h.task.origin_fact_id));
