@@ -1,0 +1,89 @@
+import assert from "node:assert/strict";
+import { test } from "node:test";
+import { notesIn, openGaps } from "@/components/va/words";
+import { correctedAway, type CorrectedAway } from "@/lib/client/amounts";
+import { gapNow } from "@/lib/client/gaps";
+import { plainly } from "@/lib/server/certain";
+import type { ChangedSince } from "@/lib/types";
+
+const TODAY = "2026-12-25";
+/** A line as it reads, with an older figure as <old>new. */
+const read = (line: string, away: CorrectedAway[], changes: ChangedSince[] = []) => gapNow(line, away, changes)?.map((p) => (p.now ? `<${p.text}>${p.now}` : p.text)).join("") ?? null;
+const change = (before: string, statement: string, more: Partial<ChangedSince> = {}): ChangedSince => ({ before, statement, at: "2026-12-25T10:00:00Z", checked: true, by_user: false, ...more });
+
+test("d19: a line that asks for the price the User has corrected is not shown", () => {
+  const away = correctedAway("Mark offers $450,000 for 12 Pine Street.", "Mark offers $440,000 for 12 Pine Street.", TODAY);
+  assert.equal(read("Check that the draft shows the $450,000 offer price and does not contain the $465,000 figure anywhere.", away), null);
+  assert.equal(read("Make sure the letter says $450K and not $465,000.", away), null);
+  assert.equal(read("Confirm which price to use: the request says $450,000, but a note says $440,000.", away), null);
+  // What must not be there, and another figure, stand as they are.
+  for (const line of ["Check that the draft does not contain the $450,000 figure anywhere.", "Confirm the $10,000 deposit.", "Check that $440,000 is used instead of $450,000.", "Confirm the loan of $450,000 with the lender."]) assert.equal(read(line, away), line);
+  assert.equal(read("Check that the $450,000 price is there.", []), "Check that the $450,000 price is there.");
+});
+
+test("d19: a line that asks for something else as well stays, with the older price struck", () => {
+  const away = correctedAway("Mark offers $450,000 for 12 Pine Street.", "Mark offers $440,000 for 12 Pine Street.", TODAY);
+  assert.equal(read("Confirm the offer price of $450,000 and the February 26 closing date against the offer paperwork before the draft goes out.", away), "Confirm the offer price of <$450,000>$440,000 and the February 26 closing date against the offer paperwork before the draft goes out.");
+  // Taken out without a new one: nothing can stand behind it.
+  assert.equal(read("Confirm the offer price of $450,000 and the closing date.", [{ was: 45000000, now: null, said: "Mark offers $450,000." }]), null);
+});
+
+test("d19: the same for a day, and for what a newer note says", () => {
+  const away = correctedAway("Mark closes on Friday, February 26.", "Mark closes on Friday, March 5.", TODAY);
+  assert.equal(read("Check that the draft names February 26 as the closing date.", away), null);
+  assert.equal(read("Confirm Friday, February 26 for the closing, and the deposit.", away), "Confirm <Friday, February 26>Friday, March 5 for the closing, and the deposit.");
+  assert.equal(read("Confirm the closing no later than February 26.", away), null);
+  const newer = change("Mark offers $450,000 for 12 Pine Street.", "Mark offers $445,000 for 12 Pine Street.");
+  assert.equal(read("Check that the draft shows the $450,000 offer price.", [], [newer]), null);
+  // Nobody has checked it yet.
+  const line = "Check that the draft shows the $450,000 offer price.";
+  assert.equal(read(line, [], [{ ...newer, checked: false }]), line);
+});
+
+const at = (gaps: string[], draft: string, now: string) => openGaps(gaps, now, { notes: notesIn(draft), all: true });
+
+test("d16 d76: a line that asks to fill a placeholder goes with the last bracket", () => {
+  const draft = "Address: [ADD: street address on Mill Street]\nPrice: [ADD: offer price]";
+  const lines = ["Confirm the Mill Street street address and fill in the placeholder.", "Open house date and time are not known yet. Check the ticket or calendar and fill the placeholder.", "Rooms are not known yet; placeholders are in the draft.", "Confirm the closing date with the lender."];
+  assert.deepEqual(at(lines, draft, draft), lines);
+  // Its own gap is filled.
+  assert.deepEqual(at(lines, draft, draft.replace(/\[ADD: s[^\]]*\]/, "4 Mill Street")), lines.slice(1));
+  assert.deepEqual(at(lines, draft, "All new words."), lines.slice(3));
+  // A gap in the VA's own form is still one.
+  assert.deepEqual(at(lines.slice(1, 2), draft, "Date: [date]"), lines.slice(1, 2));
+});
+
+test("d47: a line goes when every gap it speaks of is filled, whatever it is for", () => {
+  const draft = "Size: [ADD: sign size]\nWording: [ADD: sign wording]\nMaterial and frame: [ADD: material and frame]\nPrice: [ADD: price per sign]";
+  const all = ["Confirm the sign size, exact wording, and material/frame to use in the order.", "Look up Delta Signs' order email address or phone number so the order can be sent."];
+  const some = draft.replace("[ADD: sign wording]", "For sale");
+  assert.deepEqual(at(all, draft, some), all);
+  const filled = "Size: 24 by 18\nWording: For sale\nMaterial and frame: steel\nPrice: [ADD: price per sign]";
+  assert.deepEqual(at(all, draft, filled), all);
+  assert.deepEqual(at(all, draft, filled.replace(/\[.*\]/, "$45")), all.slice(1));
+  // Without a second sign gap it goes as soon as its own are filled.
+  const three = draft.replace("price per sign", "price");
+  assert.deepEqual(at(all, three, filled.replace("price per sign", "price")), all.slice(1));
+});
+
+test("d47: what a line asks to look up goes once it was filled in, wherever it is looked up", () => {
+  const draft = "Dues: [ADD: monthly HOA dues]\nRoof: [ADD: roof age]";
+  const lines = ["Look up the monthly HOA dues on the association's website.", "Find out the roof's age.", "Look up the listing agent's phone number."];
+  assert.deepEqual(at(lines, draft, draft), lines);
+  assert.deepEqual(at(lines, draft, "Dues: $310\nRoof: [ADD: roof age]"), lines.slice(1));
+  assert.deepEqual(at(lines, draft, "Dues: $310\nRoof: 9 years"), lines.slice(2));
+});
+
+test("d55: not known yet is said with one yet", () => {
+  assert.equal(plainly("The other rooms are not in the facts yet; placeholders are in the draft.", null), "The other rooms are not known yet; placeholders are in the draft.");
+  assert.equal(plainly("Roof age: not in the facts", null), "Roof age: not known yet");
+});
+
+test("d47: a thing to look up goes when it was filled in under other words, and with the last bracket when it asks to fill in", () => {
+  const draft = "[ADD: seller name]\n[ADD: city and state]\n[ADD: price]";
+  const lines = ["Look up the name of the inspector.", "Look up the city, state, and county for 9 Quarry Rd so the right records are used.", "Look up recent sales on Juniper Lane and fill in each row."];
+  assert.deepEqual(at(lines, draft, "Joan\nReno\n[ADD: price]"), [lines[0], lines[2]]);
+  assert.deepEqual(at(lines, draft, "Joan\nReno\n$5"), [lines[0]]);
+  // A tax bracket is no bracket of the draft.
+  assert.deepEqual(at(["Confirm the income tax bracket with the client."], draft, "Joan"), ["Confirm the income tax bracket with the client."]);
+});

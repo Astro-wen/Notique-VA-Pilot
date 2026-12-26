@@ -491,7 +491,7 @@ export function plainly(text: string, first: string | null | undefined): string 
     .replace(/\brequest\s+and\s+facts\b/g, "request and the notes")
     .replace(/\b(un)?verified[\s_]+facts\b/gi, (_, un?: string) => (un ? "unverified notes" : "notes"))
     .replace(new RegExp(`,?\\s+(?:since|as|because)\\s+(?:the\\s+${NOTES}\\s+(?:do|does)\\s*(?:not|n['’]t)|[^.;,\\d]{0,60}\\bin\\s+the\\s+${NOTES}\\b${NOT_HERS})\\b[^.;,]*`, "gi"), "")
-    .replace(new RegExp(`\\bnot\\s+(?:(?:given|stated|listed|named|mentioned|shown|included|provided)\\s+)?in\\s+(?:the|her|his)\\s+${NOTES}\\b${NOT_HERS}`, "gi"), "not known yet")
+    .replace(new RegExp(`\\bnot\\s+(?:(?:given|stated|listed|named|mentioned|shown|included|provided)\\s+)?in\\s+(?:the|her|his)\\s+${NOTES}\\b${NOT_HERS}(?:\\s+yet\\b)?`, "gi"), "not known yet")
     .replace(/\bbut\s+not\s+known\s+yet\b/gi, "but not in the notes")
     .replace(new RegExp(`(^|[.;]\\s+|\\(|:\\s+)the\\s+${NOTES}\\s+(?:do|does)\\s*(?:not|n['’]t)\\s+(?:say|give|state|name|include|mention|show|list|tell)\\s+(?=\\S)`, "gi"), (_, lead: string) => `${lead}${/[(:]/.test(lead) ? "not" : "Not"} known yet: `)
     // "Since it is recorded only in unverified notes" says that nobody has checked it. That is why it stands in the list.

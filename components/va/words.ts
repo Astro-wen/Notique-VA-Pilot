@@ -243,6 +243,28 @@ const bare = (note: string) => note.replace(/^\[(?:ADD|NEEDS?):?/i, "").replace(
 
 const ASKS_TO_CHECK = /\b(?:(?:re|double[- ]?)?check(?:ed)?|confirm(?:ed)?|verify|verified|make sure|unverified|no note says|only a promise)\b/i;
 const ASKS_TO_CHECK_ALL = new RegExp(ASKS_TO_CHECK.source, "gi");
+/** "And fill in the placeholder in the draft" */
+const PLACEHOLDER = /(?:\b(?:and\s+)?(?:fill(?:s|ed)?|replace|leave|add|note\s+(?:it|them))\s+(?:(?:it|them)\s+)?(?:in|into|out)?\s*)?(?:the|that|this|each|every|any|an?|its)?\s*(?:\w+\s+)?\b(?:placeholders?|(?<!\b(?:tax|income|price)\s)brackets?|bracketed\s+\w+)\b/gi;
+/** "And fill in the greeting", "and fill each row" */
+const FILL_IN = /\bfill\s+(?:in|it|them|out|the|each|every|all)\b/i;
+/** What a thing is for, and how it is to be: "the exact wording to use in the order, so it can be sent". None of it is a thing to fill in. */
+const FILLER = /\bto\s+(?:use|include|put|write|show|print|list|name|state|give)\b(?:\s+(?:in|on|for|with)\s+(?:the|this|your|an?)\s+[\p{L}-]+)?|\b(?:in|into|on|for)\s+(?:the|this|your)\s+(?:draft|order|letter|email|message|text|flyer|document|list|table|summary|request|checklist|brief)\b|\bso\s+(?:that\s+)?(?:the|this|it|you|they)\s+[^.;]*|\bbefore\s+(?:(?:you|the\s+[\p{L}-]+|this|it)\s+)?(?:send|sending|deliver|delivering|goes|is\s+sent|is\s+delivered)\b[^.;,]*|\b(?:exact|correct|right|final|actual|current|full)\b/giu;
+/** The words of the things such a line speaks of. */
+const thingsIn = (line: string): string[] => stems(line.replace(PLACEHOLDER, " ").replace(FILLER, " ").replace(ASKS_TO_CHECK_ALL, " "));
+
+const LOOK_UP = /^\s*(?:look(?:ing)?\s+up|find(?:ing)?\s+out)\b/i;
+/** Behind these words stand where to look, what it is for and what else to do. The thing itself stands in front. */
+const BEHIND_IT = /[.;,]|\b(?:on|from|at|in|with|through|against|using|of|for|near|that|which|who|so|since|before|including|if|and\s+(?:fill|record|note|add|use|check|put))\b/i;
+/** Said of any thing that is looked up. */
+const ANY = /\b(?:each|every|recent|latest|typical|usual|average|published|public|online|local|names?)\b/gi;
+/** The words of the one thing a line asks to look up: "Look up the monthly HOA dues on the website" asks for the monthly HOA dues. */
+function lookedUp(line: string): string[] {
+  const parts = line.replace(LOOK_UP, "").replace(FILLER, " ").replace(ANY, " ").split(BEHIND_IT);
+  // "The name of the inspector" is no thing until it says whose.
+  let words: string[] = [];
+  for (const [i] of parts.entries()) if (words.length < 2) words = stems(parts.slice(0, i + 1).join(" "));
+  return words;
+}
 
 /** The bracketed notes a draft was written with. `all` is false when some may have been filled in before they were seen. */
 export interface FirstNotes {
@@ -252,15 +274,22 @@ export interface FirstNotes {
 
 /**
  * The lines under "Check before you deliver" that still stand for this text. A line goes once every bracketed note it
- * speaks of is gone from the text. A line that had no note of its own goes with the last one. One that asks to confirm or
- * check something stays, unless what it asks about was itself filled in.
+ * speaks of is gone from the text. A line that had no note of its own goes with the last one, and so does each one that
+ * asks to fill in something. One that asks to confirm, check or look up something stays, unless what it asks about was itself filled in.
  */
 export function openGaps(gaps: string[], text: string, first: FirstNotes): string[] {
   const now = notesIn(text);
   return gaps.filter((gap) => {
+    if (!/\[[^\]\n]+\]/.test(text) && (gap.search(PLACEHOLDER) >= 0 || FILL_IN.test(gap))) return false;
     const own = first.notes.filter((n) => share(gap, bare(n)));
     // Filling in a note settles what a line asks to confirm only where the line speaks of nothing else.
-    if (ASKS_TO_CHECK.test(gap) && !own.some((n) => now.includes(n))) return !own.length || stems(gap.replace(ASKS_TO_CHECK_ALL, " ")).some((w) => !own.some((n) => stems(bare(n)).includes(w)));
+    const filled = (w: string) => own.some((n) => stems(bare(n)).includes(w));
+    // A thing to look up is seldom named with the very words of its note, so half of them are enough. A note without a word can have been for anything.
+    if (LOOK_UP.test(gap) && !own.some((n) => now.includes(n))) {
+      const thing = lookedUp(gap);
+      return thing.filter(filled).length * 2 < thing.length && !(!now.length && first.notes.some((n) => !bare(n).trim()));
+    }
+    if (ASKS_TO_CHECK.test(gap) && !own.some((n) => now.includes(n))) return !own.length || thingsIn(gap).some((w) => !filled(w));
     if (own.length) return own.some((n) => now.includes(n));
     if (first.all && !first.notes.length) return true;
     return now.length > 0;

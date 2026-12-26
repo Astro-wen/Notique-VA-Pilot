@@ -1,12 +1,14 @@
 "use client";
 import { useEffect, useMemo, useRef, useState } from "react";
 import { Loader2, RefreshCw } from "lucide-react";
-import { stillThere } from "@/lib/client/amounts";
+import { stillThere, type Correction } from "@/lib/client/amounts";
+import { gapNow } from "@/lib/client/gaps";
 import { wrongWeekdays } from "@/lib/client/weekdays";
 import { rpc } from "@/lib/client/api";
 import { dateTime, inSentence } from "@/lib/client/format";
 import { userGone } from "@/lib/words";
-import type { DraftSaved, FileRow, TaskDraft } from "@/lib/types";
+import type { ChangedSince, DraftSaved, FileRow, TaskDraft } from "@/lib/types";
+import { RowTitle } from "../Amounts";
 import { Button, Fold, Input, Textarea, composing, cx } from "../ui";
 import { commitHeld } from "./live";
 import { Swap, heading, rowH, useFlash } from "./ticketBits";
@@ -106,7 +108,7 @@ export interface DraftFile {
  * First draft of the deliverable, written for the VA. The VA edits it here and saves it as a deliverable.
  * The user never sees this panel or its text until the VA delivers.
  */
-export function DraftPanel({ taskId, title, deliverables, next, draft, open, userFirst, tz, onFile, onSaved, onChanged }: { taskId: string; title: string; /** The files on the ticket now. */ deliverables: { id: string; title: string }[]; /** Saving the draft is the next thing to do on this ticket. */ next: boolean; draft: TaskDraft | null; open: boolean; userFirst: string; tz: string; /** Told each time the draft and its file part or meet again. */ onFile: (file: DraftFile) => void; onSaved: () => void | Promise<void>; onChanged: () => void | Promise<void> }) {
+export function DraftPanel({ taskId, title, deliverables, next, draft, changes, corrected, open, userFirst, tz, onFile, onSaved, onChanged }: { taskId: string; title: string; /** The files on the ticket now. */ deliverables: { id: string; title: string }[]; /** Saving the draft is the next thing to do on this ticket. */ next: boolean; draft: TaskDraft | null; /** What changed for the client since the request, and on its own note. */ changes: ChangedSince[]; corrected: Correction[]; open: boolean; userFirst: string; tz: string; /** Told each time the draft and its file part or meet again. */ onFile: (file: DraftFile) => void; onSaved: () => void | Promise<void>; onChanged: () => void | Promise<void> }) {
   const [text, setText] = useState("");
   const textRef = useRef(text);
   textRef.current = text;
@@ -364,9 +366,12 @@ export function DraftPanel({ taskId, title, deliverables, next, draft, open, use
 
   if (!open) return null;
   const writing = working || busy === "redraft";
-  // Each line leaves once the VA has filled in what it speaks of.
-  const gaps = draft?.gaps ?? [];
-  const toCheck = openGaps(gaps, text, began);
+  // Each line leaves once the VA has filled in what it speaks of. One that asks for an amount or a day that has changed since is not shown.
+  const gaps = (draft?.gaps ?? []).flatMap((line) => {
+    const parts = gapNow(line, draft?.corrected_away, changes, corrected);
+    return parts ? [{ line, parts }] : [];
+  });
+  const toCheck = openGaps(gaps.map((g) => g.line), text, began);
 
   function edit(next: string) {
     dirty.current = true;
@@ -569,8 +574,10 @@ export function DraftPanel({ taskId, title, deliverables, next, draft, open, use
                       <li key={d} className={cx(point, "font-medium text-ink")}>{`The draft says ${d}`}</li>
                     ))}
                     {gaps.map((g) => (
-                      <Fold as="li" key={g} open={toCheck.includes(g)}>
-                        <div className={point}>{g}</div>
+                      <Fold as="li" key={g.line} open={toCheck.includes(g.line)}>
+                        <div className={point}>
+                          <RowTitle title={g.line} parts={g.parts} />
+                        </div>
                       </Fold>
                     ))}
                   </ul>
