@@ -12,6 +12,9 @@ export const whoActed = (name: string | null | undefined, assistant: string | nu
 /** The button that hands a request over. `assistant` is a first name here and below. */
 export const sendTo = (assistant: string | null): string => (assistant ? `Send to ${assistant}` : "Send request");
 
+/** The suggested follow-ups, on home and on the client page: they are the assistant's offers. */
+export const offers = (n: number, assistant: string | null): string => (assistant ? `${assistant} can do ${n === 1 ? "1 thing" : `${n} things`} for you` : n === 1 ? "1 suggested follow-up" : `${n} suggested follow-ups`);
+
 /** What the screen says once it went. */
 export const sentTo = (assistant: string | null): string => (assistant ? `Sent to ${assistant}.` : "We have it.");
 

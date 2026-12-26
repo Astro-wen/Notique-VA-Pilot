@@ -3,6 +3,7 @@ import { useState } from "react";
 import { ChevronDown, ChevronRight } from "lucide-react";
 import { agoWords } from "@/lib/client/format";
 import { currentClients } from "@/lib/ownCard";
+import { offers } from "@/lib/client/who";
 import { hasWords } from "@/lib/client/words";
 import type { ProjectListItem } from "@/lib/types";
 import { Button, Card, Fold, Input, cx } from "../ui";
@@ -11,7 +12,7 @@ import { Button, Card, Fold, Input, cx } from "../ui";
 const MANY = 10;
 
 /** All clients of the User, the newest first, with the past ones folded at the end. A search looks through both. */
-export function Clients({ clients, tz, onOpen }: { clients: ProjectListItem[]; tz?: string; onOpen: (id: string) => void }) {
+export function Clients({ clients, va, tz, onOpen }: { clients: ProjectListItem[]; /** Her assistant's first name. */ va: string | null; tz?: string; onOpen: (id: string) => void }) {
   const [find, setFind] = useState("");
   const [all, setAll] = useState(false);
   const [showPast, setShowPast] = useState(false);
@@ -21,7 +22,7 @@ export function Clients({ clients, tz, onOpen }: { clients: ProjectListItem[]; t
   const words = many ? find.trim() : "";
   const found = words ? [...current, ...past].filter((p) => hasWords(p.client_name, words)) : all ? current : current.slice(0, MANY);
   if (clients.length === 0) return <p className="mt-1 text-[13px] text-ink-2 pointer-coarse:text-sm">No clients yet.</p>;
-  const rows = (list: ProjectListItem[]) => list.map((p) => <Row key={p.id} client={p} tz={tz} marked={!!words && !!p.archived_at} onOpen={() => onOpen(p.id)} />);
+  const rows = (list: ProjectListItem[]) => list.map((p) => <Row key={p.id} client={p} va={va} tz={tz} marked={!!words && !!p.archived_at} onOpen={() => onOpen(p.id)} />);
   return (
     <>
       {many ? <Input type="search" className="mt-2" aria-label="Find a client" placeholder="Find a client" autoComplete="off" enterKeyHint="search" value={find} onChange={(e) => setFind(e.target.value)} /> : null}
@@ -58,7 +59,7 @@ export function Clients({ clients, tz, onOpen }: { clients: ProjectListItem[]; t
   );
 }
 
-function Row({ client: p, tz, marked, onOpen }: { client: ProjectListItem; tz?: string; marked: boolean; onOpen: () => void }) {
+function Row({ client: p, va, tz, marked, onOpen }: { client: ProjectListItem; va: string | null; tz?: string; marked: boolean; onOpen: () => void }) {
   const small = "mt-0.5 block text-[13px] tabular-nums text-ink-3 pointer-coarse:text-sm";
   return (
     <li>
@@ -68,7 +69,7 @@ function Row({ client: p, tz, marked, onOpen }: { client: ProjectListItem; tz?: 
           {marked ? <span className={small}>Past client</span> : null}
           <span className={small}>{p.last_activity ? `Last conversation ${agoWords(p.last_activity, tz)}` : "No conversations yet"}</span>
           {p.failed_events ? <span className={small}>Could not read {p.failed_events === 1 ? "a conversation" : `${p.failed_events} conversations`}</span> : null}
-          {p.suggested ? <span className={small}>{p.suggested === 1 ? "1 suggested follow-up" : `${p.suggested} suggested follow-ups`}</span> : null}
+          {p.suggested ? <span className="mt-0.5 block text-[13px] tabular-nums text-accent pointer-coarse:text-sm">{offers(p.suggested, va)}</span> : null}
         </span>
         <ChevronRight className="h-4 w-4 shrink-0 text-ink-3" aria-hidden />
       </button>

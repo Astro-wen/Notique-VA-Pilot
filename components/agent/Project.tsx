@@ -6,7 +6,7 @@ import { canSayNotRight, isAnswer } from "@/lib/client/asked";
 import { MAYBE_DROPPED, SOURCE_LABEL, dateOnly, dateTime, dueOrder, expectedOpen, inSentence, projectLine, requestParts, toLocalInput } from "@/lib/client/format";
 import { notStarted, withBack } from "@/lib/client/back";
 import { namedAs } from "@/lib/client/finished";
-import { firstName, sendTo, sentTo, whoActed } from "@/lib/client/who";
+import { firstName, offers, sendTo, sentTo, whoActed } from "@/lib/client/who";
 import type { EventRow, Fact, FileRow, Project, ProjectDetail, Task } from "@/lib/types";
 import { AddEventDialog } from "../AddEventDialog";
 import { RowTitle } from "../Amounts";
@@ -684,7 +684,7 @@ export function AgentProject({ projectId, preview, onBack, onDeleted, openReques
           {suggested.length ? (
             // Quiet, as on home: a suggestion waits for nobody.
             <p className="flex items-center justify-between gap-3 px-4 text-[13px] tabular-nums text-ink-2 pointer-coarse:text-sm">
-              {suggested.length === 1 ? "1 suggested follow-up" : `${suggested.length} suggested follow-ups`}
+              {offers(suggested.length, vaName)}
               {preview ? null : (
                 <Button
                   variant="link"
