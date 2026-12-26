@@ -2,7 +2,7 @@ import test from "node:test";
 import assert from "node:assert/strict";
 import { profileNote, underTitles } from "@/components/dealNote";
 import type { Fact } from "@/lib/types";
-import { afterSwitch, dayLine, daysNamed, etaOf, isCarried, missedDay, notesIn, openGaps, openListLabel, proofOf, quotesFor, relativeDay, settlesAfter, shownOf, submittedLine, summaryIsOlder, tabTitle, tickedRows, titleFrom, toDo, wantedText, workName, isOrder } from "@/components/va/words";
+import { afterSwitch, dayLine, daysNamed, etaOf, isCarried, missedDay, notesIn, openGaps, openListLabel, proofOf, quotesFor, relativeDay, settlesAfter, shownOf, submittedLine, summaryIsOlder, tabTitle, tickedRows, titleFrom, toDo, wantedText, workName, isOneThing, isOrder } from "@/components/va/words";
 
 const PRUITT =
   "Linda called me last night after dinner. She has a new client, Joan Pruitt, who wants a condo in Edmonds, two bedrooms and no stairs, up to $520,000. Joan can go out on Saturday, January 2. Linda wants me to make a list of four condos and send it to her by Monday. She also asked me to find out if the Harbor Pointe building allows small dogs.";
@@ -342,4 +342,39 @@ test("c15: a line that asks to confirm something stays when another gap that sha
 test("e14: an order is told from the name of a thing", () => {
   for (const name of ["Find out whether the roof was replaced", "Write to the landlord about the lease end", "Draft the prep list", "Look up the taxes", "Text the landlord", "Email Kim three homes for sale", "Set up the lockbox", "List three painters", "Follow up with the lender"]) assert.ok(isOrder(name), name);
   for (const name of ["List of three photographers", "Text to Walt about schools", "Email to the listing agent", "Call sheet for Nora", "Follow up text to each visitor", "Request to a stager", "Estimate from the roofer", "Draft net sheet for 12 Alder Ct", "Two stagers near Juniper Lane", "HOA dues"]) assert.ok(!isOrder(name), name);
+});
+
+/* ---------- Round 29, wave 6 ---------- */
+
+test("f18: a name that is no thing gives way to the title of the request", () => {
+  // The panel keeps the whole title where the name would say something else.
+  for (const title of ["Write the seller a note about 118 Fern St", "Send the lender the approval letter", "Write the buyers a thank you note", "Get hold of the listing agent", "Book the photographer for January 12 at 10 and send me his name", "Pull the HOA documents for 31 Alder Court and summarize the pet rules and dues"]) assert.equal(workName(title), title);
+  assert.deepEqual([workName("Send the lender list to Dana"), workName("Draft the seller net sheet"), workName("Write the listing text and flyer")], ["Lender list to Dana", "Seller net sheet", "Listing text and flyer"]);
+  const yes = (name: string, title = "Find photographers") => assert.equal(isOneThing(name, title), true, name);
+  const no = (name: string, title = "Find photographers") => assert.equal(isOneThing(name, title), false, name);
+  yes("List of three photographers");
+  yes("HOA review for 31 Alder Court");
+  yes("Email to the sellers");
+  yes("HOA address");
+  yes("Homes list");
+  yes("Lease analysis");
+  yes("Net sheet for 88 Juniper Ct. at two prices");
+  yes("Listing text for 5 Bay Rd", "Draft the listing text for 5 Bay Rd");
+  // Files that were saved with such a name before.
+  no("Seller a note about 118 Fern St");
+  no("Lender the approval letter");
+  no("Hold of the listing agent");
+  no("Photographer for January 12 at 10 and send me his name");
+  // Several, whatever stands behind them.
+  no("HOA documents for 31 Alder Court");
+  no("Three exterior painters near 52 Mill Road");
+  no("Comparable sales");
+  no("Moving companies serving Lakewood");
+  no("Property taxes and garage permit for the bungalow");
+  // Cut at its limit.
+  no("Two pages on the garden of the house in Arvada, on the path that leads to the back gate and on the ol".slice(4).padEnd(100, "d"));
+  // Booked or ordered, and nothing that is ready in Notique.
+  no("Cleaner before the photos", "Book a cleaner before the photos");
+  no("HOA fee", "Look up the HOA fee");
+  yes("HOA fee", "What are the dues at Alder Court?");
 });

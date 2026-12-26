@@ -226,7 +226,10 @@ test("I2, e14: finished work is named by its file, whole, and a file that is cal
   assert.equal(askAboutWork("Bettina Rowe (ivy)", [file("Draft the pre-photo prep checklist text for Bettina.txt")], "Draft the pre-photo prep checklist text for Bettina"), "Your request is done: Draft the pre-photo prep checklist text for Bettina. Did it work for you?");
   assert.equal(askAboutWork("Pat Moss", [file("List three storage units near Lakewood.txt")]), "The work I sent you for Pat is in Notique. Did it work for you?");
   assert.equal(askAboutWork("Pat Moss", [file("List of three photographers.pdf")], "Find photographers"), '"List of three photographers" for Pat is ready in Notique. Did it work for you?');
-  assert.equal(askAboutWork("Pat Moss", [file("Find the dues.txt"), file("Dues.pdf")], "Find the dues"), '"Dues" and one more file for Pat are ready in Notique. Did they work for you?');
+  assert.equal(askAboutWork("Pat Moss", [file("Find the dues.txt"), file("HOA summary.pdf")], "Find the dues"), '"HOA summary" and one more file for Pat are ready in Notique. Did they work for you?');
+  // f18: several things, or what the title alone names, are said by the request.
+  assert.equal(askAboutWork("Pat Moss", [file("HOA documents for 31 Alder Court.pdf")], "Read the rules"), "Your request for Pat is done: Read the rules. Did it work for you?");
+  assert.equal(askAboutWork("Pat Moss", [file("Lender the approval letter.txt")], "Send the lender the approval letter"), "Your request for Pat is done: Send the lender the approval letter. Did it work for you?");
   assert.equal(askAboutWork("Caleb Ortiz", [file("Ask the listing agent for the video.txt")], "Ask the listing agent for the video"), "Your request for Caleb is done: Ask the listing agent for the video. Did it work for you?");
   assert.equal(askAboutWork("Bettina Rowe", null), "The work I sent you for Bettina is in Notique. Did it work for you?");
   assert.equal(withoutGreeting("Hi Morgan, do you want the 30 year rate?", "Morgan Bailey"), "Do you want the 30 year rate?");

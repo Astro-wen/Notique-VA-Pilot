@@ -3,7 +3,7 @@
  * the Today page all count with these rules, so they can never disagree.
  */
 import type { CheckinItem } from "@/lib/types";
-import { isOrder } from "@/components/va/words";
+import { isOneThing, isOrder } from "@/components/va/words";
 import { namedAs } from "@/lib/client/finished";
 import { OPEN_WORK } from "@/lib/tickets";
 import { clientOf } from "@/lib/ownCard";
@@ -179,7 +179,7 @@ export function workNames(files: CheckinTask["files"], title = ""): string[] {
     .sort((a, b) => b.created_at.localeCompare(a.created_at))
     .map((f) => f.name.replace(/\.[a-z][a-z0-9]{1,4}$/i, "").replace(/"/g, "'").trim())
     .filter(Boolean)
-    .map((name) => (isOrder(name) || namedAs(name, title) ? "" : name));
+    .map((name) => (isOrder(name) || namedAs(name, title) || !isOneThing(name, title) ? "" : name));
 }
 
 /** Asks whether finished work was of use. */

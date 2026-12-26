@@ -3,6 +3,7 @@
 export { titleFrom } from "@/lib/server/work";
 export { wantedText } from "@/lib/client/format";
 import { saidDays, STREET_NEXT } from "@/lib/client/figures";
+import { NAME_MAX, namedAs } from "@/lib/client/finished";
 import { dayText, missesDay } from "@/lib/client/format";
 import { OPEN_WORK } from "@/lib/tickets";
 import type { Fact, Task } from "@/lib/types";
@@ -312,6 +313,12 @@ export function openGaps(gaps: string[], text: string, first: FirstNotes): strin
 const MAKE = /^(?:draft|write|prepare|create|make|build|compile|find|get|pull|gather|collect|look up|research|request|order|book|schedule|check|confirm|compare|estimate|calculate|update|revise|rewrite|review|summarize|list|shortlist|send|share)\s+/i;
 const FOR_WHOM = /^(?:(?:me|(?:\p{Lu}\p{Ll}+\s+){0,1}\p{Lu}\p{Ll}+)\s+(?=(?:a|an|the|some|\p{Ll}+)\s)|the\s+\p{Lu}\p{Ll}+\s+(?=(?:a|an|the|some|two|three|four|five|six|\d+)\s))/u;
 
+/** "Seller a note", "buyers the approval letter": who gets it stands in front of the thing. */
+const GETS_IT = /^(?:\p{Ll}+\s+){1,3}(?:a|an|the|some|my|our|his|her|their|two|three|four|five|six|\d+)\s/iu;
+const BEHIND_THING = /\s(?:for|of|in|at|about|near|with|from|to|on|up to|out of|by|until|since|during|under|over|before|after|between|within|without|that|which|who|whose|so|if|as|per|(?<=[^siu]s\s)\p{Ll}+ing)\s/iu;
+/** "HOA documents and summarize the dues": a second thing to do. */
+const AND_DO = new RegExp(`(?:,|\\band|\\bthen)\\s+(?:then\\s+|also\\s+)?${MAKE.source.slice(1)}`, "i");
+
 /** The title of a task as the end of a question: "Request two years of HOA minutes." gives "request two years of HOA minutes". Null when it does not start with something to do. */
 export function toDo(ticket: string): string | null {
   const title = ticket.trim().replace(/[.\s]+$/, "");
@@ -327,6 +334,9 @@ export function workName(ticket: string): string {
   // "Check whether the garage needs a permit" and "Compare the offer with a listing" lose their sense without the verb.
   if (!verb || /^(?:with|if|whether|that|to|for|of|on|in|at|about|and|or|up|out|him|her|them|me|us|who|what|which|when|where|how|why)\b/i.test(rest)) return title;
   if ((/^compare/i.test(verb) && /\b(?:with|to|against)\b/i.test(rest)) || (/^(?:check|confirm)/i.test(verb) && /\b(?:is|are|was|has|have)\b/i.test(rest))) return title;
+  // "Write the seller a note", "Get hold of the listing agent", "Pull the HOA documents and summarize the dues".
+  const gets = /^the\s+(?=\p{Ll})/u.test(rest) && GETS_IT.test(rest.replace(/^the\s+/, "").split(BEHIND_THING)[0] + " ");
+  if (gets || /^hold\s/i.test(rest) || AND_DO.test(rest)) return title;
   rest = rest.replace(/^(?:a|an|the|some)\s+(?=\S)/i, "");
   return rest ? rest.charAt(0).toUpperCase() + rest.slice(1) : title;
 }
@@ -341,6 +351,25 @@ const THING = /^(?:\S+\s+of|(?:estimate|request|order|schedule|list|review)\s+(?
 export function isOrder(name: string): boolean {
   const text = name.trim();
   return !THING.test(text) && (EITHER.test(text) || TELL.test(text) || (MAKE.test(text) && !/^draft\s/i.test(text)));
+}
+
+/** What these make, find or bring is a text or a paper. "Book a cleaner" and "Order lunch" are done, and no cleaner is ready in Notique. */
+const MAKES_IT = /^(?:draft|write|prepare|create|make|build|compile|pull|send|revise|rewrite|update)\s/i;
+const PLURAL = /(?:[^siu]s|people)$/i;
+const SEVERAL = /^(?:two|three|four|five|six|seven|eight|nine|ten|several|some|all|any|both|\d{1,2})\s/i;
+
+/**
+ * Whether a name certainly stands in "<name> is ready": the whole name of one thing. "HOA documents for 31 Alder Court" are
+ * several, "Seller a note" is none, and what a title alone names has to be something that its request asks to make.
+ */
+export function isOneThing(name: string, title: string): boolean {
+  const text = name.trim();
+  // What stands in front of "for 31 Alder Court" says what it is.
+  const thing = text.split(BEHIND_THING)[0];
+  const words = thing.replace(/\([^)]*\)/g, " ").match(/[\p{L}'\u2019]+/gu) ?? [];
+  if (!words.length || text.length >= NAME_MAX - 1 || /^hold\s/i.test(text) || (SEVERAL.test(text) && words.some((w) => PLURAL.test(w))) || /[.!?]\s+\p{Lu}/u.test(text)) return false;
+  if (GETS_IT.test(`${thing} `) || AND_DO.test(text) || /&|\sand\s/i.test(thing) || PLURAL.test(words[words.length - 1])) return false;
+  return MAKES_IT.test(title.trim()) || namedAs(name, title) || !namedAs(name, workName(title));
 }
 
 /* ---------- Small rules of the screens ---------- */

@@ -11,7 +11,7 @@ export function shareOf(text: string): { title?: string; text: string } {
 }
 
 /** The most the name of a text saved in the app holds, as the server cuts it. */
-const NAME_MAX = 100;
+export const NAME_MAX = 100;
 const letters = (s: string) => s.toLowerCase().replace(/[^\p{L}\p{N}]+/gu, "");
 
 /** Whether a file says the same as its request: an ending such as ".pdf" and the signs a file cannot have make no difference. */
