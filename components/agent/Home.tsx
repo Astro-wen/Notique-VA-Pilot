@@ -72,7 +72,7 @@ export function Home({
       {/* What a phone asks about itself is known on that phone alone. */}
       {preview ? null : <ZoneCard />}
       {/* The one thing the user comes to do is at the top. Below it the heading is followed by what waits. */}
-      {projects.length === 0 ? <h1 className="mb-3 text-xl font-semibold">{va ? `Tell your assistant ${va} about a client` : "Start with your first client"}</h1> : null}
+      {projects.length === 0 ? <h1 className="mb-3 text-balance text-xl font-semibold">{va ? `Tell your assistant ${va} about a client` : "Start with your first client"}</h1> : null}
       {acts ? (
         <div className="flex flex-wrap gap-2">
           <Button data-tour="add-conversation" variant="primary" size="lg" className="grow sm:grow-0" icon={<Plus className="h-4 w-4" />} onClick={acts.addConversation}>
