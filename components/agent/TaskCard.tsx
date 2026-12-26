@@ -30,7 +30,7 @@ const FILING_NOTE = /^(Proof of request|Screenshot of the request)$/i;
 /** A heading inside the card: plain words, one size down from the title. */
 const label = "text-[13px] font-semibold text-ink-2 pointer-coarse:text-sm";
 
-export function TaskFormDialog({ open, onClose, projectId, task, onSaved, projects }: { open: boolean; onClose: () => void; projectId: string; task?: Task | null; onSaved: (task: Task) => void; projects?: { id: string; client_name: string; is_own?: boolean }[] }) {
+export function TaskFormDialog({ open, onClose, projectId, task, start, onSaved, projects }: { open: boolean; onClose: () => void; projectId: string; task?: Task | null; /** What a new request says when it opens. */ start?: string; onSaved: (task: Task) => void; projects?: { id: string; client_name: string; is_own?: boolean }[] }) {
   const toast = useToast();
   const { me } = useSession();
   const assistant = firstName(me?.assistant);
@@ -81,7 +81,7 @@ export function TaskFormDialog({ open, onClose, projectId, task, onSaved, projec
     tried.current = null;
     // With one client there is nothing to choose, and with none it is about no client.
     setPid(projectId || (clients.length === 1 ? clients[0].id : clients.length ? "" : NONE));
-    setTitle(task?.title ?? "");
+    setTitle(task?.title ?? start ?? "");
     setDescription(correctionForUser(task?.description ?? "", me?.profile.name));
     setNeeded(was);
     setHour(wasHour);

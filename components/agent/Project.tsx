@@ -144,6 +144,7 @@ function Requests({
   onChanged,
   settled,
   ideasFirst,
+  onAskUpdate,
 }: {
   tasks: Task[];
   cancelled: Task[];
@@ -157,6 +158,8 @@ function Requests({
   settled: Settled | null;
   /** She came for the suggestions, so the list opens at them. */
   ideasFirst?: boolean;
+  /** Opens a new request for a text that she can send to this client. */
+  onAskUpdate?: () => void;
 }) {
   const suggested = tasks.filter((t) => t.status === "suggested");
   const soonest = (a: Task, b: Task) => dueOrder(a, tz).localeCompare(dueOrder(b, tz));
@@ -244,6 +247,11 @@ function Requests({
 
   return (
     <div className="mt-4 space-y-5">
+      {onAskUpdate ? (
+        <Button variant="link" className="pointer-coarse:!h-11" onClick={onAskUpdate}>
+          {vaName ? `Ask ${vaName} for an update to send` : "Ask for an update to send"}
+        </Button>
+      ) : null}
       {tasks.length === 0 && !ideas.live ? (
         <Card>
           <Empty title={cancelled.length ? "No open requests" : "No requests yet"} />
@@ -315,7 +323,8 @@ export function AgentProject({ projectId, preview, onBack, onDeleted, openReques
   // A request tapped on home opens right away.
   const [tab, setTab] = useState<Tab>(openRequest ? "tasks" : "status");
   const [taskId, setTaskId] = useState<string | null>(openRequest ?? null);
-  const [newTask, setNewTask] = useState(false);
+  // What the new request says when it opens. Null while none is being written.
+  const [newTask, setNewTask] = useState<string | null>(null);
   const [add, setAdd] = useState(false);
   const [openEvent, setOpenEvent] = useState<string | null>(null);
   const [contactsOpen, setContactsOpen] = useState(false);
@@ -562,7 +571,7 @@ export function AgentProject({ projectId, preview, onBack, onDeleted, openReques
             {own ? null : <Button data-tour="add-conversation" size="sm" className="pointer-coarse:!h-11" icon={<Plus className="h-3.5 w-3.5" />} onClick={() => setAdd(true)}>
               Add conversation
             </Button>}
-            <Button size="sm" className="pointer-coarse:!h-11" onClick={() => setNewTask(true)}>
+            <Button size="sm" className="pointer-coarse:!h-11" onClick={() => setNewTask("")}>
               New request
             </Button>
           </div>
@@ -754,6 +763,7 @@ export function AgentProject({ projectId, preview, onBack, onDeleted, openReques
           onChanged={() => reload(true)}
           settled={settled}
           ideasFirst={ideasFirst}
+          onAskUpdate={preview || own || data.project.archived_at || !data.facts.length ? undefined : () => setNewTask(`Write an update on where things stand that I can send to ${data.project.client_name}`)}
         />
       ) : null}
 
@@ -819,9 +829,10 @@ export function AgentProject({ projectId, preview, onBack, onDeleted, openReques
       )} /> : null}
       <DeleteClientDialog client={data.project} open={deleting} onClose={() => setDeleting(false)} onDeleted={() => onDeleted?.()} />
       <TaskFormDialog
-        open={newTask}
-        onClose={() => setNewTask(false)}
+        open={newTask !== null}
+        onClose={() => setNewTask(null)}
         projectId={projectId}
+        start={newTask ?? undefined}
         onSaved={(t) => {
           reload(true);
           setTab("tasks");

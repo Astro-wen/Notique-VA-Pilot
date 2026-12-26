@@ -45,6 +45,7 @@ function forUser(assistant: string | null, mail: boolean, address: string | null
       ["What do Unverified and Verified mean?", "An Unverified note has not been checked yet. A Verified note matches what was said."],
       ["Why is there a request I did not send?", `It came from a conversation, or you asked ${assistant ? `${assistant} another way` : "for it another way"}. Cancel it if you do not need it.`],
       [`Does ${assistant ?? "Notique"} contact my clients?`, "Never. You send everything yourself."],
+      ...(assistant ? [["How do I get an update to send to a client?", `Tap New request and ask ${assistant} to write it. You send it yourself.`] satisfies QA] : []),
       ["Do I have to ask before I record?", "Yes. Ask everyone first. Record only if they all agree."],
       ["How do I add an email?", email],
       ...(told ? [["How will I know when something waits on me?", told] satisfies QA] : []),
