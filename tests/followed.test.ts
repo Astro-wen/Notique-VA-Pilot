@@ -4150,8 +4150,8 @@ test("e6: the day of the inspection named in a promise is not the day of the pro
   assert.equal(await day(summary, now, "2027-01-15", moved), "2026-12-29");
   // The summary itself moved to that day, or is for that day.
   assert.equal(await day(summary, "Diane will send Connie a short summary of the offer by Friday, January 15.", "2027-01-15", "Connie: The offer is $462,000 now.\nDiane: Then you will have the summary by Friday, January 15."), "2027-01-15");
-  // The older day was the one of the inspection too: it goes with that.
-  assert.equal(await day({ ...summary, statement: "Diane will send Connie a short summary of the offer and the inspection on Tuesday, January 12.", follow_up_date: "2027-01-12" }, now, "2027-01-15", moved), "2027-01-15");
+  // The older day was the one of the inspection too, so nobody ever gave the summary a day.
+  assert.equal(await day({ ...summary, statement: "Diane will send Connie a short summary of the offer and the inspection on Tuesday, January 12.", follow_up_date: "2027-01-12" }, now, "2027-01-15", moved), null);
 });
 
 test("e11: a correction is read as the Day field reads it, from the day it was typed, and one without a day stays on the VA's Today", async () => {
@@ -4803,4 +4803,30 @@ test("a question that stops the timer writes down the minutes with their day, as
   await va("sendTaskMessage", { task_id: task.id, body: "Which door?", ask: true });
   assert.deepEqual([row.status, row.timer_started_at], ["waiting", null]);
   assert.deepEqual(tables.audit_log.filter((a) => a.action === "task.time").map((a) => [a.object_id, a.detail.ms]), [[task.id, row.logged_ms]]);
+});
+
+/* ---------- Whose day it is, sixth wave ---------- */
+
+test("f12 f14 f27 f33: the day of a thing is the day of a promise to be there, and never of one to send or tell", async () => {
+  const work = (statement: string, follow_up_date: string | null, over: Row = {}) => ({ ...COMPS, statement, follow_up_date, ...over });
+  const alone = async (statement: string, follow_up_date: string | null) => { clean(); return factOf(await add(user, "A call", "text_upload", [work(statement, follow_up_date)])).follow_up_date; };
+  const anew = async (was: string, day: string, statement: string, follow_up_date: string | null, words: string) => {
+    clean();
+    const first = await add(user, "First call", "text_upload", [work(was, day)], [], "Diane: I will do that for you.");
+    return factOf(await add(user, "Second call", "text_upload", [work(statement, follow_up_date, { lines: [1, 2], change_type: "changed", supersedes_id: factOf(first).id })], [], words)).follow_up_date;
+  };
+  const moved = "Connie: The inspection moved to Friday, January 15.\nDiane: Good. I will be there with you.";
+  for (const rest of ["meet Connie at the house for the inspection", "be there for the inspection", "join Connie for the walkthrough", "help Connie with the walkthrough"]) assert.equal(await anew("Diane will meet Connie at the house on Tuesday, December 29.", "2026-12-29", `Diane will ${rest} on Friday, January 15.`, "2027-01-15", moved), "2027-01-15", rest);
+  // A new promise to send or to tell has no day of its own there.
+  assert.equal(await alone("Diane will send Walt the offer summary with the $462,000 offer on 9 Elm Street and the inspection on Friday, January 15 at 2 PM.", "2027-01-15"), null);
+  assert.equal(await alone("Diane will tell the photographer that the photo visit for 41 Quail Ridge is now Tuesday, January 12 at 9 AM.", "2027-01-12"), null);
+  assert.equal(await alone("Diane will meet Connie at the house for the inspection on Friday, January 15.", "2027-01-15"), "2027-01-15");
+  // With a day of its own beside the thing it has that one, whichever the model took, or none.
+  const nora = "Diane will email Nora by Monday, December 28 confirming the list price, the photo session on Wednesday, December 30 at 2 PM, and what to clear away.";
+  for (const day of [null, "2026-12-30", "2026-12-28"]) assert.equal(await alone(nora, day), "2026-12-28");
+  assert.equal(await anew("Diane will email Nora by Monday, December 28 confirming the list price and the photo session.", "2026-12-28", nora.replace("by Monday, December 28 ", ""), null, "Nora: The photo session is on Wednesday, December 30 at 2 PM.\nDiane: Good. I will put that in the email."), "2026-12-28");
+  // A note that is no promise keeps its day.
+  assert.equal(await alone("The inspection is on Friday, January 15.", "2027-01-15"), "2027-01-15");
+  clean();
+  assert.equal(factOf(await add(user, "A call", "text_upload", [work("The closing is on Friday, January 15.", "2027-01-15", { section: "timeline", tag: null, suggested_task: null })])).follow_up_date, "2027-01-15");
 });

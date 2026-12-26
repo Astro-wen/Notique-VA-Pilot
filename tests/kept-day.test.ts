@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
-import { dayOfAnEvent, hasItAlready, heardAbout, keepsDay, sameButDay, secondJob } from "@/lib/server/keptday";
+import { dayOfAnEvent, hasItAlready, heardAbout, keepsDay, sameButDay, secondJob, withoutThingsDays } from "@/lib/server/keptday";
 
 // When a promise made anew without a day keeps the one it had. The whole way is in tests/followed.test.ts.
 const DALE = { statement: "Barbara will email Dale four homes that fit by noon on Friday, December 25.", day: "2026-12-25" };
@@ -229,4 +229,93 @@ test("e6: the day of a thing that is named beside the work is not the day of the
   const now = "Ruth will send Vera a short summary of the offer and the inspection on Friday, January 15 at 2 PM.";
   assert.ok(stays(now, ["The inspection moved to Friday, January 15 at 2 PM."], {}, old));
   assert.ok(!stays(now, ["The summary will take until Friday."], {}, old));
+});
+
+test("f12 f14 f27 f33: whose day it is, by what the work is", () => {
+  const is = (statement: string) => dayOfAnEvent(statement, "2027-01-15");
+  // To be there, to book it, or with a day of its own.
+  for (const statement of [
+    "Ruth will meet Connie at the house for the inspection on January 15.",
+    "Ruth will be there for the inspection on January 15.",
+    "Ruth will join Connie for the walkthrough on January 15.",
+    "Ruth will help Connie with the walkthrough on January 15.",
+    "Ruth will go with Connie to the inspection on January 15.",
+    "Ruth will attend the closing on January 15.",
+    "Ruth will be at the closing on January 15 at 2 PM.",
+    "Ruth will come to the open house on January 15.",
+    "Ruth will hold the open house on January 15.",
+    "Ruth will host an open house on January 15.",
+    "Ruth will meet Connie and Walt at 9 Elm Street for the appraisal on January 15.",
+    "Ruth will send Walt the comps and meet Connie at the house for the inspection on January 15.",
+    "Ruth will meet Connie at 2 PM for the inspection on January 15.",
+    "Ruth will tour the condo with Connie and Walt on January 15.",
+    "Ruth will show Connie the house on January 15.",
+    "Ruth will have Patrick meet Connie at the house for the photo session on January 15.",
+    "Ruth will walk through the house with Connie for the final walk-through on January 15.",
+    "Ruth will be at the house with the inspector for the photos on January 15.",
+    "Ruth will send Connie the summary on January 15.",
+    "Ruth will send the summary by January 15.",
+    "Ruth will send a summary before the inspection on January 15.",
+    "Ruth will schedule the inspection on January 15.",
+    "Ruth will book the photographer and the inspection on January 15.",
+    "Ruth will book the photographer for the photo session on January 15.",
+    "Ruth will ask the listing agent for a showing on January 15.",
+    "Ruth will set up a showing for Connie on January 15.",
+    "Ruth will have the inspection moved to January 15.",
+    "Ruth will get the closing scheduled for January 15.",
+    "Ruth will move the closing to January 15.",
+    "Ruth will bring the papers to the closing on January 15.",
+    "Ruth will email Walt the papers and sign at the closing on January 15.",
+    "Ruth will send the flyers in time for the open house on January 15.",
+    "Ruth will call the lender about the loan on January 15.",
+    "Ruth will send the notes about the inspection on January 12 by January 15.",
+    "Ruth will email Connie on January 15 about the closing.",
+    "Ruth will send the listing for 9 Elm Street on January 15.",
+    "Ruth will send Connie the inspection report on January 15.",
+    "Ruth will email Connie the photos on January 15.",
+    "Ruth will call Connie after the inspection on January 15.",
+    "Ruth will pick up the keys at the closing on January 15.",
+    "Ruth will meet Connie to go over the offer on January 15.",
+    "Ruth will run the open house on January 15.",
+    "Ruth will be at Connie's closing on January 15.",
+    "Ruth will ask for a second showing of 13207 NE 129th Pl on January 15.",
+    "Connie asked for a showing on January 15.",
+    "Ruth will send a request for a showing on January 15.",
+  ]) assert.ok(!is(statement), statement);
+  // To send, to tell, to prepare or to find out: the day is the one of the thing.
+  for (const statement of [
+    "Ruth will tell the photographer that the photo visit for 41 Quail Ridge is now January 15 at 9 AM.",
+    "Ruth will send Walt the offer summary with the $462,000 offer on 9 Elm Street and the inspection on January 15 at 2 PM.",
+    "Ruth will send Vera the price and the closing on January 15.",
+    "Ruth will send Vera a note about the home inspection at 9 Elm Street on January 15.",
+    "Ruth will send Vera a checklist for the open house on January 15.",
+    "Ruth will email Nora confirming the list price, the photo session on January 15 at 2 PM.",
+    "Ruth will confirm the inspection on January 15.",
+    "Ruth will remind Walt to be at the closing on January 15.",
+    "Ruth will remind Walt of the closing on January 15.",
+    "Ruth will remind Walt to attend the closing on January 15.",
+    "Ruth will text Walt to meet the inspector for the inspection on January 15.",
+    "Ruth will email Connie the summary of the offer and the inspection at 9 Elm Street, Unit 3, on January 15.",
+    "Ruth will call the inspector about Connie's inspection on January 15.",
+    "Ruth will prepare a checklist for the photo session at the Cholla St house on January 15.",
+    "Ruth will look up the time of the appraisal on January 15.",
+    "Ruth will order flyers for the open house on January 15.",
+    "Ruth will book the stager for the open house on January 15.",
+    "Ruth will meet Connie and send her the summary of the inspection on January 15.",
+    "Ruth will ask Walt whether the closing on January 15 still works.",
+    "Ruth will send a summary with the price and the inspection day, January 15.",
+    "Ruth will send a summary of the price and the inspection, which is on January 15.",
+    "Ruth will find a cleaner for the showing on January 15.",
+    "Ruth will meet Connie with the checklist for the inspection on January 15.",
+    "Ruth will ask Walt to sign the papers and attend the closing on January 15.",
+    "Ruth will draft an email inviting neighbors to the open house on January 15.",
+    "Ruth will send invitations to the open house on January 15.",
+    "Ruth will write the text for the walk-through on January 15.",
+    "Ruth will check the photos on January 15.",
+    "Ruth will let Walt know the inspection is on January 15.",
+    "Ruth will tell Connie the inspection moved to January 15.",
+    "Ruth will get the address of the appraisal on January 15.",
+    "Ruth will bring lunch for the open house on January 15.",
+  ]) assert.ok(is(statement), statement);
+  assert.equal(withoutThingsDays("Ruth will email Nora by Monday, December 28 confirming the photo session on Wednesday, December 30 at 2 PM.").replace(/\s+/g, " "), "Ruth will email Nora by Monday, December 28 confirming the photo session on ");
 });

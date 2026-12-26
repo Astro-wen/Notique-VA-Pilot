@@ -55,7 +55,7 @@ import { mayMove } from "@/lib/client/otherDay";
 import { WORDS, changedAfter, changedSince, sameFigures, stepsIn, stillStands, unused, wordSteps, type ChangeNote, type ChangeTask, type WordStep } from "./changes";
 import { attends, namesDay } from "./daykind";
 import { anotherJob, madeAnew, ownDay, settledAnew } from "./anew";
-import { dayOfAnEvent, hasItAlready, heardAbout, keepsDay, objectOf, secondJob, type Heard } from "./keptday";
+import { dayOfAnEvent, hasItAlready, heardAbout, keepsDay, objectOf, secondJob, withoutThingsDays, type Heard } from "./keptday";
 import { BY_HAND, NEEDED_BY, actsIn, chainOf, dayKinds, daysSet, everyOf, hangsOn, inParts, logRows, noteKinds, ticketDay, type Act, type LogRow, type PromiseRow, type TicketDay } from "./needed";
 import { isPast, missesDay, newestCorrections } from "@/lib/client/format";
 import { amountParts, asItStands, correctedAway, stillThere, type AmountPart, type CorrectedAway } from "@/lib/client/amounts";
@@ -1062,7 +1062,8 @@ async function runExtraction(eventId: string) {
   const said = userDay(event.occurred_at, agentRow?.timezone ?? "America/Los_Angeles");
   const settles = result.settles.filter((id) => !apart.has(id));
   // The day of the photos or the closing is no day of the promise, also when the model took it for one.
-  const own = (f: ExtractedFact) => !!f.follow_up_date && !(f.supersedes_id && dayOfAnEvent(f.statement, f.follow_up_date));
+  const promise = (f: ExtractedFact) => f.section === "next_steps" && isWork(f.tag);
+  const own = (f: ExtractedFact) => !!f.follow_up_date && !((f.supersedes_id || promise(f)) && dayOfAnEvent(f.statement, f.follow_up_date));
   const kept = await daysKept(event, sorted.flatMap((f, i) => (f.section === "next_steps" && !own(f) && f.supersedes_id ? [{ ...f, ...heard[i], old: f.supersedes_id }] : [])));
   const rows = sorted.map((f, position) => {
     const evidence: Evidence[] = f.lineIdx.map((i) => ({
@@ -1082,7 +1083,7 @@ async function runExtraction(eventId: string) {
       change_type: f.change_type,
       changed_from: f.changed_from,
       supersedes_id: f.supersedes_id,
-      follow_up_date: (own(f) ? null : kept.get(f.supersedes_id ?? "")) ?? f.follow_up_date ?? (f.section === "next_steps" && isWork(f.tag) ? ownDay(f.statement, said) : null),
+      follow_up_date: (own(f) ? null : kept.get(f.supersedes_id ?? "")) ?? (own(f) || !promise(f) ? f.follow_up_date : null) ?? (promise(f) ? ownDay(withoutThingsDays(f.statement), said) : null),
       follow_up_condition: f.follow_up_condition,
       evidence,
       suggested_task: f.suggested_task,

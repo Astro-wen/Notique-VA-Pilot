@@ -63,11 +63,9 @@ export const withoutTimes = (text: string, by = " ") => text.replace(ANY_TIME, b
 export const wordsOf = (text: string) => new Set(inWords(withoutTimes(text)));
 
 /** Things that have a day of their own. To hold the open house or to do something before it is work for that day. */
-const EVENT = "(?:open\\s+house|inspection|closing|showing|tour|meeting|appointment|appraisal|walk-?\\s?through|visit|party|auction|hearing)s?";
+const EVENT = "(?:open\\s+house|photo\\s*(?:session|shoot)|inspection|closing|showing|tour|meeting|appointment|appraisal|walk-?\\s?through|visit|party|auction|hearing)s?";
 /** In front of a date that belongs to something else than the work: "listed on", "sold within", "for the inspection on". */
 export const OF_A_THING = new RegExp(`\\b(?:\\p{L}{3,}ed|sold|built|held|(?:for|from|about|of)\\s+(?:[^\\s.,;]+\\s+){0,3}${EVENT})\\s+(?:on|at|in|within|for|since)\\s+(?:${CLOCK},?\\s+(?:on\\s+)?)?$`, "iu");
-/** Named beside the work in a promise, with its own day: "a summary of the offer and the inspection on". Not what the work comes before or after, and not what is held, "will hold the open house on". */
-const THING_NAMED = `\\b(?:and|with|about|of|for|from|including|plus)\\s+(?:the|a|an|her|his|their|my|our|your)\\s+(?:(?!(?:by|before|after|until|to|on|at|for|with|and|or|will)\\b)[\\p{L}'\u2019-]+\\s+){0,2}?${EVENT}(?:\\s+(?:at|of|for)\\s+\\d+[a-z]?${STREET_NEXT}\\.?)?\\s+(?:at\\s+${CLOCK},?\\s+)?on\\s+`;
 /** To book or to move something for a day: that day is the one of the work. */
 const ARRANGES = /\b(?:will|to|and|then|also)\s+(?:book|(?:re-?)?schedule|arrange|order|reserve|move|set\s+up|line\s+up)\b|\b(?:booked|scheduled|arranged|ordered|reserved|moved|set\s+up|lined\s+up)\b/i;
 /** What may come behind the day of the work. Behind "the 3 PM" and "the January 14" comes the thing it is the day of. */
@@ -143,15 +141,72 @@ function ofSomethingElse(statement: string, at: number): boolean {
   return OTHERS.test(clause.replace(/\bso\s*$|\bwhen\s*$/i, "")) || OF_A_THING.test(`${before.trimEnd()} on `) || OF_A_THING.test(before) || ITS_DAY.test(before);
 }
 
+const DET = "(?:the|a|an|her|his|their|my|our|your|\\p{Lu}[\\p{L}-]*['\u2019]s)";
+/** A thing a promise names, with one or two words in front of it, as far as its date: "the inspection at 9 Elm Street on", "the closing day,", "the walk-through, which is now on". */
+const THE_THING = `((?!(?:by|before|after|until|to|on|at|for|with|and|or|will)\\b)[\\p{L}'\u2019-]+\\s+){0,2}?(?:${EVENT}|photos)`;
+const PLACE = "(?:\\s+(?:(?:at|of|in)\\s+|for\\s+(?=\\d|(?:the|her|his|their)\\s))(?:(?!(?:by|before|after|until|to|on|and|or|will|with|about|is|are)\\b)[\\p{L}\\d'\u2019.#-]+,?\\s+){0,6}?[\\p{L}\\d'\u2019.#-]+,?)?";
+const UP_TO_ITS_DAY = `(?:\\s+(?:day|date|time))?${PLACE}(?:,?\\s+(?:which|that)\\s+is)?(?:\\s+now)?(?:\\s+at\\s+${CLOCK},?)?\\s+on\\s+|\\s+(?:day|date)${PLACE},\\s+`;
+/** What the work says, asks or checks about a thing: "a summary of the offer and the inspection on", "to confirm the closing on". Not what it comes before. */
+const BESIDE = new RegExp(`(?:\\b(and|with|about|of|(?<!\\bin\\s+time\\s+)for|from|including|plus|that|whether|if|when)|(,)|\\b((?:re)?confirm(?:ing)?|check(?:ing)?|cancel(?:l?ing)?|mention(?:ing)?|explain(?:ing)?|announc(?:e|ing)|stating|noting)(?=\\s+(?!an?\\b))|\\b(to|at)|\\b(?:to|(and))\\s+(attend|join|host|hold))\\s+${DET}\\s+(?<thing>${THE_THING})(?:${UP_TO_ITS_DAY})$`, "iu");
+/** "That the photo visit for 41 Quail Ridge is now". Not what she gets moved or booked, whose day is the one of the work. */
+const IT_IS_ON = new RegExp(`(?<!\\b(?:get|gets|getting|have|having)\\s+(?:(?:the|a|an|her|his|their)\\s+)?(?:[\\p{L}-]+\\s+){0,2}?)${HAS_ITS_DAY.source}${PLACE}\\s+(?:(?:now|is|are|was|were|will|be|has|have|been|got|moved|changed|pushed|set|scheduled|booked)\\s+)+(?:on|to|for|at|by|until|back|up|out|off)?\\s*$`, "iu");
+/** The start of a piece of work: "Ruth will", "and", "have Patrick". */
+const TO_DO = "(?:\\bwill|['\u2019]ll|\\bgoing\\s+to|\\b(?:agreed|promised|offered|plans|wants)\\s+to|\\band|\\bthen|,|\\b(?:have|let)\\s+\\p{Lu}[\\p{L}-]+|\\bget\\s+\\p{Lu}[\\p{L}-]+\\s+to)\\s+(?:(?:also|then|still|now)\\s+)*";
+/** Work that is to be at the thing. */
+const BE_AT = new RegExp(`(${TO_DO})(meet|join|attend|be|go|come|walk|help|show|tour|host|hold)\\b([^;:!?()]*)$`, "iu");
+/** Who and where, and nothing else: "Connie at the house". "Connie with the checklist" is something she brings, for a day before it perhaps. */
+const WHO_AND_WHERE = new RegExp(`^(?:\\d[\\p{L}\\d:]*|\\p{Lu}[\\p{L}'\u2019-]*|#?[\\d-]+|[ap]\\.?m|noon|there|here|along|in|person|up|at|with|and|the|a|an|her|his|their|him|them|you|everyone|both|through|house|home|condo|place|property|unit|townhouse|building|office|listing|agent|inspector|appraiser|photographer|stager|buyers?|sellers?|clients?|lender|attorney|lawyer|husband|wife|mother|father|son|daughter|sister|brother|partner|family|couple|first|second|final|open|${EVENT})$`, "u");
+const onlyWho = (text: string | undefined) => text !== undefined && (text.match(/[^\s,]+/g) ?? []).every((w) => WHO_AND_WHERE.test(w.replace(/\.$/, "")));
+/** Work that tells, sends or finds something out. */
+const TELLS = /\b(?:will|['\u2019]ll|to|and|then|also)\s+(?:(?:also|then|still|now)\s+)*(?:e-?mail|text|call|tell|write|send|draft|prepare|confirm|remind|find|check|look\s+up|get|ask|invite|message|let|inform|notify|forward|share|follow|give|warn|update)\b/giu;
+const TO_ARRANGE = /\b(?:will|to|and|then|also|have\s+\p{Lu}[\p{L}-]+)\s+(?:(?:also|then|still|now)\s+)*(?:book|(?:re-?)?schedule|arrange|order|reserve|move|set\s+up|line\s+up)\b|\b(?:have|get)\s[^.;]*?\b(?:booked|scheduled|arranged|ordered|reserved|moved|set\s+up|lined\s+up)\b/giu;
+/** To ask somebody for a showing is to book it. */
+const ASKS_FOR = /(?:\b(?:(?:will|to|and|then)\s+(?:(?:also|then)\s+)*(?:ask|call|e-?mail|text|message|contact)|asked)\s+((?:[^\s]+\s+)*?)|\brequests?\s+())$/iu;
+/** What other things are booked for. A photographer is booked for the photos themselves. */
+const SERVED = /\b(?:open\s+house|closing|party|auction|hearing)s?$/i;
+
+/** "Will ask Walt to sign the papers": what comes behind "and" is for Walt to do. */
+const toSomebody = (work: string) => /\bto\s+(?!(?:the|a|an|her|his|their|him|them)\b)\p{Ll}/u.test(work.replace(/^.*\b(?:agreed|promised|going|offered|plans|wants)\s+to\b/i, ""));
+
+/** Whether the work in front of a thing is to be there. A promise to tell somebody else to be there is not. */
+function isAtIt(work: string, lead: string): boolean {
+  const from = [...work.matchAll(new RegExp(TO_DO, "giu"))].map((m) => m.index).reverse();
+  return from.some((at) => {
+    const m = BE_AT.exec(work.slice(at));
+    if (!m || m.index > 0) return false;
+    const [verb, rest] = [m[2].toLowerCase(), m[3]];
+    if (!(verb === "help" ? /^(?:with|at|and)$/ : /^(?:for|at|to|with|and|,)$/).test(lead) || !onlyWho(rest)) return false;
+    return !/^(?:and|then|,)/i.test(m[1]) || !toSomebody(work.slice(0, at));
+  });
+}
+
+/**
+ * Whether a day behind these words is the one of a thing the promise names, and not the one of its work: "Ruth will send
+ * the summary of the offer and the inspection on". Where the work is to be at the thing, or to book it, they are the same day.
+ */
+function isOfAThing(before: string): boolean {
+  const front = before.replace(/(?:mon|tues|wednes|thurs|fri|satur|sun)day,?\s+$/i, "");
+  if (/\bwill\b/i.test(front) && IT_IS_ON.test(front)) return true;
+  const m = BESIDE.exec(front);
+  if (!m) return false;
+  const lead = (m[1] ?? m[2] ?? m[3] ?? m[4] ?? "to").toLowerCase();
+  const work = front.slice(0, m.index);
+  if (isAtIt(work, lead) || (m[5] && !toSomebody(work))) return false;
+  if (lead === "for" && !SERVED.test(m.groups!.thing) && /\bfor\s+an?\s/i.test(front.slice(m.index)) && onlyWho(ASKS_FOR.exec(work)?.slice(1).join(""))) return false;
+  const last = (verbs: RegExp) => [...`${work} ${m[3] ? `to ${m[3]}` : ""}`.matchAll(verbs)].at(-1)?.index ?? -1;
+  if (last(TO_ARRANGE) > last(TELLS)) return lead === "for" && SERVED.test(m.groups!.thing);
+  // "Will bring the papers to the closing on" is work for that day, and "will remind Walt to be at the closing on" is not.
+  return !(m[4] || m[6]) || (last(TELLS) >= 0 && (!!m[5] || !/\b(?:and|then)\s+(?!to\b)\p{Ll}+\s[^,]*$/u.test(work.slice(last(TELLS) + 4))));
+}
+
 /** Whether every place where this sentence writes this day out is about something that has its own day, the photos or the closing. */
 export function dayOfAnEvent(statement: string, day: string): boolean {
   const named = [...statement.matchAll(dayForm(day))];
-  const beside = new RegExp(`${THING_NAMED}$`, "iu");
-  return named.length > 0 && named.every((m) => ITS_DAY.test(statement.slice(0, m.index)) || (!ARRANGES.test(statement) && beside.test(statement.slice(0, m.index))));
+  return named.length > 0 && named.every((m) => isOfAThing(statement.slice(0, m.index)));
 }
 
 /** A promise without the days of the things it names beside its work. */
-const withoutThingsDays = (statement: string) => (ARRANGES.test(statement) ? statement : statement.replace(new RegExp(`(${THING_NAMED})${DAYS}`, "giu"), "$1"));
+export const withoutThingsDays = (statement: string) => statement.replace(new RegExp(DAYS, "gi"), (days: string, at: number) => (isOfAThing(statement.slice(0, at)) ? "" : days));
 
 /** Whether a sentence says nothing about time for its work that the older sentence of the promise, with this day, did not say. */
 export function sameTimes(statement: string, before: string, day: string): boolean {
