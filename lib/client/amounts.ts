@@ -276,6 +276,14 @@ function sameThing(note: string, instruction: string): boolean {
   return !(theirs.length && mine.length && !mine.every((w) => theirs.includes(w)));
 }
 
+/** A newer conversation often says only "January 12" for what stood before: that was the day of what its own sentence speaks of. */
+function inItsSentence(change: ChangedSince, today: string): ChangedSince {
+  const was = change.before ?? "";
+  const [old, now] = [saidDays(was, today) ?? [], saidDays(change.statement, today) ?? []];
+  if (old.length !== 1 || now.length !== 1 || /[\p{L}\d]/u.test((was.slice(0, old[0].start) + was.slice(old[0].end)).replace(/\b(?:mon|tues|wednes|thurs|fri|satur|sun)day\b/gi, ""))) return change;
+  return { ...change, before: change.statement.slice(0, now[0].start) + was + change.statement.slice(now[0].end) };
+}
+
 /** Whether a newer note gives its one day to the thing the older one gave its day to. "The inspection is done. The appraisal is on January 15" does not. */
 function sameCarrier(change: ChangedSince, today: string): boolean {
   const [was, is] = [change.before ?? "", change.statement].map((text) => {
@@ -437,7 +445,7 @@ export interface AmountPart {
 export function amountParts(text: string, changes: ChangedSince[] | null | undefined, corrected: Correction[] = [], today = new Date().toLocaleDateString("en-CA"), /** The day of the request, when the text is its instruction: a day moved by hand is struck by this. */ hand: Hand | null = null): AmountPart[] {
   // A note that is no longer true says nothing of what stands. It strikes once the VA has removed it.
   const news = (changes ?? []).filter((c) => !c.away || c.before);
-  const newer = [...amountMarks(text, news, corrected), ...dayMarks(text, news.filter((c) => c.by_user || (c.checked && sameCarrier(c, today))), corrected, today, hand)];
+  const newer = [...amountMarks(text, news, corrected), ...dayMarks(text, news.map((c) => inItsSentence(c, today)).filter((c) => c.by_user || (c.checked && sameCarrier(c, today))), corrected, today, hand)];
   const gone = goneMarks(text, (changes ?? []).flatMap((c) => (c.checked && c.away) || []), today, hand).filter((g) => !newer.some((m) => m.start < g.end && g.start < m.end));
   const marks = [...newer, ...gone].sort((a, b) => a.start - b.start);
   const parts: AmountPart[] = [];

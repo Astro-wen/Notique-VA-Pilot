@@ -474,6 +474,12 @@ test("e4: an address in the changed note never carries its day, and a checked ne
   const struck = "State the offer amount of $455,000 and the inspection on ~January 12~Friday, January 15.";
   assert.equal(read(ask, was, is), struck);
   assert.equal(read(ask, was, is, { checked: true }), struck);
+  // The reading of a newer conversation often keeps only the day of what stood before.
+  for (const day of ["January 12", "Tuesday, January 12"]) {
+    assert.equal(read(ask, day, is, { checked: true }), struck, day);
+    assert.equal(read("Say that the closing is on January 12.", day, is, { checked: true }), "Say that the closing is on January 12.");
+    assert.equal(read(ask, day, is, { checked: false }), ask);
+  }
   // Nobody has checked the newer conversation yet.
   assert.equal(read(ask, was, is, { checked: false }), ask);
   for (const place of ["at 14 Bear Trail", "for 9 Elm St.", "at Birch Hollow Road", "at 22 Garnet"]) assert.equal(read(ask, was.replace("at 9 Elm Street", place), is.replace("at 9 Elm Street", place)), struck, place);
