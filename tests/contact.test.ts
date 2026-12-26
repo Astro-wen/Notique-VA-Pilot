@@ -17,6 +17,18 @@ const read = async (over: object, writtenBy: { role: "agent"; name: string } | n
   return (await extractFacts({ lines: [{ start_ms: null, speaker: "Morgan", text: "I will confirm the showing." }], eventTitle: "Texts", eventType: "messages", occurredAt: "2026-12-24T10:00:00-07:00", timezone: "America/Denver", project: { client_name: "Owen Marsh", deal_type: "buyer", area: null, budget: null }, priorFacts: [], agentName: "Morgan", agentFullName: "Morgan Bailey", writtenBy })).facts[0];
 };
 
+test("who sends it is said once (ec-ec-4)", async () => {
+  const text = async (description: string, agentName = "Patricia", client_name = "Harold Whitcomb") => {
+    reply = { facts: [{ section: "next_steps", tag: "User", subject: agentName, lines: [1], confidence: 0.9, change_type: "new", statement: `${agentName} will send it.`, suggested_task: { title: "Build a net proceeds estimate", description, category: "Research" } }] };
+    return (await extractFacts({ lines: [{ start_ms: null, speaker: agentName, text: "I will send it." }], eventTitle: "Texts", eventType: "messages", occurredAt: "2026-12-24T10:00:00-07:00", timezone: "America/Denver", project: { client_name, deal_type: "seller", area: null, budget: null }, priorFacts: [], agentName, agentFullName: `${agentName} Doyle` })).facts[0].suggested_task?.description;
+  };
+  for (const same of ["Pat will review it and send it to Harold.", "Email Harold the estimate, so Patricia can send it to Harold.", "Draft a short list and send it to Harold. It is for Patricia to send to Harold by Tuesday, December 29."]) assert.equal(await text(same), same);
+  // Nobody else says who sends it, or the assistant would.
+  for (const open of ["Text Harold the hour the stager arrives.", "Tell Harold that Patricia knows whether Glen must sign.", "Send it to Harold for Patricia to review before you send it.", "Write the note for Patricia to check, then send it to Harold.", "Send it to Harold. Patricia will not send it.", "Call Harold about the lease. Patricia will send the keys on Monday."]) assert.equal(await text(open), `${open} Prepare it for Patricia to send.`);
+  // Pat is the client here.
+  assert.equal(await text("Send Pat the list. Pat will send it to Glen.", "Patricia", "Pat and Glen Moore"), "Send Pat the list. Pat will send it to Glen. Prepare it for Patricia to send.");
+});
+
 test("the model that suggests work is told that nobody outside hears from the assistant", async () => {
   await read({});
   const rule = system.split("\n").find((l) => l.startsWith("   i. ")) ?? "";

@@ -770,6 +770,10 @@ function reachesClient(text: string, first: string | null, client: string): bool
 function forHerToSend(task: { title: string; description: string }, statement: string, name: string | null | undefined, client: string): string {
   const first = name?.trim().split(/\s+/)[0] || null;
   if (!reachesClient(task.title, first, client) && !reachesClient(task.description, first, client) && !ordersContact(task.title, task.description)) return cutWords(task.description, 600);
+  // "Pat will review it and send it to Harold" says it already. A name counts when it is none of the client's.
+  const theirs = client.split(/[^\p{L}'’-]+/u);
+  const short = first && first.length > 3 && !theirs.includes(first.slice(0, 3)) ? `|${first.slice(0, 3)}` : "";
+  if (first && !theirs.includes(first) && new RegExp(`(?<![\\p{L}\\p{N}])(?:${first.replace(/[.*+?^${}()|[\]\\]/g, "\\$&")}${short})\\s+(?:will|can|to)\\s+(?:(?!\\b(?:you|I|then|not|never|nobody)\\b)[^.!?;\\n])*?\\bsend\\s*(?:(?:it|them|this|these)\\b|to\\b|by\\b|[.,;]|$)`, "u").test(task.description)) return cutWords(task.description, 600);
   const last = `Prepare it for ${first ?? "the User"} to send.`;
   // The ticket shows the note where the task has no text, so that stays in front.
   const said = cutWords(task.description || statement, 599 - last.length);
