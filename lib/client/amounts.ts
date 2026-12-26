@@ -4,7 +4,7 @@ import type { ChangedSince } from "@/lib/types";
 import { dayForm, longDay } from "@/lib/server/work";
 import { bareAmounts, saidDays } from "./figures";
 import { olderDayMarks } from "./otherDay";
-import { bareYears } from "./years";
+import { bareYears, ownThings } from "./years";
 
 /** $615,000   $1.2 million   $615K */
 const AMOUNT = /\$\s?(?:\d{1,3}(?:,\d{3})+|\d+)(?:\.\d+)?(?:\s?(?:million|thousand)\b|\s?[kKmM]\b)?/g;
@@ -245,6 +245,12 @@ const lastSentence = (before: string) => {
 const BEHIND = new RegExp(`^(?:\\s*$|\\s*[.!?)](?:\\s|$)|\\s*\\n|,?\\s+(?:for\\s+(?:me|us|${NAME})(?![\\p{L}'\u2019-])|and\\s+(?!(?:before|after|when)\\b)\\p{Ll}|then\\s+\\p{Ll}|with\\s+(?:the|a|an|her|his|their)\\b|so\\s+(?:that\\s+)?(?:I|we|${NAME})(?![\\p{L}'\u2019-])))`, "u");
 /** A time or a part of the day still standing behind the date, in its sentence: the old hour would stay beside the new day. */
 const TIME_LEFT = /\b(?:\d{1,2}(?::\d\d)?\s*[ap]\.?m\b|\d{1,2}:\d\d\b|noon|midnight|morning|afternoon|evening|tonight|any\s+time|anytime|between|o['\u2019]clock|at\s+\d{1,2}\b)/i;
+/** Somebody else's deadline, or none: "the form the lender needs by", "the offer expires by". */
+const ANOTHERS = /\b(?:needs?|needed|wants?|must|expir\w+|clos\w+|ends?|arrives?|sign(?:s|ed)?|decides?|responds?|reviews?|returns?|pays?|waits?|if|whether|not|never|until|ask|remind|invite|which|who)\b|n['\u2019]t\b/i;
+/** "Connie has to choose", and not "to Connie" or "to the client". */
+const TO_DO = /\bto\s+(?!(?:the|a|an|her|his|their|my|our|me|us|him|them)\b)\p{Ll}/u;
+/** Whether the words in front of a date say the promise again whose day was moved by hand: "the list of three plumbers is coming by". Both speak of the same thing, and nobody else has to do anything by then. */
+const saysItAgain = (before: string, promise: string) => ANY_DEADLINE.test(before) && !ASKS.test(before) && !DONE_BY.test(before) && !ANOTHERS.test(before) && !TO_DO.test(before) && ownThings(promise).some((w) => ownThings(before).includes(w));
 const restOfSentence = (text: string, at: number) => text.slice(at).split(/[.!?](?:\s|$)|\n/)[0];
 /** Any deadline, whoever it belongs to. A change of another note strikes none. */
 const ANY_DEADLINE = /\b(?:by|due|until|no later than)\s+(?:on\s+)?(?:(?:this|next)\s+)?$/i;
@@ -429,7 +435,7 @@ function dayMarks(text: string, facts: Correction[], own: Correction[], today: s
     if (TIME_LEFT.test(restOfSentence(text, d.end)) || !(BEHIND.test(behind) || AT_PLACE.test(behind))) return [];
     if (sure()) return [{ start: d.start, end: d.end, now: move.now }];
     if (!BEHIND.test(behind)) return [];
-    if (hand?.day_kind === "by" ? !itsDeadline(before) : hand?.day_kind !== "for" || !(ASKED_FOR.test(before) || ASKED_FOR.test(lastSentence(before)))) return [];
+    if (hand?.day_kind === "by" ? !itsDeadline(before) && !(move.own && move.whole && hand.promised && move.to.startsWith(hand.promised) && saysItAgain(before, move.own[0])) : hand?.day_kind !== "for" || !(ASKED_FOR.test(before) || ASKED_FOR.test(lastSentence(before)))) return [];
     // By hand, a thing asked for is struck only when the instruction names one day in all.
     if (move.whole && hand?.day_kind === "for" && new Set(days.filter((x) => x.start > text.indexOf("\n")).map((x) => x.day)).size !== 1) return [];
     return [{ start: d.start, end: d.end, now: move.now }];

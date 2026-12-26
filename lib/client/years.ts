@@ -21,6 +21,9 @@ const BEGINS = /^\s*(?:(?:The|A|An|New)\s+)?(roof|furnace|boiler|kitchen|windows
 /** The things a sentence speaks of, in small letters. A name or a street is written large. */
 export const thingsIn = (text: string): string[] => [...new Set([...(BEGINS.exec(text)?.slice(1) ?? []), ...(text.match(/(?<![\p{L}'\u2019-])\p{Ll}{4,}(?![\p{L}'\u2019])/gu) ?? [])].map((w) => w.toLowerCase()).filter((w) => !IDLE.has(w)).map((w) => w.replace(/s$/, "")))];
 
+/** The same without what can be of anything: "a list", "the details". */
+export const ownThings = (text: string): string[] => thingsIn(text).filter((w) => !/^(?:list|detail|option|question|answer|information|info|note|thing|update|reply|everything|week|weekend|morning|afternoon|evening)$/.test(w));
+
 /** The year a newer sentence took out of an older one, the one in its place, and the things both speak of. Null when one of these is not certain. */
 export function yearReplaced(before: string, statement: string): { was: string; now: string; of: string[] } | null {
   const [old, now] = [before, statement].map((t) => [...new Set(bareYears(t).map((y) => y.year))]);

@@ -62,7 +62,7 @@ import { BY_HAND, NEEDED_BY, actsIn, chainOf, dayKinds, daysSet, everyOf, hangsO
 import { isPast, missesDay, newestCorrections } from "@/lib/client/format";
 import { amountParts, asItStands, correctedAway, stillThere, type AmountPart, type Correction as DayCorrection, type CorrectedAway } from "@/lib/client/amounts";
 import { hasFigures, saidDays, saysAgain } from "@/lib/client/figures";
-import { bareYears, thingsIn, yearReplaced } from "@/lib/client/years";
+import { bareYears, ownThings, thingsIn, yearReplaced } from "@/lib/client/years";
 import { DAY_LINE, afterLine, changeLine, corrected as correctedNote, correctionIn, correctionLine, cutTitle, cutWords, dayChanged, dayRemoved, daySet, kept, lineForDraft, longDay, sameWork, titleFrom, withCorrection, withoutCorrection, type Changed } from "./work";
 import { byVerify, checkBy, datedWork, dayOf, earlyWork, localDay, promisedDay, worklistHandlers, type TicketNote } from "./worklist";
 import { ANSWERED, ASKED, asNew, askerIn, firstWords, newMessagesOn, questionIn, withAsks, type Said } from "./unread";
@@ -2840,7 +2840,7 @@ function movedDaysOf(task: Task, said: DayCorrection | null, moved: MovedPromise
   return [
     ...(by && task.promised ? own.map((was) => ({ was, now: longDay(task.promised as string), said: mine?.statement ?? text, moved: by })) : []),
     // "A list" and "the details" can be of anything.
-    ...moved.filter((m) => m !== mine && !own.includes(m.from)).flatMap((m) => { const of = thingsIn(m.statement).filter((w) => !/^(?:list|detail|option|question|answer|information|info|note|thing|update|reply|everything|week|weekend|morning|afternoon|evening)$/.test(w)); return of.length ? [{ was: m.from, now: longDay(m.to), said: m.statement, moved: m.by, of }] : []; }),
+    ...moved.filter((m) => m !== mine && !own.includes(m.from)).flatMap((m) => { const of = ownThings(m.statement); return of.length ? [{ was: m.from, now: longDay(m.to), said: m.statement, moved: m.by, of }] : []; }),
   ];
 }
 

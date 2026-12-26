@@ -5137,3 +5137,17 @@ test("f29: a person reads which day was moved, where the words of the request na
   await user("updateTask", { task_id: promise.id, needed_by: "2026-12-30" });
   assert.equal((await shown(promise.id))[0], false);
 });
+
+test("f2: an instruction that says the promise again in other words has the new day, and somebody else's deadline stays", async () => {
+  const run = async (description: string) => {
+    clean();
+    await submit(await add(user, "Call", "text_upload", [{ ...PLUMBERS, suggested_task: { ...PLUMBERS.suggested_task, title: "Write the email about the plumbers", description } }]));
+    const [ticket] = tables.tasks;
+    await user("updateTask", { task_id: ticket.id, needed_by: "2026-12-30" });
+    answer = { draft: "Hello.", gaps: [] };
+    await redraft(ticket.id);
+    return detailsOf().replace(" Prepare it for Diane to send.", "");
+  };
+  for (const words of ["Tell Connie that the list of three plumbers is coming by ", "Find three plumbers near the house by ", "Say that Diane will have the plumbers by "]) assert.equal(await run(`${words}Monday, December 28.`), `${words}${NEW_DAY}.`);
+  for (const same of ["Ask Connie to choose one of the plumbers by Monday, December 28.", "The lender needs the names of the plumbers by Monday, December 28.", "Tell Connie the offer of the plumbers expires by Monday, December 28.", "Tell Connie about the closing on Monday, December 28."]) assert.equal(await run(same), same);
+});
