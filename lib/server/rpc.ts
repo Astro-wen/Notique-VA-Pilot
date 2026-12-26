@@ -2940,7 +2940,7 @@ async function awayOn(task: Task, promise: Awaited<ReturnType<typeof promiseOf>>
   const outdated = (n: DatedNote, c: CorrectedAway & { by?: ChangedSince }) => !!c.by && c.by.older_day === c.was && Date.parse(n.created_at) < Date.parse(c.by.at) && olderDay([n.statement], c.by.statement, null, c.by.at.slice(0, 10))?.day === c.was;
   // Of a promise moved by hand the older day in its sentence stands no more.
   const left = (n: DatedNote, day: string) => moved.some((m) => m.note === n.id && m.from === day);
-  const standing = (c: CorrectedAway & { by?: ChangedSince }) => notes.filter((n) => n.stands && (n.id !== note?.id || promised(c)) && [...daysIn(n, n.created_at), n.by_hand].includes(c.was as string) && !left(n, c.was as string) && !repeats(n, c) && !outdated(n, c));
+  const standing = (c: CorrectedAway & { by?: ChangedSince }) => notes.filter((n) => (n.stands || (n.kept && n.by_hand === c.was)) && (n.id !== note?.id || promised(c)) && [...daysIn(n, n.created_at), n.by_hand].includes(c.was as string) && !left(n, c.was as string) && !repeats(n, c) && !outdated(n, c));
   // The other things that have this day. Null when one of them may be the same thing: then nothing is said of it.
   const apart = (c: CorrectedAway & { by?: ChangedSince }): Pick<CorrectedAway, "of" | "but"> | null => {
     const day = c.was as string;

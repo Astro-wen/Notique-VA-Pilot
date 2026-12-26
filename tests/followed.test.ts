@@ -5806,3 +5806,22 @@ stillDay("g8: a promise moved by hand is still told of its older day when anothe
   await user("updateTask", { task_id: ticket.id, needed_by: "2026-12-30" });
   assert.deepEqual(await toldOf(ticket.id, says), []);
 });
+
+stillDay("g4 g8: the day given by hand to a promise the VA kept beside a newer note stands for it too", async () => {
+  const visit = { section: "timeline", tag: "Milestone", statement: "The inspection of 9 Elm Way is on Wednesday, December 30 at 10 AM." };
+  await submit(await add(user, "First call", "text_upload", [PLUMBERS, visit]));
+  const [ticket] = tables.tasks;
+  const other = await user("createTask", { project_id: PROJECT, title: "Write an email to Connie about the inspection", description: "Say when it is and what I will send." });
+  answer = { draft: "Hello.", gaps: [] };
+  await redraft(other.id);
+  const id = (statement: string) => (tables.facts.find((f) => f.statement === statement) as Row).id;
+  const second = await add(user, "Second call", "text_upload", [
+    { section: "properties", tag: "Detail", statement: "The list must hold only plumbers from Burbank.", supersedes_id: id(PLUMBERS.statement), change_type: "changed", changed_from: "three plumbers" },
+    { ...visit, statement: "The inspection of 9 Elm Way is on Thursday, December 31 at 1 PM.", supersedes_id: id(visit.statement), change_type: "changed" },
+  ]);
+  await va("updateEventMeta", { event_id: second, settles: [] });
+  await submit(second);
+  await user("updateTask", { task_id: ticket.id, needed_by: "2026-12-30" });
+  assert.deepEqual(await toldOf(other.id, "The inspection is on Thursday, December 31 at 1 PM. I will email you a list of three plumbers by Wednesday, December 30."), []);
+  assert.deepEqual(await toldOf(other.id, "The inspection is on Wednesday, December 30."), PHOTO_LINE);
+});

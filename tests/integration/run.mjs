@@ -1186,7 +1186,8 @@ async function main() {
 
       // Half a day further round the world it is 10 AM.
       const offset = Number(tz.replace("Etc/GMT", "") || 0);
-      await setZone(`Etc/GMT${offset > 0 ? offset - 12 || "" : `+${offset + 12}`}`);
+      const half = offset > 0 ? offset - 12 : offset + 12;
+      await setZone(`Etc/GMT${half > 0 ? "+" : ""}${half || ""}`);
       await cutShort();
       const [one, two] = await Promise.all([job(), job()]);
       const [, second, ...more] = shown();
