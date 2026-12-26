@@ -620,3 +620,17 @@ test("H33: the older day of a thing is struck when the request that has to be do
   assert.equal(read(ask, "2027-01-08", own("Friday, January 8 at 10 AM")), ask);
   for (const text of [`Find cleaners for the open house on ${old}.`, `Send the list to Grace by ${old}.`]) assert.equal(read(text), text);
 });
+
+test("I3: who agreed to a thing, confirmed it or moved it does not stop the mark, and what says which one it is does", () => {
+  const day = "Thursday, December 31 at 1 PM";
+  const read = (text: string, statement: string) => marked(amountParts(text, [{ ...change("Wednesday, December 30 at 11 AM", statement), checked: true }], [], "2026-12-26"));
+  const ask = "Draft an email to Nell confirming the photo session on Wednesday, December 30 at 11 AM, and the list price.";
+  const struck = ask.replace("Wednesday, December 30 at 11 AM", `~Wednesday, December 30 at 11 AM~${day}`);
+  for (const who of ["Nell agreed to the photo session at 58 Lindell Avenue on", "Connie confirmed the photo session for", "The photographer moved the photo session to", "Nora will hold the photo session at 58 Lindell Avenue on", "Nora holds the photo session on", "Ruth set the photo session for", "Nell and Bo scheduled the photo session for", "Nora booked the photo session for", "The photo session is now on"]) assert.equal(read(ask, `${who} ${day}.`), struck, who);
+  const visit = "Write a checklist to get 18 Maple Court ready for the photo visit on Friday, January 8 at 10 AM.";
+  assert.equal(marked(amountParts(visit, [{ ...change("Friday, January 8 at 10 AM", "Nora will hold the photo visit at 18 Maple Court on Wednesday, January 20 at 10 AM."), checked: true }], [], "2026-12-26")), visit.replace("Friday, January 8 at 10 AM", "~Friday, January 8 at 10 AM~Wednesday, January 20 at 10 AM"));
+  // Another one of the kind, somebody whose trade tells which one, and a thing that is only planned.
+  for (const other of ["Nell agreed to the second photo session on", "Nell agreed to the drone photo session on", "The drone pilot moved the photo session to", "Nell will move the photo session to", "Nell agreed to the inspection on", "Nell agreed to pay for the photo session on"]) assert.equal(read(ask, `${other} ${day}.`), ask, other);
+  const inspection = "Confirm the inspection on Wednesday, December 30 at 11 AM.";
+  for (const other of ["The roofer moved the inspection to", "Nell agreed to the sewer inspection on", "Nell confirmed the buyer's inspection for"]) assert.equal(read(inspection, `${other} ${day}.`), inspection, other);
+});

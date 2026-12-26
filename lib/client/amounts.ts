@@ -275,6 +275,8 @@ const owners = (before: string) => (before.match(/\p{Lu}[\p{L}-]+(?=['\u2019]s\b
 const LITTLE = new Set("the a an her his their our my this that for of on at in to and with new next".split(" "));
 /** In front of a comma, what may make the thing behind it another one: "For the purchase, closing on". */
 const WHICH_DEAL = /\b(?:sale|purchase|buying|selling|new|old|current|other|another|second|both|rental|counter)\b/i;
+/** Who only agreed to a thing or set it says nothing of which one it is: "Nell agreed to the photo session", "The photographer moved the photo session". "The roofer moved the inspection" and "Nell confirmed the buyer's inspection" may tell of another one. */
+const WHO_SET_IT = /(?<=^|[.!?]\s+)(?:\p{Lu}[\p{L}'\u2019-]*(?:\s+and\s+\p{Lu}[\p{L}'\u2019-]*)?|The\s+(?:photographer|inspector|appraiser|sellers?|buyers?|agent))\s+(?:agreed\s+to|confirmed|holds|will\s+hold|set|moved|booked|scheduled)\s+(?=(?:the|an?|her|his|their)\s)(?![^.!?]*(?<!\p{L})\p{Ll}+['\u2019])/gu;
 /**
  * Whether a corrected note and an instruction speak of the same thing in front of their date. The same word carries
  * it, every word the note says of it stands in the instruction, and the instruction puts no other word or owner in
@@ -284,7 +286,7 @@ export function sameThing(note: string, instruction: string): boolean {
   const word = carrier(instruction);
   if (!word || word !== carrier(note)) return false;
   const has = (text: string, w: string) => new RegExp(`(?<![\\p{L}'\u2019-])${w}(?![\\p{L}-])`, "iu").test(text);
-  if (!saidOf(note).every((w) => has(instruction, w))) return false;
+  if (!saidOf(note.replace(WHO_SET_IT, "")).every((w) => has(instruction, w))) return false;
   // The words that stand with the carrying word in the instruction, in front of it and between it and the date: "the counter offer deadline", "the closing on the new house".
   const at = [...instruction.matchAll(new RegExp(`(?<![\\p{L}'\u2019-])${word}(?![\\p{L}-])`, "giu"))].at(-1);
   if (!at) return false;
