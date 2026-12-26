@@ -37,8 +37,8 @@ function homeScreen(): string | null {
 function forUser(assistant: string | null, mail: boolean, address: string | null, me: MeResult | null, here: Here, contact: string | undefined): Topic {
   const told = howTold(me, here);
   const icon = homeScreen();
-  const email =
-    mail && assistant ? `Ask ${assistant} to connect your mailbox. Only email with your clients is kept.` : assistant && address ? `Forward it to ${assistant} at ${address}.` : "Copy it. Tap Add conversation, then Email or transcript, and paste it.";
+  // What always works comes first.
+  const email = `Tap Add conversation, then Email or transcript, and paste it.${mail && assistant ? ` Or ask ${assistant} to connect your mailbox. Only email with your clients is kept.` : assistant && address ? ` Or forward it to ${assistant} at ${address}.` : ""}`;
   return {
     questions: [
       ["When are my notes ready?", `In a few minutes.${assistant ? ` ${assistant} checks them by 9:00 AM the next business day.` : ""}`],
