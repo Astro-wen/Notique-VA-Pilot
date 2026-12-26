@@ -4155,6 +4155,8 @@ test("e6: the day of the inspection named in a promise is not the day of the pro
 });
 
 test("e11: a correction is read as the Day field reads it, from the day it was typed, and one without a day stays on the VA's Today", async () => {
+  // The rows of the tests before moved it on, near midnight to the next day.
+  clock = Date.now();
   const [[, old], [ymd, words], [next]] = [soonDay(4), soonDay(3), soonDay(1)];
   const first = await add(user, "Dates", "text_upload", [{ section: "properties", statement: `The inspection at 9 Elm Street is ${old}.` }]);
   await submit(first);

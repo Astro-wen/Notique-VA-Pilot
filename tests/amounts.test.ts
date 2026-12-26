@@ -518,3 +518,13 @@ test("f11: a unit, a city and a condo belong to the place and carry no day eithe
   const large = { ...change("For 9 Elm Street, Inspection is on January 15.", "For 9 Elm Street, Inspection is on January 22."), by_user: true };
   assert.equal(marked(amountParts("Remind Walt of the closing on January 15.", [large], [], "2026-12-25")), "Remind Walt of the closing on January 15.");
 });
+
+test("f20: an amount typed without its sign is struck, and one that is a size is not", () => {
+  const own = { before: "Their top budget is 640,000.", statement: "Their top budget is $650,000." };
+  const read = (text: string) => marked(amountParts(text, [], [own], "2026-12-25"));
+  assert.equal(read("Find three homes within Dora's top budget of 640,000."), "Find three homes within Dora's top budget of ~640,000~$650,000.");
+  assert.equal(read("Find three homes within Dora's top budget of $640,000."), "Find three homes within Dora's top budget of ~$640,000~$650,000.");
+  assert.equal(marked(amountParts("Their top budget is 640,000.", [{ ...change(own.before, "Their top budget is 650,000."), by_user: true }], [], "2026-12-25")), "Their top budget is ~640,000~650,000.");
+  const lot = { before: "They want a 12,000 sq ft lot at a good price.", statement: "They want a 15,000 sq ft lot at a good price." };
+  assert.equal(marked(amountParts("Find a 12,000 sq ft lot at a good price.", [], [lot], "2026-12-25")), "Find a 12,000 sq ft lot at a good price.");
+});

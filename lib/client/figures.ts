@@ -40,6 +40,18 @@ const FIGURE = [
   `\\b(?:19|20)\\d{2}\\b(?!\\s+(?:[NSEW]{1,2}\\s|(?:[A-Z][a-z]+\\s+){1,2}${STREET}\\b))`,
 ].join("|");
 
+/** An amount typed without its sign: "Their top budget is 640,000". Only in a sentence about money, and never with a unit behind it. */
+const BARE = /(?<![\d,./#])(?<!\$\s?)\d{1,3}(?:,\d{3})+(?![\d%]|[,.]\d|\s?(?:%|percent\b))(?!(?:\s*(?:-|\u2013|to|or|and)\s*\d[\d,]*)?[\s-]*(?:sq\b|sqft|sf\b|square|feet|foot|ft\b|acres?\b|miles?\b|people|residents|units?\b|steps?\b|homes\b|houses\b|households|gallons|views\b|hours\b|words\b))/gi;
+const OF_MONEY = /\b(?:budgets?|pric(?:es?|ed|ing)|offer(?:s|ed|ing)?|pay(?:s|ing|ments?)?|paid|costs?|loans?|down\s+payment|list(?:s|ed)?|sell(?:s|ing)?|sold|worth|dollars?|credits?|rents?|fees?|deposits?|afford(?:s|ed)?|spend(?:s|ing)?|spent)\b/i;
+/** The amounts of a text that have no sign, where they stand. */
+export function bareAmounts(text: string): { text: string; index: number }[] {
+  return [...text.matchAll(BARE)].flatMap((m) => {
+    const end = m.index + m[0].length;
+    const sentence = (/(?:^|[.!?]\s|\n)(?:(?![.!?]\s|\n)[^])*$/.exec(text.slice(0, m.index))?.[0] ?? "") + (/^(?:(?![.!?](?:\s|$)|\n)[^])*/.exec(text.slice(end))?.[0] ?? "");
+    return parseInt(m[0].replace(/,/g, ""), 10) >= 10000 && OF_MONEY.test(sentence) ? [{ text: m[0], index: m.index }] : [];
+  });
+}
+
 export interface FigurePart {
   text: string;
   figure: boolean;
@@ -49,18 +61,19 @@ export interface FigurePart {
 export function figureParts(text: string): FigurePart[] {
   const parts: FigurePart[] = [];
   let at = 0;
-  for (const m of text.matchAll(new RegExp(FIGURE, "g"))) {
-    const start = m.index ?? 0;
+  const found = [...[...text.matchAll(new RegExp(FIGURE, "g"))].map((m) => ({ text: m[0], index: m.index })), ...bareAmounts(text)].sort((a, b) => a.index - b.index);
+  for (const m of found) {
+    const start = m.index;
     if (start > at) parts.push({ text: text.slice(at, start), figure: false });
-    parts.push({ text: m[0], figure: true });
-    at = start + m[0].length;
+    parts.push({ text: m.text, figure: true });
+    at = start + m.text.length;
   }
   if (at < text.length) parts.push({ text: text.slice(at), figure: false });
   return parts;
 }
 
 export function hasFigures(text: string): boolean {
-  return new RegExp(FIGURE).test(text);
+  return new RegExp(FIGURE).test(text) || bareAmounts(text).length > 0;
 }
 
 /**
@@ -69,7 +82,7 @@ export function hasFigures(text: string): boolean {
  */
 function meaning(figure: string): { needs: string[]; tells: string[] } {
   const text = figure.toLowerCase().replace(/\s+/g, " ").trim();
-  if (text.startsWith("$")) {
+  if (/^(?:\$|\d{1,3}(?:,\d{3})+$)/.test(text)) {
     const times = /(million|m)$/.test(text) ? 1e6 : /(thousand|k)$/.test(text) ? 1e3 : 1;
     const money = [`$${Math.round(parseFloat(text.replace(/[$,\s]/g, "")) * times * 100)}`];
     return { needs: money, tells: money };
@@ -337,7 +350,7 @@ export function saysAgain(note: { statement: string; changed_from: string | null
 export function namesOldAmount(note: { statement: string; changed_from: string | null }): boolean {
   const figures = (text: string) => figureParts(text).filter((p) => p.figure).map((p) => p.text);
   const old = figures(note.changed_from ?? "");
-  if (!old.some((x) => /[$%]|percent/i.test(x))) return false;
+  if (!old.some((x) => /[$%]|percent|,\d{3}$/i.test(x))) return false;
   const said = new Set(figures(note.statement).flatMap((x) => meaning(x).tells));
   return old.every((x) => meaning(x).needs.every((n) => said.has(n)));
 }

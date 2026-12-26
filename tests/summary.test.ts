@@ -96,3 +96,10 @@ test("e22: a promise marks the price and the day that the User corrected on anot
   assert.deepEqual(withOldDay(promise.statement, correctedParts(promise, all), { start, end: start + 5 }).filter((p) => p.now !== undefined).map((p) => [p.text, p.now]), [["Birch", ""], ["$450,000", "$440,000"], ["Friday, January 29", "Friday, February 5"]]);
   assert.deepEqual(withOldDay("Ruth calls.", null, null), [{ text: "Ruth calls." }]);
 });
+
+test("f20: a summary that still says a corrected amount typed without its sign is known", () => {
+  const budget = note("Their top budget is $650,000.", { section: "budget", ai_statement: "Their top budget is 640,000.", verdict: "edited" });
+  assert.deepEqual(staleIn("Dora is buying with a top budget of 640,000.", [budget], "2026-12-25"), ["640,000"]);
+  assert.deepEqual(staleIn("Dora is buying with a top budget of $650,000.", [budget], "2026-12-25"), []);
+  assert.deepEqual(inNoNote("The top budget is 640,000.", [note("Their top budget is 640,000.")], "2026-12-25"), []);
+});

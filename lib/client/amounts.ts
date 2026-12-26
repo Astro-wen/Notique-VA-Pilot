@@ -2,7 +2,7 @@
    one in them and says the new one behind it. Nothing stored changes. */
 import type { ChangedSince } from "@/lib/types";
 import { dayForm, longDay } from "@/lib/server/work";
-import { saidDays } from "./figures";
+import { bareAmounts, saidDays } from "./figures";
 import { olderDayMarks } from "./otherDay";
 
 /** $615,000   $1.2 million   $615K */
@@ -14,8 +14,11 @@ function worth(amount: string): number {
   return Math.round(parseFloat(amount.replace(/[$,\s]/g, "")) * times * 100);
 }
 
+/** Each amount of a text where it stands, also one typed without its sign: "a top budget of 640,000". */
+const amountsAt = (text: string) => [...[...text.matchAll(AMOUNT)].map((m) => ({ text: m[0], index: m.index })), ...bareAmounts(text)].sort((a, b) => a.index - b.index);
+
 /** The amounts a text names, each once, by what they are worth. */
-const amounts = (text: string) => new Map([...text.matchAll(AMOUNT)].map((m) => [worth(m[0]), m[0]]));
+const amounts = (text: string) => new Map(amountsAt(text).map((m) => [worth(m.text), m.text]));
 
 /** Where the clause around a place in a text starts and ends. "The payoff is $392,000 and the list price is $615,000" has two. */
 const CLAUSE = /[;:()\n]|,(?!\d{3})|[.!?](?!\d)|\b(?:and|but|while|with|plus|less|minus|after|before|from)\b/gi;
@@ -97,7 +100,7 @@ function amountMarks(text: string, changes: ChangedSince[], own: Correction[]): 
       hers.set(was, sure && other !== null ? { now, said: `${c.before} ${c.statement}` } : null);
     }
   if (!news.size && !hers.size) return [];
-  const all = [...text.matchAll(AMOUNT)].map((m) => ({ start: m.index, end: m.index + m[0].length, is: worth(m[0]) }));
+  const all = amountsAt(text).map((m) => ({ start: m.index, end: m.index + m.text.length, is: worth(m.text) }));
   return all.flatMap(({ start, end, is }) => {
     const mine = hers.get(is);
     const change = mine ?? news.get(is);

@@ -87,3 +87,10 @@ test("sw2-5: a client called June and a house number are no date, on the screen 
   assert.deepEqual(found("Main St closes Monday, December 28. Send June 5 homes by June 27, or on Dec 28 at Harbor Ln."), ["Monday, December 28", "June 5", "June 27", "Dec 28"]);
   assert.deepEqual(found("On Monday, December 28 Main St closes."), ["Monday, December 28"]);
 });
+
+test("f20: an amount typed without its sign is a figure in a sentence about money, as it was typed", () => {
+  assert.deepEqual(found("Their top budget is 640,000."), ["640,000"]);
+  assert.deepEqual(found("They sold for 1,250,000, and her sister will pay 20,000 of it."), ["1,250,000", "20,000"]);
+  for (const text of ["The house has 2,400 square feet and is priced to sell.", "They offer on a 12,000 sq ft lot.", "The price is fair for a 12,000-square-foot lot.", "45,000 people live there and rents are low.", "She walks about 15,000 steps at no cost.", "A lot of 10,000 to 12,000 square feet at that price.", "The fee is 9,500.", "The offer stands. The town has 45,000."]) assert.equal(hasFigures(text), false, text);
+  assert.deepEqual(left(["Their top budget is $640,000.", "The budget is 640,000."]), ["Their top budget is $640,000."]);
+});
