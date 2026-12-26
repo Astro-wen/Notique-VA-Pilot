@@ -1,7 +1,7 @@
 "use client";
 import { Fragment, useEffect, useRef, useState } from "react";
 import { SEND_MS, rpc } from "@/lib/client/api";
-import { MAYBE_DROPPED, changeForUser, changedSinceWords, correctionForTicket, correctionForUser, dateTime, dayName, expectedOpen, hourOf, inSentence, openedLine, requestParts, taskState } from "@/lib/client/format";
+import { MAYBE_DROPPED, changeForUser, changedSinceWords, correctionForTicket, correctionForUser, dateTime, dayName, expectedOpen, hourOf, inSentence, openedLine, requestParts, taskState, toLocalInput } from "@/lib/client/format";
 import { backLine, notStarted, withBack } from "@/lib/client/back";
 import { OPENED_LINE, forHerToRead, originLine } from "@/lib/client/origin";
 import { hourSaid } from "@/lib/server/hour";
@@ -41,6 +41,9 @@ export function TaskFormDialog({ open, onClose, projectId, task, onSaved, projec
   const [dated, setDated] = useState(false);
   const was = task?.promised ?? "";
   // Its hour, as the field holds it. The day of a showing and the day before one keep what their sentence says.
+  // A day that has passed can stand on an old request. It cannot be chosen anew.
+  const today = toLocalInput(null, me?.profile.timezone).slice(0, 10);
+  const dayGone = !!needed && needed !== was && needed < today ? "That day has passed. Choose another one." : undefined;
   const timed = !task || (task.day_kind ?? "by") === "by";
   const wasHour = (task && timed && hourOf(task.day_time)) || "";
   const [hour, setHour] = useState("");
@@ -52,7 +55,7 @@ export function TaskFormDialog({ open, onClose, projectId, task, onSaved, projec
   const clients = currentClients(projects ?? []).sort((a, b) => a.client_name.localeCompare(b.client_name));
   const [pid, setPid] = useState(projectId);
   // What is missing shows under its own field. What the server refused shows above the buttons.
-  const [missing, setMissing] = useState<{ client?: string; title?: string; details?: string }>({});
+  const [missing, setMissing] = useState<{ client?: string; title?: string; details?: string; day?: string }>({});
   const [failed, setFailed] = useState<string | null>(null);
   // What goes with a new request. Once the request is made only what is missing is sent again, never the request.
   const [files, setFiles] = useState<File[]>([]);
@@ -149,6 +152,7 @@ export function TaskFormDialog({ open, onClose, projectId, task, onSaved, projec
       client: !task && !pid ? "Choose a client." : undefined,
       title: title.trim() ? undefined : "Say what you need.",
       details: !theirs && (task ? details() : description).trim().length > 2000 ? "This is too long. Put the rest in a file or a message." : undefined,
+      day: dayGone,
     };
     setMissing(gaps);
     if (Object.values(gaps).some(Boolean)) return;
@@ -174,6 +178,8 @@ export function TaskFormDialog({ open, onClose, projectId, task, onSaved, projec
   const canMessage = !!task && !!locked && !/delivered|cancelled|dismissed/.test(locked);
   async function sendAsMessage() {
     if (!task) return;
+    setMissing({ day: dayGone });
+    if (dayGone) return;
     const parts = [title.trim() !== task.title ? `New title: ${title.trim()}` : "", !theirs && details().trim() !== task.description.trim() ? details().trim() || "Leave out the details." : "", dayMoved ? (needed ? `Needed by ${dayName(needed)}${hour ? ` at ${hourSaid(hour)}` : ""}` : "No day it is needed by.") : ""].filter(Boolean);
     if (!parts.length) {
       onClose();
@@ -311,7 +317,10 @@ export function TaskFormDialog({ open, onClose, projectId, task, onSaved, projec
           <div>
             <div className="flex flex-wrap items-end gap-3">
               <Field label={task?.day_kind === "for" ? "Day" : task && was && !task.is_request ? (task.day_kind === "before" ? "Promised before" : "Promised for") : task?.day_kind === "before" ? "Needed before" : "Needed by"}>
-                <Input type="date" className="!w-44 tabular-nums" autoFocus={byHand} value={needed} onChange={(e) => setNeeded(e.target.value)} />
+                <Input type="date" className="!w-44 tabular-nums" autoFocus={byHand} min={was && needed === was ? undefined : today} max="2099-12-31" value={needed} onChange={(e) => {
+                    setNeeded(e.target.value);
+                    setMissing((m) => ({ ...m, day: undefined }));
+                  }} />
               </Field>
               {needed && timed ? (
                 <Field label="Hour (optional)">
@@ -319,6 +328,12 @@ export function TaskFormDialog({ open, onClose, projectId, task, onSaved, projec
                 </Field>
               ) : null}
             </div>
+            {/* Under both fields, so the hour keeps its place beside the day. */}
+            {missing.day ? (
+              <p role="alert" className="mt-1 text-[13px] text-bad">
+                {missing.day}
+              </p>
+            ) : null}
             {needed ? (
               <Button
                 variant="link"
@@ -326,6 +341,7 @@ export function TaskFormDialog({ open, onClose, projectId, task, onSaved, projec
                 onClick={() => {
                   setNeeded("");
                   setHour("");
+                  setMissing((m) => ({ ...m, day: undefined }));
                 }}
               >
                 Clear
