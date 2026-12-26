@@ -75,6 +75,7 @@ process.env.NEXT_PUBLIC_SUPABASE_URL = BASE;
 process.env.SUPABASE_SECRET_KEY = "unit-test";
 globalThis.fetch = standIn as typeof fetch;
 const { handlers } = await import("@/lib/server/rpc");
+const { SEND_MS } = await import("@/lib/client/api");
 
 const person = (name: string, role: Profile["role"]) => ({ id: randomUUID(), role, name, email: `${name.split(" ")[0].toLowerCase()}@example.invalid`, timezone: "America/Los_Angeles" }) as Profile;
 const [ruth, carol, grace] = [person("Ruth Hale", "agent"), person("Carol Poe", "agent"), person("Grace Lim", "va")];
@@ -285,4 +286,15 @@ test("a check-in logged or sent again after a lost answer is one check-in", asyn
   const again = await as(grace, "sendCheckin", { id: out, agent_id: ruth.id, channel: "sms", message: "Hi Ruth, did the work do?" });
   assert.deepEqual([again.delivery, sent()], [{ sent: ["sms"], failed: [] }, 3]);
   await assert.rejects(as(grace, "sendCheckin", { id: randomUUID(), agent_id: ruth.id, channel: "sms", message: "Hi Ruth" }), { status: 502 });
+});
+
+test("the service that writes a recording out is not waited for longer than the form waits", async (t) => {
+  const { startTranscription } = await import("@/lib/server/pipeline");
+  process.env.ASSEMBLYAI_API_KEY = "unit-test";
+  let limit = 0;
+  t.mock.method(AbortSignal, "timeout", (ms: number) => ((limit = ms), AbortSignal.abort(new DOMException("too long", "TimeoutError"))));
+  // A service that never answers: only the limit ends it.
+  t.mock.method(globalThis, "fetch", async (_: string, init: RequestInit) => (init.signal?.aborted ? Promise.reject(init.signal.reason) : Response.json({ id: "hung" })));
+  await assert.rejects(startTranscription("https://files.invalid/talk.m4a"), { name: "TimeoutError" });
+  assert.ok(limit < SEND_MS);
 });

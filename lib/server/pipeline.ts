@@ -234,6 +234,8 @@ export async function startTranscription(audioUrl: string, webhookUrl?: string |
     method: "POST",
     headers: { authorization: aaiKey(), "content-type": "application/json" },
     body: JSON.stringify({ audio_url: audioUrl, speaker_labels: true, punctuate: true, format_text: true, language_detection: true, ...(webhookUrl ? { webhook_url: webhookUrl } : {}) }),
+    // The form of whoever sent the recording waits for this. When it is given up the recording is kept and the VA can start it again.
+    signal: AbortSignal.timeout(20000),
   });
   const body = await res.json().catch(() => ({}));
   if (!res.ok || !body.id) {
