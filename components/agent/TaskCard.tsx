@@ -257,7 +257,8 @@ export function TaskFormDialog({ open, onClose, projectId, task, onSaved, projec
             </Button>
           </p>
         ) : null}
-        {projects && !task ? (
+        {/* Without a client there is nothing to choose, and it is about no client. */}
+        {projects && !task && clients.length ? (
           <Field label="Client" error={missing.client}>
             <Select value={pid} onChange={(e) => {
                 setPid(e.target.value);
