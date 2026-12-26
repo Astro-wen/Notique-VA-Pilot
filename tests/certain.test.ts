@@ -477,8 +477,13 @@ test("a request and a draft go through these too, and an appointment gets no wor
   // Read from a conversation: who "the agent" is there is not certain.
   assert.equal(out.summary, "Marian Holt sells. The agent will call her.");
   assert.equal(out.facts[0].suggested_task?.description, "Ask for a quote for a house, so Peggy can send it.");
-  // The figure nobody said is gone, so the VA looks at the note closely. The note beside it is as sure as before.
-  assert.deepEqual(out.facts.map((f) => f.confidence), [0.5, 0.9]);
+  // The figure nobody said is gone from the work, so the VA looks at the note by itself and can approve it. The note beside it is as sure as before.
+  assert.deepEqual(out.facts.map((f) => f.confidence), [0.7, 0.9]);
+  // Where no whole sentence would be left the figure stays, and with it the doubt.
+  const facts = (reply as { facts: { suggested_task?: { description: string } }[] }).facts;
+  facts[0].suggested_task!.description = "Do not quote for at least three-bedroom homes.";
+  const stays = await extractFacts({ lines: [{ start_ms: null, speaker: "Peggy", text: "I will get you prices from two stagers." }], eventTitle: "Visit", eventType: "meeting", occurredAt: "2026-12-23T11:00:00-08:00", timezone: "America/Los_Angeles", project: { client_name: "Marian Holt", deal_type: "seller", area: null, budget: null }, priorFacts: [], agentName: "Peggy", agentFullName: "Peggy Sutter" });
+  assert.deepEqual([stays.facts[0].confidence, stays.facts[0].suggested_task?.description], [0.5, "Do not quote for at least three-bedroom homes."]);
   assert.deepEqual([out.facts[1].tag, out.facts[1].suggested_task], ["User", null]);
 
   let sent = "";

@@ -632,8 +632,8 @@ ${transcript}`;
   // The words of a task: only what somebody said, and the User by her name where nobody else in it could be "the agent".
   const year = Number(eventDay.slice(0, 4));
   // The numbers of the lines are no days that somebody said.
-  const told = given.replace(transcript, () => input.lines.map((l) => l.text).join("\n"));
-  const rightDate = (text: string) => withoutWrongDate(text, eventDay, told);
+  const heard = given.replace(transcript, () => input.lines.map((l) => l.text).join("\n"));
+  const rightDate = (text: string) => withoutWrongDate(text, eventDay, heard);
   const plain = (text: string) => onlySaid(rightDate(withoutPassing(asCalled(text))), given, year);
   for (const f of rawFacts) {
     const section = String(f.section ?? "") as Section;
@@ -671,14 +671,16 @@ ${transcript}`;
     const work = `${asked?.title}. ${asked?.description}`;
     const task = asked && { title: herName(asked.title, input.agentName, work), description: herName(asked.description, input.agentName, work) };
     const wrote = asked ? `${st?.title}. ${st?.description ?? ""}` : "";
-    // A day or an amount that is certainly not as it was said, or a figure that was taken out of the work: the VA looks at the note closely.
-    const doubt = statement !== dated || rightDate(wrote) !== wrote || daysInDoubt(statement, eventDay, date) || (!!task && daysInDoubt(work, eventDay, date)) || workedOut(statement, given) || (!!task && stillUnsaid(work, given, year).length + takenOut(wrote, given, year).length > 0);
+    // A day or an amount that is certainly not as it was said, or a figure in the work that nobody said: the VA looks at the note closely.
+    const doubt = statement !== dated || daysInDoubt(statement, eventDay, date) || (!!task && daysInDoubt(work, eventDay, date)) || workedOut(statement, given) || (!!task && stillUnsaid(work, given, year).length > 0);
+    // What was taken out of the words of the work is not in them any more. The VA looks at the note by itself, and can approve it as it stands.
+    const cut = !!task && (takenOut(wrote, given, year).length > 0 || rightDate(wrote) !== wrote);
     facts.push({
       section,
       // The checks above read the words of the model.
       statement: cutWords(section === "questions" ? whichDay(statement, eventDay) : statement, 400),
       lineIdx: unique,
-      confidence: Math.min(doubt ? CLOSELY : 1, Number.isFinite(conf) ? Math.max(0, conf) : 0.5),
+      confidence: Math.min(doubt ? CLOSELY : cut ? 0.7 : 1, Number.isFinite(conf) ? Math.max(0, conf) : 0.5),
       change_type: changed ? "changed" : "new",
       changed_from: changed && typeof f.changed_from === "string" && f.changed_from.trim() && f.changed_from.trim().length <= 40 ? f.changed_from.trim() : null,
       // An answer to an earlier question replaces it even though nothing about it "changed".
