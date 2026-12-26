@@ -5758,3 +5758,22 @@ stillDay("g32: of two years in one note the one that left is named, on the thing
     ["A roof from 2015 and a kitchen redone in 2020.", "A roof from 2018."],
   ]) assert.equal(change(a, b), null, b);
 });
+
+stillDay("g2 g8: two things that left the same day are each named beside a promise that has it", async () => {
+  const visit = { section: "timeline", tag: "Milestone", statement: "The inspection at 58 Lindell Avenue is on Wednesday, December 30 at 10 AM." };
+  for (const to of ["Thursday, December 31", "Friday, January 8"]) {
+    clean();
+    const first = await add(user, "First call", "text_upload", [PHOTOS, visit, PHOTO_EMAIL]);
+    await submit(first);
+    const [ticket] = tables.tasks;
+    answer = { draft: "Hello.", gaps: [] };
+    await redraft(ticket.id);
+    await user("updateTask", { task_id: ticket.id, title: "Draft the email about the photo session and the inspection" });
+    const id = (statement: string) => (tables.facts.find((f) => f.statement === statement) as Row).id;
+    await submit(await add(user, "Second call", "text_upload", [{ ...PHOTOS, statement: PHOTOS_NOW, supersedes_id: id(PHOTOS.statement), change_type: "changed" }, { ...visit, statement: `The inspection at 58 Lindell Avenue is on ${to} at 1 PM.`, supersedes_id: id(visit.statement), change_type: "changed" }, thatDay("Diane will send the stager to the house on Wednesday, December 30.")]));
+    assert.deepEqual(await toldOf(ticket.id, PHOTO_DRAFT), PHOTO_LINE);
+    assert.deepEqual(await toldOf(ticket.id, "The inspection is on Wednesday, December 30."), [["Wednesday, December 30", to, true]]);
+    assert.deepEqual(await toldOf(ticket.id, "The stager comes on Wednesday, December 30."), []);
+    assert.equal((await toldOf(ticket.id, `${PHOTO_DRAFT} The inspection is on Wednesday, December 30.`)).length, to.startsWith("Thursday") ? 1 : 2);
+  }
+});

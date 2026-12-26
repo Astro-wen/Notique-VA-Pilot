@@ -2962,7 +2962,9 @@ async function awayOn(task: Task, promise: Awaited<ReturnType<typeof promiseOf>>
   const corrected = away
     .filter((c) => !stillThere(promised(c) ? `${note?.statement}\n${news}` : news, [c]).length)
     .flatMap((c) => { const things = typeof c.was === "string" ? apart(c) : {}; return things ? [{ ...c, ...things }] : []; })
-    .filter((c, i, all) => all.findIndex((x) => x.was === c.was) === i)
+    // Two things can have left the same day: one line speaks of both when they went to one day.
+    .map((c, _, all) => (c.of ? { ...c, of: Array.from(new Set(all.filter((x) => x.was === c.was && x.now === c.now).flatMap((x) => x.of ?? []))) } : c))
+    .filter((c, i, all) => all.findIndex((x) => x.was === c.was && (!x.of || x.now === c.now)) === i)
     .map(({ was, now, said, newer, of, but }) => ({ was, now, said, ...(newer ? { newer } : {}), ...(of ? { of, but } : {}) }));
   // Of a note the VA removed because the User said that it is not true.
   const gone = changes.flatMap((c) => (c.checked && c.away) || []).filter((c, i, all) => c.was !== day && !corrected.some((x) => x.was === c.was) && all.findIndex((x) => x.was === c.was) === i);
