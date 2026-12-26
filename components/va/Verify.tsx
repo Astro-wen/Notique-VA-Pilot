@@ -17,6 +17,7 @@ import { AnswerButton, useAnswers } from "./LeadAnswer";
 import type { VaNav } from "./Console";
 import { commitHeld, guardLeaving, useHeld } from "./live";
 import { WrongClientDialog } from "../WrongClient";
+import { dropEdit, keepEdit, readEdit } from "./unsavedEdit";
 import { conversationHandled } from "./Queue";
 import { daysNamed, isCarried, otherDays, quotesFor, relativeDay, settlesAfter, shownOf, submittedLine, summaryIsOlder, tickedRows, titleFrom, type NoteContext } from "./words";
 
@@ -132,6 +133,9 @@ function toDraft(f: Fact): Draft {
   };
 }
 
+/** Whether the edit form opens with all its fields: this draft has something in them. */
+const fillsMore = (d: Draft) => !!d.follow_up_date || !!d.follow_up_condition || (d.withTask && TASK_SECTIONS.includes(d.section));
+
 /** What the server says to a day it cannot keep. In the edit form it stands under the field. */
 const NO_DATE = "Choose a day.";
 
@@ -238,6 +242,7 @@ export function Verify({ nav, eventId }: { nav: VaNav; eventId: string }) {
   const toast = useToast();
   const me = useSession().me?.profile;
   const myId = me?.id;
+  const typist = myId ?? "";
   const myFirst = me ? firstName(me.name) : "";
   // Where the conversation was opened, and so where it goes back to. Console reads the same address.
   const params = useSearchParams();
@@ -334,6 +339,11 @@ export function Verify({ nav, eventId }: { nav: VaNav; eventId: string }) {
   const seen = useRef<Record<string, Seen>>({});
   // The same for the note being edited, as it was when the edit began.
   const editing = useRef<(Seen & { id: string }) | null>(null);
+  // The note whose edit form is open, known to a save that fails after the VA has gone on to another note.
+  const openEditId = useRef<string | null>(null);
+  useEffect(() => {
+    openEditId.current = editId;
+  });
   // A decision moves the focus on to the next note. The click that made it must not bring the focus back.
   const movedOn = useRef(false);
   // When the mouse last decided a note, and the note that was last brought into view.
@@ -562,6 +572,14 @@ export function Verify({ nav, eventId }: { nav: VaNav; eventId: string }) {
   const nameOf = (raw: string) => (typedNote && raw === NOBODY ? null : speakerMap[raw] || raw);
   const speakers = useMemo(() => Array.from(new Set((detail?.lines ?? []).map((l) => l.speaker))).slice(0, 8), [detail?.lines]);
 
+  // What is typed into a note outlives a failed save and a sign in.
+  useEffect(() => {
+    const note = editId && draft ? detail?.facts.find((f) => f.id === editId) : null;
+    if (!note) return;
+    if (JSON.stringify(draft) === JSON.stringify(toDraft(note))) dropEdit(typist, note.id);
+    else keepEdit(typist, note, draft);
+  }, [editId, draft, detail?.facts, typist]);
+
   function patchFact(next: Fact) {
     setDetail((d) => (d ? { ...d, facts: d.facts.map((f) => (f.id === next.id ? { ...f, ...next } : f)) } : d));
   }
@@ -639,6 +657,7 @@ export function Verify({ nav, eventId }: { nav: VaNav; eventId: string }) {
         // This VA's own save changed the note under an edit that was already open.
         if (editing.current?.id === saved.id) editing.current = { id: saved.id, ...seenOf(saved) };
         patchFact(saved);
+        if (openEditId.current !== saved.id) dropEdit(typist, saved.id);
         return true;
       } catch (err) {
         patchFact(before);
@@ -672,9 +691,10 @@ export function Verify({ nav, eventId }: { nav: VaNav; eventId: string }) {
     setFocusId(fact.id);
     setEditId(fact.id);
     editing.current = { id: fact.id, ...(seen.current[fact.id] ?? seenOf(fact)) };
-    setDraft(toDraft(fact));
-    // What the note already carries is shown. The rest opens on demand.
-    setMore(!!fact.follow_up_date || !!fact.follow_up_condition || (!!fact.suggested_task && TASK_SECTIONS.includes(fact.section)));
+    const [plain, kept] = [toDraft(fact), readEdit<Draft>(typist, fact)];
+    setDraft(kept ?? plain);
+    // What the note already carries is shown, and what was typed. The rest opens on demand.
+    setMore(fillsMore(plain) || (!!kept && (fillsMore(kept) || kept.section !== plain.section || kept.tag !== plain.tag || kept.subject !== plain.subject)));
     say(fact.id, null);
   }
 
@@ -685,11 +705,14 @@ export function Verify({ nav, eventId }: { nav: VaNav; eventId: string }) {
     setMore(true);
     // Work for the assistant hangs on her promise: a note about the User that the model filed under somebody else gets her label with its ticket.
     const hers = fact.section === "next_steps" && fact.tag !== "User" && fact.tag !== "Request" && (fact.subject ?? "").trim().split(/\s+/)[0].toLowerCase() === first.toLowerCase();
-    setDraft({ ...toDraft(fact), ...(hers ? { tag: "User" } : {}), withTask: true, task: { title: titleFrom(fact.statement, first), description: fact.statement, category: "Research", est_minutes: null } });
+    setDraft({ ...(readEdit<Draft>(typist, fact) ?? toDraft(fact)), ...(hers ? { tag: "User" } : {}), withTask: true, task: { title: titleFrom(fact.statement, first), description: fact.statement, category: "Research", est_minutes: null } });
   }
 
   function cancelEdit() {
-    if (editId) say(editId, null);
+    if (editId) {
+      say(editId, null);
+      dropEdit(typist, editId);
+    }
     setEditId(null);
     setDraft(null);
   }
@@ -726,12 +749,19 @@ export function Verify({ nav, eventId }: { nav: VaNav; eventId: string }) {
       follow_up_condition: draft.follow_up_condition || null,
       suggested_task: canTask && draft.withTask ? draft.task : null,
     });
-    // A failed save reopens the editor with what was typed, instead of throwing it away.
-    if (!ok) {
-      editing.current = { id: fact.id, ...(seen.current[fact.id] ?? seenOf(fact)) };
-      setEditId(fact.id);
-      setDraft(kept);
+    if (ok) return;
+    // Another note is being edited by now. It is left alone, and what was typed here waits behind Edit.
+    if (openEditId.current && openEditId.current !== fact.id) {
+      keepEdit(typist, fact, kept);
+      // A note that was changed meanwhile says so instead.
+      if ((seen.current[fact.id] ?? seenOf(fact)).from_statement === fact.statement) say(fact.id, "Not saved. Press Edit to get your words back.");
+      return;
     }
+    // A failed save reopens the editor with what was typed, instead of throwing it away. One that is open again already goes on.
+    editing.current = { id: fact.id, ...(seen.current[fact.id] ?? seenOf(fact)) };
+    if (openEditId.current) return;
+    setEditId(fact.id);
+    setDraft(kept);
   }
 
   /** Sets the day of a promise and leaves the decision on the note as it is. */
@@ -753,7 +783,8 @@ export function Verify({ nav, eventId }: { nav: VaNav; eventId: string }) {
       async (err: Error & { status?: number }) => {
         patchFact(fact);
         if (err.status === 409) await load();
-        setDay({ id: fact.id, value });
+        // Another day or question that is being typed by now is left alone.
+        setDay((now) => now ?? { id: fact.id, value });
         say(fact.id, err.message);
         return false;
       },
@@ -786,7 +817,7 @@ export function Verify({ nav, eventId }: { nav: VaNav; eventId: string }) {
           put(before);
           // Answered meanwhile: show the answer. Else the line waits in its field.
           if (err.status === 409) await load();
-          else setAsking({ id: fact.id, value, was: before ?? "" });
+          else setAsking((now) => now ?? { id: fact.id, value, was: before ?? "" });
           say(fact.id, err.message);
           return false;
         },
