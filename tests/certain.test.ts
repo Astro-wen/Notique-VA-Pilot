@@ -282,11 +282,11 @@ test("a kind of home that a sentence leaves out, asks or compares stays", () => 
 
 test("what is only promised and stands there as done is a point to check", () => {
   const notes = ["next_steps: Nell will book the photographer for Thursday, January 14 at 1 PM. (unverified)", "next_steps: Nell will ask a stager to come by and give a quote before the photos, using stagers she already likes.", "next_steps: Nell will send Beth the letter by Friday, January 8."];
-  const says = (body: string, more: string[] = []) => onlyPromised(body, [...notes, ...more]);
-  assert.deepEqual(says("Hi Marge,\n\nThe photographer is booked for Thursday, January 14 at 1 PM."), ["Is the photographer booked? Only a promise is on file."]);
-  assert.deepEqual(says("The photos are booked for Tuesday, January 19 at 10 AM, so the staging needs to be done before then."), ["Are the photos booked? Only a promise is on file."]);
-  assert.deepEqual(says("Professional photos are booked. I've booked the photographer."), ["Are the photos booked? Only a promise is on file.", "Is the photographer booked? Only a promise is on file."]);
-  assert.deepEqual(says("The letter has been sent."), ["Has the letter been sent? Only a promise is on file."]);
+  const says = (body: string, more: string[] = []) => onlyPromised(body, [...notes, ...more], "Nell Hart");
+  assert.deepEqual(says("Hi Marge,\n\nThe photographer is booked for Thursday, January 14 at 1 PM."), ["Is the photographer booked? Ask Nell."]);
+  assert.deepEqual(says("The photos are booked for Tuesday, January 19 at 10 AM, so the staging needs to be done before then."), ["Are the photos booked? Ask Nell."]);
+  assert.deepEqual(says("Professional photos are booked. I've booked the photographer."), ["Are the photos booked? Ask Nell.", "Is the photographer booked? Ask Nell."]);
+  assert.deepEqual(says("The letter has been sent."), ["Has the letter been sent? Ask Nell."]);
   for (const fine of ["I will book the photographer for Thursday.", "I will send the arrival time once the photographer is booked.", "Is the photographer booked?", "The photographer is not booked yet.", "[ADD: whether the photographer is booked]", "Closing is scheduled for Friday, January 22.", "Exterior paint is scheduled for 2028 and is funded.", "Let me know when each item is done."]) assert.deepEqual(says(fine), [], fine);
   // Somebody said that it happened, or when it is.
   for (const said of ["User: I booked the photographer today", "decisions: The photographer is confirmed.", "timeline: The photographer comes on Thursday, January 14."]) assert.deepEqual(says("The photographer is booked.", [said]), [], said);
@@ -429,7 +429,7 @@ test("a first draft keeps what was said, never renames an agent in a letter, and
   const letter = "Hi Carla,\n\nDale would like to see 4417 Linden Ave N. Could you tell me when the agent can meet us there?\n\nThe house he sold was a 3-bedroom, 2.5-bath house. The photographer is booked for Friday.\n\nBarbara";
   reply = { draft: letter, gaps: ["The verified facts give no phone number for Carla."] };
   const mail = await draftDeliverable({ ...base, title: "Draft an email to Carla", description: "Ask Carla Dunn for a showing time.", facts: ["properties: His old house had three bedrooms and two and a half baths.", "next_steps: Barbara will book the photographer for Friday."] });
-  assert.deepEqual([mail.body, mail.gaps], [letter, ["Is the photographer booked? Only a promise is on file.", "The notes give no phone number for Carla."]]);
+  assert.deepEqual([mail.body, mail.gaps], [letter, ["Is the photographer booked? Ask Barbara.", "The notes give no phone number for Carla."]]);
   // Its last line keeps its gap.
   reply = { draft: "Three sales near 9 Oak Ct\n\nPrice: [ADD: sale price]\nSource: [ADD: county record]", gaps: [] };
   assert.equal((await draftDeliverable({ ...base, category: "Research", title: "Pull three sales", description: "", facts: [] })).body, "Three sales near 9 Oak Ct\n\nPrice: [ADD: sale price]\nSource: [ADD: county record]");
@@ -595,9 +595,9 @@ test("a promise about something else asks nothing", () => {
   assert.deepEqual(onlyPromised("The kitchen is done.", ["Nell will do the painting after the kitchen."]), []);
   assert.deepEqual(onlyPromised("The roof is done.", ["The roof was replaced in 2019.", "Nell will do the roof certificate request."]), []);
   assert.deepEqual(onlyPromised("The roof is done.", ["The roof was replaced in 2019.", "Nell will do the roof."]), []);
-  for (const promise of ["Nell will finish the kitchen by Friday.", "Nell will have the kitchen done by Friday."]) assert.deepEqual(onlyPromised("The kitchen is done.", [promise]), ["Is the kitchen done? Only a promise is on file."]);
-  assert.deepEqual(onlyPromised("The inspection is scheduled for Friday.", ["Nell will schedule the inspection for Friday, January 8."]), ["Is the inspection scheduled? Only a promise is on file."]);
-  assert.deepEqual(onlyPromised("The disclosures have been sent.", ["Nell will send the disclosures by Monday."]), ["Have the disclosures been sent? Only a promise is on file."]);
+  for (const promise of ["Nell will finish the kitchen by Friday.", "Nell will have the kitchen done by Friday."]) assert.deepEqual(onlyPromised("The kitchen is done.", [promise]), ["Is the kitchen done? Ask the User."]);
+  assert.deepEqual(onlyPromised("The inspection is scheduled for Friday.", ["Nell will schedule the inspection for Friday, January 8."]), ["Is the inspection scheduled? Ask the User."]);
+  assert.deepEqual(onlyPromised("The disclosures have been sent.", ["Nell will send the disclosures by Monday."]), ["Have the disclosures been sent? Ask the User."]);
 });
 
 test("the client is no one to confirm with, wherever the name stands", () => {

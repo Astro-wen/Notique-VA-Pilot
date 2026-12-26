@@ -248,7 +248,7 @@ function spokenOf(line: string, notes: string[]): string[] {
   return all.filter((n) => n.common.length && (n.common.length === n.words.length || !all.some((x) => x.common.length > n.common.length && n.common.every((w) => x.common.includes(w))))).map((n) => n.note);
 }
 
-const ASKS_TO_CHECK = /\b(?:(?:re|double[- ]?)?check(?:ed)?|confirm(?:ed)?|verify|verified|make sure|unverified|no note says|only a promise)\b/i;
+const ASKS_TO_CHECK = /\b(?:(?:re|double[- ]?)?check(?:ed)?|confirm(?:ed)?|verify|verified|make sure|unverified|no note says|only a promise|\w+\? ask)\b/i;
 const ASKS_TO_CHECK_ALL = new RegExp(ASKS_TO_CHECK.source, "gi");
 /** "And fill in the placeholder in the draft" */
 const PLACEHOLDER = /(?:\b(?:and\s+)?(?:fill(?:s|ed)?|replace|leave|add|note\s+(?:it|them))\s+(?:(?:it|them)\s+)?(?:in|into|out)?\s*)?(?:the|that|this|each|every|any|an?|its)?\s*(?:\w+\s+)?\b(?:placeholders?|(?<!\b(?:tax|income|price)\s)brackets?|bracketed\s+\w+)\b/gi;

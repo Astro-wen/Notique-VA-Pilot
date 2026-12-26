@@ -419,9 +419,9 @@ const BEHIND_HEAD = /\s+(?:for|of|on|at|in|to|with|from|about|by|before|after|ne
 
 /**
  * What a draft calls booked, scheduled, confirmed, sent or done while the only word about it is a promise: "Is the
- * photographer booked? Only a promise is on file." notes are the lines the draft was written from. The draft stays as it is.
+ * photographer booked? Ask Ruth." name is the User's. notes are the lines the draft was written from. The draft stays as it is.
  */
-export function onlyPromised(body: string, notes: string[]): string[] {
+export function onlyPromised(body: string, notes: string[], name?: string | null): string[] {
   const out: string[] = [];
   const point = (thing: string, done: string) => {
     // "I'm glad the listing photos", "Professional photos": the words from the last article on, or the last word alone.
@@ -441,7 +441,7 @@ export function onlyPromised(body: string, notes: string[]): string[] {
       (!promise.test(n) && !/\b(?:will|asked|wants?|needs?|would|hopes?|plans?|promised)\b/i.test(n) && new RegExp(`\\b(?:${DONE}|${DAY}|${MONTH})\\b`, "i").test(n));
     if (!about.some((n) => promised.test(n)) || about.some(settled)) return;
     const many = /[^s]s$/.test(head);
-    out.push(`${done === "sent" ? `${many ? "Have" : "Has"} the ${words.join(" ")} been sent` : `${many ? "Are" : "Is"} the ${words.join(" ")} ${done}`}? Only a promise is on file.`);
+    out.push(`${done === "sent" ? `${many ? "Have" : "Has"} the ${words.join(" ")} been sent` : `${many ? "Are" : "Is"} the ${words.join(" ")} ${done}`}? Ask ${name?.trim().split(/\s+/)[0] || "the User"}.`);
   };
   for (const clause of body.replace(/\[[^\]]*\]/g, " ").split(/[.!?;:,\n]|\b(?:and|so|because|since|but|while|that)\b/i)) {
     // "Once the photographer is booked" claims nothing.

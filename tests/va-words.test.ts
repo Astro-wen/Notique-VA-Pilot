@@ -80,7 +80,7 @@ test("a line to check goes once its gap is filled", () => {
   assert.deepEqual(openGaps(gaps, "Hi Pat, the dues are $310.", first), gaps.slice(2));
   assert.deepEqual(openGaps(gaps, "Hi Pat, the dues are $310.", { notes: [], all: false }), gaps.slice(2));
   // What no note says stays to be checked, also when every bracket is filled in.
-  const doubts = ["No note says “four-bedroom”. Check it.", "Is the photographer booked? Only a promise is on file."];
+  const doubts = ["No note says “four-bedroom”. Check it.", "Is the photographer booked? Ask Ruth."];
   assert.deepEqual(openGaps(doubts, "Hi Pat, the dues are $310.", first), doubts);
   assert.deepEqual(openGaps(["Roof age"], "A draft with no notes.", { notes: [], all: true }), ["Roof age"]);
 });
