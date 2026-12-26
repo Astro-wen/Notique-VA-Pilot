@@ -383,6 +383,36 @@ test("words that name more than one day give none", () => {
   for (const statement of ["Closing is December 28 at 2 PM.", "The offer expires December 28. December 28 is firm."]) assert.notEqual(day(statement), null, statement);
 });
 
+test("ubs-1: a note that names two days, one and the other, comes up for the nearest that is not over", () => {
+  const on = (statement: string, day: Date, over: Partial<NoteIn> = {}) => noteDay(note({ section: "timeline", statement, said_at: la(23).toISOString(), ...over }), day, LA);
+  const jan = (day: number) => zonedInstant(2027, 1, day, 10, 0, LA);
+  const [FIFTH, SEVENTH] = [dayOf("2027-01-05"), dayOf("2027-01-07")];
+  const both = "Photos are set for Tuesday, January 5 at 10 AM, and the listing goes live Thursday, January 7.";
+  assert.deepEqual([on(both, la(23)), on(both, la(30)), on(both, jan(5)), on(both, jan(6)), on(both, jan(7)), on(both, jan(8))], [null, FIFTH, FIFTH, SEVENTH, SEVENTH, null]);
+  // In whatever order they stand, and typed by a VA too.
+  assert.equal(on("The listing goes live January 7, and photos are January 5 at 10 a.m.", jan(4)), FIFTH);
+  assert.equal(on(both, jan(6), { typed: true }), SEVENTH);
+  assert.equal(on("The appraisal is Tuesday, January 5, 2027, and the closing is Thursday, January 7, 2027.", jan(6)), SEVENTH);
+  assert.equal(on("The appraisal is Jan. 5, 10 AM, and the closing is Jan. 7.", jan(4)), FIFTH);
+  for (const statement of [
+    "The closing moved from January 5 to January 7.",
+    "The closing was January 5 and is January 7 now.",
+    "The closing is January 5 and the seller wants January 7 instead.",
+    "The inspection is January 5 or January 7, and Ruth will pick.",
+    "They are away January 5 to January 7, and Ruth has the key.",
+    "Showings run between January 5 and January 7.",
+    "The inspection was pushed, and January 5 and January 7 are both open.",
+    "They could close January 5 and could sign January 7.",
+    "The photos are January 5 and January 7 is not possible.",
+    "The painters come the week of January 5 and photos are January 7.",
+    "Photos are January 5 and 6, and the listing goes live January 7.",
+    "Photos are January 5, and the open house is January 7 and 8, from 1 PM.",
+    "Photos are January 5, staging is January 6, and the listing goes live January 7.",
+    "The photos are January 5. Ruth lists the home on January 7.",
+    "The seller agreed on December 14 and the closing is January 5.",
+  ]) assert.equal(on(statement, jan(4)), null, statement);
+});
+
 test("U33: words are read for the homes, the decisions and the money too, and never for who somebody is, why they move or a question", () => {
   const day = (section: string, statement: string) => noteDay(note({ section, statement }), NOW, LA);
   assert.equal(day("properties", "The inspection at 118 Fern St is Tuesday, December 29 at 10 AM."), TODAY + 6);

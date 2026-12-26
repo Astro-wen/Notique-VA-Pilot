@@ -326,6 +326,23 @@ const NOT_AHEAD = [/\b(?:ago|since|last year|every year|birthday|anniversary)\b/
 export const comingFilter = (from: number, to: number): string =>
   `follow_up_date.gte.${new Date(from * DAY_MS).toISOString().slice(0, 10)},and(section.in.(${DAY_SECTIONS.join(",")}),or(${monthsBetween(from, to).flatMap((m) => [`statement.imatch."${m}[a-z]*[.]?[[:space:]]+[0-9]"`, `statement.imatch."[[:<:]]0?${MONTHS.indexOf(m) + 1}/[0-9]"`]).join(",")}))`;
 
+/** Words that make one of two days the older one, the end of a stretch, or a guess. */
+const ONE_OF_TWO = /\b(?:mov|push|postpon|resched|chang|delay|extend|swap|switch|original|previous|former|earl(?:y|ier)\b|late(?:r|st)?\b|(?:from|instead|not|nor|or|to|through|thru|until|till|before|after|between|either|was|were|now|new|old|if|unless|could|would|should|might|may|maybe|perhaps|possibly|probably|hop(?:es?|ing)|cannot)\b)|n['\u2019]t\b/i;
+
+/** "January 5 and 6, and", "January 5, 6": a third day that BESIDE leaves to a sum of money or an hour. */
+const ONE_MORE = new RegExp(`${WRITTEN_DATE.source},?\\s*(?:-|\u2013|&|,|and)\\s*(?:the\\s+)?\\d{1,2}(?:st|nd|rd|th)?(?!\\d|,\\d|[/:%]|\\s*[ap]\\.?m\\b)`, "i");
+
+/** "Photos are set for January 5, and the listing goes live January 7": two things, each on its own day. Null when one of the two may be the older day of the other, or nobody can tell. */
+function twoDays(text: string, said: { year: number; month: number; day: number }): number[] | null {
+  const written = [...text.matchAll(WRITTEN_DATE)];
+  if (written.length !== 2 || BESIDE.test(text) || ONE_MORE.test(text) || SLASHED.test(text) || NOT_AHEAD.some((not) => not.test(text))) return null;
+  const between = text.slice(written[0].index + written[0][0].length, written[1].index).replace(/\b([ap])\.m\./gi, "$1m");
+  // The month May is no "may".
+  if (!/\band\b/i.test(between) || /[.;!?]/.test(between) || ONE_OF_TWO.test(text.replace(WRITTEN_DATE, " "))) return null;
+  const days = datesInText(text, said);
+  return days.length === 2 ? days : null;
+}
+
 /* ------------------------------------------------------------------ */
 /* The rules                                                           */
 /* ------------------------------------------------------------------ */
@@ -545,7 +562,7 @@ export function placeCheckin(count: number, last: Date | null, now: Date, tz: st
 /**
  * The day a note comes up, or null when it does not. The notes given here are verified, or the User was asked about them, and still open.
  * A note comes up when its day falls from today to SOON_DAYS ahead on the user's calendar.
- * The day is the note's follow-up date. Without one the words of a note in DAY_SECTIONS are read, when they name exactly one day.
+ * The day is the note's follow-up date. Without one the words of a note in DAY_SECTIONS are read, when they name exactly one day, or two things on two days.
  * A promise is read by its words like the others, unless they only say that something will be asked, or somebody took its day off.
  * A note with an open ticket is left to the ticket, and one whose ticket was delivered is done.
  * A day that has passed is not coming up, so it is not listed.
@@ -566,9 +583,11 @@ export function noteDay(n: NoteIn, now: Date, tz: string): number | null {
   }
   const words = n.typed ? writtenDates(n.statement, OF_A_DAY.includes(n.section)) : n.statement;
   // "The closing moved from December 28 to January 15" names two days, and which one counts is not for us to guess.
-  if (namesMore(words) || [...NO_ONE_DAY, ...(n.section === "timeline" ? [] : NOT_AHEAD)].some((not) => not.test(words))) return null;
-  const [day] = datesInText(words, localParts(said, tz));
-  return day !== undefined && near(day) ? day : null;
+  if ([...NO_ONE_DAY, ...(n.section === "timeline" ? [] : NOT_AHEAD)].some((not) => not.test(words))) return null;
+  // Two things on two days: the nearest one that is not over.
+  const days = namesMore(words) ? (twoDays(words, localParts(said, tz)) ?? []) : datesInText(words, localParts(said, tz)).slice(0, 1);
+  const day = Math.min(...days.filter((d) => d >= today));
+  return near(day) ? day : null;
 }
 
 /** The one day that a correction of the User names, as its words read. */
