@@ -61,7 +61,7 @@ function Offer({ me, assistant }: { me: MeResult; assistant: string }) {
       <div className="pt-5">
         <Card className="p-4" data-tour="notices">
           <h2 className="text-[15px] font-semibold">Know when {assistant} needs you</h2>
-          <p className="mt-1 text-sm text-ink-2 pointer-coarse:text-[15px]">This {deviceWord()} shows a notice when there is a question or finished work.</p>
+          <p className="mt-1 text-sm text-ink-2 pointer-coarse:text-[15px]">Get a notice on this {deviceWord()} when there is a question or finished work.</p>
           {state === "add" ? <Steps of={addSteps()} /> : null}
           <div className="mt-3 flex flex-wrap gap-2">
             {state === "off" ? (
