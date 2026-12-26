@@ -24,7 +24,7 @@ interface Row {
 /**
  * The days that come up for a User, today and the next seven in her time zone, the soonest first. A note counts by the
  * rules of the VA's Coming up (noteDay). Hers also has the notes nobody has checked yet and the ones the VA asks her about, and says so,
- * and a checked one she corrected with her own words, until the assistant has settled it.
+ * and one she corrected or answered with her own words, until the assistant has settled it.
  * settled: the notes a conversation that waits for its check has settled, which her page does not show any more.
  */
 export async function comingUp(
@@ -49,7 +49,7 @@ export async function comingUp(
       .order("id"),
     fail,
   );
-  const rows = [...noted, ...(await correctedNotes("project_id", projectIds, fail))];
+  const rows = [...noted, ...(await correctedNotes("project_id", projectIds, () => user.timezone, fail))];
   if (rows.length === 0) return [];
   // The day on a suggested request counts before the one of its note, as on the VA's list.
   const idea = (r: Row) => r.tasks?.find((t) => t.status === "suggested")?.id ?? "";

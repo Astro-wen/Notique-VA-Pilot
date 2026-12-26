@@ -4830,3 +4830,51 @@ test("f12 f14 f27 f33: the day of a thing is the day of a promise to be there, a
   clean();
   assert.equal(factOf(await add(user, "A call", "text_upload", [work("The closing is on Friday, January 15.", "2027-01-15", { section: "timeline", tag: null, suggested_task: null })])).follow_up_date, "2027-01-15");
 });
+
+test("f19: a day the User was asked about stays in Coming up until the VA has settled the answer", async () => {
+  const [[ymd, old], [other, words]] = [soonDay(4), soonDay(5)];
+  const plainDay = (long: string) => long.split(", ")[1];
+  const statement = `The inspection is on ${old} at 2 PM.`;
+  const event = await add(user, "Dates", "text_upload", [{ section: "timeline", statement }]);
+  const f = factOf(event);
+  const question = "Is the inspection still on that day at 2 PM?";
+  await va("setVerdict", { fact_id: f.id, verdict: "insufficient" });
+  await va("setQuestion", { fact_id: f.id, question });
+  await va("submitEvent", { event_id: event, checks: CHECKS });
+  const hers = async () => (await herCard()).coming.map((c: Row) => [c.day, c.text, c.unverified, !!c.said]);
+  const dates = async () => ((await va("vaWorklist", {})).groups.find((g: Row) => g.key === "dates")?.items ?? []).map((i: Row) => [i.title, i.about ?? null, i.open.note]);
+  const waits = [[[ymd, statement, true, false]], [[statement, "Unverified", f.id]]];
+  // While the question waits.
+  assert.deepEqual([await hers(), await dates()], waits);
+  const says = async (said: string, answer_at?: string) => user("answerFact", { fact_id: f.id, answer: "answer", words: said, ...(answer_at ? { answer_at } : { asked: question }) });
+  // An answer that names no other day keeps the note as it is, also once the VA has opened it.
+  await says("Yes, at 2 PM.");
+  assert.deepEqual([await hers(), await dates()], waits);
+  await va("vaOpened", { project_id: PROJECT, place: "note", note_id: f.id });
+  assert.deepEqual([await hers(), await dates()], waits);
+  const last = () => (tables.audit_log.filter((a) => a.action === "fact.answer" && a.object_id === f.id).at(-1) as Row).at;
+  for (const same of [`Yes, ${plainDay(old)}.`, "The buyer will tell us next week."]) {
+    await says(same, last());
+    assert.deepEqual([await hers(), await dates()], waits, same);
+  }
+  // One other day: her words stand there with it.
+  const moved = `It moved again, ${Number(other.slice(5, 7))}/${Number(other.slice(8))} at 9am.`;
+  await says(moved, last());
+  assert.deepEqual([await hers(), await dates()], [[[other, moved, true, true]], [[`Diane said: ${moved}`, null, f.id]]]);
+  // Settled, it is a checked note again.
+  await va("settleAnswer", { fact_id: f.id, from_statement: f.statement, statement: `The inspection is on ${words} at 9 AM.` });
+  assert.deepEqual([await hers(), await dates()], [[[other, `The inspection is on ${words} at 9 AM.`, false, false]], [[`The inspection is on ${words} at 9 AM.`, null, undefined]]]);
+});
+
+test("f19: an answer about a note without a day, and one that says the note is not true, put nothing in Coming up", async () => {
+  const [, long] = soonDay(4);
+  const event = await add(user, "Dates", "text_upload", [{ section: "properties", statement: "The seller will repair the roof." }, { section: "timeline", statement: `The inspection is on ${long}.` }]);
+  const [roof, day] = [factOf(event), factOf(event, 1)].sort((a) => (a.section === "properties" ? -1 : 1));
+  await va("setVerdict", { fact_id: roof.id, verdict: "insufficient" });
+  await va("setQuestion", { fact_id: roof.id, question: "When does the seller repair the roof?" });
+  await va("setVerdict", { fact_id: day.id, verdict: "approved" });
+  await va("submitEvent", { event_id: event, checks: CHECKS });
+  await user("answerFact", { fact_id: roof.id, answer: "answer", words: `By ${long}.`, asked: "When does the seller repair the roof?" });
+  await user("answerFact", { fact_id: day.id, answer: "not_right", from_statement: day.statement });
+  assert.deepEqual([(await herCard()).coming, (await va("vaWorklist", {})).groups.find((g: Row) => g.key === "dates")?.items ?? []], [[], []]);
+});

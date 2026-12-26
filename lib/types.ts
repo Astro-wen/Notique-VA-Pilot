@@ -760,7 +760,7 @@ export interface WorkItem {
   open: WorkTarget;
   /** Among the new messages: what the User wrote on the ticket. Under Late: that there is one. The ticket's own row leaves it to them. */
   new_message?: NewMessage | null;
-  /** An answer of the User only: the question she was asked, or the note. */
+  /** Of an answer of the User: the question she was asked, or the note. Of a day that comes up: that it is unverified. */
   about?: string | null;
   /** A request the User cancelled only: what the User wrote on it before and no VA has answered. */
   said?: string;

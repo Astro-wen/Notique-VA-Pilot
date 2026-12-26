@@ -146,6 +146,8 @@ export interface NoteIn {
   said?: boolean;
   /** With said: the note named a day ahead before. */
   had_day?: boolean;
+  /** The User is asked about it, and the VA has not settled it. */
+  asked?: boolean;
 }
 
 export interface ClientIn {
@@ -535,7 +537,7 @@ export function placeCheckin(count: number, last: Date | null, now: Date, tz: st
 }
 
 /**
- * The day a note comes up, or null when it does not. The notes given here are verified and still open.
+ * The day a note comes up, or null when it does not. The notes given here are verified, or the User was asked about them, and still open.
  * A note comes up when its day falls from today to SOON_DAYS ahead on the user's calendar.
  * The day is the note's follow-up date. Without one the words of a note in DAY_SECTIONS are read, when they name exactly one day.
  * A promise is read by its words like the others, unless they only say that something will be asked, or somebody took its day off.
@@ -711,7 +713,7 @@ export function buildWorklist(input: WorklistInput, now: Date): Worklist {
     const start = new Date(day * DAY_MS);
     add(
       { group: "dates", rank: 0, day, at: zonedInstant(start.getUTCFullYear(), start.getUTCMonth() + 1, start.getUTCDate(), 0, 0, user.timezone).getTime(), ...dayReason(day, today), when: dayText(day, today) },
-      { key: `note:${n.id}`, kind: "note", ...whose(n.agent_id, n.project_id), title: n.said ? `${user.name.split(" ")[0] || "the User"} said: ${n.statement}` : n.statement, open: { to: "client", project_id: n.project_id, ...(n.said ? { note: n.id } : {}) } },
+      { key: `note:${n.id}`, kind: "note", ...whose(n.agent_id, n.project_id), title: n.said ? `${user.name.split(" ")[0] || "the User"} said: ${n.statement}` : n.statement, ...(n.asked && !n.said ? { about: "Unverified" } : {}), open: { to: "client", project_id: n.project_id, ...(n.said || n.asked ? { note: n.id } : {}) } },
     );
   }
 
@@ -926,7 +928,7 @@ export function worklistHandlers(kit: ServerKit, changesOn: (tasks: ChangeTask[]
           .select("id,project_id,section,statement,follow_up_date,verdict,verified_by,events!inner(agent_id,status,occurred_at),tasks(id,status)")
           .in("events.agent_id", part)
           .eq("events.status", "submitted")
-          .in("verdict", ["approved", "edited"])
+          .in("verdict", ["approved", "edited", "insufficient"])
           .is("resolved_at", null)
           .or(comingFilter(firstDay, lastDay))
           .order("id")),
@@ -950,7 +952,7 @@ export function worklistHandlers(kit: ServerKit, changesOn: (tasks: ChangeTask[]
           logDetail("worklist news", error);
           return new kit.RpcError("The list did not load. Try again.", 500);
         }, true) : [],
-        correctedNotes("events.agent_id", ids, (error) => {
+        correctedNotes("events.agent_id", ids, (id) => users.find((u) => u.id === id)?.timezone ?? "America/Los_Angeles", (error) => {
           logDetail("worklist corrected notes", error);
           return new kit.RpcError("The list did not load. Try again.", 500);
         }),
@@ -1005,7 +1007,7 @@ export function worklistHandlers(kit: ServerKit, changesOn: (tasks: ChangeTask[]
         const heard = Array.isArray(events) ? events[0] : events;
         const set = moved.has(suggested(tasks));
         if (set) n.follow_up_date = moved.get(suggested(tasks)) ?? null;
-        return heard && !replaced.has(n.id) ? [{ ...n, agent_id: heard.agent_id, said_at: said_at ?? heard.occurred_at, said: !!said_at, typed: !!said_at || verdict === "edited" || verified_by === heard.agent_id, day_off: set && !n.follow_up_date, tickets: (tasks ?? []).map((t) => t.status) }] : [];
+        return heard && !replaced.has(n.id) ? [{ ...n, agent_id: heard.agent_id, said_at: said_at ?? heard.occurred_at, said: !!said_at, asked: verdict === "insufficient", typed: !!said_at || verdict === "edited" || verified_by === heard.agent_id, day_off: set && !n.follow_up_date, tickets: (tasks ?? []).map((t) => t.status) }] : [];
       });
 
       // The last thing that happened on each client, from three bounded reads.
