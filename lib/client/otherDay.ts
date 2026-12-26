@@ -54,18 +54,28 @@ function kindOf(front: string): string[] {
 const WHAT_FOR = /\b(?:for|with|of|on)\s+([^,;]*)/g;
 /** The same in a request. "With the photographer" there is who is asked, and so is a name. */
 const ASKED_FOR = /^\s*,?\s*(?:for|with(?!\s+(?:the|an?|her|his|their)\s+(?:[\p{L}]+\s+){0,2}?(?:photographer|inspector|appraiser|agent|office|company|escrow|attorney|lender)\b))\s+([^,;]*)/u;
+const ONE_NAME = "\\p{Lu}[\\p{L}'\u2019-]*";
+const SENDS = "(?:send|review|email|text|forward|mail)";
+const TO_WHOM = "(?:him|them|the\\s+(?:photographer|inspector|appraiser|agent|office|company|escrow|attorney|lender))";
+const BY_THEN = "(?:(?:Mon|Tues|Wednes|Thurs|Fri|Satur|Sun)day|(?:January|February|March|April|May|June|July|August|September|October|November|December)\\s+\\d{1,2})";
+/** Who sends the work, to whom and by when: "Ruth to review and send to Abe" behind "for". It says nothing of the thing. user: the User's name, or null for anybody's. */
+function withoutSender(asked: string, user: string | null): string {
+  const [first, last = first] = user === null ? [ONE_NAME] : wordsOf(user).filter((w) => /^\p{Lu}/u.test(w));
+  return first ? asked.replace(new RegExp(`^${first}(?:\\s+${last})?\\s+to\\s+${SENDS}(?:\\s+and\\s+${SENDS})?(?![\\p{L}'\u2019-])(?:\\s+to\\s+${TO_WHOM}(?!\\p{L}))?(?:\\s+by\\s+${BY_THEN}\\s*$)?`, "u"), " ") : asked;
+}
 /**
  * Whether the note or the request says something of the thing that the other does not, so it may be another one. client: the
  * client's name, which tells nothing. Null in a note that was joined with this request already: a name in it is the client's.
+ * user: the User's name, who sends the work.
  */
-function another(note: string, end: number, front: string, text: string, from: number, own: string, client: string | null): boolean {
+function another(note: string, end: number, front: string, text: string, from: number, own: string, client: string | null, user: string | null): boolean {
   const names = new Set(wordsOf(client ?? "").map((w) => w.toLowerCase()));
   const has = (all: string[], w: string) => all.some((x) => x.toLowerCase() === w.toLowerCase());
   const known = (w: string) => LITTLE.has(w.toLowerCase()) || (client === null ? /^\p{Lu}/u.test(w) : names.has(w.toLowerCase()));
   if (kindOf(front).some((w) => !known(w) && !has(kindOf(own), w))) return true;
   const [here, there] = [rest(note, end), rest(text, from)].map((x) => x.replace(PLACE, " "));
   if ([...here.matchAll(WHAT_FOR)].some((m) => wordsOf(m[1]).some((w) => !known(w) && !has(wordsOf(there), w)))) return true;
-  return wordsOf(ASKED_FOR.exec(there)?.[1] ?? "").some((w) => !LITTLE.has(w.toLowerCase()) && !/^\p{Lu}/u.test(w) && !has(wordsOf(note), w));
+  return wordsOf(withoutSender(ASKED_FOR.exec(there)?.[1] ?? "", user)).some((w) => !LITTLE.has(w.toLowerCase()) && !/^\p{Lu}/u.test(w) && !has(wordsOf(note), w));
 }
 
 /** Ahead, and near. A day without a year that is over already is read as the one a year later. */
@@ -83,21 +93,22 @@ function given(note: string, today: string): { front: string; day: SaidDay; all:
 }
 
 /** The days in a text that belong to the thing this note gives another day. */
-function places(text: string, note: string, today: string, client: string | null): SaidDay[] {
+function places(text: string, note: string, today: string, client: string | null, user: string | null): SaidDay[] {
   const said = given(note, today);
   const days = said ? saidDays(text, today) ?? [] : [];
   return days.filter((d) => {
     const front = d.day !== said!.day.day && ahead(d.day, today) && carried(text, days, d);
-    return !!front && sameThing(said!.front, front) && !another(note, said!.day.end, said!.front, text, d.end, front, client);
+    return !!front && sameThing(said!.front, front) && !another(note, said!.day.end, said!.front, text, d.end, front, client, user);
   });
 }
 
 /**
  * The older day in the words of a request, as they write it and as YYYY-MM-DD, when a later note certainly gives the same
  * thing another one. words: the title, the instruction and the promise. about: what the note is filed under. client: the client's name.
+ * user: the User's.
  */
-export function olderDay(words: string[], note: string, about: string | null | undefined, today: string, client = ""): { day: string; said: string; thing: string } | null {
-  const found = words.flatMap((w) => places(w, note, today, client).map((d) => ({ day: d.day, said: w.slice(d.start, d.end), by: addresses(w.slice(sentenceFrom(w, d.start), d.end)) })));
+export function olderDay(words: string[], note: string, about: string | null | undefined, today: string, client = "", user = ""): { day: string; said: string; thing: string } | null {
+  const found = words.flatMap((w) => places(w, note, today, client, user).map((d) => ({ day: d.day, said: w.slice(d.start, d.end), by: addresses(w.slice(sentenceFrom(w, d.start), d.end)) })));
   if (!found.length || new Set(found.map((d) => d.day)).size > 1) return null;
   const left = given(note, today)!.all;
   if (left.length === 2 && left[0].day !== found[0].day) return null;
@@ -114,7 +125,7 @@ export function olderDay(words: string[], note: string, about: string | null | u
 export function olderDayMarks(text: string, note: string, day: string, today: string): { start: number; end: number; now: string }[] {
   const said = given(note, today)?.day;
   const days = said ? saidDays(text, today) ?? [] : [];
-  return places(text, note, today, null)
+  return places(text, note, today, null, null)
     .filter((d) => d.day === day && !/\b\d{1,2}(?::\d\d)?\s*[ap]\.?m\b|\b(?:noon|morning|afternoon|evening)\b/i.test(rest(text, d.end)) && !days.some((x) => x.day === said!.day && !/[.!?]\s|\n/.test(text.slice(Math.min(x.end, d.end), Math.max(x.start, d.start)))))
     .map((d) => ({ start: d.start, end: d.end, now: note.slice(said!.start, said!.end) }));
 }

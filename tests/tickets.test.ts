@@ -955,3 +955,17 @@ test("g24: capital words behind a number are a place only where something says s
   // The title of a request can be written large as a whole.
   assert.deepEqual(placesIn(["Find movers for 41 Quail Ridge", "Order 25 Yard Signs", "Order 25 Yard Sign Frames", "Get quotes for 25 Yard Signs", "Paint 41 Quail Ridge"], false), ["41 quail ridge"]);
 });
+
+test("N1: who sends the work, said behind the day of a thing, does not make the thing another one", () => {
+  const instruction = "Draft an email to the inspector Abe Lowe confirming the home inspection at 31 Alder Lane on Wednesday, January 6 at 10 AM";
+  const moved = note({ section: "properties", statement: "The home inspection at 31 Alder Lane is set for Friday, January 8 at 9 AM.", created_at: at(26), event_day: "2026-12-26" });
+  const marked = (end: string) => {
+    const description = `${instruction}${end}`;
+    const list = changedSince(task({ title: "Draft the email to Abe Lowe confirming the home inspection", description, said_on: "2026-12-20" }), [moved], new Map(), ["Tess Rowan", "Ruth Ames"]);
+    return [list[0]?.older_day, amountParts(description, list, [], "2026-12-26").find((p) => p.now)?.now];
+  };
+  const struck = ["2027-01-06", "Friday, January 8 at 9 AM"];
+  for (const end of [", for Ruth to send.", " for Ruth to send.", ", for Ruth to review and send.", ", for Ruth to review.", ", for Ruth to email to Abe.", ", for Ruth to text to him.", ", for Ruth to forward to Abe Lowe.", ", for Ruth to review and send to the inspector.", ", for Ruth Ames to mail.", ", for Ruth to send by Monday, January 4.", ", for Ruth to send by January 4."]) assert.deepEqual(marked(end), struck, end);
+  // Another matter of the same day, somebody else, and what makes it another one behind it.
+  for (const end of [", for Ruth to bring to the inspection.", ", for Ruth to attend.", ", for Tom to send.", ", for the septic tank.", ", for Ruth to send with the septic report.", ", for Ruth to send to the sewer inspector.", ", for Ruth to review the septic tank."]) assert.deepEqual(marked(end), [undefined, undefined], end);
+});

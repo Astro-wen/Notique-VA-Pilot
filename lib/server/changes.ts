@@ -594,7 +594,7 @@ export function changedSince(task: AnyTask, notes: ChangeNote[], steps: Map<stri
   // What the draft says counts for the old day and the old amount only: its other words can be about anything.
   const says = ownWords(task);
   const kept = changesIn(task, notes, steps, Date.parse(task.created_at), to).filter((c) => (!c.early || namesFigure(says, c)) && !elsewhere(request, c.note, c.before) && (namesOld(says, c, task.created_at) || shares(request, c.note, c.before, names, places)));
-  return shown(withOtherDays({ ...task, text: null }, notes, kept, Date.parse(task.created_at), to, names[0]));
+  return shown(withOtherDays({ ...task, text: null }, notes, kept, Date.parse(task.created_at), to, names[0], names[1]));
 }
 
 /** The older deadline of another promise, and the note that gives it a new one. */
@@ -641,9 +641,9 @@ const namesFigure = (says: string, c: Found) => {
 /**
  * With the checked notes of later conversations that replace none and certainly give a thing another day than the request
  * names for it: the older day stood only in the request, or in the text that was delivered. See olderDay. One that is
- * listed already keeps its line. from and to: the time it is looked for in. client: the client's name.
+ * listed already keeps its line. from and to: the time it is looked for in. client: the client's name. user: the User's.
  */
-function withOtherDays(task: AnyTask, notes: ChangeNote[], kept: Found[], from: number, to: number, client?: string): Found[] {
+function withOtherDays(task: AnyTask, notes: ChangeNote[], kept: Found[], from: number, to: number, client?: string, user?: string): Found[] {
   if (!task.said_on) return kept;
   const request = [task.title, withoutCorrection(task.description), task.promise ?? ""];
   const later = (n: ChangeNote) => Date.parse(n.created_at) > from && Date.parse(n.created_at) <= to;
@@ -662,7 +662,7 @@ function withOtherDays(task: AnyTask, notes: ChangeNote[], kept: Found[], from: 
   const found = notes
     .filter((n) => n.checked && n.id !== task.origin_fact_id && [...MATTERS, PROMISES].includes(n.section) && !!n.event_day && n.event_day >= (task.said_on as string) && stands(n) && alone(n))
     .flatMap((n) => {
-      const day = (words: string[]) => olderDay(words, n.statement, n.subject, readOn(n), client ?? "");
+      const day = (words: string[]) => olderDay(words, n.statement, n.subject, readOn(n), client ?? "", user);
       const older = day(request) ?? (task.text ? day([...request, task.text]) : null);
       return older ? [{ thing: older.thing, at: n.created_at, change: { note: n, before: older.said, at: n.created_at, byUser: false, older_day: older.day } }] : [];
     })
@@ -739,5 +739,5 @@ export function changedAfter(task: AnyTask, notes: ChangeNote[], steps: Map<stri
   const inFile = (c: Found) => !task.text && movedFigure(c.stood ?? c.before ?? "", c.note);
   const touches = (c: Found) => !used || (!elsewhere(request, c.note, c.before) && shares(request, c.note, c.before, names, places, true));
   const kept = changesIn(task, notes, steps, from, Infinity).filter((c) => (!c.early || namesFigure(says, c) || inFile(c)) && (namesOld(says, c, task.created_at) || (!apart(c) && touches(c))));
-  return shown(withOtherDays(task, notes, kept, from, Infinity, names[0]));
+  return shown(withOtherDays(task, notes, kept, from, Infinity, names[0], names[1]));
 }
