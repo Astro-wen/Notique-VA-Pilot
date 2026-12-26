@@ -21,7 +21,7 @@ interface Topic {
 /** The way a notice comes to her, as the server sends it: her phones first, then email, then text. Null when none does. */
 function howTold(me: MeResult | null, here: Here): string | null {
   const ways = me?.notices;
-  if (ways?.phone) return here === "on" ? `This ${deviceWord()} shows a notice.` : "You get a notice on the phone where you turned notices on.";
+  if (ways?.phone) return here === "on" ? `This ${deviceWord()} shows a notice.` : "You get a notice where you turned notices on.";
   if (ways?.email) return `You get an email at ${me?.profile.email}.`;
   return ways?.text && ways.number ? `You get a text at ${phoneText(ways.number)}.` : null;
 }
