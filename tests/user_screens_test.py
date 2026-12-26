@@ -1030,6 +1030,13 @@ def notices(browser, session):
     page.click("[role=menuitem]:has-text('Sign out')")
     page.wait_for_url("**/login**")
     check("Signing out takes this phone off the list", sum(f == "removePushDevice" for f, _ in S["calls"]) == count + 1 and page.evaluate("localStorage.getItem('test.sub')") is None)
+    page.click("main button:has-text('Sign in')")
+    page.wait_for_selector("text=Enter your email.")
+    check("eu-F9: empty, the sign in form answers under its fields", page.evaluate("document.querySelector('form').noValidate") and "Enter your password." in page.inner_text("main") and page.evaluate("document.activeElement.type") == "email")
+    page.fill("input[type=email]", "ada@example.com")
+    check("eu-F9: the line goes while typing", "Enter your email." not in page.inner_text("main"))
+    page.keyboard.press("Enter")
+    check("eu-F9: Enter leads to the field that is still empty", page.evaluate("document.activeElement.type") == "password" and "Enter your email." not in page.inner_text("main"))
     ctx.close()
 
     # An iPhone shows them only from the icon on its home screen

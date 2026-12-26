@@ -26,6 +26,7 @@ export default function LoginPage() {
   const [password, setPassword] = useState("");
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
+  const [missing, setMissing] = useState<{ email?: string; password?: string }>({});
   const [site, setSite] = useState<{ needsSetup: boolean; trouble: "offline" | "down" | null } | null>(null);
 
   useEffect(() => {
@@ -45,9 +46,17 @@ export default function LoginPage() {
   async function submit(e: React.FormEvent) {
     e.preventDefault();
     if (busy) return;
-    setBusy(true);
+    // Read from the fields: a browser can have filled them in before the page was listening.
+    const boxes = Array.from((e.currentTarget as HTMLFormElement).querySelectorAll("input"));
+    const [address, secret] = boxes.map((box) => box.value);
+    setEmail(address);
+    setPassword(secret);
     setError(null);
-    const res = await supabase().auth.signInWithPassword({ email: email.trim(), password });
+    setMissing({ email: address.trim() ? undefined : "Enter your email.", password: secret ? undefined : "Enter your password." });
+    const empty = !address.trim() ? boxes[0] : !secret ? boxes[1] : null;
+    if (empty) return empty.focus();
+    setBusy(true);
+    const res = await supabase().auth.signInWithPassword({ email: address.trim(), password: secret });
     if (res.error) {
       setError(signInProblem(res.error));
       setBusy(false);
@@ -83,17 +92,24 @@ export default function LoginPage() {
           </p>
         ) : null}
         <form
+          noValidate
           onSubmit={submit}
           onKeyDown={(e) => {
             if (e.key === "Enter" && composing(e)) e.preventDefault();
           }}
           className="mt-4 space-y-4"
         >
-          <Field label="Email">
-            <Input type="email" inputMode="email" autoComplete="username" autoCapitalize="none" autoCorrect="off" spellCheck={false} required value={email} onChange={(e) => setEmail(e.target.value)} />
+          <Field label="Email" error={missing.email}>
+            <Input type="email" inputMode="email" autoComplete="username" autoCapitalize="none" autoCorrect="off" spellCheck={false} aria-invalid={missing.email ? true : undefined} value={email} onChange={(e) => {
+                setEmail(e.target.value);
+                setMissing((m) => ({ ...m, email: undefined }));
+              }} />
           </Field>
-          <Field label="Password">
-            <PasswordInput autoComplete="current-password" required value={password} onChange={(e) => setPassword(e.target.value)} />
+          <Field label="Password" error={missing.password}>
+            <PasswordInput autoComplete="current-password" aria-invalid={missing.password ? true : undefined} value={password} onChange={(e) => {
+                setPassword(e.target.value);
+                setMissing((m) => ({ ...m, password: undefined }));
+              }} />
           </Field>
           {closed ? (
             // The note of ErrorNote, with whom to ask as links.
