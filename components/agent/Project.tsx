@@ -72,7 +72,7 @@ const KINDS = [
 ] as const;
 
 /** The line under the client's name. Tapping it opens the choice between buyer and seller right there. */
-function KindLine({ project, line, onSaved }: { project: Project; line: string; onSaved: () => Promise<unknown> }) {
+function KindLine({ project, line, onSaved, onPast }: { project: Project; line: string; onSaved: () => Promise<unknown>; /** Moves the client to past clients. True once the page shows it. */ onPast: () => Promise<boolean> }) {
   const [open, setOpen] = useState(false);
   // The contacts stand beside this line when there is room. The choice opens under the row they share then.
   const [shared, setShared] = useState(true);
@@ -104,6 +104,12 @@ function KindLine({ project, line, onSaved }: { project: Project; line: string; 
       setBusy(null);
     }
   }
+  async function toPast() {
+    if (busy) return;
+    setBusy("past");
+    if (await onPast()) setOpen(false);
+    setBusy(null);
+  }
   return (
     <>
       <div ref={row} className="text-[13px] pointer-coarse:text-sm">
@@ -117,7 +123,7 @@ function KindLine({ project, line, onSaved }: { project: Project; line: string; 
         <div className="py-2 text-[13px] pointer-coarse:text-sm">
           <div role="radiogroup" aria-label="Buyer or seller" className="inline-flex rounded-md border border-line-strong bg-white p-0.5">
             {KINDS.map((k) => {
-              const on = (busy ?? picked) === k.value;
+              const on = (busy && busy !== "past" ? busy : picked) === k.value;
               return (
                 <button key={k.value} type="button" role="radio" aria-checked={on} className={cx("btn h-8 rounded px-3.5 text-sm pointer-coarse:h-10", on ? "bg-accent-soft text-[#2f55cc]" : "text-ink-2 hover:bg-black/5")} onClick={() => void pick(k.value)}>
                   {k.label}
@@ -130,6 +136,11 @@ function KindLine({ project, line, onSaved }: { project: Project; line: string; 
               {failed}
             </p>
           ) : null}
+          {project.archived_at ? null : (
+            <Button variant="link" size="sm" className="mt-2 !flex pointer-coarse:!h-11" busy={busy === "past"} onClick={() => void toPast()}>
+              Move to past clients
+            </Button>
+          )}
         </div>
       </Fold>
     </>
@@ -481,8 +492,10 @@ export function AgentProject({ projectId, preview, onBack, onDeleted, openReques
       await rpc("updateProject", { project_id: projectId, archive: true });
       await reload(true);
       setContactsOpen(false);
+      return true;
     } catch (err) {
       toast((err as Error).message, { tone: "error" });
+      return false;
     }
   };
 
@@ -571,7 +584,7 @@ export function AgentProject({ projectId, preview, onBack, onDeleted, openReques
             )}
           </div>
           {own ? null : <div className="flex flex-wrap items-center gap-x-4">
-            {preview ? line ? <p className="text-[13px] text-ink-3 pointer-coarse:text-sm">{line}</p> : null : <KindLine key={projectId} project={data.project} line={line} onSaved={() => reload(true)} />}
+            {preview ? line ? <p className="text-[13px] text-ink-3 pointer-coarse:text-sm">{line}</p> : null : <KindLine key={projectId} project={data.project} line={line} onSaved={() => reload(true)} onPast={toPast} />}
             <ContactsLine contacts={data.contacts} client={data.project.client_name} canEdit={!preview} onEdit={() => setContactsOpen(true)} user={!preview} />
           </div>}
         </div>
