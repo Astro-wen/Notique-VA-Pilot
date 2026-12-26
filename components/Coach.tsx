@@ -365,7 +365,7 @@ export function userWelcome(me: MeResult | null): CoachStep[] {
       person: me.assistant,
       title: "Your assistant",
       body: "Next time you talk with a client, add the recording or the texts here.",
-      then: `${va} takes it from there and has it ready for you by 9:00\u00a0AM the next business\u00a0day.`,
+      then: `Your notes show here in a few minutes. ${va} checks them by 9:00\u00a0AM the next business\u00a0day.`,
     },
   ];
 }
