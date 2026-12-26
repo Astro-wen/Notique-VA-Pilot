@@ -701,7 +701,7 @@ test("an ETA after the promised day says so on Today", () => {
   assert.deepEqual(row(la(30, 12), "2026-12-30", { day_kind: "before" }), ["dates", "Due in 6 days", "ETA Wed, Dec 30, 12:00 PM PST. Promised before Wed, Dec 30.", "late"]);
   // Since round 29 the hour counts here too, as the whole day does above: it has passed.
   assert.deepEqual(row(la(23, 17), "2026-12-23", noon), ["tickets", "Overdue by 1 hour", "ETA today, 5:00 PM PST. Promised for today at noon PST.", "late"]);
-  assert.deepEqual(row(la(23, 13), "2026-12-23", noon), ["tickets", "Overdue by 40 minutes", "ETA today, 1:00 PM PST. Promised for today at noon PST.", "late"]);
+  assert.deepEqual(row(la(23, 13), "2026-12-23", noon), ["tickets", "Overdue by 1 hour", "ETA today, 1:00 PM PST. Promised for today at noon PST.", "late"]);
   assert.deepEqual(row(la(30, 12), "2026-12-30", noon)?.slice(2), ["Wed, Dec 30, 12:00 PM PST", "plain"]);
   // On the promised day or before it, the ETA is all there is to say.
   assert.deepEqual(row(la(28, 12), "2026-12-28"), ["dates", "Due in 5 days", "Mon, Dec 28, 12:00 PM PST", "plain"]);
@@ -1171,4 +1171,29 @@ test("f51: work without an ETA is overdue once the hour it is needed by has pass
   };
   assert.deepEqual([soon(-2.01).group, soon(-2.01).text, soon(-2.01).tone], ["overdue", "Overdue by 2 hours", "bad"]);
   assert.notEqual(soon(1).group, "overdue");
+});
+
+/* ---------- Round 29, the last repair ---------- */
+
+test("g28: work is late from the hour it was needed by, also after its ETA has passed too, on Today, on Tickets and for the admin", (t) => {
+  const nine = ticket({ status: "in_progress", promised: "2026-12-23", is_request: true, day_time: "9 AM", eta: la(23, 17).toISOString() });
+  t.mock.timers.enable({ apis: ["Date"], now: la(23, 8) });
+  const said = (now: Date, over: Partial<TicketIn> = {}) => {
+    t.mock.timers.setTime(now.getTime());
+    const p = placeTicket({ ...nine, ...over }, now, LA, "Jarvis");
+    return [p?.reason, p?.when, p?.tone, p?.rank, openDue({ ...nine, ...over } as unknown as Task, LA, "Jarvis").text];
+  };
+  const named = "ETA today, 5:00 PM PST. Needed by today at 9 AM PST.";
+  assert.deepEqual(said(la(23, 16, 30)), ["Overdue by 7 hours", named, "late", 0, "ETA today at 5:00 PM"]);
+  assert.deepEqual(said(la(23, 17, 30)), ["Overdue by 8 hours", named, "late", 0, "Overdue by 8 hours"]);
+  assert.deepEqual(said(la(23, 17, 30), { status: "waiting" }).slice(0, 4), ["Overdue by 8 hours, waiting on Jarvis", named, "waiting", 3]);
+  assert.deepEqual(said(la(23, 22)).slice(0, 1), ["Overdue by 13 hours"]);
+  // An ETA in time that has passed is the earlier one. A day without an hour is late from the next day, whatever the ETA of today says.
+  assert.deepEqual(said(la(23, 10), { eta: la(23, 8).toISOString() }), ["Overdue by 2 hours", "Today, 8:00 AM PST", "late", 0, "Overdue by 2 hours"]);
+  assert.deepEqual(said(la(23, 17, 30), { day_time: null }), ["Overdue by 30 minutes", "Today, 5:00 PM PST", "late", 0, "Overdue by 30 minutes"]);
+  assert.deepEqual(said(la(23, 17, 30), { day_time: null, promised: "2026-12-21" }).filter((_, i) => i !== 1), ["Overdue by 2 days", "late", 0, "Overdue by 2 days"]);
+  // An ETA from before the day changed plays no part.
+  assert.deepEqual(said(la(23, 17, 30), { eta_older: true }).slice(0, 1), ["Overdue by 8 hours"]);
+  const late = buildWorklist({ users: [JARVIS], clients: [], tickets: [nine], conversations: [], notes: [], watched: [], lastActivity: new Map(), activityComplete: true, senders: [], admin: true, assistants: new Map() }, la(23, 17, 30)).groups.find((g) => g.key === "late")?.items.map((i) => i.reason);
+  assert.deepEqual(late, ["Overdue by 8 hours"]);
 });

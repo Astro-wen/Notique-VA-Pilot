@@ -381,8 +381,8 @@ export function placeTicket(t: TicketIn, now: Date, tz: string, userFirst: strin
     const day = localDay(eta, tz);
     const due = dueText(eta, now, tz);
     const first = missesDay(t, t.eta as string, tz) ? last : null;
-    // On the last day itself an ETA that has passed is late by the hour.
-    const byDay = first !== null && !(first === today && due.tone === "late");
+    // On the last day itself an ETA that has passed is late by the hour, unless the hour of that day passed before it.
+    const byDay = first !== null && !(first === today && due.tone === "late" && passed === null);
     const row = {
       at,
       ...(byDay ? dueOn(first) : { reason: waiting ? `${due.reason}, waiting on ${userFirst}` : due.reason, tone: waiting ? ("waiting" as const) : due.tone }),

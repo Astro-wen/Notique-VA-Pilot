@@ -67,7 +67,11 @@ export function openDue(task: Task, tz: string, userFirst: string): { group: Due
     return promised.group === "today" ? { group: "today", text: "Due today", tone: "warn" } : { group: promised.group, text: promised.text, tone: "plain" };
   }
   const when = dateTime(eta, tz);
-  if (new Date(eta).getTime() < Date.now()) return { group: "overdue", text: remaining(eta, tz)?.text ?? "Overdue", tone: "bad" };
+  if (new Date(eta).getTime() < Date.now()) {
+    // Late from the earlier of the two that have passed.
+    const missed = missedDay(task, tz) ? promisedFor(task, tz)?.late : null;
+    return { group: "overdue", text: missed ? `Overdue by ${missed}` : remaining(eta, tz)?.text ?? "Overdue", tone: "bad" };
+  }
   // The ETA is still ahead, so it is said plainly. The day it misses stands beside it in colour.
   if (missedDay(task, tz)) return { group: promisedFor(task, tz)?.group ?? "later", text: `ETA ${inSentence(when)}`, tone: "plain" };
   return when.startsWith("Today") ? { group: "today", text: `Due ${inSentence(when)}`, tone: "warn" } : { group: Date.parse(ymd(tz, new Date(eta))) <= soonEnd(tz) ? "soon" : "later", text: `Due ${inSentence(when)}`, tone: "plain" };
