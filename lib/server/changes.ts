@@ -5,7 +5,9 @@
 import type { ChangedSince } from "@/lib/types";
 import { correctedAway, namesGone, type CorrectedAway } from "@/lib/client/amounts";
 import { olderDay } from "@/lib/client/otherDay";
-import { addresses, samePlace, withoutCorrection } from "./work";
+import { saidDays } from "@/lib/client/figures";
+import { ownThings } from "@/lib/client/years";
+import { addresses, longDay, samePlace, withoutCorrection } from "./work";
 
 /** The most that is sent with a ticket. */
 const MOST = 5;
@@ -593,6 +595,30 @@ export function changedSince(task: AnyTask, notes: ChangeNote[], steps: Map<stri
   const says = ownWords(task);
   const kept = changesIn(task, notes, steps, Date.parse(task.created_at), to).filter((c) => (!c.early || namesFigure(says, c)) && !elsewhere(request, c.note, c.before) && (namesOld(says, c, task.created_at) || shares(request, c.note, c.before, names, places)));
   return shown(withOtherDays({ ...task, text: null }, notes, kept, Date.parse(task.created_at), to, names[0]));
+}
+
+/** The older deadline of another promise, and the note that gives it a new one. */
+export type DueMoved = CorrectedAway & { note: string };
+/** What a promise gives, up to what it is for: "the names of two home stagers", "the closing checklist". A checklist or a sale alone can be of anything. */
+function given(text: string, day: number): string[] {
+  const words = ownThings(text.slice(0, day).split(/\b(?:for|near|on|with|that|which|so|from|in|at|before|after|about|of\s+what|by|due|until)\b/i)[0]).filter((w) => !/^(?:name|contact|ready|together)$/.test(w));
+  return words.length === 1 && /^(?:checklist|summary|sheet|letter|form|quote|estimate|report|price|pricing|payment|fee|document|number|copy|sale|offer|photo|picture|description)$/.test(words[0]) ? [] : words;
+}
+/**
+ * The deadlines of other promises that changed after the ticket was opened, for its draft alone: the list of the ticket
+ * leaves them out. Only where the older and the newer sentence each make their day a deadline and speak of one thing.
+ */
+export function dueMoved(task: AnyTask, notes: ChangeNote[], steps: Map<string, WordStep[]>): DueMoved[] {
+  return changesIn(task, notes, steps, Date.parse(task.created_at), Infinity).filter((c) => c.note.section === PROMISES && !c.say && (c.note.checked || c.byUser)).flatMap((c) => {
+    const now = standing(c.note).statement;
+    const due = (text: string) => (saidDays(text, readOn(c.note)) ?? []).filter((d) => DUE_BY.test(text.slice(0, d.start)));
+    return (c.old ?? []).flatMap((was) => {
+      const [first] = due(was);
+      const of = first ? given(was, first.start) : [];
+      if (!of.length || !of.every((w) => ownThings(now).includes(w))) return [];
+      return correctedAway(was, now, readOn(c.note)).filter((x) => x.was === first.day && due(now).some((d) => longDay(d.day) === x.now)).map((x) => ({ ...x, note: c.note.id, of, due: true as const, ...(c.byUser ? {} : { newer: true as const }) }));
+    });
+  });
 }
 
 const requestOf = (task: AnyTask) => ({ title: task.title, text: `${task.title} ${task.description}`, words: `${task.title}. ${withoutCorrection(task.description)}` });

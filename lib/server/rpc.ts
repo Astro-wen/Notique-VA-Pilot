@@ -52,7 +52,7 @@ import { clockTime } from "./mail/dates";
 import { mailHandlers } from "./mail/handlers";
 import { doubtLine, doubtsOn, keepLine, keptByUser, type Kept } from "./doubt";
 import { mayMove, olderDay } from "@/lib/client/otherDay";
-import { WORDS, changedAfter, changedSince, maybePlace, placesIn, sameFigures, stepsIn, stillStands, unused, wordSteps, type ChangeNote, type ChangeTask, type WordStep } from "./changes";
+import { WORDS, changedAfter, changedSince, dueMoved, maybePlace, placesIn, sameFigures, stepsIn, stillStands, unused, wordSteps, type ChangeNote, type ChangeTask, type DueMoved, type WordStep } from "./changes";
 import { attends, namesDay } from "./daykind";
 import { endedWords } from "./endedWords";
 import { otherThing, saysNothingOf, sentenceNow, thingMoved, thingOf, wordsOf } from "./movedPromise";
@@ -524,7 +524,7 @@ async function changesOn(tasks: ChangeTask[], since: typeof changedSince = chang
   const [projectIds, agentIds] = [Array.from(new Set(tasks.map((t) => t.project_id))), Array.from(new Set(tasks.map((t) => t.agent_id)))];
   type Row = Omit<ChangeNote, "checked"> & { project_id: string; event_id: string; waits?: true };
   // Only work that names the day of a thing such as the photos can be told that a new note gives it another one. Finished work can name it in its text alone.
-  const dated = since === changedSince ? tasks.filter((t) => mayMove(`${t.title}\n${t.description}`)) : tasks;
+  const dated = since !== changedAfter ? tasks.filter((t) => mayMove(`${t.title}\n${t.description}`)) : tasks;
   const read = () => db().from("facts").select("id,project_id,event_id,section,tag,subject,statement,verdict,change_type,changed_from,supersedes_id,resolved_at,created_at");
   const [names, clients, corrected, replacing, byVa, anew, opened] = await Promise.all([
     nameMap(agentIds),
@@ -2917,7 +2917,7 @@ async function saidBetween(task: Task, today: string): Promise<CorrectedAway[]> 
 }
 
 /** The amounts, the days and the years a draft of this request must no longer say: what its User corrected, on its own promise and in the other notes, what a newer checked note replaced, and a promised day that was moved. */
-async function awayOn(task: Task, promise: Awaited<ReturnType<typeof promiseOf>>, moved: MovedPromise[], notes: DatedNote[], changes: ChangedSince[], today: string): Promise<CorrectedAway[]> {
+async function awayOn(task: Task, promise: Awaited<ReturnType<typeof promiseOf>>, moved: MovedPromise[], notes: DatedNote[], changes: ChangedSince[], dues: DueMoved[], today: string): Promise<CorrectedAway[]> {
   const { note, fixes } = promise;
   const day = task.promised ?? null;
   const own = [...fixes].flatMap(([id, c]) => (note ? c.earlier.flatMap((was) => correctedAway(was, note.statement, today)).map((x) => (id === note.id ? x : { ...x, now: null })) : []));
@@ -2983,7 +2983,17 @@ async function awayOn(task: Task, promise: Awaited<ReturnType<typeof promiseOf>>
     const of = c.of ?? ownThings(c.said).filter((w) => things.of?.includes(w));
     return of.length ? [{ ...c, of, but: things.but }] : [];
   });
-  return [...corrected, ...gone, ...byHand, ...(await olderYears(notes))];
+  // The older deadline of another promise. One that was moved by hand since has the day it was given then.
+  const deadlines = dues.flatMap(({ note: id, ...c }) => {
+    const [set, by] = [notes.find((n) => n.id === id)?.by_hand, moved.find((m) => m.note === id)?.by];
+    if (set && longDay(set) !== c.now) return by ? [{ ...c, now: longDay(set), newer: undefined, moved: by }] : [];
+    return [c];
+  }).filter((c, i, all) => c.was !== day && ![...corrected, ...byHand].some((x) => x.was === c.was && (!x.of || x.now === c.now)) && !stillThere(news, [c]).length && all.findIndex((x) => x.was === c.was && x.now === c.now && x.said === c.said) === i).flatMap((c) => {
+    // A note that speaks of the same thing and has this day may be meant.
+    const theirs = standing(c).map((n) => ownThings(n.statement));
+    return theirs.some((all) => c.of!.every((w) => all.includes(w))) ? [] : [{ ...c, but: theirs.flat().filter((w) => !c.of!.includes(w)) }];
+  });
+  return [...corrected, ...gone, ...byHand, ...deadlines, ...(await olderYears(notes))];
 }
 
 /** The day this request had before it was moved by hand, where its own words name it as the day it is due, and the same of the client's other promises: there only a sentence that speaks of the promise counts. */
@@ -5306,7 +5316,8 @@ export const handlers: Record<string, Handler> = {
         draft = await loadDraft(task.id, p.id);
       }
     }
-    const [[shown], changed, after] = await Promise.all([decorateTasks([task], p.role === "agent"), changesOn([task]), changesOn([task].filter((t) => t.status === "delivered"), changedAfter)]);
+    const dues: DueMoved[] = [];
+    const [[shown], changed, after] = await Promise.all([decorateTasks([task], p.role === "agent"), changesOn([task], (...of) => { if (draft?.body) dues.push(...dueMoved(of[0], of[1], of[2])); return changedSince(...of); }), changesOn([task].filter((t) => t.status === "delivered"), changedAfter)]);
     const changed_since = changed.get(task.id) ?? [];
     // The instruction was written from the note the ticket was opened on, as it read then.
     const written = !!draft?.body && OPEN_WORK.includes(task.status);
@@ -5318,7 +5329,7 @@ export const handlers: Record<string, Handler> = {
       // What the draft rests on: the request, what changed for the client, and the days it names.
       const request_changed = await changedSinceDraft(task, { title: task.title, description: task.description, day: shown.promised ?? null, note: note?.statement ?? null }, draft.body);
       const { timezone } = q(await db().from("profiles").select("timezone").eq("id", task.agent_id).single()) as { timezone: string };
-      const corrected_away = await awayOn(shown, promise, moved, dated ?? [], [...changed_since, ...(await changesFrom(task, await draftedAt(draft)))], userDay(new Date(), timezone));
+      const corrected_away = await awayOn(shown, promise, moved, dated ?? [], [...changed_since, ...(await changesFrom(task, await draftedAt(draft)))], dues, userDay(new Date(), timezone));
       draft = { ...draft, corrected_away, request_changed, guessed: await guessedInDraft(task, draft.body, rawMessages, note) };
     }
     // The first line names a later conversation. Its title there is cut and has no double quotes, see afterLine.

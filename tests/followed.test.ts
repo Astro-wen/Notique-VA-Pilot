@@ -5975,3 +5975,83 @@ stillDay("H37: a promise that names an older price shows the new one on Deal sta
   await submit(await add(user, "Third call", "text_upload", [{ ...other, statement: "Connie wants to offer $520,000 for 4 Birch Lane.", supersedes_id: id(other.statement), change_type: "changed", changed_from: "$530,000" }]));
   await all([]);
 });
+
+/* ---------- The line over a draft: the older deadline of another promise, and other words for the photo session ---------- */
+
+const TWO_STAGERS = { section: "next_steps", tag: "User", subject: "Diane", statement: "Diane will send Connie the names of two home stagers by Wednesday, December 30.", follow_up_date: "2026-12-30", suggested_task: { title: "Find two home stagers", description: "Two names with phone numbers.", category: "Research" } };
+const THREE_CLEANERS = { ...TWO_STAGERS, statement: "Diane will send Connie the names of three house cleaners by Wednesday, December 30.", suggested_task: { title: "Find three house cleaners", description: "Three names with phone numbers.", category: "Research" } };
+const CLEAR_LIST = { ...TWO_STAGERS, statement: "Diane will send Connie a checklist of what to clear away.", follow_up_date: "2027-01-02", suggested_task: { title: "Write the checklist", description: "One short page.", category: "Follow-up draft" } };
+const STAGERS_NOW = TWO_STAGERS.statement.replace("Wednesday, December 30", "Tuesday, January 5");
+/** A draft of the checklist is written, then the stagers of the first conversation get this sentence. Gives the ticket of the checklist. */
+const stagersMoved = async (statement = STAGERS_NOW, others: Row[] = [], check = true) => {
+  clean();
+  await submit(await add(user, "First call", "text_upload", [CLEAR_LIST, TWO_STAGERS, ...others]));
+  const ticket = tables.tasks.find((t) => t.title === "Write the checklist") as Row;
+  answer = { draft: "Hello.", gaps: [] };
+  await redraft(ticket.id);
+  const second = await add(user, "Second call", "text_upload", [{ ...TWO_STAGERS, statement, follow_up_date: "2027-01-05", suggested_task: undefined, supersedes_id: (tables.facts.find((f) => f.statement === TWO_STAGERS.statement) as Row).id, change_type: "changed" }]);
+  if (check) await submit(second);
+  return ticket;
+};
+const STAGERS_LINE = [["Wednesday, December 30", "Tuesday, January 5", true]];
+
+stillDay("h6: a draft that promises the thing of another promise by its older deadline is told the day it has now", async () => {
+  const ticket = await stagersMoved();
+  const told = (body: string) => toldOf(ticket.id, body);
+  for (const old of [
+    "I will send you the names of two home stagers by Wednesday, December 30.",
+    "I will send you the names of two home stagers by Wednesday, December 30, and the names of three plumbers for the leaking tap by Thursday, December 31.",
+    "Here is the list.\nThe home stagers: I will send you two names by December 30.",
+    "By Wednesday, December 30 you will have the names of two stagers.",
+  ]) assert.deepEqual((await told(old)).map((c) => [c[1], c[2]]), [["Tuesday, January 5", true]], old);
+  for (const right of [
+    "I will send you the names of two home stagers by Tuesday, January 5.",
+    // Another thing, another day of the stagers, and what somebody else has to do.
+    "I will send you the staging estimate by Wednesday, December 30.",
+    "I will send you the names of three plumbers by Wednesday, December 30.",
+    "I am away on Wednesday, December 30.",
+    "The stagers come to the house on Wednesday, December 30.",
+    "Please choose one of the stagers by Wednesday, December 30.",
+    "Let me know which of the two stagers you like by Wednesday, December 30.",
+    "By Wednesday, December 30, please choose one of the two stagers.",
+    "I will send you the names of two home stagers by Tuesday, January 5, and the signed form by Wednesday, December 30.",
+    // "The names" can be of anybody, and "due" is the day of the deposit.
+    "I will send you the names of the inspectors by Wednesday, December 30.",
+    "About the stagers: a deposit of $300, due Wednesday, December 30.",
+    "By Wednesday, December 30 the boxes are gone, and the names of the stagers come by Tuesday, January 5.",
+  ]) assert.deepEqual(await told(right), [], right);
+  // The list on the ticket stays as it is.
+  assert.deepEqual((await va("getTask", { task_id: ticket.id })).task.changed_since, []);
+});
+
+stillDay("h6: not before the newer conversation is checked, not for a promise that names no deadline now, and beside a promise that keeps the day", async () => {
+  const old = "I will send you the names of two home stagers by Wednesday, December 30.";
+  assert.deepEqual(await toldOf((await stagersMoved(STAGERS_NOW, [], false)).id, old), []);
+  assert.deepEqual(await toldOf((await stagersMoved("Diane will send Connie the names of two home stagers before the visit on Tuesday, January 5.")).id, old), []);
+  // A checklist alone can be of anything, and a promise that names two words is told only by both.
+  const PAPERS = { ...CLEAR_LIST, statement: "Diane will send Connie the title papers.", suggested_task: { title: "Scan the title papers", description: "All pages.", category: "Document prep" } };
+  const moving = { ...TWO_STAGERS, statement: "Diane will send Connie the moving checklist by Wednesday, December 30." };
+  for (const [first, body, line] of [[moving, "I will send you the moving checklist by Wednesday, December 30.", STAGERS_LINE], [moving, "I will send you a closing checklist by Wednesday, December 30.", []], [{ ...moving, statement: moving.statement.replace("moving ", "") }, "I will send you a closing checklist by Wednesday, December 30.", []]] as const) {
+    clean();
+    await submit(await add(user, "First call", "text_upload", [PAPERS, first]));
+    const [ticket, old] = [tables.tasks.find((t) => t.title === "Scan the title papers") as Row, tables.facts.find((f) => f.statement === first.statement) as Row];
+    answer = { draft: "Hello.", gaps: [] };
+    await redraft(ticket.id);
+    await submit(await add(user, "Second call", "text_upload", [{ ...first, statement: first.statement.replace("Wednesday, December 30", "Tuesday, January 5"), follow_up_date: "2027-01-05", suggested_task: undefined, supersedes_id: old.id, change_type: "changed" }]));
+    assert.deepEqual(await toldOf(ticket.id, body), line, `${first.statement} ${body}`);
+  }
+  assert.deepEqual(await toldOf((await stagersMoved("Diane will bring the contract by Tuesday, January 5.")).id, old), []);
+  const ticket = await stagersMoved(STAGERS_NOW, [THREE_CLEANERS]);
+  assert.deepEqual(await toldOf(ticket.id, old), STAGERS_LINE);
+  assert.deepEqual(await toldOf(ticket.id, "I will send you the names of three house cleaners by Wednesday, December 30."), []);
+  assert.deepEqual(await toldOf(ticket.id, "I will send you the names of two home stagers by Tuesday, January 5, and the names of three house cleaners by Wednesday, December 30."), []);
+});
+
+stillDay("h6: a deadline that was moved by hand after that is told with the day it has now", async () => {
+  const old = "I will send you the names of two home stagers by Wednesday, December 30.";
+  for (const [day, line] of [["2027-01-08", [["Wednesday, December 30", "Friday, January 8", "Diane"]]], ["2026-12-30", []]] as const) {
+    const ticket = await stagersMoved();
+    await user("updateTask", { task_id: (tables.tasks.find((t) => t.title === "Find two home stagers") as Row).id, needed_by: day });
+    assert.deepEqual(await toldOf(ticket.id, old), line, day);
+  }
+});

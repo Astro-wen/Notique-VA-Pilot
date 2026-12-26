@@ -506,6 +506,22 @@ export interface CorrectedAway {
   of?: string[];
   /** Words of other things that still have this day. A sentence that gives it to one of them does not count. */
   but?: string[];
+  /** It was the deadline of another promise. Only a sentence that promises this thing, with every word of it, by that day counts. */
+  due?: true;
+}
+
+const A_DATE = /\b(?:jan|feb|mar|apr|may|june?|july?|aug|sept?|oct|nov|dec)[a-z]*\.?\s+\d{1,2}\b/i;
+/** The reader is asked for something: "Please choose one of the stagers by". */
+const ASKS_READER = /\b(?:please|let\s+(?:me|us)|(?:can|could|would|will|should|must|may|might)\s+you|you\s+(?:can|could|should|may|might|have\s+to|choose|pick|decide|like|prefer|want|call|meet))\b|^\W*(?:choose|pick|decide|tell|call|meet|reply|answer|confirm)\b/i;
+/** Whether these words promise something for a day, and ask nothing of anybody else for it. */
+const promises = (words: string) => ![ASKS, DONE_BY, ANOTHERS, TO_DO, ASKS_READER].some((other) => other.test(words.trim()));
+/** Whether the day that stands here is the deadline of this very thing: "I will send you the names of two stagers by". */
+function dueOfIt(front: string, behind: string, text: string, of: string[]): boolean {
+  // Behind another date a new part begins: "the stagers by January 5, and the form by".
+  const [near, speaks] = [front.split(A_DATE).at(-1) ?? "", (part: string) => of.every((w) => ownThings(part).includes(w))];
+  const [here, there] = [houseNumbers(front + behind), houseNumbers(text)];
+  if (!/\b(?:by|no later than)\s+$/i.test(front) || (here.size && there.size && ![...here].some((n) => there.has(n)))) return false;
+  return speaks(near) ? promises(near) : near === front && !ownThings(near).length && !A_DATE.test(behind) && speaks(behind) && promises(`${near} ${behind}`);
 }
 
 /** Whether what stands here in a text is said of the thing itself, by the words in front of it, or without any by the ones behind it. */
@@ -513,6 +529,7 @@ function ofIt(text: string, start: number, end: number, c: CorrectedAway): boole
   if (!c.of) return true;
   const find = (words: string[], part: string) => words.flatMap((w) => [...part.matchAll(new RegExp(`(?<!\\p{L})${w}s?(?!\\p{L})`, "giu"))].map((m) => m.index));
   const front = text.slice(sentenceStart(text.slice(0, start)), start);
+  if (c.due && !dueOfIt(front, restOfSentence(text, end), c.said, c.of)) return false;
   const [mine, others] = [find(c.of, front), find(c.but ?? [], front)];
   if (mine.length || others.length) return Math.max(-1, ...mine) > Math.max(-1, ...others);
   const behind = restOfSentence(text, end);
