@@ -54,6 +54,8 @@ export interface DatedNote {
   checked?: boolean;
   /** The User said something of it that the VA may not have settled yet. */
   waits?: boolean;
+  /** The day somebody gave this promise by hand and it has now. */
+  by_hand?: string;
 }
 
 /** One change: which days it had, and what it says now. of: the notes it is about. */

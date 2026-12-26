@@ -262,7 +262,7 @@ const CITY = `${CITY_WORD}(?:\\s+${CITY_WORD}){0,2}`;
 const KIND_OF_HOME = "(?:[Cc]ondo|[Tt]ownhouse|[Tt]ownhome|[Aa]partment)";
 const OF_THE_STREET = `(?:,?\\s+(?:[Uu]nit|[Ss]uite|[Aa]pt\\.?|#)\\s*(?:\\d[\\p{L}\\d-]*|\\p{Lu}\\d*)(?![\\p{L}\\d]))?(?:\\s+${KIND_OF_HOME}(?![\\p{L}]))?(?:,?\\s+in\\s+${CITY}|,\\s+${CITY}(?=\\s*(?:,|$|(?:is|was|are|will|has|now|on)\\b)))?`;
 /** Where a thing is: "9 Elm Street", "at 14 Bear Trail", "the condo on Birch Hollow Road", "9 Elm Street, Unit 3, in Burbank". It never carries a date: what stands in front of it does. */
-const withoutPlaces = (text: string) => text.replace(new RegExp(`(?:${KIND_OF_HOME}\\s+(?:on|at)\\s+)?(?:${ADDR}|(?<=\\b(?:at|of|for|in|on|near)\\s+)\\d+[A-Za-z]?(?:\\s+${NAME})+|(?:${NAME}\\s+)+${STREET}(?![\\p{L}])\\.?)${OF_THE_STREET}`, "gu"), " ");
+export const withoutPlaces = (text: string) => text.replace(new RegExp(`(?:${KIND_OF_HOME}\\s+(?:on|at)\\s+)?(?:${ADDR}|(?<=\\b(?:at|of|for|in|on|near)\\s+)\\d+[A-Za-z]?(?:\\s+${NAME})+|(?:${NAME}\\s+)+${STREET}(?![\\p{L}])\\.?)${OF_THE_STREET}`, "gu"), " ");
 /** The word that carries a date: the last one in front of it that says something. "The open house is on" and "flyer for the open house on" have the same one, "the final walkthrough on" has another, and so has "The inspection at 9 Elm Street is on": the inspection. */
 export const carrier = (before: string) => (withoutPlaces(before).match(/\p{L}{4,}/gu) ?? []).map((w) => w.toLowerCase()).filter((w) => !PLAIN.has(w)).at(-1);
 /** An open house, a showing: several homes can have theirs on the same day. A home that is bought or sold has one inspection and one closing. */
@@ -379,7 +379,9 @@ export interface Hand {
  */
 function dayMarks(text: string, facts: Correction[], own: Correction[], today: string, hand: Hand | null | undefined): Mark[] {
   interface Move { day: string; time: string; to: string; now: string; whole?: boolean; fact?: Correction; own?: [was: string, is: string] }
-  const moves = new Map<string, Move | null>();
+  const moves = new Map<string, Move[] | null>();
+  // The same new day, said once with its hour and once without, is one move.
+  const agree = (a: Move, b: Move) => a.to === b.to || (!!a.fact && !!b.fact && a.to.slice(0, 11) === b.to.slice(0, 11) && [a.to, b.to].some((x) => x.length === 11));
   for (const [c, fact] of [...facts.map((c) => [c, true] as const), ...(hand ? own : []).map((c) => [c, false] as const)]) {
     // The request has no day now: no date goes behind a struck one.
     if (c.day === null) continue;
@@ -394,16 +396,15 @@ function dayMarks(text: string, facts: Correction[], own: Correction[], today: s
     const move: Move = { day: was[0].day, time: was[0].time, to: `${is[0].day} ${is[0].time}`, now: c.statement.slice(is[0].start, is[0].end), ...(fact ? { fact: c } : { own: [c.before ?? "", c.statement], ...(c.by_hand ? { whole: true } : {}) }) };
     const other = moves.get(move.day);
     // Two corrections that leave the same day for two others tell nothing for certain.
-    moves.set(move.day, other === null || (other && other.to !== move.to) ? null : move);
+    moves.set(move.day, other === null || other?.some((x) => !agree(x, move)) ? null : move.fact ? [...(other ?? []), move] : [move]);
   }
   // A day moved by hand, once or more.
   const line = hand?.day_first && hand.promised && hand.day_first !== hand.promised && (hand.day_kind === "for" || hand.day_kind === "by") ? BY_HAND.exec(text) : null;
   // The instruction was written with the first day, or, when a later conversation gave the request new words, with the day before this move.
   for (const day of line ? new Set([hand?.day_first, saidDays(line[1], today)?.[0]?.day]) : [])
-    if (day && day !== hand?.promised && !moves.has(day)) moves.set(day, { day, time: "", to: `${hand?.promised} `, now: line![2], whole: true });
+    if (day && day !== hand?.promised && !moves.has(day)) moves.set(day, [{ day, time: "", to: `${hand?.promised} `, now: line![2], whole: true }]);
   const days = moves.size ? saidDays(text, today) ?? [] : [];
-  return [...moves.values()].flatMap((move) => {
-    if (!move) return [];
+  const markOf = (move: Move): Mark[] => {
     // "From December 29 to December 30" is right as it stands.
     const here = days.filter((d) => d.day === move.day && !days.some((x) => (x.day === move.day ? `${x.day} ${x.time}` === move.to : move.to.startsWith(x.day)) && sentenceAt(text, x.start) === sentenceAt(text, d.start)));
     const [d] = here;
@@ -439,7 +440,9 @@ function dayMarks(text: string, facts: Correction[], own: Correction[], today: s
     // By hand, a thing asked for is struck only when the instruction names one day in all.
     if (move.whole && hand?.day_kind === "for" && new Set(days.filter((x) => x.start > text.indexOf("\n")).map((x) => x.day)).size !== 1) return [];
     return [{ start: d.start, end: d.end, now: move.now }];
-  });
+  };
+  // Two sentences can say the same move. One of them may use other words than the text.
+  return [...moves.values()].flatMap((said) => (said ?? []).map(markOf).find((marks) => marks.length > 0) ?? []);
 }
 
 /** The amounts and days of a note that is no longer true. The day of the request, and any deadline, is another matter. */

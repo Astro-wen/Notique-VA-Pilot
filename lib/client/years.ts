@@ -24,15 +24,27 @@ export const thingsIn = (text: string): string[] => [...new Set([...(BEGINS.exec
 /** The same without what can be of anything: "a list", "the details". */
 export const ownThings = (text: string): string[] => thingsIn(text).filter((w) => !/^(?:list|detail|option|question|answer|information|info|note|thing|update|reply|everything|week|weekend|morning|afternoon|evening)$/.test(w));
 
+/** The things of the clause a year stands in, with the ones in front of it that name no year: "the roof and the gutters from 2015, and a kitchen from 2020". None when the clause names two years. */
+function thingsOfYear(text: string, year: string): string[] {
+  let before = "";
+  for (const clause of text.split(/[,;]|\b(?:and|but|while)\b/i)) {
+    const years = bareYears(clause);
+    if (years.some((y) => y.year === year)) return years.length === 1 ? thingsIn(`${before} ${clause}`) : [];
+    before = years.length ? "" : `${before} ${clause}`;
+  }
+  return [];
+}
+
 /** The year a newer sentence took out of an older one, the one in its place, and the things both speak of. Null when one of these is not certain. */
 export function yearReplaced(before: string, statement: string): { was: string; now: string; of: string[] } | null {
   const [old, now] = [before, statement].map((t) => [...new Set(bareYears(t).map((y) => y.year))]);
   const [gone, come] = [old.filter((y) => !statement.includes(y)), now.filter((y) => !before.includes(y))];
-  if (old.length !== 1 || now.length !== 1 || !gone.length || !come.length) return null;
-  const said = thingsIn(statement);
-  const both = thingsIn(before).filter((w) => said.includes(w));
+  if (gone.length !== 1 || come.length !== 1) return null;
+  // Beside other years only the things of this one count.
+  const [had, said] = old.length === 1 && now.length === 1 ? [thingsIn(before), thingsIn(statement)] : [thingsOfYear(before, gone[0]), thingsOfYear(statement, come[0])];
+  const both = had.filter((w) => said.includes(w));
   // "Built in 1998" is the year of the house, whatever else the sentence names. Elsewhere "built" counts only where no thing is named.
-  const house = [before, statement].every((t) => /\bbuilt\s+(?:in\s+)?$/i.test(t.slice(0, bareYears(t)[0].start)));
+  const house = both.includes("built") && [[before, gone[0]], [statement, come[0]]].every(([t, year]) => /\bbuilt\s+(?:in\s+)?$/i.test(t.slice(0, bareYears(t).find((y) => y.year === year)?.start)));
   const things = house ? ["built"] : both.filter((w) => w !== "built");
   const of = things.length ? things : both;
   return of.length ? { was: gone[0], now: come[0], of } : null;

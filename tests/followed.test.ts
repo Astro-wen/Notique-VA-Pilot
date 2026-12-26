@@ -5,7 +5,7 @@ import { beforeEach, mock, test } from "node:test";
 import { cutFinished } from "@/lib/tickets";
 import type { Profile, Task } from "@/lib/types";
 import { titleFrom } from "@/lib/server/work";
-import { sentenceNow, thingMoved } from "@/lib/server/movedPromise";
+import { otherThing, sentenceNow, thingMoved, thingOf } from "@/lib/server/movedPromise";
 import { yearReplaced } from "@/lib/client/years";
 import { otherDays } from "@/components/va/words";
 import { amountParts, stillThere } from "@/lib/client/amounts";
@@ -5612,4 +5612,149 @@ stillDay("g4: a promise the VA kept beside the note that replaces it is read wit
   const moved = ["received", `Three plumbers near the house, so Diane can email them to Connie by ${NEW_DAY}.`, [["Monday, December 28", NEW_DAY, "Diane"]]];
   // Without a later note, with one the VA unticked, and with one the User still needs the request after.
   assert.deepEqual([await run(false, false), await run(true, true), await run(true, false)], [moved, moved, moved]);
+});
+
+/* ---------- The last repair: a place is no thing, a day moved by hand stands, and which year is older ---------- */
+
+const PHOTOS = { section: "decisions", statement: "The photo session at 58 Lindell Avenue is set for Wednesday, December 30 at 11 AM, and Connie agreed to it." };
+const PHOTOS_NOW = PHOTOS.statement.replace("Wednesday, December 30 at 11 AM", "Thursday, December 31 at 1 PM");
+const PHOTO_EMAIL = { section: "next_steps", tag: "User", subject: "Diane", statement: "Diane will email Connie by Monday, December 28 to confirm the list price, the photo session on Wednesday, December 30 at 11 AM, and what to clear away before the photos.", follow_up_date: "2026-12-28", suggested_task: { title: "Draft the confirmation email", description: "Draft an email confirming the photo session on Wednesday, December 30 at 11 AM, and a short list of what to clear away before the photos.", category: "Follow-up draft" } };
+/** The photo session moves in a second conversation, which says these other things too. Gives the ticket of the email. */
+const photosMoved = async (...others: Row[]) => {
+  clean();
+  await submit(await add(user, "First call", "text_upload", [PHOTOS, PHOTO_EMAIL]));
+  const [ticket] = tables.tasks;
+  answer = { draft: "Hello.", gaps: [] };
+  await redraft(ticket.id);
+  const id = (statement: string) => (tables.facts.find((f) => f.statement === statement) as Row).id;
+  await submit(await add(user, "Second call", "text_upload", [{ ...PHOTOS, statement: PHOTOS_NOW, supersedes_id: id(PHOTOS.statement), change_type: "changed", changed_from: "Wednesday, December 30 at 11 AM" }, ...others]));
+  return ticket;
+};
+const PHOTO_DRAFT = "The photo session is set for Wednesday, December 30 at 11 AM at 58 Lindell Avenue.";
+const PHOTO_LINE = [["Wednesday, December 30", "Thursday, December 31", true]];
+const thatDay = (statement: string, more: Row = {}) => ({ section: "next_steps", tag: "User", subject: "Diane", statement, follow_up_date: "2026-12-30", suggested_task: { title: "Book it", description: "With a price.", category: "Other" }, ...more });
+
+stillDay("g2: a promise to send or bring something to a place gives its day to that thing, not to the photo session", async () => {
+  for (const work of [
+    "send the stager to 58 Lindell Avenue on Wednesday, December 30 so the rooms are ready for the photos.",
+    "send the stager on Wednesday, December 30.",
+    "send the stager to the house on Wednesday, December 30.",
+    "bring the lockbox to 58 Lindell Avenue on Wednesday, December 30.",
+    "have the sign at the house on Wednesday, December 30.",
+    "drop the lockbox over at the office on Wednesday, December 30.",
+    "send the stager to the property on Wednesday, December 30.",
+    "text Connie the exact morning hour the stager arrives on Wednesday, December 30.",
+    // Nothing that has a day of its own is named at all.
+    "come by the house on Wednesday, December 30.",
+    "be at the house on Wednesday, December 30.",
+    "go to the house on Wednesday, December 30.",
+  ]) assert.deepEqual(await toldOf((await photosMoved(thatDay(`Diane will ${work}`))).id, PHOTO_DRAFT), PHOTO_LINE, work);
+  const ticket = await photosMoved(thatDay("Diane will send the stager to the house on Wednesday, December 30."));
+  for (const right of ["The photo session is on Thursday, December 31. I will send the stager to the house on Wednesday, December 30.", "Before the photo session the stager comes to the house on Wednesday, December 30.", "I am away on Wednesday, December 30."]) assert.deepEqual(await toldOf(ticket.id, right), [], right);
+});
+
+stillDay("g2: a note that gives the older day to the photo session itself still stands, also with a place in front of the day", async () => {
+  for (const work of [
+    "meet the photographer at the house on Wednesday, December 30.",
+    "book the photographer for the house on Wednesday, December 30.",
+    "open the house for the photos on Wednesday, December 30.",
+    "come to the house on Wednesday, December 30 for the photo session.",
+    "be at 58 Lindell Avenue on Wednesday, December 30 for the pictures.",
+    "send the photographer to 58 Lindell Avenue on Wednesday, December 30.",
+  ]) assert.deepEqual(await toldOf((await photosMoved(thatDay(`Diane will ${work}`))).id, PHOTO_DRAFT), [], work);
+  // The day stands only beside the sentence, which speaks of the photos.
+  assert.deepEqual(await toldOf((await photosMoved(thatDay("Diane will confirm the photographer for Wednesday."))).id, PHOTO_DRAFT), []);
+  assert.deepEqual(await toldOf((await photosMoved({ section: "timeline", statement: "The photo shoot at the house is on Wednesday, December 30." })).id, PHOTO_DRAFT), []);
+  const given = (s: string) => thingOf(s, "2026-12-30", "2026-12-26");
+  const visit = given("The inspection at 9 Elm Way is on Wednesday, December 30.");
+  assert.deepEqual(["send the inspector to the house", "send the stager to the house", "send the keys to the title office"].map((work) => otherThing(visit, given(`Diane will ${work} on Wednesday, December 30.`))), [false, true, true]);
+  // An open house is a thing and no place.
+  assert.equal(given("Diane will send the flyers to the open house on Wednesday, December 30.")?.word, "open");
+  // A note that is no promise and names no thing may mean it.
+  assert.deepEqual(await toldOf((await photosMoved({ section: "timeline", statement: "It is on Wednesday, December 30." })).id, PHOTO_DRAFT), []);
+});
+
+stillDay("g2: the older day is struck in the request also when the promise was made anew with other words around it", async () => {
+  const again = (day: string) => ({ ...PHOTO_EMAIL, statement: PHOTO_EMAIL.statement.replace("Wednesday, December 30 at 11 AM", day), change_type: "changed", supersedes_id: undefined as string | undefined, suggested_task: undefined });
+  for (const day of ["Thursday, December 31 at 1 PM", "Thursday, December 31"]) {
+    const run = async () => {
+      clean();
+      await submit(await add(user, "First call", "text_upload", [PHOTOS, PHOTO_EMAIL]));
+      const id = (statement: string) => (tables.facts.find((f) => f.statement === statement) as Row).id;
+      await submit(await add(user, "Second call", "text_upload", [{ ...PHOTOS, statement: PHOTOS_NOW, supersedes_id: id(PHOTOS.statement), change_type: "changed", changed_from: "Wednesday, December 30 at 11 AM" }, { ...again(day), supersedes_id: id(PHOTO_EMAIL.statement) }]));
+      return struck(await ticketOf(va, tables.tasks[0].id));
+    };
+    assert.match(await run(), /confirming the photo session on ~Wednesday, December 30 at 11 AM~Thursday, December 31 at 1 PM, and a short list/, day);
+  }
+});
+
+stillDay("g8: the day a promise was moved to by hand stands for it, so a draft that names it is not told of another thing's day", async () => {
+  const visit = { section: "timeline", tag: "Milestone", statement: "The inspection of 9 Elm Way is on Wednesday, December 30 at 10 AM." };
+  const run = async (promise: Row, as: typeof user) => {
+    clean();
+    await submit(await add(user, "First call", "text_upload", [promise, visit]));
+    const [ticket] = tables.tasks;
+    answer = { draft: "Hello.", gaps: [] };
+    const other = await user("createTask", { project_id: PROJECT, title: "Write an email to Connie about the inspection", description: "Say when it is and what I will send." });
+    await redraft(other.id);
+    await as("updateTask", { task_id: ticket.id, needed_by: "2026-12-30" });
+    await submit(await add(user, "Second call", "text_upload", [{ ...visit, statement: "The inspection of 9 Elm Way is on Thursday, December 31 at 1 PM.", supersedes_id: (tables.facts.find((f) => f.statement === visit.statement) as Row).id, change_type: "changed" }]));
+    return (body: string) => toldOf(other.id, body);
+  };
+  const right = "The inspection is on Thursday, December 31 at 1 PM. I will email you a list of three plumbers by Wednesday, December 30.";
+  for (const as of [user, va]) {
+    const told = await run(PLUMBERS, as);
+    assert.deepEqual(await told(right), []);
+    // The older day of the inspection, and the day the promise had before the move.
+    assert.deepEqual(await told("The inspection is on Wednesday, December 30."), PHOTO_LINE);
+    assert.deepEqual(await told(right.replace("Wednesday, December 30", "Monday, December 28")), [["Monday, December 28", NEW_DAY, as === user ? "Diane" : "Patrick"]]);
+  }
+  // The same for a promise whose sentence names no day.
+  const told = await run({ ...PLUMBERS, statement: "Diane will email Connie a list of three plumbers." }, user);
+  assert.deepEqual(await told(right), []);
+  assert.deepEqual(await told("The inspection is on Wednesday, December 30."), PHOTO_LINE);
+});
+
+stillDay("g17: an open question that repeats the older year does not make it stand, a checked note of the thing does", async () => {
+  const furnace = { section: "properties", tag: "Detail", statement: "The furnace at 58 Lindell Avenue was replaced in 2016." };
+  const run = async (other: Row, check = true) => {
+    clean();
+    const first = await add(user, "First call", "text_upload", [furnace, { ...COMPS, statement: "Diane will send the listing description.", follow_up_date: null, suggested_task: { title: "Draft the listing description", description: "With the year of the furnace.", category: "Document prep" } }]);
+    await submit(first);
+    const second = await add(user, "Second call", "text_upload", [other]);
+    if (check) await submit(second);
+    answer = { draft: "Hello.", gaps: [] };
+    const [ticket] = tables.tasks;
+    await redraft(ticket.id);
+    const note = tables.facts.find((f) => f.statement === furnace.statement) as Row;
+    await user("answerFact", { fact_id: note.id, answer: "not_right", from_statement: note.statement, statement: "No, make it 2018." });
+    await va("settleAnswer", { fact_id: note.id, from_statement: note.statement, statement: furnace.statement.replace("2016", "2018") });
+    return toldOf(ticket.id, "The furnace was replaced in 2016.");
+  };
+  const line = [["2016", "2018", true]];
+  assert.deepEqual(await run({ section: "questions", statement: "Can the Prances find the furnace paperwork to confirm the 2016 replacement at 58 Lindell Avenue?" }), line);
+  assert.deepEqual(await run({ section: "properties", tag: "Detail", statement: "The guest house has a furnace from 2016." }, false), line);
+  assert.deepEqual(await run({ section: "properties", tag: "Detail", statement: "The guest house has a furnace from 2016." }), []);
+});
+
+stillDay("g32: of two years in one note the one that left is named, on the thing it was said of", async () => {
+  const home = { section: "properties", tag: "Detail", statement: "14 Cedar Lane has a roof from 2015 and a kitchen redone in 2020." };
+  const first = await add(user, "First call", "text_upload", [home, { ...COMPS, statement: "Diane will send the listing description.", follow_up_date: null, suggested_task: { title: "Draft the listing description", description: "With the upgrades.", category: "Document prep" } }]);
+  await submit(first);
+  const [ticket] = tables.tasks;
+  answer = { draft: "Hello.", gaps: [] };
+  await redraft(ticket.id);
+  await submit(await add(user, "Second call", "text_upload", [{ ...home, statement: home.statement.replace("2015", "2018"), supersedes_id: factOf(first).id, change_type: "changed", changed_from: "2015" }]));
+  for (const old of ["The home has a roof from 2015 and a kitchen redone in 2020.", "Roof from 2015", "Confirm the three bedrooms, two bathrooms, 2015 roof, and 2020 kitchen."]) assert.deepEqual(await toldOf(ticket.id, old), [["2015", "2018", true]], old);
+  for (const none of ["A roof from 2018 and a kitchen redone in 2020.", "The kitchen is from 2020 and the bathrooms are from 2015.", "The roof was seen on January 12, 2015.", "The roof of 2015 Oak Street."]) assert.deepEqual(await toldOf(ticket.id, none), [], none);
+  const change = (a: string, b: string) => { const c = yearReplaced(a, b); return c && [c.was, c.now, c.of]; };
+  assert.deepEqual(change("A 2015 roof and a 2020 kitchen.", "A 2018 roof and a 2020 kitchen."), ["2015", "2018", ["roof"]]);
+  assert.deepEqual(change("A 2015 roof and a 2020 kitchen.", "A 2015 roof and a 2021 kitchen."), ["2020", "2021", ["kitchen"]]);
+  assert.deepEqual(change("The home was built in 1998 and the kitchen redone in 2010.", "The home was built in 1996 and the kitchen redone in 2010."), ["1998", "1996", ["built"]]);
+  for (const [a, b] of [
+    // Two years left, or the one that came belongs to something else.
+    ["A roof from 2015 and a kitchen redone in 2020.", "A roof from 2018 and a kitchen redone in 2021."],
+    ["A roof from 2015 and a kitchen redone in 2020.", "A roof from 2020 and a kitchen redone in 2018."],
+    ["A roof from 2015 and a kitchen redone in 2020.", "A roof from 2018."],
+  ]) assert.equal(change(a, b), null, b);
 });
