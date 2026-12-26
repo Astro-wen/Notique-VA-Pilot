@@ -816,3 +816,17 @@ test("U2: the email, the text, the draft, the list and this are the work itself 
     ]) assert.equal(told(text, said, by_hand), text.replace("#", days[0][0]), text);
   }
 });
+
+test("U3: It is on belongs to the thing of the title where somebody is written to or called to confirm it, reminded of it or let know about it", () => {
+  const [old, now] = ["Wednesday, December 30 at 11 AM", "Thursday, December 31 at 1 PM"];
+  const ask = `It is on ${old}. Ask about parking.`;
+  const read = (title: string, thing: string) => marked(amountParts(ask, [{ ...change(`The ${thing} is on ${old}.`, `The ${thing} is on ${now}.`), by_user: true }], [], "2026-12-26", { title }));
+  for (const [title, thing] of [
+    ["Email Abe to confirm the home inspection", "home inspection"], ["Text Tess to confirm the photo session", "photo session"], ["Call Abe to confirm the home inspection", "home inspection"], ["Email Tom Beale to reschedule the appraisal", "appraisal"], ["Call the photographer to move the photo session at 9 Elm Street", "photo session"],
+    ["Write to Abe to confirm the home inspection", "home inspection"], ["Send Tess a reminder of the closing", "closing"], ["Send a short reminder to Tess and Paul of the closing", "closing"], ["Let Tess know about the closing", "closing"], ["Let the sellers know about the appraisal", "appraisal"],
+  ]) assert.equal(read(title, thing), ask.replace(old, `~${old}~${now}`), title);
+  for (const [title, thing] of [
+    ["Email Abe to confirm the zoom about the closing", "closing"], ["Call Abe to confirm lunch after the closing", "closing"], ["Text Tess to confirm the cleaners for the photo session", "photo session"], ["Call Tess to book the caterer for the closing", "closing"], ["Email Paul to move the meeting about the appraisal", "appraisal"], ["Call Tess to meet at the closing", "closing"],
+    ["Send Tess a reminder of the talk on the closing", "closing"], ["Send Tess a reminder of the dinner after the closing", "closing"], ["Send Tess a photo of the closing", "closing"], ["Let Tess know about the party after the closing", "closing"], ["Let Tess know about the class on the closing", "closing"], ["Let Tess know the caterer for the closing", "closing"],
+  ]) assert.equal(read(title, thing), ask, title);
+});
