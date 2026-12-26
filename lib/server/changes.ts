@@ -588,7 +588,7 @@ function withOtherDays(task: AnyTask, notes: ChangeNote[], kept: Found[], to: nu
   };
   const stands = (n: ChangeNote) => ["approved", "edited"].includes(n.verdict) && !n.resolved_at && !notes.some((x) => x.supersedes_id === n.id && x.verdict !== "declined" && x.verdict !== "insufficient");
   const found = notes
-    .filter((n) => n.checked && [...MATTERS, PROMISES].includes(n.section) && !!n.event_day && n.event_day >= (task.said_on as string) && stands(n) && alone(n))
+    .filter((n) => n.checked && n.id !== task.origin_fact_id && [...MATTERS, PROMISES].includes(n.section) && !!n.event_day && n.event_day >= (task.said_on as string) && stands(n) && alone(n))
     .flatMap((n) => {
       const older = olderDay([task.title, withoutCorrection(task.description), task.promise ?? ""], n.statement, n.subject, readOn(n));
       return older ? [{ thing: older.thing, at: n.created_at, change: { note: n, before: older.said, at: n.created_at, byUser: false, older_day: older.day } }] : [];
@@ -616,11 +616,14 @@ function onlyDay(c: Change): boolean {
   if (amounts(now).sort().join() !== amounts(was).sort().join()) return false;
   const [here, there] = [addresses(was), addresses(now)];
   if (here.length && there.length && !here.some((x) => there.some((y) => samePlace(x, y)))) return false;
+  // "Only homes with a garage" asks for more than another day.
+  if ((now.match(ASKS_MORE) ?? []).some((w) => !new RegExp(`\\b${w}\\b`, "i").test(was))) return false;
   // A promise is told for its day alone: in other words it is no change. See movedFigure. Any other note may say more.
   if (c.note.section === PROMISES || !/[a-z]{4}/i.test(was.replace(DATED, " "))) return true;
   const left = (text: string) => plain(text.replace(DATED, " ").replace(CLOCK, " ").replace(/\b(?:is|are|was|were|has|have|been|now|set|moved|to|for|on|at)\b|[,.]/gi, " "));
   return left(now) === left(was);
 }
+const ASKS_MORE = /\b(?:only|with|without|must|except|instead|least|most|under|over|also)\b/gi;
 const DATED = new RegExp(`(?:${WEEKDAY.source},?\\s+)?(?:${DAY.source})(?:,?\\s+\\d{4}\\b)?|${WEEKDAY.source}`, "gi");
 /** Whether a text names any day or hour, in any way. */
 const namesDay = (text: string) => [DAY, WEEKDAY, ANY_DAY, SHORT_DAY].some((says) => says.test(text));

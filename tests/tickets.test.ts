@@ -742,6 +742,7 @@ test("e56 e65: finished text without any day is not told that only a day changed
   assert.ok(told("next_steps", "The visit is on January 8.", "The visit is off."));
   assert.ok(told("next_steps", "Ruth will send the offer at $620,000 by January 8.", "Ruth will send the offer at $630,000 by January 11."));
   assert.ok(told("timeline", "The closing is on January 22.", "The closing is on January 29, and Nora leaves the piano."));
+  assert.ok(told("next_steps", "Ruth will send four homes by January 4.", "Ruth will send only homes with a garage by January 6."));
   assert.equal(told("timeline", "The closing is on January 22.", "The closing is moved to January 29."), false);
   assert.equal(told("next_steps", "Ruth will send Nora the comps by Monday, January 4.", "Ruth will send Nora the comps by Tuesday, December 29."), false);
 });
