@@ -118,7 +118,7 @@ def handle(fn, a):
         S["moved"] = a["event_id"]
         return {"project_id": "p2", "client_name": a["client_name"]}
     if fn == "deleteRefused":
-        return {"why": None}
+        return {"why": None, "cancels": 2}
     if fn == "pollProject":
         return {"working": 0, "changed": False}
     if fn == "getTask":
@@ -677,6 +677,7 @@ def main():
         page.click("[data-modal] button:text-is('Delete')")
         page.wait_for_selector("[data-modal] button:text-is('Keep')")
         check("Deleting says that it is for good", "are deleted for good." in page.inner_text("[data-modal]"))
+        page.wait_for_selector("[data-modal] >> text=2 requests that came from it are deleted too.")
         page.click("[data-modal] button:text-is('Keep')")
         page.click("[data-modal] button:text-is('Cancel')")
         S.pop("earlier")
@@ -1337,7 +1338,11 @@ def small_words(browser, session):
         fn, args = body.get("fn"), body.get("args") or {}
         if fn == "answerFact" and args["answer"] == "not_right":
             S["calls"].append((fn, args))
-            S["said"] = dict(S["said"], text=args["statement"])
+            S["said"] = None if args.get("statement") == S["facts"][0]["statement"] else dict(S["said"], text=args["statement"])
+            data = {"ok": True, **({} if S["said"] else {"back": True})}
+        elif fn == "answerFact" and args.get("answer_at"):
+            S["calls"].append((fn, args))
+            S["said"] = dict(S["said"], text=args["words"])
             data = {"ok": True}
         else:
             data = handle(fn, args)
@@ -1354,7 +1359,7 @@ def small_words(browser, session):
             card["gone"] = slow["list"] = True
         if fn == "getProject":
             data["failedUploads"] = [{"id": "u1", "title": "Offer letter.docx", "unreadable": True}, {"id": "u2", "title": "Walk through"}]
-            data["facts"], data["userAnswered"] = [], [dict(S["facts"][0], answer=S["said"])]
+            data["facts"], data["userAnswered"] = ([], [dict(S["facts"][0], answer=S["said"])]) if S["said"] else ([dict(S["facts"][0], verdict="approved")], [])
             data["contacts"] = []
             if state.get("bare"):
                 data.update(empty=True, events=[], userAnswered=[], needsInput=[], tasks=[], cancelled=[], failedUploads=[], pendingEvents=0)
@@ -1402,6 +1407,36 @@ def small_words(browser, session):
     page.wait_for_selector("text=You said: The home needs four bedrooms.")
     sent = last_call("answerFact")
     check("d25: the note keeps its sentence and gets the new words", sent.get("from_statement") == "The home needs three bedrooms." and sent.get("statement") == "The home needs four bedrooms.", str(sent))
+
+    # Back to the words of the note.
+    note = page.locator("[id^='note-']", has_text="The home needs three bedrooms.")
+    if note.locator("button:text-is('Not right')").count() == 0:
+        note.locator("button[aria-expanded=false]").click()
+    note.locator("button:text-is('Not right')").click()
+    page.fill("[id^='note-'] textarea", "The home needs three bedrooms.")
+    page.click("[id^='note-'] button:text-is('Save')")
+    page.wait_for_selector("text=You said:", state="detached")
+    page.wait_for_timeout(300)
+    check("e8: her correction taken back leaves the note without a line", "The home needs three bedrooms." in main() and "Sent to" not in note.inner_text(), note.inner_text())
+
+    S["said"] = {"text": "No, only two.", "question": "Are three enough?", "at": NOW}
+    page.goto(f"{BASE}/agent?project={PID}")
+    page.wait_for_selector("text=We could not read")
+    page.click("section h3 button")
+    note.locator("button[aria-expanded=false]").click()
+    note.locator("button:text-is('Not right')").click()
+    check("e48: her answer stands in the box, under its question", note.locator("textarea").input_value() == "No, only two." and "Are three enough?" in note.inner_text() and "Not true" not in note.inner_text(), note.inner_text())
+    note.locator("textarea").fill("Yes, three.")
+    note.locator("button:text-is('Save')").click()
+    page.wait_for_selector("text=You answered: Yes, three.")
+    sent = last_call("answerFact")
+    check("e48: another answer is sent in place of the first", (sent.get("answer"), sent.get("words"), sent.get("answer_at")) == ("answer", "Yes, three.", NOW), str(sent))
+    S["said"]["settled"] = True
+    page.goto(f"{BASE}/agent?project={PID}")
+    page.wait_for_selector("text=We could not read")
+    page.click("section h3 button")
+    note.locator("button[aria-expanded=false]").click()
+    check("e48: once it is settled it cannot be changed", note.locator("button:text-is('Not right')").count() == 0, note.inner_text())
 
     page.click("[role=tab]:has-text('Requests')")
     row = lambda name: page.locator("li button", has_text=name).inner_text()

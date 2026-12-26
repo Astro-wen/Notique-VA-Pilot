@@ -291,6 +291,8 @@ export function DealFacts({
 
   const fixBox = (f: Fact, fixes: Fixes) => (
     <div className="py-3">
+      {/* What she answers stays in sight. */}
+      {isAnswer(f) ? [f.statement, f.answer?.question].map((said) => (said ? <p key={said} className="mb-1 text-[15px] leading-snug text-ink-2 [overflow-wrap:anywhere]">{said}</p> : null)) : null}
       <p className="mb-2 text-[15px] font-semibold">What is right?</p>
       <FixNote
         fact={asSaid(f)}
