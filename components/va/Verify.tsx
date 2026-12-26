@@ -978,7 +978,13 @@ export function Verify({ nav, eventId }: { nav: VaNav; eventId: string }) {
       const verified = res.accepted ? `${plural(res.accepted, "note")} verified` : "No notes verified";
       leave(`Submitted. ${verified}${asked ? `, ${asked} for ${first}` : ""}.`, { message: submittedLine(first, detail.project.client_name, res.accepted, asked), reopen: true });
     } catch (err) {
-      say("submit", (err as Error).message);
+      // It was submitted already, by the press whose answer was lost or by another VA, or a note changed: show what is true now.
+      if ((err as { status?: number }).status === 409) {
+        setConfirm(false);
+        await load();
+        nav.refreshCounts();
+        toast((err as Error).message);
+      } else say("submit", (err as Error).message);
     } finally {
       setBusy(false);
     }
