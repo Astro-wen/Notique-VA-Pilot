@@ -800,6 +800,10 @@ export function AddEventDialog({ open, onClose, projects, agentId, defaultProjec
       </label>
     ) : null;
 
+  // With somebody else in it. A recording for several clients is the User talking alone.
+  const consent =
+    kind === "audio" && !several && !(memo && memoBox) ? <p className="text-[13px] text-ink-2">Everyone in the conversation must agree to be recorded.</p> : null;
+
   const wordsBox = (label?: string) => (
     <Textarea
       aria-label={label}
@@ -896,6 +900,7 @@ export function AddEventDialog({ open, onClose, projects, agentId, defaultProjec
         {kept}
         {kind === "note" ? words : picker}
         {memoBox}
+        {consent}
         {kind === "note" ? null : words}
         {clientFields}
         {kind === "files" ? (
@@ -953,6 +958,7 @@ export function AddEventDialog({ open, onClose, projects, agentId, defaultProjec
 
         {picker}
         {memoBox}
+        {consent}
         {words}
         {sendTrouble}
       </div>

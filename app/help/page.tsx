@@ -45,6 +45,7 @@ function forUser(assistant: string | null, mail: boolean, address: string | null
       ["What do Unverified and Verified mean?", "An Unverified note has not been checked yet. A Verified note matches what was said."],
       ["Why is there a request I did not send?", `It came from a conversation, or you asked ${assistant ? `${assistant} another way` : "for it another way"}. Cancel it if you do not need it.`],
       [`Does ${assistant ?? "Notique"} contact my clients?`, "Never. You send everything yourself."],
+      ["Do I have to ask before I record?", "Yes. Ask everyone first. Record only if they all agree."],
       ["How do I add an email?", email],
       ...(told ? [["How will I know when something waits on me?", told] satisfies QA] : []),
       ["Who can see what I add?", `${assistant ? `${assistant} and the` : "The"} Notique team. Other agents cannot. ${assistant ? `${assistant} or the` : "The"} team can make a link that shows one client's checked notes for 14 days to anyone who has it. Outside services write out your recordings and draft your notes.`],
