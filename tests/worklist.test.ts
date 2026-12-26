@@ -28,7 +28,7 @@ import { checkBy,
 import { afterPromise, byDue, openDue } from "@/components/va/due";
 import { laterThanPromised } from "@/components/va/promisedHour";
 import { oneDay, writtenDates } from "@/lib/client/figures";
-import { dueOrder, expected } from "@/lib/client/format";
+import { dueOrder, expected, toLocalInput } from "@/lib/client/format";
 import type { Task } from "@/lib/types";
 import type { News } from "@/lib/server/news";
 import type { ClientIn, ConversationIn, NoteIn, SenderIn, TicketIn, WorklistInput, WorkUser } from "@/lib/server/worklist";
@@ -699,7 +699,8 @@ test("an ETA after the promised day says so on Today", () => {
   const noon = { day_time: "noon" };
   assert.deepEqual(row(la(30, 17), "2026-12-30", noon), ["dates", "Due in 7 days", "ETA Wed, Dec 30, 5:00 PM PST. Promised for Wed, Dec 30 at noon PST.", "late"]);
   assert.deepEqual(row(la(30, 12), "2026-12-30", { day_kind: "before" }), ["dates", "Due in 6 days", "ETA Wed, Dec 30, 12:00 PM PST. Promised before Wed, Dec 30.", "late"]);
-  assert.deepEqual(row(la(23, 17), "2026-12-23", noon), ["tickets", "Due today", "ETA today, 5:00 PM PST. Promised for today at noon PST.", "late"]);
+  // Since round 29 the hour counts here too, as the whole day does above: it has passed.
+  assert.deepEqual(row(la(23, 17), "2026-12-23", noon), ["tickets", "Overdue by 1 hour", "ETA today, 5:00 PM PST. Promised for today at noon PST.", "late"]);
   assert.deepEqual(row(la(23, 13), "2026-12-23", noon), ["tickets", "Overdue by 40 minutes", "ETA today, 1:00 PM PST. Promised for today at noon PST.", "late"]);
   assert.deepEqual(row(la(30, 12), "2026-12-30", noon)?.slice(2), ["Wed, Dec 30, 12:00 PM PST", "plain"]);
   // On the promised day or before it, the ETA is all there is to say.
@@ -1140,4 +1141,34 @@ test("f13: a day that a thing is named with comes up, whoever cannot be there", 
     assert.equal(day(statement), null, statement);
     assert.equal(oneDay(statement, "2026-12-25"), null, statement);
   }
+});
+
+/* ---------- Round 29, wave 6 ---------- */
+
+test("f51: work without an ETA is overdue once the hour it is needed by has passed, on Today, on Tickets and for the admin", () => {
+  const nine = ticket({ status: "received", promised: "2026-12-23", is_request: true, day_time: "9 AM" });
+  const row = (over: Partial<TicketIn>, now: Date) => { const p = placeTicket({ ...nine, ...over }, now, LA, "Jarvis"); return [p?.group, p?.rank, p?.reason, p?.tone, p?.when]; };
+  assert.deepEqual(row({}, la(23, 8, 30)), ["tickets", 1, "Due today", "today", "Needed by today at 9 AM PST"]);
+  assert.deepEqual(row({}, la(23, 11)), ["tickets", 0, "Overdue by 2 hours", "late", "Needed by today at 9 AM PST"]);
+  assert.deepEqual(row({}, la(23, 23, 30)).slice(0, 4), ["tickets", 0, "Overdue by 14 hours", "late"]);
+  assert.deepEqual(row({ status: "waiting" }, la(23, 11)).slice(0, 4), ["tickets", 3, "Overdue by 2 hours, waiting on Jarvis", "waiting"]);
+  // An ETA that comes after that hour does not make it in time.
+  assert.deepEqual(row({ eta: la(23, 17).toISOString() }, la(23, 11)).slice(0, 4), ["tickets", 0, "Overdue by 2 hours", "late"]);
+  assert.equal(row({ eta: la(23, 17).toISOString() }, la(23, 8))[2], "Due today");
+  // The hour is the one of the User.
+  assert.equal(placeTicket({ ...nine, agent_id: MORGAN.id }, la(23, 8, 30), DENVER, "Morgan")?.reason, "Overdue by 30 minutes");
+  // Without an hour, before a day, and at the hour of a showing, the day itself is in time.
+  assert.equal(row({ day_time: null }, la(23, 23, 30))[2], "Due today");
+  assert.equal(row({ promised: "2026-12-24", day_kind: "before" }, la(23, 23, 30))[2], "Due today");
+  assert.equal(row({ day_kind: "for" }, la(23, 23, 30))[2], "Due today");
+  const late = (now: Date) => buildWorklist({ users: [JARVIS], clients: [], tickets: [nine], conversations: [], notes: [], watched: [], lastActivity: new Map(), activityComplete: true, senders: [], admin: true, assistants: new Map() }, now).groups.find((g) => g.key === "late")?.items.map((i) => i.reason);
+  assert.deepEqual([late(la(23, 8, 30)), late(la(23, 11))], [[], ["Overdue by 2 hours"]]);
+  // Tickets says the same.
+  const soon = (hours: number) => {
+    const local = toLocalInput(new Date(Date.now() + hours * 3600000).toISOString(), LA);
+    const [h, m] = local.slice(11).split(":").map(Number);
+    return openDue({ ...nine, promised: local.slice(0, 10), day_time: `${h % 12 || 12}:${String(m).padStart(2, "0")} ${h < 12 ? "AM" : "PM"}` } as unknown as Task, LA, "Jarvis");
+  };
+  assert.deepEqual([soon(-2.01).group, soon(-2.01).text, soon(-2.01).tone], ["overdue", "Overdue by 2 hours", "bad"]);
+  assert.notEqual(soon(1).group, "overdue");
 });

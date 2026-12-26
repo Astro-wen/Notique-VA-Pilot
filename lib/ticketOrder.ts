@@ -1,4 +1,4 @@
-import { fromLocalInput, hourOf, missesDay, toLocalInput } from "./client/format";
+import { fromLocalInput, hourOf, missesDay, promisedAt, toLocalInput } from "./client/format";
 import type { Task } from "./types";
 
 type Placed = Pick<Task, "number" | "eta" | "eta_older" | "promised" | "day_met" | "day_kind" | "day_time" | "mark" | "assigned_at" | "created_at">;
@@ -25,6 +25,13 @@ export function standsAt(t: Placed, now: Date, tz: string): Standing {
     return { rank: 0, at, number: t.number };
   }
   return { rank: !eta && t.mark === "New" ? -1 : 0, at: Date.parse(eta ?? t.assigned_at ?? t.created_at), number: t.number };
+}
+
+/** The moment the work was needed or promised by, once it has passed: from then on it is late as with an ETA. Null without an hour, where the whole day is in time. */
+export function hourPassed(t: Pick<Task, "promised" | "day_kind" | "day_time">, now: Date, tz: string): number | null {
+  const at = promisedAt(t);
+  const by = at ? fromLocalInput(at, tz)?.getTime() : undefined;
+  return by !== undefined && by <= now.getTime() ? by : null;
 }
 
 export const inOrder = (a: Standing, b: Standing): number => a.rank - b.rank || a.at - b.at || a.number - b.number;

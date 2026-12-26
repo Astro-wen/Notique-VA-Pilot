@@ -1,7 +1,7 @@
 /* Where an open ticket stands on the screens of the VA: its group, its words and its place. Pure functions. */
 import { dateTime, inSentence, remaining, spanWords } from "@/lib/client/format";
 import { nextWorkDay } from "@/lib/server/time";
-import { inOrder, standsAt, type Standing } from "@/lib/ticketOrder";
+import { hourPassed, inOrder, standsAt, type Standing } from "@/lib/ticketOrder";
 import type { Task } from "@/lib/types";
 import { dayLine, etaOf, missedDay, wantedText } from "./words";
 
@@ -35,6 +35,8 @@ function promisedFor(task: Task, tz: string): { group: "overdue" | "today" | "so
   const at = Date.parse(task.promised) - (task.day_kind === "before" ? 86400000 : 0);
   const today = Date.parse(ymd(tz));
   const text = wantedText(task, dayLine(task.promised, ymd(tz)), Date.parse(task.promised) < today);
+  const passed = hourPassed(task, new Date(), tz);
+  if (passed !== null) return { group: "overdue", text, late: spanWords(passed, Date.now(), tz) };
   return { group: at < today ? "overdue" : at === today ? "today" : at <= soonEnd(tz) ? "soon" : "later", text, late: at < today ? spanWords(at, today, "UTC") : null };
 }
 

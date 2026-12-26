@@ -25,7 +25,7 @@ import { practiceMailAllowed } from "./mail/practice/allowed";
 import { dayText as dayIn, missesDay, spanWords, tzAbbr, wantedText } from "@/lib/client/format";
 import type { AmountPart } from "@/lib/client/amounts";
 import { CALLED_OFF, HAPPENED, NOT_THEN, STREET_NEXT, WEEK_OF, oneDay, writtenDates } from "@/lib/client/figures";
-import { standsAt } from "@/lib/ticketOrder";
+import { hourPassed, standsAt } from "@/lib/ticketOrder";
 import { CLOSED, FINISHED, OPEN_CONVERSATION, OPEN_WORK } from "@/lib/tickets";
 
 // The VA's daily worklist: one list across every user the VA serves, read from what is already stored.
@@ -352,7 +352,7 @@ export interface Placed {
  * what it needs, an ETA, however near that day is: the nearest day first, then the ones without a day by age. Of those, what no VA
  * has opened comes first and what waits on the user last. What is new is always sent, also from behind the cut.
  * An ETA that misses the promised day (missesDay) gives way to it. The row goes by the promised day then: it is due
- * on that day and overdue after it, whatever the ETA says. It names both. An ETA given before the day changed plays no part.
+ * on that day and overdue after it, or after its hour when it has one, whatever the ETA says. It names both. An ETA given before the day changed plays no part.
  * Inside a group the tickets stand as on the page Tickets (standsAt).
  * Wherever a waiting ticket is listed, the row says who it waits on.
  */
@@ -366,9 +366,10 @@ export function placeTicket(t: TicketIn, now: Date, tz: string, userFirst: strin
   const ahead = (day: number, row: Omit<Placed, "group" | "rank">): Placed | null => (day < back ? { group: "tickets", rank: waiting ? 3 : 2, ...row } : day - today <= SOON_DAYS ? { group: "dates", rank: 0, day, ...row } : null);
   /** The hour as every row says one, "6 PM HST". */
   const hour = (day: number) => ({ day_time: t.day_time ? `${t.day_time} ${tzAbbr(tz, new Date(day * DAY_MS + DAY_MS / 2))}` : null });
+  const passed = hourPassed(t, now, tz);
   /** What the row says of the last day it is in time. */
   const dueOn = (day: number): { reason: string; tone: WorkTone } => {
-    const { reason, tone }: { reason: string; tone: WorkTone } = day < today ? { reason: `Overdue by ${today - day === 1 ? "1 day" : `${today - day} days`}`, tone: "late" } : { reason: `Due ${dayReason(day, today).reason.toLowerCase()}`, tone: day === today ? "today" : "plain" };
+    const { reason, tone }: { reason: string; tone: WorkTone } = passed !== null ? { reason: `Overdue by ${spanWords(passed, now.getTime(), tz)}`, tone: "late" } : day < today ? { reason: `Overdue by ${today - day === 1 ? "1 day" : `${today - day} days`}`, tone: "late" } : { reason: `Due ${dayReason(day, today).reason.toLowerCase()}`, tone: day === today ? "today" : "plain" };
     return waiting ? { reason: `${reason}, waiting on ${userFirst}`, tone: "waiting" } : { reason, tone };
   };
 
@@ -385,14 +386,14 @@ export function placeTicket(t: TicketIn, now: Date, tz: string, userFirst: strin
     const row = {
       at,
       ...(byDay ? dueOn(first) : { reason: waiting ? `${due.reason}, waiting on ${userFirst}` : due.reason, tone: waiting ? ("waiting" as const) : due.tone }),
-      ...(byDay && first >= today ? { tone: "late" as const } : {}),
+      ...(byDay && first >= today && passed === null ? { tone: "late" as const } : {}),
       // Both are named. The time of the ETA is said when it is all that misses.
       when: first === null || promised === null ? due.when : `ETA ${dayWords(day, today)}${day === promised ? `, ${timeText(eta, tz)}` : ""}. ${wantedText({ ...t, ...hour(promised) }, dayWords(promised, today), promised < today)}.`,
     };
     const shown = first ?? day;
     if (shown > today) return ahead(shown, row);
     if (waiting) return { group: "tickets", rank: 3, ...row };
-    return { group: "tickets", rank: (byDay ? first < today : due.tone === "late") ? 0 : 1, ...row };
+    return { group: "tickets", rank: (byDay ? first < today || passed !== null : due.tone === "late") ? 0 : 1, ...row };
   }
 
   const opened = new Date(t.assigned_at ?? t.created_at);
@@ -400,7 +401,7 @@ export function placeTicket(t: TicketIn, now: Date, tz: string, userFirst: strin
     const row = { at, ...dueOn(last), when: wantedText({ ...t, ...hour(promised) }, promised === today ? "today" : dayText(promised, today), promised < today) };
     if (last > today) return { group: "eta", rank: -2, ...row };
     if (waiting) return { group: "tickets", rank: 3, ...row };
-    return { group: "tickets", rank: last < today ? 0 : 1, ...row };
+    return { group: "tickets", rank: last < today || passed !== null ? 0 : 1, ...row };
   }
   // "Opened" is what a VA does, here and on the ticket. What came out of a conversation, nobody sent.
   const since = `${SENT.includes(t.requested_via ?? "") ? "Sent" : "Since"} ${dayWords(localDay(opened, tz), today)}`;
