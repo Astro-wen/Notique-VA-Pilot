@@ -787,3 +787,9 @@ test("k5: a draft that gives the older amount to another house gets no line, and
   for (const body of ["Your budget is $600,000.", "9 Oak Street is listed at $600,000. Your budget is $600,000.", "I will send you homes up to $600,000 like 9 Oak Street.", "We tour 9 Oak Street and look at homes listed at $600,000.", "Here is the plan.\n\nIt is listed at $600,000.", "We tour 9 Oak Street and 12 Elm Street. It is listed at $600,000.", "Price: $600,000"]) assert.equal(line(body, ...budget), 1, body);
   for (const body of ["18 Maple Court will be listed at $600,000.", "18 Maple Court is listed at $600,000.", "Your home will be listed at $600,000.", "After 9 Oak Street sold, your home is listed at $600,000.", "After 9 Oak Street sold, the home is listed at $600,000.", "9 Oak Street and 18 Maple Court, listed at $600,000.", "I was at 9 Oak Street, and we list at $600,000."]) assert.equal(line(body, ...maple), 1, body);
 });
+
+test("k15: an amount behind up to or under is the budget, also where a street is named as an area", () => {
+  const budget = change("Dana's budget is up to $600,000.", "Dana's budget is up to $650,000.");
+  for (const text of ["Diane will send Dana homes near Oak Street up to $600,000.", "Diane will send Dana homes on Elm Street up to $600,000.", "Diane will send Dana condos around 41st Ave under $600,000.", "Diane will send Dana 3 Ballard condos up to $600,000."]) assert.equal(read(text, budget), text.replace("$600,000", "~$600,000~$650,000"));
+  for (const text of ["Diane will show Dana 9 Oak Street, listed at $600,000.", "Diane will show Dana 9 Oak Street at $600,000, the condo under the bridge."]) assert.equal(read(text, budget), text);
+});
