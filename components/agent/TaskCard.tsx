@@ -5,6 +5,7 @@ import { MAYBE_DROPPED, changeForUser, changedSinceWords, correctionForTicket, c
 import { backLine, notStarted, withBack } from "@/lib/client/back";
 import { OPENED_LINE, forHerToRead, originLine } from "@/lib/client/origin";
 import { hourSaid } from "@/lib/server/hour";
+import { readRequestDraft, writeRequestDraft } from "@/lib/client/requestDraft";
 import { addToRequest, fileMark, notThrough, type FilesSent } from "@/lib/client/requestFiles";
 import { sameTry, type Try } from "@/lib/client/tries";
 import { firstName, sendTo, sentTo } from "@/lib/client/who";
@@ -61,8 +62,15 @@ export function TaskFormDialog({ open, onClose, projectId, task, onSaved, projec
   const sent = useRef<FilesSent>(new Map());
   // The same words sent again are the same request, however long she waited.
   const tried = useRef<Try | null>(null);
+  // What was typed for a new request waits on the device until it is sent. An edit has its request to start from.
+  const scope = `${me?.profile.id ?? ""}:${projectId}`;
+  const [restored, setRestored] = useState(false);
+  const hasDraft = useRef(false);
+  // On the way in, the fields still hold what stood there the last time the dialog was open.
+  const opening = useRef(false);
   useEffect(() => {
     if (!open) return;
+    opening.current = true;
     setFiles([]);
     setFileProblem(null);
     setMade(null);
@@ -79,16 +87,48 @@ export function TaskFormDialog({ open, onClose, projectId, task, onSaved, projec
     setLocked(null);
     setMissing({});
     setFailed(null);
+    const draft = task ? null : readRequestDraft(scope);
+    hasDraft.current = !!draft;
+    setRestored(!!draft);
+    if (draft) {
+      if (projects && (draft.pid === NONE || clients.some((c) => c.id === draft.pid))) setPid(draft.pid);
+      setTitle(draft.title);
+      setDescription(draft.description);
+      setNeeded(draft.needed);
+      setHour(draft.hour);
+      setDated(!!draft.needed);
+    }
     // Only when the dialog opens or a different request is edited. The parent refreshes in the
     // background and hands in a new object each time, which must never wipe what is being typed.
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [open, task?.id]);
+  useEffect(() => {
+    if (opening.current) {
+      opening.current = false;
+      return;
+    }
+    if (!open || task || made) return;
+    if (title.trim() || description.trim()) {
+      writeRequestDraft({ scope, pid, title, description, needed, hour });
+      hasDraft.current = true;
+    } else dropDraft();
+  }, [open, task, made, scope, pid, title, description, needed, hour]);
+  /** Sent, cancelled or emptied: nothing of it is kept. */
+  function dropDraft() {
+    if (hasDraft.current) writeRequestDraft(null);
+    hasDraft.current = false;
+  }
   const titleBox = useRef<HTMLDivElement>(null);
   useGrow(titleBox, title, 168, open);
   // The text of a request or a suggestion that a conversation opened is written for the assistant. She changes its name and its day here.
   const theirs = !!task && !forHerToRead(task);
   // What the ticket keeps, whichever words its first line uses here.
   const details = () => correctionForTicket(description, task?.description ?? "");
+  /** Left with Cancel, the words go. The X, Escape or a tap outside can be a slip, so then they wait for the next time. */
+  function cancel() {
+    dropDraft();
+    onClose();
+  }
   function finish(saved: Task) {
     onSaved(saved);
     onClose();
@@ -117,6 +157,7 @@ export function TaskFormDialog({ open, onClose, projectId, task, onSaved, projec
     if (!task) tried.current = sameTry(tried.current, { pid, title, description, marks, needed, hour });
     try {
       const saved = task ? await rpc<Task>("updateTask", { task_id: task.id, title, ...(theirs ? {} : { description: details() }), ...(dayMoved ? { needed_by: needed || null, ...(hour || wasHour ? { needed_time: hour || null } : {}) } : {}) }) : await rpc<Task>("createTask", { id: tried.current?.id, project_id: pid, title, description, ...(files.length ? { files: marks } : {}), ...(needed ? { needed_by: needed, ...(hour ? { needed_time: hour } : {}) } : {}) }, { limitMs: SEND_MS });
+      dropDraft();
       if (!task && files.length) return await sendFiles(saved);
       finish(saved);
     } catch (err) {
@@ -182,7 +223,7 @@ export function TaskFormDialog({ open, onClose, projectId, task, onSaved, projec
       title={task ? "Edit request" : "New request"}
       footer={
         <>
-          <Button disabled={busy && files.length > 0} onClick={onClose}>{locked ? "Discard change" : "Cancel"}</Button>
+          <Button disabled={busy && files.length > 0} onClick={cancel}>{locked ? "Discard change" : "Cancel"}</Button>
           {canMessage ? (
             <Button variant="primary" busy={busy} onClick={sendAsMessage}>
               Send as message
@@ -197,6 +238,25 @@ export function TaskFormDialog({ open, onClose, projectId, task, onSaved, projec
     >
       <div className="space-y-4">
         {locked ? <p className="rounded-lg bg-warn-soft px-3 py-2 text-[13px] text-warn">{locked}</p> : null}
+        {restored ? (
+          <p className="flex flex-wrap items-baseline gap-x-3 text-[13px] text-ink-2">
+            Restored from earlier.
+            <Button
+              size="sm"
+              variant="link"
+              onClick={() => {
+                setTitle("");
+                setDescription("");
+                setNeeded("");
+                setHour("");
+                setDated(false);
+                setRestored(false);
+              }}
+            >
+              Clear text
+            </Button>
+          </p>
+        ) : null}
         {projects && !task ? (
           <Field label="Client" error={missing.client}>
             <Select value={pid} onChange={(e) => {
@@ -224,6 +284,7 @@ export function TaskFormDialog({ open, onClose, projectId, task, onSaved, projec
               value={title}
               onChange={(e) => {
                 setTitle(e.target.value.replace(/\s*\n\s*/g, " "));
+                setRestored(false);
                 setMissing((m) => ({ ...m, title: undefined }));
               }}
               onKeyDown={(e) => {
@@ -236,7 +297,10 @@ export function TaskFormDialog({ open, onClose, projectId, task, onSaved, projec
         </div>
         {theirs ? null : (
           <Field label="Details (optional)">
-            <Textarea rows={4} maxLength={2000} value={description} onChange={(e) => setDescription(e.target.value)} placeholder="What it should cover, tone, anything to avoid" />
+            <Textarea rows={4} maxLength={2000} value={description} onChange={(e) => {
+                setDescription(e.target.value);
+                setRestored(false);
+              }} placeholder="What it should cover, tone, anything to avoid" />
           </Field>
         )}
         {task ? null : <RequestFiles files={files} assistant={assistant} busy={busy} problem={fileProblem} onChange={setFiles} onProblem={setFileProblem} />}
