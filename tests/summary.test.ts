@@ -1,7 +1,10 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
+import { profileNote } from "@/components/dealNote";
+import { correctedParts, inBrackets, withOldDay } from "@/lib/client/promises";
 import { inNoNote, staleIn } from "@/lib/client/summary";
 import { leavesIt } from "@/lib/server/lastTalk";
+import type { Fact } from "@/lib/types";
 
 const READ = "2026-12-25";
 const note = (statement: string, more: Record<string, unknown> = {}) => ({ statement, ai_statement: statement, verdict: "approved", changed_from: null, follow_up_date: null, follow_up_condition: null, ...more });
@@ -60,4 +63,25 @@ test("e18: an amount or a day of the summary that is in no note", () => {
   // What it was before, and the day of the conversation, are no lost notes.
   assert.deepEqual(names("Photos moved from January 5 to January 7. The top is $655,000, up from $640,000.", note("Photos are on January 7."), note("The top is $655,000.", { changed_from: "$640,000" })), []);
   assert.deepEqual(names("Ruth talked with Dora on Friday, December 25.", top), []);
+});
+
+test("e22: a promise marks the price and the day that the User corrected on another note", () => {
+  const at = { event_occurred_at: "2026-12-25T18:00:00Z", created_at: "2026-12-25T18:01:00Z" };
+  const promise = { ...at, id: "p", section: "next_steps", tag: "User", follow_up_date: "2026-12-28", day_kind: "by", follow_up_condition: null, statement: "Ruth will write the offer for 14 Birch Lane with $450,000 and closing on Friday, January 29." } as Fact;
+  const price = { ...at, id: "a", section: "decisions", statement: "Leo wants to offer $440,000 for 14 Birch Lane.", corrected_from: "Leo wants to offer $450,000 for 14 Birch Lane.", corrected_at: "2026-12-25T19:00:00Z" } as Fact;
+  const closing = { ...at, id: "b", section: "timeline", statement: "Leo is closing on Friday, February 5.", corrected_from: "Leo is closing on Friday, January 29.", corrected_at: "2026-12-25T19:00:00Z" } as Fact;
+  const all = [promise, price, closing];
+  const read = (p: Fact, notes: Fact[]) => inBrackets(correctedParts(p, notes) ?? [{ text: "-" }]);
+  const NOW = "Ruth will write the offer for 14 Birch Lane with $450,000 (now $440,000) and closing on Friday, January 29 (now Friday, February 5).";
+  assert.equal(read(promise, all), NOW);
+  assert.ok(profileNote("Leo Marsh", all, null).includes(`1. ${NOW} (due Mon, Dec 28, 2026)`));
+  // Not another figure, not a price corrected before the promise was made, and no other kind of note.
+  assert.equal(read({ ...promise, statement: "Ruth will send three homes under $500,000." }, all), "-");
+  assert.equal(read({ ...promise, created_at: "2026-12-25T20:00:00Z" }, all), "-");
+  assert.equal(read({ ...promise, section: "budget" }, all), "-");
+  assert.equal(read(promise, [promise, { ...price, corrected_from: undefined }]), "-");
+  // Its own older day is marked too, without a new one behind it.
+  const start = promise.statement.indexOf("Birch");
+  assert.deepEqual(withOldDay(promise.statement, correctedParts(promise, all), { start, end: start + 5 }).filter((p) => p.now !== undefined).map((p) => [p.text, p.now]), [["Birch", ""], ["$450,000", "$440,000"], ["Friday, January 29", "Friday, February 5"]]);
+  assert.deepEqual(withOldDay("Ruth calls.", null, null), [{ text: "Ruth calls." }]);
 });

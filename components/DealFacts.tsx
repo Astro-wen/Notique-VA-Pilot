@@ -1,11 +1,14 @@
 "use client";
 import { useEffect, useRef, useState } from "react";
 import { BadgeCheck, CalendarClock, Check, ChevronDown, CircleDashed } from "lucide-react";
+import type { AmountPart } from "@/lib/client/amounts";
 import { namesOldAmount, saysAgain } from "@/lib/client/figures";
+import { correctedParts, withOldDay } from "@/lib/client/promises";
 import { canSayNotRight } from "@/lib/client/asked";
 import { clock, dateOnly, dayUnder, inSentence, oldDay } from "@/lib/client/format";
 import { OPEN_SECTIONS, PROFILE_GROUPS, type Fact } from "@/lib/types";
 import { sentTo } from "@/lib/client/who";
+import { Struck } from "./Amounts";
 import { FixNote, type Correction, type Fixes } from "./agent/FixNote";
 import { criterion } from "./criterion";
 import { ordered, underTitles } from "./dealNote";
@@ -41,7 +44,7 @@ function tagLabel(fact: Fact, user?: string | null): string | null {
  * The User reads "Unverified" on a note only with `mixed`, when others beside it are checked, and never "Verified".
  * She reads no label either: the sentence says it. Only under Criteria she reads how firm a note is, beside its date. The VA reads a mark only on a note that is not simply verified, and none on one the User said is not true.
  */
-export function FactRow({ fact, tz, action, asUser, userName, sourced, mixed = true, change, confirm, lineAction, inside, opened = false }: { fact: Fact; /** The quote stands open from the start. */ opened?: boolean; tz?: string; action?: React.ReactNode; /** On a phone this stands at the end of the date line, in place of `action`. */ lineAction?: React.ReactNode; /** Stands under the quote of an opened note. */ inside?: React.ReactNode; asUser?: boolean; userName?: string; sourced?: boolean; mixed?: boolean; /** The line of its request that says what changed, for the User. */ change?: string | null; /** The User is asked about this note: the question stands above it, and the ways to answer above its source. */ confirm?: { question?: React.ReactNode; field?: React.ReactNode; buttons?: React.ReactNode } }) {
+export function FactRow({ fact, tz, action, asUser, userName, sourced, mixed = true, change, parts = null, confirm, lineAction, inside, opened = false }: { fact: Fact; /** The quote stands open from the start. */ opened?: boolean; tz?: string; action?: React.ReactNode; /** On a phone this stands at the end of the date line, in place of `action`. */ lineAction?: React.ReactNode; /** Stands under the quote of an opened note. */ inside?: React.ReactNode; asUser?: boolean; userName?: string; sourced?: boolean; mixed?: boolean; /** The line of its request that says what changed, for the User. */ change?: string | null; /** A promise with the figures marked that the User corrected on another note, see correctedParts. */ parts?: AmountPart[] | null; /** The User is asked about this note: the question stands above it, and the ways to answer above its source. */ confirm?: { question?: React.ReactNode; field?: React.ReactNode; buttons?: React.ReactNode } }) {
   const [open, setOpen] = useState(opened);
   const label = asUser ? null : tagLabel(fact, userName);
   const firm = asUser ? criterion(fact) : null;
@@ -89,15 +92,7 @@ export function FactRow({ fact, tz, action, asUser, userName, sourced, mixed = t
       <div className="min-w-0 flex-1">
         {confirm?.question ? <p className="mb-1 text-[15px] font-semibold leading-snug [overflow-wrap:anywhere]">{confirm.question}</p> : null}
         <p className={cx("text-[15px] leading-snug", confirm?.question ? "text-ink-2" : confirm && fact.section === "questions" ? "font-semibold" : "font-medium")}>
-          {old ? (
-            <>
-              {fact.statement.slice(0, old.start)}
-              <s className="text-ink-3">{fact.statement.slice(old.start, old.end)}</s>
-              {fact.statement.slice(old.end)}
-            </>
-          ) : (
-            fact.statement
-          )}
+          {withOldDay(fact.statement, parts, old).map((part, i) => (part.now !== undefined ? <Struck key={i} part={part} /> : part.text))}
           {quote && !beside ? <> {quote}</> : null}
         </p>
         {fact.answer && asUser ? <p className="mt-1 text-[15px] leading-snug [overflow-wrap:anywhere]">You {fact.answer.not_right ? "said" : "answered"}: {fact.answer.text}</p> : null}
@@ -319,7 +314,7 @@ export function DealFacts({
                 const canSay = canSayNotRight(f) && (!unsettled || !!f.answer?.not_right);
                 const canClose = !f.unverified && !unsettled && OPEN_SECTIONS.includes(f.section);
                 const say = f.section === "next_steps" ? "Mark done" : "Mark resolved";
-                if (!resolveInPlace) return <FactRow key={f.id} fact={f} tz={tz} asUser={asUser} mixed={mixed} change={changes?.get(f.id)} />;
+                if (!resolveInPlace) return <FactRow key={f.id} fact={f} tz={tz} asUser={asUser} mixed={mixed} change={changes?.get(f.id)} parts={correctedParts(f, facts, tz)} />;
                 return (
                   <AnswerRow key={f.id} answered={answered} row={f}>
                     {(held) => (
@@ -356,6 +351,7 @@ export function DealFacts({
                           sourced={!!one}
                           mixed={mixed}
                           change={changes?.get(f.id)}
+                          parts={correctedParts(f, facts, tz)}
                           inside={
                             notRight && canSay ? (
                               <Button

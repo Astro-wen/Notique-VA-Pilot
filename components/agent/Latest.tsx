@@ -2,8 +2,10 @@
 import { useEffect, useRef, useState } from "react";
 import { BadgeCheck } from "lucide-react";
 import { byWhen, dateOnly, inSentence, isPast, noteDay, oldDay, toLocalInput } from "@/lib/client/format";
-import { hasFigures, namesDay, namesOldAmount, partsWithOld, rewordedSince, saysAgain, withoutRepeats } from "@/lib/client/figures";
+import { figureParts, hasFigures, namesDay, namesOldAmount, rewordedSince, saysAgain, withoutRepeats } from "@/lib/client/figures";
+import { correctedParts, withOldDay } from "@/lib/client/promises";
 import type { EventRow, Fact } from "@/lib/types";
+import { Struck } from "../Amounts";
 import { Button, Card, Fold } from "../ui";
 import { FixNote, type Correction, type Fixes } from "./FixNote";
 
@@ -79,8 +81,10 @@ export function Latest({
   const notes = fresh || !event.summary ? facts.filter((f) => f.event_id === event.id && !!f.unverified === fresh) : [];
   // A note the User corrected, or is correcting, never leaves the list.
   const stays = (f: Fact) => fresh && (!!f.confirmed_by_user || fixes.open === f.id);
+  // A promise that names a figure she corrected on another note is among the promises, where that is marked. Until it is checked she can put it right only here.
+  const news = (f: Fact) => correctedParts(f, facts, tz);
   const rows = withoutRepeats(
-    notes.filter((f) => stays(f) || (f.section !== "questions" && f.section !== "people" && (hasFigures(f.statement) || !!f.follow_up_date))),
+    notes.filter((f) => stays(f) || ((fresh || !news(f)) && f.section !== "questions" && f.section !== "people" && (hasFigures(f.statement) || !!f.follow_up_date))),
     stays,
   );
   const shown = all || rows.length <= SHOW + 2 ? rows : rows.slice(0, SHOW);
@@ -170,17 +174,19 @@ export function Latest({
                   <>
                     <div className="flex items-start gap-3">
                       <p className="min-w-0 flex-1 text-sm text-ink-2">
-                        {partsWithOld(f.statement, old).map((part, i) =>
-                          part.old ? (
-                            <s key={i} className="text-ink-3">
-                              {part.text}
-                            </s>
-                          ) : part.figure ? (
-                            <strong key={i} className="font-semibold tabular-nums text-ink">
-                              {part.text}
-                            </strong>
+                        {withOldDay(f.statement, news(f), old).flatMap((part, i) =>
+                          part.now !== undefined ? (
+                            <Struck key={i} part={part} />
                           ) : (
-                            part.text
+                            figureParts(part.text).map((p, n) =>
+                              p.figure ? (
+                                <strong key={`${i} ${n}`} className="font-semibold tabular-nums text-ink">
+                                  {p.text}
+                                </strong>
+                              ) : (
+                                p.text
+                              ),
+                            )
                           ),
                         )}
                       </p>

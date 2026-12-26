@@ -301,12 +301,6 @@ export function namesDay(text: string, day: string, today: string): boolean {
   return mentions(text, today).some((m) => m.day === day);
 }
 
-/** Cuts a text into figures like figureParts, with the part from `old` marked as no longer true. */
-export function partsWithOld(text: string, old: { start: number; end: number } | null): (FigurePart & { old?: boolean })[] {
-  if (!old) return figureParts(text);
-  return [...figureParts(text.slice(0, old.start)), { text: text.slice(old.start, old.end), figure: false, old: true }, ...figureParts(text.slice(old.end))];
-}
-
 /**
  * Where a promise still names the day it was due before, while `due` is its day now. Null unless exactly one date in it
  * can be a due day, and that one is certainly the old one: a day `was` knows, or a deadline that comes before `due`.

@@ -18,7 +18,7 @@ export function Amounts({ text, changes, corrected, hand, onAfter }: { text: str
   );
 }
 
-const Struck = ({ part }: { part: AmountPart }) => (
+export const Struck = ({ part }: { part: AmountPart }) => (
   <span className="tabular-nums">
     <s className="text-ink-3">{part.text}</s>{part.now ? ` ${part.now}` : null}
   </span>
