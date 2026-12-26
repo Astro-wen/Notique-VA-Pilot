@@ -599,6 +599,14 @@ test("d1 d78: a promise that got another day, hour or amount is a change like an
   assert.deepEqual(onOpen([old, own], { ...pull, origin_fact_id: own.id }), []);
   assert.equal(onOpen([old, own], pull).length, 1);
   assert.deepEqual(onOpen(moves("next_steps", "Ruth will email Hal by Monday, December 28.", "Ruth will email Hal by Friday, January 1."), { title: "Email the lender" }), []);
+  // The words differ, and the weekday is the one of that week. A deadline, another week and another date are not it.
+  const meets = moves("next_steps", "Hal meets the inspector at 118 Fern St on Tuesday, December 29 at 10 AM.", "Hal meets the inspector at 118 Fern St on Wednesday, December 30 at 2 PM.");
+  const near = { created_at: "2026-12-23T12:00:00Z" };
+  const later = meets.map((n, i) => (i ? { ...n, created_at: at(24) } : n));
+  const hal = (title: string, over: object = near) => onOpen(later, { title, description: "What to bring.", ...over }).length;
+  assert.equal(hal("Write Hal a text about the inspection on Tuesday"), 1);
+  for (const title of ["Write Hal a text by Tuesday", "Write Hal a text for Tuesday, January 5", "Write Hal a text for Thursday"]) assert.equal(hal(title), 0, title);
+  assert.equal(hal("Write Hal a text about the inspection on Tuesday", { created_at: "2026-12-20T12:00:00Z" }), 0);
   // What another promise was due by is no day this work rests on.
   assert.deepEqual(onOpen([old, own], { title: "Find two plumbers", description: "Send them by Monday, December 28." }), []);
 });

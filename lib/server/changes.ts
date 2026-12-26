@@ -364,10 +364,18 @@ function movedFigure(before: string, n: ChangeNote): boolean {
 const DUE_BY = /\b(?:by|due|until|no later than)\s+(?:noon\s+)?(?:on\s+)?(?:(?:mon|tues|wednes|thurs|fri|satur|sun)day,?\s+)?$/i;
 /** Whether a sentence names a day that is no deadline: "the inspection is on Tuesday". */
 const arranged = (text: string) => [...text.matchAll(new RegExp(`(?:${WEEKDAY.source},?\\s+)?(?:${DAY.source})|${WEEKDAY.source}`, "gi"))].some((m) => !DUE_BY.test(text.slice(0, m.index)));
-/** Whether these words still name a day or an amount that the change took away. */
-function namesOld(text: string, c: Change): boolean {
+/** Whether a text of that moment means this day by its weekday alone: "the inspection on Tuesday", within the week before it. A deadline is the request's own. */
+function meansDay(text: string, day: string, written: string): boolean {
+  const ahead = (Date.parse(`${day}T12:00:00Z`) - Date.parse(written)) / 86400000;
+  if (!(ahead > -1 && ahead < 7)) return false;
+  const name = new Date(`${day}T12:00:00Z`).toLocaleDateString("en-US", { weekday: "long", timeZone: "UTC" }).toLowerCase();
+  return [...text.matchAll(WEEKDAYS)].some((m) => m[0].toLowerCase() === name && !DUE_BY.test(text.slice(0, m.index)) && !new RegExp(`^,?\\s+(?:the\\s+\\d|${DAY.source})`).test(text.slice(m.index + m[0].length)));
+}
+/** Whether these words still name a day or an amount that the change took away. written: when the words were. */
+function namesOld(text: string, c: Change, written: string): boolean {
   const old = (c.old ?? []).map((x) => (c.note.section === PROMISES ? x.replace(new RegExp(DAY, "g"), (day, at: number) => (DUE_BY.test(x.slice(0, at)) ? " " : day)) : x));
-  return namesGone(text, old.flatMap((x) => correctedAway(x, c.note.statement, readOn(c.note))));
+  const gone = old.flatMap((x) => correctedAway(x, c.note.statement, readOn(c.note)));
+  return namesGone(text, gone) || gone.some((x) => typeof x.was === "string" && meansDay(text, x.was, written));
 }
 
 /** A turn in the deal: with one of these in only one of the two sentences, more changed than the money. */
@@ -535,7 +543,7 @@ export function changedSince(task: AnyTask, notes: ChangeNote[], steps: Map<stri
   const kept = changesIn(task, notes, steps, Date.parse(task.created_at), to);
   const request = { title: task.title, text: `${task.title} ${task.description}`, words: `${task.title}. ${withoutCorrection(task.description)}` };
   // What the draft says counts for the old day and the old amount only: its other words can be about anything.
-  return shown(kept.filter((c) => !elsewhere(request, c.note, c.before) && (namesOld(`${task.title}\n${withoutCorrection(task.description)}\n${task.text ?? ""}`, c) || shares(request, c.note, c.before, names))));
+  return shown(kept.filter((c) => !elsewhere(request, c.note, c.before) && (namesOld(`${task.title}\n${withoutCorrection(task.description)}\n${task.text ?? ""}`, c, task.created_at) || shares(request, c.note, c.before, names))));
 }
 
 /** Finished work the User has not used yet. */
