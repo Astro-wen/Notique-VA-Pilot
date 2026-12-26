@@ -37,6 +37,7 @@ export function Summary({ text, notes, read, className }: { text: string; notes:
 export function Latest({
   event,
   earlier,
+  older,
   facts,
   due,
   vaName,
@@ -48,6 +49,8 @@ export function Latest({
 }: {
   event: EventRow;
   earlier?: boolean;
+  /** A newer one is there and not on the page yet. */
+  older?: boolean;
   facts: Fact[];
   due?: string | null;
   /** Her assistant's first name. */
@@ -141,7 +144,7 @@ export function Latest({
   const day = dateOnly(event.occurred_at, tz);
   return (
     <Card className="p-4">
-      <p className="text-[13px] tabular-nums text-ink-3 pointer-coarse:text-sm">{earlier ? day : `Latest conversation, ${inSentence(day)}`}</p>
+      <p className="text-[13px] tabular-nums text-ink-3 pointer-coarse:text-sm">{earlier || older ? day : `Latest conversation, ${inSentence(day)}`}</p>
       <h2 className="mt-0.5 text-[15px] font-semibold leading-snug">{event.title}</h2>
       {/* Above the numbers, so that nobody takes them for checked. Without a note there is nothing to say about checking them. */}
       {fresh && facts.some((f) => f.event_id === event.id) ? (

@@ -519,7 +519,8 @@ async function withWaiting(known: Map<string, Omit<ChangeNote, "checked"> & { pr
  * What changed for the client of each ticket while it was open, by ticket, from the conversations that have been read.
  * The lists count what the ticket shows, so both come from here. Only notes that replaced another one or that the User
  * corrected can be a change, and only those are read, with the new ones that can give another day to a thing the work names.
- * With changedAfter or changedAfterForUser: what changed since each was delivered.
+ * With changedAfter or changedAfterForUser: what changed since each was delivered. One a VA has put to the lead counts as not checked: without it
+ * the older note would read as the one that stands.
  */
 async function changesOn(tasks: ChangeTask[], since: typeof changedSince = changedSince): Promise<Map<string, ChangedSince[]>> {
   if (tasks.length === 0) return new Map();
@@ -547,7 +548,7 @@ async function changesOn(tasks: ChangeTask[], since: typeof changedSince = chang
   const changedByVa = new Set(byVa.map((r) => r.object_id));
   const [steps, events, sent] = await Promise.all([
     stepsOf(fixed.filter((id) => known.has(id))),
-    inParts(eventIds, 100, async (ids) => q(await db().from("events").select("id,status,title,occurred_at,submitted_at").in("id", ids).in("status", ["submitted", "ready", "in_review"])) as { id: string; status: string; title: string; occurred_at: string | null; submitted_at: string | null }[]),
+    inParts(eventIds, 100, async (ids) => q(await db().from("events").select("id,status,title,occurred_at,submitted_at").in("id", ids).in("status", ["submitted", "ready", "in_review", "escalated"])) as { id: string; status: string; title: string; occurred_at: string | null; submitted_at: string | null }[]),
     logOf(["event.submit"], Array.from(new Set([...known.values()].flatMap((n) => (changedByVa.has(n.id) ? [n.event_id] : []))))),
   ]);
   // What a VA wrote before the conversation was submitted for the first time is part of its first check.

@@ -556,6 +556,8 @@ export function AgentProject({ projectId, preview, onBack, onDeleted, openReques
   const onlyPeople = (e: EventRow) => e.source === "note" && withNotes.has(e.id) && everyNote.every((f) => f.event_id !== e.id || f.section === "people");
   const talk = recent.find((e) => tells(e) && !onlyPeople(e));
   const latest = (talk?.summary ? talk : recent.find(tells)) ?? recent[0];
+  // Conversations that are with the lead are not on this page, so the one shown is not called the latest while a newer one is.
+  const newer = latest ? data.events.filter((e) => e.status === "escalated" && e.occurred_at > latest.occurred_at).length : 0;
   // Nothing is checked yet, and the newest conversation says so. Then the single notes need not say it.
   const mixed = !latest || latest.status === "submitted" || !withNotes.has(latest.id) || data.facts.some((f) => !f.unverified);
 
@@ -678,7 +680,13 @@ export function AgentProject({ projectId, preview, onBack, onDeleted, openReques
             </div>
           ) : null}
           {unread}
-          {latest ? <Latest event={latest} facts={data.facts} due={latest.due_at ?? data.pendingDue} vaName={vaName} verifiedBy={firstName(latest.verified_by) ?? (vaName ? "your assistant" : "Notique")} tz={tz} fixes={fixes} changes={changes} onCorrect={preview ? undefined : correct} /> : null}
+          {newer ? (
+            <div className="flex items-start gap-2 rounded-xl bg-accent-soft px-3.5 py-2.5 text-[13px] text-[#2f55cc] pointer-coarse:text-sm">
+              <Clock className="mt-0.5 h-4 w-4 shrink-0" aria-hidden />
+              <span>{newer === 1 ? "Notique is checking your newer conversation. What it changes is not here yet." : `Notique is checking ${newer} newer conversations. What they change is not here yet.`}</span>
+            </div>
+          ) : null}
+          {latest ? <Latest event={latest} older={newer > 0} facts={data.facts} due={latest.due_at ?? data.pendingDue} vaName={vaName} verifiedBy={firstName(latest.verified_by) ?? (vaName ? "your assistant" : "Notique")} tz={tz} fixes={fixes} changes={changes} onCorrect={preview ? undefined : correct} /> : null}
           {/* What the assistant has not checked yet in the ones before it can be put right as well. */}
           {data.events.filter((e) => e.id !== latest?.id && (e.status === "ready" || e.status === "in_review")).map((e) => <Latest key={e.id} earlier event={e} facts={data.facts} vaName={vaName} tz={tz} fixes={fixes} changes={changes} onCorrect={preview ? undefined : correct} />)}
           {suggested.length ? (

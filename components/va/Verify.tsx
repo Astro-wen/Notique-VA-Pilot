@@ -5,7 +5,7 @@ import { ArrowLeft, Check, CircleHelp, Flag, Loader2, MessageSquare, Pencil, Plu
 import { rpc } from "@/lib/client/api";
 import { checksFor, isRecorded } from "@/lib/checks";
 import { namesOldAmount, changedFrom } from "@/lib/client/figures";
-import { guessedIn, markedIn, nobodySaid } from "@/lib/client/guessed";
+import { guessedIn, markedIn, nobodySaid, quoted } from "@/lib/client/guessed";
 import { inNoNote, staleIn, stillSays } from "@/lib/client/summary";
 import { attends } from "@/lib/server/daykind";
 import { NOT_FINISHED } from "@/lib/server/log";

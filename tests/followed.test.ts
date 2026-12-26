@@ -6925,3 +6925,30 @@ stillDay("k3: of a promise moved by hand after an earlier move, every day it had
   await run(STG.suggested_task.title, [T, F]);
   assert.deepEqual(await toldOf((tables.tasks.find((t) => t.title === STG.suggested_task.title) as Row).id, `You will have it by ${T}.`), [[T, F, "Diane"]]);
 });
+
+/* ---------- Round 30: a newer conversation that is with the lead ---------- */
+
+stillDay("es-es-1, also-p6: while the newer conversation is escalated a request still has its change, and home does not go back to the older day", async () => {
+  const PRICE = { section: "budget", tag: "Budget", statement: "Connie will list the house at $640,000." };
+  const PHOTOS = { section: "timeline", tag: "Other", statement: "The photo session is on Monday, December 28.", follow_up_date: "2026-12-28" };
+  const first = await add(user, "First call", "text_upload", [PRICE, PHOTOS]);
+  await user("correctFact", { fact_id: factOf(first).id, statement: "Connie will list the house at $645,000." });
+  await submit(first);
+  const ticket = await user("createTask", { project_id: PROJECT, title: "Write the listing email", description: "Say that the house is listed at $645,000." });
+  const second = await add(user, "Second call", "text_upload", [
+    { ...PRICE, statement: "Connie will list the house at $629,000.", change_type: "changed", changed_from: "$645,000", supersedes_id: factOf(first).id },
+    { ...PHOTOS, statement: "The photo session is on Wednesday, December 30.", follow_up_date: "2026-12-30", change_type: "changed", supersedes_id: factOf(first, 1).id },
+  ]);
+  await user("correctFact", { fact_id: factOf(second).id, statement: "Connie will list the house at $625,000." });
+  const changes = async (who: typeof user) => (await who("getTask", { task_id: ticket.id })).task.changed_since.map((c: Row) => [c.statement, c.checked, c.by_user]);
+  const coming = async () => (await listOf())[0].coming.map((c: Row) => c.day);
+  const before = [await changes(user), await changes(va), await coming()];
+  const both = [["Connie will list the house at $625,000.", false, true], ["The photo session is on Wednesday, December 30.", false, false]];
+  assert.deepEqual(before, [both, both, ["2026-12-30"]]);
+  await va("escalateEvent", { event_id: second, note: "Two prices." });
+  assert.deepEqual([await changes(user), await changes(va)], before.slice(0, 2));
+  // The older day was replaced, so it does not come back meanwhile.
+  assert.deepEqual(await coming(), []);
+  await va("reopenEvent", { event_id: second });
+  assert.deepEqual([await changes(user), await changes(va), await coming()], before);
+});
