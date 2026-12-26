@@ -123,8 +123,12 @@ test("o21: a promise the model wrote down as well opens one ticket", async () =>
   const real = globalThis.fetch;
   globalThis.fetch = async () => Response.json({ choices: [{ message: { content: JSON.stringify({ facts: both }) } }] });
   const out = await extractFacts({ lines: [{ start_ms: null, speaker: "Diane", text: "I will write the offer for 14 Birch Lane" }], eventTitle: "Call", eventType: "call", occurredAt: "2026-12-24T10:00:00-07:00", timezone: "America/Phoenix", priorFacts: [], ...CAROL, fromEmail: false });
+  // Two promises in one line are two.
+  both[1].statement = "Diane will book the photographer for 14 Birch Lane.";
+  const two = await extractFacts({ lines: [{ start_ms: null, speaker: "Diane", text: "I will write the offer for 14 Birch Lane. And I will book the photographer" }], eventTitle: "Call", eventType: "call", occurredAt: "2026-12-24T10:00:00-07:00", timezone: "America/Phoenix", priorFacts: [], ...CAROL, fromEmail: false });
   globalThis.fetch = real;
   assert.deepEqual(out.facts.map((f) => f.section), ["decisions", "next_steps"]);
+  assert.deepEqual(two.facts.map((f) => [f.section, f.tag, f.suggested_task?.title]), [["next_steps", "User", "Diane will write the offer at $450,000"], ["next_steps", "User", undefined]]);
 });
 
 test("A6: somebody else's promise, and a sentence that promises no work, stay as the model filed them", async () => {
