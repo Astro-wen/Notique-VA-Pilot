@@ -4536,7 +4536,7 @@ test("e48: an answer can be changed until the VA has settled it, and Undo brings
 });
 
 test("e28: the VA's page knows which answers leave the note as it is", async () => {
-  for (const [words, leaves] of [["Yes, she does.", true], ["No, her sister signs too.", undefined]] as const) {
+  for (const [words, leaves] of [["Yes, that is right.", true], ["Yes, she does.", undefined], ["No, her sister signs too.", undefined]] as const) {
     clean();
     const { note, answer } = await askedNotes(words);
     assert.equal((await answer(note.id, va)).leaves, leaves);
@@ -5168,4 +5168,87 @@ stillDay("f2: an instruction that says the promise again in other words has the 
   };
   for (const words of ["Tell Connie that the list of three plumbers is coming by ", "Find three plumbers near the house by ", "Say that Diane will have the plumbers by "]) assert.equal(await run(`${words}Monday, December 28.`), `${words}${NEW_DAY}.`);
   for (const same of ["Ask Connie to choose one of the plumbers by Monday, December 28.", "The lender needs the names of the plumbers by Monday, December 28.", "Tell Connie the offer of the plumbers expires by Monday, December 28.", "Tell Connie about the closing on Monday, December 28."]) assert.equal(await run(same), same);
+});
+
+/* f1: a promise to message the appraiser, and the texts in which the appraisal itself moved. */
+const APPRAISER = { section: "next_steps", tag: "User", subject: "Diane", statement: "Diane will message the appraiser to confirm Monday, December 28.", follow_up_date: "2026-12-28", suggested_task: { title: "Draft the appraiser confirmation message for 22 Alder Street", description: "Two lines.", category: "Follow-up draft" } };
+const MOVED = { section: "timeline", tag: "Date", statement: "The appraisal is on Wednesday, December 30.", change_type: "changed", changed_from: "Monday, December 28" };
+/** listed: the model also named the promise among what the conversation settles. */
+async function appraisal(listed: boolean) {
+  clean();
+  await submit(await add(user, "First meeting", "text_upload", [APPRAISER]));
+  const [ticket, old] = [tables.tasks[0], tables.facts[0]];
+  const second = await add(user, "Texts about the changes", "text_upload", [{ ...MOVED, supersedes_id: old.id }], listed ? [old.id] : []);
+  for (const f of tables.facts.filter((x) => x.event_id === second)) await va("setVerdict", { fact_id: f.id, verdict: "approved" });
+  const ticks = async () => (await va("getEvent", { event_id: second })).event.settles as string[];
+  const names = async () => (await va("submitCancels", { event_id: second })).titles as string[];
+  const send = () => va("submitEvent", { event_id: second, checks: CHECKS });
+  return { ticket, old, second, ticks, names, send };
+}
+
+test("f1: a promise the VA unticked keeps its ticket and stays, also when a note of the conversation replaces it", async () => {
+  for (const listed of [true, false]) {
+    const { ticket, old, second, ticks, names, send } = await appraisal(listed);
+    // What Submit would close is ticked, also where the model only tied the note to the promise.
+    assert.deepEqual([await ticks(), await names()], [[old.id], [APPRAISER.suggested_task.title]], String(listed));
+    await va("updateEventMeta", { event_id: second, settles: [] });
+    assert.deepEqual([await ticks(), await names()], [[], []]);
+    // A decline and its Undo tick nothing that the VA had unticked.
+    const fact_id = factOf(second).id;
+    await va("setVerdict", { fact_id, verdict: "declined" });
+    assert.deepEqual((await va("setVerdict", { fact_id, verdict: "approved" })).settles, []);
+    await send();
+    assert.deepEqual([ticket.status, old.resolved_at, threadOf(ticket).at(-1)], ["received", null, 'Patrick checked "Texts about the changes". This is still needed.']);
+    assert.ok((await va("getProject", { project_id: PROJECT })).facts.some((f: Row) => f.id === old.id));
+    // The checker's way: open again, tick it, submit. Then it goes, and is back after another Reopen.
+    await va("reopenEvent", { event_id: second });
+    assert.deepEqual(await ticks(), []);
+    await va("updateEventMeta", { event_id: second, settles: [old.id] });
+    assert.deepEqual([await ticks(), await names()], [[old.id], [APPRAISER.suggested_task.title]]);
+    await send();
+    assert.deepEqual([ticket.status, !!old.resolved_at, threadOf(ticket).at(-1)], ["cancelled", true, 'Cancelled. "Texts about the changes" made this unnecessary.']);
+  }
+});
+
+test("f1: a promise that a note really replaces is cancelled as before, and Reopen opens it again", async () => {
+  for (const listed of [true, false]) {
+    const { ticket, old, second, ticks, send } = await appraisal(listed);
+    await send();
+    assert.deepEqual([ticket.status, !!old.resolved_at], ["cancelled", true], String(listed));
+    await va("reopenEvent", { event_id: second });
+    assert.deepEqual([ticket.status, old.resolved_at, threadOf(ticket).at(-1), await ticks()], ["received", null, 'Patrick is checking "Texts about the changes" again. This is open again.', [old.id]]);
+    // Unticked now, it stays.
+    await va("updateEventMeta", { event_id: second, settles: [] });
+    await send();
+    assert.deepEqual([ticket.status, old.resolved_at], ["received", null]);
+  }
+});
+
+test("f1: the window names what Submit cancels, and nothing else", async () => {
+  const { second, comps, cleaners, old, off } = await connie();
+  const names = async () => (await va("submitCancels", { event_id: second })).titles;
+  const note = factOf(second);
+  await va("setVerdict", { fact_id: note.id, verdict: "approved" });
+  // The comps go on in the new promise.
+  assert.deepEqual(await names(), [cleaners.title]);
+  // Work somebody has begun stays open.
+  await va("setTaskEta", { task_id: cleaners.id, eta: new Date(Date.now() + 86400000).toISOString() });
+  assert.deepEqual(await names(), []);
+  Object.assign(cleaners, { eta: null, status: "received" });
+  // A promise that is thrown out gives the ticket back to the older one, which is unticked with it.
+  await va("setVerdict", { fact_id: note.id, verdict: "declined" });
+  assert.deepEqual(await names(), [cleaners.title]);
+  await va("updateEventMeta", { event_id: second, settles: [old.id, off.id] });
+  assert.deepEqual((await names()).sort(), [cleaners.title, comps.title].sort());
+  const told = await names();
+  await va("submitEvent", { event_id: second, checks: CHECKS });
+  assert.deepEqual(tables.tasks.filter((t) => t.status === "cancelled").map((t) => t.title).sort(), told.sort());
+  // The work of a note that was thrown out, or whose ticket the VA took off, goes too.
+  clean();
+  const first = await add(user, "First meeting", "text_upload", [COMPS, CLEANERS]);
+  await va("setVerdict", { fact_id: factOf(first).id, verdict: "approved", suggested_task: null });
+  await va("setVerdict", { fact_id: factOf(first, 1).id, verdict: "approved" });
+  assert.deepEqual((await va("submitCancels", { event_id: first })).titles, [COMPS.suggested_task.title]);
+  await va("submitEvent", { event_id: first, checks: CHECKS });
+  assert.deepEqual(tables.tasks.map((t) => t.status), ["cancelled", "received"]);
 });

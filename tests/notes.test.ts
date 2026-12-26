@@ -1598,8 +1598,8 @@ test("d24 d11 e3: an answer in the User's own words brings the summary back only
     assert.equal(await shows(), false);
     return now;
   };
-  assert.deepEqual([await said("Yes, 660 for both."), await said("That's right.")], [true, true]);
-  for (const other of ["Three roofers please", "They want to spend less than that now.", "No. 640 is the top.", "640 is the top", "Not Morgan."]) assert.equal(await said(other), false, other);
+  assert.deepEqual([await said("Yes, 660."), await said("That's right.")], [true, true]);
+  for (const other of ["Yes, 660 for both.", "Three roofers please", "They want to spend less than that now.", "No. 640 is the top.", "640 is the top", "Not Morgan."]) assert.equal(await said(other), false, other);
   // The VA settles it as it stands, and it is back. Not right takes it away again, also when only the day was wrong.
   await user("answerFact", { fact_id: NOTE, answer: "answer", words: "640 is the top", asked: ask });
   await va("settleAnswer", { fact_id: NOTE, from_statement: TOLD });
@@ -1783,4 +1783,19 @@ test("e71: taking a User away from a VA stops the timer of that VA, and not one 
   assert.ok(his.timer_started_at && old.timer_started_at);
   await take(owen.id);
   assert.deepEqual([his.timer_started_at, old.timer_started_at], [null, null]);
+});
+
+test("f46: the note's own words and day, said not to be right, send nothing", async () => {
+  Object.assign(note(), { section: "properties", tag: "Property", statement: "The roof is eleven years old.", verdict: "approved", verified_by: VA.id, verified_at: "2026-12-20T09:00:00Z", follow_up_date: "2026-12-30", suggested_task: null, resolved_at: null, supersedes_id: null });
+  Object.assign(tables.events[0], { status: "submitted", submitted_at: "2026-12-20T09:00:00Z" });
+  tables.tasks = [];
+  const say = (more: Row) => user("answerFact", { fact_id: NOTE, answer: "not_right", from_statement: note().statement, ...more });
+  const [before, rows] = [JSON.stringify(note()), tables.audit_log.length];
+  for (const more of [{ statement: "The roof is eleven years old" }, { statement: " the roof  is eleven years OLD ." }, { statement: note().statement, follow_up_date: "2026-12-30" }]) {
+    assert.deepEqual(await say(more), { ok: true, back: true });
+    assert.deepEqual([JSON.stringify(note()), tables.audit_log.length], [before, rows]);
+  }
+  // Another day, other words and "not true" are sent as before.
+  assert.deepEqual(await say({ statement: note().statement, follow_up_date: "2026-12-31" }), { ok: true });
+  assert.equal(note().verdict, "insufficient");
 });

@@ -1383,6 +1383,38 @@ async function untickReplaced(p: Profile, event: { id: string; settles?: unknown
   return next;
 }
 
+/** The VA took these earlier notes off "Did this settle anything earlier?" though a note of the conversation replaces them. The last row counts. */
+const UNTICKED = "event.untick";
+const untickedOn = async (eventId: string): Promise<Set<string>> => new Set<string>(((await logOf([UNTICKED], [eventId])).at(-1)?.detail as { ids?: string[] } | null)?.ids ?? []);
+
+/** The earlier notes ticked for a conversation: the ones kept with it, and what its own notes replace, until the VA unticks that. */
+async function ticksOf(event: any): Promise<string[]> {
+  const ticked: string[] = Array.isArray(event.settles) ? event.settles : [];
+  if (event.status === "submitted") return ticked;
+  const notes = ((await fetchNotes([event.id], "id,verdict,supersedes_id")) as { id: string; verdict: string; supersedes_id: string | null }[]).filter((f) => ["pending", "approved", "edited"].includes(f.verdict));
+  const replaced = (await earlierNotes(notes)).filter((id) => !ticked.includes(id));
+  if (replaced.length === 0) return ticked;
+  const [off, offered] = [await untickedOn(event.id), new Set((await openItemsFor(event)).map((i) => i.id))];
+  return [...ticked, ...replaced.filter((id) => offered.has(id) && !off.has(id))];
+}
+
+/** What the submit of a conversation closes, by its decided notes and its ticks. spared: of these, the ones whose ticket stays in doubt. */
+async function closedBySubmit(event: any, facts: any[]): Promise<{ closed: string[]; spared: Set<string>; off: Set<string> }> {
+  const accepted = facts.filter((f) => f.verdict === "approved" || f.verdict === "edited");
+  // The AI's guesses at what this settles only count where the VA could see and untick them.
+  const [offered, off] = [new Set((await openItemsFor(event)).map((i) => i.id)), await untickedOn(event.id)];
+  // A note left for the User replaces nothing until they answer. The answer settles it.
+  const unanswered = new Set(await earlierNotes(facts.filter((f) => f.verdict === "insufficient")));
+  const replaced = (await earlierNotes(accepted)).filter((id) => !off.has(id));
+  const later = await earlierNotes(await newerAccepted(facts.filter((f) => f.verdict === "declined")));
+  const closed = Array.from(new Set([...replaced, ...later, ...(Array.isArray(event.settles) ? event.settles : []).filter((id: string) => offered.has(id) && !unanswered.has(id))]));
+  // Not when the note that replaces the promise speaks of the User herself under another label: it may be her own
+  // promise in other words. That ticket stays in doubt, and she says whether she still needs it.
+  const about = closed.length ? ((await nameMap([event.agent_id]))[event.agent_id] ?? "").split(" ")[0].toLowerCase() : "";
+  const spared = new Set(accepted.filter((f) => about && f.supersedes_id && !off.has(f.supersedes_id) && f.section === "next_steps" && !isWork(f.tag) && !f.suggested_task && (String(f.subject ?? "").trim() || String(f.statement ?? "")).trim().split(/\s+/)[0].toLowerCase() === about).map((f) => f.supersedes_id as string));
+  return { closed, spared, off };
+}
+
 interface NewerNote {
   id: string;
   event_id: string;
@@ -4202,9 +4234,9 @@ export const handlers: Record<string, Handler> = {
         audioUrl = null;
       }
     }
-    const [openItems, ticketed, escalated_by, answers] = await Promise.all([openItemsFor(event), ticketedNotes(facts, found), event.status === "escalated" ? escalatedBy(event.id, unread) : null, leadAnswers(event.status === "in_review" ? [event.id] : [], unread)]);
+    const [settles, openItems, ticketed, escalated_by, answers] = await Promise.all([ticksOf(event), openItemsFor(event), ticketedNotes(facts, found), event.status === "escalated" ? escalatedBy(event.id, unread) : null, leadAnswers(event.status === "in_review" ? [event.id] : [], unread)]);
     return {
-      event: { ...stripEvent(event), checks: { ...event.checks, by: tickedBy }, review_ms: Number(event.review_ms) },
+      event: { ...stripEvent(event), settles, checks: { ...event.checks, by: tickedBy }, review_ms: Number(event.review_ms) },
       project,
       lines,
       facts,
@@ -4246,7 +4278,12 @@ export const handlers: Record<string, Handler> = {
     if (Array.isArray(args.settles)) {
       // The screen sends the whole set it shows; only the client's current open items are accepted.
       const allowed = new Set((await openItemsFor(event)).map((i) => i.id));
-      patch.settles = Array.from(new Set((args.settles as unknown[]).filter((x): x is string => typeof x === "string" && allowed.has(x)))).slice(0, 50);
+      const ticks = Array.from(new Set((args.settles as unknown[]).filter((x): x is string => typeof x === "string" && allowed.has(x)))).slice(0, 50);
+      patch.settles = ticks;
+      // What a note of the conversation replaces is ticked by itself, so that the VA took it off is kept.
+      const [before, shown] = [await untickedOn(event.id), await ticksOf(event)];
+      const off = Array.from(new Set([...before, ...shown])).filter((id) => allowed.has(id) && !ticks.includes(id));
+      if (off.length !== before.size || off.some((id) => !before.has(id))) wrote(await db().from("audit_log").insert({ actor_id: p.id, action: UNTICKED, object_type: "event", object_id: event.id, detail: { ids: off } }).select("id"));
     }
     if (Number.isFinite(Number(args.add_ms)) && Number(args.add_ms) > 0 && event.status !== "submitted") {
       patch.review_ms = Number(event.review_ms) + Math.min(Number(args.add_ms), 120000);
@@ -4413,7 +4450,7 @@ export const handlers: Record<string, Handler> = {
       if (!turned && row.follow_up_date !== held) await sayOn(on.filter((t) => t.status !== "suggested"), row.follow_up_date ? daySet(p.name, row.follow_up_date) : dayRemoved(p.name));
     } else Object.assign(row, await dayShown(row));
     if (row.follow_up_date !== before || verdict === "pending" || byHand !== undefined) Object.assign(row, { day_was: (await withDayWas([row]))[0].day_was });
-    return { ...withDecider(row, await nameMap([row.verified_by]), event.agent_id), settles };
+    return { ...withDecider(row, await nameMap([row.verified_by]), event.agent_id), settles: await ticksOf({ ...event, settles }) };
   },
 
   /**
@@ -4480,6 +4517,23 @@ export const handlers: Record<string, Handler> = {
     return { ok: true };
   },
 
+  /** The open requests that the submit of a conversation cancels as it is decided now, by title. Verify names them before it. */
+  async submitCancels(ctx, args): Promise<{ titles: string[] }> {
+    const p = staff(ctx);
+    const event = await loadEvent(p, args.event_id);
+    if (!["ready", "in_review"].includes(event.status)) return { titles: [] };
+    const facts = await fetchNotes([event.id], "*");
+    const { closed, spared, off } = await closedBySubmit(event, facts);
+    const accepted = facts.filter((f) => f.verdict === "approved" || f.verdict === "edited");
+    const fallen = facts.filter((f) => f.verdict === "declined" || (accepted.includes(f) && !f.suggested_task)).map((f) => f.id as string);
+    const olds = await inParts(closed.filter((id) => !spared.has(id)), 100, async (part) => q(await db().from("facts").select("id,section,tag").in("id", part)) as { id: string; section: string; tag: string | null }[]);
+    // A promise that is made anew takes its ticket along. See followPromises.
+    const goesOn = (o: { id: string; section: string; tag: string | null }) => accepted.some((f) => f.suggested_task && f.supersedes_id === o.id && !off.has(o.id) && f.section === o.section && (o.section === "next_steps" ? isWork(f.tag) && isWork(o.tag) : ["questions", "risks"].includes(o.section)));
+    const ids = Array.from(new Set([...olds.filter((o) => !goesOn(o)).map((o) => o.id), ...fallen]));
+    const tasks = await inParts(ids, 100, async (part) => q(await db().from("tasks").select("title").in("origin_fact_id", part).eq("status", "received").eq("requested_via", "auto").is("eta", null).order("created_at")) as { title: string }[]);
+    return { titles: tasks.map((t) => t.title) };
+  },
+
   async submitEvent(ctx, args) {
     const p = staff(ctx);
     const event = await loadEvent(p, args.event_id);
@@ -4524,14 +4578,11 @@ export const handlers: Record<string, Handler> = {
 
       // A new note the VA declined takes nothing with it, and one they accepted keeps the ticket of the promise it replaces.
       const declined = facts.filter((f) => f.verdict === "declined");
-      await followPromises({ ...event, status: "submitted" }, accepted.filter((f) => f.suggested_task && f.supersedes_id), []);
+      // So does a promise that the VA unticked.
+      const { closed: supersededIds, spared, off: unticked } = await closedBySubmit(event, facts);
+      await followPromises({ ...event, status: "submitted" }, accepted.filter((f) => f.suggested_task && f.supersedes_id && !unticked.has(f.supersedes_id)), []);
       await settleNotes(event.project_id, facts.map((f) => f.id), { said: standsAsItWas(p, event.title) });
 
-      // The AI's guesses at what this settles only count where the VA could see and untick them.
-      const offered = new Set((await openItemsFor(event)).map((i) => i.id));
-      // A note left for the User replaces nothing until they answer. The answer settles it.
-      const unanswered = new Set(await earlierNotes(facts.filter((f) => f.verdict === "insufficient")));
-      const supersededIds = Array.from(new Set([...(await earlierNotes([...accepted, ...(await newerAccepted(declined))])), ...(Array.isArray(event.settles) ? event.settles : []).filter((id: string) => offered.has(id) && !unanswered.has(id))]));
       if (supersededIds.length) {
         // Only the facts and suggestions this submit actually changes are recorded, so a reopen can put back exactly those.
         const r = await inParts(supersededIds, 100, async (part) => wrote(await db().from("facts").update({ resolved_at: now }).in("id", part).is("resolved_at", null).select("id")) as { id: string }[]);
@@ -4540,10 +4591,6 @@ export const handlers: Record<string, Handler> = {
         const d = await inParts(supersededIds, 100, async (part) => wrote(await db().from("tasks").update({ status: "dismissed" }).in("origin_fact_id", part).eq("status", "suggested").select("id")) as { id: string }[]);
         dismissed.push(...d.map((x) => x.id));
         // A ticket that opened on its own from a promise that no longer stands, and that nobody started, is called off too.
-        // Not when the note that replaces the promise speaks of the User herself under another label: it may be her own
-        // promise in other words. That ticket stays in doubt, and she says whether she still needs it.
-        const about = ((await nameMap([event.agent_id]))[event.agent_id] ?? "").split(" ")[0].toLowerCase();
-        const spared = new Set(accepted.filter((f) => about && f.supersedes_id && f.section === "next_steps" && !isWork(f.tag) && !f.suggested_task && (String(f.subject ?? "").trim() || String(f.statement ?? "")).trim().split(/\s+/)[0].toLowerCase() === about).map((f) => f.supersedes_id as string));
         // A note of this very conversation that the VA threw out is withdrawn below, in its own words.
         const off = supersededIds.filter((id) => !spared.has(id) && !declined.some((f) => f.id === id));
         const stale = await inParts(off, 100, async (part) => wrote(await db().from("tasks").update({ status: "cancelled" }).in("origin_fact_id", part).eq("status", "received").eq("requested_via", "auto").is("eta", null).select("id")) as { id: string }[]);
@@ -4824,6 +4871,8 @@ export const handlers: Record<string, Handler> = {
       if (!["approved", "edited"].includes(fact.verdict) || fact.resolved_at || !canSayNotRight(fact) || fact.statement !== args.from_statement) throw new RpcError(NOTE_CHANGED, 409);
       const words = args.statement === undefined ? NOT_TRUE : str(args.statement, "The wording", 400);
       const day = args.statement === undefined ? undefined : sentDay(args);
+      // The note's own words and day again: nothing is wrong with it, so nothing is sent.
+      if (args.statement !== undefined && sameWords(words, fact.statement) && (day === undefined || day === (await dayHeld(fact)))) return { ok: true, back: true };
       const standing = (await userCorrections([fact.id])).get(fact.id) ?? null;
       const put = (from: string, to: string, resolved_at: string | null) => db().from("facts").update({ verdict: to, resolved_at }).eq("id", fact.id).eq("verdict", from).eq("statement", fact.statement);
       if ((wrote(await put(fact.verdict, "insufficient", now).is("resolved_at", null).select("id")) as { id: string }[]).length === 0) throw new RpcError(NOTE_CHANGED, 409);

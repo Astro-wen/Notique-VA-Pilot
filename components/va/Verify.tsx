@@ -77,6 +77,11 @@ const guessedOn = (f: Fact, context: NoteContext): { note: string[]; ticket: str
   ticket: f.origin === "ai" && f.suggested_task && TASK_SECTIONS.includes(f.section) ? guessedIn(`${f.suggested_task.title}\n${f.suggested_task.description}`, context.lines) : [],
 });
 
+/** What Verify says about a marked word, beside it and once more before Submit. */
+const notSaid = (words: string[]) => `The conversation does not say ${quoted(words, "or")}.`;
+const onlyOnTicket = (words: string[]) => `The ticket says ${quoted(words, "and")}. The conversation does not.`;
+const inNone = (figure: string) => `The summary names ${figure}, which is in no note.`;
+
 /** A text with these words marked. */
 const Marked = ({ text, words }: { text: string; words: string[] }) => markedIn(text, words).map((p, i) => (p.guess ? <mark key={i} className="rounded-sm bg-warn-soft text-warn">{p.text}</mark> : p.text));
 
@@ -244,6 +249,9 @@ export function Verify({ nav, eventId }: { nav: VaNav; eventId: string }) {
   const [search, setSearch] = useState("");
   const [hot, setHot] = useState<string | null>(null);
   const [confirm, setConfirm] = useState(false);
+  // The open requests that Submit would cancel, by title. Null while they are looked up.
+  const [cancels, setCancels] = useState<string[] | null>([]);
+  const lookedUp = useRef(0);
   const [escalate, setEscalate] = useState<string | null>(null);
   const [misfiled, setMisfiled] = useState<"move" | "delete" | null>(null);
   // The notes the bulk button has just approved, while Undo for them is on offer.
@@ -1060,6 +1068,21 @@ export function Verify({ nav, eventId }: { nav: VaNav; eventId: string }) {
     }
     say("submit", null);
     setConfirm(true);
+    void lookUpCancels();
+  }
+
+  /** What Submit cancels hangs on the decisions and the ticks, so those must have reached the server first. */
+  async function lookUpCancels() {
+    const mine = ++lookedUp.current;
+    setCancels(null);
+    let titles: string[] = [];
+    try {
+      await Promise.all([settleQueue.current, bulkRun.current, ...Object.values(saving.current)]);
+      ({ titles } = await rpc<{ titles: string[] }>("submitCancels", { event_id: eventId }));
+    } catch (err) {
+      if (mine === lookedUp.current) say("submit", (err as Error).message);
+    }
+    if (mine === lookedUp.current) setCancels(titles);
   }
 
   /** Keys inside an open form: Ctrl or Cmd with Enter saves it, Escape closes it when nothing was changed. */
@@ -1158,6 +1181,12 @@ export function Verify({ nav, eventId }: { nav: VaNav; eventId: string }) {
   const passing = relativeDay(summary);
   const guessed = readOnly ? [] : guessedIn(summary, detail.lines);
   const missing = readOnly ? [] : inNoNote(summary, facts, saidOn).slice(0, 2);
+  // Before Submit the same lines stand once more, three at most: the figures, and the words that nobody said.
+  const marks = readOnly ? [] : facts.filter((f) => f.verdict !== "declined").map((f) => guessedOn(f, context));
+  const words = Array.from(new Set([...guessed, ...marks.flatMap((m) => m.note)]));
+  const onTicket = Array.from(new Set(marks.flatMap((m) => m.ticket)));
+  const unsaid = words.length ? notSaid(words) : onTicket.length ? onlyOnTicket(onTicket) : null;
+  const figures = [...stale.map((x) => `The summary still says ${x}.`), ...missing.filter((x) => !stale.includes(x)).map(inNone)].slice(0, unsaid ? 2 : 3);
 
   /** What a decided note says: what was decided, and by whom when it was not this VA. */
   const outcome = (f: Fact): string => {
@@ -1543,9 +1572,9 @@ export function Verify({ nav, eventId }: { nav: VaNav; eventId: string }) {
               ) : (
                 <>
                   <p className={cx("pb-1 text-[13px]", summary ? "text-ink-2" : "text-ink-3")}>{summary ? <Marked text={summary} words={[...guessed, ...missing.map((x) => x.replace(/[.$*+?^(){}|[\]\\]/g, "\\$&"))]} /> : "No summary yet."}</p>
-                  {guessed.length ? <p className="pb-1 text-[13px] text-warn">{`The conversation does not say ${quoted(guessed, "or")}.`}</p> : null}
+                  {guessed.length ? <p className="pb-1 text-[13px] text-warn">{notSaid(guessed)}</p> : null}
                   {missing.map((x) => (
-                    <p key={x} className="pb-1 text-[13px] text-warn">{`The summary names ${x}, which is in no note.`}</p>
+                    <p key={x} className="pb-1 text-[13px] text-warn">{inNone(x)}</p>
                   ))}
                   {olderThanCorrection ? <p className="pb-1 text-[13px] text-ink-3">Written before {first}&apos;s correction.</p> : null}
                 </>
@@ -1751,7 +1780,7 @@ export function Verify({ nav, eventId }: { nav: VaNav; eventId: string }) {
                               <p className={cx("text-[15px] font-medium leading-snug", f.verdict === "declined" && "line-through")}>
                                 <Marked text={f.statement} words={guesses.note} />
                               </p>
-                              {guesses.note.length ? <p className="mt-1 text-[13px] text-warn">{`The conversation does not say ${quoted(guesses.note, "or")}.`}</p> : null}
+                              {guesses.note.length ? <p className="mt-1 text-[13px] text-warn">{notSaid(guesses.note)}</p> : null}
                               {saidNotTrue(f) && f.verdict !== "declined" ? <p className="mt-1 text-[13px] text-ink-3">{first} said this is not true.</p> : null}
                               {byUser(f) && !done && !isReworded(f) ? <p className="mt-1 text-[13px] text-ink-3">Corrected by {first}.</p> : null}
                               {isReworded(f) && f.verdict !== "declined" ? <p className="mt-1 text-[13px] text-ink-3">{byUser(f) && !done ? `Corrected by ${first}. ` : ""}Before: {f.ai_statement}</p> : null}
@@ -1884,7 +1913,7 @@ export function Verify({ nav, eventId }: { nav: VaNav; eventId: string }) {
                               {canTask && f.suggested_task && f.verdict !== "declined" ? (
                                 <p className="mt-2 text-[13px] text-ink-2">
                                   <span className="font-medium text-ink">Ticket:</span> <Marked text={f.suggested_task.title} words={guesses.ticket} />
-                                  {guesses.ticket.length ? <span className="mt-1 block text-warn">{`The ticket says ${quoted(guesses.ticket, "and")}. The conversation does not.`}</span> : null}
+                                  {guesses.ticket.length ? <span className="mt-1 block text-warn">{onlyOnTicket(guesses.ticket)}</span> : null}
                                 </p>
                               ) : !readOnly && lacksTicket(f, first) ? (
                                 <p className="mt-2 text-[13px] text-ink-3 [overflow-wrap:anywhere]">
@@ -2052,7 +2081,7 @@ export function Verify({ nav, eventId }: { nav: VaNav; eventId: string }) {
         footer={
           <>
             <Button onClick={() => setConfirm(false)}>Keep reviewing</Button>
-            <Button data-autofocus variant="primary" busy={busy} onClick={submit}>
+            <Button data-autofocus variant="primary" busy={busy || cancels === null} onClick={submit}>
               Submit to {first}
             </Button>
           </>
@@ -2062,16 +2091,21 @@ export function Verify({ nav, eventId }: { nav: VaNav; eventId: string }) {
           <p>{verified ? `${first} will see ${plural(verified, "verified note")}.` : `${first} will see no verified notes.`}</p>
           {toConfirm ? <p>{`You ask ${first} about ${plural(toConfirm, "note")}.`}</p> : null}
           {toDecide ? <p>{`${plural(toDecide, "ticket goes", "tickets go")} to ${first} to decide.`}</p> : null}
+          {cancels?.slice(0, 3).map((title, i) => (
+            <p key={i} className="[overflow-wrap:anywhere]">{`This cancels the request "${title}".`}</p>
+          ))}
+          {cancels && cancels.length > 3 ? <p>{`This cancels ${plural(cancels.length - 3, "more request")}.`}</p> : null}
         </div>
-        {summary && (declined || changed || passing) ? (
+        {(summary && (declined || changed || passing || figures.length)) || unsaid ? (
           <div className="mt-4 text-sm">
-            {declined ? <p className="text-ink">Check that the summary does not mention what you declined.</p> : null}
-            {changed ? <p className="text-ink">Check that the summary still matches the notes.</p> : null}
-            {stale.map((x) => (
-              <p key={x} className="text-ink">{`The summary still says ${x}.`}</p>
+            {summary && declined ? <p className="text-ink">Check that the summary does not mention what you declined.</p> : null}
+            {summary && changed ? <p className="text-ink">Check that the summary still matches the notes.</p> : null}
+            {figures.map((line) => (
+              <p key={line} className="text-ink">{line}</p>
             ))}
+            {unsaid ? <p className="text-ink">{unsaid}</p> : null}
             {passing ? <p className="text-ink">{`The summary says "${passing.toLowerCase()}". ${first} may read it on another day.`}</p> : null}
-            <p className="mt-1.5 text-[13px] text-ink-2">{summary}</p>
+            {summary && (declined || changed || passing || figures.length || guessed.length) ? <p className="mt-1.5 text-[13px] text-ink-2">{summary}</p> : null}
           </div>
         ) : null}
         {problems.submit ? (
