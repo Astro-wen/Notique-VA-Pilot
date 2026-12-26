@@ -50,7 +50,7 @@ test("Today lists no sender of practice mail in a production build", async () =>
   try {
     const { worklistHandlers } = await import("@/lib/server/worklist");
     const va = { id: "va", role: "va", name: "Patrick" } as Profile;
-    const { vaWorklist } = worklistHandlers({ staff: () => va, RpcError: Error } as unknown as ServerKit, async () => new Map(), async () => new Set(), async () => new Map());
+    const { vaWorklist } = worklistHandlers({ staff: () => va, RpcError: Error } as unknown as ServerKit, async () => new Map(), async () => new Set(), async () => new Map(), async () => new Map());
     const senders = async () => ((await vaWorklist({ profile: va } as Ctx, {})) as Worklist).groups.find((g) => g.key === "senders")?.items.length ?? 0;
     assert.equal(await senders(), 1);
     Object.assign(process.env, { NODE_ENV: "production" });

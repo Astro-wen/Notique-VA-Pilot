@@ -6229,3 +6229,23 @@ stillDay("j2: a promise that got another day and still names the older price hid
   await byHand(first, other.replace("Monday, January 4", "Friday, January 8"));
   assert.deepEqual(await seen(), [[], []]);
 });
+
+stillDay("j11, j16: a promise under Coming up, and on the page behind the link, says the price that stands now", async () => {
+  const price = { section: "decisions", tag: "Client", statement: "Connie wants to list 18 Maple Court at $530,000." };
+  const promise = (statement: string) => ({ section: "next_steps", tag: "User", subject: "Diane", statement, follow_up_date: "2026-12-29" });
+  const market = "Diane will put 18 Maple Court on the market at $530,000 on Tuesday, December 29.";
+  const showing = "Diane will show Connie 9 Oak Street, listed at $530,000, on Tuesday, December 29.";
+  await submit(await add(user, "First call", "text_upload", [price, promise(market), promise(showing)]));
+  tables.share_links.push({ id: randomUUID(), token: "t", project_id: PROJECT, revoked_at: null, expires_at: "2099-01-01T00:00:00Z" });
+  const seen = async () => {
+    const home = (await user("listProjects", {}) as unknown as Row[]).find((p) => p.id === PROJECT)!.coming.map((c: Row) => c.text);
+    const page = ((await handlers.shareView({ profile: null } as never, { token: "t" })) as Row).facts.filter((f: Row) => f.section === "next_steps").map((f: Row) => f.statement);
+    return [(await today())[0], home, page].map((rows) => (rows as string[]).sort());
+  };
+  assert.deepEqual(await seen(), [[market, showing], [market, showing], [market, showing]]);
+  const { id } = tables.facts.find((f) => f.statement === price.statement) as Row;
+  await submit(await add(user, "Second call", "text_upload", [{ ...price, statement: "Connie wants to list 18 Maple Court at $535,000.", supersedes_id: id, change_type: "changed", changed_from: "$530,000" }]));
+  const now = [market.replace("$530,000", "$535,000"), showing];
+  assert.deepEqual(await seen(), [now, now, now]);
+  assert.ok(tables.facts.some((f) => f.statement === market));
+});

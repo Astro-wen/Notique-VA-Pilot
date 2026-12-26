@@ -2,7 +2,7 @@ import type { ComingUp } from "@/lib/types";
 import { correctedNotes } from "./correctedNotes";
 import { everyOf } from "./needed";
 import { db } from "./supabase";
-import { SOON_DAYS, comingFilter, localDay, noteDay, type Replaced } from "./worklist";
+import { SOON_DAYS, comingFilter, localDay, noteDay, type PromisesNow, type Replaced } from "./worklist";
 
 const DAY_MS = 86400000;
 
@@ -32,7 +32,7 @@ export async function comingUp(
   projectIds: string[],
   settled: Set<string>,
   now: Date,
-  { replaced, daysOn, fail }: { replaced: Replaced; /** The day somebody set on these tickets, by ticket. */ daysOn: (tasks: string[]) => Promise<Map<string, string | null>>; fail: (error: unknown) => Error },
+  { replaced, daysOn, promisesNow, fail }: { replaced: Replaced; promisesNow: PromisesNow; /** The day somebody set on these tickets, by ticket. */ daysOn: (tasks: string[]) => Promise<Map<string, string | null>>; fail: (error: unknown) => Error },
 ): Promise<(ComingUp & { project_id: string })[]> {
   const today = localDay(now, user.timezone);
   const ymd = (day: number) => new Date(day * DAY_MS).toISOString().slice(0, 10);
@@ -53,14 +53,14 @@ export async function comingUp(
   if (rows.length === 0) return [];
   // The day on a suggested request counts before the one of its note, as on the VA's list.
   const idea = (r: Row) => r.tasks?.find((t) => t.status === "suggested")?.id ?? "";
-  const [old, days] = await Promise.all([replaced(rows.map((r) => r.id)), daysOn(rows.map(idea).filter(Boolean))]);
+  const [old, days, said] = await Promise.all([replaced(rows.map((r) => r.id)), daysOn(rows.map(idea).filter(Boolean)), promisesNow(rows)]);
   return rows
     .flatMap((r) => {
       const heard = Array.isArray(r.events) ? r.events[0] : r.events;
       if (!heard || old.has(r.id) || settled.has(r.id)) return [];
       const typed = !!r.said_at || r.verdict === "edited" || r.verified_by === user.id;
       const day = noteDay({ ...r, said: !!r.said_at, agent_id: user.id, follow_up_date: days.has(idea(r)) ? (days.get(idea(r)) ?? null) : r.follow_up_date, day_off: days.has(idea(r)) && !days.get(idea(r)), typed, said_at: r.said_at ?? heard.occurred_at, tickets: (r.tasks ?? []).map((t) => t.status) }, now, user.timezone);
-      return day === null ? [] : [{ id: r.id, project_id: r.project_id, day: ymd(day), text: r.statement, ...(r.said_at ? { said: true } : {}), unverified: !!r.said_at || (r.verdict === "insufficient" || (heard.status !== "submitted" && r.verified_by !== user.id)) }];
+      return day === null ? [] : [{ id: r.id, project_id: r.project_id, day: ymd(day), text: said.get(r.id) ?? r.statement, ...(r.said_at ? { said: true } : {}), unverified: !!r.said_at || (r.verdict === "insufficient" || (heard.status !== "submitted" && r.verified_by !== user.id)) }];
     })
     .sort((a, b) => a.day.localeCompare(b.day));
 }

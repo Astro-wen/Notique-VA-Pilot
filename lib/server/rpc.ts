@@ -61,7 +61,7 @@ import { dayOfAnEvent, hasItAlready, heardAbout, keepsDay, objectOf, secondJob, 
 import { BY_HAND, NEEDED_BY, actsIn, chainOf, dayKinds, daysSet, everyOf, hangsOn, inParts, logRows, noteKinds, ticketDay, type Act, type LogRow, type PromiseRow, type TicketDay } from "./needed";
 import { isPast, missesDay, newestCorrections } from "@/lib/client/format";
 import { amountParts, asItStands, correctedAway, repeatsOlder, stillThere, type AmountPart, type Correction as DayCorrection, type CorrectedAway } from "@/lib/client/amounts";
-import { promiseParts } from "@/lib/client/promises";
+import { asNow, promiseParts } from "@/lib/client/promises";
 import { hasFigures, saidDays, saysAgain } from "@/lib/client/figures";
 import { bareYears, ownThings, thingsIn, yearReplaced } from "@/lib/client/years";
 import { DAY_LINE, afterLine, changeLine, corrected as correctedNote, correctionIn, correctionLine, cutTitle, cutWords, dayChanged, dayRemoved, daySet, kept, lineForDraft, longDay, sameWork, titleFrom, withCorrection, withoutCorrection, type Changed } from "./work";
@@ -2132,7 +2132,7 @@ async function projectList(agentId: string, forHer: boolean): Promise<ProjectLis
 async function comingFor(agentId: string, projectIds: string[], settled: Set<string>) {
   if (projectIds.length === 0) return [];
   const { timezone } = q(await db().from("profiles").select("timezone").eq("id", agentId).single()) as { timezone: string };
-  return comingUp({ id: agentId, timezone }, projectIds, settled, new Date(), { replaced: replacedNotes, daysOn: (ids) => daysSet(ids, unread), fail: unread });
+  return comingUp({ id: agentId, timezone }, projectIds, settled, new Date(), { replaced: replacedNotes, daysOn: (ids) => daysSet(ids, unread), promisesNow, fail: unread });
 }
 
 /**
@@ -3079,18 +3079,32 @@ async function struckTitles(tasks: Task[], forHer: boolean): Promise<Map<string,
 }
 
 /** The open promises among these notes that name an older amount, in parts, from the changes that strike it in their ticket. A promise without a ticket is read as one that asks for it. */
-async function struckPromises(facts: Fact[], tasks: Task[], project: Project, tz: string): Promise<Map<string, AmountPart[]>> {
+async function struckPromises(facts: Fact[], tasks: Pick<Task, "id" | "title" | "description" | "status" | "origin_fact_id">[], of: (fact: Fact) => { agent_id: string; tz: string }): Promise<Map<string, AmountPart[]>> {
   const named = facts.filter((f) => f.section === "next_steps" && hasFigures(f.statement));
   const asked = named.map((f): ChangeTask => {
     const ticket = tasks.find((t) => t.origin_fact_id === f.id && !["cancelled", "dismissed"].includes(t.status));
     // The promise stands also when its work is delivered, so what changed since then counts.
-    return { id: ticket?.id ?? f.id, project_id: project.id, agent_id: project.agent_id, title: ticket?.title ?? f.statement, description: ticket?.description ?? "", status: "received", created_at: f.created_at, delivered_at: null, origin_fact_id: f.id };
+    return { id: ticket?.id ?? f.id, project_id: f.project_id, agent_id: of(f).agent_id, title: ticket?.title ?? f.statement, description: ticket?.description ?? "", status: "received", created_at: f.created_at, delivered_at: null, origin_fact_id: f.id };
   });
   const changes = await changesOn(asked);
   return new Map(named.flatMap((f, i) => {
-    const parts = promiseParts(f, changes.get(asked[i].id) ?? [], tz);
+    const parts = promiseParts(f, changes.get(asked[i].id) ?? [], of(f).tz);
     return parts ? [[f.id, parts] as const] : [];
   }));
+}
+
+/** The sentences of the promises among these notes that name an older amount, as Copy deal status writes them, for the days that come up. */
+async function promisesNow(notes: { id: string; section: string; statement: string; verdict: string }[]): Promise<Map<string, string>> {
+  const ids = notes.filter((n) => n.section === "next_steps" && n.verdict !== "insufficient" && /\$|\d,\d{3}/.test(n.statement)).map((n) => n.id);
+  if (ids.length === 0) return new Map();
+  type Row = Fact & { events: { agent_id: string; occurred_at: string } };
+  const [facts, tasks] = await Promise.all([
+    inParts(ids, 100, async (part) => q(await db().from("facts").select("id,project_id,section,statement,created_at,events!inner(agent_id,occurred_at)").in("id", part)) as unknown as Row[]),
+    inParts(ids, 100, async (part) => q(await db().from("tasks").select("id,title,description,status,origin_fact_id").in("origin_fact_id", part).order("id")) as Task[]),
+  ]);
+  const zones = await inParts(Array.from(new Set(facts.map((f) => f.events.agent_id))), 100, async (part) => q(await db().from("profiles").select("id,timezone").in("id", part)) as { id: string; timezone: string }[]);
+  const struck = await struckPromises(facts.map((f) => ({ ...f, event_occurred_at: f.events.occurred_at })), tasks, (f) => ({ agent_id: (f as Row).events.agent_id, tz: zones.find((z) => z.id === (f as Row).events.agent_id)!.timezone }));
+  return new Map([...struck].map(([id, parts]) => [id, asNow(parts)]));
 }
 
 /** The same for rows of the VA's Today, which hold less of a ticket than the opened one needs. */
@@ -3944,7 +3958,7 @@ export const handlers: Record<string, Handler> = {
     const asUser = p.role === "agent" || args.as_agent === true;
     // Contacts and what a note said before a correction are read here and not in buildProject, which the public share page also uses.
     const [detail, contacts, allNews] = await Promise.all([buildProject(project, asUser, asUser), projectContacts(project.id), asUser ? [] : newsFrom([project.agent_id], p, unread, true)]);
-    const [struck, { tasks, ...off }, facts, last_talk] = await Promise.all([struckPromises(detail.facts, detail.tasks, project, detail.agent.timezone), asUser ? forHerPage(detail.tasks, project) : withMarks(p, detail.tasks).then(withNewMessages).then((tasks) => ({ tasks })), withCorrectedFrom(detail.facts).then((notes) => (asUser ? notes : withLateDays(notes))), asUser ? null : lastTalk(detail.events, unread)]);
+    const [struck, { tasks, ...off }, facts, last_talk] = await Promise.all([struckPromises(detail.facts, detail.tasks, () => ({ agent_id: project.agent_id, tz: detail.agent.timezone })), asUser ? forHerPage(detail.tasks, project) : withMarks(p, detail.tasks).then(withNewMessages).then((tasks) => ({ tasks })), withCorrectedFrom(detail.facts).then((notes) => (asUser ? notes : withLateDays(notes))), asUser ? null : lastTalk(detail.events, unread)]);
     const news = allNews.filter((n) => n.project_id === project.id);
     const unopened = [...new Set([...news.map(placeOf), ...tasks.filter((t) => t.mark).map((t) => `task:${t.id}`)])];
     const empty = !project.is_own && detail.events.length + detail.tasks.length + detail.files.length === 0 && contacts?.length === 0 && (await hasNothing(project.id));
@@ -6018,7 +6032,7 @@ export const handlers: Record<string, Handler> = {
     if (await closedAccount(project.agent_id)) throw new RpcError(LINK_OVER, 404);
     const detail = await buildProject(project, true);
     // What she put in other words has lost its label, and an old value that is right again is no change: as on her own page.
-    const facts = await withCorrectedFrom(detail.facts);
+    const [facts, struck] = await Promise.all([withCorrectedFrom(detail.facts), struckPromises(detail.facts, detail.tasks, () => ({ agent_id: project.agent_id, tz: detail.agent.timezone }))]);
     // Public page: send only the fields it renders.
     return {
       project: { client_name: project.client_name, deal_type: project.deal_type, area: project.area, budget: project.budget } as Project,
@@ -6033,7 +6047,8 @@ export const handlers: Record<string, Handler> = {
             // Which home a note is about, and whether a criterion is a must have or a deal breaker. Without them the page cannot be read.
             tag: f.section === "needs" && f.confirmed_by_user && f.corrected_from && f.corrected_from !== f.statement ? null : f.tag,
             subject: f.subject,
-            statement: f.statement,
+            // A promise that names an older amount says the one that stands now, as in Copy deal status.
+            statement: struck.has(f.id) ? asNow(struck.get(f.id)!) : f.statement,
             verdict: f.verdict,
             change_type: f.change_type,
             changed_from: saysAgain(f) ? null : f.changed_from,
@@ -6075,7 +6090,7 @@ export const handlers: Record<string, Handler> = {
 
   ...contactHandlers(kit),
   ...mailHandlers(kit),
-  ...worklistHandlers(kit, changeTimes, replacedNotes, struckRows),
+  ...worklistHandlers(kit, changeTimes, replacedNotes, struckRows, promisesNow),
   ...passwordHandlers(kit),
   ...siteHandlers(kit, mobileNumber),
   ...userNoteHandlers(kit),

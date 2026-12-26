@@ -133,6 +133,8 @@ export interface NoteIn {
   agent_id: string;
   section: string;
   statement: string;
+  /** What the row says of a promise that names an older amount. */
+  as_now?: string;
   follow_up_date: string | null;
   /** When the conversation the note came from took place. */
   said_at: string;
@@ -716,7 +718,7 @@ export function buildWorklist(input: WorklistInput, now: Date): Worklist {
     const start = new Date(day * DAY_MS);
     add(
       { group: "dates", rank: 0, day, at: zonedInstant(start.getUTCFullYear(), start.getUTCMonth() + 1, start.getUTCDate(), 0, 0, user.timezone).getTime(), ...dayReason(day, today), when: dayText(day, today) },
-      { key: `note:${n.id}`, kind: "note", ...whose(n.agent_id, n.project_id), title: n.said ? `${user.name.split(" ")[0] || "the User"} said: ${n.statement}` : n.statement, ...(n.asked && !n.said ? { about: "Unverified" } : {}), open: { to: "client", project_id: n.project_id, ...(n.said || n.asked ? { note: n.id } : {}) } },
+      { key: `note:${n.id}`, kind: "note", ...whose(n.agent_id, n.project_id), title: n.said ? `${user.name.split(" ")[0] || "the User"} said: ${n.statement}` : (n.as_now ?? n.statement), ...(n.asked && !n.said ? { about: "Unverified" } : {}), open: { to: "client", project_id: n.project_id, ...(n.said || n.asked ? { note: n.id } : {}) } },
     );
   }
 
@@ -788,6 +790,8 @@ export function monthsBetween(from: number, to: number): string[] {
 
 /** Which of these notes a newer note that stands has replaced, also one in a conversation that still waits for its check. */
 export type Replaced = (ids: string[]) => Promise<Set<string>>;
+/** The sentences of the promises among these notes that name an older amount, with the one that stands now, by note. */
+export type PromisesNow = (notes: { id: string; section: string; statement: string; verdict: string }[]) => Promise<Map<string, string>>;
 
 /**
  * The dated promises and requests in the conversations these users have to verify, by conversation.
@@ -823,7 +827,7 @@ export async function datedWork(agentIds: string[], replacedNotes: Replaced): Pr
 
 type Res = { data: unknown; error: { message: string } | null };
 
-export function worklistHandlers(kit: ServerKit, changesOn: (tasks: ChangeTask[]) => Promise<Map<string, { at: string }[]>>, replacedNotes: Replaced, struck: (tickets: { id: string; title: string }[]) => Promise<Map<string, AmountPart[]>>): Record<string, KitHandler> {
+export function worklistHandlers(kit: ServerKit, changesOn: (tasks: ChangeTask[]) => Promise<Map<string, { at: string }[]>>, replacedNotes: Replaced, struck: (tickets: { id: string; title: string }[]) => Promise<Map<string, AmountPart[]>>, promisesNow: PromisesNow): Record<string, KitHandler> {
   function rows<T>(res: Res): T[] {
     if (res.error) {
       logDetail("worklist", res.error);
@@ -989,7 +993,7 @@ export function worklistHandlers(kit: ServerKit, changesOn: (tasks: ChangeTask[]
       let senders = senderRes.error || !practiceMailAllowed() ? [] : ((senderRes.data ?? []) as SenderIn[]);
       const emails = [...new Set(senders.flatMap((s) => (s.email ? [s.email] : [])))];
 
-      const [{ days, kinds, older, met }, unread, marks, titles, doubts, replaced, moved, contacts, answers, back] = await Promise.all([
+      const [{ days, kinds, older, met }, unread, marks, titles, doubts, replaced, moved, contacts, answers, back, said] = await Promise.all([
         daysSet(ticketRows.map((t) => t.id), failed).then(async (set) => {
           const days = new Map(ticketRows.map((t) => [t.id, ticketDay(Array.isArray(t.note) ? t.note[0] : t.note, set.get(t.id))]));
           const given = ticketRows.filter((t) => t.eta && days.get(t.id)?.day).map((t) => t.id);
@@ -1005,6 +1009,7 @@ export function worklistHandlers(kit: ServerKit, changesOn: (tasks: ChangeTask[]
         emails.length ? inParts(emails, 40, async (part) => (((await db().from("client_contacts").select("agent_id,project_id,value").eq("kind", "email").in("value", part)).data ?? []) as { agent_id: string; project_id: string; value: string }[])) : null,
         leadAnswers(rows<ConversationIn>(conversationRes).filter((e) => e.status === "in_review").map((e) => e.id), failed),
         forAdmin ? backAt(ticketRows.filter(lacksEta).map((t) => t.id), failed) : null,
+        promisesNow(noteRows),
       ]);
       const lapsed = forAdmin ? await lapsedAt(ticketRows.filter((t) => older.has(t.id)), failed) : null;
       // A delivered ticket is on the list only for a message the User wrote since.
@@ -1020,7 +1025,7 @@ export function worklistHandlers(kit: ServerKit, changesOn: (tasks: ChangeTask[]
         const heard = Array.isArray(events) ? events[0] : events;
         const set = moved.has(suggested(tasks));
         if (set) n.follow_up_date = moved.get(suggested(tasks)) ?? null;
-        return heard && !replaced.has(n.id) ? [{ ...n, agent_id: heard.agent_id, said_at: said_at ?? heard.occurred_at, said: !!said_at, asked: verdict === "insufficient", typed: !!said_at || verdict === "edited" || verified_by === heard.agent_id, day_off: set && !n.follow_up_date, tickets: (tasks ?? []).map((t) => t.status) }] : [];
+        return heard && !replaced.has(n.id) ? [{ ...n, agent_id: heard.agent_id, said_at: said_at ?? heard.occurred_at, said: !!said_at, asked: verdict === "insufficient", typed: !!said_at || verdict === "edited" || verified_by === heard.agent_id, day_off: set && !n.follow_up_date, as_now: said.get(n.id), tickets: (tasks ?? []).map((t) => t.status) }] : [];
       });
 
       // The last thing that happened on each client, from three bounded reads.
