@@ -12,7 +12,7 @@ import { FixNote, type Correction, type Fixes } from "./agent/FixNote";
 import { criterion } from "./criterion";
 import { ordered, underTitles } from "./dealNote";
 import { AnswerRow, useAnswered } from "./InPlace";
-import { Badge, Button, Fold, cx } from "./ui";
+import { Badge, Button, Fold, cx, motionMs } from "./ui";
 import { AnsweredNote } from "./va/AnsweredNote";
 import { SetDay } from "./va/SetDay";
 
@@ -255,6 +255,15 @@ export function DealFacts({
   const saidFor = useRef(0);
   useEffect(() => () => window.clearTimeout(saidFor.current), []);
 
+  /** Opens or closes a section. One that opens low on the screen comes to the top once its notes are there, so they are not below the edge. */
+  function toggle(key: string, open: boolean) {
+    setChosen((c) => ({ ...c, [key]: open }));
+    const section = document.getElementById(`section-${key}`);
+    if (!open || !section || section.getBoundingClientRect().top < window.innerHeight * 0.6) return;
+    const calm = window.matchMedia("(prefers-reduced-motion: reduce)").matches;
+    window.setTimeout(() => section.scrollIntoView({ block: "start", behavior: calm ? "auto" : "smooth" }), calm ? 50 : motionMs("--motion-list-collapse"));
+  }
+
   /** Sends what she says about a note, or with null takes it back. A note nobody has checked goes when it is not true. Any other one stays, with her words. */
   async function tell(fact: Fact, to: Correction | "no" | null) {
     if (!notRight || busy) return;
@@ -438,7 +447,7 @@ export function DealFacts({
           <section key={g.key} id={`section-${g.key}`} className={cx("scroll-mt-20", !collapsible && "rounded-xl border border-line bg-white")}>
             {collapsible ? (
               <>
-                <SectionRow label={g.label} count={count} mark={mark} open={isOpen} onToggle={() => setChosen((c) => ({ ...c, [g.key]: !isOpen }))} />
+                <SectionRow label={g.label} count={count} mark={mark} open={isOpen} onToggle={() => toggle(g.key, !isOpen)} />
                 <Fold open={isOpen} enter={g.key !== arrived}>
                   <div className="px-4">{notes}</div>
                 </Fold>
@@ -462,8 +471,8 @@ export function DealFacts({
         );
       })}
       {questions.length ? (
-        <section>
-          <SectionRow label="You answered" count={questions.length} open={!!chosen.answered} onToggle={() => setChosen((c) => ({ ...c, answered: !c.answered }))} />
+        <section id="section-answered" className="scroll-mt-20">
+          <SectionRow label="You answered" count={questions.length} open={!!chosen.answered} onToggle={() => toggle("answered", !chosen.answered)} />
           <Fold open={!!chosen.answered} enter>
             <div className="divide-y divide-line px-4">
               {questions.map((f) => (
