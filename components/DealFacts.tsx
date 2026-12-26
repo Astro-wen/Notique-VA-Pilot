@@ -4,7 +4,7 @@ import { BadgeCheck, CalendarClock, Check, ChevronDown, CircleDashed } from "luc
 import { changedFrom, namesOldAmount, saysAgain } from "@/lib/client/figures";
 import { withOldDay } from "@/lib/client/promises";
 import { canSayNotRight, isAnswer } from "@/lib/client/asked";
-import { clock, dateOnly, dayUnder, inSentence, oldDay } from "@/lib/client/format";
+import { clock, dateOnly, dayUnder, inSentence, oldDay, phoneParts } from "@/lib/client/format";
 import { OPEN_SECTIONS, PROFILE_GROUPS, type Fact } from "@/lib/types";
 import { sentTo } from "@/lib/client/who";
 import { Struck } from "./Amounts";
@@ -37,6 +37,18 @@ function tagLabel(fact: Fact, user?: string | null): string | null {
   }
   return fact.tag === "Other" ? null : (fact.tag ?? null);
 }
+
+/** The words of a note, where a phone number calls. */
+const withPhones = (text: string) =>
+  phoneParts(text).map((p, i) =>
+    p.tel ? (
+      <a key={i} href={`tel:${p.tel}`} className="whitespace-nowrap text-accent hover:underline">
+        {p.text}
+      </a>
+    ) : (
+      p.text
+    ),
+  );
 
 /**
  * `sourced` is for a note under a heading that already names its conversation: only the quote is left to open.
@@ -91,7 +103,7 @@ export function FactRow({ fact, tz, action, asUser, userName, sourced, mixed = t
       <div className="min-w-0 flex-1">
         {confirm?.question ? <p className="mb-1 text-[15px] font-semibold leading-snug [overflow-wrap:anywhere]">{confirm.question}</p> : null}
         <p className={cx("text-[15px] leading-snug", confirm?.question ? "text-ink-2" : confirm && fact.section === "questions" ? "font-semibold" : "font-medium")}>
-          {withOldDay(fact.statement, fact.statement_parts, old).map((part, i) => (part.now !== undefined ? <Struck key={i} part={part} /> : part.text))}
+          {withOldDay(fact.statement, fact.statement_parts, old).map((part, i) => (part.now !== undefined ? <Struck key={i} part={part} /> : asUser ? withPhones(part.text) : part.text))}
           {quote && !beside ? <> {quote}</> : null}
         </p>
         {fact.answer && asUser ? <p className="mt-1 text-[15px] leading-snug [overflow-wrap:anywhere]">You {fact.answer.not_right ? "said" : "answered"}: {fact.answer.text}</p> : null}

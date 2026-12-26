@@ -1,7 +1,7 @@
 import test, { mock } from "node:test";
 import assert from "node:assert/strict";
 import type { Fact } from "@/lib/types";
-import { FEEDBACK_LABEL, SOURCE_LABEL, ago, agoWords, byWhen, changedSinceWords, correctionForTicket, correctionForUser, dateTime, dayName, dayText, dayUnder, expected, expectedOpen, followUpText, noteDay, oldDay, plainDate, fromLocalInput, inSentence, noticeWords, projectLine, remaining, saidAbove, spanWords, taskState, toLocalInput, tzAbbr } from "@/lib/client/format";
+import { FEEDBACK_LABEL, SOURCE_LABEL, ago, agoWords, byWhen, changedSinceWords, correctionForTicket, correctionForUser, dateTime, dayName, dayText, dayUnder, expected, expectedOpen, followUpText, noteDay, oldDay, phoneParts, plainDate, fromLocalInput, inSentence, noticeWords, projectLine, remaining, saidAbove, spanWords, taskState, toLocalInput, tzAbbr } from "@/lib/client/format";
 
 const LA = "America/Los_Angeles";
 // Wednesday, December 23, 2026, 10:00 AM in Los Angeles.
@@ -11,6 +11,17 @@ mock.timers.enable({ apis: ["Date"], now: NOW });
 const MIN = 60000;
 const HOUR = 60 * MIN;
 const at = (ms: number) => new Date(NOW + ms).toISOString();
+
+test("a phone number in a sentence can be called, and no other number", () => {
+  const calls = (text: string) => {
+    const parts = phoneParts(text);
+    assert.equal(parts.map((p) => p.text).join(""), text);
+    return parts.flatMap((p) => p.tel ?? []);
+  };
+  assert.deepEqual(calls("Cell 206-555-0119. He is the one who can get out of work."), ["2065550119"]);
+  assert.deepEqual(calls("Call (310) 555 0123 or 1-800-555-0199, or +1 206.555.0184."), ["3105550123", "+18005550199", "+12065550184"]);
+  assert.deepEqual(calls("Up to $1,200,000 for MLS 2065550119, parcel 123-456-7890-12, by 2026-12-28 at 10:30."), []);
+});
 
 test("time left and time overdue are whole words in one unit", () => {
   assert.equal(remaining(at(7 * HOUR + 40 * MIN), LA)?.text, "7 hours left");

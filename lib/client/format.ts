@@ -269,6 +269,20 @@ export function phoneText(value: string): string {
   return m ? `${m[1]} ${m[2]} ${m[3]}` : value;
 }
 
+/** A sentence cut at its phone numbers. `tel` is what a phone dials. Only a number written as one counts, with something between its three groups. */
+export function phoneParts(text: string): { text: string; tel?: string }[] {
+  const parts: { text: string; tel?: string }[] = [];
+  let from = 0;
+  for (const m of text.matchAll(/(?<![\d-])(?:\+?1[-. ]?)?\(?\d{3}\)?[-. ]\d{3}[-. ]\d{4}(?![\d-])/g)) {
+    const digits = m[0].replace(/\D/g, "");
+    if (m.index > from) parts.push({ text: text.slice(from, m.index) });
+    parts.push({ text: m[0], tel: digits.length === 11 ? `+${digits}` : digits });
+    from = m.index + m[0].length;
+  }
+  if (from < text.length) parts.push({ text: text.slice(from) });
+  return parts;
+}
+
 /** A moment as a date and time field holds it, "2026-12-23T10:00". Now when there is none. On the clock of `tz`, or of this device when left out. */
 export function toLocalInput(iso: string | null | undefined, tz?: string | null): string {
   const parts = new Intl.DateTimeFormat("en-US", { timeZone: tz ? safeTz(tz) : undefined, hourCycle: "h23", year: "numeric", month: "2-digit", day: "2-digit", hour: "2-digit", minute: "2-digit" }).formatToParts(iso ? new Date(iso) : new Date());
