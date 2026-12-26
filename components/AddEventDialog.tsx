@@ -407,7 +407,7 @@ export function AddEventDialog({ open, onClose, projects, agentId, defaultProjec
     if (fileRef.current) fileRef.current.value = "";
     // Say right away when a file cannot go through, instead of after a long upload.
     const bad = all.map(fileTrouble).find(Boolean);
-    const good = all.filter((f) => !uploadProblem(f));
+    const good = all.filter((f) => !fileTrouble(f));
     const most = MOST[kind];
     // One at a time replaces the choice. Several at a time adds to it.
     const wanted = most === 1 ? good.slice(0, 1) : [...files, ...good.filter((f) => !files.some((x) => x.name === f.name && x.size === f.size && x.lastModified === f.lastModified))];
@@ -440,6 +440,8 @@ export function AddEventDialog({ open, onClose, projects, agentId, defaultProjec
   /** The user reads who can help with a file that cannot go, never formats or limits to work out. */
   function fileTrouble(file: File): string | null {
     const said = uploadProblem(file);
+    // The file field offers only the right kinds. A file that is dropped can be any, most often a PDF.
+    if (!said && kind === "transcript" && !/\.(?:vtt|txt|docx|srt|md)$/i.test(file.name) && !file.type.startsWith("text/")) return "This file cannot be read here. Copy its text and paste it below.";
     if (!said || !user) return said;
     if (file.size === 0) return `"${file.name}" is empty. Choose another one.`;
     return tooLarge(file);

@@ -2,7 +2,7 @@ import assert from "node:assert/strict";
 import { test } from "node:test";
 import { askAboutNote, askAboutWork, askOnRequest, checkinItems, covers, markAsked, questionOn, withoutGreeting, type CheckinRows } from "@/lib/server/checkin";
 import { conversationProblem, draftProblem, watchProblem } from "@/lib/server/log";
-import { dayFor, docxToText, withoutSource } from "@/lib/server/pipeline";
+import { dayFor, docxToText, parseTranscriptText, textOf, withoutSource } from "@/lib/server/pipeline";
 import { conversationTitle } from "@/lib/server/rpc";
 import { afterLine, changeLine, corrected, correctionIn, correctionLine, cutItems, cutTitle, cutWords, lineWithoutDay, sameWork, withCorrection } from "@/lib/server/work";
 
@@ -268,6 +268,14 @@ test("a question on a request names the request, and the client only where the t
 test("a document that cannot be opened says so, and nothing about trying again", async () => {
   for (const broken of ["this is no document", ""]) await assert.rejects(docxToText(Buffer.from(broken)), { message: "This file could not be read." });
   assert.equal(conversationProblem("This file could not be read."), "This file could not be read.");
+});
+
+test("hd-5: a file that is no text says so, and a text saved as Unicode is read", () => {
+  const talk = "Dana: Can we see it on Friday?";
+  for (const bytes of [Buffer.from(talk), Buffer.from(`\ufeff${talk}`), Buffer.from(`\ufeff${talk}`, "utf16le")]) assert.deepEqual(parseTranscriptText(textOf(bytes)).map((l) => [l.speaker, l.text]), [["Dana", "Can we see it on Friday?"]]);
+  assert.equal(textOf(Buffer.from("李丽：下周五")), "李丽：下周五");
+  assert.equal(textOf(Buffer.from("")), "");
+  for (const file of [Buffer.from("%PDF-1.7\n%âãÏÓ"), Buffer.from([80, 75, 3, 4, 20, 0, 0, 0])]) assert.throws(() => textOf(file), { message: "This file could not be read." });
 });
 
 test("e53: a question that names the client has no words in front that name the client again", () => {

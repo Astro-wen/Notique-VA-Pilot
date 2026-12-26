@@ -204,6 +204,13 @@ export async function docxToText(buffer: Buffer): Promise<string> {
   }
 }
 
+/** The text of a file, also of one that Windows saved as Unicode. A PDF, or anything else that is no text, fails like a broken document. */
+export function textOf(buffer: Buffer): string {
+  if (buffer[0] === 0xff && buffer[1] === 0xfe) return buffer.toString("utf16le");
+  if (buffer.subarray(0, 4).toString("latin1") === "%PDF" || buffer.subarray(0, 1000).includes(0)) throw failed("a file could not be read", "it holds no text", UNREADABLE);
+  return buffer.toString("utf8");
+}
+
 /* ------------------------------------------------------------------ */
 /* Speech to text (AssemblyAI)                                         */
 /* ------------------------------------------------------------------ */

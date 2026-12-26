@@ -21,6 +21,7 @@ import {
   parseTranscriptText,
   deleteTranscription,
   startTranscription,
+  textOf,
   transcribeScreenshots,
   userDay,
   type RawLine,
@@ -1690,7 +1691,7 @@ async function ingestSource(eventId: string, src: { imagePaths?: string[]; fileP
     const dl = await db().storage.from(BUCKET).download(src.filePath);
     if (dl.error || !dl.data) throw new Error(`the uploaded file could not be read: ${dl.error?.message ?? "no detail"}`);
     const buffer = Buffer.from(await dl.data.arrayBuffer());
-    body = /\.docx$/i.test(src.filePath) ? await docxToText(buffer) : buffer.toString("utf8");
+    body = /\.docx$/i.test(src.filePath) ? await docxToText(buffer) : textOf(buffer);
   }
   wrote(await db().from("events").update({ raw_text: body.slice(0, 400000) }).eq("id", eventId).select("id"));
   await processText(eventId, body);
