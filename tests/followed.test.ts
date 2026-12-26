@@ -6249,3 +6249,25 @@ stillDay("j11, j16: a promise under Coming up, and on the page behind the link, 
   assert.deepEqual(await seen(), [now, now, now]);
   assert.ok(tables.facts.some((f) => f.statement === market));
 });
+
+stillDay("j4: that a thing will reach or arrive says nothing of which thing it is", async () => {
+  const [D, S] = ["Monday, December 28", "Diane will send Dana Connie's bank statements by Monday, December 28."];
+  const FORMS = { ...PLUMBERS, statement: `Diane will write an email to Dana Price saying that Connie's signed tax forms will reach Dana from Diane by ${D} at 3 PM.`, suggested_task: { title: "Draft the email to the lender", description: `Say that Connie's signed tax forms will reach Dana from Diane by ${D} at 3 PM.`, category: "Follow-up draft" } };
+  const BANK = { ...PLUMBERS, statement: S, suggested_task: { title: "Send the statements", description: "All pages.", category: "Other" } };
+  const move = (title: string, day: string) => user("updateTask", { task_id: (tables.tasks.find((t) => t.title === title) as Row).id, needed_by: day });
+  clean();
+  await submit(await add(user, "Call", "text_upload", [FORMS, BANK]));
+  const ticket = tables.tasks.find((t) => t.title === "Draft the email to the lender") as Row;
+  answer = { draft: "Hello.", gaps: [] };
+  await redraft(ticket.id);
+  await move("Draft the email to the lender", "2026-12-30");
+  for (const right of [
+    `Connie's signed tax forms will reach you by ${NEW_DAY}. The bank statements will reach you by ${D}.`,
+    `Connie's bank statements will reach you by ${D}.`,
+    `The appraiser's report will arrive by ${D}.`,
+  ]) assert.deepEqual(await toldOf(ticket.id, right), [], right);
+  assert.deepEqual(await toldOf(ticket.id, `Connie's signed tax forms will reach you by ${D}.`), [[D, NEW_DAY, "Diane"]]);
+  // Both moved: each sentence is told the day of its own thing.
+  await move("Send the statements", "2026-12-31");
+  assert.deepEqual(await toldOf(ticket.id, `Connie's bank statements will reach you by ${D}.`), [[D, "Thursday, December 31", "Diane"]]);
+});
