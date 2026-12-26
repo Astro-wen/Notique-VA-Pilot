@@ -78,12 +78,16 @@ function database(url: URL, init: RequestInit | undefined): Response {
     for (const r of out) Object.assign(r, body);
   }
   if (method === "DELETE") {
+    const gone = new Set(name === "events" ? tables.facts.filter((f) => out.some((e) => e.id === f.event_id)).map((f) => f.id) : []);
+    // A note that points at one that goes is written by the database itself, and the trigger judges that write too.
+    if (tables.facts.some((f) => gone.has(f.supersedes_id) && !gone.has(f.id) && tables.events.find((e) => e.id === f.event_id)?.status === "submitted")) return Response.json({ message: "EVENT_LOCKED" }, { status: 400 });
     tables[name] = tables[name].filter((r) => !out.includes(r));
     if (name === "events") {
-      const gone = new Set(tables.facts.filter((f) => out.some((e) => e.id === f.event_id)).map((f) => f.id));
       tables.facts = tables.facts.filter((f) => !gone.has(f.id));
       // As the database does: the ticket outlives the note it was opened from.
       for (const t of tables.tasks) if (gone.has(t.origin_fact_id)) t.origin_fact_id = null;
+      for (const t of tables.tasks) if (out.some((e) => e.id === t.origin_event_id)) t.origin_event_id = null;
+      for (const f of tables.facts) if (gone.has(f.supersedes_id)) f.supersedes_id = null;
     }
   }
   const [column, direction] = (url.searchParams.get("order") ?? "").split(/[.,]/);
@@ -1186,8 +1190,11 @@ test("rs-9, ru-6 and rv-5: move and delete are refused with the true reason, for
     const [hers, theirs] = [why("Ask Patrick to cancel it first."), why("Cancel the ticket first.")];
     await assert.rejects(user("moveEvent", { event_id: event, project_id: GIL }), hers, what);
     await assert.rejects(va("moveEvent", { event_id: event, client_name: "Ona Reyes" }), theirs, what);
-    await assert.rejects(user("deleteEvent", { event_id: event }), hers, what);
-    await assert.rejects(va("deleteEvent", { event_id: event }), theirs, what);
+    // Finished work does not hold a delete by the VA, so she is told to ask for it.
+    const done = reason === delivered;
+    await assert.rejects(user("deleteEvent", { event_id: event }), done ? { status: 409, message: '"Pull comps for the Ivanhoe house" was delivered from this conversation. Ask Patrick to delete it.' } : hers, what);
+    if (done) assert.deepEqual(await va("deleteRefused", { event_id: event }), { why: null });
+    else await assert.rejects(va("deleteEvent", { event_id: event }), theirs, what);
     assert.equal(snapshot(), before, what);
   }
   // A User nobody is assigned to.
@@ -1283,13 +1290,13 @@ test("A2: whichever of three falls, and in any order, the ticket is on the newes
   assert.deepEqual([top(b.ticket), b.notes[2].supersedes_id], [says("Ray called", JAN4[0]), b.notes[0].id]);
   await submit(b.events[2], [b.notes[2].id]);
   assert.deepEqual([state(b.ticket), await days(b.ticket, b.events[0])], [[b.notes[0].id, COMPS.suggested_task.title, TASK_TEXT, "received"], ["2026-12-25"]]);
-  // Once the third one is submitted its note is locked, and the database refuses the delete. Nothing is half done.
+  // Once the third one is submitted its note is locked. It is opened for the one write and is verified again.
   clean();
   const d = await moves(3);
   await submit(d.events[2]);
   const before = state(d.ticket);
-  await assert.rejects(va("deleteEvent", { event_id: d.events[1] }), { message: '"Ray called" changed a note from this conversation. Reopen "Ray called" first.' });
-  assert.deepEqual([state(d.ticket), tables.events.length], [before, 3]);
+  await va("deleteEvent", { event_id: d.events[1] });
+  assert.deepEqual([state(d.ticket), d.notes[2].supersedes_id, eventOf(d.events[2]).status, tables.events.length], [before, d.notes[0].id, "submitted", 2]);
   // The last one first, and each decline taken back.
   clean();
   const c = await moves(3);
@@ -2814,7 +2821,7 @@ test("U46, V52 and H13: a verified conversation is deleted by her and by the VA 
 test("V52: the window knows before the press why a verified conversation cannot go, and nothing changes", async () => {
   const { first, second, comps } = await verified();
   const newer = 'changed a note from this conversation.';
-  assert.deepEqual(await va("deleteRefused", { event_id: first }), { why: `"Gil called" ${newer} Reopen "Gil called" first.` });
+  assert.deepEqual(await va("deleteRefused", { event_id: first }), { why: null });
   assert.deepEqual(await user("deleteRefused", { event_id: first }), { why: `"Gil called" ${newer} Ask Patrick to delete it.` });
   const own = tables.tasks.find((t) => t.origin_event_id === first && t.id === comps.id) as Row;
   Object.assign(own, { eta: "2026-12-28T17:00:00Z", origin_event_id: second });
@@ -3626,4 +3633,112 @@ test("the morning brief finds a day among hundreds of verified conversations", a
   const { dueFollowUps } = await import("@/lib/server/rpc");
   tables.facts = manyOf(1, () => noted(tables.events[449].id, { section: "timeline", statement: "The inspection is today.", follow_up_date: "2026-12-26" }));
   assert.deepEqual((await dueFollowUps(tables.events.map((e) => e.id as string), [], "2026-12-26")).map((f) => f.statement), ["The inspection is today."]);
+});
+
+/* ---------- A verified conversation goes at any time ---------- */
+
+const PRICE = (statement: string, over: Row = {}) => ({ section: "budget", tag: "Budget", statement, ...over });
+const said = async (who = va) => (await who("getProject", { project_id: PROJECT })).facts.map((f: Row) => f.statement).sort();
+
+/** Three verified conversations, long ago. Each of the later ones changes the price of the one before. */
+async function prices() {
+  const first = await add(user, "First meeting", "text_upload", [PRICE("Connie asks $400,000.")]);
+  await submit(first);
+  const second = await add(user, "Gil called", "text_upload", [PRICE("Connie asks $420,000.", { supersedes_id: factOf(first).id, change_type: "changed", changed_from: "$400,000" }), CLEANERS]);
+  await submit(second);
+  const third = await add(user, "Ray called", "text_upload", [PRICE("Connie asks $440,000.", { supersedes_id: factOf(second).id, change_type: "changed", changed_from: "$420,000" })]);
+  await submit(third);
+  for (const e of [first, second, third]) eventOf(e).submitted_at = "2026-11-01T00:00:00Z";
+  return { first, second, third };
+}
+
+test("d50: a conversation whose notes a later verified one changed is deleted, and the later notes stand", async () => {
+  const { first, second, third } = await prices();
+  assert.deepEqual(await va("deleteRefused", { event_id: second }), { why: null, cancels: 1 });
+  const was = { ...eventOf(third) };
+  await va("deleteEvent", { event_id: second });
+  assert.deepEqual(eventOf(third), was);
+  // The newest price replaces the first one now, and nothing repeats the words that are gone.
+  const note = factOf(third);
+  assert.deepEqual([note.supersedes_id, note.changed_from, note.verdict], [factOf(first).id, null, "approved"]);
+  for (const who of [user, va]) assert.deepEqual(await said(who), ["Connie asks $440,000."]);
+  assert.ok(factOf(first).resolved_at);
+  // c25: once that one goes too, the first price stands again.
+  await va("deleteEvent", { event_id: third });
+  for (const who of [user, va]) assert.deepEqual(await said(who), ["Connie asks $400,000."]);
+});
+
+test("d50: a promise that two later conversations closed stands again only when both are gone", async () => {
+  const PAY = { section: "next_steps", tag: "Client", subject: "Connie" };
+  const first = await add(user, "First meeting", "text_upload", [{ ...PAY, statement: "Connie will send her pay stubs." }]);
+  await submit(first);
+  const second = await add(user, "Gil called", "text_upload", [{ ...PAY, statement: "Connie will send her pay stubs and her taxes.", supersedes_id: factOf(first).id }]);
+  await submit(second);
+  const third = await add(user, "Ray called", "text_upload", [{ ...PAY, statement: "Connie will send her pay stubs, her taxes and her ID.", supersedes_id: factOf(second).id }]);
+  await submit(third);
+  await va("deleteEvent", { event_id: second });
+  assert.deepEqual(await said(), ["Connie will send her pay stubs, her taxes and her ID."]);
+  await va("deleteEvent", { event_id: third });
+  assert.deepEqual(await said(), ["Connie will send her pay stubs."]);
+});
+
+test("d50: the first one goes, and the later note stands on its own as a new one", async () => {
+  const { first, second, third } = await prices();
+  await va("deleteEvent", { event_id: first });
+  const note = factOf(second);
+  assert.deepEqual([note.supersedes_id, note.change_type, note.changed_from], [null, "new", null]);
+  assert.deepEqual([eventOf(second).status, eventOf(third).status], ["submitted", "submitted"]);
+  assert.deepEqual(await said(), ["Connie asks $440,000.", CLEANERS.statement].sort());
+});
+
+test("d50: a delete that fails leaves the later notes as they were", async () => {
+  const { second, third } = await prices();
+  const [note, event] = [{ ...factOf(third) }, { ...eventOf(third) }];
+  const real = globalThis.fetch;
+  globalThis.fetch = async (input, init) => (new URL(String(input)).pathname === "/rest/v1/events" && init?.method === "DELETE" ? Response.json({ message: "down" }, { status: 400 }) : real(input, init));
+  const silent = mock.method(console, "error", () => {});
+  try {
+    await assert.rejects(va("deleteEvent", { event_id: second }));
+  } finally {
+    globalThis.fetch = real;
+    silent.mock.restore();
+  }
+  assert.deepEqual([factOf(third), eventOf(third), eventOf(second).status], [note, event, "submitted"]);
+});
+
+test("d51: finished and cancelled work does not hold a conversation, and open work is named all at once", async () => {
+  const more = (n: number) => ({ ...CLEANERS, statement: `Diane will do job ${n}.`, suggested_task: { ...CLEANERS.suggested_task, title: `Job ${n}` } });
+  const event = await add(user, "First meeting", "text_upload", [COMPS, more(1), more(2), more(3)]);
+  await submit(event);
+  const [comps, one, two, three] = tables.tasks;
+  Object.assign(comps, { status: "delivered", delivered_at: "2026-12-24T09:00:00Z", agent_feedback: "used_as_is" });
+  tables.files.push({ id: randomUUID(), project_id: PROJECT, task_id: comps.id, kind: "deliverable", status: "delivered", name: "Comps.pdf" });
+  Object.assign(one, { status: "in_progress" });
+  Object.assign(two, { eta: "2026-12-28T17:00:00Z" });
+  await user("sendTaskMessage", { task_id: three.id, body: "Any news?" });
+  const before = snapshot();
+  const why = 'Cancel these first: "Job 1", "Job 2" and "Job 3".';
+  assert.deepEqual(await va("deleteRefused", { event_id: event }), { why });
+  await assert.rejects(va("deleteEvent", { event_id: event }), { status: 409, message: why });
+  assert.deepEqual(await user("deleteRefused", { event_id: event }), { why: `"${comps.title}" was delivered from this conversation. Ask Patrick to delete it.` });
+  assert.equal(snapshot(), before);
+  for (const t of [one, two]) await va("cancelTask", { task_id: t.id, reason: "Not needed." });
+  assert.deepEqual(await va("deleteRefused", { event_id: event }), { why: 'There are messages on "Job 3". Cancel that request first.' });
+  await va("cancelTask", { task_id: three.id, reason: "Not needed." });
+  await va("deleteEvent", { event_id: event });
+  assert.deepEqual(tables.tasks.map((t) => [t.title, t.status, t.origin_event_id, t.origin_fact_id]), [[comps.title, "delivered", null, null], ["Job 1", "cancelled", null, null], ["Job 2", "cancelled", null, null], ["Job 3", "cancelled", null, null]]);
+  // She still has what was delivered.
+  const task = await user("getTask", { task_id: comps.id });
+  assert.deepEqual([task.task.status, task.files.map((f: Row) => f.name)], ["delivered", ["Comps.pdf"]]);
+  assert.deepEqual((await user("getProject", { project_id: PROJECT })).tasks.map((t: Row) => t.title), [comps.title]);
+});
+
+test("d51: the User reads which open work she can cancel and which her assistant can", async () => {
+  const more = (n: number) => ({ ...CLEANERS, statement: `Diane will do job ${n}.`, suggested_task: { ...CLEANERS.suggested_task, title: `Job ${n}` } });
+  const event = await add(user, "First meeting", "text_upload", [more(1), more(2), more(3)]);
+  const [one, two, three] = tables.tasks;
+  Object.assign(one, { status: "in_progress" });
+  Object.assign(two, { status: "waiting" });
+  await user("sendTaskMessage", { task_id: three.id, body: "Any news?" });
+  assert.deepEqual(await user("deleteRefused", { event_id: event }), { why: 'There are messages on "Job 3". Cancel that request first. Ask Patrick to cancel these first: "Job 1" and "Job 2".' });
 });

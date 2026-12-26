@@ -1274,14 +1274,51 @@ async function untickReplaced(p: Profile, event: { id: string; settles?: unknown
   return next;
 }
 
-/**
- * The conversation of these notes is about to be deleted. What replaced them replaces the notes before them from now on.
- * A note that is locked cannot be pointed at another one, so its conversation has to be opened first.
- */
-async function newerNotesOf(notes: { id: string }[], ask = ""): Promise<{ id: string; supersedes_id: string }[]> {
-  if (notes.length === 0) return [];
+interface NewerNote {
+  id: string;
+  event_id: string;
+  supersedes_id: string;
+  change_type: string;
+  changed_from: string | null;
+}
+
+/** The notes that replaced these in other conversations. What stands on a note that goes, they replace from now on. */
+async function newerNotes(notes: { id: string }[]): Promise<NewerNote[]> {
   const ids = notes.map((f) => f.id);
-  const newer = (await inParts(ids, 100, async (part) => q(await db().from("facts").select("id,supersedes_id,event_id").in("supersedes_id", part)) as { id: string; supersedes_id: string; event_id: string }[])).filter((f) => !ids.includes(f.id));
+  return (await inParts(ids, 100, async (part) => q(await db().from("facts").select("id,event_id,supersedes_id,change_type,changed_from").in("supersedes_id", part)) as NewerNote[])).filter((f) => !ids.includes(f.id));
+}
+
+/** Points the notes that replaced these at the ones before them. One that has none before it stands on its own. */
+async function pointPast(notes: OldNote[], newer: NewerNote[]): Promise<void> {
+  for (const f of newer) {
+    const to = notes.find((n) => n.id === f.supersedes_id)?.supersedes_id ?? null;
+    wrote(await db().from("facts").update({ supersedes_id: to, changed_from: null, ...(to ? {} : { change_type: "new" }) }).eq("id", f.id).select("id"));
+  }
+}
+
+/** Writes on notes of these conversations. The notes of a verified one are locked, so it is opened for these few writes and is verified again right after. */
+async function whileOpen(eventIds: string[], write: (eventId: string) => Promise<void>): Promise<void> {
+  const events = await inParts(Array.from(new Set(eventIds)), 100, async (part) => q(await db().from("events").select("id,status").in("id", part)) as { id: string; status: string }[]);
+  for (const e of events) {
+    if (!["submitted", "escalated"].includes(e.status)) {
+      await write(e.id);
+      continue;
+    }
+    if ((wrote(await db().from("events").update({ status: "in_review" }).eq("id", e.id).eq("status", e.status).select("id")) as { id: string }[]).length === 0) throw new RpcError(CONVERSATION_CHANGED, 409);
+    try {
+      await write(e.id);
+    } finally {
+      wrote(await db().from("events").update({ status: e.status }).eq("id", e.id).eq("status", "in_review").select("id"));
+    }
+  }
+}
+
+/**
+ * The conversation of these notes is about to move, or its User deletes it. What replaced them replaces the notes before
+ * them from now on. A note that is locked cannot be pointed at another one, so its conversation has to be opened first.
+ */
+async function newerNotesOf(notes: { id: string }[], ask = ""): Promise<NewerNote[]> {
+  const newer = await newerNotes(notes);
   const [locked] = await inParts(Array.from(new Set(newer.map((f) => f.event_id))), 100, async (part) => q(await db().from("events").select("title").in("id", part).in("status", ["submitted", "escalated"])) as { title: string }[]);
   if (locked) throw new RpcError(`"${locked.title}" changed a note from this conversation. ${ask || `Reopen "${locked.title}" first.`}`, 409);
   return newer;
@@ -1585,6 +1622,9 @@ async function screenshotsOf(eventId: string): Promise<string[]> {
   return made?.[0]?.detail?.image_paths ?? [];
 }
 
+/** On a note: these older ones stay closed because of it, since the conversation that closed them is open again or gone. */
+const CLOSES = "fact.closes";
+
 /**
  * What the notes of a conversation closed after its submit, when the User confirmed one or the VA approved one the User
  * had answered. A price or a day that another note replaced is closed by nothing else, so it needs no record.
@@ -1598,9 +1638,10 @@ async function closedByAnswers(eventId: string): Promise<{ resolved: string[]; d
     // What a no closed was replaced by another conversation, or was the note's own work.
     else found.push({ note: r.object_id, detail: r.detail?.answer === "no" ? {} : (r.detail ?? {}) });
   }
+  const taken = (await logOf([CLOSES], notes.map((n) => n.id))).flatMap((r) => (r.detail?.resolved ?? []) as string[]);
   const before = await earlierNotes(notes.filter((n) => ["approved", "edited"].includes(n.verdict)));
   const replaced = (await inParts(before, 100, async (part) => q(await db().from("facts").select("id,section").in("id", part)) as { id: string; section: Section }[])).filter((f) => !OPEN_SECTIONS.includes(f.section));
-  return { resolved: [...found.flatMap((x) => x.detail.resolved ?? []), ...replaced.map((f) => f.id)], dismissed: found.flatMap((x) => x.detail.dismissed ?? []) };
+  return { resolved: [...found.flatMap((x) => x.detail.resolved ?? []), ...taken, ...replaced.map((f) => f.id)], dismissed: found.flatMap((x) => x.detail.dismissed ?? []) };
 }
 
 /** The notes that a conversation replaced stand again once it is gone. The open tickets of the client learn of it. */
@@ -1628,9 +1669,12 @@ async function takeSubmitBack(event: { id: string; project_id: string }, said: s
   restore = Array.from(new Set([...restore, ...answered.resolved]));
   if (restore.length) {
     // Leave a fact resolved when another submitted conversation also replaced it.
-    const others = await inParts(restore, 100, async (part) => q(await db().from("facts").select("supersedes_id,event_id").in("supersedes_id", part).neq("event_id", event.id).in("verdict", ["approved", "edited"])) as { supersedes_id: string; event_id: string }[]);
+    const others = await inParts(restore, 100, async (part) => q(await db().from("facts").select("id,supersedes_id,event_id").in("supersedes_id", part).neq("event_id", event.id).in("verdict", ["approved", "edited"])) as { id: string; supersedes_id: string; event_id: string }[]);
     const otherEvents = (await inParts(Array.from(new Set(others.map((o) => o.event_id))), 100, async (part) => q(await db().from("events").select("id").in("id", part).eq("status", "submitted")) as { id: string }[])).map((e) => e.id);
-    const keep = new Set(others.filter((o) => otherEvents.includes(o.event_id)).map((o) => o.supersedes_id));
+    const kept = others.filter((o) => otherEvents.includes(o.event_id));
+    const keep = new Set(kept.map((o) => o.supersedes_id));
+    // From now on it is the other one that closes it, so it stands again when that one goes.
+    for (const o of kept) await audit(null, CLOSES, "fact", o.id, { resolved: [o.supersedes_id] });
     const back = restore.filter((id) => !keep.has(id));
     await inParts(back, 100, async (part) => wrote(await db().from("facts").update({ resolved_at: null }).in("id", part).select("id")) as { id: string }[]);
   }
@@ -1660,11 +1704,14 @@ interface Leaving {
   staying: { id: string; event_id: string }[];
 }
 
-/**
- * Why a conversation cannot leave these tickets: what a person has done on each, by ticket, as the sentence that says so
- * with the way on. A ticket nobody has touched is not in the answer.
- */
-async function holding(p: Profile, event: { agent_id?: string; project_id: string }, tickets: Task[]): Promise<Map<string, string>> {
+/** Why a conversation cannot leave a ticket, with the way on. hers: the User can cancel it, because only messages or files are on it. */
+interface Hold {
+  why: string;
+  hers?: boolean;
+}
+
+/** What a person has done on each of these tickets, by ticket. One nobody has touched is not in the answer. */
+async function holding(p: Profile, event: { agent_id?: string; project_id: string }, tickets: Task[]): Promise<Map<string, Hold>> {
   if (tickets.length === 0) return new Map();
   const ids = tickets.map((t) => t.id);
   const [drafts, files, messages] = await Promise.all([
@@ -1674,13 +1721,13 @@ async function holding(p: Profile, event: { agent_id?: string; project_id: strin
   ]);
   const on = <T extends { task_id: string }>(rows: T[], t: Task) => rows.filter((r) => r.task_id === t.id);
   const way = isStaff(p) ? "Cancel the ticket first." : `Ask ${await assistantOf(event, "Notique")} to cancel it first.`;
-  const reason = (t: Task): string | null => {
-    if (t.status === "delivered") return `"${t.title}" was delivered from this conversation, so it stays here.`;
+  const reason = (t: Task): Hold | null => {
+    if (t.status === "delivered") return { why: `"${t.title}" was delivered from this conversation, so it stays here.` };
     const worked = t.eta || t.timer_started_at || Number(t.logged_ms) > 0 || on(drafts, t).length > 0 || on(files, t).some((f) => f.kind === "deliverable");
     // A message or a file of hers is no work yet, also when a question made the ticket wait.
     const what = worked ? null : on(messages, t).length ? "messages" : on(files, t).length ? "files" : null;
-    if (what) return `There are ${what} on "${t.title}". Cancel that request first.`;
-    return worked || ["in_progress", "waiting"].includes(t.status) ? `Work on "${t.title}" has started. ${way}` : null;
+    if (what) return { why: `There are ${what} on "${t.title}". Cancel that request first.`, hers: true };
+    return worked || ["in_progress", "waiting"].includes(t.status) ? { why: `Work on "${t.title}" has started. ${way}` } : null;
   };
   return new Map(tickets.flatMap((t) => {
     const why = reason(t);
@@ -1688,40 +1735,58 @@ async function holding(p: Profile, event: { agent_id?: string; project_id: strin
   }));
 }
 
-/** Refuses when somebody has begun on a ticket that came from this conversation. Changes nothing. */
-async function ticketsLeaving(p: Profile, event: { id: string; agent_id?: string; project_id: string }, notes: OldNote[]): Promise<Leaving> {
+/** Every ticket that has to be cancelled first, in one sentence. The ones the User cannot cancel are for the assistant. */
+async function cancelFirst(p: Profile, event: { agent_id?: string; project_id: string }, stops: { title: string; held: Hold }[]): Promise<string> {
+  const say = (list: typeof stops, way: string) => {
+    const named = list.map((s) => `"${s.title}"`);
+    return list.length > 1 ? `${way}: ${named.slice(0, -1).join(", ")} and ${named.at(-1)}.` : (list[0]?.held.why ?? "");
+  };
+  const [own, begun] = [stops.filter((s) => isStaff(p) || s.held.hers), stops.filter((s) => !isStaff(p) && !s.held.hers)];
+  return [say(own, "Cancel these first"), say(begun, begun.length > 1 ? `Ask ${await assistantOf(event, "Notique")} to cancel these first` : "")].filter(Boolean).join(" ");
+}
+
+/**
+ * Refuses when somebody has begun on tickets that came from this conversation, and names them all. Changes nothing.
+ * loose: finished work does not hold it. The ticket stays with what was delivered, and only its link goes. ask: who can do that for the User.
+ */
+async function ticketsLeaving(p: Profile, event: { id: string; agent_id?: string; project_id: string }, notes: OldNote[], { loose = false, ask = "" }: { loose?: boolean; ask?: string } = {}): Promise<Leaving> {
   const mine = new Set(notes.map((n) => n.id));
-  const all = (await everyRow((from, to) => db().from("tasks").select("*").eq("project_id", event.project_id).order("id").range(from, to))) as Task[];
+  const all = (await everyRow((from, to) => db().from("tasks").select("*").eq("project_id", event.project_id).order("created_at").order("id").range(from, to))) as Task[];
   const held = await heldBy(all.filter((t) => t.origin_event_id === event.id || (t.origin_fact_id && mine.has(t.origin_fact_id))));
   const others = Array.from(new Set(held.flatMap((h) => [...h.notes]))).filter((id) => !mine.has(id));
   const standing = (await inParts(others, 100, async (part) => q(await db().from("facts").select("id,event_id,created_at").in("id", part).neq("verdict", "declined")) as { id: string; event_id: string; created_at: string }[])).sort((a, b) => Date.parse(a.created_at) - Date.parse(b.created_at));
   const why = await holding(p, event, held.map((h) => h.task));
   const out: Leaving = { gone: [], open: [], history: [], staying: [] };
+  const stops: { title: string; held: Hold }[] = [];
   for (const { task: t, notes: chain } of held) {
     const home = standing.findLast((n) => chain.has(n.id));
     // It came from an earlier conversation and goes back to it.
     if (home && t.origin_event_id !== event.id) continue;
     const closed = t.status === "cancelled" || t.status === "dismissed";
     const reason = why.get(t.id);
-    if (reason && !closed) throw new RpcError(reason, 409);
-    if (home) out.staying.push({ id: t.id, event_id: home.event_id });
-    else if (reason) out.history.push(t);
-    else {
+    const done = t.status === "delivered";
+    if (reason && done && !loose) throw new RpcError(ask ? `"${t.title}" was delivered from this conversation. ${ask}` : reason.why, 409);
+    if (reason && !done && !closed) stops.push({ title: t.title, held: reason });
+    else if (home) out.staying.push({ id: t.id, event_id: home.event_id });
+    else if (reason) {
+      if (closed) out.history.push(t);
+    } else {
       out.gone.push(t.id);
       if (t.status === "received" && t.requested_via === "auto" && t.origin_fact_id && mine.has(t.origin_fact_id)) out.open.push(t.id);
     }
   }
+  if (stops.length) throw new RpcError(await cancelFirst(p, event, stops), 409);
   return out;
 }
 
 /** The notes of a conversation let go of the notes and the tickets of its client. */
-async function letGo(p: Profile, event: { id: string; project_id: string; title: string }, notes: OldNote[], newer: { id: string; supersedes_id: string }[], leaving: Leaving, did: Did): Promise<void> {
+async function letGo(p: Profile, event: { id: string; project_id: string; title: string }, notes: OldNote[], newer: NewerNote[], leaving: Leaving, did: Did): Promise<void> {
   const ids = notes.map((n) => n.id);
   await settleNotes(event.project_id, ids, { said: standsAsItWas(p, event.title, did), gone: ids });
   for (const t of leaving.staying) wrote(await db().from("tasks").update({ origin_event_id: t.event_id }).eq("id", t.id).select("id"));
   // Work that began a moment ago stays.
   await inParts(leaving.gone, 100, async (part) => wrote(await db().from("tasks").delete().in("id", part).in("status", ["suggested", "received", "cancelled", "dismissed"]).is("eta", null).select("id")) as { id: string }[]);
-  for (const f of newer) wrote(await db().from("facts").update({ supersedes_id: notes.find((n) => n.id === f.supersedes_id)?.supersedes_id ?? null }).eq("id", f.id).select("id"));
+  await pointPast(notes, newer);
   // What it had put in doubt is needed after all.
   const open = q(await db().from("tasks").select("id").eq("project_id", event.project_id).in("status", OPEN_WORK)) as { id: string }[];
   for (const [id, title] of await doubtsOn(open.map((t) => t.id))) if (title === event.title) await systemMessage(id, stillNeeded(p, event.title, did));
@@ -3537,7 +3602,10 @@ export const handlers: Record<string, Handler> = {
     return stripEvent(q(await db().from("events").select("*").eq("id", event.id).single()));
   },
 
-  /** The VA deletes any conversation that is open, the User one she added, with the work nobody has begun. */
+  /**
+   * The VA deletes any conversation at any time, the User one she added, with the work nobody has begun. For the VA finished
+   * work stays without its link, and what a later conversation changed stands on its own.
+   */
   async deleteEvent(ctx, args) {
     const p = me(ctx);
     const event = await loadEvent(p, args.event_id);
@@ -3546,18 +3614,21 @@ export const handlers: Record<string, Handler> = {
     if (hers && (event as any).created_by !== p.id) throw new RpcError(ask, 403);
     // Its notes fall. A ticket goes back to the newest note of its promise that stands, and without one it is withdrawn.
     const notes = (await fetchNotes([event.id], "id,tag,supersedes_id")) as OldNote[];
-    const leaving = await ticketsLeaving(p, event, notes);
-    const newer = await newerNotesOf(notes, ask);
+    const leaving = await ticketsLeaving(p, event, notes, { loose: !hers, ask });
+    const newer = hers ? await newerNotesOf(notes, ask) : await newerNotes(notes);
     // Claimed first, so nobody works on it meanwhile. Its notes are locked while it is submitted.
     const submitted = event.status === "submitted";
     const to = (status: string) => db().from("events").update({ status, status_changed_at: new Date().toISOString() }).eq("id", event.id);
     if (submitted && (wrote(await to("in_review").eq("status", "submitted").select("id")) as { id: string }[]).length === 0) throw new RpcError(CONVERSATION_CHANGED, 409);
     const sttId = (event as any).stt_id as string | null;
+    const later = hers ? [] : newer.map((f) => f.event_id);
     try {
+      // Before the submit is taken back, so that what a later conversation changed too stays closed.
+      await whileOpen(later, (id) => pointPast(notes, newer.filter((f) => f.event_id === id)));
       if (submitted) await takeSubmitBack(event, standsAsItWas(p, event.title, "deleted"));
       await tellStanding(p, event);
       // What the VA calls off stays on her list as cancelled.
-      await letGo(p, event, notes, newer, hers ? leaving : { ...leaving, gone: [] }, "deleted");
+      await letGo(p, event, notes, hers ? newer : [], hers ? leaving : { ...leaving, gone: [] }, "deleted");
       if (!hers) {
         await cancelWith(p, event, leaving.open);
         await withdraw(p.name.split(" ")[0], notes, didWith(p, event.title, "deleted"));
@@ -3568,6 +3639,10 @@ export const handlers: Record<string, Handler> = {
       wrote(await db().from("events").delete().eq("id", event.id).select("id"));
     } catch (err) {
       if (submitted) await to("submitted").eq("status", "in_review");
+      // The later notes change the ones of this conversation again.
+      await whileOpen(later, async (id) => {
+        for (const { id: note, event_id, ...was } of newer) if (event_id === id) await db().from("facts").update(was).eq("id", note);
+      }).catch((error) => logDetail("notes not put back", error));
       throw err;
     }
     // The service that wrote the recording out keeps a copy of both. What it did not delete can be deleted there by its number.
@@ -3594,8 +3669,8 @@ export const handlers: Record<string, Handler> = {
     const notes = (await fetchNotes([event.id], "id,tag,supersedes_id")) as OldNote[];
     let cancels = 0;
     try {
-      cancels = (await ticketsLeaving(p, event, notes)).open.length;
-      await newerNotesOf(notes, ask);
+      cancels = (await ticketsLeaving(p, event, notes, { loose: !hers, ask })).open.length;
+      if (hers) await newerNotesOf(notes, ask);
     } catch (err) {
       if (err instanceof RpcError && err.status === 409) return { why: err.message };
       throw err;
