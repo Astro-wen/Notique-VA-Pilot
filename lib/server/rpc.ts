@@ -921,24 +921,33 @@ function stripEvent(e: any, forAgent = false, withUnverified = false): EventRow 
   return { ...rest, settles: [], summary: showSummary ? rest.summary : null, checks: {}, review_ms: 0, escalation_note: null, audio_path: null, speaker_map: {}, error: rest.status === "failed" ? conversationProblem(rest.error) : null } as EventRow;
 }
 
+/** The sections whose earlier notes a newer conversation can change, and how many of those notes the VA is offered. */
+const CHANGING: Section[] = ["needs", "budget", "properties", "decisions", "timeline"];
+const MOST_CHANGED = 20;
+
 /**
  * The client's earlier open questions, risks and next steps that are still current, plus any this
- * conversation already settles, so the VA can tick the ones it answers.
+ * conversation already settles, so the VA can tick the ones it answers. After them the newest checked notes from
+ * before this conversation in the sections it speaks of too, without those that a note of it replaces by itself.
  */
 async function openItemsFor(event: any): Promise<OpenItem[]> {
   const settles: string[] = Array.isArray(event.settles) ? event.settles : [];
   // Earlier conversations count even before they are submitted, because the AI already read this one against them.
-  const submitted = (await everyRow((from, to) => db().from("events").select("id,title").eq("project_id", event.project_id).in("status", ["submitted", "ready", "in_review"]).neq("id", event.id).order("id").range(from, to))) as { id: string; title: string }[];
+  const submitted = (await everyRow((from, to) => db().from("events").select("id,title,occurred_at").eq("project_id", event.project_id).in("status", ["submitted", "ready", "in_review"]).neq("id", event.id).order("id").range(from, to))) as { id: string; title: string; occurred_at: string }[];
   if (submitted.length === 0) return [];
   const titles = Object.fromEntries(submitted.map((e) => [e.id, e.title]));
-  const rows = await newestIn<{ id: string; section: Section; statement: string; event_id: string; resolved_at: string | null; created_at: string }>(submitted.map((e) => e.id), 120, (part) =>
-    db()
-      .from("facts")
-      .select("id,section,statement,event_id,resolved_at,created_at")
-      .in("event_id", part)
-      .in("section", ["questions", "risks", "next_steps"])
-      .in("verdict", ["approved", "edited", "pending", "insufficient"]),
-  );
+  type Row = { id: string; section: Section; statement: string; event_id: string; resolved_at: string | null; created_at: string };
+  const read = (part: string[]) => db().from("facts").select("id,section,statement,event_id,resolved_at,created_at").in("event_id", part);
+  const open = await newestIn<Row>(submitted.map((e) => e.id), 120, (part) => read(part).in("section", ["questions", "risks", "next_steps"]).in("verdict", ["approved", "edited", "pending", "insufficient"]));
+  const own = (await fetchNotes([event.id], "id,section,verdict,supersedes_id")) as { section: Section; verdict: string; supersedes_id: string | null }[];
+  const before = submitted.filter((e) => Date.parse(e.occurred_at) <= Date.parse(event.occurred_at)).map((e) => e.id);
+  const touched = CHANGING.filter((s) => own.some((n) => n.section === s));
+  const replaced = new Set(await earlierNotes(own.filter((n) => n.verdict !== "declined")));
+  const changing = before.length && touched.length ? await newestIn<Row>(before, MOST_CHANGED + replaced.size, (part) => read(part).in("section", touched).in("verdict", ["approved", "edited"]).is("resolved_at", null)) : [];
+  // One that is ticked stays on the list, so what the VA sees ticked is what Submit closes.
+  const ticked = before.length && settles.length ? await newestIn<Row>(before, settles.length, (part) => read(part).in("section", CHANGING).in("verdict", ["approved", "edited"]).in("id", settles)) : [];
+  const free = (r: Row) => !replaced.has(r.id);
+  const rows = [...open, ...changing.filter((r) => free(r) && !settles.includes(r.id)).slice(0, MOST_CHANGED), ...ticked.filter(free)];
   return rows.filter((r) => !r.resolved_at || settles.includes(r.id)).map((r) => ({ id: r.id, section: r.section, statement: r.statement, event_title: titles[r.event_id] ?? "" }));
 }
 
@@ -1390,8 +1399,8 @@ async function standAgain(eventId: string, fact: { id: string; supersedes_id: st
 }
 
 /**
- * A note the VA declines answers nothing, so the earlier notes it replaces are unticked under "Did this settle
- * anything earlier?". The VA can tick them again. Taking the decline back ticks what it had unticked.
+ * A note the VA declines answers nothing, so the earlier notes it replaces are unticked under "Did this settle or
+ * change anything earlier?". The VA can tick them again. Taking the decline back ticks what it had unticked.
  * Answers what is ticked now.
  */
 async function untickReplaced(p: Profile, event: { id: string; settles?: unknown }, fact: { id: string; supersedes_id: string | null }, declined: boolean): Promise<string[]> {
@@ -1412,7 +1421,7 @@ async function untickReplaced(p: Profile, event: { id: string; settles?: unknown
   return next;
 }
 
-/** The VA took these earlier notes off "Did this settle anything earlier?" though a note of the conversation replaces them. The last row counts. */
+/** The VA took these earlier notes off "Did this settle or change anything earlier?" though a note of the conversation replaces them. The last row counts. */
 const UNTICKED = "event.untick";
 const untickedOn = async (eventId: string): Promise<Set<string>> => new Set<string>(((await logOf([UNTICKED], [eventId])).at(-1)?.detail as { ids?: string[] } | null)?.ids ?? []);
 
@@ -1449,7 +1458,7 @@ async function ticksOf(event: any): Promise<string[]> {
   return ticks.filter((id) => !held.has(id));
 }
 
-/** What Verify lists under "Did this settle anything earlier?", with what the User still needs. */
+/** What Verify lists under "Did this settle or change anything earlier?", with what the User still needs. */
 async function openItemsShown(event: any): Promise<OpenItem[]> {
   const items = await openItemsFor(event);
   if (event.status === "submitted") return items;

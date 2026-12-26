@@ -1052,6 +1052,61 @@ test("B1: a waiting note the model only calls settled can be ticked by the VA, a
   assert.deepEqual([!!factOf(first).resolved_at, tables.tasks.map((t) => t.status)], [true, ["cancelled"]]);
 });
 
+const AMOUNT = { section: "budget", tag: null, subject: null, statement: "Connie might stretch to $900,000 if the Fremont house sells well." };
+const AGREED = { ...AMOUNT, statement: "Connie's budget is $900,000." };
+const offeredOn = async (event: string) => (await va("getEvent", { event_id: event })).openItems.map((i: Row) => i.id);
+
+test("ev-ev4: an older note of a section this conversation speaks of can be ticked, and is back after Reopen", async () => {
+  const first = await add(user, "First meeting", "text_upload", [AMOUNT, { ...AMOUNT, section: "decisions", statement: "Connie lists the house in May." }]);
+  await submit(first);
+  const old = factOf(first);
+  const second = await add(user, "Connie called", "text_upload", [AGREED]);
+  // Offered, not ticked by itself. The decision is of no section that this conversation speaks of.
+  assert.deepEqual([await offeredOn(second), (await va("getEvent", { event_id: second })).event.settles], [[old.id], []]);
+  await va("updateEventMeta", { event_id: second, settles: [old.id] });
+  await submit(second);
+  const seen = async () => (await user("getProject", { project_id: PROJECT })).facts.map((f: Row) => f.statement);
+  assert.ok(old.resolved_at);
+  assert.deepEqual([(await seen()).includes(AMOUNT.statement), (await seen()).includes(AGREED.statement), await offeredOn(second)], [false, true, [old.id]]);
+  await va("reopenEvent", { event_id: second });
+  await va("updateEventMeta", { event_id: second, settles: [] });
+  assert.deepEqual([old.resolved_at, await offeredOn(second)], [null, [old.id]]);
+  await va("submitEvent", { event_id: second, checks: CHECKS });
+  assert.deepEqual([old.resolved_at, (await seen()).includes(AMOUNT.statement)], [null, true]);
+});
+
+test("ev-ev4: what a note replaces is not offered, a later conversation is not earlier, and 20 is the most", async () => {
+  const first = await add(user, "First meeting", "text_upload", [AMOUNT]);
+  await submit(first);
+  const second = await add(user, "Connie called", "text_upload", [{ ...AGREED, supersedes_id: factOf(first).id, change_type: "changed" }]);
+  assert.deepEqual([await offeredOn(second), (await va("getEvent", { event_id: second })).event.settles], [[], []]);
+  // The note that would replace it is thrown out: then the VA can still say that the old one is over.
+  await va("setVerdict", { fact_id: factOf(second).id, verdict: "declined" });
+  assert.deepEqual(await offeredOn(second), [factOf(first).id]);
+
+  clean();
+  const early = await add(user, "First meeting", "text_upload", [AGREED]);
+  const late = await add(user, "Connie called", "text_upload", [AMOUNT]);
+  Object.assign(tables.events.find((e) => e.id === late) as Row, { occurred_at: "2026-12-24T20:00:00-07:00" });
+  // A note nobody has checked is no older note yet, and one from a later day is no earlier one.
+  assert.deepEqual(await offeredOn(late), []);
+  await submit(early);
+  await submit(late);
+  assert.deepEqual([await offeredOn(late), await offeredOn(early)], [[factOf(early).id], []]);
+
+  clean();
+  const many = await add(user, "First meeting", "text_upload", [AMOUNT]);
+  await submit(many);
+  for (let i = 1; i <= 24; i += 1) tables.facts.push({ ...factOf(many), id: `00000000-0000-4000-8000-0000000009${String(i).padStart(2, "0")}`, statement: `Connie's budget is $${800 + i},000.`, created_at: new Date(Date.parse("2026-12-24T00:00:00Z") + i * 60000).toISOString() });
+  Object.assign(factOf(many), { created_at: "2026-12-23T00:00:00.000Z" });
+  const next = await add(user, "Connie called", "text_upload", [AGREED]);
+  const shown = (await va("getEvent", { event_id: next })).openItems.map((i: Row) => i.statement);
+  assert.deepEqual([shown.length, shown[0], shown.at(-1)], [20, "Connie's budget is $824,000.", "Connie's budget is $805,000."]);
+  // One that is ticked stays on the list, however old it is.
+  Object.assign(tables.events.find((e) => e.id === next) as Row, { settles: [factOf(many).id] });
+  assert.ok((await offeredOn(next)).includes(factOf(many).id));
+});
+
 test("B11: a note that stands again has its ticket back", async () => {
   // a: "Not true", and the VA reopens the conversation and approves the note.
   const a = await moves(1);

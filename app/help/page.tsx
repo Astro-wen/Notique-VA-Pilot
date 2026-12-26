@@ -77,7 +77,7 @@ const FOR_VA: Topic[] = [
       ["What does the User see before I submit?", "Every note, and that you have not checked them yet. Fix or decline wrong ones first."],
       ["When do I decline, and when do I ask the User?", "Decline a note that is wrong. Ask the User when it might be true but nobody said it."],
       ["Why can I not approve some notes as they are?", "They need better wording. Choose Edit and approve."],
-      ["What do I tick under Did this settle anything earlier?", "Each earlier promise, question or risk that is answered or no longer true."],
+      ["What do I tick under Did this settle or change anything earlier?", "Each earlier note that is answered or no longer true."],
       ["Can I approve personal details such as family or health?", "Yes, when the client said it and it matters to the deal. Never approve a guess."],
       ["The User told me the answer to an open question.", "Choose Mark resolved on the question in Deal status. Then add the User's answer."],
       ["The recording has no consent notice.", "Do not submit. Escalate it and choose Not everyone agreed to be recorded."],

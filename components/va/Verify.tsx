@@ -193,7 +193,7 @@ function SettlesPanel({ items, settles, first: name, readOnly, problem, onChange
     <section className="mt-5 rounded-xl border border-line bg-white">
       <button className="flex w-full items-center gap-2 px-4 py-3 text-left" onClick={() => setOpen((o) => !o)} aria-expanded={open}>
         <span className="flex-1 text-[13px] font-semibold">
-          Did this settle anything earlier?
+          Did this settle or change anything earlier?
           {picked.size ? <span className="ml-1.5 font-normal tabular-nums text-ink-3">{picked.size} ticked</span> : null}
         </span>
         <span className="text-[13px] text-accent">{open ? "Hide" : "Show"}</span>
@@ -218,7 +218,7 @@ function SettlesPanel({ items, settles, first: name, readOnly, problem, onChange
                 <span className="min-w-0">
                   <span className={cx("block", picked.has(it.id) ? "text-ink-3 line-through" : "text-ink")}>{it.statement}</span>
                   <span className="block text-xs text-ink-3">
-                    {OPEN_LABEL[it.section] ?? it.section}
+                    {OPEN_LABEL[it.section] ?? SECTIONS.find((s) => s.key === it.section)?.label}
                     {it.event_title ? `, from ${it.event_title}` : ""}
                   </span>
                   {it.kept === "said" ? <span className="block text-xs text-ink-2">{name} said this is still needed.</span> : null}
