@@ -969,3 +969,24 @@ test("N1: who sends the work, said behind the day of a thing, does not make the 
   // Another matter of the same day, somebody else, and what makes it another one behind it.
   for (const end of [", for Ruth to bring to the inspection.", ", for Ruth to attend.", ", for Tom to send.", ", for the septic tank.", ", for Ruth to send with the septic report.", ", for Ruth to send to the sewer inspector.", ", for Ruth to review the septic tank."]) assert.deepEqual(marked(end), [undefined, undefined], end);
 });
+
+test("U1: whom the work goes to and by when may both stand behind the day of a thing", () => {
+  const instruction = "Draft an email to the inspector Abe Lowe confirming the home inspection at 31 Alder Lane on Wednesday, January 6 at 10 AM";
+  const moved = note({ section: "properties", statement: "The home inspection at 31 Alder Lane is set for Friday, January 8 at 9 AM.", created_at: at(26), event_day: "2026-12-26" });
+  const marked = (end: string) => {
+    const description = `${instruction}${end}`;
+    const list = changedSince(task({ title: "Draft the email to Abe Lowe confirming the home inspection", description, said_on: "2026-12-20" }), [moved], new Map(), ["Tess Rowan", "Ruth Ames"]);
+    return [list[0]?.older_day, amountParts(description, list, [], "2026-12-26").find((p) => p.now)?.now];
+  };
+  for (const end of [
+    ", for Ruth to send to Abe by Monday, December 28.", ", for Ruth to review and send to Abe Lowe by Monday, December 28 at 5 PM.", " for Ruth to send to Abe by December 28 at 5 PM.", ", for Ruth to send by Monday, December 28 at 5:30 PM.", ", for Ruth to email to the inspector by Monday, December 28 at noon.",
+    ", for Ruth to send to Abe by Monday, December 28 at 5 PM, and ask how long it takes.", ", for Ruth to review before sending.", ", for Ruth to review before sending to Abe.", ", for Ruth to send it to Abe.", ", for Ruth to review it and send it to Abe by Monday.",
+    ", for Ruth to send to the seller.", ", for Ruth to send to the buyers by Monday, December 28.", ", for Ruth to send to the client.",
+  ]) assert.deepEqual(marked(end), ["2027-01-06", "Friday, January 8 at 9 AM"], end);
+  for (const end of [
+    ", for Ruth to send to Abe for the septic tank.", ", for Ruth to send to Abe with the septic report by Monday, December 28.", ", for Ruth to send to Abe by the sewer inspection.", ", for Ruth to send to the seller's roofer.", ", for Ruth to review before the septic inspection.", ", for Ruth to review before sending the keys.",
+    ", for Ruth to send it to the septic company.", ", for Tom to send to Abe by Monday, December 28.", ", for Ruth to bring to Abe by Monday, December 28.",
+  ]) assert.deepEqual(marked(end), [undefined, undefined], end);
+  // An hour that is not the one of the sending may be the thing's own.
+  assert.equal(marked(", for Ruth to send to Abe by Monday, December 28, and meet there at 5:30 PM.")[1], undefined);
+});

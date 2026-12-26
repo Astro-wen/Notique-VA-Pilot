@@ -56,12 +56,13 @@ const WHAT_FOR = /\b(?:for|with|of|on)\s+([^,;]*)/g;
 const ASKED_FOR = /^\s*,?\s*(?:for|with(?!\s+(?:the|an?|her|his|their)\s+(?:[\p{L}]+\s+){0,2}?(?:photographer|inspector|appraiser|agent|office|company|escrow|attorney|lender)\b))\s+([^,;]*)/u;
 const ONE_NAME = "\\p{Lu}[\\p{L}'\u2019-]*";
 const SENDS = "(?:send|review|email|text|forward|mail)";
-const TO_WHOM = "(?:him|them|the\\s+(?:photographer|inspector|appraiser|agent|office|company|escrow|attorney|lender))";
-const BY_THEN = "(?:(?:Mon|Tues|Wednes|Thurs|Fri|Satur|Sun)day|(?:January|February|March|April|May|June|July|August|September|October|November|December)\\s+\\d{1,2})";
+const TO_WHOM = `(?:him|them|the\\s+(?:photographer|inspector|appraiser|agent|office|company|escrow|attorney|lender|sellers?|buyers?|clients?)|${ONE_NAME}(?:\\s+${ONE_NAME})?)`;
+const MONTH_DAY = "(?:January|February|March|April|May|June|July|August|September|October|November|December)\\s+\\d{1,2}";
+const BY_THEN = `(?:(?:Mon|Tues|Wednes|Thurs|Fri|Satur|Sun)day(?:,\\s+${MONTH_DAY})?|${MONTH_DAY})(?:\\s+at\\s+(?:\\d{1,2}(?::\\d\\d)?\\s*[AP]M|noon))?`;
 /** Who sends the work, to whom and by when: "Ruth to review and send to Abe" behind "for". It says nothing of the thing. user: the User's name, or null for anybody's. */
 function withoutSender(asked: string, user: string | null): string {
   const [first, last = first] = user === null ? [ONE_NAME] : wordsOf(user).filter((w) => /^\p{Lu}/u.test(w));
-  return first ? asked.replace(new RegExp(`^${first}(?:\\s+${last})?\\s+to\\s+${SENDS}(?:\\s+and\\s+${SENDS})?(?![\\p{L}'\u2019-])(?:\\s+to\\s+${TO_WHOM}(?!\\p{L}))?(?:\\s+by\\s+${BY_THEN}\\s*$)?`, "u"), " ") : asked;
+  return first ? asked.replace(new RegExp(`^${first}(?:\\s+${last})?\\s+to\\s+${SENDS}(?:\\s+it)?(?:\\s+and\\s+${SENDS}(?:\\s+it)?|\\s+before\\s+sending(?:\\s+it)?)?(?![\\p{L}'\u2019-])(?:\\s+to\\s+${TO_WHOM}(?!\\p{L}))?(?:\\s+by\\s+${BY_THEN}(?=\\s*(?:[,;]|$)))?`, "u"), " ") : asked;
 }
 /**
  * Whether the note or the request says something of the thing that the other does not, so it may be another one. client: the
@@ -121,11 +122,11 @@ export function olderDay(words: string[], note: string, about: string | null | u
   return { day: found[0].day, said: found[0].said, thing: THING.exec(given(note, today)!.front.slice(-16))![0].toLowerCase() };
 }
 
-/** Where such a day stands in a text, with the one the note gives. Another time behind it, or the new day beside it, leaves the sentence as it is. */
+/** Where such a day stands in a text, with the one the note gives. Another time behind it that is not when the work is sent, or the new day beside it, leaves the sentence as it is. */
 export function olderDayMarks(text: string, note: string, day: string, today: string): { start: number; end: number; now: string }[] {
   const said = given(note, today)?.day;
   const days = said ? saidDays(text, today) ?? [] : [];
   return places(text, note, today, null, null)
-    .filter((d) => d.day === day && !/\b\d{1,2}(?::\d\d)?\s*[ap]\.?m\b|\b(?:noon|morning|afternoon|evening)\b/i.test(rest(text, d.end)) && !days.some((x) => x.day === said!.day && !/[.!?]\s|\n/.test(text.slice(Math.min(x.end, d.end), Math.max(x.start, d.start)))))
+    .filter((d) => d.day === day && !/\b\d{1,2}(?::\d\d)?\s*[ap]\.?m\b|\b(?:noon|morning|afternoon|evening)\b/i.test(withoutSender(rest(text, d.end).replace(/^\s*,?\s*for\s+/, ""), null)) && !days.some((x) => x.day === said!.day && !/[.!?]\s|\n/.test(text.slice(Math.min(x.end, d.end), Math.max(x.start, d.start)))))
     .map((d) => ({ start: d.start, end: d.end, now: note.slice(said!.start, said!.end) }));
 }
