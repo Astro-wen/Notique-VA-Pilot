@@ -60,7 +60,7 @@ import { anotherJob, madeAnew, ownDay, settledAnew } from "./anew";
 import { dayOfAnEvent, hasItAlready, heardAbout, keepsDay, objectOf, secondJob, withoutThingsDays, type Heard } from "./keptday";
 import { BY_HAND, NEEDED_BY, actsIn, chainOf, dayKinds, daysSet, everyOf, hangsOn, inParts, logRows, noteKinds, ticketDay, type Act, type LogRow, type PromiseRow, type TicketDay } from "./needed";
 import { isPast, missesDay, newestCorrections } from "@/lib/client/format";
-import { amountParts, asItStands, correctedAway, stillThere, type AmountPart, type Correction as DayCorrection, type CorrectedAway } from "@/lib/client/amounts";
+import { amountParts, asItStands, correctedAway, repeatsOlder, stillThere, type AmountPart, type Correction as DayCorrection, type CorrectedAway } from "@/lib/client/amounts";
 import { promiseParts } from "@/lib/client/promises";
 import { hasFigures, saidDays, saysAgain } from "@/lib/client/figures";
 import { bareYears, ownThings, thingsIn, yearReplaced } from "@/lib/client/years";
@@ -2940,7 +2940,10 @@ async function awayOn(task: Task, promise: Awaited<ReturnType<typeof promiseOf>>
     ...promise.others.map((x) => ({ was: x.was, now: longDay(x.to), said: `${x.before} ${x.statement}`, newer: true as const })),
   ].filter((c) => c.was !== day);
   // What one of the newer sentences says stands. A day that another note gives to the same thing may be meant by that one.
-  const news = changes.filter((c) => !c.away || c.before).map((c) => c.statement).join("\n");
+  const newer = changes.filter((c) => !c.away || c.before);
+  const news = newer.map((c) => c.statement).join("\n");
+  // A changed promise that still names the older amount does not keep it.
+  const saying = (c: CorrectedAway & { by?: ChangedSince }) => (c.by && typeof c.was === "number" ? newer.filter((x) => !repeatsOlder(x, c.by!)).map((x) => x.statement).join("\n") : news);
   // The promise itself only repeats what another note said. It counts where it was said after that changed.
   const promised = (c: CorrectedAway & { by?: ChangedSince }) => !!note && (!c.by || Date.parse(note.created_at) > Date.parse(c.by.at) || (!!fix?.was && Date.parse(fix.at) > Date.parse(c.by.at) && !stillThere(fix.was.statement, [c]).length));
   const repeats = (n: DatedNote, c: CorrectedAway & { by?: ChangedSince }) => !!c.by && n.section === "next_steps" && n.follow_up_date !== c.was && Date.parse(n.created_at) <= Date.parse(c.by.at) && amountParts(n.statement, [{ ...c.by, by_user: true }], [], today).some((p) => p.now && stillThere(p.text, [c]).length > 0);
@@ -2968,7 +2971,7 @@ async function awayOn(task: Task, promise: Awaited<ReturnType<typeof promiseOf>>
     return theirs.every((x) => x) ? { of: wordsOf(thing), but: theirs.flatMap((x) => x!), also: alsoOf(thing) } : null;
   };
   const corrected = away
-    .filter((c) => !stillThere(promised(c) ? `${note?.statement}\n${news}` : news, [c]).length)
+    .filter((c) => !stillThere(promised(c) ? `${note?.statement}\n${saying(c)}` : saying(c), [c]).length)
     .flatMap((c) => { const things = typeof c.was === "string" ? apart(c) : {}; return things ? [{ ...c, ...things }] : []; })
     // Two things can have left the same day: one line speaks of both when they went to one day.
     .map((c, _, all) => (c.of ? { ...c, of: Array.from(new Set(all.filter((x) => x.was === c.was && x.now === c.now).flatMap((x) => x.of ?? []))) } : c))

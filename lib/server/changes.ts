@@ -568,7 +568,7 @@ const shown = (changes: Found[]): ChangedSince[] =>
   changes
     .sort(newest)
     .slice(0, MOST)
-    .map((c) => ({ statement: c.say ?? c.note.statement, before: c.before, at: c.at, checked: c.note.checked, by_user: c.byUser, ...(c.answered ? { answered: true as const } : {}), ...(c.note.event_title ? { event_title: c.note.event_title } : {}), ...(c.older_day ? { older_day: c.older_day } : {}), ...(c.byUser && c.earlier ? { earlier: c.earlier } : {}), ...awayWith(c), ...(c.note.denied && c.say ? { not_true: true as const } : {}) }));
+    .map((c) => ({ statement: c.say ?? c.note.statement, before: c.before, at: c.at, checked: c.note.checked, by_user: c.byUser, ...(c.answered ? { answered: true as const } : {}), ...(c.note.event_title ? { event_title: c.note.event_title } : {}), ...(c.older_day ? { older_day: c.older_day } : {}), ...(c.byUser && c.earlier ? { earlier: c.earlier } : {}), ...awayWith(c), ...(c.note.denied && c.say ? { not_true: true as const } : {}), ...(c.note.section === PROMISES && !c.say ? { promised_at: c.note.created_at } : {}) }));
 
 /** The amounts and the days of a note that is no longer true, as a request must no longer say them. */
 function awayWith(c: Found): Pick<ChangedSince, "away"> {

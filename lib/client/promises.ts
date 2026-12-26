@@ -9,7 +9,7 @@ import { toLocalInput } from "./format";
  * the User corrected on another note. Of the VA's and of newer notes only the amounts count here, and only checked ones. Null when nothing is marked.
  */
 export function promiseParts(promise: Pick<Fact, "statement" | "event_occurred_at">, changes: ChangedSince[], tz?: string | null): AmountPart[] | null {
-  const counts = changes.filter((c) => c.checked || c.by_user).map(({ statement, before, at, by_user }) => ({ statement, before, at, by_user, checked: by_user }));
+  const counts = changes.filter((c) => c.checked || c.by_user).map(({ statement, before, at, by_user, promised_at }) => ({ statement, before, at, by_user, checked: by_user, promised_at }));
   const parts = amountParts(promise.statement, counts, [], promise.event_occurred_at ? toLocalInput(promise.event_occurred_at, tz).slice(0, 10) : undefined);
   return parts.some((p) => p.now) ? parts : null;
 }

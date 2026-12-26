@@ -6165,3 +6165,67 @@ stillDay("I1 g7: a draft that keeps the older day of its own promise is told, al
   const beside = await run(FORMS, [{ ...thatDay("Diane will bring the lamps to the house on Monday, December 28."), follow_up_date: "2026-12-28" }]);
   assert.deepEqual(await beside("I will bring the lamps to the house on Monday, December 28."), []);
 });
+
+/* ---------- A corrected price while another promise changed for another reason ---------- */
+
+stillDay("j2: a promise that got another day and still names the older price hides the new price neither on the request nor over the draft", async () => {
+  const old = "Diane will write the listing text for 18 Maple Court at $530,000 and send it to Connie by Monday, January 4.";
+  const moved = old.replace("Monday, January 4", "Friday, January 8");
+  const NOW = "Connie wants to list 18 Maple Court at $535,000.";
+  const price = { section: "decisions", tag: "Client", statement: "Connie wants to list 18 Maple Court at $530,000." };
+  const listing = { section: "next_steps", tag: "User", subject: "Diane", statement: old, follow_up_date: "2027-01-04", suggested_task: { title: "Write the listing text", description: "One page.", category: "Listing" } };
+  const mail = { section: "next_steps", tag: "User", subject: "Diane", statement: "Diane will send Connie a note that confirms the price.", suggested_task: { title: "Draft the note about the price", description: "Confirm the list price of $530,000 for 18 Maple Court.", category: "Follow-up draft" } };
+  const id = (statement: string) => (tables.facts.find((f) => f.statement === statement) as Row).id;
+  const correct = async () => { await user("answerFact", { fact_id: id(price.statement), answer: "not_right", from_statement: price.statement, statement: NOW }); };
+  const start = async () => {
+    clean();
+    const first = await add(user, "First call", "text_upload", [price, listing, mail]);
+    await submit(first);
+    answer = { draft: "Hello.", gaps: [] };
+    await redraft((tables.tasks.find((t) => t.title === mail.suggested_task.title) as Row).id);
+    return first;
+  };
+  /** The price struck in the request, and the line over a draft that still has it. */
+  const seen = async () => {
+    const ticket = (tables.tasks.find((t) => t.title === mail.suggested_task.title) as Row).id;
+    const { task } = await va("getTask", { task_id: ticket });
+    const struck = amountParts(task.description, task.changed_since, [], undefined, task).filter((p) => p.now).map((p) => [p.text, p.now]);
+    return [struck, (await toldOf(ticket, "The list price is $530,000.")).map((l) => l.slice(0, 2))];
+  };
+  const BOTH = [[["$530,000", "$535,000"]], [["$530,000", "$535,000"]]];
+  const byHand = async (event: string, statement: string) => {
+    await va("reopenEvent", { event_id: event });
+    await va("setVerdict", { fact_id: id(old), verdict: "edited", statement });
+    await va("submitEvent", { event_id: event, checks: CHECKS });
+  };
+  await start();
+  await correct();
+  assert.deepEqual(await seen(), BOTH);
+  // The VA gives the promise another day, before and after the price is corrected.
+  let first = await start();
+  await byHand(first, moved);
+  await correct();
+  assert.deepEqual(await seen(), BOTH);
+  first = await start();
+  await correct();
+  const said = (await va("getProject", { project_id: PROJECT })).userAnswered[0];
+  await va("settleAnswer", { fact_id: id(price.statement), from_statement: said.statement, answer_at: said.answer.at, statement: NOW });
+  await byHand(first, moved);
+  assert.deepEqual(await seen(), BOTH);
+  // A newer conversation gave the promise its day, and then the price changed.
+  await start();
+  await submit(await add(user, "Second call", "text_upload", [{ ...listing, statement: moved, follow_up_date: "2027-01-08", suggested_task: undefined, supersedes_id: id(old), change_type: "changed" }]));
+  await correct();
+  assert.deepEqual(await seen(), BOTH);
+  // Said with the older price after the price was corrected: then nobody knows which one holds, and Deal status strikes nothing there either.
+  await start();
+  await correct();
+  await submit(await add(user, "Second call", "text_upload", [{ ...listing, statement: moved, follow_up_date: "2027-01-08", suggested_task: undefined, supersedes_id: id(old), change_type: "changed" }]));
+  assert.deepEqual(await seen(), [[], []]);
+  // The price of another house that stands in the promise is its own.
+  const other = old.replace("18 Maple Court", "9 Oak Street");
+  first = await start();
+  await correct();
+  await byHand(first, other.replace("Monday, January 4", "Friday, January 8"));
+  assert.deepEqual(await seen(), [[], []]);
+});

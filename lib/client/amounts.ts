@@ -58,7 +58,7 @@ function replaced(changes: ChangedSince[]): Map<number, { now: string; said: str
     const gone = [...before.keys()].filter((a) => !now.has(a));
     const come = [...now].filter(([a]) => !before.has(a));
     if (gone.length !== 1 || come.length !== 1) continue;
-    if (changes.some((c) => c !== change && amounts(`${c.before ?? ""} ${c.statement}`).has(gone[0]))) continue;
+    if (changes.some((c) => c !== change && !repeatsOlder(c, change) && amounts(`${c.before ?? ""} ${c.statement}`).has(gone[0]))) continue;
     found.set(gone[0], { now: come[0][1], said: `${change.before} ${change.statement}` });
   }
   return found;
@@ -112,6 +112,9 @@ function ofAnotherHouse(text: string, start: number, end: number, said: string, 
   const same = !/\b(?:listed|list price|asking price)\b/i.test(clause) && KINDS.some(([of, by]) => of.test(clause) && by.test(said));
   return !sure && !same && !(OWN_SALE.test(clause) && LISTED.test(said));
 }
+
+/** Whether a changed promise only repeats the older amount of this change, which came after the promise was made. Deal status strikes it there. */
+export const repeatsOlder = (promise: ChangedSince, change: ChangedSince): boolean => !!promise.promised_at && Date.parse(promise.promised_at) < Date.parse(change.at) && amountMarks(promise.statement, [change], []).length > 0;
 
 /** Each older amount that stands once in the text, in a clause that speaks of no other kind of figure than the change does. */
 function amountMarks(text: string, changes: ChangedSince[], own: Correction[]): Mark[] {

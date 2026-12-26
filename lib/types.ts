@@ -389,6 +389,8 @@ export interface ChangedSince {
   away?: CorrectedAway[];
   /** The statement begins with who said that the note is not true. The VA has not settled it yet. */
   not_true?: true;
+  /** The note is a promise: when it was made. An amount in it that changed after that is struck, as on Deal status. */
+  promised_at?: string;
 }
 
 /** Messages by a User that wait until a VA replies, changes the ETA or the day, delivers, or says that no reply is needed (noReplyNeeded). */
