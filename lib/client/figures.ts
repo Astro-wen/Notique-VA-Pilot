@@ -282,7 +282,7 @@ export const NOT_THEN = [
   new RegExp(`\\b[Pp]ostpone(?!d (?:from ${DATE}[^.]*? )?to ${DATE})`),
   /\b(?:not|never|\w+n['\u2019]?t|cannot|may|might|could|if)\b[^.]*\bpostponed to\b/i,
   new RegExp(`\\b[Nn]o\\s+(?:\\w+\\s+)?(?:showing|inspection|appraisal|closing|open\\s+house|tour|walk-?\\s?through|appointment|meeting|visit)s?\\s+(?:on\\s+)?${DATE}`),
-  new RegExp(`\\b(?:[Cc]annot|[Cc]an['\u2019]?t|[Cc]an\\s+not)\\s[^.,;]*?${DATE}`),
+  new RegExp(`\\b(?:[Cc]annot|[Cc]an['\u2019]?t|[Cc]an\\s+not)\\s(?:(?!\\b(?:and|but|so|because|since|until|till|before|after)\\b)[^.,;])*?${DATE}`),
   new RegExp(`\\b(?:will\\s+not|won['\u2019]?t)\\s+(?:come|be\\s+(?:there|here|home)|attend|happen|take\\s+place)\\s+(?:on\\s+)?${DATE}`),
   new RegExp(`\\b(?:[Rr]eject|[Dd]eclin)\\w*\\s+the\\s+(?:[\\w ]*\\bdate\\s+of\\s+)?${DATE}`),
   new RegExp(`\\b[Mm]ov(?:e|es|ed|ing)\\s(?:[^.]*\\s)?off\\s+${DATE}`),

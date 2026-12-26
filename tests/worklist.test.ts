@@ -1060,5 +1060,5 @@ test("e37: a thing that does not happen on a day does not come up on it", () => 
     assert.equal(oneDay(statement, "2026-12-25"), null, statement);
   }
   assert.equal(oneDay("the inspector can't make 12/29", "2026-12-25"), null);
-  for (const statement of ["There is no doubt about the inspection on December 28.", "There is no change to the closing on December 28.", "The buyers cannot wait. The closing is December 28.", "The seller accepted the December 28 showing."]) assert.equal(day(statement), TODAY + 5, statement);
+  for (const statement of ["There is no doubt about the inspection on December 28.", "There is no change to the closing on December 28.", "The buyers cannot wait. The closing is December 28.", "The buyers cannot close until December 28.", "The seller can't wait so the closing is December 28.", "The seller accepted the December 28 showing."]) assert.equal(day(statement), TODAY + 5, statement);
 });
