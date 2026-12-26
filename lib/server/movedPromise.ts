@@ -5,7 +5,7 @@
  */
 import { carrier, sameThing, withoutPlaces } from "@/lib/client/amounts";
 import { saidDays } from "@/lib/client/figures";
-import { thingsIn } from "@/lib/client/years";
+import { ownThings, thingsIn } from "@/lib/client/years";
 import { CLOCK, NOT_HERS, WHICH_ONES, dayKind, sentenceStart, timeBehind } from "./daykind";
 import { dayForm, longDay } from "./work";
 
@@ -111,4 +111,53 @@ export function thingMoved(before: string, statement: string, own: (string | nul
   const [gone, come] = [old.filter((d) => !now.some((x) => x.day === d.day)), now.filter((d) => !old.some((x) => x.day === d.day))].map((all) => all.filter((d) => !own.includes(d.day) && !DEADLINE.test(d.front)));
   const pairs = gone.flatMap((a) => come.filter((b) => sameThing(a.front, b.front) && sameThing(b.front, a.front)).map((b) => ({ was: a.day, to: b.day, before: `${a.front}${a.said}`, statement: `${b.front}${b.said}` })));
   return pairs.length === 1 ? pairs : null;
+}
+
+const ONE = "\\p{Lu}[\\p{L}-]*(?!['\u2019\\p{L}])";
+const PERSON = `${ONE}(?:\\s+(?:and\\s+)?${ONE})*`;
+const WHOSE = "\\p{Lu}[\\p{L}-]*['\u2019]s?";
+const SOME = `(?:the|an?|her|his|their|our|its|two|three|four|five|six|${WHOSE})`;
+/** What a promise gives: "Ruth will send Gail the net sheet". */
+const GIVES = new RegExp(`^(${ONE})[^.]*?\\swill\\s+(?:(?:also|then)\\s+)?\\p{Ll}+\\s+(?:together\\s+)?(?:${PERSON}\\s+)?([^]*)$`, "u");
+/** Behind a thing, what says only that it comes: "will reach Gail", "to Gail", "is ready". */
+const COMES = new RegExp(`(?:\\s+(?:(?:will\\s+)?(?:reach(?:es)?|get\\s+to)|to)\\s+${PERSON}(?:\\s+from\\s+${PERSON})?|\\s+(?:will\\s+)?(?:comes?|follows?|arrives?)|\\s+(?:will\\s+be|is|are)\\s+(?:ready|done|finished|sent|coming))?(?:\\s+(?:is\\s+|are\\s+)?due)?\\s*$`, "u");
+/** In front of a thing that a sentence only names again: "confirming the net sheet", "that Gail gets the net sheet". Not "needs", "signs" or "with". */
+const AGAIN = new RegExp(`(?:^|[,:]|\\b(?:confirm(?:s|ing)?|say(?:s|ing)?|that|mention(?:s|ing)?|includ(?:es?|ing)|not(?:es?|ing)|cover(?:s|ing)?|recap(?:s|ping)?|repeat(?:s|ing)?|gets?|ha(?:s|ve)|receives?|(?:(${ONE})\\s+(?:will\\s+)?)?(?:sends?|emails?|texts?|gives?|shares?|promis(?:ed|es?|ing)|tell(?:s|ing)?|finish(?:es)?|writes?|prepares?)(?:\\s+${PERSON})?))\\s*$`, "u");
+/** The words of a thing up to what it is for, and whose it is. "The names of two home stagers" are the stagers. */
+function partsOf(thing: string): { words: string[]; whose?: string } | null {
+  const bare = thing.replace(new RegExp(`^(?:${SOME}\\s+)+`, "u"), "").replace(new RegExp(`^(?:names|list|copy|copies)\\s+of\\s+(?:${SOME}\\s+)*`, "u"), "");
+  const words = (/^\p{Ll}[\p{Ll}-]*(?:\s+\p{Ll}[\p{Ll}-]*)*/u.exec(bare)?.[0] ?? "").split(/(?:^|\s+)(?:for|of|at|near|with|about|before|after|from|on|in|to|by|and|ready|that|which|so)(?:\s|$)/)[0].split(/\s+/).filter(Boolean).map((w) => w.replace(/s$/, ""));
+  return ownThings(words.join(" ")).length ? { words, whose: new RegExp(`^${WHOSE}`, "u").exec(thing)?.[0] } : null;
+}
+/**
+ * A sentence without the deadline of a promise that it only repeats: "a recap email by Monday, December 28, confirming
+ * the net sheet by Tuesday, December 29" beside "Ruth will send Gail the net sheet by Tuesday, December 29". Only where
+ * the very thing stands in front of this day by itself: "the net sheet and the listing text by" is about two.
+ */
+export function withoutRepeated(sentence: string, promise: string, day: string, read: string): string {
+  const until = (saidDays(promise, read) ?? []).find((d) => d.day === day)?.start;
+  const [, who, gives] = GIVES.exec(promise.slice(0, until ?? 0).replace(BY, "").trimEnd()) ?? [];
+  const thing = partsOf(gives ?? "");
+  if (!thing) return sentence;
+  const days = saidDays(sentence, read) ?? [];
+  let text = sentence;
+  for (const d of days.filter((x) => x.day === day).reverse()) {
+    const from = sentenceStart(sentence.slice(0, d.start));
+    const front = sentence.slice(from, d.start);
+    if (!BY.test(front)) continue;
+    const clause = front.replace(BY, "").replace(COMES, "");
+    const start = [...clause.matchAll(new RegExp(`(?<![\\p{L}'\u2019-])${SOME}\\s`, "gu"))].map((m) => m.index).find((at) => {
+      const [before, said] = [clause.slice(0, at), clause.slice(at)];
+      const x = partsOf(said);
+      const again = AGAIN.exec(/\bdue\s+$/.test(front.replace(BY, "")) ? before.replace(/\bwith\s+$/, "") : before);
+      // Behind "and" it is one of its own only where the one in front has its day already.
+      const own = (again && (!again[1] || again[1] === who)) || days.some((y) => y.end <= d.start && /^,?\s+and\s+$/.test(sentence.slice(y.end, from + at)));
+      const bare = said.replace(new RegExp(`^(?:${SOME}\\s+)+`, "u"), "");
+      // Nothing but the thing up to the day, or what the promise says of it word for word: "the listing text for 14 Birch Court".
+      const whole = !/[,;:]|\sand\s/.test(bare) && (!/\s(?:for|of|at|near|with|about|before|after|from|on|in|to|that|which)\s|[\p{Lu}\d]/u.test(bare.replace(/^names\s+of\s/, "")) || gives.includes(bare));
+      return own && whole && !!x && x.words.at(-1) === thing.words.at(-1) && x.words.every((w) => thing.words.includes(w)) && (!x.whose || !thing.whose || x.whose === thing.whose);
+    });
+    if (start !== undefined) text = text.slice(0, from + start) + text.slice(d.end);
+  }
+  return text;
 }

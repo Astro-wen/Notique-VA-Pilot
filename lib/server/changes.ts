@@ -598,7 +598,7 @@ export function changedSince(task: AnyTask, notes: ChangeNote[], steps: Map<stri
 }
 
 /** The older deadline of another promise, and the note that gives it a new one. */
-export type DueMoved = CorrectedAway & { note: string };
+export type DueMoved = CorrectedAway & { note: string; /** Its sentence with the older one, and when that changed. */ before: string; at: string };
 /** What a promise gives, up to what it is for: "the names of two home stagers", "the closing checklist". A checklist or a sale alone can be of anything. */
 function given(text: string, day: number): string[] {
   const words = ownThings(text.slice(0, day).split(/\b(?:for|near|on|with|that|which|so|from|in|at|before|after|about|of\s+what|by|due|until)\b/i)[0]).filter((w) => !/^(?:name|contact|ready|together)$/.test(w));
@@ -616,7 +616,7 @@ export function dueMoved(task: AnyTask, notes: ChangeNote[], steps: Map<string, 
       const [first] = due(was);
       const of = first ? given(was, first.start) : [];
       if (!of.length || !of.every((w) => ownThings(now).includes(w))) return [];
-      return correctedAway(was, now, readOn(c.note)).filter((x) => x.was === first.day && due(now).some((d) => longDay(d.day) === x.now)).map((x) => ({ ...x, note: c.note.id, of, due: true as const, ...(c.byUser ? {} : { newer: true as const }) }));
+      return correctedAway(was, now, readOn(c.note)).filter((x) => x.was === first.day && due(now).some((d) => longDay(d.day) === x.now)).map((x) => ({ ...x, note: c.note.id, before: was, at: c.at, of, due: true as const, ...(c.byUser ? {} : { newer: true as const }) }));
     });
   });
 }

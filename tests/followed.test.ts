@@ -5,7 +5,7 @@ import { beforeEach, mock, test } from "node:test";
 import { cutFinished } from "@/lib/tickets";
 import type { Profile, Task } from "@/lib/types";
 import { titleFrom } from "@/lib/server/work";
-import { otherThing, sentenceNow, thingMoved, thingOf } from "@/lib/server/movedPromise";
+import { otherThing, sentenceNow, thingMoved, thingOf, withoutRepeated } from "@/lib/server/movedPromise";
 import { yearReplaced } from "@/lib/client/years";
 import { otherDays } from "@/components/va/words";
 import { amountParts, stillThere } from "@/lib/client/amounts";
@@ -6480,4 +6480,44 @@ stillDay("k6: the same where the User corrects the day in the promise of the req
   };
   assert.deepEqual(await (await run(`Abe Lowe is the home inspector for 31 Alder Lane, with the inspection set for ${D}.`))("The home inspection is on Wednesday, January 6."), [["Wednesday, January 6", "Friday, January 8", false]]);
   assert.deepEqual(await (await run(`Abe Lowe has the septic inspection set for ${D}.`))("The septic inspection is on Wednesday, January 6."), []);
+});
+
+/** A recap that says the deadlines of two other promises again, and an email that says none. */
+const [NET_29, LIST_31, RECAP_28, PRICE_28] = [
+  ["Diane will send Gail the net sheet by Tuesday, December 29.", "2026-12-29", "Prepare the net sheet"],
+  ["Diane will send Gail the listing description for 14 Birch Court by Thursday, December 31.", "2026-12-31", "Write the listing description"],
+  ["Diane will send Gail a short recap email by Monday, December 28, confirming the net sheet by Tuesday, December 29 and the listing description by Thursday, December 31.", "2026-12-28", "Draft the recap email"],
+  ["Diane will email Gail by Monday, December 28 to confirm the list price.", "2026-12-28", "Draft the confirmation email"],
+].map(([statement, follow_up_date, title]): Row => ({ section: "next_steps", tag: "User", subject: "Diane", statement, follow_up_date, suggested_task: { title, description: `${title}, for Diane to send to Gail.`, category: "Other" } }));
+
+stillDay("k1: a recap that only says the deadline of another promise again does not hide that this one was moved", async () => {
+  const run = async (own: Row, talk: boolean, others: Row[] = []) => {
+    clean();
+    await submit(await add(user, "First call", "text_upload", [NET_29, LIST_31, RECAP_28, PRICE_28, ...others]));
+    const at = (title: string) => tables.tasks.find((t) => t.title === title) as Row;
+    const ticket = at(own.suggested_task.title);
+    answer = { draft: "Hello.", gaps: [] };
+    await redraft(ticket.id);
+    if (talk) await submit(await add(user, "Second call", "text_upload", ([[NET_29, "Tuesday, December 29", "Monday, January 4", "2027-01-04"], [LIST_31, "Thursday, December 31", "Tuesday, January 5", "2027-01-05"]] as [Row, string, string, string][]).map(([n, was, now, day]) => ({ ...n, statement: n.statement.replace(was, now), follow_up_date: day, suggested_task: undefined, supersedes_id: (tables.facts.find((f) => f.statement === n.statement) as Row).id, change_type: "changed" }))));
+    else for (const [n, day] of [[NET_29, "2027-01-04"], [LIST_31, "2027-01-05"]] as [Row, string][]) await user("updateTask", { task_id: at(n.suggested_task.title).id, needed_by: day });
+    return (body: string) => toldOf(ticket.id, body);
+  };
+  for (const own of [RECAP_28, PRICE_28]) for (const talk of [false, true]) {
+    const by = talk ? true : "Diane";
+    const told = await run(own, talk);
+    assert.deepEqual(await told("I will send you the net sheet by Tuesday, December 29."), [["Tuesday, December 29", "Monday, January 4", by]], own.statement);
+    assert.deepEqual(await told("I will send you the listing description by Thursday, December 31."), [["Thursday, December 31", "Tuesday, January 5", by]]);
+    assert.deepEqual(await told("I will send you the net sheet by Monday, January 4 and the listing description by Tuesday, January 5. This recap is for Monday, December 28."), []);
+    // What is due that day by itself keeps it for its own words.
+    assert.deepEqual(await (await run(own, talk, [{ section: "next_steps", tag: "User", subject: "Diane", statement: "Diane will send Gail the repair list by Tuesday, December 29.", follow_up_date: "2026-12-29" }]))("I will send you the repair list by Tuesday, December 29."), []);
+  }
+  // A note that needs the same thing by that day has a reason of its own.
+  assert.deepEqual(await (await run(PRICE_28, false, [{ section: "timeline", tag: "Other", statement: "The lender needs the net sheet by Tuesday, December 29." }]))("I will send you the net sheet by Tuesday, December 29."), []);
+});
+
+test("k1: only the very thing in front of its deadline is the other promise said again", () => {
+  const left = (sentence: string, promise = NET_29.statement, day = "2026-12-29") => withoutRepeated(sentence, promise, day, "2026-12-26");
+  for (const s of ["confirming the net sheet by Tuesday, December 29.", "to confirm that Gail gets the net sheet by Tuesday, December 29.", "to confirm that Diane will send Gail the net sheet by Tuesday, December 29.", "saying the net sheet is ready by Tuesday, December 29.", "confirming the listing description by Thursday, December 31 and the net sheet by Tuesday, December 29."]) assert.doesNotMatch(left(`Diane will email Gail, ${s}`), /December 29/, s);
+  assert.equal(left(RECAP_28.statement, LIST_31.statement, "2026-12-31"), "Diane will send Gail a short recap email by Monday, December 28, confirming the net sheet by Tuesday, December 29 and .");
+  for (const s of ["confirming the price sheet by Tuesday, December 29.", "confirming the net sheet for 9 Oak Street by Tuesday, December 29.", "confirming the net sheet and the repair list by Tuesday, December 29.", "confirming the repair list and the net sheet by Tuesday, December 29.", "saying that Tom will send the net sheet by Tuesday, December 29.", "saying that Gail signs the net sheet by Tuesday, December 29.", "confirming the net sheet on Tuesday, December 29."]) assert.match(left(`Diane will email Gail, ${s}`), /December 29/, s);
 });
