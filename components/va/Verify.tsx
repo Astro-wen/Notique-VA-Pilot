@@ -526,28 +526,36 @@ export function Verify({ nav, eventId }: { nav: VaNav; eventId: string }) {
   }, [detail?.facts, focusId]);
   const proofKey = proofIds.join(",");
   const linesReady = !!detail;
-  useEffect(() => {
+  const showLines = useCallback((ids: string[]) => {
     const box = transcriptRef.current;
-    // A quote that was just clicked has already taken the transcript to its own line.
-    if (!box || !proofKey || Date.now() - jumpedAt.current < 400) return;
-    const lines = proofKey
-      .split(",")
-      .map((id) => document.getElementById(`line-${id}`))
-      .filter((el): el is HTMLElement => !!el);
-    if (lines.length === 0) return;
+    const lines = ids.map((id) => document.getElementById(`line-${id}`)).filter((el): el is HTMLElement => !!el);
+    if (!box || lines.length === 0) return;
     const frame = box.getBoundingClientRect();
     const top = Math.min(...lines.map((el) => el.getBoundingClientRect().top));
     const bottom = Math.max(...lines.map((el) => el.getBoundingClientRect().bottom));
     if (top >= frame.top && bottom <= frame.bottom) return;
     // Only the transcript moves. The page and the list of notes stay where they are.
     box.scrollTo({ top: box.scrollTop + top - frame.top - Math.max(12, (frame.height - (bottom - top)) / 3), behavior: calm() ? "auto" : "smooth" });
-  }, [proofKey, linesReady]);
+  }, []);
+  useEffect(() => {
+    // A quote that was just clicked has already taken the transcript to its own line.
+    if (proofKey && Date.now() - jumpedAt.current >= 400) showLines(proofKey.split(","));
+  }, [proofKey, linesReady, showLines]);
   const settlesRef = useRef<string[]>([]);
   useEffect(() => {
     settlesRef.current = event?.settles ?? [];
   });
   const speakerMap = event?.speaker_map ?? {};
   const typedNote = !!event && isTyped(event.source);
+  // The lines that hold what is searched. The first comes into view while it is typed, Enter goes on to the next.
+  const needle = typedNote ? "" : search.trim().toLowerCase();
+  const hits = needle ? (detail?.lines ?? []).filter((l) => l.text.toLowerCase().includes(needle)).map((l) => l.id) : [];
+  const firstHit = hits[0];
+  const atHit = useRef(0);
+  useEffect(() => {
+    atHit.current = 0;
+    if (needle && firstHit) showLines([firstHit]);
+  }, [needle, firstHit, showLines]);
   const nameOf = (raw: string) => (typedNote && raw === NOBODY ? null : speakerMap[raw] || raw);
   const speakers = useMemo(() => Array.from(new Set((detail?.lines ?? []).map((l) => l.speaker))).slice(0, 8), [detail?.lines]);
 
@@ -1170,8 +1178,6 @@ export function Verify({ nav, eventId }: { nav: VaNav; eventId: string }) {
   const due = remaining(event.due_at, tz);
   // The same one day as in the Queue and on Today.
   const by = detail.verify_by;
-  const needle = typedNote ? "" : search.trim().toLowerCase();
-  const matches = needle ? detail.lines.filter((l) => l.text.toLowerCase().includes(needle)).length : 0;
   const count = (...of: Verdict[]) => facts.filter((f) => of.includes(f.verdict)).length;
   const verified = count("approved", "edited");
   const declined = count("declined");
@@ -1365,9 +1371,21 @@ export function Verify({ nav, eventId }: { nav: VaNav; eventId: string }) {
               <div className="flex items-center gap-2">
                 <div className="relative flex-1">
                   <Search className="pointer-events-none absolute left-2.5 top-2.5 h-4 w-4 text-ink-3" />
-                  <Input ref={searchRef} aria-label="Search transcript" className="!pl-8" placeholder="Search transcript" value={search} onChange={(e) => setSearch(e.target.value)} />
+                  <Input
+                    ref={searchRef}
+                    aria-label="Search transcript"
+                    className="!pl-8"
+                    placeholder="Search transcript"
+                    value={search}
+                    onChange={(e) => setSearch(e.target.value)}
+                    onKeyDown={(e) => {
+                      if (e.key !== "Enter" || composing(e) || hits.length === 0) return;
+                      atHit.current = (atHit.current + 1) % hits.length;
+                      jump(hits[atHit.current], null);
+                    }}
+                  />
                 </div>
-                {needle ? <span className="text-xs tabular-nums text-ink-3">{plural(matches, "match", "matches")}</span> : null}
+                {needle ? <span className="text-xs tabular-nums text-ink-3">{plural(hits.length, "match", "matches")}</span> : null}
               </div>
               {speakers.length ? (
                 <div className="flex flex-wrap items-center gap-1.5">
@@ -1413,7 +1431,7 @@ export function Verify({ nav, eventId }: { nav: VaNav; eventId: string }) {
             {detail.lines.length === 0 && !preparing ? <p className="p-4 text-[13px] text-ink-3">This conversation has no transcript.</p> : null}
             {detail.lines.map((l) => {
               const isSelected = selected.includes(l.id);
-              const dim = needle && !l.text.toLowerCase().includes(needle);
+              const dim = needle && !hits.includes(l.id);
               // The lines the note in hand rests on carry the same blue as that note's frame.
               const proof = proofIds.includes(l.id);
               return (
