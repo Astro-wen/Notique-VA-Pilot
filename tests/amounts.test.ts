@@ -605,3 +605,18 @@ test("I2: the hour behind the older day of a thing is struck with it", () => {
   assert.equal(read(ask, "Wednesday, January 6 at 9 AM", with_hour), ask);
   for (const text of ["Meet Abe for the home inspection on Wednesday, January 6 at 10 AM, arrive 9:30.", "Confirm the sewer inspection on Wednesday, January 6 at 10 AM.", "Confirm the appraisal on Wednesday, January 6 at 10 AM.", "Confirm the home inspection at 9 Elm Street on Wednesday, January 6 at 10 AM."]) assert.equal(read(text, "Wednesday, January 6", with_hour), text);
 });
+
+test("H33: the older day of a thing is struck when the request that has to be done before it moved to the same day", () => {
+  const [old, now] = ["Monday, January 4 at 10 AM", "Tuesday, January 12 at 10 AM"];
+  const visit: ChangedSince = { ...change(`Grace will be home for the photo visit at 22 Alder Street on ${old}.`, `The photo visit at 22 Alder Street is set for ${now}.`), checked: true };
+  const own = (day: string) => ({ before: `Ruth will send Grace a checklist of what to clear away before the photo visit on ${old}.`, statement: `Ruth will send Grace the checklist of what to clear away before the photo visit on ${day}.` });
+  const read = (text: string, promised = "2027-01-12", said = own(now)) => marked(amountParts(text, [visit], [{ ...said, day: promised }], "2026-12-26", { day_kind: "before", day_first: "2027-01-04", promised }));
+  const ask = `Draft a checklist for Grace Kemp of what to clear away at 22 Alder Street before the photo visit on ${old}. Ruth will review it and send it to Grace.`;
+  const struck = ask.replace(old, `~${old}~${now}`);
+  assert.equal(read(ask), struck);
+  // The promise gives the new day without its hour.
+  assert.equal(read(ask, "2027-01-12", own("Tuesday, January 12")), struck);
+  // The request went to another day than the visit, or the day belongs to something else.
+  assert.equal(read(ask, "2027-01-08", own("Friday, January 8 at 10 AM")), ask);
+  for (const text of [`Find cleaners for the open house on ${old}.`, `Send the list to Grace by ${old}.`]) assert.equal(read(text), text);
+});

@@ -398,7 +398,7 @@ function dayMarks(text: string, facts: Correction[], own: Correction[], today: s
   interface Move { day: string; time: string; to: string; now: string; whole?: boolean; fact?: Correction; own?: [was: string, is: string] }
   const moves = new Map<string, Move[] | null>();
   // The same new day, said once with its hour and once without, is one move.
-  const agree = (a: Move, b: Move) => a.to === b.to || (!!a.fact && !!b.fact && a.to.slice(0, 11) === b.to.slice(0, 11) && [a.to, b.to].some((x) => x.length === 11));
+  const agree = (a: Move, b: Move) => a.to === b.to || ((!!a.fact || !!b.fact) && a.to.slice(0, 11) === b.to.slice(0, 11) && [a.to, b.to].some((x) => x.length === 11));
   for (const [c, fact] of [...facts.map((c) => [c, true] as const), ...(hand ? own : []).map((c) => [c, false] as const)]) {
     // The request has no day now: no date goes behind a struck one.
     if (c.day === null) continue;
@@ -413,7 +413,7 @@ function dayMarks(text: string, facts: Correction[], own: Correction[], today: s
     const move: Move = { day: was[0].day, time: was[0].time, to: `${is[0].day} ${is[0].time}`, now: c.statement.slice(is[0].start, is[0].end), ...(fact ? { fact: c } : { own: [c.before ?? "", c.statement], ...(c.by_hand ? { whole: true } : {}) }) };
     const other = moves.get(move.day);
     // Two corrections that leave the same day for two others tell nothing for certain.
-    moves.set(move.day, other === null || other?.some((x) => !agree(x, move)) ? null : move.fact ? [...(other ?? []), move] : [move]);
+    moves.set(move.day, other === null || other?.some((x) => !agree(x, move)) ? null : move.fact ? [...(other ?? []), move] : [move, ...(other ?? []).filter((x) => x.fact)]);
   }
   // A day moved by hand, once or more.
   const line = hand?.day_first && hand.promised && hand.day_first !== hand.promised && (hand.day_kind === "for" || hand.day_kind === "by") ? BY_HAND.exec(text) : null;
@@ -443,8 +443,8 @@ function dayMarks(text: string, facts: Correction[], own: Correction[], today: s
     const from = sentenceStart(text.slice(0, d.start));
     const before = text.slice(from, d.start);
     if (move.fact) {
-      // The day of the request, or a deadline, did not move because something else did.
-      if (d.day === hand?.promised || d.day === hand?.day_first || ANY_DEADLINE.test(before)) return [];
+      // The day of the request, or a deadline, did not move because something else did. The first day of a request that went to the same new day as the thing is over for both.
+      if (d.day === hand?.promised || (d.day === hand?.day_first && !(hand.promised && move.to.startsWith(hand.promised))) || ANY_DEADLINE.test(before)) return [];
       // The same thing: the same word carries the date in both, and they do not name two addresses.
       const was = move.fact.before ?? "";
       const at = (saidDays(was, today) ?? []).find((x) => x.day === move.day);
