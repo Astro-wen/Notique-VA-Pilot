@@ -3,6 +3,7 @@
 import type { ChangedSince } from "@/lib/types";
 import { dayForm, longDay } from "@/lib/server/work";
 import { saidDays } from "./figures";
+import { olderDayMarks } from "./otherDay";
 
 /** $615,000   $1.2 million   $615K */
 const AMOUNT = /\$\s?(?:\d{1,3}(?:,\d{3})+|\d+)(?:\.\d+)?(?:\s?(?:million|thousand)\b|\s?[kKmM]\b)?/g;
@@ -259,7 +260,7 @@ const WHICH_DEAL = /\b(?:sale|purchase|buying|selling|new|old|current|other|anot
  * it, every word the note says of it stands in the instruction, and the instruction puts no other word or owner in
  * front: "the sale closing" is not "the purchase closing", "the home inspection" not "the sewer inspection".
  */
-function sameThing(note: string, instruction: string): boolean {
+export function sameThing(note: string, instruction: string): boolean {
   const word = carrier(instruction);
   if (!word || word !== carrier(note)) return false;
   const has = (text: string, w: string) => new RegExp(`(?<![\\p{L}'\u2019-])${w}(?![\\p{L}-])`, "iu").test(text);
@@ -450,6 +451,8 @@ export function amountParts(text: string, changes: ChangedSince[] | null | undef
   // A note that is no longer true says nothing of what stands. It strikes once the VA has removed it.
   const news = (changes ?? []).filter((c) => !c.away || c.before);
   const newer = [...amountMarks(text, news, corrected), ...dayMarks(text, news.map((c) => inItsSentence(c, today)).filter((c) => c.by_user || (c.checked && sameCarrier(c, today))), corrected, today, hand)];
+  // A note of a later conversation that gives the thing another day, and replaces none.
+  for (const c of news) if (c.older_day) newer.push(...olderDayMarks(text, c.statement, c.older_day, c.at.slice(0, 10)).filter((d) => !newer.some((m) => m.start < d.end && d.start < m.end)));
   const gone = goneMarks(text, (changes ?? []).flatMap((c) => (c.checked && c.away) || []), today, hand).filter((g) => !newer.some((m) => m.start < g.end && g.start < m.end));
   const marks = [...newer, ...gone].sort((a, b) => a.start - b.start);
   const parts: AmountPart[] = [];

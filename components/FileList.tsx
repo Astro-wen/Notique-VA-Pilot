@@ -7,6 +7,7 @@ import { dateTime, fileSize, inSentence } from "@/lib/client/format";
 import { firstName, tooBigFor } from "@/lib/client/who";
 import type { FileRow } from "@/lib/types";
 import { Badge, Button, Field, Fold, IconButton, Input, Modal, composing, cx, useToast } from "./ui";
+import { CHANGED_AFTER } from "./ChangedAfter";
 import { useSession } from "./Session";
 import { useHeld } from "./va/live";
 
@@ -75,6 +76,7 @@ export function FileItem({ file, canDelete, onDeleted, tz, plain, listed, unname
             <div className="line-clamp-2 pointer-coarse:line-clamp-4 text-sm font-medium text-ink [overflow-wrap:anywhere] group-hover:text-accent">{name}</div>
             <div className="text-xs tabular-nums text-ink-3 pointer-coarse:text-sm">{[by, by ? inSentence(dateTime(file.created_at, zone)) : dateTime(file.created_at, zone), big ? fileSize(file.size) : ""].filter(Boolean).join(", ")}</div>
             {file.note ? <div className="line-clamp-2 text-xs text-ink-2 pointer-coarse:text-sm">{file.note}</div> : null}
+            {file.changed ? <div className="text-xs text-warn pointer-coarse:text-sm">{CHANGED_AFTER}</div> : null}
           </button>
           {file.kind === "deliverable" && file.status === "draft" ? <Badge tone="warn">Not sent yet</Badge> : null}
           {file.url ? (

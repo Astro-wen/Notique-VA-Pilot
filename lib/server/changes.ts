@@ -4,6 +4,7 @@
  */
 import type { ChangedSince } from "@/lib/types";
 import { correctedAway, namesGone, type CorrectedAway } from "@/lib/client/amounts";
+import { olderDay } from "@/lib/client/otherDay";
 import { addresses, samePlace, withoutCorrection } from "./work";
 
 /** The most that is sent with a ticket. */
@@ -22,6 +23,10 @@ export interface ChangeTask {
   origin_fact_id?: string | null;
   /** Its first draft, or the text it was delivered with. Null when there is none, or when the work is a file nobody here reads. */
   text?: string | null;
+  /** What the promise behind it says now. */
+  promise?: string | null;
+  /** The day of the conversation it was opened from, or the day it was written down without one. YYYY-MM-DD. */
+  said_on?: string;
 }
 
 export interface ChangeNote {
@@ -37,6 +42,8 @@ export interface ChangeNote {
   resolved_at: string | null;
   /** The conversation it is from. */
   event_title?: string;
+  /** The day of that conversation, YYYY-MM-DD. */
+  event_day?: string;
   created_at: string;
   /** Whether its conversation has been checked. */
   checked: boolean;
@@ -57,6 +64,8 @@ export interface WordStep {
   since?: string;
   /** When it was taken back. */
   undone?: string;
+  /** A VA wrote it while the conversation was checked for the first time. */
+  early?: true;
 }
 
 type WordRow = { action: string; detail: { answer?: string; verdict?: string; statement?: string | null; before_statement?: string; undo?: boolean; since?: string } | null; at: string };
@@ -98,7 +107,7 @@ export function stepsIn(steps: WordStep[] | undefined, from: number, to = Infini
       continue;
     }
     if (during(s.at)) back = s.undone;
-    else if (s.to !== null) found.push({ at: s.undone, from: s.to, to: s.from, byUser: s.byUser });
+    else if (s.to !== null) found.push({ at: s.undone, from: s.to, to: s.from, byUser: s.byUser, ...(s.early ? { early: s.early } : {}) });
   }
   const last = found.sort((a, b) => Date.parse(a.at) - Date.parse(b.at)).at(-1);
   // What stands again was said again at that time.
@@ -416,7 +425,7 @@ function twoReplaced(a: Change, b: Change): boolean {
 /** Whether a change that is listed already tells this one. */
 const sameChange = (a: Change, b: Change) => plain(a.note.statement) === plain(b.note.statement) || (!!a.note.supersedes_id && a.note.supersedes_id === b.note.supersedes_id) || (!twoReplaced(a, b) && (sameFigure(a.note, b.note) || sameAmount(a.note, b.note)));
 
-type Found = Change & { at: string; byUser: boolean; earlier?: string[]; /** It stands again. */ again?: boolean; /** What the screen says instead of the note. */ say?: string };
+type Found = Change & { at: string; byUser: boolean; earlier?: string[]; /** It stands again. */ again?: boolean; /** What the screen says instead of the note. */ say?: string; /** Nothing but what a VA wrote in the first check. */ early?: boolean; /** The day the request names. */ older_day?: string };
 type AnyTask = Omit<ChangeTask, "id" | "project_id" | "agent_id">;
 const newest = (a: { at: string }, b: { at: string }) => Date.parse(b.at) - Date.parse(a.at);
 
@@ -484,8 +493,9 @@ function changesIn(task: AnyTask, notes: ChangeNote[], steps: Map<string, WordSt
     // What a VA changed on a note that came after the ticket was never on it in other words.
     if (last && plain(made[0].from) !== plain(n.statement) && (made.some((s) => s.byUser) || !during(n.created_at) || n.supersedes_id)) {
       const byUser = last.byUser && plain(last.to ?? "") === plain(n.statement);
-      const before = atOpening(n) ?? made[0].from;
-      if (told(n, n.section, before)) found.push({ note: n, before, stood: stood(n), old: saidBefore(n), at: last.at, byUser, earlier: [...new Set(made.map((s) => s.from))].filter((x) => x !== n.statement) });
+      const opening = atOpening(n);
+      const before = opening ?? made[0].from;
+      if (told(n, n.section, before)) found.push({ note: n, before, stood: stood(n), old: saidBefore(n), at: last.at, byUser, ...(opening === null && made.every((s) => s.early) ? { early: true } : {}), earlier: [...new Set(made.map((s) => s.from))].filter((x) => x !== n.statement) });
       continue;
     }
     if (!n.supersedes_id || !during(n.created_at)) continue;
@@ -519,7 +529,7 @@ const shown = (changes: Found[]): ChangedSince[] =>
   changes
     .sort(newest)
     .slice(0, MOST)
-    .map((c) => ({ statement: c.say ?? c.note.statement, before: c.before, at: c.at, checked: c.note.checked, by_user: c.byUser, ...(c.note.event_title ? { event_title: c.note.event_title } : {}), ...(c.byUser && c.earlier ? { earlier: c.earlier } : {}), ...awayWith(c), ...(c.note.denied && c.say ? { not_true: true as const } : {}) }));
+    .map((c) => ({ statement: c.say ?? c.note.statement, before: c.before, at: c.at, checked: c.note.checked, by_user: c.byUser, ...(c.note.event_title ? { event_title: c.note.event_title } : {}), ...(c.older_day ? { older_day: c.older_day } : {}), ...(c.byUser && c.earlier ? { earlier: c.earlier } : {}), ...awayWith(c), ...(c.note.denied && c.say ? { not_true: true as const } : {}) }));
 
 /** The amounts and the days of a note that is no longer true, as a request must no longer say them. */
 function awayWith(c: Found): Pick<ChangedSince, "away"> {
@@ -540,22 +550,93 @@ export function stillStands(away: CorrectedAway, notes: { section: string; state
 export function changedSince(task: AnyTask, notes: ChangeNote[], steps: Map<string, WordStep[]>, names: string[] = []): ChangedSince[] {
   // A delivery that was sent back is open again.
   const to = task.status === "delivered" && task.delivered_at ? Date.parse(task.delivered_at) : Infinity;
-  const kept = changesIn(task, notes, steps, Date.parse(task.created_at), to);
   const request = { title: task.title, text: `${task.title} ${task.description}`, words: `${task.title}. ${withoutCorrection(task.description)}` };
   // What the draft says counts for the old day and the old amount only: its other words can be about anything.
-  return shown(kept.filter((c) => !elsewhere(request, c.note, c.before) && (namesOld(`${task.title}\n${withoutCorrection(task.description)}\n${task.text ?? ""}`, c, task.created_at) || shares(request, c.note, c.before, names))));
+  const says = ownWords(task);
+  const kept = changesIn(task, notes, steps, Date.parse(task.created_at), to).filter((c) => (!c.early || namesFigure(says, c)) && !elsewhere(request, c.note, c.before) && (namesOld(says, c, task.created_at) || shares(request, c.note, c.before, names)));
+  return shown(withOtherDays(task, notes, kept, to));
 }
 
-/** Finished work the User has not used yet. */
+/** All that a request or finished work says itself: its title, its instruction, and its draft or the text that was delivered. */
+const ownWords = (task: AnyTask) => `${task.title}\n${withoutCorrection(task.description)}\n${task.text ?? ""}`;
+
+const figures = (text: string) => text.match(/\$?\d[\d,.]*/g)?.map((x) => x.replace(/,|\.$/g, "")) ?? [];
+/** Whether these words name an amount, a day or another number that the change took away. */
+const namesFigure = (says: string, c: Found) => {
+  const [now, named] = [figures(c.note.statement), figures(says)];
+  return (c.old ?? []).flatMap(figures).some((x) => !now.includes(x) && named.includes(x));
+};
+
+/**
+ * With the checked notes of later conversations that replace none and certainly give a thing another day than the request
+ * names for it: the older day stood only in the request. See olderDay. One that is listed already keeps its line.
+ */
+function withOtherDays(task: AnyTask, notes: ChangeNote[], kept: Found[], to: number): Found[] {
+  if (!task.said_on) return kept;
+  const from = Date.parse(task.created_at);
+  const later = (n: ChangeNote) => Date.parse(n.created_at) > from && Date.parse(n.created_at) <= to;
+  const known = new Map(notes.map((n) => [n.id, n]));
+  /** Whether no note from before the request stands behind it. */
+  const alone = (n: ChangeNote): boolean => {
+    const seen = new Set<string>();
+    for (let at: ChangeNote | undefined = n; at && !seen.has(at.id); at = known.get(at.supersedes_id)) {
+      if (!later(at)) return false;
+      if (!at.supersedes_id) return true;
+      seen.add(at.id);
+    }
+    return false;
+  };
+  const stands = (n: ChangeNote) => ["approved", "edited"].includes(n.verdict) && !n.resolved_at && !notes.some((x) => x.supersedes_id === n.id && x.verdict !== "declined" && x.verdict !== "insufficient");
+  const found = notes
+    .filter((n) => n.checked && [...MATTERS, PROMISES].includes(n.section) && !!n.event_day && n.event_day >= (task.said_on as string) && stands(n) && alone(n))
+    .flatMap((n) => {
+      const older = olderDay([task.title, withoutCorrection(task.description), task.promise ?? ""], n.statement, n.subject, readOn(n));
+      return older ? [{ thing: older.thing, at: n.created_at, change: { note: n, before: older.said, at: n.created_at, byUser: false, older_day: older.day } }] : [];
+    })
+    .sort(newest);
+  const list = [...kept];
+  // Of two such notes about one thing the newest counts.
+  for (const { change: c } of found.filter((c, i) => found.findIndex((x) => x.thing === c.thing) === i)) {
+    const at = list.findIndex((k) => k.note.id === c.note.id);
+    if (at < 0) list.push(c);
+    else if (!list[at].byUser) list[at] = { ...list[at], older_day: c.older_day };
+  }
+  return list;
+}
+
+/** Finished work the User has not used yet: only that is marked on home. */
 export const unused = (t: { status: string; agent_feedback?: string | null }) => t.status === "delivered" && !t.agent_feedback;
+
+/** Whether a change is another day or hour for the same thing and nothing else, for certain. */
+function onlyDay(c: Change): boolean {
+  const was = c.stood ?? c.before;
+  const now = c.note.statement;
+  if (!was || c.gone || !(DAY.test(now) || WEEKDAY.test(now)) || !movedFigure(was, c.note)) return false;
+  if (TURNS.test(now) !== TURNS.test(was) || NOT.test(now) !== NOT.test(was)) return false;
+  if (amounts(now).sort().join() !== amounts(was).sort().join()) return false;
+  const [here, there] = [addresses(was), addresses(now)];
+  if (here.length && there.length && !here.some((x) => there.some((y) => samePlace(x, y)))) return false;
+  // A promise is told for its day alone: in other words it is no change. See movedFigure. Any other note may say more.
+  if (c.note.section === PROMISES || !/[a-z]{4}/i.test(was.replace(DATED, " "))) return true;
+  const left = (text: string) => plain(text.replace(DATED, " ").replace(CLOCK, " ").replace(/\b(?:is|are|was|were|has|have|been|now|set|moved|to|for|on|at)\b|[,.]/gi, " "));
+  return left(now) === left(was);
+}
+const DATED = new RegExp(`(?:${WEEKDAY.source},?\\s+)?(?:${DAY.source})(?:,?\\s+\\d{4}\\b)?|${WEEKDAY.source}`, "gi");
+/** Whether a text names any day or hour, in any way. */
+const namesDay = (text: string) => [DAY, WEEKDAY, ANY_DAY, SHORT_DAY].some((says) => says.test(text));
+const ANY_DAY = /\b(?:january|february|april|june|july|august|september|october|november|december|today|tonight|tomorrow|yesterday|weekend|noon|midnight|days?\s+(?:before|after)|in\s+the\s+(?:morning|afternoon|evening))\b|\b(?:this|next|same|that)\s+(?:day|week|month|morning|afternoon|evening)\b|\b\d{1,2}(?:st|nd|rd|th)\b(?!\s+(?:floor|street|avenue))|\b\d{1,2}(?::\d{2})?\s?[ap]\.?m\b|\b\d{1,2}:\d{2}\b|\bat\s+\d{1,2}\b(?!\s+[a-z\d])/i;
+/** Written large only, as "sun room" and "you may" are no days. */
+const SHORT_DAY = /\b(?:March|May|Mon|Tues?|Wed|Thu(?:rs)?|Fri|Sat|Sun)\b/;
 
 /**
  * What changed after work was delivered, the newest first. Everything is told, also what may not touch this work: a
- * change that is left out sends her client a wrong day. Only another amount for the same thing is left out, where the
- * text that was delivered is known and names no amount at all.
+ * change that is left out sends her client a wrong day. Where the text that was delivered is known, only another amount
+ * for the same thing is left out when it names no amount at all, and only another day when it names no day at all. Work
+ * that names the old day or the old amount anywhere is always told.
  */
 export function changedAfter(task: AnyTask, notes: ChangeNote[], steps: Map<string, WordStep[]>): ChangedSince[] {
   if (!task.delivered_at) return [];
-  const free = !!task.text && !namesMoney(task.text);
-  return shown(changesIn(task, notes, steps, Date.parse(task.delivered_at), Infinity).filter((c) => !(free && onlyMoney(c))));
+  const says = ownWords(task);
+  const apart = (c: Found) => !!task.text && ((!namesMoney(task.text) && onlyMoney(c)) || (!namesDay(task.text) && onlyDay(c)));
+  return shown(changesIn(task, notes, steps, Date.parse(task.delivered_at), Infinity).filter((c) => (c.early ? namesFigure(says, c) : true) && (!apart(c) || namesOld(says, c, task.created_at))));
 }

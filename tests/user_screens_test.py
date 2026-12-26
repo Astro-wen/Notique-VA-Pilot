@@ -1246,8 +1246,14 @@ def her_requests(browser, session):
     page.click("[role=tab]:has-text('Files')")
     page.wait_for_selector("text=Lender email")
     check("c22: a file named as its request says it once", main().count("Find the HOA dues") == 1 and main().count("Email the lender") == 1, main())
+    S["files"][1]["changed"] = True
+    page.reload()
+    page.click("[role=tab]:has-text('Files')")
+    page.wait_for_selector("text=Lender email")
+    check("e25: only the file of finished work that something changed for says so", main().count("Changed since this was finished") == 1 and page.locator("li", has_text="Lender email").inner_text().count("Changed since this was finished") == 1, main())
 
     S["tasks"], S["files"] = [cancelled], []
+    cancelled["changed_since"] = [{"statement": "The inspection is Thursday, December 31.", "before": None, "at": NOW, "checked": True, "by_user": False}]
     page.goto(f"{BASE}/agent?project={PID}&request={cancelled['id']}")
     page.click("[data-modal] button[aria-label='Close']")
     page.wait_for_selector("[role=dialog]", state="detached")
@@ -1256,6 +1262,8 @@ def her_requests(browser, session):
     page.locator("li button", has_text="Find a stager").click()
     page.wait_for_selector("[data-modal] h2:has-text('Find a stager')")
     check("c57: it opens again from the folded row", (last_call("getTask") or {}).get("task_id") == cancelled["id"])
+    page.wait_for_selector("[data-modal] >> text=Cancelled")
+    check("e59: a cancelled request says nothing of what changed", "Changed since" not in page.inner_text("[data-modal]") and "December 31" not in page.inner_text("[data-modal]"), page.inner_text("[data-modal]"))
     S["tasks"] = []
     page.goto(f"{BASE}/agent?project={PID}")
     page.click("[role=tab]:has-text('Requests')")

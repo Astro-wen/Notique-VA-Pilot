@@ -57,6 +57,7 @@ function database(url: URL, init: RequestInit | undefined): Response {
   const body = typeof init?.body === "string" ? JSON.parse(init.body) : null;
   // An "or" only narrows what is read, and the rules judge every row again.
   const filters = [...url.searchParams].filter(([k]) => !["select", "order", "columns", "limit", "offset", "or"].includes(k));
+  if (filters.some(([k, v]) => k === "id" && /^in\.\(.*\bnull\b/.test(v))) return Response.json({ message: 'invalid input syntax for type uuid: "null"' }, { status: 400 });
   const join = method === "GET" && (url.searchParams.get("select") ?? "").includes("(") ? JOINS[name] : undefined;
   let out = (join ? tables[name].map((r) => ({ ...join(r), ...r })) : tables[name]).filter((r) => filters.every(([k, v]) => passes(r, k, v)));
   if (method === "POST") {
@@ -2767,7 +2768,7 @@ test("a ticket added to a note that takes over a promise with a ticket is not an
 
 /* ---------- Round twenty-nine ---------- */
 
-test("U79: home and the request say that something changed since finished work, until she uses it", async () => {
+test("U79: home and the request say that something changed since finished work, home until she uses it and the request and its file also after", async () => {
   const INSPECTION = { section: "properties", tag: "Detail", subject: "118 Fern St", statement: "The inspection at 118 Fern St is Monday, December 28 at 10 AM." };
   const first = await add(user, "First meeting", "text_upload", [INSPECTION, CLEANERS]);
   const [ticket] = tables.tasks;
@@ -2778,8 +2779,18 @@ test("U79: home and the request say that something changed since finished work, 
   const TUESDAY = "The inspection at 118 Fern St is moved to Tuesday, December 29 at 2 PM.";
   await add(user, "Connie called", "text_upload", [{ ...INSPECTION, statement: TUESDAY, supersedes_id: factOf(first).id, change_type: "changed" }]);
   assert.deepEqual([await seen(), await seen(va)], [[[true], [`Connie called: ${TUESDAY}`]], [[true], [`Connie called: ${TUESDAY}`]]]);
-  ticket.agent_feedback = "used_as_is";
-  assert.deepEqual(await seen(), [[], []]);
+  // e25: home does not ask again once the work was used. The opened request still says it, and so does the file in Files.
+  const file = { project_id: PROJECT, event_id: null, kind: "deliverable", status: "delivered", path: "x/work.txt", url: null, size: 9, mime: "text/plain", note: null, uploaded_by: VA.id, uploaded_role: "va" };
+  tables.files.push({ ...file, id: randomUUID(), task_id: ticket.id, name: "Work", created_at: ticket.delivered_at }, { ...file, id: randomUUID(), task_id: null, kind: "project", name: "Deed", uploaded_role: "agent", created_at: ticket.delivered_at });
+  const marked = async (who = user) => (await who("getProject", { project_id: PROJECT })).files.map((f: Row) => [f.name, !!f.changed]).sort();
+  for (const used of ["used_as_is", "not_used"]) {
+    ticket.agent_feedback = used;
+    assert.deepEqual([await seen(), await seen(va)], [[[], [`Connie called: ${TUESDAY}`]], [[], [`Connie called: ${TUESDAY}`]]]);
+    assert.deepEqual([await marked(), await marked(va)], [[["Deed", false], ["Work", true]], [["Deed", false], ["Work", false]]]);
+  }
+  // Delivered anew since, it is up to date.
+  ticket.delivered_at = new Date((clock += 1000)).toISOString();
+  assert.deepEqual([await seen(), await marked()], [[[], []], [["Deed", false], ["Work", false]]]);
 });
 
 /** Two submitted conversations of hers: the second answers one promise of the first and drops the other. */
@@ -4361,4 +4372,40 @@ test("e70: he or she in a draft is named when nobody said it, and only then", as
   assert.deepEqual(await now(), ["he"]);
   await user("answerFact", { fact_id: question.id, answer: "answer", asked: null, words: "He can sign on Monday." });
   assert.deepEqual(await now(), []);
+});
+
+/* ---------- Round 29, fifth wave ---------- */
+
+test("e64: a VA's edit before the first submit is no change on a ticket, and one after the conversation was opened again is", async () => {
+  const ROOF = { section: "properties", tag: "Detail", subject: "118 Fern St", statement: "118 Fern St has a new roof that cost $18,000." };
+  const event = await add(user, "First meeting", "text_upload", [ROOF]);
+  const ask = async (description: string) => ((await user("createTask", { project_id: PROJECT, title: "Write the brochure for 118 Fern St", description })) as Row).id as string;
+  const [free, named] = [await ask("Name the roof."), await ask("Name the $18,000 roof.")];
+  const list = async (id: string) => (await va("getTask", { task_id: id })).task.changed_since.map((c: Row) => c.statement);
+  const edit = (statement: string) => va("setVerdict", { fact_id: factOf(event).id, verdict: "edited", statement });
+  await edit("118 Fern St has a new roof.");
+  assert.deepEqual([await list(free), await list(named)], [[], ["118 Fern St has a new roof."]]);
+  await va("submitEvent", { event_id: event, checks: CHECKS });
+  assert.deepEqual([await list(free), await list(named)], [[], ["118 Fern St has a new roof."]]);
+  await va("reopenEvent", { event_id: event });
+  await edit("118 Fern St has a new roof from 2023.");
+  assert.deepEqual(await list(free), ["118 Fern St has a new roof from 2023."]);
+});
+
+test("e21: the photo day stood only in the promise, and a later conversation names another one in a note of its own", async () => {
+  const WHEN = "Monday, December 28 at 2 PM";
+  const PHOTOS = { section: "next_steps", tag: "User", statement: `Diane will message the photographer to confirm the photos at 14 Birch Court on ${WHEN}.`, suggested_task: { title: "Draft the message to the photographer", description: `Confirm the photo session at 14 Birch Court on ${WHEN}, and ask for the fee.`, category: "Follow-up draft", est_minutes: null } };
+  await submit(await add(user, "First meeting", "text_upload", [PHOTOS]));
+  const [ticket] = tables.tasks;
+  // The clock of these rows runs in its own year. The days are read from there.
+  const year = new Date(ticket.created_at as string).getUTCFullYear();
+  const list = async () => (await va("getTask", { task_id: ticket.id })).task.changed_since as Row[];
+  assert.deepEqual(await list(), []);
+  const later = await add(user, "Connie called", "text_upload", [{ section: "properties", tag: "Detail", statement: "The photo session at 14 Birch Court is December 29 at 10 AM." }, { section: "timeline", statement: "The inspection at 14 Birch Court is December 30 at 9 AM." }]);
+  // Nobody has checked it yet.
+  assert.deepEqual(await list(), []);
+  await submit(later);
+  const found = await list();
+  assert.deepEqual(found.map((c) => [c.statement, c.before, c.older_day]), [["The photo session at 14 Birch Court is December 29 at 10 AM.", WHEN, `${year}-12-28`]]);
+  assert.match(amountParts(ticket.description as string, found as never).map((p) => (p.now ? `~${p.text}~${p.now}` : p.text)).join(""), /~Monday, December 28 at 2 PM~December 29 at 10 AM, and ask/);
 });

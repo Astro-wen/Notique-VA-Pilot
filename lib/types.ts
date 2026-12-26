@@ -338,7 +338,7 @@ export interface Task {
   new_message?: NewMessage | null;
   /** getTask only: what changed for the client since this was opened and before it was delivered, newest first, five at most. */
   changed_since?: ChangedSince[];
-  /** getTask only, on finished work the User has not used yet: what changed for the client since it was delivered, newest first, five at most. */
+  /** getTask only, on finished work: what changed for the client since it was delivered, newest first, five at most. */
   changed_after?: ChangedSince[];
   /** getTask only: what the note this was opened from said then and says now, when the User corrected it or a later conversation made the promise anew. The ticket keeps its own words. */
   corrected?: { before: string; statement: string; /** The day the request has now. */ day?: string | null } | null;
@@ -373,6 +373,8 @@ export interface ChangedSince {
   earlier?: string[];
   /** The conversation it is from. */
   event_title?: string;
+  /** YYYY-MM-DD: the note replaces none and certainly gives something the request names another day than this one. */
+  older_day?: string;
   /** The User said that a note is not true: its amounts and days that nothing else on file still says. */
   away?: CorrectedAway[];
   /** The statement begins with who said that the note is not true. The VA has not settled it yet. */
@@ -416,6 +418,8 @@ export interface FileRow {
   note: string | null;
   uploaded_role: string | null;
   uploaded_by_name?: string | null;
+  /** getProject for the User, on delivered work: something about the client changed since. */
+  changed?: true;
   /** On her own page, finished work: who delivered it. Null when that person is not known any more. */
   delivered_by?: string | null;
   created_at: string;
