@@ -111,7 +111,7 @@ export function useGrow(box: React.RefObject<HTMLElement | null>, text: string, 
     if (!el || !on) return;
     const fit = () => {
       // The box around it holds its height meanwhile, so the page does not jump.
-      const around = box.current!;
+      const around = el.parentElement as HTMLElement;
       around.style.minHeight = `${around.offsetHeight}px`;
       el.style.height = "auto";
       el.style.height = `${Math.min(el.scrollHeight + 2, max)}px`;
