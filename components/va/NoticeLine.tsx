@@ -32,7 +32,7 @@ export function NoticeLine({ notice, first, tz, copied, onCopy, onTold }: { noti
       {words ? (
         <div className="flex flex-col items-start">
           <button className={press} onClick={() => onCopy(words)}>
-            Copy a text for {first}
+            Copy a text to send {first}
           </button>
           {copied ? <Texted first={first} onTold={onTold} /> : null}
         </div>

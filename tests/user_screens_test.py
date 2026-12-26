@@ -1081,7 +1081,7 @@ def notices(browser, session):
 
     extra.update(getTask=ticket, markTold=mark, clientQuestions=lambda d, a: {"questions": []}, vaCounts=lambda d, a: {"queue": 0, "tasks": 1, "checkin": 0, "mail": 0}, vaMessages=lambda d, a: {"waiting": 0},
                  vaTasks=lambda d, a: [ticket({"task": t}, a)["task"] for t in S["tasks"][1:2]])
-    COPY = "Copy a text for Jarvis"
+    COPY = "Copy a text to send Jarvis"
 
     def read(page, state, **more):
         told.clear()
@@ -1106,7 +1106,7 @@ def notices(browser, session):
             ("sent", {"at": "2026-12-14T13:00:00Z", "by": "phone", "words": words}, "Notice sent to Jarvis at 5:00 AM.", True),
             ("hand", {"at": NOW, "who": "Patrick"}, "Patrick texted Jarvis at 9:10 AM.", False),
             ("opened", {"at": NOW}, "Jarvis opened this at 9:10 AM.", False),
-            ("none", {"words": words}, "Jarvis got no notice of this.", True),
+            ("none", {"words": words}, "It is in Jarvis's Notique. Jarvis got no notice.", True),
         ):
             if not wide and state != "none":
                 continue
