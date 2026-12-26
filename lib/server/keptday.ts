@@ -66,6 +66,8 @@ export const wordsOf = (text: string) => new Set(inWords(withoutTimes(text)));
 const EVENT = "(?:open\\s+house|inspection|closing|showing|tour|meeting|appointment|appraisal|walk-?\\s?through|visit|party|auction|hearing)s?";
 /** In front of a date that belongs to something else than the work: "listed on", "sold within", "for the inspection on". */
 export const OF_A_THING = new RegExp(`\\b(?:\\p{L}{3,}ed|sold|built|held|(?:for|from|about|of)\\s+(?:[^\\s.,;]+\\s+){0,3}${EVENT})\\s+(?:on|at|in|within|for|since)\\s+(?:${CLOCK},?\\s+(?:on\\s+)?)?$`, "iu");
+/** Named beside the work in a promise, with its own day: "a summary of the offer and the inspection on". Not what the work comes before or after, and not what is held, "will hold the open house on". */
+const THING_NAMED = `\\b(?:and|with|about|of|for|from|including|plus)\\s+(?:the|a|an|her|his|their|my|our|your)\\s+(?:(?!(?:by|before|after|until|to|on|at|for|with|and|or|will)\\b)[\\p{L}'\u2019-]+\\s+){0,2}?${EVENT}(?:\\s+(?:at|of|for)\\s+\\d+[a-z]?${STREET_NEXT}\\.?)?\\s+(?:at\\s+${CLOCK},?\\s+)?on\\s+`;
 /** To book or to move something for a day: that day is the one of the work. */
 const ARRANGES = /\b(?:will|to|and|then|also)\s+(?:book|(?:re-?)?schedule|arrange|order|reserve|move|set\s+up|line\s+up)\b|\b(?:booked|scheduled|arranged|ordered|reserved|moved|set\s+up|lined\s+up)\b/i;
 /** What may come behind the day of the work. Behind "the 3 PM" and "the January 14" comes the thing it is the day of. */
@@ -144,8 +146,12 @@ function ofSomethingElse(statement: string, at: number): boolean {
 /** Whether every place where this sentence writes this day out is about something that has its own day, the photos or the closing. */
 export function dayOfAnEvent(statement: string, day: string): boolean {
   const named = [...statement.matchAll(dayForm(day))];
-  return named.length > 0 && named.every((m) => ITS_DAY.test(statement.slice(0, m.index)));
+  const beside = new RegExp(`${THING_NAMED}$`, "iu");
+  return named.length > 0 && named.every((m) => ITS_DAY.test(statement.slice(0, m.index)) || (!ARRANGES.test(statement) && beside.test(statement.slice(0, m.index))));
 }
+
+/** A promise without the days of the things it names beside its work. */
+const withoutThingsDays = (statement: string) => (ARRANGES.test(statement) ? statement : statement.replace(new RegExp(`(${THING_NAMED})${DAYS}`, "giu"), "$1"));
 
 /** Whether a sentence says nothing about time for its work that the older sentence of the promise, with this day, did not say. */
 export function sameTimes(statement: string, before: string, day: string): boolean {
@@ -203,7 +209,7 @@ const SAYS_LITTLE = /^(?:i|i['\u2019]\w+|you|you['\u2019]\w+|we|we['\u2019]\w+|h
 
 /** Whether the promise keeps the day it had. */
 export function keepsDay(old: { statement: string; day: string }, note: { statement: string } & Heard): boolean {
-  if (note.condition || !sameTimes(note.statement, old.statement, old.day)) return false;
+  if (note.condition || !sameTimes(withoutThingsDays(note.statement), old.statement, old.day)) return false;
   const words = (text: string) => [...wordsOf(text)].filter((w) => !SAYS_LITTLE.test(w));
   const stem = (word: string) => (/^(?:photo|shoot)/i.test(word) ? "photo" : word.toLowerCase().slice(0, 5));
   const its = new Set([...words(old.statement), ...words(note.statement)].map(stem));

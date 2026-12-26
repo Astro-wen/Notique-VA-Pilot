@@ -4110,3 +4110,22 @@ test("a draft of a client with hundreds of verified conversations is written, wi
   assert.equal(tables.task_drafts[0].status, "ready");
   assert.deepEqual(JSON.parse(asked.user).verified_facts.filter((f: string) => f.startsWith("answer:")), ['answer: "Which Wednesday is the walk through?" Diane answered: "Wednesday, December 30."']);
 });
+
+/* ---------- Which day a promise and a correction have, fifth wave ---------- */
+
+test("e6: the day of the inspection named in a promise is not the day of the promise, also when the model takes it for that", async () => {
+  const summary = { ...COMPS, statement: "Diane will send Connie a short summary of the offer, with the price and the inspection day, by Tuesday, December 29.", follow_up_date: "2026-12-29" as string | null, suggested_task: { title: "Write a short summary of the offer", description: "For 9 Elm Street, with the price and the inspection day.", category: "Document prep" } };
+  const now = "Diane will send Connie a short summary of the offer of $462,000 for 9 Elm Street and the inspection on Friday, January 15 at 2 PM.";
+  const day = async (was: typeof summary, statement: string, follow_up_date: string | null, words: string) => {
+    clean();
+    const first = await add(user, "First call", "text_upload", [was], [], "Diane: I will send you a short summary of the offer by Tuesday.");
+    const second = await add(user, "Second call", "text_upload", [{ ...summary, lines: [1, 2], change_type: "changed", follow_up_date, supersedes_id: factOf(first).id, statement }], [], words);
+    return factOf(second).follow_up_date;
+  };
+  const moved = "Connie: The inspection moved to Friday, January 15 at 2 PM, and the offer is $462,000 now.\nDiane: Good. I will put both in the summary.";
+  assert.equal(await day(summary, now, "2027-01-15", moved), "2026-12-29");
+  // The summary itself moved to that day, or is for that day.
+  assert.equal(await day(summary, "Diane will send Connie a short summary of the offer by Friday, January 15.", "2027-01-15", "Connie: The offer is $462,000 now.\nDiane: Then you will have the summary by Friday, January 15."), "2027-01-15");
+  // The older day was the one of the inspection too: it goes with that.
+  assert.equal(await day({ ...summary, statement: "Diane will send Connie a short summary of the offer and the inspection on Tuesday, January 12.", follow_up_date: "2027-01-12" }, now, "2027-01-15", moved), "2027-01-15");
+});

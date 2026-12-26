@@ -1157,7 +1157,7 @@ type NoteOfWork = Pick<ActionSource, "id" | "section" | "tag" | "statement" | "s
  * The days that promises keep when this conversation makes them anew without a word about time, by the older note. It is
  * the day every screen shows for the older promise. Work that was delivered passes no day on.
  */
-async function daysKept(event: { id: string; project_id: string }, notes: ({ old: string; tag: string | null; statement: string } & Heard)[]): Promise<Map<string, string>> {
+async function daysKept(event: { id: string; project_id: string }, notes: ({ old: string; tag: string | null; statement: string; follow_up_date?: string | null } & Heard)[]): Promise<Map<string, string>> {
   const found = new Map<string, string>();
   if (notes.length === 0) return found;
   const held = await ticketsOf(event.project_id, notes.map((n) => n.old));
@@ -1173,6 +1173,8 @@ async function daysKept(event: { id: string; project_id: string }, notes: ({ old
     if (tickets.length && !ticket) continue;
     const chain = chainOf(ticket?.first ?? old.id, ticket?.notes ?? new Set([old.id]), facts, arrived);
     const { day } = hangsOn(chain, acts.filter((a) => (a.note ? chain.some((n) => n.id === a.note) : a.ticket === ticket?.task.id)));
+    // The older day was the one of the inspection too, so it goes with that.
+    if (day && note.follow_up_date && dayOfAnEvent(old.statement, day)) continue;
     if (day && keepsDay({ statement: old.statement, day }, note)) found.set(old.id, day);
   }
   return found;

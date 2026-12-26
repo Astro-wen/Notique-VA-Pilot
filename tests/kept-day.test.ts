@@ -207,3 +207,26 @@ test("vp-3: more of what a home has is a detail, and more homes are a second job
   // "Too" cannot be told from "Riverside too".
   for (const line of ["Ok, a garage too then.", "I will send you three more homes.", "I'll come back with more homes."]) assert.ok(second(line), line);
 });
+
+test("e6: the day of a thing that is named beside the work is not the day of the promise", () => {
+  const is = (statement: string, day = "2027-01-15") => dayOfAnEvent(statement, day);
+  for (const statement of [
+    "Ruth will send Vera a short summary of the offer of $462,000 for 9 Elm Street and the inspection on Friday, January 15 at 2 PM.",
+    "Ruth will send Vera the price and the closing on January 15.",
+    "Ruth will send Vera a note about the home inspection at 9 Elm Street on Friday, January 15.",
+    "Ruth will send Vera a checklist for the open house on January 15.",
+  ]) assert.ok(is(statement), statement);
+  for (const statement of [
+    "Ruth will send Vera a short summary of the offer by Friday, January 15.",
+    "Ruth will send Vera the summary on Friday, January 15.",
+    "Ruth will send Vera a summary before the inspection on January 15.",
+    "Ruth will hold the open house on January 15.",
+    "Ruth will book the photographer and the inspection on January 15.",
+    "Ruth will send the comps and hold the open house on January 15.",
+    "Ruth will send the notes about the inspection on January 12 by January 15.",
+  ]) assert.ok(!is(statement), statement);
+  const old = { statement: "Ruth will send Vera a short summary of the offer by Tuesday, December 29.", day: "2026-12-29" };
+  const now = "Ruth will send Vera a short summary of the offer and the inspection on Friday, January 15 at 2 PM.";
+  assert.ok(stays(now, ["The inspection moved to Friday, January 15 at 2 PM."], {}, old));
+  assert.ok(!stays(now, ["The summary will take until Friday."], {}, old));
+});
