@@ -500,3 +500,21 @@ test("e1: what stands in front of a comma is another thing than the day behind i
   assert.equal(strike("Offer price $450,000, closing on Friday, January 29."), "Offer price $450,000, closing on ~Friday, January 29~Friday, February 5.");
   for (const text of ["For the purchase on Oak Street, closing on Friday, January 29.", "Offer price $450,000, inspection on Friday, January 29.", "Offer price $450,000, purchase closing on Friday, January 29."]) assert.equal(strike(text), text);
 });
+
+test("f11: a unit, a city and a condo belong to the place and carry no day either", () => {
+  const read = (text: string, place: string, thing = "closing") => {
+    const said = (day: string) => `The ${thing} ${place} is on ${day}.`;
+    return marked(amountParts(text, [{ ...change(said("Friday, January 15"), said("Friday, January 22")), by_user: true }], [], "2026-12-25"));
+  };
+  const places = ["at 118 Fern St, Unit 3", "at 9 Elm Street Unit 3", "at 55 Ocean Blvd Unit 1204", "at 9 Elm Street, Suite 2", "at 9 Elm Street in Burbank", "at 9 Elm Street, Burbank,", "at 9 Elm Street, Unit 3, Studio City,", "at 9 Elm Street condo", "at the condo on Elm Street", "at the condo at 9 Elm Street"];
+  for (const place of places) {
+    assert.equal(read("Remind Walt of the closing on January 15.", place), "Remind Walt of the closing on ~January 15~Friday, January 22.", place);
+    // Another thing on that day stays.
+    assert.equal(read("Remind Walt of the inspection on January 15.", place), "Remind Walt of the inspection on January 15.", place);
+  }
+  assert.equal(read(`Remind Walt of the closing ${places[0]} on January 15.`, places[0]), `Remind Walt of the closing ${places[0]} on ~January 15~Friday, January 22.`);
+  // The condo is no place there, and a thing written large behind an address is no city.
+  assert.equal(read("Remind Walt of the closing on January 15.", "at 9 Elm Street", "condo closing"), "Remind Walt of the closing on January 15.");
+  const large = { ...change("For 9 Elm Street, Inspection is on January 15.", "For 9 Elm Street, Inspection is on January 22."), by_user: true };
+  assert.equal(marked(amountParts("Remind Walt of the closing on January 15.", [large], [], "2026-12-25")), "Remind Walt of the closing on January 15.");
+});

@@ -242,15 +242,20 @@ const restOfSentence = (text: string, at: number) => text.slice(at).split(/[.!?]
 const ANY_DEADLINE = /\b(?:by|due|until|no later than)\s+(?:on\s+)?(?:(?:this|next)\s+)?$/i;
 const PLAIN = new Set("this that with from have will they them their there been were when what which would could should about into than then also only each more some your house home before after ready still please send make sure want wants planned place takes held happens starts begins going moved january february march april june july august september october november december monday tuesday wednesday thursday friday saturday sunday".split(" "));
 /** The words of a sentence that say what it is about. Names and dates say nothing. */
-/** Where a thing is: "9 Elm Street", "at 14 Bear Trail", "Birch Hollow Road". It never carries a date: what stands in front of it does. */
-const withoutPlaces = (text: string) => text.replace(new RegExp(`${ADDR}|(?<=\\b(?:at|of|for|in|on|near)\\s+)\\d+[A-Za-z]?(?:\\s+${NAME})+|(?:${NAME}\\s+)+${STREET}(?![\\p{L}])\\.?`, "gu"), " ");
+/** Behind a street: its unit, its kind of home and its city. "9 Elm Street, Closing on" names no city. */
+const CITY_WORD = "(?!(?:Open|House|Closing|Inspection|Appraisal|Showing|Tour|Walk|Deadline|Contingency|Offer|Photos?)\\b)\\p{Lu}[\\p{L}'\u2019-]*(?![\\p{L}'\u2019-])";
+const CITY = `${CITY_WORD}(?:\\s+${CITY_WORD}){0,2}`;
+const KIND_OF_HOME = "(?:[Cc]ondo|[Tt]ownhouse|[Tt]ownhome|[Aa]partment)";
+const OF_THE_STREET = `(?:,?\\s+(?:[Uu]nit|[Ss]uite|[Aa]pt\\.?|#)\\s*(?:\\d[\\p{L}\\d-]*|\\p{Lu}\\d*)(?![\\p{L}\\d]))?(?:\\s+${KIND_OF_HOME}(?![\\p{L}]))?(?:,?\\s+in\\s+${CITY}|,\\s+${CITY}(?=\\s*(?:,|$|(?:is|was|are|will|has|now|on)\\b)))?`;
+/** Where a thing is: "9 Elm Street", "at 14 Bear Trail", "the condo on Birch Hollow Road", "9 Elm Street, Unit 3, in Burbank". It never carries a date: what stands in front of it does. */
+const withoutPlaces = (text: string) => text.replace(new RegExp(`(?:${KIND_OF_HOME}\\s+(?:on|at)\\s+)?(?:${ADDR}|(?<=\\b(?:at|of|for|in|on|near)\\s+)\\d+[A-Za-z]?(?:\\s+${NAME})+|(?:${NAME}\\s+)+${STREET}(?![\\p{L}])\\.?)${OF_THE_STREET}`, "gu"), " ");
 /** The word that carries a date: the last one in front of it that says something. "The open house is on" and "flyer for the open house on" have the same one, "the final walkthrough on" has another, and so has "The inspection at 9 Elm Street is on": the inspection. */
 const carrier = (before: string) => (withoutPlaces(before).match(/\p{L}{4,}/gu) ?? []).map((w) => w.toLowerCase()).filter((w) => !PLAIN.has(w)).at(-1);
 /** An open house, a showing: several homes can have theirs on the same day. A home that is bought or sold has one inspection and one closing. */
 const SEVERAL_A_DAY = /^(?:open|showings?|tours?|visits?|viewings?)$/;
 const houseNumbers = (text: string) => new Set(text.match(/\b\d{1,6}(?=\s+\p{Lu})/gu) ?? []);
 /** What a sentence says of the thing its date belongs to, in small letters: "the sale closing", "the first showing". A name is written large. */
-const saidOf = (before: string) => (before.match(/(?<![\p{L}'\u2019-])\p{Ll}{4,}(?![\p{L}'\u2019-])/gu) ?? []).filter((w) => !PLAIN.has(w));
+const saidOf = (before: string) => (withoutPlaces(before).match(/(?<![\p{L}'\u2019-])\p{Ll}{4,}(?![\p{L}'\u2019-])/gu) ?? []).filter((w) => !PLAIN.has(w));
 const owners = (before: string) => (before.match(/\p{Lu}[\p{L}-]+(?=['\u2019]s\b)/gu) ?? []).map((w) => w.toLowerCase());
 const LITTLE = new Set("the a an her his their our my this that for of on at in to and with new next".split(" "));
 /** In front of a comma, what may make the thing behind it another one: "For the purchase, closing on". */
