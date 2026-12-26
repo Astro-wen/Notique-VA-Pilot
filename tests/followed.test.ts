@@ -6090,3 +6090,21 @@ stillDay("h7: beside a promise that has the older day too, the other words for t
   assert.deepEqual(await toldOf(visit.id, "The photographer will be at the house on Wednesday, January 6."), []);
   assert.deepEqual(await toldOf(visit.id, VISIT_DRAFT), VISIT_LINE);
 });
+
+stillDay("h12: a sentence about the stager who comes the day before the photos is not told of the photo session's older day", async () => {
+  const D = "Wednesday, December 30";
+  const ticket = await photosMoved(thatDay(`Diane will send the stager to the house on ${D}.`));
+  for (const right of [
+    `The stager will be at the house the day before the photos, ${D}.`,
+    `The stager comes the day before the photo session, on ${D}.`,
+    `The stager comes to the house on ${D}.`,
+    `Before the photos, the stager comes to the house on ${D}.`,
+  ]) assert.deepEqual(await toldOf(ticket.id, right), [], right);
+  for (const old of [
+    `The photo session is on ${D} at 11 AM.`,
+    `The stager comes the day before, and the photo session is on ${D}.`,
+    `The stager comes the day before the photos, and the photo session is on ${D}.`,
+    `Clear the rooms the day before the photos, ${D}.`,
+    `The stager comes on Tuesday, December 29, the day before the photos, ${D}.`,
+  ]) assert.deepEqual(await toldOf(ticket.id, old), PHOTO_LINE, old);
+});

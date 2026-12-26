@@ -534,7 +534,10 @@ const ANOTHER_PART = /\b(?:and|but|so|because|since|while|before|after|off|from|
 function ofIt(text: string, start: number, end: number, c: CorrectedAway): boolean {
   if (!c.of) return true;
   const find = (words: string[], part: string) => words.flatMap((w) => [...part.matchAll(new RegExp(`(?<!\\p{L})${w}s?(?!\\p{L})`, "giu"))].map((m) => m.index));
-  const front = text.slice(sentenceStart(text.slice(0, start)), start);
+  const all = text.slice(sentenceStart(text.slice(0, start)), start);
+  // "The stager comes the day before the photos, December 30": where another thing that has this day stands there, the photos are not it.
+  const cut = all.replace(/\bthe\s+day\s+(?:before|after)\s+[^,;:]+,\s*(?:on\s+)?$/i, "");
+  const front = find(c.but ?? [], cut).length && !A_DATE.test(cut) ? cut : all;
   if (c.due && !dueOfIt(front, restOfSentence(text, end), c.said, c.of)) return false;
   const [mine, others] = [find(c.of, front), find(c.but ?? [], front)];
   if (mine.length || others.length) return Math.max(-1, ...mine) > Math.max(-1, ...others);
