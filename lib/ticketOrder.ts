@@ -13,15 +13,18 @@ export interface Standing {
 /**
  * The one place of an open ticket, for Today and Tickets alike. It stands at its ETA. Without one, or when the ETA misses
  * the promised day, it stands at the hour of that day, or without one at its end. "Before Monday" ends where Monday starts, and a day
- * that has passed is late as a whole, so both stand at the start. With neither it stands at the time it was
+ * that has passed is late as a whole, so both stand at the start. Once it is late, "before Monday" stands at the start of Sunday. With neither it stands at the time it was
  * opened, and what no VA has opened yet comes first.
  */
 export function standsAt(t: Placed, now: Date, tz: string): Standing {
   const eta = t.eta && !t.eta_older ? t.eta : null;
   if (t.promised && !t.day_met && (!eta || missesDay(t, eta, tz))) {
-    const whole = t.day_kind === "before" || t.promised < toLocalInput(now.toISOString(), tz).slice(0, 10);
+    const today = toLocalInput(now.toISOString(), tz).slice(0, 10);
+    const whole = t.day_kind === "before" || t.promised < today;
+    // "Before Monday" is late from Monday on, and then the days are counted from Sunday.
+    const day = t.day_kind === "before" && t.promised <= today ? new Date(Date.parse(t.promised) - 86400000).toISOString().slice(0, 10) : t.promised;
     // It is always the earlier of the two.
-    const at = fromLocalInput(`${t.promised}T${whole ? "00:00" : (hourOf(t.day_time) ?? "23:59")}`, tz)?.getTime() ?? 0;
+    const at = fromLocalInput(`${day}T${whole ? "00:00" : (hourOf(t.day_time) ?? "23:59")}`, tz)?.getTime() ?? 0;
     return { rank: 0, at, number: t.number };
   }
   return { rank: !eta && t.mark === "New" ? -1 : 0, at: Date.parse(eta ?? t.assigned_at ?? t.created_at), number: t.number };

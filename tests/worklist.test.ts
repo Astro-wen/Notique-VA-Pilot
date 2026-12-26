@@ -29,6 +29,7 @@ import { afterPromise, byDue, openDue } from "@/components/va/due";
 import { laterThanPromised } from "@/components/va/promisedHour";
 import { oneDay, writtenDates } from "@/lib/client/figures";
 import { dueOrder, expected, toLocalInput } from "@/lib/client/format";
+import { inOrder, standsAt } from "@/lib/ticketOrder";
 import type { Task } from "@/lib/types";
 import type { News } from "@/lib/server/news";
 import type { ClientIn, ConversationIn, NoteIn, SenderIn, TicketIn, WorklistInput, WorkUser } from "@/lib/server/worklist";
@@ -1117,6 +1118,20 @@ test("e67: a promise before a day is due the day before, on Today, in Tickets an
   assert.deepEqual([due("2026-12-23"), due("2026-12-24"), due("2026-12-30")], [["overdue", "Overdue by 1 day"], ["today", "Due today"], ["later", "Promised before Wed, Dec 30"]]);
   const at = (promised: string, day_kind: "by" | "before") => dueOrder({ eta: null, promised, day_kind }, LA);
   assert.ok(at("2026-12-29", "by") < at("2026-12-30", "before") && at("2026-12-30", "before") < at("2026-12-30", "by"));
+});
+
+test("ev-ev6: what is late stands in the order of the days it is late, whatever kind of day was promised", () => {
+  const late = [["by18", "by", "2026-12-18", 1], ["before18", "before", "2026-12-18", 3], ["eta18", null, null, 2], ["by17", "by", "2026-12-17", 5], ["before23", "before", "2026-12-23", 4], ["by22", "by", "2026-12-22", 6]] as const;
+  const tickets = late.map(([id, day_kind, promised, number]) => ticket({ id, number, ...(day_kind ? { day_kind, promised } : { eta: la(18, 9).toISOString() }) }));
+  const rows = buildWorklist(input({ tickets }), NOW).groups.find((g) => g.key === "tickets")!.items;
+  assert.deepEqual(rows.map((r) => r.reason), ["Overdue by 6 days", "Overdue by 6 days", "Overdue by 5 days", "Overdue by 5 days", "Overdue by 1 day", "Overdue by 1 day"]);
+  // The page Tickets sorts by the same place.
+  const placed = tickets.map((t) => [t.id, standsAt(t as never, NOW, LA)] as const).sort((a, b) => inOrder(a[1], b[1])).map(([id]) => id);
+  assert.deepEqual(placed, rows.map((r) => r.open.to === "ticket" && r.open.task_id));
+  assert.deepEqual(placed, ["before18", "by17", "by18", "eta18", "before23", "by22"]);
+  // One whose day is still ahead keeps its place, behind what is needed by the day before.
+  const at = (day_kind: "by" | "before", promised: string) => standsAt(ticket({ day_kind, promised }) as never, NOW, LA).at;
+  assert.ok(at("by", "2026-12-23") < at("before", "2026-12-24") && at("before", "2026-12-24") < at("by", "2026-12-24"));
 });
 
 /* ---------- Which day does not come up, wave 6 ---------- */
