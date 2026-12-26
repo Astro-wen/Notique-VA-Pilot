@@ -725,11 +725,13 @@ interface Toast {
   message: string;
   tone: "info" | "error";
   action?: { label: string; run: () => void };
+  /** A second thing to press, in front of the action. */
+  also?: Toast["action"];
   /** On its way out: still on screen, already over. */
   closing?: boolean;
 }
 
-const ToastContext = createContext<(message: string, options?: { tone?: "info" | "error"; action?: Toast["action"] }) => void>(() => {});
+const ToastContext = createContext<(message: string, options?: { tone?: "info" | "error"; action?: Toast["action"]; also?: Toast["action"] }) => void>(() => {});
 
 export function ToastProvider({ children }: { children: React.ReactNode }) {
   const [toasts, setToasts] = useState<Toast[]>([]);
@@ -743,12 +745,12 @@ export function ToastProvider({ children }: { children: React.ReactNode }) {
     window.setTimeout(() => setToasts((list) => list.filter((t) => t.id !== id)), motionMs("--motion-toast-exit"));
   }, []);
   const push = useCallback(
-    (message: string, options?: { tone?: "info" | "error"; action?: Toast["action"] }) => {
+    (message: string, options?: { tone?: "info" | "error"; action?: Toast["action"]; also?: Toast["action"] }) => {
       // The same message twice in a row (a double tap) shows once. With an Undo in either, each stands for
       // something of its own, so both show.
       if (!options?.action && standing.current.some((t) => t.message === message && !t.action)) return;
       const id = ++counter.current;
-      const toast: Toast = { id, message, tone: options?.tone ?? "info", action: options?.action };
+      const toast: Toast = { id, message, tone: options?.tone ?? "info", action: options?.action, also: options?.also };
       // Three at a time. The oldest one without an Undo makes room. An Undo is never cut short.
       if (standing.current.length >= 3) {
         const oldest = standing.current.find((t) => !t.action);
@@ -767,19 +769,22 @@ export function ToastProvider({ children }: { children: React.ReactNode }) {
         {toasts.map((t) => (
           <div key={t.id} data-closing={t.closing || undefined} inert={t.closing} className={cx("toast pointer-events-auto flex max-w-md items-center gap-3 rounded-lg px-4 py-2.5 text-[13px] text-white shadow-lg", t.tone === "error" ? "bg-bad" : "bg-ink")}>
             <span>{t.message}</span>
-            {t.action ? (
-              <button
-                type="button"
-                className="btn rounded-sm font-semibold underline underline-offset-2"
-                onClick={() => {
-                  if (t.closing) return;
-                  t.action?.run();
-                  dismiss(t.id);
-                }}
-              >
-                {t.action.label}
-              </button>
-            ) : null}
+            {[t.also, t.action].map((a) =>
+              a ? (
+                <button
+                  key={a.label}
+                  type="button"
+                  className={cx("btn rounded-sm font-semibold underline underline-offset-2", t.also && "shrink-0")}
+                  onClick={() => {
+                    if (t.closing) return;
+                    a.run();
+                    dismiss(t.id);
+                  }}
+                >
+                  {a.label}
+                </button>
+              ) : null,
+            )}
           </div>
         ))}
       </div>

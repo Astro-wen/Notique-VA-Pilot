@@ -961,7 +961,7 @@ export function Verify({ nav, eventId }: { nav: VaNav; eventId: string }) {
           },
           (err: Error) => toast(err.message, { tone: "error" }),
         );
-      toast(elsewhere.message, elsewhere.reopen ? { action: { label: "Reopen", run: () => void again() } } : undefined);
+      toast(elsewhere.message, elsewhere.reopen ? { also: { label: `See what ${first} sees`, run: () => nav.go("preview", { id: detail.project.id, agent: event.agent_id }) }, action: { label: "Reopen", run: () => void again() } } : undefined);
     } else {
       conversationHandled({ row: { ...event, project_name: detail.project.client_name, fact_count: facts.length, resolved_count: facts.length - pending }, result, place: detail.position.index });
     }
@@ -1305,6 +1305,9 @@ export function Verify({ nav, eventId }: { nav: VaNav; eventId: string }) {
           <div className="mt-3 flex flex-wrap items-center gap-3 rounded-lg bg-ok-soft px-3 py-2 text-[13px] text-ok">
             <Check className="h-4 w-4" />
             <span className="flex-1 tabular-nums">Submitted {inSentence(dateTime(event.submitted_at, tz))}</span>
+            <Button size="sm" onClick={() => nav.go("preview", { id: detail.project.id })}>
+              See what {first} sees
+            </Button>
             {detail.canReopen ? (
               <Button size="sm" busy={busy} onClick={reopen}>
                 Reopen to edit
