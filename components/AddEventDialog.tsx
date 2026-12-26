@@ -528,11 +528,13 @@ export function AddEventDialog({ open, onClose, projects, agentId, defaultProjec
         }
       }
     };
+    // The list behind reads a new client together with the conversation, so it never says that there is none.
+    let fresh: Project | null = null;
     try {
       let pid = several ? NONE : projectId;
       if (pid === "new") {
         const project = await steady(() => rpc<Project>("createProject", { agent_id: agentId, client_name: newClient.trim() }));
-        onProjectCreated?.(project);
+        fresh = project;
         pid = project.id;
         setMade(project);
         setProjectId(pid);
@@ -631,6 +633,7 @@ export function AddEventDialog({ open, onClose, projects, agentId, defaultProjec
       setBusy(false);
       setProgress(null);
       stopRef.current = null;
+      if (fresh) onProjectCreated?.(fresh);
     }
   }
 
