@@ -3,7 +3,7 @@ import { useEffect, useMemo, useRef, useState } from "react";
 import { Loader2, RefreshCw } from "lucide-react";
 import { stillThere, type Correction } from "@/lib/client/amounts";
 import { gapNow, toConfirm } from "@/lib/client/gaps";
-import { markedIn, quoted } from "@/lib/client/guessed";
+import { markedIn, nobodySaid } from "@/lib/client/guessed";
 import { wrongWeekdays } from "@/lib/client/weekdays";
 import { rpc } from "@/lib/client/api";
 import { dateTime, inSentence } from "@/lib/client/format";
@@ -349,7 +349,7 @@ export function DraftPanel({ taskId, title, deliverables, next, draft, changes, 
   // He or she where nobody said it. The line keeps its words while it folds away.
   const guessed = (draft?.guessed ?? []).filter((w) => markedIn(text, [w]).some((p) => p.guess));
   const guessedLine = useRef("");
-  if (guessed.length) guessedLine.current = `The conversation does not say ${quoted(guessed, "or")}.`;
+  if (guessed.length) guessedLine.current = nobodySaid(guessed);
   // A weekday beside a date that is another weekday. The calendar settles it, whoever wrote it.
   const dayLines = wrongWeekdays(text, new Date().toISOString().slice(0, 10)).map((d) => `${d.said}. ${d.is}.`).join("\n");
   const [dayShown, setDayShown] = useState("");

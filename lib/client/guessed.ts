@@ -28,6 +28,9 @@ export function guessedIn(text: string | null | undefined, lines: { speaker: str
 /** "her", or "her" and "she": the words as a sentence names them. */
 export const quoted = (words: string[], last: string): string => words.map((w) => `"${w}"`).join(", ").replace(/, (?="[^"]*"$)/, ` ${last} `);
 
+/** What is said of a marked word, on a note, a summary and a draft. */
+export const nobodySaid = (words: string[]): string => `Check ${quoted(words, "or")}. Nobody said ${words.length > 1 ? "them" : "it"}.`;
+
 /** The text in parts, with each of these words marked. */
 export function markedIn(text: string, words: string[]): { text: string; guess: boolean }[] {
   if (!words.length) return [{ text, guess: false }];

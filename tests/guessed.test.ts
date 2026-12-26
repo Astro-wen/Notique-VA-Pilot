@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
-import { guessedIn, markedIn, quoted } from "@/lib/client/guessed";
+import { guessedIn, markedIn, nobodySaid, quoted } from "@/lib/client/guessed";
 
 const talk = (...lines: string[]) => lines.map((l) => ({ speaker: l.split(": ")[0], text: l.split(": ").slice(1).join(": ") }));
 
@@ -32,6 +32,10 @@ test("d82: a brother in the conversation may be he, but never the one whose brot
 
 test("d15: a conversation in another language says he and she in its own words", () => {
   assert.deepEqual(guessedIn("Ana wants her keys.", talk("Ana: Quiero vender mi casa antes de marzo.")), []);
+});
+
+test("va1j-7: the line under a marked word says what to do", () => {
+  assert.deepEqual([nobodySaid(["she"]), nobodySaid(["she", "her"])], ['Check "she". Nobody said it.', 'Check "she" or "her". Nobody said them.']);
 });
 
 test("d15: the words as they are marked and named", () => {

@@ -5,7 +5,7 @@ import { ArrowLeft, Check, CircleHelp, Flag, Loader2, MessageSquare, Pencil, Plu
 import { rpc } from "@/lib/client/api";
 import { checksFor, isRecorded } from "@/lib/checks";
 import { namesOldAmount, changedFrom } from "@/lib/client/figures";
-import { guessedIn, markedIn, quoted } from "@/lib/client/guessed";
+import { guessedIn, markedIn, nobodySaid, quoted } from "@/lib/client/guessed";
 import { inNoNote, staleIn } from "@/lib/client/summary";
 import { attends } from "@/lib/server/daykind";
 import { NOT_FINISHED } from "@/lib/server/log";
@@ -81,9 +81,8 @@ const guessedOn = (f: Fact, context: NoteContext): { note: string[]; ticket: str
   ticket: f.origin === "ai" && f.suggested_task && TASK_SECTIONS.includes(f.section) ? guessedIn(`${f.suggested_task.title}\n${f.suggested_task.description}`, context.lines) : [],
 });
 
-/** What Verify says about a marked word, beside it and once more before Submit. */
-const notSaid = (words: string[]) => `The conversation does not say ${quoted(words, "or")}.`;
-const onlyOnTicket = (words: string[]) => `The ticket says ${quoted(words, "and")}. The conversation does not.`;
+/** What Verify says about a marked word of a ticket, beside it and once more before Submit. */
+const onlyOnTicket = (words: string[]) => `Check ${quoted(words, "or")} on the ticket. Nobody said ${words.length > 1 ? "them" : "it"}.`;
 const inNone = (figure: string) => `The summary names ${figure}, which is in no note.`;
 
 /** A text with these words marked. */
@@ -1201,7 +1200,7 @@ export function Verify({ nav, eventId }: { nav: VaNav; eventId: string }) {
   const marks = readOnly ? [] : facts.filter((f) => f.verdict !== "declined").map((f) => guessedOn(f, context));
   const words = Array.from(new Set([...guessed, ...marks.flatMap((m) => m.note)]));
   const onTicket = Array.from(new Set(marks.flatMap((m) => m.ticket)));
-  const unsaid = words.length ? notSaid(words) : onTicket.length ? onlyOnTicket(onTicket) : null;
+  const unsaid = words.length ? nobodySaid(words) : onTicket.length ? onlyOnTicket(onTicket) : null;
   const figures = [...stale.map((x) => `The summary still says ${x}.`), ...missing.filter((x) => !stale.includes(x)).map(inNone)].slice(0, unsaid ? 2 : 3);
 
   /** Answered, by the User or in the conversation itself. */
@@ -1603,7 +1602,7 @@ export function Verify({ nav, eventId }: { nav: VaNav; eventId: string }) {
               ) : (
                 <>
                   <p className={cx("pb-1 text-[13px]", summary ? "text-ink-2" : "text-ink-3")}>{summary ? <Marked text={summary} words={[...guessed, ...missing.map((x) => x.replace(/[.$*+?^(){}|[\]\\]/g, "\\$&"))]} /> : "No summary yet."}</p>
-                  {guessed.length ? <p className="pb-1 text-[13px] text-warn">{notSaid(guessed)}</p> : null}
+                  {guessed.length ? <p className="pb-1 text-[13px] text-warn">{nobodySaid(guessed)}</p> : null}
                   {missing.map((x) => (
                     <p key={x} className="pb-1 text-[13px] text-warn">{inNone(x)}</p>
                   ))}
@@ -1814,7 +1813,7 @@ export function Verify({ nav, eventId }: { nav: VaNav; eventId: string }) {
                               <p className={cx("text-[15px] font-medium leading-snug", f.verdict === "declined" && "line-through")}>
                                 <Marked text={f.statement} words={guesses.note} />
                               </p>
-                              {guesses.note.length ? <p className="mt-1 text-[13px] text-warn">{notSaid(guesses.note)}</p> : null}
+                              {guesses.note.length ? <p className="mt-1 text-[13px] text-warn">{nobodySaid(guesses.note)}</p> : null}
                               {saidNotTrue(f) && f.verdict !== "declined" ? <p className="mt-1 text-[13px] text-ink-3">{first} said this is not true.</p> : null}
                               {byUser(f) && !done && !isReworded(f) ? <p className="mt-1 text-[13px] text-ink-3">Corrected by {first}.</p> : null}
                               {isReworded(f) && f.verdict !== "declined" ? <p className="mt-1 text-[13px] text-ink-3">{byUser(f) && !done ? `Corrected by ${first}. ` : ""}Before: {f.ai_statement}</p> : null}
