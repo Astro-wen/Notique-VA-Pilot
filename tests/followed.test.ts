@@ -6383,3 +6383,24 @@ stillDay("j8: a thing that a conversation moved and somebody moved by hand after
   assert.deepEqual(await (await run("2026-12-30"))("Wednesday, December 30"), []);
   assert.deepEqual(await (await run(undefined, "2027-01-08"))("Wednesday, December 30"), STAGERS_LINE);
 });
+
+stillDay("j7: a promise that names its own day in front of what the email says is told of the older day in a draft too", async () => {
+  const D = "Tuesday, December 29";
+  const run = async (says: string, description: string, others: Row[] = []) => {
+    clean();
+    await submit(await add(user, "Call", "text_upload", [{ ...PLUMBERS, statement: `Diane will email Dana Price at the bank by ${D}, ${says}.`, follow_up_date: "2026-12-29", suggested_task: { title: "Write to the bank", description, category: "Follow-up draft" } }, ...others]));
+    const ticket = tables.tasks.find((t) => t.title === "Write to the bank") as Row;
+    answer = { draft: "Hello.", gaps: [] };
+    await redraft(ticket.id);
+    await user("updateTask", { task_id: ticket.id, needed_by: "2026-12-30" });
+    return (body: string) => toldOf(ticket.id, body);
+  };
+  const FORMS: [string, string] = [`saying Connie's signed tax forms will reach her from Diane by ${D} at 3 PM`, `Draft an email to Dana Price at the bank saying Connie Bell's signed tax forms will reach her from Diane by ${D} at 3 PM. Diane will review it and send it by ${D}.`];
+  const told = await run(...FORMS);
+  assert.deepEqual(await told(`Connie Bell's signed tax forms will reach you from me by ${D} at 3 PM.`), [[D, NEW_DAY, "Diane"]]);
+  assert.deepEqual(await told(`Connie Bell's signed tax forms will reach you from me by ${NEW_DAY}.`), []);
+  // Another promise that keeps the day, and somebody else's day in the same promise.
+  const bank = await run(...FORMS, [{ ...PLUMBERS, statement: `Diane will send Dana Price Connie's bank statements by ${D}.`, follow_up_date: "2026-12-29", suggested_task: { title: "Send the statements", description: "All pages.", category: "Other" } }]);
+  assert.deepEqual(await bank(`I will send you Connie's bank statements by ${D}.`), []);
+  assert.deepEqual(await (await run(`asking for the closing on ${D}`, `Write to Dana about the closing. Diane will send it by ${D}.`))(`Could we close on ${D}?`), []);
+});

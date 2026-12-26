@@ -2993,8 +2993,13 @@ async function awayOn(task: Task, promise: Awaited<ReturnType<typeof promiseOf>>
   const gone = changes.flatMap((c) => (c.checked && c.away) || []).filter((c, i, all) => c.was !== day && !corrected.some((x) => x.was === c.was) && all.findIndex((x) => x.was === c.was) === i);
   // The promise of this very request gives up its older day where the marks of the request strike it in its sentence as well.
   const given = note && promise.said?.by_hand ? asItStands(amountParts(note.statement, [], [promise.said], today, { ...task, title: undefined })) : null;
+  // The day this promise is due by, in front of what it says: "will email Dana by December 29, saying that the forms will reach Dana by December 29".
+  const ahead = (was: string) => {
+    const until = note?.statement.slice(0, saidDays(note.statement, today)?.find((d) => d.day === was)?.end ?? 0) ?? "";
+    return until && given?.startsWith(until) && sentenceNow(until, was, day ?? was, null) ? until.length : 0;
+  };
   const byHand = movedDaysOf(task, promise.said, moved, today).filter((c) => c.was !== day && !corrected.some((x) => x.was === c.was) && !stillThere(news, [c]).length).flatMap((c) => {
-    const things = apart(c, !c.of && given !== null && !stillThere(given, [c]).length ? note?.id : undefined);
+    const things = apart(c, !c.of && given !== null && !stillThere(given.slice(ahead(c.was as string)), [c]).length ? note?.id : undefined);
     if (!things?.of) return things ? [c] : [];
     // Beside another promise that has this day, only what surely speaks of the one that moved.
     const of = c.of ?? ownThings(c.said).filter((w) => things.of?.includes(w));
