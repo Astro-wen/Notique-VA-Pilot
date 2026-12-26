@@ -4770,12 +4770,15 @@ export const handlers: Record<string, Handler> = {
     let files = q(await db().from("files").select("*").eq("task_id", task.id).order("created_at")) as any[];
     if (p.role === "agent") files = files.filter((f) => !(f.kind === "deliverable" && f.status === "draft"));
     const events = q(await db().from("events").select("id,title,occurred_at").eq("project_id", task.project_id).eq("status", "submitted").order("occurred_at", { ascending: false }).limit(6)) as any[];
+    // Its draft starts with the first opening, which leaves the page nothing New to write down. So that is kept here.
+    let begun = false;
     let draft = isStaff(p) && task.requested_via !== SEVERAL ? await loadDraft(task.id, p.id) : undefined;
     // The AI writes the first draft when the VA first opens the ticket, not when the ticket is created,
     // so no draft is paid for on a ticket that gets cancelled first. The insert is the claim: only one opener starts it.
     if (draft === null && OPEN_WORK.includes(task.status) && !noDraft(task.requested_via)) {
       const claim = await db().from("task_drafts").insert({ task_id: task.id, status: "working", updated_at: new Date().toISOString() }).select("task_id");
       if (!claim.error) {
+        begun = true;
         draftLater(task);
         draft = await loadDraft(task.id, p.id);
       }
@@ -4808,7 +4811,7 @@ export const handlers: Record<string, Handler> = {
     const last = await lastChanged([task.id], unread);
     const read = first ? (await firstOpened([task.id], unread, last)).get(task.id) : undefined;
     const logged = !["in_app", "several"].includes(task.requested_via ?? "") && (task.status !== "received" || knownFromStart(task)) && !!last.get(task.id);
-    if (p.role === "va" && (first || logged) && !read && !["suggested", "cancelled", "dismissed"].includes(task.status)) await keepOpened("task", task.id, p, unread).catch(() => {});
+    if (p.role === "va" && (first || begun || logged) && !read && !["suggested", "cancelled", "dismissed"].includes(task.status)) await keepOpened("task", task.id, p, unread).catch(() => {});
     // Under the last word of the User: that a VA has read it.
     const word = rawMessages.findLast((m) => m.sender_role !== "system");
     const reader = !isStaff(p) && read && word?.sender_role === "agent" && word.sender_id ? firstName((await nameMap([read.by]))[read.by ?? ""]) : null;

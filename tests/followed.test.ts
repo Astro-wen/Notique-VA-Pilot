@@ -4059,6 +4059,10 @@ test("d73, d74: the User reads that a VA has seen a request only while nothing c
   await va("getTask", { task_id: id });
   assert.deepEqual(await seen(), [undefined, first]);
   assert.ok(!("va_read" in (await va("getTask", { task_id: id }))));
+  // The ticket itself is loaded before the page of the client: that is an opening too.
+  const direct = (await user("createTask", { project_id: PROJECT, title: "Find a plumber" })) as Row;
+  await va("getTask", { task_id: direct.id });
+  assert.equal((await user("getTask", { task_id: direct.id })).task.seen_by, first);
   // One the VA wrote down is never New. What the User writes on it is read there too.
   const logged = (await va("createTask", { project_id: PROJECT, title: "Call the painter", requested_via: "text" })) as Row;
   await user("sendTaskMessage", { task_id: logged.id, body: "After five." });
