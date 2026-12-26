@@ -319,3 +319,42 @@ test("f12 f14 f27 f33: whose day it is, by what the work is", () => {
   ]) assert.ok(is(statement), statement);
   assert.equal(withoutThingsDays("Ruth will email Nora by Monday, December 28 confirming the photo session on Wednesday, December 30 at 2 PM.").replace(/\s+/g, " "), "Ruth will email Nora by Monday, December 28 confirming the photo session on ");
 });
+
+test("g11: to be at the thing is work for its day, whatever place or person stands between", () => {
+  const is = (statement: string) => dayOfAnEvent(statement, "2027-01-15");
+  for (const statement of [
+    "Ida will meet Walt at the title company for the closing on Friday, January 15.",
+    "Ruth will meet Vera at the escrow office for the closing on Friday, January 15.",
+    "Ruth will meet Vera at the lawyer's office for the closing on Friday, January 15.",
+    "Ruth will meet Vera at the bank for the closing on Friday, January 15.",
+    "Ruth will meet Vera and the buyer's agent at the house for the inspection on Friday, January 15.",
+    "Ruth will meet Walt and the buyer's agent at the house for the inspection on January 15.",
+    "Ruth will meet Vera in the lobby for the showing on Friday, January 15.",
+    "Ruth will meet Vera at the front door for the inspection on Friday, January 15.",
+    "Ruth will meet Vera at the new house for the final walk-through on Friday, January 15.",
+    "Ruth will be there early for the open house on Friday, January 15.",
+    "Ruth will be present for the appraisal on January 15.",
+    "Ruth will pick Vera up for the closing on Friday, January 15.",
+    "Ruth will be at the title company with Vera for the closing on January 15.",
+    "Ruth will join Vera by phone for the inspection on January 15.",
+    "Ruth will meet the home inspector in front of the house for the inspection on January 15.",
+    "Ruth will meet Vera at the condo on Oak Lane for the second showing on January 15.",
+    "Ruth will come to the house for the inspection on January 15.",
+    "Ruth will send Walt the papers and meet Vera at the title company for the closing on January 15.",
+  ]) assert.ok(!is(statement), statement);
+  // Work of its own beside it, or a time and no place.
+  for (const statement of [
+    "Ruth will meet Vera at the office to go over the checklist for the inspection on January 15.",
+    "Ruth will meet Vera at the title company with the papers for the closing on January 15.",
+    "Ruth will meet Vera and send her the checklist for the inspection on January 15.",
+    "Ruth will meet Vera at the bank by Monday, January 4 for the closing on January 15.",
+    "Ruth will meet Vera at the bank on Monday for the closing on January 15.",
+    "Ruth will meet the deadline for the closing on January 15.",
+    "Ruth will be in touch for the closing on January 15.",
+    "Ruth will be at the office preparing the flyers for the open house on January 15.",
+    "Ruth will pick up the keys for the closing on January 15.",
+    "Ruth will pick a photographer for the photo session on January 15.",
+    "Ruth will ask Walt to meet Vera at the title company for the closing on January 15.",
+    "Ruth will remind Walt to be at the title company for the closing on January 15.",
+  ]) assert.ok(is(statement), statement);
+});

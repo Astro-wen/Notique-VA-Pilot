@@ -153,10 +153,24 @@ const IT_IS_ON = new RegExp(`(?<!\\b(?:get|gets|getting|have|having)\\s+(?:(?:th
 /** The start of a piece of work: "Ruth will", "and", "have Patrick". */
 const TO_DO = "(?:\\bwill|['\u2019]ll|\\bgoing\\s+to|\\b(?:agreed|promised|offered|plans|wants)\\s+to|\\band|\\bthen|,|\\b(?:have|let)\\s+\\p{Lu}[\\p{L}-]+|\\bget\\s+\\p{Lu}[\\p{L}-]+\\s+to)\\s+(?:(?:also|then|still|now)\\s+)*";
 /** Work that is to be at the thing. */
-const BE_AT = new RegExp(`(${TO_DO})(meet|join|attend|be|go|come|walk|help|show|tour|host|hold)\\b([^;:!?()]*)$`, "iu");
+const BE_AT = new RegExp(`(${TO_DO})(meet|join|attend|be|go|come|pick|accompany|walk|help|show|tour|host|hold)\\b([^;:!?()]*)$`, "iu");
 /** Who and where, and nothing else: "Connie at the house". "Connie with the checklist" is something she brings, for a day before it perhaps. */
-const WHO_AND_WHERE = new RegExp(`^(?:\\d[\\p{L}\\d:]*|\\p{Lu}[\\p{L}'\u2019-]*|#?[\\d-]+|[ap]\\.?m|noon|there|here|along|in|person|up|at|with|and|the|a|an|her|his|their|him|them|you|everyone|both|through|house|home|condo|place|property|unit|townhouse|building|office|listing|agent|inspector|appraiser|photographer|stager|buyers?|sellers?|clients?|lender|attorney|lawyer|husband|wife|mother|father|son|daughter|sister|brother|partner|family|couple|first|second|final|open|${EVENT})$`, "u");
-const onlyWho = (text: string | undefined) => text !== undefined && (text.match(/[^\s,]+/g) ?? []).every((w) => WHO_AND_WHERE.test(w.replace(/\.$/, "")));
+const WHO_AND_WHERE = new RegExp(`^(?:\\d[\\p{L}\\d:]*|\\p{Lu}[\\p{L}'\u2019-]*|#?[\\d-]+|[ap]\\.?m|noon|there|here|along|early|present|available|in|person|up|at|with|and|the|a|an|her|his|their|him|them|you|everyone|both|through|house|home|condo|place|property|unit|townhouse|building|office|listing|agent|inspector|appraiser|photographer|stager|buyers?|sellers?|clients?|lender|attorney|lawyer|contractor|plumber|electrician|roofer|surveyor|notary|broker|realtor|banker|officer|manager|landlord|tenants?|neighbors?|assistant|team|crew|cleaners?|movers?|husband|wife|mother|father|parents|son|daughter|children|kids|sister|brother|cousin|aunt|uncle|friends?|partner|family|couple|first|second|final|open|new|${EVENT})$`, "u");
+const onlyWho = (text: string | undefined) => text !== undefined && (text.match(/[^\s,]+/g) ?? []).every((w) => WHO_AND_WHERE.test(w.replace(/\.$|['\u2019]s?$/, "")));
+/** A word of a place or a person, whatever it is. "At the office sending flyers" is more than a place. */
+const ITS_WORD = "(?!(?:for|with|and|or|to|by|before|after|until|about|on|at|in|from|of|so|if|when|while|the|a|an|her|his|their|my|our|your)\\b)(?!(?!(?:building|listing|parking|closing|meeting|dining|living|sitting|shopping)\\b)\\p{L}+ing\\b)[\\p{L}\\d'\u2019.#-]+";
+const ITS_NAME = `(?:${DET}\\s+)?${ITS_WORD}(?:,?\\s+${ITS_WORD}){0,4}`;
+/** "At the title company", "in front of the house", "on Oak Lane", "by phone". Not "in touch", "at once" or "in advance". */
+const A_PLACE = `(?:(?:at|in|near|inside|outside|from)\\s+(?=${DET}\\s|\\p{Lu}|\\d|(?:home|front|town)\\b)|on\\s+(?=(?:\\d+\\p{L}*\\s+)?\\p{Lu}))${ITS_NAME}(?:\\s+of\\s+${ITS_NAME})?|(?:by|over|on)\\s+(?:the\\s+)?(?:phone|video(?:\\s+call)?)\\b|on\\s+site\\b`;
+/** The same words for a time, and what is no place. */
+const NO_PLACE = new RegExp(`\\b(?:${A_DAY}|latest|earliest|moment|time|meantime|loop|way)\\b`, "i");
+/** "Meet the deadline" is to meet nobody. */
+const NOBODY = /\b(?:deadlines?|dates?|requirements?|conditions?|contingency|terms|goals?|targets?|needs|demands|budget|price|standards?)\b/i;
+/** The words between "meet", "be" or "pick" and the thing, without the places and without whom she meets. What is left has to be somebody known, or it may be work of its own. */
+function besidesPlaces(verb: string, rest: string): string {
+  const met = verb === "meet" ? rest.replace(new RegExp(`^\\s+${ITS_NAME}|(?:,|\\s+and)\\s+(?=${DET}\\s)${ITS_NAME}`, "gu"), (who) => (NO_PLACE.test(who) || NOBODY.test(who) ? who : " ")) : rest;
+  return met.replace(new RegExp(`(?<=^|\\s)(?:${/^(?:go|come)$/.test(verb) ? `to\\s+(?=${DET}\\s|\\p{Lu}|\\d)${ITS_NAME}|` : ""}${A_PLACE})`, "gu"), (place) => (NO_PLACE.test(place) || NAMED.test(place) ? place : " "));
+}
 /** Work that tells, sends or finds something out. */
 const TELLS = /\b(?:will|['\u2019]ll|to|and|then|also)\s+(?:(?:also|then|still|now)\s+)*(?:e-?mail|text|call|tell|write|send|draft|prepare|confirm|remind|find|check|look\s+up|get|ask|invite|message|let|inform|notify|forward|share|follow|give|warn|update)\b/giu;
 const TO_ARRANGE = /\b(?:will|to|and|then|also|have\s+\p{Lu}[\p{L}-]+)\s+(?:(?:also|then|still|now)\s+)*(?:book|(?:re-?)?schedule|arrange|order|reserve|move|set\s+up|line\s+up)\b|\b(?:have|get)\s[^.;]*?\b(?:booked|scheduled|arranged|ordered|reserved|moved|set\s+up|lined\s+up)\b/giu;
@@ -175,7 +189,9 @@ function isAtIt(work: string, lead: string): boolean {
     const m = BE_AT.exec(work.slice(at));
     if (!m || m.index > 0) return false;
     const [verb, rest] = [m[2].toLowerCase(), m[3]];
-    if (!(verb === "help" ? /^(?:with|at|and)$/ : /^(?:for|at|to|with|and|,)$/).test(lead) || !onlyWho(rest)) return false;
+    if (/^(?:pick|accompany)$/.test(verb) && !(lead === "for" && (verb !== "pick" || /\bup\b/.test(rest)))) return false;
+    const there = lead === "for" && /^(?:meet|join|attend|be|go|come|pick|accompany)$/.test(verb);
+    if (!(verb === "help" ? /^(?:with|at|and)$/ : /^(?:for|at|to|with|and|,)$/).test(lead) || !(onlyWho(rest) || (there && onlyWho(besidesPlaces(verb, rest))))) return false;
     return !/^(?:and|then|,)/i.test(m[1]) || !toSomebody(work.slice(0, at));
   });
 }
