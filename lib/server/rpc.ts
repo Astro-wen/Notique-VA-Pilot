@@ -77,7 +77,7 @@ import { firstName, whoActed } from "@/lib/client/who";
 import { PAST, clientNamed, fromPast, hasNothing, toPast } from "./pastClients";
 import { comingUp } from "./comingUp";
 import { newAssistant, noteAssistant, sawAssistant } from "./newAssistant";
-import { ANSWER_MAX, ASK, NOT_TRUE, QUESTION_MAX, SETTLED, askWith, readOnNotes } from "./questions";
+import { ANSWER_MAX, ASK, NOT_TRUE, QUESTION_MAX, SETTLED, askWith, readOnNotes, type NoteRow } from "./questions";
 import { canSayNotRight, wantsWords } from "@/lib/client/asked";
 import { pendingSenderCount, syncAllMailboxes } from "./mail/sync";
 import { practiceMailAllowed } from "./mail/practice/allowed";
@@ -2582,7 +2582,7 @@ async function changedSinceDraft(task: Task, now: Basis, body: string): Promise<
 /** The notes of a client with the days they name. One that counts and that no newer one replaced stands. */
 async function datedNotes(projectId: string): Promise<DatedNote[]> {
   type Row = Omit<DatedNote, "stands"> & { verdict: string; resolved_at: string | null };
-  const rows = ((await everyRow((from, to) => db().from("facts").select("id,statement,follow_up_date,supersedes_id,created_at,verdict,resolved_at").eq("project_id", projectId).order("created_at", { ascending: false }).order("id").range(from, to))) as Row[]).map((n) => ({ ...n, counts: !["declined", "insufficient"].includes(n.verdict) }));
+  const rows = ((await everyRow((from, to) => db().from("facts").select("id,section,statement,follow_up_date,supersedes_id,created_at,verdict,resolved_at").eq("project_id", projectId).order("created_at", { ascending: false }).order("id").range(from, to))) as Row[]).map((n) => ({ ...n, counts: !["declined", "insufficient"].includes(n.verdict) }));
   const replaced = new Set(rows.filter((n) => n.counts).map((n) => n.supersedes_id));
   return rows.map((n) => ({ ...n, stands: n.counts && !n.resolved_at && !replaced.has(n.id) }));
 }
@@ -2608,7 +2608,7 @@ const promiseOf = async (task: Task, day: string | null) => (await promisesOf([{
 async function promisesOf(tasks: Task[]) {
   const held = await heldBy(tasks.filter((t) => t.origin_fact_id));
   const ids = Array.from(new Set(held.flatMap((h) => [h.first, h.task.origin_fact_id]).filter((id): id is string => !!id)));
-  const [facts, corrections] = await Promise.all([inParts(ids, 100, async (part) => q(await db().from("facts").select("id,event_id,statement").in("id", part)) as { id: string; event_id: string; statement: string }[]), userCorrections(ids)]);
+  const [facts, corrections] = await Promise.all([inParts(ids, 100, async (part) => q(await db().from("facts").select("id,event_id,statement,created_at").in("id", part)) as { id: string; event_id: string; statement: string; created_at: string }[]), userCorrections(ids)]);
   const steps = await stepsOf(ids);
   return tasks.map((task) => {
     const first = held.find((h) => h.task.id === task.id)?.first;
@@ -2624,19 +2624,51 @@ async function promisesOf(tasks: Task[]) {
   });
 }
 
-/** The amounts and the days of a request that its User corrected, on its own promise and on what else it rests on. */
+/** What the User said of a note since this ticket was opened and then gave other words for. No note ever kept it, but a draft can hold it. */
+async function saidBetween(task: Task, today: string): Promise<CorrectedAway[]> {
+  const rows = (await everyRow((from, to) => db().from("audit_log").select("object_id,action,detail,at").eq("actor_id", task.agent_id).in("action", ["fact.correct", "fact.correct_undo", "fact.answer", "fact.answer_undo"]).gt("at", task.created_at).order("at").order("id").range(from, to))) as NoteRow[];
+  const words = ({ action, detail: d }: NoteRow) => (action === "fact.correct" || (action === "fact.answer" && d?.answer === "fix") ? d?.statement : action === "fact.answer" && d?.answer === "answer" && d.not_right !== "no" ? d.words : null);
+  const gave = rows.filter((r, i) => typeof words(r) === "string" && rows.some((x, n) => n > i && x.object_id === r.object_id));
+  const ids = Array.from(new Set(gave.map((r) => r.object_id)));
+  if (ids.length === 0) return [];
+  const [notes, newer, on] = await Promise.all([
+    inParts(ids, 100, async (part) => q(await db().from("facts").select("id,statement,verdict").eq("project_id", task.project_id).in("id", part)) as { id: string; statement: string; verdict: string }[]),
+    inParts(ids, 100, async (part) => q(await db().from("facts").select("supersedes_id").in("supersedes_id", part).in("verdict", ["approved", "edited", "pending"])) as { supersedes_id: string }[]),
+    readOnNotes(ids, unread),
+  ]);
+  return notes.filter((n) => n.verdict !== "declined" && !newer.some((x) => x.supersedes_id === n.id)).flatMap((n) => {
+    // Her answer stands in place of the sentence until the VA has settled it.
+    const now = (n.verdict === "insufficient" && on.get(n.id)?.answer?.text) || n.statement;
+    return gave.filter((r) => r.object_id === n.id).flatMap((r) => correctedAway(words(r), now, today));
+  });
+}
+
+/** The amounts and the days a draft of this request must no longer say: what its User corrected, on its own promise and in the other notes, and what a newer checked note replaced. */
 async function awayOn(task: Task, promise: Awaited<ReturnType<typeof promiseOf>>, day: string | null, changes: ChangedSince[], today: string): Promise<CorrectedAway[]> {
   const { note, fixes } = promise;
   const own = [...fixes].flatMap(([id, c]) => (note ? c.earlier.flatMap((was) => correctedAway(was, note.statement, today)).map((x) => (id === note.id ? x : { ...x, now: null })) : []));
   const fix = note && fixes.get(note.id);
   const was = fix && "due" in fix ? fix.was?.follow_up_date : null;
   const moved = was && was !== day && !own.some((c) => c.was === was) ? [{ was, now: day && longDay(day), said: note?.statement ?? "" }] : [];
-  const away = [...own, ...moved, ...changes.filter((c) => c.by_user).flatMap((c) => (c.earlier ?? []).flatMap((x) => correctedAway(x, c.statement, today)))];
-  const once = away.filter((c, i) => c.was !== day && away.findIndex((x) => x.was === c.was) === i);
+  const between = await saidBetween(task, today);
+  // by: the change of another note that took it out. Without one it is of the promise itself, or of words no note kept.
+  const away: (CorrectedAway & { by?: ChangedSince })[] = [
+    ...[...own, ...moved],
+    ...changes.filter((c) => c.by_user).flatMap((c) => (c.earlier ?? []).flatMap((x) => correctedAway(x, c.statement, today)).map((x) => ({ ...x, by: c }))),
+    ...changes.filter((c) => c.checked && c.before && !c.away).flatMap((c) => correctedAway(c.before as string, c.statement, today).filter((x) => x.now).map((x) => ({ ...x, newer: true as const, by: c }))),
+    ...between,
+  ].filter((c) => c.was !== day);
   // What one of the newer sentences says stands. A day that another note stands for may be meant by that one.
-  const stands = [note?.statement, ...changes.filter((c) => !c.away || c.before).map((c) => c.statement)].join("\n");
-  const notes = once.some((c) => typeof c.was === "string") ? await datedNotes(task.project_id) : [];
-  const corrected = once.filter((c) => !stillThere(stands, [c]).length && (typeof c.was !== "string" || !notes.some((n) => n.stands && daysIn(n, n.created_at).includes(c.was as string))));
+  const news = changes.filter((c) => !c.away || c.before).map((c) => c.statement).join("\n");
+  const notes = away.some((c) => typeof c.was === "string") ? await datedNotes(task.project_id) : [];
+  // The promise itself only repeats what another note said. It counts where it was said after that changed.
+  const promised = (c: CorrectedAway & { by?: ChangedSince }) => !!note && (!c.by || Date.parse(note.created_at) > Date.parse(c.by.at) || (!!fix?.was && Date.parse(fix.at) > Date.parse(c.by.at) && !stillThere(fix.was.statement, [c]).length));
+  const repeats = (n: DatedNote, c: CorrectedAway & { by?: ChangedSince }) => !!c.by && n.section === "next_steps" && n.follow_up_date !== c.was && Date.parse(n.created_at) <= Date.parse(c.by.at) && amountParts(n.statement, [{ ...c.by, by_user: true }], [], today).some((p) => p.now && stillThere(p.text, [c]).length > 0);
+  const standsFor = (c: CorrectedAway & { by?: ChangedSince }) => notes.some((n) => n.stands && (n.id !== note?.id || promised(c)) && daysIn(n, n.created_at).includes(c.was as string) && !repeats(n, c));
+  const corrected = away
+    .filter((c) => !stillThere(promised(c) ? `${note?.statement}\n${news}` : news, [c]).length && (typeof c.was !== "string" || !standsFor(c)))
+    .filter((c, i, all) => all.findIndex((x) => x.was === c.was) === i)
+    .map(({ was, now, said, newer }) => ({ was, now, said, ...(newer ? { newer } : {}) }));
   // Of a note the VA removed because the User said that it is not true.
   const gone = changes.flatMap((c) => (c.checked && c.away) || []).filter((c, i, all) => c.was !== day && !corrected.some((x) => x.was === c.was) && all.findIndex((x) => x.was === c.was) === i);
   return [...corrected, ...gone];
@@ -4806,7 +4838,7 @@ export const handlers: Record<string, Handler> = {
       const request_changed = await changedSinceDraft(task, { title: task.title, description: task.description, day: shown.promised ?? null, note: note?.statement ?? null }, draft.body);
       const { timezone } = q(await db().from("profiles").select("timezone").eq("id", task.agent_id).single()) as { timezone: string };
       const corrected_away = await awayOn(task, promise, shown.promised ?? null, [...changed_since, ...(await changesFrom(task, await draftedAt(draft)))], userDay(new Date(), timezone));
-      draft = { ...draft, corrected_away, request_changed: request_changed || stillThere(draft.body, corrected_away).length > 0 };
+      draft = { ...draft, corrected_away, request_changed };
     }
     // The first line names a later conversation. Its title there is cut and has no double quotes, see afterLine.
     const [later] = isStaff(p) && note && note.event_id !== task.origin_event_id && /^After "/.test(task.description) ? (q(await db().from("events").select("id,title").eq("id", note.event_id)) as { id: string; title: string }[]) : [];

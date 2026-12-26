@@ -39,6 +39,7 @@ export function olderEtas(rows: Pick<LogRow, "object_id" | "detail">[], days: Ma
 
 export interface DatedNote {
   id: string;
+  section?: string;
   statement: string;
   follow_up_date: string | null;
   supersedes_id: string | null;

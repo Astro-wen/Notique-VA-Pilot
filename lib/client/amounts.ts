@@ -252,6 +252,8 @@ const houseNumbers = (text: string) => new Set(text.match(/\b\d{1,6}(?=\s+\p{Lu}
 const saidOf = (before: string) => (before.match(/(?<![\p{L}'\u2019-])\p{Ll}{4,}(?![\p{L}'\u2019-])/gu) ?? []).filter((w) => !PLAIN.has(w));
 const owners = (before: string) => (before.match(/\p{Lu}[\p{L}-]+(?=['\u2019]s\b)/gu) ?? []).map((w) => w.toLowerCase());
 const LITTLE = new Set("the a an her his their our my this that for of on at in to and with new next".split(" "));
+/** In front of a comma, what may make the thing behind it another one: "For the purchase, closing on". */
+const WHICH_DEAL = /\b(?:sale|purchase|buying|selling|new|old|current|other|another|second|both|rental|counter)\b/i;
 /**
  * Whether a corrected note and an instruction speak of the same thing in front of their date. The same word carries
  * it, every word the note says of it stands in the instruction, and the instruction puts no other word or owner in
@@ -266,7 +268,9 @@ function sameThing(note: string, instruction: string): boolean {
   const at = [...instruction.matchAll(new RegExp(`(?<![\\p{L}'\u2019-])${word}(?![\\p{L}-])`, "giu"))].at(-1);
   if (!at) return false;
   const front: string[] = [];
-  for (const w of (instruction.slice(0, at.index).match(/[\p{L}'\u2019-]+/gu) ?? []).reverse()) {
+  // "Offer price $450,000, closing on": what stands in front of the comma is another thing, unless it says whose closing it is.
+  const cut = /^[^]*,\s+(?=[^,]*$)/u.exec(instruction.slice(0, at.index))?.[0] ?? "";
+  for (const w of (instruction.slice(WHICH_DEAL.test(cut) ? 0 : cut.length, at.index).match(/[\p{L}'\u2019-]+/gu) ?? []).reverse()) {
     if (LITTLE.has(w.toLowerCase())) break;
     front.push(w);
   }
@@ -469,6 +473,8 @@ export interface CorrectedAway {
   now: string | null;
   /** Her sentence before and after. */
   said: string;
+  /** A newer note or the VA took it out, and not a correction of hers. */
+  newer?: true;
 }
 
 /** What her correction of one sentence took out of it. The days need the day it is read on. */

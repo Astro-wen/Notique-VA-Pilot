@@ -94,8 +94,10 @@ const point = "relative pb-0.5 pl-5 before:absolute before:left-1.5 before:top-2
 export interface DraftFile {
   /** The file that holds older words than the draft, by id. Null when the file and the draft agree, or there is no file. */
   stale: string | null;
-  /** The request changed after the draft was written, or the draft says what the User corrected. */
+  /** The request changed after the draft was written. */
   outdated: boolean;
+  /** An amount or a day in the draft that has changed, one sentence for each. */
+  old: string[];
   /** Weekdays in the draft that do not fit their date: "Thursday, December 25. December 25, 2026 is a Friday." */
   days: string[];
   /** Why the draft could not be saved just now, until the VA types again. */
@@ -352,17 +354,18 @@ export function DraftPanel({ taskId, title, deliverables, next, draft, changes, 
     const id = window.setTimeout(() => setDayShown(dayLines), fresh ? 700 : 0);
     return () => window.clearTimeout(id);
   }, [text, dayLines, dayShown]);
-  // Words that came back into the box can be older than what the server read last.
-  const outdated = !!draft?.request_changed || old.length > 0;
+  const outdated = !!draft?.request_changed;
+  const oldLine = (c: (typeof away)[number]) => `The draft says ${c.found ?? c.was}. ${c.newer ? `The notes now say ${c.now}` : `${userFirst} ${c.now ? `corrected it to ${c.now}` : "took it out"}`}.`;
+  const oldLines = old.map(oldLine).join("\n");
   const saveRef = useRef<(quiet: boolean) => Promise<void>>(async () => {});
   const tell = useRef(onFile);
   useEffect(() => {
     tell.current = onFile;
   });
   useEffect(() => {
-    tell.current({ stale, outdated, days, problem: notSaved, update: () => saveRef.current(true) });
-  }, [stale, outdated, days, notSaved]);
-  useEffect(() => () => tell.current({ stale: null, outdated: false, days: [], problem: null, update: async () => {} }), []);
+    tell.current({ stale, outdated, old: oldLines ? oldLines.split("\n") : [], days, problem: notSaved, update: () => saveRef.current(true) });
+  }, [stale, outdated, oldLines, days, notSaved]);
+  useEffect(() => () => tell.current({ stale: null, outdated: false, old: [], days: [], problem: null, update: async () => {} }), []);
 
   if (!open) return null;
   const writing = working || busy === "redraft";
@@ -567,7 +570,7 @@ export function DraftPanel({ taskId, title, deliverables, next, draft, changes, 
                   <ul>
                     {away.map((c) => (
                       <Fold as="li" key={c.was} open={!!c.found}>
-                        <div className={cx(point, "font-medium text-ink")}>{`The draft says ${c.found ?? c.was}. ${userFirst} ${c.now ? `corrected it to ${c.now}` : "took it out"}.`}</div>
+                        <div className={cx(point, "font-medium text-ink")}>{oldLine(c)}</div>
                       </Fold>
                     ))}
                     {days.map((d) => (

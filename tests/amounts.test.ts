@@ -493,3 +493,10 @@ test("e4: an address in the changed note never carries its day, and a checked ne
   // The newer note gives its day to something else.
   assert.equal(read(ask, was, "The inspection at 9 Elm Street is done and the appraisal is on Friday, January 15.", { checked: true }), ask);
 });
+
+test("e1: what stands in front of a comma is another thing than the day behind it, unless it says which deal it is", () => {
+  const closing = { ...change("Leo wants the closing on Friday, January 29.", "Closing is on Friday, February 5."), by_user: true };
+  const strike = (text: string) => amountParts(text, [closing], [], "2026-12-25").map((p) => (p.now ? `~${p.text}~${p.now}` : p.text)).join("");
+  assert.equal(strike("Offer price $450,000, closing on Friday, January 29."), "Offer price $450,000, closing on ~Friday, January 29~Friday, February 5.");
+  for (const text of ["For the purchase on Oak Street, closing on Friday, January 29.", "Offer price $450,000, inspection on Friday, January 29.", "Offer price $450,000, purchase closing on Friday, January 29."]) assert.equal(strike(text), text);
+});

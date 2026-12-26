@@ -951,6 +951,9 @@ export function Ticket({ nav, taskId, onChanged }: { nav: VaNav; taskId: string;
               </div>
             ) : null}
             {outdated ? <p className="rounded-lg bg-warn-soft px-3 py-2 text-ink">The request changed after this draft was written.</p> : null}
+            {(fromDraft ? draftFile?.old ?? [] : []).map((o) => (
+              <p key={o} className="rounded-lg bg-warn-soft px-3 py-2 text-ink">{o}</p>
+            ))}
             {fromDraft
               ? (draftFile?.days ?? []).map((d) => (
                   <p key={d} className="rounded-lg bg-warn-soft px-3 py-2 text-ink">{`The draft says ${d}`}</p>
