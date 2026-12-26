@@ -89,6 +89,30 @@ interface Mark {
   now: string;
 }
 
+/** The houses a text names by their address: "9 Oak Street", "the condo on Pine Street", "41 Quail Ridge". The day of a month and an hour are no house number. */
+function housesIn(text: string): { number?: string; street: string }[] {
+  const [named, dated] = ["(?:\\p{Lu}[\\p{L}'\u2019-]*|\\d+(?:st|nd|rd|th))", "(?:Jan|Feb|Mar|Apr|May|Jun|Jul|Aug|Sep|Oct|Nov|Dec)[a-z]*\\.?\\s+"];
+  const number = "(?<![\\d$,.#])(\\d{1,6})\\s+(?:[NSEW]\\.?\\s+)?";
+  const [withStreet, without] = [`(?:${number})?(${named}\\s+(?:${named}\\s+){0,2}?)${STREET}(?!\\p{L})`, `(?<!${dated})${number}(?!(?:[AP]M|[A-Z][a-z]+day)(?!\\p{L}))(\\p{Lu}\\p{Ll}*[^s\\P{Ll}](?:\\s+\\p{Lu}\\p{Ll}*[^s\\P{Ll}])?)(?!\\p{L})`];
+  return [...text.matchAll(new RegExp(`${withStreet}|${without}`, "gu"))].map((m) => ({ number: m[1] ?? m[3], street: (m[2] ?? m[4]).trim().split(/\s+/).at(-1)!.toLowerCase() }));
+}
+/** The work of a sale: the house is the client's own, which a note such as "They want to list at $530,000" need not name. */
+const OWN_SALE = /\bselling\b|\blisting\s+(?:text|description|copy|agreement)\b|\b(?:will|to)\s+(?:list|put)\b/i;
+/**
+ * Whether an amount is said of a house that the changed note does not name: "9 Oak Street, listed at $600,000", when the
+ * budget changed or the price of 18 Maple Court. Where the note names none, a clause that says the same kind of figure means
+ * that one: "the offer for 14 Birch Lane with $450,000". sure: the text was written from the note.
+ */
+function ofAnotherHouse(text: string, start: number, end: number, said: string, sure: boolean): boolean {
+  const here = housesIn(text.slice(sentenceStart(text.slice(0, start)), end) + restOfSentence(text, end).split(/;|\b(?:and|but|while|similar|like|near)\b/i)[0]);
+  if (!here.length) return false;
+  const there = housesIn(said);
+  if (there.length) return !here.some((x) => there.some((y) => (x.number && y.number ? x.number === y.number : x.street === y.street)));
+  const clause = clauseAt(text.replace(/\bwith\b/gi, "  at"), start, end);
+  const same = !/\b(?:listed|list price|asking price)\b/i.test(clause) && KINDS.some(([of, by]) => of.test(clause) && by.test(said));
+  return !sure && !same && !(OWN_SALE.test(clause) && LISTED.test(said));
+}
+
 /** Each older amount that stands once in the text, in a clause that speaks of no other kind of figure than the change does. */
 function amountMarks(text: string, changes: ChangedSince[], own: Correction[]): Mark[] {
   const news = replaced(changes);
@@ -108,6 +132,7 @@ function amountMarks(text: string, changes: ChangedSince[], own: Correction[]): 
     if (!change || (!mine && all.filter((a) => a.is === is).length > 1)) return [];
     // "From $615,000 to $599,000" is right as it stands.
     if (amounts(sentenceAt(text, start)).has(worth(change.now))) return [];
+    if (ofAnotherHouse(text, start, end, change.said, !!mine)) return [];
     const clause = clauseAt(text, start, end);
     if (PAST.test(clause) || (mine ? anotherFigure(clause, change.said) : KINDS.some(([here, there]) => here.test(clause) && !there.test(change.said)))) return [];
     return [{ start, end, now: change.now }];

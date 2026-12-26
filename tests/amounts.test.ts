@@ -651,3 +651,18 @@ test("I4: the day of details that begin with It is on belongs to the one thing t
   assert.equal(read(title, `Bring the ladder to the meeting. ${ask}`), `Bring the ladder to the meeting. ${ask}`);
   assert.equal(read(`${title} at 9 Elm Street`, ask, "The home inspection at 40 Oak Road is set for"), ask);
 });
+
+test("j9: an amount said of a house by its address is not the budget, and not the price of another house", () => {
+  const budget = change("Connie's budget is up to $600,000.", "Connie's budget is now up to $650,000.");
+  const maple = change("Connie wants to list 18 Maple Court at $600,000.", "Connie wants to list 18 Maple Court at $650,000.");
+  const listed = change("They want to list at $600,000.", "They want to list at $650,000.");
+  const shown = "Diane will show Connie 9 Oak Street, listed at $600,000, on Saturday.";
+  for (const text of [shown, "Diane will show Connie the $600,000 condo on Pine Street.", "Diane will ask whether the sellers of 9 Oak Street would take $600,000.", "Show 9 Oak St. at $600,000.", "Tour 41 Quail Ridge, listed at $600,000, on December 30 at 2 PM.", "Tour 9 Oak Street listed at $600,000 within the budget."]) for (const c of [budget, maple, listed]) assert.equal(read(text, c), text);
+  assert.equal(marked(amountParts(shown, [], [{ before: maple.before, statement: maple.statement }], "2026-12-26")), shown);
+  // Without an address, with the address of the note, and where the clause says the same kind of figure as the note.
+  const strikes = (text: string, c: ChangedSince) => assert.equal(read(text, c), text.replace("$600,000", "~$600,000~$650,000"));
+  for (const text of ["Diane will send Connie homes under $600,000.", "9 Oak Street sold. Find homes under $600,000 by December 30 at 2 PM.", "Find homes under $600,000 with a yard, similar to 27 Cedar Ln.", "Find homes similar to 27 Cedar Ln, within the top budget of $600,000."]) strikes(text, budget);
+  for (const text of ["Diane will write the listing text for 18 Maple Court at $600,000.", "Comps for 18 Maple Ct at $600,000", "The Maple Court house at $600,000", "Use the list price of $600,000."]) strikes(text, maple);
+  for (const text of ["Diane will write the listing text for 18 Maple Court at $600,000.", "Diane will put 18 Maple Court on the market at $600,000."]) strikes(text, listed);
+  strikes("Write the offer for 14 Birch Lane with $600,000 and closing on January 29", change("The offer price is $600,000.", "The offer price is $650,000."));
+});
