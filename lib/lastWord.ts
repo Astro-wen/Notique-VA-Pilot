@@ -3,7 +3,7 @@ interface Line {
   sender_role: string;
   body: string;
   created_at: string;
-  /** It was sent with "Ask Ruth" and has no answer yet. See withAsks. */
+  /** It was sent with "Ask and wait" and has no answer yet. See withAsks. */
   asks?: boolean;
 }
 

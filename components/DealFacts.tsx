@@ -43,13 +43,13 @@ function tagLabel(fact: Fact, user?: string | null): string | null {
  * The User reads "Unverified" on a note only with `mixed`, when others beside it are checked, and never "Verified".
  * She reads no label either: the sentence says it. Only under Criteria she reads how firm a note is, beside its date. The VA reads a mark only on a note that is not simply verified, and none on one the User said is not true.
  */
-export function FactRow({ fact, tz, action, asUser, userName, sourced, mixed = true, change, confirm, lineAction, inside, opened = false }: { fact: Fact; /** The quote stands open from the start. */ opened?: boolean; tz?: string; action?: React.ReactNode; /** On a phone this stands at the end of the date line, in place of `action`. */ lineAction?: React.ReactNode; /** Stands under the quote of an opened note. */ inside?: React.ReactNode; asUser?: boolean; userName?: string; sourced?: boolean; mixed?: boolean; /** The line of its request that says what changed, for the User. */ change?: string | null; /** The User is asked about this note: the question stands above it, and the ways to answer above its source. */ confirm?: { question?: React.ReactNode; field?: React.ReactNode; buttons?: React.ReactNode } }) {
+export function FactRow({ fact, tz, action, asUser, userName, sourced, mixed = true, change, confirm, lineAction, inside, opened = false }: { fact: Fact; /** The quote stands open from the start. */ opened?: boolean; tz?: string; action?: React.ReactNode; /** On a phone this stands at the end of the date line, in place of `action`. */ lineAction?: React.ReactNode; /** Stands under the quote of an opened note. */ inside?: React.ReactNode; asUser?: boolean; userName?: string; sourced?: boolean; mixed?: boolean; /** The line of its request that says what changed. */ change?: string | null; /** The User is asked about this note: the question stands above it, and the ways to answer above its source. */ confirm?: { question?: React.ReactNode; field?: React.ReactNode; buttons?: React.ReactNode } }) {
   const [open, setOpen] = useState(opened);
   const label = asUser ? null : tagLabel(fact, userName);
   const firm = asUser ? criterion(fact) : null;
   const user = fact.verified_by_name?.split(" ")[0] ?? "User";
   const when = fact.event_occurred_at ? dateOnly(fact.event_occurred_at, tz) : "";
-  const old = asUser && !fact.follow_up_condition ? oldDay(fact, change, tz) : null;
+  const old = (asUser || change) && !fact.follow_up_condition ? oldDay(fact, change, tz) : null;
   const changed = fact.change_type === "changed" && !saysAgain(fact) && !(asUser && namesOldAmount(fact));
   const day = dayUnder(fact, tz, !!old);
   // The work of a promise was delivered. Whether the client has it only the User knows, so the promise stays open. For the VA, work the User asked for says it in place of the button.
@@ -207,6 +207,7 @@ export function DealFacts({
   notRight,
   stillOpen,
   setDay,
+  movable,
   addAnswer,
   at,
 }: {
@@ -221,7 +222,7 @@ export function DealFacts({
   userName?: string;
   collapsible?: boolean;
   mixed?: boolean;
-  /** For the User: the line of the request of a promise that says what changed, by note. */
+  /** The line of the request of a promise that says what changed, by note. */
   changes?: Map<string, string | null>;
   /** The notes the User answered in her own words. They stay in their section. On her own page an open question goes to the end. */
   replies?: Fact[];
@@ -231,6 +232,8 @@ export function DealFacts({
   stillOpen?: (fact: Fact) => React.ReactNode;
   /** For the VA: an open promise without a day can get one. */
   setDay?: (fact: Fact, day: string | null) => Promise<unknown>;
+  /** For the VA: whether the day of this promise can be moved, because its ticket is open. */
+  movable?: (fact: Fact) => boolean;
   /** For the VA: what the line of a question that was marked resolved offers beside Undo. `reopen` opens the question again. */
   addAnswer?: (question: string, reopen: () => void) => React.ReactNode;
   /** For the User: an opened note has "Not right". */
@@ -417,7 +420,7 @@ export function DealFacts({
                         />
                         )}
                         {justSaid(f)}
-                        {canClose && setDay ? <SetDay fact={f} onSave={setDay} /> : null}
+                        {canClose && setDay ? <SetDay fact={f} movable={movable?.(f)} onSave={setDay} /> : null}
                         {unsettled && settle ? settle(f, { busy: held || busy === f.id, close: () => void close(f) }) : null}
                         {notSaved(f)}
                       </div>

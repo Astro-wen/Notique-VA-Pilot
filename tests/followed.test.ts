@@ -790,6 +790,25 @@ test("M1: a new ETA, a new day and a delivery answer what was on the screen, and
   assert.equal(await open(), 0);
 });
 
+test("va3-F1: the VA moves a promised day from the ticket or from Deal status, also long after the submit, and a message not on the screen stays new", async () => {
+  await submit(await add(user, "First meeting", "text_upload", [COMPS]));
+  const [event, ticket] = [tables.events[0], tables.tasks[0]];
+  event.submitted_at = new Date(Date.now() - 30 * 3600000).toISOString();
+  const promise = async (who: typeof va) => (await who("getProject", { project_id: PROJECT })).facts.find((f: Row) => f.id === ticket.origin_fact_id)?.follow_up_date;
+  const before = (await va("getTask", { task_id: ticket.id })).task.promised;
+  assert.ok(before);
+  await va("setTaskEta", { task_id: ticket.id, eta: "2026-12-30T22:00:00.000Z" });
+  await user("sendTaskMessage", { task_id: ticket.id, body: "Take the next day." });
+  // Deal status shows no thread, so nothing there counts as read.
+  await va("updateTask", { task_id: ticket.id, needed_by: "2026-12-31", seen: null });
+  const shown = await va("getTask", { task_id: ticket.id });
+  assert.deepEqual([shown.task.promised, await promise(va), await promise(user)], Array(3).fill("2026-12-31"));
+  assert.equal(shown.messages.filter((m: Row) => m.is_new).length, 1);
+  // Undo.
+  await va("updateTask", { task_id: ticket.id, needed_by: before, seen: null });
+  assert.deepEqual([(await va("getTask", { task_id: ticket.id })).task.promised, await promise(va), await promise(user)], Array(3).fill(before));
+});
+
 test("D8: home carries the assistant's question and its request until she answers", async () => {
   await add(user, "First meeting", "text_upload", [COMPS, CLEANERS]);
   const [comps, cleaners] = tables.tasks;

@@ -13,7 +13,7 @@ export { askerIn, questionIn } from "@/lib/lastWord";
 
 /** A reply (then message is its id), a changed day, or "No reply needed". */
 export const ANSWERED = "task.answered";
-/** A message that was sent with "Ask Ruth" (then message is its id). */
+/** A message that was sent with "Ask and wait" (then message is its id). */
 export const ASKED = "task.ask";
 const ACTS = [ANSWERED, "task.eta", "task.deliver"];
 

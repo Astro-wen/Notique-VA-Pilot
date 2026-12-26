@@ -21,7 +21,8 @@ import { commitHeld, useHeld } from "./live";
 import { etaPresets, laterThanPromised, whyIsOpen } from "./promisedHour";
 import { NoticeLine } from "./NoticeLine";
 import { OpenQuestions } from "./OpenQuestions";
-import { MinutesField, Swap, afterPromise, copyWords, heading, openDue, promisedDay, rowH, rowHSmall, useFlash } from "./ticketBits";
+import { DayForm } from "./SetDay";
+import { MinutesField, Swap, afterPromise, copyWords, heading, openDue, promisedFor, rowH, rowHSmall, useFlash } from "./ticketBits";
 
 /** The line that opened a thread. The ticket says it under its text. */
 const OPENED = /^(\S+ (promised|asked for) this in "|Opened automatically from ")/;
@@ -300,6 +301,9 @@ export function Ticket({ nav, taskId, onChanged }: { nav: VaNav; taskId: string;
   const tz = nav.agent.timezone;
   const first = nav.agent.name.split(" ")[0];
 
+  /** The promised day in its field while it is changed. */
+  const [day, setDay] = useState<string | null>(null);
+
   // What the User wrote stays on top, and in the lists, until it is answered. Only what is on the screen counts as answered.
   const waiting = data ? data.messages.filter((m) => m.is_new).map((m) => m.id).join() : null;
   const seen = data?.messages[data.messages.length - 1]?.id ?? null;
@@ -415,7 +419,9 @@ export function Ticket({ nav, taskId, onChanged }: { nav: VaNav; taskId: string;
   const etaLeft = remaining(task.eta, tz);
   // The time in the field, while it is not the one that is saved.
   const picked = eta && !(task.eta && toLocalInput(task.eta, tz) === eta) ? fromLocalInput(eta, tz)?.toISOString() ?? null : null;
-  const promised = promisedDay(task, tz);
+  const promised = promisedFor(task, tz);
+  // Its colour tells how it stands only while no ETA does.
+  const byDay = !task.eta || !!task.eta_older;
   // The time in the field or the one that is saved, when it is after what the User promised the client.
   const tooLate = laterThanPromised(task, tz, picked ?? task.eta);
   const state = taskState(task.status, "va", first, task.no_file);
@@ -458,6 +464,12 @@ export function Ticket({ nav, taskId, onChanged }: { nav: VaNav; taskId: string;
     if (!longRun) return void run("timer", "taskTimer", { action: "pause" });
     setTypedMinutes(null);
     setAskTime(true);
+  }
+
+  async function saveDay() {
+    if (busy !== null || day === null) return;
+    if (!day) return setFail({ key: "day", message: "Choose a day." });
+    if (day === task?.promised || (await run("day", "updateTask", { needed_by: day, seen }))) setDay(null);
   }
 
   async function updateFile() {
@@ -699,11 +711,32 @@ export function Ticket({ nav, taskId, onChanged }: { nav: VaNav; taskId: string;
                       Keep this ETA
                     </button>
                   </>
-                ) : promised ? (
-                  <span className={cx(promised.group === "overdue" && "font-medium text-bad", promised.group === "today" && "font-medium text-warn")}>{`${promised.text}${promised.late ? `, overdue by ${promised.late}` : ""}`}</span>
                 ) : null}
-                {tooLate ? <span className="block font-medium text-warn">{tooLate}</span> : null}
               </p>
+              {promised && day !== null ? (
+                <div className="mt-1.5">
+                  <DayForm
+                    day={day}
+                    busy={busy === "day"}
+                    onChange={(to) => {
+                      setFail(null);
+                      setDay(to);
+                    }}
+                    onSave={() => void saveDay()}
+                    onCancel={() => {
+                      setFail(null);
+                      setDay(null);
+                    }}
+                  />
+                </div>
+              ) : promised ? (
+                <p className="mt-1 flex flex-wrap items-baseline gap-x-2 text-xs tabular-nums text-ink-3" aria-live="polite">
+                  <span className={cx(tooLate || (byDay && promised.group === "today") ? "font-medium text-warn" : byDay && promised.group === "overdue" && "font-medium text-bad")}>{tooLate ?? `${promised.text}${byDay && promised.late ? `, overdue by ${promised.late}` : ""}`}</span>
+                  <button className="font-medium text-accent hover:underline pointer-coarse:min-h-11" onClick={() => setDay(task.promised ?? "")}>
+                    Change the day
+                  </button>
+                </p>
+              ) : null}
               {whyIsOpen(task, tz, picked, data.eta_set_at, data.messages) ? (
                 <Button size="sm" variant="link" onClick={reply}>
                   Tell {first} why it is late
@@ -744,7 +777,7 @@ export function Ticket({ nav, taskId, onChanged }: { nav: VaNav; taskId: string;
               )}
             </div>
           </div>
-          <Failed fail={fail} keys={["eta", "timer", "time"]} className="mt-3" />
+          <Failed fail={fail} keys={["eta", "day", "timer", "time"]} className="mt-3" />
         </div>
       ) : task.delivered_at || task.status === "delivered" ? (
         <div className="flex flex-wrap items-center gap-x-5 gap-y-1 text-[13px] tabular-nums text-ink-2">

@@ -6,7 +6,7 @@ import { rpc } from "@/lib/client/api";
 import { NOT_YOURS } from "@/lib/words";
 import { clientOf, clientsOnly, currentClients } from "@/lib/ownCard";
 import { OPEN_WORK, byFinished } from "@/lib/tickets";
-import { MAYBE_DROPPED, FEEDBACK_LABEL, SOURCE_LABEL, agoWords, dateOnly, dateTime, inSentence, minutes, taskNo, projectLine } from "@/lib/client/format";
+import { MAYBE_DROPPED, FEEDBACK_LABEL, SOURCE_LABEL, agoWords, dateOnly, dateTime, inSentence, minutes, requestParts, taskNo, projectLine } from "@/lib/client/format";
 import type { EventRow, Fact, Project, ProjectDetail, ProjectListItem, ShareLink, Task } from "@/lib/types";
 import { AddEventDialog } from "../AddEventDialog";
 import { RowTitle } from "../Amounts";
@@ -472,6 +472,11 @@ export function ProjectView({ nav, projectId, tab, taskId, note }: { nav: VaNav;
     nav.refreshCounts();
   }
 
+  /** The open ticket that holds the day of a promise. The day is moved there, at any time. One that was given after the conversation was submitted stays with the note. */
+  const dayTicket = (fact: Fact) => (fact.late_day ? undefined : openTasks.find((t) => t.origin_fact_id === fact.id && !!t.promised && !t.day_met));
+  // What the first line of its request says about a promise, as on the User's page.
+  const changes = new Map(data.tasks.filter((t) => t.origin_fact_id).map((t) => [t.origin_fact_id as string, requestParts(t.description).change]));
+
   /** The request of a promise goes on after the promise is marked done, so the line leads to it. */
   function stillOpen(fact: Fact) {
     const t = openTasks.find((x) => x.origin_fact_id === fact.id);
@@ -725,8 +730,12 @@ export function ProjectView({ nav, projectId, tab, taskId, note }: { nav: VaNav;
                 resolveInPlace={setResolved}
                 stillOpen={stillOpen}
                 addAnswer={addAnswer}
+                changes={changes}
+                movable={(fact) => !!dayTicket(fact)}
                 setDay={async (fact, day) => {
-                  await rpc("setVerdict", { fact_id: fact.id, day_only: true, from_statement: fact.statement, from_follow_up_date: fact.follow_up_date ?? null, follow_up_date: day });
+                  const ticket = dayTicket(fact);
+                  if (ticket) await rpc("updateTask", { task_id: ticket.id, needed_by: day, seen: null });
+                  else await rpc("setVerdict", { fact_id: fact.id, day_only: true, from_statement: fact.statement, from_follow_up_date: fact.follow_up_date ?? null, follow_up_date: day });
                   await reload(true);
                 }}
                 replies={replies}
