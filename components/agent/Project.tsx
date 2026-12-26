@@ -481,8 +481,10 @@ export function AgentProject({ projectId, preview, onBack, onDeleted, openReques
   // What waits on the user in other places. Notes to confirm are answered right below, so they are not repeated here.
   const attention: { text: string; asks?: string; action: string; go: () => void; primary?: boolean }[] = [];
   const toConfirm = [...(data.needsInput ?? [])].sort((a, b) => Number(b.id === show) - Number(a.id === show));
-  const askers = Array.from(new Set(waiting.map((t) => whoActed(t.asked_by, vaName))));
-  if (waiting.length) attention.push({ text: `${askers.length === 1 ? `${askers[0]} has` : "You have"} ${waiting.length === 1 ? "a question" : `${waiting.length} questions`}${askers.length === 1 ? "" : " to answer"}`, asks: waiting.length === 1 ? waiting[0].question : undefined, action: "Answer", go: firstOf(waiting), primary: true });
+  // One who does not serve her any more is not named.
+  const askers = Array.from(new Set(waiting.map((t) => (t.asker_left ? null : whoActed(t.asked_by, vaName)))));
+  const asker = askers.length === 1 ? askers[0] : null;
+  if (waiting.length) attention.push({ text: waiting.length === 1 ? (asker ? `${asker} has a question` : "A question for you") : asker ? `${asker} has ${waiting.length} questions` : `You have ${waiting.length} questions to answer`, asks: waiting.length === 1 ? waiting[0].question : undefined, action: "Answer", go: firstOf(waiting), primary: true });
   if (toReview.length) attention.push({ text: `${toReview.length} finished ${toReview.length === 1 ? "request" : "requests"}`, action: "Review", go: firstOf(toReview), primary: !waiting.length });
 
   // What the first line of its request says about a promise.

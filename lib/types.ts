@@ -257,6 +257,8 @@ export interface Fact {
   question?: string | null;
   /** On her own page, a note that asks her: who asks. Null when that person is not known any more. */
   asked_by?: string | null;
+  /** Who asked does not serve this User any more, so the row names nobody. */
+  asker_left?: true;
   /** What the User answered in their own words, and the question that was put with the note then. */
   answer?: { text: string; question: string | null; at: string; /** She said that a verified note is not right: with what is right as text, or only that it is not true. */ not_right?: "words" | "no"; /** The day she gave with it, or null for none. */ day?: string | null; /** For the User: the VA is done with it. */ settled?: true; /** For the VA: it is certainly a yes to the note as it stands. */ leaves?: true } | null;
   /** The VA's client page: its day was put on it after the submit, so it can be changed there. */
@@ -350,6 +352,8 @@ export interface Task {
   cancelled_at?: string;
   /** To the User, while it waits for her answer: who asked. Null when that person is not known any more. */
   asked_by?: string | null;
+  /** Who asked does not serve this User any more, so the row names nobody. */
+  asker_left?: true;
   /** In lists, only where an amount or a day in the title has a new one: the title in parts, struck as the opened request strikes it. */
   title_parts?: AmountPart[];
   /** To the User, while nobody has started: the first name of a VA who opened it since it last changed. */
@@ -680,6 +684,8 @@ export interface WaitingRow {
   text: string;
   /** Not on finished work: the first name of who asked, wrote or cancelled. Null when that person is not known any more. */
   by?: string | null;
+  /** Who asked does not serve this User any more, so the row names nobody. */
+  asker_left?: true;
   /** The title in text in parts, as on a Task. */
   title_parts?: AmountPart[];
   /** On a question on a request: that request, for the line about a time that misses its day. */

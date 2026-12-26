@@ -1976,6 +1976,15 @@ async function agentSummaries(p: Profile): Promise<AgentSummary[]> {
 /** The VAs who serve this User now. */
 const servesNow = async (agentId: string): Promise<Set<string>> => new Set((q(await db().from("assignments").select("va_id").eq("agent_id", agentId)) as { va_id: string }[]).map((a) => a.va_id));
 
+/** Of these people the VAs who do not serve this User any more. An admin never did, so a question of an admin keeps its name. */
+async function leftHer(agentId: string, ids: (string | null | undefined)[]): Promise<Set<string>> {
+  if (!ids.some(Boolean)) return new Set();
+  const serves = await servesNow(agentId);
+  const others = [...new Set(ids)].filter((id): id is string => !!id && !serves.has(id));
+  const rows = await everyOf<{ id: string; role: string }>(others, (part) => db().from("profiles").select("id,role").in("id", part).order("id"), unread);
+  return new Set(rows.filter((r) => r.role === "va").map((r) => r.id));
+}
+
 /** Of requests of one User: the first name of the VA who has opened each of them as it is now, while it is not started: since anything on it, or for its client, last changed. One who no longer serves the User is not named. */
 async function seenBy(tasks: Task[]): Promise<Map<string, string>> {
   const sent = tasks.filter((t) => t.status === "received");
@@ -2076,16 +2085,18 @@ async function waitingOnHer(agentId: string, projects: Project[], tasks: Task[],
   const [on, askers] = await Promise.all([readOnNotes(unsure.map((f) => f.id), unread), askersOf(unsure)]);
   const names = await nameMap([agentId, ...askers.values(), ...asked.map((a) => a.by), ...[...unopened.values()].map((n) => n.by)]);
   const by = (id: string | null | undefined) => firstName(names[id ?? ""]);
+  const left = await leftHer(agentId, [...askers.values(), ...asked.map((a) => a.by)]);
+  const asker = (id: string | null | undefined) => ({ by: by(id), ...(left.has(id ?? "") ? { asker_left: true as const } : {}) });
   const waiting = new Map<string, WaitingRow[]>();
   const confirm = new Map<string, number>();
   const add = (projectId: string, row: WaitingRow) => waiting.set(projectId, [...(waiting.get(projectId) ?? []), row]);
   const newest = (a: { at: string }, b: { at: string }) => Date.parse(b.at) - Date.parse(a.at);
-  for (const { task, text, by: id } of asked) add(task.project_id, { kind: "question", id: task.id, text, by: by(id) });
+  for (const { task, text, by: id } of asked) add(task.project_id, { kind: "question", id: task.id, text, ...asker(id) });
   for (const f of unsure) {
     const question = on.get(f.id)?.question;
     // An open question of the notes is put to her as on the client page.
     const asks = () => question ?? questionToUser(projects.find((p) => p.id === f.project_id)?.client_name ?? "", f.statement, names[agentId] ?? "");
-    if (wantsWords(f, question)) add(f.project_id, { kind: "note", id: f.id, text: firstWords(asks()), by: by(askers.get(f.id)) });
+    if (wantsWords(f, question)) add(f.project_id, { kind: "note", id: f.id, text: firstWords(asks()), ...asker(askers.get(f.id)) });
     else confirm.set(f.project_id, (confirm.get(f.project_id) ?? 0) + 1);
   }
   const news = quiet.flatMap((task) => (unopened.has(task.id) ? [{ task, ...unopened.get(task.id)! }] : [])).sort(newest);
@@ -3204,6 +3215,7 @@ async function buildProject(project: Project, forAgent: boolean, withUnverified 
   // What she answered stays on her page while the VA has its conversation open again.
   const answeredAgain = forAgent ? uncheckedRows.filter((r) => r.resolved_at && r.verdict === "insufficient") : [];
   const askers = forAgent ? await askersOf(noteRows.filter((r) => r.verdict === "insufficient" && !r.resolved_at)) : new Map<string, string | null>();
+  const left = await leftHer(project.agent_id, [...askers.values(), ...asked.map((a) => a.by)]);
   const [names, struck, on, seen, changed] = await Promise.all([
     nameMap([...noteRows.map((r) => r.verified_by), ...askers.values(), ...asked.map((a) => a.by)]),
     forAgent ? struckTitles(tasks, true) : new Map<string, AmountPart[]>(),
@@ -3251,7 +3263,7 @@ async function buildProject(project: Project, forAgent: boolean, withUnverified 
     userDeclined = forAgent ? [] : decorated.filter((f) => f.verdict === "declined" && f.confirmed_by_user);
     // What the User answered takes the note off the lists of what waits, and both of them still read it with her answer.
     const closed = decorated.filter((f) => f.resolved_at && f.verdict === "insufficient");
-    needsInput = needsInput.map((f) => ({ ...f, question: on.get(f.id)?.question ?? null, ...(forAgent ? { asked_by: names[askers.get(f.id) ?? ""] ?? null } : {}) }));
+    needsInput = needsInput.map((f) => ({ ...f, question: on.get(f.id)?.question ?? null, ...(forAgent ? { asked_by: names[askers.get(f.id) ?? ""] ?? null, ...(left.has(askers.get(f.id) ?? "") ? { asker_left: true as const } : {}) } : {}) }));
     userAnswered = answeredOf(forAgent ? closed : closed.filter((f) => !on.get(f.id)?.settled), on, forAgent);
     if (!forAgent) {
       // What a later note replaced is history, also where a note that was thrown out stands between the two.
@@ -3351,7 +3363,7 @@ async function buildProject(project: Project, forAgent: boolean, withUnverified 
           const t = { ...task, ...(struck.has(task.id) ? { title_parts: struck.get(task.id) } : {}), ...(seen.has(task.id) ? { seen_by: seen.get(task.id) } : {}) };
           if (t.status !== "waiting") return t;
           const on = asked.find((a) => a.task.id === t.id);
-          return { ...t, asked_by: names[on?.by ?? ""] ?? null, question: on?.text };
+          return { ...t, asked_by: names[on?.by ?? ""] ?? null, ...(left.has(on?.by ?? "") ? { asker_left: true as const } : {}), question: on?.text };
         })
       : tasks,
     files: files.map((f) => (f.kind === "deliverable" && changed.get(f.task_id ?? "")?.length ? { ...f, changed: true as const } : f)),

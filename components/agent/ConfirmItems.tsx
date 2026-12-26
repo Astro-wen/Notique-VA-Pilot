@@ -185,7 +185,7 @@ export function ConfirmItems({ items, vaName, tz, fixes, lead, preview, onChange
                         tz={tz}
                         asUser
                         confirm={{
-                          question: f.question ? `${whoActed(f.asked_by, vaName)} asks: ${f.question}` : null,
+                          question: f.question ? `${f.asker_left ? "A question for you" : `${whoActed(f.asked_by, vaName)} asks`}: ${f.question}` : null,
                           field:
                             isQuestion(f) && !preview ? (
                               <AnswerBox label={`Your answer: ${f.question ?? f.statement}`} value={words[f.id] ?? ""} invalid={!!errors[f.id]} onChange={(text) => write(f, text)} onSend={() => void reply(f)} />

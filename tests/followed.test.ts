@@ -5291,3 +5291,34 @@ test("f49: the message sent with Ask is the question, also when a later one has 
   assert.equal(home.waiting.find((r: Row) => r.id === id).text, "Please tell me the wording for the sign.");
   assert.match((await va("vaCheckin", { agent_id: USER.id })).items.find((i: Row) => i.id === id).ask, /: Please tell me the wording for the sign\.$/);
 });
+
+test("f54: a question of an assistant who does not serve the User any more is one for the User, and names nobody", async () => {
+  tables.notifications = [];
+  const { id } = await user("createTask", { project_id: PROJECT, title: "Order the yard sign" });
+  await va("setTaskEta", { task_id: id, eta: new Date(Date.now() + 3600000).toISOString() });
+  await va("sendTaskMessage", { task_id: id, body: "Which color?", ask: true });
+  const first = await add(user, "Walk", "text_upload", [{ section: "next_steps", tag: "User", subject: "Diane", statement: "Diane will call." }]);
+  Object.assign(factOf(first), { verdict: "insufficient", verified_by: VA.id });
+  tables.events.find((e) => e.id === first)!.status = "submitted";
+  tables.audit_log.push({ id: randomUUID(), actor_id: VA.id, action: "fact.ask", object_type: "fact", object_id: factOf(first).id, at: new Date().toISOString(), detail: { question: "When will Diane call?" } });
+  const seen = async () => {
+    const [home] = (await user("listProjects", {})).filter((p: Row) => p.id === PROJECT);
+    const page = await user("getProject", { project_id: PROJECT });
+    const task = page.tasks.find((t: Row) => t.id === id);
+    const note = page.needsInput.find((f: Row) => f.id === factOf(first).id);
+    return [...home.waiting.map((r: Row) => [r.kind, r.by, !!r.asker_left]), [task.question, task.asked_by, !!task.asker_left], [note.question, note.asked_by, !!note.asker_left]];
+  };
+  const rows = (left: boolean) => [["question", "Patrick", left], ["note", "Patrick", left], ["Which color?", "Patrick Hale", left], ["When will Diane call?", "Patrick Hale", left]];
+  assert.deepEqual(await seen(), rows(false));
+  tables.assignments[0].va_id = randomUUID();
+  assert.deepEqual(await seen(), rows(true));
+  tables.assignments = [];
+  assert.deepEqual(await seen(), rows(true));
+  // An admin who asks never served, and is named as before.
+  VA.role = "admin";
+  try {
+    assert.deepEqual(await seen(), rows(false));
+  } finally {
+    VA.role = "va";
+  }
+});
