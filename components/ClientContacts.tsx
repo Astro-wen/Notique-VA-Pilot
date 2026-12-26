@@ -107,7 +107,7 @@ export function ContactsLine({ contacts, client, canEdit, onEdit, user }: { cont
  * dialog keeps it, and so does a save that fails. A removal waits while Undo shows, and goes out at once when
  * the dialog closes, the page is left, or another contact is added.
  */
-export function ContactsDialog({ open, onClose, projectId, client, contacts, onChanged, onRename, past }: { open: boolean; onClose: () => void; projectId: string; client: string; contacts: ClientContact[]; onChanged: () => void; /** For the User, who has no other place to correct the name. Saves it, and resolves once the page shows it. */ onRename?: (name: string) => Promise<unknown>; /** The button beside Done. Its move is made once everything typed here is saved. */ past?: (how: { busy: boolean; settle: () => Promise<boolean>; none: boolean }) => React.ReactNode }) {
+export function ContactsDialog({ open, onClose, projectId, client, contacts, onChanged, onRename, past }: { open: boolean; onClose: () => void; projectId: string; client: string; contacts: ClientContact[]; /** Resolves once the page shows what was saved. */ onChanged: () => Promise<unknown>; /** For the User, who has no other place to correct the name. Saves it, and resolves once the page shows it. */ onRename?: (name: string) => Promise<unknown>; /** The button beside Done. Its move is made once everything typed here is saved. */ past?: (how: { busy: boolean; settle: () => Promise<boolean>; none: boolean }) => React.ReactNode }) {
   const labelId = useId();
   const [list, setList] = useState<ClientContact[]>(contacts);
   const toast = useToast();
@@ -139,6 +139,8 @@ export function ContactsDialog({ open, onClose, projectId, client, contacts, onC
   const page = useRef(contacts);
   page.current = contacts;
   const saving = useRef<Partial<Record<ContactKind, Promise<boolean>>>>({});
+  // Done waits for this, so the page behind never still says there is no number.
+  const shownBehind = useRef<Promise<unknown>>(Promise.resolve());
 
   useEffect(() => {
     if (!open) return;
@@ -167,7 +169,7 @@ export function ContactsDialog({ open, onClose, projectId, client, contacts, onC
   function took(next: ClientContact[]) {
     setList(next);
     latest.current = { list: next, over: page.current };
-    onChanged();
+    shownBehind.current = onChanged();
   }
 
   /** True when the contact was saved. A second press while one is on its way gets the answer of the first. */
@@ -266,6 +268,7 @@ export function ContactsDialog({ open, onClose, projectId, client, contacts, onC
     setClosing(true);
     let saved = true;
     for (const k of typed) saved = saved && (await add(k.kind));
+    if (saved) await shownBehind.current;
     setClosing(false);
     return saved;
   }
@@ -298,7 +301,7 @@ export function ContactsDialog({ open, onClose, projectId, client, contacts, onC
         <>
         {past?.({ busy: closing, settle, none: answered.list.length === 0 })}
         <Button variant="primary" busy={closing || KINDS.some((k) => adding[k.kind] && !more(k.kind))} onClick={done}>
-          {renamed || KINDS.some((k) => draft[k.kind].value.trim()) ? "Save" : "Done"}
+          {closing || renamed || KINDS.some((k) => draft[k.kind].value.trim()) ? "Save" : "Done"}
         </Button>
         </>
       }
