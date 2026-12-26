@@ -12,6 +12,7 @@ import { userGone } from "@/lib/words";
 import type { ChangedSince, DraftSaved, FileRow, TaskDraft } from "@/lib/types";
 import { RowTitle } from "../Amounts";
 import { Button, Fold, Input, Textarea, composing, cx } from "../ui";
+import { useGrow } from "../TaskThread";
 import { commitHeld } from "./live";
 import { Swap, heading, rowH, useFlash } from "./ticketBits";
 import { notesIn, openGaps, openNotes, workName, type FirstNotes } from "./words";
@@ -377,6 +378,8 @@ export function DraftPanel({ taskId, title, deliverables, next, draft, changes, 
 
   if (!open) return null;
   const writing = working || busy === "redraft";
+  // As high as the whole text: an email that is cut between two lines looks complete, and the name under it is missed.
+  useGrow(box, text, Infinity, editable || writing);
   // Each line leaves once the VA has filled in what it speaks of. One that asks for an amount or a day that has changed since is not shown.
   const gaps = [...new Set((draft?.gaps ?? []).map(toConfirm))].flatMap((line) => {
     const parts = gapNow(line, draft?.corrected_away?.filter((c) => typeof c.was !== "string" || c.was.length > 4), changes, corrected);

@@ -109,8 +109,18 @@ export function useGrow(box: React.RefObject<HTMLElement | null>, text: string, 
   useLayoutEffect(() => {
     const el = box.current?.querySelector("textarea");
     if (!el || !on) return;
-    el.style.height = "auto";
-    el.style.height = `${Math.min(el.scrollHeight + 2, max)}px`;
+    const fit = () => {
+      // The box around it holds its height meanwhile, so the page does not jump.
+      const around = box.current!;
+      around.style.minHeight = `${around.offsetHeight}px`;
+      el.style.height = "auto";
+      el.style.height = `${Math.min(el.scrollHeight + 2, max)}px`;
+      around.style.minHeight = "";
+    };
+    fit();
+    // In a narrower window the same words take more lines.
+    window.addEventListener("resize", fit);
+    return () => window.removeEventListener("resize", fit);
   }, [box, text, max, on]);
 }
 
