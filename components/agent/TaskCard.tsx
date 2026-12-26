@@ -513,12 +513,16 @@ export function TaskCard({ taskId, row, corrected, vaName, tz, preview, user, on
   const due = task && ["suggested", "received", "in_progress", "waiting"].includes(task.status) ? expectedOpen(task, tz) : null;
   // A text shows no name of its own, as a file or a link does.
   const writer = delivered ? firstName(rounds?.latest.find(isShortText)?.uploaded_by_name) : null;
+  // Sent back for changes, until there is a time for the new version.
+  const again = vaName && task?.agent_feedback === "revision_requested" && ["received", "in_progress"].includes(task.status) && !task.eta ? `${vaName} will send the new version here.` : null;
   const when = !task
     ? ""
     : delivered
       ? writer
         ? `${writer}, ${inSentence(dateTime(task.delivered_at, tz))}`
         : dateTime(task.delivered_at, tz)
+      : again
+        ? [due?.text, again].filter(Boolean).join(". ")
       : due && !suggested
         ? withBack(due.text, task, vaName, tz)
         : task.status === "received"
