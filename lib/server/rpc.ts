@@ -2839,7 +2839,8 @@ function movedDaysOf(task: Task, said: DayCorrection | null, moved: MovedPromise
   const own = Array.from(new Set([...(mine ? [mine.from] : []), ...marked])).filter((d) => d !== task.promised && !elsewhere(d));
   return [
     ...(by && task.promised ? own.map((was) => ({ was, now: longDay(task.promised as string), said: mine?.statement ?? text, moved: by })) : []),
-    ...moved.filter((m) => m !== mine && !own.includes(m.from)).flatMap((m) => (thingsIn(m.statement).length ? [{ was: m.from, now: longDay(m.to), said: m.statement, moved: m.by, of: thingsIn(m.statement) }] : [])),
+    // "A list" and "the details" can be of anything.
+    ...moved.filter((m) => m !== mine && !own.includes(m.from)).flatMap((m) => { const of = thingsIn(m.statement).filter((w) => !/^(?:list|detail|option|question|answer|information|info|note|thing|update|reply|everything|week|weekend|morning|afternoon|evening)$/.test(w)); return of.length ? [{ was: m.from, now: longDay(m.to), said: m.statement, moved: m.by, of }] : []; }),
   ];
 }
 

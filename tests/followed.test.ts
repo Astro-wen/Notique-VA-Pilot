@@ -4928,6 +4928,7 @@ test("f2: the draft writer reads the new day where a promise and its instruction
   assert.deepEqual(await toldOf(ticket.id, says.replace("Monday, December 28", NEW_DAY)), []);
   // On another ticket that day can be about something else.
   assert.deepEqual(await toldOf(other.id, "I am back in the office on Monday, December 28."), []);
+  assert.deepEqual(await toldOf(other.id, "The list of papers has to be signed by Monday, December 28."), []);
   // Moved back, nothing is told.
   await user("updateTask", { task_id: ticket.id, needed_by: "2026-12-28" });
   assert.deepEqual([await toldOf(ticket.id, says), await toldOf(other.id, says)], [[], []]);
