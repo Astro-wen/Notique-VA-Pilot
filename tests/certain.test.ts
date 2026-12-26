@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
-import { askedFor, asNotes, daysInDoubt, endsWithHer, herName, herPurpose, ofClient, onceEach, oneName, onePlace, onlyMissing, onlyPromised, onlySaid, ordersContact, plainly, roomsToFill, saidOn, stillUnsaid, takenOut, toCheck, whichDay, withoutAmount, withoutGuessedNames, withoutPassing, withoutWeekday, workedOut } from "@/lib/server/certain";
+import { askedFor, asNotes, daysInDoubt, endsWithHer, herName, herPurpose, ofClient, onceEach, oneName, onePlace, onlyMissing, onlyPromised, onlySaid, ordersContact, plainly, roomsToFill, saidOn, stillUnsaid, takenOut, toCheck, whichDay, withoutAmount, withoutGuessedNames, withoutGuessedStreets, withoutPassing, withoutWeekday, workedOut } from "@/lib/server/certain";
 
 // Every first example is what the real model wrote on December 25, 2026, word for word.
 process.env.OPENROUTER_API_KEY = "unit-test";
@@ -72,6 +72,35 @@ test("nobody gets the client's last name who was only called by a first name", (
   assert.equal(called("Marian will send it to Priscilla Okafor. The Okafor house is empty."), "Marian will send it to Priscilla Okafor. The Okafor house is empty.");
   assert.equal(withoutGuessedNames(["Adaeze"], "Priscilla Okafor", `${said}\nWrite to adaeze.okafor@home.example`)("Adaeze Okafor"), "Adaeze Okafor");
   assert.equal(withoutGuessedNames(["Leah Pratt"], "Owen and Leah Pratt", "Leah and I love it")("Leah Pratt"), "Leah Pratt");
+});
+
+test("a street gets no kind that nobody said", () => {
+  const plain = withoutGuessedStreets("Gloria called. she may see 14 Maple next fri 3pm. also 62 Quarry Lane and 9 oak. The Elm Street house, 12 Elm. Then 12 5th and E 20 Birch and 5 Vista Terrace, 7 Park, 8 Lake View");
+  const is = (text: string, want = text) => assert.equal(plain(text), want);
+  is("She may see 14 Maple St next Friday at 3 PM.", "She may see 14 Maple next Friday at 3 PM.");
+  is("Call sheet for 14 Maple Street", "Call sheet for 14 Maple");
+  is("9 Oak Ct. is nice.", "9 Oak is nice.");
+  is("Draft the showing request for 14 Maple St., with the time.", "Draft the showing request for 14 Maple, with the time.");
+  is("The house is at 12 5th Ave.", "The house is at 12 5th.");
+  // The full stop of the sentence stays.
+  is("She may see 14 Maple St. Gloria called.", "She may see 14 Maple. Gloria called.");
+  is("8 Lake View Dr", "8 Lake View");
+  // Said in another form, or nowhere at all.
+  for (const same of ["62 Quarry Ln at 3", "12 Elm St", "77 Birch Ct", "5 Vista Ter", "14 Maple Row Street"]) is(same);
+  // An earlier note counts as said, and so does "Maple" with its kind elsewhere.
+  assert.equal(withoutGuessedStreets("14 Maple next Friday\nshe liked 14 Maple Street")("14 Maple St"), "14 Maple St");
+  assert.equal(withoutGuessedStreets("E 14 Maple works")("E 14 Maple St"), "E 14 Maple");
+  assert.equal(withoutGuessedStreets("14 E Maple works")("14 E Maple St"), "14 E Maple");
+  // What follows in the talk belongs to no address: "14 Maple, Court is closed", "14 Maple is on a lane".
+  assert.equal(withoutGuessedStreets("I like 14 Maple, it is a street with trees")("14 Maple Street"), "14 Maple");
+});
+
+test("the street nobody said stands in no note, no summary and no request", async () => {
+  reply = { summary: "Gloria may see 14 Maple Street.", facts: [{ section: "next_steps", tag: "User", subject: "Joan", statement: "Joan will show Gloria 14 Maple St.", lines: [1], confidence: 0.9, suggested_task: { title: "Draft the call sheet for 14 Maple Street", description: "Give the time at 14 Maple St, and the drive to 62 Quarry Ln." } }, { section: "properties", tag: "Liked", subject: "14 Maple Street", statement: "Gloria likes 14 Maple Street.", lines: [1], confidence: 0.9 }] };
+  const read = (text: string) => extractFacts({ lines: [{ start_ms: null, speaker: "Joan", text }], eventTitle: "Note", eventType: "messages", occurredAt: "2026-12-26T10:00:00-08:00", timezone: "America/Los_Angeles", project: { client_name: "Gloria Benson", deal_type: "buyer", area: null, budget: null }, priorFacts: [], agentName: "Joan", agentFullName: "Joan Hart" });
+  const out = await read("I will show you 14 maple after 62 quarry lane");
+  assert.deepEqual([out.summary, out.facts[0].statement, out.facts[0].suggested_task?.title, out.facts[0].suggested_task?.description, out.facts[1].subject], ["Gloria may see 14 Maple.", "Joan will show Gloria 14 Maple.", "Draft the call sheet for 14 Maple", "Give the time at 14 Maple, and the drive to 62 Quarry Ln.", "14 Maple"]);
+  assert.equal((await read("I will show you 14 maple st")).summary, "Gloria may see 14 Maple Street.");
 });
 
 test("a promise filed under the client's own name is the client's", () => {

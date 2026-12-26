@@ -1,6 +1,6 @@
 import { CHECK_FAILED, DRAFT_FAILED, NOT_FINISHED, NOT_SET_UP, UNREADABLE, logDetail } from "./log";
 import { SECTION_KEYS, SECTION_TAGS, TASK_SECTIONS, type Section, type SuggestedTask } from "@/lib/types";
-import { CLOSELY, asNotes, askedFor, daysInDoubt, endsWithHer, herName, herPurpose, ofClient, onceEach, oneName, onePlace, onlyMissing, onlyPromised, onlySaid, ordersContact, plainly, roomsToFill, saidOn, stillUnsaid, takenOut, toCheck, whichDay, withoutAmount, withoutGuessedNames, withoutPassing, withoutWeekday, workedOut } from "./certain";
+import { CLOSELY, asNotes, askedFor, daysInDoubt, endsWithHer, herName, herPurpose, ofClient, onceEach, oneName, onePlace, onlyMissing, onlyPromised, onlySaid, ordersContact, plainly, roomsToFill, saidOn, stillUnsaid, takenOut, toCheck, whichDay, withoutAmount, withoutGuessedNames, withoutGuessedStreets, withoutPassing, withoutWeekday, workedOut } from "./certain";
 import { attends } from "./daykind";
 import { dealForModel } from "./deal";
 import { citesUser } from "./mail/clean";
@@ -626,7 +626,9 @@ ${transcript}`;
   const facts: ExtractedFact[] = [];
   const rawFacts = Array.isArray(raw?.facts) ? (raw.facts as Record<string, unknown>[]) : [];
   const given = [transcript, prior, ...(input.corrections ?? []).map((c) => c.now), input.project.client_name, input.project.budget ?? "", input.eventTitle, input.agentFullName ?? "", ...(input.openRequests ?? [])].join("\n");
-  const asCalled = withoutGuessedNames(rawFacts.filter((f) => f.section === "people" && typeof f.subject === "string").map((f) => f.subject as string), input.project.client_name, given);
+  const byName = withoutGuessedNames(rawFacts.filter((f) => f.section === "people" && typeof f.subject === "string").map((f) => f.subject as string), input.project.client_name, given);
+  const byStreet = withoutGuessedStreets(`${given}\n${input.project.area ?? ""}`);
+  const asCalled = (text: string) => byStreet(byName(text));
   // The words of a task: only what somebody said, and the User by her name where nobody else in it could be "the agent".
   const year = Number(eventDay.slice(0, 4));
   const plain = (text: string) => onlySaid(withoutPassing(asCalled(text)), given, year);

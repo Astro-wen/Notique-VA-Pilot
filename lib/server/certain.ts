@@ -103,6 +103,17 @@ export function withoutGuessedNames(people: string[], client: string, given: str
   return (text) => text.replace(pair, "$1");
 }
 
+const STREET = "(?:St|Street|Ave|Avenue|Pl|Place|Rd|Road|Dr|Drive|Ln|Lane|Ct|Court|Way|Blvd|Boulevard|Ter|Terrace|Cir|Circle|Pkwy|Parkway|Hwy|Highway|Trl|Trail|Row)";
+const ADDRESS = new RegExp(`(?<!\\p{L})(\\d{1,5}\\s+(?:[NSEW]\\.?\\s+)?((?:\\p{Lu}[\\p{L}'’]+|\\d+(?:st|nd|rd|th))(?:\\s+\\p{Lu}[\\p{L}'’]+)?))\\s+${STREET}(?![\\p{L}\\d])(?!\\s+${STREET}(?![\\p{L}\\d]))(\\.(?=\\s*(?:[,;:)]|\\p{Ll}|\\d)))?`, "gu");
+
+/**
+ * Takes the kind of a street off an address that was only said without one: "14 Maple" is not "14 Maple St", and it could be
+ * a lane. Any kind said for that name counts, and an address that was never said without its kind is left as it is.
+ */
+export const withoutGuessedStreets = (given: string) => (text: string) =>
+  text.replace(ADDRESS, (all, address: string, name: string) =>
+    new RegExp(`(?<![\\p{L}\\d])${esc(name)}\\s+${STREET}(?!\\p{L})`, "iu").test(given) || !new RegExp(`(?<![\\p{L}\\d])${esc(address)}(?![\\p{L}\\d])`, "iu").test(given) ? all : address);
+
 /** True when a promise is filed under a name that is the client's: "Desmond" of Desmond Avery. Never when the User has that name too. */
 export function ofClient(subject: unknown, client: string, user: string | null | undefined): boolean {
   const words = (text: string) => text.toLowerCase().split(/[^\p{L}'’-]+/u).filter(Boolean);
