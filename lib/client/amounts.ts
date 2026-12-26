@@ -404,10 +404,17 @@ const ONLY_TO = new RegExp(`^(?:\\s+(?:(?:to|with)\\s+${WHOM}|him|her))?$`, "u")
 const A_PAPER = /^(?!(?:Say|Tell|Mention|Remind|Explain|Thank|Let|Confirm)\b)(?:[^]*\s)?an?\s+(?:[\p{L}-]+\s+){0,3}?(?:message|text|email|note|letter|list|summary|table|sheet|draft)\s+(?:that\s+)?$/iu;
 /** Whether these words name what a promise gives, and nothing the promise does not name: "the listing agreement" is not "the listing description". */
 const namesIts = (said: string, promise: string) => thingsIn(said).length > 0 && thingsIn(said).every((w) => thingsIn(promise).includes(w));
+const THE_WORK = new RegExp(`^(?:\\s+(${WHOM}))?\\s+(?:this|the\\s+(?:email|message|text|draft|(list)))(?:\\s+to\\s+(${WHOM}))?$`, "u");
+/** "The email to Tess", "the draft", "this": the work itself, where the promise sends or writes something and names whoever gets it. "The list" only beside a shortlist or a list. */
+function theWork(what: string, promise: string): boolean {
+  const said = THE_WORK.exec(what);
+  if (!said || !/^\S+ will (?:[^.]*\band )?(?:send|write|email|text|draft|mail|share|forward)\b/.test(promise) || (said[2] && !/\b(?:short)?list\b/.test(promise))) return false;
+  return (`${said[1] ?? ""} ${said[3] ?? ""}`.match(/[\p{L}'\u2019-]+/gu) ?? []).every((w) => /^(?:him|her|them|the|his|their|and)$/.test(w) || new RegExp(`(?<!\\p{L})${w}(?!\\p{L})`, "u").test(promise));
+}
 /**
  * "So Ruth can send the names to June by", "Ruth will send it to June by": the deadline of this very work, when the promise says that Ruth will do it.
  * What she sends must be the thing itself: "an offer closing by" and "two homes ready by" end on somebody else's day.
- * Without "so" it is "it", "them" or the thing the promise names: "Ruth will send the net sheet by" is the day of another promise.
+ * Without "so" it is "it", "them", "the email" or the thing the promise names: "Ruth will send the net sheet by" is the day of another promise.
  * Somebody else counts only where the sentence begins with the one who reviews it and sends it, and it does not go to that person.
  */
 function herDeadline(before: string, was: string, is: string): boolean {
@@ -436,7 +443,7 @@ function herDeadline(before: string, was: string, is: string): boolean {
   const [, front, so, what] = sends;
   if (NOT_ITS_OWN.test(what) || ASKS.test(what) || /(?:\p{L}ing|ready|vacant|signed|signs?|accepts?|returns?|before|after|once)\b/u.test(what) || HAS_ITS_DAY.test(what)) return false;
   // Nothing is said of what is sent: it stands in front, or it is the work itself.
-  return !!so || IT.test(what) || (ONLY_TO.test(what) ? !front || A_PAPER.test(front) || namesIts(front.replace(/^\S+/, ""), was) : namesIts(what, was));
+  return !!so || IT.test(what) || (ONLY_TO.test(what) ? !front || A_PAPER.test(front) || namesIts(front.replace(/^\S+/, ""), was) : namesIts(what, was) || (!front && theWork(what, was)));
 }
 
 /** The day of a request, for its instruction: what kind it is, the first day it had and the day it has now. */
@@ -541,7 +548,7 @@ function dayMarks(text: string, facts: Correction[], own: Correction[], today: s
     if (sure()) return [{ start: d.start, end: d.end, now: move.now }];
     if (!BEHIND.test(behind)) return [];
     // "Submit the offer before" can be another matter, "Send it to Helen before" is this work.
-    if (move.own && /\bbefore\s+(?:on\s+)?$/i.test(before) && thingsIn(before).length && !/\b(?:it|them)\b/.test(before) && !namesIts(before, move.own[0])) return [];
+    if (move.own && /\bbefore\s+(?:on\s+)?$/i.test(before) && thingsIn(before).length && !/\b(?:it|them)\b/.test(before) && !namesIts(before, move.own[0]) && !theWork(before.replace(/^\p{L}+|\s+before\s+(?:on\s+)?$/gu, ""), move.own[0])) return [];
     if (hand?.day_kind === "by" ? !itsDeadline(before) && !(move.own && move.whole && hand.promised && move.to.startsWith(hand.promised) && saysItAgain(before, move.own[0])) : hand?.day_kind !== "for" || !(ASKED_FOR.test(before) || ASKED_FOR.test(lastSentence(before)))) return [];
     // By hand, a thing asked for is struck only when the instruction names one day in all.
     if (move.whole && hand?.day_kind === "for" && new Set(days.filter((x) => x.start > text.indexOf("\n")).map((x) => x.day)).size !== 1) return [];

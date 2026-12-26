@@ -793,3 +793,26 @@ test("k15: an amount behind up to or under is the budget, also where a street is
   for (const text of ["Diane will send Dana homes near Oak Street up to $600,000.", "Diane will send Dana homes on Elm Street up to $600,000.", "Diane will send Dana condos around 41st Ave under $600,000.", "Diane will send Dana 3 Ballard condos up to $600,000."]) assert.equal(read(text, budget), text.replace("$600,000", "~$600,000~$650,000"));
   for (const text of ["Diane will show Dana 9 Oak Street, listed at $600,000.", "Diane will show Dana 9 Oak Street at $600,000, the condo under the bridge."]) assert.equal(read(text, budget), text);
 });
+
+test("U2: the email, the text, the draft, the list and this are the work itself where the promise is to send or write something", () => {
+  const days = [["Tuesday, December 29", "Thursday, December 31"], ["2026-12-29", "2026-12-31"]] as [[string, string], [string, string]];
+  const recap = "Ruth will send Tess a recap email by #.";
+  const description = "Ruth will send Helen the listing description by #.";
+  const shortlist = "Ruth will send Abel a shortlist of condos by #.";
+  const told = (text: string, said: string, by_hand?: true) => marked(amountParts(text.replaceAll("#", days[0][0]), null, [{ before: said.replace("#", days[0][0]), statement: said.replace("#", days[0][1]), day: days[1][1], ...(by_hand ? { by_hand } : {}) }], "2026-12-26", { day_kind: "by", day_first: days[1][0], promised: days[1][1] }));
+  for (const by_hand of [undefined, true] as const) {
+    for (const [text, said] of [
+      ["Ruth will send the email to Tess by #.", recap], ["Ruth will send the email by #.", recap], ["Ruth will send Tess the message by #.", recap], ["Ruth will send the message to Tess by #.", recap], ["Ruth will review it and send the draft by #.", recap], ["Ruth will send this by #.", recap],
+      ["Two paragraphs. Ruth will send the text to Helen by #.", description], ["Ruth will send the email to the lender by #.", "Ruth will write an email to the lender about the tax forms by #."],
+      ["Include only condos, no houses. Ruth will send the list to Abel by #.", shortlist], ["Send Abel the list before #.", shortlist],
+    ]) assert.equal(told(text, said, by_hand), text.replace("#", `~${days[0][0]}~${days[0][1]}`), text);
+    for (const [text, said] of [
+      // Something else is named, it goes to somebody else, or a letter says it of another one.
+      ["Ruth will send the net sheet to Paul by #.", recap], ["Ruth will send the email with the net sheet by #.", recap], ["Ruth will send the text about the keys to Helen by #.", description], ["Ruth will send this form to Tess by #.", recap],
+      ["Ruth will send the email to Paul by #.", recap], ["Ruth will send Paul the draft by #.", recap], ["Ruth will send the email to the lender by #.", recap], ["Say that Ruth will send the draft to Tess by #.", recap],
+      // Another list, and a promise that sends nothing.
+      ["Ruth will send the list to Helen by #.", description], ["Ruth will send the list to Paul by #.", shortlist], ["Ruth will send the list of repairs to Abel by #.", shortlist], ["Send Helen the list before #.", description], ["Send Paul the list before #.", shortlist],
+      ["Ruth will send the email by #.", "Ruth will call the roofer by #."],
+    ]) assert.equal(told(text, said, by_hand), text.replace("#", days[0][0]), text);
+  }
+});
