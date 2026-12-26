@@ -142,8 +142,8 @@ export function AddFile({ projectId, taskId, kind, onAdded, allowLink, label, ti
       const status = (err as { status?: number }).status;
       // The user reads who can help, not how to convert a recording.
       setFileError(me?.profile.role === "agent" && status === 413 && at ? tooBigFor(firstName(me.assistant), at.name) : (err as Error).message);
-      // The ones before it went in.
-      if (added || status === 409) onAdded();
+      // The ones before it went in, and with a lost answer maybe this one too.
+      if (added || status === 409 || status === 0) onAdded();
     } finally {
       setBusy(null);
       if (ref.current) ref.current.value = "";
@@ -164,7 +164,7 @@ export function AddFile({ projectId, taskId, kind, onAdded, allowLink, label, ti
       onAdded();
     } catch (err) {
       setLinkError((err as Error).message);
-      if ((err as { status?: number }).status === 409) onAdded();
+      if ([0, 409].includes((err as { status?: number }).status ?? -1)) onAdded();
     } finally {
       setBusy(null);
     }
