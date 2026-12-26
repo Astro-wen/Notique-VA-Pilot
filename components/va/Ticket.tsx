@@ -390,6 +390,8 @@ export function Ticket({ nav, taskId, onChanged }: { nav: VaNav; taskId: string;
   // The file was made from a draft that was written before the request changed.
   const fromDraft = ready.some((f) => f.id === data.draft?.saved_file?.id);
   const outdated = !!draftFile?.outdated && fromDraft;
+  // There is a draft to save. The line beside Deliver then says it in the words of that button.
+  const toSave = !own && !!data.draft?.body?.trim();
   // Files that were there when the ticket opened do not move. One saved or uploaded since then folds in.
   if (!known.current) known.current = new Set(listed.map((f) => f.id));
   // The badge beside it already says whom a waiting ticket waits on.
@@ -868,7 +870,7 @@ export function Ticket({ nav, taskId, onChanged }: { nav: VaNav; taskId: string;
       {open ? (
         <div className="sticky bottom-0 -mx-4 flex flex-wrap items-center justify-end gap-3 border-t border-line bg-white px-4 py-3">
           <span className={cx("min-w-0 flex-1 basis-40 text-[13px] tabular-nums", stale ? "text-warn" : "truncate text-ink-3")} aria-live="polite">
-            {stale && draftFile?.problem ? <span className="text-bad">{draftFile.problem}</span> : stale ? (ready.length === 1 ? "The draft is newer than the file." : `The draft is newer than ${fileTitle(stale)}.`) : ready.length || noFile ? null : deliverables.length ? "Add the new version first." : last === "asked" ? `${first} has not answered your question yet.` : own ? `Write to ${first} or add the finished work first.` : "Add the finished work first."}
+            {stale && draftFile?.problem ? <span className="text-bad">{draftFile.problem}</span> : stale ? (ready.length === 1 ? "The draft is newer than the file." : `The draft is newer than ${fileTitle(stale)}.`) : ready.length || noFile ? null : toSave ? (deliverables.length ? "Save the new version as finished work first." : "Save the draft as finished work first.") : deliverables.length ? "Add the new version first." : last === "asked" ? `${first} has not answered your question yet.` : own ? `Write to ${first} or add the finished work first.` : "Add the finished work first."}
           </span>
           {stale ? (
             <Button variant="primary" busy={busy === "file"} onClick={() => void updateFile()}>
