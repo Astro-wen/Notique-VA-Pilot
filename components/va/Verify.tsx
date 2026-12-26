@@ -308,6 +308,8 @@ export function Verify({ nav, eventId }: { nav: VaNav; eventId: string }) {
     };
   }, [hinted, say]);
   const [summaryDraft, setSummaryDraft] = useState<string | null>(null);
+  // The summary as it was when the edit began. The server refuses to write over another one.
+  const summaryFrom = useRef("");
   // The summary was saved by hand on this visit, so it is newer than any correction.
   const [ownSummary, setOwnSummary] = useState(false);
   // The day being set on a promise that names none.
@@ -390,8 +392,10 @@ export function Verify({ nav, eventId }: { nav: VaNav; eventId: string }) {
       serving.current(data.event.agent_id);
       setError(null);
       setFocusId((cur) => cur ?? data.facts.find((f) => f.verdict === "pending")?.id ?? data.facts[0]?.id ?? null);
+      return data;
     } catch (err) {
       setError((err as Error).message);
+      return null;
     }
   }, [eventId]);
 
@@ -865,6 +869,11 @@ export function Verify({ nav, eventId }: { nav: VaNav; eventId: string }) {
     );
   }
 
+  function editSummary(from: string) {
+    summaryFrom.current = from;
+    setSummaryDraft(from);
+  }
+
   async function saveSummary() {
     if (!detail || summaryDraft === null) return;
     say("summary", null);
@@ -874,13 +883,18 @@ export function Verify({ nav, eventId }: { nav: VaNav; eventId: string }) {
     setDetail((d) => (d ? { ...d, event: { ...d.event, summary: next || null } } : d));
     setSummaryDraft(null);
     try {
-      await rpc("updateEventMeta", { event_id: eventId, summary: next });
+      await rpc("updateEventMeta", { event_id: eventId, summary: next, from_summary: summaryFrom.current });
       setOwnSummary(true);
     } catch (err) {
       // Keep what was typed so it can be saved again.
       setDetail((d) => (d ? { ...d, event: { ...d.event, summary: before } } : d));
       setSummaryDraft(next);
-      say("summary", (err as Error).message);
+      const now = (err as { status?: number }).status === 409 ? await load() : null;
+      const theirs = now?.event.summary ?? "";
+      if (!now || theirs.trim() === summaryFrom.current.trim()) return say("summary", (err as Error).message);
+      // Somebody else changed it. What was typed stays, and can be saved over the summary that is named here.
+      summaryFrom.current = theirs;
+      say("summary", theirs ? `The summary now says "${theirs.replace(/\.$/, "")}." Check it again.` : "The summary is empty now. Check it again.");
     }
   }
 
@@ -1616,7 +1630,7 @@ export function Verify({ nav, eventId }: { nav: VaNav; eventId: string }) {
               <div className="flex min-h-8 items-center justify-between gap-2">
                 <h2 className="text-[13px] font-semibold text-ink">Summary</h2>
                 {!readOnly && summaryDraft === null ? (
-                  <Button size="sm" variant="ghost" icon={<Pencil className="h-3.5 w-3.5" />} onClick={() => setSummaryDraft(summary)}>
+                  <Button size="sm" variant="ghost" icon={<Pencil className="h-3.5 w-3.5" />} onClick={() => editSummary(summary)}>
                     Edit
                   </Button>
                 ) : null}

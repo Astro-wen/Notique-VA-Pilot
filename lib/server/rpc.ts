@@ -4628,7 +4628,12 @@ export const handlers: Record<string, Handler> = {
       patch.speaker_map = next;
     }
     if (typeof args.title === "string") patch.title = str(args.title, "Title", 120);
-    if (typeof args.summary === "string") patch.summary = args.summary.trim().slice(0, 800) || null;
+    if (typeof args.summary === "string") {
+      patch.summary = args.summary.trim().slice(0, 800) || null;
+      // Another VA has written a summary since this edit began. The same words once more are a press whose answer was lost.
+      const stands = ((event.summary as string | null) ?? "").trim();
+      if (typeof args.from_summary === "string" && stands !== args.from_summary.trim() && stands !== (patch.summary ?? "")) throw new RpcError(CONVERSATION_CHANGED, 409);
+    }
     if (Array.isArray(args.settles)) {
       // The screen sends the whole set it shows; only the client's current open items are accepted.
       const allowed = new Set((await openItemsFor(event)).map((i) => i.id));

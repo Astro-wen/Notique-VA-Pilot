@@ -1107,6 +1107,25 @@ test("ev-ev4: what a note replaces is not offered, a later conversation is not e
   assert.ok((await offeredOn(next)).includes(factOf(many).id));
 });
 
+test("HV-9: a summary that another VA has just written is not written over unseen", async () => {
+  const id = await add(user, "First meeting", "text_upload", [AMOUNT]);
+  const event = tables.events.find((e) => e.id === id) as Row;
+  const save = (summary: string, from_summary?: string) => va("updateEventMeta", { event_id: id, summary, ...(from_summary === undefined ? {} : { from_summary }) });
+  await save("Connie has a lender.", "A summary.");
+  await assert.rejects(save("Connie wants two bedrooms.", "A summary."), { status: 409 });
+  assert.equal(event.summary, "Connie has a lender.");
+  // The same words once more are a press whose answer was lost.
+  await save("Connie has a lender.", "A summary.");
+  // Seen now, so it is written on purpose. An empty one counts like any other.
+  await save("", "Connie has a lender.");
+  assert.equal(event.summary, null);
+  await assert.rejects(save("Connie wants two bedrooms.", "Connie has a lender."), { status: 409 });
+  await save("Connie wants two bedrooms.", "");
+  // A page from before this sends no such words.
+  await save("Connie has a lender.");
+  assert.equal(event.summary, "Connie has a lender.");
+});
+
 test("B11: a note that stands again has its ticket back", async () => {
   // a: "Not true", and the VA reopens the conversation and approves the note.
   const a = await moves(1);
