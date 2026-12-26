@@ -244,6 +244,16 @@ test("R7 and H8: the history does not repeat what stands above it", () => {
   assert.equal(saidAbove('Ruth promised this in "Tom called".', above), false);
 });
 
+test("e27: a changed day is not said again because of its hour", () => {
+  const above = ["Ruth changed the day from Monday, December 28 to Tuesday, December 29.", "The inspection is on Tuesday."];
+  for (const hour of ["11 AM", "9:30 PM", "noon"]) assert.equal(saidAbove(`Ruth changed the day from Monday, December 28 to Tuesday, December 29 at ${hour}.`, above), true, hour);
+  assert.equal(saidAbove("Ruth set the day to Friday, January 8 at 3 PM.", ["Ruth set the day to Friday, January 8."]), true);
+  // Another day, only an hour, and a note with an hour of its own.
+  assert.equal(saidAbove("Ruth changed the day from Monday, December 28 to Wednesday, December 30 at 11 AM.", above), false);
+  assert.equal(saidAbove("Ruth set the hour to 3 PM.", above), false);
+  assert.equal(saidAbove("Corrected by Ruth: The inspection is on Tuesday at 11 AM.", above), false);
+});
+
 test("a day her assistant moved never reads You, and goes back to the ticket as it was", () => {
   const read = (line: string) => correctionForUser(line, "Morgan Bailey");
   const his = "Patrick changed the day from Friday, January 8 to Tuesday, January 5.\n\nBook the stager.";

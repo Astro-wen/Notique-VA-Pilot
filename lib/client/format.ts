@@ -393,9 +393,12 @@ export function oldDay(note: Fact, change?: string | null, tz?: string | null): 
   return oldDayIn(note.statement, due, was, toLocalInput(note.event_occurred_at, tz).slice(0, 10), !!note.corrected_from && note.corrected_from !== note.statement);
 }
 
+/** The line of a thread about a day that was set or changed, without its hour. The hour stands beside the day, above the thread. */
+export const withoutHour = (line: string): string => (/^[^\s:]{1,60} (?:changed the day from|set the day to) /.test(line) ? line.replace(/ at (?:noon|\d{1,2}(?::\d{2})? [AP]M)\.$/, ".") : line);
+
 /** Whether a line of the history says again what already stands above it: the first line of the request, or a change listed under it. */
 export function saidAbove(body: string, above: string[]): boolean {
-  const line = body.trim();
+  const line = withoutHour(body.trim());
   return above.includes(line) || (!!requestParts(line).change && above.some((said) => line.endsWith(`: ${said.trim()}`)));
 }
 

@@ -5,7 +5,8 @@
  */
 import type { AccountHolds, Fact, Profile, Project, ProjectDetail, Task, TaskMessage } from "@/lib/types";
 import type { ClientCopy, CopyList } from "@/lib/client/copyOfUser";
-import { newestCorrections } from "@/lib/client/format";
+import { rewordedSince } from "@/lib/client/figures";
+import { newestCorrections, oldDay, requestParts } from "@/lib/client/format";
 import type { Assignment } from "./assistant";
 import { isClosed, openOnly } from "./closed";
 import { projectContacts } from "./contacts";
@@ -188,6 +189,7 @@ async function filesOn(projectId: string): Promise<{ talks: Talk[]; files: (Save
 export interface LeavingParts {
   buildProject(project: Project, forAgent: boolean, withUnverified: boolean): Promise<ProjectDetail>;
   withDays(projectId: string, notes: Fact[]): Promise<Fact[]>;
+  withCorrectedFrom(notes: Fact[]): Promise<Fact[]>;
   decorateTasks(tasks: Task[]): Promise<Task[]>;
   fetchLines(eventId: string): Promise<{ speaker: string; text: string }[]>;
   nameMap(ids: (string | null)[]): Promise<Record<string, string>>;
@@ -217,7 +219,12 @@ async function notesOf(project: Project, detail: ProjectDetail, parts: LeavingPa
   const rest = (await parts.withDays(project.id, left)).map((f) => ({ ...f, question: on.get(f.id)?.question ?? null, answer: on.get(f.id)?.answer ?? null, event_occurred_at: at.get(f.event_id)?.occurred_at }));
   const old = (f: Fact) => !!f.resolved_at || at.get(f.event_id)?.status === "submitted";
   const plain = (list: Fact[]) => list.map((f) => ({ ...f, evidence: [], confidence: null, ai_statement: null }));
-  return { notes: plain(notes), unchecked: plain([...drafts, ...rest.filter((f) => !old(f))]), waiting: plain(waiting), answered: plain(answered), earlier: plain([...earlier, ...rest.filter(old)]) };
+  // An earlier note keeps its words, and with them the day it had. Where its request has another day by now, that one is not said under them.
+  const had = new Map(rows.map((f) => [f.id, f.follow_up_date]));
+  const change = new Map(detail.tasks.map((t) => [t.origin_fact_id, requestParts(t.description).change]));
+  const moved = (f: Fact) => (!!had.get(f.id) && had.get(f.id) !== f.follow_up_date) || !!oldDay(f, change.get(f.id), detail.agent.timezone);
+  const before = [...earlier, ...rest.filter(old)].map((f) => (moved(f) ? { ...f, follow_up_date: null } : f));
+  return { notes: plain(notes), unchecked: plain([...drafts, ...rest.filter((f) => !old(f))]), waiting: plain(waiting), answered: plain(answered), earlier: plain(before) };
 }
 
 async function copyOf(project: Project, parts: LeavingParts): Promise<ClientCopy> {
@@ -231,14 +238,16 @@ async function copyOf(project: Project, parts: LeavingParts): Promise<ClientCopy
   if (!contacts) throw new Error("the contacts could not be read");
   const [notes, cancelled] = await Promise.all([notesOf(project, detail, parts), parts.decorateTasks(off)]);
   // As the User's page: a summary that no longer agrees with its notes is not in the copy either.
-  const events = await withSummariesThatHold(detail.events, new Set(), () => new Error("the summaries could not be checked"));
+  const corrected = (await parts.withCorrectedFrom(detail.facts)).filter((f) => f.corrected_from !== undefined);
+  const events = await withSummariesThatHold(detail.events, new Set(corrected.map((f) => f.id)), () => new Error("the summaries could not be checked"));
   const requests = [...detail.tasks.filter((t) => t.status !== "suggested"), ...cancelled].sort((a, b) => b.created_at.localeCompare(a.created_at));
   const said = await inParts(requests.map((t) => t.id), 50, (part) => every<TaskMessage>((from, to) => db().from("task_messages").select("*").in("task_id", part).order("created_at").order("id").range(from, to)));
   const names = await parts.nameMap(said.map((m) => m.sender_id));
   // All of them, also one that could not be read or waits on an admin: its words are the User's own.
   const conversations = await each(talks.toReversed(), async (e) => {
     const lines = (await parts.fetchLines(e.id)).map((l) => ({ speaker: e.speaker_map?.[l.speaker] || l.speaker, text: l.text }));
-    return { title: e.title, source: e.source, occurred_at: e.occurred_at, summary: events.find((x) => x.id === e.id)?.summary ?? null, lines: lines.length || !e.raw_text ? lines : [{ speaker: "", text: e.raw_text }] };
+    const read = events.find((x) => x.id === e.id);
+    return { title: e.title, source: e.source, occurred_at: e.occurred_at, summary: read?.summary ?? null, ...(read && read.status !== "submitted" ? { unchecked: true } : {}), ...(corrected.some((f) => f.event_id === e.id && rewordedSince(f)) ? { older: true } : {}), lines: lines.length || !e.raw_text ? lines : [{ speaker: "", text: e.raw_text }] };
   });
   const signed = files.length ? await db().storage.from(BUCKET).createSignedUrls(files.map((f) => f.path), 3600) : null;
   if (signed?.error) throw signed.error;

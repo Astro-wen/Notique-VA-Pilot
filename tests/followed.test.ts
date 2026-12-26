@@ -4057,7 +4057,8 @@ test("d73, d74: the User reads that a VA has seen a request only while nothing c
   ];
   for (const [what, change, read] of changes) {
     await change();
-    assert.deepEqual(await seen(), [undefined, undefined], what);
+    // The message was read when it was read, whatever changed beside it since.
+    assert.deepEqual(await seen(), [undefined, what === "a message" ? undefined : read], what);
     // The ticket loads again on the screen of the VA. That is an opening, with nothing New or Changed about it.
     await va("getTask", { task_id: id });
     assert.deepEqual(await seen(), [first, read], what);
@@ -4702,4 +4703,87 @@ test("e67: work that came in time and is sent back on the day it was promised be
   await va("deliverTask", { task_id: row.id });
   await user("setTaskFeedback", { task_id: row.id, feedback: "revision_requested" });
   assert.deepEqual(await place(), [["eta", "Since today"]]);
+});
+
+test("e16: a file that could not be read is no longer told of once a later conversation with its title could be", async () => {
+  const at = (minute: number) => new Date(Date.parse("2026-12-26T02:00:00Z") + minute * 60000).toISOString();
+  const talkOf = (title: string, status: string, minute: number, more: Row = {}) => {
+    const row = { id: randomUUID(), project_id: PROJECT, agent_id: USER.id, title, source: "transcript_upload", status, event_type: "call", audio_path: null, source_path: "a/x.docx", occurred_at: at(minute), created_at: at(minute), error: "This file could not be read.", ...more };
+    tables.events.push(row);
+    return row as Row;
+  };
+  const told = async () => {
+    const [home, page] = [(await user("listProjects", {}) as unknown as Row[])[0], await user("getProject", { project_id: PROJECT })];
+    assert.equal(home.failed_events, page.failedUploads.length);
+    return page.failedUploads.map((f: Row) => f.title).sort();
+  };
+  talkOf("Porch notes", "failed", 1);
+  assert.deepEqual(await told(), ["Porch notes"]);
+  // An older one, one that is another conversation, and copies that are not read yet or could not be read either.
+  talkOf("Porch notes", "submitted", 0);
+  talkOf("Porch notes of the neighbor", "ready", 2);
+  const second = talkOf("Porch notes, Dec 25", "extracting", 3);
+  assert.deepEqual(await told(), ["Porch notes"]);
+  second.status = "failed";
+  assert.deepEqual(await told(), ["Porch notes", "Porch notes, Dec 25"]);
+  const copy = talkOf("Porch notes, Dec 25, 6:03 PM", "ready", 4);
+  assert.deepEqual(await told(), []);
+  copy.status = "submitted";
+  assert.deepEqual(await told(), []);
+  // One that fails after it is told of again, and so is the first once the copy is gone.
+  talkOf("Porch notes, Dec 26", "failed", 5);
+  assert.deepEqual(await told(), ["Porch notes, Dec 26"]);
+  tables.events = tables.events.filter((e) => e !== copy && e.title !== "Porch notes, Dec 26");
+  assert.deepEqual(await told(), ["Porch notes", "Porch notes, Dec 25"]);
+  // Two days a person wrote into two titles are two conversations.
+  tables.events = [];
+  talkOf("Showing, Dec 24", "failed", 1);
+  talkOf("Showing, Dec 25", "ready", 2);
+  assert.deepEqual(await told(), ["Showing, Dec 24"]);
+  // So are two recordings that nobody gave a name.
+  tables.events = [];
+  talkOf("Recording with Connie Alvarado", "failed", 1);
+  talkOf("Recording with Connie Alvarado, Dec 25", "ready", 2);
+  assert.deepEqual(await told(), ["Recording with Connie Alvarado"]);
+});
+
+test("e45: only a VA who serves the User now is said to have seen a request", async () => {
+  const ines = person("va", "Ines Dale");
+  tables.profiles = [...tables.profiles, ines as unknown as Row];
+  const { id } = (await user("createTask", { project_id: PROJECT, title: "Measure the porch", needed_by: "2027-01-08" })) as Row;
+  await va("getTask", { task_id: id });
+  const seen = async () => [(await user("listProjects", {}) as unknown as Row[])[0].with_assistant.find((t: Row) => t.id === id).seen_by, (await user("getProject", { project_id: PROJECT })).tasks.find((t: Row) => t.id === id).seen_by, (await user("getTask", { task_id: id })).task.seen_by];
+  assert.deepEqual(await seen(), Array(3).fill(VA.name.split(" ")[0]));
+  tables.assignments = [{ agent_id: USER.id, va_id: ines.id }];
+  assert.deepEqual(await seen(), Array(3).fill(undefined));
+  // Opened by the new one, it says so, although nothing on it changed.
+  await as(ines)("getTask", { task_id: id });
+  assert.deepEqual(await seen(), Array(3).fill("Ines"));
+  // Both serve the User: the first one is named again.
+  tables.assignments.push({ agent_id: USER.id, va_id: VA.id });
+  assert.deepEqual(await seen(), Array(3).fill(VA.name.split(" ")[0]));
+});
+
+test("e60: under the last message stands when a VA first opened it, until the work is delivered", async () => {
+  const { id } = (await user("createTask", { project_id: PROJECT, title: "Find three homes" })) as Row;
+  await va("getTask", { task_id: id });
+  await user("sendTaskMessage", { task_id: id, body: "Near the park." });
+  const read = async () => (await user("getTask", { task_id: id })).va_read?.at;
+  assert.equal(await read(), undefined);
+  await va("getTask", { task_id: id });
+  const first = await read();
+  assert.ok(first);
+  // The day changes, and the ticket is opened again. The message was read when it was read.
+  await user("updateTask", { task_id: id, needed_by: "2027-01-08" });
+  await va("getTask", { task_id: id });
+  assert.equal(await read(), first);
+  // A new message was not read yet.
+  await user("sendTaskMessage", { task_id: id, body: "With a yard." });
+  assert.equal(await read(), undefined);
+  await va("getTask", { task_id: id });
+  assert.ok(Date.parse((await read()) as string) > Date.parse(first as string));
+  await va("addFile", { project_id: PROJECT, task_id: id, kind: "deliverable", name: "Homes", url: "https://example.com/homes" });
+  await va("deliverTask", { task_id: id });
+  await va("getTask", { task_id: id });
+  assert.equal(await read(), undefined);
 });

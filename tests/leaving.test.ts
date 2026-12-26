@@ -459,3 +459,44 @@ test("d60 and d61: a file has its words and its request, and a cancelled request
   ]) assert.ok(text.includes(lines), lines);
   assert.doesNotMatch(text, /First try/);
 });
+
+test("e47, e50, e72: an unchecked summary, one older than a correction and work without a file say so", async () => {
+  const text = notesText(
+    client({
+      requests: [{ title: "Which day is trash pickup?", description: "", status: "delivered", delivered_at: "2026-12-25T20:00:00Z", no_file: true, messages: [] }, { title: "Find a home", description: "", status: "delivered", delivered_at: "2026-12-25T20:00:00Z", messages: [] }] as unknown as ClientCopy["requests"],
+      conversations: [{ title: "First call", source: "recording", occurred_at: "2026-12-24T20:00:00Z", summary: "They talked.", lines: [] }, { title: "Second call", source: "recording", occurred_at: "2026-12-24T20:00:00Z", summary: "They wrote.", unchecked: true, older: true, lines: [] }, { title: "Third call", source: "recording", occurred_at: "2026-12-24T20:00:00Z", summary: null, unchecked: true, older: true, lines: [] }],
+    }),
+    "America/Los_Angeles",
+  ).replace(/\r\n/g, "\n");
+  assert.ok(text.includes("- Which day is trash pickup?\n  Finished Fri, Dec 25, 2026\n"));
+  assert.ok(text.includes("- Find a home\n  Delivered Fri, Dec 25, 2026\n"));
+  assert.ok(text.includes("First call\nRecording, Thu, Dec 24, 2026, 12:00 PM\n\nThey talked.\n"));
+  assert.ok(text.includes("Second call\nRecording, Thu, Dec 24, 2026, 12:00 PM\n\nNot checked yet\nThey wrote.\nWritten before your correction.\n"));
+  assert.match(text, /Third call\nRecording, Thu, Dec 24, 2026, 12:00 PM\n$/);
+});
+
+test("e47, e50, e55: the copy knows what is checked, what was corrected, and which request has another day now", async () => {
+  const project = ruthsClient();
+  const [checked, fresh] = tables.events;
+  for (const e of tables.events) e.summary = "Olive can go to $380,000.";
+  const fact = (event: Row, statement: string, verdict: string, more: Row = {}): Row => ({ id: randomUUID(), project_id: project, event_id: event.id, section: "next_steps", tag: "User", statement, ai_statement: statement, origin: "ai", verdict, evidence: [], position: 0, confidence: 0.9, resolved_at: null, supersedes_id: null, verified_at: null, created_at: "2026-12-24T20:10:00Z", follow_up_date: null, ...more });
+  const [was, budget] = ["Olive can go to $380,000.", "Olive can go to $390,000."];
+  const photos = fact(checked, "Ruth will book the photos for Friday, January 8.", "approved", { follow_up_date: "2027-01-08", resolved_at: "2026-12-25T21:00:00Z" });
+  const plan = fact(checked, "Ruth will send the plan.", "approved", { follow_up_date: "2027-01-05", resolved_at: "2026-12-25T21:00:00Z" });
+  const moved = fact(checked, "Ruth will book the photos for Monday, January 11.", "approved", { follow_up_date: "2027-01-11", supersedes_id: photos.id });
+  const mine = fact(fresh, budget, "edited", { section: "budget", tag: null, ai_statement: was, verified_by: RUTH.id, verified_at: "2026-12-25T20:00:00Z" });
+  tables.facts = [photos, plan, moved, mine];
+  Object.assign(tables.tasks[1], { origin_fact_id: moved.id });
+  Object.assign(tables.tasks[2], { origin_fact_id: plan.id });
+  tables.audit_log.push(
+    { id: "1", action: "task.follow", object_type: "task", object_id: tables.tasks[1].id, at: "2026-12-24T22:00:00Z", detail: { from: photos.id, to: moved.id, before: {}, after: {} } },
+    { id: "2", action: "fact.correct", object_type: "fact", object_id: mine.id, actor_id: RUTH.id, at: "2026-12-25T20:00:00Z", detail: { before_statement: was, statement: budget } },
+  );
+  const copy = (await call(LENA, "adminExport", { user_id: RUTH.id, project_id: project })) as unknown as ClientCopy;
+  assert.deepEqual(copy.conversations.map((c) => [c.title, c.summary, c.unchecked, c.older]).sort(), [["First call", was, undefined, undefined], ["Second call", was, true, true]]);
+  const text = notesText(copy, "America/Los_Angeles").replace(/\r\n/g, "\n");
+  assert.ok(text.includes(`- ${photos.statement}\n  Said `), text);
+  // The day a request still has stays under its earlier note, and the new day under the new one.
+  assert.ok(text.includes("- Ruth will send the plan.\n  Due Tue, Jan 5, 2027\n"), text);
+  assert.deepEqual(copy.notes.find((f) => f.id === moved.id)?.follow_up_date, "2027-01-11");
+});

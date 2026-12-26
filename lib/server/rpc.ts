@@ -75,6 +75,7 @@ import { withoutFile } from "./done";
 import { CANCELLED, EDITED, OPENED, REOPENED, calledOff, firstOpened, givenOn, lastChanged, openedSince, unopenedOn } from "./opened";
 import { userNoteHandlers } from "./userNotes";
 import { lastTalk, leavesIt, withSummariesThatHold, type SummaryNote } from "./lastTalk";
+import { stillUnread } from "./secondCopy";
 import { firstName, whoActed } from "@/lib/client/who";
 import { PAST, clientNamed, fromPast, hasNothing, toPast } from "./pastClients";
 import { comingUp } from "./comingUp";
@@ -1925,15 +1926,20 @@ async function agentSummaries(p: Profile): Promise<AgentSummary[]> {
   }));
 }
 
-/** The first name of the VA who has opened each of these requests as it is now, while it is not started: since anything on it, or for its client, last changed. */
+/** The VAs who serve this User now. */
+const servesNow = async (agentId: string): Promise<Set<string>> => new Set((q(await db().from("assignments").select("va_id").eq("agent_id", agentId)) as { va_id: string }[]).map((a) => a.va_id));
+
+/** Of requests of one User: the first name of the VA who has opened each of them as it is now, while it is not started: since anything on it, or for its client, last changed. One who no longer serves the User is not named. */
 async function seenBy(tasks: Task[]): Promise<Map<string, string>> {
   const sent = tasks.filter((t) => t.status === "received");
-  const ever = await firstOpened(sent.map((t) => t.id), unread);
+  if (sent.length === 0) return new Map();
+  const serves = await servesNow(sent[0].agent_id);
+  const ever = await firstOpened(sent.map((t) => t.id), unread, serves);
   if (ever.size === 0) return new Map();
   const looked = sent.filter((t) => ever.has(t.id));
   const [last, changes] = await Promise.all([lastChanged(looked.map((t) => t.id), unread), changesOn(looked)]);
   for (const t of looked) for (const c of changes.get(t.id) ?? []) last.set(t.id, Math.max(last.get(t.id) ?? 0, Date.parse(c.at)));
-  const opened = await firstOpened(looked.map((t) => t.id), unread, last);
+  const opened = await firstOpened(looked.map((t) => t.id), unread, serves, last);
   if (opened.size === 0) return new Map();
   const names = await nameMap([...opened.values()].map((o) => o.by));
   return new Map([...opened].flatMap(([id, o]) => { const name = firstName(names[o.by ?? ""]); return name ? [[id, name] as const] : []; }));
@@ -1959,7 +1965,7 @@ async function projectList(agentId: string, forHer: boolean): Promise<ProjectLis
   if (projects.length === 0) return [];
   const ids = projects.map((p) => p.id);
   const [events, tasks] = await Promise.all([
-    everyOf<any>(ids, (part) => db().from("events").select("id,project_id,status,source,occurred_at,settles").in("project_id", part).order("id"), unread),
+    everyOf<any>(ids, (part) => db().from("events").select("id,project_id,title,status,source,occurred_at,created_at,settles").in("project_id", part).order("id"), unread),
     everyOf<any>(ids, (part) => db().from("tasks").select("id,project_id,agent_id,status,agent_feedback,title,description,eta,created_at,assigned_at,delivered_at,origin_fact_id,requested_via").in("project_id", part).order("id"), unread),
   ]);
   const going = tasks.filter((t) => ["received", "in_progress"].includes(t.status));
@@ -1989,7 +1995,7 @@ async function projectList(agentId: string, forHer: boolean): Promise<ProjectLis
       suggested: tasks.filter((t) => t.project_id === p.id && t.status === "suggested").length,
       with_assistant: going.filter((t) => t.project_id === p.id).map(row),
       // A failed email is left out: nobody uploaded it, and the VA still sees it in the queue.
-      failed_events: ev.filter((e) => e.status === "failed" && e.source !== "email").length,
+      failed_events: stillUnread(ev).filter((e) => e.source !== "email").length,
       ...(hers ? { waiting: (hers.waiting.get(p.id) ?? []).map((r) => (r.kind === "question" ? { ...r, request: row(tasks.find((t) => t.id === r.id)) } : struck.has(r.id) && r.kind !== "wrote" ? { ...r, title_parts: struck.get(r.id) } : r)).map((r) => (r.kind === "ready" && after?.get(r.id)?.length ? { ...r, changed: true } : r)), to_confirm: hers.confirm.get(p.id) ?? 0, coming: coming.filter((c) => c.project_id === p.id).map((c) => ({ id: c.id, day: c.day, text: c.text, unverified: c.unverified, ...(c.said ? { said: true } : {}) })), finished: (finished.get(p.id) ?? []).map((t) => ({ ...t, title_parts: struck.get(t.id) })) } : {}),
       last_activity: last,
     };
@@ -3179,7 +3185,7 @@ async function buildProject(project: Project, forAgent: boolean, withUnverified 
     lastVerified,
     watches,
     // A failed email is not shown to the user, who did not add it and can do nothing about it.
-    failedUploads: rawEvents.filter((e) => e.status === "failed" && !(forAgent && e.source === "email")).map((e) => ({ id: e.id as string, title: e.title as string, ...(triedInVain(e) ? { unreadable: true as const } : {}) })),
+    failedUploads: stillUnread(rawEvents).filter((e) => !(forAgent && e.source === "email")).map((e) => ({ id: e.id as string, title: e.title as string, ...(triedInVain(e) ? { unreadable: true as const } : {}) })),
   };
 }
 
@@ -4961,14 +4967,16 @@ export const handlers: Record<string, Handler> = {
     // What was written on it, or changed, since a VA last opened it. The page of the client writes down the first opening of
     // one that can be New. One a VA wrote down has none, so its first is kept here, once there is something to have read.
     const last = await lastChanged([task.id], unread);
-    const read = first ? (await firstOpened([task.id], unread, last)).get(task.id) : undefined;
+    const serves = await servesNow(task.agent_id);
+    const read = first ? (await firstOpened([task.id], unread, serves, last)).get(task.id) : undefined;
     const logged = !["in_app", "several"].includes(task.requested_via ?? "") && (task.status !== "received" || knownFromStart(task)) && !!last.get(task.id);
     if (p.role === "va" && (first || begun || logged) && !read && !["suggested", "cancelled", "dismissed"].includes(task.status)) await keepOpened("task", task.id, p, unread).catch(() => {});
-    // Under the last word of the User: that a VA has read it.
+    // Under the last word of the User: when a VA first opened it after that, until the work is delivered.
     const word = rawMessages.findLast((m) => m.sender_role !== "system");
-    const reader = !isStaff(p) && read && word?.sender_role === "agent" && word.sender_id ? firstName((await nameMap([read.by]))[read.by ?? ""]) : null;
+    const heard = !isStaff(p) && first && task.status !== "delivered" && word?.sender_role === "agent" && word.sender_id ? (await firstOpened([task.id], unread, serves, new Map([[task.id, Date.parse(word.created_at)]]))).get(task.id) : undefined;
+    const reader = heard ? firstName((await nameMap([heard.by]))[heard.by ?? ""]) : null;
     const seen = isStaff(p) ? undefined : (await seenBy([task])).get(task.id);
-    return { ...(reader && read ? { va_read: { name: reader, at: read.at } } : {}), ...(by && sender ? { sent: { name: sender, at: by.at, logged: by.logged } } : {}), ...(etaSet ? { eta_set_at: etaSet } : {}), ...(isStaff(p) && opened ? { va_opened: opened } : {}), ...(isStaff(p) && (await calledOff(task, unread)) ? { can_reopen: true as const } : {}), task: { ...shown, ...(seen ? { seen_by: seen } : {}), corrected: said, ...(isStaff(p) ? { new_message: asNew(fresh) } : task.status === "waiting" ? { asked_by: names[askerIn(rawMessages as Said[])?.sender_id ?? ""] ?? null } : {}), changed_since, changed_after: after.get(task.id) ?? [] }, ...(isStaff(p) ? { notice: await noticeOn(task, given, rawMessages, unread) } : {}), project, messages, files: await decorateFiles(files), contextEvents: events, ...(after_event_id ? { after_event_id } : {}), ...(draft !== undefined ? { draft } : {}) };
+    return { ...(reader && heard ? { va_read: { name: reader, at: heard.at } } : {}), ...(by && sender ? { sent: { name: sender, at: by.at, logged: by.logged } } : {}), ...(etaSet ? { eta_set_at: etaSet } : {}), ...(isStaff(p) && opened ? { va_opened: opened } : {}), ...(isStaff(p) && (await calledOff(task, unread)) ? { can_reopen: true as const } : {}), task: { ...shown, ...(seen ? { seen_by: seen } : {}), corrected: said, ...(isStaff(p) ? { new_message: asNew(fresh) } : {}), changed_since, changed_after: after.get(task.id) ?? [] }, ...(isStaff(p) ? { notice: await noticeOn(task, given, rawMessages, unread) } : {}), project, messages, files: await decorateFiles(files), contextEvents: events, ...(after_event_id ? { after_event_id } : {}), ...(draft !== undefined ? { draft } : {}) };
   },
 
   /**
@@ -5675,5 +5683,5 @@ export const handlers: Record<string, Handler> = {
   ...passwordHandlers(kit),
   ...siteHandlers(kit, mobileNumber),
   ...userNoteHandlers(kit),
-  ...leavingHandlers(kit, { buildProject, withDays, decorateTasks, fetchLines, nameMap, herAssistant, tellAssistant, pauseTimerPatch }),
+  ...leavingHandlers(kit, { buildProject, withDays, withCorrectedFrom, decorateTasks, fetchLines, nameMap, herAssistant, tellAssistant, pauseTimerPatch }),
 };

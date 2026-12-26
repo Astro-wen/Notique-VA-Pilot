@@ -495,7 +495,7 @@ export function TaskCard({ taskId, row, corrected, vaName, tz, preview, onClose,
         viewer={preview ? "va" : "agent"}
         tz={tz}
         above={[requestParts(task.description).change ?? [], (task.changed_since ?? []).map((c) => c.statement)].flat()}
-        placeholder={answerFirst ? ["Answer", firstName(task.asked_by)].filter(Boolean).join(" ") : ["Message", vaName].filter(Boolean).join(" ")}
+        placeholder={[answerFirst ? "Answer" : "Message", vaName].filter(Boolean).join(" ")}
         below={data.va_read ? <p className="mt-1.5 text-right text-xs tabular-nums text-ink-3 pointer-coarse:text-[13px]">{openedLine(data.va_read.name, data.va_read.at, tz)}</p> : null}
         disabled={preview ? "Reply from the ticket." : task.status === "cancelled" ? "This request was cancelled." : null}
         onSent={() => {

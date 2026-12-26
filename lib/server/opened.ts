@@ -143,12 +143,12 @@ export async function lastChanged(taskIds: string[], fail: (error: unknown) => E
 
 /**
  * When a VA first opened each of these tickets, and who, from the record of openings, which starts on December 25, 2026.
- * An admin who looked is left out. after: only an opening later than this counts, by ticket, in milliseconds.
+ * An admin who looked is left out. by: only an opening by one of these counts. after: only one later than this, by ticket, in milliseconds.
  */
-export async function firstOpened(taskIds: string[], fail: (error: unknown) => Error, after?: Map<string, number>): Promise<Map<string, { at: string; by: string | null }>> {
+export async function firstOpened(taskIds: string[], fail: (error: unknown) => Error, by?: Set<string>, after?: Map<string, number>): Promise<Map<string, { at: string; by: string | null }>> {
   type Row = { object_id: string; actor_id: string | null; at: string };
   const rows = await everyOf<Row>(taskIds, (ids) => db().from("audit_log").select("object_id,actor_id,at").eq("action", "va.opened").eq("object_type", "task").eq("detail->>role", "va").in("object_id", ids).order("at", { ascending: true }).order("id"), fail);
   const first = new Map<string, { at: string; by: string | null }>();
-  for (const r of rows) if (!first.has(r.object_id) && Date.parse(r.at) > (after?.get(r.object_id) ?? 0)) first.set(r.object_id, { at: r.at, by: r.actor_id });
+  for (const r of rows) if (!first.has(r.object_id) && (!by || by.has(r.actor_id ?? "")) && Date.parse(r.at) > (after?.get(r.object_id) ?? 0)) first.set(r.object_id, { at: r.at, by: r.actor_id });
   return first;
 }

@@ -2,7 +2,7 @@
 import { useEffect, useId, useRef, useState } from "react";
 import { ChevronDown, FileText, ImagePlus, Link2, Pause, Pencil, Play, Send, Trash2 } from "lucide-react";
 import { rpc, uploadFile } from "@/lib/client/api";
-import { CHANNEL_LABEL, FEEDBACK_LABEL, clock, dateOnly, dateTime, fromLocalInput, inSentence, minutes, remaining, taskNo, taskState, toLocalInput, tzAbbr } from "@/lib/client/format";
+import { CHANNEL_LABEL, FEEDBACK_LABEL, clock, dateOnly, dateTime, fromLocalInput, inSentence, minutes, remaining, taskNo, taskState, toLocalInput, tzAbbr, withoutHour } from "@/lib/client/format";
 import { deliveryRounds, earlierLabel } from "@/lib/client/rounds";
 import { REASON_MAX } from "@/lib/cancelled";
 import { SEVERAL } from "@/lib/several";
@@ -404,7 +404,7 @@ export function Ticket({ nav, taskId, onChanged }: { nav: VaNav; taskId: string;
   const client = data.project.client_name;
   // What the first line of the ticket or the line with its conversation says is not said again in the history under it.
   const firstLine = task.description.split("\n")[0].trim();
-  const history = data.messages.filter((m) => m.sender_role !== "system" || !(m.body.trim() === firstLine || (task.origin_event_title && OPENED.test(m.body))));
+  const history = data.messages.filter((m) => m.sender_role !== "system" || !(withoutHour(m.body.trim()) === firstLine || (task.origin_event_title && OPENED.test(m.body))));
   const changed = task.changed_since ?? [];
   const corrected = task.corrected ? [task.corrected] : [];
   if (waiting) wroteLast.current = data.messages.filter((m) => m.is_new);

@@ -1271,7 +1271,7 @@ def her_requests(browser, session):
     page.wait_for_selector("text=No requests yet")
     check("Without any there is no folded row", "Cancelled" not in main())
 
-    S["tasks"] = [dict(task(1, "in_progress", "in_app", "Pull recent sales"), wrote="VA1"), task(2, "waiting", "in_app", "Order the yard sign")]
+    S["tasks"] = [dict(task(1, "in_progress", "in_app", "Pull recent sales"), wrote="VA1"), dict(task(2, "waiting", "in_app", "Order the yard sign"), asked_by="Toby Finch")]
     page.goto(f"{BASE}/agent?project={PID}")
     page.click("[role=tab]:has-text('Requests')")
     row = page.locator("li", has_text="Pull recent sales")
@@ -1288,6 +1288,9 @@ def her_requests(browser, session):
     page.click("[data-modal] button[aria-label='Close']")
     page.wait_for_selector("[data-modal]", state="detached")
     page.locator("li button", has_text="Order the yard sign").click()
+    field = page.locator("[data-modal] textarea").last
+    field.wait_for()
+    check("e44: the answer goes to the assistant of today, whoever asked", field.get_attribute("placeholder") == "Answer VA1", str(field.get_attribute("placeholder")))
     page.set_input_files("[data-modal] input[type=file]", {"name": "photo.png", "mimeType": "image/png", "buffer": b"photo"})
     page.wait_for_selector("[data-modal] >> text=In progress")
     page.wait_for_timeout(500)

@@ -836,7 +836,6 @@ test("home and the client page say who asked, wrote and cancelled, and nobody wh
   };
   assert.deepEqual((await rows()).sort(), [["cancelled", "Bea"], ["note", "Bea"], ["note", "Patrick"], ["question", "Bea"], ["wrote", "Bea"]]);
   assert.deepEqual(await page(), ["Bea Lind", "Bea Lind", "Patrick Hale"]);
-  assert.equal((await user("getTask", { task_id: asked.id })).task.asked_by, "Bea Lind");
   // Both read out the question.
   assert.equal((await user("listProjects", {}))[0].waiting.find((w: Row) => w.id === asked.id).text, "With the railing?");
   assert.deepEqual((await user("getProject", { project_id: PROJECT })).tasks.map((t: Row) => [t.id, t.question]).filter(([, question]: string[]) => question), [[asked.id, "With the railing?"]]);

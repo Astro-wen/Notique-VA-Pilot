@@ -27,7 +27,8 @@ export interface ClientCopy {
   answered: Fact[];
   /** What is done or was replaced. */
   earlier: Fact[];
-  conversations: { title: string; source: string; occurred_at: string; summary: string | null; lines: { speaker: string; text: string }[] }[];
+  /** unchecked: it still waits for its check. older: its summary was written before a correction of the User. */
+  conversations: { title: string; source: string; occurred_at: string; summary: string | null; unchecked?: boolean; older?: boolean; lines: { speaker: string; text: string }[] }[];
   requests: (Task & { messages: { at: string; by: string | null; body: string }[] })[];
   /** What is watched for this client, as the User's own page says it. */
   watches: Pick<Watch, "condition" | "status" | "met_at">[];
@@ -91,7 +92,7 @@ export function notesText(c: ClientCopy, tz: string, missing: string[] = []): st
     c.requests.map((t) =>
       [
         `- ${t.title}`,
-        `  ${[taskState(t.status, "user").label, dayOf(t, tz)].filter(Boolean).join(" ")}`,
+        `  ${[taskState(t.status, "user", null, t.no_file).label, dayOf(t, tz)].filter(Boolean).join(" ")}`,
         ...(t.promised ? [`  ${wantedText({ ...t, eta_older: false }, plainDate(t.promised))}`] : ["in_progress", "waiting"].includes(t.status) ? [`  Sent ${day(t.assigned_at ?? t.created_at, tz)}`] : []),
         ...(t.description.trim() && t.description.trim() !== t.title.trim() ? [indent(t.description)] : []),
         ...t.messages.map((m) => `${`  ${moment(m.at, tz)}${m.by ? `, ${m.by}` : ""}`}\n${indent(m.body, 4)}`),
@@ -101,7 +102,7 @@ export function notesText(c: ClientCopy, tz: string, missing: string[] = []): st
   );
   part(
     "Conversations",
-    c.conversations.map((e) => [`${e.title}`, [SOURCE_LABEL[e.source], moment(e.occurred_at, tz)].filter(Boolean).join(", "), ...(e.summary ? ["", e.summary] : []), ...(e.lines.length ? ["", ...e.lines.map((l) => (l.speaker ? `${l.speaker}: ${l.text}` : l.text))] : []), "", ""].join("\n")),
+    c.conversations.map((e) => [`${e.title}`, [SOURCE_LABEL[e.source], moment(e.occurred_at, tz)].filter(Boolean).join(", "), ...(e.summary ? ["", ...(e.unchecked ? ["Not checked yet"] : []), e.summary, ...(e.older ? ["Written before your correction."] : [])] : []), ...(e.lines.length ? ["", ...e.lines.map((l) => (l.speaker ? `${l.speaker}: ${l.text}` : l.text))] : []), "", ""].join("\n")),
   );
   part("Files", c.files.map((f) => [`- ${f.name}`, ...aboutFile(f)].join("\n")));
   part("Links", c.links.map((l) => [`- ${l.name}`, `  ${l.url}`, ...aboutFile(l)].join("\n")));
