@@ -128,10 +128,14 @@ process.env.NEXT_PUBLIC_SUPABASE_URL = BASE;
 process.env.SUPABASE_SECRET_KEY = "unit-test";
 process.env.OPENROUTER_BASE_URL = MODEL;
 process.env.OPENROUTER_API_KEY = "standin";
+process.env.ASSEMBLYAI_API_KEY = "standin";
+/** What the transcript service answers. */
+let heard: object = {};
 globalThis.fetch = async (input, init) => {
   const url = new URL(input instanceof Request ? input.url : String(input));
   if (url.origin === BASE && url.pathname.startsWith("/rest/v1/")) return database(url, init);
   if (url.href === `${MODEL}/chat/completions`) return model(init);
+  if (url.href === "https://api.assemblyai.com/v2/transcript/job1") return json(200, heard);
   problems.push(`unexpected address ${url.href}`);
   throw new TypeError("fetch failed");
 };
@@ -180,8 +184,8 @@ const PROMISE = "I will send you the signed disclosures and the pre-approval let
 /** Puts a conversation in the database the way it stands when its read is about to start, and reads it. */
 async function read(source: string, lines: RawLine[]): Promise<{ tasks: Row[]; notes: Row[]; messages: Row[]; event: Row }> {
   const eventId = randomUUID();
-  // Five minutes in the extracting state: the next look at the conversation reads its lines.
-  const since = new Date(Date.now() - 300000).toISOString();
+  // Longer in the extracting state than any read can last: the next look at the conversation reads its lines.
+  const since = new Date(Date.now() - 6.1 * 60000).toISOString();
   tables.get("events")?.push({ id: eventId, project_id: CARD_ID, agent_id: USER_ID, title: "Disclosures", event_type: source === "email" ? "email" : "call", source, occurred_at: "2026-12-20T18:00:00.000Z", status: "extracting", status_changed_at: since, raw_text: null, speaker_map: {}, created_by: null });
   lines.forEach((l, idx) => tables.get("transcript_lines")?.push({ id: randomUUID(), event_id: eventId, idx, start_ms: l.start_ms, speaker: l.speaker, text: l.text }));
   await advanceEventById(eventId);
@@ -344,4 +348,31 @@ test("no more than six tickets open by themselves from one email, and the rest w
   const { tasks } = await read("email", lines);
   assert.equal(tasks.filter((t) => t.status === "received" && t.requested_via === "auto").length, 6);
   assert.equal(tasks.filter((t) => t.status === "suggested").length, 2);
+});
+
+test("hm-5: a read that can still be running is not started a second time", async () => {
+  const id = randomUUID();
+  const row: Row = { id, project_id: CARD_ID, agent_id: USER_ID, title: "Call", event_type: "call", source: "text_upload", occurred_at: "2026-12-20T18:00:00.000Z", status: "extracting", status_changed_at: new Date(Date.now() - 5 * 60000).toISOString(), raw_text: "Dana: Hello", stt_id: null };
+  tables.get("events")?.push(row);
+  await advanceEventById(id);
+  assert.deepEqual([row.status, prompts.length], ["extracting", 0]);
+  row.status_changed_at = new Date(Date.now() - 6.1 * 60000).toISOString();
+  await advanceEventById(id);
+  assert.deepEqual([row.status, prompts.length], ["ready", 1]);
+});
+
+test("hm-3: a recording without sound asks for another copy, and any other trouble does not", async () => {
+  const after = async (answer: object) => {
+    heard = answer;
+    const id = randomUUID();
+    const row: Row = { id, project_id: CARD_ID, agent_id: USER_ID, title: "Call", event_type: "call", source: "audio_upload", occurred_at: "2026-12-20T18:00:00.000Z", status: "processing", status_changed_at: new Date().toISOString(), audio_path: "a/b.wav", stt_id: "job1" };
+    tables.get("events")?.push(row);
+    await advanceEventById(id);
+    return [row.status, row.error];
+  };
+  const ANOTHER = ["failed", "There is no speech in this recording. Ask for another copy."];
+  assert.deepEqual(await after({ status: "error", error: "Transcoding failed. File does not appear to contain audio. File type is text/plain (ASCII text)." }), ANOTHER);
+  assert.deepEqual(await after({ status: "error", error: "language_detection cannot be performed on files with no spoken audio." }), ANOTHER);
+  assert.deepEqual(await after({ status: "completed", utterances: [], text: "" }), ANOTHER);
+  assert.deepEqual(await after({ status: "error", error: "Internal server error." }), ["failed", "This did not finish."]);
 });

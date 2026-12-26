@@ -1761,7 +1761,9 @@ async function advanceEvent(event: any): Promise<void> {
   if (event.status === "processing" && event.stt_id) {
     const stt = await getTranscription(event.stt_id);
     if (stt.status === "error") {
-      await failEvent(event.id, new Error(`the transcription failed: ${stt.error ?? "no detail"}`));
+      // Another copy can help, and so can another try: the service says this of some of its own trouble as well.
+      const silent = /not appear to contain audio|no spoken audio/i.test(stt.error ?? "");
+      await failEvent(event.id, silent ? new PipelineError(NO_SPEECH) : new Error(`the transcription failed: ${stt.error ?? "no detail"}`));
       return;
     }
     if (stt.status !== "completed") return;
@@ -1785,7 +1787,8 @@ async function advanceEvent(event: any): Promise<void> {
   }
   if (event.status === "extracting") {
     const age = Date.now() - new Date(event.status_changed_at).getTime();
-    if (age < 4 * 60 * 1000) return;
+    // Longer than any run can last, as with a draft.
+    if (age < 6 * 60 * 1000) return;
     const claimed = wrote(
       await db()
         .from("events")
