@@ -46,6 +46,8 @@ interface Props {
   below?: React.ReactNode;
   /** The request, for the line that says its day was moved. */
   request?: { only_needed?: boolean };
+  /** Staff look at the User's own page: who reads it there, and the first name of the assistant. Nothing can be written. */
+  look?: { user: string; assistant: string | null };
 }
 
 /** What is typed and not sent yet: a message, and as the VA also what the user said elsewhere. */
@@ -146,12 +148,13 @@ export function TaskThread(props: Props) {
   return <Thread key={key} unsentKey={key} {...props} />;
 }
 
-function Thread({ unsentKey, taskId, messages, viewer, otherName = "User", disabled, canAsk, onSent, tz, placeholder, above, below, request }: Props & { unsentKey: string }) {
+function Thread({ unsentKey, taskId, messages, viewer, otherName = "User", disabled, canAsk, onSent, tz, placeholder, above, below, request, look }: Props & { unsentKey: string }) {
   const { me } = useSession();
   const toast = useToast();
   const rootRef = useRef<HTMLDivElement>(null);
   const zone = useZone(tz);
-  const myName = me?.profile.name ?? "";
+  const myName = look?.user ?? me?.profile.name ?? "";
+  const assistant = look ? look.assistant : me?.assistant;
   const myFirst = myName.split(" ")[0];
   // The user reads this as one page: the latest messages, earlier ones on request, no box that scrolls on its own.
   const flow = viewer === "agent";
@@ -267,6 +270,7 @@ function Thread({ unsentKey, taskId, messages, viewer, otherName = "User", disab
     if (e.key === "Enter" && (e.metaKey || e.ctrlKey) && !composing(e)) send(false);
   };
 
+  if (look && !count && !disabled) return null;
   return (
     <div ref={rootRef}>
       <div className={cx("space-y-3", !flow && "max-h-80 overflow-y-auto pr-1")}>
@@ -296,7 +300,7 @@ function Thread({ unsentKey, taskId, messages, viewer, otherName = "User", disab
           const logged = m.sender_role === "agent" && !m.sender_id;
           const via = m.channel === "call" ? "phone" : (CHANNEL_LABEL[m.channel]?.toLowerCase() ?? m.channel);
           // Another VA who wrote on this ticket is named to the one who reads it now, and to the User every one is.
-          const who = logged ? (viewer === "va" ? `${otherName}, logged from ${via}, ` : `By ${via}, noted by ${me?.assistant ? "your assistant" : "Notique"}, `) : mine ? (viewer === "va" && m.sender_id !== me?.profile.id && m.sender_name ? `${m.sender_name.split(" ")[0]}, ` : "") : `${flow ? whoActed(m.sender_name, me?.assistant) : (m.sender_name?.split(" ")[0] ?? otherName)}, `;
+          const who = logged ? (viewer === "va" ? `${otherName}, logged from ${via}, ` : `By ${via}, noted by ${assistant ? "your assistant" : "Notique"}, `) : mine ? (viewer === "va" && m.sender_id !== me?.profile.id && m.sender_name ? `${m.sender_name.split(" ")[0]}, ` : "") : `${flow ? whoActed(m.sender_name, assistant) : (m.sender_name?.split(" ")[0] ?? otherName)}, `;
           return (
             <Bubble key={m.id} mine={mine} meta={who ? `${who}${inSentence(at)}` : at}>
               <Linked text={m.body} dark={mine} />
@@ -319,7 +323,7 @@ function Thread({ unsentKey, taskId, messages, viewer, otherName = "User", disab
         ) : (
           <p className="text-[13px] text-ink-3">{disabled}</p>
         )
-      ) : (
+      ) : look ? null : (
         <div className={count ? "mt-3" : undefined}>
           {viewer === "va" ? (
             <div className="mb-2 flex flex-wrap items-center gap-2 text-[13px]">

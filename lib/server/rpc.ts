@@ -5293,14 +5293,14 @@ export const handlers: Record<string, Handler> = {
   async getTask(ctx, args): Promise<TaskDetail> {
     const p = me(ctx);
     const task = await loadTask(p, args.task_id);
-    // Staff who look at what the User sees do not work on the ticket: no first draft, and nobody has opened it.
-    const looks = isStaff(p) && args.as_agent === true;
-    if (p.role === "agent" && task.status === "dismissed") throw new RpcError("This request no longer exists.", 404);
+    // Staff who look at what the User sees get what the User gets, and do not work on the ticket: no first draft, and nobody has opened it.
+    const works = isStaff(p) && args.as_agent !== true;
+    if (!works && task.status === "dismissed") throw new RpcError("This request no longer exists.", 404);
     const project = q(await db().from("projects").select("*").eq("id", task.project_id).single()) as Project;
     const rawMessages = await withAsks(q(await db().from("task_messages").select("*").eq("task_id", task.id).order("created_at")) as TaskMessage[], unread);
     const names = await nameMap(rawMessages.map((m) => m.sender_id));
     // For the VA: which messages still wait. Opening the ticket changes nothing about that.
-    const fresh = isStaff(p) && !["cancelled", "dismissed"].includes(task.status) ? (await newMessagesOn([task.id], unread)).get(task.id) ?? [] : [];
+    const fresh = works && !["cancelled", "dismissed"].includes(task.status) ? (await newMessagesOn([task.id], unread)).get(task.id) ?? [] : [];
     const isNew = new Set(fresh.map((m) => m.id));
     const messages = newestCorrections(rawMessages).map((m) => ({ ...m, sender_name: m.sender_id ? names[m.sender_id] ?? undefined : undefined, ...(isNew.has(m.id) ? { is_new: true } : {}) }));
     // Now she has read it, so home no longer says that it is new. Finished work counts too: the VA's ticket tells until then.
@@ -5308,11 +5308,11 @@ export const handlers: Record<string, Handler> = {
     const news = task.status === "cancelled" || rawMessages.findLast((m) => m.sender_role !== "system")?.sender_role === "va";
     if (p.role === "agent" && ((news && (await unopenedOn([task.id], p.id, unread)).has(task.id)) || ((given?.kind === "delivered" || given?.kind === "reopened") && !(await openedSince(task, given.at, unread))))) await audit(p, OPENED, "task", task.id, { up_to: rawMessages.at(-1)?.created_at ?? null, cancelled: task.status === "cancelled" });
     let files = q(await db().from("files").select("*").eq("task_id", task.id).order("created_at")) as any[];
-    if (p.role === "agent") files = files.filter((f) => !(f.kind === "deliverable" && f.status === "draft"));
+    if (!works) files = files.filter((f) => !(f.kind === "deliverable" && f.status === "draft"));
     const events = q(await db().from("events").select("id,title,occurred_at").eq("project_id", task.project_id).eq("status", "submitted").order("occurred_at", { ascending: false }).limit(6)) as any[];
     // Its draft starts with the first opening, which leaves the page nothing New to write down. So that is kept here.
     let begun = false;
-    let draft = isStaff(p) && !looks && task.requested_via !== SEVERAL ? await loadDraft(task.id, p.id) : undefined;
+    let draft = works && task.requested_via !== SEVERAL ? await loadDraft(task.id, p.id) : undefined;
     // The AI writes the first draft when the VA first opens the ticket, not when the ticket is created,
     // so no draft is paid for on a ticket that gets cancelled first. The insert is the claim: only one opener starts it.
     if (draft === null && OPEN_WORK.includes(task.status) && !noDraft(task.requested_via)) {
@@ -5324,7 +5324,7 @@ export const handlers: Record<string, Handler> = {
       }
     }
     const dues: DueMoved[] = [];
-    const [[shown], changed, after] = await Promise.all([decorateTasks([task], p.role === "agent"), changesOn([task], (...of) => { if (draft?.body) dues.push(...dueMoved(of[0], of[1], of[2])); return changedSince(...of); }), changesOn([task].filter((t) => t.status === "delivered"), changedAfter)]);
+    const [[shown], changed, after] = await Promise.all([decorateTasks([task], !works), changesOn([task], (...of) => { if (draft?.body) dues.push(...dueMoved(of[0], of[1], of[2])); return changedSince(...of); }), changesOn([task].filter((t) => t.status === "delivered"), changedAfter)]);
     const changed_since = changed.get(task.id) ?? [];
     // The instruction was written from the note the ticket was opened on, as it read then.
     const written = !!draft?.body && OPEN_WORK.includes(task.status);
@@ -5340,14 +5340,14 @@ export const handlers: Record<string, Handler> = {
       draft = { ...draft, corrected_away, request_changed, guessed: await guessedInDraft(task, draft.body, rawMessages, note) };
     }
     // The first line names a later conversation. Its title there is cut and has no double quotes, see afterLine.
-    const [later] = isStaff(p) && note && note.event_id !== task.origin_event_id && /^After "/.test(task.description) ? (q(await db().from("events").select("id,title").eq("id", note.event_id)) as { id: string; title: string }[]) : [];
+    const [later] = works && note && note.event_id !== task.origin_event_id && /^After "/.test(task.description) ? (q(await db().from("events").select("id,title").eq("id", note.event_id)) as { id: string; title: string }[]) : [];
     const after_event_id = later && task.description.startsWith(afterLine(later.title, "")) ? later.id : null;
     // Who had it first, and when: one line on the ticket, and on her request while nobody has started.
     const first = (await firstOpened([task.id], unread)).get(task.id);
     const opener = first ? (await nameMap([first.by]))[first.by ?? ""] : null;
     const opened = first && opener ? { name: firstName(opener) ?? opener, at: first.at } : null;
-    const acts = isStaff(p) ? await logOf(["task.assign", "task.eta"], [task.id]) : [];
-    const by = isStaff(p) ? sentBy(task, acts.findLast((a) => a.action === "task.assign")) : null;
+    const acts = works ? await logOf(["task.assign", "task.eta"], [task.id]) : [];
+    const by = works ? sentBy(task, acts.findLast((a) => a.action === "task.assign")) : null;
     const sender = by && firstName((await nameMap([by.id]))[by.id]);
     const etaSet = task.eta ? acts.findLast((a) => a.action === "task.eta")?.at : undefined;
     // What was written on it, or changed, since a VA last opened it. The page of the client writes down the first opening of
@@ -5356,13 +5356,13 @@ export const handlers: Record<string, Handler> = {
     const serves = await servesNow(task.agent_id);
     const read = first ? (await firstOpened([task.id], unread, serves, last)).get(task.id) : undefined;
     const logged = !["in_app", "several"].includes(task.requested_via ?? "") && (task.status !== "received" || knownFromStart(task)) && !!last.get(task.id);
-    if (p.role === "va" && !looks && (first || begun || logged) && !read && !["suggested", "cancelled", "dismissed"].includes(task.status)) await keepOpened("task", task.id, p, unread).catch(() => {});
+    if (p.role === "va" && works && (first || begun || logged) && !read && !["suggested", "cancelled", "dismissed"].includes(task.status)) await keepOpened("task", task.id, p, unread).catch(() => {});
     // Under the last word of the User: when a VA first opened it after that, until the work is delivered.
     const word = rawMessages.findLast((m) => m.sender_role !== "system");
-    const heard = !isStaff(p) && first && task.status !== "delivered" && word?.sender_role === "agent" && word.sender_id ? (await firstOpened([task.id], unread, serves, new Map([[task.id, Date.parse(word.created_at)]]))).get(task.id) : undefined;
+    const heard = !works && first && task.status !== "delivered" && word?.sender_role === "agent" && word.sender_id ? (await firstOpened([task.id], unread, serves, new Map([[task.id, Date.parse(word.created_at)]]))).get(task.id) : undefined;
     const reader = heard ? firstName((await nameMap([heard.by]))[heard.by ?? ""]) : null;
-    const seen = isStaff(p) ? undefined : (await seenBy([task])).get(task.id);
-    return { ...(reader && heard ? { va_read: { name: reader, at: heard.at } } : {}), ...(by && sender ? { sent: { name: sender, at: by.at, logged: by.logged } } : {}), ...(etaSet ? { eta_set_at: etaSet } : {}), ...(isStaff(p) && opened ? { va_opened: opened } : {}), ...(isStaff(p) && (await calledOff(task, unread)) ? { can_reopen: true as const } : {}), task: { ...shown, ...(seen ? { seen_by: seen } : {}), corrected: said, ...(isStaff(p) ? { new_message: asNew(fresh) } : {}), changed_since, changed_after: after.get(task.id) ?? [] }, ...(isStaff(p) ? { notice: await noticeOn(task, given, rawMessages, unread) } : {}), project, messages, files: await decorateFiles(files), contextEvents: events, ...(after_event_id ? { after_event_id } : {}), ...(draft !== undefined ? { draft } : {}) };
+    const seen = works ? undefined : (await seenBy([task])).get(task.id);
+    return { ...(reader && heard ? { va_read: { name: reader, at: heard.at } } : {}), ...(by && sender ? { sent: { name: sender, at: by.at, logged: by.logged } } : {}), ...(etaSet ? { eta_set_at: etaSet } : {}), ...(works && opened ? { va_opened: opened } : {}), ...(works && (await calledOff(task, unread)) ? { can_reopen: true as const } : {}), task: { ...shown, ...(seen ? { seen_by: seen } : {}), corrected: said, ...(works ? { new_message: asNew(fresh) } : {}), changed_since, changed_after: after.get(task.id) ?? [] }, ...(works ? { notice: await noticeOn(task, given, rawMessages, unread) } : {}), project, messages, files: await decorateFiles(files), contextEvents: events, ...(after_event_id ? { after_event_id } : {}), ...(draft !== undefined ? { draft } : {}) };
   },
 
   /**

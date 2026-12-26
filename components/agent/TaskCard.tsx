@@ -328,9 +328,8 @@ function clientFirst(name: string): string {
  * `onSettled` is told when a suggestion was sent or dismissed here. The card is closed by then, and the list
  * puts the line (and Undo) where the row was, then loads itself again.
  */
-export function TaskCard({ taskId, row, corrected, vaName, tz, preview, onClose, onChanged, onSettled }: { taskId: string | null; row?: Task | null; /** The note it came from, when the User corrected it. */ corrected?: Correction[]; /** Her assistant's first name. */ vaName: string | null; tz: string; preview?: boolean; onClose: () => void; onChanged: () => void; onSettled?: (id: string, text: string, undo?: () => Promise<unknown>) => void }) {
+export function TaskCard({ taskId, row, corrected, vaName, tz, preview, user, onClose, onChanged, onSettled }: { taskId: string | null; row?: Task | null; /** The note it came from, when the User corrected it. */ corrected?: Correction[]; /** Her assistant's first name. */ vaName: string | null; tz: string; preview?: boolean; /** The name of the User whose request it is. */ user: string; onClose: () => void; onChanged: () => void; onSettled?: (id: string, text: string, undo?: () => Promise<unknown>) => void }) {
   const toast = useToast();
-  const { me } = useSession();
   const { data: loaded, error, loading, reload } = useLoad(() => (taskId ? rpc<TaskDetail>("getTask", { task_id: taskId, ...(preview ? { as_agent: true } : {}) }) : Promise.resolve(null)), [taskId], { refreshMs: taskId ? 15000 : undefined });
   const [edit, setEdit] = useState(false);
   const [confirmCancel, setConfirmCancel] = useState(false);
@@ -407,7 +406,7 @@ export function TaskCard({ taskId, row, corrected, vaName, tz, preview, onClose,
     ) : null;
 
   const status = task ? taskState(task.status, "user", vaName, task.no_file) : null;
-  const files = (data?.files ?? []).filter((f) => !(preview && f.kind === "deliverable" && f.status === "draft"));
+  const files = data?.files ?? [];
   const deliverables = files.filter((f) => f.kind === "deliverable");
   const attachments = files.filter((f) => f.kind !== "deliverable");
   const canEdit = !preview && !!task && ["suggested", "received"].includes(task.status);
@@ -467,7 +466,7 @@ export function TaskCard({ taskId, row, corrected, vaName, tz, preview, onClose,
   const request =
     words || origin ? (
       <div className="space-y-1 text-sm text-ink-2 [overflow-wrap:anywhere]">
-        {words ? <p className="whitespace-pre-wrap">{amounts(preview ? words : correctionForUser(words, me?.profile.name))}</p> : null}
+        {words ? <p className="whitespace-pre-wrap">{amounts(correctionForUser(words, user))}</p> : null}
         {origin ? <p>{origin}</p> : null}
       </div>
     ) : null;
@@ -495,13 +494,14 @@ export function TaskCard({ taskId, row, corrected, vaName, tz, preview, onClose,
         taskId={task.id}
         // Where it came from stands above.
         messages={data.messages.filter((m) => m !== parts && (m.sender_role !== "system" || !OPENED_LINE.test(m.body)))}
-        viewer={preview ? "va" : "agent"}
+        viewer="agent"
+        look={preview ? { user, assistant: vaName } : undefined}
         request={task}
         tz={tz}
         above={[requestParts(task.description).change ?? [], (task.changed_since ?? []).map((c) => c.statement)].flat()}
         placeholder={[answerFirst ? "Answer" : "Message", vaName].filter(Boolean).join(" ")}
         below={data.va_read ? <p className="mt-1.5 text-right text-xs tabular-nums text-ink-3 pointer-coarse:text-[13px]">{openedLine(data.va_read.name, data.va_read.at, tz)}</p> : null}
-        disabled={preview ? "Reply from the ticket." : task.status === "cancelled" ? "This request was cancelled." : null}
+        disabled={task.status === "cancelled" ? "This request was cancelled." : null}
         onSent={() => {
           reload(true);
           onChanged();
@@ -635,7 +635,7 @@ export function TaskCard({ taskId, row, corrected, vaName, tz, preview, onClose,
             </div>
           ) : null}
 
-          {thread ? <div className={answerFirst ? "order-1" : "order-3 border-t border-line pt-4"}>{thread}</div> : null}
+          {thread ? <div className={answerFirst ? "order-1" : "order-3 border-t border-line pt-4 empty:hidden"}>{thread}</div> : null}
 
           {data && ((requestBelow && (request || changed)) || attachments.length || canAttach || canCancel || (canEdit && !suggested)) ? (
             <div className="order-4 space-y-3 border-t border-line pt-4">

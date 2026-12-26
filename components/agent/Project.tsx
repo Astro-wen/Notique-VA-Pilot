@@ -797,6 +797,7 @@ export function AgentProject({ projectId, preview, onBack, onDeleted, openReques
         vaName={vaName}
         tz={tz}
         preview={preview}
+        user={data.agent.name}
         onClose={closeTask}
         onChanged={() => reload(true)}
         onSettled={(id, text, undo) => setSettled({ id, text, undo })}

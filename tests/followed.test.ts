@@ -5889,6 +5889,11 @@ test("A26: staff read the home of a User as it is on the phone, and looking leav
   await va("addFile", { project_id: PROJECT, task_id: done, kind: "deliverable", name: "Text", url: "https://example.com/text" });
   await va("deliverTask", { task_id: done });
   await va("cancelTask", { task_id: off, reason: "The old one still stands." });
+  // One the VA has opened, also after the User wrote on it. A file on it that was not delivered is not for the User.
+  const known = await sent("Collect the tax papers");
+  await user("sendTaskMessage", { task_id: known, body: "Any news on this?" });
+  await va("addFile", { project_id: PROJECT, task_id: known, kind: "deliverable", name: "Half", url: "https://example.com/half" });
+  await va("vaOpened", { project_id: PROJECT, place: "task", task_id: known });
   (USER as unknown as Row).onboarded_at = "2026-12-01T00:00:00Z";
   tables.audit_log.push({ id: randomUUID(), at: "2026-12-24T00:00:00Z", action: "assistant.changed", object_type: "profile", object_id: USER.id, actor_id: null, detail: { va: VA.id, former: randomUUID() } });
 
@@ -5898,16 +5903,21 @@ test("A26: staff read the home of a User as it is on the phone, and looking leav
   const phone = async () => ({ me: await user("me", {}), projects: await user("listProjects", {}) });
   const before = await phone();
   const kept = JSON.stringify(tables);
+  const looks: [string, Row][] = [];
   for (const looker of [va, as(boss)]) {
     const home = await looker("previewHome", { agent_id: USER.id });
     assert.deepEqual(home, { timezone: "America/Phoenix", assistant: "Patrick Hale", new_assistant: "Patrick", projects: before.projects });
     assert.deepEqual((home.projects as Row[])[0].waiting.map((w: Row) => w.kind).sort(), ["cancelled", "question", "ready", "wrote"]);
     await looker("getProject", { project_id: PROJECT, as_agent: true });
     // Every request opened from there: read by nobody, no first draft begun, and the User is not told that the assistant saw it.
-    for (const id of [asked, wrote, done, off, waits]) await looker("getTask", { task_id: id, as_agent: true });
+    for (const id of [asked, wrote, done, off, waits, known]) looks.push([id, await looker("getTask", { task_id: id, as_agent: true })]);
   }
   assert.equal(JSON.stringify(tables), kept);
   assert.deepEqual(await phone(), before);
+  // B1: each of them is what the User gets, word for word, with who has seen it and who opened the last message.
+  for (const [id, look] of looks) assert.deepEqual(look, await user("getTask", { task_id: id }));
+  const [, look] = looks.find(([id]) => id === known)!;
+  assert.deepEqual([look.task.seen_by, look.va_read.name, look.files], ["Patrick", "Patrick", []]);
 
   // Only who serves the User, and only the home of a User.
   await assert.rejects(as(kim)("previewHome", { agent_id: USER.id }), { status: 403 });

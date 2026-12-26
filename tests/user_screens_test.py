@@ -1492,6 +1492,10 @@ def staff_look(browser, session):
     before = copy.deepcopy(ME)
     S.update(fresh_state())
     S["tasks"][0]["maybe_dropped"] = "Call with Dana"
+    # A request that a VA has opened, with words of everybody on it.
+    asked = S["tasks"][1]
+    asked["seen_by"] = "VA1"
+    said = [{"id": f"said{i}", "task_id": asked["id"], "sender_id": who, "sender_role": role, "sender_name": name, "channel": "text" if role == "agent" and not who else "in_app", "body": body, "created_at": f"2026-07-30T1{i}:00:00Z"} for i, (role, who, name, body) in enumerate([("system", None, None, "Jarvis asked for changes."), ("system", None, None, "Patrick reopened this request."), ("va", "va", "Patrick Reyes", "Which side of Irvine?"), ("agent", None, None, "The north side."), ("agent", UID, "Jarvis Lin", "Any news on this?")])]
     errors = []
 
     def answer(route):
@@ -1502,6 +1506,8 @@ def staff_look(browser, session):
             data = {"timezone": "America/Los_Angeles", "assistant": "VA1 Reyes", "new_assistant": "VA1", "projects": handle("listProjects", {})}
         if fn == "vaMessages":
             data = {"waiting": 0}
+        if fn == "getTask":
+            data = dict(data, messages=said, va_read={"name": "VA1", "at": "2026-07-30T15:00:00Z"})
         route.fulfill(status=200, content_type="application/json", body=json.dumps({"data": data}))
 
     def opened(**more):
@@ -1520,6 +1526,9 @@ def staff_look(browser, session):
     page.goto(f"{BASE}/agent")
     page.wait_for_selector("text=With VA1")
     hers = words(page.locator("main"))
+    page.goto(f"{BASE}/agent?project={PID}&request={asked['id']}")
+    page.wait_for_selector("[role=dialog] >> text=VA1 opened this")
+    read = words(page.locator("[role=dialog]"))
     ctx.close()
 
     ME.pop("new_assistant")
@@ -1547,6 +1556,11 @@ def staff_look(browser, session):
     page.wait_for_selector("[role=dialog]")
     page.wait_for_timeout(500)
     check("A26: a request opened there is asked for as a look", last_call("getTask") == {"task_id": S["tasks"][1]["id"], "as_agent": True}, str(last_call("getTask")))
+    look = page.locator("[role=dialog]")
+    for press in ("Send", "Add file", "Edit request", "Cancel request"):
+        check(f"B1: the request that staff look at has no {press}", read.endswith("Send Add file Edit request Cancel request") and look.locator(f"button:text-is('{press}')").count() == 0)
+    check("B1: apart from the buttons the opened request is word for word what the User reads", words(look) == read.removesuffix(" Send Add file Edit request Cancel request"), f"{words(look)} | {read}")
+    check("B1: it says who has seen it, and has no box to write in", "VA1 has seen it" in words(look) and "VA1 opened this" in words(look) and "You asked for changes." in words(look) and "Patrick reopened this request." in words(look) and look.locator("textarea").count() == 0, words(look))
     page.keyboard.press("Escape")
     page.wait_for_url(lambda u: "request=" not in u)
     page.locator("main button", has_text="All clients").click()
