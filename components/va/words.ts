@@ -326,7 +326,7 @@ const AND_SEND_IT = new RegExp(`\\bthen\\s+(?:also\\s+)?(?:mail|email|text|call|
 const PERSON = "\\p{Lu}[\\p{L}'\u2019-]*\\p{Ll}\\.?(?:\\s+(?:(?:and|&)\\s+)?\\p{Lu}[\\p{L}'\u2019-]*\\p{Ll})*";
 const ROLE = "(?:the|my|our|both)\\s+(?:seller|buyer|client|owner|tenant|landlord|lender|agent|inspector|photographer|stager|appraiser|contractor|neighbor|couple|family)s?";
 /** Somebody is to be told something: "Remind Dana", "Update Dana on the inspection". "Update Dana's net sheet" and "Update the listing price" are about a thing. */
-const TO_SOMEBODY = new RegExp(`^(?:(?:[Rr]emind|[Tt]ell|[Aa]sk|[Tt]hank|[Ee]mail|[Tt]ext|[Cc]all)\\s+${PERSON}|[Uu]pdate\\s+(?:${PERSON}|${ROLE})(?=[.\\s]*$|\\s+(?:on|about|that|when|if|with|for|by|before|after)\\s))`, "u");
+const TO_SOMEBODY = new RegExp(`^(?:(?:[Rr]emind|[Tt]ell|[Aa]sk|[Tt]hank|[Ee]mail|[Tt]ext|[Cc]all)\\s+(?:${PERSON}|${ROLE}\\b)|[Uu]pdate\\s+(?:${PERSON}|${ROLE})(?=[.\\s]*$|\\s+(?:on|about|that|when|if|with|for|by|before|after)\\s))`, "u");
 
 /** The title of a task as the end of a question: "Request two years of HOA minutes." gives "request two years of HOA minutes". Null when it does not start with something to do. */
 export function toDo(ticket: string): string | null {

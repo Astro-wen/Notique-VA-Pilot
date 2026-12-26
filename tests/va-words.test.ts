@@ -398,8 +398,9 @@ test("g29: a second order behind the thing, and a person who is to be told somet
     ["Prepare the letter for the lender and post it", "Letter for the lender and post it"],
     ["Prepare the letter for the lender and call", "Letter for the lender and call"],
   ]) assert.deepEqual([workName(title), names(title, title), names(saved, title)], [title, [""], [""]], title);
-  for (const title of ["Remind Dana of the visit", "Tell Dana about the visit", "Ask Dana for the keys", "Thank Dana for the tour", "Email Dana about the visit", "Text Dana the address", "Call Dana about the keys"]) assert.deepEqual(names(title, title), [""], title);
+  for (const title of ["Remind Dana of the visit", "Tell Dana about the visit", "Ask Dana for the keys", "Thank Dana for the tour", "Email Dana about the visit", "Text Dana the address", "Call Dana about the keys", "Text the photographer for 14 Birch Court", "Tell the neighbors when it is"]) assert.deepEqual(names(title, title), [""], title);
   assert.deepEqual(names("Thank Dana for the tour", "Write to Dana"), [""]);
+  assert.deepEqual(names("Text to the photographer", "Text the photographer for 14 Birch Court"), [""]);
   // What is updated, and a text that is one, are things.
   for (const [title, name] of [
     ["Update the listing price", "Listing price"],
