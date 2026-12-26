@@ -145,6 +145,8 @@ function whenBack(signal: AbortSignal, ms: number): Promise<void> {
 /* Words typed into this dialog are kept on the device until they are sent, so a reload or a phone that
    drops the page does not lose them. A chosen file cannot be kept that way. */
 const DRAFT_KEY = "notique.add.draft";
+/** The answer to an open question has its own place, so neither form touches the words of the other. */
+const ANSWER_KEY = "notique.answer.draft";
 const DRAFT_MS = 3 * 24 * 3600 * 1000;
 interface Draft {
   scope: string;
@@ -158,12 +160,12 @@ interface Draft {
   when?: string;
   at: number;
 }
-function readDraft(scope: string): Draft | null {
+function readDraft(key: string, scope: string): Draft | null {
   try {
-    const draft = JSON.parse(window.localStorage.getItem(DRAFT_KEY) ?? "null") as Draft | null;
+    const draft = JSON.parse(window.localStorage.getItem(key) ?? "null") as Draft | null;
     if (!draft) return null;
     if (Date.now() - draft.at > DRAFT_MS) {
-      window.localStorage.removeItem(DRAFT_KEY);
+      window.localStorage.removeItem(key);
       return null;
     }
     return draft.scope === scope && typeof draft.text === "string" && draft.text.trim() ? draft : null;
@@ -171,10 +173,10 @@ function readDraft(scope: string): Draft | null {
     return null;
   }
 }
-function writeDraft(draft: Draft | null) {
+function writeDraft(key: string, draft: Draft | null) {
   try {
-    if (draft) window.localStorage.setItem(DRAFT_KEY, JSON.stringify(draft));
-    else window.localStorage.removeItem(DRAFT_KEY);
+    if (draft) window.localStorage.setItem(key, JSON.stringify(draft));
+    else window.localStorage.removeItem(key);
   } catch {
     /* Storage can be full or switched off. The dialog works without it. */
   }
@@ -232,6 +234,7 @@ export function AddEventDialog({ open, onClose, projects, agentId, defaultProjec
   // Only somebody can take one note apart, so it is offered where there is an assistant.
   const canSeveral = user && !known && !!assistant && !!onSeveral;
   const scope = [me?.profile.id ?? "", agentId ?? "", defaultProjectId ?? "", user ? "user" : answer ? "answer" : "staff"].join(":");
+  const slot = answer ? ANSWER_KEY : DRAFT_KEY;
 
   const [kind, setKind] = useState<AddKind | null>(firstKind);
   const [projectId, setProjectId] = useState(defaultProjectId ?? "");
@@ -260,6 +263,8 @@ export function AddEventDialog({ open, onClose, projects, agentId, defaultProjec
   // What already reached storage, so another try never sends it twice.
   const sent = useRef<{ pid: string; up: Map<File, Uploaded>; filed: Set<File>; /** Notes about several clients: the request, and the words that went as a file. */ task?: Task; words?: File }>({ pid: "", up: new Map(), filed: new Set() });
   const hasDraft = useRef(false);
+  // On the way in, the fields still hold what stood there the last time the dialog was open.
+  const opening = useRef(false);
   const whenId = useId();
 
   // Bring a new problem into view once, so on a phone the button never looks like it did nothing.
@@ -300,10 +305,11 @@ export function AddEventDialog({ open, onClose, projects, agentId, defaultProjec
 
   useEffect(() => {
     if (!open) return;
+    opening.current = true;
     reset(false);
     setOutcome(null);
     // Words left unsent when the page went away come back.
-    const draft = readDraft(scope);
+    const draft = readDraft(slot, scope);
     hasDraft.current = !!draft;
     if (draft) {
       setKind(draft.kind);
@@ -324,15 +330,19 @@ export function AddEventDialog({ open, onClose, projects, agentId, defaultProjec
   }, [open]);
 
   useEffect(() => {
+    if (opening.current) {
+      opening.current = false;
+      return;
+    }
     if (!open || phase !== "form" || !kind) return;
     if (text.trim()) {
-      writeDraft({ scope, kind, projectId, newClient, title, text, ...(user ? { day } : {}), when, at: Date.now() });
+      writeDraft(slot, { scope, kind, projectId, newClient, title, text, ...(user ? { day } : {}), when, at: Date.now() });
       hasDraft.current = true;
     } else if (hasDraft.current) {
-      writeDraft(null);
+      writeDraft(slot, null);
       hasDraft.current = false;
     }
-  }, [open, phase, kind, projectId, newClient, title, text, day, when, user, scope]);
+  }, [open, phase, kind, projectId, newClient, title, text, day, when, user, scope, slot]);
 
   // While a file is on its way the screen stays on, and closing the page asks first.
   useEffect(() => {
@@ -566,7 +576,7 @@ export function AddEventDialog({ open, onClose, projects, agentId, defaultProjec
         setProgress((p) => (p ? { ...p, sent: p.total, finishing: true } : p));
         event = await steady(() => rpc<EventRow>("createEvent", args));
       }
-      writeDraft(null);
+      writeDraft(slot, null);
       hasDraft.current = false;
       const result: Outcome = { event, files: kind === "files" && !several ? { pid, count: files.length } : undefined, several, client };
       if (!user) {
@@ -602,7 +612,7 @@ export function AddEventDialog({ open, onClose, projects, agentId, defaultProjec
   }
   /** Leaving with Cancel: what is typed here is not kept. Anything sent earlier in this sitting still counts. */
   function leave() {
-    if (hasDraft.current) writeDraft(null);
+    if (hasDraft.current) writeDraft(slot, null);
     hasDraft.current = false;
     tell(outcome);
     onClose();
