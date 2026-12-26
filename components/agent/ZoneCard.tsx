@@ -40,7 +40,8 @@ export function ZoneCard() {
     }
   }
   return (
-    <Fold open={open}>
+    // Changed in Your details meanwhile, the account shows other times than this asks about.
+    <Fold open={open && me?.profile.timezone === account}>
       <div className="pb-5">
         <Card className="p-4">
           <h2 className="text-[15px] font-semibold">Your {window.matchMedia("(pointer: coarse)").matches ? "phone" : "computer"} is on {zoneName(here)}</h2>

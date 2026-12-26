@@ -3,9 +3,10 @@ import { useId, useState } from "react";
 import { createPortal } from "react-dom";
 import { rpc } from "@/lib/client/api";
 import { phoneText } from "@/lib/client/format";
+import { ZONES, zoneName } from "@/lib/client/zones";
 import { useContact } from "./AskContact";
 import { useSession } from "./Session";
-import { Button, composing, ErrorNote, Field, Input, Modal, useToast } from "./ui";
+import { Button, composing, ErrorNote, Field, Input, Modal, Select, useToast } from "./ui";
 
 function Form({ id, onBusy, onClose }: { id: string; onBusy: (busy: boolean) => void; onClose: () => void }) {
   const { me, refresh } = useSession();
@@ -14,6 +15,10 @@ function Form({ id, onBusy, onClose }: { id: string; onBusy: (busy: boolean) => 
   const phoneBefore = me?.phone ? phoneText(me.phone) : "";
   const [name, setName] = useState(me?.profile.name ?? "");
   const [phone, setPhone] = useState(phoneBefore);
+  // An admin can have set one that is not on the list. It stands first.
+  const zoneBefore = me?.profile.timezone ?? "";
+  const [timezone, setTimezone] = useState(zoneBefore);
+  const others = zoneBefore && !ZONES.some(([z]) => z === zoneBefore) ? [[zoneBefore, zoneName(zoneBefore)] as const] : [];
   const [failed, setFailed] = useState<string | null>(null);
   const about = !failed ? null : /a name\./.test(failed) ? "name" : /mobile number/.test(failed) ? "phone" : "save";
 
@@ -24,6 +29,7 @@ function Form({ id, onBusy, onClose }: { id: string; onBusy: (busy: boolean) => 
     setFailed(null);
     try {
       await rpc("updateMe", { name, ...(phone.trim() !== phoneBefore ? { phone } : {}) });
+      if (timezone !== zoneBefore) await rpc("saveMyTimezone", { timezone });
       await refresh();
       onClose();
       toast("Saved.");
@@ -49,6 +55,15 @@ function Form({ id, onBusy, onClose }: { id: string; onBusy: (busy: boolean) => 
       </Field>
       <Field label="Mobile number" error={about === "phone" ? failed : null}>
         <Input type="tel" autoComplete="tel" value={phone} onChange={(e) => setPhone(e.target.value)} />
+      </Field>
+      <Field label="Time zone">
+        <Select value={timezone} onChange={(e) => setTimezone(e.target.value)}>
+          {[...others, ...ZONES].map(([z, zone]) => (
+            <option key={z} value={z}>
+              {zone}
+            </option>
+          ))}
+        </Select>
       </Field>
       <div>
         <div className="text-[13px] font-medium text-ink-2">Email</div>

@@ -738,6 +738,16 @@ def main():
         page.click("[data-modal] button:text-is('Save')")
         page.wait_for_selector("text=Saved.")
         check("She saves her name and her number", last_call("updateMe") == {"name": "Jarvis Lin", "phone": "310 555 0188"}, str(last_call("updateMe")))
+        zones = lambda: [a["timezone"] for f, a in S["calls"] if f == "saveMyTimezone"]
+        before = zones()
+        for zone, sent in [("America/New_York", ["America/New_York"]), ("America/New_York", ["America/New_York"]), ("America/Los_Angeles", ["America/New_York", "America/Los_Angeles"])]:
+            page.wait_for_selector("text=Saved.", state="detached")
+            page.click("[aria-label='Account menu']")
+            page.click("[role=menuitem]:has-text('Your details')")
+            page.locator("[data-modal] select").select_option(zone)
+            page.click("[data-modal] button:text-is('Save')")
+            page.wait_for_selector("text=Saved.")
+            check(f"udj-2: she changes her time zone, and one that stays is not sent ({zone}, {len(sent)})", zones()[len(before):] == sent, str(zones()))
 
         # 11. A request about no client, with an hour and a file that does not go through, and one note about several clients
         S["tasks"][-1].update(status="cancelled")
