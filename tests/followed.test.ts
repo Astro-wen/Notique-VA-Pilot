@@ -4154,3 +4154,45 @@ test("e11: a correction is read as the Day field reads it, from the day it was t
   await va("settleAnswer", { fact_id: f.id, from_statement: f.statement, statement: said });
   assert.deepEqual([await hers(), await dates()], [[], []]);
 });
+
+/* ---------- What the draft writer is given, fifth wave ---------- */
+
+const detailsOf = () => JSON.parse(asked.user).request.details as string;
+
+test("e2: the day a request is needed by never reaches the draft writer as a correction", async () => {
+  const note = { section: "timeline", tag: "Milestone", statement: "The inspection of 1418 Alder Street is on Wednesday, December 30 at 10:00 AM." };
+  await submit(await add(user, "Inspection", "text_upload", [note]));
+  const { id } = await user("createTask", { project_id: PROJECT, title: "Write an email to Paula and Greg about the inspection on Wednesday", description: "Tell them when to be there.", needed_by: "2026-12-28" });
+  const ticket = tables.tasks.find((t) => t.id === id) as Row;
+  answer = { draft: "The inspection is on Wednesday, December 30 at 10 AM.", gaps: [] };
+  await user("updateTask", { task_id: id, needed_by: "2026-12-29" });
+  assert.match(ticket.description, /^Diane changed the day from Monday, December 28 to Tuesday, December 29\./);
+  await redraft(id);
+  assert.equal(detailsOf(), "Tell them when to be there.");
+  assert.doesNotMatch(asked.user, /December 2[89]/);
+  // Set by the VA, for the first time or again.
+  await va("updateTask", { task_id: id, needed_by: "2026-12-31" });
+  await redraft(id);
+  assert.equal(detailsOf(), "Tell them when to be there.");
+  // Nor behind another line that the product wrote.
+  ticket.description = "Corrected by Diane: Diane will write to Paula and Greg. Due Tuesday, December 29.\n\nTell them when to be there.";
+  await redraft(id);
+  assert.equal(detailsOf(), "Corrected by Diane: Diane will write to Paula and Greg.\n\nTell them when to be there.");
+  // Another request that is needed on another day says nothing about the inspection either.
+  ticket.description = "Tell them about the inspection on December 30.";
+  tables.facts = [];
+  const sign = await user("createTask", { project_id: PROJECT, title: "Order the sign", description: "A yard sign.", needed_by: "2026-12-30" });
+  await user("updateTask", { task_id: sign.id, needed_by: "2026-12-31" });
+  await redraft(id);
+  assert.equal(detailsOf(), "Tell them about the inspection on December 30.");
+});
+
+test("e2: the day of an appointment that a promise arranges is told when it moved", async () => {
+  const event = await add(user, "Photos", "text_upload", [{ ...COMPS, statement: "Diane will book the photographer for Thursday, January 7.", follow_up_date: "2027-01-07", suggested_task: { title: "Draft the message to the photographer", description: "Ask for a time in the morning.", category: "Follow-up draft" } }]);
+  await submit(event);
+  const [ticket] = tables.tasks;
+  await user("updateTask", { task_id: ticket.id, needed_by: "2027-01-09" });
+  answer = { draft: "Hello.", gaps: [] };
+  await redraft(ticket.id);
+  assert.match(detailsOf(), /^Diane changed the day from Thursday, January 7 to Saturday, January 9\./);
+});

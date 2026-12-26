@@ -150,14 +150,27 @@ export const daySet = (name: string, day: string) => `${firstOf(name) || "Your a
 const MONTHS = "Jan(?:uary)?|Feb(?:ruary)?|Mar(?:ch)?|Apr(?:il)?|May|June?|July?|Aug(?:ust)?|Sept?(?:ember)?|Oct(?:ober)?|Nov(?:ember)?|Dec(?:ember)?";
 const ANY_DAY = new RegExp(`\\b(?:(?:${MONTHS})\\.?\\s+\\d{1,2}(?:st|nd|rd|th)?|\\d{1,2}/\\d{1,2}|the\\s+\\d{1,2}(?:st|nd|rd|th)|today|tonight|tomorrow|(?:mon|tues|wednes|thurs|fri|satur|sun)day)\\b`, "i");
 
+/** The due day behind a line: " Due Monday, December 28." */
+const DUE = / (?:Due [A-Z][a-z]+, [A-Z][a-z]+ \d{1,2}|No due date)\.$/;
+
 /**
  * The first line of a ticket once its day is taken away: a line about a day goes, and so does one about a later
  * conversation whose sentence names a day. Behind any other line only the due day goes.
  */
 export function lineWithoutDay(line: string | null): string | null {
   if (!line || DAY_LINE.test(line)) return null;
-  const bare = line.replace(/ (?:Due [A-Z][a-z]+, [A-Z][a-z]+ \d{1,2}|No due date)\.$/, "");
+  const bare = line.replace(DUE, "");
   return bare.startsWith('After "') && ANY_DAY.test(bare.slice(bare.indexOf('": '))) ? null : bare;
+}
+
+/**
+ * The first line of a ticket as the draft writer reads it. The day a request is needed by says nothing about the client,
+ * so it is left out: it would be read as the day of what the request is about. `itsDay`: the day is the one of the very
+ * thing that is arranged ("book the photographer for"), and not a deadline.
+ */
+export function lineForDraft(line: string | null, itsDay: boolean): string | null {
+  if (!line || itsDay) return line;
+  return DAY_LINE.test(line) ? null : line.replace(DUE, "");
 }
 
 /** The first line of a ticket when it is a correction, or null. */

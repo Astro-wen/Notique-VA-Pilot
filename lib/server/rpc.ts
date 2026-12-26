@@ -59,7 +59,7 @@ import { BY_HAND, NEEDED_BY, actsIn, chainOf, dayKinds, daysSet, everyOf, hangsO
 import { missesDay, newestCorrections } from "@/lib/client/format";
 import { amountParts, asItStands, correctedAway, stillThere, type AmountPart, type CorrectedAway } from "@/lib/client/amounts";
 import { hasFigures, saysAgain } from "@/lib/client/figures";
-import { DAY_LINE, afterLine, changeLine, corrected as correctedNote, correctionIn, correctionLine, cutTitle, cutWords, dayChanged, dayRemoved, daySet, kept, longDay, sameWork, titleFrom, withCorrection, withoutCorrection, type Changed } from "./work";
+import { DAY_LINE, afterLine, changeLine, corrected as correctedNote, correctionIn, correctionLine, cutTitle, cutWords, dayChanged, dayRemoved, daySet, kept, lineForDraft, longDay, sameWork, titleFrom, withCorrection, withoutCorrection, type Changed } from "./work";
 import { byVerify, checkBy, datedWork, dayOf, earlyWork, localDay, promisedDay, worklistHandlers, type TicketNote } from "./worklist";
 import { ANSWERED, asNew, firstWords, newMessagesOn, questionIn, type Said } from "./unread";
 import { NOT_YOURS, USER_CLOSED } from "@/lib/words";
@@ -2594,7 +2594,7 @@ async function movedDays(task: Task, since: string, text: string): Promise<DayMo
   const [fixes, byHand] = await Promise.all([userCorrections(notes.map((n) => n.id)), logOf(BY_HAND, [...notes.map((n) => n.id), ...others.map((t) => t.id)])]);
   const set = actsIn(byHand, {}).acts.flatMap((a) => {
     const t = others.find((x) => x.id === a.ticket || (!!a.note && x.origin_fact_id === a.note));
-    return t && a.day && a.from && a.day !== a.from && Date.parse(a.at) > Date.parse(since) ? [{ of: t.origin_fact_id ? [t.origin_fact_id] : [], from: [a.from], statement: `"${t.title}" is set for ${longDay(a.day)} now.` }] : [];
+    return t && a.day && a.from && a.day !== a.from && Date.parse(a.at) > Date.parse(since) ? [{ of: t.origin_fact_id ? [t.origin_fact_id] : [], from: [a.from], statement: `"${t.title}" is set for ${longDay(a.day)} now.`, ticket: { id: t.id, origin_fact_id: t.origin_fact_id } }] : [];
   });
   // Its own promise is compared by its day and its words.
   const moves = [...dayMoves(notes, fixes, since), ...set].filter((m) => !m.of.includes(task.origin_fact_id ?? ""));
@@ -2674,8 +2674,12 @@ async function requestNow(task: Task, userName: string, today: string): Promise<
   const gone = changes.filter((c) => c.away).map((c) => ({ ...c, before: null, checked: true }));
   const without = (text: string) => asItStands(amountParts(text, gone, [], today));
   const words = (text: string) => asItStands(amountParts(text, changes.map((c) => (c.away ? { ...c, checked: true } : c)), said ? [said] : [], today, shown));
-  const [line, rest] = [correctionIn(task.description), withoutCorrection(task.description)];
-  const moved = await movedDays(task, task.created_at, `${task.title}\n${rest}`);
+  const [line, rest] = [lineForDraft(correctionIn(task.description), shown.day_kind === "for"), withoutCorrection(task.description)];
+  const all = await movedDays(task, task.created_at, `${task.title}\n${rest}`);
+  // The day another request is needed by is no day of the client either. The one of an appointment it arranges is.
+  const others = all.flatMap((m) => m.ticket ?? []);
+  const kinds = others.length ? await dayKinds(others, await ticketDays(others), unread) : null;
+  const moved = all.filter((m) => !m.ticket || kinds?.get(m.ticket.id)?.day_kind === "for");
   const newer = new Set([...changes.map((c) => (c.by_user ? correctionLine(userName, c.statement) : afterLine("a later conversation", c.away && !c.before ? without(c.statement) : c.statement))), ...moved.filter((m) => !changes.some((c) => c.statement === m.statement)).map((m) => afterLine("a later conversation", m.statement)), ...(line ? [line] : [])]);
   return { title: words(task.title), description: [...newer, withoutCorrection(words(task.description))].filter(Boolean).join("\n\n"), changes: changes.map((c) => c.statement), standing: without };
 }

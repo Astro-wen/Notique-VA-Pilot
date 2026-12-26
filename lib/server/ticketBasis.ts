@@ -52,6 +52,8 @@ export interface DayMove {
   of: string[];
   from: string[];
   statement: string;
+  /** The request whose own day somebody set by hand. */
+  ticket?: { id: string; origin_fact_id: string | null };
 }
 
 export const daysIn = (n: { statement: string; follow_up_date?: string | null }, said: string): string[] => {
