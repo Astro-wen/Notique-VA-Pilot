@@ -78,7 +78,9 @@ export function Checkin({ nav }: { nav: VaNav }) {
   const [touched, setTouched] = useState(false);
   // What the message asks about, in the order it was chosen. Until something is chosen it is the first open item.
   const [asks, setAsks] = useState<string[] | null>(null);
-  const [channel, setChannel] = useState("text");
+  // How the VA says it went out. Until they choose, it is the way that is on file.
+  const [how, setHow] = useState<string | null>(null);
+  const channel = how ?? (data?.reach.emailTo && !data.reach.smsTo ? "email" : "text");
   const [busy, setBusy] = useState<string | null>(null);
   const [fail, setFail] = useState<{ at: string; message: string } | null>(null);
   const [sent, setSent] = useState<string | null>(null);
@@ -114,6 +116,7 @@ export function Checkin({ nav }: { nav: VaNav }) {
     setTouched(typeof kept?.text === "string");
     setTyped(kept?.text ?? "");
     setAsks(kept?.asks ?? null);
+    setHow(null);
     setFail(null);
     setSent(null);
     setLeaving([]);
@@ -450,7 +453,7 @@ export function Checkin({ nav }: { nav: VaNav }) {
                 </p>
               ) : null}
               <div className="mt-3 flex flex-wrap items-center gap-2">
-                <Select aria-label="How you sent it" className={cx(rowHSmall, "!w-auto")} value={channel} onChange={(e) => setChannel(e.target.value)}>
+                <Select aria-label="How you sent it" className={cx(rowHSmall, "!w-auto")} value={channel} onChange={(e) => setHow(e.target.value)}>
                   <option value="text">I sent it by text</option>
                   <option value="email">I sent it by email</option>
                   <option value="call">I called instead</option>
