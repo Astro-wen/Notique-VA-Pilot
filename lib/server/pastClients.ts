@@ -35,8 +35,8 @@ export async function fromPast(project: Pick<Project, "id" | "archived_at">, fai
   await must(db().from("projects").update({ archived_at: null }).eq("id", project.id).select("id"), fail);
 }
 
-/** A name as two of them are compared: capitals and extra spaces do not count. */
-const plainName = (name: string) => name.trim().replace(/\s+/g, " ").toLowerCase();
+/** A name as two of them are compared: capitals, extra spaces, accents and the kind of apostrophe do not count. A phone types O’Hara, a keyboard O'Hara. */
+const plainName = (name: string) => name.normalize("NFD").replace(/[\u0300-\u036f]/g, "").replace(/[\u2018\u2019\u02bb\u02bc]/g, "'").trim().replace(/\s+/g, " ").toLowerCase();
 
 /** The client of this User who has this name, a current one before a past one. */
 export async function clientNamed(agentId: string, name: string, fail: Fail, /** This one gets the name, so only another client that is current counts. */ renamed?: string): Promise<{ id: string; client_name: string } | null> {

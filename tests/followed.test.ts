@@ -3404,6 +3404,21 @@ test("U61: the watches that paused with a client start again with it, and one a 
   assert.deepEqual(status(), ["paused", "paused", "closed", "met"]);
 });
 
+test("hd-6: a name with another apostrophe or without its accents is the same client", async () => {
+  const card = tables.projects[0];
+  for (const [name, typed] of [["Kathleen O'Hara", "Kathleen O\u2019Hara"], ["Kathleen O\u2019Hara", "kathleen o'hara"], ["Jos\u00e9 N\u00fa\u00f1ez", "Jose Nunez"], ["Nalani Kealoha", "N\u0101lani Kealoha"], ["Keola Ka\u02bbai", "Keola Ka'ai"]]) {
+    card.client_name = name;
+    await assert.rejects(user("createProject", { client_name: typed }), { message: `You already have a client named ${name}.`, status: 409, client: { id: PROJECT, client_name: name } });
+    // The same card can be given its name in the other way, and keeps it as typed.
+    assert.equal((await user("updateProject", { project_id: PROJECT, client_name: typed })).client_name, typed);
+  }
+  // Another letter is another name, also in a script whose marks are letters.
+  for (const [name, typed] of [["Jose Nunez", "Josie Nunez"], ["\u304b\u306a", "\u304c\u306a"]]) {
+    card.client_name = name;
+    assert.notEqual((await user("createProject", { client_name: typed })).id, PROJECT);
+  }
+});
+
 test("U78: a client cannot get the name of another current client", async () => {
   const other = await user("createProject", { client_name: "Olive Park" });
   Object.assign(tables.projects.at(-1) as Row, { is_own: false, archived_at: null });
