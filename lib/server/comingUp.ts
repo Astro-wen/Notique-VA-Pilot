@@ -1,5 +1,5 @@
 import type { ComingUp } from "@/lib/types";
-import { inParts } from "./needed";
+import { everyOf } from "./needed";
 import { readOnNotes } from "./questions";
 import { db } from "./supabase";
 import { SOON_DAYS, comingFilter, localDay, noteDay, type Replaced } from "./worklist";
@@ -34,8 +34,8 @@ export async function comingUp(
 ): Promise<(ComingUp & { project_id: string })[]> {
   const today = localDay(now, user.timezone);
   const ymd = (day: number) => new Date(day * DAY_MS).toISOString().slice(0, 10);
-  const noted = await inParts(projectIds, 100, async (part) => {
-    const res = await db()
+  const noted = await everyOf<Row>(projectIds, (part) =>
+    db()
       .from("facts")
       .select("id,project_id,section,statement,follow_up_date,verified_by,verdict,events!inner(status,occurred_at),tasks(id,status)")
       .in("project_id", part)
@@ -43,12 +43,10 @@ export async function comingUp(
       .in("verdict", ["pending", "approved", "edited"])
       .is("resolved_at", null)
       .or(comingFilter(today, today + SOON_DAYS))
-      // The nearest days first, so a read that comes back full has kept the ones that come up soonest.
       .order("follow_up_date", { ascending: true, nullsFirst: false })
-      .limit(1000);
-    if (res.error) throw fail(res.error);
-    return (res.data ?? []) as unknown as Row[];
-  });
+      .order("id"),
+    fail,
+  );
   const rows = [...noted, ...(await corrected(projectIds, fail))];
   if (rows.length === 0) return [];
   // The day on a suggested request counts before the one of its note, as on the VA's list.
@@ -66,8 +64,8 @@ export async function comingUp(
 
 /** The checked notes she said are not right, as she put them right. The day is the one she gave with them, or else the one her words name. */
 async function corrected(projectIds: string[], fail: (error: unknown) => Error): Promise<Row[]> {
-  const rows = await inParts(projectIds, 100, async (part) => {
-    const res = await db()
+  const rows = await everyOf<Row>(projectIds, (part) =>
+    db()
       .from("facts")
       .select("id,project_id,section,statement,follow_up_date,verified_by,events!inner(status,occurred_at),tasks(id,status)")
       .in("project_id", part)
@@ -75,10 +73,9 @@ async function corrected(projectIds: string[], fail: (error: unknown) => Error):
       .eq("verdict", "insufficient")
       .not("resolved_at", "is", null)
       .order("resolved_at", { ascending: false })
-      .limit(1000);
-    if (res.error) throw fail(res.error);
-    return (res.data ?? []) as unknown as Row[];
-  });
+      .order("id"),
+    fail,
+  );
   const on = await readOnNotes(rows.map((r) => r.id), fail);
   return rows.flatMap((r) => {
     const { answer, settled } = on.get(r.id) ?? {};

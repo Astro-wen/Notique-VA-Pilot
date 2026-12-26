@@ -51,7 +51,7 @@ function database(url: URL, init: RequestInit | undefined): Response {
   if (method === "PATCH") for (const r of out) Object.assign(r, body);
   if (method === "DELETE") tables[name] = rows.filter((r) => !out.includes(r));
   if (url.searchParams.get("select")?.includes("events!inner")) out = out.map((r) => ({ ...r, events: tables.events.find((e) => e.id === r.event_id) }));
-  const [column, direction] = (url.searchParams.get("order") ?? "").split(".");
+  const [column, direction] = (url.searchParams.get("order") ?? "").split(/[.,]/);
   if (column) out = [...out].sort((a, b) => String(a[column]).localeCompare(String(b[column])) * (direction === "desc" ? -1 : 1));
   if (url.searchParams.get("limit")) out = out.slice(0, Number(url.searchParams.get("limit")));
   const single = (new Headers(init?.headers).get("accept") ?? "").includes("vnd.pgrst.object+json");

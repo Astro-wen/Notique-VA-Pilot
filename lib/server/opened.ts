@@ -4,7 +4,7 @@
  */
 import { OPEN_WORK } from "@/lib/tickets";
 import type { Task } from "@/lib/types";
-import { inParts } from "./needed";
+import { everyOf } from "./needed";
 import { db } from "./supabase";
 import { questionIn, type Said } from "./unread";
 
@@ -53,15 +53,11 @@ function unopenedIn(said: Said[], acts: Act[], userId: string): Map<string, { me
 
 /** The same, read for these requests. */
 export async function unopenedOn(taskIds: string[], userId: string, fail: (error: unknown) => Error) {
-  const read = await inParts(taskIds, 60, async (ids) => {
-    const [said, acts] = await Promise.all([
-      db().from("task_messages").select("id,task_id,sender_id,sender_role,body,created_at").in("task_id", ids).in("sender_role", ["agent", "va"]).gte("created_at", KNOWN_FROM).order("created_at", { ascending: false }).limit(1000),
-      db().from("audit_log").select("object_id,actor_id,action,at,detail").in("action", [OPENED, CANCELLED, REOPENED]).in("object_id", ids).order("at", { ascending: false }).limit(1000),
-    ]);
-    if (said.error || acts.error) throw fail(said.error ?? acts.error);
-    return [{ said: said.data as Said[], acts: acts.data as Act[] }];
-  });
-  return unopenedIn(read.flatMap((r) => r.said), read.flatMap((r) => r.acts), userId);
+  const [said, acts] = await Promise.all([
+    everyOf<Said>(taskIds, (ids) => db().from("task_messages").select("id,task_id,sender_id,sender_role,body,created_at").in("task_id", ids).in("sender_role", ["agent", "va"]).gte("created_at", KNOWN_FROM).order("created_at", { ascending: false }).order("id"), fail),
+    everyOf<Act>(taskIds, (ids) => db().from("audit_log").select("object_id,actor_id,action,at,detail").in("action", [OPENED, CANCELLED, REOPENED]).in("object_id", ids).order("at", { ascending: false }).order("id", { ascending: false }), fail),
+  ]);
+  return unopenedIn(said, acts, userId);
 }
 
 /* ---------- What she got no notice of ---------- */
@@ -128,11 +124,7 @@ export async function openedSince(task: Pick<Task, "id" | "agent_id">, at: strin
 /** When a VA first opened each of these tickets, and who, from the record of openings, which starts on December 25, 2026. An admin who looked is left out. */
 export async function firstOpened(taskIds: string[], fail: (error: unknown) => Error): Promise<Map<string, { at: string; by: string | null }>> {
   type Row = { object_id: string; actor_id: string | null; at: string };
-  const rows = await inParts(taskIds, 60, async (ids) => {
-    const res = await db().from("audit_log").select("object_id,actor_id,at").eq("action", "va.opened").eq("object_type", "task").eq("detail->>role", "va").in("object_id", ids).order("at", { ascending: true }).limit(1000);
-    if (res.error) throw fail(res.error);
-    return (res.data ?? []) as Row[];
-  });
+  const rows = await everyOf<Row>(taskIds, (ids) => db().from("audit_log").select("object_id,actor_id,at").eq("action", "va.opened").eq("object_type", "task").eq("detail->>role", "va").in("object_id", ids).order("at", { ascending: true }).order("id"), fail);
   const first = new Map<string, { at: string; by: string | null }>();
   for (const r of rows) if (!first.has(r.object_id)) first.set(r.object_id, { at: r.at, by: r.actor_id });
   return first;

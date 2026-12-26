@@ -23,7 +23,7 @@ async function standIn(input: RequestInfo | URL, init?: RequestInit): Promise<Re
   const rows = tables.get(url.pathname.slice("/rest/v1/".length)) ?? [];
   const method = init?.method ?? "GET";
   if (broken) return answer(500, { code: "XX000", message: "down", details: null, hint: null });
-  const hit = (row: Row) => [...url.searchParams].every(([key, want]) => ["select", "order", "limit"].includes(key) || (want.startsWith("in.(") ? want.slice(4, -1).split(",").includes(String(row[key])) : String(row[key]) === want.slice(3)));
+  const hit = (row: Row) => [...url.searchParams].every(([key, want]) => ["select", "order", "limit", "offset"].includes(key) || (want.startsWith("in.(") ? want.slice(4, -1).split(",").includes(String(row[key])) : String(row[key]) === want.slice(3)));
   if (method === "HEAD") return answer(200, null, { "content-range": `*/${rows.filter(hit).length}` });
   if (method === "POST") {
     meanwhile?.();

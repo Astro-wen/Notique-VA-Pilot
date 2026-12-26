@@ -57,7 +57,7 @@ function database(url: URL, init: RequestInit | undefined): Response {
   }
   if (method === "PATCH") for (const r of out) Object.assign(r, body);
   if (method === "DELETE") tables[name] = tables[name].filter((r) => !out.includes(r));
-  const [column, direction] = (url.searchParams.get("order") ?? "").split(".");
+  const [column, direction] = (url.searchParams.get("order") ?? "").split(/[.,]/);
   if (column) out = [...out].sort((a, b) => String(a[column]).localeCompare(String(b[column])) * (direction === "desc" ? -1 : 1));
   if (method === "GET") out = out.slice(0, Number(url.searchParams.get("limit") ?? 1000));
   const single = (new Headers(init?.headers).get("accept") ?? "").includes("vnd.pgrst.object+json");

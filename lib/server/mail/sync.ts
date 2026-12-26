@@ -823,8 +823,7 @@ export async function syncAllMailboxes(
   if (!practiceMailAllowed()) return totals;
   let rows: { agent_id: string }[];
   try {
-    const open = await ofOpenUsers();
-    const res = await open(db().from("mailboxes").select("agent_id").eq("status", "on")).order("last_sync_at", { ascending: true, nullsFirst: true }).limit(50);
+    const res = await ofOpenUsers(db().from("mailboxes").select("agent_id,profiles!mailboxes_agent_id_fkey!inner(closed_at)").eq("status", "on")).order("last_sync_at", { ascending: true, nullsFirst: true }).limit(50);
     // Before the migration there is no table, and the job behaves as it did.
     if (res.error) return totals;
     rows = (res.data ?? []) as { agent_id: string }[];

@@ -6,7 +6,7 @@ import { openOnly } from "./closed";
 import { clockTime, localParts, zonedInstant } from "./mail/dates";
 import { nextWorkDay } from "./time";
 import { doubtsOn } from "./doubt";
-import { dayKinds, daysSet, logRows, ticketDay } from "./needed";
+import { MOST, dayKinds, daysSet, inParts, logRows, ofUsers, ticketDay } from "./needed";
 import { olderEtas } from "./ticketBasis";
 import { logDetail } from "./log";
 import type { ChangeTask } from "./changes";
@@ -716,7 +716,7 @@ export function buildWorklist(input: WorklistInput, now: Date): Worklist {
 /* Reading the rows                                                    */
 /* ------------------------------------------------------------------ */
 
-/** The most rows one query may return. PostgREST stops at 1000 without saying so. */
+/** Of what grows for ever, the newest rows this many Users can have here. PostgREST stops at 1000 without saying so. */
 const ROWS = 1000;
 
 /** The three-letter month names a stretch of days touches, for a first pass over the notes. */
@@ -736,17 +736,17 @@ export type Replaced = (ids: string[]) => Promise<Set<string>>;
  * They only bring a conversation forward, so a read that fails leaves the list by due time.
  */
 export async function datedWork(agentIds: string[], replacedNotes: Replaced): Promise<Map<string, DatedWork[]>> {
-  const res = await db()
+  const res = await ofUsers(agentIds, (part) => db()
     .from("facts")
     .select("id,event_id,tag,follow_up_date,events!inner(agent_id,status),tasks(id,status)")
-    .in("events.agent_id", agentIds)
+    .in("events.agent_id", part)
     .in("events.status", TO_VERIFY)
     .eq("section", "next_steps")
     .in("tag", ["User", "Request"])
     .neq("verdict", "declined")
     .is("resolved_at", null)
     .order("follow_up_date", { ascending: true, nullsFirst: false })
-    .limit(ROWS);
+    .order("id"));
   if (res.error) logDetail("dated work", res.error);
   const read = (res.data ?? []) as { id: string; event_id: string; tag: string; follow_up_date: string | null; tasks: { id: string; status: string }[] | null }[];
   const replaced = await replacedNotes(read.map((f) => f.id)).catch((error) => (logDetail("dated work", error), new Set<string>()));
@@ -774,10 +774,10 @@ export function worklistHandlers(kit: ServerKit, changesOn: (tasks: ChangeTask[]
 
   /** The users a staff member works for: everyone for an admin, the assigned ones for a VA. */
   async function usersServed(p: Profile): Promise<WorkUser[]> {
-    if (p.role === "admin") return rows<WorkUser>(await openOnly(db().from("profiles").select("id,name,timezone").eq("role", "agent")).order("name").limit(ROWS));
+    if (p.role === "admin") return rows<WorkUser>(await ofUsers(["agent"], ([role]) => openOnly(db().from("profiles").select("id,name,timezone").eq("role", role)).order("name").order("id")));
     const links = rows<{ agent_id: string }>(await db().from("assignments").select("agent_id").eq("va_id", p.id).limit(ROWS));
     if (links.length === 0) return [];
-    return rows<WorkUser>(await openOnly(db().from("profiles").select("id,name,timezone").in("id", links.map((l) => l.agent_id))).order("name"));
+    return rows<WorkUser>(await ofUsers(links.map((l) => l.agent_id), (part) => openOnly(db().from("profiles").select("id,name,timezone").in("id", part)).order("name").order("id")));
   }
 
   /** What only the list of an admin says: who has an assistant, what was finished lately, and whether the daily check ran. */
@@ -787,7 +787,7 @@ export function worklistHandlers(kit: ServerKit, changesOn: (tasks: ChangeTask[]
       return new kit.RpcError("The list did not load. Try again.", 500);
     };
     const [linkRes, jobRes, finished] = await Promise.all([
-      db().from("assignments").select("agent_id,va_id,created_at,profiles!assignments_va_id_fkey(name)").in("agent_id", ids).limit(ROWS),
+      ofUsers(ids, (part) => db().from("assignments").select("agent_id,va_id,created_at,profiles!assignments_va_id_fkey(name)").in("agent_id", part).order("agent_id").order("va_id")),
       db().from("job_runs").select("ran_at").eq("name", "daily").limit(1),
       deliveredSince(ids, new Date(now.getTime() - FINISHED_DAYS * DAY_MS).toISOString(), failed),
     ]);
@@ -818,7 +818,7 @@ export function worklistHandlers(kit: ServerKit, changesOn: (tasks: ChangeTask[]
         return new kit.RpcError("The number of messages did not load. Try again.", 500);
       };
       const rest = newsFrom(ids, p, failed);
-      const written = rows<{ task_id: string }>(await db().from("task_messages").select("task_id,tasks!inner(agent_id,status)").in("tasks.agent_id", ids).in("tasks.status", [...OPEN_WORK, "delivered"]).eq("sender_role", "agent").not("sender_id", "is", null).order("created_at", { ascending: false }).limit(ROWS));
+      const written = rows<{ task_id: string }>(await ofUsers(ids, (part) => db().from("task_messages").select("task_id,tasks!inner(agent_id,status)").in("tasks.agent_id", part).in("tasks.status", [...OPEN_WORK, "delivered"]).eq("sender_role", "agent").not("sender_id", "is", null).order("created_at", { ascending: false }).order("id"), ROWS));
       const [waiting, news] = await Promise.all([newMessagesOn([...new Set(written.map((m) => m.task_id))], failed), rest]);
       return { waiting: waiting.size + news.length };
     },
@@ -867,34 +867,32 @@ export function worklistHandlers(kit: ServerKit, changesOn: (tasks: ChangeTask[]
       const lastDay = Math.max(...todays) + SOON_DAYS;
 
       const [clientRes, ticketRes, ticketActivityRes, conversationRes, conversationActivityRes, messageRes, noteRes, watchRes, senderRes, asked, checkedRes, dated, writtenRes, news, forAdmin, unopenedNews] = await Promise.all([
-        db().from("projects").select("id,agent_id,client_name,created_at,archived_at,is_own").in("agent_id", ids).order("created_at", { ascending: false }).limit(ROWS),
-        db().from("tasks").select("id,number,project_id,agent_id,title,description,status,eta,requested_via,created_at,assigned_at,delivered_at,origin_fact_id,note:facts(section,tag,verdict,follow_up_date)").in("agent_id", ids).in("status", OPEN_WORK).order("created_at", { ascending: true }).limit(ROWS),
-        db().from("tasks").select("project_id,created_at,assigned_at,delivered_at").in("agent_id", ids).or(`created_at.gte.${since},assigned_at.gte.${since},delivered_at.gte.${since}`).order("created_at", { ascending: false }).limit(ROWS),
-        db().from("events").select("id,project_id,agent_id,title,status,due_at,created_at").in("agent_id", ids).in("status", OPEN_CONVERSATION).order("due_at", { ascending: true }).limit(ROWS),
-        db().from("events").select("project_id,occurred_at").in("agent_id", ids).gte("occurred_at", since).order("occurred_at", { ascending: false }).limit(ROWS),
-        db().from("task_messages").select("created_at,tasks!inner(project_id,agent_id)").in("tasks.agent_id", ids).gte("created_at", since).order("created_at", { ascending: false }).limit(ROWS),
-        db()
+        ofUsers(ids, (part) => db().from("projects").select("id,agent_id,client_name,created_at,archived_at,is_own").in("agent_id", part).order("id")),
+        ofUsers(ids, (part) => db().from("tasks").select("id,number,project_id,agent_id,title,description,status,eta,requested_via,created_at,assigned_at,delivered_at,origin_fact_id,note:facts(section,tag,verdict,follow_up_date)").in("agent_id", part).in("status", OPEN_WORK).order("id")),
+        ofUsers(ids, (part) => db().from("tasks").select("project_id,created_at,assigned_at,delivered_at").in("agent_id", part).or(`created_at.gte.${since},assigned_at.gte.${since},delivered_at.gte.${since}`).order("id")),
+        ofUsers(ids, (part) => db().from("events").select("id,project_id,agent_id,title,status,due_at,created_at").in("agent_id", part).in("status", OPEN_CONVERSATION).order("id")),
+        ofUsers(ids, (part) => db().from("events").select("project_id,occurred_at").in("agent_id", part).gte("occurred_at", since).order("id")),
+        ofUsers(ids, (part) => db().from("task_messages").select("created_at,tasks!inner(project_id,agent_id)").in("tasks.agent_id", part).gte("created_at", since).order("id")),
+        ofUsers(ids, (part) => db()
           .from("facts")
           .select("id,project_id,section,statement,follow_up_date,events!inner(agent_id,status,occurred_at),tasks(id,status)")
-          .in("events.agent_id", ids)
+          .in("events.agent_id", part)
           .eq("events.status", "submitted")
           .in("verdict", ["approved", "edited"])
           .is("resolved_at", null)
           .or(comingFilter(firstDay, lastDay))
-          // The nearest days first, so a read that comes back full has kept the ones that come up soonest.
-          .order("follow_up_date", { ascending: true, nullsFirst: false })
-          .limit(ROWS),
-        db().from("watches").select("project_id").in("agent_id", ids).eq("status", "active").limit(ROWS),
-        db().from("mail_senders").select("agent_id,email,name,message_count,last_sent_at").in("agent_id", ids).eq("state", "suggested").order("last_sent_at", { ascending: false }).limit(ROWS),
+          .order("id")),
+        ofUsers(ids, (part) => db().from("watches").select("project_id").in("agent_id", part).eq("status", "active").order("id")),
+        ofUsers(ids, (part) => db().from("mail_senders").select("agent_id,email,name,message_count,last_sent_at").in("agent_id", part).eq("state", "suggested").order("agent_id").order("sender_key")),
         checkinRows(ids, (error) => {
           logDetail("worklist check-ins", error);
           return new kit.RpcError("The list did not load. Try again.", 500);
         }),
         // Every check-in is on record, newest first. One is all that counts, and a day's worth reaches every user.
-        db().from("audit_log").select("object_id,at").eq("action", "checkin.sent").in("object_id", ids).order("at", { ascending: false }).limit(ROWS),
+        ofUsers(ids, (part) => db().from("audit_log").select("object_id,at").eq("action", "checkin.sent").in("object_id", part).order("at", { ascending: false }).order("id"), ROWS),
         datedWork(ids, replacedNotes),
         // Tickets their User has written on, also delivered ones. Which messages still wait is worked out below.
-        db().from("task_messages").select("task_id,tasks!inner(id,number,project_id,agent_id,title,description,status,eta,created_at,assigned_at,delivered_at)").in("tasks.agent_id", ids).in("tasks.status", [...OPEN_WORK, "delivered"]).eq("sender_role", "agent").not("sender_id", "is", null).order("created_at", { ascending: false }).limit(ROWS),
+        ofUsers(ids, (part) => db().from("task_messages").select("task_id,tasks!inner(id,number,project_id,agent_id,title,description,status,eta,created_at,assigned_at,delivered_at)").in("tasks.agent_id", part).in("tasks.status", [...OPEN_WORK, "delivered"]).eq("sender_role", "agent").not("sender_id", "is", null).order("created_at", { ascending: false }).order("id"), ROWS),
         newsFrom(ids, p, (error) => {
           logDetail("worklist news", error);
           return new kit.RpcError("The list did not load. Try again.", 500);
@@ -921,7 +919,7 @@ export function worklistHandlers(kit: ServerKit, changesOn: (tasks: ChangeTask[]
       const suggested = (tasks: { id: string; status: string }[] | null) => tasks?.find((t) => t.status === "suggested")?.id ?? "";
       // The mail tables arrive with a later migration. Without them, and where practice mail is off, there are no senders.
       let senders = senderRes.error || !practiceMailAllowed() ? [] : ((senderRes.data ?? []) as SenderIn[]);
-      const emails = [...new Set(senders.flatMap((s) => (s.email ? [s.email] : [])))].slice(0, 300);
+      const emails = [...new Set(senders.flatMap((s) => (s.email ? [s.email] : [])))];
 
       const [{ days, kinds, older }, unread, marks, titles, doubts, replaced, moved, contacts, answers, unopened] = await Promise.all([
         daysSet(ticketRows.map((t) => t.id), failed).then(async (set) => {
@@ -936,7 +934,7 @@ export function worklistHandlers(kit: ServerKit, changesOn: (tasks: ChangeTask[]
         doubtsOn(ticketRows.map((t) => t.id)),
         replacedNotes(noteRows.map((n) => n.id)),
         daysSet(noteRows.map((n) => suggested(n.tasks)).filter(Boolean), failed),
-        emails.length ? db().from("client_contacts").select("agent_id,project_id,value").in("agent_id", ids).eq("kind", "email").in("value", emails) : null,
+        emails.length ? inParts(emails, 40, async (part) => (((await db().from("client_contacts").select("agent_id,project_id,value").eq("kind", "email").in("value", part)).data ?? []) as { agent_id: string; project_id: string; value: string }[])) : null,
         leadAnswers(rows<ConversationIn>(conversationRes).filter((e) => e.status === "in_review").map((e) => e.id), failed),
         forAdmin ? marksOn(ticketRows.filter((t) => ["in_app", "several"].includes(t.requested_via ?? "")), new Map(), NO_VIEWER, failed) : null,
       ]);
@@ -975,12 +973,12 @@ export function worklistHandlers(kit: ServerKit, changesOn: (tasks: ChangeTask[]
       for (const e of conversationActivity) seen(e.project_id, e.occurred_at);
       for (const m of messages) seen((Array.isArray(m.tasks) ? m.tasks[0] : m.tasks)?.project_id, m.created_at);
       // A read that came back full may have left out the activity that shows a client is not quiet.
-      const activityComplete = [clients, tickets, conversations, noteRows, ticketActivity, conversationActivity, messages].every((list) => list.length < ROWS);
+      const activityComplete = [clients, tickets, conversations, noteRows, ticketActivity, conversationActivity, messages].every((list) => list.length < MOST);
 
       if (contacts) {
         // A sender whose address was put on a card a moment ago no longer waits, as on the Email page.
         const open = new Set(clients.filter((c) => !c.archived_at).map((c) => c.id));
-        const onCard = new Set(((contacts.data ?? []) as { agent_id: string; project_id: string; value: string }[]).filter((c) => open.has(c.project_id)).map((c) => `${c.agent_id} ${c.value}`));
+        const onCard = new Set(contacts.filter((c) => open.has(c.project_id)).map((c) => `${c.agent_id} ${c.value}`));
         senders = senders.filter((s) => !onCard.has(`${s.agent_id} ${s.email}`));
       }
 

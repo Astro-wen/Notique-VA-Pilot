@@ -5,6 +5,7 @@
 import type { CheckinItem } from "@/lib/types";
 import { OPEN_WORK } from "@/lib/tickets";
 import { clientOf } from "@/lib/ownCard";
+import { ofUsers } from "./needed";
 import { db } from "./supabase";
 import { localDay } from "./worklist";
 
@@ -292,29 +293,29 @@ export function checkinItems(rows: CheckinRows, userId: string, now: Date, tz: s
   return items.sort(byWait);
 }
 
-/** The rows behind the check-ins of these Users. Five queries, however many Users there are. */
+/** The rows behind the check-ins of these Users. Five reads, however many Users there are. */
 export async function checkinRows(userIds: string[], fail: (error: unknown) => Error): Promise<CheckinRows> {
   const [tasks, notes, projects, open, promises] = await Promise.all([
-    db()
+    ofUsers(userIds, (part) => db()
       .from("tasks")
       .select("id,project_id,agent_id,title,status,agent_feedback,created_at,assigned_at,delivered_at,files(name,kind,status,created_at)")
-      .in("agent_id", userIds)
+      .in("agent_id", part)
       // Delivered work is read only while it can still come up.
       .or(`status.in.(waiting,suggested),and(status.eq.delivered,agent_feedback.is.null,delivered_at.gte.${new Date(Date.now() - (UNREVIEWED_DAYS + 1) * 86400000).toISOString().slice(0, 19)}Z)`)
       .order("created_at", { ascending: false })
-      .limit(ROWS),
-    db()
+      .order("id")),
+    ofUsers(userIds, (part) => db()
       .from("facts")
       .select("id,project_id,section,verdict,statement,created_at,verified_at,events!inner(agent_id,status)")
-      .in("events.agent_id", userIds)
+      .in("events.agent_id", part)
       .eq("events.status", "submitted")
       .is("resolved_at", null)
       .or("verdict.eq.insufficient,and(section.eq.questions,verdict.in.(approved,edited))")
       .order("created_at", { ascending: true })
-      .limit(ROWS),
-    db().from("projects").select("id,client_name,is_own,archived_at").in("agent_id", userIds).limit(ROWS),
-    db().from("tasks").select("project_id,title,description").in("agent_id", userIds).in("status", OPEN_WORK).order("created_at", { ascending: false }).limit(ROWS),
-    db().from("facts").select("project_id,statement,events!inner(agent_id,status)").in("events.agent_id", userIds).eq("events.status", "submitted").is("resolved_at", null).eq("section", "next_steps").eq("tag", "User").in("verdict", ["approved", "edited"]).order("created_at", { ascending: false }).limit(ROWS),
+      .order("id")),
+    ofUsers(userIds, (part) => db().from("projects").select("id,client_name,is_own,archived_at").in("agent_id", part).order("id")),
+    ofUsers(userIds, (part) => db().from("tasks").select("project_id,title,description").in("agent_id", part).in("status", OPEN_WORK).order("created_at", { ascending: false }).order("id")),
+    ofUsers(userIds, (part) => db().from("facts").select("project_id,statement,events!inner(agent_id,status)").in("events.agent_id", part).eq("events.status", "submitted").is("resolved_at", null).eq("section", "next_steps").eq("tag", "User").in("verdict", ["approved", "edited"]).order("created_at", { ascending: false }).order("id")),
   ]);
   const error = tasks.error ?? notes.error ?? projects.error ?? open.error ?? promises.error;
   if (error) throw fail(error);

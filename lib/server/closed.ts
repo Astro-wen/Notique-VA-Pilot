@@ -16,10 +16,5 @@ export async function closedAccount(id: string): Promise<boolean> {
   return isClosed((res.data as { closed_at: string | null }[])[0]);
 }
 
-/** Leaves the rows of closed Users out of a query on a table with agent_id. For a job, whose limit must not fill up with them. */
-export async function ofOpenUsers(): Promise<<Q extends { not(column: "agent_id", operator: "in", value: string): Q }>(rows: Q) => Q> {
-  const res = await db().from("profiles").select("id").eq("role", "agent").not("closed_at", "is", null);
-  if (res.error) throw res.error;
-  const ids = (res.data as { id: string }[]).map((p) => p.id);
-  return (rows) => (ids.length ? rows.not("agent_id", "in", `(${ids.join(",")})`) : rows);
-}
+/** Leaves the rows of closed Users out of a query that reads the User of each row with it. For a job, whose limit must not fill up with them. */
+export const ofOpenUsers = <Q extends { is(column: "profiles.closed_at", value: null): Q }>(rows: Q): Q => rows.is("profiles.closed_at", null);

@@ -189,13 +189,34 @@ export async function inParts<T>(ids: string[], size: number, read: (ids: string
   return (await Promise.all(Array.from({ length: Math.ceil(ids.length / size) }, (_, i) => read(ids.slice(i * size, (i + 1) * size))))).flat();
 }
 
+/**
+ * Every row about these ids: the ids in parts, and each part page after page, because the database hands out at most 1000
+ * rows at a time and does not say so. The read needs a fixed order, or a row can fall between two pages.
+ * most: where a part stops, for a list of which only the first rows count.
+ */
+export async function everyOf<T>(ids: string[], read: (part: string[]) => { range(from: number, to: number): PromiseLike<{ data: unknown; error: unknown }> }, fail: (error: unknown) => Error, most = Infinity): Promise<T[]> {
+  return inParts(ids, 100, async (part) => {
+    const all: T[] = [];
+    for (let from = 0; ; from += 1000) {
+      const res = await read(part).range(from, from + 999);
+      if (res.error) throw fail(res.error);
+      const page = (res.data ?? []) as T[];
+      all.push(...page);
+      if (page.length < 1000 || all.length >= most) return all;
+    }
+  });
+}
+
+/** Where a read for the lists of the VA stops, for a hundred Users. A list that is this long may lack something. */
+export const MOST = 10000;
+
+/** The rows of these Users as one answer of the database, however many Users there are: an admin has every one of them. */
+export const ofUsers = (ids: string[], read: Parameters<typeof everyOf>[1], most = MOST): Promise<{ data: unknown; error: { message: string } | null }> =>
+  everyOf(ids, read, (error) => error as Error, most).then((data) => ({ data, error: null }), (error) => ({ data: null, error }));
+
 /** The rows of these kinds about these notes or tickets, oldest first. */
 export async function logRows(actions: string[], ids: string[], fail: (error: unknown) => Error): Promise<LogRow[]> {
-  const found = await inParts(ids, 100, async (part) => {
-    const res = await db().from("audit_log").select("object_id,actor_id,action,detail,at").in("action", actions).in("object_id", part).order("at", { ascending: false }).limit(1000);
-    if (res.error) throw fail(res.error);
-    return (res.data ?? []) as LogRow[];
-  });
+  const found = await everyOf<LogRow>(ids, (part) => db().from("audit_log").select("object_id,actor_id,action,detail,at").in("action", actions).in("object_id", part).order("at").order("id"), fail);
   return found.sort((a, b) => (a.at < b.at ? -1 : a.at > b.at ? 1 : 0));
 }
 
@@ -292,11 +313,7 @@ export function ticketDay(note: TicketNote | null | undefined, set: string | nul
 /** The days kept for these tickets themselves, by ticket. Null means that the day was taken away. */
 export async function daysSet(taskIds: string[], fail: (error: unknown) => Error): Promise<Map<string, string | null>> {
   const found = new Map<string, string | null>();
-  const rows = await inParts(taskIds, 150, async (part) => {
-    const res = await db().from("audit_log").select("object_id,detail,at").eq("action", NEEDED_BY).in("object_id", part).order("at", { ascending: false }).limit(1000);
-    if (res.error) throw fail(res.error);
-    return (res.data ?? []) as Pick<LogRow, "object_id" | "detail">[];
-  });
+  const rows = await everyOf<Pick<LogRow, "object_id" | "detail">>(taskIds, (part) => db().from("audit_log").select("object_id,detail,at").eq("action", NEEDED_BY).in("object_id", part).order("at", { ascending: false }).order("id", { ascending: false }), fail);
   const seen = new Set<string>();
   for (const r of rows) {
     if (seen.has(r.object_id)) continue;

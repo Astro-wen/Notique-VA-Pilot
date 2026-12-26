@@ -4,7 +4,7 @@
  * what the VA had on the screen, so one that arrived a moment before stays. The audit log keeps how far that was.
  */
 import type { NewMessage } from "@/lib/types";
-import { inParts } from "./needed";
+import { everyOf } from "./needed";
 import { db } from "./supabase";
 import { cutWords } from "./work";
 
@@ -68,15 +68,11 @@ export function asNew(messages: Said[] | undefined): NewMessage | null {
 
 /** The same, read for these tickets. */
 export async function newMessagesOn(taskIds: string[], fail: (error: unknown) => Error): Promise<Map<string, Said[]>> {
-  const read = await inParts(taskIds, 60, async (ids) => {
-    const [said, answered] = await Promise.all([
-      db().from("task_messages").select("id,task_id,sender_id,sender_role,body,created_at").in("task_id", ids).in("sender_role", ["agent", "va"]).order("created_at", { ascending: false }).limit(1000),
-      db().from("audit_log").select("object_id,at,detail").in("action", ACTS).in("object_id", ids).order("at", { ascending: false }).limit(1000),
-    ]);
-    if (said.error || answered.error) throw fail(said.error ?? answered.error);
-    return [{ said: said.data as Said[], answered: answered.data as Answered[] }];
-  });
-  return newIn(read.flatMap((r) => r.said), read.flatMap((r) => r.answered));
+  const [said, answered] = await Promise.all([
+    everyOf<Said>(taskIds, (ids) => db().from("task_messages").select("id,task_id,sender_id,sender_role,body,created_at").in("task_id", ids).in("sender_role", ["agent", "va"]).order("created_at").order("id"), fail),
+    everyOf<Answered>(taskIds, (ids) => db().from("audit_log").select("object_id,at,detail").in("action", ACTS).in("object_id", ids).order("at").order("id"), fail),
+  ]);
+  return newIn(said, answered);
 }
 
 /** The question a ticket waits on: what the VA asked last since the User wrote. */

@@ -3,7 +3,7 @@
  * conversation raised the doubt, and a later line, or an answer from the User, settles it. The lists and the ticket
  * read the same lines, so they always say the same.
  */
-import { inParts } from "./needed";
+import { everyOf } from "./needed";
 import { db } from "./supabase";
 
 export interface ThreadLine {
@@ -32,13 +32,14 @@ export function doubtsIn(lines: ThreadLine[]): Map<string, string> {
   return found;
 }
 
+/** What the product and the Users wrote on these tickets, oldest first. */
+const linesOn = (taskIds: string[]) => everyOf<ThreadLine>(taskIds, (ids) => db().from("task_messages").select("task_id,sender_role,body,created_at").in("task_id", ids).in("sender_role", ["system", "agent"]).order("created_at", { ascending: true }).order("id"), (error) => error as Error).catch(() => []);
+
 /** Of these tickets, the ones whose doubt the User settled herself, by "still needs this" or by writing. Her word stands. */
 export async function keptByUser(taskIds: string[]): Promise<Set<string>> {
   const kept = new Set<string>();
-  if (taskIds.length === 0) return kept;
-  const { data } = await db().from("task_messages").select("task_id,sender_role,body,created_at").in("task_id", taskIds).in("sender_role", ["system", "agent"]).order("created_at", { ascending: true }).limit(1000);
   const raised = new Set<string>();
-  for (const line of (data ?? []) as ThreadLine[]) {
+  for (const line of await linesOn(taskIds)) {
     if (line.sender_role === "system" && RAISED.some((r) => r.test(line.body))) { raised.add(line.task_id); kept.delete(line.task_id); }
     else if (raised.has(line.task_id) && (line.sender_role === "agent" || SETTLED[0].test(line.body))) kept.add(line.task_id);
   }
@@ -47,8 +48,5 @@ export async function keptByUser(taskIds: string[]): Promise<Set<string>> {
 
 /** The same for open tickets, from their threads. A thread that cannot be read raises no doubt. */
 export async function doubtsOn(taskIds: string[]): Promise<Map<string, string>> {
-  return doubtsIn(await inParts(taskIds, 60, async (ids) => {
-    const { data } = await db().from("task_messages").select("task_id,sender_role,body,created_at").in("task_id", ids).in("sender_role", ["system", "agent"]).order("created_at", { ascending: true }).limit(1000);
-    return (data ?? []) as ThreadLine[];
-  }));
+  return doubtsIn(await linesOn(taskIds));
 }

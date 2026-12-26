@@ -86,7 +86,7 @@ function database(url: URL, init: RequestInit | undefined): Response {
       for (const t of tables.tasks) if (gone.has(t.origin_fact_id)) t.origin_fact_id = null;
     }
   }
-  const [column, direction] = (url.searchParams.get("order") ?? "").split(".");
+  const [column, direction] = (url.searchParams.get("order") ?? "").split(/[.,]/);
   if (column) out = [...out].sort((a, b) => String(a[column]).localeCompare(String(b[column])) * (direction === "desc" ? -1 : 1));
   // The hosted database hands out at most 1000 rows, whatever was asked for.
   const from = Number(url.searchParams.get("offset") ?? 0);
@@ -111,6 +111,8 @@ process.env.OPENROUTER_BASE_URL = "http://model.invalid";
 process.env.OPENROUTER_API_KEY = "standin";
 globalThis.fetch = async (input, init) => {
   const url = new URL(input instanceof Request ? input.url : String(input));
+  // The real one takes an address of about 200 ids and no longer one.
+  if (url.hostname === "database.invalid" && url.href.length > 8000) return Response.json({ message: "URI too long" }, { status: 414 });
   if (url.hostname === "database.invalid") return database(url, init);
   if (url.hostname === "api.assemblyai.com") return transcripts(url, init);
   const { messages } = JSON.parse(String(init?.body));
@@ -3557,4 +3559,71 @@ test("a newer price that waits for the User or for the VA is on the open tickets
   // Only that it is not true: nothing newer is known yet.
   await user("answerFact", { fact_id: note.id, answer: "not_right", from_statement: HERS });
   assert.deepEqual(await list(), []);
+});
+
+/* ---------- Lists that grow ---------- */
+
+/** So many rows made one by one, each a second newer than the one before. */
+const manyOf = (n: number, of: (i: number) => Row): Row[] => Array.from({ length: n }, (_, i) => ({ id: randomUUID(), created_at: new Date(Date.parse("2026-12-20T10:00:00Z") + i * 1000).toISOString(), ...of(i) }));
+const talk = (i: number, status: string, over: Row = {}): Row => ({ project_id: PROJECT, agent_id: USER.id, title: `Call ${i}`, source: "note", status, occurred_at: "2026-12-20T10:00:00Z", due_at: "2026-12-28T16:00:00Z", submitted_at: status === "submitted" ? "2026-12-20T12:00:00Z" : null, submitted_by: status === "submitted" ? VA.id : null, settles: [], speaker_map: {}, checks: {}, ...over });
+const noted = (event_id: unknown, over: Row = {}): Row => ({ project_id: PROJECT, event_id, section: "needs", tag: null, subject: null, statement: "Wants a garage.", ai_statement: "Wants a garage.", verdict: "approved", confidence: 0.9, evidence: [], origin: "ai", position: 0, resolved_at: null, supersedes_id: null, change_type: "new", follow_up_date: null, suggested_task: null, verified_by: VA.id, ...over });
+
+test("d35: an admin's Today and its number load with every User there is, and nobody is left out", async () => {
+  const boss = as(person("admin", "Lena Park"));
+  const others = manyOf(1204, (i) => ({ ...person("agent", `User ${i}`), closed_at: null }));
+  tables.profiles.push(...others);
+  tables.assignments = others.map((u) => ({ agent_id: u.id, va_id: VA.id, created_at: "2026-12-01T00:00:00Z", profiles: { name: VA.name } }));
+  Object.assign(tables, { job_runs: [{ name: "daily", ran_at: new Date().toISOString() }], contact_prefs: [], push_devices: [] });
+  tables.projects.push(...others.map((u) => ({ ...tables.projects[0], id: `card-${u.id}`, agent_id: u.id })));
+  tables.tasks = manyOf(1204, (i) => ({ number: i, project_id: `card-${others[i].id}`, agent_id: others[i].id, title: `Compare homes ${i}`, description: "", status: "received", requested_via: "in_app", eta: null, origin_fact_id: null, origin_event_id: null, assigned_at: null, delivered_at: null, logged_ms: 0 }));
+  tables.task_messages = tables.tasks.map((t) => ({ id: randomUUID(), task_id: t.id, sender_id: t.agent_id, sender_role: "agent", body: "And?", created_at: new Date().toISOString() }));
+  const list = await boss("vaWorklist", {});
+  const total = (key: string) => list.groups.find((g: Row) => g.key === key)?.total;
+  // Diane has no assistant.
+  assert.deepEqual([total("messages"), total("eta"), total("unserved")], [1204, 1204, 1]);
+  assert.equal((await boss("vaMessages", {})).waiting, total("messages") + total("unserved"));
+  assert.equal((await boss("me", {})).agents.length, 1205);
+  assert.equal(((await boss("adminListUsers", {})) as unknown as Row[]).filter((u) => u.role === "agent").length, 1205);
+});
+
+test("d59: a client with hundreds of verified conversations opens, with every note in one order", async () => {
+  tables.events = manyOf(1100, (i) => talk(i, "submitted"));
+  tables.facts = tables.events.map((e, i) => ({ id: randomUUID(), created_at: e.created_at, ...noted(e.id, { statement: `Note ${i}.`, verdict: i % 2 ? "approved" : "insufficient" }) }));
+  const one = await va("getProject", { project_id: PROJECT });
+  assert.deepEqual([one.events.length, one.facts.length, one.needsInput.length], [1100, 550, 550]);
+  assert.deepEqual(one.facts.slice(0, 2).map((f: Row) => f.statement), ["Note 1099.", "Note 1097."]);
+  assert.equal((await user("getProject", { project_id: PROJECT })).needsInput.length, 550);
+  const [home] = (await user("listProjects", {})) as unknown as Row[];
+  assert.equal(home.event_count, 1100);
+  // A new conversation is read against them, opens for its check and is submitted.
+  const event = await add(user, "One more", "text_upload", [{ section: "needs", statement: "Wants a yard." }]);
+  assert.equal((await va("getEvent", { event_id: event })).facts.length, 1);
+  await submit(event);
+  assert.equal((await va("getProject", { project_id: PROJECT })).facts.length, 551);
+});
+
+test("d59: one conversation with 1500 notes is shown whole, submitted and opened again", async () => {
+  const [old, long] = [randomUUID(), randomUUID()];
+  tables.events = [{ id: old, created_at: "2026-12-19T10:00:00Z", ...talk(0, "submitted") }, { id: long, created_at: "2026-12-20T10:00:00Z", ...talk(1, "in_review") }];
+  const before = manyOf(1500, (i) => noted(old, { statement: `Older ${i}.` }));
+  const notes = manyOf(1500, (i) => noted(long, { statement: `Newer ${i}.`, position: i, supersedes_id: before[i].id, ...(i < 300 ? { section: "next_steps", tag: "Other", suggested_task: { title: `Job ${i}`, description: "", category: "Research", est_minutes: null } } : {}) }));
+  tables.facts = [...before, ...notes];
+  assert.equal((await va("getEvent", { event_id: long })).facts.length, 1500);
+  // The last note counts like the first.
+  notes[1499].verdict = "pending";
+  await assert.rejects(va("submitEvent", { event_id: long, checks: CHECKS }), { status: 400 });
+  notes[1499].verdict = "approved";
+  const sent = await va("submitEvent", { event_id: long, checks: CHECKS });
+  assert.deepEqual([sent.accepted, sent.suggested_tasks], [1500, 300]);
+  const closed = () => tables.facts.filter((f) => f.event_id === old && f.resolved_at).length;
+  assert.equal(closed(), 1500);
+  await va("reopenEvent", { event_id: long });
+  assert.equal(closed(), 0);
+});
+
+test("the morning brief finds a day among hundreds of verified conversations", async () => {
+  tables.events = manyOf(450, (i) => talk(i, "submitted"));
+  const { dueFollowUps } = await import("@/lib/server/rpc");
+  tables.facts = manyOf(1, () => noted(tables.events[449].id, { section: "timeline", statement: "The inspection is today.", follow_up_date: "2026-12-26" }));
+  assert.deepEqual((await dueFollowUps(tables.events.map((e) => e.id as string), [], "2026-12-26")).map((f) => f.statement), ["The inspection is today."]);
 });

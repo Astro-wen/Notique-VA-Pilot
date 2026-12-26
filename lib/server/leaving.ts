@@ -255,11 +255,11 @@ export function leavingHandlers(kit: ServerKit, parts: LeavingParts): Record<str
     const links = rows<{ agent_id: string; created_at: string }>(await db().from("assignments").select("agent_id,created_at").eq("va_id", va.id));
     if (!links.length) return;
     const ids = links.map((l) => l.agent_id);
-    const open = rows<{ id: string }>(await openOnly(db().from("profiles").select("id").in("id", ids))).map((u) => u.id);
+    const open = (await inParts(ids, 100, async (part) => rows<{ id: string }>(await openOnly(db().from("profiles").select("id").in("id", part))))).map((u) => u.id);
     if (open.length && successor === undefined) throw new kit.RpcError("Choose who takes over.");
     const to = typeof successor === "string" && UUID.test(successor) ? successor : null;
     if (to && (to === va.id || !rows(await openOnly(db().from("profiles").select("id").eq("id", to).eq("role", "va"))).length)) throw new kit.RpcError("Choose another VA.");
-    const others = rows<Assignment & { agent_id: string }>(await db().from("assignments").select("va_id,agent_id,created_at").in("agent_id", ids).neq("va_id", va.id));
+    const others = await inParts(ids, 100, async (part) => rows<Assignment & { agent_id: string }>(await db().from("assignments").select("va_id,agent_id,created_at").in("agent_id", part).neq("va_id", va.id)));
     const before = new Map(await Promise.all(open.map(async (id) => [id, (await parts.herAssistant(id))?.id ?? null] as const)));
     if (to) {
       // The day of the old assignment goes along: whoever was the assistant hands that on. An earlier one of the new VA stays.
@@ -278,8 +278,7 @@ export function leavingHandlers(kit: ServerKit, parts: LeavingParts): Record<str
   }
 
   async function stopTimers(agentIds: string[]): Promise<void> {
-    if (!agentIds.length) return;
-    const running = rows<Task>(await db().from("tasks").select("id,logged_ms,timer_started_at").in("agent_id", agentIds).not("timer_started_at", "is", null));
+    const running = await inParts(agentIds, 100, async (part) => rows<Task>(await db().from("tasks").select("id,logged_ms,timer_started_at").in("agent_id", part).not("timer_started_at", "is", null)));
     for (const t of running) rows(await db().from("tasks").update(parts.pauseTimerPatch(t)).eq("id", t.id).eq("timer_started_at", t.timer_started_at));
   }
 

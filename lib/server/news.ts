@@ -5,7 +5,7 @@
  */
 import type { TicketMark } from "@/lib/types";
 import { OPEN_WORK } from "@/lib/tickets";
-import { inParts as partsOf } from "./needed";
+import { everyOf, inParts as partsOf } from "./needed";
 import { readOnNotes, type OnNote } from "./questions";
 import { db } from "./supabase";
 import { firstWords } from "./unread";
@@ -56,7 +56,7 @@ async function inParts<T>(ids: string[], read: (ids: string[]) => PromiseLike<Re
   return partsOf(ids, 100, async (part) => rowsOf<T>(await read(part), fail));
 }
 
-const openings = (ids: string[], fail: Fail) => inParts<OpenedRow>(ids, (part) => db().from("audit_log").select("object_type,object_id,actor_id,at,detail").eq("action", OPENED).in("object_id", part).order("at", { ascending: false }).limit(1000), fail);
+const openings = (ids: string[], fail: Fail) => everyOf<OpenedRow>(ids, (part) => db().from("audit_log").select("object_type,object_id,actor_id,at,detail").eq("action", OPENED).in("object_id", part).order("id"), fail);
 
 /* ---------- The mark on a ticket ---------- */
 
@@ -124,7 +124,7 @@ interface Act {
   detail: { answer?: string } | null;
 }
 
-const answerActs = async (userIds: string[], since: string, fail: Fail) => rowsOf<Act>(await db().from("audit_log").select("action,actor_id,object_id,at,detail").eq("action", "fact.answer").in("actor_id", userIds).gte("at", since).order("at", { ascending: false }).limit(1000), fail);
+const answerActs = (userIds: string[], since: string, fail: Fail) => everyOf<Act>(userIds, (part) => db().from("audit_log").select("action,actor_id,object_id,at,detail").eq("action", "fact.answer").in("actor_id", part).gte("at", since).order("at", { ascending: false }).order("id"), fail);
 
 /** What these Users answered since then, newest first. One that was taken back, or whose note the VA settled since, is left out. */
 export async function answersSince(userIds: string[], since: string, fail: Fail): Promise<NoteAnswer[]> {
@@ -189,13 +189,13 @@ export async function newsFrom(userIds: string[], viewer: Viewer, fail: Fail): P
     acts.then((all) => standingAnswers(all, since, fail)),
     acts.then((all) => saidNotTrue(all, fail)),
     (async () => {
-      const acts = rowsOf<Act>(await db().from("audit_log").select("action,actor_id,object_id,at,detail").eq("action", "task.cancel").in("actor_id", userIds).gte("at", since).order("at", { ascending: false }).limit(1000), fail);
+      const acts = await everyOf<Act>(userIds, (part) => db().from("audit_log").select("action,actor_id,object_id,at,detail").eq("action", "task.cancel").in("actor_id", part).gte("at", since).order("at", { ascending: false }).order("id"), fail);
       const at = new Map(acts.map((a) => [a.object_id, a.at]));
       const tickets = await inParts<Ticket>([...at.keys()], (part) => db().from("tasks").select("id,agent_id,project_id,title").in("id", part).eq("status", "cancelled"), fail);
       return tickets.map((t): News => ({ kind: "cancelled", id: t.id, agent_id: t.agent_id, project_id: t.project_id, at: at.get(t.id) as string, text: t.title, about: null }));
     })(),
     (async () => {
-      const acts = rowsOf<Act>(await db().from("audit_log").select("action,actor_id,object_id,at,detail").eq("action", FEEDBACK).in("actor_id", userIds).gte("at", since).order("at", { ascending: false }).limit(1000), fail);
+      const acts = await everyOf<Act>(userIds, (part) => db().from("audit_log").select("action,actor_id,object_id,at,detail").eq("action", FEEDBACK).in("actor_id", part).gte("at", since).order("at", { ascending: false }).order("id"), fail);
       const at = new Map(acts.map((a) => [a.object_id, a.at]));
       // Taken back, or opened again for a change, it is no news.
       const tickets = await inParts<Ticket>([...at.keys()], (part) => db().from("tasks").select("id,agent_id,project_id,title").in("id", part).eq("status", "delivered").eq("agent_feedback", "not_used"), fail);
@@ -203,7 +203,7 @@ export async function newsFrom(userIds: string[], viewer: Viewer, fail: Fail): P
     })(),
     (async () => {
       // One that hangs on a conversation is seen there. One on a request is news while that is open.
-      const added = rowsOf<{ id: string; project_id: string; task_id: string | null; name: string; created_at: string; uploaded_by: string }>(await db().from("files").select("id,project_id,task_id,name,created_at,uploaded_by").in("kind", ["project", "attachment"]).is("event_id", null).in("uploaded_by", userIds).gte("created_at", since).order("created_at", { ascending: false }).limit(1000), fail);
+      const added = await everyOf<{ id: string; project_id: string; task_id: string | null; name: string; created_at: string; uploaded_by: string }>(userIds, (part) => db().from("files").select("id,project_id,task_id,name,created_at,uploaded_by").in("kind", ["project", "attachment"]).is("event_id", null).in("uploaded_by", part).gte("created_at", since).order("created_at", { ascending: false }).order("id"), fail);
       const on = [...new Set(added.flatMap((f) => f.task_id ?? []))];
       const tickets = new Map((await inParts<Ticket & { created_at: string; created_by: string | null }>(on, (part) => db().from("tasks").select("id,agent_id,project_id,title,created_at,created_by").in("id", part).in("status", OPEN_WORK), fail)).map((t) => [t.id, t]));
       return added

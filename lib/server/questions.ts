@@ -4,7 +4,7 @@
  * An answer is words for the VA to read. It never touches the note's sentence, its day, a ticket or a promise.
  */
 import type { Fact } from "@/lib/types";
-import { inParts } from "./needed";
+import { everyOf } from "./needed";
 import { db } from "./supabase";
 
 /** The VA wrote, changed or (null) removed the question on a note. */
@@ -57,11 +57,7 @@ export function onNotes(rows: NoteRow[]): Map<string, OnNote> {
 
 /** What stands on these notes, read from the log. */
 export async function readOnNotes(ids: string[], fail: (error: unknown) => Error): Promise<Map<string, OnNote>> {
-  return onNotes(await inParts(ids, 100, async (part) => {
-    const res = await db().from("audit_log").select("object_id,action,detail,at").in("action", [ASK, SETTLED, "fact.answer", "fact.answer_undo"]).in("object_id", part).order("at", { ascending: false }).limit(1000);
-    if (res.error) throw fail(res.error);
-    return ((res.data ?? []) as NoteRow[]).reverse();
-  }));
+  return onNotes(await everyOf<NoteRow>(ids, (part) => db().from("audit_log").select("object_id,action,detail,at").in("action", [ASK, SETTLED, "fact.answer", "fact.answer_undo"]).in("object_id", part).order("at").order("id"), fail));
 }
 
 const asked = (line: string) => (/[.?!]$/.test(line) ? line : `${line}?`);
