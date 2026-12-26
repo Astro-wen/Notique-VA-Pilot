@@ -600,7 +600,7 @@ export function AgentProject({ projectId, preview, onBack, onDeleted, openReques
           </div>
         ) : null}
       </div>
-      <PastLine client={data.project} plain={preview} onChanged={() => reload(true)} />
+      <PastLine client={data.project} plain={preview} onChanged={() => reload(true)} open={preview ? undefined : { count: data.tasks.filter((t) => ["received", "in_progress", "waiting"].includes(t.status)).length, va: vaName, see: () => setTab("tasks") }} />
 
       <Tabs
         className="mt-3"

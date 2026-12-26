@@ -18,7 +18,7 @@ export function PastButton({ client, empty, disabled, onPast, onDelete }: { clie
 }
 
 /** Stands under the name on the page of a past client, with the way back. */
-export function PastLine({ client, onChanged, plain }: { client: Client; onChanged: () => Promise<unknown>; /** Only says it. */ plain?: boolean }) {
+export function PastLine({ client, onChanged, plain, open }: { client: Client; onChanged: () => Promise<unknown>; /** Only says it. */ plain?: boolean; /** For the User: the requests that go on, and the way to them. */ open?: { count: number; va: string | null; see: () => void } }) {
   const [busy, setBusy] = useState(false);
   const [failed, setFailed] = useState<string | null>(null);
   async function back() {
@@ -48,6 +48,16 @@ export function PastLine({ client, onChanged, plain }: { client: Client; onChang
             <p role="alert" className="basis-full text-[13px] text-bad">
               {failed}
             </p>
+          ) : null}
+          {open?.count ? (
+            <div className="flex basis-full items-center justify-between gap-3 text-sm text-ink-2">
+              <p className="min-w-0 tabular-nums">
+                {open.va ? `${open.va} still has ${open.count} open ${open.count === 1 ? "request" : "requests"} for this client.` : `${open.count} ${open.count === 1 ? "request for this client is" : "requests for this client are"} still open.`}
+              </p>
+              <Button variant="link" size="sm" className="shrink-0 pointer-coarse:!h-11" onClick={open.see}>
+                See
+              </Button>
+            </div>
           ) : null}
         </div>
       </div>
