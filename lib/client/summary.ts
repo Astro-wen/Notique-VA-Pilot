@@ -1,10 +1,10 @@
 /* What the summary of a conversation says that its notes do not. Nothing is stored and no model is asked. */
 import type { Fact } from "@/lib/types";
 import { dayForm, longDay } from "@/lib/server/work";
-import { correctedAway, namesGone, stillThere, type CorrectedAway } from "./amounts";
+import { amountParts, correctedAway, namesGone, stillThere, type CorrectedAway } from "./amounts";
 import { saidDays } from "./figures";
 
-type Note = Pick<Fact, "statement" | "ai_statement"> & { verdict: string } & Partial<Pick<Fact, "follow_up_date" | "day_was">>;
+type Note = Pick<Fact, "section" | "statement" | "ai_statement"> & { verdict: string } & Partial<Pick<Fact, "follow_up_date" | "day_was">>;
 
 const NUMBER = /\d[\d,]*(?:\.\d+)?(?:\s?(?:million|thousand|k|m)\b)?/gi;
 /** What the numbers of a text are worth, also without the sign: "660", "1.2 million". */
@@ -16,7 +16,8 @@ const older = (summary: string, is: string) => /\b(?:from|instead of|not|off|was
 
 /**
  * The older amounts and days that a summary still says, as it writes them, though a note was given others in their
- * place. One that another note of the conversation still names, or that stands beside its new one, is left out.
+ * place. One that another note of the conversation still names, or that stands beside its new one, is left out. A
+ * promise that only repeats the older one, where it is struck as on a ticket, does not count as naming it.
  * read: the day of the conversation.
  */
 export function staleIn(summary: string, notes: Note[], read: string): string[] {
@@ -25,7 +26,9 @@ export function staleIn(summary: string, notes: Note[], read: string): string[] 
     const words: CorrectedAway[] = n.ai_statement && n.ai_statement.trim() !== n.statement.trim() ? correctedAway(n.ai_statement, n.statement, read) : [];
     const day: CorrectedAway[] = n.day_was && n.follow_up_date && !words.some((c) => c.was === n.day_was) ? [{ was: n.day_was, now: longDay(n.follow_up_date), said: n.statement }] : [];
     const others = notes.filter((x) => x !== n && x.verdict !== "declined");
-    const gone = [...words, ...day].filter((c) => c.now && !holdsNew(c) && !others.some((x) => x.follow_up_date === c.was || namesGone(x.statement, [c])));
+    const change = { statement: n.statement, before: n.ai_statement, at: "", checked: true, by_user: true };
+    const stands = (x: Note) => (x.section === "next_steps" && words.length ? amountParts(x.statement, [change], [], read).map((p) => (p.now === undefined ? p.text : " ")).join("") : x.statement);
+    const gone = [...words, ...day].filter((c) => c.now && !holdsNew(c) && !others.some((x) => x.follow_up_date === c.was || namesGone(stands(x), [c])));
     return stillThere(summary, gone).map((c) => c.is).filter((is) => !older(summary, is));
   });
   return Array.from(new Set(stale));

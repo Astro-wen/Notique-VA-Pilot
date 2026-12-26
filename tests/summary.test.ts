@@ -4,10 +4,10 @@ import { profileNote } from "@/components/dealNote";
 import { correctedParts, inBrackets, withOldDay } from "@/lib/client/promises";
 import { inNoNote, staleIn } from "@/lib/client/summary";
 import { leavesIt } from "@/lib/server/lastTalk";
-import type { Fact } from "@/lib/types";
+import type { Fact, Section } from "@/lib/types";
 
 const READ = "2026-12-25";
-const note = (statement: string, more: Record<string, unknown> = {}) => ({ statement, ai_statement: statement, verdict: "approved", changed_from: null, follow_up_date: null, follow_up_condition: null, ...more });
+const note = (statement: string, more: Record<string, unknown> = {}) => ({ section: "decisions" as Section, statement, ai_statement: statement, verdict: "approved", changed_from: null, follow_up_date: null, follow_up_condition: null, ...more });
 
 test("e3: only a certain yes leaves the note as it is", () => {
   const says = (statement: string, text: string, question: string | null = null, not_right?: string) => leavesIt({ section: "budget", statement, ai_statement: statement, verdict: "insufficient", verified_at: null, resolved_at: "x", answer: { text, question, not_right } });
@@ -38,6 +38,10 @@ test("e24 e30: the older amount or day that a summary still says", () => {
   assert.deepEqual(staleIn(SAID, [now, note("The bank lends on $595,000.", { verdict: "declined" })], READ), ["$595,000"]);
   assert.deepEqual(staleIn(SAID, [{ ...now, verdict: "declined" }], READ), []);
   assert.deepEqual(staleIn(SAID, [note(was)], READ), []);
+  // A promise that only repeats the older one is no note that gives it. A promise about another thing is.
+  const promise = (words: string) => note(words, { section: "next_steps" as Section });
+  assert.deepEqual(staleIn(SAID, [now, promise("Ruth will write the listing for 22 Garnet Lane at $595,000.")], READ), ["$595,000"]);
+  assert.deepEqual(staleIn(SAID, [now, promise("Ruth will ask the bank about the loan of $595,000.")], READ), []);
   // An amount that only left the note is no wrong one.
   assert.deepEqual(staleIn(SAID, [{ ...now, statement: "Dana wants to list 22 Garnet Lane." }], READ), []);
   // The day alone was moved. The words of the note keep the older one.
