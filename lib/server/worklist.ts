@@ -24,7 +24,7 @@ import { firstName } from "@/lib/client/who";
 import { practiceMailAllowed } from "./mail/practice/allowed";
 import { dayText as dayIn, missesDay, spanWords, tzAbbr, wantedText } from "@/lib/client/format";
 import type { AmountPart } from "@/lib/client/amounts";
-import { CALLED_OFF, HAPPENED, STREET_NEXT, WEEK_OF, writtenDates } from "@/lib/client/figures";
+import { CALLED_OFF, HAPPENED, NOT_THEN, STREET_NEXT, WEEK_OF, oneDay, writtenDates } from "@/lib/client/figures";
 import { standsAt } from "@/lib/ticketOrder";
 import { CLOSED, FINISHED, OPEN_CONVERSATION, OPEN_WORK } from "@/lib/tickets";
 
@@ -142,6 +142,8 @@ export interface NoteIn {
   day_off?: boolean;
   /** The User's own words on a checked note, until the VA has settled it. */
   said?: boolean;
+  /** With said: the note named a day ahead before. */
+  had_day?: boolean;
 }
 
 export interface ClientIn {
@@ -303,9 +305,11 @@ export function namesMore(text: string): boolean {
 
 /** The sections whose words are read for a day. Left out: a question, and the ones that say who somebody is, why they move, what they wish for and what may go wrong. Their days are mostly not days to be ready for. */
 const DAY_SECTIONS = ["timeline", "properties", "decisions", "budget", "next_steps"];
+/** Of these a note is a deadline or a promise, so a bare 12/29 in it is a day. */
+const OF_A_DAY = ["timeline", "next_steps"];
 const DATE = "(?:[A-Z][a-z]+day,?\\s+)?(?:Jan|Feb|Mar|Apr|May|Jun|Jul|Aug|Sep|Oct|Nov|Dec)[a-z]*\\.?\\s+\\d";
-/** "the week of January 4", "Monday, December 28 or Tuesday", "the January 2 showing is cancelled", "the photos move off January 14". */
-const NO_ONE_DAY = [WEEK_OF, /\bor\s+(?:Mon|Tues|Wednes|Thurs|Fri|Satur|Sun)day\b/, CALLED_OFF, new RegExp(`\\b[Pp]ostpone(?!d to ${DATE})`), /\b(?:not|never|\w+n't|cannot|may|might|could|if)\b[^.]*\bpostponed to\b/i, new RegExp(`\\b[Nn]o\\s+(?:showing|inspection)s?\\s+on\\s+${DATE}`), new RegExp(`\\b[Rr]eject\\w*\\s+the\\s+(?:[\\w ]*\\bdate\\s+of\\s+)?${DATE}`), new RegExp(`\\b(?:not(?: on| by)?|instead of|[Mm]ov(?:e|es|ed|ing)\\s(?:[^.]*\\s)?(?:off|from))\\s+${DATE}`)];
+/** "the week of January 4", "the January 2 showing is cancelled", "not January 2", and what NOT_THEN has. */
+const NO_ONE_DAY = [WEEK_OF, CALLED_OFF, ...NOT_THEN, new RegExp(`\\b(?:not(?: on| by)?|instead of|[Mm]ov(?:e|es|ed|ing)\\s(?:[^.]*\\s)?from)\\s+${DATE}`)];
 /** Outside Timeline a day is often one something happened on, or a guess: "the roof was replaced December 28", "around January 5". */
 const NOT_AHEAD = [/\b(?:ago|since|last year|every year|birthday|anniversary)\b/i, HAPPENED, new RegExp(`\\b(?:around|about|roughly|sometime)\\s+${DATE}`)];
 
@@ -533,6 +537,7 @@ export function placeCheckin(count: number, last: Date | null, now: Date, tz: st
  * A promise is read by its words like the others, unless they only say that something will be asked, or somebody took its day off.
  * A note with an open ticket is left to the ticket, and one whose ticket was delivered is done.
  * A day that has passed is not coming up, so it is not listed.
+ * What the User typed over a checked note is read as the Day field beside it reads it (oneDay), from the day it was typed.
  */
 export function noteDay(n: NoteIn, now: Date, tz: string): number | null {
   if (n.tickets.some((s) => OPEN_WORK.includes(s) || s === "delivered")) return null;
@@ -541,14 +546,24 @@ export function noteDay(n: NoteIn, now: Date, tz: string): number | null {
   const dated = dayOf(n.follow_up_date);
   if (dated !== null) return near(dated) ? dated : null;
   if (!DAY_SECTIONS.includes(n.section) || (n.section === "next_steps" && (n.day_off || /\b(?:whether|if)\b/i.test(n.statement)))) return null;
-  const words = n.typed ? writtenDates(n.statement) : n.statement;
   const said = new Date(n.said_at);
   if (Number.isNaN(said.getTime())) return null;
+  if (n.said) {
+    const day = saidDay(n, tz);
+    return day !== null && near(day) ? day : null;
+  }
+  const words = n.typed ? writtenDates(n.statement, OF_A_DAY.includes(n.section)) : n.statement;
   // "The closing moved from December 28 to January 15" names two days, and which one counts is not for us to guess.
   if (namesMore(words) || [...NO_ONE_DAY, ...(n.section === "timeline" ? [] : NOT_AHEAD)].some((not) => not.test(words))) return null;
   const [day] = datesInText(words, localParts(said, tz));
   return day !== undefined && near(day) ? day : null;
 }
+
+/** The one day that a correction of the User names, as its words read. */
+const saidDay = (n: Pick<NoteIn, "statement" | "section" | "had_day" | "said_at">, tz: string) => dayOf(oneDay(n.statement, new Date(localDay(new Date(n.said_at), tz) * DAY_MS).toISOString().slice(0, 10), n.had_day || OF_A_DAY.includes(n.section)));
+
+/** A correction of a note that had a day, and the new words name none that can be read. Only the VA can tell, so it stays on the list. */
+const dayUnread = (n: NoteIn, tz: string) => !!n.said && !!n.had_day && !n.follow_up_date && !n.tickets.some((s) => OPEN_WORK.includes(s) || s === "delivered") && saidDay(n, tz) === null;
 
 /**
  * How many days a client has been quiet, or null when it is not quiet.
@@ -681,9 +696,11 @@ export function buildWorklist(input: WorklistInput, now: Date): Worklist {
   for (const n of input.notes) {
     const user = users.get(n.agent_id);
     if (!user || past.has(n.project_id)) continue;
+    const today = localDay(now, user.timezone);
+    // Until a VA has opened it, it stands under New messages.
+    if (dayUnread(n, user.timezone) && !input.news?.some((x) => x.id === n.id)) add({ group: "dates", rank: 0, day: today, at: 0, reason: "Not settled yet", tone: "plain", when: null }, { key: `note:${n.id}`, kind: "note", ...whose(n.agent_id, n.project_id), title: `${user.name.split(" ")[0] || "the User"} said: ${n.statement}`, open: { to: "client", project_id: n.project_id, note: n.id } });
     const day = noteDay(n, now, user.timezone);
     if (day === null) continue;
-    const today = localDay(now, user.timezone);
     const start = new Date(day * DAY_MS);
     add(
       { group: "dates", rank: 0, day, at: zonedInstant(start.getUTCFullYear(), start.getUTCMonth() + 1, start.getUTCDate(), 0, 0, user.timezone).getTime(), ...dayReason(day, today), when: dayText(day, today) },

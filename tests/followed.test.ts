@@ -3342,7 +3342,7 @@ test("U33: a note she corrected stays among what comes up with her words and the
   const say = (statement?: string) => user("answerFact", { fact_id: f.id, answer: "not_right", from_statement: f.statement, statement });
   const hers = `The financing contingency ends on ${words}.`;
   await say(hers);
-  assert.deepEqual(await coming(), [[ymd, hers, true, false]]);
+  assert.deepEqual(await coming(), [[ymd, hers, true, true]]);
   await user("answerFact", { fact_id: f.id, answer: "undo" });
   assert.deepEqual((await coming()).map((c: unknown[]) => c[1]), [f.statement]);
   // Words without a day, with two, with a far one, and none at all.
@@ -4128,4 +4128,29 @@ test("e6: the day of the inspection named in a promise is not the day of the pro
   assert.equal(await day(summary, "Diane will send Connie a short summary of the offer by Friday, January 15.", "2027-01-15", "Connie: The offer is $462,000 now.\nDiane: Then you will have the summary by Friday, January 15."), "2027-01-15");
   // The older day was the one of the inspection too: it goes with that.
   assert.equal(await day({ ...summary, statement: "Diane will send Connie a short summary of the offer and the inspection on Tuesday, January 12.", follow_up_date: "2027-01-12" }, now, "2027-01-15", moved), "2027-01-15");
+});
+
+test("e11: a correction is read as the Day field reads it, from the day it was typed, and one without a day stays on the VA's Today", async () => {
+  const [[, old], [ymd, words], [next]] = [soonDay(4), soonDay(3), soonDay(1)];
+  const first = await add(user, "Dates", "text_upload", [{ section: "properties", statement: `The inspection at 9 Elm Street is ${old}.` }]);
+  await submit(first);
+  const f = factOf(first);
+  const hers = async () => (await herCard()).coming.map((c: Row) => [c.day, c.text, c.unverified]);
+  const dates = async () => ((await va("vaWorklist", {})).groups.find((g: Row) => g.key === "dates")?.items ?? []).map((i: Row) => [i.title, i.reason, i.when, i.open.note]);
+  const plainDay = (long: string) => long.split(", ")[1];
+  for (const [said, day] of [["it is tomorrow at 10", next], [`The inspection is ${plainDay(words)}, not ${plainDay(old)}.`, ymd], [`it is ${Number(ymd.slice(5, 7))}/${Number(ymd.slice(8))} 10am`, ymd]]) {
+    await user("answerFact", { fact_id: f.id, answer: "not_right", from_statement: f.statement, statement: said });
+    await va("vaOpened", { project_id: PROJECT, place: "note", note_id: f.id });
+    assert.deepEqual(await hers(), [[day, said, true]]);
+    assert.deepEqual((await dates()).map((x: Row) => [x[0], x[3]]), [[`Diane said: ${said}`, f.id]]);
+    await user("answerFact", { fact_id: f.id, answer: "undo" });
+  }
+  const said = "The seller wants another inspector first.";
+  await user("answerFact", { fact_id: f.id, answer: "not_right", from_statement: f.statement, statement: said });
+  // Not opened yet: it stands under New messages.
+  assert.deepEqual([await hers(), await dates()], [[], []]);
+  await va("vaOpened", { project_id: PROJECT, place: "note", note_id: f.id });
+  assert.deepEqual([await hers(), await dates()], [[], [[`Diane said: ${said}`, "Not settled yet", null, f.id]]]);
+  await va("settleAnswer", { fact_id: f.id, from_statement: f.statement, statement: said });
+  assert.deepEqual([await hers(), await dates()], [[], []]);
 });

@@ -13,6 +13,7 @@ interface Row {
   statement: string;
   /** When she said these words, for a note she corrected. */
   said_at?: string;
+  had_day?: boolean;
   follow_up_date: string | null;
   verdict: string;
   verified_by: string | null;
@@ -58,8 +59,8 @@ export async function comingUp(
       const heard = Array.isArray(r.events) ? r.events[0] : r.events;
       if (!heard || old.has(r.id) || settled.has(r.id)) return [];
       const typed = !!r.said_at || r.verdict === "edited" || r.verified_by === user.id;
-      const day = noteDay({ ...r, agent_id: user.id, follow_up_date: days.has(idea(r)) ? (days.get(idea(r)) ?? null) : r.follow_up_date, day_off: days.has(idea(r)) && !days.get(idea(r)), typed, said_at: r.said_at ?? heard.occurred_at, tickets: (r.tasks ?? []).map((t) => t.status) }, now, user.timezone);
-      return day === null ? [] : [{ id: r.id, project_id: r.project_id, day: ymd(day), text: r.statement, ...(r.said_at ? { said: true } : {}), unverified: !r.said_at && (r.verdict === "insufficient" || (heard.status !== "submitted" && r.verified_by !== user.id)) }];
+      const day = noteDay({ ...r, said: !!r.said_at, agent_id: user.id, follow_up_date: days.has(idea(r)) ? (days.get(idea(r)) ?? null) : r.follow_up_date, day_off: days.has(idea(r)) && !days.get(idea(r)), typed, said_at: r.said_at ?? heard.occurred_at, tickets: (r.tasks ?? []).map((t) => t.status) }, now, user.timezone);
+      return day === null ? [] : [{ id: r.id, project_id: r.project_id, day: ymd(day), text: r.statement, ...(r.said_at ? { said: true } : {}), unverified: !!r.said_at || (r.verdict === "insufficient" || (heard.status !== "submitted" && r.verified_by !== user.id)) }];
     })
     .sort((a, b) => a.day.localeCompare(b.day));
 }

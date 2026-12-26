@@ -235,14 +235,31 @@ export function saidDays(text: string, today: string): SaidDay[] | null {
 const TYPED_SLASH = /(?<![\d/.$])(?<!\b(?:an?|the)\s+)(\d{1,2})\/(\d{1,2})(?:\/(\d{4}|\d{2}))?(?![\d/%])/gi;
 /** Another date or number behind it, "12/28 or 29", or a verb: "12/29 works". */
 const TYPED_ON = /^\s*[-\u2013&/]\s*\d|^\s+(?:to|or|and|is|was|will|works?)\b/i;
+/** A time straight behind it: "12/29 5pm", "12/29 10:30", "12/29 @ 10", "12/31 midnight". */
+const TYPED_TIME = /^\s*@\s*\d{1,2}(?![\d/])|^\s+(?:\d{1,2}(?::\d{2})?\s?[ap]\.?m\b|\d{1,2}:\d{2}(?!\d)|midnight\b)/i;
+/** A word that makes the number behind it a day, or its weekday: "by 12/29", "tues 12/29". */
+const DAY_LEADS = /\b(?:by|on|due|before|until|till|no\s+later\s+than|(?:mon|tues?|wed(?:nes)?|thu(?:rs?)?|fri|sat(?:ur)?|sun)(?:day)?\.?,?)\s+$/i;
+/** Words of a deadline or an appointment. */
+const OF_A_DAY = /\b(?:inspections?|appraisals?|clos(?:es?|ing(?!\s+costs?))|showings?|tours?|open\s+house|walk-?\s?throughs?|appointments?|meetings?|deadlines?|contingenc(?:y|ies)|expires?|ends?|due)\b/i;
+/** "6 1/2", "6-1/8". "December 28 12/30" and "12/28-12/30" have none. */
+const WHOLE_NUMBER = new RegExp(`(?<![\\d/]|\\b${MONTH}\\.?\\s+)\\b\\d+[\\s-]+$`, "i");
+const HOME_IS = /\b(?:house|home|condo|unit|place|property|townhouse|townhome|apartment|bungalow|duplex|ranch|listing)\s+(?:is|was|has)\s+(?:(?:now|really|actually|only|just)\s+)?$/i;
+const WITH_A_ROOM = /^\s+(?:with|and|plus)\s+(?:(?:an?|one|two|three|\d+)\s+)?(?:[a-z-]+\s+){0,2}(?:garage|carport|den|yard|pool|basement|office|loft|attic|deck|patio|porch|garden|fireplace)s?\b/i;
+/** Beds and baths: "The house is 3/2", "3/2 with a garage". */
+const bedsAndBaths = (m: string, d: string, head: string, tail: string) => Number(m) < 10 && Number(d) < 7 && ((HOME_IS.test(head) && !OF_A_DAY.test(head)) || WITH_A_ROOM.test(tail));
 
-/** Words a person typed, with their dates written as a note writes them: "december 29", "DEC 29" and "12/29" become "December 29", "Dec 29" and "December 29". */
-export function writtenDates(typed: string): string {
+/**
+ * Words a person typed, with their dates written as a note writes them: "december 29", "DEC 29" and "12/29" become "December 29", "Dec 29" and "December 29".
+ * dated: the note is a deadline or an appointment. In any other a bare 12/29 is a day only behind a word such as "by", or in words about a deadline or an appointment.
+ */
+export function writtenDates(typed: string, dated = true): string {
   const capital = (word: string) => word[0].toUpperCase() + word.slice(1).toLowerCase();
   return typed
     .replace(TYPED_SLASH, (all: string, m: string, d: string, y: string | undefined, at: number) => {
       const tail = typed.slice(at + all.length);
-      if (!MONTH_NAMES[Number(m) - 1] || !Number(d) || Number(d) > 31 || FRACTION.test(tail) || (!y && !DATE_ENDS.test(tail) && !TYPED_ON.test(tail))) return all;
+      if (!MONTH_NAMES[Number(m) - 1] || !Number(d) || Number(d) > 31 || FRACTION.test(tail) || (!y && !DATE_ENDS.test(tail) && !TYPED_ON.test(tail) && !TYPED_TIME.test(tail))) return all;
+      const head = typed.slice(0, at);
+      if (!y && (WHOLE_NUMBER.test(head) || bedsAndBaths(m, d, head, tail) || !(dated || DAY_LEADS.test(head) || OF_A_DAY.test(typed)))) return all;
       return `${MONTH_NAMES[Number(m) - 1]} ${Number(d)}${y ? `, ${y.length === 2 ? `20${y}` : y}` : ""}`;
     })
     .replace(new RegExp(`\\b${MONTH}(?=\\.?\\s+\\d{1,2}(?!\\d))`, "gi"), (month: string, at: number, all: string) => {
@@ -258,10 +275,24 @@ export const WEEK_OF = /\bweek(?:end)?\s+(?:of|starting|beginning)\b/i;
 export const CALLED_OFF = /\b(?:cancel|call(?:ed|s|ing)? off|no longer\b|does(?: not|n't) work\b|(?:fell|falls|fallen) through\b)/i;
 export const HAPPENED = /(?<!\bbe )\b(?:built|bought|purchased|sold|replaced|installed|remodeled|renovated|repaired|painted|passed|married|divorced|died|born)\b/i;
 
-/** The one day ahead that words name, YYYY-MM-DD, to be put in the Day field beside them. Null when they name none, several or one that is off. said: the day they were typed. */
-export function oneDay(words: string, said: string): string | null {
-  if ([WEEK_OF, CALLED_OFF, HAPPENED].some((not) => not.test(words))) return null;
-  const all = mentions(writtenDates(words), said).filter((m) => m.rank > 0);
+const DATE = "(?:[A-Z][a-z]+day,?\\s+)?(?:Jan|Feb|Mar|Apr|May|Jun|Jul|Aug|Sep|Oct|Nov|Dec)[a-z]*\\.?\\s+\\d";
+/** "Monday, December 28 or Tuesday", "the inspection on December 28 is postponed", "no open house on December 27", "the photos move off January 14". Dates are read as a note writes them. */
+export const NOT_THEN = [
+  /\bor\s+(?:Mon|Tues|Wednes|Thurs|Fri|Satur|Sun)day\b/,
+  new RegExp(`\\b[Pp]ostpone(?!d (?:from ${DATE}[^.]*? )?to ${DATE})`),
+  /\b(?:not|never|\w+n['\u2019]?t|cannot|may|might|could|if)\b[^.]*\bpostponed to\b/i,
+  new RegExp(`\\b[Nn]o\\s+(?:\\w+\\s+)?(?:showing|inspection|appraisal|closing|open\\s+house|tour|walk-?\\s?through|appointment|meeting|visit)s?\\s+(?:on\\s+)?${DATE}`),
+  new RegExp(`\\b(?:[Cc]annot|[Cc]an['\u2019]?t|[Cc]an\\s+not)\\s[^.,;]*?${DATE}`),
+  new RegExp(`\\b(?:will\\s+not|won['\u2019]?t)\\s+(?:come|be\\s+(?:there|here|home)|attend|happen|take\\s+place)\\s+(?:on\\s+)?${DATE}`),
+  new RegExp(`\\b(?:[Rr]eject|[Dd]eclin)\\w*\\s+the\\s+(?:[\\w ]*\\bdate\\s+of\\s+)?${DATE}`),
+  new RegExp(`\\b[Mm]ov(?:e|es|ed|ing)\\s(?:[^.]*\\s)?off\\s+${DATE}`),
+];
+
+/** The one day ahead that words name, YYYY-MM-DD, to be put in the Day field beside them. Null when they name none, several or one that is off. said: the day they were typed. dated: see writtenDates. */
+export function oneDay(words: string, said: string, dated = true): string | null {
+  const written = writtenDates(words, dated);
+  if ([WEEK_OF, CALLED_OFF, HAPPENED, ...NOT_THEN].some((not) => not.test(written))) return null;
+  const all = mentions(written, said).filter((m) => m.rank > 0);
   return all.length > 0 && all.every((m) => m.due && m.day === all[0].day) ? all[0].day : null;
 }
 

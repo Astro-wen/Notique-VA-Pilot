@@ -1030,3 +1030,35 @@ test("d43: postponed to one day counts like moved to, and a day that is off does
     "The house was sold as is. The inspection is Tuesday, December 29.",
   ]) assert.equal(day(statement), null, statement);
 });
+
+/* ---------- Which days are read from typed words (round 29, wave 5) ---------- */
+
+test("e9: a time may stand straight behind a typed 12/29", () => {
+  for (const words of ["it is due 12/29 10am", "12/29 5pm", "inspection is 12/29 10:30", "12/29 @ 10", "tues 12/29 10am", "12/29 11:59pm", "12/29 midnight", "12/29 at 10", "december 29 5pm"]) {
+    assert.equal(oneDay(words, "2026-12-25"), "2026-12-29", words);
+    assert.equal(noteDay(note({ section: "timeline", statement: words, typed: true }), NOW, LA), TODAY + 6, words);
+  }
+  for (const words of ["12/29 homes", "12/29 10 homes"]) assert.equal(oneDay(words, "2026-12-25"), null, words);
+});
+
+test("e10: beds and baths, a share and a rate are no day", () => {
+  const day = (words: string, dated: boolean) => oneDay(words, "2026-12-25", dated);
+  for (const words of ["it's 1/1, not 2/1", "It's 3/2", "The house is 3/2", "3/2 with a garage", "3/2 and a den", "It is 6 1/2.", "rate is 6 1/8", "6-1/8", "we split the cost 1/2"]) assert.equal(day(words, false), null, words);
+  // In a deadline a bare one is the day, and these never are.
+  for (const words of ["The house is 3/2", "3/2 with a big garage", "It is 6 1/2.", "rate is 6 1/8"]) assert.equal(day(words, true), null, words);
+  assert.equal(day("It's 1/2", true), "2027-01-02");
+  for (const words of ["by 1/2", "it is due 1/2", "sat 1/2", "the inspection is 1/2", "The closing on the house is 1/2", "open house is 1/2", "1/2/27"]) assert.equal(day(words, false), "2027-01-02", words);
+  assert.equal(noteDay(note({ section: "properties", statement: "it's 12/28, not 2/1", typed: true }), NOW, LA), null);
+  assert.equal(noteDay(note({ section: "properties", statement: "the appraisal is 12/28", typed: true }), NOW, LA), TODAY + 5);
+});
+
+test("e37: a thing that does not happen on a day does not come up on it", () => {
+  const day = (statement: string) => noteDay(note({ section: "properties", statement }), NOW, LA);
+  for (const statement of ["No open house on December 27.", "There will be no appraisal on December 29.", "There is no closing on December 30.", "The inspector cannot come on December 29.", "The seller declined the December 29 showing.", "Ruth will not come on December 28.", "The inspector can't make December 29.", "The seller won't be there on Tuesday, December 29."]) {
+    assert.equal(day(statement), null, statement);
+    // Nor is it offered in the Day field.
+    assert.equal(oneDay(statement, "2026-12-25"), null, statement);
+  }
+  assert.equal(oneDay("the inspector can't make 12/29", "2026-12-25"), null);
+  for (const statement of ["There is no doubt about the inspection on December 28.", "There is no change to the closing on December 28.", "The buyers cannot wait. The closing is December 28.", "The seller accepted the December 28 showing."]) assert.equal(day(statement), TODAY + 5, statement);
+});

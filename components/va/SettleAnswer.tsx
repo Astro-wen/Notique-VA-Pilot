@@ -20,7 +20,8 @@ export function SettleAnswer({ fact, tz, checking, busy, onDone, onSaved }: { fa
   const wrong = fact.answer?.not_right;
   const given = fact.answer?.day;
   // The day the words name is stored with them, so that it stays among what comes up. A promise is asked for its own day.
-  const named = draft && !promise && !(given !== undefined && draft.statement === fact.answer?.text) ? oneDay(draft.statement, toLocalInput(fact.answer?.at ?? null, tz).slice(0, 10)) : null;
+  const said = toLocalInput(fact.answer?.at ?? null, tz).slice(0, 10);
+  const named = draft && !promise && !(given !== undefined && draft.statement === fact.answer?.text) ? oneDay(draft.statement, said, fact.section === "timeline" || !!fact.follow_up_date || !!oneDay(fact.statement, said, false)) : null;
   const day = draft?.day ?? named ?? (given !== undefined ? given : fact.follow_up_date) ?? "";
   const dated = promise || !!named || !!draft?.day || (wrong && !!(given || fact.follow_up_date));
 
