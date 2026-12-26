@@ -839,6 +839,7 @@ def main():
         clients(browser, session)
         small_words(browser, session)
         her_requests(browser, session)
+        one_client(browser, session)
         staff_look(browser, session)
         browser.close()
     failed = [r for r in RESULTS if not r[1]]
@@ -1560,6 +1561,218 @@ def small_words(browser, session):
     ctx.close()
     ME.clear()
     ME.update(before)
+
+
+def one_client(browser, session):
+    """The page of one client on a phone: asking for an update, what was said, numbers that call, the last talk, past clients, and a note checked while she fixes it."""
+    S.update(fresh_state())
+    for k in ("moved", "own", "earlier", "files"):
+        S.pop(k, None)
+    S["confirm"] = []
+    S["facts"] += [dict(fact(8, "people", None, "Ray", "Ray Holcomb is the inspector, 206-555-0184."), id="ray")]
+    page_of = {}  # what getProject says beside the usual
+    slow, refuse = [], []
+
+    def answer(route):
+        body = json.loads(route.request.post_data or "{}")
+        fn, args = body.get("fn"), body.get("args") or {}
+        if fn in refuse:
+            S["calls"].append((fn, args))
+            submit()
+            return route.fulfill(status=409, content_type="application/json", body=json.dumps({"error": "Someone just changed this note. Check it again."}))
+        if fn == "answerFact" and args["answer"] == "not_right":
+            S["calls"].append((fn, args))
+            data = {"ok": True}
+        elif fn == "addClientContact":
+            S["calls"].append((fn, args))
+            page_of["contacts"] = [{"id": "k1", "project_id": PID, "kind": args["kind"], "value": "+12065550184", "person": args["person"]}]
+            slow.append(1)
+            data = page_of["contacts"]
+        else:
+            data = handle(fn, args)
+        if fn == "updateProject" and "archive" in args:
+            page_of["archived_at"] = NOW if args["archive"] else None
+        if fn == "getProject":
+            if slow:
+                slow.clear()
+                time.sleep(0.8)
+            more = dict(page_of)
+            data = dict(data, project=dict(data["project"], archived_at=more.pop("archived_at", None)), **more)
+        route.fulfill(status=200, content_type="application/json", body=json.dumps({"data": data}))
+
+    def submit():
+        """The assistant submits the conversation."""
+        for f in S["facts"]:
+            if f["event_id"] == EV2:
+                f.update(unverified=False, verdict="approved", verified_by_name="Aaron Wen")
+        page_of["events"] = [dict(event(EV2, "Texts: add Irvine to the list", "submitted"), verified_by="Aaron Wen")]
+
+    ctx = browser.new_context(viewport={"width": 390, "height": 844}, is_mobile=True, has_touch=True, timezone_id="America/Los_Angeles")
+    ctx.add_init_script(f"localStorage.setItem('sb-crrrdtqdkocgwrxvxqcd-auth-token', {json.dumps(json.dumps(session))});")
+    page = ctx.new_page()
+    errors = []
+    page.on("pageerror", lambda e: errors.append(str(e)))
+    page.clock.set_fixed_time(NOW)
+    page.route("**/api/rpc", answer)
+    page.route("**://*.supabase.co/**", lambda r: r.abort())
+    main = lambda: " ".join(page.inner_text("main").split())
+    tab = lambda name: page.click(f"[role=tab]:has-text('{name}')")
+    calls = lambda fn: sum(f == fn for f, _ in S["calls"])
+
+    def opened():
+        page.goto(f"{BASE}/agent?project={PID}")
+        page.wait_for_selector("h1:has-text('Dana Whitfield')")
+        page.wait_for_selector("section h3 button")
+
+    # An update to send
+    opened()
+    tab("Requests")
+    page.click("button:text-is('Ask VA1 for an update to send')")
+    page.wait_for_selector("[data-modal] textarea")
+    asked = "Write an update on where things stand that I can send to Dana Whitfield (run test)"
+    check("ucj-1: the link opens a new request that says what it asks for", page.locator("[data-modal] textarea").first.input_value() == asked, page.locator("[data-modal] textarea").first.input_value())
+    page.click("[data-modal] button[aria-label='Close']")
+    page.wait_for_selector("[data-modal]", state="detached")
+    page.click("button:text-is('New request')")
+    page.wait_for_selector("[data-modal] textarea")
+    check("ucj-1: New request opens empty", page.locator("[data-modal] textarea").first.input_value() == "")
+    page.click("[data-modal] button[aria-label='Close']")
+    page.wait_for_selector("[data-modal]", state="detached")
+    page.click("button:text-is('Ask VA1 for an update to send')")
+    page.click("[data-modal] button:has-text('Send to VA1')")
+    page.wait_for_selector("[data-modal] h2:has-text('Write an update')")
+    check("ucj-1: it goes once, for this client", calls("createTask") == 1 and (last_call("createTask")["title"], last_call("createTask")["project_id"]) == (asked, PID))
+
+    # What was said
+    page_of["events"] = [event(EV2, "Texts: add Irvine to the list", "ready"), dict(event(EV1, "Office meeting", "submitted"), source="transcript_upload")]
+    opened()
+    tab("Conversations")
+    card = page.locator("main div", has=page.locator("button:has-text('Show')"), has_text="Office meeting").last
+    card.locator("button:has-text('Show')").click()
+    said = card.locator("button:has-text('What was said')").first
+    check("ucj-2: a card of notes is not called a transcript", "Transcript" not in main() and "Today at 9:10 AM" in card.inner_text(), card.inner_text())
+    said.click()
+    check("ucj-2: What was said opens the words", card.locator("blockquote").first.is_visible() and card.locator("button:text-is('Quote')").count() == 0)
+    del page_of["events"]
+
+    # A number that calls, and a section opened low on the screen
+    opened()
+    people = page.locator("section h3 button", has_text="People and roles")
+    people.evaluate("(e) => window.scrollBy(0, e.getBoundingClientRect().top - innerHeight * 0.8)")
+    page.wait_for_timeout(200)
+    was = people.bounding_box()["y"]
+    people.click()
+    page.wait_for_timeout(1200)
+    ray = page.locator("[id='note-ray']")
+    check("ucj-9: a section opened low comes up, with its notes in sight", people.bounding_box()["y"] < was - 20 and ray.bounding_box()["y"] + ray.bounding_box()["height"] < 844, f"{was} {people.bounding_box()} {ray.bounding_box()}")
+    check("ucj-10: a phone number in a note calls, and the sentence reads the same", ray.locator("a[href='tel:2065550184']").inner_text() == "206-555-0184" and "Ray Holcomb is the inspector, 206-555-0184." in ray.inner_text(), ray.inner_text())
+
+    # A contact
+    page_of["contacts"] = []
+    opened()
+    page.click("button:text-is('Add contact')")
+    page.fill("[data-modal] [aria-label='Phone number']", "206 555 0184")
+    page.locator("[data-modal] [aria-label='Whose is it? (optional)']").last.fill("Ray Holcomb")
+    page.click("[data-modal] button:text-is('Save')")
+    page.wait_for_selector("[data-modal]", state="detached")
+    check("ubj-1: once the window is closed the page has the number", page.locator("main a[href='tel:+12065550184']").count() == 1 and calls("addClientContact") == 1 and last_call("addClientContact")["person"] == "Ray Holcomb", main()[:300])
+
+    # Only a person in a note
+    lone = dict(event("e-lone", "Note about the inspector", "ready"), source="note", summary="The note names the inspector.", occurred_at="2026-12-14T17:20:00+00:00")
+    S["earlier"] = [lone]
+    S["facts"].append(dict(fact(9, "people", None, "Lee", "Lee Park is the lender.", True), id="lee", event_id="e-lone"))
+    opened()
+    check("ucj-5: a note that only names a person leaves the last talk on top", "Latest conversation" in main() and "The note names the inspector" not in main() and "He will send the list" in main(), main())
+    S["facts"].append(dict(fact(9, "budget", "Budget", None, "Dana can go up to $910,000.", True), id="more", event_id="e-lone"))
+    opened()
+    check("ucj-5: a note with a price stands on top", "The note names the inspector" in main(), main())
+    S["facts"].pop()
+    page_of["events"] = [lone, dict(event(EV2, "Texts: add Irvine to the list", "submitted"), summary=None), dict(event(EV1, "Office meeting", "submitted"), summary=None)]
+    opened()
+    check("ucj-5: without a summary behind it, the note stands on top", "The note names the inspector" in main(), main())
+    del page_of["events"]
+    S["facts"] = [f for f in S["facts"] if f["event_id"] != "e-lone"]
+    S["earlier"] = []
+    page_of["pendingList"] = [{"id": "sent", "title": "Note", "occurred_at": NOW, "source": "note", "text": "Inspector is Ray Holcomb, 206-555-0184."}]
+    opened()
+    tab("Conversations")
+    page.wait_for_selector("text=Being read")
+    check("ucj-4: a note being read shows its words", "Inspector is Ray Holcomb, 206-555-0184." in main(), main())
+    del page_of["pendingList"]
+
+    # Past clients
+    opened()
+    page.locator("main button", has_text="Buyer").first.click()
+    page.click("main button:text-is('Move to past clients')")
+    page.wait_for_selector("p:text-is('Past client')")
+    page.wait_for_selector("main button:text-is('Move to past clients')", state="detached")
+    check("ucj-6: the menu under the name moves the client", last_call("updateProject") == {"project_id": PID, "archive": True})
+    check("ucj-7: the page says how many requests go on", "VA1 still has 3 open requests for this client." in main(), main())
+    page.click("main button:text-is('See')")
+    check("ucj-7: See opens Requests, and a past client has no update to ask for", page.locator("[role=tab][aria-selected=true]").inner_text() == "Requests" and "update to send" not in main().replace(asked, ""), main())
+    for t in S["tasks"]:
+        t["status"] = "cancelled" if t["status"] == "received" else t["status"]
+    opened()
+    check("ucj-7: without open requests it says nothing of them", "Past client" in main() and "open request" not in main(), main())
+    tab("Requests")
+    check("udj-6: the folded row says it in words", page.locator("button:has-text('3 cancelled requests')").count() == 1, main())
+    page.click("button:text-is('Move back to your clients')")
+    page.wait_for_selector("p:text-is('Past client')", state="detached")
+
+    # The assistant submits while she fixes a note
+    def fixing(statement, words):
+        S["facts"] = fresh_state()["facts"] + [dict(fact(9, "budget", "Budget", None, "Dana can go up to $640,000.", True), id="price")]
+        page_of.pop("events", None)
+        opened()
+        page.locator(f"button[aria-label='Fix: {statement}']").click()
+        if words:
+            page.fill("[aria-label='Correct this note']", words)
+
+    price, hers = "Dana can go up to $640,000.", "Dana can go up to $700,000."
+    refresh = lambda: page.evaluate("window.dispatchEvent(new Event('x')); navigator.serviceWorker && navigator.serviceWorker.dispatchEvent(new MessageEvent('message'))")
+    for how in ("waits", "saves"):
+        fixing(price, hers)
+        if how == "waits":
+            submit()
+            page.clock.set_fixed_time("2026-12-14T17:11:00+00:00")
+            refresh()
+        else:
+            refuse.append("correctFact")
+            page.locator("main button:text-is('Save')").click()
+        box = page.locator("[id='note-price'] textarea")
+        box.wait_for()
+        page.wait_for_timeout(900)
+        at = box.bounding_box()
+        check(f"hu-10: she {how} while it is submitted, and her words stand in Not right", box.input_value() == hers and 0 < at["y"] < 700, f"{box.input_value()} {at}")
+        check(f"hu-10: she {how}, and one line says they are not saved", page.inner_text("body").count(f'Not saved: "{hers}"') == 1)
+        page.locator("[id='note-price'] button:text-is('Save')").click()
+        page.wait_for_selector("text=Sent to VA1.")
+        check(f"hu-10: she {how}, and Save sends them to the assistant", last_call("answerFact") == {"fact_id": "price", "answer": "not_right", "from_statement": price, "statement": hers}, str(last_call("answerFact")))
+        refuse.clear()
+        page.clock.set_fixed_time(NOW)
+    promise = S["facts"][0]["statement"]
+    fixing(promise, "Jarvis will send it on Friday, December 18.")
+    refuse.append("correctFact")
+    page.locator("main button:text-is('Save')").click()
+    page.wait_for_selector('text=Not saved: "Jarvis will send it on Friday, December 18."')
+    check("hu-10: a promise has no Not right, so the line alone holds her words", page.locator("main textarea").count() == 0)
+    refuse.clear()
+    fixing(price, None)
+    submit()
+    page.clock.set_fixed_time("2026-12-14T17:11:00+00:00")
+    refresh()
+    page.wait_for_selector("[aria-label='Correct this note']", state="detached")
+    page.wait_for_timeout(400)
+    check("hu-10: a box with nothing typed closes without a word", "Not saved" not in page.inner_text("body") and page.locator("main textarea").count() == 0)
+    page.clock.set_fixed_time(NOW)
+    fixing(price, hers)
+    S["facts"] = [f for f in S["facts"] if f["id"] != "price"]
+    page.clock.set_fixed_time("2026-12-14T17:11:00+00:00")
+    refresh()
+    page.wait_for_selector("text=Not saved. This note no longer exists.")
+    check("hu-10: a note that is gone is said to be gone", True)
+    check("No script errors on the page of one client", not errors, "; ".join(errors)[:300])
+    ctx.close()
 
 
 def staff_look(browser, session):
