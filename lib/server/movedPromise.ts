@@ -31,7 +31,7 @@ export function sentenceNow(statement: string, from: string, to: string, hour: s
     const first = HOUR_FIRST.exec(front);
     const hers = !NOT_HERS.test(work) && !THEIRS.test(front);
     const due = hers && (BY.test(front) || !!first);
-    if (!due && !(arranged && !/\bat\s+\S+(?:\s+[ap]\.?m\.?)?,?\s+on\s+$/i.test(front)) && !(hers && /\bon\s+$/i.test(front) && !HAS_ITS_DAY.test(statement))) return null;
+    if (!due && !(arranged && !/\bat\s+\S+(?:\s+[ap]\.?m\.?)?,?\s+on\s+$/i.test(front)) && !(hers && /\bon\s+$/i.test(front) && !HAS_ITS_DAY.test(statement.replace(/\bwill\s+(?:call|visit|move)\s+/i, " ")))) return null;
     const end = m.index + m[0].length;
     // The hour behind the older day went with it.
     const time = timeBehind(statement.slice(end));

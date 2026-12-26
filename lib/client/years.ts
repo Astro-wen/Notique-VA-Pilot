@@ -3,9 +3,9 @@
 
 const MONTH = "(?:Jan|Feb|Mar|Apr|May|June?|July?|Aug|Sept?|Oct|Nov|Dec)[a-z]*\\.?";
 /** Part of a date, an address, a unit, an amount or a longer number. */
-const NOT_BEFORE = new RegExp(`[-\\u2013\\d$#/.,]$|\\b${MONTH},?\\s+(?:\\d{1,2}(?:st|nd|rd|th)?,?\\s+)?$|\\$\\s$|\\b(?:unit|suite|apt|apartment|number|no|box|room|lot|mls)\\.?\\s+$|[.,/]\\s?\\d*$`, "i");
+const NOT_BEFORE = new RegExp(`[-\\u2013\\d$#/.,]$|\\b${MONTH},?\\s+(?:\\d{1,2}(?:st|nd|rd|th)?,?\\s+)?$|\\$\\s$|\\b(?:unit|suite|apt|apartment|number|no|box|room|lot|mls)\\.?\\s+$`, "i");
 /** "2019 Oak Street", "2019 square feet", "2016 to 2018". */
-const NOT_BEHIND = /^(?:[-\u2013/%:]|[.,]\d|\d|\s+(?:[NSEW]\.?\s+)?(?:\p{Lu}|\d)|\s*(?:sq\b|square\b|feet\b|foot\b|ft\b|acres?\b|miles?\b|people\b|dollars?\b|percent\b|units?\b|steps?\b|[AaPp]\.?[Mm]\b|(?:to|or|and)\s+\d))/u;
+const NOT_BEHIND = /^(?:[-\u2013/%:]|[.,]\d|\d|\s+(?:[NSEW]\.?\s+)?(?:\p{Lu}(?!\p{Lu}{2})|\d)|\s*(?:sq\b|square\b|feet\b|foot\b|ft\b|acres?\b|miles?\b|people\b|dollars?\b|percent\b|units?\b|steps?\b|[AaPp]\.?[Mm]\b|(?:to|or|and)\s+\d))/u;
 
 /** The years in a text that stand alone, in order. */
 export function bareYears(text: string): { start: number; end: number; year: string }[] {
@@ -19,7 +19,7 @@ const IDLE = new Set("asked book call check copy deliver draft email find finish
 /** What a sentence can begin with, in a large letter, that is certainly no name. */
 const BEGINS = /^\s*(?:(?:The|A|An|New)\s+)?(roof|furnace|boiler|kitchen|windows?|siding|deck|plumbing|wiring|heater|flooring|carpets?|garage|fence|driveway|foundation|bathrooms?)\b/i;
 /** The things a sentence speaks of, in small letters. A name or a street is written large. */
-export const thingsIn = (text: string): string[] => [...new Set([...(BEGINS.exec(text)?.slice(1) ?? []), ...(text.match(/(?<![\p{L}'\u2019-])\p{Ll}{4,}(?![\p{L}'\u2019])/gu) ?? [])].map((w) => w.toLowerCase()).filter((w) => !IDLE.has(w)).map((w) => w.replace(/s$/, "")))];
+export const thingsIn = (text: string): string[] => [...new Set([...(BEGINS.exec(text)?.slice(1) ?? []), ...(text.match(/(?<![\p{L}'\u2019-])(?:\p{Ll}{4,}|\p{Lu}{4,})(?![\p{L}'\u2019])/gu) ?? [])].map((w) => w.toLowerCase()).filter((w) => !IDLE.has(w)).map((w) => w.replace(/s$/, "")))];
 
 /** The same without what can be of anything: "a list", "the details". */
 export const ownThings = (text: string): string[] => thingsIn(text).filter((w) => !/^(?:list|detail|option|question|answer|information|info|note|thing|update|reply|everything|week|weekend|morning|afternoon|evening)$/.test(w));
@@ -31,8 +31,9 @@ export function yearReplaced(before: string, statement: string): { was: string; 
   if (old.length !== 1 || now.length !== 1 || !gone.length || !come.length) return null;
   const said = thingsIn(statement);
   const both = thingsIn(before).filter((w) => said.includes(w));
-  // "Built" says which year it is only where no thing is named.
-  const things = both.filter((w) => w !== "built");
+  // "Built in 1998" is the year of the house, whatever else the sentence names. Elsewhere "built" counts only where no thing is named.
+  const house = [before, statement].every((t) => /\bbuilt\s+(?:in\s+)?$/i.test(t.slice(0, bareYears(t)[0].start)));
+  const things = house ? ["built"] : both.filter((w) => w !== "built");
   const of = things.length ? things : both;
   return of.length ? { was: gone[0], now: come[0], of } : null;
 }

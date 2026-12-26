@@ -4977,7 +4977,9 @@ test("f2: which day of a sentence is certainly the one of the promise", () => {
   assert.equal(now("Ruth will send the list on Monday, December 28, with prices."), `Ruth will send the list on ${NEW_DAY}, with prices.`);
   assert.equal(now("Ruth will send three homes that fit their budget by December 28 at 5 PM.", "11 AM"), `Ruth will send three homes that fit their budget by ${NEW_DAY} at 11 AM.`);
   assert.equal(now("Ruth will book the photographer for Monday, December 28 at 10 AM."), `Ruth will book the photographer for ${NEW_DAY}.`);
+  assert.equal(now("Ruth will call Paula on Monday, December 28."), `Ruth will call Paula on ${NEW_DAY}.`);
   for (const same of [
+    "Ruth will call Paula about the inspection on Monday, December 28.",
     "Ruth will text Paula about the inspection on Monday, December 28.",
     "Ruth will remind Connie to sign by Monday, December 28.",
     "Ruth will send the form that the lender needs by Monday, December 28.",
@@ -5104,13 +5106,15 @@ test("f22 f32: a year that a checked note replaced is named in a draft that give
   await user("answerFact", { fact_id: note.id, answer: "not_right", from_statement: note.statement, statement: "No, make it 2018." });
   await va("settleAnswer", { fact_id: note.id, from_statement: roof.statement, statement: "The roof was replaced in 2018." });
   assert.deepEqual((await told(says)).sort(), [["2016", "2018", true], ["2019", "2018", true]]);
-  for (const none of [says.replace("2016", "2018").replace("2019", "2018"), "Furnace: checked on January 12, 2016.", "The furnace is at 2016 Oak Street.", "The kitchen is from 2016.", "The furnace cost $2016."]) assert.deepEqual(await told(none), [], none);
+  for (const none of [says.replace("2016", "2018").replace("2019", "2018"), "Furnace: checked on January 12, 2016.", "The furnace is at 2016 Oak Street.", "The kitchen is from 2016.", "Furnace seen on 1/12/2016.", "The furnace cost $2016."]) assert.deepEqual(await told(none), [], none);
 });
 
 test("f22: a year is replaced only when the two sentences are certain", () => {
   const change = (a: string, b: string) => { const c = yearReplaced(a, b); return c && [c.was, c.now, c.of]; };
   assert.deepEqual(change("The house has a furnace from 2016.", "The house has a furnace from 2018."), ["2016", "2018", ["furnace"]]);
   assert.deepEqual(change("The home was built in 1998.", "The home was built in 1996."), ["1998", "1996", ["built"]]);
+  assert.deepEqual(change("The home was built in 1998 and has a new roof.", "The home was built in 1996 and has a new roof."), ["1998", "1996", ["built"]]);
+  assert.deepEqual(change("The HVAC is from 2016.", "The HVAC is from 2018."), ["2016", "2018", ["hvac"]]);
   for (const [a, b] of [
     ["The closing with the furnace is January 12, 2027.", "The closing with the furnace is January 12, 2028."],
     ["The furnace at 2019 Oak Street is old.", "The furnace at 2021 Oak Street is old."],
