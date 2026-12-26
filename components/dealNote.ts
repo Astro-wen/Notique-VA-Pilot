@@ -1,6 +1,6 @@
 /* The deal status as text, for "Copy deal status". */
 import { dayName, noteDay, plainDate, toLocalInput } from "@/lib/client/format";
-import { correctedParts, inBrackets } from "@/lib/client/promises";
+import { asNow } from "@/lib/client/promises";
 import { PROFILE_GROUPS, SECTION_TAGS, type Fact, type Section } from "@/lib/types";
 
 /** Items in reading order inside a section: must haves before nice to haves, her promises first, and what a home is before what was thought of it. */
@@ -29,7 +29,7 @@ export function underTitles(rows: Fact[], by: (f: Fact) => string | null | undef
 const answerText = (f: Fact, userFirst: string) => (f.answer ? `${/[.?!]$/.test(f.statement.trim()) ? "" : "."}${f.answer.question ? ` ${f.answer.question.trim()}` : ""} ${userFirst} answered: ${f.answer.text}` : "");
 
 /** It is pasted and read on another day, so it has the date and never "Today". */
-export function profileNote(clientName: string, facts: Fact[], verified: { at: string; by: string } | null, tz?: string, userFirst = "User", /** The notes whose correction marks a promise: these, and those the VA has not settled yet. */ marks = facts): string {
+export function profileNote(clientName: string, facts: Fact[], verified: { at: string; by: string } | null, tz?: string, userFirst = "User"): string {
   const lines: string[] = [`${clientName}: deal status`];
   if (verified) lines.push(`Verified by ${verified.by}, ${dayName(toLocalInput(verified.at, tz).slice(0, 10))}`);
   for (const g of PROFILE_GROUPS) {
@@ -38,8 +38,7 @@ export function profileNote(clientName: string, facts: Fact[], verified: { at: s
     lines.push("", `${g.label}:`);
     rows.forEach((f, i) => {
       const follow = f.follow_up_date && f.section === "next_steps" && !f.follow_up_condition ? ` (${noteDay(f, false, plainDate(f.follow_up_date)).replace(/^[A-Z]/, (c) => c.toLowerCase())})` : f.follow_up_date ? ` (follow up ${plainDate(f.follow_up_date)})` : f.follow_up_condition ? ` (follow up when ${f.follow_up_condition})` : "";
-      const now = correctedParts(f, marks, tz);
-      lines.push(`${i + 1}. ${now ? inBrackets(now) : f.statement}${follow}${answerText(f, userFirst)}${f.unverified ? " (unverified)" : ""}`);
+      lines.push(`${i + 1}. ${f.statement_parts ? asNow(f.statement_parts) : f.statement}${follow}${answerText(f, userFirst)}${f.unverified ? " (unverified)" : ""}`);
     });
   }
   return lines.join("\n");

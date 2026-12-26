@@ -263,6 +263,8 @@ export interface Fact {
   answer?: { text: string; question: string | null; at: string; /** She said that a verified note is not right: with what is right as text, or only that it is not true. */ not_right?: "words" | "no"; /** The day she gave with it, or null for none. */ day?: string | null; /** For the User: the VA is done with it. */ settled?: true; /** For the VA: it is certainly a yes to the note as it stands. */ leaves?: true } | null;
   /** The VA's client page: its day was put on it after the submit, so it can be changed there. */
   late_day?: boolean;
+  /** Client page, open promises only: the statement in parts where an amount or a day in it has a new one. */
+  statement_parts?: AmountPart[];
   /** Client page, promises and requests only: when its ticket was delivered. Null while it is not. */
   work_delivered_at?: string | null;
 }

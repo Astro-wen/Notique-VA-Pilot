@@ -61,6 +61,7 @@ import { dayOfAnEvent, hasItAlready, heardAbout, keepsDay, objectOf, secondJob, 
 import { BY_HAND, NEEDED_BY, actsIn, chainOf, dayKinds, daysSet, everyOf, hangsOn, inParts, logRows, noteKinds, ticketDay, type Act, type LogRow, type PromiseRow, type TicketDay } from "./needed";
 import { isPast, missesDay, newestCorrections } from "@/lib/client/format";
 import { amountParts, asItStands, correctedAway, stillThere, type AmountPart, type Correction as DayCorrection, type CorrectedAway } from "@/lib/client/amounts";
+import { promiseParts } from "@/lib/client/promises";
 import { hasFigures, saidDays, saysAgain } from "@/lib/client/figures";
 import { bareYears, ownThings, thingsIn, yearReplaced } from "@/lib/client/years";
 import { DAY_LINE, afterLine, changeLine, corrected as correctedNote, correctionIn, correctionLine, cutTitle, cutWords, dayChanged, dayRemoved, daySet, kept, lineForDraft, longDay, sameWork, titleFrom, withCorrection, withoutCorrection, type Changed } from "./work";
@@ -3057,6 +3058,21 @@ async function struckTitles(tasks: Task[], forHer: boolean): Promise<Map<string,
   }));
 }
 
+/** The open promises among these notes that name an older amount, in parts, from the changes that strike it in their ticket. A promise without a ticket is read as one that asks for it. */
+async function struckPromises(facts: Fact[], tasks: Task[], project: Project, tz: string): Promise<Map<string, AmountPart[]>> {
+  const named = facts.filter((f) => f.section === "next_steps" && hasFigures(f.statement));
+  const asked = named.map((f): ChangeTask => {
+    const ticket = tasks.find((t) => t.origin_fact_id === f.id && !["cancelled", "dismissed"].includes(t.status));
+    // The promise stands also when its work is delivered, so what changed since then counts.
+    return { id: ticket?.id ?? f.id, project_id: project.id, agent_id: project.agent_id, title: ticket?.title ?? f.statement, description: ticket?.description ?? "", status: "received", created_at: f.created_at, delivered_at: null, origin_fact_id: f.id };
+  });
+  const changes = await changesOn(asked);
+  return new Map(named.flatMap((f, i) => {
+    const parts = promiseParts(f, changes.get(asked[i].id) ?? [], tz);
+    return parts ? [[f.id, parts] as const] : [];
+  }));
+}
+
 /** The same for rows of the VA's Today, which hold less of a ticket than the opened one needs. */
 async function struckRows(rows: { id: string; title: string }[]): Promise<Map<string, AmountPart[]>> {
   const ids = Array.from(new Set(rows.filter((t) => hasFigures(t.title)).map((t) => t.id)));
@@ -3908,12 +3924,12 @@ export const handlers: Record<string, Handler> = {
     const asUser = p.role === "agent" || args.as_agent === true;
     // Contacts and what a note said before a correction are read here and not in buildProject, which the public share page also uses.
     const [detail, contacts, allNews] = await Promise.all([buildProject(project, asUser, asUser), projectContacts(project.id), asUser ? [] : newsFrom([project.agent_id], p, unread, true)]);
-    const [{ tasks, ...off }, facts, last_talk] = await Promise.all([asUser ? forHerPage(detail.tasks, project) : withMarks(p, detail.tasks).then(withNewMessages).then((tasks) => ({ tasks })), withCorrectedFrom(detail.facts).then((notes) => (asUser ? notes : withLateDays(notes))), asUser ? null : lastTalk(detail.events, unread)]);
+    const [struck, { tasks, ...off }, facts, last_talk] = await Promise.all([struckPromises(detail.facts, detail.tasks, project, detail.agent.timezone), asUser ? forHerPage(detail.tasks, project) : withMarks(p, detail.tasks).then(withNewMessages).then((tasks) => ({ tasks })), withCorrectedFrom(detail.facts).then((notes) => (asUser ? notes : withLateDays(notes))), asUser ? null : lastTalk(detail.events, unread)]);
     const news = allNews.filter((n) => n.project_id === project.id);
     const unopened = [...new Set([...news.map(placeOf), ...tasks.filter((t) => t.mark).map((t) => `task:${t.id}`)])];
     const empty = !project.is_own && detail.events.length + detail.tasks.length + detail.files.length === 0 && contacts?.length === 0 && (await hasNothing(project.id));
     const events = asUser ? await withSummariesThatHold(detail.events, new Set(facts.filter((f) => f.corrected_from !== undefined).map((f) => f.id)), unread) : detail.events;
-    return { ...detail, events, ...(asUser ? {} : { unopened, last_talk }), ...off, tasks, facts, ...(detail.userAnswered ? { userAnswered: await withCorrectedFrom(detail.userAnswered) } : {}), contacts, empty };
+    return { ...detail, events, ...(asUser ? {} : { unopened, last_talk }), ...off, tasks, facts: facts.map((f) => (struck.has(f.id) ? { ...f, statement_parts: struck.get(f.id) } : f)), ...(detail.userAnswered ? { userAnswered: await withCorrectedFrom(detail.userAnswered) } : {}), contacts, empty };
   },
 
   /* ---------- uploads and files ---------- */

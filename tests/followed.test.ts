@@ -5910,3 +5910,68 @@ test("A26: staff read the home of a User as it is on the phone, and looking leav
   assert.ok(tables.task_drafts.length && tables.task_drafts.every((d) => d.task_id === waits));
   assert.equal((await user("listProjects", {}) as unknown as Row[])[0].with_assistant.find((t: Row) => t.id === waits).seen_by, "Patrick");
 });
+
+/* ---------- An older amount in a promise on Deal status ---------- */
+
+stillDay("H37: a promise that names an older price shows the new one on Deal status and on the User's page, as its ticket does", async () => {
+  const price = { section: "decisions", tag: "Client", statement: "Connie wants to list 18 Maple Court at $530,000." };
+  const text = { section: "next_steps", tag: "User", subject: "Diane", statement: "Diane will write the listing text for 18 Maple Court at $530,000.", suggested_task: { title: "Draft the listing text for 18 Maple Court", description: "Use the list price of $530,000.", category: "Listing" } };
+  const homes = { section: "next_steps", tag: "User", subject: "Diane", statement: "Diane will call Connie about homes under $500,000." };
+  const NOW = "Connie wants to list 18 Maple Court at $535,000.";
+  const marks = (parts: { text: string; now?: string }[] = []) => parts.filter((p) => p.now !== undefined).map((p) => [p.text, p.now]);
+  const read = async (who: typeof user) => {
+    const page = await who("getProject", { project_id: PROJECT });
+    const at = (statement: string) => marks(page.facts.find((f: Row) => f.statement === statement)?.statement_parts);
+    assert.deepEqual(at(homes.statement), []);
+    assert.deepEqual(page.facts.filter((f: Row) => f.section !== "next_steps" && f.statement_parts), []);
+    return at(text.statement);
+  };
+  const onTicket = async () => {
+    const { task } = await va("getTask", { task_id: tables.tasks[0].id });
+    return marks(amountParts(task.description, task.changed_since, task.corrected ? [task.corrected] : [], undefined, task));
+  };
+  const LINE = [["$530,000", "$535,000"]];
+  const id = (statement: string) => (tables.facts.find((f) => f.statement === statement) as Row).id;
+  const all = async (want: string[][]) => { for (const seen of [await onTicket(), await read(va), await read(user)]) assert.deepEqual(seen, want); };
+  // By the VA, after Reopen.
+  const first = await add(user, "First call", "text_upload", [price, text, homes]);
+  await submit(first);
+  await all([]);
+  await va("reopenEvent", { event_id: first });
+  await va("setVerdict", { fact_id: id(price.statement), verdict: "edited", statement: NOW });
+  await va("submitEvent", { event_id: first, checks: CHECKS });
+  await all(LINE);
+  assert.ok(tables.facts.some((f) => f.statement === text.statement));
+  // By the User, with Not right: at once, no more after Undo, and after the VA has settled it.
+  clean();
+  await submit(await add(user, "First call", "text_upload", [price, text, homes]));
+  const fact_id = id(price.statement);
+  const wrong = () => user("answerFact", { fact_id, answer: "not_right", from_statement: price.statement, statement: NOW });
+  await wrong();
+  await all(LINE);
+  await user("answerFact", { fact_id, answer: "undo" });
+  await all([]);
+  await wrong();
+  const said = (await va("getProject", { project_id: PROJECT })).userAnswered[0];
+  await va("settleAnswer", { fact_id, from_statement: said.statement, answer_at: said.answer.at, statement: NOW });
+  await all(LINE);
+  // By a newer note: not before it is checked.
+  clean();
+  await submit(await add(user, "First call", "text_upload", [price, text, homes]));
+  const second = await add(user, "Second call", "text_upload", [{ ...price, statement: NOW, supersedes_id: id(price.statement), change_type: "changed", changed_from: "$530,000" }]);
+  assert.deepEqual([await read(va), await read(user)], [[], []]);
+  await submit(second);
+  await all(LINE);
+  // Work that is delivered leaves the promise open, and a promise without a ticket says it as well.
+  Object.assign(tables.tasks[0], { status: "delivered", delivered_at: "2026-12-24T00:00:00Z" });
+  assert.deepEqual(await read(va), LINE);
+  tables.tasks = [];
+  assert.deepEqual(await read(va), LINE);
+  // A price of another home is another price.
+  clean();
+  await submit(await add(user, "First call", "text_upload", [price, text, homes]));
+  const other = { ...price, statement: "Connie wants to offer $530,000 for 4 Birch Lane." };
+  await submit(await add(user, "Second call", "text_upload", [other]));
+  await submit(await add(user, "Third call", "text_upload", [{ ...other, statement: "Connie wants to offer $520,000 for 4 Birch Lane.", supersedes_id: id(other.statement), change_type: "changed", changed_from: "$530,000" }]));
+  await all([]);
+});
