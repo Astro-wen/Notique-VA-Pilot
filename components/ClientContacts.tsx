@@ -65,7 +65,7 @@ export function ContactsLine({ contacts, client, canEdit, onEdit, user }: { cont
           onEdit();
         }}
       >
-        Add email or phone
+        Add contact
       </Button>
     );
   const item = "flex min-w-0 items-start gap-1 pointer-coarse:min-h-11 pointer-coarse:items-center";
@@ -150,7 +150,7 @@ export function ContactsDialog({ open, onClose, projectId, client, contacts, onC
     setName(client);
     setBefore(client);
     setNameProblem(null);
-    // The dialog itself puts the focus in its first field, for the User the name. "Add email or phone" means the email.
+    // The dialog itself puts the focus in its first field, for the User the name. "Add contact" means the email.
     if (toEmail) emailInput.current?.focus();
     toEmail = false;
     // Not on every background refresh of the project, which would wipe what is being typed.
