@@ -2968,7 +2968,13 @@ async function awayOn(task: Task, promise: Awaited<ReturnType<typeof promiseOf>>
     .map(({ was, now, said, newer, of, but }) => ({ was, now, said, ...(newer ? { newer } : {}), ...(of ? { of, but } : {}) }));
   // Of a note the VA removed because the User said that it is not true.
   const gone = changes.flatMap((c) => (c.checked && c.away) || []).filter((c, i, all) => c.was !== day && !corrected.some((x) => x.was === c.was) && all.findIndex((x) => x.was === c.was) === i);
-  const byHand = movedDaysOf(task, promise.said, moved, today).filter((c) => c.was !== day && !corrected.some((x) => x.was === c.was) && !stillThere(news, [c]).length && !standing(c).length);
+  const byHand = movedDaysOf(task, promise.said, moved, today).filter((c) => c.was !== day && !corrected.some((x) => x.was === c.was) && !stillThere(news, [c]).length).flatMap((c) => {
+    const things = apart(c);
+    if (!things?.of) return things ? [c] : [];
+    // Beside another promise that has this day, only what surely speaks of the one that moved.
+    const of = c.of ?? ownThings(c.said).filter((w) => things.of?.includes(w));
+    return of.length ? [{ ...c, of, but: things.but }] : [];
+  });
   return [...corrected, ...gone, ...byHand, ...(await olderYears(notes))];
 }
 

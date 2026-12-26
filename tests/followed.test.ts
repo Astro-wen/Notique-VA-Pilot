@@ -5777,3 +5777,32 @@ stillDay("g2 g8: two things that left the same day are each named beside a promi
     assert.equal((await toldOf(ticket.id, `${PHOTO_DRAFT} The inspection is on Wednesday, December 30.`)).length, to.startsWith("Thursday") ? 1 : 2);
   }
 });
+
+stillDay("g8: a promise moved by hand is still told of its older day when another promise has that day, said or by hand", async () => {
+  const says = "Here is the list of three plumbers I promised you by Monday, December 28.";
+  const line = [["Monday, December 28", NEW_DAY, "Diane"]];
+  const hour = { ...thatDay("Diane will text Connie the hour the stager comes on Monday, December 28."), follow_up_date: "2026-12-28" };
+  const later = { ...thatDay("Diane will send the stager by Tuesday, December 29."), follow_up_date: "2026-12-29" };
+  for (const [another, by] of [[hour, null], [later, "2026-12-28"]] as const) {
+    clean();
+    await submit(await add(user, "First call", "text_upload", [PLUMBERS, another]));
+    const [ticket, second] = [PLUMBERS, another].map((x) => tables.tasks.find((t) => t.title === x.suggested_task.title) as Row);
+    answer = { draft: "Hello.", gaps: [] };
+    const other = await user("createTask", { project_id: PROJECT, title: "Write an email to Connie", description: "Say what is coming." });
+    for (const t of [ticket, other]) await redraft(t.id);
+    await user("updateTask", { task_id: ticket.id, needed_by: "2026-12-30" });
+    if (by) await user("updateTask", { task_id: second.id, needed_by: by });
+    for (const t of [ticket, other]) {
+      assert.deepEqual(await toldOf(t.id, says), line, by ?? "said");
+      for (const none of ["The stager comes on Monday, December 28.", "After the plumbers the stager comes on Monday, December 28.", "Connie, I am away on Monday, December 28.", "The list of papers is due on Monday, December 28."]) assert.deepEqual(await toldOf(t.id, none), [], none);
+    }
+  }
+  // Another promise of the same thing has that day: nothing is certain.
+  clean();
+  await submit(await add(user, "First call", "text_upload", [PLUMBERS, { ...thatDay("Diane will call the three plumbers on Monday, December 28."), follow_up_date: "2026-12-28" }]));
+  const ticket = tables.tasks.find((t) => t.title === "Find three plumbers") as Row;
+  answer = { draft: "Hello.", gaps: [] };
+  await redraft(ticket.id);
+  await user("updateTask", { task_id: ticket.id, needed_by: "2026-12-30" });
+  assert.deepEqual(await toldOf(ticket.id, says), []);
+});
