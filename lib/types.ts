@@ -247,6 +247,10 @@ export interface Fact {
   corrected_from?: string;
   /** The day it had then, YYYY-MM-DD or null. */
   corrected_from_day?: string | null;
+  /** When the User corrected it. */
+  corrected_at?: string;
+  /** getEvent and setVerdict only: the day the note came with, where the User or a VA has given it another one since. Null when it has that day. */
+  day_was?: string | null;
   /** The assistant rewrote the conversation's summary after this correction, so the summary is not older than it. */
   summary_newer?: boolean;
   /** What the assistant asks the User on this note, in one line. Only until it is answered. */

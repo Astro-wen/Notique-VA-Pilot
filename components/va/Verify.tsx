@@ -4,7 +4,9 @@ import { useSearchParams } from "next/navigation";
 import { ArrowLeft, Check, CircleHelp, Flag, Loader2, MessageSquare, Pencil, Plus, Quote, RotateCcw, Search, Timer, Trash2, X } from "lucide-react";
 import { rpc } from "@/lib/client/api";
 import { checksFor, isRecorded } from "@/lib/checks";
+import { namesOldAmount } from "@/lib/client/figures";
 import { guessedIn, markedIn, quoted } from "@/lib/client/guessed";
+import { inNoNote, staleIn } from "@/lib/client/summary";
 import { attends } from "@/lib/server/daykind";
 import { NOT_FINISHED } from "@/lib/server/log";
 import { SOURCE_LABEL, clock, dateTime, dayName, followUpText, inSentence, noteDay, remaining, toLocalInput } from "@/lib/client/format";
@@ -725,7 +727,7 @@ export function Verify({ nav, eventId }: { nav: VaNav; eventId: string }) {
       (saved) => {
         seen.current[saved.id] = seenOf(saved);
         // A decision made meanwhile stands. Only the day is taken from this answer.
-        setDetail((d) => (d ? { ...d, facts: d.facts.map((f) => (f.id !== saved.id ? f : f.verdict === saved.verdict ? { ...f, ...saved } : { ...f, follow_up_date: saved.follow_up_date, day_kind: saved.day_kind, day_time: saved.day_time })) } : d));
+        setDetail((d) => (d ? { ...d, facts: d.facts.map((f) => (f.id !== saved.id ? f : f.verdict === saved.verdict ? { ...f, ...saved } : { ...f, follow_up_date: saved.follow_up_date, day_kind: saved.day_kind, day_time: saved.day_time, day_was: saved.day_was })) } : d));
         return true;
       },
       async (err: Error & { status?: number }) => {
@@ -1148,12 +1150,14 @@ export function Verify({ nav, eventId }: { nav: VaNav; eventId: string }) {
   // What the User is asked with Send or not, once this is submitted. A ticket that is there already is not sent again.
   const toDecide = facts.filter((f) => (f.verdict === "approved" || f.verdict === "edited") && f.suggested_task && TASK_SECTIONS.includes(f.section) && !detail.ticketed?.includes(f.id)).length;
   const toConfirm = facts.filter((f) => f.verdict === "insufficient" && !f.resolved_at).length;
-  // The summary was written before these words were corrected.
-  const changed = facts.some((f) => isReworded(f) && (f.verdict === "approved" || f.verdict === "edited"));
+  // The summary was written before these words were corrected, or another day was set.
+  const changed = facts.some((f) => (isReworded(f) || !!f.day_was) && (f.verdict === "approved" || f.verdict === "edited"));
+  const stale = staleIn(summary, facts, saidOn).slice(0, 2);
 
   // The User reads the summary on another day, when "tomorrow" is wrong.
   const passing = relativeDay(summary);
   const guessed = readOnly ? [] : guessedIn(summary, detail.lines);
+  const missing = readOnly ? [] : inNoNote(summary, facts, saidOn).slice(0, 2);
 
   /** What a decided note says: what was decided, and by whom when it was not this VA. */
   const outcome = (f: Fact): string => {
@@ -1538,8 +1542,11 @@ export function Verify({ nav, eventId }: { nav: VaNav; eventId: string }) {
                 </div>
               ) : (
                 <>
-                  <p className={cx("pb-1 text-[13px]", summary ? "text-ink-2" : "text-ink-3")}>{summary ? <Marked text={summary} words={guessed} /> : "No summary yet."}</p>
+                  <p className={cx("pb-1 text-[13px]", summary ? "text-ink-2" : "text-ink-3")}>{summary ? <Marked text={summary} words={[...guessed, ...missing.map((x) => x.replace(/[.$*+?^(){}|[\]\\]/g, "\\$&"))]} /> : "No summary yet."}</p>
                   {guessed.length ? <p className="pb-1 text-[13px] text-warn">{`The conversation does not say ${quoted(guessed, "or")}.`}</p> : null}
+                  {missing.map((x) => (
+                    <p key={x} className="pb-1 text-[13px] text-warn">{`The summary names ${x}, which is in no note.`}</p>
+                  ))}
                   {olderThanCorrection ? <p className="pb-1 text-[13px] text-ink-3">Written before {first}&apos;s correction.</p> : null}
                 </>
               )}
@@ -1614,7 +1621,7 @@ export function Verify({ nav, eventId }: { nav: VaNav; eventId: string }) {
                           className={cx("scroll-mb-20 scroll-mt-3 rounded-xl border bg-white p-3.5 transition-shadow lg:scroll-mb-3", focused ? "border-accent shadow-[0_0_0_3px_rgba(75,117,242,0.15)]" : "border-line", done && !editing && f.verdict === "declined" && "opacity-60")}
                         >
                           <div className="mb-2 flex flex-wrap items-center gap-1.5 empty:hidden">
-                            {f.origin === "va" ? <Badge>{addedBy(f)}</Badge> : f.change_type === "changed" ? <Badge tone="warn" className="!whitespace-normal">Changed{f.changed_from ? ` from ${f.changed_from}` : ""}</Badge> : null}
+                            {f.origin === "va" ? <Badge>{addedBy(f)}</Badge> : f.change_type === "changed" && !namesOldAmount(f) ? <Badge tone="warn" className="!whitespace-normal">Changed{f.changed_from ? ` from ${f.changed_from}` : ""}</Badge> : null}
                             {unsure ? <Badge tone="warn">Check closely</Badge> : null}
                             {f.section === "next_steps" && f.tag && (f.tag !== "Other" || f.subject) ? <Badge tone={f.tag === "User" || isRequest(f) ? "accent" : "neutral"}>{f.subject && !isRequest(f) ? `${f.subject} promised` : promiseKind(f.tag, first)}</Badge> : f.tag && f.tag !== "Other" ? <Badge>{f.tag}</Badge> : null}
                             {f.subject && f.section !== "next_steps" && !f.statement.toLowerCase().startsWith(f.subject.toLowerCase()) ? <Badge>{f.subject}</Badge> : null}
@@ -2060,6 +2067,9 @@ export function Verify({ nav, eventId }: { nav: VaNav; eventId: string }) {
           <div className="mt-4 text-sm">
             {declined ? <p className="text-ink">Check that the summary does not mention what you declined.</p> : null}
             {changed ? <p className="text-ink">Check that the summary still matches the notes.</p> : null}
+            {stale.map((x) => (
+              <p key={x} className="text-ink">{`The summary still says ${x}.`}</p>
+            ))}
             {passing ? <p className="text-ink">{`The summary says "${passing.toLowerCase()}". ${first} may read it on another day.`}</p> : null}
             <p className="mt-1.5 text-[13px] text-ink-2">{summary}</p>
           </div>

@@ -1416,15 +1416,18 @@ test("the client page gives the summary of the last verified conversation only w
   // A conversation nobody has verified yet is not the one that is told.
   tables.events.unshift({ ...tables.events[0], id: randomUUID(), status: "in_review", summary: "Not checked.", occurred_at: "2026-12-25T04:00:00Z" });
   assert.equal((await talk()).event_id, EVENT);
-  // The VA submitted it with these words, and that is a yes to the summary.
-  Object.assign(note(), { verdict: "edited", statement: RIGHT });
+  // The VA submitted it with other words that keep the figure, and that is a yes to the summary. With another figure it names one the notes no longer give.
+  Object.assign(note(), { verdict: "edited", statement: "Dana can spend $900,000 on a house." });
   assert.equal((await talk()).summary, "Dana has $900,000.");
+  Object.assign(note(), { statement: RIGHT });
+  assert.equal((await talk()).summary, null);
   Object.assign(note(), { verified_at: "2026-12-24T10:30:00Z" });
   assert.deepEqual(await talk(), { event_id: EVENT, summary: null });
   Object.assign(note(), { verdict: "declined", verified_at: "2026-12-24T11:00:00Z" });
   assert.equal((await talk()).summary, null);
   // She said that it is not right, and nobody has settled it yet.
   Object.assign(note(), { verdict: "insufficient", statement: WRONG, resolved_at: "2026-12-24T12:00:00Z" });
+  tables.audit_log.push({ id: randomUUID(), action: "fact.answer", object_type: "fact", object_id: NOTE, detail: { answer: "answer", words: "This is not true.", not_right: "no" }, at: "2026-12-24T12:00:00Z" });
   assert.equal((await talk()).summary, null);
   assert.equal("last_talk" in (await user("getProject", { project_id: PROJECT })), false);
 });
@@ -1498,9 +1501,11 @@ test("c47: the User reads no summary that a note the VA changed no longer agrees
   Object.assign(note(), { verdict: "pending", statement: WRONG, verified_by: null, verified_at: null });
   await user("correctFact", { fact_id: NOTE, statement: RIGHT });
   assert.deepEqual(await said(), [TOLD]);
-  // The VA approved it and submitted. The summary is the one the VA saw in that window.
+  // The VA approved it and submitted. The summary still names the figure the User took out, so it is out until it is saved again.
   await va("setVerdict", { fact_id: NOTE, verdict: "approved" });
   Object.assign(tables.events[0], { status: "submitted", submitted_at: new Date(Date.now() + 1).toISOString() });
+  assert.deepEqual(await said(), [null]);
+  tables.audit_log.push({ id: randomUUID(), action: "event.summary", object_type: "event", object_id: EVENT, detail: null, at: new Date(Date.now() + 2).toISOString() });
   assert.deepEqual(await said(), [TOLD]);
 });
 
@@ -1581,7 +1586,7 @@ test("d11 d68 d24: the summary is out while a note waits for the User, and back 
   assert.equal(await shows(), true);
 });
 
-test("d24 d11: an answer in the User's own words brings the summary back, unless it says no or names another number or day", async () => {
+test("d24 d11 e3: an answer in the User's own words brings the summary back only when it is certainly a yes", async () => {
   const { TOLD, shows } = summed({ verdict: "insufficient" });
   const ask = "How many roofers do you want on the list?";
   tables.audit_log.push({ id: randomUUID(), actor_id: VA.id, action: "fact.ask", object_type: "fact", object_id: NOTE, detail: { question: ask }, at: "2026-12-24T09:30:00Z" });
@@ -1592,8 +1597,8 @@ test("d24 d11: an answer in the User's own words brings the summary back, unless
     assert.equal(await shows(), false);
     return now;
   };
-  assert.deepEqual([await said("Three roofers please"), await said("Yes, 660 for both."), await said("Up to $660,000, right.")], [true, true, true]);
-  assert.deepEqual([await said("No. 640 is the top."), await said("640 is the top"), await said("Not Morgan.")], [false, false, false]);
+  assert.deepEqual([await said("Yes, 660 for both."), await said("That's right.")], [true, true]);
+  for (const other of ["Three roofers please", "They want to spend less than that now.", "No. 640 is the top.", "640 is the top", "Not Morgan."]) assert.equal(await said(other), false, other);
   // The VA settles it as it stands, and it is back. Not right takes it away again, also when only the day was wrong.
   await user("answerFact", { fact_id: NOTE, answer: "answer", words: "640 is the top", asked: ask });
   await va("settleAnswer", { fact_id: NOTE, from_statement: TOLD });
@@ -1602,6 +1607,53 @@ test("d24 d11: an answer in the User's own words brings the summary back, unless
   assert.equal(await shows(), false);
   await va("settleAnswer", { fact_id: NOTE, from_statement: TOLD, follow_up_date: "2027-01-08" });
   assert.equal(await shows(), false);
+});
+
+test("e31: Mark resolved settles a note the User was asked about, and the summary is back, but not for a note the User said is not right", async () => {
+  const { TOLD, shows } = summed({ verdict: "insufficient", section: "risks" });
+  assert.equal(await shows(), false);
+  await va("resolveFact", { fact_id: NOTE });
+  assert.equal(await shows(), true);
+  await va("resolveFact", { fact_id: NOTE, undo: true });
+  assert.equal(await shows(), false);
+  // Answered in other words, it waits for the VA, and Mark resolved is the VA's settling then too.
+  tables.audit_log.push({ id: randomUUID(), actor_id: VA.id, action: "fact.ask", object_type: "fact", object_id: NOTE, detail: { question: "Is that still so?" }, at: "2026-12-24T09:30:00Z" });
+  await user("answerFact", { fact_id: NOTE, answer: "answer", words: "I will ask them.", asked: "Is that still so?" });
+  assert.equal(await shows(), false);
+  await va("resolveFact", { fact_id: NOTE });
+  assert.equal(await shows(), true);
+  tables.audit_log = [];
+  Object.assign(note(), { verdict: "approved", resolved_at: null });
+  await user("answerFact", { fact_id: NOTE, answer: "not_right", from_statement: TOLD });
+  await va("resolveFact", { fact_id: NOTE });
+  assert.equal(await shows(), false);
+});
+
+test("e49: a note the VA added and asks about takes the summary away like any other", async () => {
+  const { shows } = summed();
+  const own: Row = { ...note(), id: randomUUID(), origin: "va", ai_statement: null, statement: "They have $660,000 in cash.", verdict: "approved" };
+  tables.facts.push(own);
+  assert.equal(await shows(), true);
+  own.verdict = "insufficient";
+  assert.equal(await shows(), false);
+  await user("answerFact", { fact_id: own.id, answer: "yes" });
+  assert.equal(await shows(), true);
+});
+
+test("e30: Verify knows the day a note came with once another one is set, and forgets it with Undo", async () => {
+  Object.assign(tables.events[0], { status: "in_review" });
+  Object.assign(note(), { section: "next_steps", tag: "User", statement: "Morgan will send the sales by December 29.", ai_statement: "Morgan will send the sales by December 29.", verdict: "approved", follow_up_date: "2026-12-29", suggested_task: null, confidence: 0.9 });
+  tables.tasks = [];
+  const was = async () => (await va("getEvent", { event_id: EVENT })).facts.find((f: Row) => f.id === NOTE).day_was;
+  assert.equal(await was(), null);
+  const saved = await va("setVerdict", { fact_id: NOTE, day_only: true, follow_up_date: "2027-01-05" });
+  assert.deepEqual([saved.day_was, await was()], ["2026-12-29", "2026-12-29"]);
+  const back = await va("setVerdict", { fact_id: NOTE, day_only: true, follow_up_date: "2026-12-29" });
+  assert.deepEqual([back.day_was, await was()], [null, null]);
+  // A day where there was none replaces nothing.
+  Object.assign(note(), { follow_up_date: null });
+  tables.audit_log = [];
+  assert.equal((await va("setVerdict", { fact_id: NOTE, day_only: true, follow_up_date: "2027-01-05" })).day_was, null);
 });
 
 test("d20: a promise without a day does not hide the question about its day from Check-in, one with a day does", async () => {

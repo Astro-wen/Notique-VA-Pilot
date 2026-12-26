@@ -582,10 +582,17 @@ async function withCorrectedFrom<T extends Fact>(facts: T[]): Promise<T[]> {
     return {
       ...f,
       corrected_from: c.was.statement,
+      corrected_at: c.at,
       ...("follow_up_date" in c.was ? { corrected_from_day: c.was.follow_up_date } : {}),
       ...(edited && Date.parse(edited) > Date.parse(c.at) ? { summary_newer: true } : {}),
     };
   });
+}
+
+/** The notes with the day each of them came with, where it has another one now. A day the note never had is not told. */
+async function withDayWas<T extends Fact>(facts: T[]): Promise<T[]> {
+  const { arrived } = actsIn(await logOf(BY_HAND, facts.map((f) => f.id)), {});
+  return facts.map((f) => ({ ...f, day_was: (f.follow_up_date !== arrived.get(f.id) && arrived.get(f.id)) || null }));
 }
 
 /** When the assistant last rewrote the summary of each of these conversations by hand. Conversations nobody rewrote are left out. */
@@ -3895,7 +3902,7 @@ export const handlers: Record<string, Handler> = {
     const lines = await fetchLines(event.id);
     const factRows = await everyRow((from, to) => db().from("facts").select("*").eq("event_id", event.id).order("position").order("created_at").order("id").range(from, to));
     const names = await nameMap([...factRows.map((f) => f.verified_by), ...Object.values(event.checks?.by ?? {})]);
-    let facts = await withCorrectedFrom(factRows.map((f) => withDecider(f, names, event.agent_id)));
+    let facts = await withDayWas(await withCorrectedFrom(factRows.map((f) => withDecider(f, names, event.agent_id))));
     const found = await ticketsOf(event.project_id, facts.flatMap((f) => [f.id, ...(f.supersedes_id ? [f.supersedes_id] : [])]));
     const held = found.filter((h) => facts.some((f) => h.notes.has(f.id)));
     facts = withTicketDay(await withDayKind(facts), await decorateTasks(held.map((h) => h.task)), held);
@@ -4134,6 +4141,7 @@ export const handlers: Record<string, Handler> = {
       Object.assign(row, await dayShown(row));
       if (!turned && row.follow_up_date !== held) await sayOn(on.filter((t) => t.status !== "suggested"), row.follow_up_date ? daySet(p.name, row.follow_up_date) : dayRemoved(p.name));
     } else Object.assign(row, await dayShown(row));
+    if (row.follow_up_date !== before || verdict === "pending" || byHand !== undefined) Object.assign(row, { day_was: (await withDayWas([row]))[0].day_was });
     return { ...withDecider(row, await nameMap([row.verified_by]), event.agent_id), settles };
   },
 

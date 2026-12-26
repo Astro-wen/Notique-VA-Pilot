@@ -1,0 +1,63 @@
+import assert from "node:assert/strict";
+import { test } from "node:test";
+import { inNoNote, staleIn } from "@/lib/client/summary";
+import { leavesIt } from "@/lib/server/lastTalk";
+
+const READ = "2026-12-25";
+const note = (statement: string, more: Record<string, unknown> = {}) => ({ statement, ai_statement: statement, verdict: "approved", changed_from: null, follow_up_date: null, follow_up_condition: null, ...more });
+
+test("e3: only a certain yes leaves the note as it is", () => {
+  const says = (statement: string, text: string, question: string | null = null, not_right?: string) => leavesIt({ section: "budget", statement, ai_statement: statement, verdict: "insufficient", verified_at: null, resolved_at: "x", answer: { text, question, not_right } });
+  const TOP = "Top budget is $610,000.";
+  for (const yes of ["Yes", "yes!", "Yep", "Yeah, that is right", "Correct.", "Right", "Right, 610", "That's right.", "That is correct", "Thats right", "Yes, 610 for both.", "Yes, $610K", "Yes, still 610 thousand"]) assert.equal(says(TOP, yes), true, yes);
+  for (const other of ["They want to spend less than that now.", "Less than that", "It is lower now", "Actually, no", "I never said that", "Cancelled", "610", "Three roofers please", "Yes, but they want to spend less.", "Yes, 640", "Yes, six hundred", "Yes, $610 million", "Yes?", "Yes and no", "Yes it isn't that any more", "Right now they want less", "Correct it to 600", "Yesterday it moved", "That is wrong, ask Cora."]) assert.equal(says(TOP, other), false, other);
+  const LEASE = "The current lease ends on February 8.";
+  for (const [text, holds] of [["Yes, Feb 8", true], ["Yes, the 8th", true], ["Yes, March 8", false], ["Yes, on Thu", false], ["Yes, the ninth", false], ["Yes, next week", false], ["It moved to March 8.", false], ["The lease was extended.", false]] as const) assert.equal(says(LEASE, text), holds, text);
+  for (const [text, holds] of [["Yes, 3", true], ["Yes, three", true], ["Yes, four", false], ["They need four now.", false], ["That is not right any more.", false]] as const) assert.equal(says("The home needs three bedrooms.", text), holds, text);
+  assert.equal(says("The showing is at 5 PM.", "Yes, 5 AM"), false);
+  // A yes to a question that says something else than the note is no yes to the note.
+  assert.equal(says(TOP, "Yes", "Is that still the top?"), true);
+  assert.equal(says(TOP, "Yes", "Is it $640,000 for both?"), false);
+  assert.equal(says(TOP, "Yes", "Has that changed?"), false);
+  // The note's own words turn nothing around.
+  assert.equal(says("Their budget ceiling is now $655,000.", "Yes, now 655", "Is their ceiling now $655,000?"), true);
+  assert.equal(says(TOP, "Yes, it is right", null, "words"), false);
+});
+
+test("e24 e30: the older amount or day that a summary still says", () => {
+  const SAID = "Dana wants to list 22 Garnet Lane at $595,000 instead of $610,000. Ruth will send sales by Tuesday, December 29.";
+  const was = "Dana wants to list 22 Garnet Lane at $595,000.";
+  const now = note("Dana wants to list 22 Garnet Lane at $599,000.", { ai_statement: was, verdict: "edited" });
+  assert.deepEqual(staleIn(SAID, [now], READ), ["$595,000"]);
+  // Right once the summary names the new one, when another note still gives the older one, and when the note is declined or has its words back.
+  assert.deepEqual(staleIn(SAID.replace("$595,000 instead of $610,000", "$599,000 instead of $595,000"), [now], READ), []);
+  assert.deepEqual(staleIn(SAID, [now, note("The bank lends on $595,000.")], READ), []);
+  assert.deepEqual(staleIn(SAID, [now, note("The bank lends on $595,000.", { verdict: "declined" })], READ), ["$595,000"]);
+  assert.deepEqual(staleIn(SAID, [{ ...now, verdict: "declined" }], READ), []);
+  assert.deepEqual(staleIn(SAID, [note(was)], READ), []);
+  // An amount that only left the note is no wrong one.
+  assert.deepEqual(staleIn(SAID, [{ ...now, statement: "Dana wants to list 22 Garnet Lane." }], READ), []);
+  // The day alone was moved. The words of the note keep the older one.
+  const sales = note("Ruth will send sales by Tuesday, December 29.", { follow_up_date: "2027-01-05", day_was: "2026-12-29" });
+  assert.deepEqual(staleIn(SAID, [now, sales], READ), ["$595,000", "Tuesday, December 29"]);
+  assert.deepEqual(staleIn(SAID, [{ ...sales, follow_up_date: "2026-12-29", day_was: null }], READ), []);
+  assert.deepEqual(staleIn("The closing is on February 26.", [note("The closing is on February 20.", { ai_statement: "The closing is on February 26." })], READ), ["February 26"]);
+});
+
+test("e18: an amount or a day of the summary that is in no note", () => {
+  const SAID = "Dora can spend up to $640,000 and needs three bedrooms. The inspection is on Wednesday, December 30, and the financing deadline is January 15.";
+  const top = note("Dora can spend up to $640,000.");
+  const names = (summary: string, ...notes: ReturnType<typeof note>[]) => inNoNote(summary, notes, READ);
+  assert.deepEqual(names(SAID, top), ["Wednesday, December 30", "January 15"]);
+  assert.deepEqual(names(SAID), ["$640,000", "Wednesday, December 30", "January 15"]);
+  assert.deepEqual(names(SAID, top, note("The inspection is on December 30 at noon.", { verdict: "declined" }), note("Financing ends soon.", { follow_up_date: "2027-01-15" })), []);
+  // Where a note may mean the same, nothing is said.
+  const inspection = "The inspection is on Wednesday, December 30.";
+  for (const said of ["The inspection is on Wednesday.", "The inspection is on the 30th.", "The inspection is on December 29 or 30."]) assert.deepEqual(names(inspection, note(said)), [], said);
+  assert.deepEqual(names(inspection, note("Photos are on Wednesday, January 6.")), ["Wednesday, December 30"]);
+  assert.deepEqual(names("The showing is on Saturday, December 26.", note("The showing is tomorrow.")), []);
+  assert.deepEqual(names("The top is $640,000.", note("They can go up to 640.")), []);
+  // What it was before, and the day of the conversation, are no lost notes.
+  assert.deepEqual(names("Photos moved from January 5 to January 7. The top is $655,000, up from $640,000.", note("Photos are on January 7."), note("The top is $655,000.", { changed_from: "$640,000" })), []);
+  assert.deepEqual(names("Ruth talked with Dora on Friday, December 25.", top), []);
+});
