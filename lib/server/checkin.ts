@@ -3,9 +3,12 @@
  * the Today page all count with these rules, so they can never disagree.
  */
 import type { CheckinItem } from "@/lib/types";
+import { isOrder } from "@/components/va/words";
+import { namedAs } from "@/lib/client/finished";
 import { OPEN_WORK } from "@/lib/tickets";
 import { clientOf } from "@/lib/ownCard";
 import { ofUsers } from "./needed";
+import { ended } from "./notify";
 import { db } from "./supabase";
 import { localDay } from "./worklist";
 
@@ -72,6 +75,14 @@ function nameIn(user: string): { first: string; name: string } | null {
   return first ? { first, name: `${escaped(first)}(?:\\s+${escaped(last.join(" ") || first)})?(?![\\p{L}\\p{N}-]|\\s+\\p{Lu})` } : null;
 }
 
+/** Whether a sentence says which client it is about: by the first name or both, and a couple or a family by its whole name. "Dana Smith" is not Dana Whitfield. */
+function namesClient(text: string, client: string): boolean {
+  const name = client.replace(/\s*\([^)]*\)\s*$/, "").trim();
+  if (shortName(name) !== name.split(/\s+/)[0]) return new RegExp(`(?<![\\p{L}\\p{N}-])${escaped(name)}(?![\\p{L}\\p{N}-])`, "iu").test(text);
+  const it = nameIn(name);
+  return !!it && new RegExp(`(?<![\\p{L}\\p{N}-])${it.name}`, "u").test(text);
+}
+
 const YOU: Record<string, string> = { does: "do", has: "have", is: "are" };
 
 /**
@@ -112,7 +123,8 @@ export function questionOn(text: string, user: string): string {
 /**
  * Puts a note to the User. Something noted: I noted this about Caleb: "A fenced yard for a dog." Is that still right?
  * Their own promise: About Nadine: you said you would send the brochure by Friday, December 25. Is that still right?
- * An open question is asked as one: A question about Silas: what list price will you recommend?
+ * An open question is asked as one: A question about Silas: what list price will you recommend? One that names the client
+ * stands alone: Which day is the walk-through with Dana?
  * One that still talks about the User by name is quoted, because it was not written to them.
  */
 export function askAboutNote(client: string, note: string, question = false, user = ""): string {
@@ -136,7 +148,10 @@ export function askAboutNote(client: string, note: string, question = false, use
   if (put.endsWith("?") || (question && ASKS.test(put))) {
     // "88 Juniper Ct.?" keeps the stop that belongs to it.
     const asked = put.replace(put.endsWith("?") ? /[?\s]+$/ : /[.\s]+$/, "");
-    return `A question about ${who}: ${ASKS.test(asked) ? asked[0].toLowerCase() + asked.slice(1) : asked}${put.includes("?") && !put.endsWith("?") ? "." : "?"}`;
+    const end = put.includes("?") && !put.endsWith("?") ? "." : "?";
+    // A question that names the client needs no words in front that do. "Whether Dana agrees" is no question without them.
+    if (!shared && !/^(?:if|whether)\b/i.test(asked) && namesClient(asked, client)) return `${asked[0].toUpperCase()}${asked.slice(1)}${end}`;
+    return `A question about ${who}: ${ASKS.test(asked) ? asked[0].toLowerCase() + asked.slice(1) : asked}${end}`;
   }
   if (question) return `Still open about ${who}: ${/[.!]$/.test(put) ? put : `${put}.`}`;
   // "You will" stands in the note only when nothing else in it is in doubt.
@@ -153,24 +168,17 @@ export function questionToUser(client: string, note: string, user: string): stri
   return it && client.split(/[^\p{L}\p{N}]+/u).includes(it.first) ? text : (toYou(text, user) ?? text);
 }
 
-/** How a task starts that is named by what comes out of it: "Draft the prep text" is the prep text. */
-const ORDER_TO = /^(?:draft|write|prepare|pull|find|make|create|build|list|get|compile|put together)\s+(?:(?:the|a|an)\s+)?(?=\S)/i;
-
 /**
- * What finished work is called, the newest file first: by its files and never by the title of the task, which is an
- * order. A file that was saved under that title is called by what it is, or by nothing.
+ * What finished work is called, the newest file first: by the names of its files, whole. A file that has the title of
+ * its task, or a name that is an order as well, has no name to say: that is "".
  */
 export function workNames(files: CheckinTask["files"], title = ""): string[] {
   return (files ?? [])
     .filter((f) => f.kind === "deliverable" && f.status === "delivered")
     .sort((a, b) => b.created_at.localeCompare(a.created_at))
-    .map((f) => f.name.replace(/\.[a-z0-9]{2,5}$/i, "").replace(/"/g, "'").trim())
+    .map((f) => f.name.replace(/\.[a-z][a-z0-9]{1,4}$/i, "").replace(/"/g, "'").trim())
     .filter(Boolean)
-    .map((name) => {
-      const rest = name.replace(ORDER_TO, "");
-      if (rest !== name) return rest[0].toUpperCase() + rest.slice(1);
-      return name.toLowerCase() === title.trim().replace(/"/g, "'").toLowerCase() ? "" : name;
-    });
+    .map((name) => (isOrder(name) || namedAs(name, title) ? "" : name));
 }
 
 /** Asks whether finished work was of use. */
@@ -178,13 +186,16 @@ export function askAboutWork(client: string | null, files: CheckinTask["files"],
   // Null when it is about no client: then nobody is named.
   const who = client === null ? "" : shortName(client) || "your client";
   const names = workNames(files, title);
+  const task = title.trim().replace(/"/g, "'");
   // Finished without a file: nothing was sent that could work for anybody.
-  if (client === null && files && !names.length && title.trim()) return `"${title.trim().replace(/"/g, "'").replace(/\.$/, "")}" is done. Did you see it in Notique?`;
+  if (client === null && files && !names.length && task) return `"${task.replace(/\.$/, "")}" is done. Did you see it in Notique?`;
+  const name = names.find(Boolean);
   // A name that has the client in it is not told them twice.
-  const forWho = !who || names[0]?.split(/[^\p{L}\p{N}]+/u).includes(who) ? "" : ` for ${who}`;
-  if (!names[0]) return `The work I sent you${forWho} is in Notique. Did it work for you?`;
-  if (names.length === 1) return `"${names[0]}"${forWho} is ready in Notique. Did it work for you?`;
-  return `"${names[0]}" and ${names.length === 2 ? "one more file" : `${names.length - 1} more files`}${forWho} are ready in Notique. Did they work for you?`;
+  const forWho = !who || (name ?? (names.length ? task : "")).split(/[^\p{L}\p{N}]+/u).includes(who) ? "" : ` for ${who}`;
+  if (!name && names.length && task) return `Your request${forWho} is done: ${ended(task)} Did it work for you?`;
+  if (!name) return `The work I sent you${forWho} is in Notique. Did it work for you?`;
+  if (names.length === 1) return `"${name}"${forWho} is ready in Notique. Did it work for you?`;
+  return `"${name}" and ${names.length === 2 ? "one more file" : `${names.length - 1} more files`}${forWho} are ready in Notique. Did they work for you?`;
 }
 
 /** Puts what the VA asked on a request to the User: A question about "Write a thank you note to Olive": should it mention her dog? */

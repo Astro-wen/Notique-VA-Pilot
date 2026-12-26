@@ -3,19 +3,34 @@ interface Line {
   sender_role: string;
   body: string;
   created_at: string;
+  /** It was sent with "Ask Ruth" and has no answer yet. See withAsks. */
+  asks?: boolean;
 }
 
-/** The question a ticket waits on: what the VA asked last since the User wrote. */
-export function questionIn<T extends Line>(said: T[]): T | null {
+/** What a VA wrote since the User last did, the newest first. */
+function sinceHers<T extends Line>(said: T[]): T[] {
   const newest = [...said].sort((a, b) => Date.parse(b.created_at) - Date.parse(a.created_at));
   const hers = newest.findIndex((m) => m.sender_role === "agent");
-  const open = (hers === -1 ? newest : newest.slice(0, hers)).filter((m) => m.sender_role === "va");
-  return open.find((m) => m.body.includes("?")) ?? open[0] ?? null;
+  return (hers === -1 ? newest : newest.slice(0, hers)).filter((m) => m.sender_role === "va");
 }
 
-/** What the last word on a request is. "answer": from a VA. "asked": a question of the VA that still waits. Null: the User's, or none. */
+/**
+ * The question a ticket waits on: what the VA asked last since the User wrote. Without a question mark it is the message
+ * that was sent as a question. Null when there is none, and when nobody can say which of several it is.
+ */
+export function questionIn<T extends Line>(said: T[]): T | null {
+  const open = sinceHers(said);
+  const marked = (m: T) => m.body.includes("?");
+  return open.find((m) => m.asks && marked(m)) ?? open.find(marked) ?? open.find((m) => m.asks) ?? (open.length === 1 ? open[0] : null);
+}
+
+/** Who asks on a ticket that waits, also when nobody can say which of their messages the question is. */
+export const askerIn = <T extends Line>(said: T[]): T | null => questionIn(said) ?? sinceHers(said)[0] ?? null;
+
+/** What the last word on a request is. "answer": from a VA. "asked": from a VA too, but a question still waits for the User. Null: the User's, or none. */
 export function lastWord(status: string, said: Line[]): "answer" | "asked" | null {
   const last = said.filter((m) => m.sender_role !== "system").reduce<Line | null>((a, b) => (a && Date.parse(a.created_at) > Date.parse(b.created_at) ? a : b), null);
   if (last?.sender_role !== "va") return null;
-  return status === "waiting" && questionIn(said) === last ? "asked" : "answer";
+  // A started timer takes the ticket out of waiting. That answers nothing.
+  return status === "waiting" || sinceHers(said).some((m) => m.asks) ? "asked" : "answer";
 }

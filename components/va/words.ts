@@ -331,6 +331,18 @@ export function workName(ticket: string): string {
   return rest ? rest.charAt(0).toUpperCase() + rest.slice(1) : title;
 }
 
+/** Words that begin the name of a file as often as an order: "Text to Walt", "Call sheet for Nora". They tell somebody to do something only in front of what it is done to: "Text the landlord", "Call Nora". */
+const EITHER = /^(?:[Dd]raft|[Cc]all|[Ee]mail|[Tt]ext|[Pp]rint|[Ss]can|[Rr]ead|[Pp]ick|[Tt]urn|[Aa]nswer|[Aa]dd|[Pp]lan|[Pp]ut|[Ss]ort|[Mm]easure|[Cc]ount|[Pp]rice|[Rr]ent|[Mm]ap|[Hh]ang|[Hh]old)\s+(?:(?:the|a|an|each|every|all|my|our|both|two|three|four|five|six|\d+)\s|\p{Lu}\p{Ll})/u;
+const TELL = /^(?:find out|follow up (?:with|on)|look for|set up|put together|sum up|work out|assemble|ask|tell|remind)\s/i;
+/** "List of three photographers" and "Request to a stager" are things, not orders. */
+const THING = /^(?:\S+\s+of|(?:estimate|request|order|schedule|list|review)\s+(?:to|for|from|by|form|email|text|letter))\s/i;
+
+/** Whether a name begins with an order. "Find out whether the roof was replaced is ready" is no sentence. */
+export function isOrder(name: string): boolean {
+  const text = name.trim();
+  return !THING.test(text) && (EITHER.test(text) || TELL.test(text) || (MAKE.test(text) && !/^draft\s/i.test(text)));
+}
+
 /* ---------- Small rules of the screens ---------- */
 
 /** The ticked rows under "Did this settle anything earlier?". A note this conversation replaces is no row there, so it is not counted. */

@@ -119,6 +119,7 @@ function MessageRow({ item, who, onOpen }: { item: WorkItem; who: string; onOpen
       <span className="hidden w-20 shrink-0 truncate text-[13px] text-ink-2 sm:block">{who}</span>
       <span className="min-w-0 flex-1">
         <span className="block text-sm font-medium text-ink [overflow-wrap:anywhere]">{item.new_message?.text ?? item.title}</span>
+        {item.said ? <span className="block text-[13px] text-ink-2 [overflow-wrap:anywhere]">{item.said}</span> : null}
         <span className="block text-[13px] text-ink-3">
           <span className="sm:hidden">{who}, </span>
           {item.new_message ? <RowTitle title={item.title} parts={item.title_parts} /> : [item.client, item.about].filter(Boolean).join(": ")}

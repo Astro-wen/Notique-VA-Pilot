@@ -168,6 +168,8 @@ export interface News {
   text: string;
   /** What she answered, for an answer, what is right in her words, and the request a file was added to. */
   about: string | null;
+  /** Of a request that was cancelled: her last message on it that waits for a VA. The worklist adds it. */
+  said?: string;
   /** That request. */
   task_id?: string;
   /** How many files she added there, when it is more than one. The row is of the newest. */

@@ -2,7 +2,7 @@ import test from "node:test";
 import assert from "node:assert/strict";
 import { profileNote, underTitles } from "@/components/dealNote";
 import type { Fact } from "@/lib/types";
-import { afterSwitch, dayLine, daysNamed, etaOf, isCarried, missedDay, notesIn, openGaps, openListLabel, proofOf, quotesFor, relativeDay, settlesAfter, shownOf, submittedLine, summaryIsOlder, tabTitle, tickedRows, titleFrom, toDo, wantedText, workName } from "@/components/va/words";
+import { afterSwitch, dayLine, daysNamed, etaOf, isCarried, missedDay, notesIn, openGaps, openListLabel, proofOf, quotesFor, relativeDay, settlesAfter, shownOf, submittedLine, summaryIsOlder, tabTitle, tickedRows, titleFrom, toDo, wantedText, workName, isOrder } from "@/components/va/words";
 
 const PRUITT =
   "Linda called me last night after dinner. She has a new client, Joan Pruitt, who wants a condo in Edmonds, two bedrooms and no stairs, up to $520,000. Joan can go out on Saturday, January 2. Linda wants me to make a list of four condos and send it to her by Monday. She also asked me to find out if the Harbor Pointe building allows small dogs.";
@@ -337,4 +337,9 @@ test("c15: a line that asks to confirm something stays when another gap that sha
   const name = "Hi [ADD: listing agent's name].";
   assert.deepEqual(openGaps(["Confirm the listing agent's name"], "Hi Pat.", { notes: notesIn(name), all: true }), []);
   assert.deepEqual(openGaps(["Confirm the listing agent's name and phone"], "Hi Pat.", { notes: notesIn(name), all: true }), ["Confirm the listing agent's name and phone"]);
+});
+
+test("e14: an order is told from the name of a thing", () => {
+  for (const name of ["Find out whether the roof was replaced", "Write to the landlord about the lease end", "Draft the prep list", "Look up the taxes", "Text the landlord", "Email Kim three homes for sale", "Set up the lockbox", "List three painters", "Follow up with the lender"]) assert.ok(isOrder(name), name);
+  for (const name of ["List of three photographers", "Text to Walt about schools", "Email to the listing agent", "Call sheet for Nora", "Follow up text to each visitor", "Request to a stager", "Estimate from the roofer", "Draft net sheet for 12 Alder Ct", "Two stagers near Juniper Lane", "HOA dues"]) assert.ok(!isOrder(name), name);
 });

@@ -401,6 +401,8 @@ export interface TaskMessage {
   created_at: string;
   /** getTask for the VA only: this message of the User still waits for a VA. Opening the ticket does not change it. */
   is_new?: boolean;
+  /** getTask only: a VA sent it as a question, and it has no answer yet. */
+  asks?: boolean;
 }
 
 export interface FileRow {
@@ -568,6 +570,8 @@ export interface CheckinItem {
   asked_at?: string | null;
   /** That was today, on the user's calendar. The ready message goes on to the next item. */
   asked_today?: boolean;
+  /** The User has answered the question this came from. The ready message does not choose it. */
+  answered?: boolean;
   /** With confirm: the notice that went out, or will, for the conversation this note is from. Null when none did. */
   notice?: Notice | null;
 }
@@ -758,6 +762,8 @@ export interface WorkItem {
   new_message?: NewMessage | null;
   /** An answer of the User only: the question she was asked, or the note. */
   about?: string | null;
+  /** A request the User cancelled only: what the User wrote on it before and no VA has answered. */
+  said?: string;
   /** Tickets only: the title in parts, as on a Task. */
   title_parts?: AmountPart[];
   /** Tickets only: what is new on it since a VA opened it. */

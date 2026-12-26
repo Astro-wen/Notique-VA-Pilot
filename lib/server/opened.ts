@@ -6,7 +6,7 @@ import { OPEN_WORK } from "@/lib/tickets";
 import type { Task } from "@/lib/types";
 import { NEEDED_BY, everyOf, logRows } from "./needed";
 import { db } from "./supabase";
-import { questionIn, type Said } from "./unread";
+import { askerIn, type Said } from "./unread";
 
 /** The User opened a request with something new in it. */
 export const OPENED = "task.opened";
@@ -81,7 +81,7 @@ export function lastGiven(task: { status: string; delivered_at: string | null; a
   if (!["received", "in_progress", "waiting", "delivered"].includes(task.status)) return null;
   if (act?.kind === "reopened" && !(last && Date.parse(last.created_at) > Date.parse(act.at))) return act;
   if (!said) return null;
-  return task.status === "waiting" ? { kind: "question", at: said.created_at, sender_id: (questionIn(messages) ?? said).sender_id } : { kind: "message", at: said.created_at, sender_id: said.sender_id };
+  return task.status === "waiting" ? { kind: "question", at: said.created_at, sender_id: (askerIn(messages) ?? said).sender_id } : { kind: "message", at: said.created_at, sender_id: said.sender_id };
 }
 
 /** What the assistant last gave her on this request, or did with it: a VA who cancelled it or opened it again. */

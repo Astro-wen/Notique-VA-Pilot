@@ -62,7 +62,7 @@ import { amountParts, asItStands, correctedAway, stillThere, type AmountPart, ty
 import { hasFigures, saysAgain } from "@/lib/client/figures";
 import { DAY_LINE, afterLine, changeLine, corrected as correctedNote, correctionIn, correctionLine, cutTitle, cutWords, dayChanged, dayRemoved, daySet, kept, lineForDraft, longDay, sameWork, titleFrom, withCorrection, withoutCorrection, type Changed } from "./work";
 import { byVerify, checkBy, datedWork, dayOf, earlyWork, localDay, promisedDay, worklistHandlers, type TicketNote } from "./worklist";
-import { ANSWERED, asNew, firstWords, newMessagesOn, questionIn, type Said } from "./unread";
+import { ANSWERED, ASKED, asNew, askerIn, firstWords, newMessagesOn, questionIn, withAsks, type Said } from "./unread";
 import { NOT_YOURS, USER_CLOSED } from "@/lib/words";
 import { FEEDBACK, answersSince, keepOpened, knownFromStart, marksOn, newsFrom, placeOf } from "./news";
 import { ESCALATED, LEAD_ANSWER, escalatedBy, leadAnswers } from "./escalation";
@@ -2062,12 +2062,14 @@ async function questionsOn(tasks: Task[], agentId: string): Promise<{ task: Task
   if (tasks.length === 0) return [];
   const [names, messages] = await Promise.all([
     nameMap([agentId]),
-    everyOf<Said>(tasks.map((t) => t.id), (part) => db().from("task_messages").select("id,task_id,sender_id,sender_role,body,created_at").in("task_id", part).in("sender_role", ["agent", "va"]).order("created_at", { ascending: false }).order("id"), unread),
+    everyOf<Said>(tasks.map((t) => t.id), (part) => db().from("task_messages").select("id,task_id,sender_id,sender_role,body,created_at").in("task_id", part).in("sender_role", ["agent", "va"]).order("created_at", { ascending: false }).order("id"), unread).then((rows) => withAsks(rows, unread)),
   ]);
   return tasks
     .map((task) => {
-      const asked = questionIn(messages.filter((m) => m.task_id === task.id));
-      if (!asked) return { task, text: "", at: task.created_at, by: null };
+      const said = messages.filter((m) => m.task_id === task.id);
+      const asked = questionIn(said);
+      // Nobody can say which message the question is, so none is shown as it.
+      if (!asked) return { task, text: "", at: askerIn(said)?.created_at ?? task.created_at, by: askerIn(said)?.sender_id ?? null };
       const lines = withoutGreeting(asked.body, names[agentId] ?? "").split("\n");
       // Of a line that explains first and asks at its end, the sentence that asks.
       const line = lines.find((l) => l.includes("?")) ?? lines[0];
@@ -2506,7 +2508,7 @@ export async function sendMorningBriefs(): Promise<{ sent: number; skipped: numb
         : [];
       for (const f of followUps) lines.push(`Follow up today: ${f.statement}${pname(f.project_id) ? ` (${pname(f.project_id)})` : ""}`);
       const onUnsure = await readOnNotes(unsure.map((f) => f.id), unread);
-      const said = waiting.length ? (q(await db().from("task_messages").select("id,task_id,sender_id,sender_role,body,created_at").in("task_id", waiting.slice(0, 3).map((t) => t.id)).in("sender_role", ["agent", "va"]).order("created_at", { ascending: false }).limit(1000)) as Said[]) : [];
+      const said = waiting.length ? await withAsks(q(await db().from("task_messages").select("id,task_id,sender_id,sender_role,body,created_at").in("task_id", waiting.slice(0, 3).map((t) => t.id)).in("sender_role", ["agent", "va"]).order("created_at", { ascending: false }).limit(1000)) as Said[], unread) : [];
       const askers = await askersOf(unsure);
       const names = await nameMap([...askers.values(), ...said.map((m) => m.sender_id)]);
       const by = (id: string | null | undefined) => whoActed(names[id ?? ""], assistant);
@@ -2518,7 +2520,7 @@ export async function sendMorningBriefs(): Promise<{ sent: number; skipped: numb
         else lines.push(`Can you confirm: ${f.statement}${client ? ` (${client})` : ""}`);
       }
       for (const t of ready.slice(0, 3)) lines.push(`Ready for you: ${item(t)}`);
-      for (const t of waiting.slice(0, 3)) lines.push(`${by(questionIn(said.filter((m) => m.task_id === t.id))?.sender_id)} needs your answer: ${item(t)}`);
+      for (const t of waiting.slice(0, 3)) lines.push(`${by(askerIn(said.filter((m) => m.task_id === t.id))?.sender_id)} needs your answer: ${item(t)}`);
       for (const t of dueToday.slice(0, 2)) lines.push(`Coming today: ${item(t)}`);
       for (const t of suggested.slice(0, 3)) lines.push(assistant ? `Should ${assistant} do this? ${item(t)}` : `Suggested follow-up: ${item(t)}`);
       if (lines.length === 0) {
@@ -2886,7 +2888,7 @@ async function toldInCheckin(p: Profile, items: CheckinItem[], args: any, email:
 /** Writes on a ticket that the VA told its User by hand. Nothing is written when there is nothing the User has to be told. */
 async function tellByHand(p: Profile, taskId: unknown, checkin?: { kind: "question" | "delivered"; email: boolean }): Promise<void> {
   const task = await loadTask(p, taskId);
-  const said = q(await db().from("task_messages").select("*").eq("task_id", task.id).order("created_at")) as TaskMessage[];
+  const said = await withAsks(q(await db().from("task_messages").select("*").eq("task_id", task.id).order("created_at")) as TaskMessage[], unread);
   const given = await givenOn(task, said, unread);
   if (given && !(await openedSince(task, given.at, unread))) await toldByHand(task, given, said, p.id, unread, checkin);
 }
@@ -2915,7 +2917,7 @@ async function buildCheckin(p: Profile, agentId: string): Promise<CheckinResult>
   const waitingIds = items.filter((it) => it.kind === "waiting").map((it) => it.id);
   const from = new Map<string, string>();
   if (waitingIds.length) {
-    const said = await inParts(waitingIds, 100, async (part) => ((await db().from("task_messages").select("id,task_id,sender_id,sender_role,body,created_at").in("task_id", part).in("sender_role", ["va", "agent"]).order("created_at", { ascending: false }).limit(1000)).data ?? []) as Said[]);
+    const said = await withAsks(await inParts(waitingIds, 100, async (part) => ((await db().from("task_messages").select("id,task_id,sender_id,sender_role,body,created_at").in("task_id", part).in("sender_role", ["va", "agent"]).order("created_at", { ascending: false }).limit(1000)).data ?? []) as Said[]), unread);
     for (const id of waitingIds) {
       const since = askedFrom(said.filter((m) => m.task_id === id));
       if (since) from.set(id, since);
@@ -2932,6 +2934,15 @@ async function buildCheckin(p: Profile, agentId: string): Promise<CheckinResult>
     if (it.kind !== "confirm" || !it.ask) continue;
     it.question = asks.get(it.id)?.question ?? null;
     it.ask = askWith(it.ask, it.question);
+  }
+  // What the User has answered is not chosen by itself. Work that was suggested after the answer still has to be asked about.
+  const ideas = items.filter((it) => it.kind === "suggested").map((it) => it.id);
+  const fromNote = new Map((await inParts(ideas, 100, async (part) => q(await db().from("tasks").select("id,origin_fact_id,created_at").in("id", part)) as { id: string; origin_fact_id: string | null; created_at: string }[])).map((t) => [t.id, t]));
+  const noteOf = (it: CheckinItem) => (it.kind === "question" ? it.id : fromNote.get(it.id)?.origin_fact_id ?? "");
+  const heard = await readOnNotes([...new Set(items.map(noteOf).filter(Boolean))], unread);
+  for (const it of items) {
+    const { question, answer } = heard.get(noteOf(it)) ?? {};
+    if (answer && !question && Date.parse(answer.at) > Date.parse(fromNote.get(it.id)?.created_at ?? "1970-01-01")) it.answered = true;
   }
   const answers = await recentAnswers(agentId);
   const logs = ((await db().from("audit_log").select("actor_id,detail,at").eq("action", "checkin.sent").eq("object_id", agentId).order("at", { ascending: false }).limit(60)).data ?? []) as { actor_id: string | null; detail: { channel?: string; count?: number; asked?: { id: string; title: string }[] } | null; at: string }[];
@@ -4885,7 +4896,7 @@ export const handlers: Record<string, Handler> = {
     const task = await loadTask(p, args.task_id);
     if (p.role === "agent" && task.status === "dismissed") throw new RpcError("This request no longer exists.", 404);
     const project = q(await db().from("projects").select("*").eq("id", task.project_id).single()) as Project;
-    const rawMessages = q(await db().from("task_messages").select("*").eq("task_id", task.id).order("created_at")) as TaskMessage[];
+    const rawMessages = await withAsks(q(await db().from("task_messages").select("*").eq("task_id", task.id).order("created_at")) as TaskMessage[], unread);
     const names = await nameMap(rawMessages.map((m) => m.sender_id));
     // For the VA: which messages still wait. Opening the ticket changes nothing about that.
     const fresh = isStaff(p) && !["cancelled", "dismissed"].includes(task.status) ? (await newMessagesOn([task.id], unread)).get(task.id) ?? [] : [];
@@ -4944,7 +4955,7 @@ export const handlers: Record<string, Handler> = {
     const word = rawMessages.findLast((m) => m.sender_role !== "system");
     const reader = !isStaff(p) && read && word?.sender_role === "agent" && word.sender_id ? firstName((await nameMap([read.by]))[read.by ?? ""]) : null;
     const seen = isStaff(p) ? undefined : (await seenBy([task])).get(task.id);
-    return { ...(reader && read ? { va_read: { name: reader, at: read.at } } : {}), ...(by && sender ? { sent: { name: sender, at: by.at, logged: by.logged } } : {}), ...(etaSet ? { eta_set_at: etaSet } : {}), ...(isStaff(p) && opened ? { va_opened: opened } : {}), ...(isStaff(p) && (await calledOff(task, unread)) ? { can_reopen: true as const } : {}), task: { ...shown, ...(seen ? { seen_by: seen } : {}), corrected: said, ...(isStaff(p) ? { new_message: asNew(fresh) } : task.status === "waiting" ? { asked_by: names[questionIn(rawMessages as Said[])?.sender_id ?? ""] ?? null } : {}), changed_since, changed_after: after.get(task.id) ?? [] }, ...(isStaff(p) ? { notice: await noticeOn(task, given, rawMessages, unread) } : {}), project, messages, files: await decorateFiles(files), contextEvents: events, ...(after_event_id ? { after_event_id } : {}), ...(draft !== undefined ? { draft } : {}) };
+    return { ...(reader && read ? { va_read: { name: reader, at: read.at } } : {}), ...(by && sender ? { sent: { name: sender, at: by.at, logged: by.logged } } : {}), ...(etaSet ? { eta_set_at: etaSet } : {}), ...(isStaff(p) && opened ? { va_opened: opened } : {}), ...(isStaff(p) && (await calledOff(task, unread)) ? { can_reopen: true as const } : {}), task: { ...shown, ...(seen ? { seen_by: seen } : {}), corrected: said, ...(isStaff(p) ? { new_message: asNew(fresh) } : task.status === "waiting" ? { asked_by: names[askerIn(rawMessages as Said[])?.sender_id ?? ""] ?? null } : {}), changed_since, changed_after: after.get(task.id) ?? [] }, ...(isStaff(p) ? { notice: await noticeOn(task, given, rawMessages, unread) } : {}), project, messages, files: await decorateFiles(files), contextEvents: events, ...(after_event_id ? { after_event_id } : {}), ...(draft !== undefined ? { draft } : {}) };
   },
 
   /**
@@ -5180,11 +5191,14 @@ export const handlers: Record<string, Handler> = {
     // On record before the reply is, so there is no moment in which the reply clears more than the VA had read.
     const id = randomUUID();
     if (staffUser && args.seen !== undefined) wrote(await db().from("audit_log").insert({ actor_id: p.id, action: ANSWERED, object_type: "task", object_id: task.id, detail: { by: "reply", message: id, ...(await readTo(task.id, args)) } }).select("id"));
+    const asks = senderRole === "va" && args.ask === true && OPEN_WORK.includes(task.status);
+    // Which message the question is, for as long as it waits.
+    if (asks) wrote(await db().from("audit_log").insert({ actor_id: p.id, action: ASKED, object_type: "task", object_id: task.id, detail: { message: id } }).select("id"));
     const row = wrote(
       await db().from("task_messages").insert({ id, task_id: task.id, sender_id: onBehalf ? null : p.id, sender_role: senderRole, channel, body }).select("*").single(),
     ) as any;
 
-    if (senderRole === "va" && args.ask === true && OPEN_WORK.includes(task.status)) {
+    if (asks) {
       if (task.status !== "waiting") wrote(await db().from("tasks").update({ status: "waiting", ...pauseTimerPatch(task) }).eq("id", task.id).eq("status", task.status).select("id"));
       await notify({ agent_id: task.agent_id, kind: "question", by: p.id, task_id: task.id, text: body });
     } else if (senderRole === "va") {
@@ -5204,7 +5218,7 @@ export const handlers: Record<string, Handler> = {
     const several = task.requested_via === SEVERAL;
     // What is about no client can need only an answer. Once a VA wrote one, that is the work.
     const own = !several && !files.length && (q(await db().from("projects").select("is_own").eq("id", task.project_id).single()) as Pick<Project, "is_own">).is_own;
-    const last = own ? lastWord(task.status, q(await db().from("task_messages").select("sender_role,body,created_at").eq("task_id", task.id).neq("sender_role", "system").order("created_at", { ascending: false }).limit(1000)) as Said[]) : null;
+    const last = own ? lastWord(task.status, await withAsks(q(await db().from("task_messages").select("id,task_id,sender_role,body,created_at").eq("task_id", task.id).neq("sender_role", "system").order("created_at", { ascending: false }).limit(1000)) as Said[], unread)) : null;
     const answered = last === "answer";
     const without = several || answered;
     // What the User sent back for changes is not delivered a second time.

@@ -1417,7 +1417,10 @@ test("d56: the text names the file that was delivered, not the title of the requ
   };
   const prep = await finish("Draft the room-by-room prep list before the photos", "Room-by-room prep list before the photos.pdf");
   assert.equal(await words(prep), "Room-by-room prep list before the photos is ready in Notique");
-  assert.equal(await words(await finish("Draft the prep list", "Draft the prep list.txt")), "Prep list is ready in Notique");
+  assert.equal(await words(await finish("Draft the prep list", "Draft the prep list.txt")), "Your request is done: Draft the prep list. See it in Notique");
+  // e14: nothing is cut off a name, and an order is no name.
+  assert.equal(await words(await finish("Get photographers", "List of three photographers.pdf")), "List of three photographers is ready in Notique");
+  assert.equal(await words(await finish("Look at the roof", "Find out whether the roof was replaced.txt")), "Your request is done: Look at the roof. See it in Notique");
   assert.equal(await words(await finish("Get the papers", "Survey.pdf", "Deed.pdf")), "Deed and one more file are ready in Notique");
   assert.equal(await words(await finish("Get the papers", "A.pdf", "B.pdf", "C.pdf")), "C and 2 more files are ready in Notique");
   // The file has the title of the request and no name of its own.
@@ -1430,4 +1433,70 @@ test("d56: the text names the file that was delivered, not the title of the requ
   file(prep, "Prep list, shorter.pdf");
   await call(PATRICK, "deliverTask", { task_id: prep.id });
   assert.equal(await words(prep), "Prep list, shorter is ready in Notique");
+});
+
+/* ---------- After the fourth wave (round 29, fifth wave) ---------- */
+
+test("e15: without a question mark the question is the message that was sent as one", async () => {
+  tables.push_devices = [];
+  const task = request("Set up the lockbox");
+  await ask(task, "Please tell me the code of the lockbox.");
+  await write(task, "No hurry.");
+  const itemOf = async () => (await call(PATRICK, "vaCheckin", { agent_id: RUTH.id })).items.find((i: Row) => i.id === task.id) as Row;
+  const home = async () => ((await call(RUTH, "listProjects")) as unknown as Row[]).flatMap((p) => p.waiting ?? []).find((w: Row) => w.id === task.id);
+  assert.equal((await itemOf()).ask, 'A question about "Set up the lockbox" for Kim Garcia: Please tell me the code of the lockbox.');
+  assert.deepEqual([(await home()).text, (await home()).by], ["Please tell me the code of the lockbox.", "Patrick"]);
+  await texted(task);
+  assert.deepEqual(await lineOf(task), ["question", "hand", null]);
+  // From before this was kept: nobody can say which one it is. Only the ticket is named, and she was not told.
+  tables.audit_log = tables.audit_log.filter((a) => a.action !== "task.ask");
+  tables.notifications = [];
+  assert.equal((await itemOf()).ask, undefined);
+  assert.deepEqual([(await home()).text, (await home()).by], ["", "Patrick"]);
+  await texted(task);
+  assert.deepEqual([states(), (await lineOf(task))?.slice(0, 2)], [[], ["question", "none"]]);
+});
+
+test("e15: words with a question mark that were added are still the question, and so is a lone message", async () => {
+  tables.push_devices = [];
+  const task = request("Set up the lockbox");
+  await ask(task, "Please tell me the code.");
+  tables.audit_log = [];
+  const line = async () => (await call(PATRICK, "vaCheckin", { agent_id: RUTH.id })).items[0].ask.split(": ").at(-1);
+  assert.equal(await line(), "Please tell me the code.");
+  await ask(task, "I need the code of the front door.");
+  await write(task, "Or is there a key?");
+  assert.equal(await line(), "Or is there a key?");
+});
+
+test("e42: words that reached her say nothing about a question whose own notice failed", async () => {
+  const task = request("Book the photographer");
+  await ask(task, "Inside and outside?");
+  push[phone.endpoint] = [500, 500];
+  wait(2 * MINUTES);
+  await send();
+  assert.deepEqual(await lineOf(task), ["question", "none", "Patrick needs your answer"]);
+  await write(task, "Just asking.");
+  wait(2 * MINUTES);
+  await send();
+  assert.deepEqual([states(), shown().at(-1)?.body], [["question failed", "message sent"], "Just asking."]);
+  assert.deepEqual(await lineOf(task), ["question", "none", "Patrick needs your answer"]);
+  // Asked again with a notice that left, she has the question.
+  wait(1000);
+  await ask(task, "Inside only?");
+  wait(2 * MINUTES);
+  await send();
+  assert.deepEqual(await lineOf(task), ["question", "sent", null]);
+  // One that failed before she wrote is about an earlier question.
+  const other = request("Order the sign");
+  await ask(other, "Red?");
+  push[phone.endpoint] = [500, 500];
+  wait(2 * MINUTES);
+  await send();
+  await call(RUTH, "sendTaskMessage", { task_id: other.id, body: "Yes." });
+  wait(1000);
+  await write(other, "Thank you.");
+  wait(2 * MINUTES);
+  await send();
+  assert.deepEqual(await lineOf(other), ["message", "sent", null]);
 });

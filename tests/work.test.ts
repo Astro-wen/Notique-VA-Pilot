@@ -167,7 +167,7 @@ test("a note is put to the User as something noted", () => {
 
 test("an open question is put to the User as a question", () => {
   assert.equal(askAboutNote("Grace Lin", "Would she take a one bedroom with a den if the price is right?"), "A question about Grace: would she take a one bedroom with a den if the price is right?");
-  assert.equal(askAboutNote("Grace Lin", "Grace likes dens. Would one do?"), "A question about Grace: Grace likes dens. Would one do?");
+  assert.equal(askAboutNote("Grace Lin", "Grace likes dens. Would one do?"), "Grace likes dens. Would one do?");
   assert.equal(askAboutNote("", "Cash?"), "A question about your client: Cash?");
   assert.equal(askAboutNote("Grace Lin", "Whether she needs a loan.", true), "A question about Grace: whether she needs a loan?");
   assert.equal(askAboutNote("Grace Lin", "The parking is not settled.", true), "Still open about Grace: The parking is not settled.");
@@ -181,7 +181,7 @@ test("N3, I2: the User is addressed as you where that is certain, else the note 
   assert.equal(morgan("Nadine Brooks", "Morgan will send the brochure by Friday, December 25, for the tour on December 28."), "About Nadine: you said you would send the brochure by Friday, December 25, for the tour on December 28. Is that still right?");
   assert.equal(morgan("Nadine Brooks", "Morgan Bailey will send Morgan's brochure"), "About Nadine: you said you would send your brochure. Is that still right?");
   // An open question.
-  assert.equal(morgan("Silas Renner", "What list price will Morgan recommend to Silas for 88 Juniper Ct.?", true), "A question about Silas: what list price will you recommend to Silas for 88 Juniper Ct.?");
+  assert.equal(morgan("Silas Renner", "What list price will Morgan recommend to Silas for 88 Juniper Ct.?", true), "What list price will you recommend to Silas for 88 Juniper Ct.?");
   assert.equal(morgan("Dennis and Ama Okoye", "Morgan, do you want the 30 year rate or the 15 year rate?"), "A question about Dennis and Ama Okoye: do you want the 30 year rate or the 15 year rate?");
   assert.equal(morgan("Nora Vance", "Her sister Elena will see the condo with her next weekend. Elena does not pay."), 'I noted this about Nora: "Her sister Elena will see the condo with her next weekend. Elena does not pay." Is that still right?');
   const gil = (note: string, question = true) => askAboutNote("Gil Reyes", note, question, "Diane Cole");
@@ -218,14 +218,16 @@ test("I2, round eight: the User is you behind a semicolon, a comma or and, and n
   assert.deepEqual(["The dock needs work. Do you want it?", "Dennis wants 30 years?", ""].map((x) => questionOn(x, "Morgan Bailey")), ["The dock needs work. Do you want it?", "Dennis wants 30 years?", ""]);
 });
 
-test("I2: finished work is named by its file, never by the title of its task", () => {
+test("I2, e14: finished work is named by its file, whole, and a file that is called as its task by the task", () => {
   const file = (name: string, over: object = {}) => ({ name, kind: "deliverable", status: "delivered", created_at: "2026-12-24T00:00:00Z", ...over });
   assert.equal(askAboutWork("Bettina Rowe (ivy)", [file("Pre-photo prep checklist.txt"), file("notes.pdf", { kind: "attachment" }), file("Old.txt", { status: "draft" })]), '"Pre-photo prep checklist" for Bettina is ready in Notique. Did it work for you?');
   assert.equal(askAboutWork("Bettina Rowe", [file("One.pdf"), file("Two.pdf", { created_at: "2026-12-24T01:00:00Z" })]), '"Two" and one more file for Bettina are ready in Notique. Did they work for you?');
   // Files that were saved under the title of their task.
-  assert.equal(askAboutWork("Bettina Rowe (ivy)", [file("Draft the pre-photo prep checklist text for Bettina.txt")], "Draft the pre-photo prep checklist text for Bettina"), '"Pre-photo prep checklist text for Bettina" is ready in Notique. Did it work for you?');
-  assert.equal(askAboutWork("Pat Moss", [file("List three storage units near Lakewood.txt")]), '"Three storage units near Lakewood" for Pat is ready in Notique. Did it work for you?');
-  assert.equal(askAboutWork("Caleb Ortiz", [file("Ask the listing agent for the video.txt")], "Ask the listing agent for the video"), "The work I sent you for Caleb is in Notique. Did it work for you?");
+  assert.equal(askAboutWork("Bettina Rowe (ivy)", [file("Draft the pre-photo prep checklist text for Bettina.txt")], "Draft the pre-photo prep checklist text for Bettina"), "Your request is done: Draft the pre-photo prep checklist text for Bettina. Did it work for you?");
+  assert.equal(askAboutWork("Pat Moss", [file("List three storage units near Lakewood.txt")]), "The work I sent you for Pat is in Notique. Did it work for you?");
+  assert.equal(askAboutWork("Pat Moss", [file("List of three photographers.pdf")], "Find photographers"), '"List of three photographers" for Pat is ready in Notique. Did it work for you?');
+  assert.equal(askAboutWork("Pat Moss", [file("Find the dues.txt"), file("Dues.pdf")], "Find the dues"), '"Dues" and one more file for Pat are ready in Notique. Did they work for you?');
+  assert.equal(askAboutWork("Caleb Ortiz", [file("Ask the listing agent for the video.txt")], "Ask the listing agent for the video"), "Your request for Caleb is done: Ask the listing agent for the video. Did it work for you?");
   assert.equal(askAboutWork("Bettina Rowe", null), "The work I sent you for Bettina is in Notique. Did it work for you?");
   assert.equal(withoutGreeting("Hi Morgan, do you want the 30 year rate?", "Morgan Bailey"), "Do you want the 30 year rate?");
   assert.equal(withoutGreeting("Morgan's rate?", "Morgan Bailey"), "Morgan's rate?");
@@ -263,4 +265,15 @@ test("a question on a request names the request, and the client only where the t
 test("a document that cannot be opened says so, and nothing about trying again", async () => {
   for (const broken of ["this is no document", ""]) await assert.rejects(docxToText(Buffer.from(broken)), { message: "This file could not be read." });
   assert.equal(conversationProblem("This file could not be read."), "This file could not be read.");
+});
+
+test("e53: a question that names the client has no words in front that name the client again", () => {
+  assert.equal(askAboutNote("Dana Whitfield", "Which day is the walk-through with Dana?", true, "Ruth Avery"), "Which day is the walk-through with Dana?");
+  assert.equal(askAboutNote("Dana Whitfield (yt)", "does Dana Whitfield's sister agree?", true), "Does Dana Whitfield's sister agree?");
+  assert.equal(askAboutNote("Paula and Greg Sorrell", "What do Paula and Greg Sorrell pay now?", true), "What do Paula and Greg Sorrell pay now?");
+  // Somebody else, a part of a couple, a client called like the User, and words that are no question alone.
+  assert.equal(askAboutNote("Dana Whitfield", "Did Dana Smith call?", true), "A question about Dana: did Dana Smith call?");
+  assert.equal(askAboutNote("Paula and Greg Sorrell", "Does Paula agree?", true), "A question about Paula and Greg Sorrell: does Paula agree?");
+  assert.equal(askAboutNote("Dana Whitfield", "Does Dana want the loan?", true, "Dana Cole"), 'An open question about Dana: "Does Dana want the loan?" Do you know yet?');
+  assert.equal(askAboutNote("Dana Whitfield", "Whether Dana agrees.", true), "A question about Dana: whether Dana agrees?");
 });

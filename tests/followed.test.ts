@@ -1,3 +1,4 @@
+import { lastWord } from "@/lib/lastWord";
 import assert from "node:assert/strict";
 import { randomUUID } from "node:crypto";
 import { beforeEach, mock, test } from "node:test";
@@ -4574,4 +4575,53 @@ test("e17: the window never asks for a Reopen that is not offered any more", asy
   await assert.rejects(move(), { message: '"Connie called" changed a note from this conversation. This conversation can be deleted here and added again to the right client.' });
   await va("deleteEvent", { event_id: first });
   assert.equal(tables.events.length, 1);
+});
+
+test("e12: a question waits for the User's answer, also when the timer was started or words were added since", async () => {
+  const { id } = await user("createTask", { project_id: "none", title: "I am away from Dec 28 to Jan 4" });
+  await va("setTaskEta", { task_id: id, eta: new Date(Date.now() + 3600000).toISOString() });
+  const waits = /Diane has not answered your question yet\./;
+  const seen = async () => { const { task, messages } = await va("getTask", { task_id: id }); return lastWord(task.status, messages); };
+  await va("sendTaskMessage", { task_id: id, body: "Tell me whether the 28th counts.", ask: true });
+  await va("taskTimer", { task_id: id, action: "start" });
+  assert.equal(tables.tasks.find((t) => t.id === id)?.status, "in_progress");
+  await assert.rejects(va("deliverTask", { task_id: id }), waits);
+  await va("sendTaskMessage", { task_id: id, body: "No hurry." });
+  await assert.rejects(va("deliverTask", { task_id: id }), waits);
+  assert.equal(await seen(), "asked");
+  await user("sendTaskMessage", { task_id: id, body: "It does." });
+  await va("sendTaskMessage", { task_id: id, body: "Noted, thank you." });
+  assert.equal(await seen(), "answer");
+  await va("deliverTask", { task_id: id });
+  assert.equal(tables.tasks.find((t) => t.id === id)?.status, "delivered");
+});
+
+test("e12: a file the User adds answers the question too", async () => {
+  const { id } = await user("createTask", { project_id: "none", title: "I am away from Dec 28 to Jan 4" });
+  await va("setTaskEta", { task_id: id, eta: new Date(Date.now() + 3600000).toISOString() });
+  await va("sendTaskMessage", { task_id: id, body: "Which days?", ask: true });
+  await va("taskTimer", { task_id: id, action: "start" });
+  tables.files.push({ id: randomUUID(), task_id: id, project_id: PROJECT, name: "Trip.pdf", kind: "attachment", status: "draft", created_at: new Date((clock += 1000)).toISOString() });
+  await va("sendTaskMessage", { task_id: id, body: "Thank you, noted." });
+  await va("deliverTask", { task_id: id });
+  assert.equal(tables.tasks.find((t) => t.id === id)?.status, "delivered");
+});
+
+test("e26: the row of a request the User cancelled has the last words that wait on it", async () => {
+  await add(user, "First meeting", "text_upload", [COMPS]);
+  const [comps] = tables.tasks;
+  const row = async () => (await va("vaWorklist", {})).groups.find((g: Row) => g.key === "messages").items.find((i: Row) => i.key === `cancelled:${comps.id}`);
+  await user("sendTaskMessage", { task_id: comps.id, body: "I found the HOA dues myself. They are $310." });
+  await user("cancelTask", { task_id: comps.id });
+  assert.deepEqual([(await row()).title, (await row()).said], [`Diane cancelled: ${comps.title}`, "I found the HOA dues myself. They are $310."]);
+});
+
+test("e26: what a VA has answered before the request was cancelled is not on the row", async () => {
+  await add(user, "First meeting", "text_upload", [COMPS]);
+  const [comps] = tables.tasks;
+  await user("sendTaskMessage", { task_id: comps.id, body: "Three is enough." });
+  await va("sendTaskMessage", { task_id: comps.id, body: "Three it is." });
+  await user("cancelTask", { task_id: comps.id });
+  const row = (await va("vaWorklist", {})).groups.find((g: Row) => g.key === "messages").items.find((i: Row) => i.key === `cancelled:${comps.id}`);
+  assert.ok(row && !("said" in row));
 });

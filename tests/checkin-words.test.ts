@@ -50,6 +50,8 @@ test("the message starts with what was never asked, else with what was asked lon
   assert.deepEqual(firstToAsk([asked("a", day(20)), asked("b", null), asked("c", null)]).map((i) => i.id), ["b"]);
   assert.deepEqual(firstToAsk([asked("a", day(22)), asked("b", day(20)), asked("c", day(23), true)]).map((i) => i.id), ["b"]);
   assert.deepEqual(firstToAsk([asked("c", day(23), true)]), []);
+  // e51: the User has answered what it came from.
+  assert.deepEqual(firstToAsk([{ ...asked("a", null), answered: true }, asked("b", day(20))]).map((i) => i.id), ["b"]);
 });
 
 test("a question waits from the VA's first message since the User last wrote, in the User's days", () => {

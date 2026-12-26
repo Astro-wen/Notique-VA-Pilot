@@ -420,9 +420,9 @@ function placeMessage(m: NewMessage, now: Date, tz: string): Placed {
 }
 
 /** What a User did on her own, as a row among the new messages: her answer in her words, a note she says is not true, a request she cancelled, work she will not use, the files she added. */
-function newsRow(n: News, userFirst: string): Pick<WorkItem, "key" | "kind" | "title" | "about" | "open"> {
+function newsRow(n: News, userFirst: string): Pick<WorkItem, "key" | "kind" | "title" | "about" | "said" | "open"> {
   if (n.kind === "not_used") return { key: `not_used:${n.id}`, kind: "ticket", title: `${userFirst} will not use this: ${n.text}`, open: { to: "ticket", project_id: n.project_id, task_id: n.id } };
-  if (n.kind === "cancelled") return { key: `cancelled:${n.id}`, kind: "ticket", title: `${userFirst} cancelled: ${n.text}`, open: { to: "ticket", project_id: n.project_id, task_id: n.id } };
+  if (n.kind === "cancelled") return { key: `cancelled:${n.id}`, kind: "ticket", title: `${userFirst} cancelled: ${n.text}`, ...(n.said ? { said: n.said } : {}), open: { to: "ticket", project_id: n.project_id, task_id: n.id } };
   if (n.kind === "file") return { key: `file:${n.id}`, kind: "client", title: n.count ? `${n.count} new files from ${userFirst}` : `New file from ${userFirst}: ${n.text}`, about: n.about, open: n.task_id ? { to: "ticket", project_id: n.project_id, task_id: n.task_id } : { to: "client", project_id: n.project_id, tab: "documents" } };
   if (n.kind === "not_true") return { key: `not_true:${n.id}`, kind: "note", title: `${userFirst} said this is not true: ${n.text}`, about: n.about, open: { to: "client", project_id: n.project_id, note: n.id } };
   return { key: `answer:${n.id}`, kind: "note", title: n.text, about: n.about, open: { to: "client", project_id: n.project_id, note: n.id } };
@@ -974,7 +974,7 @@ export function worklistHandlers(kit: ServerKit, changesOn: (tasks: ChangeTask[]
           const [kinds, etas, met] = await Promise.all([dayKinds(ticketRows, days, failed), given.length ? logRows(["task.eta"], given, failed) : [], metDays(ticketRows, days, failed)]);
           return { days, kinds, older: olderEtas(etas, days), met };
         }),
-        newMessagesOn([...written.keys()], failed),
+        newMessagesOn([...new Set([...written.keys(), ...news.flatMap((n) => (n.kind === "cancelled" ? n.id : []))])], failed),
         changesOn(ticketRows).then((changes) => marksOn(ticketRows, changes, p, failed)),
         struck([...ticketRows, ...written.values(), ...(forAdmin?.finished ?? [])]),
         doubtsOn(ticketRows.map((t) => t.id)),
@@ -1032,7 +1032,7 @@ export function worklistHandlers(kit: ServerKit, changesOn: (tasks: ChangeTask[]
       const checked = rows<{ object_id: string; at: string }>(checkedRes);
       const checkins = users.map((u) => ({ user_id: u.id, count: checkinItems(asked, u.id, now, u.timezone).length, last_at: checked.find((c) => c.object_id === u.id)?.at ?? null }));
 
-      const list = buildWorklist({ users, clients, tickets: [...tickets, ...delivered], conversations, notes, watched: rows<{ project_id: string }>(watchRes).map((w) => w.project_id), lastActivity, activityComplete, senders, checkins, news, ...(forAdmin ? { admin: true, assistants: forAdmin.assistants, unopened: unopenedNews, finished: forAdmin.finished.map((f) => ({ ...f, title_parts: titles.get(f.id) })) } : {}) }, now);
+      const list = buildWorklist({ users, clients, tickets: [...tickets, ...delivered], conversations, notes, watched: rows<{ project_id: string }>(watchRes).map((w) => w.project_id), lastActivity, activityComplete, senders, checkins, news: news.map((n) => (n.kind === "cancelled" && unread.has(n.id) ? { ...n, said: asNew(unread.get(n.id))?.text } : n)), ...(forAdmin ? { admin: true, assistants: forAdmin.assistants, unopened: unopenedNews, finished: forAdmin.finished.map((f) => ({ ...f, title_parts: titles.get(f.id) })) } : {}) }, now);
       return forAdmin?.daily_late ? { ...list, daily_late: forAdmin.daily_late } : list;
     },
   };

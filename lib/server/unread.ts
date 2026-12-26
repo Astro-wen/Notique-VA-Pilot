@@ -8,10 +8,12 @@ import { everyOf } from "./needed";
 import { db } from "./supabase";
 import { cutWords } from "./work";
 
-export { questionIn } from "@/lib/lastWord";
+export { askerIn, questionIn } from "@/lib/lastWord";
 
 /** A reply (then message is its id), a changed day, or "No reply needed". */
 export const ANSWERED = "task.answered";
+/** A message that was sent with "Ask Ruth" (then message is its id). */
+export const ASKED = "task.ask";
 const ACTS = [ANSWERED, "task.eta", "task.deliver"];
 
 /** A line of a thread. The product's own lines play no part. */
@@ -23,6 +25,8 @@ export interface Said {
   sender_role: string;
   body: string;
   created_at: string;
+  /** Sent as a question that has no answer yet. Only withAsks fills it in. */
+  asks?: boolean;
 }
 
 /** What a VA did about the messages of a ticket. */
@@ -75,4 +79,14 @@ export async function newMessagesOn(taskIds: string[], fail: (error: unknown) =>
     everyOf<Answered>(taskIds, (ids) => db().from("audit_log").select("object_id,at,detail").in("action", ACTS).in("object_id", ids).order("at").order("id"), fail),
   ]);
   return newIn(said, answered);
+}
+
+/** The same messages, with a mark on each one that was sent as a question. What the User added to the request since answers it, as her words do. */
+export async function withAsks<T extends { id: string; task_id: string; sender_role: string; created_at: string }>(said: T[], fail: (error: unknown) => Error): Promise<(T & { asks?: boolean })[]> {
+  const taskIds = [...new Set(said.filter((m) => m.sender_role === "va").map((m) => m.task_id))];
+  const asks = await everyOf<{ object_id: string; detail: { message?: string } | null }>(taskIds, (ids) => db().from("audit_log").select("object_id,detail").eq("action", ASKED).in("object_id", ids).order("id"), fail);
+  if (asks.length === 0) return said;
+  const added = await everyOf<{ task_id: string; created_at: string }>([...new Set(asks.map((a) => a.object_id))], (ids) => db().from("files").select("task_id,created_at").eq("kind", "attachment").in("task_id", ids).order("id"), fail);
+  const asked = new Set(asks.map((a) => a.detail?.message));
+  return said.map((m) => (asked.has(m.id) && !added.some((f) => f.task_id === m.task_id && Date.parse(f.created_at) > Date.parse(m.created_at)) ? { ...m, asks: true } : m));
 }

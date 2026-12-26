@@ -1695,3 +1695,21 @@ test("d25: until the VA has settled it, the User says again what is right, and U
   // Settled: what she says about the old words comes too late.
   await assert.rejects(say(FIRST), { status: 409 });
 });
+
+test("e51: a suggestion whose own question the User answered is not chosen by itself, one that came after the answer is", async () => {
+  openQuestion();
+  await va("setVerdict", { fact_id: NOTE, verdict: "insufficient" });
+  await va("submitEvent", { event_id: EVENT, checks: CHECKED });
+  const idea = async () => ((await va("vaCheckin", { agent_id: USER.id })).items as Row[]).find((it) => it.kind === "suggested") as Row;
+  assert.equal((await idea()).answered, undefined);
+  await user("answerFact", { fact_id: NOTE, answer: "answer", words: "Yes, one space." });
+  assert.equal((await idea()).answered, true);
+  const row = tables.tasks.find((t) => t.status === "suggested") as Row;
+  const was = row.created_at;
+  row.created_at = "2999-01-01T00:00:00Z";
+  assert.equal((await idea()).answered, undefined);
+  row.created_at = was;
+  // Undo, and it waits for an answer again.
+  await user("answerFact", { fact_id: NOTE, answer: "undo" });
+  assert.equal((await idea()).answered, undefined);
+});

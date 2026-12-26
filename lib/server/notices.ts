@@ -436,10 +436,14 @@ async function handText(task: Request, given: Given, said: Said[]): Promise<stri
  * Of every notice of a request, those that speak of what she was last given. One that was queued before it and left after
  * it counts only when it took the later ones along: these are dropped then, and have no end of their own.
  */
-function aboutGiven(all: Row[], given: Given): Row[] {
+function aboutGiven(all: Row[], given: Given, said: Said[]): Row[] {
   const since = (r: Row) => !before(r.created_at, given.at);
   const own = all.some((r) => since(r) && r.status !== "dropped");
   const found = all.filter((r) => r.status !== "sent" || (!before(at(r), given.at) && (!own || since(r))));
+  // The notice of the question itself failed. That words added to it reached her says nothing about the question.
+  const hers = said.findLast((m) => m.sender_role === "agent")?.created_at;
+  const asked = given.kind === "question" ? all.findLast((r) => r.kind === "question" && r.status !== "dropped" && !(hers && before(r.created_at, hers))) : undefined;
+  if (asked?.status === "failed") return found.filter((r) => !(r.kind === "message" && r.status === "sent"));
   // Her question was told by hand. That words added to it still go to her phone says nothing about the question.
   return given.kind === "question" && found.some((r) => r.channel === "hand") ? found.filter((r) => !(r.kind === "message" && QUEUED.includes(r.status))) : found;
 }
@@ -458,7 +462,7 @@ export async function noticeOn(task: Request, last: Given | null, said: Said[], 
   }
   const given = await toTell(task, last, said, all, fail);
   if (!given) return null;
-  const state = await stateOf(aboutGiven(all, given), task.agent_id, now);
+  const state = await stateOf(aboutGiven(all, given, said), task.agent_id, now);
   const late = state?.state === "sent" && now.getTime() - Date.parse(state.at as string) >= UNOPENED_MS;
   return { ...(state ?? { state: "none", at: null, by: null, who: null }), kind: given.kind, given_at: given.at, words: !state || state.state === "held" || late ? await handText(task, given, said) : null };
 }
