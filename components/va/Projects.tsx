@@ -3,6 +3,7 @@ import { useEffect, useState } from "react";
 import Link from "next/link";
 import { ArrowLeft, ChevronRight, Eye, FolderKanban, Link2, Pencil, Plus } from "lucide-react";
 import { rpc } from "@/lib/client/api";
+import { isAnswer } from "@/lib/client/asked";
 import { NOT_YOURS } from "@/lib/words";
 import { clientOf, clientsOnly, currentClients } from "@/lib/ownCard";
 import { OPEN_WORK, byFinished } from "@/lib/tickets";
@@ -718,6 +719,8 @@ export function ProjectView({ nav, projectId, tab, taskId, note }: { nav: VaNav;
                 </div>
               </section>
             ) : null}
+            {/* The older note stands as it was said. What the User answered is read before it. */}
+            <DoneNotes facts={(data.closed ?? []).filter(isAnswer)} answers={`${first} answered`} tz={tz} userName={first} onResolved={setResolved} />
             {data.facts.length === 0 && replies.length === 0 ? (
               <Card>
                 <Empty title="Nothing verified yet" action={toVerify ? <Button onClick={() => nav.go("event", { id: toVerify.id })}>Verify it</Button> : undefined} />
@@ -742,7 +745,7 @@ export function ProjectView({ nav, projectId, tab, taskId, note }: { nav: VaNav;
                 settle={(f, { busy, close }) => <SettleAnswer fact={f} tz={tz} user={first} checking={data.events.find((e) => e.id === f.event_id)?.status === "submitted" ? undefined : () => nav.go("event", { id: f.event_id })} busy={busy} onDone={close} onSaved={() => reload(true).then(nav.refreshCounts)} />}
               />
             )}
-            <DoneNotes facts={data.closed ?? []} tz={tz} userName={first} onResolved={setResolved} />
+            <DoneNotes facts={(data.closed ?? []).filter((f) => !isAnswer(f))} tz={tz} userName={first} onResolved={setResolved} />
             </FindNotes>
           </div>
           {data.events.length ? (

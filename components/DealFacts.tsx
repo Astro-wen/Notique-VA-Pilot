@@ -485,18 +485,19 @@ export function DealFacts({
   );
 }
 
-/** How many closed notes stand at once. */
+/** How many closed notes stand at once. Of answers that stand open over the deal only the newest, so the promises stay near the top. */
 const DONE_SHOWN = 20;
+const ANSWERS_SHOWN = 3;
 
-/** For the VA: the promises, risks and questions that were closed, folded. Each can be opened again, and is then back in its place. */
-export function DoneNotes({ facts, tz, userName, onResolved }: { facts: Fact[]; tz?: string; userName?: string; /** Opens the note again, or with false closes it, and resolves once the page shows it. */ onResolved: (fact: Fact, undo: boolean) => Promise<unknown> }) {
+/** For the VA: the promises, risks and questions that were closed, folded, or with `answers` what the User answered, open from the start. Each can be opened again, and is then back in its place. */
+export function DoneNotes({ facts, answers, tz, userName, onResolved }: { facts: Fact[]; /** The heading over the answers. */ answers?: string; tz?: string; userName?: string; /** Opens the note again, or with false closes it, and resolves once the page shows it. */ onResolved: (fact: Fact, undo: boolean) => Promise<unknown> }) {
   const answered = useAnswered(facts);
-  const [open, setOpen] = useState(false);
+  const [open, setOpen] = useState(!!answers);
   const [all, setAll] = useState(false);
   const [busy, setBusy] = useState<string | null>(null);
   const [failed, setFailed] = useState<{ id: string; message: string } | null>(null);
   if (answered.list.length === 0) return null;
-  const shown = all ? answered.list : answered.list.slice(0, DONE_SHOWN);
+  const shown = all ? answered.list : answered.list.slice(0, answers ? ANSWERS_SHOWN : DONE_SHOWN);
 
   async function openAgain(fact: Fact) {
     if (busy) return;
@@ -516,7 +517,7 @@ export function DoneNotes({ facts, tz, userName, onResolved }: { facts: Fact[]; 
 
   return (
     <section className="overflow-hidden rounded-xl border border-line bg-white">
-      <SectionRow label="Done" count={answered.open.length} open={open} onToggle={() => setOpen(!open)} />
+      <SectionRow label={answers ?? "Done"} count={answered.open.length} open={open} onToggle={() => setOpen(!open)} />
       <Fold open={open} enter>
         <div className="divide-y divide-line px-4">
           {shown.map((f) => (
