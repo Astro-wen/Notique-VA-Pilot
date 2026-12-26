@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
-import { asDaySaid, askedFor, asNotes, daysInDoubt, endsWithHer, herName, herPurpose, ofClient, onceEach, oneName, onePlace, onlyMissing, onlyPromised, onlySaid, ordersContact, plainly, roomsToFill, saidOn, stillUnsaid, takenOut, toCheck, whichDay, withoutAmount, withoutGuessedNames, withoutGuessedStreets, withoutPassing, withoutWeekday, withoutWrongDate, workedOut } from "@/lib/server/certain";
+import { asDaySaid, askedFor, asNotes, daysInDoubt, endsWithHer, herName, herPurpose, ofClient, onceEach, oneName, onePlace, onlyMissing, onlyPromised, onlySaid, ordersContact, plainly, roomsToFill, saidOn, stillUnsaid, takenOut, toCheck, whichDay, withoutAmount, withoutGuessedNames, withoutGuessedStreets, withoutOnFile, withoutPassing, withoutWeekday, withoutWrongDate, workedOut } from "@/lib/server/certain";
 
 // Every first example is what the real model wrote on December 25, 2026, word for word.
 process.env.OPENROUTER_API_KEY = "unit-test";
@@ -211,6 +211,12 @@ test("a message ends with her name, and a paper stays where a person goes", () =
   assert.equal(endsWithHer("Thank you,\nMarian\nDoyle Homes", "Marian", "Doyle Homes"), "Thank you,\nMarian");
   for (const same of ["Prepared by\nDoyle Homes", "Thank you,\nMarian"]) assert.equal(endsWithHer(same, "Marian", "Doyle Homes"), same);
   assert.equal(onlyMissing("Confirm the mortgage payoff of about $212,000 (unverified) with the lender or a current statement.", "Marian"), "Confirm the mortgage payoff of about $212,000 (unverified) with a current statement.");
+});
+
+test("a price is not called on file beside itself", () => {
+  assert.equal(withoutOnFile("One net sheet at $529,000 with no closing costs paid by the seller, and one at Renata's lowest acceptable price, the floor price on file, so she can compare the two."), "One net sheet at $529,000 with no closing costs paid by the seller, and one at Renata's lowest acceptable price, so she can compare the two.");
+  assert.equal(withoutOnFile("Estimate it at the lowest price, the floor price on file."), "Estimate it at the lowest price.");
+  for (const same of ["Use the cost quotes already on file and the property details.", "If no copy is on file, say so.", "Use the condo address on file for Olive.", "Show the photos, the property details on file, and a map.", "Compare the list price, the floor price on file, and the last sale."]) assert.equal(withoutOnFile(same), same);
 });
 
 test("a sentence names the house once", () => {

@@ -199,6 +199,9 @@ export const endsWithHer = (body: string, name: string | null | undefined, compa
 /** "Photos of 418 Juniper Lane on Tuesday at 2 PM at 418 Juniper Lane" names the house once in the sentence. Another unit or street at the end is another place. */
 export const onePlace = (text: string) => text.replace(/\b(\d+\s+(?:\p{Lu}[\p{L}.]*\s+){1,3}\p{Lu}\p{L}*)\b([^.?!\n[\]]*?),?\s+at\s+\1\b(?!,?\s+(?:#|\d|\p{Lu}))/gu, "$1$2");
 
+/** "At Renata's lowest acceptable price, the floor price on file, so she can compare" without the words between the commas: they say the price again and send the VA to look for it. */
+export const withoutOnFile = (text: string) => text.replace(/\b(\p{Ll}+),\s+the\s+(?:\p{Ll}+\s+){0,2}\1\s+on\s+file(?=[,.;]|$)(?!,?\s+(?:and|or)\b)/gu, "$1");
+
 /** "Build a shortlist in Fairmont, up to $560,000" without the amount, which can change while the work is open. Only when the text below names it too, and never the half of a range or of a sentence. */
 export const withoutAmount = (title: string, description: string) =>
   title.replace(/,?\s+(?:priced\s+)?(?:at\s+)?(?:under|below|over|above|at|around|about|near|up\s+to|at\s+or\s+under)\s+(\$\d[\d,]*(?:\.\d+)?(?:\s?[kKmM]\b)?)(?=\s+(?:for|in|near|with)\b|\s*$)/g, (all, amount: string, at: number) => (description.includes(amount) && !/\b(?:and|or|but|than|is|are|was|were|be|now|of|for|from\s+\$\S+|between\s+\$\S+)$|\b(?:that|not|never|keep|whether|if)\b/i.test(title.slice(0, at)) ? "" : all));
