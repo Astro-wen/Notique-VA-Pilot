@@ -6299,3 +6299,33 @@ stillDay("j5: the older deadline of a thing is told only where the sentence prom
     for (const x of old) assert.deepEqual(await told(`${x} ${W}.`), LINE, x);
   }
 });
+
+stillDay("j6: beside another promise with the older day, the photographer counts only where the photographer comes that day, and the pictures where they are taken", async () => {
+  const D = "Wednesday, December 30";
+  const lamps = await photosMoved(thatDay(`Diane will bring the lamps to the house on ${D}.`));
+  for (const right of [
+    `The photo session is on Thursday, December 31 at 1 PM. Everything the photographer needs will be at the house on ${D}.`,
+    `The lights the photographer wants will be at the house on ${D}.`,
+    `The photographer gets the lights on ${D}.`,
+    `The photographer would like me to set up on ${D}.`,
+    `The photographer picks up the key on ${D}.`,
+    `The photographer will stop by my office on ${D}.`,
+    `To help the photographer I will come by the house on ${D}.`,
+    `I will see the photographer at my office on ${D}.`,
+    `You will see the older pictures in print on ${D}.`,
+    `A picture of the porch will be in the mail on ${D}.`,
+  ]) assert.deepEqual(await toldOf(lamps.id, right), [], right);
+  for (const old of [
+    `The photographer comes on ${D}.`,
+    `Your photographer, Dale Ortiz, will be there on ${D} at 11 AM.`,
+    `The photographer arrives at 58 Lindell Avenue at 11 AM on ${D}.`,
+    `On ${D} the photographer comes to the house at 11 AM to take the pictures.`,
+    `The photos will be taken on ${D}.`,
+    `Pictures are on ${D}.`,
+    `On ${D} we will take the pictures, and the listing goes live after that.`,
+    `Photographer: ${D} at 11 AM.`,
+    `I will book the photographer for ${D} at 11 AM.`,
+    `The photos are planned for ${D}.`,
+    `I would like to book you for listing photos at the house on Birch Hollow Road, [ADD: full street address], on ${D} at 1 PM.`,
+  ]) assert.deepEqual(await toldOf(lamps.id, old), PHOTO_LINE, old);
+});

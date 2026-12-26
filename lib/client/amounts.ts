@@ -616,6 +616,24 @@ function dueOfIt(front: string, behind: string, said: string, of: string[]): boo
 const ONLY_FOR = /\b(?:for|of|before|after|about|with|until|from)\s+(?:(?:the|your|our|my|a|an)\s+)?$|\b(?:send|email|text|share|upload|post|ready|message|call|tell|ask|remind|pay|contact|write|reply)\b/i;
 /** Between a thing and a day, what gives the day to another one: "the photos are booked, and the listing goes live on". */
 const ANOTHER_PART = /\b(?:and|but|so|because|since|while|before|after|off|from|until|week|which|why|that|when|then|if)\b/i;
+/** What may stand between the photographer or the pictures and their day: "will be there on", "are set for". */
+const COMING = /^(?:the|your|our|all|some|will|can|could|going|to|at|on|for|by|over|out|back|there|here|now|still|also|is|are|be|comes?|coming|arrives?|arriving|booked|scheduled|planned|moved|set|confirmed|visits?|takes?|taken|taking|photos?|pictures?|of|old|new|house|home|place|property)$/i;
+/**
+ * Whether the photographer comes or the pictures are taken on this day, by the words from the photographer or the pictures up to it. What the
+ * photographer needs, gets or picks up by then is another matter, and so are pictures that go in the mail.
+ */
+function comesThen(ahead: string, from: string): boolean {
+  const [, word, rest] = /^(\p{L}+)([^]*)$/u.exec(from) ?? [];
+  if (!word || /^(?:shoot|session)/i.test(word)) return true;
+  const said = (withoutPlaces(rest.replace(/\[[^\]]*\]/g, " ").replace(new RegExp(`^,?\\s+(?!I\\b)${NAME}(?:\\s+${NAME})?`, "u"), "").replace(/^\s+(?:visit|day|appointment|shoot|session)\b/, ""))
+    .replace(new RegExp(`\\b(?:at|to)\\s+(?:the|your|our|${NAME}['\u2019]s)\\s+(?:old\\s+|new\\s+)?(?:house|home|property|place|condo|townhouse)\\b|\\bat\\s+\\d{1,2}(?::\\d\\d)?(?:\\s*[ap]\\.?m\\b\\.?)?|\\bin\\s+the\\s+(?:morning|afternoon)\\b`, "gu"), " ")
+    .match(/[\p{L}'\u2019]+/gu) ?? []);
+  if (!said.every((w) => COMING.test(w))) return false;
+  // "Photos: Thursday", "I will book the photographer for Thursday" and "I would like to book you for the photos on Thursday".
+  if ((!said.length && !/\p{L}/u.test(ahead)) || (/\bbook(?:ed|ing)?\s+(?:(?:the|a|your|our|you\s+for|listing|for)\s+)*$/i.test(ahead) && /\bfor\s*$/i.test(rest)) || /\bbook\s+you\s+for\s+(?:(?:the|a|listing)\s+)*$/i.test(ahead)) return true;
+  const has = (words: RegExp) => said.some((w) => words.test(w));
+  return /^photographer/i.test(word) ? has(/^(?:is|are|be|comes?|coming|arriv\w+|visits|moved|booked|scheduled|set|confirmed)$/i) || (has(/^tak/i) && has(/^(?:photo|picture)/i)) : has(/^(?:taken|moved)$/i) || (has(/^(?:is|are|be)$/i) && !has(/^(?:there|here|over|out|back|by)$/i)) || /\btak(?:e|es|ing)\s+(?:(?:the|your|our|some|all|new)\s+)*$/i.test(ahead);
+}
 /** Whether what stands here in a text is said of the thing itself, by the words in front of it, or without any by the ones behind it. */
 function ofIt(text: string, start: number, end: number, c: CorrectedAway): boolean {
   if (!c.of) return true;
@@ -632,7 +650,7 @@ function ofIt(text: string, start: number, end: number, c: CorrectedAway): boole
   if (first < Infinity || other < Infinity || !c.also) return first < other;
   const [near, next] = [find(c.also, front), find(c.also, behind)].map((at) => at.sort((a, b) => a - b));
   const between = near.length ? front.slice(near.at(-1)) : next.length ? behind.slice(0, next[0]) : null;
-  return between !== null && ![ANOTHER_PART, A_DATE].some((x) => x.test(between)) && !ANY_DEADLINE.test(front) && !ONLY_FOR.test(near.length ? front.slice(0, near[0]) : between);
+  return between !== null && ![ANOTHER_PART, A_DATE].some((x) => x.test(between)) && !ANY_DEADLINE.test(front) && !ONLY_FOR.test(near.length ? front.slice(0, near[0]) : between) && (near.length ? comesThen(front.slice(0, near.at(-1)), between) : comesThen(between, behind.slice(next[0]).split(/[,;]/)[0].split(ANOTHER_PART)[0]));
 }
 
 /** What her correction of one sentence took out of it. The days need the day it is read on. */
