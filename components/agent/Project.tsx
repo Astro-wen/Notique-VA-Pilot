@@ -26,6 +26,12 @@ import { TaskCard, TaskFormDialog, openedFromFiles } from "./TaskCard";
 
 type Tab = "status" | "timeline" | "tasks" | "files";
 
+/** How a conversation came in, and when. Its card holds notes, so it is not called a transcript. */
+function cameOn(e: { source: string; occurred_at: string }, tz: string): string {
+  const when = dateTime(e.occurred_at, tz);
+  return e.source === "transcript_upload" ? when : `${SOURCE_LABEL[e.source] ?? "Conversation"}, ${inSentence(when)}`;
+}
+
 /** When the work was or will be there, or was called off. */
 function taskTime(task: Task, tz: string, vaName: string | null): { text: string; late?: boolean } | null {
   if (task.status === "suggested") return null;
@@ -694,7 +700,7 @@ export function AgentProject({ projectId, preview, onBack, onDeleted, openReques
                 <Badge className="pointer-coarse:text-[13px]">Being read</Badge>
               </div>
               <div className="mt-0.5 text-xs tabular-nums text-ink-3 pointer-coarse:text-sm">
-                {SOURCE_LABEL[e.source] ?? "Conversation"}, {inSentence(dateTime(e.occurred_at, tz))}
+                {cameOn(e, tz)}
               </div>
             </Card>
           ))}
@@ -714,9 +720,7 @@ export function AgentProject({ projectId, preview, onBack, onDeleted, openReques
                     {e.status === "submitted" ? <Badge tone="ok" className="pointer-coarse:text-[13px]">Verified</Badge> : null}
                   </div>
                   <div className="mt-0.5 text-xs tabular-nums text-ink-3 pointer-coarse:text-sm">
-                    {SOURCE_LABEL[e.source]}
-                    {", "}
-                    {inSentence(dateTime(e.occurred_at, tz))}
+                    {cameOn(e, tz)}
                     {e.duration_sec ? `, ${Math.max(1, Math.round(e.duration_sec / 60))} min` : ""}
                   </div>
                   {e.summary ? <Summary className="mt-2" text={e.summary} notes={facts} /> : null}
