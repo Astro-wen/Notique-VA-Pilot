@@ -20,3 +20,10 @@ export function namedAs(file: string, request: string): boolean {
   const [a, b] = [letters(name), letters(request)];
   return !!a && (a === b || (name.length >= NAME_MAX && b.startsWith(a)));
 }
+
+/** The title of finished work as the name of the thing: "Draft the prep email for Harold" is done, so it is the "Prep email for Harold". One that asks for more than that keeps its words. */
+export function asThing(title: string): string {
+  const m = /^(?:draft|write|prepare|create|put\s+together)\s+(?:the|an?)\s+(?=\S)/i.exec(title);
+  if (!m || /\b(?:and|then)\s+(?:add|ask|book|call|check|confirm|create|draft|email|find|get|make|order|post|prepare|print|review|schedule|send|set|share|text|update|write)\b/i.test(title)) return title;
+  return title[m[0].length].toUpperCase() + title.slice(m[0].length + 1);
+}

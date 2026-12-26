@@ -2,6 +2,7 @@
 import { useState } from "react";
 import { ChevronRight } from "lucide-react";
 import { expectedOpen } from "@/lib/client/format";
+import { asThing } from "@/lib/client/finished";
 import { whoActed } from "@/lib/client/who";
 import type { ProjectListItem, WaitingRow } from "@/lib/types";
 import { RowTitle } from "../Amounts";
@@ -28,8 +29,9 @@ export function Waiting({ project, vaName, tz, onRequest, onNotes }: { project: 
   const shown = all ? ready : ready.slice(0, SHOWN);
   const who = (r: WaitingRow) => whoActed(r.by, vaName);
   const title = (r: WaitingRow) => <RowTitle title={r.text} parts={r.title_parts} />;
+  const thing = (r: WaitingRow) => <RowTitle title={asThing(r.text)} parts={r.title_parts?.map((p, i) => (i || p.now !== undefined ? p : { ...p, text: asThing(p.text) }))} />;
   const say = (r: WaitingRow): [React.ReactNode, string?] =>
-    r.kind === "ready" ? [<>{r.no_file ? "Done" : "Ready"}: {title(r)}</>] : r.kind === "cancelled" ? [<>{who(r)} cancelled: {title(r)}</>] : [r.kind === "wrote" ? `${who(r)} wrote` : r.asker_left ? "A question for you" : `${who(r)} has a question`, r.text];
+    r.kind === "ready" ? [<>{r.no_file ? <>Done: {title(r)}</> : <>Ready: {thing(r)}</>}</>] : r.kind === "cancelled" ? [<>{who(r)} cancelled: {title(r)}</>] : [r.kind === "wrote" ? `${who(r)} wrote` : r.asker_left ? "A question for you" : `${who(r)} has a question`, r.text];
   // A time that misses the promised day is said here too, so that she can tell her client.
   const late = (r: WaitingRow) => {
     const due = r.request && expectedOpen(r.request, tz);

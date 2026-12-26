@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
-import { namedAs, shareOf } from "@/lib/client/finished";
+import { asThing, namedAs, shareOf } from "@/lib/client/finished";
 import { dateTime } from "@/lib/client/format";
 
 test("c4: an email goes to the share sheet with its subject as the title, any other text as it is", () => {
@@ -27,4 +27,13 @@ test("c22: a file named as its request is known as such", () => {
 test("c34: a time with its zone has the zone of that moment", () => {
   assert.match(dateTime("2026-07-01T16:00:00Z", "America/New_York", true), /12:00 PM EDT$/);
   assert.match(dateTime("2026-01-07T17:00:00Z", "America/New_York", true), /12:00 PM EST$/);
+});
+
+test("ub-stage-ubs-2: finished work is named as the thing, not as the order to make it", () => {
+  for (const [title, thing] of [
+    ["Draft the pre-photo prep email for Harold Whitcomb", "Pre-photo prep email for Harold Whitcomb"],
+    ["Put together a list of stagers", "List of stagers"],
+    ["Prepare an estimate of the closing costs", "Estimate of the closing costs"],
+    ...["Write to the lender", "Prepare for the visit", "Draft", "Draft the", "Find two plumbers", "Draft and send the email", "Draft the email and book the room"].map((t) => [t, t]),
+  ]) assert.equal(asThing(title), thing);
 });
