@@ -281,7 +281,7 @@ type ChatContent = string | ({ type: "text"; text: string } | { type: "image_url
 /** The model that answered the most recent chatJson call in this request. */
 export let lastModelUsed: string | null = null;
 
-async function chatJson(messages: { role: "system" | "user"; content: ChatContent }[], onlyModel?: string): Promise<unknown> {
+async function chatJson(messages: { role: "system" | "user"; content: ChatContent }[], onlyModel?: string, /** False for an answer that lacks what was asked for: it gets the second try. */ usable: (answer: unknown) => boolean = () => true): Promise<unknown> {
   const key = process.env.OPENROUTER_API_KEY;
   if (!key) throw failed("model", "OPENROUTER_API_KEY is not set", NOT_SET_UP);
   const configured = (process.env.OPENROUTER_MODEL ?? "").split(",").map((m) => m.trim()).filter(Boolean);
@@ -319,8 +319,8 @@ async function chatJson(messages: { role: "system" | "user"; content: ChatConten
     if (typeof body?.model === "string") lastModelUsed = body.model;
     if (res.ok && typeof content === "string" && content.trim()) {
       const parsed = parseLooseJson(content);
-      if (parsed !== null) return parsed;
-      lastError = "The model returned text that was not valid JSON.";
+      if (parsed !== null && usable(parsed)) return parsed;
+      lastError = parsed === null ? "The model returned text that was not valid JSON." : "The model left out what was asked for.";
       continue;
     }
     lastError = body?.error?.message ?? res.statusText ?? "Unknown error";
@@ -623,11 +623,11 @@ ${transcript}`;
   const raw = (await chatJson([
     { role: "system", content: SYSTEM_PROMPT },
     { role: "user", content: user },
-  ], input.model)) as Record<string, unknown>;
+  ], input.model, (answer) => Array.isArray((answer as { facts?: unknown } | null)?.facts))) as Record<string, unknown>;
 
   const priorIds = new Set(input.priorFacts.map((f) => f.id));
   const facts: ExtractedFact[] = [];
-  const rawFacts = Array.isArray(raw?.facts) ? (raw.facts as Record<string, unknown>[]) : [];
+  const rawFacts = raw.facts as Record<string, unknown>[];
   const given = [transcript, prior, ...(input.corrections ?? []).map((c) => c.now), input.project.client_name, input.project.budget ?? "", input.eventTitle, input.agentFullName ?? "", ...(input.openRequests ?? [])].join("\n");
   const byName = withoutGuessedNames(rawFacts.filter((f) => f.section === "people" && typeof f.subject === "string").map((f) => f.subject as string), input.project.client_name, given);
   const byStreet = withoutGuessedStreets(`${given}\n${input.project.area ?? ""}`);
@@ -713,6 +713,9 @@ ${transcript}`;
             : null,
     });
   }
+
+  // Notes that name no line of the conversation were read by nobody, so this is no finished read. An empty list is one.
+  if (rawFacts.length && !facts.length) throw failed("model", "no note named a line");
 
   // A phone number that was said for somebody and that no note holds, this conversation's or an earlier one.
   const people = facts.filter((f) => f.section === "people");

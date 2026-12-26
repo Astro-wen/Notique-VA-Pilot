@@ -498,6 +498,33 @@ test("what the message asks, and what only somebody outside can answer, is nothi
   ]) assert.ok(left(stays), stays);
 });
 
+test("an answer of the model that holds no notes to read is no finished read (hm-1)", async () => {
+  const real = globalThis.fetch;
+  let calls = 0;
+  const read = async (...answers: unknown[]) => {
+    calls = 0;
+    globalThis.fetch = async () => Response.json({ choices: [{ message: { content: JSON.stringify(answers[Math.min(calls++, answers.length - 1)]) } }] });
+    return (await extractFacts({ lines: [{ start_ms: null, speaker: "Peggy", text: "I will send you prices." }], eventTitle: "Visit", eventType: "meeting", occurredAt: "2026-12-23T11:00:00-08:00", timezone: "America/Los_Angeles", project: { client_name: "Marian Holt", deal_type: "seller", area: null, budget: null }, priorFacts: [], agentName: "Peggy", agentFullName: "Peggy Sutter" })).facts.length;
+  };
+  const note = (lines: unknown) => ({ section: "next_steps", tag: "User", subject: "Peggy", statement: "Peggy will send prices.", lines, confidence: 0.9 });
+  const good = { summary: "Marian sells.", facts: [note([1])] };
+  const FAILED = { message: "This did not finish." };
+  try {
+    for (const bad of [{}, { summary: "I cannot process this conversation." }, { data: good }, [note([1])]]) {
+      await assert.rejects(read(bad), FAILED);
+      assert.equal(calls, 2);
+      // The second try that was there already is enough.
+      assert.equal(await read(bad, good), 1);
+    }
+    await assert.rejects(read({ facts: [note(["L1"])] }), FAILED);
+    assert.equal(await read({ facts: [note(["1"])] }), 1);
+    // A list that is really empty is a finished read.
+    assert.deepEqual([await read({ summary: "The same texts again.", facts: [] }), calls], [0, 1]);
+  } finally {
+    globalThis.fetch = real;
+  }
+});
+
 test("a request and a draft go through these too, and an appointment gets no work of its own", async () => {
   reply = { summary: "Marian Holt sells. The agent will call her.", facts: [{ section: "next_steps", tag: "User", subject: "Peggy", statement: "Peggy will get prices from two stagers.", lines: [1], confidence: 0.9, suggested_task: { title: "Draft the email to two stagers", description: "Ask for a quote for a three-bedroom house, so the agent can send it.", category: "Follow-up draft" } }, { section: "next_steps", tag: "Other", subject: "Peggy", statement: "Peggy will meet Marian at the house.", lines: [1], confidence: 0.9 }] };
   const out = await extractFacts({ lines: [{ start_ms: null, speaker: "Peggy", text: "I will get you prices from two stagers. I'll meet you at the house." }], eventTitle: "Visit", eventType: "meeting", occurredAt: "2026-12-23T11:00:00-08:00", timezone: "America/Los_Angeles", project: { client_name: "Marian Holt", deal_type: "seller", area: null, budget: null }, priorFacts: [], agentName: "Peggy", agentFullName: "Peggy Sutter" });
