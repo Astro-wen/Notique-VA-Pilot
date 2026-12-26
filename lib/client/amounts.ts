@@ -431,8 +431,10 @@ export interface Hand {
 }
 
 const ONE_THING = "(?:inspection|appraisal|closing|photo\\s+(?:session|shoot|visit)|walk-?through|showing)";
-/** A title that ends on the one thing it is about: "Write an email to Tom Beale to confirm the home inspection". In "Set up a call about the inspection" it may be the call. */
-const ABOUT_IT = new RegExp(`^((?:(?!\\b(?:before|after|during|until)\\b|\\b(?:an?|the|her|his|our)\\s+(?:\\p{Ll}+\\s+)?(?:call|lunch|dinner|coffee|class|visit|trip|ride)\\b(?<!photo\\s+visit))[^,.;:])*\\b${ONE_THING})(?:\\s+(?:at|of|for)\\s+${PLACE})?\\.?\\s*$`, "u");
+const SOMEBODY = `(?:${NAME}(?:\\s+(?:and\\s+)?${NAME}){0,3}|(?:the|her|his|their)\\s+(?:${OBJ}\\s+){0,2}?${OBJ})`;
+const A_LETTER = "(?:an?|the)\\s+(?:(?:short|quick|brief|friendly)\\s+)?(?:email|text|message|note|letter|reminder)";
+/** A title whose own verb is about the one thing it ends on: "Write an email to Tom Beale to confirm the home inspection", "Remind Tess of the closing". In "Book the zoom about the closing" it is the zoom. */
+const ABOUT_IT = new RegExp(`^((?:${cap("confirm|reschedule|move|attend")}|[Rr]emind\\s+${SOMEBODY}\\s+(?:of|about)|[Pp]repare\\s+(?:${SOMEBODY}\\s+)?for|(?:${cap("tell|email|text|call|write")}|[Ww]rite\\s+to)\\s+${SOMEBODY}\\s+about|(?:${cap("write|draft|send")})\\s+(?:${SOMEBODY}\\s+)?${A_LETTER}\\s+(?:to\\s+${SOMEBODY}\\s+)?(?:about|confirming|to\\s+confirm|rescheduling|to\\s+reschedule|moving|to\\s+move))\\s+(?:(?:the|her|his|their|our)\\s+)?(?:${ADDR}\\s+)?(?:(?!${FUNC}\\b)\\p{Ll}[\\p{L}-]*\\s+){0,2}?${ONE_THING})(?:\\s+(?:at|of|for)\\s+${PLACE})?\\.?\\s*$`, "u");
 /** The first words of the details in front of a day, "It is on", said as the title says it: "confirm the home inspection on". Null when the title does not name exactly one thing with a day of its own. */
 function itInTitle(title: string | undefined, text: string, from: number, before: string): string | null {
   if (!title || !new RegExp(`^It\\s+is\\s+(?:at\\s+${PLACE}\\s+)?on\\s+$`, "u").test(before) || withoutCorrection(text).length !== text.length - from) return null;

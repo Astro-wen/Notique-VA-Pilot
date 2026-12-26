@@ -718,3 +718,20 @@ test("N2: the deadline of another thing keeps its day where Ruth will send it, g
   // Beside the day of another thing the request's own is struck alone.
   assert.equal(read("Write the recap. Say that Ruth will send Dana the loan forms by #. Ruth will review and send it by #.", recap), `Write the recap. Say that Ruth will send Dana the loan forms by ${days[0][0]}. Ruth will review and send it by ${struck}.`);
 });
+
+test("N3: It is on belongs to the thing of the title only behind a verb that is about the thing itself", () => {
+  const [old, now] = ["Wednesday, December 30 at 11 AM", "Thursday, December 31 at 1 PM"];
+  const ask = `It is on ${old}. Ask about parking.`;
+  const read = (title: string, thing: string) => marked(amountParts(ask, [{ ...change(`The ${thing} is on ${old}.`, `The ${thing} is on ${now}.`), by_user: true }], [], "2026-12-26", { title }));
+  for (const [title, thing] of [
+    ["Confirm the home inspection", "home inspection"], ["Remind Tess of the closing", "closing"], ["Remind Tess and Paul about their closing", "closing"], ["Reschedule the appraisal", "appraisal"], ["Move the photo session at 9 Elm Street", "photo session"],
+    ["Prepare Tess for the photo session", "photo session"], ["Attend the closing", "closing"], ["Tell the neighbors about the photo session", "photo session"], ["Email Tom Beale about the home inspection", "home inspection"], ["Text Paul about the appraisal at 31 Alder Lane", "appraisal"],
+    ["Call the inspector about the home inspection", "home inspection"], ["Write to Paul about the appraisal", "appraisal"], ["Write an email to Tom Beale to confirm the home inspection", "home inspection"], ["Write a text to Owen and Priya about the home inspection", "home inspection"],
+    ["Write Hal a text about the inspection", "inspection"], ["Draft the email to Abe Lowe confirming the home inspection", "home inspection"], ["Draft a text to Walt about the 118 Fern St inspection", "118 Fern St inspection"],
+  ]) assert.equal(read(title, thing), ask.replace(old, `~${old}~${now}`), title);
+  for (const [title, thing] of [
+    ["Book the zoom about the closing", "closing"], ["Meet Paul about the appraisal", "appraisal"], ["Webinar on the home inspection", "home inspection"], ["Send Tess the listing for the talk on the appraisal", "appraisal"], ["Order flowers for the closing", "closing"],
+    ["Order a gift basket for the closing", "closing"], ["Book the cleaners for the showing", "showing"], ["Pay the invoice for the home inspection", "home inspection"], ["Hire a van for the closing", "closing"], ["Get the keys from Paul for the home inspection", "home inspection"],
+    ["Reserve a table for the closing", "closing"], ["Schedule a phone call about the closing", "closing"], ["Set up a meeting about the closing", "closing"], ["Confirm the zoom about the closing", "closing"], ["Remind Tess of the talk about the closing", "closing"], ["Email Paul about lunch before the closing", "closing"], ["Email Paul to meet about the closing", "closing"],
+  ]) assert.equal(read(title, thing), ask, title);
+});
