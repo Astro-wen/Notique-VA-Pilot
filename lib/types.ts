@@ -952,6 +952,12 @@ export interface ServiceState {
   daily?: { ran_at: string; late: boolean; failed: string[] } | null;
   /** Set when the job that sends notices stands still: when it ran last. */
   notices_since?: string | null;
+  /** Set when the last run of that job failed: when it ran. */
+  notices_failed_at?: string | null;
+  /** How many notices, briefs and check-ins failed to go out in the last 24 hours. */
+  notices_unsent?: number;
+  /** Set when reading fails for everybody: "stopped" by a service that turns the account down, or "failing" three times in a row. */
+  reading?: "stopped" | "failing";
   /** In dollars. `left` is null when the key has no limit. */
   cost: { month: number; left: number | null } | null;
 }

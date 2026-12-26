@@ -6,6 +6,10 @@ import type { Profile, ServiceState } from "@/lib/types";
 
 // What the owner reads at the bottom of Admin: did the jobs run, and what does the reading cost.
 let jobs: { name: string; ran_at: string; failed: string[] }[] | null = [];
+let failedNotices: { id: string }[] | null = [];
+/** When a conversation was read last, and what failed, the newest first. */
+let lastRead: string | null = null;
+let failures: { error: string; status_changed_at: string }[] | null = [];
 let answer: (() => Response) | null = null;
 let asked: string[] = [];
 
@@ -16,6 +20,18 @@ process.env.OPENROUTER_API_KEY = "standin";
 globalThis.fetch = async (input) => {
   const url = new URL(input instanceof Request ? input.url : String(input));
   if (url.pathname === "/rest/v1/job_runs") return jobs ? Response.json(jobs) : Response.json({ code: "PGRST205", message: "no table" }, { status: 404 });
+  const missing = () => Response.json({ code: "PGRST205", message: "no table" }, { status: 404 });
+  const only = (rows: { [key: string]: string }[], column: string) => rows.filter((r) => r[column] > (url.searchParams.get(column) ?? "").replace(/^gte?\./, ""));
+  if (url.pathname === "/rest/v1/notifications") {
+    assert.equal(url.searchParams.get("status"), "eq.failed");
+    return failedNotices ? Response.json(failedNotices) : missing();
+  }
+  if (url.pathname === "/rest/v1/audit_log") return Response.json(lastRead ? [{ at: lastRead }] : []);
+  if (url.pathname === "/rest/v1/events") {
+    assert.equal(url.searchParams.get("status"), "eq.failed");
+    const counted = url.searchParams.get("error") ?? "";
+    return failures ? Response.json(only(failures.filter((f) => counted.includes(f.error)), "status_changed_at").slice(0, 3)) : missing();
+  }
   asked.push(url.href);
   if (!answer) throw new TypeError("fetch failed");
   return answer();
@@ -30,6 +46,9 @@ const key = (data: Record<string, unknown>) => () => Response.json({ data });
 
 beforeEach(() => {
   jobs = [];
+  failedNotices = [];
+  lastRead = null;
+  failures = [];
   answer = null;
   asked = [];
 });
@@ -67,6 +86,47 @@ test("notices have a row only when they stand still", async () => {
   assert.match((await rows())[1], /^! Notices: Have not gone out since (yesterday at )?\d{1,2}:\d\d [AP]M$/);
   jobs = [daily, { name: "notices", ran_at: hoursAgo(100), failed: [] }];
   assert.match((await rows())[1], /^! Notices: Have not gone out since \w{3}, \w{3} \d+, \d{1,2}:\d\d [AP]M$/);
+});
+
+test("notices that fail have one row, the worst first", async () => {
+  const daily = { name: "daily", ran_at: hoursAgo(0), failed: [] };
+  const notices = async () => (await rows()).slice(1);
+  jobs = [daily, { name: "notices", ran_at: hoursAgo(0), failed: [] }];
+  failedNotices = [{ id: "1" }];
+  assert.deepEqual(await notices(), ["! Notices: 1 did not go out in the last 24 hours"]);
+  failedNotices = [{ id: "1" }, { id: "2" }, { id: "3" }];
+  assert.deepEqual(await notices(), ["! Notices: 3 did not go out in the last 24 hours"]);
+  jobs[1].failed = ["notices"];
+  assert.match((await notices()).join(), /^! Notices: Did not go out today at \d{1,2}:\d\d [AP]M$/);
+  jobs[1].ran_at = hoursAgo(2.1);
+  assert.match((await notices()).join(), /^! Notices: Have not gone out since [^!]*$/);
+  jobs = [daily];
+  failedNotices = null;
+  assert.deepEqual(await notices(), []);
+});
+
+test("the owner reads when reading fails for everybody, and it goes once one was read again", async () => {
+  jobs = null;
+  const [STOPPED, SLIP, BROKEN] = ["This is not working right now. Tell your admin.", "This did not finish.", "This file could not be read."];
+  const row = async (errors: string[]) => {
+    failures = errors.map((error, i) => ({ error, status_changed_at: hoursAgo(1 + i) }));
+    return (await rows()).join();
+  };
+  const stopped = "! Reading: Stopped. Check the accounts at OpenRouter and AssemblyAI.";
+  const failing = "! Reading: The last 3 conversations could not be read.";
+  assert.equal(await row([]), "");
+  assert.equal(await row([STOPPED]), stopped);
+  assert.equal(await row([STOPPED, SLIP, SLIP]), stopped);
+  assert.equal(await row([SLIP, SLIP]), "");
+  assert.equal(await row([SLIP, STOPPED, SLIP]), failing);
+  assert.equal(await row([BROKEN, BROKEN, BROKEN, BROKEN]), "");
+  // One was read in between: only what failed after it counts.
+  lastRead = hoursAgo(2.5);
+  assert.equal(await row([SLIP, SLIP, SLIP]), "");
+  lastRead = hoursAgo(0.5);
+  assert.equal(await row([STOPPED, STOPPED, STOPPED]), "");
+  failures = null;
+  assert.deepEqual(await rows(), []);
 });
 
 test("the cost comes from the answer about the key, with what its limit leaves", async () => {
