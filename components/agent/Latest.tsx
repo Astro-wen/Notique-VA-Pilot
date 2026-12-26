@@ -4,7 +4,7 @@ import { BadgeCheck } from "lucide-react";
 import { byWhen, dateOnly, inSentence, isPast, noteDay, oldDay, toLocalInput } from "@/lib/client/format";
 import { changedFrom, figureParts, hasFigures, namesDay, namesOldAmount, saysAgain, withoutRepeats } from "@/lib/client/figures";
 import { withOldDay } from "@/lib/client/promises";
-import { summaryNow } from "@/lib/client/summary";
+import { stillSays, summaryNow } from "@/lib/client/summary";
 import type { EventRow, Fact } from "@/lib/types";
 import { Struck } from "../Amounts";
 import { Button, Card, Fold, cx } from "../ui";
@@ -156,6 +156,7 @@ export function Latest({
           <ul className="mt-0.5 divide-y divide-line">
             {shown.map((f) => {
               const old = oldDay(f, changes?.get(f.id), tz);
+              const still = fresh ? stillSays(f, facts, said) : null;
               return (
               <li key={f.id} className="py-2.5">
                 {fixes.open === f.id && onCorrect ? (
@@ -210,6 +211,7 @@ export function Latest({
                         </Button>
                       ) : null}
                     </div>
+                    {still ? <p className="mt-0.5 text-[13px] tabular-nums text-warn pointer-coarse:text-sm">Still says {still}.</p> : null}
                     {f.change_type === "changed" && f.changed_from && !saysAgain(f) && !namesOldAmount(f) ? <p className="mt-0.5 text-[13px] tabular-nums text-warn pointer-coarse:text-sm">{changedFrom(f.changed_from)}</p> : null}
                     {old ? (
                       <p className="mt-0.5 text-[13px] tabular-nums text-ink pointer-coarse:text-sm">{noteDay(f, true)}</p>

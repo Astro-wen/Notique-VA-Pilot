@@ -5,8 +5,8 @@ import { ArrowLeft, Check, CircleHelp, Flag, Loader2, MessageSquare, Pencil, Plu
 import { rpc } from "@/lib/client/api";
 import { checksFor, isRecorded } from "@/lib/checks";
 import { namesOldAmount, changedFrom } from "@/lib/client/figures";
-import { guessedIn, markedIn, nobodySaid, quoted } from "@/lib/client/guessed";
-import { inNoNote, staleIn } from "@/lib/client/summary";
+import { guessedIn, markedIn, nobodySaid } from "@/lib/client/guessed";
+import { inNoNote, staleIn, stillSays } from "@/lib/client/summary";
 import { attends } from "@/lib/server/daykind";
 import { NOT_FINISHED } from "@/lib/server/log";
 import { SOURCE_LABEL, clock, dateTime, dayName, followUpText, inSentence, noteDay, remaining, toLocalInput } from "@/lib/client/format";
@@ -1896,6 +1896,7 @@ export function Verify({ nav, eventId }: { nav: VaNav; eventId: string }) {
                                 <Marked text={f.statement} words={guesses.note} />
                               </p>
                               {guesses.note.length ? <p className="mt-1 text-[13px] text-warn">{nobodySaid(guesses.note)}</p> : null}
+                              {f.verdict === "pending" && stillSays(f, facts, saidOn) ? <p className="mt-1 text-[13px] tabular-nums text-warn">Still says {stillSays(f, facts, saidOn)}.</p> : null}
                               {saidNotTrue(f) && f.verdict !== "declined" ? <p className="mt-1 text-[13px] text-ink-3">{first} said this is not true.</p> : null}
                               {byUser(f) && !done && !isReworded(f) ? <p className="mt-1 text-[13px] text-ink-3">Corrected by {first}.</p> : null}
                               {isReworded(f) && f.verdict !== "declined" ? <p className="mt-1 text-[13px] text-ink-3">{byUser(f) && !done ? `Corrected by ${first}. ` : ""}Before: {f.ai_statement}</p> : null}
