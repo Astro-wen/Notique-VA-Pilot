@@ -785,7 +785,7 @@ export function TaskCard({ taskId, row, corrected, vaName, tz, preview, user, on
         }
       >
         <Field label="What should change?">
-          <Textarea rows={4} value={revision ?? ""} onChange={(e) => setRevision(e.target.value)} placeholder="Shorter, and lead with the price drop" />
+          <Textarea rows={4} value={revision ?? ""} onChange={(e) => setRevision(e.target.value)} />
         </Field>
         {trouble("rev")}
       </Modal>
