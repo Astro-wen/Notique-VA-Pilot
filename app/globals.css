@@ -1,7 +1,7 @@
 @import "tailwindcss";
 
 @theme inline {
-  --font-sans: "Noto Sans TC", "PingFang TC", Roboto, -apple-system, "Segoe UI", "Helvetica Neue", Arial, sans-serif;
+  --font-sans: "Marks", "Noto Sans TC", "PingFang TC", Roboto, -apple-system, "Segoe UI", "Helvetica Neue", Arial, sans-serif;
   --font-mono: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
   --color-ink: #0d0d0d;
   --color-ink-2: #404040;
@@ -17,6 +17,16 @@
   --color-warn-soft: #fdf3dd;
   --color-bad: #b42318;
   --color-bad-soft: #fdecea;
+}
+
+/* Noto Sans TC draws the curly marks an iPhone types as wide as a Chinese sign, and sets the line of a long vowel over
+   the next letter. These few signs come from Source Sans 3 instead, whose shapes match (SIL Open Font License 1.1). */
+@font-face {
+  font-family: "Marks";
+  font-weight: 400 700;
+  font-display: swap;
+  src: url("/marks.woff2") format("woff2");
+  unicode-range: U+2018-2019, U+201C-201D, U+100-101, U+112-113, U+12A-12B, U+14C-14D, U+16A-16B;
 }
 
 html,
