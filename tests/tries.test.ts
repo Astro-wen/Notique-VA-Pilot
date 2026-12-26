@@ -145,3 +145,50 @@ test("the id of somebody else's message, or of one on another request, gives not
   await as(ruth, "sendTaskMessage", { task_id: request, body: "Yes" });
   assert.equal(rows("task_messages").length, 3);
 });
+
+/* ---------- a request and a conversation ---------- */
+
+const later = (table: string) => rows(table).forEach((r) => (r.created_at = "2026-12-20T10:00:00Z"));
+const files = ["a.pdf 1 2"];
+
+test("a request sent again much later is the same request, and its day is set when the first try did not get that far", async () => {
+  const id = randomUUID();
+  const send = (over: Row = {}) => as(ruth, "createTask", { id, project_id: client, title: "Order lockboxes", description: "Two of them.", needed_by: "2027-01-08", files, ...over });
+  assert.equal((await send()).id, id);
+  const made = rows("tasks").length;
+  later("tasks");
+  assert.equal((await send()).id, id);
+  assert.equal(rows("tasks").length, made);
+  const days = () => rows("audit_log").filter((r) => JSON.stringify(r.detail ?? "").includes("needed_by"));
+  assert.equal(days().length, 1);
+  // The row was written and the day was not.
+  tables.set("audit_log", rows("audit_log").filter((r) => !days().includes(r)));
+  await send();
+  assert.equal(days().length, 1);
+  // Other words are another request, and nobody gets the request of somebody else.
+  assert.notEqual((await send({ id: randomUUID(), title: "Order signs" })).id, id);
+  await assert.rejects(as(grace, "createTask", { id, project_id: client, title: "Mine", requested_via: "text" }), { status: 500 });
+  // Both tries at the same moment.
+  const both = randomUUID();
+  meanwhile = { table: "tasks", run: () => rows("tasks").push(task(both, { title: "Print flyers" })) };
+  assert.equal((await send({ id: both, title: "Print flyers" })).id, both);
+  assert.equal(rows("tasks").filter((t) => t.id === both).length, 1);
+});
+
+test("a note sent again much later is the same conversation and is read once, also when it was moved since", async () => {
+  const id = randomUUID();
+  const send = (over: Row = {}) => as(ruth, "createEvent", { id, project_id: client, title: "Note about Dana Whitfield", source: "note", text: "Dana wants a fenced yard and a quiet street.", ...over });
+  assert.equal((await send()).id, id);
+  later("events");
+  assert.equal((await send()).id, id);
+  rows("events")[0].project_id = second;
+  assert.equal((await send()).id, id);
+  assert.equal(rows("audit_log").filter((r) => r.action === "event.create").length, 1);
+  assert.equal(rows("events").length, 1);
+  assert.notEqual((await send({ id: randomUUID(), text: "Dana wants a fenced yard and two baths." })).id, id);
+  await assert.rejects(as(grace, "createEvent", { id, project_id: client, title: "Mine", source: "note", text: "Words of somebody else entirely." }), { status: 500 });
+  const both = randomUUID();
+  meanwhile = { table: "events", run: () => rows("events").push({ id: both, created_by: ruth.id, project_id: client, title: "Note" }) };
+  assert.equal((await send({ id: both, text: "Dana wants a view of the hills." })).id, both);
+  assert.equal(rows("events").length, 3);
+});

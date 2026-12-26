@@ -8,6 +8,7 @@ import { SUPABASE_PUBLISHABLE_KEY, SUPABASE_URL } from "@/lib/config";
 import { NONE } from "@/lib/ownCard";
 import { longDay } from "@/lib/server/work";
 import { fileMark } from "@/lib/client/requestFiles";
+import { sameTry, type Try } from "@/lib/client/tries";
 import { SEVERAL, SEVERAL_TITLE, severalWords } from "@/lib/several";
 import type { EventRow, EventSource, Project, Task } from "@/lib/types";
 import { Button, ErrorNote, Field, IconButton, Input, Modal, Select, Textarea, cx } from "./ui";
@@ -158,6 +159,8 @@ interface Draft {
   /** When it happened, as chosen in the form. Drafts from before this was kept have neither. */
   day?: "today" | "yesterday" | "other";
   when?: string;
+  /** The last try to send it, so that the next one after a reload is still the same conversation. */
+  tried?: Try | null;
   at: number;
 }
 function readDraft(key: string, scope: string): Draft | null {
@@ -265,6 +268,8 @@ export function AddEventDialog({ open, onClose, projects, agentId, defaultProjec
   const stopRef = useRef<AbortController | null>(null);
   // What already reached storage, so another try never sends it twice.
   const sent = useRef<{ pid: string; up: Map<File, Uploaded>; filed: Set<File>; /** Notes about several clients: the request, and the words that went as a file. */ task?: Task; words?: File }>({ pid: "", up: new Map(), filed: new Set() });
+  // The same words and files sent again are the same conversation, however long the wait. Other words are another one.
+  const [tried, setTried] = useState<Try | null>(null);
   const hasDraft = useRef(false);
   // On the way in, the fields still hold what stood there the last time the dialog was open.
   const opening = useRef(false);
@@ -305,6 +310,7 @@ export function AddEventDialog({ open, onClose, projects, agentId, defaultProjec
     setProgress(null);
     setProblem(null);
     sent.current = { pid: "", up: new Map(), filed: new Set() };
+    setTried(null);
   }
 
   useEffect(() => {
@@ -322,6 +328,7 @@ export function AddEventDialog({ open, onClose, projects, agentId, defaultProjec
       setNewClient(draft.newClient ?? "");
       setTitle(draft.title ?? "");
       setText(draft.text);
+      setTried(draft.tried ?? null);
       if (draft.when) {
         // "Today" and "yesterday" were said on the day it was typed. Later on they are a date.
         const start = dayStart(draft.at, tz);
@@ -341,13 +348,13 @@ export function AddEventDialog({ open, onClose, projects, agentId, defaultProjec
     }
     if (!open || phase !== "form" || !kind) return;
     if (!blank) {
-      writeDraft(slot, { scope, kind, projectId, newClient, title, text, ...(user ? { day } : {}), when, at: Date.now() });
+      writeDraft(slot, { scope, kind, projectId, newClient, title, text, ...(user ? { day } : {}), when, tried, at: Date.now() });
       hasDraft.current = true;
     } else if (hasDraft.current) {
       writeDraft(slot, null);
       hasDraft.current = false;
     }
-  }, [open, phase, kind, projectId, newClient, title, text, blank, day, when, user, scope, slot]);
+  }, [open, phase, kind, projectId, newClient, title, text, blank, day, when, tried, user, scope, slot]);
 
   // The answer is typed behind the name.
   useEffect(() => {
@@ -563,7 +570,10 @@ export function AddEventDialog({ open, onClose, projects, agentId, defaultProjec
       if (several) {
         // From here it cannot be stopped half way.
         setProgress((p) => (p ? { ...p, sent: p.total, finishing: true } : p));
-        const task = (sent.current.task ??= await steady(() => rpc<Task>("createTask", { project_id: NONE, title: SEVERAL_TITLE, description: note?.details ?? "", several: true, ...(going.length ? { files: note?.file ? [note.file] : going.map(fileMark) } : {}) })));
+        const ask = { project_id: NONE, title: SEVERAL_TITLE, description: note?.details ?? "", several: true, ...(going.length ? { files: note?.file ? [note.file] : going.map(fileMark) } : {}) };
+        const next = sameTry(tried, ask);
+        setTried(next);
+        const task = (sent.current.task ??= await steady(() => rpc<Task>("createTask", { id: next.id, ...ask })));
         for (let i = 0; i < going.length; i += 1) {
           if (sent.current.filed.has(going[i])) continue;
           const up = uploaded[i];
@@ -587,6 +597,10 @@ export function AddEventDialog({ open, onClose, projects, agentId, defaultProjec
         } else {
           args.text = text;
         }
+        // Today is another moment at every try, so the day goes in as it was chosen.
+        const next = sameTry(tried, { ...args, occurred_at: user && day !== "other" ? day : when, text });
+        setTried(next);
+        args.id = next.id;
         // From here it cannot be stopped half way.
         setProgress((p) => (p ? { ...p, sent: p.total, finishing: true } : p));
         event = await steady(() => rpc<EventRow>("createEvent", args));

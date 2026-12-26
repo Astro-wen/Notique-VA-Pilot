@@ -6,6 +6,7 @@ import { backLine, notStarted, withBack } from "@/lib/client/back";
 import { OPENED_LINE, forHerToRead, originLine } from "@/lib/client/origin";
 import { hourSaid } from "@/lib/server/hour";
 import { addToRequest, fileMark, notThrough, type FilesSent } from "@/lib/client/requestFiles";
+import { sameTry, type Try } from "@/lib/client/tries";
 import { firstName, sendTo, sentTo } from "@/lib/client/who";
 import type { Correction } from "@/lib/client/amounts";
 import { NONE, NO_CLIENT, currentClients } from "@/lib/ownCard";
@@ -58,12 +59,15 @@ export function TaskFormDialog({ open, onClose, projectId, task, onSaved, projec
   const [made, setMade] = useState<Task | null>(null);
   const [sending, setSending] = useState<string | null>(null);
   const sent = useRef<FilesSent>(new Map());
+  // The same words sent again are the same request, however long she waited.
+  const tried = useRef<Try | null>(null);
   useEffect(() => {
     if (!open) return;
     setFiles([]);
     setFileProblem(null);
     setMade(null);
     sent.current = new Map();
+    tried.current = null;
     // With one client there is nothing to choose, and with none it is about no client.
     setPid(projectId || (clients.length === 1 ? clients[0].id : clients.length ? "" : NONE));
     setTitle(task?.title ?? "");
@@ -109,8 +113,10 @@ export function TaskFormDialog({ open, onClose, projectId, task, onSaved, projec
     if (gaps.client || gaps.title) return;
     setFailed(null);
     setBusy(true);
+    const marks = files.map(fileMark);
+    if (!task) tried.current = sameTry(tried.current, { pid, title, description, marks, needed, hour });
     try {
-      const saved = task ? await rpc<Task>("updateTask", { task_id: task.id, title, ...(theirs ? {} : { description: details() }), ...(dayMoved ? { needed_by: needed || null, ...(hour || wasHour ? { needed_time: hour || null } : {}) } : {}) }) : await rpc<Task>("createTask", { project_id: pid, title, description, ...(files.length ? { files: files.map(fileMark) } : {}), ...(needed ? { needed_by: needed, ...(hour ? { needed_time: hour } : {}) } : {}) });
+      const saved = task ? await rpc<Task>("updateTask", { task_id: task.id, title, ...(theirs ? {} : { description: details() }), ...(dayMoved ? { needed_by: needed || null, ...(hour || wasHour ? { needed_time: hour || null } : {}) } : {}) }) : await rpc<Task>("createTask", { id: tried.current?.id, project_id: pid, title, description, ...(files.length ? { files: marks } : {}), ...(needed ? { needed_by: needed, ...(hour ? { needed_time: hour } : {}) } : {}) });
       if (!task && files.length) return await sendFiles(saved);
       finish(saved);
     } catch (err) {
@@ -133,8 +139,9 @@ export function TaskFormDialog({ open, onClose, projectId, task, onSaved, projec
     }
     setFailed(null);
     setBusy(true);
+    tried.current = sameTry(tried.current, parts);
     try {
-      await rpc("sendTaskMessage", { task_id: task.id, body: `Change to this request:\n${parts.join("\n")}` });
+      await rpc("sendTaskMessage", { id: tried.current.id, task_id: task.id, body: `Change to this request:\n${parts.join("\n")}` });
       toast("Sent as a message.");
       onSaved({ ...task });
       onClose();

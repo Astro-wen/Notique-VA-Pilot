@@ -4225,6 +4225,10 @@ export const handlers: Record<string, Handler> = {
     const project = await loadClient(p, args.project_id);
     const agent = q(await db().from("profiles").select("timezone").eq("id", project.agent_id).single()) as { timezone: string };
     const source = (["recording", "transcript_upload", "text_upload", "crm", "voice_memo", "note"].includes(args.source) ? args.source : "transcript_upload") as EventSource;
+    // Whatever client it stands under now.
+    const id = triedId(args.id);
+    const first = await sentBefore("events", id, { created_by: p.id });
+    if (first) return stripEvent(first, p.role === "agent");
     const prefix = `${project.agent_id}/${project.id}/`;
     const audioPath = optStr(args.audio_path, 400);
     const filePath = optStr(args.file_path, 400);
@@ -4252,10 +4256,10 @@ export const handlers: Record<string, Handler> = {
     title = await titleWithDay(project.id, title, occurredAt, agent.timezone);
     const now = new Date();
     await backFromPast(p, project);
-    const event = wrote(
-      await db()
+    const res = await db()
         .from("events")
         .insert({
+          id,
           project_id: project.id,
           agent_id: project.agent_id,
           title,
@@ -4271,8 +4275,10 @@ export const handlers: Record<string, Handler> = {
           created_by: p.id,
         })
         .select("*")
-        .single(),
-    ) as any;
+        .single();
+    const twin = await wroteBefore(res, "events", id, { created_by: p.id });
+    if (twin) return stripEvent(twin, p.role === "agent");
+    const event = wrote(res) as any;
     // The screenshot paths are kept here so a failed read can be retried later.
     await audit(p, "event.create", "event", event.id, { source, image_paths: imagePaths.length ? imagePaths : undefined });
 
@@ -5552,20 +5558,23 @@ export const handlers: Record<string, Handler> = {
     const details = optLongText(args.description, "Details", 2000);
     const needed = neededIn(args);
     const hour = needed ? neededTimeIn(args) : undefined;
-    const twinTask = await recentTwin<Task>("tasks", { project_id: project.id, title: str(args.title, "Title", 140), created_by: p.id, status });
+    const id = triedId(args.id);
+    const first = await sentBefore<Task>("tasks", id, { created_by: p.id });
+    const twinTask = first ?? await recentTwin<Task>("tasks", { project_id: project.id, title: str(args.title, "Title", 140), created_by: p.id, status });
     const files = Array.isArray(args.files) && args.files.length ? printOf(args.files.map(String).join("\n")) : null;
-    if (twinTask && twinTask.description === details && (await sameFiles(twinTask.id, files))) {
+    if (twinTask && (first || (twinTask.description === details && (await sameFiles(twinTask.id, files))))) {
       const has = (await ticketDays([twinTask])).get(twinTask.id)?.day ?? null;
-      if (needed !== undefined && needed !== has) await setNeededBy(p, twinTask.id, { needed_by: needed, before: has, ...(hour ? { needed_time: hour } : {}) });
+      // A day that was changed since the first try stands.
+      if (needed !== undefined && needed !== has && !(first && has)) await setNeededBy(p, twinTask.id, { needed_by: needed, before: has, ...(hour ? { needed_time: hour } : {}) });
       return (await decorateTasks([twinTask]))[0];
     }
     const title = str(args.title, "Title", 140);
     // A suggestion waits for her yes. That brings the client back.
     if (!suggest) await backFromPast(p, project);
-    const row = wrote(
-      await db()
+    const res = await db()
         .from("tasks")
         .insert({
+          id,
           project_id: project.id,
           agent_id: project.agent_id,
           title,
@@ -5578,8 +5587,10 @@ export const handlers: Record<string, Handler> = {
           created_by: p.id,
         })
         .select("*")
-        .single(),
-    ) as Task;
+        .single();
+    const twin = await wroteBefore<Task>(res, "tasks", id, { created_by: p.id });
+    if (twin) return (await decorateTasks([twin]))[0];
+    const row = wrote(res) as Task;
     await audit(p, "task.create", "task", row.id, suggest ? { suggested: true } : { via, ...(files ? { files } : {}) });
     if (needed) await setNeededBy(p, row.id, { needed_by: needed, before: null, ...(hour ? { needed_time: hour } : {}) });
     return (await decorateTasks([row]))[0];
