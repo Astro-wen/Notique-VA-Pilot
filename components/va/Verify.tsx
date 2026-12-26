@@ -65,6 +65,10 @@ const saidNotTrue = (f: Fact) => f.not_true === f.statement;
 /** The User corrected the note, its wording or only its day, and no VA has decided on it since. A plain yes from the User is no correction. */
 const isCorrectedBy = (f: Fact, userId: string) => f.verified_by === userId && !saidNotTrue(f) && (isReworded(f) || f.verdict === "edited" || f.verdict === "pending");
 
+/** What the buttons do to an open question, and to any other note. */
+const wordsFor = (section: Section) =>
+  section === "questions" ? { approve: "Still open", decline: "Already answered", edit: "Edit and keep open", save: "Save" } : { approve: "Approve", decline: "Decline", edit: "Edit and approve", save: "Save and approve" };
+
 /** The User asked the assistant for this. It is no promise to the client. */
 const isRequest = (f: Fact) => f.section === "next_steps" && f.tag === "Request";
 
@@ -1180,7 +1184,8 @@ export function Verify({ nav, eventId }: { nav: VaNav; eventId: string }) {
   const by = detail.verify_by;
   const count = (...of: Verdict[]) => facts.filter((f) => of.includes(f.verdict)).length;
   const verified = count("approved", "edited");
-  const declined = count("declined");
+  // A question that was answered already is thrown out too, but what it asks about may well stand in the summary.
+  const declined = facts.filter((f) => f.verdict === "declined" && f.section !== "questions").length;
   // What the User is asked with Send or not, once this is submitted. A ticket that is there already is not sent again.
   const toDecide = facts.filter((f) => (f.verdict === "approved" || f.verdict === "edited") && f.suggested_task && TASK_SECTIONS.includes(f.section) && !detail.ticketed?.includes(f.id)).length;
   const toConfirm = facts.filter((f) => f.verdict === "insufficient" && !f.resolved_at).length;
@@ -1199,13 +1204,16 @@ export function Verify({ nav, eventId }: { nav: VaNav; eventId: string }) {
   const unsaid = words.length ? notSaid(words) : onTicket.length ? onlyOnTicket(onTicket) : null;
   const figures = [...stale.map((x) => `The summary still says ${x}.`), ...missing.filter((x) => !stale.includes(x)).map(inNone)].slice(0, unsaid ? 2 : 3);
 
+  /** Answered, by the User or in the conversation itself. */
+  const settled = (f: Fact) => (f.verdict === "insufficient" && !!f.resolved_at) || (f.verdict === "declined" && f.section === "questions" && !saidNotTrue(f));
   /** What a decided note says: what was decided, and by whom when it was not this VA. */
   const outcome = (f: Fact): string => {
-    if (f.verdict === "declined") return saidNotTrue(f) ? `${first} said this is not true.` : "Declined";
+    if (f.verdict === "declined") return saidNotTrue(f) ? `${first} said this is not true.` : f.section === "questions" ? wordsFor(f.section).decline : "Declined";
     if (f.verdict === "insufficient" && f.resolved_at) return f.answer ? `Answered by ${first}` : "Resolved";
     // Nobody is asked before the conversation is submitted.
     if (f.verdict === "insufficient") return event.status === "submitted" ? `Waiting on ${first}` : readOnly ? `To ask ${first}` : `Will ask ${first} when you submit`;
     if (byUser(f)) return `Corrected by ${first}`;
+    if (f.section === "questions") return wordsFor(f.section).approve;
     if (f.verdict !== "edited" || (f.origin === "ai" && !isReworded(f)) || corrected.current[f.id] === f.statement) return "Approved";
     if (f.verified_by === myId) return "Approved with your edit";
     return f.verified_by_name ? `Approved with ${firstName(f.verified_by_name)}'s edit` : "Approved with an edit";
@@ -1635,6 +1643,7 @@ export function Verify({ nav, eventId }: { nav: VaNav; eventId: string }) {
                       const editing = editId === f.id && draft;
                       const canTask = TASK_SECTIONS.includes(editing && draft ? draft.section : f.section);
                       const done = f.verdict !== "pending";
+                      const words = wordsFor(f.section);
                       const given = detail.handed_over?.find((h) => h.id === f.id);
                       const offered = (days: string[]) =>
                         days.map((d) => (
@@ -1796,7 +1805,7 @@ export function Verify({ nav, eventId }: { nav: VaNav; eventId: string }) {
                                   Cancel
                                 </Button>
                                 <Button size="sm" variant="primary" onClick={() => saveEdit(f)}>
-                                  Save and approve
+                                  {wordsFor(draft.section).save}
                                 </Button>
                               </div>
                             </div>
@@ -1952,18 +1961,18 @@ export function Verify({ nav, eventId }: { nav: VaNav; eventId: string }) {
                               {readOnly ? (
                                 done ? (
                                   <div className="mt-2">
-                                    <Decided verdict={f.verdict === "insufficient" && f.resolved_at ? "approved" : f.verdict}>{outcome(f)}</Decided>
+                                    <Decided verdict={settled(f) ? "approved" : f.verdict}>{outcome(f)}</Decided>
                                   </div>
                                 ) : null
                               ) : (
                                 done ? (
                                   <div className="mt-3 flex flex-wrap items-center gap-x-2 gap-y-1">
                                     {/* The answer stands where the button was. A second click by mistake lands on words, not on Undo. */}
-                                    <Decided verdict={f.verdict === "insufficient" && f.resolved_at ? "approved" : f.verdict}>{outcome(f)}</Decided>
+                                    <Decided verdict={settled(f) ? "approved" : f.verdict}>{outcome(f)}</Decided>
                                     {byUser(f) ? (
                                       // The User's correction counts as it is. The VA can still answer it like any other note.
                                       <Button size="sm" variant="ghost" icon={<Check className="h-3.5 w-3.5" />} onClick={() => approve(f)}>
-                                        Approve {focused ? <Key>A</Key> : null}
+                                        {words.approve} {focused ? <Key>A</Key> : null}
                                       </Button>
                                     ) : (
                                       <Button size="sm" variant="ghost" icon={<RotateCcw className="h-3.5 w-3.5" />} onClick={() => takeBack(f)}>
@@ -1978,7 +1987,7 @@ export function Verify({ nav, eventId }: { nav: VaNav; eventId: string }) {
                                     {byUser(f) ? (
                                       <>
                                         <Button size="sm" variant="ghost" icon={<X className="h-3.5 w-3.5" />} onClick={() => decide(f, "declined")}>
-                                          Decline {focused ? <Key>D</Key> : null}
+                                          {words.decline} {focused ? <Key>D</Key> : null}
                                         </Button>
                                         <Button size="sm" variant="ghost" icon={<CircleHelp className="h-3.5 w-3.5" />} onClick={() => decide(f, "insufficient")}>
                                           Ask {first} {focused ? <Key>I</Key> : null}
@@ -1996,12 +2005,12 @@ export function Verify({ nav, eventId }: { nav: VaNav; eventId: string }) {
                                     {/* One dark button in the list: the next step on the note in hand. */}
                                     {unsure ? (
                                       <Button size="sm" variant={focused && quiet ? "primary" : "outline"} icon={<Pencil className="h-3.5 w-3.5" />} onClick={() => startEdit(f)} title="Fix the wording before you approve.">
-                                        Edit and approve {focused ? <Key>E</Key> : null}
+                                        {words.edit} {focused ? <Key>E</Key> : null}
                                       </Button>
                                     ) : (
                                       <>
                                         <Button size="sm" variant={focused && quiet ? "primary" : "outline"} icon={<Check className="h-3.5 w-3.5" />} onClick={() => approve(f)}>
-                                          Approve {focused ? <Key>A</Key> : null}
+                                          {words.approve} {focused ? <Key>A</Key> : null}
                                         </Button>
                                         <Button size="sm" variant="ghost" icon={<Pencil className="h-3.5 w-3.5" />} onClick={() => startEdit(f)}>
                                           Edit {focused ? <Key>E</Key> : null}
@@ -2009,7 +2018,7 @@ export function Verify({ nav, eventId }: { nav: VaNav; eventId: string }) {
                                       </>
                                     )}
                                     <Button size="sm" variant="ghost" icon={<X className="h-3.5 w-3.5" />} onClick={() => decide(f, "declined")}>
-                                      Decline {focused ? <Key>D</Key> : null}
+                                      {words.decline} {focused ? <Key>D</Key> : null}
                                     </Button>
                                     <Button size="sm" variant="ghost" icon={<CircleHelp className="h-3.5 w-3.5" />} onClick={() => decide(f, "insufficient")}>
                                       Ask {first} {focused ? <Key>I</Key> : null}

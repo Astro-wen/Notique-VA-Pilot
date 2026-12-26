@@ -325,11 +325,11 @@ async function main() {
     for (let rest = await pending.count(); rest > 0; rest = await pending.count()) {
       const card = pending.first();
       const id = await card.getAttribute("id");
-      const approve = card.getByRole("button", { name: /^Approve\b/ });
+      const approve = card.getByRole("button", { name: /^(Approve|Still open)\b/ });
       if (await approve.count()) await press(desk, approve);
       else {
-        await press(desk, card.getByRole("button", { name: /^Edit and approve/ }));
-        await press(desk, desk.locator(`#${id}`).getByRole("button", { name: "Save and approve" }));
+        await press(desk, card.getByRole("button", { name: /^Edit and (approve|keep open)/ }));
+        await press(desk, desk.locator(`#${id}`).getByRole("button", { name: /^Save( and approve)?$/ }));
       }
       await until(`the note is approved: ${statements[0]}`, SOON, async () => (await pending.count()) < rest);
     }
