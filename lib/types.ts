@@ -699,6 +699,8 @@ export interface TaskDraft {
   request_changed?: boolean;
   /** getTask only: the amounts and days of this request that the User corrected. The ones the draft still says are named beside it. */
   corrected_away?: CorrectedAway[];
+  /** getTask only: he, him, his or she, her, hers in the draft, where nobody said that the person is a man or a woman. */
+  guessed?: string[];
 }
 
 /** The answer to a save. changed: somebody else changed the draft since it was loaded, so nothing was saved. This is it now. */

@@ -4314,3 +4314,51 @@ test("e34: each answer is handed to the draft writer with the day it was given, 
   await redraft(tables.tasks[0].id);
   assert.deepEqual(JSON.parse(asked.user).verified_facts.slice(0, 2), ['answer on Tuesday, December 22: "Who holds the deposit?" Diane answered: "Pine Title."', 'answer on Thursday, December 24: "How much does Connie want to offer?" Diane answered: "$455,000."']);
 });
+
+test("e70: he or she in a draft is named when nobody said it, and only then", async () => {
+  await add(user, "Offer call", "text_upload", [MARSH.letter, MARSH.price], [], "Diane: I will write the offer letter for Connie by Monday.");
+  await submit(tables.events[0].id);
+  const [ticket] = tables.tasks;
+  const guessed = async (draft: string) => {
+    answer = { draft, gaps: [] };
+    await redraft(ticket.id);
+    return (await va("getTask", { task_id: ticket.id })).draft.guessed;
+  };
+  assert.deepEqual(await guessed("Connie would like to know. He can sign on Monday."), ["he"]);
+  assert.deepEqual(await guessed("Connie would like to know. They can sign on Monday."), []);
+  // Somebody wrote it on the ticket.
+  await user("sendTaskMessage", { task_id: ticket.id, body: "He signs on Monday." });
+  assert.deepEqual(await guessed("He can sign on Monday."), []);
+  clean();
+  tables.transcript_lines = [];
+  // Said in the conversation, or in a checked note of another one.
+  await add(user, "Offer call", "text_upload", [MARSH.letter], [], "Diane: Connie said he would sign the offer letter on Monday.");
+  await submit(tables.events[0].id);
+  answer = { draft: "He can sign on Monday.", gaps: [] };
+  await redraft(tables.tasks[0].id);
+  assert.deepEqual((await va("getTask", { task_id: tables.tasks[0].id })).draft.guessed, []);
+  clean();
+  tables.transcript_lines = [];
+  await add(user, "Offer call", "text_upload", [MARSH.letter]);
+  await submit(tables.events[0].id);
+  answer = { draft: "He can sign on Monday.", gaps: [] };
+  await redraft(tables.tasks[0].id);
+  const id = tables.tasks[0].id;
+  assert.deepEqual((await va("getTask", { task_id: id })).draft.guessed, ["he"]);
+  await submit(await add(user, "Another call", "text_upload", [{ section: "people", statement: "Connie said that he works at the port." }], [], "Diane: He works at the port, Connie said."));
+  assert.deepEqual((await va("getTask", { task_id: id })).draft.guessed, []);
+  // Or the User wrote it in an answer.
+  clean();
+  tables.transcript_lines = [];
+  await add(user, "Offer call", "text_upload", [MARSH.letter, { section: "questions", statement: "When can Connie sign?" }]);
+  const question = tables.facts.find((f) => f.section === "questions") as Row;
+  await va("setVerdict", { fact_id: question.id, verdict: "insufficient" });
+  await va("setVerdict", { fact_id: tables.facts.find((f) => f.section === "next_steps")?.id, verdict: "approved" });
+  await va("submitEvent", { event_id: tables.events[0].id, checks: CHECKS });
+  answer = { draft: "He can sign on Monday.", gaps: [] };
+  await redraft(tables.tasks[0].id);
+  const now = async () => (await va("getTask", { task_id: tables.tasks[0].id })).draft.guessed;
+  assert.deepEqual(await now(), ["he"]);
+  await user("answerFact", { fact_id: question.id, answer: "answer", asked: null, words: "He can sign on Monday." });
+  assert.deepEqual(await now(), []);
+});

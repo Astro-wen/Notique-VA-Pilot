@@ -3,6 +3,7 @@ import { useEffect, useMemo, useRef, useState } from "react";
 import { Loader2, RefreshCw } from "lucide-react";
 import { stillThere, type Correction } from "@/lib/client/amounts";
 import { gapNow } from "@/lib/client/gaps";
+import { markedIn, quoted } from "@/lib/client/guessed";
 import { wrongWeekdays } from "@/lib/client/weekdays";
 import { rpc } from "@/lib/client/api";
 import { dateTime, inSentence } from "@/lib/client/format";
@@ -342,6 +343,10 @@ export function DraftPanel({ taskId, title, deliverables, next, draft, changes, 
   // The words of the User come first, whoever wrote the older ones into the draft.
   const away = (draft?.corrected_away ?? []).map((c) => ({ ...c, found: stillThere(text, [c])[0]?.is ?? null }));
   const old = away.filter((c) => c.found);
+  // He or she where nobody said it. The line keeps its words while it folds away.
+  const guessed = (draft?.guessed ?? []).filter((w) => markedIn(text, [w]).some((p) => p.guess));
+  const guessedLine = useRef("");
+  if (guessed.length) guessedLine.current = `The conversation does not say ${quoted(guessed, "or")}.`;
   // A weekday beside a date that is another weekday. The calendar settles it, whoever wrote it.
   const dayLines = wrongWeekdays(text, new Date().toISOString().slice(0, 10)).map((d) => `${d.said}. ${d.is}.`).join("\n");
   const [dayShown, setDayShown] = useState("");
@@ -562,8 +567,8 @@ export function DraftPanel({ taskId, title, deliverables, next, draft, changes, 
               <span className="tabular-nums">{`Last changed by ${draft.changed_by} ${inSentence(dateTime(version, tz)).replace(/, (?=\d+:)/, " at ")}.`}</span>
             ) : null}
           </div>
-          {!writing && (draft?.status === "ready" || old.length + days.length > 0) ? (
-            <Fold open={old.length + days.length + toCheck.length > 0}>
+          {!writing && (draft?.status === "ready" || old.length + days.length + guessed.length > 0) ? (
+            <Fold open={old.length + days.length + guessed.length + toCheck.length > 0}>
               <div className="pt-2">
                 <div className="rounded-lg bg-warn-soft px-3 py-2 text-[13px] text-ink-2">
                   <div className="mb-1 font-medium text-ink">Check before you deliver</div>
@@ -576,6 +581,11 @@ export function DraftPanel({ taskId, title, deliverables, next, draft, changes, 
                     {days.map((d) => (
                       <li key={d} className={cx(point, "font-medium text-ink")}>{`The draft says ${d}`}</li>
                     ))}
+                    {draft?.guessed?.length ? (
+                      <Fold as="li" open={guessed.length > 0}>
+                        <div className={point}>{guessedLine.current}</div>
+                      </Fold>
+                    ) : null}
                     {gaps.map((g) => (
                       <Fold as="li" key={g.line} open={toCheck.includes(g.line)}>
                         <div className={point}>

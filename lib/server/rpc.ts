@@ -77,6 +77,7 @@ import { firstName, whoActed } from "@/lib/client/who";
 import { PAST, clientNamed, fromPast, hasNothing, toPast } from "./pastClients";
 import { comingUp } from "./comingUp";
 import { newAssistant, noteAssistant, sawAssistant } from "./newAssistant";
+import { guessedIn } from "@/lib/client/guessed";
 import { ANSWER_MAX, ASK, NOT_TRUE, QUESTION_MAX, SETTLED, askWith, readOnNotes, type NoteRow } from "./questions";
 import { canSayNotRight, wantsWords } from "@/lib/client/asked";
 import { pendingSenderCount, syncAllMailboxes } from "./mail/sync";
@@ -2674,6 +2675,26 @@ async function awayOn(task: Task, promise: Awaited<ReturnType<typeof promiseOf>>
   return [...corrected, ...gone];
 }
 
+/**
+ * The words he or she in a draft that nobody said, by the rule of Verify: not in the conversation the request came from,
+ * and not in the request or the messages on it. The conversation is read only when such a word is left to look for.
+ */
+async function guessedInDraft(task: Task, body: string, messages: TaskMessage[], note: { event_id: string } | undefined): Promise<string[]> {
+  if (!task.origin_event_id) return [];
+  const own = [{ speaker: "the request", text: `${task.title}\n${task.description}` }, ...messages.filter((m) => m.sender_role !== "system").map((m) => ({ speaker: "", text: m.body }))];
+  const left = guessedIn(body, own);
+  if (left.length === 0) return [];
+  const from = Array.from(new Set([task.origin_event_id, ...(note ? [note.event_id] : [])]));
+  // The draft can also have it from a checked note of another conversation, from a note a person wrote, or from an answer of the User.
+  const notes = (await everyRow((a, b) => db().from("facts").select("event_id,statement,ai_statement").eq("project_id", task.project_id).in("verdict", ["approved", "edited"]).order("id").range(a, b))) as { event_id: string; statement: string; ai_statement: string | null }[];
+  const others = notes.filter((n) => !from.includes(n.event_id) || n.statement !== n.ai_statement).map((n) => n.statement);
+  const answers = await answersFor(task.project_id, Array.from(new Set([...from, ...notes.map((n) => n.event_id)])), "", "UTC");
+  const elsewhere = guessedIn(body, [...own, ...[...others, ...answers].map((text) => ({ speaker: "", text }))]);
+  if (elsewhere.length === 0) return [];
+  const said = guessedIn(body, (await Promise.all(from.map(fetchLines))).flat());
+  return left.filter((w) => elsewhere.includes(w) && said.includes(w));
+}
+
 /** The titles of these requests in which an amount or a day has a new one, in parts, by the rule that strikes them on the opened request, for the User or for the VA. */
 async function struckTitles(tasks: Task[], forHer: boolean): Promise<Map<string, AmountPart[]>> {
   const named = tasks.filter((t) => hasFigures(t.title));
@@ -4840,7 +4861,7 @@ export const handlers: Record<string, Handler> = {
       const request_changed = await changedSinceDraft(task, { title: task.title, description: task.description, day: shown.promised ?? null, note: note?.statement ?? null }, draft.body);
       const { timezone } = q(await db().from("profiles").select("timezone").eq("id", task.agent_id).single()) as { timezone: string };
       const corrected_away = await awayOn(task, promise, shown.promised ?? null, [...changed_since, ...(await changesFrom(task, await draftedAt(draft)))], userDay(new Date(), timezone));
-      draft = { ...draft, corrected_away, request_changed };
+      draft = { ...draft, corrected_away, request_changed, guessed: await guessedInDraft(task, draft.body, rawMessages, note) };
     }
     // The first line names a later conversation. Its title there is cut and has no double quotes, see afterLine.
     const [later] = isStaff(p) && note && note.event_id !== task.origin_event_id && /^After "/.test(task.description) ? (q(await db().from("events").select("id,title").eq("id", note.event_id)) as { id: string; title: string }[]) : [];
