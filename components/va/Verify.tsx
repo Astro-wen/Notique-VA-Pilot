@@ -424,8 +424,17 @@ export function Verify({ nav, eventId }: { nav: VaNav; eventId: string }) {
   }, [load]);
 
   const loadedId = detail?.event.id;
+  // Words that were typed and not saved, before a sign in or a reload: their note opens again with them.
+  const reopenEdit = useRef<() => boolean>(() => false);
   useEffect(() => {
-    if (!loadedId) return;
+    reopenEdit.current = () => {
+      const note = facts.find((f) => f.verdict !== "declined" && readEdit(typist, f));
+      if (note) startEdit(note);
+      return !!note && !readOnly;
+    };
+  });
+  useEffect(() => {
+    if (!loadedId || reopenEdit.current()) return;
     const first = document.querySelector<HTMLElement>("[data-pending-fact]");
     first?.scrollIntoView({ block: "center" });
   }, [loadedId]);
