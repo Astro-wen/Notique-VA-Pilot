@@ -76,12 +76,18 @@ function nameIn(user: string): { first: string; name: string } | null {
   return first ? { first, name: `${escaped(first)}(?:\\s+${escaped(last.join(" ") || first)})?(?![\\p{L}\\p{N}-]|\\s+\\p{Lu})` } : null;
 }
 
-/** Whether a sentence says which client it is about: by the first name or both, and a couple or a family by its whole name. "Dana Smith" is not Dana Whitfield. */
+/** Whether a sentence says which client it is about: by the first name or both, a couple by its whole name or both first names, and a family by its whole name. "Dana Smith" is not Dana Whitfield. */
 function namesClient(text: string, client: string): boolean {
   const name = client.replace(/\s*\([^)]*\)\s*$/, "").trim();
+  const names = (one: string) => {
+    const it = nameIn(one);
+    return !!it && new RegExp(`(?<![\\p{L}\\p{N}-])${it.name}`, "u").test(text);
+  };
+  // "Carl and Joan Petersen", also "Carl Petersen and Joan Miles". "Mr. and Mrs. Vance" has no first names.
+  const pair = /^(?!(?:The|Mr|Mrs|Ms|Dr)\b)(\p{Lu}[\p{L}'\u2019-]+(?:\s+\p{Lu}[\p{L}'\u2019-]+)?)\s+(?:and|&)\s+(?!(?:The|Mr|Mrs|Ms|Dr)\b)(\p{Lu}[\p{L}'\u2019-]+)\s+(\p{Lu}[\p{L}'\u2019-]+)$/u.exec(name);
+  if (pair && names(/\s/.test(pair[1]) ? pair[1] : `${pair[1]} ${pair[3]}`) && names(`${pair[2]} ${pair[3]}`)) return true;
   if (shortName(name) !== name.split(/\s+/)[0]) return new RegExp(`(?<![\\p{L}\\p{N}-])${escaped(name)}(?![\\p{L}\\p{N}-])`, "iu").test(text);
-  const it = nameIn(name);
-  return !!it && new RegExp(`(?<![\\p{L}\\p{N}-])${it.name}`, "u").test(text);
+  return names(name);
 }
 
 const YOU: Record<string, string> = { does: "do", has: "have", is: "are" };

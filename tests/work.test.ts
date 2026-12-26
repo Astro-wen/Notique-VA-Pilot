@@ -280,3 +280,18 @@ test("e53: a question that names the client has no words in front that name the 
   assert.equal(askAboutNote("Dana Whitfield", "Does Dana want the loan?", true, "Dana Cole"), 'An open question about Dana: "Does Dana want the loan?" Do you know yet?');
   assert.equal(askAboutNote("Dana Whitfield", "Whether Dana agrees.", true), "A question about Dana: whether Dana agrees?");
 });
+
+/* ---------- Round 29, wave 6 ---------- */
+
+test("f50: a question that names both of a couple needs no words in front that name them again", () => {
+  const ask = (client: string, q: string, user = "Ruth Avery") => askAboutNote(client, q, true, user);
+  assert.equal(ask("Carl and Joan Petersen", "When do Carl and Joan need to move, and do they need the house sold before they buy?"), "When do Carl and Joan need to move, and do they need the house sold before they buy?");
+  assert.equal(ask("Harriet and Paul Lindgren (su)", "what size home do Harriet and Paul want?"), "What size home do Harriet and Paul want?");
+  assert.equal(ask("Carl Petersen & Joan Miles", "Do Joan and Carl agree on the price?"), "Do Joan and Carl agree on the price?");
+  // Only one of the two, somebody else of that name, and a family.
+  assert.equal(ask("Carl and Joan Petersen", "Does Joan's mother agree?"), "A question about Carl and Joan Petersen: does Joan's mother agree?");
+  assert.equal(ask("Carl and Joan Petersen", "Did Carl Webb and Joan call?"), "A question about Carl and Joan Petersen: did Carl Webb and Joan call?");
+  assert.equal(ask("Mr. and Mrs. Vance", "Did Mr. Webb and Mrs. Lee call?"), "A question about Mr. and Mrs. Vance: did Mr. Webb and Mrs. Lee call?");
+  assert.equal(ask("The Vance family", "Does the family want a yard?"), "A question about The Vance family: does the family want a yard?");
+  assert.equal(ask("Carl and Joan Petersen", "Do Carl and Joan want the loan?", "Joan Cole"), 'An open question about Carl and Joan Petersen: "Do Carl and Joan want the loan?" Do you know yet?');
+});
