@@ -98,7 +98,7 @@ def handle(fn, a):
     if fn == "notiqueContact":
         return S.get("contact")
     if fn == "updateMe":
-        ME.update(phone=a["phone"], profile=dict(ME["profile"], name=a["name"]))
+        ME.update(phone=a.get("phone", ME.get("phone")), profile=dict(ME["profile"], name=a["name"]))
         return {"ok": True}
     if fn == "saveMyTimezone":
         ME.update(timezone_answered=a["timezone"] == ME["profile"]["timezone"], profile=dict(ME["profile"], timezone=a["timezone"]))
