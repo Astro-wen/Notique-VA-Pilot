@@ -401,7 +401,7 @@ function Thread({ unsentKey, taskId, messages, viewer, otherName = "User", disab
               <div className="mt-2 flex items-center justify-end gap-2">
                 {mode === "send" && canAsk ? (
                   <Button size="sm" onClick={() => send(true)} disabled={!body.trim()}>
-                    Ask {otherName}
+                    Ask and wait
                   </Button>
                 ) : null}
                 {sendButton}
