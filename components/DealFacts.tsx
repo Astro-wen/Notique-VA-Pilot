@@ -106,6 +106,8 @@ export function FactRow({ fact, tz, action, asUser, userName, sourced, mixed = t
           {withOldDay(fact.statement, fact.statement_parts, old).map((part, i) => (part.now !== undefined ? <Struck key={i} part={part} /> : asUser ? withPhones(part.text) : part.text))}
           {quote && !beside ? <> {quote}</> : null}
         </p>
+        {/* What the User put in its place can be half a sentence. */}
+        {!asUser && fact.confirmed_by_user && fact.corrected_from && fact.corrected_from.trim() !== fact.statement.trim() ? <p className="mt-1 text-[13px] text-ink-3 [overflow-wrap:anywhere]">Before: {fact.corrected_from}</p> : null}
         {fact.answer && asUser ? <p className="mt-1 text-[15px] leading-snug [overflow-wrap:anywhere]">You {fact.answer.not_right ? "said" : "answered"}: {fact.answer.text}</p> : null}
         {fact.answer && !asUser ? (
           <div className="mt-1.5 text-sm [overflow-wrap:anywhere]">
