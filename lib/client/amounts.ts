@@ -380,6 +380,7 @@ const AT_PLACE = new RegExp(`^,?\\s+at\\s+${PLACE}`, "u");
 const REVIEWED = new RegExp(`(?<![\\p{L}'\u2019-])(${NAME})\\s+(?:will|can)\\s+review\\s+(?:(?:it|them)\\s+)?and\\s+(?:send|email|text)(?:\\s+(?:it|them))?(?:\\s+to\\s+${WHOM})?$`, "u");
 const REACHES = new RegExp(`\\bwill\\s+reach\\s+${WHOM}(?:\\s+from\\s+(${NAME}))?$`, "u");
 const TO_BE_SENT = new RegExp(`\\b(?:(?<!\\b(?:is|are|be)\\s+)ready\\s+to\\s+send|so\\s+(?:that\\s+)?(?:it|they)\\s+can\\s+be\\s+sent)(?:\\s+to\\s+${WHOM})?$`, "u");
+const MY_OWN = new RegExp(`^(?:I|We)\\s+want\\s+to\\s+(?:send|mail|email|text)\\s+(?:it|them)(?:\\s+to\\s+${WHOM})?$`, "u");
 /** What begins an order for this work or names what is made: "Draft an email", "Have the package", "Three sold homes". "The seller signs the offer" and "Tom will have the papers" are what somebody else does. */
 const MAKES = /^(?:Have|Include|Keep|An?|One|Two|Three|Four|Five|Six|\d+)\s/;
 const IT = /^\s+(?:it|them)(?=[\s,]|$)(?![^]*\b(?:or|then|and(?!\s+\p{Lu}))\b)[^,]*(?:,\s+with\s[^,]*,?)?$/u;
@@ -398,6 +399,8 @@ function herDeadline(before: string, was: string, is: string): boolean {
   const word = BY_WORD.exec(before);
   if (!word) return false;
   const clause = before.slice(0, word.index);
+  // The promise's own sentence, word for word, and the User's own request: "I want to mail it by".
+  if ([was, is].some((said) => said.startsWith(before)) || MY_OWN.test(clause)) return true;
   const who = /^(\p{Lu}[\p{L}'\u2019-]*) will\b/u;
   const name = who.exec(was)?.[1];
   const promises = !!name && who.exec(is)?.[1] === name;

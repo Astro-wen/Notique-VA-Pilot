@@ -735,3 +735,16 @@ test("N3: It is on belongs to the thing of the title only behind a verb that is 
     ["Reserve a table for the closing", "closing"], ["Schedule a phone call about the closing", "closing"], ["Set up a meeting about the closing", "closing"], ["Confirm the zoom about the closing", "closing"], ["Remind Tess of the talk about the closing", "closing"], ["Email Paul about lunch before the closing", "closing"], ["Email Paul to meet about the closing", "closing"],
   ]) assert.equal(read(title, thing), ask, title);
 });
+
+test("N4: the older day is struck where the instruction says the promise again word for word, and in the User's own words", () => {
+  const days = [["Monday, January 4", "Friday, January 8"], ["2027-01-04", "2027-01-08"]] as [[string, string], [string, string]];
+  const read = (text: string, said: string) => movedByHand(text, said, ...days);
+  const struck = `~${days[0][0]}~${days[0][1]}`;
+  // The later conversation says the promise in other words than the first one. The instruction has the words of one of them.
+  const [first, later] = ["Martha will send Hilda the listing description for 27 Heron Lane by #.", "Martha will write the listing description for 27 Heron Lane at $485,000 and send it to Hilda by #."];
+  const told = (text: string) => marked(amountParts(text.replace("#", days[0][0]), null, [{ before: first.replace("#", days[0][0]), statement: later.replace("#", days[0][1]), day: days[1][1] }], "2026-12-26", { day_kind: "by", day_first: days[1][0], promised: days[1][1] }));
+  for (const same of [first, later, `Ben set the day to Friday, January 8.\n\n${later}`]) assert.equal(told(same), same.replace("#", struck), same);
+  for (const other of ["Martha will write the net sheet for 27 Heron Lane at $485,000 and send it to Paul by #.", "Martha will write the listing description for 27 Heron Lane at $485,000 and have the net sheet by #.", "Hilda says that Martha will write the listing description for 27 Heron Lane at $485,000 and pay for it by #."]) assert.equal(told(other), other.replace("#", days[0][0]), other);
+  for (const own of ["I want to mail it by #.", "A card for Helen. I want to send it to Helen by #.", "We want to email them by #."]) assert.equal(read(own, "Due #."), own.replace("#", struck), own);
+  for (const other of ["I want to mail the contract by #.", "I want to move by #.", "Helen says I want to mail it by #.", "Helen wants to mail it by #."]) assert.equal(read(other, "Due #."), other.replace("#", days[0][0]), other);
+});
