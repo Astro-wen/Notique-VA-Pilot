@@ -9,13 +9,13 @@ import { Button, Card, Fold } from "../ui";
 /** Said by the server once it can keep an answer. Without it there is nothing to ask: the answer would be lost. */
 type Me = MeResult & { timezone_answered?: boolean };
 
-/** The zone of this phone, when the account shows other times and nobody has asked her yet. */
+/** The zone of this phone, when the account shows other times and she has not said to keep them. */
 export function zoneToAsk(me: Me | null): string | null {
   if (!me || me.timezone_answered !== false) return null;
   return otherZone(me.profile.timezone, Intl.DateTimeFormat().resolvedOptions().timeZone);
 }
 
-/** Asks once whether the times should follow this phone. Either answer is kept with the account, so it never comes back. */
+/** Asks whether the times should follow this phone. Once the zone is kept it never comes back. After a change it asks again on the next phone in another zone. */
 export function ZoneCard() {
   const { me, refresh } = useSession();
   // What was asked stays on the card while it folds away, also once the account has changed.

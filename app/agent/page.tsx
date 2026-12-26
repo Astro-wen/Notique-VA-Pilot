@@ -115,7 +115,9 @@ function AgentApp() {
   useEffect(() => {
     if (address && address === deleted) router.replace("/agent");
   }, [address, deleted, router]);
-  const { data, error, loading, reload } = useLoad(() => rpc<ProjectListItem[]>("listProjects"), [], { refreshMs: 30000 });
+  const { data: listed, error, loading, reload } = useLoad(() => rpc<ProjectListItem[]>("listProjects"), [], { refreshMs: 30000 });
+  // The list from before the client was deleted still holds it.
+  const data = listed?.filter((p) => p.id !== deleted) ?? null;
   // Requests sent from here on this visit, newest first. They stand at the top, so it is clear where they went.
   const [sent, setSent] = useState<string[]>([]);
   // Coming back to the list (Back, or All projects) shows today's counts, not the ones from before.
