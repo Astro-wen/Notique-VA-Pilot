@@ -32,25 +32,22 @@ export function Waiting({ project, vaName, tz, onRequest, onNotes }: { project: 
   const thing = (r: WaitingRow) => <RowTitle title={asThing(r.text)} parts={r.title_parts?.map((p, i) => (i || p.now !== undefined ? p : { ...p, text: asThing(p.text) }))} />;
   const say = (r: WaitingRow): [React.ReactNode, string?] =>
     r.kind === "ready" ? [<>{r.no_file ? <>Done: {title(r)}</> : <>Ready: {thing(r)}</>}</>] : r.kind === "cancelled" ? [<>{who(r)} cancelled: {title(r)}</>] : [r.kind === "wrote" ? `${who(r)} wrote` : r.asker_left ? "A question for you" : `${who(r)} has a question`, r.text];
-  // A time that misses the promised day is said here too, so that she can tell her client.
-  const late = (r: WaitingRow) => {
-    const due = r.request && expectedOpen(r.request, tz);
-    return due?.late ? due.text : undefined;
-  };
-  const lines: { key: string; words: [React.ReactNode, string?]; late?: string; go: () => void }[] = [
-    ...rows.filter((r) => r.kind !== "ready").map((r) => ({ key: r.id, words: say(r), late: late(r), go: () => (r.kind === "note" ? onNotes(r.id) : onRequest(r.id)) })),
+  // When it is expected is said here, as a request that asks stands nowhere else on home.
+  const when = (r: WaitingRow) => (r.request && expectedOpen(r.request, tz)) || undefined;
+  const lines: { key: string; words: [React.ReactNode, string?]; when?: { text: string; late: boolean }; go: () => void }[] = [
+    ...rows.filter((r) => r.kind !== "ready").map((r) => ({ key: r.id, words: say(r), when: when(r), go: () => (r.kind === "note" ? onNotes(r.id) : onRequest(r.id)) })),
     ...(project.to_confirm ? [{ key: "confirm", words: [`${project.to_confirm} ${project.to_confirm === 1 ? "note" : "notes"} to confirm`] as [string], go: () => onNotes() }] : []),
-    ...shown.map((r) => ({ key: r.id, words: say(r), late: r.changed ? CHANGED_AFTER : undefined, go: () => onRequest(r.id) })),
+    ...shown.map((r) => ({ key: r.id, words: say(r), when: r.changed ? { text: CHANGED_AFTER, late: true } : undefined, go: () => onRequest(r.id) })),
   ];
   return (
     <li>
-      {lines.map(({ key, words: [what, text], late, go }, i) => (
+      {lines.map(({ key, words: [what, text], when, go }, i) => (
         <button key={key} className={cx("btn flex w-full items-center gap-3 px-4 py-3 text-left hover:bg-page", i > 0 && "min-h-11 !pt-1.5", i < lines.length - 1 && "!pb-1.5")} onClick={go}>
           <span className="min-w-0 flex-1">
             {i === 0 && !project.is_own ? <span className="mb-0.5 block [overflow-wrap:anywhere] text-[15px] font-semibold">{project.client_name}</span> : null}
             <span className="block text-sm font-medium tabular-nums [overflow-wrap:anywhere]">{what}</span>
             {text ? <span className="mt-0.5 block text-sm text-ink-2 [overflow-wrap:anywhere]">{text}</span> : null}
-            {late ? <span className="mt-0.5 block text-[13px] tabular-nums text-warn pointer-coarse:text-sm">{late}</span> : null}
+            {when ? <span className={cx("mt-0.5 block text-[13px] tabular-nums pointer-coarse:text-sm", when.late ? "text-warn" : "text-ink-2")}>{when.text}</span> : null}
           </span>
           <ChevronRight className="h-4 w-4 shrink-0 text-ink-3" aria-hidden />
         </button>

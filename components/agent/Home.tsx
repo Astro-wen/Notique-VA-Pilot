@@ -114,7 +114,7 @@ export function Home({
                 ) : null
               }
             >
-              {va ? `With ${va}` : "Your requests"}
+              {!va ? "Your requests" : withVa.length || projects.some((p) => p.finished?.length) ? `With ${va}` : "Requests"}
             </SectionTitle>
             {!va ? <p className="mt-1 text-[13px] text-ink-2 pointer-coarse:text-sm">You do not have an assistant yet.</p> : null}
             {withVa.length ? (
