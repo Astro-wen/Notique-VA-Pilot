@@ -178,10 +178,10 @@ const SUBJECT_LABEL: Partial<Record<Section, string>> = { people: "Person", prop
  */
 function SettlesPanel({ items, settles, first: name, readOnly, problem, onChange }: { items: OpenItem[]; settles: string[]; first: string; readOnly: boolean; problem?: string; onChange: (next: string[], ticked?: string) => void }) {
   const picked = new Set(tickedRows(settles, items));
-  const [open, setOpen] = useState(picked.size > 0 || items.some((i) => i.kept));
+  const [open, setOpen] = useState(picked.size > 0 || items.some((i) => i.kept === "said"));
   // The AI's picks first, with what the User still needs, then by section. The order is set once, so nothing moves while the VA ticks.
   const [order] = useState(() => {
-    const first = new Set([...settles, ...items.filter((i) => i.kept).map((i) => i.id)]);
+    const first = new Set([...settles, ...items.filter((i) => i.kept === "said").map((i) => i.id)]);
     const rank: Record<string, number> = { questions: 0, risks: 1, next_steps: 2 };
     return [...items].sort((a, b) => Number(first.has(b.id)) - Number(first.has(a.id)) || (rank[a.section] ?? 3) - (rank[b.section] ?? 3)).map((i) => i.id);
   });
