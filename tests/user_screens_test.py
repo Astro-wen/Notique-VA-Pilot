@@ -1065,7 +1065,7 @@ def clients(browser, session):
     S.update(fresh_state())
     names = ["Walt Jensen", "Nora Beck", "Lena Duarte", "Irene Sato", "Hugo Marchetti", "Emil Fontaine", "Dora Lindqvist", "Ben Okafor", "Adele Novak", "Kim Aoki", "Olga Ruiz"]
     rows = [dict(PROJECT, id=f"c{i}", client_name=n, event_count=1, pending_events=0, open_tasks=0, waiting=[], with_assistant=[], failed_events=0, to_confirm=0, last_activity=NOW, coming=[], finished=[]) for i, n in enumerate(names)]
-    rows.append(dict(rows[0], id="old", client_name="Jonas Pike", archived_at=NOW))
+    rows.append(dict(rows[0], id="old", client_name="Jonas Pike", archived_at=NOW, suggested=1))
     days = ["2026-12-14", "2026-12-15", "2026-12-17", "2026-12-18", "2026-12-19", "2026-12-21"]
     rows[0]["coming"] = [{"id": "f0000004-0000-4000-8000-000000000004" if i == 1 else f"n{i}", "day": d, "text": f"Something on day {i}.", "unverified": i == 2} for i, d in enumerate(days)]
     rows[1]["finished"] = [{"id": "d1", "title": "Pull the tax record", "delivered_at": "2026-12-10T18:00:00Z", "by": "Toby"}]
@@ -1127,6 +1127,7 @@ def clients(browser, session):
     check("Find looks through all of them", listed().count() == 1 and "Olga Ruiz" in listed().first.inner_text())
     page.fill("[aria-label='Find a client']", "pike")
     check("Also through the past ones, and says so", "Past client" in listed().first.inner_text())
+    check("A follow-up suggested on a past client stands on its row", "1 suggested follow-up" in listed().first.inner_text())
     page.fill("[aria-label='Find a client']", "Ward")
     check("Nobody by that name is said in one sentence", 'No client named "Ward".' in main())
     page.fill("[aria-label='Find a client']", "")
