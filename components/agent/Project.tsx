@@ -554,9 +554,10 @@ export function AgentProject({ projectId, preview, onBack, onDeleted, openReques
   const withNotes = new Set(everyNote.map((f) => f.event_id));
   const recent = data.events.filter((e) => e.summary || withNotes.has(e.id)).sort((a, b) => b.occurred_at.localeCompare(a.occurred_at));
   const tells = (e: EventRow) => withNotes.has(e.id) || e.status === "ready" || e.status === "in_review";
-  // A note that only names a person, say an inspector and a number, does not take the place of the last real talk. The person stands under People and roles.
+  // A note that only names a person, say an inspector and a number, does not take the place of the last real talk and its summary. The person stands under People and roles.
   const onlyPeople = (e: EventRow) => e.source === "note" && withNotes.has(e.id) && everyNote.every((f) => f.event_id !== e.id || f.section === "people");
-  const latest = recent.find((e) => tells(e) && !onlyPeople(e)) ?? recent.find(tells) ?? recent[0];
+  const talk = recent.find((e) => tells(e) && !onlyPeople(e));
+  const latest = (talk?.summary ? talk : recent.find(tells)) ?? recent[0];
   // Nothing is checked yet, and the newest conversation says when it will be. Then the single notes need not say it.
   // Without an assistant nobody says when, so they do.
   const mixed = !vaName || !latest || latest.status === "submitted" || !withNotes.has(latest.id) || data.facts.some((f) => !f.unverified);
@@ -627,7 +628,7 @@ export function AgentProject({ projectId, preview, onBack, onDeleted, openReques
           </div>
         ) : null}
       </div>
-      <PastLine client={data.project} plain={preview} onChanged={() => reload(true)} open={preview ? undefined : { count: data.tasks.filter((t) => ["received", "in_progress", "waiting"].includes(t.status)).length, va: vaName, see: () => setTab("tasks") }} />
+      <PastLine client={data.project} plain={preview} onChanged={() => reload(true)} open={preview ? undefined : { count: data.tasks.filter((t) => ["received", "in_progress", "waiting"].includes(t.status)).length, va: vaName, see: at === "tasks" ? undefined : () => setTab("tasks") }} />
 
       <Tabs
         className="mt-3"
