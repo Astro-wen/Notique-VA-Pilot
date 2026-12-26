@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
-import { asDaySaid, askedFor, asNotes, daysInDoubt, endsWithHer, herName, herPurpose, ofClient, onceEach, oneName, onePlace, onlyMissing, onlyPromised, onlySaid, ordersContact, plainly, roomsToFill, saidOn, stillUnsaid, takenOut, toCheck, whichDay, withoutAmount, withoutGuessedNames, withoutGuessedStreets, withoutOnFile, withoutPassing, withoutWeekday, withoutWrongDate, workedOut } from "@/lib/server/certain";
+import { asDaySaid, askedFor, asNotes, daysInDoubt, endsWithHer, herName, herPurpose, numbersLeftOut, ofClient, onceEach, oneName, onePlace, onlyMissing, onlyPromised, onlySaid, ordersContact, plainly, roomsToFill, saidOn, stillUnsaid, takenOut, toCheck, whichDay, withoutAmount, withoutGuessedNames, withoutGuessedStreets, withoutOnFile, withoutPassing, withoutWeekday, withoutWrongDate, workedOut } from "@/lib/server/certain";
 
 // Every first example is what the real model wrote on December 25, 2026, word for word.
 process.env.OPENROUTER_API_KEY = "unit-test";
@@ -141,6 +141,27 @@ test("the street nobody said stands in no note, no summary and no request", asyn
   const out = await read("I will show you 14 maple after 62 quarry lane");
   assert.deepEqual([out.summary, out.facts[0].statement, out.facts[0].suggested_task?.title, out.facts[0].suggested_task?.description, out.facts[1].subject], ["Gloria may see 14 Maple.", "Joan will show Gloria 14 Maple.", "Draft the call sheet for 14 Maple", "Give the time at 14 Maple, and the drive to 62 Quarry Ln.", "14 Maple"]);
   assert.equal((await read("I will show you 14 maple st")).summary, "Gloria may see 14 Maple Street.");
+});
+
+test("a phone number that was said for somebody stands in the note, or the VA looks at it closely", async () => {
+  const TERI = "Almost. I'm working with Teri Vance at Cascade Credit Union, 206-555-0172.";
+  const ALAN = "My brother Alan. He knows buildings. His number is 206-555-0175.";
+  const left = (text: string, notes: [string, string][], more: string[] = [], speaker = "Monica") => [...numbersLeftOut(notes.map(([subject, statement]) => ({ subject, statement, lineIdx: [0] })), [{ speaker, text }], [...notes.map((n) => n[1]), ...more], "Joan Hart")];
+  assert.deepEqual(left(TERI, [["Teri Vance", "Teri Vance at Cascade Credit Union: Monica's lender."]]), [[0, "Phone 206-555-0172."]]);
+  assert.deepEqual(left("Teri's cell is (206) 555-0172", [["Teri Vance", "Teri Vance: lender."]]), [[0, "Phone (206) 555-0172."]]);
+  // Nothing says for certain whose it is, or the name stands in another sentence.
+  for (const [text, who] of [[ALAN, "Alan"], ["Call Teri Vance or Bob, 206-555-0172.", "Teri Vance"], ["Bob and Teri, 206-555-0172", "Teri"], ["Teri said to use my number, 206-555-0172", "Teri"], ["Teri, 206-555-0172 or 206-555-0173", "Teri"], ["Teri is off, use Bob Lane, 206-555-0172", "Teri"], ["My number is 206-555-0172", "Monica"]]) assert.deepEqual([...new Map(left(text, [[who, `${who}: helps.`]]))][0], [0, null], text);
+  // Two people on one line: it is about the one who is named there.
+  assert.deepEqual(left(TERI, [["Monica Sayers", "Monica Sayers buys."], ["Teri Vance", "Teri Vance: lender."]]), [[1, "Phone 206-555-0172."]]);
+  // In a note already, however it is written there. Her own number, and what is no phone number.
+  assert.deepEqual(left(TERI, [["Teri Vance", "Teri Vance: lender."]], ["Monica's lender is at 206 555 0172."]), []);
+  assert.deepEqual(left("My cell is 720 555 0188 if you get lost, Monica.", [["Monica Sayers", "Monica buys."]], [], "Joan"), []);
+  for (const none of ["Teri, MLS 206-555-0172", "Teri, parcel number 206-555-0172", "Teri owes $206,555,0172", "Teri, 12-206-555-0172-9", "Teri, 2065550172 4"]) assert.deepEqual(left(none, [["Teri", "Teri: lender."]]), [], none);
+
+  const people = (subject: string, statement: string, line: number) => ({ section: "people", tag: "Other", subject, statement, lines: [line], confidence: 0.95 });
+  reply = { facts: [people("Teri Vance", "Teri Vance at Cascade Credit Union: Monica's lender, working on her loan.", 1), people("Alan", "Alan, Monica's brother: helps her decide and knows buildings", 2)] };
+  const out = await extractFacts({ lines: [TERI, ALAN].map((text) => ({ start_ms: null, speaker: "Monica", text })), eventTitle: "Texts", eventType: "messages", occurredAt: "2026-12-26T10:00:00-08:00", timezone: "America/Los_Angeles", project: { client_name: "Monica Sayers", deal_type: "buyer", area: null, budget: null }, priorFacts: [], agentName: "Joan", agentFullName: "Joan Hart" });
+  assert.deepEqual(out.facts.map((f) => [f.statement, f.confidence]), [["Teri Vance at Cascade Credit Union: Monica's lender, working on her loan. Phone 206-555-0172.", 0.95], ["Alan, Monica's brother: helps her decide and knows buildings", 0.5]]);
 });
 
 test("a promise filed under the client's own name is the client's", () => {

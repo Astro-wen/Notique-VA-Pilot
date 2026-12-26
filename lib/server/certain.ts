@@ -136,6 +136,42 @@ export function withoutGuessedNames(people: string[], client: string, given: str
   return (text) => text.replace(pair, "$1");
 }
 
+const PHONE = /(?<![\d$.,(-])(?:\+?1[-. ])?(?:\(\d{3}\)\s?|\d{3}[-. ])\d{3}[-. ]\d{4}(?![\d-])/g;
+const NO_PHONE = /\b(?:MLS|parcel|APN|permit|policy|loan|account|claim|license|invoice|fax)\b[^.!?]{0,20}$/i;
+const digits = (text: string) => text.replace(/\D/g, "").slice(-10);
+const phonesIn = (text: string) => [...text.matchAll(PHONE)].filter((m) => !NO_PHONE.test(text.slice(0, m.index))).map((m) => ({ number: m[0], at: m.index }));
+
+/**
+ * The phone numbers in the lines that notes about people cite and that stand in no note, all being every note there is.
+ * By the place of the note in people: the sentence to put behind it, "Phone 206-555-0172.", where the number stands directly
+ * behind that person's name, "Teri Vance at Cascade Credit Union, 206-555-0172". Else null: somebody has to look whose it is.
+ * What the User says of their own number is left out.
+ */
+export function numbersLeftOut(people: { subject: string | null; statement: string; lineIdx: number[] }[], lines: { speaker: string; text: string }[], all: string[], user: string | null | undefined): Map<number, string | null> {
+  const out = new Map<number, string | null>();
+  const known = new Set(all.flatMap((s) => phonesIn(s).map((p) => digits(p.number))));
+  const nameOf = (i: number) => /^(?!(?:The|Mr|Mrs|Ms|Miss|Dr)\b)\p{Lu}[\p{L}-]+(?!['’\p{L}])/u.exec(people[i].subject?.trim() ?? "")?.[0] ?? null;
+  const first = user?.trim().split(/\s+/)[0];
+  for (const [n, line] of lines.entries()) {
+    const cites = people.flatMap((p, i) => (p.lineIdx.includes(n) ? [i] : []));
+    if (!cites.length) continue;
+    const isNamed = (i: number) => !!nameOf(i) && new RegExp(`(?<!\\p{L})${esc(nameOf(i)!)}(?!\\p{L})`, "u").test(line.text);
+    const about = cites.some(isNamed) ? cites.filter(isNamed) : cites;
+    for (const sentence of line.text.split(/(?<=[.!?])\s+/)) {
+      const found = phonesIn(sentence);
+      for (const { number, at } of found) {
+        const before = sentence.slice(0, at);
+        if (known.has(digits(number)) || ([first, "Me"].includes(line.speaker.trim().split(/\s+/)[0]) && /\bm[ey]\b/i.test(before))) continue;
+        const name = about.length === 1 ? nameOf(about[0]) : null;
+        const theirs = name && found.length === 1 && !people[about[0]].statement.match(PHONE) && !/\b(?:not|and|or|instead|old|my|our|was)\b/i.test(before) &&
+          new RegExp(`(?<!\\p{L})${esc(name)}(?:\\s+\\p{Lu}[\\p{L}'’-]+){0,2}(?:['’]s\\s+(?:new\\s+)?(?:cell|number|phone|mobile)(?:\\s+number)?\\s+is)?(?:\\s+at\\s+(?:the\\s+)?\\p{Lu}[\\p{L}'’-]+(?:\\s+\\p{Lu}[\\p{L}'’-]+){0,3})?[,:]?\\s*$`, "u").test(before);
+        for (const i of about) if (out.get(i) !== null) out.set(i, theirs && !out.has(i) ? `Phone ${number}.` : null);
+      }
+    }
+  }
+  return out;
+}
+
 const STREET = "(?:St|Street|Ave|Avenue|Pl|Place|Rd|Road|Dr|Drive|Ln|Lane|Ct|Court|Way|Blvd|Boulevard|Ter|Terrace|Cir|Circle|Pkwy|Parkway|Hwy|Highway|Trl|Trail|Row)";
 const ADDRESS = new RegExp(`(?<!\\p{L})(\\d{1,5}\\s+(?:[NSEW]\\.?\\s+)?((?:\\p{Lu}[\\p{L}'’]+|\\d+(?:st|nd|rd|th))(?:\\s+\\p{Lu}[\\p{L}'’]+)?))\\s+${STREET}(?![\\p{L}\\d])(?!\\s+${STREET}(?![\\p{L}\\d]))(\\.(?=\\s*(?:[,;:)]|\\p{Ll}|\\d)))?`, "gu");
 

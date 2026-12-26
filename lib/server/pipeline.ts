@@ -1,6 +1,6 @@
 import { CHECK_FAILED, DRAFT_FAILED, NOT_FINISHED, NOT_SET_UP, UNREADABLE, logDetail } from "./log";
 import { SECTION_KEYS, SECTION_TAGS, TASK_SECTIONS, type Section, type SuggestedTask } from "@/lib/types";
-import { CLOSELY, asDaySaid, asNotes, askedFor, daysInDoubt, endsWithHer, herName, herPurpose, ofClient, onceEach, oneName, onePlace, onlyMissing, onlyPromised, onlySaid, ordersContact, plainly, roomsToFill, saidOn, stillUnsaid, takenOut, toCheck, whichDay, withoutAmount, withoutGuessedNames, withoutGuessedStreets, withoutOnFile, withoutPassing, withoutWeekday, withoutWrongDate, workedOut } from "./certain";
+import { CLOSELY, asDaySaid, asNotes, askedFor, daysInDoubt, endsWithHer, herName, herPurpose, numbersLeftOut, ofClient, onceEach, oneName, onePlace, onlyMissing, onlyPromised, onlySaid, ordersContact, plainly, roomsToFill, saidOn, stillUnsaid, takenOut, toCheck, whichDay, withoutAmount, withoutGuessedNames, withoutGuessedStreets, withoutOnFile, withoutPassing, withoutWeekday, withoutWrongDate, workedOut } from "./certain";
 import { attends } from "./daykind";
 import { dealForModel } from "./deal";
 import { citesUser } from "./mail/clean";
@@ -704,6 +704,15 @@ ${transcript}`;
             ? { title: cutTitle(statement.replace(/[.\s]+$/, "")), description: forHerToSend({ title: "", description: statement }, statement, input.agentName, input.project.client_name), category: "Other", est_minutes: null }
             : null,
     });
+  }
+
+  // A phone number that was said for somebody and that no note holds, this conversation's or an earlier one.
+  const people = facts.filter((f) => f.section === "people");
+  for (const [i, phone] of numbersLeftOut(people, input.lines, [...facts, ...input.priorFacts].map((f) => f.statement), input.agentFullName ?? input.agentName)) {
+    const note = people[i];
+    const whole = `${note.statement}${/[.!?]$/.test(note.statement) ? "" : "."} ${phone}`;
+    if (phone && whole.length <= 400) note.statement = whole;
+    else note.confidence = Math.min(CLOSELY, note.confidence);
   }
 
   const speakers: Record<string, string> = {};
