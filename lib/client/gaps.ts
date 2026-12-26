@@ -38,7 +38,10 @@ export function toConfirm(line: string): string {
     .replace(IS_UNSURE, "$1 still to check")
     // No screen shows the VA such a file.
     .replace(/\s+against\s+the\s+(?:client(?:['’]s)?\s+)?file(?=[.,;]|\s+before\b|$)/gi, "")
-    .trim();
+    .trim()
+    // "unverified notes used in the notes: ..." names them once. A line begins with a capital.
+    .replace(/^notes used in the notes\b/i, "notes used")
+    .replace(/^\p{Ll}+(?=\s)/u, (word) => word[0].toUpperCase() + word.slice(1));
   return /\p{L}{3}/u.test(said) ? said : line;
 }
 

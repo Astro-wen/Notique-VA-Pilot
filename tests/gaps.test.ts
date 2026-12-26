@@ -167,3 +167,10 @@ test("ec-1 ec-3: a line says what to check, and not that its notes were unverifi
   const draft = "Dues: [ADD: monthly HOA dues]";
   assert.deepEqual(at([toConfirm("Look up the monthly HOA dues, since they are unverified.")], draft, "Dues: $310"), []);
 });
+
+test("also-p3a: a line begins with a capital and names the notes once", () => {
+  assert.equal(toConfirm("unverified notes used in the notes: the $518,000 offer and the $4,000 request. Check each against the listing."), "Notes used: the $518,000 offer and the $4,000 request. Check each against the listing.");
+  assert.equal(toConfirm("confirm the roof year"), "Confirm the roof year");
+  // An address is written the way it is.
+  for (const line of ["beth@foss.example may be an old address.", "Roof age"]) assert.equal(toConfirm(line), line);
+});
