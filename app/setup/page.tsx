@@ -5,6 +5,7 @@ import { useRouter } from "next/navigation";
 import { rpc, supabase, ApiError, OFFLINE } from "@/lib/client/api";
 import { neverArrived, useSession } from "@/components/Session";
 import { PasswordInput } from "@/components/PasswordInput";
+import { passwordProblem } from "@/lib/password";
 import { Button, Card, composing, ErrorNote, Field, Input, Logo } from "@/components/ui";
 
 const DOWN = "Notique is not available right now. Try again in a few minutes.";
@@ -18,6 +19,7 @@ export default function SetupPage() {
   const [password, setPassword] = useState("");
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
+  const [tried, setTried] = useState(false);
   const [checks, setChecks] = useState(0);
 
   useEffect(() => {
@@ -30,9 +32,18 @@ export default function SetupPage() {
     };
   }, [checks]);
 
+  const missing = {
+    name: !name.trim() ? "Enter a name." : null,
+    email: !/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(email.trim()) ? "Enter an email address." : null,
+    password: passwordProblem(password),
+  };
+  const said = (field: keyof typeof missing) => (tried ? missing[field] : null);
+
   async function submit(e: React.FormEvent) {
     e.preventDefault();
     if (busy) return;
+    setTried(true);
+    if (missing.name || missing.email || missing.password) return setError(null);
     setBusy(true);
     setError(null);
     try {
@@ -65,20 +76,21 @@ export default function SetupPage() {
           </p>
         ) : (
           <form
+            noValidate
             onSubmit={submit}
             onKeyDown={(e) => {
               if (e.key === "Enter" && composing(e)) e.preventDefault();
             }}
             className="mt-4 space-y-4"
           >
-            <Field label="Your name">
-              <Input required value={name} onChange={(e) => setName(e.target.value)} autoComplete="name" />
+            <Field label="Your name" error={said("name")}>
+              <Input aria-invalid={said("name") ? true : undefined} value={name} onChange={(e) => setName(e.target.value)} autoComplete="name" />
             </Field>
-            <Field label="Email">
-              <Input type="email" inputMode="email" autoCapitalize="none" autoCorrect="off" spellCheck={false} required value={email} onChange={(e) => setEmail(e.target.value)} autoComplete="username" />
+            <Field label="Email" error={said("email")}>
+              <Input type="email" inputMode="email" autoCapitalize="none" autoCorrect="off" spellCheck={false} aria-invalid={said("email") ? true : undefined} value={email} onChange={(e) => setEmail(e.target.value)} autoComplete="username" />
             </Field>
-            <Field label="Password" hint="At least 8 characters.">
-              <PasswordInput required minLength={8} value={password} onChange={(e) => setPassword(e.target.value)} autoComplete="new-password" />
+            <Field label="Password" hint="At least 8 characters." error={said("password")}>
+              <PasswordInput maxLength={200} aria-invalid={said("password") ? true : undefined} value={password} onChange={(e) => setPassword(e.target.value)} autoComplete="new-password" />
             </Field>
             {error ? <ErrorNote message={error} /> : null}
             <Button type="submit" variant="primary" size="lg" className="w-full" busy={busy}>

@@ -478,7 +478,7 @@ function EditDialog({ open, onClose, user, self, reach, onSaved, onCloseAccount 
 /* ---------- Reset password ---------- */
 
 /** A password reset, as the three parts a dialog shows. */
-function usePasswordReset(user: AdminUser, onClose: () => void) {
+function usePasswordReset(user: AdminUser, onClose: () => void, onReset: () => void) {
   const formId = useId();
   const [password, setPassword] = useState(newPassword);
   const [tried, setTried] = useState(false);
@@ -497,6 +497,7 @@ function usePasswordReset(user: AdminUser, onClose: () => void) {
     setBusy(true);
     try {
       setDone(await rpc<{ email: string }>("adminResetPassword", { user_id: user.id, password }));
+      onReset();
     } catch (err) {
       setFailed((err as Error).message);
     } finally {
@@ -529,8 +530,8 @@ function usePasswordReset(user: AdminUser, onClose: () => void) {
   };
 }
 
-function ResetDialog({ open, onClose, user }: { open: boolean; onClose: () => void; user: AdminUser }) {
-  const reset = usePasswordReset(user, onClose);
+function ResetDialog({ open, onClose, onReset, user }: { open: boolean; onClose: () => void; /** The password is changed, and every phone is signed out. */ onReset: () => void; user: AdminUser }) {
+  const reset = usePasswordReset(user, onClose, onReset);
   return (
     <Modal open={open} onClose={onClose} title={reset.title} footer={reset.footer}>
       {reset.body}
@@ -876,7 +877,7 @@ function AdminPage() {
           }}
         />
       ) : null}
-      {reset.value ? <ResetDialog key={`reset${reset.n}`} open={reset.open} onClose={reset.close} user={reset.value} /> : null}
+      {reset.value ? <ResetDialog key={`reset${reset.n}`} open={reset.open} onClose={reset.close} onReset={() => patch(reset.value!.id, (u) => (u.contact ? { ...u, contact: { ...u.contact, devices: 0 } } : u))} user={reset.value} /> : null}
       {close.value ? <CloseDialog key={`close${close.n}`} open={close.open} onClose={close.close} user={close.value} people={users} onClosed={left} onDeleted={left} /> : null}
       {remove.value ? <CloseDialog key={`remove${remove.n}`} open={remove.open} onClose={remove.close} user={remove.value} people={users} closed onClosed={left} onDeleted={left} /> : null}
     </div>

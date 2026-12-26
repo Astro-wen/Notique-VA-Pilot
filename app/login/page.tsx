@@ -2,6 +2,7 @@
 import { useEffect, useState } from "react";
 import Link from "next/link";
 import { useRouter } from "next/navigation";
+import { AlertCircle } from "lucide-react";
 import { rpc, supabase, ApiError, OFFLINE } from "@/lib/client/api";
 import { afterSignIn, neverArrived, useSession } from "@/components/Session";
 import { AskContact, useContact } from "@/components/AskContact";
@@ -57,8 +58,9 @@ export default function LoginPage() {
   }
 
   // The password was right but the account could not be opened.
-  const accountError = status === "error" ? (problem === "offline" ? OFFLINE : problem === "account" || problem === "closed" ? `This account is ${problem === "closed" ? "closed" : "not ready yet"}. ${askContact(contact)}` : "Notique is not available right now. Try again in a few minutes.") : null;
+  const accountError = status === "error" ? (problem === "offline" ? OFFLINE : problem === "closed" ? "This account is closed." : problem === "account" ? `This account is not ready yet. ${askContact(contact)}` : "Notique is not available right now. Try again in a few minutes.") : null;
   const shown = error ?? accountError;
+  const closed = !error && status === "error" && problem === "closed";
   // What is known before anyone presses anything. A failed try says the same, so then this steps aside.
   const notice = shown ? null : site?.trouble === "offline" ? OFFLINE : site?.trouble === "down" ? "Notique is not available right now. Try again in a few minutes." : signedOut === "ended" ? "You were signed out." : null;
 
@@ -93,16 +95,28 @@ export default function LoginPage() {
           <Field label="Password">
             <PasswordInput autoComplete="current-password" required value={password} onChange={(e) => setPassword(e.target.value)} />
           </Field>
-          {shown ? <ErrorNote message={shown} /> : null}
+          {closed ? (
+            // The note of ErrorNote, with whom to ask as links.
+            <div role="alert" className="flex items-start gap-2 rounded-lg border border-[#f0c4bf] bg-bad-soft px-3 py-2.5 text-[13px] text-bad">
+              <AlertCircle className="mt-0.5 h-4 w-4 shrink-0" aria-hidden />
+              <div className="flex-1">
+                {shown} <AskContact contact={contact} />
+              </div>
+            </div>
+          ) : shown ? (
+            <ErrorNote message={shown} />
+          ) : null}
           {/* Signed in and on the way to the next screen: the button keeps working until that screen is here. */}
           <Button type="submit" variant="primary" size="lg" className="w-full" busy={busy || status === "ready"}>
             Sign in
           </Button>
         </form>
       </Card>
-      <p className="mt-4 px-1 text-[13px] text-ink-2">
-        Forgot your password? <AskContact contact={contact} />
-      </p>
+      {closed ? null : (
+        <p className="mt-4 px-1 text-[13px] text-ink-2">
+          Forgot your password? <AskContact contact={contact} />
+        </p>
+      )}
     </main>
   );
 }
