@@ -6521,3 +6521,55 @@ test("k1: only the very thing in front of its deadline is the other promise said
   assert.equal(left(RECAP_28.statement, LIST_31.statement, "2026-12-31"), "Diane will send Gail a short recap email by Monday, December 28, confirming the net sheet by Tuesday, December 29 and .");
   for (const s of ["confirming the price sheet by Tuesday, December 29.", "confirming the net sheet for 9 Oak Street by Tuesday, December 29.", "confirming the net sheet and the repair list by Tuesday, December 29.", "confirming the repair list and the net sheet by Tuesday, December 29.", "saying that Tom will send the net sheet by Tuesday, December 29.", "saying that Gail signs the net sheet by Tuesday, December 29.", "confirming the net sheet on Tuesday, December 29."]) assert.match(left(`Diane will email Gail, ${s}`), /December 29/, s);
 });
+
+stillDay("k3: of a promise moved by hand after an earlier move, every day it had before is told, and a day it was moved back to is not", async () => {
+  const STG = { ...TWO_STAGERS, suggested_task: { ...TWO_STAGERS.suggested_task, title: "Find two home stagers" } } as Row;
+  const line = (day: string) => `I will send you the names of two home stagers by ${day}.`;
+  const [W, M, T, F] = ["Wednesday, December 30", "Monday, January 4", "Tuesday, January 5", "Friday, January 8"];
+  const DAY: Record<string, string> = { [W]: "2026-12-30", [M]: "2027-01-04", [T]: "2027-01-05", [F]: "2027-01-08" };
+  /** talk: a conversation gives it Tuesday, January 5 after the first of these days. */
+  const run = async (own: string, days: string[], talk = false, others: Row[] = []) => {
+    clean();
+    await submit(await add(user, "First call", "text_upload", [CLEAR_LIST, STG, ...others]));
+    const at = (title: string) => tables.tasks.find((t) => t.title === title) as Row;
+    const ticket = at(own);
+    answer = { draft: "Hello.", gaps: [] };
+    await redraft(ticket.id);
+    if (talk) await submit(await add(user, "Second call", "text_upload", [{ ...STG, statement: STAGERS_NOW, follow_up_date: DAY[T], suggested_task: undefined, supersedes_id: (tables.facts.find((f) => f.statement === STG.statement) as Row).id, change_type: "changed" }]));
+    for (const day of days) await user("updateTask", { task_id: at(STG.suggested_task.title).id, needed_by: DAY[day] });
+    return (day: string) => toldOf(ticket.id, line(day));
+  };
+  for (const own of [CLEAR_LIST.suggested_task.title, STG.suggested_task.title]) {
+    const twice = await run(own, [T, F]);
+    for (const day of [W, T]) assert.deepEqual(await twice(day), [[day, F, "Diane"]], `${own}: ${day}`);
+    assert.deepEqual(await twice(F), []);
+    const three = await run(own, [M, T, F]);
+    for (const day of [W, M, T]) assert.deepEqual(await three(day), [[day, F, "Diane"]], `${own}: ${day}`);
+    // Back on a day it had: that one is right, and the one in between is over.
+    const back = await run(own, [T, W]);
+    assert.deepEqual([await back(W), await back(T)], [[], [[T, W, "Diane"]]], own);
+    const again = await run(own, [M, T, M]);
+    assert.deepEqual([await again(M), await again(T), await again(W)], [[], [[T, M, "Diane"]], [[W, M, "Diane"]]], own);
+    // By a conversation, and by hand after that.
+    const after = await run(own, [F], true);
+    for (const day of [W, T]) assert.deepEqual(await after(day), [[day, F, "Diane"]], `${own}, a conversation: ${day}`);
+    assert.deepEqual(await after(F), []);
+    const returned = await run(own, [W], true);
+    assert.deepEqual([await returned(W), await returned(T)], [[], [[T, W, "Diane"]]], own);
+  }
+  // Another thing that has the day in between, or had it once, keeps it for its own words. Without one the day alone is enough.
+  const OPEN: Row = { section: "timeline", tag: "Other", statement: `The photo session is on ${T}.` };
+  const beside = async (own: string, gone: boolean) => {
+    await run(own, [T, F], false, [OPEN]);
+    if (gone) await submit(await add(user, "Third call", "text_upload", [{ ...OPEN, statement: "The photo session is on Thursday, January 14.", supersedes_id: (tables.facts.find((f) => f.statement === OPEN.statement) as Row).id, change_type: "changed" }]));
+    const { draft } = await va("getTask", { task_id: (tables.tasks.find((t) => t.title === own) as Row).id });
+    return (body: string) => stillThere(body, draft.corrected_away).filter((c: Row) => c.moved).map((c: Row) => [c.is, c.now]);
+  };
+  for (const own of [CLEAR_LIST.suggested_task.title, STG.suggested_task.title]) for (const gone of [false, true]) {
+    const told = await beside(own, gone);
+    assert.deepEqual([told(`The photo session is on ${T}.`), told(line(T))], [[], [[T, F]]], `${own}, ${gone}`);
+  }
+  assert.deepEqual(await (await run(STG.suggested_task.title, [T, F]))(T), [[T, F, "Diane"]]);
+  await run(STG.suggested_task.title, [T, F]);
+  assert.deepEqual(await toldOf((tables.tasks.find((t) => t.title === STG.suggested_task.title) as Row).id, `You will have it by ${T}.`), [[T, F, "Diane"]]);
+});
