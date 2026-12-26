@@ -5822,7 +5822,9 @@ export const handlers: Record<string, Handler> = {
   async deliverTask(ctx, args): Promise<Task> {
     const p = staff(ctx);
     const task = await loadTask(p, args.task_id);
-    if (!OPEN_WORK.includes(task.status)) throw new RpcError("This ticket is not open, so it cannot be delivered.");
+    // Pressed again after a lost answer, or by a second VA: the screen closes the dialog on a 409 and shows the ticket as it is.
+    if (CLOSED.includes(task.status)) throw new RpcError(alreadyClosed(p, task), 409);
+    if (!OPEN_WORK.includes(task.status)) throw new RpcError("This ticket is not open, so it cannot be delivered.", 409);
     const files = q(await db().from("files").select("status").eq("task_id", task.id).eq("kind", "deliverable")) as { status: string }[];
     // Notes about several clients are done once each part is with its client.
     const several = task.requested_via === SEVERAL;

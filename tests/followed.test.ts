@@ -780,6 +780,8 @@ test("M1: a new ETA, a new day and a delivery answer what was on the screen, and
   await ask();
   tables.files.push({ id: randomUUID(), task_id: comps.id, kind: "deliverable", status: "draft", created_at: eta });
   await va("deliverTask", { task_id: comps.id, seen });
+  // HV-6: pressed again after a lost answer. The 409 is what closes the dialog.
+  await assert.rejects(va("deliverTask", { task_id: comps.id, seen }), { status: 409, message: "This ticket was already delivered." });
   // One came in a moment before the delivery.
   assert.equal(await open(), 1);
   await va("sendTaskMessage", { task_id: comps.id, body: "Noted.", seen: "not an id" });
