@@ -185,6 +185,9 @@ const isDelivered = (f: Fact) => f.tag === "Request" && !!f.work_delivered_at;
 /** What she corrects: the note, or what she said or answered herself while her assistant has not settled that. An answer has no day. */
 const asSaid = (f: Fact): Fact => (isAnswer(f) ? { ...f, section: "questions", statement: f.answer?.text ?? "", follow_up_date: null, answer: null } : f.answer?.not_right === "words" ? { ...f, statement: f.answer.text, follow_up_date: f.answer.day === undefined ? f.follow_up_date : f.answer.day } : f);
 
+/** Nothing should move by itself on this device. */
+const calm = () => window.matchMedia("(prefers-reduced-motion: reduce)").matches;
+
 /** How long Undo stays beside what she just said about a note. */
 const UNDO_MS = 8000;
 
@@ -270,6 +273,7 @@ export function DealFacts({
     const key = fact && PROFILE_GROUPS.find((g) => g.sections.includes(fact.section))?.key;
     if (!key || chosen[key]) return;
     setChosen((c) => ({ ...c, [key]: true }));
+    window.setTimeout(() => document.getElementById(`note-${boxed}`)?.scrollIntoView({ block: "center", behavior: calm() ? "auto" : "smooth" }), calm() ? 50 : motionMs("--motion-list-collapse"));
     // Once for each box that opens.
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [boxed]);
@@ -284,8 +288,7 @@ export function DealFacts({
     setChosen((c) => ({ ...c, [key]: open }));
     const section = document.getElementById(`section-${key}`);
     if (!open || !section || section.getBoundingClientRect().top < window.innerHeight * 0.6) return;
-    const calm = window.matchMedia("(prefers-reduced-motion: reduce)").matches;
-    window.setTimeout(() => section.scrollIntoView({ block: "start", behavior: calm ? "auto" : "smooth" }), calm ? 50 : motionMs("--motion-list-collapse"));
+    window.setTimeout(() => section.scrollIntoView({ block: "start", behavior: calm() ? "auto" : "smooth" }), calm() ? 50 : motionMs("--motion-list-collapse"));
   }
 
   /** Sends what she says about a note, or with null takes it back. A note nobody has checked goes when it is not true. Any other one stays, with her words. */
