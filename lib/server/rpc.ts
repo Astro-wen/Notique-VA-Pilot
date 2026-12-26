@@ -2916,6 +2916,13 @@ async function saidBetween(task: Task, today: string): Promise<CorrectedAway[]> 
   });
 }
 
+/** The things one sentence speaks of and the other does not. Of a word that both have, the short one in front of it tells them apart: "tax forms" and "loan forms". */
+function wordsOnlyIn(text: string, other: string): string[] {
+  const [mine, theirs] = [ownThings(text), ownThings(other)];
+  const short = [...text.matchAll(/(?<![\p{L}'\u2019-])(\p{Ll}{3})\s+(\p{Ll}{4,})/gu)].filter((m) => theirs.includes(ownThings(m[2])[0]) && !/^(?:the|her|his|our|its|any|all|new|old|own|one|two|six|ten|and|for|you|has|had|get|are|was|but|not|who|out|off|due|via|per)$/.test(m[1]) && !new RegExp(`\\b${m[1]}\\b`).test(other)).map((m) => m[1]);
+  return Array.from(new Set([...mine.filter((w) => !theirs.includes(w)), ...short]));
+}
+
 /** The amounts, the days and the years a draft of this request must no longer say: what its User corrected, on its own promise and in the other notes, what a newer checked note replaced, and a promised day that was moved. */
 async function awayOn(task: Task, promise: Awaited<ReturnType<typeof promiseOf>>, moved: MovedPromise[], notes: DatedNote[], changes: ChangedSince[], dues: DueMoved[], today: string): Promise<CorrectedAway[]> {
   const { note, fixes } = promise;
@@ -2987,10 +2994,14 @@ async function awayOn(task: Task, promise: Awaited<ReturnType<typeof promiseOf>>
     // Beside another promise that has this day, only what surely speaks of the one that moved.
     const of = c.of ?? ownThings(c.said).filter((w) => things.of?.includes(w));
     return of.length ? [{ ...c, of, but: things.but }] : [];
-  }).map((c, _, all) => {
-    // Beside another promise that left the same day, each is told only of its own thing.
-    const theirs = c.of ? [] : all.filter((x) => x.was === c.was).flatMap((x) => x.of ?? []);
-    return theirs.length && note ? { ...c, of: ownThings(note.statement).filter((w) => !theirs.includes(w)), but: theirs } : c;
+  }).flatMap((c) => {
+    // Beside another promise that left the same day, each is told only of its own thing, and a word that both have tells nothing.
+    if (moved.some((m) => m.tickets.includes(task.id) && m.statement === c.said)) return [c];
+    const others = moved.filter((m) => m.from === c.was && m.statement !== c.said && (!c.of || longDay(m.to) !== c.now)).map((m) => m.statement).join("\n");
+    const mine = c.of ? c.said : note?.statement ?? "";
+    if (!others || !mine) return [c];
+    const of = wordsOnlyIn(mine, others).filter((w) => !c.of || c.of.includes(w) || w.length === 3);
+    return of.length ? [{ ...c, of, but: Array.from(new Set([...(c.but ?? []), ...wordsOnlyIn(others, mine)])) }] : [];
   });
   // The older deadline of another promise. One that was moved by hand since has the day it was given then.
   const deadlines = dues.flatMap(({ note: id, ...c }) => {

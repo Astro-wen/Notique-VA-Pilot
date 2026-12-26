@@ -6329,3 +6329,30 @@ stillDay("j6: beside another promise with the older day, the photographer counts
     `I would like to book you for listing photos at the house on Birch Hollow Road, [ADD: full street address], on ${D} at 1 PM.`,
   ]) assert.deepEqual(await toldOf(lamps.id, old), PHOTO_LINE, old);
 });
+
+stillDay("j19: of two promises that left the same day and share a word, a draft is told only by the words that one of them has alone", async () => {
+  const D = "Tuesday, December 29";
+  const promise = (statement: string, title: string, description = "As said."): Row => ({ ...PLUMBERS, statement, follow_up_date: "2026-12-29", suggested_task: { title, description, category: "Other" } });
+  const run = async (open: string) => {
+    clean();
+    await submit(await add(user, "Call", "text_upload", [
+      ...(open === "Email the lender" ? [promise(`Diane will write an email to Dana Price saying that Connie's signed tax forms will reach Dana from Diane by ${D} at 3 PM.`, open, `Say that Connie's signed tax forms will reach Dana from Diane by ${D} at 3 PM.`)] : []),
+      promise(`Diane will send Dana the signed loan forms by ${D}.`, "Send the loan forms"),
+      promise(`Diane will send Connie the signed lease forms by ${D}.`, "Send the lease forms"),
+      { ...CLEAR_LIST },
+    ]));
+    const ticket = tables.tasks.find((t) => t.title === open) as Row;
+    answer = { draft: "Hello.", gaps: [] };
+    await redraft(ticket.id);
+    for (const [title, day] of [["Email the lender", "2026-12-30"], ["Send the loan forms", "2026-12-31"], ["Send the lease forms", "2027-01-04"]].filter(([title]) => tables.tasks.some((t) => t.title === title))) await user("updateTask", { task_id: (tables.tasks.find((t) => t.title === title) as Row).id, needed_by: day });
+    return (body: string) => toldOf(ticket.id, body);
+  };
+  const own = await run("Email the lender");
+  assert.deepEqual(await own(`Connie's signed tax forms will reach you from me by ${D} at 3 PM.`), [[D, NEW_DAY, "Diane"]]);
+  for (const other of [`I will send you the signed loan forms by ${D}.`, `The signed forms will reach you by ${D}.`]) assert.deepEqual(await own(other), [], other);
+  // On another ticket each one has its own day, and not two lines over one sentence.
+  const list = await run(CLEAR_LIST.suggested_task.title);
+  assert.deepEqual(await list(`I will send you the signed loan forms by ${D}.`), [[D, "Thursday, December 31", "Diane"]]);
+  assert.deepEqual(await list(`I will send you the signed lease forms by ${D}.`), [[D, "Monday, January 4", "Diane"]]);
+  assert.deepEqual(await list(`I will send you the signed forms by ${D}.`), []);
+});
