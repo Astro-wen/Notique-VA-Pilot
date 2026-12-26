@@ -62,6 +62,8 @@ export interface WordStep {
   to: string | null;
   /** The User corrected it, or gave the answer it was changed after. Otherwise a VA changed it. */
   byUser: boolean;
+  /** With byUser: the User only answered a question, and the VA wrote these words after it. */
+  answered?: true;
   /** Another note said it until then, from this time on. That note is gone, and this one stands again. */
   since?: string;
   /** When it was taken back. */
@@ -70,15 +72,19 @@ export interface WordStep {
   early?: true;
 }
 
-type WordRow = { action: string; detail: { answer?: string; verdict?: string; statement?: string | null; before_statement?: string; undo?: boolean; since?: string } | null; at: string };
+type WordRow = { action: string; detail: { answer?: string; not_right?: string; verdict?: string; statement?: string | null; before_statement?: string; undo?: boolean; since?: string } | null; at: string };
 /** The rows of the log that tell the words of a note. */
 export const WORDS = ["fact.correct", "fact.correct_undo", "fact.answer", "fact.answer_undo", "fact.settle", "fact.not_true", "fact.words"];
 
 /** The changes of the words of one note, from its rows, both oldest first. */
 export function wordSteps(rows: WordRow[]): WordStep[] {
   const acts: { way: string; step: WordStep | null; back?: string }[] = [];
+  let answered = false;
   for (const { action, detail: d, at } of rows) {
     const way = action.replace("_undo", "");
+    const settles = action === "fact.settle" && answered;
+    // Said again after Undo, the last row tells which kind of answer stands.
+    if (way === "fact.answer") answered = way === action && d?.answer === "answer" && !d.not_right;
     if (way !== action || d?.undo) {
       const last = acts.findLast((a) => a.way === way && !a.back);
       if (last) last.back = at;
@@ -88,7 +94,7 @@ export function wordSteps(rows: WordRow[]): WordStep[] {
     const to = action === "fact.not_true" || (action === "fact.settle" && d?.verdict === "declined") ? null : d?.statement;
     // An answer in her own words, and a yes or a no, change no words. The answer is taken back like any other.
     const none = typeof from !== "string" || to === undefined || from === to || (action === "fact.answer" && d?.answer !== "fix");
-    acts.push({ way, step: none ? null : { at, from, to, byUser: action !== "fact.words", ...(d?.since ? { since: d.since } : {}) } });
+    acts.push({ way, step: none ? null : { at, from, to, byUser: action !== "fact.words", ...(settles ? { answered: true as const } : {}), ...(d?.since ? { since: d.since } : {}) } });
   }
   return acts.flatMap((a) => (a.step ? [a.back ? { ...a.step, undone: a.back } : a.step] : []));
 }
@@ -109,7 +115,7 @@ export function stepsIn(steps: WordStep[] | undefined, from: number, to = Infini
       continue;
     }
     if (during(s.at)) back = s.undone;
-    else if (s.to !== null) found.push({ at: s.undone, from: s.to, to: s.from, byUser: s.byUser, ...(s.early ? { early: s.early } : {}) });
+    else if (s.to !== null) found.push({ at: s.undone, from: s.to, to: s.from, byUser: s.byUser, ...(s.answered ? { answered: s.answered } : {}), ...(s.early ? { early: s.early } : {}) });
   }
   const last = found.sort((a, b) => Date.parse(a.at) - Date.parse(b.at)).at(-1);
   // What stands again was said again at that time.
@@ -433,7 +439,7 @@ function twoReplaced(a: Change, b: Change): boolean {
 /** Whether a change that is listed already tells this one. */
 const sameChange = (a: Change, b: Change) => plain(a.note.statement) === plain(b.note.statement) || (!!a.note.supersedes_id && a.note.supersedes_id === b.note.supersedes_id) || (!twoReplaced(a, b) && (sameFigure(a.note, b.note) || sameAmount(a.note, b.note)));
 
-type Found = Change & { at: string; byUser: boolean; earlier?: string[]; /** It stands again. */ again?: boolean; /** What the screen says instead of the note. */ say?: string; /** Nothing but what a VA wrote in the first check. */ early?: boolean; /** The day the request names. */ older_day?: string };
+type Found = Change & { at: string; byUser: boolean; /** As in WordStep. */ answered?: true; earlier?: string[]; /** It stands again. */ again?: boolean; /** What the screen says instead of the note. */ say?: string; /** Nothing but what a VA wrote in the first check. */ early?: boolean; /** The day the request names. */ older_day?: string };
 type AnyTask = Omit<ChangeTask, "id" | "project_id" | "agent_id">;
 const newest = (a: { at: string }, b: { at: string }) => Date.parse(b.at) - Date.parse(a.at);
 
@@ -503,7 +509,7 @@ function changesIn(task: AnyTask, notes: ChangeNote[], steps: Map<string, WordSt
       const byUser = last.byUser && plain(last.to ?? "") === plain(n.statement);
       const opening = atOpening(n);
       const before = opening ?? made[0].from;
-      if (told(n, n.section, before)) found.push({ note: n, before, stood: stood(n), old: saidBefore(n), at: last.at, byUser, ...(opening === null && made.every((s) => s.early) ? { early: true } : {}), earlier: [...new Set(made.map((s) => s.from))].filter((x) => x !== n.statement) });
+      if (told(n, n.section, before)) found.push({ note: n, before, stood: stood(n), old: saidBefore(n), at: last.at, byUser, ...(byUser && last.answered ? { answered: true } : {}), ...(opening === null && made.every((s) => s.early) ? { early: true } : {}), earlier: [...new Set(made.map((s) => s.from))].filter((x) => x !== n.statement) });
       continue;
     }
     if (!n.supersedes_id || !during(n.created_at)) continue;
@@ -537,7 +543,7 @@ const shown = (changes: Found[]): ChangedSince[] =>
   changes
     .sort(newest)
     .slice(0, MOST)
-    .map((c) => ({ statement: c.say ?? c.note.statement, before: c.before, at: c.at, checked: c.note.checked, by_user: c.byUser, ...(c.note.event_title ? { event_title: c.note.event_title } : {}), ...(c.older_day ? { older_day: c.older_day } : {}), ...(c.byUser && c.earlier ? { earlier: c.earlier } : {}), ...awayWith(c), ...(c.note.denied && c.say ? { not_true: true as const } : {}) }));
+    .map((c) => ({ statement: c.say ?? c.note.statement, before: c.before, at: c.at, checked: c.note.checked, by_user: c.byUser, ...(c.answered ? { answered: true as const } : {}), ...(c.note.event_title ? { event_title: c.note.event_title } : {}), ...(c.older_day ? { older_day: c.older_day } : {}), ...(c.byUser && c.earlier ? { earlier: c.earlier } : {}), ...awayWith(c), ...(c.note.denied && c.say ? { not_true: true as const } : {}) }));
 
 /** The amounts and the days of a note that is no longer true, as a request must no longer say them. */
 function awayWith(c: Found): Pick<ChangedSince, "away"> {

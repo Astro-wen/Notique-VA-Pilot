@@ -15,7 +15,7 @@ export function ChangedAfter({ changes, user }: { changes?: ChangedSince[]; /** 
             {user ? c.statement : changeForUser(c)}
             <span className="flex flex-wrap gap-x-3 text-[13px] text-ink-2">
               {c.event_title ? <span>{c.event_title}</span> : null}
-              {c.by_user || !c.checked ? <span>{c.by_user ? `Corrected by ${user ?? "you"}` : "Not checked yet"}</span> : null}
+              {c.by_user || !c.checked ? <span>{c.answered ? `From ${user ? `${user}'s` : "your"} answer` : c.by_user ? `Corrected by ${user ?? "you"}` : "Not checked yet"}</span> : null}
             </span>
           </li>
         ))}

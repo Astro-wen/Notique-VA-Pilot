@@ -479,7 +479,7 @@ export function TaskCard({ taskId, row, corrected, vaName, tz, preview, onClose,
         {task.changed_since.map((c) => (
           <li key={`${c.at}${c.statement}`} className="[overflow-wrap:anywhere]">
             {changeForUser(c)}{" "}
-            {c.by_user || !c.checked ? <span className="whitespace-nowrap text-[13px] text-ink-3 pointer-coarse:text-sm">{c.by_user ? "Corrected by you" : "Not checked yet"}</span> : null}
+            {c.by_user || !c.checked ? <span className="whitespace-nowrap text-[13px] text-ink-3 pointer-coarse:text-sm">{c.answered ? "From your answer" : c.by_user ? "Corrected by you" : "Not checked yet"}</span> : null}
           </li>
         ))}
       </ul>

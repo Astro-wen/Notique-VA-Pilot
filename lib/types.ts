@@ -371,6 +371,8 @@ export interface ChangedSince {
   checked: boolean;
   /** The User corrected it herself and her words stand. Then it is "Corrected by you" and never "Not checked yet". */
   by_user: boolean;
+  /** With by_user: she only answered a question, and the VA wrote these words after it. Then it is "From your answer". */
+  answered?: true;
   /** With by_user: what the note said before each of her corrections. */
   earlier?: string[];
   /** The conversation it is from. */

@@ -20,7 +20,13 @@ export interface SummaryNote {
 
 /** An answer that begins with a plain yes. "Right now" and "Correct it to 640" are none. */
 const YES = /^\W*(?:(?:yes|yep|yeah|that(?:['’]?s| is) (?:right|correct))(?!\p{L})|(?:right|correct)\s*(?:$|[^\p{L}\p{N}\s]))/iu;
-/** What may follow a yes and take it back, or say that something is different: "Yes, but they want less." */
+/** What may stand behind a yes beside the note's own words and figures: another yes, please and thanks. */
+const NO_MORE = /(?<!\p{L})(?:that(?:['’]?s| is) (?:right|correct)|yes|yep|yeah|right|correct|please|thanks|thank you)(?!\p{L})/giu;
+/** A figure as it is written, with what belongs to it: "610K", "8th", "2:30 pm". */
+const FIGURE = /\d[\d,.:/]*\s?(?:(?:million|thousand|mm|m|k|st|nd|rd|th)(?![a-z])|[ap]\.?m\b)?/g;
+/** A question whether something changed. A yes to it says that the note is over, or cannot be told from one that does. */
+const CHANGED = /\b(?:still|chang\w*|mov(?:e[ds]?|ing)|increas\w*|decreas\w*|rais(?:e[ds]?|ing)|drop(?:s|ped|ping)?|lower(?:s|ed|ing)?|reduc\w*|postpon\w*|push(?:es|ed|ing)?|delay\w*|reschedul\w*|extend\w*|renew\w*|cancel\w*|called off|withdr(?:ew|awn)|expired)\b/i;
+/** What in a question makes its yes say something else than the note: "Do they want to spend less?" */
 const TURN = /\b(?:but|however|though|although|except|unless|if|or|no|nope|not|never|nor|cannot|wrong|instead|rather|actually|only|just|maybe|less|lower|fewer|more|higher|bigger|smaller|under|below|over|above|up|down|around|about|almost|new|old|other|another|different|was|were|used|now|anymore|changed?|changes|moved?|moving|extend(?:ed)?|raised?|cancel\w*|earlier|later|sooner)\b|\p{L}+n['’]t\b|\b(?:do|does|did|is|are|was|were|has|have|had|ca|wo|would|should|could)nt\b|\?/giu;
 const SMALL = "zero one two three four five six seven eight nine ten eleven twelve thirteen fourteen fifteen sixteen seventeen eighteen nineteen twenty".split(" ");
 const NTH = " first second third fourth fifth sixth seventh eighth ninth tenth eleventh twelfth".split(" ");
@@ -35,18 +41,24 @@ function told(text: string): string[] {
 }
 
 /**
- * Whether an answer in words certainly leaves the note as it is: it begins with a yes, nothing in it or in the question
- * turns that around, and neither names a number, amount or day that the note does not. Anything else waits for the VA.
+ * Whether an answer in words certainly leaves the note as it is: a yes with nothing behind it but the note's own words
+ * and figures, to a question that names no other figure and does not ask whether something changed. Anything else waits for the VA.
  */
 export function leavesIt(note: SummaryNote): boolean {
   if (!note.answer || note.answer.not_right || !YES.test(note.answer.text)) return false;
   const known = told(note.statement);
   // "660" is short for "$660,000".
   const holds = (x: string) => known.includes(x) || (/^\d{3}$/.test(x) && known.includes(`${x}000`)) || (/^\d{3}000$/.test(x) && known.includes(x.slice(0, 3)));
-  const turns = (text: string): string[] => text.toLowerCase().match(TURN) ?? [];
-  const own = turns(note.statement);
   // The question mark at its end is what makes it a question.
-  return [note.answer.text, (note.answer.question ?? "").replace(/\?\s*$/, "")].every((text) => told(text).every(holds) && turns(text).every((w) => own.includes(w)));
+  const [text, question] = [note.answer.text.toLowerCase(), (note.answer.question ?? "").replace(/\?\s*$/, "")];
+  if (text.includes("?") || CHANGED.test(question) || ![text, question].every((said) => told(said).every(holds))) return false;
+  const turns = (said: string): string[] => said.toLowerCase().match(TURN) ?? [];
+  if (!turns(question).every((w) => turns(note.statement).includes(w))) return false;
+  const words = (said: string): string[] => said.toLowerCase().replace(/’/g, "'").match(/\p{L}+(?:'\p{L}+)?/gu) ?? [];
+  const own = words(note.statement);
+  const more = words(text.replace(FIGURE, " ").replace(NO_MORE, " "));
+  // "Yes, they want a pool" is no yes to a note that they do not want one.
+  return more.every((w) => own.includes(w) || told(w).length > 0) && (more.length === 0 || own.filter((w) => /^(?:no|not|never|without|cannot)$|n't$/.test(w)).every((w) => more.includes(w)));
 }
 
 /** The summary itself, the day of its conversation, and when it was last saved by hand. */

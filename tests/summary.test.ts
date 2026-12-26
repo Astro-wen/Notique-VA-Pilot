@@ -12,14 +12,14 @@ const note = (statement: string, more: Record<string, unknown> = {}) => ({ secti
 test("e3: only a certain yes leaves the note as it is", () => {
   const says = (statement: string, text: string, question: string | null = null, not_right?: string) => leavesIt({ section: "budget", statement, ai_statement: statement, verdict: "insufficient", verified_at: null, resolved_at: "x", answer: { text, question, not_right } });
   const TOP = "Top budget is $610,000.";
-  for (const yes of ["Yes", "yes!", "Yep", "Yeah, that is right", "Correct.", "Right", "Right, 610", "That's right.", "That is correct", "Thats right", "Yes, 610 for both.", "Yes, $610K", "Yes, still 610 thousand"]) assert.equal(says(TOP, yes), true, yes);
+  for (const yes of ["Yes", "yes!", "Yep", "Yeah, that is right", "Correct.", "Right", "Right, 610", "That's right.", "That is correct", "Thats right", "Yes, $610K", "Yes, 610 thousand"]) assert.equal(says(TOP, yes), true, yes);
   for (const other of ["They want to spend less than that now.", "Less than that", "It is lower now", "Actually, no", "I never said that", "Cancelled", "610", "Three roofers please", "Yes, but they want to spend less.", "Yes, 640", "Yes, six hundred", "Yes, $610 million", "Yes?", "Yes and no", "Yes it isn't that any more", "Right now they want less", "Correct it to 600", "Yesterday it moved", "That is wrong, ask Cora."]) assert.equal(says(TOP, other), false, other);
   const LEASE = "The current lease ends on February 8.";
   for (const [text, holds] of [["Yes, Feb 8", true], ["Yes, the 8th", true], ["Yes, March 8", false], ["Yes, on Thu", false], ["Yes, the ninth", false], ["Yes, next week", false], ["It moved to March 8.", false], ["The lease was extended.", false]] as const) assert.equal(says(LEASE, text), holds, text);
   for (const [text, holds] of [["Yes, 3", true], ["Yes, three", true], ["Yes, four", false], ["They need four now.", false], ["That is not right any more.", false]] as const) assert.equal(says("The home needs three bedrooms.", text), holds, text);
   assert.equal(says("The showing is at 5 PM.", "Yes, 5 AM"), false);
   // A yes to a question that says something else than the note is no yes to the note.
-  assert.equal(says(TOP, "Yes", "Is that still the top?"), true);
+  assert.equal(says(TOP, "Yes", "Is that the top?"), true);
   assert.equal(says(TOP, "Yes", "Is it $640,000 for both?"), false);
   assert.equal(says(TOP, "Yes", "Has that changed?"), false);
   // The note's own words turn nothing around.
@@ -102,4 +102,13 @@ test("f20: a summary that still says a corrected amount typed without its sign i
   assert.deepEqual(staleIn("Dora is buying with a top budget of 640,000.", [budget], "2026-12-25"), ["640,000"]);
   assert.deepEqual(staleIn("Dora is buying with a top budget of $650,000.", [budget], "2026-12-25"), []);
   assert.deepEqual(inNoNote("The top budget is 640,000.", [note("Their top budget is 640,000.")], "2026-12-25"), []);
+});
+
+test("f41: a yes with anything more behind it than the note's own words, or to a question whether something changed, waits", () => {
+  const says = (statement: string, text: string, question: string | null = null) => leavesIt({ section: "budget", statement, ai_statement: statement, verdict: "insufficient", verified_at: null, resolved_at: "x", answer: { text, question } });
+  const [TOP, LEASE, INSPECTION, POOL] = ["Top budget is $610,000.", "The current lease ends on February 8.", "The inspection is on Friday, January 8 at 2 PM.", "They do not want a pool."];
+  for (const [statement, text] of [[TOP, "Yes, it dropped"], [TOP, "Yes, they increased it"], [LEASE, "Yes, they renewed it"], [LEASE, "Yes, it got pushed back"], [INSPECTION, "Yes, postponed"], [TOP, "Yes, for the moment"], [TOP, "Yes, still"], [TOP, "Yes, 610 for both."], [TOP, "Yes, I think so"], [TOP, "Yes?"], [TOP, "Yes, for the top"], [POOL, "Yes, they want a pool"], [INSPECTION, "Yes, at 3"]]) assert.equal(says(statement, text), false, text);
+  for (const [statement, text] of [[TOP, "Yes, correct"], [TOP, "Yes please"], [TOP, "Yes, thank you!"], [TOP, "Yep, that's right, thanks"], [TOP, "Yes, top is 610k"], [LEASE, "Correct, Feb. 8th"], [INSPECTION, "Yes, Friday at 2 pm"], [INSPECTION, "Yes, Fri Jan 8, 2pm"], [POOL, "Yes, they do not want a pool"], [POOL, "Yes"]]) assert.equal(says(statement, text), true, text);
+  for (const question of ["Has their budget increased?", "Is the inspection postponed?", "Is that still the top?", "Was it lowered?", "Did they push it?", "Is it cancelled?"]) assert.equal(says(TOP, "Yes", question), false, question);
+  for (const question of ["Is that the top?", "Is this correct?", "Is $610,000 the top?"]) assert.equal(says(TOP, "Yes", question), true, question);
 });

@@ -876,3 +876,20 @@ test("f60: the name of a place without a street word is no shared word", () => {
   // A ridge that is not the place.
   assert.equal(onOpen(moves("properties", "The ridge vent leaks.", "The ridge vent was replaced."), { title: "Find a roofer", description: "The ridge leaks." }).length, 1);
 });
+
+test("f64: words the VA wrote after an answer to a question are from the answer, and after Not right they are corrected", () => {
+  const row = (action: string, detail: Record<string, unknown>, h: number) => ({ action, detail, at: at(h) });
+  const read = (...rows: ReturnType<typeof row>[]) => wordSteps(rows).filter((s) => !s.undone).map((s) => [s.to, s.byUser, s.answered]);
+  const settle = row("fact.settle", { verdict: "edited", statement: "Top is $620,000.", before_statement: "Top is $610,000." }, 22);
+  const answer = (more = {}) => row("fact.answer", { answer: "answer", words: "620 now", ...more }, 21);
+  assert.deepEqual(read(answer(), settle), [["Top is $620,000.", true, true]]);
+  assert.deepEqual(read(answer({ not_right: "words" }), settle), [["Top is $620,000.", true, undefined]]);
+  // She took the answer back and said that the note is not right.
+  assert.deepEqual(read(answer(), row("fact.answer_undo", {}, 21), answer({ not_right: "words" }), settle), [["Top is $620,000.", true, undefined]]);
+  // Later words are of whoever wrote them.
+  assert.deepEqual(read(answer(), settle, row("fact.correct", { statement: "Top is $630,000.", before_statement: "Top is $620,000." }, 23)).at(-1), ["Top is $630,000.", true, undefined]);
+  const top = note({ section: "budget", tag: "Budget", statement: "Top is $620,000." });
+  const marks = (...rows: ReturnType<typeof row>[]) => changedSince(task({ title: "Send homes up to $610,000", description: "Send homes up to $610,000." }), [top], new Map([[top.id, wordSteps(rows)]])).map((c) => [c.by_user, c.answered]);
+  assert.deepEqual(marks(answer({ not_right: "words" }), settle), [[true, undefined]]);
+  assert.deepEqual(marks(answer(), settle), [[true, true]]);
+});
