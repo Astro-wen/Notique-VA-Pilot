@@ -1,7 +1,7 @@
 "use client";
 import { createContext, useCallback, useContext, useEffect, useRef, useState } from "react";
 import { useRouter } from "next/navigation";
-import { rpc, supabase, ApiError, OFFLINE, SESSION_REFUSED, USER_REFUSED } from "@/lib/client/api";
+import { readSession, rpc, supabase, ApiError, OFFLINE, SESSION_REFUSED, USER_REFUSED } from "@/lib/client/api";
 import type { MeResult, Role } from "@/lib/types";
 import { leavePhone } from "@/lib/client/push";
 import { commitHeld } from "./va/live";
@@ -49,7 +49,7 @@ export function SessionProvider({ children }: { children: React.ReactNode }) {
   const outs = useRef(0);
 
   const check = useCallback(async () => {
-    const stored = await supabase().auth.getSession();
+    const stored = await readSession();
     const session = stored.data.session;
     if (!session) {
       // A saved session that could not be renewed for lack of a connection is still a session.

@@ -44,6 +44,19 @@ export const OFFLINE = "You are offline. Check your connection.";
 /** Browsers refuse a bigger keepalive request. */
 const KEEPALIVE_BYTES = 60_000;
 
+/** A renewal that failed counts this long. The library itself keeps it for 60 seconds. */
+const FAILED_MS = 5_000;
+
+/**
+ * The session as it is stored, renewed when it ran out. The library answers for a minute from memory after a renewal that
+ * failed, so without this "Try again" would do nothing for a minute after the signal is back.
+ */
+export function readSession() {
+  const memory = supabase().auth as unknown as { lastRefreshFailure?: { expiresAt: number } | null };
+  if (memory.lastRefreshFailure && memory.lastRefreshFailure.expiresAt - Date.now() <= 60_000 - FAILED_MS) memory.lastRefreshFailure = null;
+  return supabase().auth.getSession();
+}
+
 /**
  * Calls the server. `keepalive` is for a call made while the page closes: it leaves at once, with the token
  * already in memory, and the browser finishes it after the page is gone.
@@ -51,7 +64,13 @@ const KEEPALIVE_BYTES = 60_000;
 export async function rpc<T = unknown>(fn: string, args: Record<string, unknown> = {}, options: { keepalive?: boolean } = {}): Promise<T> {
   const body = JSON.stringify({ fn, args });
   // Nothing may be awaited before the request leaves, or a closing page never sends it.
-  const access = (options.keepalive && token) || (await supabase().auth.getSession()).data.session?.access_token;
+  let access = options.keepalive ? token : null;
+  if (!access) {
+    const { data, error } = await readSession();
+    // Signed in, but the session could not be renewed without a connection. Without it the server would ask to sign in again.
+    if (!data.session && error?.name === "AuthRetryableFetchError") throw new ApiError(OFFLINE, 0);
+    access = data.session?.access_token ?? null;
+  }
   let res: Response;
   try {
     res = await fetch("/api/rpc", {
