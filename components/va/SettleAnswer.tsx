@@ -5,7 +5,7 @@ import { dropsDay } from "@/lib/client/asked";
 import { oneDay } from "@/lib/client/figures";
 import { toLocalInput } from "@/lib/client/format";
 import type { Fact } from "@/lib/types";
-import { Button, Field, Input, Textarea } from "../ui";
+import { Button, Field, Input, Textarea, cx } from "../ui";
 
 /**
  * Under a note the User answered in her own words, in Deal status: approved as it stands or in other words, or done with.
@@ -49,8 +49,10 @@ export function SettleAnswer({ fact, tz, user, checking, busy, onDone, onSaved }
     }
   }
 
+  // Beside the conversations on a small screen the four of them just fit on one line.
+  const four = wrong === "words";
   const act = (by: string, says: string, press: () => void, variant?: "ghost") => (
-    <Button size="sm" variant={variant} busy={saving === by} disabled={busy || (!!saving && saving !== by)} onClick={press}>
+    <Button size="sm" variant={variant} className={four ? "lg:max-xl:!px-1.5" : undefined} busy={saving === by} disabled={busy || (!!saving && saving !== by)} onClick={press}>
       {says}
     </Button>
   );
@@ -86,7 +88,7 @@ export function SettleAnswer({ fact, tz, user, checking, busy, onDone, onSaved }
           </div>
         </form>
       ) : (
-        <div className="flex flex-wrap gap-2">
+        <div className={cx("flex flex-wrap gap-2", four && "lg:max-xl:-mr-3 lg:max-xl:gap-1")}>
           {fact.section !== "questions" ? (
             <>
               {wrong === "words" ? act("hers", `Use ${user}'s words`, () => (dayWith(fact.answer?.text ?? "").drops ? setDraft({ statement: fact.answer?.text ?? "", day: null, asks: true }) : void saveWords(fact.answer?.text ?? ""))) : null}
