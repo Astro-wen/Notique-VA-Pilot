@@ -1,7 +1,7 @@
 /* A price or a day that changed after a request was written. The request keeps its words, so a screen marks the older
    one in them and says the new one behind it. Nothing stored changes. */
 import type { ChangedSince } from "@/lib/types";
-import { dayForm, longDay } from "@/lib/server/work";
+import { dayForm, longDay, withoutCorrection } from "@/lib/server/work";
 import { bareAmounts, saidDays } from "./figures";
 import { olderDayMarks } from "./otherDay";
 import { bareYears, ownThings } from "./years";
@@ -381,6 +381,18 @@ export interface Hand {
   day_kind?: string | null;
   day_first?: string | null;
   promised?: string | null;
+  /** What the request is called. */
+  title?: string;
+}
+
+const ONE_THING = "(?:inspection|appraisal|closing|photo\\s+(?:session|shoot|visit)|walk-?through|showing)";
+/** A title that ends on the one thing it is about: "Write an email to Tom Beale to confirm the home inspection". In "Set up a call about the inspection" it may be the call. */
+const ABOUT_IT = new RegExp(`^((?:(?!\\b(?:before|after|during|until)\\b|\\b(?:an?|the|her|his|our)\\s+(?:\\p{Ll}+\\s+)?(?:call|lunch|dinner|coffee|class|visit|trip|ride)\\b(?<!photo\\s+visit))[^,.;:])*\\b${ONE_THING})(?:\\s+(?:at|of|for)\\s+${PLACE})?\\.?\\s*$`, "u");
+/** The first words of the details in front of a day, "It is on", said as the title says it: "confirm the home inspection on". Null when the title does not name exactly one thing with a day of its own. */
+function itInTitle(title: string | undefined, text: string, from: number, before: string): string | null {
+  if (!title || !new RegExp(`^It\\s+is\\s+(?:at\\s+${PLACE}\\s+)?on\\s+$`, "u").test(before) || withoutCorrection(text).length !== text.length - from) return null;
+  const said = ABOUT_IT.exec(title.trim());
+  return said && (title.match(new RegExp(HAS_ITS_DAY, "gi")) ?? []).length <= 1 && (title.match(new RegExp(ONE_THING, "gi")) ?? []).length === 1 ? `${said[1]} on ` : null;
 }
 
 /**
@@ -443,7 +455,9 @@ function dayMarks(text: string, facts: Correction[], own: Correction[], today: s
     // Another time on that day may be another thing. A note that names no hour of a thing tells of none.
     if (here.length !== 1 || (!move.whole && d.time && d.time !== move.time && (move.time || (!move.fact && !sure()))) || (!d.time && move.to.startsWith(move.day))) return [];
     const from = sentenceStart(text.slice(0, d.start));
-    const before = text.slice(from, d.start);
+    const words = text.slice(from, d.start);
+    const it = move.fact ? itInTitle(hand?.title, text, from, words) : null;
+    const before = it ?? words;
     if (move.fact) {
       // The day of the request, or a deadline, did not move because something else did. The first day of a request that went to the same new day as the thing is over for both.
       if (d.day === hand?.promised || (d.day === hand?.day_first && !(hand.promised && move.to.startsWith(hand.promised))) || ANY_DEADLINE.test(before)) return [];
@@ -452,7 +466,7 @@ function dayMarks(text: string, facts: Correction[], own: Correction[], today: s
       const at = (saidDays(was, today) ?? []).find((x) => x.day === move.day);
       if (!at || !sameThing(was.slice(0, at.start), before)) return [];
       // A note about one address strikes nothing in a text that names another, nor, for what two homes can have on one day, in one that names none. The same hour is the same one.
-      const [mine, all, theirs] = [houseNumbers(sentenceAt(text, d.start)), houseNumbers(text), houseNumbers(`${was} ${move.fact.statement}`)];
+      const [mine, all, theirs] = [houseNumbers(sentenceAt(text, d.start)), houseNumbers(it ? `${hand?.title}\n${text}` : text), houseNumbers(`${was} ${move.fact.statement}`)];
       const homes = mine.size ? mine : all;
       if (theirs.size && (homes.size || (SEVERAL_A_DAY.test(carrier(before) ?? "") && !(at.time && at.time === d.time))) && ![...homes].some((n) => theirs.has(n))) return [];
       return TIME_LEFT.test(withoutPlaces(restOfSentence(text, d.end))) ? [] : [{ start: d.start, end: d.end, now: move.now }];

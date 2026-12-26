@@ -634,3 +634,20 @@ test("I3: who agreed to a thing, confirmed it or moved it does not stop the mark
   const inspection = "Confirm the inspection on Wednesday, December 30 at 11 AM.";
   for (const other of ["The roofer moved the inspection to", "Nell agreed to the sewer inspection on", "Nell confirmed the buyer's inspection for"]) assert.equal(read(inspection, `${other} ${day}.`), inspection, other);
 });
+
+test("I4: the day of details that begin with It is on belongs to the one thing the title names", () => {
+  const [old, now] = ["Wednesday, December 30 at 10 AM", "Thursday, December 31 at 1 PM"];
+  const read = (title: string, text: string, thing = "Home inspection is set for") => marked(amountParts(text, [{ ...change(`${thing} ${old} with inspector Tom Beale.`, `${thing} ${now} with inspector Tom Beale.`), by_user: true }], [], "2026-12-26", { title }));
+  const title = "Write an email to Tom Beale to confirm the home inspection";
+  const ask = `It is on ${old}. Ask him to look at the roof well.`;
+  const struck = ask.replace(old, `~${old}~${now}`);
+  assert.equal(read(title, ask), struck);
+  for (const same of [`${title} at 9 Elm Street`, "Call Tom Beale about the home inspection", "Confirm the inspection"]) assert.equal(read(same, ask), struck, same);
+  assert.equal(read("Remind Tom Beale of the photo visit", ask, "The photo visit is set for"), struck);
+  assert.equal(read(title, ask.replace("on", "at 9 Elm Street on")), struck.replace("on", "at 9 Elm Street on"));
+  assert.equal(read(title, `Ruth changed the day from Monday, December 28 to Tuesday, December 29.\n\n${ask}`), `Ruth changed the day from Monday, December 28 to Tuesday, December 29.\n\n${struck}`);
+  // Another thing, several things, none, a paper about it, and a sentence that may speak of something said before it.
+  for (const other of ["Write an email to Tom Beale to confirm the appraisal", "Write an email to Tom Beale to confirm the sewer inspection", "Write an email to Tom Beale about the inspection and the appraisal", "Order a cake for the open house after the inspection", "Write an email to Tom Beale", "Set up a call about the inspection", "Order lunch for after the inspection", "Send the inspection report"]) assert.equal(read(other, ask), ask, other);
+  assert.equal(read(title, `Bring the ladder to the meeting. ${ask}`), `Bring the ladder to the meeting. ${ask}`);
+  assert.equal(read(`${title} at 9 Elm Street`, ask, "The home inspection at 40 Oak Road is set for"), ask);
+});
