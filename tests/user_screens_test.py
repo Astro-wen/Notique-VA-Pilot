@@ -1408,10 +1408,12 @@ def small_words(browser, session):
     page.goto(f"{BASE}/agent")
     page.click("button:has-text('Use Pacific time')")
     page.locator("button:has-text('Use Pacific time')").wait_for(state="detached")
+    check("udj-3: it says that the times changed", page.locator("text=Times now show in Pacific time.").count() == 1)
     ME["profile"]["timezone"] = "America/Chicago"
     page.goto(f"{BASE}/agent")
     page.click("button:has-text('Keep Central time')")
     page.locator("button:has-text('Keep Central time')").wait_for(state="detached")
+    check("udj-3: kept, nothing changed and nothing is said", page.locator("text=Times now show").count() == 0)
     page.goto(f"{BASE}/agent")
     page.wait_for_selector("[data-tour='home-waiting']")
     check("d2: after Use it asks again on another clock, and after Keep it does not", "Central time" not in main() and sum(f == "saveMyTimezone" for f, _ in S["calls"]) == 2)
