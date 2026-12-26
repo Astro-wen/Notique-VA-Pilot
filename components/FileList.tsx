@@ -1,7 +1,7 @@
 "use client";
 import { useEffect, useLayoutEffect, useRef, useState } from "react";
 import { Check, Copy, Download, ExternalLink, FileText, Link2, Share, Trash2, Upload } from "lucide-react";
-import { openFile, rpc, uploadFile } from "@/lib/client/api";
+import { ApiError, openFile, rpc, uploadFile } from "@/lib/client/api";
 import { shareOf } from "@/lib/client/finished";
 import { dateTime, fileSize, inSentence } from "@/lib/client/format";
 import { firstName, tooBigFor } from "@/lib/client/who";
@@ -314,13 +314,26 @@ export function TextPreview({ file, sendTo, onUsed, instead = null }: { file: Fi
   const box = useRef<HTMLDivElement>(null);
   useEffect(() => {
     let live = true;
-    rpc<{ url: string }>("fileUrl", { file_id: file.id })
-      .then(({ url }) => fetch(url))
-      .then((r) => (r.ok ? r.text() : Promise.reject(new Error(String(r.status)))))
-      .then((t) => live && setText(t))
-      .catch(() => live && setFailed(true));
+    let timer = 0;
+    // Cut on the way, it is asked for again for a minute. What the server refuses is not.
+    const load = (tries: number) =>
+      rpc<{ url: string }>("fileUrl", { file_id: file.id })
+        .then(({ url }) => fetch(url))
+        .then((r) => (r.ok ? r.text() : Promise.reject(new ApiError(r.statusText, r.status))))
+        .then((t) => {
+          if (!live) return;
+          setText(t);
+          setFailed(false);
+        })
+        .catch((err: { status?: number }) => {
+          if (!live) return;
+          setFailed(true);
+          if (!err.status && tries < 12) timer = window.setTimeout(() => void load(tries + 1), 5000);
+        });
+    void load(0);
     return () => {
       live = false;
+      window.clearTimeout(timer);
     };
   }, [file.id]);
   useLayoutEffect(() => {
