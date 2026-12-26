@@ -1644,6 +1644,8 @@ export function Verify({ nav, eventId }: { nav: VaNav; eventId: string }) {
                         ));
                       const unsure = isUnsure(f) && !isReworded(f) && !done;
                       const guesses = readOnly || f.verdict === "declined" ? { note: [], ticket: [] } : guessedOn(f, context);
+                      // The bulk button leaves this note out and no line of its own says why, so the eye is sent to it.
+                      const closer = !unsure && !done && !readOnly && f.origin === "ai" && f.section !== "questions" && !isReworded(f) && !saidNotTrue(f) && !clear.includes(f.id) && !lacksDay(f) && otherDays(f, saidOn).length === 0 && !guesses.note.length && !guesses.ticket.length;
                       // A source of one line stands beside the notes as it is.
                       const quotes = f.evidence.length && detail.lines.length > 1 ? (
                         <div className="space-y-1.5">
@@ -1674,7 +1676,7 @@ export function Verify({ nav, eventId }: { nav: VaNav; eventId: string }) {
                         >
                           <div className="mb-2 flex flex-wrap items-center gap-1.5 empty:hidden">
                             {f.origin === "va" ? <Badge>{addedBy(f)}</Badge> : f.change_type === "changed" && !namesOldAmount(f) ? <Badge tone="warn" className="!whitespace-normal">{f.changed_from ? changedFrom(f.changed_from) : "Changed"}</Badge> : null}
-                            {unsure ? <Badge tone="warn">Check closely</Badge> : null}
+                            {unsure || closer ? <Badge tone="warn">Check closely</Badge> : null}
                             {f.section === "next_steps" && f.tag && (f.tag !== "Other" || f.subject) ? <Badge tone={f.tag === "User" || isRequest(f) ? "accent" : "neutral"}>{f.subject && !isRequest(f) ? `${f.subject} promised` : promiseKind(f.tag, first)}</Badge> : f.tag && f.tag !== "Other" ? <Badge>{f.tag}</Badge> : null}
                             {f.subject && f.section !== "next_steps" && !f.statement.toLowerCase().startsWith(f.subject.toLowerCase()) ? <Badge>{f.subject}</Badge> : null}
                           </div>

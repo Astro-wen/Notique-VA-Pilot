@@ -4,7 +4,7 @@
  */
 import { longDay } from "./work";
 
-/** Below 0.6 a note says "Check closely" in Verify, and nobody can approve it as it stands. */
+/** Below 0.6 nobody can approve a note in Verify as it stands. It says "Check closely", as every note does that is not among the clear ones. */
 export const CLOSELY = 0.5;
 
 const WEEK = ["Sunday", "Monday", "Tuesday", "Wednesday", "Thursday", "Friday", "Saturday"];
