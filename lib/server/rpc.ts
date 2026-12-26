@@ -55,7 +55,7 @@ import { mayMove, olderDay } from "@/lib/client/otherDay";
 import { WORDS, changedAfter, changedSince, dueMoved, maybePlace, placesIn, sameFigures, stepsIn, stillStands, unused, wordSteps, type ChangeNote, type ChangeTask, type DueMoved, type WordStep } from "./changes";
 import { attends, namesDay } from "./daykind";
 import { endedWords } from "./endedWords";
-import { otherThing, saysNothingOf, sentenceNow, thingMoved, thingOf, wordsOf } from "./movedPromise";
+import { alsoOf, otherThing, saysNothingOf, sentenceNow, thingMoved, thingOf, wordsOf } from "./movedPromise";
 import { anotherJob, madeAnew, ownDay, settledAnew } from "./anew";
 import { dayOfAnEvent, hasItAlready, heardAbout, keepsDay, objectOf, secondJob, withoutThingsDays, type Heard } from "./keptday";
 import { BY_HAND, NEEDED_BY, actsIn, chainOf, dayKinds, daysSet, everyOf, hangsOn, inParts, logRows, noteKinds, ticketDay, type Act, type LogRow, type PromiseRow, type TicketDay } from "./needed";
@@ -2950,7 +2950,7 @@ async function awayOn(task: Task, promise: Awaited<ReturnType<typeof promiseOf>>
   const left = (n: DatedNote, day: string) => moved.some((m) => m.note === n.id && m.from === day);
   const standing = (c: CorrectedAway & { by?: ChangedSince }) => notes.filter((n) => (n.stands || (n.kept && n.by_hand === c.was)) && (n.id !== note?.id || promised(c)) && [...daysIn(n, n.created_at), n.by_hand].includes(c.was as string) && !left(n, c.was as string) && !repeats(n, c) && !outdated(n, c));
   // The other things that have this day. Null when one of them may be the same thing: then nothing is said of it.
-  const apart = (c: CorrectedAway & { by?: ChangedSince }): Pick<CorrectedAway, "of" | "but"> | null => {
+  const apart = (c: CorrectedAway & { by?: ChangedSince }): Pick<CorrectedAway, "of" | "but" | "also"> | null => {
     const day = c.was as string;
     const on = standing(c);
     if (on.length === 0) return {};
@@ -2965,7 +2965,7 @@ async function awayOn(task: Task, promise: Awaited<ReturnType<typeof promiseOf>>
       if (x?.word && !x.loose) return otherThing(thing, x) ? wordsOf(x) : null;
       return (x?.loose || n.section === "next_steps") && saysNothingOf(thing, said) ? thingsIn(said) : null;
     });
-    return theirs.every((x) => x) ? { of: wordsOf(thing), but: theirs.flatMap((x) => x!) } : null;
+    return theirs.every((x) => x) ? { of: wordsOf(thing), but: theirs.flatMap((x) => x!), also: alsoOf(thing) } : null;
   };
   const corrected = away
     .filter((c) => !stillThere(promised(c) ? `${note?.statement}\n${news}` : news, [c]).length)
@@ -2973,7 +2973,7 @@ async function awayOn(task: Task, promise: Awaited<ReturnType<typeof promiseOf>>
     // Two things can have left the same day: one line speaks of both when they went to one day.
     .map((c, _, all) => (c.of ? { ...c, of: Array.from(new Set(all.filter((x) => x.was === c.was && x.now === c.now).flatMap((x) => x.of ?? []))) } : c))
     .filter((c, i, all) => all.findIndex((x) => x.was === c.was && (!x.of || x.now === c.now)) === i)
-    .map(({ was, now, said, newer, of, but }) => ({ was, now, said, ...(newer ? { newer } : {}), ...(of ? { of, but } : {}) }));
+    .map(({ was, now, said, newer, of, but, also }) => ({ was, now, said, ...(newer ? { newer } : {}), ...(of ? { of, but, ...(also?.length ? { also } : {}) } : {}) }));
   // Of a note the VA removed because the User said that it is not true.
   const gone = changes.flatMap((c) => (c.checked && c.away) || []).filter((c, i, all) => c.was !== day && !corrected.some((x) => x.was === c.was) && all.findIndex((x) => x.was === c.was) === i);
   const byHand = movedDaysOf(task, promise.said, moved, today).filter((c) => c.was !== day && !corrected.some((x) => x.was === c.was) && !stillThere(news, [c]).length).flatMap((c) => {

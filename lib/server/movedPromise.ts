@@ -91,6 +91,9 @@ export const saysNothingOf = (thing: DayThing, sentence: string): boolean => {
 /** The words by which a sentence is known to speak of a thing. */
 export const wordsOf = (thing: DayThing): string[] => Array.from(new Set([...(thing.word ? [thing.word.replace(/s$/, "")] : []), ...thing.words]));
 
+/** The other words for a photo session. A session alone can be another one. */
+export const alsoOf = (thing: DayThing): string[] => (thing.word && one(thing.word) === "photo" && [thing.word, ...thing.all].some((w) => /^(?:photo|picture|shoot)/.test(w)) ? ["photo", "picture", "shoot", "session", "photographer"] : []);
+
 /**
  * The day of another thing that a promise names, when the newer sentence of that promise gives the very same thing
  * another one: "the checklist for the photo visit on Thursday, January 7". own: the days of the promise itself.

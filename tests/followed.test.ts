@@ -6055,3 +6055,38 @@ stillDay("h6: a deadline that was moved by hand after that is told with the day 
     assert.deepEqual(await toldOf(ticket.id, old), line, day);
   }
 });
+
+stillDay("h7: beside a promise that has the older day too, the other words for the photo session count where the sentence speaks of nothing else", async () => {
+  const D = "Wednesday, December 30";
+  const LAMPS = thatDay(`Diane will bring the lamps to the house on ${D}.`);
+  const ticket = await photosMoved(LAMPS);
+  for (const old of [
+    `The photo session is ${D} at 11 AM.`,
+    `The photographer will be at the house on ${D} at 11 AM.`,
+    `The photographer can come to 58 Lindell Avenue on ${D} at 11 AM.`,
+    `We will take the pictures on ${D} at 11 AM.`,
+    `The shoot is on ${D}.`,
+    `On ${D} the photographer comes to the house.`,
+  ]) assert.deepEqual(await toldOf(ticket.id, old), PHOTO_LINE, old);
+  for (const right of [
+    `I will bring the lamps on ${D}.`,
+    `I will bring the lamps for the photographer on ${D}.`,
+    `On ${D} I will bring the lamps the photographer needs.`,
+    `I will bring the lights for the pictures on ${D}.`,
+    `Before the photographer comes, the cleaners will be there on ${D}.`,
+    `I will send you the pictures on ${D}.`,
+    `Please tell me the hour for the photographer by ${D}.`,
+    `${D} at 2 PM: I will message the photographer.`,
+    `I will call the photographer on ${D}.`,
+    `The photographer is booked, and the listing goes live on ${D}.`,
+    `The shoot moved off ${D}.`,
+    `Dale has eye surgery on ${D}, which is why the shoot moved.`,
+    `I will clean the kitchen on ${D}, before the photographer comes.`,
+    `I am away on ${D}.`,
+    "The photographer will be at the house on Thursday, December 31 at 1 PM.",
+  ]) assert.deepEqual(await toldOf(ticket.id, right), [], right);
+  // What moved is no photo session: these words say nothing of it.
+  const visit = await visitMoved("Diane will bring the lamps to the house on Wednesday, January 6.");
+  assert.deepEqual(await toldOf(visit.id, "The photographer will be at the house on Wednesday, January 6."), []);
+  assert.deepEqual(await toldOf(visit.id, VISIT_DRAFT), VISIT_LINE);
+});

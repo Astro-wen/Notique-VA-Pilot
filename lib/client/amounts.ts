@@ -506,6 +506,8 @@ export interface CorrectedAway {
   of?: string[];
   /** Words of other things that still have this day. A sentence that gives it to one of them does not count. */
   but?: string[];
+  /** With `but`: other words for the thing. They count only in a sentence that has none of the words above. */
+  also?: string[];
   /** It was the deadline of another promise. Only a sentence that promises this thing, with every word of it, by that day counts. */
   due?: true;
 }
@@ -524,6 +526,10 @@ function dueOfIt(front: string, behind: string, text: string, of: string[]): boo
   return speaks(near) ? promises(near) : near === front && !ownThings(near).length && !A_DATE.test(behind) && speaks(behind) && promises(`${near} ${behind}`);
 }
 
+/** The thing is what something else is for, what is sent, or somebody who is only called: "the lamps for the photographer", "I will send you the pictures". */
+const ONLY_FOR = /\b(?:for|of|before|after|about|with|until|from)\s+(?:(?:the|your|our|my|a|an)\s+)?$|\b(?:send|email|text|share|upload|post|ready|message|call|tell|ask|remind|pay|contact|write|reply)\b/i;
+/** Between a thing and a day, what gives the day to another one: "the photos are booked, and the listing goes live on". */
+const ANOTHER_PART = /\b(?:and|but|so|because|since|while|before|after|off|from|until|week|which|why|that|when|then|if)\b/i;
 /** Whether what stands here in a text is said of the thing itself, by the words in front of it, or without any by the ones behind it. */
 function ofIt(text: string, start: number, end: number, c: CorrectedAway): boolean {
   if (!c.of) return true;
@@ -533,7 +539,11 @@ function ofIt(text: string, start: number, end: number, c: CorrectedAway): boole
   const [mine, others] = [find(c.of, front), find(c.but ?? [], front)];
   if (mine.length || others.length) return Math.max(-1, ...mine) > Math.max(-1, ...others);
   const behind = restOfSentence(text, end);
-  return Math.min(Infinity, ...find(c.of, behind)) < Math.min(Infinity, ...find(c.but ?? [], behind));
+  const [first, other] = [find(c.of, behind), find(c.but ?? [], behind)].map((at) => Math.min(Infinity, ...at));
+  if (first < Infinity || other < Infinity || !c.also) return first < other;
+  const [near, next] = [find(c.also, front), find(c.also, behind)].map((at) => at.sort((a, b) => a - b));
+  const between = near.length ? front.slice(near.at(-1)) : next.length ? behind.slice(0, next[0]) : null;
+  return between !== null && ![ANOTHER_PART, A_DATE].some((x) => x.test(between)) && !ANY_DEADLINE.test(front) && !ONLY_FOR.test(near.length ? front.slice(0, near[0]) : between);
 }
 
 /** What her correction of one sentence took out of it. The days need the day it is read on. */
