@@ -765,3 +765,114 @@ test("e64: what a VA wrote in the first check is no change, unless the request n
   const [first, second] = moves("budget", "The budget is $640,000.", "The budget is $660,000.");
   assert.deepEqual(changedSince(task({ title: "Find homes for sale" }), [first, second], new Map([[second.id, [{ at: at(22), from: "The budget is $655,000.", to: second.statement, byUser: false, early: true }]]])).map((c) => [c.statement, c.before]), [[second.statement, first.statement]]);
 });
+
+/* ---------- Round 29, sixth wave: finished work and its files ---------- */
+
+test("f5: work that was used is told only what names its old day or amount, and what touches it", () => {
+  const list = (over: object, ...notes: ChangeNote[][]) => changedAfter(task({ status: "delivered", delivered_at: at(20), agent_feedback: "used_as_is", text: null, ...over }), notes.flat(), new Map(), ["Tess Moor", "Ruth Ames"]).map((c) => c.statement);
+  const gift = moves("budget", "The down payment is $145,000.", "Her father raised the gift to $60,000, so the down payment is $155,000.", { tag: "Financing" });
+  const furnace = moves("properties", "The furnace room is fine.", "Ruled out after the tour. The furnace room smelled of oil.");
+  const drive = { title: "Time the 6:15 pm weekday drive from Juanita to Seattle Children's", description: "Three weekdays." };
+  assert.deepEqual(list(drive, gift, furnace), []);
+  // Not used yet, it is told everything, as before.
+  assert.equal(list({ ...drive, agent_feedback: null }, gift, furnace).length, 2);
+  // It shares the subject, or its own words name the old amount or the old day.
+  assert.deepEqual(list({ title: "Write to the lender about the loan" }, gift), [gift[1].statement]);
+  assert.deepEqual(list({ ...drive, description: "They put $145,000 down." }, gift, furnace), [gift[1].statement]);
+  assert.deepEqual(list({ ...drive, text: "With $145K down." }, gift, furnace), [gift[1].statement]);
+  // Two things about one home. An open request is told both.
+  const [loved, out] = ["She loved it in person. The kitchen light is what she pictured.", "Ruled out after the tour."].map((x) => moves("properties", "Her favorite on paper.", x, { subject: "11824 NE 143rd Pl" }));
+  const hoa = { title: "Read the HOA documents for 11824 NE 143rd Pl", description: "Is there a rental cap?" };
+  assert.deepEqual([list(hoa, loved), list(hoa, out), onOpen(loved, hoa)], [[], [out[1].statement], [loved[1].statement]]);
+  const day = moves("timeline", "The closing is on January 22.", "The closing is on January 29, moved from January 22.");
+  assert.deepEqual([list(drive, day), list({ ...drive, text: "Ready for the closing on January 22." }, day)], [[], [day[1].statement]]);
+  assert.deepEqual(list({ ...drive, promise: "Ruth will time the drive after the closing on January 22." }, day), [day[1].statement]);
+});
+
+test("f4 f21: finished work that names the day of a thing is told that a later conversation gives it another day", () => {
+  const over = { status: "delivered", delivered_at: at(22), title: "Text the photographer for 14 Birch Court", said_on: "2026-12-20", text: "Hi, please confirm the photos at 14 Birch Court on Monday, December 28 at 2:00 PM. Ruth" };
+  const say = (statement: string, more: Partial<ChangeNote> = {}) => note({ section: "properties", statement, created_at: at(26), event_day: "2026-12-26", ...more });
+  const list = (n: ChangeNote[], more: object = {}) => changedAfter(task({ ...over, description: "Short and friendly.", ...more }), n, new Map(), ["Dana Whitlock", "Ruth Ames"]).map((c) => [c.statement, c.older_day]);
+  const moved = say("The photo session at 14 Birch Court is Tuesday, December 29 at 10 AM.");
+  for (const more of [{}, { text: null, description: "Confirm the photos on Monday, December 28 at 2 PM." }, { text: null, promise: "Ruth will confirm the photos at 14 Birch Court on Monday, December 28." }, { agent_feedback: "used_as_is" }, { text: "Confirm the photos at 14 Birch Court on Monday, December 28\nRuth" }])
+    assert.deepEqual(list([moved], more), [[moved.statement, "2026-12-28"]], JSON.stringify(more));
+  // Known when it was delivered, not checked, or the text never named the old day.
+  assert.deepEqual(list([{ ...moved, created_at: at(21) }]), []);
+  assert.deepEqual(list([{ ...moved, checked: false }]), []);
+  assert.deepEqual(list([moved], { text: "Thank you for the lovely photos." }), []);
+  // An appraisal is one of a kind too, on open and on finished work.
+  const appraisal = say("The appraisal at 14 Birch Court is on Wednesday, December 30 at 11 AM.");
+  const words = "Confirm the appraisal at 14 Birch Court on Monday, December 28 at 2 PM.";
+  assert.deepEqual(list([appraisal], { title: "Write to the appraiser", text: words }), [[appraisal.statement, "2026-12-28"]]);
+  const [open] = changedSince(task({ title: "Write to the appraiser", description: words, said_on: "2026-12-20" }), [appraisal], new Map());
+  assert.equal(amountParts(words, [open], [], "2026-12-26").find((p) => p.now)?.now, "Wednesday, December 30 at 11 AM");
+  assert.equal(olderDay(["Confirm the inspection on December 28."], "The appraisal is on December 30.", null, "2026-12-26"), null);
+});
+
+test("f6 f7 f37: only another day is left out of a text without a day, and nothing else", () => {
+  const text = "Dear Dana, thank you for having me over. Ruth";
+  const told = (before: string, statement: string, section = "next_steps", says = text) => onDone(moves(section, before, statement), says).length === 1;
+  // f6: another place, number or person came in.
+  for (const [before, now] of [
+    ["Ruth will meet Nora at the coffee shop on Monday, December 28.", "Ruth will meet Nora at the title office on Tuesday, December 29."],
+    ["Ruth will send Nora three homes in Tempe by Monday, December 28.", "Ruth will send Nora three homes in Mesa by Tuesday, December 29."],
+    ["Ruth will send Nora three homes by Monday, December 28.", "Ruth will send Nora five homes by Tuesday, December 29."],
+    ["Bob the inspector comes on Monday, December 28.", "Ann the inspector comes on Tuesday, December 29."],
+  ]) assert.ok(told(before, now), now);
+  assert.equal(told("Ruth will meet Nora at the coffee shop on Monday, December 28.", "Ruth will meet Nora at the coffee shop on Tuesday, December 29."), false);
+  // f7: the text says the time in other words.
+  const inspection = ["The inspection is on Tuesday, December 29 at 10 AM.", "The inspection is on Wednesday, December 30 at 2 PM."] as const;
+  for (const says of ["See you at the inspection at ten.", "See you at ten o'clock.", "The inspection starts at 10 sharp.", "The inspection is in three days.", "The inspection is in two weeks, plenty of time.", "In 10 days we close.", "See you on New Year's Eve.", "See you by the end of the month.", "We meet ten AM.", "Lunch at noon.", "Next week works.", "See you this weekend."])
+    assert.ok(told(...inspection, "next_steps", says), says);
+  for (const says of ["Bring your questions to the inspection.", "One of the ten homes is a sharp find.", "Two homes in three neighborhoods."]) assert.equal(told(...inspection, "next_steps", says), false, says);
+  // f37: who agreed, and where the day moved from, tell of the day alone.
+  const home = "The home inspection at 14 Birch Court is on Wednesday, December 30 at 10 AM, and Dana is free then.";
+  const moved = "The home inspection at 14 Birch Court is on Thursday, December 31 at 1 PM";
+  for (const end of ["", ", which Ruth agreed to", ", and Dana agreed", " instead of December 30", ", moved from Wednesday, December 30 at 10 AM", " rather than December 30", " (was December 30)"]) assert.equal(told(home, `${moved}${end}.`), false, end);
+  assert.equal(told(`${moved}, which Ruth agreed to.`, home), false);
+  for (const end of [", and Ruth agreed to pay for it", ", with the roofer"]) assert.ok(told(home, `${moved}${end}.`), end);
+  assert.equal(told("The closing is on January 22.", "The closing is on January 29, moved from January 22.", "timeline"), false);
+  // Where the old day is named it is told all the same.
+  assert.ok(told("The closing is on January 22.", "The closing is on January 29, moved from January 22.", "timeline", "See you on January 22."));
+});
+
+test("f8: what the note says of a thing and the request does not makes it another thing", () => {
+  const joined = (words: string, statement: string, client = "Dana Whitlock") => !!olderDay([words], statement, null, "2026-12-26", client);
+  const request = "Confirm the inspection on January 12 at 9 AM with Dana.";
+  for (const end of ["The inspection is Friday, January 15 at 9 AM.", "The home inspection is on January 15.", "Dana's inspection is on January 15.", "The inspection is on January 15 at 9 AM, which Ruth agreed to.", "The inspection is on January 15 with Dana."]) assert.ok(joined(request, end), end);
+  for (const other of ["The inspection is Friday, January 15 at 9 AM for the septic tank.", "The inspection is Friday, January 15 with the roofer.", "The buyer's inspection is on January 15.", "The pre-listing inspection is on January 15.", "The neighbor's inspection is on January 15.", "Tom's inspection is on January 15.", "The Pest Inspection is on January 15.", "The final inspection is on January 15.", "The HOA inspection is on January 15."]) assert.equal(joined(request, other), false, other);
+  assert.equal(joined("Confirm the closing on January 22 with the title office.", "The closing is January 29 for the purchase."), false);
+  assert.ok(joined("Confirm the closing on January 22 with the title office.", "The closing is January 29."));
+  assert.ok(joined("Confirm the photos on December 28 with the photographer.", "The photos are on December 29."));
+  // The other way round, and the same word in both.
+  for (const words of ["Confirm the pre-listing inspection on January 12.", "Confirm the buyer's inspection on January 12.", "Confirm the inspection on January 12 for the septic tank.", "Confirm the inspection on January 12 with the roofer."]) assert.equal(joined(words, "The inspection is on January 15."), false, words);
+  assert.ok(joined("Confirm the pre-listing inspection on January 12.", "The pre-listing inspection is on January 15."));
+  assert.ok(joined("Confirm the inspection on January 12 for the septic tank.", "The inspection is on January 15 for the septic tank."));
+  // What was joined is struck, also with the client's name in the note.
+  assert.equal(olderDayMarks(request.replace(" at 9 AM", ""), "Dana's inspection is on January 15.", "2027-01-12", "2026-12-26").length, 1);
+});
+
+test("f9: a file may hold what the first check put right, and $610K is $610,000", () => {
+  const now = note({ section: "decisions", statement: "Lou wants to list 22 Garnet Lane at $599,000." });
+  const edit = (from: string, to = now): [string, WordStep[]][] => [[to.id, [{ at: at(21), from, to: to.statement, byUser: false, early: true }]]];
+  const was = "Lou wants to list 22 Garnet Lane at $610,000.";
+  const flyer = (text: string | null) => onDone([now], text, edit(was)).length;
+  assert.deepEqual([flyer(null), flyer("Offered at $610K."), flyer("Offered at $610k."), flyer("Offered at $599K."), flyer("Offered at $1.")], [1, 1, 1, 0, 0]);
+  assert.equal(onOpen([now], { title: "Make the flyer for 22 Garnet Lane at $610K", description: "" }, edit(was)).length, 1);
+  assert.equal(onOpen([now], { title: "Make the flyer for 22 Garnet Lane", description: "" }, edit(was)).length, 0);
+  const million = { ...now, statement: "Lou wants to list at $1,150,000." };
+  assert.equal(onDone([million], "Offered at $1.2M.", edit("Lou wants to list at $1,200,000.", million)).length, 1);
+  // Other words in the first check changed no figure.
+  assert.deepEqual(onDone([now], null, edit("Lou will list 22 Garnet Lane at $599,000.")), []);
+  const day = note({ section: "timeline", statement: "The open house is on January 10." });
+  assert.equal(onDone([day], null, edit("The open house is on January 9.", day)).length, 1);
+});
+
+test("f60: the name of a place without a street word is no shared word", () => {
+  const movers = moves("decisions", "June will find two movers near 41 Quail Ridge for Tess by Thursday, December 31.", "Tess will not hire movers. A brother is lending a truck for the move.");
+  const on = (title: string, description = "") => onOpen(movers, { title, description }).length;
+  assert.equal(on("Draft the pre-photo checklist for 41 Quail Ridge", "Write a checklist to get 41 Quail Ridge ready for the photo visit."), 0);
+  assert.equal(on("Research two movers near 41 Quail Ridge"), 1);
+  // A ridge that is not the place.
+  assert.equal(onOpen(moves("properties", "The ridge vent leaks.", "The ridge vent was replaced."), { title: "Find a roofer", description: "The ridge leaks." }).length, 1);
+});

@@ -504,14 +504,15 @@ async function withWaiting(known: Map<string, Omit<ChangeNote, "checked"> & { pr
 /**
  * What changed for the client of each ticket while it was open, by ticket, from the conversations that have been read.
  * The lists count what the ticket shows, so both come from here. Only notes that replaced another one or that the User
- * corrected can be a change, and only those are read. With changedAfter: what changed since each was delivered.
+ * corrected can be a change, and only those are read, with the new ones that can give another day to a thing the work names.
+ * With changedAfter: what changed since each was delivered.
  */
 async function changesOn(tasks: ChangeTask[], since: typeof changedSince = changedSince): Promise<Map<string, ChangedSince[]>> {
   if (tasks.length === 0) return new Map();
   const [projectIds, agentIds] = [Array.from(new Set(tasks.map((t) => t.project_id))), Array.from(new Set(tasks.map((t) => t.agent_id)))];
   type Row = Omit<ChangeNote, "checked"> & { project_id: string; event_id: string; waits?: true };
-  // Only work that names the day of a thing such as the photos can be told that a new note gives it another one.
-  const dated = since === changedSince ? tasks.filter((t) => mayMove(`${t.title}\n${t.description}`)) : [];
+  // Only work that names the day of a thing such as the photos can be told that a new note gives it another one. Finished work can name it in its text alone.
+  const dated = since === changedSince ? tasks.filter((t) => mayMove(`${t.title}\n${t.description}`)) : tasks;
   const read = () => db().from("facts").select("id,project_id,event_id,section,tag,subject,statement,verdict,change_type,changed_from,supersedes_id,resolved_at,created_at");
   const [names, clients, corrected, replacing, byVa, anew, opened] = await Promise.all([
     nameMap(agentIds),
@@ -520,7 +521,7 @@ async function changesOn(tasks: ChangeTask[], since: typeof changedSince = chang
     everyOf<{ object_id: string }>(agentIds, (ids) => db().from("audit_log").select("object_id").in("actor_id", ids).in("action", ["fact.correct", "fact.answer", "fact.not_true"]).order("id"), unread),
     everyOf<Row>(projectIds, (ids) => read().in("project_id", ids).not("supersedes_id", "is", null).order("id"), unread),
     everyOf<{ object_id: string }>(projectIds, (ids) => db().from("audit_log").select("object_id").eq("action", "fact.words").in("detail->>project_id", ids).order("id"), unread),
-    dated.length ? everyOf<Row>(Array.from(new Set(dated.map((t) => t.project_id))), (ids) => read().in("project_id", ids).is("supersedes_id", null).in("verdict", ["approved", "edited"]).is("resolved_at", null).gt("created_at", dated.map((t) => t.created_at).sort()[0]).order("id"), unread) : [],
+    dated.length ? everyOf<Row>(Array.from(new Set(dated.map((t) => t.project_id))), (ids) => read().in("project_id", ids).is("supersedes_id", null).in("verdict", ["approved", "edited"]).is("resolved_at", null).gt("created_at", dated.map((t) => (since === changedAfter && t.delivered_at) || t.created_at).sort()[0]).order("id"), unread) : [],
     openedOn(dated),
   ]);
   const fixed = Array.from(new Set([...corrected, ...byVa].map((r) => r.object_id)));
@@ -557,6 +558,16 @@ async function changesOn(tasks: ChangeTask[], since: typeof changedSince = chang
   if (gone.length === 0) return found;
   const standing = await everyOf<{ project_id: string; section: string; statement: string }>(gone, (ids) => db().from("facts").select("project_id,section,statement").in("project_id", ids).in("verdict", ["approved", "edited", "pending"]).is("resolved_at", null).order("id"), unread);
   return new Map(tasks.map((t) => [t.id, (found.get(t.id) ?? []).map((c) => (c.away ? { ...c, away: c.away.filter((a) => !stillStands(a, standing.filter((n) => n.project_id === t.project_id))) } : c))]));
+}
+
+/** Work the User sent back for changes, as it was delivered. Its file stays with her until the new version comes. */
+async function withTheVa(tasks: ChangeTask[]): Promise<ChangeTask[]> {
+  const back = tasks.filter((t) => t.status !== "delivered" && t.agent_feedback === "revision_requested");
+  const acts = await logOf(["task.deliver"], back.map((t) => t.id));
+  return back.flatMap((t) => {
+    const at = acts.findLast((a) => a.object_id === t.id)?.at;
+    return at ? [{ ...t, status: "delivered", delivered_at: at, agent_feedback: null }] : [];
+  });
 }
 
 /** What the promise behind each of these tickets says now, and the day of the conversation it was opened from, or its own day without one. */
@@ -3031,7 +3042,7 @@ async function buildProject(project: Project, forAgent: boolean, withUnverified 
     readOnNotes([...noteRows.filter((r) => r.verdict !== "declined"), ...uncheckedRows].map((r) => r.id), unread),
     forAgent ? seenBy(tasks) : new Map<string, string>(),
     // The finished work she has a file of says on that file what the opened request says.
-    forAgent ? changesOn(taskRows.filter((t) => t.status === "delivered" && files.some((f) => f.kind === "deliverable" && f.task_id === t.id)), changedAfter) : new Map<string, ChangedSince[]>(),
+    forAgent ? withTheVa(taskRows).then((back) => changesOn([...taskRows.filter((t) => t.status === "delivered"), ...back].filter((t) => files.some((f) => f.kind === "deliverable" && f.task_id === t.id)), changedAfter)) : new Map<string, ChangedSince[]>(),
   ]);
 
   // Her answer stays under the note once the VA has approved or edited it. A note she put right or confirmed since has her own last word.
