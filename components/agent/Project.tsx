@@ -279,7 +279,7 @@ function Requests({
       <Fold as="div" open={ideas.live} onGone={ideas.sweep}>
         {/* Clear of the bar that stays at the top of the page. */}
         <section ref={suggestions} className="scroll-mt-[4.5rem]">
-          {ideas.open.length ? <SectionTitle className="mb-2">Suggested follow-ups</SectionTitle> : null}
+          {ideas.open.length ? <SectionTitle className="mb-2">{vaName ? `${vaName} can do this for you` : "Suggested follow-ups"}</SectionTitle> : null}
           <div className="space-y-2">
             {ideas.list.map((t) => (
               <AnswerRow key={t.id} answered={ideas} row={t} receiptClassName={receipt}>

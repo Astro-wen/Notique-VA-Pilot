@@ -544,9 +544,9 @@ def main():
         page.wait_for_selector("[data-modal]", state="detached")
         page.click("button:has-text('Dismiss')")
         receipt("Suggestion dismissed.").wait_for()
-        check("Dismiss removes a suggestion", last_call("dismissTask") is not None and "suggested follow-ups" not in low())
+        check("Dismiss removes a suggestion", last_call("dismissTask") is not None and "va1 can do this for you" not in low())
         undo("Suggestion dismissed.")
-        page.wait_for_selector("h2:has-text('Suggested follow-ups')")
+        page.wait_for_selector("h2:has-text('VA1 can do this for you')")
         check("Undo brings the suggestion back", (last_call("dismissTask") or {}).get("undo") is True)
         # The same from inside the open request: the card closes and the line stands where the row was.
         page.locator("button:has-text('Prepare a call sheet for the listing agent')").first.click()
@@ -559,7 +559,7 @@ def main():
         check("Dismiss inside the open request answers in the list, with Undo", (last_call("dismissTask") or {}).get("undo") is True)
         page.click("button:has-text('Send to VA1')")
         receipt("Sent to VA1.").wait_for()
-        check("Send turns a suggestion into a request", last_call("assignTask") is not None and "suggested follow-ups" not in low())
+        check("Send turns a suggestion into a request", last_call("assignTask") is not None and "va1 can do this for you" not in low())
 
         # 6. Phone width
         page.set_viewport_size({"width": 390, "height": 844})
