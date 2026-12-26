@@ -713,6 +713,16 @@ export function Ticket({ nav, taskId, onChanged }: { nav: VaNav; taskId: string;
                   </>
                 ) : null}
               </p>
+              {promised ? (
+                <p className="mt-1 flex flex-wrap items-baseline gap-x-2 text-xs tabular-nums text-ink-3" aria-live="polite">
+                  <span className={cx(tooLate || (byDay && promised.group === "today") ? "font-medium text-warn" : byDay && promised.group === "overdue" && "font-medium text-bad")}>{tooLate ?? `${promised.text}${byDay && promised.late ? `, overdue by ${promised.late}` : ""}`}</span>
+                  {day === null ? (
+                    <button className="font-medium text-accent hover:underline pointer-coarse:min-h-11" onClick={() => setDay(task.promised ?? "")}>
+                      Change the day
+                    </button>
+                  ) : null}
+                </p>
+              ) : null}
               {promised && day !== null ? (
                 <div className="mt-1.5">
                   <DayForm
@@ -729,13 +739,6 @@ export function Ticket({ nav, taskId, onChanged }: { nav: VaNav; taskId: string;
                     }}
                   />
                 </div>
-              ) : promised ? (
-                <p className="mt-1 flex flex-wrap items-baseline gap-x-2 text-xs tabular-nums text-ink-3" aria-live="polite">
-                  <span className={cx(tooLate || (byDay && promised.group === "today") ? "font-medium text-warn" : byDay && promised.group === "overdue" && "font-medium text-bad")}>{tooLate ?? `${promised.text}${byDay && promised.late ? `, overdue by ${promised.late}` : ""}`}</span>
-                  <button className="font-medium text-accent hover:underline pointer-coarse:min-h-11" onClick={() => setDay(task.promised ?? "")}>
-                    Change the day
-                  </button>
-                </p>
               ) : null}
               {whyIsOpen(task, tz, picked, data.eta_set_at, data.messages) ? (
                 <Button size="sm" variant="link" onClick={reply}>
