@@ -442,7 +442,7 @@ test("a client with something in hand is not quiet", () => {
 
 test("the groups come in the order the VA works them, even when empty", () => {
   const list = buildWorklist(input({ clients: [] }), NOW);
-  assert.deepEqual(list.groups.map((g) => g.key), ["messages", "tickets", "eta", "conversations", "failed", "checkins", "dates", "quiet", "senders", "escalated"]);
+  assert.deepEqual(list.groups.map((g) => g.key), ["messages", "tickets", "conversations", "eta", "failed", "checkins", "dates", "quiet", "senders", "escalated"]);
   // Nobody but an admin can go on with an escalated conversation.
   const admins = buildWorklist(input({ admin: true, conversations: [conversation({ status: "escalated" })] }), NOW);
   assert.deepEqual([admins.groups[0].key, admins.groups[0].items[0].reason, admins.groups.length], ["escalated", "Waiting on you", 13]);

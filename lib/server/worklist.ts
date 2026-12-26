@@ -41,7 +41,8 @@ export const DORMANT_DAYS = 60;
 export const GROUP_CAP = 30;
 /** That screen. The other groups are listed nowhere else, so they are sent whole. */
 const FULL_LIST: Partial<Record<WorkGroupKey, "tasks" | "queue" | "sources">> = { tickets: "tasks", eta: "tasks", conversations: "queue", failed: "queue", escalated: "queue", senders: "sources" };
-const GROUPS: WorkGroupKey[] = ["messages", "tickets", "eta", "conversations", "failed", "checkins", "dates", "quiet", "senders", "escalated"];
+/** A conversation is checked before the work that came out of it gets its day, so those stand above. */
+const GROUPS: WorkGroupKey[] = ["messages", "tickets", "conversations", "eta", "failed", "checkins", "dates", "quiet", "senders", "escalated"];
 /** What is wrong comes first for an admin. Nobody else can go on with an escalated conversation, so it leads. */
 const WRONG: WorkGroupKey[] = ["escalated", "unserved", "late", "failed"];
 const ADMIN_GROUPS: WorkGroupKey[] = [...WRONG, ...GROUPS.filter((key) => !WRONG.includes(key)), "finished"];
