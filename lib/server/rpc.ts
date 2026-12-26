@@ -51,7 +51,7 @@ import { citesUser } from "./mail/clean";
 import { clockTime } from "./mail/dates";
 import { mailHandlers } from "./mail/handlers";
 import { doubtLine, doubtsOn, keepLine, keptByUser } from "./doubt";
-import { mayMove } from "@/lib/client/otherDay";
+import { mayMove, olderDay } from "@/lib/client/otherDay";
 import { WORDS, changedAfter, changedSince, sameFigures, stepsIn, stillStands, unused, wordSteps, type ChangeNote, type ChangeTask, type WordStep } from "./changes";
 import { attends, namesDay } from "./daykind";
 import { endedWords } from "./endedWords";
@@ -2865,9 +2865,11 @@ async function awayOn(task: Task, promise: Awaited<ReturnType<typeof promiseOf>>
   // The promise itself only repeats what another note said. It counts where it was said after that changed.
   const promised = (c: CorrectedAway & { by?: ChangedSince }) => !!note && (!c.by || Date.parse(note.created_at) > Date.parse(c.by.at) || (!!fix?.was && Date.parse(fix.at) > Date.parse(c.by.at) && !stillThere(fix.was.statement, [c]).length));
   const repeats = (n: DatedNote, c: CorrectedAway & { by?: ChangedSince }) => !!c.by && n.section === "next_steps" && n.follow_up_date !== c.was && Date.parse(n.created_at) <= Date.parse(c.by.at) && amountParts(n.statement, [{ ...c.by, by_user: true }], [], today).some((p) => p.now && stillThere(p.text, [c]).length > 0);
+  // An older note of the very thing that the later one gives another day, as the ticket strikes it.
+  const outdated = (n: DatedNote, c: CorrectedAway & { by?: ChangedSince }) => !!c.by && c.by.older_day === c.was && Date.parse(n.created_at) < Date.parse(c.by.at) && olderDay([n.statement], c.by.statement, null, c.by.at.slice(0, 10))?.day === c.was;
   // Of a promise moved by hand the older day in its sentence stands no more.
   const left = (n: DatedNote, day: string) => moved.some((m) => m.note === n.id && m.from === day);
-  const standing = (c: CorrectedAway & { by?: ChangedSince }) => notes.filter((n) => n.stands && (n.id !== note?.id || promised(c)) && daysIn(n, n.created_at).includes(c.was as string) && !left(n, c.was as string) && !repeats(n, c));
+  const standing = (c: CorrectedAway & { by?: ChangedSince }) => notes.filter((n) => n.stands && (n.id !== note?.id || promised(c)) && daysIn(n, n.created_at).includes(c.was as string) && !left(n, c.was as string) && !repeats(n, c) && !outdated(n, c));
   // The other things that have this day. Null when one of them may be the same thing: then nothing is said of it.
   const apart = (c: CorrectedAway & { by?: ChangedSince }): Pick<CorrectedAway, "of" | "but"> | null => {
     const day = c.was as string;

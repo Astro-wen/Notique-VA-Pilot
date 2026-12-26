@@ -1350,7 +1350,7 @@ test("A7 and P3: once a newer conversation moves a promise, Today has no row for
   const { events, ticket, notes } = await moves(2);
   await submit(events[0]);
   // The check of the second one is days away, so work before it would bring it forward.
-  for (const e of tables.events) e.due_at = "2027-01-06T17:00:00Z";
+  for (const e of tables.events) Object.assign(e, { created_at: "2026-12-24T16:00:00Z", due_at: "2027-01-06T17:00:00Z" });
   await onDay("2026-12-24T17:00:00Z", async () => {
     assert.deepEqual(await today(), [[], ["Has a promise for Wed, Dec 30"]]);
     // Delivered, or left for the User, it does not come back.
@@ -2380,7 +2380,7 @@ test("rv2-1: a price she corrected on the ticket's own promise is struck, the re
   assert.deepEqual(await oldIn(ticket.id), [false, []]);
 });
 
-test("rv2-1: a day she corrected on the promise goes to the model as it is now, and a draft that names the old one is named", async () => {
+stillDay("rv2-1: a day she corrected on the promise goes to the model as it is now, and a draft that names the old one is named", async () => {
   const run = async (others: Row[]) => {
     clean();
     const event = await add(user, "Texts", "text_upload", [{ ...COUNTER, suggested_task: { ...COUNTER.suggested_task, description: "Send the counter offer letter to the buyer's agent by Saturday, January 2." } }, ...others]);
@@ -4258,7 +4258,7 @@ test("e1: a price and a day the User corrected on another note are named in the 
   assert.equal(struck(await ticketOf(va, ticket.id)), "Offer price ~$450,000~$440,000, closing on ~Friday, January 29~Friday, February 5.");
 });
 
-test("e1: the day is named on the client's other tickets too, and not where another note stands for it", async () => {
+stillDay("e1: the day is named on the client's other tickets too, and not where another note stands for it", async () => {
   const LISTING = { ...COMPS, statement: "Diane will write the summary of the offer.", follow_up_date: null, suggested_task: { title: "Write the summary of the offer", description: "Say when the closing is.", category: "Document prep" } };
   const { fix, told } = await marsh(LISTING);
   const other = tables.tasks.find((t) => t.title === LISTING.suggested_task.title) as Row;
@@ -4423,7 +4423,7 @@ test("e64: a VA's edit before the first submit is no change on a ticket, and one
   assert.deepEqual(await list(free), ["118 Fern St has a new roof from 2023."]);
 });
 
-test("e21: the photo day stood only in the promise, and a later conversation names another one in a note of its own", async () => {
+stillDay("e21: the photo day stood only in the promise, and a later conversation names another one in a note of its own", async () => {
   const WHEN = "Monday, December 28 at 2 PM";
   const PHOTOS = { section: "next_steps", tag: "User", statement: `Diane will message the photographer to confirm the photos at 14 Birch Court on ${WHEN}.`, suggested_task: { title: "Draft the message to the photographer", description: `Confirm the photo session at 14 Birch Court on ${WHEN}, and ask for the fee.`, category: "Follow-up draft", est_minutes: null } };
   await submit(await add(user, "First meeting", "text_upload", [PHOTOS]));
@@ -4896,7 +4896,7 @@ test("f19: an answer about a note without a day, and one that says the note is n
 /* ---------- The open ticket, sixth wave: what the draft writer is given and what warns over the draft ---------- */
 
 /** These dates are written out, so the day of these tests stands still. */
-const stillDay = (name: string, run: () => void | Promise<void>) =>
+function stillDay(name: string, run: () => void | Promise<void>) {
   test(name, async () => {
     const before = clock;
     clock = Date.parse("2026-12-26T17:00:00Z");
@@ -4908,6 +4908,7 @@ const stillDay = (name: string, run: () => void | Promise<void>) =>
       clock = before;
     }
   });
+}
 
 const PLUMBERS = { section: "next_steps", tag: "User", subject: "Diane", statement: "Diane will email Connie a list of three plumbers by Monday, December 28.", follow_up_date: "2026-12-28", suggested_task: { title: "Find three plumbers", description: "Three plumbers near the house, so Diane can email them to Connie by Monday, December 28.", category: "Research" } };
 /** What a draft with these words is told. */
@@ -5430,4 +5431,21 @@ test("f52: the name a computer gives a second copy is the same name", async () =
   assert.deepEqual(await told(["Porch notes", "failed"], ["Porch notes (back)", "ready"]), ["Porch notes"]);
   assert.deepEqual(await told(["Taxes", "failed"], ["Taxes (2025)", "ready"]), ["Taxes"]);
   assert.deepEqual(await told(["Recording with Connie Alvarado", "failed"], ["Recording with Connie Alvarado (1)", "ready"]), ["Recording with Connie Alvarado"]);
+});
+
+stillDay("a later note that gives the appraisal another day names the old one in the draft too, also while the older note still stands", async () => {
+  const run = async (older: string) => {
+    clean();
+    await submit(await add(user, "First call", "text_upload", [{ section: "timeline", tag: "Milestone", statement: older }]));
+    const ticket = await user("createTask", { project_id: PROJECT, title: "Write to the appraiser", description: "Confirm the appraisal at 14 Birch Court on Thursday, December 31 at 2 PM." });
+    answer = { draft: "Hello.", gaps: [] };
+    await redraft(ticket.id);
+    const second = await add(user, "Second call", "text_upload", [{ section: "properties", tag: "Detail", statement: "The appraisal at 14 Birch Court is on Tuesday, January 5 at 9 AM." }]);
+    (tables.events.find((e) => e.id === second) as Row).occurred_at = "2026-12-26T20:00:00Z";
+    await submit(second);
+    return toldOf(ticket.id, "Please confirm the appraisal at 14 Birch Court on Thursday, December 31 at 2 PM.");
+  };
+  assert.deepEqual(await run("The appraisal at 14 Birch Court is on Thursday, December 31 at 2 PM."), [["Thursday, December 31", "Tuesday, January 5", true]]);
+  // The appraisal of another home still has that day.
+  assert.deepEqual(await run("The appraisal at 9 Elm Street is on Thursday, December 31 at 2 PM."), []);
 });
