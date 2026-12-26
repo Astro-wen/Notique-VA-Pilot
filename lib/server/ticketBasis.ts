@@ -46,6 +46,12 @@ export interface DatedNote {
   created_at: string;
   /** It counts and no newer note took its place. */
   stands: boolean;
+  /** Nobody threw it out. */
+  said?: boolean;
+  /** It was accepted, and its conversation is submitted. */
+  checked?: boolean;
+  /** The User said something of it that the VA may not have settled yet. */
+  waits?: boolean;
 }
 
 /** One change: which days it had, and what it says now. of: the notes it is about. */

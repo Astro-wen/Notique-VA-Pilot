@@ -4,6 +4,7 @@ import type { ChangedSince } from "@/lib/types";
 import { dayForm, longDay } from "@/lib/server/work";
 import { bareAmounts, saidDays } from "./figures";
 import { olderDayMarks } from "./otherDay";
+import { bareYears } from "./years";
 
 /** $615,000   $1.2 million   $615K */
 const AMOUNT = /\$\s?(?:\d{1,3}(?:,\d{3})+|\d+)(?:\.\d+)?(?:\s?(?:million|thousand)\b|\s?[kKmM]\b)?/g;
@@ -128,6 +129,10 @@ export interface Correction {
   statement: string;
   /** The day the request has now, YYYY-MM-DD. It tells which date is the new one when the newer sentence names several that are new. */
   day?: string | null;
+  /** The day was moved by hand, and the statement is the same sentence with the new one. */
+  by_hand?: true;
+  /** The day of another thing in the sentence that a newer conversation moved: "the photo visit on Thursday, January 7". */
+  others?: { before: string; statement: string }[];
 }
 
 /** At the head of a request: "You changed the day from Saturday, January 2 to Sunday, January 3." The second one is the day it has now. */
@@ -206,7 +211,7 @@ const WHOM = `(?:me|us|him|her|them|${NAME}(?:\\s+(?:and\\s+)?${NAME}){0,3}|(?:t
  */
 const SEND = `(?:${cap("send|email|e-mail|text|mail|deliver|forward|share|return|submit|upload|post|finish|complete|print")})`;
 // The last word of what is sent is the thing itself: "an offer closing by", "two homes ready by" and "the contract Connie signs by" end on somebody else's day.
-const WHAT = `(?:\\s+(?:it|them|this|these|that|everything|all|both)(?:\\s+(?:back|over))?|(?:\\s+${NAME}(?:\\s+and\\s+${NAME})?)?\\s+(?:the|a|an|her|his|their|my|our|\\d+|two|three|four|five)\\s+(?:${OBJ}\\s+){0,4}?(?!\\p{L}+ing\\b|(?:ready|vacant|signed|signs|sign|accepts?|returns?)\\b)${OBJ})`;
+const WHAT = `(?:\\s+(?:it|them|this|these|that|everything|all|both)(?:\\s+(?:back|over))?|(?:\\s+(?:me|us|${NAME}(?:\\s+and\\s+${NAME})?))?\\s+(?:the|a|an|her|his|their|my|our|\\d+|two|three|four|five)\\s+(?:${OBJ}\\s+){0,4}?(?!\\p{L}+ing\\b|(?:ready|vacant|signed|signs|sign|accepts?|returns?)\\b)${OBJ})`;
 // Behind "and" the verb needs what is sent or to whom: "for signature and return by" is the client's deadline. "And submit a bid by" is the vendor's.
 const SENT = new RegExp(`(?:^(?:Please\\s+)?${SEND}${WHAT}?(?:\\s+to\\s+${WHOM})?|\\b(?:and|then)\\s+(?:${cap("send|email|e-mail|text|mail|deliver|forward|share")})(?:${WHAT}(?:\\s+to\\s+${WHOM})?|\\s+to\\s+${WHOM}))\\s*$`, "u");
 /**
@@ -253,7 +258,7 @@ const OF_THE_STREET = `(?:,?\\s+(?:[Uu]nit|[Ss]uite|[Aa]pt\\.?|#)\\s*(?:\\d[\\p{
 /** Where a thing is: "9 Elm Street", "at 14 Bear Trail", "the condo on Birch Hollow Road", "9 Elm Street, Unit 3, in Burbank". It never carries a date: what stands in front of it does. */
 const withoutPlaces = (text: string) => text.replace(new RegExp(`(?:${KIND_OF_HOME}\\s+(?:on|at)\\s+)?(?:${ADDR}|(?<=\\b(?:at|of|for|in|on|near)\\s+)\\d+[A-Za-z]?(?:\\s+${NAME})+|(?:${NAME}\\s+)+${STREET}(?![\\p{L}])\\.?)${OF_THE_STREET}`, "gu"), " ");
 /** The word that carries a date: the last one in front of it that says something. "The open house is on" and "flyer for the open house on" have the same one, "the final walkthrough on" has another, and so has "The inspection at 9 Elm Street is on": the inspection. */
-const carrier = (before: string) => (withoutPlaces(before).match(/\p{L}{4,}/gu) ?? []).map((w) => w.toLowerCase()).filter((w) => !PLAIN.has(w)).at(-1);
+export const carrier = (before: string) => (withoutPlaces(before).match(/\p{L}{4,}/gu) ?? []).map((w) => w.toLowerCase()).filter((w) => !PLAIN.has(w)).at(-1);
 /** An open house, a showing: several homes can have theirs on the same day. A home that is bought or sold has one inspection and one closing. */
 const SEVERAL_A_DAY = /^(?:open|showings?|tours?|visits?|viewings?)$/;
 const houseNumbers = (text: string) => new Set(text.match(/\b\d{1,6}(?=\s+\p{Lu})/gu) ?? []);
@@ -380,7 +385,7 @@ function dayMarks(text: string, facts: Correction[], own: Correction[], today: s
     // With several dates, one the newer sentence still names has not gone, whatever it stands for now.
     const was = wasAll.length > 1 || isAll.length > 1 ? wasAll.filter((d) => !isAll.some((x) => x.day === d.day)) : wasAll;
     if (was.length !== 1 || is.length !== 1 || (was[0].day === is[0].day && (!was[0].time || was[0].time === is[0].time))) continue;
-    const move: Move = { day: was[0].day, time: was[0].time, to: `${is[0].day} ${is[0].time}`, now: c.statement.slice(is[0].start, is[0].end), ...(fact ? { fact: c } : { own: [c.before ?? "", c.statement] }) };
+    const move: Move = { day: was[0].day, time: was[0].time, to: `${is[0].day} ${is[0].time}`, now: c.statement.slice(is[0].start, is[0].end), ...(fact ? { fact: c } : { own: [c.before ?? "", c.statement], ...(c.by_hand ? { whole: true } : {}) }) };
     const other = moves.get(move.day);
     // Two corrections that leave the same day for two others tell nothing for certain.
     moves.set(move.day, other === null || (other && other.to !== move.to) ? null : move);
@@ -458,7 +463,7 @@ export interface AmountPart {
 export function amountParts(text: string, changes: ChangedSince[] | null | undefined, corrected: Correction[] = [], today = new Date().toLocaleDateString("en-CA"), /** The day of the request, when the text is its instruction: a day moved by hand is struck by this. */ hand: Hand | null = null): AmountPart[] {
   // A note that is no longer true says nothing of what stands. It strikes once the VA has removed it.
   const news = (changes ?? []).filter((c) => !c.away || c.before);
-  const newer = [...amountMarks(text, news, corrected), ...dayMarks(text, news.map((c) => inItsSentence(c, today)).filter((c) => c.by_user || (c.checked && sameCarrier(c, today))), corrected, today, hand)];
+  const newer = [...amountMarks(text, news, corrected), ...dayMarks(text, [...news.map((c) => inItsSentence(c, today)).filter((c) => c.by_user || (c.checked && sameCarrier(c, today))), ...corrected.flatMap((c) => c.others ?? [])], corrected, today, hand)];
   // A note of a later conversation that gives the thing another day, and replaces none.
   for (const c of news) if (c.older_day) newer.push(...olderDayMarks(text, c.statement, c.older_day, c.at.slice(0, 10)).filter((d) => !newer.some((m) => m.start < d.end && d.start < m.end)));
   const gone = goneMarks(text, (changes ?? []).flatMap((c) => (c.checked && c.away) || []), today, hand).filter((g) => !newer.some((m) => m.start < g.end && g.start < m.end));
@@ -478,7 +483,7 @@ export function amountParts(text: string, changes: ChangedSince[] | null | undef
 
 /** An amount or a day that the User corrected, as a draft must no longer say it. */
 export interface CorrectedAway {
-  /** What the amount is worth, or the day as YYYY-MM-DD. */
+  /** What the amount is worth, the day as YYYY-MM-DD, or a year that stands alone: "2016". */
   was: number | string;
   /** What she put in its place. Null when that is not certain. */
   now: string | null;
@@ -486,6 +491,23 @@ export interface CorrectedAway {
   said: string;
   /** A newer note or the VA took it out, and not a correction of hers. */
   newer?: true;
+  /** Who moved the day of a promise or a request by hand, by first name. */
+  moved?: string;
+  /** Words of the thing it is said of. With them only a sentence that speaks of that thing counts. */
+  of?: string[];
+  /** Words of other things that still have this day. A sentence that gives it to one of them does not count. */
+  but?: string[];
+}
+
+/** Whether what stands here in a text is said of the thing itself, by the words in front of it, or without any by the ones behind it. */
+function ofIt(text: string, start: number, end: number, c: CorrectedAway): boolean {
+  if (!c.of) return true;
+  const find = (words: string[], part: string) => words.flatMap((w) => [...part.matchAll(new RegExp(`(?<!\\p{L})${w}s?(?!\\p{L})`, "giu"))].map((m) => m.index));
+  const front = text.slice(sentenceStart(text.slice(0, start)), start);
+  const [mine, others] = [find(c.of, front), find(c.but ?? [], front)];
+  if (mine.length || others.length) return Math.max(-1, ...mine) > Math.max(-1, ...others);
+  const behind = restOfSentence(text, end);
+  return Math.min(Infinity, ...find(c.of, behind)) < Math.min(Infinity, ...find(c.but ?? [], behind));
 }
 
 /** What her correction of one sentence took out of it. The days need the day it is read on. */
@@ -499,7 +521,7 @@ export function correctedAway(before: string, statement: string, today: string):
 /** Those of them that a text still holds. is: as the text writes it. */
 export function stillThere(text: string, away: CorrectedAway[] | undefined): (CorrectedAway & { is: string })[] {
   return (away ?? []).flatMap((c) => {
-    const found = typeof c.was === "string" ? dayForm(c.was).exec(text)?.[0] : [...text.matchAll(TYPED)].find((m) => worth(m[0]) === c.was && !anotherFigure(clauseAt(text, m.index, m.index + m[0].length), c.said))?.[0];
+    const found = typeof c.was === "string" ? (c.was.length === 4 ? bareYears(text).filter((y) => y.year === c.was).map((y) => [y.start, y.year] as const) : [...text.matchAll(dayForm(c.was))].map((m) => [m.index, m[0]] as const)).find(([at, is]) => ofIt(text, at, at + is.length, c))?.[1] : [...text.matchAll(TYPED)].find((m) => worth(m[0]) === c.was && !anotherFigure(clauseAt(text, m.index, m.index + m[0].length), c.said))?.[0];
     return found ? [{ ...c, is: found }] : [];
   });
 }

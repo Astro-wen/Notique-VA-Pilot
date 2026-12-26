@@ -5,6 +5,8 @@ import { beforeEach, mock, test } from "node:test";
 import { cutFinished } from "@/lib/tickets";
 import type { Profile, Task } from "@/lib/types";
 import { titleFrom } from "@/lib/server/work";
+import { sentenceNow, thingMoved } from "@/lib/server/movedPromise";
+import { yearReplaced } from "@/lib/client/years";
 import { otherDays } from "@/components/va/words";
 import { amountParts, stillThere } from "@/lib/client/amounts";
 import { changeForUser, expectedOpen } from "@/lib/client/format";
@@ -4266,7 +4268,13 @@ test("e1: the day is named on the client's other tickets too, and not where anot
   clean();
   const lease = await marsh({ section: "timeline", tag: "Deadline", statement: "The lease ends on January 29." });
   await lease.fix(MARSH.day.statement, "Closing is on Friday, February 5.");
-  assert.deepEqual(await lease.told(OLD_LETTER), []);
+  // The lease does end on that day. The closing is no longer on it (f31).
+  assert.deepEqual(await lease.told(OLD_LETTER), [["January 29", "Friday, February 5", false]]);
+  assert.deepEqual(await lease.told("The lease ends on January 29."), []);
+  clean();
+  const twice = await marsh({ section: "timeline", tag: "Milestone", statement: "The closing at Pine Title is on January 29." });
+  await twice.fix(MARSH.day.statement, "Closing is on Friday, February 5.");
+  assert.deepEqual(await twice.told(OLD_LETTER), []);
 });
 
 test("e1: what a newer checked note replaced is named as well, and a promise made after it counts again", async () => {
@@ -4295,9 +4303,12 @@ test("e7: a price the User gave and then replaced is named in the draft, before 
   answer = { draft: "Price: $455,000", gaps: [] };
   await redraft(ticket.id);
   const say = (statement: string) => user("answerFact", { fact_id: note.id, answer: "not_right", from_statement: OFFER.statement, statement });
+  // The VA puts it into the draft while it stands.
+  const write = (id: string) => va("saveDraftText", { task_id: id, body: "Price: $435,000", seen_change: true });
   const told = async () => stillThere("Price: $435,000", (await open()).draft.corrected_away).map((c: Row) => [c.is, c.now]);
   await say(OFFER.statement.replace("455", "435"));
   assert.deepEqual(await told(), []);
+  await write(ticket.id);
   await say(OFFER.statement);
   assert.deepEqual(await told(), [["$435,000", "$455,000"]]);
   assert.deepEqual(stillThere("Price: $455,000", (await open()).draft.corrected_away), []);
@@ -4313,6 +4324,7 @@ test("e7: a price the User gave and then replaced is named in the draft, before 
   answer = { draft: "Price: $455,000", gaps: [] };
   await redraft(again.ticket.id);
   await user("answerFact", { fact_id: again.note.id, answer: "not_right", from_statement: OFFER.statement, statement: OFFER.statement.replace("455", "435") });
+  await write(again.ticket.id);
   await user("answerFact", { fact_id: again.note.id, answer: "undo" });
   assert.deepEqual(stillThere("Price: $435,000", (await again.open()).draft.corrected_away).map((c: Row) => [c.is, c.now]), [["$435,000", "$455,000"]]);
 });
@@ -4879,4 +4891,231 @@ test("f19: an answer about a note without a day, and one that says the note is n
   await user("answerFact", { fact_id: roof.id, answer: "answer", words: `By ${long}.`, asked: "When does the seller repair the roof?" });
   await user("answerFact", { fact_id: day.id, answer: "not_right", from_statement: day.statement });
   assert.deepEqual([(await herCard()).coming, (await va("vaWorklist", {})).groups.find((g: Row) => g.key === "dates")?.items ?? []], [[], []]);
+});
+
+/* ---------- The open ticket, sixth wave: what the draft writer is given and what warns over the draft ---------- */
+
+const PLUMBERS = { section: "next_steps", tag: "User", subject: "Diane", statement: "Diane will email Connie a list of three plumbers by Monday, December 28.", follow_up_date: "2026-12-28", suggested_task: { title: "Find three plumbers", description: "Three plumbers near the house, so Diane can email them to Connie by Monday, December 28.", category: "Research" } };
+/** What a draft with these words is told. */
+const toldOf = async (id: string, body: string) => {
+  // The helper that writes a draft keeps the one of one ticket only.
+  if (!tables.task_drafts.some((d) => d.task_id === id)) tables.task_drafts.push({ task_id: id, status: "ready", body: "A draft.", gaps: [], sources: [], error: null, updated_at: new Date().toISOString(), edited_at: null, edited_by: null });
+  return stillThere(body, (await va("getTask", { task_id: id })).draft.corrected_away).map((c: Row) => [c.is, c.now, c.moved ?? !!c.newer]);
+};
+const NEW_DAY = "Wednesday, December 30";
+
+test("f2: the draft writer reads the new day where a promise and its instruction name the one that was moved, and a draft with the old one is told", async () => {
+  await submit(await add(user, "Call", "text_upload", [PLUMBERS]));
+  const [ticket] = tables.tasks;
+  answer = { draft: "Three plumbers.", gaps: [] };
+  const other = await user("createTask", { project_id: PROJECT, title: "Write an email to Connie about the inspection", description: "Tell Connie what to bring." });
+  await redraft(ticket.id);
+  await redraft(other.id);
+  assert.match(asked.user, /plumbers by Monday, December 28/);
+  const says = "I will email you a list of three plumbers by Monday, December 28.";
+  assert.deepEqual([await toldOf(ticket.id, says), await toldOf(other.id, says)], [[], []]);
+  await user("updateTask", { task_id: ticket.id, needed_by: "2026-12-30" });
+  await redraft(ticket.id);
+  assert.equal(detailsOf(), `Three plumbers near the house, so Diane can email them to Connie by ${NEW_DAY}.`);
+  assert.match(asked.user, /list of three plumbers by Wednesday, December 30\./);
+  assert.doesNotMatch(asked.user, /December 28/);
+  // The VA reads the same on the ticket.
+  assert.match(struck(await ticketOf(va, ticket.id)), /to Connie by ~Monday, December 28~Wednesday, December 30\.$/);
+  await redraft(other.id);
+  assert.match(asked.user, /list of three plumbers by Wednesday, December 30\./);
+  assert.doesNotMatch(asked.user, /December 28/);
+  assert.deepEqual([await toldOf(ticket.id, says), await toldOf(other.id, says)], [[["Monday, December 28", NEW_DAY, "Diane"]], [["Monday, December 28", NEW_DAY, "Diane"]]]);
+  assert.deepEqual(await toldOf(ticket.id, says.replace("Monday, December 28", NEW_DAY)), []);
+  // On another ticket that day can be about something else.
+  assert.deepEqual(await toldOf(other.id, "I am back in the office on Monday, December 28."), []);
+  // Moved back, nothing is told.
+  await user("updateTask", { task_id: ticket.id, needed_by: "2026-12-28" });
+  assert.deepEqual([await toldOf(ticket.id, says), await toldOf(other.id, says)], [[], []]);
+});
+
+test("f2: moved before the conversation is checked, twice, with an hour, and by the VA", async () => {
+  const event = await add(user, "Call", "text_upload", [{ ...PLUMBERS, statement: PLUMBERS.statement.replace("28.", "28 at noon.") }]);
+  const [ticket] = tables.tasks;
+  answer = { draft: "Three plumbers.", gaps: [] };
+  await redraft(ticket.id);
+  await user("updateTask", { task_id: ticket.id, needed_by: "2026-12-29" });
+  await va("updateTask", { task_id: ticket.id, needed_by: "2026-12-30", needed_time: "15:00" });
+  await redraft(ticket.id);
+  assert.match(asked.user, /list of three plumbers by Wednesday, December 30 at 3 PM\./);
+  assert.doesNotMatch(asked.user, /December 2[89]|noon/);
+  assert.deepEqual(await toldOf(ticket.id, "By Monday, December 28."), [["Monday, December 28", NEW_DAY, "Patrick"]]);
+  await submit(event);
+  await redraft(ticket.id);
+  assert.match(asked.user, /list of three plumbers by Wednesday, December 30 at 3 PM\./);
+  assert.doesNotMatch(asked.user, /December 2[89]|noon/);
+});
+
+test("f2: a request that names its own day in its words, and one whose words give that day to the inspection", async () => {
+  answer = { draft: "Three sales.", gaps: [] };
+  const own = await user("createTask", { project_id: PROJECT, title: "Send me the comps by Monday, December 28", description: "Three sales. Send them to me by Monday, December 28.", needed_by: "2026-12-28" });
+  await redraft(own.id);
+  await user("updateTask", { task_id: own.id, needed_by: "2026-12-30" });
+  await redraft(own.id);
+  const { request } = JSON.parse(asked.user);
+  assert.deepEqual([request.title, request.details], [`Send me the comps by ${NEW_DAY}`, `Three sales. Send them to me by ${NEW_DAY}.`]);
+  assert.deepEqual(await toldOf(own.id, "Here they are, as promised for Monday, December 28."), [["Monday, December 28", NEW_DAY, "Diane"]]);
+  // The day of the inspection stays, in the words and in the draft.
+  await submit(await add(user, "Inspection", "text_upload", [{ section: "timeline", tag: "Milestone", statement: "The inspection is on Monday, December 28 at 10 AM." }, { ...PLUMBERS, statement: "Diane will text Connie about the inspection on Monday, December 28.", suggested_task: { title: "Text Connie about the inspection", description: "The inspection is on Monday, December 28.", category: "Follow-up draft" } }]));
+  const text = tables.tasks.find((t) => t.title === "Text Connie about the inspection") as Row;
+  await redraft(text.id);
+  await user("updateTask", { task_id: text.id, needed_by: "2026-12-27" });
+  await redraft(text.id);
+  assert.equal(detailsOf(), "The inspection is on Monday, December 28. Prepare it for Diane to send.");
+  assert.doesNotMatch(asked.user, /December 27/);
+  assert.deepEqual(await toldOf(text.id, "The inspection is on Monday, December 28."), []);
+});
+
+test("f2: which day of a sentence is certainly the one of the promise", () => {
+  const now = (s: string, hour: string | null = null) => sentenceNow(s, "2026-12-28", "2026-12-30", hour);
+  assert.equal(now("Ruth will email Paula a list by noon on Monday, December 28."), `Ruth will email Paula a list by ${NEW_DAY}.`);
+  assert.equal(now("Ruth will send the list on Monday, December 28, with prices."), `Ruth will send the list on ${NEW_DAY}, with prices.`);
+  assert.equal(now("Ruth will send three homes that fit their budget by December 28 at 5 PM.", "11 AM"), `Ruth will send three homes that fit their budget by ${NEW_DAY} at 11 AM.`);
+  assert.equal(now("Ruth will book the photographer for Monday, December 28 at 10 AM."), `Ruth will book the photographer for ${NEW_DAY}.`);
+  for (const same of [
+    "Ruth will text Paula about the inspection on Monday, December 28.",
+    "Ruth will remind Connie to sign by Monday, December 28.",
+    "Ruth will send the form that the lender needs by Monday, December 28.",
+    "Ruth will tell Connie the offer expires by Monday, December 28.",
+    "Ruth will send the list before the showing on Monday, December 28.",
+    "Ruth will send the list.",
+  ]) assert.equal(now(same), null, same);
+});
+
+test("f28: a correction that was taken back is no figure the User replaced, unless the draft was written on while it stood", async () => {
+  const { ticket, note, open } = await offered();
+  answer = { draft: "A letter.", gaps: [] };
+  await redraft(ticket.id);
+  const say = (statement: string) => user("answerFact", { fact_id: note.id, answer: "not_right", from_statement: OFFER.statement, statement });
+  const undo = () => user("answerFact", { fact_id: note.id, answer: "undo" });
+  const told = async (price: string) => stillThere(`Price: ${price}`, (await open()).draft.corrected_away).map((c: Row) => [c.is, c.now]);
+  const [low, high] = [OFFER.statement.replace("455", "435"), OFFER.statement.replace("455", "445")];
+  await say(low);
+  await undo();
+  assert.deepEqual(await told("$435,000"), []);
+  await say(low);
+  await say(OFFER.statement);
+  assert.deepEqual(await told("$435,000"), []);
+  // Two answers, and the note's own words take both back.
+  await say(low);
+  await say(high);
+  assert.deepEqual([await told("$435,000"), await told("$445,000")], [[["$435,000", "$445,000"]], []]);
+  // Undo brings the first one back.
+  await undo();
+  assert.deepEqual([await told("$435,000"), await told("$445,000")], [[], []]);
+  await say(high);
+  await say(OFFER.statement);
+  assert.deepEqual([await told("$435,000"), await told("$445,000")], [[], []]);
+});
+
+const INSPECTION = { section: "timeline", tag: "Milestone", statement: "The inspection of 9 Elm Way is on Tuesday, January 12." };
+test("f15: while a correction waits for the VA, a day and a price that were older before it are still named, with the checked ones", async () => {
+  const { ticket, told } = await marsh(INSPECTION);
+  const [day, price] = [INSPECTION, MARSH.price].map((x) => tables.facts.find((f) => f.statement === x.statement) as Row);
+  await submit(await add(user, "Connie called", "text_upload", [{ ...INSPECTION, statement: "The inspection of 9 Elm Way is on Friday, January 15.", supersedes_id: day.id, change_type: "changed", changed_from: "January 12" }, { ...MARSH.price, statement: "Connie wants to offer $462,000 for 9 Elm Way.", supersedes_id: price.id, change_type: "changed", changed_from: "$450,000" }]));
+  const letter = "Inspection: Tuesday, January 12. Price: $450,000.";
+  const checked = [["Tuesday, January 12", "Friday, January 15", true], ["$450,000", "$462,000", true]];
+  assert.deepEqual((await told(letter)).sort(), [...checked].sort());
+  const say = async (from: string, statement: string) => { const n = tables.facts.find((f) => f.statement === from) as Row; await user("answerFact", { fact_id: n.id, answer: "not_right", from_statement: from, statement }); return () => va("settleAnswer", { fact_id: n.id, from_statement: from, statement }); };
+  const settle = [await say("The inspection of 9 Elm Way is on Friday, January 15.", "The inspection of 9 Elm Way is on Monday, January 18."), await say("Connie wants to offer $462,000 for 9 Elm Way.", "Connie wants to offer $470,000 for 9 Elm Way.")];
+  assert.deepEqual((await told(letter)).sort(), [...checked].sort());
+  // What the User corrected is named as before.
+  assert.deepEqual(await told("Inspection: Friday, January 15."), [["Friday, January 15", "Monday, January 18", false]]);
+  for (const s of settle) await s();
+  assert.deepEqual((await told(letter)).map((c) => c[1]).sort(), ["$470,000", "Monday, January 18"]);
+  assert.ok(ticket);
+});
+
+const CHECKLIST = { section: "next_steps", tag: "User", subject: "Diane", statement: "Diane will send Connie a checklist for the photo visit on Thursday, January 7 at 9 AM, by Wednesday, December 30.", follow_up_date: "2026-12-30", suggested_task: { title: "Write the checklist for the photo visit", description: "What to clear away for the photo visit on Thursday, January 7 at 9 AM. Send it to Connie by Wednesday, December 30.", category: "Document prep" } };
+test("f25: a promise made anew with another day for the thing it is for strikes the old one in the instruction and names it in the draft", async () => {
+  const first = await add(user, "First call", "text_upload", [CHECKLIST]);
+  await submit(first);
+  const [ticket] = tables.tasks;
+  answer = { draft: "A checklist.", gaps: [] };
+  await redraft(ticket.id);
+  const old = "Photo visit: Thursday, January 7 at 9 AM.";
+  assert.deepEqual(await toldOf(ticket.id, old), []);
+  const second = await add(user, "Second call", "text_upload", [{ ...CHECKLIST, statement: "Diane will send Connie the checklist for the photo visit on Tuesday, January 12 at 9 AM.", supersedes_id: factOf(first).id, change_type: "changed" }]);
+  await submit(second);
+  assert.equal(ticket.origin_fact_id, factOf(second).id);
+  assert.match(struck(await ticketOf(va, ticket.id)), /for the photo visit on ~Thursday, January 7 at 9 AM~Tuesday, January 12 at 9 AM\. Send it to Connie by Wednesday, December 30\./);
+  assert.deepEqual(await toldOf(ticket.id, old), [["Thursday, January 7", "Tuesday, January 12", true]]);
+  assert.deepEqual(await toldOf(ticket.id, "Photo visit: Tuesday, January 12. By Wednesday, December 30."), []);
+  await redraft(ticket.id);
+  assert.doesNotMatch(asked.user, /January 7/);
+});
+
+test("f25: a thing that is not certainly the same one moves nothing", () => {
+  const moved = (a: string, b: string) => thingMoved(a, b, ["2026-12-30"], "2026-12-23")?.map((x) => [x.was, x.to]) ?? null;
+  assert.deepEqual(moved("Ruth will send a checklist for the photo visit on January 7, by December 30.", "Ruth will send a checklist for the photo visit on January 12."), [["2027-01-07", "2027-01-12"]]);
+  assert.equal(moved("Ruth will send a checklist for the photo visit on January 7.", "Ruth will send a checklist for the open house on January 12."), null);
+  assert.equal(moved("Ruth will send the checklist by January 7.", "Ruth will send the checklist by January 12."), null);
+  assert.equal(moved("Ruth will send a checklist for the photo visit on January 7.", "Ruth will send a checklist for the photo visit."), null);
+});
+
+test("f31: another note makes an old day stand only when it gives that day to the same thing", async () => {
+  const session = { section: "timeline", tag: "Milestone", statement: "The photo session at 27 Juniper Street is on Tuesday, December 29 at 10 AM." };
+  const email = { ...COMPS, statement: "Diane will email Connie the plan for the week.", follow_up_date: null, suggested_task: { title: "Write the email about the photo session", description: "Say when the photo session is and what to clear out.", category: "Follow-up draft" } };
+  const stagers = { ...CLEANERS, statement: "Diane will send three stagers by Tuesday, December 29.", follow_up_date: "2026-12-29", suggested_task: { title: "Find three stagers", description: "With prices.", category: "Research" } };
+  const run = async (...others: Row[]) => {
+    clean();
+    const first = await add(user, "First call", "text_upload", [session, email]);
+    await submit(first);
+    const ticket = tables.tasks[0];
+    answer = { draft: "Hello.", gaps: [] };
+    await redraft(ticket.id);
+    await submit(await add(user, "Second call", "text_upload", [{ ...session, statement: "The photo session at 27 Juniper Street is on Wednesday, December 30 at 2 PM.", supersedes_id: factOf(first).id, change_type: "changed", changed_from: "Tuesday, December 29 at 10 AM" }, ...others]));
+    return (body: string) => toldOf(ticket.id, body);
+  };
+  const says = "The photo session at 27 Juniper Street is set for Tuesday, December 29 at 10 AM.";
+  const line = [["Tuesday, December 29", NEW_DAY, true]];
+  assert.deepEqual(await (await run())(says), line);
+  const told = await run(stagers);
+  assert.deepEqual(await told(says), line);
+  // The stagers do come by that day, and a sentence that names neither says nothing.
+  assert.deepEqual(await told("I will send you three stagers by Tuesday, December 29."), []);
+  assert.deepEqual(await told("After the photo session I will send three stagers by Tuesday, December 29."), []);
+  assert.deepEqual(await told("I am away on Tuesday, December 29."), []);
+  // The same thing in other words still has that day, and so may a day nobody says more of.
+  assert.deepEqual(await (await run({ section: "timeline", statement: "The photo shoot with the drone is on Tuesday, December 29." }))(says), []);
+});
+
+test("f22 f32: a year that a checked note replaced is named in a draft that gives it to the same thing", async () => {
+  const [furnace, roof] = ["22 Alder Street has a furnace from 2016.", "The roof was replaced in 2019."].map((statement) => ({ section: "properties", tag: "Detail", statement }));
+  const report = { ...COMPS, statement: "Diane will send the appraiser a list of the upgrades.", follow_up_date: null, suggested_task: { title: "Write to the appraiser", description: "List the upgrades.", category: "Document prep" } };
+  const first = await add(user, "First call", "text_upload", [furnace, roof, report]);
+  await submit(first);
+  const [ticket] = tables.tasks;
+  answer = { draft: "Hello.", gaps: [] };
+  await redraft(ticket.id);
+  const says = "Upgrades:\n- Furnace, from 2016\n- the 2019 roof replacement";
+  const told = (body: string) => toldOf(ticket.id, body);
+  assert.deepEqual(await told(says), []);
+  const second = await add(user, "Second call", "text_upload", [{ ...furnace, statement: "22 Alder Street has a furnace from 2018.", supersedes_id: factOf(first).id, change_type: "changed", changed_from: "2016" }]);
+  assert.deepEqual(await told(says), []);
+  await submit(second);
+  assert.deepEqual(await told(says), [["2016", "2018", true]]);
+  const note = tables.facts.find((f) => f.statement === roof.statement) as Row;
+  await user("answerFact", { fact_id: note.id, answer: "not_right", from_statement: note.statement, statement: "No, make it 2018." });
+  await va("settleAnswer", { fact_id: note.id, from_statement: roof.statement, statement: "The roof was replaced in 2018." });
+  assert.deepEqual((await told(says)).sort(), [["2016", "2018", true], ["2019", "2018", true]]);
+  for (const none of [says.replace("2016", "2018").replace("2019", "2018"), "Furnace: checked on January 12, 2016.", "The furnace is at 2016 Oak Street.", "The kitchen is from 2016.", "The furnace cost $2016."]) assert.deepEqual(await told(none), [], none);
+});
+
+test("f22: a year is replaced only when the two sentences are certain", () => {
+  const change = (a: string, b: string) => { const c = yearReplaced(a, b); return c && [c.was, c.now, c.of]; };
+  assert.deepEqual(change("The house has a furnace from 2016.", "The house has a furnace from 2018."), ["2016", "2018", ["furnace"]]);
+  assert.deepEqual(change("The home was built in 1998.", "The home was built in 1996."), ["1998", "1996", ["built"]]);
+  for (const [a, b] of [
+    ["The closing with the furnace is January 12, 2027.", "The closing with the furnace is January 12, 2028."],
+    ["The furnace at 2019 Oak Street is old.", "The furnace at 2021 Oak Street is old."],
+    ["The furnace from 2016 was serviced in 2019.", "The furnace from 2016 was serviced in 2020."],
+    ["The furnace is from 2016.", "The furnace is new."],
+    ["The deck is from 2016.", "The furnace is from 2018."],
+    ["The deck is 2016 square feet.", "The deck is 2018 square feet."],
+  ]) assert.equal(change(a, b), null, a);
 });

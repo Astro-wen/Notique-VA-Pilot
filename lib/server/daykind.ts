@@ -35,7 +35,7 @@ const WORK = "(?:add|ask|bring|call|check|collect|compare|confirm|create|deliver
 /** Another piece of work behind the first one: "and send Connie", ", call her", "Patrick will send". */
 const MORE_WORK = new RegExp(`(?:\\b(?:and|or|then)|[,;])\\s+(?:(?:then|also|will|to)\\s+)*${WORK}\\b|(?:(?<!\\b(?:who|that|which)\\s)\\bwill|['\u2019]ll)\\s+(?:also\\s+|then\\s+)?${WORK}\\b|\\b(?:before|after)\\s+[a-z]+ing\\b`, "i");
 
-const CLOCK = "(?:noon|midnight|\\d{1,2}(?::\\d{2})?(?:\\s*(?:[ap]\\.m\\.|[ap]m\\b))?)";
+export const CLOCK = "(?:noon|midnight|\\d{1,2}(?::\\d{2})?(?:\\s*(?:[ap]\\.m\\.|[ap]m\\b))?)";
 /** A home somebody goes to: "the rambler", "2207 Alder Ct", "the open house". */
 const PLACE = "(?:homes?|houses?|condos?|townhouses?|townhomes?|propert(?:y|ies)|places?|units?|apartments?|duplex(?:es)?|bungalows?|ramblers?|cottages?|lofts?|buildings?|lots?|listings?|open\\s+house|\\d+\\s+(?:[NSEW]{1,2}\\s+)?[A-Z0-9][\\p{L}\\d]*)";
 /** "Barbara will meet Carl and Joan", "Morgan will tour homes with", "Joyce will show Dale the condo". */
@@ -86,9 +86,9 @@ const ON = new RegExp(`(?:\\b(?:on|for)\\s+${BETWEEN}|\\b${PART})$`, "i");
 /** Papers are ordered and a sign is moved on a day. That is her own work that day, unless a time makes it an appointment. */
 const THING_ON = new RegExp(`\\b(?:documents?|docs|papers?|search|signs?|docusign|alerts?|reports?|lockbox|survey|certificate|packet|utilities)\\b[^.!?]*\\bon\\s+${BETWEEN}$`, "i");
 /** Between "will" and the date: a clause of its own, or somebody else's deadline. The hour is then not known to be this work's. */
-const NOT_HERS = /\b(?:that|which|who|not|needs?|wants?|must|is|are|was|were|due|good|valid|extension|if|whether|from)\b|n['\u2019]t\b|\bto\s+(?!(?:the|a|an|her|his|their|my|our|your|its|all|both|each|every|him|them|us|me|you|everyone)\b|\d|[A-Z])[a-z]/;
+export const NOT_HERS = /\b(?:that|which|who|not|needs?|wants?|must|is|are|was|were|due|good|valid|extension|if|whether|from)\b|n['\u2019]t\b|\bto\s+(?!(?:the|a|an|her|his|their|my|our|your|its|all|both|each|every|him|them|us|me|you|everyone)\b|\d|[A-Z])[a-z]/;
 /** Which things she sends, "four homes that fit their needs", "four that fit". It says nothing about a day. */
-const WHICH_ONES = /(?<=\p{Ll}s|\b(?:one|two|three|four|five|six|seven|eight|nine|ten|\d+))\s+(?:that|which)\s+(?:fit|match|suit|qualify|meet(?=\s+(?:the|their|her|his)\b))(?:\s+(?:them|him|her(?!\s+(?:needs|wants|budget|criteria|wish\s+list|search|requirements|price\s+range))|(?:the|their|her|his)\s+(?:needs|wants|budget|criteria|wish\s+list|search|requirements|price\s+range)))?(?=\s+(?:by|before|no\s+later)\b)/giu;
+export const WHICH_ONES = /(?<=\p{Ll}s|\b(?:one|two|three|four|five|six|seven|eight|nine|ten|\d+))\s+(?:that|which)\s+(?:fit|match|suit|qualify|meet(?=\s+(?:the|their|her|his)\b))(?:\s+(?:them|him|her(?!\s+(?:needs|wants|budget|criteria|wish\s+list|search|requirements|price\s+range))|(?:the|their|her|his)\s+(?:needs|wants|budget|criteria|wish\s+list|search|requirements|price\s+range)))?(?=\s+(?:by|before|no\s+later)\b)/giu;
 /** A deadline of the work, directly in front of the date. "Until" and "not before" are none. */
 const BY_DAY = new RegExp(`\\b(?:by|no later than|not later than|on or before)\\s+(?:on\\s+|(?:this|next|coming)\\s+)*$`, "i");
 /** The hour in front of the date: "by noon Thursday", "before 5 PM on Friday". */
@@ -99,7 +99,7 @@ const TO = new RegExp(`\\b(?:re-?schedul|mov)(?:e|ed|ing)\\b[^.!?]*\\sto\\s+${BE
 
 /** A time that stands alone, "at 10", has to be one: not "at 10 Elm St", and not the first half of "2 to 4 PM". */
 const TIME = new RegExp(`^,?\\s+(at\\s+)?(noon|midnight|(?:1[0-2]|[1-9])(?::[0-5]\\d)?(?:\\s*(?:[ap]\\.m\\.|[ap]m\\b))?)(?!\\s*(?:-|\\u2013|to\\b|or\\b|and\\s+(?:\\d|noon))|[\\d:%]|\\.\\d)(?=([^]*))`, "i");
-function timeBehind(rest: string): string | null {
+export function timeBehind(rest: string): string | null {
   const m = TIME.exec(rest);
   if (!m) return null;
   const plain = /^\d+$/.test(m[2]);
@@ -109,7 +109,7 @@ function timeBehind(rest: string): string | null {
 }
 
 /** Where the sentence before the date begins. The point behind "St." or "a.m." ends none. */
-function sentenceStart(before: string): number {
+export function sentenceStart(before: string): number {
   let start = 0;
   for (const m of before.matchAll(/(\S*)[.!?]\s+(?=[A-Z])/g)) if (!/^(?:st|ave?|rd|dr|ct|ln|pl|blvd|mr|mrs|ms|no|apt|jr|sr|[a-z]|[ap]\.m)$/i.test(m[1])) start = m.index + m[0].length;
   return start;

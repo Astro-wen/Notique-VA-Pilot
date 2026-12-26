@@ -467,6 +467,9 @@ export function herName(text: string, first: string | null | undefined, around =
   const does = "(?:send|review|share|use|pick|choose|decide|text|email|call|pass|forward|give|show|recommend|quote|answer|talk|ask|meet|fill|supply|tell|make\\s+(?:the|those|these|that)\\s+(?:phone\\s+)?calls?|(?<=\\bso\\s+(?:that\\s+)?the\\s+agent\\s+can\\s+)confirm\\s+(?:them|it|these|those))";
   const she = new RegExp(`(?<!\\b(?:whether|if|ask|asks|asking|confirms?|that|when|which|whom|who|where)\\s)\\b([Tt])he agent(?=\\s+(?:(?:can|could|may|will|wants?\\s+to|needs?\\s+to|has\\s+to|(?<=\\b(?:for|[Rr]eminds?|wants?|needs?)\\s+[Tt]he agent\\s+)to)\\s+(?:then\\s+|also\\s+)?${does}\\b|knows\\b))`, "g");
   return text
+    // "Card wording, which the agent must approve". Not a showing or an offer, which a listing agent approves, and not beside somebody else by name.
+    .replace(/\b[Tt]he agent(?=\s+(?:must|has\s+to|needs\s+to|should)\s+(?:first\s+)?approve\b([^.!?;\n]*))/g, (all, behind: string, at: number) =>
+      new RegExp(ABOUT_A_HOME, "i").test(`${text.slice(0, at).split(/[.!?;\n]/).at(-1)} ${behind}`) || /\p{Lu}\p{Ll}+\s+\p{Lu}\p{Ll}+|\b[Aa]sks?\s+\p{Lu}/u.test(text.slice(0, at)) ? all : first)
     // "Carla Dunn has the keys. The agent will call", "Ask Carla for a time so the agent can show it": then it may be Carla.
     .replace(she, (all, t: string, at: number) => ((t === "T" ? /(?<!\d\s)\b\p{Lu}\p{Ll}+\s+\p{Lu}\p{Ll}+/u : /\b[Aa]sks?\s+\p{Lu}[^.!?]*$/u).test(text.slice(0, at)) ? all : first))
     // "Confirm the $340,000 price ceiling with the agent", and never what the listing agent has: a time for a showing, the lockbox, whether the home is still for sale.

@@ -341,7 +341,7 @@ export interface Task {
   /** getTask only, on finished work: what changed for the client since it was delivered, newest first, five at most. */
   changed_after?: ChangedSince[];
   /** getTask only: what the note this was opened from said then and says now, when the User corrected it or a later conversation made the promise anew. The ticket keeps its own words. */
-  corrected?: { before: string; statement: string; /** The day the request has now. */ day?: string | null } | null;
+  corrected?: { before: string; statement: string; /** The day the request has now. */ day?: string | null; /** See Correction. */ by_hand?: true; others?: { before: string; statement: string }[] } | null;
   /** Finished work that carries no file, so nothing is ready to take. */
   no_file?: boolean;
   /** To the User, on a cancelled request: when that was. */

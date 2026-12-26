@@ -360,7 +360,7 @@ export function DraftPanel({ taskId, title, deliverables, next, draft, changes, 
     return () => window.clearTimeout(id);
   }, [text, dayLines, dayShown]);
   const outdated = !!draft?.request_changed;
-  const oldLine = (c: (typeof away)[number]) => `The draft says ${c.found ?? c.was}. ${c.newer ? `The notes now say ${c.now}` : `${userFirst} ${c.now ? `corrected it to ${c.now}` : "took it out"}`}.`;
+  const oldLine = (c: (typeof away)[number]) => `The draft says ${c.found ?? c.was}. ${c.moved ? `${c.moved} moved it to ${c.now}` : c.newer ? `The notes now say ${c.now}` : `${userFirst} ${c.now ? `corrected it to ${c.now}` : "took it out"}`}.`;
   const oldLines = old.map(oldLine).join("\n");
   const saveRef = useRef<(quiet: boolean) => Promise<void>>(async () => {});
   const tell = useRef(onFile);
@@ -376,7 +376,7 @@ export function DraftPanel({ taskId, title, deliverables, next, draft, changes, 
   const writing = working || busy === "redraft";
   // Each line leaves once the VA has filled in what it speaks of. One that asks for an amount or a day that has changed since is not shown.
   const gaps = (draft?.gaps ?? []).flatMap((line) => {
-    const parts = gapNow(line, draft?.corrected_away, changes, corrected);
+    const parts = gapNow(line, draft?.corrected_away?.filter((c) => typeof c.was !== "string" || c.was.length > 4), changes, corrected);
     return parts ? [{ line, parts }] : [];
   });
   const toCheck = openGaps(gaps.map((g) => g.line), text, began);
@@ -574,7 +574,7 @@ export function DraftPanel({ taskId, title, deliverables, next, draft, changes, 
                   <div className="mb-1 font-medium text-ink">Check before you deliver</div>
                   <ul>
                     {away.map((c) => (
-                      <Fold as="li" key={c.was} open={!!c.found}>
+                      <Fold as="li" key={`${c.was} ${c.now}`} open={!!c.found}>
                         <div className={cx(point, "font-medium text-ink")}>{oldLine(c)}</div>
                       </Fold>
                     ))}
