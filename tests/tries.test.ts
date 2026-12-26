@@ -1,6 +1,7 @@
 import assert from "node:assert/strict";
 import { randomUUID } from "node:crypto";
 import { beforeEach, test } from "node:test";
+import { sameTry } from "@/lib/client/tries";
 import type { Profile } from "@/lib/types";
 
 // What is sent a second time because the first answer was lost. The real handlers run against a database held in memory:
@@ -98,4 +99,49 @@ test("a file whose first answer was lost is the file that is there", async () =>
   await assert.rejects(as(grace, "addFile", file), { message: "That file is already here." });
   rows("events").push({ id: randomUUID(), audio_path: `${ruth.id}/${client}/talk.m4a`, source_path: null });
   await assert.rejects(as(ruth, "addFile", { ...file, path: `${ruth.id}/${client}/talk.m4a` }), { message: "That file is already here." });
+});
+
+/* ---------- a message ---------- */
+
+test("the same thing again keeps its id, and another thing gets a new one", () => {
+  const first = sameTry(null, { text: "Yes", files: ["a 1 2"] });
+  assert.equal(sameTry(first, { text: "Yes", files: ["a 1 2"] }).id, first.id);
+  assert.notEqual(sameTry(first, { text: "Yes, please", files: ["a 1 2"] }).id, first.id);
+  assert.notEqual(sameTry(null, { text: "Yes", files: ["a 1 2"] }).id, first.id);
+});
+
+test("a message sent again is kept once, for the User, for a question of the VA and for a reply that was logged", async () => {
+  for (const [who, more, asks] of [[ruth, {}, 0], [grace, { ask: true, seen: null }, 1], [grace, { as_agent: true, channel: "call" }, 0]] as [Profile, Row, number][]) {
+    for (const table of ["task_messages", "audit_log", "notifications"]) rows(table).length = 0;
+    const id = randomUUID();
+    const send = () => as(who, "sendTaskMessage", { id, task_id: request, body: "A shared wall is fine.", ...more });
+    const first = await send();
+    const [log, told] = [rows("audit_log").length, rows("notifications").length];
+    const again = await send();
+    assert.deepEqual([first.id, again.id, again.body, again.sender_name], [id, id, "A shared wall is fine.", first.sender_name]);
+    assert.deepEqual([rows("task_messages").length, rows("audit_log").length, rows("notifications").length], [1, log, told]);
+    assert.equal(rows("audit_log").filter((r) => r.action === "task.ask").length, asks);
+  }
+});
+
+test("a second try is answered also when the request was cancelled since, or when the first is still on its way", async () => {
+  const id = randomUUID();
+  const send = () => as(ruth, "sendTaskMessage", { id, task_id: request, body: "By noon please." });
+  // The first try writes its row between the look and the write of the second.
+  meanwhile = { table: "task_messages", run: () => rows("task_messages").push({ id, task_id: request, sender_id: ruth.id, body: "By noon please." }) };
+  assert.equal((await send()).id, id);
+  assert.equal(rows("task_messages").length, 1);
+  rows("tasks")[0].status = "cancelled";
+  assert.equal((await send()).id, id);
+  await assert.rejects(as(ruth, "sendTaskMessage", { task_id: request, body: "Another one." }), { status: 409 });
+});
+
+test("the id of somebody else's message, or of one on another request, gives nothing away", async () => {
+  const theirs = await as(grace, "sendTaskMessage", { task_id: request, body: "Only for this request." });
+  await assert.rejects(as(ruth, "sendTaskMessage", { id: theirs.id, task_id: request, body: "Mine" }), { status: 500, message: "That was not saved. Try again." });
+  await assert.rejects(as(grace, "sendTaskMessage", { id: theirs.id, task_id: other, body: "Mine" }), { status: 500 });
+  // Two on purpose are two, and a page from before this still sends.
+  await as(ruth, "sendTaskMessage", { id: "none", task_id: request, body: "Yes" });
+  await as(ruth, "sendTaskMessage", { task_id: request, body: "Yes" });
+  assert.equal(rows("task_messages").length, 3);
 });

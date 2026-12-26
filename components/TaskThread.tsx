@@ -4,6 +4,7 @@ import { Send } from "lucide-react";
 import { rpc } from "@/lib/client/api";
 import { CHANNEL_LABEL, correctionForUser, dayNeededBy, dateTime, inSentence, saidAbove } from "@/lib/client/format";
 import { cancelledFor } from "@/lib/cancelled";
+import { sameTry, type Try } from "@/lib/client/tries";
 import { toReader, whoActed } from "@/lib/client/who";
 import type { TaskMessage } from "@/lib/types";
 import { Button, Select, Textarea, composing, cx, useDelayedBusy, useToast } from "./ui";
@@ -54,6 +55,12 @@ interface Props {
 interface Unsent {
   send: string;
   log: string;
+  /** The message that was sent last, until it is known to have arrived. */
+  tried?: Tried;
+}
+interface Tried extends Try {
+  box: "send" | "log";
+  text: string;
 }
 const NOTHING: Unsent = { send: "", log: "" };
 /* Kept on the device for each request, so looking at another one in the middle of a sentence costs nothing. */
@@ -68,13 +75,13 @@ function allUnsent(): Record<string, Unsent & { at: number }> {
   }
 }
 function readUnsent(key: string): Unsent {
-  const { send, log } = allUnsent()[key] ?? NOTHING;
-  return { send, log };
+  const { send, log, tried } = allUnsent()[key] ?? NOTHING;
+  return { send, log, tried };
 }
 function keepUnsent(key: string, words: Unsent) {
   const all = allUnsent();
   delete all[key];
-  if (words.send.trim() || words.log.trim()) all[key] = { ...words, at: Date.now() };
+  if (words.send.trim() || words.log.trim() || words.tried) all[key] = { ...words, at: Date.now() };
   try {
     if (Object.keys(all).length) window.localStorage.setItem(UNSENT_KEY, JSON.stringify(all));
     else window.localStorage.removeItem(UNSENT_KEY);
@@ -168,7 +175,12 @@ function Thread({ unsentKey, taskId, messages, viewer, otherName = "User", disab
   const end = shown[shown.length - 1];
   if (end?.sender_role === "system" && DELIVERED_LINE.test(end.body)) shown = shown.slice(0, -1);
   // Each mode keeps its own text, so words typed as the VA never get filed as the user's reply, or the reverse.
-  const [bodies, setBodies] = useState<Unsent>(() => readUnsent(unsentKey));
+  const [bodies, setBodies] = useState<Unsent>(() => {
+    const kept = readUnsent(unsentKey);
+    const t = kept.tried;
+    // The page went away while a message was on its way. One that did not arrive is back in the box.
+    return t && !kept[t.box].trim() && !messages.some((m) => m.id === t.id) ? { ...kept, [t.box]: t.text } : kept;
+  });
   // Someone who was only writing down what the user said comes back to those words.
   const [mode, setMode] = useState<"send" | "log">(() => (viewer === "va" && bodies.log.trim() && !bodies.send.trim() ? "log" : "send"));
   const body = bodies[mode];
@@ -176,7 +188,12 @@ function Thread({ unsentKey, taskId, messages, viewer, otherName = "User", disab
     setBodies(words);
     keepUnsent(unsentKey, words);
   };
-  const setBody = (next: string) => write({ ...bodies, [mode]: next });
+  const setBody = (next: string) => {
+    if (next.trim()) return write({ ...bodies, [mode]: next });
+    // Taken out by hand, so nothing waits any more.
+    write({ ...bodies, [mode]: "", tried: undefined });
+    setError(null);
+  };
   const [channel, setChannel] = useState("text");
   const [outgoing, setOutgoing] = useState<Outgoing[]>([]);
   const [error, setError] = useState<string | null>(null);
@@ -194,12 +211,26 @@ function Thread({ unsentKey, taskId, messages, viewer, otherName = "User", disab
     if (box && !flow) box.scrollTop = box.scrollHeight;
   }, [count, flow]);
 
+  // A message that was called not sent stands in the thread after all: its words leave the box, and what was typed after them stays.
+  const { tried } = bodies;
+  const arrived = !!tried && ids.has(tried.id) && !outgoing.some((o) => !o.id);
+  useEffect(() => {
+    if (!arrived || !tried) return;
+    const now = bodies[tried.box];
+    const left = now === tried.text ? "" : now.startsWith(`${tried.text}\n`) ? now.slice(tried.text.length + 1) : now;
+    write({ ...bodies, [tried.box]: left, tried: undefined });
+    if (tried.box === "log" && !left) setMode("send");
+    setError(null);
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [arrived]);
+
   // The user's field grows with what they write, up to a few lines.
   useGrow(composerRef, body, 168, flow);
 
   /** The card was closed, or is on its way out, so nothing said in it would be read. */
   const closed = () => !rootRef.current || !!rootRef.current.closest("[inert]");
-  function sayNotSent(text: string, call: () => Promise<unknown>, box: keyof Unsent) {
+  function sayNotSent(sent: Tried, call: () => Promise<unknown>) {
+    const { text, box } = sent;
     // The words wait in the box for next time.
     const kept = readUnsent(unsentKey);
     if (!kept[box].trim()) keepUnsent(unsentKey, { ...kept, [box]: text });
@@ -212,11 +243,11 @@ function Thread({ unsentKey, taskId, messages, viewer, otherName = "User", disab
           void call().then(
             () => {
               const now = readUnsent(unsentKey);
-              if (now[box] === text) keepUnsent(unsentKey, { ...now, [box]: "" });
+              keepUnsent(unsentKey, { ...now, [box]: now[box] === text ? "" : now[box], tried: now.tried?.id === sent.id ? undefined : now.tried });
               toast("Sent.");
               onSent();
             },
-            () => sayNotSent(text, call, box),
+            () => sayNotSent(sent, call),
           ),
       },
     });
@@ -230,25 +261,31 @@ function Thread({ unsentKey, taskId, messages, viewer, otherName = "User", disab
     const key = ++seq.current;
     // The message shows at once, and the field is free for the next one.
     setOutgoing((list) => [...list.filter((o) => !o.id || !ids.has(o.id)), { key, body: text, mine: !log }]);
-    setBody("");
+    // The same words again after a failure are the same message, so what did arrive is not there twice.
+    const sent: Tried = { ...sameTry(bodies.tried, { text, box: sentMode, ask, ...(log ? { channel } : {}) }), box: sentMode, text };
+    write({ ...bodies, [sentMode]: "", tried: sent });
     setError(null);
     if (flow) window.requestAnimationFrame(() => composerRef.current?.scrollIntoView({ block: "nearest" }));
     // The newest message on the screen. One that came since is not answered by this.
     const seen = messages[messages.length - 1]?.id ?? null;
-    const args = { task_id: taskId, body: text, ask, ...(viewer === "va" ? { seen } : {}), ...(log ? { as_agent: true, channel } : {}) };
+    const args = { id: sent.id, task_id: taskId, body: text, ask, ...(viewer === "va" ? { seen } : {}), ...(log ? { as_agent: true, channel } : {}) };
     const call = () => rpc<TaskMessage | null>("sendTaskMessage", args);
     try {
       const row = await call();
       setOutgoing((list) => (row?.id ? list.map((o) => (o.key === key ? { ...o, id: row.id } : o)) : list.filter((o) => o.key !== key)));
+      const now = readUnsent(unsentKey);
+      if (now.tried?.id === sent.id) write({ ...now, tried: undefined });
       // After logging the user's reply, go back to writing as yourself.
       if (log) setMode("send");
       onSent();
     } catch (err) {
-      if (closed()) return sayNotSent(text, call, sentMode);
+      // Only the answer may be lost. The thread is read again and shows what did arrive.
+      if ((err as { status?: number }).status === 0) onSent();
+      if (closed()) return sayNotSent(sent, call);
       // Nothing typed is lost: the words go back into the field they came from.
       setOutgoing((list) => list.filter((o) => o.key !== key));
       const now = readUnsent(unsentKey);
-      write({ ...now, [sentMode]: now[sentMode].trim() ? `${text}\n${now[sentMode]}` : text });
+      write({ ...now, [sentMode]: now[sentMode].trim() ? `${text}\n${now[sentMode]}` : text, tried: sent });
       setError(`Not sent. ${(err as Error).message}`);
     }
   }

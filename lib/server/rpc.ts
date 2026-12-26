@@ -2427,6 +2427,19 @@ async function recentTwin<T>(table: string, match: Record<string, unknown>): Pro
   return ((res.data ?? [])[0] as T | undefined) ?? null;
 }
 
+/** The id a form made for what it sends (lib/client/tries.ts). A page from before that sends none. */
+const triedId = (v: unknown): string => (typeof v === "string" && UUID.test(v) ? v : randomUUID());
+
+/** The row that the first try with this id made. `match` says whose it has to be, so an id never opens the row of somebody else. */
+async function sentBefore<T>(table: string, id: string, match: Record<string, string | null>): Promise<T | null> {
+  let query = db().from(table).select("*").eq("id", id);
+  for (const [k, v] of Object.entries(match)) query = v === null ? query.is(k, null) : query.eq(k, v);
+  return q(await query.maybeSingle()) as T | null;
+}
+
+/** The first try was still on its way and has written its row since: null when this write failed for another reason. */
+const wroteBefore = async <T>(res: { error: { code?: string } | null }, table: string, id: string, match: Record<string, string | null>): Promise<T | null> => (res.error?.code === "23505" ? sentBefore<T>(table, id, match) : null);
+
 /** Whether a request was made with these files. One whose making is not on record yet counts as the same. */
 async function sameFiles(taskId: string, files: string | null): Promise<boolean> {
   const [made] = q(await db().from("audit_log").select("detail").eq("action", "task.create").eq("object_id", taskId).limit(1)) as { detail: { files?: string } | null }[];
@@ -5729,23 +5742,28 @@ export const handlers: Record<string, Handler> = {
   async sendTaskMessage(ctx, args): Promise<TaskMessage> {
     const p = me(ctx);
     const task = await loadTask(p, args.task_id);
+    const onBehalf = isStaff(p) && args.as_agent === true;
+    const id = triedId(args.id);
+    const whose = { task_id: task.id, sender_id: onBehalf ? null : p.id };
+    const said = (row: any): TaskMessage => ({ ...row, sender_name: onBehalf ? undefined : p.name });
+    const first = await sentBefore("task_messages", id, whose);
+    if (first) return said(first);
     if (["cancelled", "dismissed", "suggested"].includes(task.status)) throw new RpcError(task.status === "suggested" ? "Send this request first, then you can message about it." : `This was ${task.status === "dismissed" ? "dismissed" : "cancelled"}, so messages are closed.`, 409);
     const body = str(args.body, "Message", 4000);
     const staffUser = isStaff(p);
-    const onBehalf = staffUser && args.as_agent === true;
     const channel = onBehalf ? str(args.channel, "Channel", 10) : staffUser && typeof args.channel === "string" ? args.channel : "in_app";
     if (!["in_app", "text", "email", "call"].includes(channel)) throw new RpcError("Choose how they replied.");
     if (onBehalf && channel === "in_app") throw new RpcError("Choose how they replied.");
     const senderRole = !staffUser || onBehalf ? "agent" : "va";
     // On record before the reply is, so there is no moment in which the reply clears more than the VA had read.
-    const id = randomUUID();
     if (staffUser && args.seen !== undefined) wrote(await db().from("audit_log").insert({ actor_id: p.id, action: ANSWERED, object_type: "task", object_id: task.id, detail: { by: "reply", message: id, ...(await readTo(task.id, args)) } }).select("id"));
     const asks = senderRole === "va" && args.ask === true && OPEN_WORK.includes(task.status);
     // Which message the question is, for as long as it waits.
     if (asks) wrote(await db().from("audit_log").insert({ actor_id: p.id, action: ASKED, object_type: "task", object_id: task.id, detail: { message: id } }).select("id"));
-    const row = wrote(
-      await db().from("task_messages").insert({ id, task_id: task.id, sender_id: onBehalf ? null : p.id, sender_role: senderRole, channel, body }).select("*").single(),
-    ) as any;
+    const res = await db().from("task_messages").insert({ id, ...whose, sender_role: senderRole, channel, body }).select("*").single();
+    const twin = await wroteBefore(res, "task_messages", id, whose);
+    if (twin) return said(twin);
+    const row = wrote(res);
 
     if (asks) {
       const pause = pauseTimerPatch(task);
@@ -5756,7 +5774,7 @@ export const handlers: Record<string, Handler> = {
     } else if (task.status === "waiting") {
       wrote(await db().from("tasks").update({ status: "in_progress" }).eq("id", task.id).eq("status", "waiting").select("id"));
     }
-    return { ...row, sender_name: onBehalf ? undefined : p.name };
+    return said(row);
   },
 
   async deliverTask(ctx, args): Promise<Task> {
