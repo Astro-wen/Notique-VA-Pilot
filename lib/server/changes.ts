@@ -562,7 +562,7 @@ export function changedSince(task: AnyTask, notes: ChangeNote[], steps: Map<stri
   // What the draft says counts for the old day and the old amount only: its other words can be about anything.
   const says = ownWords(task);
   const kept = changesIn(task, notes, steps, Date.parse(task.created_at), to).filter((c) => (!c.early || namesFigure(says, c)) && !elsewhere(request, c.note, c.before) && (namesOld(says, c, task.created_at) || shares(request, c.note, c.before, names)));
-  return shown(withOtherDays(task, notes, kept, Date.parse(task.created_at), to, names[0]));
+  return shown(withOtherDays({ ...task, text: null }, notes, kept, Date.parse(task.created_at), to, names[0]));
 }
 
 const requestOf = (task: AnyTask) => ({ title: task.title, text: `${task.title} ${task.description}`, words: `${task.title}. ${withoutCorrection(task.description)}` });
@@ -590,7 +590,6 @@ const namesFigure = (says: string, c: Found) => {
 function withOtherDays(task: AnyTask, notes: ChangeNote[], kept: Found[], from: number, to: number, client?: string): Found[] {
   if (!task.said_on) return kept;
   const request = [task.title, withoutCorrection(task.description), task.promise ?? ""];
-  const sent = task.status === "delivered" ? task.text : null;
   const later = (n: ChangeNote) => Date.parse(n.created_at) > from && Date.parse(n.created_at) <= to;
   const known = new Map(notes.map((n) => [n.id, n]));
   /** Whether no note from before the request stands behind it. */
@@ -608,7 +607,7 @@ function withOtherDays(task: AnyTask, notes: ChangeNote[], kept: Found[], from: 
     .filter((n) => n.checked && n.id !== task.origin_fact_id && [...MATTERS, PROMISES].includes(n.section) && !!n.event_day && n.event_day >= (task.said_on as string) && stands(n) && alone(n))
     .flatMap((n) => {
       const day = (words: string[]) => olderDay(words, n.statement, n.subject, readOn(n), client ?? "");
-      const older = day(request) ?? (sent ? day([...request, sent]) : null);
+      const older = day(request) ?? (task.text ? day([...request, task.text]) : null);
       return older ? [{ thing: older.thing, at: n.created_at, change: { note: n, before: older.said, at: n.created_at, byUser: false, older_day: older.day } }] : [];
     })
     .sort(newest);
