@@ -510,9 +510,13 @@ export function AgentProject({ projectId, preview, onBack, onDeleted, openReques
   const line = projectLine(data.facts.some((f) => f.section === "budget") ? { ...data.project, budget: null } : data.project);
 
   // The newest conversation. A checked one where nothing came up is passed over. One nobody has checked yet says why it gave no notes.
-  const withNotes = new Set([...data.facts, ...(data.historyFacts ?? []), ...(data.needsInput ?? []), ...(data.userAnswered ?? [])].map((f) => f.event_id));
+  const everyNote = [...data.facts, ...(data.historyFacts ?? []), ...(data.needsInput ?? []), ...(data.userAnswered ?? [])];
+  const withNotes = new Set(everyNote.map((f) => f.event_id));
   const recent = data.events.filter((e) => e.summary || withNotes.has(e.id)).sort((a, b) => b.occurred_at.localeCompare(a.occurred_at));
-  const latest = recent.find((e) => withNotes.has(e.id) || e.status === "ready" || e.status === "in_review") ?? recent[0];
+  const tells = (e: EventRow) => withNotes.has(e.id) || e.status === "ready" || e.status === "in_review";
+  // A note that only names a person, say an inspector and a number, does not take the place of the last real talk. The person stands under People and roles.
+  const onlyPeople = (e: EventRow) => e.source === "note" && withNotes.has(e.id) && everyNote.every((f) => f.event_id !== e.id || f.section === "people");
+  const latest = recent.find((e) => tells(e) && !onlyPeople(e)) ?? recent.find(tells) ?? recent[0];
   // Nothing is checked yet, and the newest conversation says when it will be. Then the single notes need not say it.
   // Without an assistant nobody says when, so they do.
   const mixed = !vaName || !latest || latest.status === "submitted" || !withNotes.has(latest.id) || data.facts.some((f) => !f.unverified);
