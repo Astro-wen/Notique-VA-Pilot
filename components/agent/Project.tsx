@@ -2,6 +2,7 @@
 import { useEffect, useLayoutEffect, useRef, useState } from "react";
 import { ChevronDown, ChevronLeft, ChevronRight, Clock, FileText, Pencil, Plus } from "lucide-react";
 import { ApiError, rpc } from "@/lib/client/api";
+import { isAnswer } from "@/lib/client/asked";
 import { MAYBE_DROPPED, SOURCE_LABEL, dateOnly, dateTime, dueOrder, expectedOpen, inSentence, projectLine, requestParts } from "@/lib/client/format";
 import { notStarted, withBack } from "@/lib/client/back";
 import { namedAs } from "@/lib/client/finished";
@@ -438,13 +439,16 @@ export function AgentProject({ projectId, preview, onBack, onDeleted, openReques
     vaName,
     say: async (fact, to) => {
       if (fact.unverified && to) return correct(fact, to);
+      let saved: { back?: boolean };
       try {
-        await (fact.unverified ? rpc("correctFact", { fact_id: fact.id, not_true: true, from_statement: fact.statement }) : rpc("answerFact", { fact_id: fact.id, answer: "not_right", from_statement: fact.statement, ...to }));
+        // Under an answer it is the answer that is not right, and she gives another one.
+        saved = await (to && isAnswer(fact) ? rpc("answerFact", { fact_id: fact.id, answer: "answer", words: to.statement, answer_at: fact.answer?.at }) : fact.unverified ? rpc("correctFact", { fact_id: fact.id, not_true: true, from_statement: fact.statement }) : rpc("answerFact", { fact_id: fact.id, answer: "not_right", from_statement: fact.statement, ...to }));
       } catch (err) {
         if (err instanceof ApiError && err.status === 409) await reload(true);
         throw err;
       }
       await reload(true);
+      return saved;
     },
     undo: async (fact) => {
       if (fact.unverified) return correct(fact, null);

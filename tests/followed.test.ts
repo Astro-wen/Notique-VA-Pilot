@@ -1222,7 +1222,7 @@ test("move: a submitted conversation somebody else added is the VA's to move, an
   const before = snapshot();
   await assert.rejects(user("moveEvent", { event_id: second, project_id: GIL }), { status: 403, message: "Ask Patrick to move it." });
   await assert.rejects(user("deleteEvent", { event_id: second }), { status: 403, message: "Ask Patrick to delete it." });
-  await assert.rejects(va("moveEvent", { event_id: first, project_id: GIL }), { message: '"Gil called" changed a note from this conversation. Reopen "Gil called" first.' });
+  await assert.rejects(va("moveEvent", { event_id: first, project_id: GIL }), { message: '"Gil called" changed a note from this conversation. This conversation can be deleted here and added again to the right client.' });
   assert.equal(snapshot(), before);
   await move(va, second, { project_id: GIL }, [NEW_COMPS]);
   assert.deepEqual([comps.origin_fact_id, comps.description, comps.project_id, cleaners.status], [factOf(first).id, COMPS.suggested_task.description, PROJECT, "received"]);
@@ -4408,4 +4408,165 @@ test("e21: the photo day stood only in the promise, and a later conversation nam
   const found = await list();
   assert.deepEqual(found.map((c) => [c.statement, c.before, c.older_day]), [["The photo session at 14 Birch Court is December 29 at 10 AM.", WHEN, `${year}-12-28`]]);
   assert.match(amountParts(ticket.description as string, found as never).map((p) => (p.now ? `~${p.text}~${p.now}` : p.text)).join(""), /~Monday, December 28 at 2 PM~December 29 at 10 AM, and ask/);
+});
+
+/* ---------- The fifth wave: answers, corrections and Wrong client ---------- */
+
+/** A verified note with this sentence, and what the User says about it. */
+async function checkedNote(over: Row = {}) {
+  const event = await add(user, "Price talk", "text_upload", [{ section: "budget", tag: "Budget", statement: "Offer $450,000 on 12 Pine Street.", ...over }]);
+  await submit(event);
+  const note = factOf(event);
+  const say = (more: Row = {}) => user("answerFact", { fact_id: note.id, answer: "not_right", from_statement: note.statement, ...more });
+  const page = async () => {
+    const d = await user("getProject", { project_id: PROJECT });
+    return [d.facts.map((f: Row) => f.id), d.userAnswered.map((f: Row) => f.answer.text)];
+  };
+  const today = async () => (await va("vaWorklist", {})).groups.flatMap((g: Row) => g.items).filter((i: Row) => i.kind === "note").map((i: Row) => i.title);
+  return { event, note, say, page, today };
+}
+
+test("e8 e19 e46: a correction back to the note's own words is taken back, as Undo does", async () => {
+  const { event, note, say, page, today } = await checkedNote();
+  const stands = async () => {
+    assert.deepEqual([await page(), await today(), note.verdict, note.resolved_at], [[[note.id], []], [], "approved", null]);
+    // Nothing of it is left for the VA who opens the conversation again.
+    assert.equal((await va("getEvent", { event_id: event })).facts[0].answer, null);
+  };
+  await say({ statement: "Offer $435,000 on 12 Pine Street." });
+  assert.deepEqual(await page(), [[], ["Offer $435,000 on 12 Pine Street."]]);
+  assert.equal((await today()).length, 1);
+  await say({ statement: " offer $450,000  on 12 Pine Street" });
+  await stands();
+  // Not true, and then the sentence as it was. And after two corrections.
+  await say();
+  await say({ statement: note.statement });
+  await stands();
+  for (const amount of ["435,000", "440,000", "450,000"]) await say({ statement: `Offer $${amount} on 12 Pine Street.` });
+  await stands();
+  // Undo of a second correction leaves the first one, and then it can still go.
+  await say({ statement: "Offer $435,000 on 12 Pine Street." });
+  await say({ statement: "Offer $440,000 on 12 Pine Street." });
+  await user("answerFact", { fact_id: note.id, answer: "undo" });
+  assert.deepEqual(await page(), [[], ["Offer $435,000 on 12 Pine Street."]]);
+  await user("answerFact", { fact_id: note.id, answer: "undo" });
+  await stands();
+  // Other words are a correction again.
+  await say({ statement: "Offer $460,000 on 12 Pine Street." });
+  assert.deepEqual(await page(), [[], ["Offer $460,000 on 12 Pine Street."]]);
+});
+
+test("e19: the same words with another day are still a correction, and with the note's day none", async () => {
+  const [[ymd, words], [other]] = [soonDay(4), soonDay(5)];
+  const { note, say, page } = await checkedNote({ section: "timeline", tag: "Deadline", statement: `The financing deadline is ${words}.`, follow_up_date: ymd });
+  await say({ statement: "The financing deadline is later.", follow_up_date: other });
+  await say({ statement: note.statement });
+  assert.deepEqual(await page(), [[], [note.statement]]);
+  await say({ statement: note.statement, follow_up_date: ymd });
+  assert.deepEqual(await page(), [[note.id], []]);
+});
+
+/** A note and an open question the User was asked about, with the answers. */
+async function askedNotes(words: string) {
+  const event = await add(user, "People talk", "text_upload", [{ section: "people", tag: "Decides", statement: "Dana signs alone." }, { section: "questions", statement: "When does Dana want to close?" }]);
+  const [note, open] = [factOf(event), factOf(event, 1)];
+  for (const f of [note, open]) await va("setVerdict", { fact_id: f.id, verdict: "insufficient" });
+  await va("setQuestion", { fact_id: note.id, question: "Does Dana sign alone?" });
+  await va("submitEvent", { event_id: event, checks: CHECKS });
+  await user("answerFact", { fact_id: note.id, answer: "answer", asked: "Does Dana sign alone?", words });
+  await user("answerFact", { fact_id: open.id, answer: "answer", asked: null, words: "In March." });
+  const answer = async (id: string, who = user) => (await who("getProject", { project_id: PROJECT })).userAnswered.find((f: Row) => f.id === id)?.answer;
+  const change = (id: string, to: string, at: string) => user("answerFact", { fact_id: id, answer: "answer", words: to, answer_at: at });
+  return { event, note, open, answer, change };
+}
+
+test("e48: an answer can be changed until the VA has settled it, and Undo brings the one before back", async () => {
+  const { note, open, answer, change } = await askedNotes("No, her sister signs too.");
+  for (const f of [note, open]) {
+    const first = await answer(f.id);
+    await change(f.id, "Changed my mind.", first.at);
+    const now = await answer(f.id, va);
+    assert.deepEqual([now.text, now.question], ["Changed my mind.", first.question]);
+    // What stood on another screen is no longer the answer.
+    await assert.rejects(change(f.id, "Third.", first.at));
+    await user("answerFact", { fact_id: f.id, answer: "undo" });
+    assert.deepEqual([(await answer(f.id)).text, (await answer(f.id)).question], [first.text, first.question]);
+  }
+  // Taken back altogether, the question is asked as it was.
+  await user("answerFact", { fact_id: note.id, answer: "undo" });
+  const asked = (await user("getProject", { project_id: PROJECT })).needsInput.find((f: Row) => f.id === note.id);
+  assert.equal(asked.question, "Does Dana sign alone?");
+  await assert.rejects(change(note.id, "Third.", new Date().toISOString()));
+  // The VA is done with the other one.
+  await va("resolveFact", { fact_id: open.id });
+  const done = await answer(open.id);
+  assert.equal(done.settled, true);
+  await assert.rejects(change(open.id, "In April.", done.at));
+});
+
+test("e28: the VA's page knows which answers leave the note as it is", async () => {
+  for (const [words, leaves] of [["Yes, she does.", true], ["No, her sister signs too.", undefined]] as const) {
+    clean();
+    const { note, answer } = await askedNotes(words);
+    assert.equal((await answer(note.id, va)).leaves, leaves);
+    assert.equal("leaves" in (await answer(note.id)), false);
+  }
+  clean();
+  const { note, say } = await checkedNote();
+  await say({ statement: "Offer $455,000 on 12 Pine Street." });
+  assert.equal((await va("getProject", { project_id: PROJECT })).userAnswered.find((f: Row) => f.id === note.id).answer.leaves, undefined);
+});
+
+test("e57: a request the submit had cancelled is not put to the User again while the conversation is only reopened", async () => {
+  const { second, cleaners } = await connie();
+  const doubts = async () => {
+    const home = (await user("listProjects", {}) as unknown as Row[])[0].with_assistant.find((t: Row) => t.id === cleaners.id);
+    const page = (await user("getProject", { project_id: PROJECT })).tasks.find((t: Row) => t.id === cleaners.id);
+    const one = (await user("getTask", { task_id: cleaners.id })).task;
+    const theirs = (await va("vaTasks", { agent_id: USER.id }) as unknown as Row[]).find((t) => t.id === cleaners.id);
+    return [home?.maybe_dropped ?? null, page?.maybe_dropped ?? null, one.maybe_dropped ?? null, theirs?.maybe_dropped ?? null];
+  };
+  // Before the first check the User is asked, as ever.
+  assert.deepEqual(await doubts(), Array(4).fill("Connie called"));
+  await submit(second);
+  assert.equal(cleaners.status, "cancelled");
+  await va("reopenEvent", { event_id: second });
+  assert.equal(cleaners.status, "received");
+  assert.deepEqual(await doubts(), [null, null, null, "Connie called"]);
+  await submit(second);
+  assert.equal(cleaners.status, "cancelled");
+  // The VA takes the tick off this time: it is needed, and nobody is asked.
+  await va("reopenEvent", { event_id: second });
+  await va("updateEventMeta", { event_id: second, settles: [] });
+  await submit(second);
+  assert.equal(cleaners.status, "received");
+  assert.deepEqual(await doubts(), Array(4).fill(null));
+  // A later conversation can still ask.
+  await add(user, "Connie wrote", "text_upload", [], [factOf(cleaners.origin_event_id, 1).id]);
+  assert.deepEqual(await doubts(), Array(4).fill("Connie wrote"));
+});
+
+test("e20: the window tells the User how many open requests go with a conversation", async () => {
+  const event = await add(user, "First meeting", "text_upload", [COMPS, CLEANERS]);
+  await submit(event);
+  const asks = async (who = user) => who("deleteRefused", { event_id: event });
+  assert.deepEqual([await asks(), await asks(va)], [{ why: null, cancels: 2 }, { why: null, cancels: 2 }]);
+  // One that is cancelled already is no news.
+  await user("cancelTask", { task_id: tables.tasks[0].id });
+  assert.deepEqual(await asks(), { why: null, cancels: 1 });
+  await user("cancelTask", { task_id: tables.tasks[1].id });
+  assert.deepEqual(await asks(), { why: null });
+});
+
+test("e17: the window never asks for a Reopen that is not offered any more", async () => {
+  const first = await add(user, "First meeting", "text_upload", [COMPS]);
+  await submit(first);
+  const second = await add(user, "Connie called", "text_upload", [{ ...NEW_COMPS, supersedes_id: factOf(first).id }]);
+  await submit(second);
+  const move = () => va("moveEvent", { event_id: first, client_name: "Gil Ferris" });
+  await assert.rejects(move(), { message: '"Connie called" changed a note from this conversation. Reopen "Connie called" first.' });
+  Object.assign(tables.events.find((e) => e.id === second) as Row, { submitted_at: new Date(Date.now() - 25 * 3600 * 1000).toISOString() });
+  await assert.rejects(move(), { message: '"Connie called" changed a note from this conversation. This conversation can be deleted here and added again to the right client.' });
+  await va("deleteEvent", { event_id: first });
+  assert.equal(tables.events.length, 1);
 });

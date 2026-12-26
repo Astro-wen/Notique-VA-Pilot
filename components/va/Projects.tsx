@@ -630,7 +630,7 @@ export function ProjectView({ nav, projectId, tab, taskId, note }: { nav: VaNav;
                   await reload(true);
                 }}
                 replies={replies}
-                settle={(f, { busy, close }) => <SettleAnswer fact={f} tz={tz} checking={data.events.find((e) => e.id === f.event_id)?.status === "submitted" ? undefined : () => nav.go("event", { id: f.event_id })} busy={busy} onDone={close} onSaved={() => reload(true).then(nav.refreshCounts)} />}
+                settle={(f, { busy, close }) => <SettleAnswer fact={f} tz={tz} user={first} checking={data.events.find((e) => e.id === f.event_id)?.status === "submitted" ? undefined : () => nav.go("event", { id: f.event_id })} busy={busy} onDone={close} onSaved={() => reload(true).then(nav.refreshCounts)} />}
               />
             )}
             <DoneNotes facts={data.closed ?? []} tz={tz} userName={first} onResolved={setResolved} />

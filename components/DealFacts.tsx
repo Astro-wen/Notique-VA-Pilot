@@ -4,7 +4,7 @@ import { BadgeCheck, CalendarClock, Check, ChevronDown, CircleDashed } from "luc
 import type { AmountPart } from "@/lib/client/amounts";
 import { namesOldAmount, saysAgain } from "@/lib/client/figures";
 import { correctedParts, withOldDay } from "@/lib/client/promises";
-import { canSayNotRight } from "@/lib/client/asked";
+import { canSayNotRight, isAnswer } from "@/lib/client/asked";
 import { clock, dateOnly, dayUnder, inSentence, oldDay } from "@/lib/client/format";
 import { OPEN_SECTIONS, PROFILE_GROUPS, type Fact } from "@/lib/types";
 import { sentTo } from "@/lib/client/who";
@@ -169,8 +169,8 @@ export function FactRow({ fact, tz, action, asUser, userName, sourced, mixed = t
 /** Work the User asked for is done once its ticket is delivered. A promise still has to reach the client. */
 const isDelivered = (f: Fact) => f.tag === "Request" && !!f.work_delivered_at;
 
-/** What she corrects: the note, or what she said herself while her assistant has not settled that. */
-const asSaid = (f: Fact): Fact => (f.answer?.not_right === "words" ? { ...f, statement: f.answer.text, follow_up_date: f.answer.day === undefined ? f.follow_up_date : f.answer.day } : f);
+/** What she corrects: the note, or what she said or answered herself while her assistant has not settled that. An answer has no day. */
+const asSaid = (f: Fact): Fact => (isAnswer(f) ? { ...f, section: "questions", statement: f.answer?.text ?? "", follow_up_date: null, answer: null } : f.answer?.not_right === "words" ? { ...f, statement: f.answer.text, follow_up_date: f.answer.day === undefined ? f.follow_up_date : f.answer.day } : f);
 
 /** How long Undo stays beside what she just said about a note. */
 const UNDO_MS = 8000;
@@ -180,7 +180,7 @@ export interface NotRight {
   fixes: Fixes;
   /** Her assistant's first name. */
   vaName: string | null;
-  /** Saves what is right, or null for not true. Both resolve once the page shows it, and throw with a sentence for the person. */
+  /** Saves what is right, or null for not true. Both resolve once the page shows it, and throw with a sentence for the person. `back`: they were the words of the note, so what she had said is taken back. */
   say: (fact: Fact, to: Correction | null) => Promise<unknown>;
   undo: (fact: Fact) => Promise<unknown>;
 }
@@ -249,7 +249,8 @@ export function DealFacts({
     if (!notRight || busy) return;
     const { fixes, vaName, say, undo } = notRight;
     if (to && to !== "no") {
-      if (fixes.same(asSaid(fact))) return fixes.stop(fact.id);
+      // After "Not true" the sentence as it stands says that it is true after all.
+      if (fixes.same(asSaid(fact)) && fact.answer?.not_right !== "no") return fixes.stop(fact.id);
       const missing = fixes.missing(asSaid(fact));
       if (missing) return setFailed({ id: fact.id, message: missing });
     }
@@ -259,11 +260,10 @@ export function DealFacts({
     window.clearTimeout(saidFor.current);
     if (goes) answered.hold(fact);
     try {
-      if (!to) await undo(fact);
-      else await say(fact, to === "no" ? null : to);
+      const saved = to ? ((await say(fact, to === "no" ? null : to)) as { back?: boolean } | undefined) : await undo(fact).then(() => undefined);
       if (to) fixes.stop(fact.id);
       if (goes) answered.settle(fact.id, "Removed.", () => undo(fact));
-      setSaid(to && !goes ? { fact, text: fact.unverified ? "Saved." : sentTo(vaName) } : null);
+      setSaid(to && !goes && !saved?.back ? { fact, text: fact.unverified ? "Saved." : sentTo(vaName) } : null);
       if (to && !goes) saidFor.current = window.setTimeout(() => setSaid(null), UNDO_MS);
     } catch (err) {
       if (goes) answered.release(fact.id);
@@ -289,6 +289,62 @@ export function DealFacts({
     }
   }
 
+  const fixBox = (f: Fact, fixes: Fixes) => (
+    <div className="py-3">
+      <p className="mb-2 text-[15px] font-semibold">What is right?</p>
+      <FixNote
+        fact={asSaid(f)}
+        fixes={fixes}
+        label="What is right?"
+        busy={busy === `${f.id}:say`}
+        onTyped={() => setFailed(null)}
+        onSave={() => void tell(f, fixes.result(asSaid(f)))}
+        onCancel={() => {
+          fixes.stop(f.id);
+          setFailed(null);
+        }}
+        beside={
+          f.answer?.not_right === "no" || isAnswer(f) ? null : (
+            <Button size="sm" variant="ghost" busy={busy === `${f.id}:no`} onClick={() => void tell(f, "no")}>
+              Not true
+            </Button>
+          )
+        }
+      />
+    </div>
+  );
+  const notRightButton = (f: Fact, fixes: Fixes) => (
+    <Button
+      variant="ghost"
+      size="sm"
+      className="-ml-3 !font-normal !text-ink-3"
+      onClick={() => {
+        if (busy) return;
+        setFailed(null);
+        fixes.start(f.id);
+      }}
+    >
+      Not right
+    </Button>
+  );
+  const justSaid = (f: Fact) => (
+    <Fold open={said?.fact.id === f.id} enter>
+      <p className="flex items-center gap-2 pb-3 text-[13px] text-ink-2 pointer-coarse:text-sm" role="status">
+        <Check className="h-4 w-4 shrink-0 text-ok" aria-hidden />
+        {said?.fact.id === f.id ? said.text : null}
+        <Button variant="link" size="sm" busy={busy === `${f.id}:say`} onClick={() => said && void tell(said.fact, null)}>
+          Undo
+        </Button>
+      </p>
+    </Fold>
+  );
+  const notSaved = (f: Fact) =>
+    failed?.id === f.id ? (
+      <p role="alert" className="-mt-1 pb-3 text-[13px] text-bad pointer-coarse:text-sm">
+        {failed.message}
+      </p>
+    ) : null;
+
   return (
     <div className={collapsible ? "divide-y divide-line overflow-hidden rounded-xl border border-line bg-white" : "space-y-4"}>
       {(asUser ? USER_GROUPS : PROFILE_GROUPS).map((g) => {
@@ -311,7 +367,7 @@ export function DealFacts({
                 // She answered, and the VA has not approved or edited the note since.
                 const unsettled = !!f.answer && f.verdict === "insufficient";
                 // Until then she can put her own words right.
-                const canSay = canSayNotRight(f) && (!unsettled || !!f.answer?.not_right);
+                const canSay = unsettled ? !f.answer?.settled : canSayNotRight(f);
                 const canClose = !f.unverified && !unsettled && OPEN_SECTIONS.includes(f.section);
                 const say = f.section === "next_steps" ? "Mark done" : "Mark resolved";
                 if (!resolveInPlace) return <FactRow key={f.id} fact={f} tz={tz} asUser={asUser} mixed={mixed} change={changes?.get(f.id)} parts={correctedParts(f, facts, tz)} />;
@@ -320,28 +376,7 @@ export function DealFacts({
                     {(held) => (
                       <div id={`note-${f.id}`} className="-mx-2 rounded-lg px-2">
                         {notRight?.fixes.open === f.id && canSay ? (
-                          <div className="py-3">
-                            <p className="mb-2 text-[15px] font-semibold">What is right?</p>
-                            <FixNote
-                              fact={asSaid(f)}
-                              fixes={notRight.fixes}
-                              label="What is right?"
-                              busy={busy === `${f.id}:say`}
-                              onTyped={() => setFailed(null)}
-                              onSave={() => void tell(f, notRight.fixes.result(asSaid(f)))}
-                              onCancel={() => {
-                                notRight.fixes.stop(f.id);
-                                setFailed(null);
-                              }}
-                              beside={
-                                f.answer?.not_right === "no" ? null : (
-                                  <Button size="sm" variant="ghost" busy={busy === `${f.id}:no`} onClick={() => void tell(f, "no")}>
-                                    Not true
-                                  </Button>
-                                )
-                              }
-                            />
-                          </div>
+                          fixBox(f, notRight.fixes)
                         ) : (
                         <FactRow
                           fact={f}
@@ -352,22 +387,7 @@ export function DealFacts({
                           mixed={mixed}
                           change={changes?.get(f.id)}
                           parts={correctedParts(f, facts, tz)}
-                          inside={
-                            notRight && canSay ? (
-                              <Button
-                                variant="ghost"
-                                size="sm"
-                                className="-ml-3 !font-normal !text-ink-3"
-                                onClick={() => {
-                                  if (busy) return;
-                                  setFailed(null);
-                                  notRight.fixes.start(f.id);
-                                }}
-                              >
-                                Not right
-                              </Button>
-                            ) : null
-                          }
+                          inside={notRight && canSay ? notRightButton(f, notRight.fixes) : null}
                           lineAction={
                             asUser && canClose ? (
                               <Button variant="link" size="sm" className="!text-ink-2" busy={busy === f.id} disabled={held} onClick={() => void close(f)}>
@@ -389,22 +409,10 @@ export function DealFacts({
                           }
                         />
                         )}
-                        <Fold open={said?.fact.id === f.id} enter>
-                          <p className="flex items-center gap-2 pb-3 text-[13px] text-ink-2 pointer-coarse:text-sm" role="status">
-                            <Check className="h-4 w-4 shrink-0 text-ok" aria-hidden />
-                            {said?.fact.id === f.id ? said.text : null}
-                            <Button variant="link" size="sm" busy={busy === `${f.id}:say`} onClick={() => said && void tell(said.fact, null)}>
-                              Undo
-                            </Button>
-                          </p>
-                        </Fold>
+                        {justSaid(f)}
                         {canClose && setDay ? <SetDay fact={f} onSave={setDay} /> : null}
                         {unsettled && settle ? settle(f, { busy: held || busy === f.id, close: () => void close(f) }) : null}
-                        {failed?.id === f.id ? (
-                          <p role="alert" className="-mt-1 pb-3 text-[13px] text-bad pointer-coarse:text-sm">
-                            {failed.message}
-                          </p>
-                        ) : null}
+                        {notSaved(f)}
                       </div>
                     )}
                   </AnswerRow>
@@ -446,7 +454,18 @@ export function DealFacts({
           <Fold open={!!chosen.answered} enter>
             <div className="divide-y divide-line px-4">
               {questions.map((f) => (
-                <AnsweredNote key={f.id} note={f.statement} answer={f.answer} tz={tz} />
+                <div key={f.id}>
+                  {notRight?.fixes.open === f.id && !f.answer?.settled ? (
+                    fixBox(f, notRight.fixes)
+                  ) : (
+                    <>
+                      <AnsweredNote note={f.statement} answer={f.answer} tz={tz} />
+                      {notRight && !f.answer?.settled ? <div className="-mt-2 pb-1.5">{notRightButton(f, notRight.fixes)}</div> : null}
+                    </>
+                  )}
+                  {justSaid(f)}
+                  {notSaved(f)}
+                </div>
               ))}
             </div>
           </Fold>

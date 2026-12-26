@@ -73,14 +73,14 @@ import { lastWord } from "@/lib/lastWord";
 import { withoutFile } from "./done";
 import { CANCELLED, EDITED, OPENED, REOPENED, calledOff, firstOpened, givenOn, lastChanged, openedSince, unopenedOn } from "./opened";
 import { userNoteHandlers } from "./userNotes";
-import { lastTalk, withSummariesThatHold } from "./lastTalk";
+import { lastTalk, leavesIt, withSummariesThatHold, type SummaryNote } from "./lastTalk";
 import { firstName, whoActed } from "@/lib/client/who";
 import { PAST, clientNamed, fromPast, hasNothing, toPast } from "./pastClients";
 import { comingUp } from "./comingUp";
 import { newAssistant, noteAssistant, sawAssistant } from "./newAssistant";
 import { guessedIn } from "@/lib/client/guessed";
 import { ANSWER_MAX, ASK, NOT_TRUE, QUESTION_MAX, SETTLED, askWith, readOnNotes, type NoteRow } from "./questions";
-import { canSayNotRight, wantsWords } from "@/lib/client/asked";
+import { canSayNotRight, sameWords, wantsWords } from "@/lib/client/asked";
 import { pendingSenderCount, syncAllMailboxes } from "./mail/sync";
 import { practiceMailAllowed } from "./mail/practice/allowed";
 import type {
@@ -849,6 +849,7 @@ async function bringBack(projectId: string, noteId: string, said: string): Promi
 }
 
 /** What a thread says when a conversation is open again, and with it the ticket. */
+// The doubts know it, see doubt.ts.
 const openAgain = (p: Profile, title: string) => `${p.name.split(" ")[0]} is checking "${title}" again. This is open again.`;
 
 async function systemMessage(taskId: string, body: string) {
@@ -1398,14 +1399,20 @@ async function whileOpen(eventIds: string[], write: (eventId: string) => Promise
   }
 }
 
+/** A submitted conversation can be opened again for one day. */
+const canReopen = (e: { submitted_at: string | null }) => !!e.submitted_at && Date.now() - new Date(e.submitted_at).getTime() < 24 * 3600 * 1000;
+
 /**
  * The conversation of these notes is about to move, or its User deletes it. What replaced them replaces the notes before
  * them from now on. A note that is locked cannot be pointed at another one, so its conversation has to be opened first.
+ * Where that is over, a VA can still delete the one that was to move.
  */
 async function newerNotesOf(notes: { id: string }[], ask = ""): Promise<NewerNote[]> {
   const newer = await newerNotes(notes);
-  const [locked] = await inParts(Array.from(new Set(newer.map((f) => f.event_id))), 100, async (part) => q(await db().from("events").select("title").in("id", part).in("status", ["submitted", "escalated"])) as { title: string }[]);
-  if (locked) throw new RpcError(`"${locked.title}" changed a note from this conversation. ${ask || `Reopen "${locked.title}" first.`}`, 409);
+  const locks = await inParts(Array.from(new Set(newer.map((f) => f.event_id))), 100, async (part) => q(await db().from("events").select("title,status,submitted_at").in("id", part).in("status", ["submitted", "escalated"])) as { title: string; status: string; submitted_at: string | null }[]);
+  const closed = locks.find((e) => e.status === "submitted" && !canReopen(e));
+  const locked = closed ?? locks[0];
+  if (locked) throw new RpcError(`"${locked.title}" changed a note from this conversation. ${ask || (closed ? "This conversation can be deleted here and added again to the right client." : `Reopen "${locked.title}" first.`)}`, 409);
   return newer;
 }
 
@@ -1783,6 +1790,8 @@ interface Leaving {
   gone: string[];
   /** Of these, the open requests the product made from the conversation. */
   open: string[];
+  /** Of these, every open request, also one the User sent. */
+  asked: string[];
   /** Cancelled after somebody had begun. What was written there belongs to the conversation. */
   history: Task[];
   /** A later conversation of the same client made the promise anew, so its ticket stays there. */
@@ -1841,7 +1850,7 @@ async function ticketsLeaving(p: Profile, event: { id: string; agent_id?: string
   const others = Array.from(new Set(held.flatMap((h) => [...h.notes]))).filter((id) => !mine.has(id));
   const standing = (await inParts(others, 100, async (part) => q(await db().from("facts").select("id,event_id,created_at").in("id", part).neq("verdict", "declined")) as { id: string; event_id: string; created_at: string }[])).sort((a, b) => Date.parse(a.created_at) - Date.parse(b.created_at));
   const why = await holding(p, event, held.map((h) => h.task));
-  const out: Leaving = { gone: [], open: [], history: [], staying: [] };
+  const out: Leaving = { gone: [], open: [], asked: [], history: [], staying: [] };
   const stops: { title: string; held: Hold }[] = [];
   for (const { task: t, notes: chain } of held) {
     const home = standing.findLast((n) => chain.has(n.id));
@@ -1857,6 +1866,7 @@ async function ticketsLeaving(p: Profile, event: { id: string; agent_id?: string
       if (closed) out.history.push(t);
     } else {
       out.gone.push(t.id);
+      if (t.status === "received") out.asked.push(t.id);
       if (t.status === "received" && t.requested_via === "auto" && t.origin_fact_id && mine.has(t.origin_fact_id)) out.open.push(t.id);
     }
   }
@@ -1949,7 +1959,7 @@ async function projectList(agentId: string, forHer: boolean): Promise<ProjectLis
   const settled = new Set<string>(events.filter((e) => ["ready", "in_review"].includes(e.status)).flatMap((e) => e.settles ?? []));
   const [promised, doubts, hers, after, coming] = await Promise.all([
     ticketDays(tasks.filter((t) => OPEN_WORK.includes(t.status))),
-    doubtsOn(going.map((t) => t.id)),
+    doubtsOn(going.map((t) => t.id), forHer),
     forHer ? waitingOnHer(agentId, projects, tasks, events.filter((e) => e.status === "submitted").map((e) => e.id)) : null,
     forHer ? changesOn(tasks.filter(unused), changedAfter) : null,
     forHer ? comingFor(agentId, projects.filter((p) => !p.is_own && !p.archived_at).map((p) => p.id), settled) : [],
@@ -2152,17 +2162,17 @@ function withTicketDay<T extends { id: string; section: string; tag?: string | n
   return notes.map((f) => (f.section === "next_steps" && isWork(f.tag) && f.verdict !== "declined" ? { ...f, ...days.get(f.id) } : f));
 }
 
-async function decorateTasks(tasks: Task[]): Promise<Task[]> {
+async function decorateTasks(tasks: Task[], /** For the User's own page. */ hers = false): Promise<Task[]> {
   if (tasks.length === 0) return [];
   // The ids travel in the address of the request, so a long list is read in parts.
-  if (tasks.length > 150) return (await Promise.all([decorateTasks(tasks.slice(0, 150)), decorateTasks(tasks.slice(150))])).flat();
+  if (tasks.length > 150) return (await Promise.all([decorateTasks(tasks.slice(0, 150), hers), decorateTasks(tasks.slice(150), hers)])).flat();
   const projectIds = Array.from(new Set(tasks.map((t) => t.project_id)));
   const eventIds = Array.from(new Set(tasks.map((t) => t.origin_event_id).filter(Boolean))) as string[];
   const [projectRows, eventRows, promised, doubts] = await Promise.all([
     db().from("projects").select("id,client_name,is_own").in("id", projectIds),
     eventIds.length ? db().from("events").select("id,title").in("id", eventIds) : null,
     ticketDays(tasks),
-    doubtsOn(tasks.filter((t) => OPEN_WORK.includes(t.status)).map((t) => t.id)),
+    doubtsOn(tasks.filter((t) => OPEN_WORK.includes(t.status)).map((t) => t.id), hers),
   ]);
   const [projects, events] = [q(projectRows) as any[], eventRows ? (q(eventRows) as any[]) : []];
   const [kinds, moved, older, met, bare] = await Promise.all([dayKinds(tasks, promised, unread), movedFrom(tasks, promised), etasOlder(tasks, promised), metDays(tasks, promised, unread), withoutFile(tasks, projects.filter((p) => p.is_own).map((p) => p.id), unread)]);
@@ -2944,8 +2954,12 @@ async function buildCheckin(p: Profile, agentId: string): Promise<CheckinResult>
 }
 
 const byAnswer = (notes: Fact[]) => [...notes].sort((a, b) => (b.answer?.at ?? "").localeCompare(a.answer?.at ?? ""));
-/** Those of these closed notes that the User answered in her own words, with the answer, the newest first. */
-const answeredOf = (closed: Fact[], on: Awaited<ReturnType<typeof readOnNotes>>): Fact[] => byAnswer(closed.flatMap((f) => (on.get(f.id)?.answer ? [{ ...f, answer: on.get(f.id)?.answer }] : [])));
+/** Those of these closed notes that the User answered in her own words, with the answer, the newest first. The User's page knows whether the VA is done with it, the VA's whether it is certainly a yes. */
+const answeredOf = (closed: Fact[], on: Awaited<ReturnType<typeof readOnNotes>>, forAgent: boolean): Fact[] =>
+  byAnswer(closed.flatMap((f) => {
+    const { answer, settled } = on.get(f.id) ?? {};
+    return answer ? [{ ...f, answer: { ...answer, ...(forAgent && settled ? { settled: true as const } : {}), ...(!forAgent && leavesIt({ ...f, answer } as SummaryNote) ? { leaves: true as const } : {}) } }] : [];
+  }));
 
 async function buildProject(project: Project, forAgent: boolean, withUnverified = false): Promise<ProjectDetail> {
   const [agentRes, assistant, rawEvents, allTasks, allFiles, linkRes, watches] = await Promise.all([
@@ -2977,7 +2991,7 @@ async function buildProject(project: Project, forAgent: boolean, withUnverified 
     // By client, in one order, and the ones of the other conversations are left out here: the ids of a long list do not fit into one address.
     submittedIds.length ? everyRow((from, to) => db().from("facts").select("*").eq("project_id", project.id).in("verdict", ["approved", "edited", "insufficient", "declined"]).order("created_at", { ascending: false }).order("position").order("id").range(from, to)).then((rows) => rows.filter((r) => verified.has(r.event_id))) : [],
     everyOf<any>(unchecked.map((e) => e.id), (part) => db().from("facts").select("*").eq("project_id", project.id).in("event_id", part).in("verdict", ["pending", "approved", "edited", "insufficient"]).order("position", { ascending: true }).order("id"), unread),
-    decorateTasks(taskRows),
+    decorateTasks(taskRows, forAgent),
     heldBy(taskRows),
     decorateFiles(fileRows).then((rows) => (forAgent ? latestDelivered(rows) : rows)),
     nameMap(Object.values(submittedBy)),
@@ -3034,7 +3048,7 @@ async function buildProject(project: Project, forAgent: boolean, withUnverified 
     // What the User answered takes the note off the lists of what waits, and both of them still read it with her answer.
     const closed = decorated.filter((f) => f.resolved_at && f.verdict === "insufficient");
     needsInput = needsInput.map((f) => ({ ...f, question: on.get(f.id)?.question ?? null, ...(forAgent ? { asked_by: names[askers.get(f.id) ?? ""] ?? null } : {}) }));
-    userAnswered = answeredOf(forAgent ? closed : closed.filter((f) => !on.get(f.id)?.settled), on);
+    userAnswered = answeredOf(forAgent ? closed : closed.filter((f) => !on.get(f.id)?.settled), on, forAgent);
     if (!forAgent) {
       // What a later note replaced is history, also where a note that was thrown out stands between the two.
       const old = new Map(decorated.map((f) => [f.id, f.supersedes_id]));
@@ -3049,7 +3063,7 @@ async function buildProject(project: Project, forAgent: boolean, withUnverified 
 
   if (unchecked.length) {
     if (answeredAgain.length) {
-      const again = answeredOf(answeredAgain.map((r) => ({ ...r, evidence: r.evidence ?? [], confidence: null, ai_statement: null, verified_by_name: null, event_title: unchecked.find((e) => e.id === r.event_id)?.title, event_occurred_at: unchecked.find((e) => e.id === r.event_id)?.occurred_at }) as Fact), on);
+      const again = answeredOf(answeredAgain.map((r) => ({ ...r, evidence: r.evidence ?? [], confidence: null, ai_statement: null, verified_by_name: null, event_title: unchecked.find((e) => e.id === r.event_id)?.title, event_occurred_at: unchecked.find((e) => e.id === r.event_id)?.occurred_at }) as Fact), on, forAgent);
       userAnswered = byAnswer([...userAnswered, ...again]);
     }
     const drafts: Fact[] = uncheckedRows.filter((r) => !r.resolved_at && r.verdict !== "insufficient").map((r) => {
@@ -3852,7 +3866,7 @@ export const handlers: Record<string, Handler> = {
     return { ok: true };
   },
 
-  /** Why this conversation cannot be deleted, as deleteEvent would say it, or null. For the window that asks. cancels: how many requests a VA cancels with it. */
+  /** Why this conversation cannot be deleted, as deleteEvent would say it, or null. For the window that asks. cancels: how many requests a VA cancels with it, and how many open ones are deleted with it for the User. */
   async deleteRefused(ctx, args): Promise<{ why: string | null; cancels?: number }> {
     const p = me(ctx);
     const event = await loadEvent(p, args.event_id);
@@ -3862,13 +3876,13 @@ export const handlers: Record<string, Handler> = {
     const notes = (await fetchNotes([event.id], "id,tag,supersedes_id")) as OldNote[];
     let cancels = 0;
     try {
-      cancels = (await ticketsLeaving(p, event, notes, { loose: !hers, ask })).open.length;
+      cancels = (await ticketsLeaving(p, event, notes, { loose: !hers, ask }))[hers ? "asked" : "open"].length;
       if (hers) await newerNotesOf(notes, ask);
     } catch (err) {
       if (err instanceof RpcError && err.status === 409) return { why: err.message };
       throw err;
     }
-    return { why: null, ...(hers || !cancels ? {} : { cancels }) };
+    return { why: null, ...(cancels ? { cancels } : {}) };
   },
 
   /**
@@ -4017,7 +4031,6 @@ export const handlers: Record<string, Handler> = {
         audioUrl = null;
       }
     }
-    const canReopen = event.status === "submitted" && !!event.submitted_at && Date.now() - new Date(event.submitted_at).getTime() < 24 * 3600 * 1000;
     const [openItems, ticketed, escalated_by, answers] = await Promise.all([openItemsFor(event), ticketedNotes(facts, found), event.status === "escalated" ? escalatedBy(event.id, unread) : null, leadAnswers(event.status === "in_review" ? [event.id] : [], unread)]);
     return {
       event: { ...stripEvent(event), checks: { ...event.checks, by: tickedBy }, review_ms: Number(event.review_ms) },
@@ -4027,7 +4040,7 @@ export const handlers: Record<string, Handler> = {
       audioUrl,
       position: { index: index === -1 ? 0 : index + 1, total: queue.length },
       verify_by,
-      canReopen,
+      canReopen: event.status === "submitted" && canReopen(event),
       openItems,
       ticketed,
       escalated_by,
@@ -4368,7 +4381,7 @@ export const handlers: Record<string, Handler> = {
         // A spared ticket is always asked about: an earlier check of this conversation may have settled the doubt.
         const kept = (await inParts([...spared], 100, async (part) => q(await db().from("tasks").select("id").in("origin_fact_id", part).eq("status", "received").eq("requested_via", "auto").is("eta", null)) as { id: string }[])).map((t) => t.id);
         if (kept.length) {
-          const [asked, hers] = await Promise.all([doubtsOn(kept), keptByUser(kept)]);
+          const [asked, hers] = await Promise.all([doubtsOn(kept, true), keptByUser(kept)]);
           for (const id of kept) if (!asked.has(id) && !hers.has(id)) await systemMessage(id, doubtLine(event.title));
         }
       }
@@ -4475,7 +4488,7 @@ export const handlers: Record<string, Handler> = {
       return { ok: true };
     }
     if (event.status !== "submitted") throw new RpcError("This conversation is already open.");
-    if (!event.submitted_at || Date.now() - new Date(event.submitted_at).getTime() > 24 * 3600 * 1000) {
+    if (!canReopen(event)) {
       throw new RpcError("The 24 hours to reopen this have passed.");
     }
     // Undo what the submit did: bring back facts this event replaced, and withdraw suggestions nobody has acted on.
@@ -4564,7 +4577,8 @@ export const handlers: Record<string, Handler> = {
    * are kept beside it. asked: the VA's question her screen showed, or null for none.
    * answer "not_right": a verified note is not right. statement (and follow_up_date) is what is right, without it the note is
    * not true. The note keeps its words and who verified it, and goes back to the VA as one she answered. See settleAnswer.
-   * Until then she can say it again, and the last time counts.
+   * Until then she can say it again, and the last time counts. Said in the note's own words, it is taken back (back: true).
+   * An answer can be given again too, with answer_at: when the one on her screen was given.
    */
   async answerFact(ctx, args) {
     const p = me(ctx);
@@ -4583,7 +4597,7 @@ export const handlers: Record<string, Handler> = {
       if (fact.verdict !== "insufficient" || !fact.resolved_at || last.actor_id !== p.id || Date.now() - new Date(last.at).getTime() > 15 * 60 * 1000) throw new RpcError("This answer can no longer be undone.", 409);
       // What she had said before that stands again.
       if (last.detail.was) {
-        wrote(await db().from("audit_log").insert({ actor_id: p.id, action: "fact.answer", object_type: "fact", object_id: fact.id, detail: last.detail.was }).select("id"));
+        wrote(await db().from("audit_log").insert({ actor_id: p.id, action: "fact.answer", object_type: "fact", object_id: fact.id, detail: { ...last.detail.was, again: true } }).select("id"));
         return { ok: true };
       }
       const back = wrote(await db().from("facts").update({ resolved_at: null, ...(last.detail.not_right ? { verdict: last.detail.before_verdict } : {}) }).eq("id", fact.id).eq("verdict", "insufficient").not("resolved_at", "is", null).select("id")) as { id: string }[];
@@ -4626,6 +4640,13 @@ export const handlers: Record<string, Handler> = {
         // The VA may settle it at this moment.
         const open = wrote(await db().from("facts").update({ resolved_at: now }).eq("id", fact.id).eq("verdict", "insufficient").eq("statement", fact.statement).not("resolved_at", "is", null).select("id")) as { id: string }[];
         if (open.length === 0) throw new RpcError(NOTE_CHANGED, 409);
+        // The words and the day of the note itself: nothing is wrong with it any more. As Undo of the first of these does it.
+        if (args.statement !== undefined && sameWords(words, fact.statement) && (day === undefined || day === (await dayHeld(fact)))) {
+          const back = wrote(await db().from("facts").update({ resolved_at: null, verdict: was.before_verdict }).eq("id", fact.id).eq("verdict", "insufficient").not("resolved_at", "is", null).select("id")) as { id: string }[];
+          if (back.length === 0) throw new RpcError(NOTE_CHANGED, 409);
+          await audit(p, "fact.answer_undo", "fact", fact.id, { standing: was.standing ?? null });
+          return { ok: true, back: true };
+        }
         wrote(await db().from("audit_log").insert({ actor_id: p.id, action: "fact.answer", object_type: "fact", object_id: fact.id, detail: { ...was, words, not_right: args.statement === undefined ? "no" : "words", day, was } }).select("id"));
         return { ok: true };
       }
@@ -4639,6 +4660,17 @@ export const handlers: Record<string, Handler> = {
       // Her words live only there.
       if (said.error) await put("insufficient", fact.verdict, null);
       wrote(said);
+      return { ok: true };
+    }
+
+    if (answer === "answer" && args.answer_at !== undefined) {
+      // She gives another answer to the same question, while the VA has not settled the one her screen showed.
+      const words = longText(args.words, "Your answer", ANSWER_MAX);
+      const stands = last?.action === "fact.answer" && last.actor_id === p.id && last.detail?.answer === "answer" && !last.detail.not_right && last.at === args.answer_at && !(await readOnNotes([fact.id], unread)).get(fact.id)?.settled;
+      const open = stands ? (wrote(await db().from("facts").update({ resolved_at: now }).eq("id", fact.id).eq("verdict", "insufficient").not("resolved_at", "is", null).select("id")) as { id: string }[]) : [];
+      if (open.length === 0) throw new RpcError(NOTE_CHANGED, 409);
+      const was = { ...last.detail, was: undefined };
+      wrote(await db().from("audit_log").insert({ actor_id: p.id, action: "fact.answer", object_type: "fact", object_id: fact.id, detail: { ...was, words, was } }).select("id"));
       return { ok: true };
     }
 
@@ -4879,7 +4911,7 @@ export const handlers: Record<string, Handler> = {
         draft = await loadDraft(task.id, p.id);
       }
     }
-    const [[shown], changed, after] = await Promise.all([decorateTasks([task]), changesOn([task]), changesOn([task].filter((t) => t.status === "delivered"), changedAfter)]);
+    const [[shown], changed, after] = await Promise.all([decorateTasks([task], p.role === "agent"), changesOn([task]), changesOn([task].filter((t) => t.status === "delivered"), changedAfter)]);
     const changed_since = changed.get(task.id) ?? [];
     // The instruction was written from the note the ticket was opened on, as it read then.
     const promise = await promiseOf(task, shown.promised ?? null);

@@ -258,7 +258,7 @@ export interface Fact {
   /** On her own page, a note that asks her: who asks. Null when that person is not known any more. */
   asked_by?: string | null;
   /** What the User answered in their own words, and the question that was put with the note then. */
-  answer?: { text: string; question: string | null; at: string; /** She said that a verified note is not right: with what is right as text, or only that it is not true. */ not_right?: "words" | "no"; /** The day she gave with it, or null for none. */ day?: string | null } | null;
+  answer?: { text: string; question: string | null; at: string; /** She said that a verified note is not right: with what is right as text, or only that it is not true. */ not_right?: "words" | "no"; /** The day she gave with it, or null for none. */ day?: string | null; /** For the User: the VA is done with it. */ settled?: true; /** For the VA: it is certainly a yes to the note as it stands. */ leaves?: true } | null;
   /** The VA's client page: its day was put on it after the submit, so it can be changed there. */
   late_day?: boolean;
   /** Client page, promises and requests only: when its ticket was delivered. Null while it is not. */

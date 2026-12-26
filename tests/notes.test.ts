@@ -1308,7 +1308,7 @@ test("vr-5: a conversation the VA deletes says so on its open requests, and she 
   assert.match((await va("deleteRefused", { event_id: EVENT })).why, /has started/);
   tables.tasks.pop();
   assert.deepEqual(await va("deleteRefused", { event_id: EVENT }), { why: null, cancels: 1 });
-  assert.deepEqual(await user("deleteRefused", { event_id: EVENT }), { why: null });
+  assert.deepEqual(await user("deleteRefused", { event_id: EVENT }), { why: null, cancels: 1 });
   await va("deleteEvent", { event_id: EVENT });
   assert.deepEqual([open.status, suggested.status], ["cancelled", "dismissed"]);
   assert.deepEqual(tables.task_messages.map((m) => [m.task_id, m.body]), [[open.id, 'Patrick deleted "Budget call".']]);

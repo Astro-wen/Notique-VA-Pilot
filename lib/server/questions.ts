@@ -43,7 +43,8 @@ export function onNotes(rows: NoteRow[]): Map<string, OnNote> {
     if (r.action === SETTLED) found.set(r.object_id, { ...now, settled: !d.undo });
     else if (r.action === ASK) found.set(r.object_id, { ...now, question: d.question || null });
     else if (r.action === "fact.answer") {
-      before.set(r.object_id, now);
+      // The same answer said in other words, or one of those taken back. All of it taken back leads to before the first.
+      if (!(d.was || d.again) || !before.has(r.object_id)) before.set(r.object_id, now);
       // Yes, Fix and Not true settle the question too, without words of their own.
       found.set(r.object_id, { question: null, answer: d.answer === "answer" ? { text: String(d.words ?? ""), question: d.question || null, at: r.at, ...(d.not_right ? { not_right: d.not_right, ...("day" in d ? { day: d.day } : {}) } : {}) } : now.answer });
     } else if (r.action === "fact.answer_undo") {

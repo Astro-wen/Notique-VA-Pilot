@@ -16,16 +16,23 @@ const RAISED = [/^"(.+)" may have changed this\./, /^A later conversation, "(.+)
 /** The ticket followed a new promise, the VA found that it still stands, the conversation is gone, or the User said so. */
 const SETTLED = [/^\S+ still needs this\.$/, /^After ".+": /, /^\S+ (?:checked|deleted|moved) ".+"(?: to another client)?\. This (?:is still needed|stands as it was)\.$/];
 
+/** The conversation is checked again, and what its submit had cancelled is open meanwhile. See openAgain in rpc.ts. */
+const AGAIN = /^\S+ is checking "(.+)" again\. This is open again\.$/;
+
 export const doubtLine = (title: string) => `"${title}" may have changed this. Check it first.`;
 
 export const keepLine = (name: string) => `${name.trim().split(/\s+/)[0] || "User"} still needs this.`;
 
-/** The conversation that put each ticket in doubt, by ticket. The lines come oldest first. */
-export function doubtsIn(lines: ThreadLine[]): Map<string, string> {
+/**
+ * The conversation that put each ticket in doubt, by ticket. The lines come oldest first.
+ * asking: only what the User is asked. A request that a conversation had settled is not asked about again because the VA opened that conversation again: its next submit settles it.
+ */
+export function doubtsIn(lines: ThreadLine[], asking = false): Map<string, string> {
   const found = new Map<string, string>();
   for (const line of lines) {
     const by = line.sender_role === "system" ? RAISED.map((r) => r.exec(line.body)?.[1]).find(Boolean) : null;
     if (by) found.set(line.task_id, by);
+    else if (asking && line.sender_role === "system" && found.has(line.task_id) && AGAIN.exec(line.body)?.[1] === found.get(line.task_id)) found.delete(line.task_id);
     // Whatever the User writes after it, they know.
     else if (line.sender_role === "agent" || (line.sender_role === "system" && SETTLED.some((r) => r.test(line.body)))) found.delete(line.task_id);
   }
@@ -47,6 +54,6 @@ export async function keptByUser(taskIds: string[]): Promise<Set<string>> {
 }
 
 /** The same for open tickets, from their threads. A thread that cannot be read raises no doubt. */
-export async function doubtsOn(taskIds: string[]): Promise<Map<string, string>> {
-  return doubtsIn(await linesOn(taskIds));
+export async function doubtsOn(taskIds: string[], asking = false): Promise<Map<string, string>> {
+  return doubtsIn(await linesOn(taskIds), asking);
 }

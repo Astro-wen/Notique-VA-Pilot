@@ -8,12 +8,14 @@ import { Button, Field, Input, Textarea } from "../ui";
 
 /**
  * Under a note the User answered in her own words, in Deal status: approved as it stands or in other words, or done with.
- * A question is only done with, and what is said about the client is only approved. A verified note she said is not right is kept as it was, corrected or removed.
+ * A question is only done with, and what is said about the client is only approved. A verified note she said is not right is corrected, kept as it was or removed.
+ * What takes her words stands first, and every button says what it keeps.
  * `checking` is set while its conversation is open again, and the note is settled there.
  */
-export function SettleAnswer({ fact, tz, checking, busy, onDone, onSaved }: { fact: Fact; tz: string; checking?: () => void; busy: boolean; onDone: () => void; /** Resolves once the page shows it. */ onSaved: () => Promise<unknown> }) {
+export function SettleAnswer({ fact, tz, user, checking, busy, onDone, onSaved }: { fact: Fact; tz: string; /** Her first name. */ user: string; checking?: () => void; busy: boolean; onDone: () => void; /** Resolves once the page shows it. */ onSaved: () => Promise<unknown> }) {
   const [draft, setDraft] = useState<{ statement: string; /** Null until the VA chooses one. */ day: string | null } | null>(null);
-  const [saving, setSaving] = useState(false);
+  /** The button that was pressed. */
+  const [saving, setSaving] = useState<string | null>(null);
   const [failed, setFailed] = useState<string | null>(null);
   const promise = fact.section === "next_steps";
   // A verified note, with what is right in her words where she gave them.
@@ -21,12 +23,19 @@ export function SettleAnswer({ fact, tz, checking, busy, onDone, onSaved }: { fa
   const given = fact.answer?.day;
   // The day the words name is stored with them, so that it stays among what comes up. A promise is asked for its own day.
   const said = toLocalInput(fact.answer?.at ?? null, tz).slice(0, 10);
-  const named = draft && !promise && !(given !== undefined && draft.statement === fact.answer?.text) ? oneDay(draft.statement, said, fact.section === "timeline" || !!fact.follow_up_date || !!oneDay(fact.statement, said, false)) : null;
-  const day = draft?.day ?? named ?? (given !== undefined ? given : fact.follow_up_date) ?? "";
-  const dated = promise || !!named || !!draft?.day || (wrong && !!(given || fact.follow_up_date));
+  /** The day that goes with these words, and whether the note has one. */
+  const dayWith = (statement: string, chosen: string | null = null) => {
+    const named = !promise && !(given !== undefined && statement === fact.answer?.text) ? oneDay(statement, said, fact.section === "timeline" || !!fact.follow_up_date || !!oneDay(fact.statement, said, false)) : null;
+    return { day: chosen ?? named ?? (given !== undefined ? given : fact.follow_up_date) ?? "", dated: promise || !!named || !!chosen || (wrong && !!(given || fact.follow_up_date)) };
+  };
+  const { day, dated } = dayWith(draft?.statement ?? "", draft?.day);
+  const saveWords = (statement: string, chosen?: string | null) => {
+    const its = dayWith(statement, chosen);
+    return save(chosen === undefined ? "hers" : "edit", { statement, ...(its.dated ? { follow_up_date: its.day || null } : {}) });
+  };
 
-  async function save(changes: { statement?: string; follow_up_date?: string | null; remove?: boolean }) {
-    setSaving(true);
+  async function save(by: string, changes: { statement?: string; follow_up_date?: string | null; remove?: boolean }) {
+    setSaving(by);
     setFailed(null);
     try {
       await rpc("settleAnswer", { fact_id: fact.id, from_statement: fact.statement, answer_at: fact.answer?.at, ...changes });
@@ -34,9 +43,15 @@ export function SettleAnswer({ fact, tz, checking, busy, onDone, onSaved }: { fa
     } catch (err) {
       setFailed((err as Error).message);
     } finally {
-      setSaving(false);
+      setSaving(null);
     }
   }
+
+  const act = (by: string, says: string, press: () => void, variant?: "ghost") => (
+    <Button size="sm" variant={variant} busy={saving === by} disabled={busy || (!!saving && saving !== by)} onClick={press}>
+      {says}
+    </Button>
+  );
 
   return (
     <div className="-mt-1 pb-3">
@@ -49,7 +64,7 @@ export function SettleAnswer({ fact, tz, checking, busy, onDone, onSaved }: { fa
           className="space-y-2.5"
           onSubmit={(e) => {
             e.preventDefault();
-            void save({ statement: draft.statement, ...(dated ? { follow_up_date: day || null } : {}) });
+            void saveWords(draft.statement, draft.day);
           }}
         >
           <Textarea autoFocus rows={2} maxLength={400} aria-label="Note" value={draft.statement} onChange={(e) => setDraft({ ...draft, statement: e.target.value })} />
@@ -59,10 +74,10 @@ export function SettleAnswer({ fact, tz, checking, busy, onDone, onSaved }: { fa
             </Field>
           ) : null}
           <div className="flex gap-2">
-            <Button size="sm" variant="primary" type="submit" busy={saving} disabled={!draft.statement.trim()}>
+            <Button size="sm" variant="primary" type="submit" busy={!!saving} disabled={!draft.statement.trim()}>
               Save
             </Button>
-            <Button size="sm" variant="ghost" type="button" disabled={saving} onClick={() => setDraft(null)}>
+            <Button size="sm" variant="ghost" type="button" disabled={!!saving} onClick={() => setDraft(null)}>
               Cancel
             </Button>
           </div>
@@ -71,21 +86,16 @@ export function SettleAnswer({ fact, tz, checking, busy, onDone, onSaved }: { fa
         <div className="flex flex-wrap gap-2">
           {fact.section !== "questions" ? (
             <>
-              <Button size="sm" busy={saving} disabled={busy} onClick={() => void save({})}>
-                {wrong ? "Keep" : "Approve"}
-              </Button>
-              <Button size="sm" disabled={busy || saving} onClick={() => setDraft({ statement: wrong === "words" ? fact.answer?.text ?? "" : fact.statement, day: null })}>
-                Edit
-              </Button>
-              {wrong ? (
-                <Button size="sm" variant="ghost" disabled={busy || saving} onClick={() => void save({ remove: true })}>
-                  Remove
-                </Button>
-              ) : null}
+              {wrong === "words" ? act("hers", `Use ${user}'s words`, () => void saveWords(fact.answer?.text ?? "")) : null}
+              {wrong === "no" ? act("remove", "Remove", () => void save("remove", { remove: true })) : null}
+              {!wrong && fact.answer?.leaves ? act("keep", "Approve", () => void save("keep", {})) : null}
+              {act("edit", "Edit", () => setDraft({ statement: wrong === "words" ? fact.answer?.text ?? "" : fact.statement, day: null }))}
+              {wrong || !fact.answer?.leaves ? act("keep", wrong ? "Keep the old note" : "Keep the note as it is", () => void save("keep", {})) : null}
+              {wrong === "words" ? act("remove", "Remove", () => void save("remove", { remove: true }), "ghost") : null}
             </>
           ) : null}
           {["questions", "risks"].includes(fact.section) && !wrong ? (
-            <Button size="sm" busy={busy} disabled={saving} onClick={onDone}>
+            <Button size="sm" busy={busy} disabled={!!saving} onClick={onDone}>
               Mark resolved
             </Button>
           ) : null}
