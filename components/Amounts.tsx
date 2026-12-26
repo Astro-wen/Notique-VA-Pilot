@@ -8,7 +8,7 @@ export function Amounts({ text, changes, corrected, hand, onAfter }: { text: str
   return (
     <>
       {amountParts(text, changes, corrected, undefined, hand ?? null).map((part, i) =>
-        part.now ? (
+        part.now !== undefined ? (
           <Struck key={i} part={part} />
         ) : (
           <AfterLinked key={i} text={part.text} onAfter={i === 0 ? onAfter : undefined} />
@@ -20,13 +20,13 @@ export function Amounts({ text, changes, corrected, hand, onAfter }: { text: str
 
 const Struck = ({ part }: { part: AmountPart }) => (
   <span className="tabular-nums">
-    <s className="text-ink-3">{part.text}</s> {part.now}
+    <s className="text-ink-3">{part.text}</s>{part.now ? ` ${part.now}` : null}
   </span>
 );
 
 /** The title of a request in a list, struck where the server found a new amount or day. */
 export function RowTitle({ title, parts }: { title: string; parts?: AmountPart[] }) {
-  return parts ? parts.map((part, i) => (part.now ? <Struck key={i} part={part} /> : part.text)) : title;
+  return parts ? parts.map((part, i) => (part.now !== undefined ? <Struck key={i} part={part} /> : part.text)) : title;
 }
 
 /** The title in `After "...": ` leads to that conversation. */

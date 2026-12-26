@@ -1,6 +1,6 @@
 import test from "node:test";
 import assert from "node:assert/strict";
-import { amountParts, correctedAway, stillThere } from "@/lib/client/amounts";
+import { amountParts, asItStands, correctedAway, stillThere } from "@/lib/client/amounts";
 import type { ChangedSince } from "@/lib/types";
 
 const change = (before: string | null, statement: string): ChangedSince => ({ before, statement, at: "2026-12-24T18:00:00Z", checked: false, by_user: false });
@@ -421,4 +421,48 @@ test("rv2-1: what a draft still says of a price or a day she corrected", () => {
   assert.deepEqual(says("Terms by Jan 2, please.", LETTER.replace("Saturday, January 2", "Monday, January 4")), [["Jan 2", "Monday, January 4"]]);
   // She took the price out of it.
   assert.deepEqual(says("We counter at $615,000.", LETTER.replace(" at $615,000", "")), [["$615,000", null]]);
+});
+
+test("d54: the day a request is for is struck in the words the model writes around it, and never the day of something else", () => {
+  const read = (text: string, before: string, statement: string, day: string, day_kind = "for") => marked(amountParts(text, null, [{ before, statement, day }], "2026-12-24", { day_kind, promised: day }));
+  const [old, now] = ["Thursday, January 14 at 1 PM", "Tuesday, January 19 at 10 AM"];
+  const shoot = [`Edith will book the photographer for ${old}.`, `Edith will book the photographer for ${now}.`, "2027-01-19"] as const;
+  for (const text of [
+    "Draft a booking request to a photographer for the Birch Hollow Road house on #. Ask them to confirm the time and their fee.",
+    "Draft the request asking a photographer to shoot the Quarry Hill Road house on #, so June can send it.",
+    "Draft the request to the photographer for photos at the Birch Hollow Road house on #, for Ruth to send.",
+    "Draft the booking request for a photo shoot at the Birch Hollow Road house on #, for Ruth to send to the photographer.",
+    "Ask the photographer for # at the Birch Hollow Road house, for the listing photos, and ask them to confirm the slot.",
+  ])
+    assert.equal(read(text.replace("#", old), ...shoot), text.replace("#", `~${old}~${now}`), text);
+  // The older sentence said the hour in words.
+  assert.equal(read(`Draft a booking request to a listing photographer for photos of 418 Juniper Lane on ${old}. Ask for their rate.`, "Photos at 418 Juniper Lane are set for Thursday, January 14 at 1 in the afternoon.", `Peggy will shoot the photos at 418 Juniper Lane on ${now}.`, "2027-01-19"), `Draft a booking request to a listing photographer for photos of 418 Juniper Lane on ~${old}~${now}. Ask for their rate.`);
+  for (const text of [
+    `Draft a booking request to a photographer for the open house on ${old}.`,
+    `Draft a booking request to a photographer for the Open House on ${old}.`,
+    `Draft a booking request to a photographer for Nora's closing on ${old}.`,
+    `Find a photographer. The painters come on ${old}.`,
+    `Order a sign. It is on ${old}.`,
+    `Draft a booking request to a photographer for the house on Thursday, January 14 at 3 PM.`,
+    `Draft a booking request to a photographer for the house on Thursday, January 14 in the morning.`,
+  ])
+    assert.equal(read(text, ...shoot), text);
+  // The same words when the day is a deadline: that one did not move.
+  assert.equal(read(`Draft a booking request to a photographer for the house on ${old}.`, ...shoot.slice(0, 2) as [string, string], "2027-01-19", "by"), `Draft a booking request to a photographer for the house on ${old}.`);
+  // "So Ruth can send them by": the deadline of the promise, by the name in it.
+  const names = ["Ruth will send June the names of three painters by Thursday, January 7.", "Ruth will send June the names of three painters by Wednesday, December 30.", "2026-12-30", "by"] as const;
+  assert.equal(read("Look up three painters, in a short list Ruth can send. Reviews too, so Ruth can send the list to June by Thursday, January 7.", ...names), "Look up three painters, in a short list Ruth can send. Reviews too, so Ruth can send the list to June by ~Thursday, January 7~Wednesday, December 30.");
+  for (const text of ["Look up three painters, so June can send them to Tom by Thursday, January 7.", "Draft it, so Ruth can send Tom an offer closing by Thursday, January 7.", "Draft it, so Ruth can send June two homes ready by Thursday, January 7.", "Look up three painters. June needs them by Thursday, January 7."]) assert.equal(read(text, ...names), text);
+});
+
+test("d66: the figures of a note that is no longer true are struck with nothing in their place, once the VA has removed it", () => {
+  const said = "Nora offers $455,000 for 12 Pine Street on January 12.";
+  const gone = (checked: boolean): ChangedSince => ({ ...change(null, `No longer true: ${said}`), checked, away: correctedAway(said, "", "2026-12-24") });
+  const parts = (text: string, checked = true) => amountParts(text, [gone(checked)], [], "2026-12-24");
+  const struck = (text: string, checked = true) => parts(text, checked).filter((p) => p.now !== undefined).map((p) => [p.text, p.now]);
+  assert.deepEqual(struck("State the offer amount of $455,000. Visit on January 12."), [["$455,000", ""], ["January 12", ""]]);
+  assert.deepEqual(struck("State the offer amount of $455,000.", false), []);
+  // Another figure that happens to be the same, and a deadline.
+  assert.deepEqual(struck("Their budget is $455,000. The house is listed at $455,000. Send it by January 12."), []);
+  assert.equal(asItStands(parts("State the offer amount of $455,000. Visit on January 12.")), "State the offer amount of [ADD: the amount]. Visit on [ADD: the day].");
 });

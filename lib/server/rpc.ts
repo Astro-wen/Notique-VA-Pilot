@@ -51,13 +51,13 @@ import { citesUser } from "./mail/clean";
 import { clockTime } from "./mail/dates";
 import { mailHandlers } from "./mail/handlers";
 import { doubtLine, doubtsOn, keepLine, keptByUser } from "./doubt";
-import { WORDS, changedAfter, changedSince, sameFigures, stepsIn, unused, wordSteps, type ChangeNote, type ChangeTask, type WordStep } from "./changes";
+import { WORDS, changedAfter, changedSince, sameFigures, stepsIn, stillStands, unused, wordSteps, type ChangeNote, type ChangeTask, type WordStep } from "./changes";
 import { attends, namesDay } from "./daykind";
 import { anotherJob, madeAnew, ownDay, settledAnew } from "./anew";
 import { dayOfAnEvent, hasItAlready, heardAbout, keepsDay, objectOf, secondJob, type Heard } from "./keptday";
 import { BY_HAND, NEEDED_BY, actsIn, chainOf, dayKinds, daysSet, everyOf, hangsOn, inParts, logRows, noteKinds, ticketDay, type Act, type LogRow, type PromiseRow, type TicketDay } from "./needed";
 import { missesDay, newestCorrections } from "@/lib/client/format";
-import { amountParts, correctedAway, stillThere, type AmountPart, type CorrectedAway } from "@/lib/client/amounts";
+import { amountParts, asItStands, correctedAway, stillThere, type AmountPart, type CorrectedAway } from "@/lib/client/amounts";
 import { hasFigures, saysAgain } from "@/lib/client/figures";
 import { DAY_LINE, afterLine, changeLine, corrected as correctedNote, correctionIn, correctionLine, cutTitle, cutWords, dayChanged, dayRemoved, daySet, kept, longDay, sameWork, titleFrom, withCorrection, withoutCorrection, type Changed } from "./work";
 import { byVerify, checkBy, datedWork, dayOf, earlyWork, localDay, promisedDay, worklistHandlers, type TicketNote } from "./worklist";
@@ -469,14 +469,18 @@ const editedSince = (task: { created_at: string }, note: { statement: string } |
 /**
  * A newer word that waits for the User's answer, or for the VA after it, is told on the tickets like one nobody has checked,
  * as the client's page no longer has the older one among what stands. What the User put right goes with it in the User's words.
+ * by: the User of a note. That it is not true is told as what the User said, and claims nothing in its place.
  */
-async function withWaiting(known: Map<string, Omit<ChangeNote, "checked"> & { waits?: true }>, steps: Map<string, WordStep[]>): Promise<void> {
+async function withWaiting(known: Map<string, Omit<ChangeNote, "checked"> & { project_id: string; waits?: true }>, steps: Map<string, WordStep[]>, by: (projectId: string) => string): Promise<void> {
   const asked = [...known.values()].filter((n) => n.verdict === "insufficient" && n.section !== "questions");
   const on = await readOnNotes(asked.map((n) => n.id), unread);
   for (const n of asked) {
     const { answer, settled } = on.get(n.id) ?? {};
     if (n.resolved_at && (!answer || settled)) continue;
-    if (answer?.not_right && answer.not_right !== "words") continue;
+    if (answer?.not_right && answer.not_right !== "words") {
+      known.set(n.id, { ...n, denied: { at: answer.at, by: by(n.project_id) }, waits: true });
+      continue;
+    }
     const statement = answer?.not_right ? answer.text : n.statement;
     if (answer?.not_right) steps.set(n.id, [...(steps.get(n.id) ?? []), { at: answer.at, from: n.statement, to: statement, byUser: true }]);
     known.set(n.id, { ...n, statement, verdict: "pending", resolved_at: null, waits: true });
@@ -510,7 +514,8 @@ async function changesOn(tasks: ChangeTask[], since: typeof changedSince = chang
     stepsOf(fixed.filter((id) => known.has(id))),
     inParts(eventIds, 100, async (ids) => q(await db().from("events").select("id,status,title").in("id", ids).in("status", ["submitted", "ready", "in_review"])) as { id: string; status: string; title: string }[]),
   ]);
-  await withWaiting(known, steps);
+  const userOf = new Map(tasks.map((t) => [t.project_id, firstName(names[t.agent_id]) ?? "The User"]));
+  await withWaiting(known, steps, (projectId) => userOf.get(projectId) ?? "The User");
   const status = new Map(events.map((e) => [e.id, e.status]));
   const titles = new Map(events.map((e) => [e.id, e.title]));
   const client = new Map(clients.map((c) => [c.id, c.client_name]));
@@ -518,7 +523,29 @@ async function changesOn(tasks: ChangeTask[], since: typeof changedSince = chang
   for (const n of [...known.values()].sort((x, y) => Date.parse(y.created_at) - Date.parse(x.created_at) || x.id.localeCompare(y.id))) {
     if (status.has(n.event_id)) notes.set(n.project_id, [...(notes.get(n.project_id) ?? []), { ...n, event_title: titles.get(n.event_id), checked: !n.waits && status.get(n.event_id) === "submitted" }]);
   }
-  return new Map(tasks.map((t) => [t.id, since(t, notes.get(t.project_id) ?? [], steps, [client.get(t.project_id) ?? "", names[t.agent_id] ?? ""])]));
+  const texts = await textsOf(tasks.filter((t) => notes.has(t.project_id)));
+  const found = new Map(tasks.map((t) => [t.id, since({ ...t, text: texts.get(t.id) ?? null }, notes.get(t.project_id) ?? [], steps, [client.get(t.project_id) ?? "", names[t.agent_id] ?? ""])]));
+  // What a note that is no longer true took away counts only where no other note still says it.
+  const gone = Array.from(new Set(tasks.filter((t) => found.get(t.id)?.some((c) => c.away)).map((t) => t.project_id)));
+  if (gone.length === 0) return found;
+  const standing = await inParts(gone, 100, async (ids) => q(await db().from("facts").select("project_id,section,statement").in("project_id", ids).in("verdict", ["approved", "edited", "pending"]).is("resolved_at", null).order("created_at", { ascending: false }).limit(1000)) as { project_id: string; section: string; statement: string }[]);
+  return new Map(tasks.map((t) => [t.id, (found.get(t.id) ?? []).map((c) => (c.away ? { ...c, away: c.away.filter((a) => !stillStands(a, standing.filter((n) => n.project_id === t.project_id))) } : c))]));
+}
+
+/** What each of these tickets says at the VA's or was delivered with: the draft while it is open, and the text that was sent. Not one whose work is a file or a link. */
+async function textsOf(tasks: ChangeTask[]): Promise<Map<string, string>> {
+  const done = tasks.filter((t) => t.status === "delivered").map((t) => t.id);
+  const [drafts, files] = await Promise.all([
+    // Without the table there are no drafts.
+    inParts(tasks.map((t) => t.id), 100, async (ids) => ((await db().from("task_drafts").select("task_id,body").in("task_id", ids)).data ?? []) as { task_id: string; body: string | null }[]),
+    inParts(done, 100, async (ids) => q(await db().from("files").select("task_id,path").in("task_id", ids).eq("kind", "deliverable")) as { task_id: string; path: string | null }[]),
+  ]);
+  return new Map(drafts.flatMap(({ task_id, body }) => {
+    const sent = files.filter((f) => f.task_id === task_id);
+    // Sent as it stands in the draft. Then the words are known without the file.
+    const known = !done.includes(task_id) || (sent.length > 0 && !!body && sent.every((f) => DRAFT_FILE.exec(f.path ?? "")?.[1] === printOf(body)));
+    return body?.trim() && known ? [[task_id, body] as const] : [];
+  }));
 }
 
 /** When something changed for each ticket: what changesOn lists, and what the User corrected on the ticket's own promise. */
@@ -2500,11 +2527,20 @@ async function basisOf(task: Task): Promise<Basis> {
   return { title: task.title, description: task.description, day: (await ticketDays([task])).get(task.id)?.day ?? null, note: note?.statement ?? null };
 }
 
+/** What changed for the client since that moment, by the rule that lists it on the ticket. A price that went and came back since the ticket was opened is a change for a draft written in between. */
+const changesFrom = async (task: Task, since: string): Promise<ChangedSince[]> => (await changesOn([{ ...task, created_at: since }])).get(task.id) ?? [];
+
+/** When this draft was read from what was known. What a VA wrote on it since does not count: older words may still stand in it. */
+async function draftedAt(draft: TaskDraft): Promise<string> {
+  const row = (await logOf([DRAFTED], [draft.task_id])).findLast((r) => !r.actor_id);
+  return row?.detail?.read_at ?? row?.at ?? draft.updated_at;
+}
+
 /** Whether the request says something else now than when the draft was written, or than when a VA last wrote on it with the change on the screen. */
-async function changedSinceDraft(task: Task, now: Basis, changes: ChangedSince[], body: string): Promise<boolean> {
+async function changedSinceDraft(task: Task, now: Basis, body: string): Promise<boolean> {
   const written = (await logOf([DRAFTED], [task.id])).at(-1);
   const read = written && (written.detail?.read_at ?? written.at);
-  return !!read && (requestChanged(written.detail, now) || changes.some((c) => Date.parse(c.at) > Date.parse(read) && !written.detail?.changes?.includes(c.statement)) || (await movedDays(task, read, `${task.title}\n${withoutCorrection(task.description)}\n${body}`)).length > 0);
+  return !!read && (requestChanged(written.detail, now) || (await changesFrom(task, read)).some((c) => !written.detail?.changes?.includes(c.statement)) || (await movedDays(task, read, `${task.title}\n${withoutCorrection(task.description)}\n${body}`)).length > 0);
 }
 
 /** The notes of a client with the days they name. One that counts and that no newer one replaced stands. */
@@ -2562,9 +2598,12 @@ async function awayOn(task: Task, promise: Awaited<ReturnType<typeof promiseOf>>
   const away = [...own, ...moved, ...changes.filter((c) => c.by_user).flatMap((c) => (c.earlier ?? []).flatMap((x) => correctedAway(x, c.statement, today)))];
   const once = away.filter((c, i) => c.was !== day && away.findIndex((x) => x.was === c.was) === i);
   // What one of the newer sentences says stands. A day that another note stands for may be meant by that one.
-  const stands = [note?.statement, ...changes.map((c) => c.statement)].join("\n");
+  const stands = [note?.statement, ...changes.filter((c) => !c.away || c.before).map((c) => c.statement)].join("\n");
   const notes = once.some((c) => typeof c.was === "string") ? await datedNotes(task.project_id) : [];
-  return once.filter((c) => !stillThere(stands, [c]).length && (typeof c.was !== "string" || !notes.some((n) => n.stands && daysIn(n, n.created_at).includes(c.was as string))));
+  const corrected = once.filter((c) => !stillThere(stands, [c]).length && (typeof c.was !== "string" || !notes.some((n) => n.stands && daysIn(n, n.created_at).includes(c.was as string))));
+  // Of a note the VA removed because the User said that it is not true.
+  const gone = changes.flatMap((c) => (c.checked && c.away) || []).filter((c, i, all) => c.was !== day && !corrected.some((x) => x.was === c.was) && all.findIndex((x) => x.was === c.was) === i);
+  return [...corrected, ...gone];
 }
 
 /** The titles of these requests in which an amount or a day has a new one, in parts, by the rule that strikes them on the opened request, for the User or for the VA. */
@@ -2577,7 +2616,7 @@ async function struckTitles(tasks: Task[], forHer: boolean): Promise<Map<string,
     // Her correction of the note itself, while her words still stand. Her page lays it on the opened request.
     const own = forHer && note ? fixes.get(note.id) : undefined;
     const parts = amountParts(t.title, changes.get(t.id), [...(note && own?.was && own.statement === note.statement ? [{ before: own.was.statement, statement: note.statement, day: t.promised }] : []), ...(said ? [said] : [])], userDay(new Date(), zones.find((z) => z.id === t.agent_id)?.timezone ?? "America/Los_Angeles"), t);
-    return parts.some((p) => p.now) ? [[t.id, parts] as const] : [];
+    return parts.some((p) => p.now !== undefined) ? [[t.id, parts] as const] : [];
   }));
 }
 
@@ -2590,16 +2629,39 @@ async function struckRows(rows: { id: string; title: string }[]): Promise<Map<st
 /**
  * A request with what has changed since it was written, as the draft reads it. The lines on top are newer than the
  * text, and an amount or a day that certainly has a new one is written with it, by the rule that strikes it on the screen.
+ * One the User said is not true is a gap from that moment on. standing: a note of the client, without such a figure.
  */
-async function requestNow(task: Task, userName: string, today: string): Promise<{ title: string; description: string; changes: string[] }> {
+async function requestNow(task: Task, userName: string, today: string): Promise<{ title: string; description: string; changes: string[]; standing: (statement: string) => string }> {
   const [shown] = await decorateTasks([task]);
   const [changed, { said }] = await Promise.all([changesOn([task]), promiseOf(task, shown.promised ?? null)]);
   const changes = changed.get(task.id) ?? [];
-  const words = (text: string) => amountParts(text, changes, said ? [said] : [], today, shown).map((part) => part.now ?? part.text).join("");
+  const gone = changes.filter((c) => c.away).map((c) => ({ ...c, before: null, checked: true }));
+  const without = (text: string) => asItStands(amountParts(text, gone, [], today));
+  const words = (text: string) => asItStands(amountParts(text, changes.map((c) => (c.away ? { ...c, checked: true } : c)), said ? [said] : [], today, shown));
   const [line, rest] = [correctionIn(task.description), withoutCorrection(task.description)];
   const moved = await movedDays(task, task.created_at, `${task.title}\n${rest}`);
-  const newer = new Set([...changes.map((c) => (c.by_user ? correctionLine(userName, c.statement) : afterLine("a later conversation", c.statement))), ...moved.filter((m) => !changes.some((c) => c.statement === m.statement)).map((m) => afterLine("a later conversation", m.statement)), ...(line ? [line] : [])]);
-  return { title: words(task.title), description: [...newer, withoutCorrection(words(task.description))].filter(Boolean).join("\n\n"), changes: changes.map((c) => c.statement) };
+  const newer = new Set([...changes.map((c) => (c.by_user ? correctionLine(userName, c.statement) : afterLine("a later conversation", c.away && !c.before ? without(c.statement) : c.statement))), ...moved.filter((m) => !changes.some((c) => c.statement === m.statement)).map((m) => afterLine("a later conversation", m.statement)), ...(line ? [line] : [])]);
+  return { title: words(task.title), description: [...newer, withoutCorrection(words(task.description))].filter(Boolean).join("\n\n"), changes: changes.map((c) => c.statement), standing: without };
+}
+
+/** What the User answered to the questions on the notes of this client, in the User's own words, the newest first. An answer to a question that a later note replaced is over. */
+async function answersFor(projectId: string, eventIds: string[], userName: string): Promise<string[]> {
+  if (eventIds.length === 0) return [];
+  type Row = { id: string; section: string; statement: string; supersedes_id: string | null; verdict: string; resolved_at: string | null };
+  const rows = q(await db().from("facts").select("id,section,statement,supersedes_id,verdict,resolved_at").eq("project_id", projectId).in("event_id", eventIds).order("created_at", { ascending: false }).limit(1000)) as Row[];
+  const replaced = new Set(rows.filter((n) => !["declined", "insufficient"].includes(n.verdict)).map((n) => n.supersedes_id));
+  // Of a note that stands the sentence counts, and the answer beside it.
+  const notes = rows.filter((n) => !replaced.has(n.id) && (n.verdict === "insufficient" ? n.resolved_at : ["approved", "edited"].includes(n.verdict) && !n.resolved_at));
+  const on = await readOnNotes(notes.map((n) => n.id), unread);
+  const first = firstName(userName) ?? "The User";
+  return notes
+    .flatMap((n) => {
+      const answer = on.get(n.id)?.answer;
+      return answer?.text && !answer.not_right ? [{ at: answer.at, line: `answer: "${answer.question ?? n.statement}" ${first} answered: "${answer.text}"` }] : [];
+    })
+    .sort((a, b) => Date.parse(b.at) - Date.parse(a.at))
+    .slice(0, 10)
+    .map((a) => a.line);
 }
 
 /** asked: who had it written, and with `over` that there is a draft already, loaded in the state `base`. False when somebody else changed that draft since. */
@@ -2629,7 +2691,7 @@ async function writeDraft(task: Task, instructions: string | null, asked?: { by:
     const thread = q(await db().from("task_messages").select("sender_role,body").eq("task_id", task.id).neq("sender_role", "system").order("created_at")) as { sender_role: string; body: string }[];
     const user = q(await db().from("profiles").select("name,company,timezone").eq("id", project.agent_id).maybeSingle()) as { name: string; company: string | null; timezone: string | null } | null;
     const today = userDay(new Date(), user?.timezone ?? "America/Los_Angeles");
-    const { changes, ...request } = await requestNow(task, user?.name ?? "", today);
+    const [{ changes, standing, ...request }, answers] = await Promise.all([requestNow(task, user?.name ?? "", today), answersFor(project.id, known.map((e) => e.id), user?.name ?? "")]);
     const out = await draftDeliverable({
       ...request,
       category: task.category,
@@ -2637,7 +2699,7 @@ async function writeDraft(task: Task, instructions: string | null, asked?: { by:
       dealType: dealForModel(project.deal_type),
       area: project.area,
       budget: project.budget,
-      facts: facts.map((f) => `${f.section}: ${f.statement}`),
+      facts: [...answers, ...facts.map((f) => `${f.section}: ${standing(f.statement)}`)],
       thread: thread.map((m) => `${m.sender_role === "agent" ? "User" : "Assistant"}: ${m.body}`),
       instructions,
       agentName: (user?.name ?? "").split(" ")[0] || null,
@@ -4674,9 +4736,9 @@ export const handlers: Record<string, Handler> = {
     const { note, said } = promise;
     if (draft?.body && OPEN_WORK.includes(task.status)) {
       // What the draft rests on: the request, what changed for the client, and the days it names.
-      const request_changed = await changedSinceDraft(task, { title: task.title, description: task.description, day: shown.promised ?? null, note: note?.statement ?? null }, changed_since, draft.body);
+      const request_changed = await changedSinceDraft(task, { title: task.title, description: task.description, day: shown.promised ?? null, note: note?.statement ?? null }, draft.body);
       const { timezone } = q(await db().from("profiles").select("timezone").eq("id", task.agent_id).single()) as { timezone: string };
-      const corrected_away = await awayOn(task, promise, shown.promised ?? null, changed_since, userDay(new Date(), timezone));
+      const corrected_away = await awayOn(task, promise, shown.promised ?? null, [...changed_since, ...(await changesFrom(task, await draftedAt(draft)))], userDay(new Date(), timezone));
       draft = { ...draft, corrected_away, request_changed: request_changed || stillThere(draft.body, corrected_away).length > 0 };
     }
     // The first line names a later conversation. Its title there is cut and has no double quotes, see afterLine.
@@ -5089,7 +5151,7 @@ export const handlers: Record<string, Handler> = {
       const read_at = new Date().toISOString();
       const [basis, changed] = await Promise.all([basisOf(task), changesOn([task])]);
       const changes = changed.get(task.id) ?? [];
-      if (await changedSinceDraft(task, basis, changes, args.body)) await audit(p, DRAFTED, "task", task.id, { ...basis, changes: changes.map((c) => c.statement), read_at });
+      if (await changedSinceDraft(task, basis, args.body)) await audit(p, DRAFTED, "task", task.id, { ...basis, changes: changes.map((c) => c.statement), read_at });
     }
     if (rows.length) return { ok: true, version: draftVersion(rows[0]), saved_file: await savedFile(rows[0]) };
     // Somebody else changed it since it was loaded. The VA chooses, with the other text at hand.

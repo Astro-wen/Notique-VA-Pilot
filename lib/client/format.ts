@@ -1,4 +1,4 @@
-import type { Fact, Notice, Task } from "@/lib/types";
+import type { ChangedSince, Fact, Notice, Task } from "@/lib/types";
 import { namesDay, oldDayIn } from "./figures";
 
 const DEFAULT_TZ = "America/Los_Angeles";
@@ -341,6 +341,9 @@ const CORRECTED = /^Corrected by [^\n:]{1,60}: /;
 const YOU_CORRECTED = "You corrected this: ";
 /** A day set or moved. The User and the assistant can both do that, so only the name in front says who did. */
 const DAY_SAID = [" set the day to ", " changed the day from "];
+
+/** A change as the User reads it: what the User said of a note is said to the User. */
+export const changeForUser = (c: Pick<ChangedSince, "statement" | "not_true">): string => (c.not_true ? c.statement.replace(/^.*? said this/, "You said this") : c.statement);
 
 /** The same text as the User reads it: "You corrected this: Dana's budget is $950,000." `me` is the User's name. What a VA did keeps the name of that VA. */
 export function correctionForUser(text: string, me?: string | null): string {

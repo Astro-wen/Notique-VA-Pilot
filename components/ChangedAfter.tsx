@@ -1,3 +1,4 @@
+import { changeForUser } from "@/lib/client/format";
 import type { ChangedSince } from "@/lib/types";
 
 export const CHANGED_AFTER = "Changed since this was finished";
@@ -11,7 +12,7 @@ export function ChangedAfter({ changes, user }: { changes?: ChangedSince[]; /** 
       <ul className="mt-1 list-disc space-y-1 pl-4 tabular-nums marker:text-ink-3">
         {changes.map((c) => (
           <li key={`${c.at}${c.statement}`} className="text-ink [overflow-wrap:anywhere]">
-            {c.statement}
+            {user ? c.statement : changeForUser(c)}
             <span className="flex flex-wrap gap-x-3 text-[13px] text-ink-2">
               {c.event_title ? <span>{c.event_title}</span> : null}
               {c.by_user || !c.checked ? <span>{c.by_user ? `Corrected by ${user ?? "you"}` : "Not checked yet"}</span> : null}

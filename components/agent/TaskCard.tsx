@@ -1,7 +1,7 @@
 "use client";
 import { Fragment, useEffect, useRef, useState } from "react";
 import { rpc } from "@/lib/client/api";
-import { MAYBE_DROPPED, changedSinceWords, correctionForTicket, correctionForUser, dateTime, dayName, expectedOpen, hourOf, inSentence, requestParts, taskState } from "@/lib/client/format";
+import { MAYBE_DROPPED, changeForUser, changedSinceWords, correctionForTicket, correctionForUser, dateTime, dayName, expectedOpen, hourOf, inSentence, requestParts, taskState } from "@/lib/client/format";
 import { backLine, notStarted, withBack } from "@/lib/client/back";
 import { OPENED_LINE, forHerToRead, originLine } from "@/lib/client/origin";
 import { hourSaid } from "@/lib/server/hour";
@@ -477,7 +477,7 @@ export function TaskCard({ taskId, row, corrected, vaName, tz, preview, onClose,
       <ul className="mt-1 list-disc space-y-1 pl-4 text-sm text-ink marker:text-ink-3">
         {task.changed_since.map((c) => (
           <li key={`${c.at}${c.statement}`} className="[overflow-wrap:anywhere]">
-            {c.statement}{" "}
+            {changeForUser(c)}{" "}
             {c.by_user || !c.checked ? <span className="ml-1 whitespace-nowrap text-[13px] text-ink-3 pointer-coarse:text-sm">{c.by_user ? "Corrected by you" : "Not checked yet"}</span> : null}
           </li>
         ))}

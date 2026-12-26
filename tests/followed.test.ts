@@ -6,7 +6,7 @@ import type { Profile, Task } from "@/lib/types";
 import { titleFrom } from "@/lib/server/work";
 import { otherDays } from "@/components/va/words";
 import { amountParts, stillThere } from "@/lib/client/amounts";
-import { expectedOpen } from "@/lib/client/format";
+import { changeForUser, expectedOpen } from "@/lib/client/format";
 import { cancelledFor } from "@/lib/cancelled";
 
 // What one conversation after another does to the work: a request in a note, a promise made anew, a promise dropped.
@@ -2462,9 +2462,9 @@ test("V31: a day the draft names and another note moved makes it older", async (
   // She moved the day herself, on the note or on the request.
   assert.equal((await run("The photos are on Jan 14.", [], (note) => user("correctFact", { fact_id: note.id, statement: moved.statement, follow_up_date: "2027-01-19" }))).is, true);
   assert.equal((await run("The photos are on Jan 14.", [], () => user("updateTask", { task_id: tables.tasks.find((t) => t.title.includes("photographer"))?.id, needed_by: "2027-01-19" }))).is, true);
-  // A draft that does not name the day, and a day that is also another one's.
+  // A draft that does not name the day. One that does is told also where another thing is on that day.
   assert.equal((await run("The photos are in January.", [], later)).is, false);
-  assert.equal((await run("The photos are on January 14.", [{ section: "timeline", tag: "Deadline", statement: "The lease ends on January 14." }], later)).is, false);
+  assert.equal((await run("The photos are on January 14.", [{ section: "timeline", tag: "Deadline", statement: "The lease ends on January 14." }], later)).is, true);
 });
 
 test("a draft whose run was lost says so, and what the VA types by hand is saved", async () => {
@@ -3741,4 +3741,107 @@ test("d51: the User reads which open work she can cancel and which her assistant
   Object.assign(two, { status: "waiting" });
   await user("sendTaskMessage", { task_id: three.id, body: "Any news?" });
   assert.deepEqual(await user("deleteRefused", { event_id: event }), { why: 'There are messages on "Job 3". Cancel that request first. Ask Patrick to cancel these first: "Job 1" and "Job 2".' });
+});
+
+/* ---------- What a draft knows, fourth wave ---------- */
+
+const LETTER = { ...COMPS, statement: "Diane will write the offer letter for 9 Elm Street.", follow_up_date: null, suggested_task: { title: "Write the offer letter", description: "State the offer amount of $455,000.", category: "Document prep" } };
+const OFFER = { section: "decisions", statement: "Connie offers $455,000 for 9 Elm Street." };
+/** The note, checked, the ticket for the letter, and what the ticket shows. */
+async function offered() {
+  const event = await add(user, "Offer call", "text_upload", [LETTER, OFFER]);
+  await submit(event);
+  const [ticket, note] = [tables.tasks[0], tables.facts.find((f) => f.section === "decisions") as Row];
+  const open = () => va("getTask", { task_id: ticket.id });
+  const say = async (statement: string) => {
+    const from_statement = note.statement;
+    await user("answerFact", { fact_id: note.id, answer: "not_right", from_statement, statement });
+    await va("settleAnswer", { fact_id: note.id, from_statement, statement });
+  };
+  return { ticket, note, open, say };
+}
+
+test("d65: a draft is held against what changed since it was written, also when the price is back at the first one", async () => {
+  const { ticket, open, say } = await offered();
+  await say(OFFER.statement.replace("455", "445"));
+  answer = { draft: "Offer price: $445,000", gaps: [] };
+  await redraft(ticket.id);
+  assert.deepEqual([(await open()).draft.request_changed, stillThere("Offer price: $445,000", (await open()).draft.corrected_away)], [false, []]);
+  await say(OFFER.statement);
+  const { task, draft } = await open();
+  assert.deepEqual(task.changed_since, []);
+  assert.equal(draft.request_changed, true);
+  assert.deepEqual(stillThere(draft.body, draft.corrected_away).map((c: Row) => [c.is, c.now]), [["$445,000", "$455,000"]]);
+  // Saved with the older amount still in it, the warning stays. Without it, it goes.
+  await va("saveDraftText", { task_id: ticket.id, body: "Offer price: $445,000. Thank you.", seen_change: true });
+  assert.equal(await draftOf(ticket.id), true);
+  await va("saveDraftText", { task_id: ticket.id, body: "Offer price: $455,000. Thank you.", seen_change: true });
+  assert.equal(await draftOf(ticket.id), false);
+});
+
+test("d65: a draft written while a newer conversation stood is older once that conversation is deleted", async () => {
+  const BUDGET = { section: "budget", tag: "Budget", statement: "Their budget is $640,000." };
+  const first = await add(user, "First meeting", "text_upload", [{ ...LETTER, statement: "Diane will send three homes.", suggested_task: { title: "Shortlist three homes", description: "Homes up to $640,000.", category: "Research" } }, BUDGET]);
+  await submit(first);
+  const [ticket] = tables.tasks;
+  const second = await add(user, "They called", "text_upload", [{ ...BUDGET, statement: "Their budget is $655,000.", change_type: "changed", supersedes_id: tables.facts.find((f) => f.section === "budget")?.id }]);
+  await submit(second);
+  answer = { draft: "Homes up to $655,000: 12 Pine Street.", gaps: [] };
+  await redraft(ticket.id);
+  assert.equal(await draftOf(ticket.id), false);
+  await va("deleteEvent", { event_id: second });
+  assert.equal(await draftOf(ticket.id), true);
+  await redraft(ticket.id);
+  assert.equal(await draftOf(ticket.id), false);
+});
+
+test("d66: a checked note the User says is not true is on the ticket at once, and no draft states its amount any more", async () => {
+  const { ticket, note, open } = await offered();
+  answer = { draft: "Offer price: $455,000", gaps: [] };
+  await redraft(ticket.id);
+  await user("answerFact", { fact_id: note.id, answer: "not_right", from_statement: note.statement });
+  const list = (d: Row) => d.task.changed_since.map((c: Row) => [c.statement, c.checked, c.by_user]);
+  const waits = await open();
+  assert.deepEqual(list(waits), [[`Diane said this is not true: ${OFFER.statement}`, false, false]]);
+  assert.deepEqual([waits.draft.request_changed, waits.draft.corrected_away], [true, []]);
+  assert.equal(changeForUser((await user("getTask", { task_id: ticket.id })).task.changed_since[0]), `You said this is not true: ${OFFER.statement}`);
+  const strike = (d: Row) => amountParts(d.task.description, d.task.changed_since).filter((x) => x.now !== undefined).map((x) => [x.text, x.now]);
+  assert.deepEqual(strike(waits), []);
+  // A draft written now does not hear the amount from anywhere, and hears that it is open.
+  const told = async () => { await redraft(ticket.id); return JSON.parse(asked.user); };
+  const hands = async () => { const t = await told(); assert.doesNotMatch(JSON.stringify([t.request, t.verified_facts]), /455/); assert.match(t.request.details, /State the offer amount of \[ADD: the amount\]\./); return t.request.details.split("\n")[0]; };
+  assert.equal(await hands(), 'After "a later conversation": Diane said this is not true: Connie offers [ADD: the amount] for 9 Elm Street.');
+  await va("settleAnswer", { fact_id: note.id, from_statement: note.statement, remove: true });
+  const removed = await open();
+  assert.deepEqual(list(removed), [[`No longer true: ${OFFER.statement}`, true, false]]);
+  assert.deepEqual(strike(removed), [["$455,000", ""]]);
+  assert.deepEqual(stillThere("Offer price: $455,000", removed.draft.corrected_away).map((c: Row) => [c.is, c.now]), [["$455,000", null]]);
+  await hands();
+});
+
+test("d66: not true, taken back, and an amount that another note still gives", async () => {
+  const { ticket, note, open } = await offered();
+  await user("answerFact", { fact_id: note.id, answer: "not_right", from_statement: note.statement });
+  await user("answerFact", { fact_id: note.id, answer: "undo" });
+  assert.deepEqual((await open()).task.changed_since, []);
+  tables.facts.push({ ...note, id: randomUUID(), verdict: "approved", resolved_at: null, statement: "Connie and Walt offer $455,000 together." });
+  await user("answerFact", { fact_id: note.id, answer: "not_right", from_statement: note.statement });
+  answer = { draft: "A letter.", gaps: [] };
+  await redraft(ticket.id);
+  assert.match(JSON.parse(asked.user).request.details, /State the offer amount of \$455,000\./);
+});
+
+test("d52: a draft is given what the User answered to the questions of the client, as the words of the User", async () => {
+  const event = await add(user, "Offer call", "text_upload", [LETTER, { section: "questions", statement: "Which Wednesday is the walk through?" }]);
+  const q1 = tables.facts.find((f) => f.section === "questions") as Row;
+  await va("setVerdict", { fact_id: q1.id, verdict: "insufficient" });
+  await va("setVerdict", { fact_id: tables.facts.find((f) => f.section === "next_steps")?.id, verdict: "approved" });
+  await va("submitEvent", { event_id: event, checks: CHECKS });
+  const [ticket] = tables.tasks;
+  const facts = async () => { answer = { draft: "A letter.", gaps: [] }; await redraft(ticket.id); return JSON.parse(asked.user).verified_facts.filter((f: string) => f.startsWith("answer:")); };
+  assert.deepEqual(await facts(), []);
+  await user("answerFact", { fact_id: q1.id, answer: "answer", asked: null, words: "Wednesday, December 30." });
+  assert.deepEqual(await facts(), ['answer: "Which Wednesday is the walk through?" Diane answered: "Wednesday, December 30."']);
+  await user("answerFact", { fact_id: q1.id, answer: "undo" });
+  assert.deepEqual(await facts(), []);
 });

@@ -80,6 +80,7 @@ const anotherFigure = (clause: string, said: string) => !/\b(?:counter\w*|offer\
 interface Mark {
   start: number;
   end: number;
+  /** Empty: nothing certain stands in its place. */
   now: string;
 }
 
@@ -278,6 +279,39 @@ function sentenceStart(prior: string): number {
   return from;
 }
 
+/** What a request for a vendor or an agent says around the thing it is about. Any other word in front of a date may carry it. */
+const ASKING = new Set("draft write send prepare create make text email message note letter request requests booking book schedule reserve arrange confirm confirming asking ask requesting call contact time slot date with this that their house home condo unit property place townhouse listing please about".split(" "));
+/** Something that has a day of its own, however it is written: "Open House". */
+const HAS_ITS_DAY = /\b(?:open[- ]house|clos(?:ing|es?)|showings?|tours?|inspections?|appraisals?|walk-?throughs?|appointments?|meetings?|photo day|launch|preview|part(?:y|ies)|deadlines?|offers?|move)\b/i;
+const PHOTOS = /^(?:photo|shoot)/;
+const stem = (word: string) => (PHOTOS.test(word) ? "photo" : word.replace(/s$/, ""));
+const smallWords = (text: string) => (text.match(/(?<![\p{L}'\u2019-])\p{Ll}{4,}(?![\p{L}'\u2019-])/gu) ?? []).map(stem);
+/**
+ * Whether the day that moved is certainly the one an instruction names in other words than the known ones: "Draft a
+ * booking request to a photographer for the house on". Both sentences of the promise are about that day itself, and the
+ * instruction speaks of what the promise speaks of and of nothing else that could have a day.
+ */
+function speaksOfIt(before: string, behind: string, was: string, is: string): boolean {
+  const note = new Set([...smallWords(was), ...smallWords(is)]);
+  const things = (text: string) => (text.match(new RegExp(HAS_ITS_DAY, "gi")) ?? []).map((w) => w.toLowerCase().replace(/s$/, ""));
+  const known = things(`${was} ${is}`);
+  const said = smallWords(before);
+  return said.some((w) => note.has(w) && !ASKING.has(w)) && said.every((w) => note.has(w) || ASKING.has(w)) && things(`${before} ${behind}`).every((w) => known.includes(w));
+}
+/** Behind a day that surely moved a place may stand as well: "at the Birch Hollow Road house". */
+const AT_PLACE = new RegExp(`^,?\\s+at\\s+${PLACE}`, "u");
+/**
+ * "So Ruth can send the names to June by": the deadline of this very work, when the promise says that Ruth will do it.
+ * What she sends must be the thing itself: "an offer closing by" and "two homes ready by" end on somebody else's day.
+ */
+function herDeadline(before: string, was: string, is: string): boolean {
+  const who = /^(\p{Lu}[\p{L}'\u2019-]*) will\b/u;
+  const name = who.exec(was)?.[1];
+  if (!name || who.exec(is)?.[1] !== name) return false;
+  const sends = new RegExp(`(?:\\bso\\s+(?:that\\s+)?${name}\\s+can|\\bfor\\s+${name}\\s+to)\\s+(?:review\\s+(?:it\\s+)?and\\s+)?(?:send|email|text|give|get|share)\\b(.{0,60}?)\\s+by\\s+(?:on\\s+)?$`, "u").exec(before);
+  return !!sends && !NOT_ITS_OWN.test(sends[1]) && !ASKS.test(sends[1]) && !/(?:\p{L}ing|ready|vacant|signed|signs?|accepts?|returns?|before|after|once)\b/u.test(sends[1]) && !HAS_ITS_DAY.test(sends[1]);
+}
+
 /** The day of a request, for its instruction: what kind it is, the first day it had and the day it has now. */
 export interface Hand {
   day_kind?: string | null;
@@ -290,7 +324,8 @@ export interface Hand {
  *
  * The request's own day, moved by her correction, by a later conversation or by hand, is struck where the text makes
  * that date the deadline of this very work (a request whose day is a deadline) or the day of the very thing asked
- * for (a request "for" a day). The date of an open house or a closing the work is for is neither, and stays.
+ * for (a request "for" a day), whatever words stand around it, see speaksOfIt and herDeadline. The date of an open
+ * house or a closing the work is for is neither, and stays.
  *
  * A day in another note that she corrected is struck where the text speaks of the same thing, and never where it is
  * the day of the request or any deadline.
@@ -298,7 +333,7 @@ export interface Hand {
  * `own` needs `hand`: a title has none, and its day is not struck.
  */
 function dayMarks(text: string, facts: Correction[], own: Correction[], today: string, hand: Hand | null | undefined): Mark[] {
-  interface Move { day: string; time: string; to: string; now: string; whole?: boolean; fact?: Correction }
+  interface Move { day: string; time: string; to: string; now: string; whole?: boolean; fact?: Correction; own?: [was: string, is: string] }
   const moves = new Map<string, Move | null>();
   for (const [c, fact] of [...facts.map((c) => [c, true] as const), ...(hand ? own : []).map((c) => [c, false] as const)]) {
     // The request has no day now: no date goes behind a struck one.
@@ -311,7 +346,7 @@ function dayMarks(text: string, facts: Correction[], own: Correction[], today: s
     // With several dates, one the newer sentence still names has not gone, whatever it stands for now.
     const was = wasAll.length > 1 || isAll.length > 1 ? wasAll.filter((d) => !isAll.some((x) => x.day === d.day)) : wasAll;
     if (was.length !== 1 || is.length !== 1 || (was[0].day === is[0].day && (!was[0].time || was[0].time === is[0].time))) continue;
-    const move: Move = { day: was[0].day, time: was[0].time, to: `${is[0].day} ${is[0].time}`, now: c.statement.slice(is[0].start, is[0].end), ...(fact ? { fact: c } : {}) };
+    const move: Move = { day: was[0].day, time: was[0].time, to: `${is[0].day} ${is[0].time}`, now: c.statement.slice(is[0].start, is[0].end), ...(fact ? { fact: c } : { own: [c.before ?? "", c.statement] }) };
     const other = moves.get(move.day);
     // Two corrections that leave the same day for two others tell nothing for certain.
     moves.set(move.day, other === null || (other && other.to !== move.to) ? null : move);
@@ -327,8 +362,15 @@ function dayMarks(text: string, facts: Correction[], own: Correction[], today: s
     // "From December 29 to December 30" is right as it stands.
     const here = days.filter((d) => d.day === move.day && !days.some((x) => (x.day === move.day ? `${x.day} ${x.time}` === move.to : move.to.startsWith(x.day)) && sentenceAt(text, x.start) === sentenceAt(text, d.start)));
     const [d] = here;
+    const sure = () => {
+      if (!move.own || !hand?.promised || !move.to.startsWith(hand.promised)) return false;
+      const [front, behind] = [text.slice(sentenceStart(text.slice(0, d.start)), d.start), restOfSentence(text, d.end)];
+      if (hand.day_kind === "by") return herDeadline(front, ...move.own);
+      const due = move.own.some((x) => (saidDays(x, today) ?? []).some((y) => ANY_DEADLINE.test(x.slice(0, y.start)) || /\bbefore\s+(?:\p{L}+\s+){0,3}$/iu.test(x.slice(0, y.start))));
+      return hand.day_kind === "for" && !due && speaksOfIt(front, behind, ...move.own);
+    };
     // Another time on that day may be another thing.
-    if (here.length !== 1 || (!move.whole && d.time && d.time !== move.time) || (!d.time && move.to.startsWith(move.day))) return [];
+    if (here.length !== 1 || (!move.whole && d.time && d.time !== move.time && (move.time || !sure())) || (!d.time && move.to.startsWith(move.day))) return [];
     const from = sentenceStart(text.slice(0, d.start));
     const before = text.slice(from, d.start);
     if (move.fact) {
@@ -343,7 +385,10 @@ function dayMarks(text: string, facts: Correction[], own: Correction[], today: s
       if (theirs.size && ![...(mine.size ? mine : all)].some((n) => theirs.has(n))) return [];
       return TIME_LEFT.test(restOfSentence(text, d.end)) ? [] : [{ start: d.start, end: d.end, now: move.now }];
     }
-    if (!BEHIND.test(text.slice(d.end)) || TIME_LEFT.test(restOfSentence(text, d.end))) return [];
+    const behind = text.slice(d.end);
+    if (TIME_LEFT.test(restOfSentence(text, d.end)) || !(BEHIND.test(behind) || AT_PLACE.test(behind))) return [];
+    if (sure()) return [{ start: d.start, end: d.end, now: move.now }];
+    if (!BEHIND.test(behind)) return [];
     if (hand?.day_kind === "by" ? !itsDeadline(before) : hand?.day_kind !== "for" || !(ASKED_FOR.test(before) || ASKED_FOR.test(lastSentence(before)))) return [];
     // By hand, a thing asked for is struck only when the instruction names one day in all.
     if (move.whole && hand?.day_kind === "for" && new Set(days.filter((x) => x.start > text.indexOf("\n")).map((x) => x.day)).size !== 1) return [];
@@ -351,9 +396,22 @@ function dayMarks(text: string, facts: Correction[], own: Correction[], today: s
   });
 }
 
+/** The amounts and days of a note that is no longer true. The day of the request, and any deadline, is another matter. */
+function goneMarks(text: string, away: CorrectedAway[], today: string, hand: Hand | null): Mark[] {
+  if (!away.length) return [];
+  const kind = (clause: string, said: string) => anotherFigure(clause, said) || KINDS.some(([here, there]) => here.test(clause) && !there.test(said));
+  const money = [...text.matchAll(TYPED)].flatMap((m) => {
+    const [start, end] = [m.index, m.index + m[0].length];
+    const clause = clauseAt(text, start, end);
+    return away.some((c) => c.was === worth(m[0]) && !kind(clause, c.said)) && !PAST.test(clause) ? [{ start, end, now: "" }] : [];
+  });
+  const days = (saidDays(text, today) ?? []).filter((d) => away.some((c) => c.was === d.day) && d.day !== hand?.promised && d.day !== hand?.day_first && !ANY_DEADLINE.test(text.slice(0, d.start)));
+  return [...money, ...days.map((d) => ({ start: d.start, end: d.end, now: "" }))];
+}
+
 export interface AmountPart {
   text: string;
-  /** Set on an older amount or day: what stands in its place now. */
+  /** Set on an older amount or day: what stands in its place now. Empty when nothing does. */
   now?: string;
 }
 
@@ -363,7 +421,11 @@ export interface AmountPart {
  * struck by them too.
  */
 export function amountParts(text: string, changes: ChangedSince[] | null | undefined, corrected: Correction[] = [], today = new Date().toLocaleDateString("en-CA"), /** The day of the request, when the text is its instruction: a day moved by hand is struck by this. */ hand: Hand | null = null): AmountPart[] {
-  const marks = [...amountMarks(text, changes ?? [], corrected), ...dayMarks(text, (changes ?? []).filter((c) => c.by_user), corrected, today, hand)].sort((a, b) => a.start - b.start);
+  // A note that is no longer true says nothing of what stands. It strikes once the VA has removed it.
+  const news = (changes ?? []).filter((c) => !c.away || c.before);
+  const newer = [...amountMarks(text, news, corrected), ...dayMarks(text, news.filter((c) => c.by_user), corrected, today, hand)];
+  const gone = goneMarks(text, (changes ?? []).flatMap((c) => (c.checked && c.away) || []), today, hand).filter((g) => !newer.some((m) => m.start < g.end && g.start < m.end));
+  const marks = [...newer, ...gone].sort((a, b) => a.start - b.start);
   const parts: AmountPart[] = [];
   let at = 0;
   for (const m of marks) {
@@ -402,3 +464,11 @@ export function stillThere(text: string, away: CorrectedAway[] | undefined): (Co
     return found ? [{ ...c, is: found }] : [];
   });
 }
+
+/** Whether a text names one of these amounts or days at all. */
+export function namesGone(text: string, away: CorrectedAway[]): boolean {
+  return away.some((c) => (typeof c.was === "string" ? dayForm(c.was).test(text) : [...text.matchAll(TYPED)].some((m) => worth(m[0]) === c.was)));
+}
+
+/** A text for the draft writer: what is struck gives way to what stands in its place, or to a gap to fill in. */
+export const asItStands = (parts: AmountPart[]): string => parts.map((p) => (p.now === "" ? `[ADD: the ${/[a-z]{3}|\//i.test(p.text) ? "day" : "amount"}]` : p.now ?? p.text)).join("");
