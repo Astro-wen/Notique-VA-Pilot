@@ -11,12 +11,13 @@ import { Button, Card, Fold, Input, cx } from "../ui";
 /** From this many clients on they can be searched, and this many stand before "Show all". */
 const MANY = 10;
 
-/** All clients of the User, the newest first, with the past ones folded at the end. A search looks through both. */
+/** All clients of the User, the one spoken to last first, with the past ones folded at the end. A search looks through both. */
 export function Clients({ clients, va, tz, onOpen }: { clients: ProjectListItem[]; /** Her assistant's first name. */ va: string | null; tz?: string; onOpen: (id: string) => void }) {
   const [find, setFind] = useState("");
   const [all, setAll] = useState(false);
   const [showPast, setShowPast] = useState(false);
-  const current = currentClients(clients);
+  const spoken = (p: ProjectListItem) => Date.parse(p.last_activity ?? p.created_at);
+  const current = [...currentClients(clients)].sort((a, b) => spoken(b) - spoken(a));
   const past = clients.filter((p) => p.archived_at);
   const many = clients.length >= MANY;
   const words = many ? find.trim() : "";
