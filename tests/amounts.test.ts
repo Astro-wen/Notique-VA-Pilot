@@ -540,12 +540,12 @@ test("I1: the older day of a promise is struck behind by, whoever sends it, and 
   for (const text of [
     "Write a listing description. Ruth will review it and send it to Helen by #.",
     "Jarvis will review and send it by #.",
-    "Ruth will send the text to Helen by #.",
+    "Ruth will send the listing description to Helen by #.",
     "Ruth reviews it and sends it by #.",
     "Put it in a short message Ruth can send to Owen and Priya by #.",
     "Two paragraphs, ready to send to Helen by #.",
     "Ask the agent for the text, so it can be sent to Helen by #.",
-    "Say that Paula's tax forms will reach Dana from Ruth by #.",
+    "Say that the listing description will reach Dana from Ruth by #.",
     "Say that the listing description will reach Dana by #.",
     "Ruth will send it to Helen no later than #.",
     "Ruth will send it to Helen not later than #.",
@@ -665,4 +665,56 @@ test("j9: an amount said of a house by its address is not the budget, and not th
   for (const text of ["Diane will write the listing text for 18 Maple Court at $600,000.", "Comps for 18 Maple Ct at $600,000", "The Maple Court house at $600,000", "Use the list price of $600,000."]) strikes(text, maple);
   for (const text of ["Diane will write the listing text for 18 Maple Court at $600,000.", "Diane will put 18 Maple Court on the market at $600,000."]) strikes(text, listed);
   strikes("Write the offer for 14 Birch Lane with $600,000 and closing on January 29", change("The offer price is $600,000.", "The offer price is $650,000."));
+});
+
+test("N2: the deadline of another thing keeps its day where Ruth will send it, give it or have it sent", () => {
+  const days = [["Tuesday, December 29", "Thursday, December 31"], ["2026-12-29", "2026-12-31"]] as [[string, string], [string, string]];
+  const read = (text: string, said = "Ruth will send Helen the listing description by #.") => movedByHand(text, said, ...days);
+  const struck = `~${days[0][0]}~${days[0][1]}`;
+  const recap = "Ruth will send Tess a recap email by # that lays out the next steps.";
+  const forms = "Ruth will write an email to Dana Price saying that Paula's signed tax forms will reach Dana from Ruth by #.";
+  for (const [text, said] of [
+    ["Say that Ruth will send the net sheet to Paul by #."],
+    ["Say that Ruth will send the net sheet to Paul by #.", recap],
+    ["Tell Helen that Ruth will email the roofer by #."],
+    ["Ruth will email Abe Lowe by #."],
+    ["Ruth can get the loan papers by #."],
+    ["Ruth will give the keys to Tom by #."],
+    ["Remind Helen that Ruth will send the deposit by #."],
+    ["Ruth will send the lender's form by #."],
+    ["Write a text to Helen that Ruth will order the lockbox by #."],
+    ["Mention the net sheet Ruth will send to Paul by #."],
+    ["Ruth will send it to Helen and order the lockbox by #."],
+    ["Say that the net sheet will reach Paul from Ruth by #."],
+    // Somebody else has it ready, or does something first.
+    ["Tom will have the disclosures ready to send to Dana by #."],
+    ["Say that the lender will have the papers ready to send to Dana by #."],
+    ["The seller signs the offer so it can be sent to the bank by #."],
+    ["Ask Helen to sign the form so it can be sent to the bank by #."],
+    ["Submit the offer before #."],
+    ["Send the photos to the paper before #."],
+  ] as [string, string?][]) assert.equal(read(text, said), text.replace("#", days[0][0]), text);
+  for (const [text, said] of [
+    ["Ruth will review it and send it to Helen by #."],
+    ["Jarvis will review and send it by #."],
+    ["Ruth will send them to Helen by #."],
+    ["Ruth will give it to Helen by #."],
+    ["Ruth will review it and send it, with the statements attached, by #."],
+    ["Ruth will send Helen the listing description by #."],
+    ["Ruth will review and send the recap by #.", recap],
+    ["Ruth will send the list to Abel by #.", "Ruth will send Abel a list of three lenders by #."],
+    ["Put them in a short message Ruth can send to Tess by #."],
+    ["Build the list of four homes that Ruth will email to Dot by #.", "Ruth will email Dot a list of four homes by #."],
+    ["Find three painters so Ruth can send the names to June by #."],
+    ["Say that Paula's signed tax forms will reach Dana from Ruth by #.", forms],
+    ["Have the package ready to send to Desmond by #."],
+    ["Three sold homes near 77 Garfield Street, ready to send to Nadia by #."],
+    ["Draft an email from Ruth asking for the disclosures, so they can be sent to Nora by #."],
+    ["Send it to Helen before #."],
+  ] as [string, string?][]) assert.equal(read(text, said), text.replace("#", struck), text);
+  // Moved by a later conversation: every word of what is sent stands in the promise.
+  const told = (text: string) => marked(amountParts(text.replace("#", days[0][0]), null, [{ before: `Ruth will send Helen the price summary by ${days[0][0]}.`, statement: `Ruth will send Helen the price summary by ${days[0][1]}.`, day: days[1][1] }], "2026-12-26", { day_kind: "by", day_first: days[1][0], promised: days[1][1] }));
+  for (const [text, right] of [["Ruth will send the price summary to Helen by #.", true], ["Ruth will send the price sheet to Helen by #.", false], ["Say that the price sheet will reach Dana by #.", false]] as const) assert.equal(told(text), text.replace("#", right ? struck : days[0][0]), text);
+  // Beside the day of another thing the request's own is struck alone.
+  assert.equal(read("Write the recap. Say that Ruth will send Dana the loan forms by #. Ruth will review and send it by #.", recap), `Write the recap. Say that Ruth will send Dana the loan forms by ${days[0][0]}. Ruth will review and send it by ${struck}.`);
 });

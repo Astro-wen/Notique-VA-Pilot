@@ -4,7 +4,7 @@ import type { ChangedSince } from "@/lib/types";
 import { dayForm, longDay, withoutCorrection } from "@/lib/server/work";
 import { bareAmounts, saidDays } from "./figures";
 import { olderDayMarks } from "./otherDay";
-import { bareYears, ownThings } from "./years";
+import { bareYears, ownThings, thingsIn } from "./years";
 
 /** $615,000   $1.2 million   $615K */
 const AMOUNT = /\$\s?(?:\d{1,3}(?:,\d{3})+|\d+)(?:\.\d+)?(?:\s?(?:million|thousand)\b|\s?[kKmM]\b)?/g;
@@ -380,9 +380,18 @@ const AT_PLACE = new RegExp(`^,?\\s+at\\s+${PLACE}`, "u");
 const REVIEWED = new RegExp(`(?<![\\p{L}'\u2019-])(${NAME})\\s+(?:will|can)\\s+review\\s+(?:(?:it|them)\\s+)?and\\s+(?:send|email|text)(?:\\s+(?:it|them))?(?:\\s+to\\s+${WHOM})?$`, "u");
 const REACHES = new RegExp(`\\bwill\\s+reach\\s+${WHOM}(?:\\s+from\\s+(${NAME}))?$`, "u");
 const TO_BE_SENT = new RegExp(`\\b(?:(?<!\\b(?:is|are|be)\\s+)ready\\s+to\\s+send|so\\s+(?:that\\s+)?(?:it|they)\\s+can\\s+be\\s+sent)(?:\\s+to\\s+${WHOM})?$`, "u");
+/** What begins an order for this work or names what is made: "Draft an email", "Have the package", "Three sold homes". "The seller signs the offer" and "Tom will have the papers" are what somebody else does. */
+const MAKES = /^(?:Have|Include|Keep|An?|One|Two|Three|Four|Five|Six|\d+)\s/;
+const IT = /^\s+(?:it|them)(?=[\s,]|$)(?![^]*\b(?:or|then|and(?!\s+\p{Lu}))\b)[^,]*(?:,\s+with\s[^,]*,?)?$/u;
+const ONLY_TO = new RegExp(`^(?:\\s+(?:(?:to|with)\\s+${WHOM}|him|her))?$`, "u");
+/** "In a short message Ruth can send to Owen": what this work makes. */
+const A_PAPER = /^(?!(?:Say|Tell|Mention|Remind|Explain|Thank|Let|Confirm)\b)(?:[^]*\s)?an?\s+(?:[\p{L}-]+\s+){0,3}?(?:message|text|email|note|letter|list|summary|table|sheet|draft)\s+(?:that\s+)?$/iu;
+/** Whether these words name what a promise gives, and nothing the promise does not name: "the listing agreement" is not "the listing description". */
+const namesIts = (said: string, promise: string) => thingsIn(said).length > 0 && thingsIn(said).every((w) => thingsIn(promise).includes(w));
 /**
  * "So Ruth can send the names to June by", "Ruth will send it to June by": the deadline of this very work, when the promise says that Ruth will do it.
  * What she sends must be the thing itself: "an offer closing by" and "two homes ready by" end on somebody else's day.
+ * Without "so" it is "it", "them" or the thing the promise names: "Ruth will send the net sheet by" is the day of another promise.
  * Somebody else counts only where the sentence begins with the one who reviews it and sends it, and it does not go to that person.
  */
 function herDeadline(before: string, was: string, is: string): boolean {
@@ -392,16 +401,24 @@ function herDeadline(before: string, was: string, is: string): boolean {
   const who = /^(\p{Lu}[\p{L}'\u2019-]*) will\b/u;
   const name = who.exec(was)?.[1];
   const promises = !!name && who.exec(is)?.[1] === name;
-  if (TO_BE_SENT.test(clause)) return true;
+  const ready = TO_BE_SENT.exec(clause);
+  if (ready) return (DO.test(clause) || MAKES.test(clause)) && !NOT_ITS_OWN.test(clause.slice(0, ready.index));
   const reviews = REVIEWED.exec(clause)?.[1];
   if (reviews) return reviews === name || (/^\p{Lu}[^\s]*\s+(?:will|can)\b/u.test(clause) && !new RegExp(`(?<!\\p{L})${reviews}(?!\\p{L})`, "u").test(`${was} ${is}`));
   const reaches = REACHES.exec(clause);
-  if (reaches && !/\b(?:the|an?)\s+\p{Ll}+['\u2019]/u.test(clause)) return reaches[1] ? !name || (promises && reaches[1] === name) : ownThings(was).some((w) => ownThings(clause).includes(w));
+  if (reaches && !/\b(?:the|an?)\s+\p{Ll}+['\u2019]/u.test(clause)) {
+    const thing = clause.slice(0, reaches.index).split(/\b(?:that|saying)\s|[,;:]\s/).at(-1) ?? "";
+    return reaches[1] && !name ? true : (!reaches[1] || (promises && reaches[1] === name)) && (namesIts(thing, was) || /^(?:it|they)\s*$/i.test(thing));
+  }
   // What a paper says of her by a day is another matter.
   if (!promises || /\b(?:says|said|states|requires?d?)\b/i.test(clause)) return false;
   const verb = "(?:send|email|text|give|share|order)";
-  const sends = new RegExp(`^[^]*(?<![\\p{L}'\u2019-])(?:(?:for\\s+${name}\\s+to|${name}\\s+can)\\s+(?:review\\s+(?:(?:it|them)\\s+)?and\\s+)?(?:${verb}|get)|${name}\\s+will\\s+(?:review\\s+(?:(?:it|them)\\s+)?and\\s+)?${verb}|${name}\\s+(?:reviews\\s+(?:it|them)\\s+and\\s+)?(?:sends|emails|texts))\\b(.{0,60}?)$`, "u").exec(clause);
-  return !!sends && !NOT_ITS_OWN.test(sends[1]) && !ASKS.test(sends[1]) && !/(?:\p{L}ing|ready|vacant|signed|signs?|accepts?|returns?|before|after|once)\b/u.test(sends[1]) && !HAS_ITS_DAY.test(sends[1]);
+  const sends = new RegExp(`^([^]*?)(?<![\\p{L}'\u2019-])(?:(so\\s+(?:that\\s+)?${name}\\s+can|for\\s+${name}\\s+to)\\s+(?:review\\s+(?:(?:it|them)\\s+)?and\\s+)?(?:${verb}|get)|${name}\\s+(?:will|can)\\s+(?:review\\s+(?:(?:it|them)\\s+)?and\\s+)?${verb}|${name}\\s+(?:reviews\\s+(?:it|them)\\s+and\\s+)?(?:sends|emails|texts))\\b((?:(?!(?<![\\p{L}'\u2019-])${name}\\s+(?:will|can)\\s)[^]){0,60}?)$`, "u").exec(clause);
+  if (!sends) return false;
+  const [, front, so, what] = sends;
+  if (NOT_ITS_OWN.test(what) || ASKS.test(what) || /(?:\p{L}ing|ready|vacant|signed|signs?|accepts?|returns?|before|after|once)\b/u.test(what) || HAS_ITS_DAY.test(what)) return false;
+  // Nothing is said of what is sent: it stands in front, or it is the work itself.
+  return !!so || IT.test(what) || (ONLY_TO.test(what) ? !front || A_PAPER.test(front) || namesIts(front.replace(/^\S+/, ""), was) : namesIts(what, was));
 }
 
 /** The day of a request, for its instruction: what kind it is, the first day it had and the day it has now. */
@@ -503,6 +520,8 @@ function dayMarks(text: string, facts: Correction[], own: Correction[], today: s
     if (TIME_LEFT.test(restOfSentence(text, d.end)) || !(BEHIND.test(behind) || AT_PLACE.test(behind))) return [];
     if (sure()) return [{ start: d.start, end: d.end, now: move.now }];
     if (!BEHIND.test(behind)) return [];
+    // "Submit the offer before" can be another matter, "Send it to Helen before" is this work.
+    if (move.own && /\bbefore\s+(?:on\s+)?$/i.test(before) && thingsIn(before).length && !/\b(?:it|them)\b/.test(before) && !namesIts(before, move.own[0])) return [];
     if (hand?.day_kind === "by" ? !itsDeadline(before) && !(move.own && move.whole && hand.promised && move.to.startsWith(hand.promised) && saysItAgain(before, move.own[0])) : hand?.day_kind !== "for" || !(ASKED_FOR.test(before) || ASKED_FOR.test(lastSentence(before)))) return [];
     // By hand, a thing asked for is struck only when the instruction names one day in all.
     if (move.whole && hand?.day_kind === "for" && new Set(days.filter((x) => x.start > text.indexOf("\n")).map((x) => x.day)).size !== 1) return [];
