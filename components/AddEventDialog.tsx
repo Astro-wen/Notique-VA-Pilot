@@ -50,8 +50,8 @@ interface Props {
   onFilesAdded?: (projectId: string, count: number) => void;
   /** Called after notes about several clients went to the assistant. Without it that choice is not offered. */
   onSeveral?: () => void;
-  /** On the VA side: the answer of the User to an open question. The form starts at pasted messages, with this title. */
-  answer?: string;
+  /** On the VA side: the answer of the User to an open question. The form starts at pasted messages with the question and the User's first name, so whoever reads them knows what is answered. */
+  answer?: { name: string; question: string };
 }
 
 interface Uploaded {
@@ -233,8 +233,9 @@ export function AddEventDialog({ open, onClose, projects, agentId, defaultProjec
   const known = user && defaultProjectId ? (projects.find((p) => p.id === defaultProjectId)?.client_name ?? null) : null;
   // Only somebody can take one note apart, so it is offered where there is an assistant.
   const canSeveral = user && !known && !!assistant && !!onSeveral;
-  const scope = [me?.profile.id ?? "", agentId ?? "", defaultProjectId ?? "", user ? "user" : answer ? "answer" : "staff"].join(":");
+  const scope = [me?.profile.id ?? "", agentId ?? "", defaultProjectId ?? "", user ? "user" : answer ? `answer:${answer.question}` : "staff"].join(":");
   const slot = answer ? ANSWER_KEY : DRAFT_KEY;
+  const start = answer ? `${answer.question}\n${answer.name}: ` : "";
 
   const [kind, setKind] = useState<AddKind | null>(firstKind);
   const [projectId, setProjectId] = useState(defaultProjectId ?? "");
@@ -250,6 +251,8 @@ export function AddEventDialog({ open, onClose, projects, agentId, defaultProjec
   const [memo, setMemo] = useState(false);
   const [files, setFiles] = useState<File[]>([]);
   const [text, setText] = useState("");
+  // Nothing was typed yet.
+  const blank = !text.trim() || text.trim() === start.trim();
   const [help, setHelp] = useState(false);
   const [restored, setRestored] = useState(false);
   const [phase, setPhase] = useState<"form" | "sending" | "done">("form");
@@ -265,6 +268,7 @@ export function AddEventDialog({ open, onClose, projects, agentId, defaultProjec
   const hasDraft = useRef(false);
   // On the way in, the fields still hold what stood there the last time the dialog was open.
   const opening = useRef(false);
+  const [openings, setOpenings] = useState(0);
   const whenId = useId();
 
   // Bring a new problem into view once, so on a phone the button never looks like it did nothing.
@@ -287,13 +291,13 @@ export function AddEventDialog({ open, onClose, projects, agentId, defaultProjec
     }
     setNewClient("");
     setTaken(null);
-    setTitle(answer ?? "");
+    setTitle(answer ? `${answer.name}'s answer` : "");
     setWhen(toLocalInput(null, tz));
     setDay("today");
     setStamp(null);
     setMemo(false);
     setFiles([]);
-    setText("");
+    setText(start);
     setHelp(false);
     setRestored(false);
     setPhase("form");
@@ -306,6 +310,7 @@ export function AddEventDialog({ open, onClose, projects, agentId, defaultProjec
   useEffect(() => {
     if (!open) return;
     opening.current = true;
+    setOpenings((n) => n + 1);
     reset(false);
     setOutcome(null);
     // Words left unsent when the page went away come back.
@@ -335,14 +340,22 @@ export function AddEventDialog({ open, onClose, projects, agentId, defaultProjec
       return;
     }
     if (!open || phase !== "form" || !kind) return;
-    if (text.trim()) {
+    if (!blank) {
       writeDraft(slot, { scope, kind, projectId, newClient, title, text, ...(user ? { day } : {}), when, at: Date.now() });
       hasDraft.current = true;
     } else if (hasDraft.current) {
       writeDraft(slot, null);
       hasDraft.current = false;
     }
-  }, [open, phase, kind, projectId, newClient, title, text, day, when, user, scope, slot]);
+  }, [open, phase, kind, projectId, newClient, title, text, blank, day, when, user, scope, slot]);
+
+  // The answer is typed behind the name.
+  useEffect(() => {
+    const box = open && answer ? formRef.current?.querySelector("textarea") : null;
+    box?.focus();
+    box?.setSelectionRange(box.value.length, box.value.length);
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [openings]);
 
   // While a file is on its way the screen stays on, and closing the page asks first.
   useEffect(() => {
@@ -442,7 +455,7 @@ export function AddEventDialog({ open, onClose, projects, agentId, defaultProjec
         ? say("name", user ? "Enter the client's name." : "Enter the client name.")
         : null;
     const empty = files.find((f) => f.size === 0);
-    const enough = text.trim().length >= 20 || (/[\u3040-\u30ff\u3400-\u9fff\uac00-\ud7af]/.test(text) && text.trim().length >= 6);
+    const enough = (!blank && text.trim().length >= 20) || (/[\u3040-\u30ff\u3400-\u9fff\uac00-\ud7af]/.test(text) && text.trim().length >= 6);
     const what = empty
       ? say("file", `"${empty.name}" is empty. Remove it and try again.`)
       : kind === "files"
@@ -455,7 +468,7 @@ export function AddEventDialog({ open, onClose, projects, agentId, defaultProjec
             : null
           : files.length || enough
             ? null
-            : text.trim()
+            : !blank
               ? say("text", "Write a few sentences about what was said.")
               : kind === "note"
                 ? say("text", "Write the note first.")
@@ -619,7 +632,7 @@ export function AddEventDialog({ open, onClose, projects, agentId, defaultProjec
   }
   /** Closed with the X, Escape or a tap outside, which can be a slip: a note of some length waits on the device for next time. */
   function dismiss() {
-    if (text.trim().length >= 20) {
+    if (!blank && text.trim().length >= 20) {
       tell(outcome);
       onClose();
     } else leave();
@@ -806,7 +819,7 @@ export function AddEventDialog({ open, onClose, projects, agentId, defaultProjec
         size="sm"
         variant="link"
         onClick={() => {
-          setText("");
+          setText(start);
           setRestored(false);
         }}
       >

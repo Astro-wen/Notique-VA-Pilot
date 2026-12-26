@@ -232,7 +232,7 @@ export function DealFacts({
   /** For the VA: an open promise without a day can get one. */
   setDay?: (fact: Fact, day: string | null) => Promise<unknown>;
   /** For the VA: what the line of a question that was marked resolved offers beside Undo. `reopen` opens the question again. */
-  addAnswer?: (reopen: () => void) => React.ReactNode;
+  addAnswer?: (question: string, reopen: () => void) => React.ReactNode;
   /** For the User: an opened note has "Not right". */
   notRight?: NotRight;
 }) {
@@ -286,7 +286,7 @@ export function DealFacts({
     const still = fact.section === "next_steps" ? stillOpen?.(fact) : null;
     try {
       await resolveInPlace(fact, false);
-      answered.settle(fact.id, fact.section === "next_steps" ? (still ? <>Marked done. {still}</> : "Marked done.") : fact.section === "questions" && !fact.answer && addAnswer ? <>Marked resolved. {addAnswer(() => answered.takeBack(fact.id))}</> : "Marked resolved.", () => resolveInPlace(fact, true));
+      answered.settle(fact.id, fact.section === "next_steps" ? (still ? <>Marked done. {still}</> : "Marked done.") : fact.section === "questions" && !fact.answer && addAnswer ? <>Marked resolved. {addAnswer(fact.statement, () => answered.takeBack(fact.id))}</> : "Marked resolved.", () => resolveInPlace(fact, true));
     } catch (err) {
       answered.release(fact.id);
       setFailed({ id: fact.id, message: (err as Error).message });

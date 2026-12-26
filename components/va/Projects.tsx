@@ -317,7 +317,7 @@ export function TicketList({ children }: { children: React.ReactNode }) {
 export function ProjectView({ nav, projectId, tab, taskId, note }: { nav: VaNav; projectId: string; tab: string; taskId: string | null; note: string | null }) {
   const toast = useToast();
   const { data, error, loading, reload } = useLoad(() => rpc<ProjectDetail>("getProject", { project_id: projectId }), [projectId], { refreshMs: 30000 });
-  const [dialog, setDialog] = useState<"edit" | "delete" | "share" | "add" | "ticket" | "suggest" | "contacts" | "answer" | null>(null);
+  const [dialog, setDialog] = useState<"edit" | "delete" | "share" | "add" | "ticket" | "suggest" | "contacts" | /** The open question that the User answered. */ { answer: string } | null>(null);
   // Delivered and cancelled tickets stay folded until asked for.
   const [shown, setShown] = useState<Record<string, boolean>>({});
   const [resolving, setResolving] = useState<string | null>(null);
@@ -448,13 +448,14 @@ export function ProjectView({ nav, projectId, tab, taskId, note }: { nav: VaNav;
   }
 
   /** The answer the User gave by text or on the phone is a conversation. The question is open while it is read, so that it is found and closed with it. */
-  const addAnswer = (reopen: () => void) => (
+  const asked = dialog && typeof dialog === "object" ? dialog.answer : null;
+  const addAnswer = (question: string, reopen: () => void) => (
     <button
       type="button"
       className="font-medium text-accent hover:underline pointer-coarse:min-h-11"
       onClick={() => {
         reopen();
-        setDialog("answer");
+        setDialog({ answer: question });
       }}
     >
       Add {first}&apos;s answer
@@ -467,7 +468,7 @@ export function ProjectView({ nav, projectId, tab, taskId, note }: { nav: VaNav;
     unsure.hold(fact);
     try {
       await setResolved(fact, false);
-      unsure.settle(fact.id, fact.section === "questions" ? <>Marked resolved. {addAnswer(() => unsure.takeBack(fact.id))}</> : "Marked resolved.", () => setResolved(fact, true));
+      unsure.settle(fact.id, fact.section === "questions" ? <>Marked resolved. {addAnswer(fact.statement, () => unsure.takeBack(fact.id))}</> : "Marked resolved.", () => setResolved(fact, true));
     } catch (err) {
       unsure.release(fact.id);
       setStuck({ id: fact.id, message: (err as Error).message });
@@ -784,9 +785,9 @@ export function ProjectView({ nav, projectId, tab, taskId, note }: { nav: VaNav;
         }}
       />
       <AddEventDialog
-        open={dialog === "add" || dialog === "answer"}
+        open={dialog === "add" || !!asked}
         onClose={() => setDialog(null)}
-        answer={dialog === "answer" ? `${first}'s answer` : undefined}
+        answer={asked ? { name: first, question: asked } : undefined}
         projects={[project]}
         agentId={nav.agent.id}
         userName={first}
