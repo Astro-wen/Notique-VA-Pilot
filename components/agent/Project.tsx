@@ -3,7 +3,7 @@ import { useEffect, useLayoutEffect, useRef, useState } from "react";
 import { ChevronDown, ChevronLeft, ChevronRight, Clock, FileText, Pencil, Plus } from "lucide-react";
 import { ApiError, rpc } from "@/lib/client/api";
 import { canSayNotRight, isAnswer } from "@/lib/client/asked";
-import { MAYBE_DROPPED, SOURCE_LABEL, dateOnly, dateTime, dueOrder, expectedOpen, inSentence, projectLine, requestParts } from "@/lib/client/format";
+import { MAYBE_DROPPED, SOURCE_LABEL, dateOnly, dateTime, dueOrder, expectedOpen, inSentence, projectLine, requestParts, toLocalInput } from "@/lib/client/format";
 import { notStarted, withBack } from "@/lib/client/back";
 import { namedAs } from "@/lib/client/finished";
 import { firstName, sendTo, sentTo, whoActed } from "@/lib/client/who";
@@ -473,16 +473,14 @@ export function AgentProject({ projectId, preview, onBack, onDeleted, openReques
   };
   // A number or a date the user puts right before the assistant has checked the conversation. Null takes it back.
   const correct = async (fact: Fact, to: Correction | null) => {
-    let answer: { requests?: number };
     try {
-      answer = await rpc<{ requests?: number }>("correctFact", to ? { fact_id: fact.id, ...to } : { fact_id: fact.id, undo: true });
+      await rpc("correctFact", to ? { fact_id: fact.id, ...to } : { fact_id: fact.id, undo: true });
     } catch (err) {
       // The assistant got to the note first. Show what is true now.
       if (err instanceof ApiError && err.status === 409) await reload(true);
       throw err;
     }
     await reload(true);
-    return answer;
   };
 
   // The same for a note she opened herself. One that was verified goes back to the assistant with her words.
@@ -768,7 +766,7 @@ export function AgentProject({ projectId, preview, onBack, onDeleted, openReques
                     {cameOn(e, tz)}
                     {e.duration_sec ? `, ${Math.max(1, Math.round(e.duration_sec / 60))} min` : ""}
                   </div>
-                  {e.summary ? <Summary className="mt-2" text={e.summary} notes={facts} /> : null}
+                  {e.summary ? <Summary className="mt-2" text={e.summary} read={toLocalInput(e.occurred_at, tz).slice(0, 10)} notes={facts} /> : null}
                   {e.status === "escalated" ? (
                     <p className="mt-2 text-sm text-ink-2">Notique is checking this conversation.</p>
                   ) : (

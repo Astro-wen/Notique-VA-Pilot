@@ -405,12 +405,10 @@ def main():
         receipt("Corrected by you").wait_for()
         c = last_call("correctFact") or {}
         check("A corrected date sends the wording and the day", c.get("statement", "").endswith("Friday, December 18.") and c.get("follow_up_date") == "2026-12-18", str(c))
-        check("The correction says the assistant has it, for the request made from the note", "Corrected by you. VA1 has the change." in text())
+        check("The correction says the assistant has it", "Corrected by you. VA1 has the change." in text())
         check("The new day stands once, under the corrected note, and the promise names it itself", text().count("Due Fri, Dec 18") == 1 and "Dec 17" not in text(), str(text().count("Due Fri, Dec 18")))
-        page.locator("p", has_text="Written before your correction.").wait_for()
-        check("The summary stays as it was written, and says it is older than the correction", before and SUMMARY in text())
+        check("The summary strikes the older day, with the new one behind it", before and SUMMARY.replace("December 17.", "December 17 Friday, December 18.") in text() and "Thursday, December 17" in page.locator("s").all_inner_texts() and "Written before your correction." not in text(), str(page.locator("s").all_inner_texts()))
         undo("Corrected by you")
-        page.locator("p", has_text="Written before your correction.").wait_for(state="detached")
         check("Undo brings the old day back", (last_call("correctFact") or {}).get("undo") is True and "list on Thursday, December 17" in text() and SUMMARY in text())
 
         # Words for a day that count from today, and words that name none
@@ -432,7 +430,10 @@ def main():
         receipt("Corrected by you").wait_for()
         c = last_call("correctFact") or {}
         check("Her answer to the question saves at once", c.get("statement") == "Jarvis will send Dana the list." and c.get("follow_up_date", "") is None and page.locator("textarea").count() == 0, str(c))
+        page.locator("p", has_text="Written before your correction.").wait_for()
+        check("Where nothing can be struck the summary says that it is older", SUMMARY in text())
         undo("Corrected by you")
+        page.locator("p", has_text="Written before your correction.").wait_for(state="detached")
         page.click("button[aria-label^='Fix: Jarvis will send Dana']")
         page.fill("textarea", "Jarvis will send Dana the Tustin and Irvine list on Thursday, December 17, after lunch.")
         page.click("button:has-text('Save')")

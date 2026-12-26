@@ -1,8 +1,9 @@
 /* What the summary of a conversation says that its notes do not. Nothing is stored and no model is asked. */
 import type { Fact } from "@/lib/types";
-import { dayForm, longDay } from "@/lib/server/work";
-import { amountParts, correctedAway, namesGone, stillThere, type CorrectedAway } from "./amounts";
-import { saidDays } from "./figures";
+import { otherThing, thingOf } from "@/lib/server/movedPromise";
+import { addresses, dayForm, longDay, samePlace } from "@/lib/server/work";
+import { amountParts, correctedAway, namesGone, stillThere, type AmountPart, type CorrectedAway } from "./amounts";
+import { rewordedSince, saidDays } from "./figures";
 
 type Note = Pick<Fact, "statement" | "ai_statement"> & { section: string; verdict: string } & Partial<Pick<Fact, "follow_up_date" | "day_was">>;
 
@@ -41,6 +42,90 @@ function mayMean(text: string, day: string, read: string): boolean {
   const away = (Date.parse(day) - Date.parse(read)) / 86400000;
   const near = away === 0 ? "|today|tonight|this (?:morning|afternoon|evening)" : away === 1 ? "|tomorrow" : "";
   return dayForm(day).test(text) || new RegExp(`\\b(?:${date}(?:st|nd|rd|th)|${month.slice(0, 3)}[a-z]*\\b[^.]*\\b${date}${near})\\b|\\b${weekday}(?!,?\\s+(?:${MONTHS})[a-z]*\\.?\\s+\\d)`, "i").test(text);
+}
+
+/** What kind of amount stands in these words. */
+const AMOUNT_KINDS = [/\b(?:list(?:ed|ing|s)?|asking)\b/i, /\b(?:floor|under|below|less\s+than|lower\s+than|lowest|minimum|at\s+least)\b/i, /\b(?:budget|up\s+to|at\s+most|more\s+than|maximum|max|ceiling|approved|top)\b/i, /\b(?:offer\w*|counter\w*)\b/i];
+const kindsIn = (words: string) => AMOUNT_KINDS.filter((k) => k.test(words));
+/** The part of a sentence around these signs: up to "and", "but", "with", a comma or the end of the sentence. A comma inside an amount is none. */
+function partAround(text: string, start: number, end: number): string {
+  const edge = /,(?=\s)|[;:]|[.!?](?=\s|$)|\b(?:and|but|with)\b/gi;
+  const [front, behind] = [text.slice(0, start), text.slice(end)];
+  const from = [...front.matchAll(edge)].at(-1);
+  return `${front.slice(from ? from.index + from[0].length : 0)} ${behind.slice(0, behind.search(edge) < 0 ? undefined : behind.search(edge))}`;
+}
+
+type Place = { start: number; end: number; about: "same" | "other" | "unsure" };
+/** Where a text says what a correction took out of a sentence, and whether it says it of the same thing there. */
+function placesOf(text: string, before: string, c: CorrectedAway, read: string): Place[] {
+  const found: Place[] = [];
+  const by = (sentence: string, at: number) => /\b(?:by|due|until|no later than)\s+(?:on\s+)?$/i.test(sentence.slice(0, at));
+  const homes = [before, text].map(addresses);
+  let left = text;
+  for (let is = stillThere(left, [c])[0]?.is; is; is = stillThere(left, [c])[0]?.is) {
+    const [start, end] = [left.indexOf(is), left.indexOf(is) + is.length];
+    left = left.slice(0, start) + "_".repeat(is.length) + left.slice(end);
+    const own = stillThere(before, [c])[0]?.is;
+    const at = own ? before.indexOf(own) : -1;
+    if (homes[0].length && homes[1].length && !homes[0].some((a) => homes[1].some((b) => samePlace(a, b)))) found.push({ start, end, about: "other" });
+    else if (typeof c.was === "string") {
+      const [mine, theirs] = [thingOf(before, c.was, read), thingOf(text, c.was, read)];
+      const known = !!mine?.word && !!theirs?.word;
+      found.push({ start, end, about: known && otherThing(mine, theirs) ? "other" : known && by(before, at) === by(text, start) ? "same" : "unsure" });
+    } else {
+      const [mine, theirs] = [kindsIn(partAround(before, at, at + (own?.length ?? 0))), kindsIn(partAround(text, start, end))];
+      found.push({ start, end, about: mine.length && theirs.length && !mine.some((k) => theirs.includes(k)) ? "other" : "same" });
+    }
+  }
+  return found;
+}
+
+type Reworded = Pick<Fact, "id" | "event_id" | "statement" | "verdict" | "corrected_from" | "summary_newer">;
+
+/** The words of a sentence without what a correction took out of it. */
+const withoutGone = (text: string, away: CorrectedAway[]) => away.reduce((rest, c) => stillThere(rest, [c]).reduce((t, { is }) => t.split(is).join(" "), rest), text).toLowerCase().match(/[\p{L}\p{N}]+/gu)?.join(" ") ?? "";
+
+/**
+ * A summary beside the notes the User corrected since it was written: an older amount or day is struck, with the new one
+ * behind it. older: it may still say something else that was corrected, so the page says that it was written before.
+ */
+export function summaryNow(summary: string, notes: Reworded[], read: string): { parts: AmountPart[]; older: boolean } {
+  const marks: { start: number; end: number; now: string }[] = [];
+  let older = false;
+  for (const n of notes.filter((f) => rewordedSince(f))) {
+    const before = n.corrected_from as string;
+    const away = correctedAway(before, n.statement, read);
+    if (withoutGone(before, away) !== withoutGone(n.statement, correctedAway(n.statement, before, read))) older = true;
+    for (const c of away) {
+      const places = placesOf(summary, before, c, read).filter((p) => p.about !== "other" && !/\b(?:from|instead of|not|off|was|were)\s+$/i.test(summary.slice(0, p.start)));
+      const holdsNew = c.now !== null && stillThere(summary, correctedAway(n.statement, before, read)).length > 0;
+      // Nobody else in the conversation has this day, so a sentence that does not say what it is of can only mean this one.
+      const alone = !notes.some((x) => x !== n && x.verdict !== "declined" && namesGone(x.statement, [c]) && placesOf(x.statement, before, c, read).some((p) => p.about !== "same"));
+      const sure = (p: Place) => p.about === "same" || alone;
+      if (places.length ? c.now === null || holdsNew || !places.every(sure) : !namesGone(summary, [c]) && (typeof c.was === "number" ? numbers(summary).some((x) => same((c.was as number) / 100, x)) : mayMean(summary, c.was, read))) older = true;
+      else for (const p of places) if (!marks.some((m) => m.start < p.end && p.start < m.end)) marks.push({ start: p.start, end: p.end, now: c.now as string });
+    }
+  }
+  const parts: AmountPart[] = [];
+  let at = 0;
+  for (const m of marks.sort((a, b) => a.start - b.start)) {
+    parts.push({ text: summary.slice(at, m.start) }, { text: summary.slice(m.start, m.end), now: m.now });
+    at = m.end;
+  }
+  return { parts: [...parts, { text: summary.slice(at) }].filter((p) => p.text), older };
+}
+
+/** The amount or day that this note, which nobody has checked yet, still says as it was before the User corrected it in another note of the same conversation. */
+export function stillSays(note: Reworded, notes: Reworded[], read: string): string | null {
+  if (note.verdict === "declined") return null;
+  for (const n of notes) {
+    if (n.id === note.id || n.event_id !== note.event_id || n.verdict === "declined" || !n.corrected_from || n.corrected_from === n.statement) continue;
+    for (const c of correctedAway(n.corrected_from, n.statement, read)) {
+      const place = placesOf(note.statement, n.corrected_from, c, read).find((p) => p.about === "same");
+      if (place && !/\b(?:from|instead of|not|off|was|were)\s+$/i.test(note.statement.slice(0, place.start))) return note.statement.slice(place.start, place.end);
+    }
+  }
+  return null;
 }
 
 /**

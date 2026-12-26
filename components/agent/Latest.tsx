@@ -2,8 +2,9 @@
 import { useEffect, useRef, useState } from "react";
 import { BadgeCheck } from "lucide-react";
 import { byWhen, dateOnly, inSentence, isPast, noteDay, oldDay, toLocalInput } from "@/lib/client/format";
-import { changedFrom, figureParts, hasFigures, namesDay, namesOldAmount, rewordedSince, saysAgain, withoutRepeats } from "@/lib/client/figures";
+import { changedFrom, figureParts, hasFigures, namesDay, namesOldAmount, saysAgain, withoutRepeats } from "@/lib/client/figures";
 import { withOldDay } from "@/lib/client/promises";
+import { summaryNow } from "@/lib/client/summary";
 import type { EventRow, Fact } from "@/lib/types";
 import { Struck } from "../Amounts";
 import { Button, Card, Fold, cx } from "../ui";
@@ -13,13 +14,13 @@ import { FixNote, type Correction, type Fixes } from "./FixNote";
 const SHOW = 6;
 /** How long Undo stays next to a correction, the same as the line under an answered item. */
 const UNDO_MS = 8000;
-/** The summary of a conversation, as it was written. A note whose words were put right after that does not change it, so one line says so. */
-export function Summary({ text, notes, className }: { text: string; notes: Fact[]; className?: string }) {
-  const corrected = notes.some((f) => rewordedSince(f));
+/** The summary of a conversation, as it was written. What she put right in a note since is struck in it. Where that cannot be done, one line says that it is older. read: the day of the conversation. */
+export function Summary({ text, notes, read, className }: { text: string; notes: Fact[]; read: string; className?: string }) {
+  const { parts, older } = summaryNow(text, notes, read);
   return (
     <div className={className}>
-      <p className="text-sm text-ink-2">{text}</p>
-      <Fold open={corrected}>
+      <p className="text-sm text-ink-2">{parts.map((part, i) => (part.now !== undefined ? <Struck key={i} part={part} /> : part.text))}</p>
+      <Fold open={older}>
         <p className="pt-1 text-[13px] text-ink-3 pointer-coarse:text-sm">Written before your correction.</p>
       </Fold>
     </div>
@@ -58,13 +59,11 @@ export function Latest({
   changes?: Map<string, string | null>;
   /**
    * Saves the correction, or with null takes the last one back, and resolves once the page shows it.
-   * `requests` is how many open requests carry the correction too. Throws with a sentence for the person.
+   * Throws with a sentence for the person.
    */
-  onCorrect?: (fact: Fact, to: Correction | null) => Promise<{ requests?: number }>;
+  onCorrect?: (fact: Fact, to: Correction | null) => Promise<unknown>;
 }) {
   const [all, setAll] = useState(false);
-  // Notes whose correction also went to an open request.
-  const [passedOn, setPassedOn] = useState<string[]>([]);
   const [busy, setBusy] = useState<string | null>(null);
   const [errors, setErrors] = useState<Record<string, string>>({});
   // Notes corrected just now: Undo shows next to them for a while.
@@ -110,8 +109,7 @@ export function Latest({
     setBusy(fact.id);
     fail(fact.id, null);
     try {
-      const { requests } = await onCorrect(fact, fixes.result(fact));
-      setPassedOn((ids) => (requests ? [...ids.filter((x) => x !== fact.id), fact.id] : ids.filter((x) => x !== fact.id)));
+      await onCorrect(fact, fixes.result(fact));
       fixes.stop(fact.id);
       setRecent((ids) => [...ids.filter((x) => x !== fact.id), fact.id]);
       window.clearTimeout(timers.current[fact.id]);
@@ -130,7 +128,6 @@ export function Latest({
     fail(fact.id, null);
     try {
       await onCorrect(fact, null);
-      setPassedOn((ids) => ids.filter((x) => x !== fact.id));
       forget(fact.id);
     } catch (err) {
       fail(fact.id, (err as Error).message);
@@ -152,7 +149,7 @@ export function Latest({
           Not checked yet.{earlier || !vaName ? null : isPast(due) ? ` ${vaName} is late checking the notes.` : ` ${vaName} checks the notes by ${byWhen(due, tz)}.`}
         </p>
       ) : null}
-      {event.summary && !earlier ? <Summary className="mt-1.5" text={event.summary} notes={facts.filter((f) => f.event_id === event.id)} /> : null}
+      {event.summary && !earlier ? <Summary className="mt-1.5" text={event.summary} read={said} notes={facts.filter((f) => f.event_id === event.id)} /> : null}
       {rows.length ? (
         <div>
           <h3 className="mt-4 text-[13px] font-semibold pointer-coarse:text-sm">Numbers and dates</h3>
@@ -221,7 +218,7 @@ export function Latest({
                     <Fold open={fresh && !!f.confirmed_by_user} enter={recent.includes(f.id)}>
                       <p className="flex items-center gap-1.5 pt-1 text-[13px] text-ok pointer-coarse:text-sm" role={recent.includes(f.id) ? "status" : undefined}>
                         <BadgeCheck className="h-4 w-4 shrink-0" aria-hidden />
-                        <span>{vaName && passedOn.includes(f.id) ? `Corrected by you. ${vaName} has the change.` : "Corrected by you"}</span>
+                        <span>{vaName ? `Corrected by you. ${vaName} has the change.` : "Corrected by you"}</span>
                         {onCorrect && recent.includes(f.id) ? (
                           <Button variant="link" size="sm" className="ml-1.5" busy={busy === f.id} onClick={() => void undo(f)}>
                             Undo

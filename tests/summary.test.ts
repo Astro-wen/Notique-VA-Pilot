@@ -2,7 +2,7 @@ import assert from "node:assert/strict";
 import { test } from "node:test";
 import { profileNote } from "@/components/dealNote";
 import { asNow, promiseParts, withOldDay } from "@/lib/client/promises";
-import { inNoNote, staleIn } from "@/lib/client/summary";
+import { inNoNote, staleIn, stillSays, summaryNow } from "@/lib/client/summary";
 import { leavesIt } from "@/lib/server/lastTalk";
 import type { Fact } from "@/lib/types";
 
@@ -114,4 +114,65 @@ test("f41: a yes with anything more behind it than the note's own words, or to a
   for (const [statement, text] of [[TOP, "Yes, correct"], [TOP, "Yes please"], [TOP, "Yes, thank you!"], [TOP, "Yep, that's right, thanks"], [TOP, "Yes, top is 610k"], [LEASE, "Correct, Feb. 8th"], [INSPECTION, "Yes, Friday at 2 pm"], [INSPECTION, "Yes, Fri Jan 8, 2pm"], [POOL, "Yes, they do not want a pool"], [POOL, "Yes"]]) assert.equal(says(statement, text), true, text);
   for (const question of ["Has their budget increased?", "Is the inspection postponed?", "Is that still the top?", "Was it lowered?", "Did they push it?", "Is it cancelled?"]) assert.equal(says(TOP, "Yes", question), false, question);
   for (const question of ["Is that the top?", "Is this correct?", "Is $610,000 the top?"]) assert.equal(says(TOP, "Yes", question), true, question);
+});
+
+let ids = 0;
+const fact = (statement: string, before?: string, more: Record<string, unknown> = {}) => ({ id: `n${ids++}`, event_id: "e", statement, verdict: before ? "edited" : "pending", ...(before ? { corrected_from: before } : {}), ...more }) as unknown as Fact;
+const DAY = "2026-12-26";
+const now = (summary: string, ...notes: Fact[]) => {
+  const { parts, older } = summaryNow(summary, notes, DAY);
+  assert.equal(parts.map((p) => p.text).join(""), summary);
+  return [parts.filter((p) => p.now !== undefined).map((p) => `${p.text} > ${p.now}`), older];
+};
+
+test("uaj-2: a summary strikes the older day or amount after a correction, and says it is older only where something else was corrected", () => {
+  const PHOTOS = "Marilyn's photographer shoots the listing photos at 418 Larkmoor Lane on Tuesday, January 5 at 10 AM, and Denise will be home.";
+  const SUMMARY = "Denise Farrow and Paul are ready to list 418 Larkmoor Lane at $735,000, which they both agreed to. Marilyn will send the net sheet by Wednesday, December 30, and the listing photos are set for Tuesday, January 5 at 10 AM.";
+  const SHEET = fact("Marilyn will send Denise and Paul a net sheet by Wednesday, December 30 showing what they would walk away with after the loan and fees.");
+  const LIST = "List 418 Larkmoor Lane at $735,000, which Denise and Paul both agreed to.";
+  assert.deepEqual(now(SUMMARY, fact(PHOTOS), SHEET, fact(LIST)), [[], false]);
+  assert.deepEqual(now(SUMMARY, fact(PHOTOS.replace("Tuesday, January 5", "Thursday, January 7"), PHOTOS), SHEET), [["Tuesday, January 5 > Thursday, January 7"], false]);
+  assert.deepEqual(now(SUMMARY, fact(LIST.replace("735", "745"), LIST)), [["$735,000 > $745,000"], false]);
+  // Two corrections.
+  assert.deepEqual(now(SUMMARY, fact(PHOTOS.replace("Tuesday, January 5", "Thursday, January 7"), PHOTOS), fact(LIST.replace("735", "745"), LIST)), [["$735,000 > $745,000", "Tuesday, January 5 > Thursday, January 7"], false]);
+  // An hour or a name cannot be struck.
+  assert.deepEqual(now(SUMMARY, fact(PHOTOS.replace("10 AM", "2 PM"), PHOTOS)), [[], true]);
+  assert.deepEqual(now(SUMMARY, fact(LIST.replace("Paul", "Peter"), LIST)), [[], true]);
+  // The day and the hour: the day is struck, and the line stays for the hour.
+  assert.deepEqual(now(SUMMARY, fact(PHOTOS.replace("Tuesday, January 5 at 10 AM", "Thursday, January 7 at 2 PM"), PHOTOS)), [["Tuesday, January 5 > Thursday, January 7"], true]);
+  // eu-F7: what was corrected is not in the summary.
+  const FLOOR = "Tom won't go under $780,000.";
+  assert.deepEqual(now("Susan and Tom Parker want to list their Alder Court house, starting at $815,000, with the listing going live Thursday, January 14.", fact("Tom won't go under $785,000.", FLOOR)), [[], false]);
+  // The same amount as a list price is another one.
+  assert.deepEqual(now("They will list the house at $780,000.", fact("Tom won't go under $785,000.", FLOOR)), [[], false]);
+  // The summary may mean it without writing it out.
+  assert.deepEqual(now("The photographer comes on Tuesday.", fact("The photographer comes on Thursday, December 31.", "The photographer comes on Tuesday, December 29.")), [[], true]);
+  // The assistant wrote the summary again.
+  assert.deepEqual(now(SUMMARY, fact(LIST.replace("735", "745"), LIST, { summary_newer: true })), [[], false]);
+  assert.deepEqual(now("He will send the list on Thursday, December 31.", fact("Jarvis will send Dana the list on Friday, January 1.", "Jarvis will send Dana the list on Thursday, December 31.")), [["Thursday, December 31 > Friday, January 1"], false]);
+  assert.deepEqual(now("He will send the list on Thursday, December 31.", fact("Jarvis will send Dana the list.", "Jarvis will send Dana the list on Thursday, December 31.")), [[], true]);
+  // Another thing on the same day keeps it.
+  assert.deepEqual(now("The listing photos are set for Tuesday, January 5. The home inspection is on Tuesday, January 5.", fact("The home inspection is on Friday, January 8.", "The home inspection is on Tuesday, January 5."), fact("The listing photos are on Tuesday, January 5."))[1], true);
+  assert.deepEqual(now("The photos were moved from Tuesday, January 5 to Wednesday, January 6.", fact("The listing photos are on Friday, January 8.", "The listing photos are on Wednesday, January 6.")), [["Wednesday, January 6 > Friday, January 8"], false]);
+});
+
+test("uaj-3, eu-F3: another note that still says the older day or amount is named", () => {
+  const says = (before: string, statement: string, other: string, more: Record<string, unknown> = {}) => { const o = fact(other, undefined, more); return stillSays(o, [fact(statement, before), o], DAY); };
+  const [WAS, IS] = ["Judith's photographer comes for the listing photos on Wednesday, January 6 at 1 PM.", "Judith's photographer comes for the listing photos on Friday, January 8 at 1 PM."];
+  const HOME = "Carolyn will be home, park the cars down the street, and clear the kitchen counters for the photos on Wednesday, January 6 at 1 PM.";
+  assert.equal(says(WAS, IS, HOME), "Wednesday, January 6");
+  assert.equal(says(WAS, IS, HOME.replace("Wednesday, January 6", "Friday, January 8")), null);
+  assert.equal(says(WAS, IS, HOME, { verdict: "declined" }), null);
+  assert.equal(says(WAS, IS, HOME, { event_id: "another" }), null);
+  // Another thing on that day, a deadline on it, and another address.
+  assert.equal(says(WAS, IS, "The home inspection is on Wednesday, January 6 at 9 AM."), null);
+  assert.equal(says(WAS, IS, "Judith will send Carolyn the net sheet by Wednesday, January 6."), null);
+  assert.equal(says(WAS, IS, "Judith will send the checklist for the photos by Wednesday, January 6."), null);
+  assert.equal(says("The showing at 12 Oak Street is on Wednesday, January 6.", "The showing at 12 Oak Street is on Friday, January 8.", "The showing at 48 Pine Street is on Wednesday, January 6."), null);
+  const [FLOOR, NOW] = ["Tom won't go under $780,000.", "Tom won't go under $785,000."];
+  const PEOPLE = "Tom Parker is a co-seller of the Alder Court house and set the price floor at $780,000. He is the contact for calls, at 206 555 0148.";
+  assert.equal(says(FLOOR, NOW, PEOPLE), "$780,000");
+  assert.equal(says(FLOOR, NOW, PEOPLE.replace("780", "785")), null);
+  assert.equal(says(FLOOR, NOW, "Susan and Tom will list the house at $780,000."), null);
+  assert.equal(says(FLOOR, NOW, "A neighboring house sold last summer for $780,000."), null);
 });
