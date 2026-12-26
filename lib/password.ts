@@ -1,8 +1,12 @@
+/** The words tried first by whoever guesses, as far as they are long enough to pass the length. */
+const EASY = new Set("password password1 password12 password123 passw0rd 12345678 123456789 1234567890 11111111 00000000 87654321 qwertyuiop qwerty12 qwerty123 iloveyou sunshine princess football baseball superman trustno1 letmein1 welcome1 abcd1234 abc12345 1q2w3e4r".split(" "));
+
 /** What is wrong with a new password, in the words under its field, or null. The sign in service takes 72 bytes at most: an accented letter counts as two. */
 export function passwordProblem(value: string): string | null {
   if (value.length < 8) return "Use at least 8 characters.";
   if (value.length > 72) return "Use at most 72 characters.";
   if (new TextEncoder().encode(value).length > 72) return "This password is too long. Use a shorter one.";
+  if (EASY.has(value.toLowerCase())) return "This password is too easy to guess. Choose another one.";
   return null;
 }
 

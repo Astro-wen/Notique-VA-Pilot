@@ -103,6 +103,8 @@ test("a new password that is too short or too long is turned down before anythin
   await refused({ current: NOW, password: "x".repeat(73) }, 422, "Use at most 72 characters.");
   // The sign in service counts bytes, and an accented letter is two.
   await refused({ current: NOW, password: "\u00e9".repeat(37) }, 422, "This password is too long. Use a shorter one.");
+  // The words everybody tries first, however they are written.
+  for (const password of ["password", "PASSWORD", "Password1", "12345678"]) await refused({ current: NOW, password }, 422, "This password is too easy to guess. Choose another one.");
   assert.deepEqual([calls, account.password], [[], NOW]);
   assert.deepEqual(await change({ current: NOW, password: "x".repeat(72) }), { ok: true });
 });
@@ -134,7 +136,7 @@ test("nobody signed in changes nothing, and no argument names another account", 
 
 test("when the service does not do it, the person reads that, and the session of the check ends", async () => {
   refuse = { path: "PUT /auth/v1/user", status: 422, body: { error_code: "weak_password" } };
-  await refused({ current: NOW, password: "password1" }, 422, "This password is too easy to guess. Choose another one.");
+  await refused({ current: NOW, password: "harborlight" }, 422, "This password is too easy to guess. Choose another one.");
   refuse = { path: "PUT /auth/v1/user", status: 500, body: {} };
   await refused({ current: NOW, password: NEXT }, 500, "The password was not changed. Try again.");
   assert.deepEqual([[...account.sessions], log.length], [["screen"], 0]);
