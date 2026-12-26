@@ -192,3 +192,33 @@ test("a note sent again much later is the same conversation and is read once, al
   assert.equal((await send({ id: both, text: "Dana wants a view of the hills." })).id, both);
   assert.equal(rows("events").length, 3);
 });
+
+/* ---------- dismissed, and sent back for changes ---------- */
+
+test("a suggestion that is dismissed already is dismissed, and one that was sent is not", async () => {
+  Object.assign(rows("tasks")[0], { status: "suggested" });
+  const dismiss = (over: Row = {}) => as(ruth, "dismissTask", { task_id: request, ...over });
+  assert.deepEqual([await dismiss(), await dismiss()], [{ ok: true }, { ok: true }]);
+  assert.equal(rows("audit_log").filter((r) => r.action === "task.dismiss").length, 1);
+  await dismiss({ undo: true });
+  assert.equal(rows("tasks")[0].status, "suggested");
+  rows("tasks")[0].status = "received";
+  // With 409 the list is read again.
+  await assert.rejects(dismiss(), { status: 409, message: "This suggestion was already sent." });
+});
+
+test("changes that were asked for already are not refused, and other words are", async () => {
+  Object.assign(rows("tasks")[0], { status: "delivered", delivered_at: "2026-12-21T10:00:00Z" });
+  const ask = (note: string) => as(ruth, "setTaskFeedback", { task_id: request, feedback: "revision_requested", note });
+  await ask("Sign it Ruth.");
+  const wrote = () => rows("task_messages").map((m) => m.body);
+  assert.deepEqual(wrote(), ["Ruth asked for changes.", "Sign it Ruth."]);
+  assert.equal((await ask(" Sign it Ruth. ")).status, "in_progress");
+  assert.equal(wrote().length, 2);
+  await assert.rejects(ask("And shorter."), { message: "This request is not delivered yet." });
+  await assert.rejects(as(grace, "setTaskFeedback", { task_id: request, feedback: "revision_requested", note: "Sign it Ruth." }), { message: "This ticket is not delivered yet." });
+  // Delivered again, the same words ask for it again.
+  rows("tasks")[0].status = "delivered";
+  await ask("Sign it Ruth.");
+  assert.equal(wrote().filter((b) => b === "Sign it Ruth.").length, 2);
+});

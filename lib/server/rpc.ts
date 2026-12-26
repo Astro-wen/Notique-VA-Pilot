@@ -5662,7 +5662,9 @@ export const handlers: Record<string, Handler> = {
       wrote(await db().from("tasks").update({ status: "suggested" }).eq("id", task.id).select("id"));
       return { ok: true };
     }
-    if (task.status !== "suggested") throw new RpcError("This suggestion was already sent.");
+    // Tapped again after a lost answer.
+    if (task.status === "dismissed") return { ok: true };
+    if (task.status !== "suggested") throw new RpcError("This suggestion was already sent.", 409);
     const gone = wrote(await db().from("tasks").update({ status: "dismissed" }).eq("id", task.id).eq("status", "suggested").select("id")) as any[];
     if (gone.length === 0) throw new RpcError("This was already sent.", 409);
     await audit(p, "task.dismiss", "task", task.id);
@@ -5824,6 +5826,11 @@ export const handlers: Record<string, Handler> = {
   async setTaskFeedback(ctx, args): Promise<Task> {
     const p = me(ctx);
     const task = await loadTask(p, args.task_id);
+    // Sent again after a lost answer: what she asked for stands as her last message already.
+    if (p.role === "agent" && args.feedback === "revision_requested" && OPEN_WORK.includes(task.status) && optStr(args.note, 2000)) {
+      const [last] = q(await db().from("task_messages").select("body").eq("task_id", task.id).eq("sender_id", p.id).order("created_at", { ascending: false }).limit(1)) as { body: string }[];
+      if (last?.body === optStr(args.note, 2000)) return (await decorateTasks([task]))[0];
+    }
     if (task.status !== "delivered") throw new RpcError(`This ${p.role === "agent" ? "request" : "ticket"} is not delivered yet.`);
     const feedback = str(args.feedback, "Feedback", 30);
     if (!["used_as_is", "edited", "not_used", "revision_requested"].includes(feedback)) throw new RpcError(DID_NOT_WORK);
