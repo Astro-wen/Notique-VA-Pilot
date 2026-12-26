@@ -59,11 +59,12 @@ test("d47: a line goes when every gap it speaks of is filled, whatever it is for
   const some = draft.replace("[ADD: sign wording]", "For sale");
   assert.deepEqual(at(all, draft, some), all);
   const filled = "Size: 24 by 18\nWording: For sale\nMaterial and frame: steel\nPrice: [ADD: price per sign]";
-  assert.deepEqual(at(all, draft, filled), all);
+  // The price of the sign is another gap, and nobody has looked up the address yet.
+  assert.deepEqual(at(all, draft, filled), all.slice(1));
   assert.deepEqual(at(all, draft, filled.replace(/\[.*\]/, "$45")), all.slice(1));
-  // Without a second sign gap it goes as soon as its own are filled.
-  const three = draft.replace("price per sign", "price");
-  assert.deepEqual(at(all, three, filled.replace("price per sign", "price")), all.slice(1));
+  // A gap that says no more than the line does is its own.
+  const two = "[ADD: deposit] [ADD: date the deposit is due]";
+  assert.deepEqual(at(["The deposit and its due date"], two, "[ADD: deposit] January 8"), ["The deposit and its due date"]);
 });
 
 test("d47: what a line asks to look up goes once it was filled in, wherever it is looked up", () => {

@@ -235,11 +235,17 @@ export function openNotes(text: string): [number, number][] {
 /** The same notes, as they are written. */
 export const notesIn = (text: string): string[] => openNotes(text).map(([from, to]) => text.slice(from, to));
 
-const share = (a: string, b: string) => {
-  const words = new Set(stems(b));
-  return stems(a).some((w) => words.has(w));
-};
 const bare = (note: string) => note.replace(/^\[(?:ADD|NEEDS?):?/i, "").replace(/\]$/, "");
+
+/**
+ * The bracketed notes a line speaks of: each one it has a word in common with. "The sign size" does not speak of [ADD: price per sign]
+ * while there is [ADD: sign size], which has that word and more.
+ */
+function spokenOf(line: string, notes: string[]): string[] {
+  const said = stems(line);
+  const all = notes.map((note) => ({ note, words: stems(bare(note)) })).map((n) => ({ ...n, common: n.words.filter((w) => said.includes(w)) }));
+  return all.filter((n) => n.common.length && (n.common.length === n.words.length || !all.some((x) => x.common.length > n.common.length && n.common.every((w) => x.common.includes(w))))).map((n) => n.note);
+}
 
 const ASKS_TO_CHECK = /\b(?:(?:re|double[- ]?)?check(?:ed)?|confirm(?:ed)?|verify|verified|make sure|unverified|no note says|only a promise)\b/i;
 const ASKS_TO_CHECK_ALL = new RegExp(ASKS_TO_CHECK.source, "gi");
@@ -281,7 +287,7 @@ export function openGaps(gaps: string[], text: string, first: FirstNotes): strin
   const now = notesIn(text);
   return gaps.filter((gap) => {
     if (!/\[[^\]\n]+\]/.test(text) && (gap.search(PLACEHOLDER) >= 0 || FILL_IN.test(gap))) return false;
-    const own = first.notes.filter((n) => share(gap, bare(n)));
+    const own = spokenOf(gap, first.notes);
     // Filling in a note settles what a line asks to confirm only where the line speaks of nothing else.
     const filled = (w: string) => own.some((n) => stems(bare(n)).includes(w));
     // A thing to look up is seldom named with the very words of its note, so half of them are enough. A note without a word can have been for anything.
