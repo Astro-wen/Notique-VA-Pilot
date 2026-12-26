@@ -41,6 +41,9 @@ export const USER_REFUSED = "notique:user-refused";
 /** What a person reads when a request never reached the server. */
 export const OFFLINE = "You are offline. Check your connection.";
 
+/** How long a form waits for the server before it gives its words back. */
+export const SEND_MS = 30_000;
+
 /** Browsers refuse a bigger keepalive request. */
 const KEEPALIVE_BYTES = 60_000;
 
@@ -60,8 +63,9 @@ export function readSession() {
 /**
  * Calls the server. `keepalive` is for a call made while the page closes: it leaves at once, with the token
  * already in memory, and the browser finishes it after the page is gone.
+ * `limitMs` is for what a person waits for: after that long it counts as not arrived. Only for a call that may be sent twice.
  */
-export async function rpc<T = unknown>(fn: string, args: Record<string, unknown> = {}, options: { keepalive?: boolean } = {}): Promise<T> {
+export async function rpc<T = unknown>(fn: string, args: Record<string, unknown> = {}, options: { keepalive?: boolean; limitMs?: number } = {}): Promise<T> {
   const body = JSON.stringify({ fn, args });
   // Nothing may be awaited before the request leaves, or a closing page never sends it.
   let access = options.keepalive ? token : null;
@@ -81,11 +85,14 @@ export async function rpc<T = unknown>(fn: string, args: Record<string, unknown>
       },
       body,
       keepalive: !!options.keepalive && new Blob([body]).size < KEEPALIVE_BYTES,
+      signal: options.limitMs ? AbortSignal.timeout(options.limitMs) : undefined,
     });
   } catch {
     throw new ApiError(OFFLINE, 0);
   }
   const answer = (await res.json().catch(() => null)) as { data?: T; error?: string; client?: { id: string; client_name: string }; code?: string } | null;
+  // Cut off in the middle, or by the limit while it was read.
+  if (res.ok && !answer) throw new ApiError(OFFLINE, 0);
   if (!res.ok || !answer) {
     // The server no longer accepts this session. The session keeper hears it and decides what the person sees.
     if (res.status === 401 && typeof window !== "undefined") window.dispatchEvent(new Event(SESSION_REFUSED));

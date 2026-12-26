@@ -93,6 +93,23 @@ test("an hour away and no signal: nothing goes without a session, and the first 
   assert.equal((await supabase().auth.getSession()).data.session, null);
 });
 
+test("a call with a limit gives up on a dead connection, and one without waits", async (t) => {
+  t.mock.method(supabase().auth, "getSession", async () => ({ data: { session: null }, error: null }));
+  let answer = (init: RequestInit) => new Promise<Response>((_, no) => init.signal?.addEventListener("abort", () => no(init.signal!.reason)));
+  t.mock.method(globalThis, "fetch", (_: string, init: RequestInit) => answer(init));
+  const offline = (err: unknown) => err instanceof ApiError && err.status === 0 && err.message === "You are offline. Check your connection.";
+  // Something has to keep the test alive while nothing else is under way.
+  const alive = setInterval(() => {}, 10);
+  await assert.rejects(rpc("createEvent", {}, { limitMs: 20 }), offline);
+  assert.equal(await Promise.race([rpc("redraftTask").catch(() => "gave up"), new Promise((done) => setTimeout(done, 60, "waits"))]), "waits");
+  clearInterval(alive);
+  // The first half of an answer is no answer.
+  answer = async () => new Response('{"data":', { status: 200 });
+  await assert.rejects(rpc("createEvent"), offline);
+  answer = async () => new Response("<html>", { status: 502 });
+  await assert.rejects(rpc("createEvent"), (err: unknown) => err instanceof ApiError && err.status === 502);
+});
+
 test("a request that never arrives says so in one line", async () => {
   mock.method(globalThis, "fetch", async () => {
     throw new TypeError("Failed to fetch");

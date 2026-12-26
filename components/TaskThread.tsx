@@ -1,7 +1,7 @@
 "use client";
 import { useEffect, useLayoutEffect, useRef, useState } from "react";
 import { Send } from "lucide-react";
-import { rpc } from "@/lib/client/api";
+import { SEND_MS, rpc } from "@/lib/client/api";
 import { CHANNEL_LABEL, correctionForUser, dayNeededBy, dateTime, inSentence, saidAbove } from "@/lib/client/format";
 import { cancelledFor } from "@/lib/cancelled";
 import { sameTry, type Try } from "@/lib/client/tries";
@@ -269,7 +269,7 @@ function Thread({ unsentKey, taskId, messages, viewer, otherName = "User", disab
     // The newest message on the screen. One that came since is not answered by this.
     const seen = messages[messages.length - 1]?.id ?? null;
     const args = { id: sent.id, task_id: taskId, body: text, ask, ...(viewer === "va" ? { seen } : {}), ...(log ? { as_agent: true, channel } : {}) };
-    const call = () => rpc<TaskMessage | null>("sendTaskMessage", args);
+    const call = () => rpc<TaskMessage | null>("sendTaskMessage", args, { limitMs: SEND_MS });
     try {
       const row = await call();
       setOutgoing((list) => (row?.id ? list.map((o) => (o.key === key ? { ...o, id: row.id } : o)) : list.filter((o) => o.key !== key)));

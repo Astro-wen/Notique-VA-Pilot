@@ -1,7 +1,7 @@
 "use client";
 import { useEffect, useId, useRef, useState } from "react";
 import { AlertCircle, Check, ChevronRight, FileAudio, FileText, MessageSquareText, NotebookPen, Paperclip, Trash2, Upload } from "lucide-react";
-import { ApiError, MAX_UPLOAD_MB, rpc, supabase, tooBig, uploadProblem, uploadRefused } from "@/lib/client/api";
+import { ApiError, MAX_UPLOAD_MB, SEND_MS, rpc, supabase, tooBig, uploadProblem, uploadRefused } from "@/lib/client/api";
 import { byWhen, fileSize, fromLocalInput, toLocalInput, tzAbbr } from "@/lib/client/format";
 import { firstName, tooBigFor } from "@/lib/client/who";
 import { SUPABASE_PUBLISHABLE_KEY, SUPABASE_URL } from "@/lib/config";
@@ -533,7 +533,7 @@ export function AddEventDialog({ open, onClose, projects, agentId, defaultProjec
     try {
       let pid = several ? NONE : projectId;
       if (pid === "new") {
-        const project = await steady(() => rpc<Project>("createProject", { agent_id: agentId, client_name: newClient.trim() }));
+        const project = await steady(() => rpc<Project>("createProject", { agent_id: agentId, client_name: newClient.trim() }, { limitMs: SEND_MS }));
         fresh = project;
         pid = project.id;
         setMade(project);
@@ -575,7 +575,7 @@ export function AddEventDialog({ open, onClose, projects, agentId, defaultProjec
         const ask = { project_id: NONE, title: SEVERAL_TITLE, description: note?.details ?? "", several: true, ...(going.length ? { files: note?.file ? [note.file] : going.map(fileMark) } : {}) };
         const next = sameTry(tried, ask);
         setTried(next);
-        const task = (sent.current.task ??= await steady(() => rpc<Task>("createTask", { id: next.id, ...ask })));
+        const task = (sent.current.task ??= await steady(() => rpc<Task>("createTask", { id: next.id, ...ask }, { limitMs: SEND_MS })));
         for (let i = 0; i < going.length; i += 1) {
           if (sent.current.filed.has(going[i])) continue;
           const up = uploaded[i];
@@ -605,7 +605,7 @@ export function AddEventDialog({ open, onClose, projects, agentId, defaultProjec
         args.id = next.id;
         // From here it cannot be stopped half way.
         setProgress((p) => (p ? { ...p, sent: p.total, finishing: true } : p));
-        event = await steady(() => rpc<EventRow>("createEvent", args));
+        event = await steady(() => rpc<EventRow>("createEvent", args, { limitMs: SEND_MS }));
       }
       writeDraft(slot, null);
       hasDraft.current = false;
