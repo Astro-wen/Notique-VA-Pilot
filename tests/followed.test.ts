@@ -3951,7 +3951,7 @@ test("d52: a draft is given what the User answered to the questions of the clien
   await va("setVerdict", { fact_id: tables.facts.find((f) => f.section === "next_steps")?.id, verdict: "approved" });
   await va("submitEvent", { event_id: event, checks: CHECKS });
   const [ticket] = tables.tasks;
-  const facts = async () => { answer = { draft: "A letter.", gaps: [] }; await redraft(ticket.id); return JSON.parse(asked.user).verified_facts.filter((f: string) => f.startsWith("answer:")); };
+  const facts = async () => { answer = { draft: "A letter.", gaps: [] }; await redraft(ticket.id); return JSON.parse(asked.user).verified_facts.filter((f: string) => f.startsWith("answer on ")).map((f: string) => f.replace(/^answer on [^:]+/, "answer")); };
   assert.deepEqual(await facts(), []);
   await user("answerFact", { fact_id: q1.id, answer: "answer", asked: null, words: "Wednesday, December 30." });
   assert.deepEqual(await facts(), ['answer: "Which Wednesday is the walk through?" Diane answered: "Wednesday, December 30."']);
@@ -4109,7 +4109,7 @@ test("a draft of a client with hundreds of verified conversations is written, wi
   answer = { draft: "A letter.", gaps: [] };
   await redraft(tables.tasks[0].id);
   assert.equal(tables.task_drafts[0].status, "ready");
-  assert.deepEqual(JSON.parse(asked.user).verified_facts.filter((f: string) => f.startsWith("answer:")), ['answer: "Which Wednesday is the walk through?" Diane answered: "Wednesday, December 30."']);
+  assert.deepEqual(JSON.parse(asked.user).verified_facts.filter((f: string) => f.startsWith("answer on ")).map((f: string) => f.replace(/^answer on [^:]+/, "answer")), ['answer: "Which Wednesday is the walk through?" Diane answered: "Wednesday, December 30."']);
 });
 
 /* ---------- Which day a promise and a correction have, fifth wave ---------- */
@@ -4296,4 +4296,21 @@ test("e52: the line that the request changed comes only when something changed a
   await va("saveDraftText", { task_id: ticket.id, body: "Price: $450,000." });
   assert.equal(await draftOf(ticket.id), false);
   assert.deepEqual(await told("Price: $450,000."), [["$450,000", "$440,000", false]]);
+});
+
+test("e34: each answer is handed to the draft writer with the day it was given, the oldest first", async () => {
+  const ask = (statement: string) => ({ section: "questions", tag: null, statement });
+  const event = await add(user, "Offer call", "text_upload", [LETTER, ask("How much does Connie want to offer?"), ask("Who holds the deposit?")]);
+  const [one, two] = tables.facts.filter((f) => f.section === "questions");
+  for (const n of [one, two]) await va("setVerdict", { fact_id: n.id, verdict: "insufficient" });
+  await va("setVerdict", { fact_id: tables.facts.find((f) => f.section === "next_steps")?.id, verdict: "approved" });
+  await va("submitEvent", { event_id: event, checks: CHECKS });
+  await user("answerFact", { fact_id: two.id, answer: "answer", asked: null, words: "Pine Title." });
+  await user("answerFact", { fact_id: one.id, answer: "answer", asked: null, words: "$455,000." });
+  const rows = tables.audit_log.filter((a) => a.action === "fact.answer");
+  // Late in the evening for Diane is the next day in the log.
+  [rows[0].at, rows[1].at] = ["2026-12-23T05:30:00.000Z", "2026-12-24T18:00:00.000Z"];
+  answer = { draft: "A letter.", gaps: [] };
+  await redraft(tables.tasks[0].id);
+  assert.deepEqual(JSON.parse(asked.user).verified_facts.slice(0, 2), ['answer on Tuesday, December 22: "Who holds the deposit?" Diane answered: "Pine Title."', 'answer on Thursday, December 24: "How much does Connie want to offer?" Diane answered: "$455,000."']);
 });

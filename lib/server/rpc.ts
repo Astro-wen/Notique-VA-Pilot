@@ -2716,8 +2716,8 @@ async function requestNow(task: Task, userName: string, today: string): Promise<
   return { title: words(task.title), description: [...newer, withoutCorrection(words(task.description))].filter(Boolean).join("\n\n"), changes: changes.map((c) => c.statement), standing: without };
 }
 
-/** What the User answered to the questions on the notes of this client, in the User's own words, the newest first. An answer to a question that a later note replaced is over. */
-async function answersFor(projectId: string, eventIds: string[], userName: string): Promise<string[]> {
+/** What the User answered to the questions on the notes of this client, in the User's own words, each with the day it was given, the oldest first. An answer to a question that a later note replaced is over. */
+async function answersFor(projectId: string, eventIds: string[], userName: string, timezone: string): Promise<string[]> {
   type Row = { id: string; section: string; statement: string; supersedes_id: string | null; verdict: string; resolved_at: string | null };
   const rows = await everyOf<Row>(eventIds, (part) => db().from("facts").select("id,section,statement,supersedes_id,verdict,resolved_at").eq("project_id", projectId).in("event_id", part).order("id"), unread);
   const replaced = new Set(rows.filter((n) => !["declined", "insufficient"].includes(n.verdict)).map((n) => n.supersedes_id));
@@ -2728,10 +2728,11 @@ async function answersFor(projectId: string, eventIds: string[], userName: strin
   return notes
     .flatMap((n) => {
       const answer = on.get(n.id)?.answer;
-      return answer?.text && !answer.not_right ? [{ at: answer.at, line: `answer: "${answer.question ?? n.statement}" ${first} answered: "${answer.text}"` }] : [];
+      return answer?.text && !answer.not_right ? [{ at: answer.at, line: `answer on ${longDay(userDay(new Date(answer.at), timezone))}: "${answer.question ?? n.statement}" ${first} answered: "${answer.text}"` }] : [];
     })
     .sort((a, b) => Date.parse(b.at) - Date.parse(a.at))
     .slice(0, 10)
+    .reverse()
     .map((a) => a.line);
 }
 
@@ -2761,8 +2762,9 @@ async function writeDraft(task: Task, instructions: string | null, asked?: { by:
     const facts = factRows.filter((f) => !replaced.has(f.id)).map((f) => ({ section: f.section, statement: checked.has(f.event_id) || f.verified_by === project.agent_id ? f.statement : `${f.statement} (unverified)` }));
     const thread = q(await db().from("task_messages").select("sender_role,body").eq("task_id", task.id).neq("sender_role", "system").order("created_at")) as { sender_role: string; body: string }[];
     const user = q(await db().from("profiles").select("name,company,timezone").eq("id", project.agent_id).maybeSingle()) as { name: string; company: string | null; timezone: string | null } | null;
-    const today = userDay(new Date(), user?.timezone ?? "America/Los_Angeles");
-    const [{ changes, standing, ...request }, answers] = await Promise.all([requestNow(task, user?.name ?? "", today), answersFor(project.id, known.map((e) => e.id), user?.name ?? "")]);
+    const timezone = user?.timezone ?? "America/Los_Angeles";
+    const today = userDay(new Date(), timezone);
+    const [{ changes, standing, ...request }, answers] = await Promise.all([requestNow(task, user?.name ?? "", today), answersFor(project.id, known.map((e) => e.id), user?.name ?? "", timezone)]);
     const out = await draftDeliverable({
       ...request,
       category: task.category,
