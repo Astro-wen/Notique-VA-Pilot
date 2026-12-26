@@ -323,7 +323,7 @@ export async function checkinRows(userIds: string[], fail: (error: unknown) => E
   const [tasks, notes, projects, open, promises] = await Promise.all([
     ofUsers(userIds, (part) => db()
       .from("tasks")
-      .select("id,project_id,agent_id,title,status,agent_feedback,created_at,assigned_at,delivered_at,files(name,kind,status,created_at)")
+      .select("id,project_id,agent_id,title,status,agent_feedback,created_at,assigned_at,delivered_at,files(name,kind,status,created_at),heard:origin_event_id(status)")
       .in("agent_id", part)
       // Delivered work is read only while it can still come up.
       .or(`status.in.(waiting,suggested),and(status.eq.delivered,agent_feedback.is.null,delivered_at.gte.${new Date(Date.now() - (UNREVIEWED_DAYS + 1) * 86400000).toISOString().slice(0, 19)}Z)`)
@@ -345,10 +345,12 @@ export async function checkinRows(userIds: string[], fail: (error: unknown) => E
   const error = tasks.error ?? notes.error ?? projects.error ?? open.error ?? promises.error;
   if (error) throw fail(error);
   type Heard = { agent_id: string };
+  // What the AI suggests from a conversation no VA has checked is not raised. One a VA made by hand has no conversation.
+  const unchecked = (t: CheckinTask & { heard?: { status: string } | { status: string }[] | null }) => t.status === "suggested" && [t.heard ?? []].flat().some((e) => e.status !== "submitted");
   // A question that still waits is raised, also when the timer was started since.
   const asked = (await asWaiting(((open.data ?? []) as CheckinTask[]).filter((t) => t.status !== "waiting"), fail)).filter((t) => t.status === "waiting");
   return {
-    tasks: [...((tasks.data ?? []) as CheckinTask[]), ...asked],
+    tasks: [...((tasks.data ?? []) as CheckinTask[]).filter((t) => !unchecked(t)), ...asked],
     notes: ((notes.data ?? []) as unknown as (Omit<CheckinNote, "agent_id"> & { events: Heard | Heard[] })[]).flatMap(({ events, ...n }) => {
       const heard = Array.isArray(events) ? events[0] : events;
       return heard ? [{ ...n, agent_id: heard.agent_id }] : [];

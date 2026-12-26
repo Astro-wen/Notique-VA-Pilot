@@ -27,7 +27,7 @@ const plain = (v: unknown) => (v === null || v === undefined ? null : String(v))
 /** The rows of another table that a query asks for beside its own. */
 const JOINS: Record<string, (row: Row) => Row> = {
   facts: (r) => ({ events: tables.events.find((e) => e.id === r.event_id), tasks: tables.tasks.filter((t) => t.origin_fact_id === r.id) }),
-  tasks: (r) => ({ note: tables.facts.find((f) => f.id === r.origin_fact_id) ?? null }),
+  tasks: (r) => ({ note: tables.facts.find((f) => f.id === r.origin_fact_id) ?? null, heard: tables.events.find((e) => e.id === r.origin_event_id) ?? null }),
   task_messages: (r) => ({ tasks: tables.tasks.find((t) => t.id === r.task_id) }),
 };
 
@@ -2348,6 +2348,31 @@ test("everyone is told whether this site has email, and the Email page counts th
   one.created_at = new Date(Date.now() - 3600000).toISOString();
   two.created_at = new Date(Date.now() - 9 * 24 * 3600000).toISOString();
   assert.deepEqual(await count(), { email: { count_week: 1, last_at: one.created_at } });
+});
+
+test("va1s-5: the check-in raises work the AI suggested only once its conversation is checked", async () => {
+  clean();
+  tables.notifications = [];
+  const day = Date.now() - 24 * 3600000;
+  const [talk, hers] = [randomUUID(), randomUUID()];
+  tables.events.push({ id: talk, agent_id: USER.id, project_id: PROJECT, title: "Call", status: "ready", occurred_at: new Date(day).toISOString(), created_at: new Date(day).toISOString() });
+  const idea = (origin_event_id: string | null, over: Row = {}) => ({ id: randomUUID(), number: 1, project_id: PROJECT, agent_id: USER.id, title: "Draft the loan statement request", description: "", status: "suggested", origin_event_id, origin_fact_id: null, created_by: null, agent_feedback: null, eta: null, assigned_at: null, delivered_at: null, created_at: new Date(day).toISOString(), ...over });
+  const [read, made] = [idea(talk), idea(null, { created_by: VA.id, title: "Order the sign" })];
+  tables.tasks.push(read, made, idea(null, { id: hers, status: "waiting", title: "Compare two rates" }));
+  // The page, the number in the sidebar and Today say the same.
+  const raised = async () => {
+    const [page, side, today] = [await va("vaCheckin", { agent_id: USER.id }), await va("vaCounts", { agent_id: USER.id }), await va("vaWorklist", {})];
+    const reason = today.groups.find((g: Row) => g.key === "checkins").items[0].reason;
+    assert.deepEqual([side.checkin, reason], [page.items.length, `${page.items.length} things to ask`]);
+    return page.items.filter((it: Row) => it.kind === "suggested").map((it: Row) => it.id).sort();
+  };
+  for (const status of ["ready", "in_review", "escalated"]) {
+    tables.events[0].status = status;
+    assert.deepEqual(await raised(), [made.id], status);
+  }
+  tables.events[0].status = "submitted";
+  assert.deepEqual(await raised(), [read.id, made.id].sort());
+  clean();
 });
 
 test("a page opened before the release can still read the answers of Conversations and Check-in", async () => {
