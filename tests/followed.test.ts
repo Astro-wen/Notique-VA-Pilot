@@ -4287,8 +4287,13 @@ test("e7: a price the User gave and then replaced is named in the draft, before 
   await say(OFFER.statement);
   assert.deepEqual(await told(), [["$435,000", "$455,000"]]);
   assert.deepEqual(stillThere("Price: $455,000", (await open()).draft.corrected_away), []);
-  await va("settleAnswer", { fact_id: note.id, from_statement: OFFER.statement, statement: OFFER.statement });
-  assert.deepEqual(await told(), [["$435,000", "$455,000"]]);
+  // The note's own words take the correction back, so there is nothing to settle. Other ones wait for the VA.
+  await say(OFFER.statement.replace("455", "435"));
+  const last = OFFER.statement.replace("455", "445");
+  await say(last);
+  assert.deepEqual(await told(), [["$435,000", "$445,000"]]);
+  await va("settleAnswer", { fact_id: note.id, from_statement: OFFER.statement, statement: last });
+  assert.deepEqual(await told(), [["$435,000", "$445,000"]]);
   clean();
   const again = await offered();
   answer = { draft: "Price: $455,000", gaps: [] };
