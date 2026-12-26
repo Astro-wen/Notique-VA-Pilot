@@ -3579,7 +3579,7 @@ async function buildProject(project: Project, forAgent: boolean, withUnverified 
       const replaced = new Set<string>();
       for (const f of [...facts, ...historyFacts, ...closed]) for (let id = f.supersedes_id; id && !replaced.has(id); id = old.get(id) ?? null) replaced.add(id);
       const moved = (f: Fact) => held.some((h) => h.notes.has(f.id) && h.task.origin_fact_id !== f.id && facts.some((x) => x.id === h.task.origin_fact_id));
-      done = [...historyFacts, ...closed.filter((f) => !on.get(f.id)?.answer || on.get(f.id)?.settled)]
+      done = [...historyFacts, ...closed.filter((f) => !on.get(f.id)?.answer || on.get(f.id)?.settled).map((f) => ({ ...f, answer: on.get(f.id)?.answer ?? null }))]
         .filter((f) => OPEN_SECTIONS.includes(f.section) && !replaced.has(f.id) && !moved(f))
         .sort((a, b) => (b.resolved_at ?? "").localeCompare(a.resolved_at ?? ""));
     }

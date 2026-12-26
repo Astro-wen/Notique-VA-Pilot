@@ -1061,6 +1061,8 @@ test("a question she answered leaves the VA's lists once the VA is done with it,
   assert.equal((await va("vaMessages", {})).waiting, 1);
   await va("resolveFact", { fact_id: NOTE });
   assert.deepEqual(await lists(), [0, 0, 1]);
+  // Done with, it still says what she answered.
+  assert.deepEqual((await va("getProject", { project_id: PROJECT })).closed.map((f: Row) => [f.id, f.answer?.text]), [[NOTE, "Use 785."]]);
   assert.equal((await va("vaMessages", {})).waiting, 0);
   await va("resolveFact", { fact_id: NOTE, undo: true });
   assert.deepEqual(await lists(), before);
