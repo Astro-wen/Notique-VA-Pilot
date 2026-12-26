@@ -44,6 +44,17 @@ export function daysInDoubt(text: string, said: string, stored: string | null): 
   return [...text.matchAll(ONE_DAY)].some((m) => !stored || m[1] !== weekday(stored)) || (!stored && PASSING.test(text));
 }
 
+/**
+ * "Received since last Friday, December 19" when that is a Saturday: the weekday was said and the date worked out, so the
+ * date goes. It stays when its number stands in given, what was said and noted, because then the weekday can be the mistake.
+ */
+export const withoutWrongDate = (text: string, said: string, given: string): string =>
+  text.replace(DATE, (...m) => {
+    const days = m[1] ? daysOf(m as unknown as RegExpMatchArray, said) : [];
+    if (!days.length || days.some((d) => weekday(d) === m[1]) || new RegExp(`\\b0?${Number(m[3])}(?:st|nd|rd|th)?\\b`, "i").test(given)) return m[0];
+    return m[0].replace(new RegExp(`,?\\s+(?:${MONTH})\\s.*$`), "");
+  });
+
 /** "Said on Wednesday, December 17" when the conversation was on Thursday, December 17: the date is certain, so the weekday goes. */
 export function saidOn(text: string, said: string): string {
   return text.replace(new RegExp(`(\\bsaid on )(${DAY}),?\\s+((${MONTH})\\s+(\\d{1,2}))\\b`, "gi"), (all, lead: string, day: string, date: string, month: string, n: string) => {

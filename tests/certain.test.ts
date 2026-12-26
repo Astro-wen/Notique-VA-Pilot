@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
-import { asDaySaid, askedFor, asNotes, daysInDoubt, endsWithHer, herName, herPurpose, ofClient, onceEach, oneName, onePlace, onlyMissing, onlyPromised, onlySaid, ordersContact, plainly, roomsToFill, saidOn, stillUnsaid, takenOut, toCheck, whichDay, withoutAmount, withoutGuessedNames, withoutGuessedStreets, withoutPassing, withoutWeekday, workedOut } from "@/lib/server/certain";
+import { asDaySaid, askedFor, asNotes, daysInDoubt, endsWithHer, herName, herPurpose, ofClient, onceEach, oneName, onePlace, onlyMissing, onlyPromised, onlySaid, ordersContact, plainly, roomsToFill, saidOn, stillUnsaid, takenOut, toCheck, whichDay, withoutAmount, withoutGuessedNames, withoutGuessedStreets, withoutPassing, withoutWeekday, withoutWrongDate, workedOut } from "@/lib/server/certain";
 
 // Every first example is what the real model wrote on December 25, 2026, word for word.
 process.env.OPENROUTER_API_KEY = "unit-test";
@@ -32,6 +32,30 @@ test("a weekday that does not match its date is in doubt", () => {
   assert.ok(daysInDoubt("Desmond will send the $9,500 earnest money by wire Monday morning, January 5.", "2026-12-30", "2027-01-05"));
   assert.ok(daysInDoubt("Marian will send the checklist by Saturday, January 3.", "2026-12-30", "2027-01-03"));
   assert.ok(daysInDoubt("The lease ends on Monday, January 31, 2027.", "2026-12-16", null));
+});
+
+test("a date that is not on the weekday that was said goes, and the note stays in doubt", async () => {
+  const LAURA = "We have her preapproval letter since last Friday.";
+  const is = (text: string, want = text, given = LAURA) => assert.equal(withoutWrongDate(text, "2026-12-22", given), want);
+  is("Laura and Steve have a preapproval letter, received since last Friday, December 19.", "Laura and Steve have a preapproval letter, received since last Friday.");
+  is("Received on Friday morning, December 19, 2026, so it is new.", "Received on Friday morning, so it is new.");
+  // Somebody said that date, or the two belong together, or there is no weekday.
+  is("Received on Friday, December 19.", undefined, "It came Friday the 19th");
+  is("Received on Friday, December 19.", undefined, "It came 12/19");
+  for (const same of ["Received on Friday, December 18.", "Received on December 19.", "The lease ends on Sunday, January 31, 2027."]) is(same);
+
+  // Twenty lines, so the number 19 stands in front of one of them.
+  const lines = [LAURA, ...Array.from({ length: 19 }, () => "Yes.")].map((text) => ({ start_ms: null, speaker: "Laura", text }));
+  const read = async (statement: string, follow_up_date: string | null = null) => {
+    reply = { summary: statement, facts: [{ section: "next_steps", tag: "User", subject: "Janet", statement, lines: [1], confidence: 0.95, follow_up_date, suggested_task: { title: "Draft the email", description: statement } }] };
+    const out = await extractFacts({ lines, eventTitle: "Call", eventType: "call", occurredAt: "2026-12-22T19:00:00-08:00", timezone: "America/Los_Angeles", project: { client_name: "Laura Brandt", deal_type: "buyer", area: null, budget: null }, priorFacts: [], agentName: "Janet", agentFullName: "Janet Kowalski" });
+    return [out.facts[0].statement, out.facts[0].confidence, out.facts[0].suggested_task?.description, out.summary];
+  };
+  const kept = "Janet has the letter since last Friday.";
+  assert.deepEqual(await read("Janet has the letter since last Friday, December 19."), [kept, 0.5, kept, kept]);
+  // The day beside it may be right, and the VA looks all the same.
+  assert.deepEqual((await read("Janet will send it by Monday, December 27.", "2026-12-28")).slice(0, 2), ["Janet will send it by Monday.", 0.5]);
+  assert.deepEqual((await read("Janet will send it by Monday, December 28.", "2026-12-28")).slice(0, 2), ["Janet will send it by Monday, December 28.", 0.95]);
 });
 
 test("the wrong weekday of the conversation itself goes, its date is certain", () => {
