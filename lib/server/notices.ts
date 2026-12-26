@@ -16,7 +16,7 @@ import { CANCELLED, KNOWN_FROM, OPENED, REOPENED, givenOn, lastGiven, openedSinc
 import { pushKey, sendPush, type Device, type PushMessage } from "./push";
 import { db } from "./supabase";
 import { outOfNight } from "./time";
-import { questionIn, type Said } from "./unread";
+import { questionIn, withAsks, type Said } from "./unread";
 
 /** How long a notice waits, so a mistake can be taken back and three things become one. */
 export const WAIT_MS = 2 * 60000;
@@ -236,7 +236,7 @@ async function readyWords(task: Request, said: Said[]): Promise<string> {
 async function onRequest(waiting: Row[], name: (id: string | null) => string): Promise<{ row: Row; thing: Thing } | null> {
   const [task] = rows<Request>(await db().from("tasks").select("id,agent_id,project_id,title,status,delivered_at,agent_feedback").eq("id", waiting[0].task_id));
   if (!task) return null;
-  const said = rows<Said>(await db().from("task_messages").select("id,task_id,sender_id,sender_role,body,created_at").eq("task_id", task.id).order("created_at"));
+  const said = await withAsks(rows<Said>(await db().from("task_messages").select("id,task_id,sender_id,sender_role,body,created_at").eq("task_id", task.id).order("created_at")), failed);
   const last = await givenOn(task, said, failed);
   if (!last) return null;
   const told = await toTell(task, last, said, await ofRequest(task.id), failed);

@@ -10,6 +10,7 @@ import { clientOf } from "@/lib/ownCard";
 import { ofUsers } from "./needed";
 import { ended } from "./notify";
 import { db } from "./supabase";
+import { asWaiting } from "./unread";
 import { localDay } from "./worklist";
 
 /** The most rows one query may return. */
@@ -330,14 +331,16 @@ export async function checkinRows(userIds: string[], fail: (error: unknown) => E
       .order("created_at", { ascending: true })
       .order("id")),
     ofUsers(userIds, (part) => db().from("projects").select("id,client_name,is_own,archived_at").in("agent_id", part).order("id")),
-    ofUsers(userIds, (part) => db().from("tasks").select("project_id,title,description").in("agent_id", part).in("status", OPEN_WORK).order("created_at", { ascending: false }).order("id")),
+    ofUsers(userIds, (part) => db().from("tasks").select("id,project_id,agent_id,title,description,status,agent_feedback,created_at,assigned_at,delivered_at").in("agent_id", part).in("status", OPEN_WORK).order("created_at", { ascending: false }).order("id")),
     ofUsers(userIds, (part) => db().from("facts").select("project_id,statement,events!inner(agent_id,status)").in("events.agent_id", part).eq("events.status", "submitted").is("resolved_at", null).eq("section", "next_steps").eq("tag", "User").in("verdict", ["approved", "edited"]).not("follow_up_date", "is", null).order("created_at", { ascending: false }).order("id")),
   ]);
   const error = tasks.error ?? notes.error ?? projects.error ?? open.error ?? promises.error;
   if (error) throw fail(error);
   type Heard = { agent_id: string };
+  // A question that still waits is raised, also when the timer was started since.
+  const asked = (await asWaiting(((open.data ?? []) as CheckinTask[]).filter((t) => t.status !== "waiting"), fail)).filter((t) => t.status === "waiting");
   return {
-    tasks: (tasks.data ?? []) as CheckinTask[],
+    tasks: [...((tasks.data ?? []) as CheckinTask[]), ...asked],
     notes: ((notes.data ?? []) as unknown as (Omit<CheckinNote, "agent_id"> & { events: Heard | Heard[] })[]).flatMap(({ events, ...n }) => {
       const heard = Array.isArray(events) ? events[0] : events;
       return heard ? [{ ...n, agent_id: heard.agent_id }] : [];

@@ -11,6 +11,7 @@ import type { Correction } from "@/lib/client/amounts";
 import { NONE, NO_CLIENT, currentClients } from "@/lib/ownCard";
 import { deliveryRounds, earlierLabel } from "@/lib/client/rounds";
 import { PARTS_PUT, SEVERAL } from "@/lib/several";
+import { stillAsked } from "@/lib/lastWord";
 import { CLOSED, OPEN_WORK } from "@/lib/tickets";
 import type { FileRow, Task, TaskDetail } from "@/lib/types";
 import { RequestFiles } from "./RequestFiles";
@@ -344,7 +345,9 @@ export function TaskCard({ taskId, row, corrected, vaName, tz, preview, onClose,
   }, [taskId]);
   // For a moment after the switch to another request, the last one is still loaded.
   const data = loaded && loaded.task.id === taskId ? loaded : null;
-  const task = data?.task ?? (row && row.id === taskId ? row : undefined);
+  // A question waits for her answer until she gives it, also when the assistant went on with other parts since.
+  const loadedTask = data && ["received", "in_progress"].includes(data.task.status) && stillAsked(data.messages) ? { ...data.task, status: "waiting" as const } : data?.task;
+  const task = loadedTask ?? (row && row.id === taskId ? row : undefined);
   /** She copied, saved or sent the finished work, so it counts as used and no longer waits on her. */
   async function markUsed() {
     if (!task || preview || task.agent_feedback === "used_as_is" || task.agent_feedback === "edited") return;

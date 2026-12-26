@@ -1457,7 +1457,7 @@ test("e15: without a question mark the question is the message that was sent as 
   assert.deepEqual([states(), (await lineOf(task))?.slice(0, 2)], [[], ["question", "none"]]);
 });
 
-test("e15: words with a question mark that were added are still the question, and so is a lone message", async () => {
+test("e15: words with a question mark that were added are the question only where nobody can say what was sent as one, and so is a lone message", async () => {
   tables.push_devices = [];
   const task = request("Set up the lockbox");
   await ask(task, "Please tell me the code.");
@@ -1466,6 +1466,8 @@ test("e15: words with a question mark that were added are still the question, an
   assert.equal(await line(), "Please tell me the code.");
   await ask(task, "I need the code of the front door.");
   await write(task, "Or is there a key?");
+  assert.equal(await line(), "I need the code of the front door.");
+  tables.audit_log = [];
   assert.equal(await line(), "Or is there a key?");
 });
 
@@ -1499,4 +1501,17 @@ test("e42: words that reached her say nothing about a question whose own notice 
   wait(2 * MINUTES);
   await send();
   assert.deepEqual(await lineOf(other), ["message", "sent", null]);
+});
+
+/* ---------- Round 29, wave 6 ---------- */
+
+test("f24: the timer that was started since leaves the question in front, on her phone and in the text to copy", async () => {
+  const task = request("Homes");
+  await ask(task);
+  await write(task, "The shop closes at 5 PM.");
+  await call(PATRICK, "taskTimer", { task_id: task.id, action: "start" });
+  assert.equal((await noticeOf(task))?.kind, "question");
+  wait(2 * MINUTES);
+  await send();
+  assert.deepEqual([shown()[0].title, shown()[0].body, states()], ["Patrick has a question", "Which three homes?", ["question sent", "message dropped"]]);
 });

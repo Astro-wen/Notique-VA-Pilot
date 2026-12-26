@@ -5252,3 +5252,42 @@ test("f1: the window names what Submit cancels, and nothing else", async () => {
   await va("submitEvent", { event_id: first, checks: CHECKS });
   assert.deepEqual(tables.tasks.map((t) => t.status), ["cancelled", "received"]);
 });
+
+/* ---------- Round 29, wave 6 ---------- */
+
+test("f24: a question sent with Ask stays on home, on the client page and in Check-in until it is answered", async () => {
+  tables.notifications = [];
+  const { id } = await user("createTask", { project_id: PROJECT, title: "Mail the brochure" });
+  await va("setTaskEta", { task_id: id, eta: new Date(Date.now() + 3600000).toISOString() });
+  const seen = async () => {
+    const [home] = (await user("listProjects", {})).filter((p: Row) => p.id === PROJECT);
+    const page = (await user("getProject", { project_id: PROJECT })).tasks.find((t: Row) => t.id === id);
+    const { items } = await va("vaCheckin", { agent_id: USER.id });
+    return { home: home.waiting.filter((r: Row) => r.id === id).map((r: Row) => `${r.kind}: ${r.text}`), going: home.with_assistant.some((t: Row) => t.id === id), page: [page.status, page.question], checkin: items.filter((i: Row) => i.id === id).map((i: Row) => i.kind), va: tables.tasks.find((t) => t.id === id)?.status };
+  };
+  const waits = { home: ["question: What is the new address?"], going: false, page: ["waiting", "What is the new address?"], checkin: ["waiting"] };
+  const goes = { going: true, page: ["in_progress", undefined], checkin: [], va: "in_progress" };
+  await va("sendTaskMessage", { task_id: id, body: "What is the new address?", ask: true });
+  assert.deepEqual(await seen(), { ...waits, va: "waiting" });
+  await va("sendTaskMessage", { task_id: id, body: "The shop closes at 5 PM." });
+  await va("taskTimer", { task_id: id, action: "start" });
+  assert.deepEqual(await seen(), { ...waits, va: "in_progress" });
+  await va("taskTimer", { task_id: id, action: "pause" });
+  assert.deepEqual(await seen(), { ...waits, va: "in_progress" });
+  // Her answer ends it, and a plain message of the VA after that is no question.
+  await user("sendTaskMessage", { task_id: id, body: "4 Mill Road." });
+  assert.deepEqual(await seen(), { ...goes, home: [] });
+  await va("sendTaskMessage", { task_id: id, body: "Thank you. Is the back door fine?" });
+  assert.deepEqual(await seen(), { ...goes, home: ["wrote: Thank you. Is the back door fine?"] });
+});
+
+test("f49: the message sent with Ask is the question, also when a later one has a question mark", async () => {
+  tables.notifications = [];
+  const { id } = await user("createTask", { project_id: PROJECT, title: "Order the yard sign" });
+  await va("setTaskEta", { task_id: id, eta: new Date(Date.now() + 3600000).toISOString() });
+  await va("sendTaskMessage", { task_id: id, body: "Please tell me the wording for the sign.", ask: true });
+  await va("sendTaskMessage", { task_id: id, body: "Did you have a good Christmas?" });
+  const [home] = (await user("listProjects", {})).filter((p: Row) => p.id === PROJECT);
+  assert.equal(home.waiting.find((r: Row) => r.id === id).text, "Please tell me the wording for the sign.");
+  assert.match((await va("vaCheckin", { agent_id: USER.id })).items.find((i: Row) => i.id === id).ask, /: Please tell me the wording for the sign\.$/);
+});

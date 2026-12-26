@@ -65,7 +65,7 @@ import { hasFigures, saidDays, saysAgain } from "@/lib/client/figures";
 import { bareYears, ownThings, thingsIn, yearReplaced } from "@/lib/client/years";
 import { DAY_LINE, afterLine, changeLine, corrected as correctedNote, correctionIn, correctionLine, cutTitle, cutWords, dayChanged, dayRemoved, daySet, kept, lineForDraft, longDay, sameWork, titleFrom, withCorrection, withoutCorrection, type Changed } from "./work";
 import { byVerify, checkBy, datedWork, dayOf, earlyWork, localDay, promisedDay, worklistHandlers, type TicketNote } from "./worklist";
-import { ANSWERED, ASKED, asNew, askerIn, firstWords, newMessagesOn, questionIn, withAsks, type Said } from "./unread";
+import { ANSWERED, ASKED, asNew, asWaiting, askerIn, firstWords, newMessagesOn, questionIn, withAsks, type Said } from "./unread";
 import { NOT_YOURS, USER_CLOSED } from "@/lib/words";
 import { FEEDBACK, answersSince, keepOpened, knownFromStart, marksOn, newsFrom, placeOf } from "./news";
 import { ESCALATED, LEAD_ANSWER, escalatedBy, leadAnswers } from "./escalation";
@@ -2011,10 +2011,11 @@ async function projectList(agentId: string, forHer: boolean): Promise<ProjectLis
   const projects = (await everyRow((from, to) => db().from("projects").select("*").eq("agent_id", agentId).order("created_at", { ascending: false }).order("id").range(from, to))) as Project[];
   if (projects.length === 0) return [];
   const ids = projects.map((p) => p.id);
-  const [events, tasks] = await Promise.all([
+  const [events, stored] = await Promise.all([
     everyOf<any>(ids, (part) => db().from("events").select("id,project_id,title,status,source,occurred_at,created_at,settles").in("project_id", part).order("id"), unread),
     everyOf<any>(ids, (part) => db().from("tasks").select("id,project_id,agent_id,status,agent_feedback,title,description,eta,created_at,assigned_at,delivered_at,origin_fact_id,requested_via").in("project_id", part).order("id"), unread),
   ]);
+  const tasks = forHer ? await asWaiting(stored, unread) : stored;
   const going = tasks.filter((t) => ["received", "in_progress"].includes(t.status));
   const settled = new Set<string>(events.filter((e) => ["ready", "in_review"].includes(e.status)).flatMap((e) => e.settles ?? []));
   const [promised, doubts, hers, after, coming] = await Promise.all([
@@ -2550,7 +2551,7 @@ export async function sendMorningBriefs(): Promise<{ sent: number; skipped: numb
         of().in("status", ["suggested", ...OPEN_WORK]).order("created_at", { ascending: false }),
         of().eq("status", "delivered").order("delivered_at", { ascending: false }).limit(FINISHED_SHOWN),
       ]);
-      const tasks = [...(q(going) as any[]), ...(q(done) as any[])].filter((t) => !past.has(t.project_id));
+      const tasks = await asWaiting([...(q(going) as any[]), ...(q(done) as any[])].filter((t) => !past.has(t.project_id)), unread);
       const ready = tasks.filter((t) => t.status === "delivered" && !t.agent_feedback && daysSince(t.delivered_at) <= 7);
       const waiting = tasks.filter((t) => t.status === "waiting");
       // Today is the user's day. A ticket with no ETA is due on the day that was promised, as on every screen.
@@ -3178,7 +3179,8 @@ async function buildProject(project: Project, forAgent: boolean, withUnverified 
   // AI notes from conversations the VA has not submitted yet. Shown to the user at once, marked unverified.
   const unchecked = withUnverified ? allEvents.filter((e) => e.status === "ready" || e.status === "in_review") : [];
   const hidden = forAgent ? ["dismissed", "cancelled"] : ["dismissed"];
-  const taskRows = (allTasks as Task[]).filter((t) => !hidden.includes(t.status));
+  const shownTasks = (allTasks as Task[]).filter((t) => !hidden.includes(t.status));
+  const taskRows = forAgent ? await asWaiting(shownTasks, unread) : shownTasks;
   let fileRows = allFiles;
   if (forAgent) fileRows = fileRows.filter((f) => !(f.kind === "deliverable" && f.status === "draft") && f.kind !== "source");
   const lastSubmitted = [...submitted].sort((a, b) => (a.submitted_at ?? "").localeCompare(b.submitted_at ?? "")).pop();

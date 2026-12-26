@@ -2,6 +2,7 @@
  * What the assistant did on a request that the User has not opened since: a message that is the last word on it, or
  * that it was cancelled. Her home page shows it until she opens the request. The audit log keeps how far she had read.
  */
+import { stillAsked } from "@/lib/lastWord";
 import { OPEN_WORK } from "@/lib/tickets";
 import type { Task } from "@/lib/types";
 import { NEEDED_BY, everyOf, logRows } from "./needed";
@@ -81,7 +82,7 @@ export function lastGiven(task: { status: string; delivered_at: string | null; a
   if (!["received", "in_progress", "waiting", "delivered"].includes(task.status)) return null;
   if (act?.kind === "reopened" && !(last && Date.parse(last.created_at) > Date.parse(act.at))) return act;
   if (!said) return null;
-  return task.status === "waiting" ? { kind: "question", at: said.created_at, sender_id: (askerIn(messages) ?? said).sender_id } : { kind: "message", at: said.created_at, sender_id: said.sender_id };
+  return task.status === "waiting" || (task.status !== "delivered" && stillAsked(messages)) ? { kind: "question", at: said.created_at, sender_id: (askerIn(messages) ?? said).sender_id } : { kind: "message", at: said.created_at, sender_id: said.sender_id };
 }
 
 /** What the assistant last gave her on this request, or did with it: a VA who cancelled it or opened it again. */

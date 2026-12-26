@@ -3,6 +3,7 @@
  * ETA or its day, delivers it, or says that no reply is needed. Looking at it clears nothing. Each of these clears only
  * what the VA had on the screen, so one that arrived a moment before stays. The audit log keeps how far that was.
  */
+import { stillAsked } from "@/lib/lastWord";
 import type { NewMessage } from "@/lib/types";
 import { everyOf } from "./needed";
 import { db } from "./supabase";
@@ -89,4 +90,17 @@ export async function withAsks<T extends { id: string; task_id: string; sender_r
   const added = await everyOf<{ task_id: string; created_at: string }>([...new Set(asks.map((a) => a.object_id))], (ids) => db().from("files").select("task_id,created_at").eq("kind", "attachment").in("task_id", ids).order("id"), fail);
   const asked = new Set(asks.map((a) => a.detail?.message));
   return said.map((m) => (asked.has(m.id) && !added.some((f) => f.task_id === m.task_id && Date.parse(f.created_at) > Date.parse(m.created_at)) ? { ...m, asks: true } : m));
+}
+
+/**
+ * Tickets as the User has them: one with a question that still waits for her is waiting, also when the timer took it out of
+ * that state. Only the VA's own screens tell the two apart.
+ */
+export async function asWaiting<T extends { id: string; status: string }>(tasks: T[], fail: (error: unknown) => Error): Promise<T[]> {
+  const going = tasks.filter((t) => ["received", "in_progress"].includes(t.status)).map((t) => t.id);
+  const asks = await everyOf<{ object_id: string }>(going, (ids) => db().from("audit_log").select("object_id").eq("action", ASKED).in("object_id", ids).order("id"), fail);
+  if (asks.length === 0) return tasks;
+  const said = await withAsks(await everyOf<Omit<Said, "body">>([...new Set(asks.map((a) => a.object_id))], (ids) => db().from("task_messages").select("id,task_id,sender_id,sender_role,created_at").in("task_id", ids).in("sender_role", ["agent", "va"]).order("created_at").order("id"), fail), fail);
+  const waits = new Set(asks.map((a) => a.object_id).filter((id) => stillAsked(said.filter((m) => m.task_id === id))));
+  return tasks.map((t) => (waits.has(t.id) ? { ...t, status: "waiting" } : t));
 }
