@@ -3127,9 +3127,14 @@ async function buildCheckin(p: Profile, agentId: string): Promise<CheckinResult>
   const fromNote = new Map((await inParts(ideas, 100, async (part) => q(await db().from("tasks").select("id,origin_fact_id,created_at").in("id", part)) as { id: string; origin_fact_id: string | null; created_at: string }[])).map((t) => [t.id, t]));
   const noteOf = (it: CheckinItem) => (it.kind === "question" ? it.id : fromNote.get(it.id)?.origin_fact_id ?? "");
   const heard = await readOnNotes([...new Set(items.map(noteOf).filter(Boolean))], unread);
+  // Nor is work whose own question was marked resolved. One that a later note only put in other words is still open.
+  const closed = await inParts([...new Set([...fromNote.values()].flatMap((t) => t.origin_fact_id ?? []))], 100, async (part) => q(await db().from("facts").select("id,resolved_at").in("id", part).eq("section", "questions").not("resolved_at", "is", null)) as { id: string; resolved_at: string }[]);
+  const again = new Set((await inParts(closed.map((f) => f.id), 100, async (part) => q(await db().from("facts").select("supersedes_id").in("supersedes_id", part)) as { supersedes_id: string }[])).map((f) => f.supersedes_id));
+  const resolved = new Map(closed.filter((f) => !again.has(f.id)).map((f) => [f.id, f.resolved_at]));
   for (const it of items) {
     const { question, answer } = heard.get(noteOf(it)) ?? {};
-    if (answer && !question && Date.parse(answer.at) > Date.parse(fromNote.get(it.id)?.created_at ?? "1970-01-01")) it.answered = true;
+    const over = question ? null : answer?.at ?? resolved.get(noteOf(it));
+    if (over && Date.parse(over) > Date.parse(fromNote.get(it.id)?.created_at ?? "1970-01-01")) it.answered = true;
   }
   const answers = await recentAnswers(agentId);
   const logs = ((await db().from("audit_log").select("actor_id,detail,at").eq("action", "checkin.sent").eq("object_id", agentId).order("at", { ascending: false }).limit(60)).data ?? []) as { actor_id: string | null; detail: { channel?: string; count?: number; asked?: { id: string; title: string }[] } | null; at: string }[];

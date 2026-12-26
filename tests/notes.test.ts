@@ -1799,3 +1799,29 @@ test("f46: the note's own words and day, said not to be right, send nothing", as
   assert.deepEqual(await say({ statement: note().statement, follow_up_date: "2026-12-31" }), { ok: true });
   assert.equal(note().verdict, "insufficient");
 });
+
+/* ---------- Round 29, wave 6 ---------- */
+
+test("f57: a suggestion whose own question was marked resolved is not chosen by itself, until that is taken back", async () => {
+  tables.notifications = [];
+  openQuestion();
+  await va("setVerdict", { fact_id: NOTE, verdict: "edited", statement: "Does the HOA allow two dogs?" });
+  await va("submitEvent", { event_id: EVENT, checks: CHECKED });
+  tables.tasks = [ticket("suggested")];
+  const idea = async () => ((await va("vaCheckin", { agent_id: USER.id })).items as Row[]).find((it) => it.kind === "suggested") as Row;
+  assert.equal((await idea()).answered, undefined);
+  await user("resolveFact", { fact_id: NOTE });
+  assert.equal((await idea()).answered, true);
+  // Suggested after that, it still has to be asked about.
+  const row = tables.tasks.find((t) => t.status === "suggested") as Row;
+  const was = row.created_at;
+  row.created_at = "2999-01-01T00:00:00Z";
+  assert.equal((await idea()).answered, undefined);
+  row.created_at = was;
+  // A later note that asks the same in other words closes the first one. The question is still open.
+  tables.facts.push({ ...note(), id: randomUUID(), supersedes_id: NOTE, resolved_at: null });
+  assert.equal((await idea()).answered, undefined);
+  tables.facts.pop();
+  await user("resolveFact", { fact_id: NOTE, undo: true });
+  assert.equal((await idea()).answered, undefined);
+});
