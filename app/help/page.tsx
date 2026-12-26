@@ -78,6 +78,7 @@ const FOR_VA: Topic[] = [
       ["Why can I not approve some notes as they are?", "They need better wording. Choose Edit and approve."],
       ["What do I tick under Did this settle anything earlier?", "Each earlier promise, question or risk that is answered or no longer true."],
       ["Can I approve personal details such as family or health?", "Yes, when the client said it and it matters to the deal. Never approve a guess."],
+      ["The User told me the answer to an open question.", "Choose Mark resolved on the question in Deal status. Then add the User's answer."],
       ["The recording has no consent notice.", "Do not submit. Escalate it and choose Not everyone agreed to be recorded."],
       ["Why is there already a ticket for a conversation I have not checked?", "The User promised it. If you decline the note before anyone starts the ticket, the ticket is cancelled."],
     ],

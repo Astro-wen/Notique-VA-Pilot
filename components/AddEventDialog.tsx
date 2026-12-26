@@ -50,6 +50,8 @@ interface Props {
   onFilesAdded?: (projectId: string, count: number) => void;
   /** Called after notes about several clients went to the assistant. Without it that choice is not offered. */
   onSeveral?: () => void;
+  /** On the VA side: the answer of the User to an open question. The form starts at pasted messages, with this title. */
+  answer?: string;
 }
 
 interface Uploaded {
@@ -216,7 +218,7 @@ interface Outcome {
   client: string;
 }
 
-export function AddEventDialog({ open, onClose, projects, agentId, defaultProjectId, onCreated, onProjectCreated, heading, userName, onFilesAdded, onSeveral }: Props) {
+export function AddEventDialog({ open, onClose, projects, agentId, defaultProjectId, onCreated, onProjectCreated, heading, userName, onFilesAdded, onSeveral, answer }: Props) {
   const { me } = useSession();
   // With a heading this is the user's own dialog: one thing at a time, plain words, and an ending that says who has it.
   const user = !!heading;
@@ -224,12 +226,12 @@ export function AddEventDialog({ open, onClose, projects, agentId, defaultProjec
   // The day and time are the User's, whatever clock the device keeps. The VA often sits on another side of the world.
   const theirs = me?.agents.find((a) => a.id === agentId);
   const tz = user ? me?.profile.timezone : theirs?.timezone;
-  const firstKind = user ? null : "audio";
+  const firstKind = user ? null : answer ? "texts" : "audio";
   // Opened on a client's own page: the client is known and stands in the title instead of a field.
   const known = user && defaultProjectId ? (projects.find((p) => p.id === defaultProjectId)?.client_name ?? null) : null;
   // Only somebody can take one note apart, so it is offered where there is an assistant.
   const canSeveral = user && !known && !!assistant && !!onSeveral;
-  const scope = [me?.profile.id ?? "", agentId ?? "", defaultProjectId ?? "", user ? "user" : "staff"].join(":");
+  const scope = [me?.profile.id ?? "", agentId ?? "", defaultProjectId ?? "", user ? "user" : answer ? "answer" : "staff"].join(":");
 
   const [kind, setKind] = useState<AddKind | null>(firstKind);
   const [projectId, setProjectId] = useState(defaultProjectId ?? "");
@@ -280,7 +282,7 @@ export function AddEventDialog({ open, onClose, projects, agentId, defaultProjec
     }
     setNewClient("");
     setTaken(null);
-    setTitle("");
+    setTitle(answer ?? "");
     setWhen(toLocalInput(null, tz));
     setDay("today");
     setStamp(null);
