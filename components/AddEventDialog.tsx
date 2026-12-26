@@ -866,7 +866,7 @@ export function AddEventDialog({ open, onClose, projects, agentId, defaultProjec
               : outcome.files
               ? `${outcome.files.count === 1 ? "It is" : "They are"} in the files for ${outcome.client}.`
               : assistant
-                ? `${assistant} checks the notes by ${byWhen(outcome.event?.due_at, me?.profile.timezone)}.`
+                ? `${assistant} checks the notes for ${outcome.client} by ${byWhen(outcome.event?.due_at, me?.profile.timezone)}.`
                 : `The notes show under ${outcome.client} in a few minutes.`}
         </p>
       </div>
