@@ -87,6 +87,16 @@ test("a wrong or missing current password changes nothing", async () => {
   assert.deepEqual([account.password, log.length], [NOW, 0]);
 });
 
+test("saved again after a lost answer, the password that is changed already is called changed", async () => {
+  account.password = NEXT;
+  assert.deepEqual(await change({ current: NOW, password: NEXT }), { ok: true });
+  assert.equal(calls.includes("PUT /auth/v1/user"), false);
+  assert.deepEqual([account.password, [...account.sessions], log.length], [NEXT, ["screen"], 0]);
+  // It opens another account than the one that asks: nothing is said about it.
+  await assert.rejects(handlers.changePassword({ profile: { ...person("va"), id: randomUUID() }, token: "screen" }, { current: NOW, password: NEXT }) as Promise<unknown>, { status: 403, message: "That is not your current password." });
+  assert.deepEqual([...account.sessions], ["screen"]);
+});
+
 test("a new password that is too short or too long is turned down before anything is asked", async () => {
   await refused({ current: NOW, password: "seven77" }, 422, "Use at least 8 characters.");
   await refused({ current: NOW }, 422, "Use at least 8 characters.");

@@ -20,14 +20,20 @@ export function passwordHandlers(kit: ServerKit): Record<string, KitHandler> {
 
       // The check is a sign in like any other, by a client made for it alone. The shared one must never carry a person's session.
       const own = createClient(SUPABASE_URL, SUPABASE_PUBLISHABLE_KEY, { auth: { persistSession: false, autoRefreshToken: false } });
+      const endCheck = () => own.auth.signOut({ scope: "local" }).catch(() => {});
       const check = await own.auth.signInWithPassword({ email: p.email, password: current });
       if (check.error?.status === 429) throw new kit.RpcError("Too many tries. Wait a minute, then try again.", 429);
-      if (check.error?.code === "invalid_credentials") throw new kit.RpcError("That is not your current password.", 403);
+      if (check.error?.code === "invalid_credentials") {
+        // The answer to the first try may be lost: then the new password opens this account already.
+        const changed = await own.auth.signInWithPassword({ email: p.email, password: String(password) });
+        if (changed.data.session) await endCheck();
+        if (changed.data.user?.id === p.id) return { ok: true };
+        throw new kit.RpcError("That is not your current password.", 403);
+      }
       if (check.error || check.data.user?.id !== p.id) {
         logDetail("current password not checked", check.error ?? "another account answered");
         throw new kit.RpcError(NOT_CHANGED, 500);
       }
-      const endCheck = () => own.auth.signOut({ scope: "local" }).catch(() => {});
       // Said only now, when it is known to be true.
       if (password === current) {
         await endCheck();
