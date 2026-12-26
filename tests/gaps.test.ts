@@ -94,3 +94,10 @@ test("d47: a thing to look up goes when it was filled in under other words, and 
   // A tax bracket is no bracket of the draft.
   assert.deepEqual(at(["Confirm the income tax bracket with the client."], draft, "Joan"), ["Confirm the income tax bracket with the client."]);
 });
+
+test("e5: a line that asks for the older day of a note with an address is not shown", () => {
+  const moved = change("The inspection at 9 Elm Street is on Tuesday, January 12.", "The inspection at 9 Elm Street is on Friday, January 15.");
+  assert.equal(read("The inspection on January 12 is not confirmed.", [], [moved]), null);
+  assert.equal(read("Confirm the inspection on January 12 with the seller.", [], [moved]), null);
+  for (const line of ["Confirm the closing on January 12.", "Confirm the inspection at 40 Oak Road on January 12."]) assert.equal(read(line, [], [moved]), line);
+});

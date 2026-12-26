@@ -466,3 +466,24 @@ test("d66: the figures of a note that is no longer true are struck with nothing 
   assert.deepEqual(struck("Their budget is $455,000. The house is listed at $455,000. Send it by January 12."), []);
   assert.equal(asItStands(parts("State the offer amount of $455,000. Visit on January 12.")), "State the offer amount of [ADD: the amount]. Visit on [ADD: the day].");
 });
+
+test("e4: an address in the changed note never carries its day, and a checked newer note strikes it as her own correction does", () => {
+  const read = (text: string, was: string, is: string, more: Partial<ChangedSince> = { by_user: true }) => marked(amountParts(text, [{ ...change(was, is), ...more }], [], "2026-12-25"));
+  const [was, is] = ["The inspection at 9 Elm Street is on Tuesday, January 12.", "The inspection at 9 Elm Street is on Friday, January 15."];
+  const ask = "State the offer amount of $455,000 and the inspection on January 12.";
+  const struck = "State the offer amount of $455,000 and the inspection on ~January 12~Friday, January 15.";
+  assert.equal(read(ask, was, is), struck);
+  assert.equal(read(ask, was, is, { checked: true }), struck);
+  // Nobody has checked the newer conversation yet.
+  assert.equal(read(ask, was, is, { checked: false }), ask);
+  for (const place of ["at 14 Bear Trail", "for 9 Elm St.", "at Birch Hollow Road", "at 22 Garnet"]) assert.equal(read(ask, was.replace("at 9 Elm Street", place), is.replace("at 9 Elm Street", place)), struck, place);
+  // The address stands in the instruction too, in front of the day or behind it.
+  assert.equal(read("Remind Vera of the inspection at 9 Elm Street on January 12.", was, is), "Remind Vera of the inspection at 9 Elm Street on ~January 12~Friday, January 15.");
+  assert.equal(read("Remind Vera of the inspection on January 12 at 9 Elm Street.", was, is), "Remind Vera of the inspection on ~January 12~Friday, January 15 at 9 Elm Street.");
+  // Another home, another thing on that day, and what two homes can have on one day.
+  for (const text of ["Remind Vera of the inspection at 40 Oak Road on January 12.", "Say that the closing is on January 12.", "Remind Vera of the sewer inspection on January 12.", "Remind Vera of the inspection on January 12 at 9 AM."]) assert.equal(read(text, was, is), text);
+  const showing = "Remind Vera of the showing on January 12.";
+  assert.equal(read(showing, was.replace("inspection", "showing"), is.replace("inspection", "showing")), showing);
+  // The newer note gives its day to something else.
+  assert.equal(read(ask, was, "The inspection at 9 Elm Street is done and the appraisal is on Friday, January 15.", { checked: true }), ask);
+});

@@ -241,8 +241,12 @@ const restOfSentence = (text: string, at: number) => text.slice(at).split(/[.!?]
 const ANY_DEADLINE = /\b(?:by|due|until|no later than)\s+(?:on\s+)?(?:(?:this|next)\s+)?$/i;
 const PLAIN = new Set("this that with from have will they them their there been were when what which would could should about into than then also only each more some your house home before after ready still please send make sure want wants planned place takes held happens starts begins going moved january february march april june july august september october november december monday tuesday wednesday thursday friday saturday sunday".split(" "));
 /** The words of a sentence that say what it is about. Names and dates say nothing. */
-/** The word that carries a date: the last one in front of it that says something. "The open house is on" and "flyer for the open house on" have the same one, "the final walkthrough on" has another. */
-const carrier = (before: string) => (before.match(/\p{L}{4,}/gu) ?? []).map((w) => w.toLowerCase()).filter((w) => !PLAIN.has(w)).at(-1);
+/** Where a thing is: "9 Elm Street", "at 14 Bear Trail", "Birch Hollow Road". It never carries a date: what stands in front of it does. */
+const withoutPlaces = (text: string) => text.replace(new RegExp(`${ADDR}|(?<=\\b(?:at|of|for|in|on|near)\\s+)\\d+[A-Za-z]?(?:\\s+${NAME})+|(?:${NAME}\\s+)+${STREET}(?![\\p{L}])\\.?`, "gu"), " ");
+/** The word that carries a date: the last one in front of it that says something. "The open house is on" and "flyer for the open house on" have the same one, "the final walkthrough on" has another, and so has "The inspection at 9 Elm Street is on": the inspection. */
+const carrier = (before: string) => (withoutPlaces(before).match(/\p{L}{4,}/gu) ?? []).map((w) => w.toLowerCase()).filter((w) => !PLAIN.has(w)).at(-1);
+/** An open house, a showing: several homes can have theirs on the same day. A home that is bought or sold has one inspection and one closing. */
+const SEVERAL_A_DAY = /^(?:open|showings?|tours?|visits?|viewings?)$/;
 const houseNumbers = (text: string) => new Set(text.match(/\b\d{1,6}(?=\s+\p{Lu})/gu) ?? []);
 /** What a sentence says of the thing its date belongs to, in small letters: "the sale closing", "the first showing". A name is written large. */
 const saidOf = (before: string) => (before.match(/(?<![\p{L}'\u2019-])\p{Ll}{4,}(?![\p{L}'\u2019-])/gu) ?? []).filter((w) => !PLAIN.has(w));
@@ -270,6 +274,15 @@ function sameThing(note: string, instruction: string): boolean {
   if ([...front, ...behind].some((w) => !has(note, w.toLowerCase().replace(/['\u2019]s$/, "")))) return false;
   const [theirs, mine] = [owners(note), owners(instruction)];
   return !(theirs.length && mine.length && !mine.every((w) => theirs.includes(w)));
+}
+
+/** Whether a newer note gives its one day to the thing the older one gave its day to. "The inspection is done. The appraisal is on January 15" does not. */
+function sameCarrier(change: ChangedSince, today: string): boolean {
+  const [was, is] = [change.before ?? "", change.statement].map((text) => {
+    const days = saidDays(text, today) ?? [];
+    return days.length === 1 ? carrier(text.slice(0, days[0].start)) : undefined;
+  });
+  return !!was && was === is;
 }
 
 /** Where the sentence in front of a date begins. The point behind "St." ends none. */
@@ -327,8 +340,8 @@ export interface Hand {
  * for (a request "for" a day), whatever words stand around it, see speaksOfIt and herDeadline. The date of an open
  * house or a closing the work is for is neither, and stays.
  *
- * A day in another note that she corrected is struck where the text speaks of the same thing, and never where it is
- * the day of the request or any deadline.
+ * A day in another note that she corrected, or that a checked newer note replaced with the day of the same thing, is
+ * struck where the text speaks of the same thing, and never where it is the day of the request or any deadline.
  *
  * `own` needs `hand`: a title has none, and its day is not struck.
  */
@@ -380,10 +393,11 @@ function dayMarks(text: string, facts: Correction[], own: Correction[], today: s
       const was = move.fact.before ?? "";
       const at = (saidDays(was, today) ?? []).find((x) => x.day === move.day);
       if (!at || !sameThing(was.slice(0, at.start), before)) return [];
-      // A note about one address strikes nothing in a text that does not name it.
+      // A note about one address strikes nothing in a text that names another, nor, for what two homes can have on one day, in one that names none.
       const [mine, all, theirs] = [houseNumbers(sentenceAt(text, d.start)), houseNumbers(text), houseNumbers(`${was} ${move.fact.statement}`)];
-      if (theirs.size && ![...(mine.size ? mine : all)].some((n) => theirs.has(n))) return [];
-      return TIME_LEFT.test(restOfSentence(text, d.end)) ? [] : [{ start: d.start, end: d.end, now: move.now }];
+      const homes = mine.size ? mine : all;
+      if (theirs.size && (homes.size || SEVERAL_A_DAY.test(carrier(before) ?? "")) && ![...homes].some((n) => theirs.has(n))) return [];
+      return TIME_LEFT.test(withoutPlaces(restOfSentence(text, d.end))) ? [] : [{ start: d.start, end: d.end, now: move.now }];
     }
     const behind = text.slice(d.end);
     if (TIME_LEFT.test(restOfSentence(text, d.end)) || !(BEHIND.test(behind) || AT_PLACE.test(behind))) return [];
@@ -423,7 +437,7 @@ export interface AmountPart {
 export function amountParts(text: string, changes: ChangedSince[] | null | undefined, corrected: Correction[] = [], today = new Date().toLocaleDateString("en-CA"), /** The day of the request, when the text is its instruction: a day moved by hand is struck by this. */ hand: Hand | null = null): AmountPart[] {
   // A note that is no longer true says nothing of what stands. It strikes once the VA has removed it.
   const news = (changes ?? []).filter((c) => !c.away || c.before);
-  const newer = [...amountMarks(text, news, corrected), ...dayMarks(text, news.filter((c) => c.by_user), corrected, today, hand)];
+  const newer = [...amountMarks(text, news, corrected), ...dayMarks(text, news.filter((c) => c.by_user || (c.checked && sameCarrier(c, today))), corrected, today, hand)];
   const gone = goneMarks(text, (changes ?? []).flatMap((c) => (c.checked && c.away) || []), today, hand).filter((g) => !newer.some((m) => m.start < g.end && g.start < m.end));
   const marks = [...newer, ...gone].sort((a, b) => a.start - b.start);
   const parts: AmountPart[] = [];
