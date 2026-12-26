@@ -4787,3 +4787,12 @@ test("e60: under the last message stands when a VA first opened it, until the wo
   await va("getTask", { task_id: id });
   assert.equal(await read(), undefined);
 });
+
+test("a question that stops the timer writes down the minutes with their day, as every other way does", async () => {
+  const task = await user("createTask", { project_id: PROJECT, title: "Set up the lockbox", description: "On the back door." });
+  const row = tables.tasks.find((t) => t.id === task.id) as Row;
+  row.timer_started_at = new Date(Date.now() - 600000).toISOString();
+  await va("sendTaskMessage", { task_id: task.id, body: "Which door?", ask: true });
+  assert.deepEqual([row.status, row.timer_started_at], ["waiting", null]);
+  assert.deepEqual(tables.audit_log.filter((a) => a.action === "task.time").map((a) => [a.object_id, a.detail.ms]), [[task.id, row.logged_ms]]);
+});

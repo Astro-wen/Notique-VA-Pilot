@@ -5224,7 +5224,8 @@ export const handlers: Record<string, Handler> = {
     ) as any;
 
     if (asks) {
-      if (task.status !== "waiting") wrote(await db().from("tasks").update({ status: "waiting", ...pauseTimerPatch(task) }).eq("id", task.id).eq("status", task.status).select("id"));
+      const pause = pauseTimerPatch(task);
+      if (task.status !== "waiting" && (wrote(await db().from("tasks").update({ status: "waiting", ...pause }).eq("id", task.id).eq("status", task.status).select("id")) as { id: string }[]).length) await logTime(p, task, pause.logged_ms);
       await notify({ agent_id: task.agent_id, kind: "question", by: p.id, task_id: task.id, text: body });
     } else if (senderRole === "va") {
       await notify({ agent_id: task.agent_id, kind: "message", by: p.id, task_id: task.id, text: body });
@@ -5683,5 +5684,5 @@ export const handlers: Record<string, Handler> = {
   ...passwordHandlers(kit),
   ...siteHandlers(kit, mobileNumber),
   ...userNoteHandlers(kit),
-  ...leavingHandlers(kit, { buildProject, withDays, withCorrectedFrom, decorateTasks, fetchLines, nameMap, herAssistant, tellAssistant, pauseTimerPatch }),
+  ...leavingHandlers(kit, { buildProject, withDays, withCorrectedFrom, decorateTasks, fetchLines, nameMap, herAssistant, tellAssistant, pauseTimerPatch, logTime }),
 };

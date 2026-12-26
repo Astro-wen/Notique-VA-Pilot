@@ -18,6 +18,7 @@ import { accountHolds } from "./ownCard";
 import { deleteTranscription } from "./pipeline";
 import { readOnNotes } from "./questions";
 import { BUCKET, db } from "./supabase";
+import { runningOf, type Running } from "./timers";
 import { WROTE_ABOUT } from "./userNotes";
 
 const NOT_SAVED = "That was not saved. Try again.";
@@ -196,6 +197,7 @@ export interface LeavingParts {
   herAssistant(agentId: string): Promise<{ id: string } | null>;
   tellAssistant(agentId: string, before: string | null): Promise<void>;
   pauseTimerPatch(task: Task): Record<string, unknown>;
+  logTime(p: Profile, task: Pick<Task, "id" | "logged_ms">, now: unknown): Promise<void>;
 }
 
 /**
@@ -302,6 +304,7 @@ export function leavingHandlers(kit: ServerKit, parts: LeavingParts): Record<str
     if (to && (to === va.id || !rows(await openOnly(db().from("profiles").select("id").eq("id", to).eq("role", "va"))).length)) throw new kit.RpcError("Choose another VA.");
     const others = await inParts(ids, 100, async (part) => rows<Assignment & { agent_id: string }>(await db().from("assignments").select("va_id,agent_id,created_at").in("agent_id", part).neq("va_id", va.id)));
     const before = new Map(await Promise.all(open.map(async (id) => [id, (await parts.herAssistant(id))?.id ?? null] as const)));
+    for (const id of ids) await stop(p, await runningOf(va.id, id, (error) => error as Error));
     if (to) {
       // The day of the old assignment goes along: whoever was the assistant hands that on. An earlier one of the new VA stays.
       const since = (l: { agent_id: string; created_at: string }) => {
@@ -311,21 +314,22 @@ export function leavingHandlers(kit: ServerKit, parts: LeavingParts): Record<str
       rows(await db().from("assignments").upsert(links.map((l) => ({ va_id: to, agent_id: l.agent_id, created_at: since(l) }))));
       for (const id of ids) await kit.audit(p, "assignment.add", "profile", to, { agent_id: id });
     }
-    // A timer does not say who started it. Where nobody else served the User it can only be this VA's.
-    await stopTimers(ids.filter((id) => !others.some((o) => o.agent_id === id)));
     rows(await db().from("assignments").delete().eq("va_id", va.id));
     for (const id of ids) await kit.audit(p, "assignment.remove", "profile", va.id, { agent_id: id });
     for (const [id, was] of before) await parts.tellAssistant(id, was);
   }
 
-  async function stopTimers(agentIds: string[]): Promise<void> {
-    const running = await inParts(agentIds, 100, async (part) => rows<Task>(await db().from("tasks").select("id,logged_ms,timer_started_at").in("agent_id", part).not("timer_started_at", "is", null)));
-    for (const t of running) rows(await db().from("tasks").update(parts.pauseTimerPatch(t)).eq("id", t.id).eq("timer_started_at", t.timer_started_at));
+  async function stop(p: Profile, running: Running[]): Promise<void> {
+    for (const t of running) {
+      const patch = parts.pauseTimerPatch(t as Task);
+      const stopped = rows(await db().from("tasks").update(patch).eq("id", t.id).eq("timer_started_at", t.timer_started_at).select("id"));
+      if (stopped.length) await parts.logTime(p, t, patch.logged_ms);
+    }
   }
 
   async function close(p: Profile, person: Person, successor: unknown): Promise<void> {
     if (isClosed(person)) return;
-    if (person.role === "agent") await stopTimers([person.id]);
+    if (person.role === "agent") await stop(p, rows<Running>(await db().from("tasks").select("id,logged_ms,timer_started_at").eq("agent_id", person.id).not("timer_started_at", "is", null)));
     else await handOver(p, person, successor);
     // Opened again one day, the account does not reach a phone it was used on before.
     rows(await db().from("push_devices").delete().eq("agent_id", person.id).select("agent_id"));

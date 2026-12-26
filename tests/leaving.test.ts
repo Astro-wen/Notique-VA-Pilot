@@ -148,6 +148,14 @@ test("only the timers that can be this VA's are stopped", async () => {
   assert.ok(tables.tasks[0].logged_ms >= 61000 && tables.tasks[0].logged_ms < 70000);
   // Toby serves Dora as well.
   assert.equal(tables.tasks[1].timer_started_at, started);
+  // The minutes are on record with their day, and a timer of this VA is known also where somebody else serves the User.
+  const logged = () => tables.audit_log.filter((a) => a.action === "task.time").map((a) => a.object_id);
+  assert.deepEqual(logged(), [tables.tasks[0].id]);
+  tables.audit_log.push({ actor_id: TOBY.id, action: "task.timer_start", object_type: "task", object_id: tables.tasks[1].id, detail: { at: started }, at: started });
+  tables.assignments.push({ va_id: TESS.id, agent_id: DORA.id, created_at: "2026-11-02T00:00:00Z" });
+  await call(LENA, "adminSetClosed", { user_id: TOBY.id, closed: true, successor_id: null });
+  assert.equal(tables.tasks[1].timer_started_at, null);
+  assert.deepEqual(logged(), tables.tasks.map((t) => t.id));
 });
 
 test("nobody closes the own account, and one admin always stays", async () => {
