@@ -558,9 +558,8 @@ export function AgentProject({ projectId, preview, onBack, onDeleted, openReques
   const onlyPeople = (e: EventRow) => e.source === "note" && withNotes.has(e.id) && everyNote.every((f) => f.event_id !== e.id || f.section === "people");
   const talk = recent.find((e) => tells(e) && !onlyPeople(e));
   const latest = (talk?.summary ? talk : recent.find(tells)) ?? recent[0];
-  // Nothing is checked yet, and the newest conversation says when it will be. Then the single notes need not say it.
-  // Without an assistant nobody says when, so they do.
-  const mixed = !vaName || !latest || latest.status === "submitted" || !withNotes.has(latest.id) || data.facts.some((f) => !f.unverified);
+  // Nothing is checked yet, and the newest conversation says so. Then the single notes need not say it.
+  const mixed = !latest || latest.status === "submitted" || !withNotes.has(latest.id) || data.facts.some((f) => !f.unverified);
 
   // Finished work stands under the name of the one who delivered it, the newest first.
   const done = data.files.filter((f) => f.kind === "deliverable");
@@ -763,7 +762,7 @@ export function AgentProject({ projectId, preview, onBack, onDeleted, openReques
                 <Card className="p-3.5">
                   <div className="flex items-start justify-between gap-2">
                     <div className="min-w-0 font-medium [overflow-wrap:anywhere]">{e.title}</div>
-                    {e.status === "submitted" ? <Badge tone="ok" className="pointer-coarse:text-[13px]">Verified</Badge> : null}
+                    {e.status === "submitted" ? <Badge tone="ok" className="pointer-coarse:text-[13px]">Verified</Badge> : e.status === "escalated" ? null : <Badge className="pointer-coarse:text-[13px]">Not checked yet</Badge>}
                   </div>
                   <div className="mt-0.5 text-xs tabular-nums text-ink-3 pointer-coarse:text-sm">
                     {cameOn(e, tz)}

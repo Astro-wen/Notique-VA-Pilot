@@ -52,7 +52,7 @@ const withPhones = (text: string) =>
 
 /**
  * `sourced` is for a note under a heading that already names its conversation: only the quote is left to open.
- * The User reads "Unverified" on a note only with `mixed`, when others beside it are checked, and never "Verified".
+ * The User reads "Not checked yet" on a note only with `mixed`, when others beside it are checked, and never "Verified".
  * She reads no label either: the sentence says it. Only under Criteria she reads how firm a note is, beside its date. The VA reads a mark only on a note that is not simply verified, and none on one the User said is not true.
  */
 export function FactRow({ fact, tz, action, asUser, userName, sourced, mixed = true, change, confirm, lineAction, inside, opened = false }: { fact: Fact; /** The quote stands open from the start. */ opened?: boolean; tz?: string; action?: React.ReactNode; /** On a phone this stands at the end of the date line, in place of `action`. */ lineAction?: React.ReactNode; /** Stands under the quote of an opened note. */ inside?: React.ReactNode; asUser?: boolean; userName?: string; sourced?: boolean; mixed?: boolean; /** The line of its request that says what changed. */ change?: string | null; /** The User is asked about this note: the question stands above it, and the ways to answer above its source. */ confirm?: { question?: React.ReactNode; field?: React.ReactNode; buttons?: React.ReactNode } }) {
@@ -76,7 +76,7 @@ export function FactRow({ fact, tz, action, asUser, userName, sourced, mixed = t
         {asUser ? "Corrected by you" : `Corrected by ${user}`}
       </span>
     ) : fact.unverified && asUser ? (
-      mixed ? <span className="text-xs text-ink-3 pointer-coarse:text-[13px]">Unverified</span> : null
+      mixed ? <span className="text-xs text-ink-3 pointer-coarse:text-[13px]">Not checked yet</span> : null
     ) : fact.unverified ? (
       <span className="inline-flex items-center gap-1 text-xs font-medium text-warn">
         <CircleDashed className="h-3.5 w-3.5" />

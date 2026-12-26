@@ -6,7 +6,7 @@ import { changedFrom, figureParts, hasFigures, namesDay, namesOldAmount, reworde
 import { withOldDay } from "@/lib/client/promises";
 import type { EventRow, Fact } from "@/lib/types";
 import { Struck } from "../Amounts";
-import { Button, Card, Fold } from "../ui";
+import { Button, Card, Fold, cx } from "../ui";
 import { FixNote, type Correction, type Fixes } from "./FixNote";
 
 /** A list longer than this starts with its first rows and opens the rest on demand. */
@@ -146,6 +146,12 @@ export function Latest({
     <Card className="p-4">
       <p className="text-[13px] tabular-nums text-ink-3 pointer-coarse:text-sm">{earlier ? day : `Latest conversation, ${inSentence(day)}`}</p>
       <h2 className="mt-0.5 text-[15px] font-semibold leading-snug">{event.title}</h2>
+      {/* Above the numbers, so that nobody takes them for checked. Without a note there is nothing to say about checking them. */}
+      {fresh && facts.some((f) => f.event_id === event.id) ? (
+        <p className={cx("mt-1 text-[13px] tabular-nums pointer-coarse:text-sm", !earlier && vaName && isPast(due) ? "text-warn" : "text-ink-2")}>
+          Not checked yet.{earlier || !vaName ? null : isPast(due) ? ` ${vaName} is late checking the notes.` : ` ${vaName} checks the notes by ${byWhen(due, tz)}.`}
+        </p>
+      ) : null}
       {event.summary && !earlier ? <Summary className="mt-1.5" text={event.summary} notes={facts.filter((f) => f.event_id === event.id)} /> : null}
       {rows.length ? (
         <div>
@@ -241,16 +247,7 @@ export function Latest({
           ) : null}
         </div>
       ) : null}
-      {earlier ? null : fresh ? (
-        // Without a note there is nothing to say about checking them.
-        !vaName || !facts.some((f) => f.event_id === event.id) ? null : isPast(due) ? (
-          <p className="mt-3 text-[13px] text-warn pointer-coarse:text-sm">{vaName} is late checking the notes.</p>
-        ) : (
-          <p className="mt-3 text-[13px] tabular-nums text-ink-2 pointer-coarse:text-sm">
-            {vaName} will check the notes by {byWhen(due, tz)}.
-          </p>
-        )
-      ) : verifiedBy ? (
+      {earlier || fresh ? null : verifiedBy ? (
         <p className="mt-3 flex items-center gap-1.5 text-[13px] text-ok pointer-coarse:text-sm">
           <BadgeCheck className="h-4 w-4 shrink-0" aria-hidden />
           Verified by {verifiedBy}
