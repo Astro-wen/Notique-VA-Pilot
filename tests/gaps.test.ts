@@ -2,7 +2,7 @@ import assert from "node:assert/strict";
 import { test } from "node:test";
 import { notesIn, openGaps } from "@/components/va/words";
 import { correctedAway, type CorrectedAway } from "@/lib/client/amounts";
-import { gapNow } from "@/lib/client/gaps";
+import { gapNow, toConfirm } from "@/lib/client/gaps";
 import { plainly } from "@/lib/server/certain";
 import type { ChangedSince } from "@/lib/types";
 
@@ -126,4 +126,44 @@ test("e35: the home a line is about is no thing of its own, and what else it ask
   assert.equal(stands(line, ["city and ZIP", "price"], ["city and ZIP"]), false);
   assert.equal(stands("Confirm the city, ZIP and HOA dues for 14 Birch Court.", ["city and ZIP", "price"], ["city and ZIP"]), true);
   assert.equal(stands("Check the offer for a home warranty.", ["offer", "price"], ["offer"]), true);
+});
+
+test("ec-1 ec-3: a line says what to check, and not that its notes were unverified when the draft was written", () => {
+  for (const [line, want] of [
+    ["Check that 62 Quarry Lane and the Tuesday, January 5 at 9 AM inspection time are correct against the file, since the appointment details are not yet verified.", "Check that 62 Quarry Lane and the Tuesday, January 5 at 9 AM inspection time are correct."],
+    ["Confirm the 40% down payment and that Chen Jianguo is paying it, since the notes are unverified.", "Confirm the 40% down payment and that Chen Jianguo is paying it."],
+    ["Confirm the Birch Lane showing on Tuesday, December 29 at 4 PM, since it is unverified. Add the house address.", "Confirm the Birch Lane showing on Tuesday, December 29 at 4 PM. Add the house address."],
+    ["Confirm the bedroom count against county records, since none of these details have been verified yet.", "Confirm the bedroom count against county records."],
+    ["Confirm Ruth's $620,000 limit (unverified)", "Confirm Ruth's $620,000 limit"],
+    ["Confirm the roof was replaced in 2019 (unverified, from AI notes).", "Confirm the roof was replaced in 2019."],
+    ["Confirm the roof year (2019, unverified).", "Confirm the roof year (2019)."],
+    ["Confirm that $465,000 is the price and $450,000 the lowest (both unverified).", "Confirm that $465,000 is the price and $450,000 the lowest."],
+    ["Confirm the January 29 closing date, which is listed as unverified, before the brief is shared.", "Confirm the January 29 closing date before the brief is shared."],
+    ["Confirm the two-bedroom limit, which is unverified and came from unchecked notes.", "Confirm the two-bedroom limit."],
+    ["Confirm that the condo and the budget are correct. Both are unverified.", "Confirm that the condo and the budget are correct."],
+    ["Confirm that Otto Lindqvist is the buyer. The profile marks this as unverified.", "Confirm that Otto Lindqvist is the buyer."],
+    ["The deadline conflicts. The verified note says Tuesday, but an unverified note says Wednesday.", "The deadline conflicts. The note says Tuesday, but a note says Wednesday."],
+    ["An unverified AI note says $479,000. Confirm the price.", "An AI note says $479,000. Confirm the price."],
+    ["Confirm the deadline. Unverified notes say Saturday.", "Confirm the deadline. Notes say Saturday."],
+    ["The booking is unverified. Confirm it with Harold.", "The booking is still to check. Confirm it with Harold."],
+    ["The lease end date is marked unverified in the client's notes; confirm it.", "The lease end date is still to check; confirm it."],
+    ["The April target is unverified and needs confirming.", "The April target needs confirming."],
+    ["The fenced yard need is unverified. Check it against the client's file before this goes out.", "The fenced yard need is still to check. Check it before this goes out."],
+  ]) assert.equal(toConfirm(line), want);
+  // What the VA looks up is verified there, and a reason that says something stays.
+  for (const line of [
+    "Confirm the condo address from a verified source, if one is available.",
+    "Sales data must be pulled and verified from MLS or public records.",
+    "Confirm the property address, since no verified address is on this ticket.",
+    "Confirm the price, since the survey was verified by the county.",
+    "Check the dues against the file number on the letter.",
+    "This is unverified by the county.",
+    "Unverified",
+  ]) assert.equal(toConfirm(line), line);
+  assert.equal(toConfirm("Confirm the earnest money, since the $9,500 is unverified."), "Confirm the earnest money, since the $9,500 is still to check.");
+  // Struck prices and filled in gaps are found in the clean line too.
+  const away = correctedAway("Mark offers $450,000 for 12 Pine Street.", "Mark offers $440,000 for 12 Pine Street.", TODAY);
+  assert.equal(read(toConfirm("Confirm the $450,000 offer price, since it is unverified."), away), null);
+  const draft = "Dues: [ADD: monthly HOA dues]";
+  assert.deepEqual(at([toConfirm("Look up the monthly HOA dues, since they are unverified.")], draft, "Dues: $310"), []);
 });

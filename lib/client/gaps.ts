@@ -7,6 +7,41 @@ const NEXT = /[;:]|[.,](?=\s|$)|\b(?:and|but)\b/i;
 /** What the draft must not say. An older figure behind these words is right as it stands. */
 const NOT_THERE = /\b(?:(?:not|never|no longer)|(?:does|do|is|are)n['’]t|without|instead of|rather than|remove|replace|delete)\b(?!\s+(?:before|later|after|more|less|known|yet)\b)/i;
 
+/** Unverified, however the model puts it: "not yet verified", "currently unverified", "listed as unverified". */
+const UNSURE = "(?:(?:currently|still|also|all|both|marked|listed)\\s+(?:as\\s+)?)*(?:unverified|not\\s+(?:yet\\s+)?(?:been\\s+)?verified(?:\\s+yet)?)(?!\\s+by\\b)";
+const NOTES = "(?:unverified|unchecked)\\s+(?:AI\\s+)?notes?";
+const WHY = new RegExp(`,?\\s+(?:since|because|as(?=\\s+(?:it|this|that|they|these|the|both)\\b))\\s+[^.;,\\d]{0,80}?(?:\\bunverified|\\b(?:not|none)\\b[^.;,\\d]{0,40}\\bverified(?:\\s+yet)?|\\b${NOTES})(?=[.;,]|$)`, "gi");
+const ASIDE = new RegExp(`\\s*\\((?:${UNSURE}(?:\\s+(?:question|notes?))?|unverified,\\s+from\\s+[^()]*)\\)`, "gi");
+const ASIDE_END = new RegExp(`[;,]\\s+${UNSURE}(?=\\))`, "gi");
+const WHICH = new RegExp(`,\\s+which\\s+(?:is|are)\\s+${UNSURE}(?:\\s+and\\s+came\\s+from\\s+${NOTES})?(?:,(?=\\s)|(?=[.;]|$))`, "gi");
+const ONLY_THAT = new RegExp(`[.;]\\s+(?:(?:This|It|They|Both|These|All)(?:\\s+(?:fact|plan|detail|date))?\\s+(?:(?:is|are)\\s+(?:${UNSURE}|an\\s+unverified\\s+next\\s+step)|(?:comes?|came)\\s+from\\s+(?:an\\s+)?${NOTES})|The\\s+(?:facts|notes|profile)\\s+(?:lists?|marks?)\\s+(?:it|them|this(?:\\s+\\p{Ll}+)?)\\s+(?:as\\s+)?unverified)(?=[.]|$)`, "giu");
+const NEEDS = new RegExp(`\\s+(?:is|are)\\s+${UNSURE}\\s+and(?=\\s+needs?\\s)`, "gi");
+const IS_UNSURE = new RegExp(`\\b(is|are)\\s+${UNSURE}(?:\\s+in\\s+the\\s+(?:client['’]s\\s+)?notes)?`, "gi");
+
+/**
+ * A line of that list says what to check, and not how far the notes were when the draft was written: they are checked
+ * after it, and then "since the notes are unverified" is not true any more.
+ */
+export function toConfirm(line: string): string {
+  const said = line
+    .replace(WHY, "")
+    .replace(ASIDE, "")
+    .replace(ASIDE_END, "")
+    .replace(WHICH, "")
+    .replace(ONLY_THAT, "")
+    .replace(NEEDS, "")
+    // "The verified note says", "An unverified note says". "A verified source" and "verified features" are the VA's own work.
+    .replace(/\b(the)\s+(?:un)?verified\s+facts\b/gi, "$1 notes")
+    .replace(/\b(the|an?)\s+(?:un)?verified\s+(?=(?:AI\s+)?(?:notes?|records?|entry)\b)(\p{L})/giu, (_, the: string, next: string) => `${/^the$/i.test(the) ? the : `${the[0]}${/[aeiou]/i.test(next) ? "n" : ""}`} ${next}`)
+    .replace(/(^|[.]\s+)Unverified\s+notes\b/g, "$1Notes")
+    .replace(/\bunverified\s+(?=notes\b)/g, "")
+    .replace(IS_UNSURE, "$1 still to check")
+    // No screen shows the VA such a file.
+    .replace(/\s+against\s+the\s+(?:client(?:['’]s)?\s+)?file(?=[.,;]|\s+before\b|$)/gi, "")
+    .trim();
+  return /\p{L}{3}/u.test(said) ? said : line;
+}
+
 /**
  * A line of that list as it holds now, in parts, with an older amount or day struck and the new one behind it. Null
  * when the older one is the thing it asks for: the line would tell the VA to put it back. `away` is what the User

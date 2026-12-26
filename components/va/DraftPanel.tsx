@@ -2,7 +2,7 @@
 import { useEffect, useMemo, useRef, useState } from "react";
 import { Loader2, RefreshCw } from "lucide-react";
 import { stillThere, type Correction } from "@/lib/client/amounts";
-import { gapNow } from "@/lib/client/gaps";
+import { gapNow, toConfirm } from "@/lib/client/gaps";
 import { markedIn, quoted } from "@/lib/client/guessed";
 import { wrongWeekdays } from "@/lib/client/weekdays";
 import { rpc } from "@/lib/client/api";
@@ -377,7 +377,7 @@ export function DraftPanel({ taskId, title, deliverables, next, draft, changes, 
   if (!open) return null;
   const writing = working || busy === "redraft";
   // Each line leaves once the VA has filled in what it speaks of. One that asks for an amount or a day that has changed since is not shown.
-  const gaps = (draft?.gaps ?? []).flatMap((line) => {
+  const gaps = [...new Set((draft?.gaps ?? []).map(toConfirm))].flatMap((line) => {
     const parts = gapNow(line, draft?.corrected_away?.filter((c) => typeof c.was !== "string" || c.was.length > 4), changes, corrected);
     return parts ? [{ line, parts }] : [];
   });
