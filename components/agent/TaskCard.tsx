@@ -40,10 +40,10 @@ export function TaskFormDialog({ open, onClose, projectId, task, onSaved, projec
   const [needed, setNeeded] = useState("");
   const [dated, setDated] = useState(false);
   const was = task?.promised ?? "";
-  // Its hour, as the field holds it. The day of a showing and the day before one keep what their sentence says.
   // A day that has passed can stand on an old request. It cannot be chosen anew.
   const today = toLocalInput(null, me?.profile.timezone).slice(0, 10);
   const dayGone = !!needed && needed !== was && needed < today ? "That day has passed. Choose another one." : undefined;
+  // Its hour, as the field holds it. The day of a showing and the day before one keep what their sentence says.
   const timed = !task || (task.day_kind ?? "by") === "by";
   const wasHour = (task && timed && hourOf(task.day_time)) || "";
   const [hour, setHour] = useState("");
