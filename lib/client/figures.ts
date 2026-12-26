@@ -276,13 +276,18 @@ export const CALLED_OFF = /\b(?:cancel|call(?:ed|s|ing)? off|no longer\b|does(?:
 export const HAPPENED = /(?<!\bbe )\b(?:built|bought|purchased|sold|replaced|installed|remodeled|renovated|repaired|painted|passed|married|divorced|died|born)\b/i;
 
 const DATE = "(?:[A-Z][a-z]+day,?\\s+)?(?:Jan|Feb|Mar|Apr|May|Jun|Jul|Aug|Sep|Oct|Nov|Dec)[a-z]*\\.?\\s+\\d";
+/** Without them nothing happens that day. */
+const COMES = "(?:[Ii]nspector|[Aa]ppraiser|[Pp]hotographer|[Ss]tager|[Cc]ontractor|[Pp]lumber|[Ee]lectrician|[Rr]oofer|[Pp]ainter|[Ss]urveyor|[Cc]leaner|[Mm]over|[Hh]andyman|[Nn]otary)s?";
+/** What stands on its day, whoever cannot be there. */
+const HAPPENS = "(?:closing|inspection|deadline|appraisal|walk-?\\s?through|showing|open\\s+house|contingency|tour|meeting|appointment|signing|hearing|party|auction)s?";
 /** "Monday, December 28 or Tuesday", "the inspection on December 28 is postponed", "no open house on December 27", "the photos move off January 14". Dates are read as a note writes them. */
 export const NOT_THEN = [
   /\bor\s+(?:Mon|Tues|Wednes|Thurs|Fri|Satur|Sun)day\b/,
   new RegExp(`\\b[Pp]ostpone(?!d (?:from ${DATE}[^.]*? )?to ${DATE})`),
   /\b(?:not|never|\w+n['\u2019]?t|cannot|may|might|could|if)\b[^.]*\bpostponed to\b/i,
   new RegExp(`\\b[Nn]o\\s+(?:\\w+\\s+)?(?:showing|inspection|appraisal|closing|open\\s+house|tour|walk-?\\s?through|appointment|meeting|visit)s?\\s+(?:on\\s+)?${DATE}`),
-  new RegExp(`\\b(?:[Cc]annot|[Cc]an['\u2019]?t|[Cc]an\\s+not)\\s(?:(?!\\b(?:and|but|so|because|since|until|till|before|after)\\b)[^.,;])*?${DATE}`),
+  // Only who makes the thing happen, and only a day that no thing is named with: "The buyer cannot miss the December 30 deadline" and "cannot attend the closing on" leave it where it is.
+  new RegExp(`\\b${COMES}\\b(?:\\s+[^\\s.,;]+){0,3}?\\s+(?:[Cc]annot|[Cc]an['\u2019]?t|[Cc]an\\s+not)\\s(?:(?!\\b(?:and|but|so|because|since|until|till|before|after|${HAPPENS})\\b)[^.,;])*?${DATE}(?!\\d*(?:st|nd|rd|th)?\\s+(?:[\\w-]+\\s+){0,2}?${HAPPENS}\\b)`),
   new RegExp(`\\b(?:will\\s+not|won['\u2019]?t)\\s+(?:come|be\\s+(?:there|here|home)|attend|happen|take\\s+place)\\s+(?:on\\s+)?${DATE}`),
   new RegExp(`\\b(?:[Rr]eject|[Dd]eclin)\\w*\\s+the\\s+(?:[\\w ]*\\bdate\\s+of\\s+)?${DATE}`),
   new RegExp(`\\b[Mm]ov(?:e|es|ed|ing)\\s(?:[^.]*\\s)?off\\s+${DATE}`),

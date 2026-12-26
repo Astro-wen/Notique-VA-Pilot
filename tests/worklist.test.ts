@@ -1117,3 +1117,27 @@ test("e67: a promise before a day is due the day before, on Today, in Tickets an
   const at = (promised: string, day_kind: "by" | "before") => dueOrder({ eta: null, promised, day_kind }, LA);
   assert.ok(at("2026-12-29", "by") < at("2026-12-30", "before") && at("2026-12-30", "before") < at("2026-12-30", "by"));
 });
+
+/* ---------- Which day does not come up, wave 6 ---------- */
+
+test("f13: a day that a thing is named with comes up, whoever cannot be there", () => {
+  const day = (statement: string) => noteDay(note({ section: "timeline", statement }), NOW, LA);
+  for (const [statement, at] of [
+    ["The buyer cannot miss the December 30 deadline for the loan papers.", 7],
+    ["The seller cannot extend the December 30 closing.", 7],
+    ["Ruth cannot attend the closing on December 30.", 7],
+    ["The buyer cannot attend the inspection on December 29.", 6],
+    ["Vera can't come to the inspection on December 29, so Ruth will go.", 6],
+    ["The inspector cannot attend the closing on December 30.", 7],
+    ["The inspector can't move the December 29 inspection.", 6],
+    ["The seller can't be home on December 29.", 6],
+  ] as [string, number][]) {
+    assert.equal(day(statement), TODAY + at, statement);
+    assert.equal(oneDay(statement, "2026-12-25"), at === 7 ? "2026-12-30" : "2026-12-29", statement);
+  }
+  assert.equal(day("The lender cannot fund later than December 30."), TODAY + 7);
+  for (const statement of ["The inspector cannot come on December 29.", "The appraiser can't make December 29.", "The home inspector Dan Cole can\u2019t come to the house on Tuesday, December 29.", "The photographer cannot do December 28."]) {
+    assert.equal(day(statement), null, statement);
+    assert.equal(oneDay(statement, "2026-12-25"), null, statement);
+  }
+});
