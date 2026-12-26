@@ -6271,3 +6271,31 @@ stillDay("j4: that a thing will reach or arrive says nothing of which thing it i
   await move("Send the statements", "2026-12-31");
   assert.deepEqual(await toldOf(ticket.id, `Connie's bank statements will reach you by ${D}.`), [[D, "Thursday, December 31", "Diane"]]);
 });
+
+stillDay("j5: the older deadline of a thing is told only where the sentence promises that thing", async () => {
+  const [W, T] = ["Wednesday, December 30", "Tuesday, January 5"];
+  const promise = (words: string, title: string): Row => ({ ...TWO_STAGERS, statement: `Diane will ${words} by ${W}.`, suggested_task: { title, description: "As said.", category: "Other" } });
+  const moved = async (thing: string, beside: string) => {
+    clean();
+    const first = promise(thing, "Thing A");
+    await submit(await add(user, "First call", "text_upload", [CLEAR_LIST, first, promise(beside, "Thing B")]));
+    const ticket = tables.tasks.find((t) => t.title === CLEAR_LIST.suggested_task.title) as Row;
+    answer = { draft: "Hello.", gaps: [] };
+    await redraft(ticket.id);
+    await submit(await add(user, "Second call", "text_upload", [{ ...first, statement: first.statement.replace(W, T), follow_up_date: "2027-01-05", suggested_task: undefined, supersedes_id: (tables.facts.find((f) => f.statement === first.statement) as Row).id, change_type: "changed" }]));
+    return (body: string) => toldOf(ticket.id, body);
+  };
+  const LINE = [[W, T, true]];
+  for (const [thing, beside, right, old] of [
+    ["finish the brochure", "send Connie the photos", ["I will send you the photos for the brochure by", "The photos for the brochure will reach you by", "I will send you the brochure photos by"], ["I will finish the brochure by", "The brochure will reach you by", "The brochure will be ready by"]],
+    ["send Connie the repair estimate", "call the plumber", ["I will call the plumber about the repair estimate by", "I will ask the plumber for the repair estimate by"], ["I will send you the repair estimate by"]],
+    ["send Connie three roof estimates", "call the roofer", ["I will send you the photos of the leak for the roof estimates by"], ["Three estimates for the roof will reach you by", "I will send you three roof estimates by"]],
+    ["send Connie the comps", "send Connie the price sheet", ["I will send you the price sheet with the comps by"], ["I will send you the comps by"]],
+    ["send Connie the offer letter", "call the lender", ["I will check with the lender on the offer letter by"], ["You will have the offer letter from me by"]],
+    ["send Connie the names of two home stagers", "send Connie the price for the staging", ["I will send you the price of the stagers by", "I will send you what the stagers charge by", "The floor plan will reach the stagers by", "I will send the stagers the floor plan by", "I will call the two stagers by", "The names of the stagers come next Tuesday, and I will send the listing text by"], ["The names of the two home stagers will reach you by", "For the living room, I will send you the names of two stagers by"]],
+  ] as [string, string, string[], string[]][]) {
+    const told = await moved(thing, beside);
+    for (const x of right) assert.deepEqual(await told(`${x} ${W}.`), [], x);
+    for (const x of old) assert.deepEqual(await told(`${x} ${W}.`), LINE, x);
+  }
+});

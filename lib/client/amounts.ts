@@ -584,13 +584,32 @@ const A_DATE = /\b(?:jan|feb|mar|apr|may|june?|july?|aug|sept?|oct|nov|dec)[a-z]
 const ASKS_READER = /\b(?:please|let\s+(?:me|us)|(?:can|could|would|will|should|must|may|might)\s+you|you\s+(?:can|could|should|may|might|have\s+to|choose|pick|decide|like|prefer|want|call|meet))\b|^\W*(?:choose|pick|decide|tell|call|meet|reply|answer|confirm)\b/i;
 /** Whether these words promise something for a day, and ask nothing of anybody else for it. */
 const promises = (words: string) => ![ASKS, DONE_BY, ANOTHERS, TO_DO, ASKS_READER].some((other) => other.test(words.trim()));
+/** Up to the next part of its sentence. */
+const REST = "[^,;:]*?(?=[,;:]|\\b(?:I|we)\\b|$)";
+/** What something is for or about, and what comes when: "the photos for the brochure", "I will call the plumber about the estimate", "I will tell you when". */
+const NOT_GIVEN = new RegExp(`(?:([\\p{L}'\u2019-]+)\\s+)?\\b(?:(?:for|about|with|on|from)\\s+(?!(?:me|us|you)\\b)|(?:what|when|who|whether|if|how|why|where|until|before|after|once|because|since)\\s+)${REST}`, "giu");
+/** Who something goes to and who is only called: "will reach the stagers by". Not where the promise says the same. */
+const REACHED = new RegExp(`\\b(call|phone|ask|remind|thank|pay|meet|visit|reach|to(?=\\s+(?:the|your|our|my|an?|both|two|three)\\b))\\s+${REST}`, "gi");
+/** Whether these words promise this very thing, and not one that only has to do with it: "the price of the stagers", "the brochure photos", "the stagers the floor plan". */
+function gives(part: string, of: string[], said: string): boolean {
+  const other = (word: string) => ownThings(word).some((w) => !of.includes(w) && !/^(?:name|contact|number|couple|pair|copy|ready|complete|together|near|around|\p{L}+(?:ly|ed))$/u.test(w));
+  const words = part
+    .replace(NOT_GIVEN, (all, word = "") => (of.includes(ownThings(word)[0]) ? all : `${word} `))
+    .replace(REACHED, (all, verb: string) => (new RegExp(`\\b${verb}\\b`, "i").test(said) ? all : " "))
+    .replace(new RegExp(`([\\p{L}'\u2019-]+)\\s+of\\s+${REST}`, "gu"), (all, word: string) => (other(word) ? word : all));
+  // The last word of the thing says what it is: "the brochure photos" are photos, and in "the stagers the floor plan" it only goes to them.
+  const last = [...words.matchAll(/(?<![\p{L}'\u2019-])(\p{L}{4,})(?=(?:\s+(\p{Ll}+))?)/gu)].findLast((m) => of.includes(ownThings(m[1])[0]))?.[2] ?? "";
+  return !other(last) && !/^(?:the|an?|your|our|my|their)$/.test(last) && of.every((w) => ownThings(words).includes(w));
+}
 /** Whether the day that stands here is the deadline of this very thing: "I will send you the names of two stagers by". */
-function dueOfIt(front: string, behind: string, text: string, of: string[]): boolean {
+function dueOfIt(front: string, behind: string, said: string, of: string[]): boolean {
   // Behind another date a new part begins: "the stagers by January 5, and the form by".
-  const [near, speaks] = [front.split(A_DATE).at(-1) ?? "", (part: string) => of.every((w) => ownThings(part).includes(w))];
-  const [here, there] = [houseNumbers(front + behind), houseNumbers(text)];
+  const near = front.split(A_DATE).at(-1) ?? "";
+  // "The stagers come next week, and I will send the form by": each part promises its own thing.
+  const parts = (text: string) => text.split(/\band\s+(?=(?:I|we)\s)/).filter((x) => ownThings(x).length);
+  const [here, there] = [houseNumbers(front + behind), houseNumbers(said)];
   if (!/\b(?:by|no later than)\s+$/i.test(front) || (here.size && there.size && ![...here].some((n) => there.has(n)))) return false;
-  return speaks(near) ? promises(near) : near === front && !ownThings(near).length && !A_DATE.test(behind) && speaks(behind) && promises(`${near} ${behind}`);
+  return ownThings(near).length ? gives(parts(near).at(-1)!, of, said) && promises(near) : near === front && !A_DATE.test(behind) && gives(parts(behind)[0] ?? "", of, said) && promises(`${near} ${behind}`);
 }
 
 /** The thing is what something else is for, what is sent, or somebody who is only called: "the lamps for the photographer", "I will send you the pictures". */
