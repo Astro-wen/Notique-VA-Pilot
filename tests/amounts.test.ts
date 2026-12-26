@@ -487,7 +487,7 @@ test("e4: an address in the changed note never carries its day, and a checked ne
   assert.equal(read("Remind Vera of the inspection at 9 Elm Street on January 12.", was, is), "Remind Vera of the inspection at 9 Elm Street on ~January 12~Friday, January 15.");
   assert.equal(read("Remind Vera of the inspection on January 12 at 9 Elm Street.", was, is), "Remind Vera of the inspection on ~January 12~Friday, January 15 at 9 Elm Street.");
   // Another home, another thing on that day, and what two homes can have on one day.
-  for (const text of ["Remind Vera of the inspection at 40 Oak Road on January 12.", "Say that the closing is on January 12.", "Remind Vera of the sewer inspection on January 12.", "Remind Vera of the inspection on January 12 at 9 AM."]) assert.equal(read(text, was, is), text);
+  for (const text of ["Remind Vera of the inspection at 40 Oak Road on January 12.", "Say that the closing is on January 12.", "Remind Vera of the sewer inspection on January 12."]) assert.equal(read(text, was, is), text);
   const showing = "Remind Vera of the showing on January 12.";
   assert.equal(read(showing, was.replace("inspection", "showing"), is.replace("inspection", "showing")), showing);
   // The newer note gives its day to something else.
@@ -580,4 +580,28 @@ test("I1: the older day of a promise is struck behind by, whoever sends it, and 
   // Before a day can be the day a thing happens on. The word has to be the same.
   assert.equal(read("Put it in a message Ruth can send to Gwen before #.", "Ruth will send Gwen three sales before #.", "before"), `Put it in a message Ruth can send to Gwen before ${struck}.`);
   assert.equal(read("Put it in a message Ruth can send to Gwen before the closing on #.", "Ruth will send Gwen three sales before the closing on #.", "before"), `Put it in a message Ruth can send to Gwen before the closing on ${days[0][0]}.`);
+});
+
+test("I2: the hour behind the older day of a thing is struck with it", () => {
+  const note = (before: string, statement: string): ChangedSince => ({ ...change(before, statement), checked: true });
+  const read = (text: string, before: string, statement: string) => marked(amountParts(text, [note(before, statement)], [], "2026-12-26"));
+  const ask = "Draft an email to Abe confirming the home inspection at 58 Lindell Avenue on Wednesday, January 6 at 10 AM.";
+  const [with_hour, without] = ["The home inspection at 58 Lindell Avenue is set for Friday, January 8 at 1 PM.", "The home inspection at 58 Lindell Avenue is set for Friday, January 8."];
+  // The older note gives the day alone, or with the same hour. The new day has the hour the newer note gives, or none.
+  for (const was of ["Wednesday, January 6", "Wednesday, January 6 at 10 AM"]) {
+    assert.equal(read(ask, was, with_hour), ask.replace("Wednesday, January 6 at 10 AM", "~Wednesday, January 6 at 10 AM~Friday, January 8 at 1 PM"), was);
+    assert.equal(read(ask, was, without), ask.replace("Wednesday, January 6 at 10 AM", "~Wednesday, January 6 at 10 AM~Friday, January 8"), was);
+  }
+  assert.equal(read("Remind Vera of the inspection on January 12 at 9 AM.", "The inspection at 9 Elm Street is on Tuesday, January 12.", "The inspection at 9 Elm Street is on Friday, January 15."), "Remind Vera of the inspection on ~January 12 at 9 AM~Friday, January 15.");
+  // The hour is no house number: the same one does not make two homes one, and another one does not make one home two.
+  const elm = "Confirm the home inspection at 9 Elm Street on Wednesday, January 6 at 10 AM.";
+  for (const was of ["Wednesday, January 6", "Wednesday, January 6 at 10 AM"]) assert.equal(read(elm, was, "The home inspection at 58 Lindell Avenue is set for Friday, January 8 at 10 AM."), elm);
+  assert.equal(read("Confirm the home inspection on Wednesday, January 6 at 10 AM.", "Wednesday, January 6", with_hour), "Confirm the home inspection on ~Wednesday, January 6 at 10 AM~Friday, January 8 at 1 PM.");
+  // Two homes can have an open house on one day. The same hour tells that it is this one.
+  const open = (hour: string) => read(`Flyer for the open house on Saturday, January 2${hour}.`, "The open house at 14 Elm St is on Saturday, January 2 at 1 PM.", "The open house at 14 Elm St is on Saturday, January 9 at 1 PM.");
+  assert.equal(open(" at 1 PM"), "Flyer for the open house on ~Saturday, January 2 at 1 PM~Saturday, January 9 at 1 PM.");
+  assert.equal(open(""), "Flyer for the open house on Saturday, January 2.");
+  // Another hour than the older note gives, an hour left over, another thing and another home.
+  assert.equal(read(ask, "Wednesday, January 6 at 9 AM", with_hour), ask);
+  for (const text of ["Meet Abe for the home inspection on Wednesday, January 6 at 10 AM, arrive 9:30.", "Confirm the sewer inspection on Wednesday, January 6 at 10 AM.", "Confirm the appraisal on Wednesday, January 6 at 10 AM.", "Confirm the home inspection at 9 Elm Street on Wednesday, January 6 at 10 AM."]) assert.equal(read(text, "Wednesday, January 6", with_hour), text);
 });

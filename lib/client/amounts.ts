@@ -267,7 +267,8 @@ export const withoutPlaces = (text: string) => text.replace(new RegExp(`(?:${KIN
 export const carrier = (before: string) => (withoutPlaces(before).match(/\p{L}{4,}/gu) ?? []).map((w) => w.toLowerCase()).filter((w) => !PLAIN.has(w)).at(-1);
 /** An open house, a showing: several homes can have theirs on the same day. A home that is bought or sold has one inspection and one closing. */
 const SEVERAL_A_DAY = /^(?:open|showings?|tours?|visits?|viewings?)$/;
-const houseNumbers = (text: string) => new Set(text.match(/\b\d{1,6}(?=\s+\p{Lu})/gu) ?? []);
+/** "10 AM" is an hour and no house. */
+const houseNumbers = (text: string) => new Set(text.match(/\b\d{1,6}(?=\s+(?![AP]M\b)\p{Lu})/gu) ?? []);
 /** What a sentence says of the thing its date belongs to, in small letters: "the sale closing", "the first showing". A name is written large. */
 const saidOf = (before: string) => (withoutPlaces(before).match(/(?<![\p{L}'\u2019-])\p{Ll}{4,}(?![\p{L}'\u2019-])/gu) ?? []).filter((w) => !PLAIN.has(w));
 const owners = (before: string) => (before.match(/\p{Lu}[\p{L}-]+(?=['\u2019]s\b)/gu) ?? []).map((w) => w.toLowerCase());
@@ -437,8 +438,8 @@ function dayMarks(text: string, facts: Correction[], own: Correction[], today: s
       const due = move.own.some((x) => (saidDays(x, today) ?? []).some((y) => ANY_DEADLINE.test(x.slice(0, y.start)) || /\bbefore\s+(?:\p{L}+\s+){0,3}$/iu.test(x.slice(0, y.start))));
       return hand.day_kind === "for" && !due && speaksOfIt(front, behind, ...move.own);
     };
-    // Another time on that day may be another thing.
-    if (here.length !== 1 || (!move.whole && d.time && d.time !== move.time && (move.time || !sure())) || (!d.time && move.to.startsWith(move.day))) return [];
+    // Another time on that day may be another thing. A note that names no hour of a thing tells of none.
+    if (here.length !== 1 || (!move.whole && d.time && d.time !== move.time && (move.time || (!move.fact && !sure()))) || (!d.time && move.to.startsWith(move.day))) return [];
     const from = sentenceStart(text.slice(0, d.start));
     const before = text.slice(from, d.start);
     if (move.fact) {
@@ -448,10 +449,10 @@ function dayMarks(text: string, facts: Correction[], own: Correction[], today: s
       const was = move.fact.before ?? "";
       const at = (saidDays(was, today) ?? []).find((x) => x.day === move.day);
       if (!at || !sameThing(was.slice(0, at.start), before)) return [];
-      // A note about one address strikes nothing in a text that names another, nor, for what two homes can have on one day, in one that names none.
+      // A note about one address strikes nothing in a text that names another, nor, for what two homes can have on one day, in one that names none. The same hour is the same one.
       const [mine, all, theirs] = [houseNumbers(sentenceAt(text, d.start)), houseNumbers(text), houseNumbers(`${was} ${move.fact.statement}`)];
       const homes = mine.size ? mine : all;
-      if (theirs.size && (homes.size || SEVERAL_A_DAY.test(carrier(before) ?? "")) && ![...homes].some((n) => theirs.has(n))) return [];
+      if (theirs.size && (homes.size || (SEVERAL_A_DAY.test(carrier(before) ?? "") && !(at.time && at.time === d.time))) && ![...homes].some((n) => theirs.has(n))) return [];
       return TIME_LEFT.test(withoutPlaces(restOfSentence(text, d.end))) ? [] : [{ start: d.start, end: d.end, now: move.now }];
     }
     const behind = text.slice(d.end);
