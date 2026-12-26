@@ -519,6 +519,15 @@ export interface QueueResult {
   projects: Project[];
 }
 
+/** kept: the User settled the doubt about its open request, with "Still need it" (said) or by writing on it (wrote). */
+export interface OpenItem {
+  id: string;
+  section: Section;
+  statement: string;
+  event_title: string;
+  kept?: "said" | "wrote";
+}
+
 export interface EventDetail {
   event: EventRow;
   project: Project;
@@ -530,7 +539,7 @@ export interface EventDetail {
   /** Null once it is submitted. */
   verify_by?: VerifyBy | null;
   /** The client's earlier open questions, risks and next steps, so the VA can mark the ones this conversation settles. */
-  openItems?: { id: string; section: Section; statement: string; event_title: string }[];
+  openItems?: OpenItem[];
   /** The notes whose ticket is there already, or whose promise goes on in a newer note. Submit sends the User no ticket from them. */
   ticketed?: string[];
   /** The notes that make a promise anew whose work the User already has: what was delivered, and when. No ticket opened from them by itself. */

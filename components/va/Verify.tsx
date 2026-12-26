@@ -10,7 +10,7 @@ import { inNoNote, staleIn } from "@/lib/client/summary";
 import { attends } from "@/lib/server/daykind";
 import { NOT_FINISHED } from "@/lib/server/log";
 import { SOURCE_LABEL, clock, dateTime, dayName, followUpText, inSentence, noteDay, remaining, toLocalInput } from "@/lib/client/format";
-import { SECTIONS, SECTION_TAGS, TASK_SECTIONS, TASK_CATEGORIES, type CheckKey, type EventChecks, type EventDetail, type EventSource, type Evidence, type Fact, type Section, type SuggestedTask, type Verdict } from "@/lib/types";
+import { SECTIONS, SECTION_TAGS, TASK_SECTIONS, TASK_CATEGORIES, type CheckKey, type EventChecks, type EventDetail, type EventSource, type Evidence, type Fact, type OpenItem, type Section, type SuggestedTask, type Verdict } from "@/lib/types";
 import { Badge, Button, ErrorNote, Field, Fold, IconButton, Input, Kbd, Modal, Select, Spinner, Textarea, composing, cx, isTyping, motionMs, useBackGuard, useToast } from "../ui";
 import { useSession } from "../Session";
 import { AnswerButton, useAnswers } from "./LeadAnswer";
@@ -176,12 +176,12 @@ const SUBJECT_LABEL: Partial<Record<Section, string>> = { people: "Person", prop
  * Earlier open questions, concerns and next steps for this client. The VA ticks the ones this
  * conversation answers or makes no longer true; Submit retires them and withdraws their suggestions.
  */
-function SettlesPanel({ items, settles, readOnly, problem, onChange }: { items: NonNullable<EventDetail["openItems"]>; settles: string[]; readOnly: boolean; problem?: string; onChange: (next: string[]) => void }) {
+function SettlesPanel({ items, settles, first: name, readOnly, problem, onChange }: { items: OpenItem[]; settles: string[]; first: string; readOnly: boolean; problem?: string; onChange: (next: string[], ticked?: string) => void }) {
   const picked = new Set(tickedRows(settles, items));
-  const [open, setOpen] = useState(picked.size > 0);
-  // The AI's picks first, then by section. The order is set once, so nothing moves while the VA ticks.
+  const [open, setOpen] = useState(picked.size > 0 || items.some((i) => i.kept));
+  // The AI's picks first, with what the User still needs, then by section. The order is set once, so nothing moves while the VA ticks.
   const [order] = useState(() => {
-    const first = new Set(settles);
+    const first = new Set([...settles, ...items.filter((i) => i.kept).map((i) => i.id)]);
     const rank: Record<string, number> = { questions: 0, risks: 1, next_steps: 2 };
     return [...items].sort((a, b) => Number(first.has(b.id)) - Number(first.has(a.id)) || (rank[a.section] ?? 3) - (rank[b.section] ?? 3)).map((i) => i.id);
   });
@@ -210,7 +210,7 @@ function SettlesPanel({ items, settles, readOnly, problem, onChange }: { items: 
                   className="mt-0.5 h-4 w-4 shrink-0 accent-[#177245]"
                   checked={picked.has(it.id)}
                   disabled={readOnly}
-                  onChange={(e) => onChange(e.target.checked ? [...settles, it.id] : settles.filter((x) => x !== it.id))}
+                  onChange={(e) => (e.target.checked ? onChange([...settles, it.id], it.id) : onChange(settles.filter((x) => x !== it.id)))}
                 />
                 <span className="min-w-0">
                   <span className={cx("block", picked.has(it.id) ? "text-ink-3 line-through" : "text-ink")}>{it.statement}</span>
@@ -218,6 +218,7 @@ function SettlesPanel({ items, settles, readOnly, problem, onChange }: { items: 
                     {OPEN_LABEL[it.section] ?? it.section}
                     {it.event_title ? `, from ${it.event_title}` : ""}
                   </span>
+                  {it.kept === "said" ? <span className="block text-xs text-ink-2">{name} said this is still needed.</span> : null}
                 </span>
               </label>
             </li>
@@ -1078,7 +1079,11 @@ export function Verify({ nav, eventId }: { nav: VaNav; eventId: string }) {
     let titles: string[] = [];
     try {
       await Promise.all([settleQueue.current, bulkRun.current, ...Object.values(saving.current)]);
-      ({ titles } = await rpc<{ titles: string[] }>("submitCancels", { event_id: eventId }));
+      const ticked = settlesRef.current;
+      const now = await rpc<{ titles: string[]; settles?: string[]; openItems?: OpenItem[] }>("submitCancels", { event_id: eventId });
+      titles = now.titles;
+      // The User may have said meanwhile that a request is still needed.
+      if (mine === lookedUp.current && now.openItems) setDetail((d) => (d ? { ...d, event: { ...d.event, settles: settlesAfter(d.event.settles ?? [], ticked, now.settles ?? []) }, openItems: now.openItems } : d));
     } catch (err) {
       if (mine === lookedUp.current) say("submit", (err as Error).message);
     }
@@ -2006,12 +2011,14 @@ export function Verify({ nav, eventId }: { nav: VaNav; eventId: string }) {
               <SettlesPanel
                 items={detail.openItems}
                 settles={event.settles ?? []}
+                first={first}
                 readOnly={readOnly}
                 problem={problems.settles}
-                onChange={(next) => {
+                onChange={(next, ticked) => {
+                  const over = detail.openItems?.some((i) => i.id === ticked && i.kept) ? ticked : undefined;
                   setDetail((d) => (d ? { ...d, event: { ...d.event, settles: next } } : d));
                   settleQueue.current = settleQueue.current.then(() =>
-                    rpc("updateEventMeta", { event_id: eventId, settles: next }).then(
+                    rpc("updateEventMeta", { event_id: eventId, settles: next, over }).then(
                       () => {
                         settleFailed.current = false;
                         say("settles", null);

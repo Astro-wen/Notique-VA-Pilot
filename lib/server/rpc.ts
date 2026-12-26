@@ -50,7 +50,7 @@ import { DRAFTED, dayMoves, daysIn, olderEtas, requestChanged, stillNamed, type 
 import { citesUser } from "./mail/clean";
 import { clockTime } from "./mail/dates";
 import { mailHandlers } from "./mail/handlers";
-import { doubtLine, doubtsOn, keepLine, keptByUser } from "./doubt";
+import { doubtLine, doubtsOn, keepLine, keptByUser, type Kept } from "./doubt";
 import { mayMove, olderDay } from "@/lib/client/otherDay";
 import { WORDS, changedAfter, changedSince, maybePlace, placesIn, sameFigures, stepsIn, stillStands, unused, wordSteps, type ChangeNote, type ChangeTask, type WordStep } from "./changes";
 import { attends, namesDay } from "./daykind";
@@ -95,6 +95,7 @@ import type {
   AgentSummary,
   EventChecks,
   EventDetail,
+  OpenItem,
   EventRow,
   EventSource,
   Evidence,
@@ -913,7 +914,7 @@ function stripEvent(e: any, forAgent = false, withUnverified = false): EventRow 
  * The client's earlier open questions, risks and next steps that are still current, plus any this
  * conversation already settles, so the VA can tick the ones it answers.
  */
-async function openItemsFor(event: any): Promise<NonNullable<EventDetail["openItems"]>> {
+async function openItemsFor(event: any): Promise<OpenItem[]> {
   const settles: string[] = Array.isArray(event.settles) ? event.settles : [];
   // Earlier conversations count even before they are submitted, because the AI already read this one against them.
   const submitted = (await everyRow((from, to) => db().from("events").select("id,title").eq("project_id", event.project_id).in("status", ["submitted", "ready", "in_review"]).neq("id", event.id).order("id").range(from, to))) as { id: string; title: string }[];
@@ -1404,8 +1405,48 @@ async function untickReplaced(p: Profile, event: { id: string; settles?: unknown
 const UNTICKED = "event.untick";
 const untickedOn = async (eventId: string): Promise<Set<string>> => new Set<string>(((await logOf([UNTICKED], [eventId])).at(-1)?.detail as { ids?: string[] } | null)?.ids ?? []);
 
-/** The earlier notes ticked for a conversation: the ones kept with it, and what its own notes replace, until the VA unticks that. */
+/** The VA ticked this earlier note by hand though the User still needs its request. */
+const TICKED = "event.tick";
+
+/**
+ * The earlier notes whose open request the User still needs, by note. What she answered or wrote after a doubt counts
+ * until Submit, whenever it was. over: the VA saw that and ticked the note by hand after it, so it does not hold it.
+ */
+async function heldByUser(event: { id: string; title: string }, noteIds: string[]): Promise<Map<string, Kept & { over: boolean }>> {
+  const found = new Map<string, Kept & { over: boolean }>();
+  const tasks = await inParts(noteIds, 100, async (part) => q(await db().from("tasks").select("id,origin_fact_id").in("origin_fact_id", part).in("status", OPEN_WORK)) as { id: string; origin_fact_id: string }[]);
+  if (tasks.length === 0) return found;
+  const kept = await keptByUser(tasks.map((t) => t.id), unread, event.title);
+  if (kept.size === 0) return found;
+  const hand = await logOf([TICKED], [event.id]);
+  for (const t of tasks) {
+    const answer = kept.get(t.id);
+    const last = hand.findLast((r) => (r.detail as { id?: string } | null)?.id === t.origin_fact_id)?.at;
+    if (answer) found.set(t.origin_fact_id, { ...answer, over: !!last && Date.parse(last) > Date.parse(answer.at) });
+  }
+  return found;
+}
+
+/** Those of them that nothing but the VA's own tick may close. */
+const heldNow = async (event: any, noteIds: string[]): Promise<Set<string>> => new Set([...(await heldByUser(event, noteIds))].filter(([, k]) => !k.over).map(([id]) => id));
+
+/** The earlier notes ticked for a conversation: the ones kept with it, and what its own notes replace, until the VA unticks that or the User still needs the request. */
 async function ticksOf(event: any): Promise<string[]> {
+  const ticks = await ticksKept(event);
+  if (event.status === "submitted" || ticks.length === 0) return ticks;
+  const held = await heldNow(event, ticks);
+  return ticks.filter((id) => !held.has(id));
+}
+
+/** What Verify lists under "Did this settle anything earlier?", with what the User still needs. */
+async function openItemsShown(event: any): Promise<OpenItem[]> {
+  const items = await openItemsFor(event);
+  if (event.status === "submitted") return items;
+  const held = await heldByUser(event, items.map((i) => i.id));
+  return items.map((i) => (held.has(i.id) ? { ...i, kept: held.get(i.id)?.said ? "said" : "wrote" } : i));
+}
+
+async function ticksKept(event: any): Promise<string[]> {
   const ticked: string[] = Array.isArray(event.settles) ? event.settles : [];
   if (event.status === "submitted") return ticked;
   const notes = ((await fetchNotes([event.id], "id,verdict,supersedes_id")) as { id: string; verdict: string; supersedes_id: string | null }[]).filter((f) => ["pending", "approved", "edited"].includes(f.verdict));
@@ -1420,11 +1461,15 @@ async function closedBySubmit(event: any, facts: any[]): Promise<{ closed: strin
   const accepted = facts.filter((f) => f.verdict === "approved" || f.verdict === "edited");
   // The AI's guesses at what this settles only count where the VA could see and untick them.
   const [offered, off] = [new Set((await openItemsFor(event)).map((i) => i.id)), await untickedOn(event.id)];
+  // What the User still needs is off like a tick the VA took away.
+  const settles: string[] = Array.isArray(event.settles) ? event.settles : [];
+  const held = await heldNow(event, Array.from(new Set([...(await earlierNotes(facts)), ...settles])));
+  for (const id of held) off.add(id);
   // A note left for the User replaces nothing until they answer. The answer settles it.
   const unanswered = new Set(await earlierNotes(facts.filter((f) => f.verdict === "insufficient")));
   const replaced = (await earlierNotes(accepted)).filter((id) => !off.has(id));
   const later = await earlierNotes(await newerAccepted(facts.filter((f) => f.verdict === "declined")));
-  const closed = Array.from(new Set([...replaced, ...later, ...(Array.isArray(event.settles) ? event.settles : []).filter((id: string) => offered.has(id) && !unanswered.has(id))]));
+  const closed = Array.from(new Set([...replaced, ...later, ...settles.filter((id) => offered.has(id) && !unanswered.has(id))])).filter((id) => !held.has(id));
   // Not when the note that replaces the promise speaks of the User herself under another label: it may be her own
   // promise in other words. That ticket stays in doubt, and she says whether she still needs it.
   const about = closed.length ? ((await nameMap([event.agent_id]))[event.agent_id] ?? "").split(" ")[0].toLowerCase() : "";
@@ -4299,7 +4344,7 @@ export const handlers: Record<string, Handler> = {
         audioUrl = null;
       }
     }
-    const [settles, openItems, ticketed, escalated_by, answers] = await Promise.all([ticksOf(event), openItemsFor(event), ticketedNotes(facts, found), event.status === "escalated" ? escalatedBy(event.id, unread) : null, leadAnswers(event.status === "in_review" ? [event.id] : [], unread)]);
+    const [settles, openItems, ticketed, escalated_by, answers] = await Promise.all([ticksOf(event), openItemsShown(event), ticketedNotes(facts, found), event.status === "escalated" ? escalatedBy(event.id, unread) : null, leadAnswers(event.status === "in_review" ? [event.id] : [], unread)]);
     return {
       event: { ...stripEvent(event), settles, checks: { ...event.checks, by: tickedBy }, review_ms: Number(event.review_ms) },
       project,
@@ -4349,6 +4394,9 @@ export const handlers: Record<string, Handler> = {
       const [before, shown] = [await untickedOn(event.id), await ticksOf(event)];
       const off = Array.from(new Set([...before, ...shown])).filter((id) => allowed.has(id) && !ticks.includes(id));
       if (off.length !== before.size || off.some((id) => !before.has(id))) wrote(await db().from("audit_log").insert({ actor_id: p.id, action: UNTICKED, object_type: "event", object_id: event.id, detail: { ids: off } }).select("id"));
+      // Ticked by hand on a page that said the User still needs it. A page that did not know that sends no such id.
+      const hand = typeof args.over === "string" && ticks.includes(args.over) ? (await heldByUser(event, [args.over])).get(args.over) : undefined;
+      if (hand && !hand.over) wrote(await db().from("audit_log").insert({ actor_id: p.id, action: TICKED, object_type: "event", object_id: event.id, detail: { id: args.over } }).select("id"));
     }
     if (Number.isFinite(Number(args.add_ms)) && Number(args.add_ms) > 0 && event.status !== "submitted") {
       patch.review_ms = Number(event.review_ms) + Math.min(Number(args.add_ms), 120000);
@@ -4582,8 +4630,11 @@ export const handlers: Record<string, Handler> = {
     return { ok: true };
   },
 
-  /** The open requests that the submit of a conversation cancels as it is decided now, by title. Verify names them before it. */
-  async submitCancels(ctx, args): Promise<{ titles: string[] }> {
+  /**
+   * The open requests that the submit of a conversation cancels as it is decided now, by title. Verify names them before it.
+   * With them the ticks as they stand: the User may have answered after the page was opened.
+   */
+  async submitCancels(ctx, args): Promise<{ titles: string[]; settles?: string[]; openItems?: OpenItem[] }> {
     const p = staff(ctx);
     const event = await loadEvent(p, args.event_id);
     if (!["ready", "in_review"].includes(event.status)) return { titles: [] };
@@ -4596,7 +4647,8 @@ export const handlers: Record<string, Handler> = {
     const goesOn = (o: { id: string; section: string; tag: string | null }) => accepted.some((f) => f.suggested_task && f.supersedes_id === o.id && !off.has(o.id) && f.section === o.section && (o.section === "next_steps" ? isWork(f.tag) && isWork(o.tag) : ["questions", "risks"].includes(o.section)));
     const ids = Array.from(new Set([...olds.filter((o) => !goesOn(o)).map((o) => o.id), ...fallen]));
     const tasks = await inParts(ids, 100, async (part) => q(await db().from("tasks").select("title").in("origin_fact_id", part).eq("status", "received").eq("requested_via", "auto").is("eta", null).order("created_at")) as { title: string }[]);
-    return { titles: tasks.map((t) => t.title) };
+    const [settles, openItems] = await Promise.all([ticksOf(event), openItemsShown(event)]);
+    return { titles: tasks.map((t) => t.title), settles, openItems };
   },
 
   async submitEvent(ctx, args) {
@@ -4611,12 +4663,16 @@ export const handlers: Record<string, Handler> = {
     const waiting = precheck.filter((f) => f.verdict === "pending").length;
     if (waiting) throw new RpcError(`${waiting} ${waiting === 1 ? "note still needs" : "notes still need"} a decision.`);
 
+    // The page goes on showing what was ticked, so what the User still needs is not kept as ticked.
+    const ticks: string[] = Array.isArray(event.settles) ? event.settles : [];
+    const held = await heldNow(event, ticks);
+
     const now = new Date().toISOString();
     // Claim the event first so a double click or a second VA cannot submit it twice.
     const claimed = wrote(
       await db()
         .from("events")
-        .update({ status: "submitted", status_changed_at: now, submitted_at: now, submitted_by: p.id, checks })
+        .update({ status: "submitted", status_changed_at: now, submitted_at: now, submitted_by: p.id, checks, ...(held.size ? { settles: ticks.filter((id) => !held.has(id)) } : {}) })
         .eq("id", event.id)
         .in("status", ["ready", "in_review"])
         .select("id"),
@@ -4664,7 +4720,7 @@ export const handlers: Record<string, Handler> = {
         // A spared ticket is always asked about: an earlier check of this conversation may have settled the doubt.
         const kept = (await inParts([...spared], 100, async (part) => q(await db().from("tasks").select("id").in("origin_fact_id", part).eq("status", "received").eq("requested_via", "auto").is("eta", null)) as { id: string }[])).map((t) => t.id);
         if (kept.length) {
-          const [asked, hers] = await Promise.all([doubtsOn(kept, true), keptByUser(kept)]);
+          const [asked, hers] = await Promise.all([doubtsOn(kept, true), keptByUser(kept, unread)]);
           for (const id of kept) if (!asked.has(id) && !hers.has(id)) await systemMessage(id, doubtLine(event.title));
         }
       }

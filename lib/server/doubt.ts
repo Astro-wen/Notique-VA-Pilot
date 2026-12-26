@@ -10,6 +10,7 @@ export interface ThreadLine {
   task_id: string;
   sender_role: string;
   body: string;
+  created_at?: string;
 }
 
 const RAISED = [/^"(.+)" may have changed this\./, /^A later conversation, "(.+)", may make this unnecessary\./];
@@ -40,20 +41,39 @@ export function doubtsIn(lines: ThreadLine[], asking = false): Map<string, strin
 }
 
 /** What the product and the Users wrote on these tickets, oldest first. */
-const linesOn = (taskIds: string[]) => everyOf<ThreadLine>(taskIds, (ids) => db().from("task_messages").select("task_id,sender_role,body,created_at").in("task_id", ids).in("sender_role", ["system", "agent"]).order("created_at", { ascending: true }).order("id"), (error) => error as Error).catch(() => []);
+const linesOn = (taskIds: string[], fail: (error: unknown) => Error = (error) => error as Error) => everyOf<ThreadLine>(taskIds, (ids) => db().from("task_messages").select("task_id,sender_role,body,created_at").in("task_id", ids).in("sender_role", ["system", "agent"]).order("created_at", { ascending: true }).order("id"), fail);
 
-/** Of these tickets, the ones whose doubt the User settled herself, by "still needs this" or by writing. Her word stands. */
-export async function keptByUser(taskIds: string[]): Promise<Set<string>> {
-  const kept = new Set<string>();
-  const raised = new Set<string>();
-  for (const line of await linesOn(taskIds)) {
-    if (line.sender_role === "system" && RAISED.some((r) => r.test(line.body))) { raised.add(line.task_id); kept.delete(line.task_id); }
-    else if (raised.has(line.task_id) && (line.sender_role === "agent" || SETTLED[0].test(line.body))) kept.add(line.task_id);
+/** What the User did last about a doubt, and when. said: she tapped "Still need it", and did not only write something. */
+export interface Kept {
+  at: string;
+  said: boolean;
+}
+
+/**
+ * Of these tickets, the ones whose doubt the User settled herself, by "still needs this" or by writing. Her word stands
+ * until another conversation raises a new doubt. title: what she answered about this conversation stands also then.
+ */
+export function keptIn(lines: ThreadLine[], title?: string): Map<string, Kept> {
+  const kept = new Map<string, Kept>();
+  const raised = new Map<string, Set<string>>();
+  for (const line of lines) {
+    const by = line.sender_role === "system" ? RAISED.map((r) => r.exec(line.body)?.[1]).find(Boolean) : null;
+    const said = line.sender_role === "system" && SETTLED[0].test(line.body);
+    const doubts = raised.get(line.task_id);
+    if (by) {
+      raised.set(line.task_id, new Set([...(doubts ?? []), by]));
+      if (!title || by === title || !doubts?.has(title)) kept.delete(line.task_id);
+    } else if (doubts && (said || line.sender_role === "agent")) kept.set(line.task_id, { at: line.created_at ?? "", said: said || !!kept.get(line.task_id)?.said });
   }
   return kept;
 }
 
+/** The same from their threads. A thread that cannot be read stops what asks: nothing is cancelled past her answer. */
+export async function keptByUser(taskIds: string[], fail: (error: unknown) => Error, title?: string): Promise<Map<string, Kept>> {
+  return keptIn(await linesOn(taskIds, fail), title);
+}
+
 /** The same for open tickets, from their threads. A thread that cannot be read raises no doubt. */
 export async function doubtsOn(taskIds: string[], asking = false): Promise<Map<string, string>> {
-  return doubtsIn(await linesOn(taskIds), asking);
+  return doubtsIn(await linesOn(taskIds).catch(() => []), asking);
 }

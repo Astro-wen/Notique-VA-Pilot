@@ -5527,3 +5527,68 @@ stillDay("g24: a name like 41 Quail Ridge is a place where a checked note, the c
   };
   assert.deepEqual([await listed("nothing"), await listed("declined"), await listed("note"), await listed("card"), await listed("request")], [[1, 1], [1, 1], [0, 1], [0, 1], [0, 1]]);
 });
+
+const STAGERS = { section: "next_steps", tag: "User", subject: "Diane", statement: "Diane will find two home stagers.", suggested_task: { title: "Find two home stagers near Garnet Lane", description: "Two names.", category: "Research" } };
+/** g1. replaces: a note of the second conversation replaces the promise. Otherwise the reader only ticked it as settled. */
+async function stagers(replaces: boolean) {
+  clean();
+  await submit(await add(user, "First meeting", "text_upload", [STAGERS]));
+  const [ticket, old] = [tables.tasks[0], tables.facts[0]];
+  const second = await add(user, "Texts later", "text_upload", [{ section: "people", tag: "Influencer", statement: "Connie's sister may do the staging.", ...(replaces ? { supersedes_id: old.id, change_type: "changed", changed_from: "stagers" } : {}) }], replaces ? [] : [old.id]);
+  for (const f of tables.facts.filter((x) => x.event_id === second)) await va("setVerdict", { fact_id: f.id, verdict: "approved" });
+  const shown = async () => {
+    const d = await va("getEvent", { event_id: second });
+    return [d.event.settles, d.openItems.find((i: Row) => i.id === old.id)?.kept, (await va("submitCancels", { event_id: second })).titles];
+  };
+  const tick = (more: Row = {}) => va("updateEventMeta", { event_id: second, settles: [old.id], ...more });
+  return { ticket, old, second, shown, tick, title: STAGERS.suggested_task.title, send: () => va("submitEvent", { event_id: second, checks: CHECKS }) };
+}
+
+test("g1: Submit does not cancel a request the User said is still needed, unless the VA ticks it by hand after that", async () => {
+  for (const replaces of [true, false]) {
+    const { ticket, old, second, shown, tick, title, send } = await stagers(replaces);
+    assert.deepEqual(await shown(), [[old.id], undefined, [title]], String(replaces));
+    await user("keepTask", { task_id: ticket.id });
+    assert.deepEqual(await shown(), [[], "said", []]);
+    // A page that was opened before the answer sends its older ticks along, also a tick by hand, and does not know better.
+    await tick();
+    assert.deepEqual(await shown(), [[], "said", []]);
+    await send();
+    assert.deepEqual([ticket.status, old.resolved_at, threadOf(ticket).at(-1), (await va("getEvent", { event_id: second })).event.settles], ["received", null, "Diane still needs this.", []]);
+    assert.ok((await va("getProject", { project_id: PROJECT })).facts.some((f: Row) => f.id === old.id));
+    // Open again it is still not ticked. The VA who saw the line can tick it, untick it and tick it again.
+    await va("reopenEvent", { event_id: second });
+    assert.deepEqual(await shown(), [[], "said", []]);
+    await tick({ over: old.id });
+    assert.deepEqual(await shown(), [[old.id], "said", [title]]);
+    await va("updateEventMeta", { event_id: second, settles: [] });
+    assert.deepEqual(await shown(), [[], "said", []]);
+    await tick({ over: old.id });
+    await send();
+    assert.deepEqual([ticket.status, !!old.resolved_at, threadOf(ticket).at(-1)], ["cancelled", true, 'Cancelled. "Texts later" made this unnecessary.']);
+  }
+});
+
+test("g1: the answer counts after the tick by hand too, and what the User writes on the request holds it without the line", async () => {
+  for (const replaces of [true, false]) {
+    const { ticket, old, shown, tick, send } = await stagers(replaces);
+    await user("sendTaskMessage", { task_id: ticket.id, body: "Two names are enough." });
+    assert.deepEqual(await shown(), [[], "wrote", []], String(replaces));
+    await tick({ over: old.id });
+    assert.deepEqual((await shown())[0], [old.id]);
+    await user("sendTaskMessage", { task_id: ticket.id, body: "Please still send them." });
+    assert.deepEqual(await shown(), [[], "wrote", []]);
+    await send();
+    assert.deepEqual([ticket.status, old.resolved_at], ["received", null]);
+  }
+});
+
+test("g1: another conversation asks anew, and does not undo what the User answered about the first one", async () => {
+  const { ticket, old, second, shown } = await stagers(false);
+  await user("keepTask", { task_id: ticket.id });
+  const third = await add(user, "Connie called", "text_upload", [{ section: "people", tag: "Influencer", statement: "Connie's sister is a stager." }], [old.id]);
+  const ticks = async (id: string) => (await va("getEvent", { event_id: id })).event.settles;
+  assert.deepEqual([await shown(), await ticks(third)], [[[], "said", []], [old.id]]);
+  await submit(third);
+  assert.equal(ticket.status, "cancelled");
+});
