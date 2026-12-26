@@ -709,6 +709,21 @@ test("the daily job names the step that failed, does the others, and writes it d
   assert.ok(logged.some((l) => l.startsWith("daily job, briefs: ")));
 });
 
+test("a brief that could not be made is a step that failed, and one with nothing to say is not", async () => {
+  const { GET } = await import("@/app/api/cron/daily/route");
+  process.env.CRON_SECRET = "unit-test-secret";
+  const run = async () => (await GET(new Request("http://app.invalid/api/cron/daily", { headers: { authorization: "Bearer unit-test-secret" } }))).json();
+  accounts("off");
+  tables.contact_prefs[0].brief = "email";
+  tables.tasks = [];
+  const quiet = await run();
+  assert.deepEqual([quiet.failed, quiet.briefs], [[], { sent: 0, skipped: 1, failed: 0 }]);
+  delete tables.tasks;
+  const body = await run();
+  assert.deepEqual([body.ok, body.failed, body.briefs], [false, ["briefs"], { sent: 0, skipped: 0, failed: 1 }]);
+  assert.deepEqual(tables.job_runs.map((r) => r.failed), [["briefs"]]);
+});
+
 test("the brief lists a suggestion only when a VA has checked its conversation, or made it", async () => {
   accounts("off");
   tables.contact_prefs[0].brief = "email";

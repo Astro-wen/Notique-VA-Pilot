@@ -2637,11 +2637,12 @@ export async function dueFollowUps(eventIds: string[], tasks: { id: string; orig
  * Morning brief, built only from verified facts and ticket states. No AI text, so it can go out without review.
  * Sent at most once a day per user, and only when there is something to say.
  */
-export async function sendMorningBriefs(): Promise<{ sent: number; skipped: number }> {
+export async function sendMorningBriefs(): Promise<{ sent: number; skipped: number; /** Users whose brief could not be made. One that was refused on its way is a failed row in notifications. */ failed: number }> {
   const res = await db().from("contact_prefs").select("agent_id,brief").neq("brief", "off");
   if (res.error) throw unread(res.error);
   let sent = 0;
   let skipped = 0;
+  let failed = 0;
   for (const row of (res.data ?? []) as { agent_id: string; brief: ReachChannel }[]) {
     try {
       const since = new Date(Date.now() - 18 * 3600 * 1000).toISOString();
@@ -2716,10 +2717,10 @@ export async function sendMorningBriefs(): Promise<{ sent: number; skipped: numb
       else skipped += 1;
     } catch (err) {
       logDetail("brief of one User", err);
-      skipped += 1;
+      failed += 1;
     }
   }
-  return { sent, skipped };
+  return { sent, skipped, failed };
 }
 
 /* ---------- AI first drafts for tickets ---------- */

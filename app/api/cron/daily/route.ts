@@ -23,7 +23,8 @@ export async function GET(request: Request) {
     }
   }
   const events = await step("events", reconcileEvents, { advanced: 0 });
-  const briefs = await step("briefs", sendMorningBriefs, { sent: 0, skipped: 0 });
+  const briefs = await step("briefs", sendMorningBriefs, { sent: 0, skipped: 0, failed: 0 });
+  if (briefs.failed) failed.push("briefs");
   // New client email. No paid read starts later than 170 seconds into the job.
   const mail = await step("mail", () => syncMail(started + 170000), { mailboxes: 0, filed: 0, conversations: 0, suggested: 0, skipped: 0 });
   const watches = await step("watches", () => runDueWatches(started + maxDuration * 1000), { checked: 0, met: 0, skipped: 0 });
