@@ -22,3 +22,9 @@ export const tooBigFor = (assistant: string | null, file: string): string => (as
 export function names(list: string[]): string {
   return list.length <= 1 ? (list[0] ?? "") : `${list.slice(0, -1).join(", ")} and ${list[list.length - 1]}`;
 }
+
+/** A line that begins with the name of the one who reads it says "You" there: "You are checking". */
+export const toReader = (line: string, reader: string[]): string => {
+  const name = reader.find((n) => n && line.startsWith(`${n} `));
+  return name ? `You ${line.slice(name.length + 1)}`.replace(/^You is /, "You are ") : line;
+};

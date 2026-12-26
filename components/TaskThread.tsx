@@ -4,7 +4,7 @@ import { Send } from "lucide-react";
 import { rpc } from "@/lib/client/api";
 import { CHANNEL_LABEL, correctionForUser, dayNeededBy, dateTime, inSentence, saidAbove } from "@/lib/client/format";
 import { cancelledFor } from "@/lib/cancelled";
-import { whoActed } from "@/lib/client/who";
+import { toReader, whoActed } from "@/lib/client/who";
 import type { TaskMessage } from "@/lib/types";
 import { Button, Select, Textarea, composing, cx, useDelayedBusy, useToast } from "./ui";
 import { useZone } from "./FileList";
@@ -156,11 +156,7 @@ function Thread({ unsentKey, taskId, messages, viewer, otherName = "User", disab
   // The user reads this as one page: the latest messages, earlier ones on request, no box that scrolls on its own.
   const flow = viewer === "agent";
   // System lines name people ("Jarvis cancelled this request"); the person reading their own line sees "You".
-  const asYou = (text: string) => {
-    const body = flow ? forUser(text) : text;
-    for (const name of [myName, myFirst]) if (name && body.startsWith(`${name} `)) return `You ${body.slice(name.length + 1)}`;
-    return body;
-  };
+  const asYou = (text: string) => toReader(flow ? forUser(text) : text, [myName, myFirst]);
   // The ticket and the user's card show the time and the delivered work itself. The lines that only repeat them stay out,
   // except a delivery that something was said about since.
   const told = Array.isArray(above) ? above : [];
