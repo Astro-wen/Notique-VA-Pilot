@@ -465,7 +465,7 @@ export function Ticket({ nav, taskId, onChanged }: { nav: VaNav; taskId: string;
     if (!done) return;
     setTypedMinutes(null);
     setConfirm(null);
-    toast(noFile ? "Done." : `${first} has it in Notique now.`);
+    toast(noFile ? "Done." : `${first} has "${task?.title}" in Notique now.`);
   }
 
   function copyText(words: string) {

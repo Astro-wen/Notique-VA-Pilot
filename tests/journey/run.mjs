@@ -474,7 +474,7 @@ async function main() {
       const dialog = desk.getByRole("dialog");
       await dialog.getByRole("textbox").fill("12");
       await press(desk, dialog.getByRole("button", { name: /^Deliver/ }));
-      await desk.getByText(/ has it in Notique now\.$/).waitFor();
+      await desk.getByText(/ in Notique now\.$/).waitFor();
       await dialog.waitFor({ state: "hidden" });
       await shot(desk, "va-delivered");
       const text = await ticketText();
