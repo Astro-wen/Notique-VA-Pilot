@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
-import { askedFor, asNotes, daysInDoubt, endsWithHer, herName, herPurpose, ofClient, onceEach, oneName, onePlace, onlyMissing, onlyPromised, onlySaid, ordersContact, plainly, roomsToFill, saidOn, stillUnsaid, takenOut, toCheck, whichDay, withoutAmount, withoutGuessedNames, withoutGuessedStreets, withoutPassing, withoutWeekday, workedOut } from "@/lib/server/certain";
+import { asDaySaid, askedFor, asNotes, daysInDoubt, endsWithHer, herName, herPurpose, ofClient, onceEach, oneName, onePlace, onlyMissing, onlyPromised, onlySaid, ordersContact, plainly, roomsToFill, saidOn, stillUnsaid, takenOut, toCheck, whichDay, withoutAmount, withoutGuessedNames, withoutGuessedStreets, withoutPassing, withoutWeekday, workedOut } from "@/lib/server/certain";
 
 // Every first example is what the real model wrote on December 25, 2026, word for word.
 process.env.OPENROUTER_API_KEY = "unit-test";
@@ -40,6 +40,22 @@ test("the wrong weekday of the conversation itself goes, its date is certain", (
   assert.equal(saidOn(ask, "2026-12-18"), ask);
   assert.equal(saidOn(ask.replace("Wednesday", "Thursday"), "2026-12-17"), ask.replace("Wednesday", "Thursday"));
   assert.equal(saidOn("June visits by Wednesday, December 17.", "2026-12-17"), "June visits by Wednesday, December 17.");
+});
+
+test("a past weekday is no date of the talk itself in the summary", () => {
+  const talk = ["What did you think of 4412 Sunnyside Avenue on Saturday?", "I loved the kitchen.", "I'll text it to you tonight."];
+  const is = (text: string, want = text, lines = talk, said = "2026-12-26") => assert.equal(asDaySaid(text, said, lines), want);
+  is("Helen wants one level. They saw 4412 Sunnyside Avenue on December 26. Helen likes the kitchen.", "Helen wants one level. They saw 4412 Sunnyside Avenue on Saturday. Helen likes the kitchen.");
+  is("They saw 4412 Sunnyside Avenue on Saturday, December 26.", "They saw 4412 Sunnyside Avenue on Saturday.");
+  is("They saw 4412 Sunnyside Avenue on Saturday morning, December 26.", "They saw 4412 Sunnyside Avenue on Saturday morning.");
+  // Another date, the day the talk was, and a sentence no line with that weekday is about.
+  for (const same of ["They saw 4412 Sunnyside Avenue on December 19.", "They talked on December 26.", "Which weekend is meant for 4412 Sunnyside Avenue, said on Saturday, December 26?", "Helen sends the number on December 26."]) is(same);
+  const saw = "They saw 4412 Sunnyside Avenue on December 26.";
+  // Said for that home: today, the date itself, or next Saturday. Or another weekday.
+  is(saw, saw, [...talk, "We saw Sunnyside this morning."]);
+  is(saw, saw, [...talk, "That was the 26th."]);
+  is(saw, saw, ["Did you like 4412 Sunnyside Avenue? We go again next Saturday."]);
+  is(saw, saw, ["What did you think of 4412 Sunnyside Avenue on Friday?"]);
 });
 
 test("the question which day was meant names the two days", () => {

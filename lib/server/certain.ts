@@ -53,6 +53,28 @@ export function saidOn(text: string, said: string): string {
 }
 
 /**
+ * "They saw 4412 Sunnyside Avenue on December 26" in the summary of a talk held that day, where a line only says "on Saturday":
+ * then it is the weekday as it was said, which can be the one before. lines are what was said. Nothing changes when the date
+ * was said, when a line about the same thing says today, or when no line with the weekday is about it.
+ */
+export function asDaySaid(text: string, said: string, lines: string[]): string {
+  const [month, date, day] = [YEAR[Number(said.slice(5, 7)) - 1], Number(said.slice(8)), weekday(said)];
+  if (lines.some((l) => new RegExp(`\\b(?:${date}(?:st|nd|rd|th)|${month.slice(0, 3)}[a-z]*\\.?\\s+${date}|${date}\\s+${month.slice(0, 3)}|${Number(said.slice(5, 7))}/0?${date})\\b`, "i").test(l))) return text;
+  const on = lines.filter((l) => new RegExp(`(?<!\\bnext\\s+)\\b${day}\\b`, "i").test(l)).map(words);
+  const today = lines.filter((l) => /\b(?:today|tonight|this\s+(?:morning|afternoon|evening)|just|now)\b/i.test(l)).map(words);
+  const both = (a: string[], b: string[]) => a.filter((w) => b.includes(w)).length;
+  return text
+    .split(/(?<=[.!?]\s)/)
+    .map((sentence) => {
+      const about = words(sentence.replace(DATE, " "));
+      if (!on.some((l) => both(about, l) > 1) || today.some((l) => both(about, l))) return sentence;
+      return sentence.replace(DATE, (all, week: string | undefined, m: string, n: string, _year, at: number) =>
+        m !== month || Number(n) !== date || (week && week !== day) || /\bsaid\s+on\s+$/i.test(sentence.slice(0, at)) ? all : week ? all.replace(new RegExp(`,?\\s+(?:${MONTH})\\s.*$`), "") : day);
+    })
+    .join("");
+}
+
+/**
  * "Which Friday does Denise mean by next Friday for the photos, said on Saturday, December 26?" names the two days instead:
  * "Does Denise mean Friday, January 1 or Friday, January 8 for the photos?" They are the first such day after the
  * conversation and the one a week later. Any other question only loses when it was said. Said on another day, it stays.
