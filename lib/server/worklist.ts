@@ -185,6 +185,8 @@ export interface WorklistInput {
   checkins?: { user_id: string; count: number; last_at: string | null }[];
   /** What the Users did on their own that no VA has opened yet, newest first. */
   news?: News[];
+  /** The answers of the Users that a VA has opened and nobody has settled yet. */
+  unsettled?: News[];
   /** The list is for an admin, who settles what is escalated. */
   admin?: boolean;
   /** For an admin: the first name of the assistant of each User who has one, and what was delivered lately. */
@@ -717,6 +719,15 @@ export function buildWorklist(input: WorklistInput, now: Date): Worklist {
     );
   }
 
+  // An answer that was opened stays until it is settled. One that has a row here by its day needs no second one, and a conversation that is open again brings the VA to it.
+  const [dated, reopened] = [new Set(rows.dates.map((r) => r.item.key)), new Set(input.conversations.map((e) => e.id))];
+  for (const n of input.unsettled ?? []) {
+    const user = users.get(n.agent_id);
+    if (!user || past.has(n.project_id) || dated.has(`note:${n.id}`) || reopened.has(n.event_id ?? "")) continue;
+    const [first, row] = [user.name.split(" ")[0] || "the User", newsRow(n, user.name.split(" ")[0] || "the User")];
+    add({ group: "dates", rank: 0, day: localDay(now, user.timezone), at: 0, reason: "Not settled yet", tone: "plain", when: null }, { ...whose(n.agent_id, n.project_id), ...row, key: `note:${n.id}`, title: n.kind === "answer" ? `${first} said: ${n.text}` : row.title });
+  }
+
   if (input.activityComplete) {
     const busy = clientsInHand(input, now, tzOf);
     for (const c of input.clients) {
@@ -916,7 +927,7 @@ export function worklistHandlers(kit: ServerKit, changesOn: (tasks: ChangeTask[]
       const firstDay = Math.min(...todays);
       const lastDay = Math.max(...todays) + SOON_DAYS;
 
-      const [clientRes, ticketRes, ticketActivityRes, conversationRes, conversationActivityRes, messageRes, noteRes, watchRes, senderRes, asked, checkedRes, dated, writtenRes, news, forAdmin, unopenedNews, putRight] = await Promise.all([
+      const [clientRes, ticketRes, ticketActivityRes, conversationRes, conversationActivityRes, messageRes, noteRes, watchRes, senderRes, asked, checkedRes, dated, writtenRes, told, forAdmin, unopenedNews, putRight] = await Promise.all([
         ofUsers(ids, (part) => db().from("projects").select("id,agent_id,client_name,created_at,archived_at,is_own").in("agent_id", part).order("id")),
         ofUsers(ids, (part) => db().from("tasks").select("id,number,project_id,agent_id,title,description,status,eta,requested_via,created_at,assigned_at,delivered_at,origin_fact_id,note:facts(section,tag,verdict,follow_up_date)").in("agent_id", part).in("status", OPEN_WORK).order("id")),
         ofUsers(ids, (part) => db().from("tasks").select("project_id,created_at,assigned_at,delivered_at").in("agent_id", part).or(`created_at.gte.${since},assigned_at.gte.${since},delivered_at.gte.${since}`).order("id")),
@@ -946,7 +957,7 @@ export function worklistHandlers(kit: ServerKit, changesOn: (tasks: ChangeTask[]
         newsFrom(ids, p, (error) => {
           logDetail("worklist news", error);
           return new kit.RpcError("The list did not load. Try again.", 500);
-        }),
+        }, false, true),
         p.role === "admin" ? adminReads(ids, now) : null,
         p.role === "admin" ? newsFrom(ids, NO_VIEWER, (error) => {
           logDetail("worklist news", error);
@@ -958,6 +969,7 @@ export function worklistHandlers(kit: ServerKit, changesOn: (tasks: ChangeTask[]
         }),
       ]);
 
+      const [news, unsettled] = [told.filter((n) => !n.opened), told.filter((n) => n.opened)];
       const clients = rows<ClientIn>(clientRes);
       const ticketRows = rows<Omit<TicketIn, "promised" | "is_request"> & { requested_via: string | null; description: string; delivered_at: string | null; origin_fact_id: string | null; note: TicketNote | TicketNote[] | null }>(ticketRes);
       const failed = (error: unknown) => {
@@ -1042,7 +1054,7 @@ export function worklistHandlers(kit: ServerKit, changesOn: (tasks: ChangeTask[]
       const checked = rows<{ object_id: string; at: string }>(checkedRes);
       const checkins = users.map((u) => ({ user_id: u.id, count: checkinItems(asked, u.id, now, u.timezone).length, last_at: checked.find((c) => c.object_id === u.id)?.at ?? null }));
 
-      const list = buildWorklist({ users, clients, tickets: [...tickets, ...delivered], conversations, notes, watched: rows<{ project_id: string }>(watchRes).map((w) => w.project_id), lastActivity, activityComplete, senders, checkins, news: news.map((n) => (n.kind === "cancelled" && unread.has(n.id) ? { ...n, said: asNew(unread.get(n.id))?.text } : n)), ...(forAdmin ? { admin: true, assistants: forAdmin.assistants, unopened: unopenedNews, finished: forAdmin.finished.map((f) => ({ ...f, title_parts: titles.get(f.id) })) } : {}) }, now);
+      const list = buildWorklist({ users, clients, tickets: [...tickets, ...delivered], conversations, notes, watched: rows<{ project_id: string }>(watchRes).map((w) => w.project_id), lastActivity, activityComplete, senders, checkins, news: news.map((n) => (n.kind === "cancelled" && unread.has(n.id) ? { ...n, said: asNew(unread.get(n.id))?.text } : n)), unsettled, ...(forAdmin ? { admin: true, assistants: forAdmin.assistants, unopened: unopenedNews, finished: forAdmin.finished.map((f) => ({ ...f, title_parts: titles.get(f.id) })) } : {}) }, now);
       return forAdmin?.daily_late ? { ...list, daily_late: forAdmin.daily_late } : list;
     },
   };

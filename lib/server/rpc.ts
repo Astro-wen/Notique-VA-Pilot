@@ -84,7 +84,7 @@ import { PAST, clientNamed, fromPast, hasNothing, toPast } from "./pastClients";
 import { comingUp } from "./comingUp";
 import { newAssistant, noteAssistant, sawAssistant } from "./newAssistant";
 import { guessedIn } from "@/lib/client/guessed";
-import { ANSWER_MAX, ASK, NOT_TRUE, QUESTION_MAX, SETTLED, askWith, readOnNotes, type NoteRow } from "./questions";
+import { ANSWER_MAX, ASK, NOT_TRUE, QUESTION_MAX, SETTLED, askWith, readOnNotes, unsettled, type NoteRow } from "./questions";
 import { canSayNotRight, sameWords, wantsWords } from "@/lib/client/asked";
 import { pendingSenderCount, syncAllMailboxes } from "./mail/sync";
 import { practiceMailAllowed } from "./mail/practice/allowed";
@@ -3264,7 +3264,7 @@ async function buildProject(project: Project, forAgent: boolean, withUnverified 
     // What the User answered takes the note off the lists of what waits, and both of them still read it with her answer.
     const closed = decorated.filter((f) => f.resolved_at && f.verdict === "insufficient");
     needsInput = needsInput.map((f) => ({ ...f, question: on.get(f.id)?.question ?? null, ...(forAgent ? { asked_by: names[askers.get(f.id) ?? ""] ?? null, ...(left.has(askers.get(f.id) ?? "") ? { asker_left: true as const } : {}) } : {}) }));
-    userAnswered = answeredOf(forAgent ? closed : closed.filter((f) => !on.get(f.id)?.settled), on, forAgent);
+    userAnswered = answeredOf(forAgent ? closed : closed.filter((f) => unsettled(f, on.get(f.id))), on, forAgent);
     if (!forAgent) {
       // What a later note replaced is history, also where a note that was thrown out stands between the two.
       const old = new Map(decorated.map((f) => [f.id, f.supersedes_id]));

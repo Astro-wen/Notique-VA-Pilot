@@ -56,6 +56,9 @@ export function onNotes(rows: NoteRow[]): Map<string, OnNote> {
   return found;
 }
 
+/** An answer of the User that no VA has settled: her words stand, and the note is still as it was asked. What stands on Today and on Deal status goes by it. */
+export const unsettled = (note: { verdict: string; resolved_at: string | null }, on: OnNote | undefined): boolean => note.verdict === "insufficient" && !!note.resolved_at && !!on?.answer && !on.settled;
+
 /** What stands on these notes, read from the log. */
 export async function readOnNotes(ids: string[], fail: (error: unknown) => Error): Promise<Map<string, OnNote>> {
   return onNotes(await everyOf<NoteRow>(ids, (part) => db().from("audit_log").select("object_id,action,detail,at").in("action", [ASK, SETTLED, "fact.answer", "fact.answer_undo"]).in("object_id", part).order("at").order("id"), fail));

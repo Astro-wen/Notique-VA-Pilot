@@ -6,7 +6,7 @@
 import type { TicketMark } from "@/lib/types";
 import { OPEN_WORK } from "@/lib/tickets";
 import { everyOf, inParts as partsOf } from "./needed";
-import { readOnNotes, type OnNote } from "./questions";
+import { readOnNotes, unsettled, type OnNote } from "./questions";
 import { db } from "./supabase";
 import { firstWords } from "./unread";
 
@@ -112,6 +112,7 @@ interface NoteAnswer {
   id: string;
   agent_id: string;
   project_id: string;
+  event_id: string;
   statement: string;
   answer: NonNullable<OnNote["answer"]>;
 }
@@ -135,11 +136,11 @@ async function standingAnswers(acts: Act[], since: string, fail: Fail): Promise<
   const said = acts.filter((r) => r.detail?.answer === "answer");
   const by = new Map(said.map((r) => [r.object_id, r.actor_id]));
   if (by.size === 0) return [];
-  const [notes, on] = await Promise.all([inParts<{ id: string; project_id: string; statement: string }>([...by.keys()], (part) => db().from("facts").select("id,project_id,statement").in("id", part).eq("verdict", "insufficient"), fail), readOnNotes([...by.keys()], fail)]);
+  const [notes, on] = await Promise.all([inParts<{ id: string; project_id: string; event_id: string; statement: string; verdict: string; resolved_at: string | null }>([...by.keys()], (part) => db().from("facts").select("id,project_id,event_id,statement,verdict,resolved_at").in("id", part).eq("verdict", "insufficient"), fail), readOnNotes([...by.keys()], fail)]);
   return notes
     .flatMap((n) => {
-      const { answer, settled } = on.get(n.id) ?? {};
-      return answer && !settled && answer.at >= since ? [{ ...n, agent_id: by.get(n.id) as string, answer }] : [];
+      const answer = unsettled(n, on.get(n.id)) ? on.get(n.id)?.answer : null;
+      return answer && answer.at >= since ? [{ id: n.id, project_id: n.project_id, event_id: n.event_id, statement: n.statement, agent_id: by.get(n.id) as string, answer }] : [];
     })
     .sort((a, b) => b.answer.at.localeCompare(a.answer.at));
 }
@@ -176,13 +177,16 @@ export interface News {
   count?: number;
   /** When the first of them came, then. */
   since?: string;
+  /** An answer a VA has opened and not settled, and the conversation of its note. */
+  opened?: true;
+  event_id?: string;
 }
 
 /** The place where a VA sees it. Opening that place is what clears it, for an answer the note itself. */
 export const placeOf = (n: Pick<News, "kind" | "id" | "project_id" | "task_id">): string => (n.kind === "cancelled" || n.kind === "not_used" || n.task_id ? `task:${n.task_id ?? n.id}` : n.kind === "answer" || n.kind === "not_true" ? `note:${n.id}` : `files:${n.project_id}`);
 
-/** What these Users did that has not been opened yet, newest first. everything: also a cancelled request and work that was not used, however long ago. */
-export async function newsFrom(userIds: string[], viewer: Viewer, fail: Fail, everything = false): Promise<News[]> {
+/** What these Users did that has not been opened yet, newest first. everything: also a cancelled request and work that was not used, however long ago. settling: also the answers that were opened and still wait to be settled, marked opened, behind the rest. */
+export async function newsFrom(userIds: string[], viewer: Viewer, fail: Fail, everything = false, settling = false): Promise<News[]> {
   if (userIds.length === 0) return [];
   const since = new Date(everything ? 0 : Date.now() - NEWS_DAYS * DAY_MS).toISOString();
   const ever = new Date(0).toISOString();
@@ -222,8 +226,10 @@ export async function newsFrom(userIds: string[], viewer: Viewer, fail: Fail, ev
   if (all.length === 0) return [];
   const opened = lastOpened(await openings([...new Set(all.map((n) => placeOf(n).split(":")[1]))], fail), viewer);
   // What came with a request that nobody has opened is seen with it: the ticket itself is marked New.
-  const fresh = all.filter((n) => Date.parse(n.at) > (opened.get(placeOf(n)) ?? 0) && !(n.came_with && !opened.has(placeOf(n)))).sort((a, b) => Date.parse(b.at) - Date.parse(a.at));
-  return onePerRequest(fresh);
+  const unread = (n: Added) => Date.parse(n.at) > (opened.get(placeOf(n)) ?? 0);
+  const fresh = all.filter((n) => unread(n) && !(n.came_with && !opened.has(placeOf(n)))).sort((a, b) => Date.parse(b.at) - Date.parse(a.at));
+  const still = settling ? answers.flatMap((a): News[] => (unread(news(a)) ? [] : [{ ...news(a), opened: true, event_id: a.event_id }])) : [];
+  return [...onePerRequest(fresh), ...still];
 }
 
 type Added = News & { came_with?: boolean };

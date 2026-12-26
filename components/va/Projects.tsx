@@ -433,6 +433,20 @@ export function ProjectView({ nav, projectId, tab, taskId, note }: { nav: VaNav;
     nav.refreshCounts();
   }
 
+  /** The request of a promise goes on after the promise is marked done, so the line leads to it. */
+  function stillOpen(fact: Fact) {
+    const t = openTasks.find((x) => x.origin_fact_id === fact.id);
+    return t ? (
+      <>
+        The request &quot;
+        <button type="button" className="text-left font-medium text-accent hover:underline" onClick={() => setTab("tickets", { task: t.id })}>
+          {t.title}
+        </button>
+        &quot; is still open.
+      </>
+    ) : null;
+  }
+
   async function resolveUnsure(fact: Fact) {
     setResolving(fact.id);
     setStuck(null);
@@ -655,6 +669,7 @@ export function ProjectView({ nav, projectId, tab, taskId, note }: { nav: VaNav;
                 tz={tz}
                 userName={first}
                 resolveInPlace={setResolved}
+                stillOpen={stillOpen}
                 setDay={async (fact, day) => {
                   await rpc("setVerdict", { fact_id: fact.id, day_only: true, from_statement: fact.statement, from_follow_up_date: fact.follow_up_date ?? null, follow_up_date: day });
                   await reload(true);

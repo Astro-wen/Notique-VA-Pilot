@@ -5322,3 +5322,41 @@ test("f54: a question of an assistant who does not serve the User any more is on
     VA.role = "va";
   }
 });
+
+test("f69: an answer the VA has opened stays on Today until it is settled, and only the mark as new goes", async () => {
+  tables.notifications = [];
+  const first = await add(user, "Walk", "text_upload", [{ section: "properties", statement: "The roof was replaced in 2019." }]);
+  await submit(first);
+  const note = factOf(first);
+  Object.assign(note, { verdict: "insufficient", resolved_at: null });
+  await va("vaCheckin", { agent_id: USER.id });
+  tables.audit_log.push({ id: randomUUID(), at: new Date((clock += 1000)).toISOString(), actor_id: VA.id, action: "fact.ask", object_type: "fact", object_id: note.id, detail: { question: "Was the roof replaced in 2018 or 2019?" } });
+  await user("answerFact", { fact_id: note.id, answer: "answer", asked: "Was the roof replaced in 2018 or 2019?", words: "No, make it 2018." });
+  const seen = async (who = va) => {
+    const { groups } = await who("vaWorklist", {});
+    const of = (key: string) => (groups.find((g: Row) => g.key === key)?.items ?? []).filter((i: Row) => i.open.note === note.id).map((i: Row) => [i.title, i.about, i.reason]);
+    return { fresh: of("messages"), still: of("dates"), late: of("late"), number: (await va("vaMessages", {})).waiting };
+  };
+  const about = "Was the roof replaced in 2018 or 2019?";
+  assert.deepEqual(await seen(), { fresh: [["No, make it 2018.", about, "New"]], still: [], late: [], number: 1 });
+  await va("vaOpened", { project_id: PROJECT, place: "note", note_id: note.id });
+  const still = { fresh: [], still: [["Diane said: No, make it 2018.", about, "Not settled yet"]], late: [], number: 0 };
+  assert.deepEqual(await seen(), still);
+  // It never leaves by age, and it is not what an admin reads as late: somebody has it.
+  const lena = person("admin" as "va", "Lena Hart");
+  tables.profiles.push(lena as unknown as Row);
+  tables.job_runs = [];
+  for (const a of tables.audit_log) if (a.object_id === note.id) a.at = new Date(Date.parse(a.at) - 20 * 86400000).toISOString();
+  assert.deepEqual(await seen(), still);
+  assert.deepEqual((await seen(as(lena))).late, []);
+  // While its conversation is open again, that is where the VA settles it.
+  const event = tables.events.find((e) => e.id === first)!;
+  event.status = "in_review";
+  assert.deepEqual((await seen()).still, []);
+  event.status = "submitted";
+  tables.projects.find((p) => p.id === PROJECT)!.archived_at = new Date().toISOString();
+  assert.deepEqual((await seen()).still, []);
+  tables.projects.find((p) => p.id === PROJECT)!.archived_at = null;
+  await va("settleAnswer", { fact_id: note.id, from_statement: note.statement, statement: "The roof was replaced in 2018." });
+  assert.deepEqual(await seen(), { fresh: [], still: [], late: [], number: 0 });
+});

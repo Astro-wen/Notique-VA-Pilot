@@ -18,7 +18,7 @@ interface Handled<T> {
   at: number;
   /** held: the answer is on its way. done: the line shows. leaving: the line folds away. undone: the row is back. */
   phase: "held" | "done" | "leaving" | "undone";
-  text: string;
+  text: React.ReactNode;
   undo?: () => Promise<unknown>;
   busy: boolean;
   error: string | null;
@@ -34,7 +34,7 @@ export interface Answered<T extends { id: string }> {
   /** The answer did not go through. The row is as it was. */
   release: (id: string) => void;
   /** The answer went through. The row gives way to one line that says so. */
-  settle: (id: string, text: string, undo?: () => Promise<unknown>) => void;
+  settle: (id: string, text: React.ReactNode, undo?: () => Promise<unknown>) => void;
   /** For AnswerRow. */
   of: (id: string) => Handled<T> | undefined;
   takeBack: (id: string) => void;

@@ -206,6 +206,7 @@ export function DealFacts({
   replies = [],
   settle,
   notRight,
+  stillOpen,
   setDay,
   at,
 }: {
@@ -226,6 +227,8 @@ export function DealFacts({
   replies?: Fact[];
   /** For the VA: what stands under such a note to settle it. `close` marks it resolved. */
   settle?: (fact: Fact, how: { busy: boolean; close: () => void }) => React.ReactNode;
+  /** For the VA: what the line of a promise that was marked done says of its request, while that is open. */
+  stillOpen?: (fact: Fact) => React.ReactNode;
   /** For the VA: an open promise without a day can get one. */
   setDay?: (fact: Fact, day: string | null) => Promise<unknown>;
   /** For the User: an opened note has "Not right". */
@@ -278,9 +281,10 @@ export function DealFacts({
     setBusy(fact.id);
     setFailed(null);
     answered.hold(fact);
+    const still = fact.section === "next_steps" ? stillOpen?.(fact) : null;
     try {
       await resolveInPlace(fact, false);
-      answered.settle(fact.id, fact.section === "next_steps" ? "Marked done." : "Marked resolved.", () => resolveInPlace(fact, true));
+      answered.settle(fact.id, fact.section === "next_steps" ? (still ? <>Marked done. {still}</> : "Marked done.") : "Marked resolved.", () => resolveInPlace(fact, true));
     } catch (err) {
       answered.release(fact.id);
       setFailed({ id: fact.id, message: (err as Error).message });
