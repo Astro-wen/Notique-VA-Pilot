@@ -803,11 +803,13 @@ export function useLoad<T>(loader: () => Promise<T>, deps: unknown[], options?: 
   const newest = useRef<Promise<void>>(Promise.resolve());
   const filled = useRef(false);
   const started = useRef(0);
+  const running = useRef(false);
 
   /** back: she came back to the page. The same answer is then not drawn anew. */
   const run = useCallback(async (quiet: boolean, back = false) => {
     const mine = ++seq.current;
     started.current = Date.now();
+    running.current = true;
     if (!quiet) setLoading(true);
     try {
       const result = await loaderRef.current();
@@ -823,7 +825,10 @@ export function useLoad<T>(loader: () => Promise<T>, deps: unknown[], options?: 
       // A quiet load says nothing while the page still has something to show. With an empty page it has to.
       if (!quiet || !filled.current) setError(err instanceof ApiError ? err.message : "That did not work. Try again in a moment.");
     } finally {
-      if (mine === seq.current) setLoading(false);
+      if (mine === seq.current) {
+        running.current = false;
+        setLoading(false);
+      }
     }
   }, []);
 
@@ -840,7 +845,8 @@ export function useLoad<T>(loader: () => Promise<T>, deps: unknown[], options?: 
   useEffect(() => {
     if (!options?.refreshMs) return;
     const id = window.setInterval(() => {
-      if (document.visibilityState === "visible") reload(true);
+      // On a slow connection the next look waits for the last one, or no answer would ever be the newest. One that hangs is not waited for longer than a minute.
+      if (document.visibilityState === "visible" && (!running.current || Date.now() - started.current > 60000)) reload(true);
     }, options.refreshMs);
     // Back in front, or a notice was tapped while the page was open (public/sw.js): what it shows has to be true now.
     const back = () => {
