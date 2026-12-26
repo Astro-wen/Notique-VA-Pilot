@@ -14,9 +14,9 @@ test("e66: a finished row says its time where the User is, whatever the clock of
 
 test("f56: a line about the one who reads it", () => {
   const me = ["Milo Hart", "Milo"];
-  assert.equal(toReader('Milo is checking "Texts with Marian" again. This is open again.', me), 'You are checking "Texts with Marian" again. This is open again.');
-  assert.equal(toReader('Milo checked "Texts with Marian". This is still needed.', me), 'You checked "Texts with Marian". This is still needed.');
-  for (const line of ['Joan is checking "Texts" again. This is open again.', "Milos is here.", "You still need this."]) assert.equal(toReader(line, ["", ...me]), line);
+  assert.equal(toReader('Milo is checking "Texts with Marian" again. This request is open again.', me), 'You are checking "Texts with Marian" again. This request is open again.');
+  assert.equal(toReader('Milo checked "Texts with Marian". This request is still needed.', me), 'You checked "Texts with Marian". This request is still needed.');
+  for (const line of ['Joan is checking "Texts" again. This request is open again.', "Milos is here.", "You still need this."]) assert.equal(toReader(line, ["", ...me]), line);
 });
 
 test("f17: words of the User that name no day, for a note that named one", () => {

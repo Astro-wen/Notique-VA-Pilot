@@ -14,11 +14,11 @@ export interface ThreadLine {
 }
 
 const RAISED = [/^"(.+)" may have changed this\./, /^A later conversation, "(.+)", may make this unnecessary\./];
-/** The ticket followed a new promise, the VA found that it still stands, the conversation is gone, or the User said so. */
-const SETTLED = [/^\S+ still needs this\.$/, /^After ".+": /, /^\S+ (?:checked|deleted|moved) ".+"(?: to another client)?\. This (?:is still needed|stands as it was)\.$/];
+/** The ticket followed a new promise, the VA found that it still stands, the conversation is gone, or the User said so. The lines that begin with "This is" or "This stands" are older. */
+const SETTLED = [/^\S+ still needs this\.$/, /^After ".+": /, /^\S+ (?:checked|deleted|moved) ".+"(?: to another client)?\. (?:This (?:request )?is still needed|The request has not changed|This stands as it was)\.$/];
 
 /** The conversation is checked again, and what its submit had cancelled is open meanwhile. See openAgain in rpc.ts. */
-const AGAIN = /^\S+ is checking "(.+)" again\. This is open again\.$/;
+const AGAIN = /^\S+ is checking "(.+)" again\. This (?:request )?is open again\.$/;
 
 export const doubtLine = (title: string) => `"${title}" may have changed this. Check it first.`;
 

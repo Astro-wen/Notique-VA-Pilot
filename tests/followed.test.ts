@@ -353,7 +353,7 @@ test("D2: when the new note is declined, the day she had set in Edit request is 
     const second = await add(user, "Owen called", "text_upload", [{ ...NEW_COMPS, follow_up_date: "2026-12-30", supersedes_id: factOf(first).id }]);
     assert.deepEqual(await lists(ticket.id), all("2026-12-30", false));
     await submit(second, [factOf(second).id]);
-    assert.deepEqual([ticket.description, threadOf(ticket).at(-1), await lists(ticket.id)], [before, 'Patrick checked "Owen called". This stands as it was.', all("2027-01-04", false)]);
+    assert.deepEqual([ticket.description, threadOf(ticket).at(-1), await lists(ticket.id)], [before, 'Patrick checked "Owen called". The request has not changed.', all("2027-01-04", false)]);
     // Set again while the new note was open, the newest of her days stands.
     const third = await add(user, "Ray called", "text_upload", [{ ...NEW_COMPS, follow_up_date: "2026-12-30", supersedes_id: factOf(first).id }]);
     await user("updateTask", { task_id: ticket.id, needed_by: "2027-01-08" });
@@ -526,9 +526,9 @@ test("when the new note is declined or its conversation deleted, the ticket is a
       await submit(second, [factOf(second).id]);
     }
     assert.deepEqual([comps.origin_fact_id, comps.title, comps.description, comps.status], [old.id, COMPS.suggested_task.title, COMPS.suggested_task.description, "received"]);
-    assert.equal(threadOf(comps).at(-1), `Patrick ${back === "delete" ? "deleted" : "checked"} "Connie called". This stands as it was.`);
+    assert.equal(threadOf(comps).at(-1), `Patrick ${back === "delete" ? "deleted" : "checked"} "Connie called". The request has not changed.`);
     if (back === "decline") {
-      assert.equal(threadOf(cleaners).at(-1), 'Patrick checked "Connie called". This is still needed.');
+      assert.equal(threadOf(cleaners).at(-1), 'Patrick checked "Connie called". This request is still needed.');
       assert.equal((await va("vaTasks", { agent_id: USER.id }) as unknown as Row[]).find((t) => t.id === cleaners.id)?.maybe_dropped, null);
     }
   }
@@ -980,7 +980,7 @@ test("A1: the User says that the newer promise is not true, and Undo brings it b
   const before = state(ticket);
   await user("answerFact", { fact_id: note.id, answer: "no" });
   assert.deepEqual([state(ticket), await days(ticket, first)], [[old.id, COMPS.suggested_task.title, TASK_TEXT, "received"], ["2026-12-25"]]);
-  assert.equal(threadOf(ticket).at(-1), 'Diane said that "Connie called" is not right about this. This stands as it was.');
+  assert.equal(threadOf(ticket).at(-1), 'Diane said that "Connie called" is not right about this. The request has not changed.');
   await user("answerFact", { fact_id: note.id, answer: "undo" });
   assert.deepEqual([state(ticket), top(ticket), await days(ticket, first, second)], [before, says("Connie called", DEC30[0]), ["2026-12-30"]]);
   // Yes closes the old one.
@@ -1067,7 +1067,7 @@ test("B11: a note that stands again has its ticket back", async () => {
   };
   await refuse();
   await va("setVerdict", { fact_id: note.id, verdict: "approved" });
-  assert.deepEqual([a.ticket.status, threadOf(a.ticket).at(-1)], ["received", 'Patrick is checking "First meeting" again. This is open again.']);
+  assert.deepEqual([a.ticket.status, threadOf(a.ticket).at(-1)], ["received", 'Patrick is checking "First meeting" again. This request is open again.']);
   await va("submitEvent", { event_id: event, checks: CHECKS });
   assert.deepEqual([tables.tasks.length, a.ticket.status, await days(a.ticket)], [1, "received", ["2026-12-25"]]);
   // A ticket she cancelled herself stays cancelled, whatever happens to the note.
@@ -1231,7 +1231,7 @@ test("move: a submitted conversation somebody else added is the VA's to move, an
   await move(va, second, { project_id: GIL }, [NEW_COMPS]);
   assert.deepEqual([comps.origin_fact_id, comps.description, comps.project_id, cleaners.status], [factOf(first).id, COMPS.suggested_task.description, PROJECT, "received"]);
   assert.deepEqual([factOf(first).resolved_at, factOf(first, 1).resolved_at], [null, null]);
-  assert.deepEqual(threadOf(cleaners).at(-1), 'Patrick moved "Gil called" to another client. This stands as it was.');
+  assert.deepEqual(threadOf(cleaners).at(-1), 'Patrick moved "Gil called" to another client. The request has not changed.');
   const row = eventOf(second);
   assert.deepEqual([row.project_id, row.status, row.submitted_at, row.submitted_by, row.due_at > "2026-12"], [GIL, "ready", null, null, true]);
   assert.deepEqual((await user("getProject", { project_id: PROJECT })).tasks.map((t: Row) => [t.id, t.maybe_dropped]).sort(), [[comps.id, null], [cleaners.id, null]].sort());
@@ -1255,7 +1255,7 @@ test("move: a doubt it had raised is over, and one that is read or held by the V
   gil();
   const { second, cleaners } = await connie();
   await move(user, second, { project_id: GIL });
-  assert.equal(threadOf(cleaners).at(-1), 'Diane moved "Connie called" to another client. This is still needed.');
+  assert.equal(threadOf(cleaners).at(-1), 'Diane moved "Connie called" to another client. This request is still needed.');
   eventOf(second).status = "extracting";
   await assert.rejects(user("moveEvent", { event_id: second, project_id: PROJECT }), { message: "This conversation is still being read. Try again in a few minutes." });
   eventOf(second).status = "escalated";
@@ -2823,7 +2823,7 @@ test("U45: she moves a verified conversation she added, and it is checked again 
   await move(user, second, { project_id: GIL }, [NEW_COMPS]);
   assert.deepEqual([eventOf(second).project_id, eventOf(second).status, eventOf(second).submitted_at], [GIL, "ready", null]);
   assert.deepEqual([comps.origin_fact_id, cleaners.status, factOf(first).resolved_at, factOf(first, 1).resolved_at], [factOf(first).id, "received", null, null]);
-  assert.equal(threadOf(cleaners).at(-1), 'Diane moved "Gil called" to another client. This stands as it was.');
+  assert.equal(threadOf(cleaners).at(-1), 'Diane moved "Gil called" to another client. The request has not changed.');
 });
 
 test("U46, V52 and H13: a verified conversation is deleted by her and by the VA at any time, and what it had changed stands as before", async () => {
@@ -2835,7 +2835,7 @@ test("U46, V52 and H13: a verified conversation is deleted by her and by the VA 
     assert.deepEqual(tables.events.map((e) => [e.id, e.status]), [[first, "submitted"]]);
     assert.deepEqual(tables.facts.map((f) => [f.id, f.resolved_at]), [[factOf(first).id, null], [factOf(first, 1).id, null]]);
     assert.deepEqual([comps.origin_fact_id, comps.status, comps.description, cleaners.status], [factOf(first).id, "received", COMPS.suggested_task.description, "received"]);
-    assert.equal(threadOf(cleaners).at(-1), `${name} deleted "Gil called". This stands as it was.`);
+    assert.equal(threadOf(cleaners).at(-1), `${name} deleted "Gil called". The request has not changed.`);
     // Nothing is left in doubt, for her and for the VA.
     for (const as of [user, va]) assert.deepEqual((await as("getProject", { project_id: PROJECT })).tasks.map((t: Row) => t.maybe_dropped ?? null), [null, null]);
   }
@@ -2882,10 +2882,12 @@ test("V52: the service that wrote a recording out is asked to delete it too, and
 test("H13: a doubt is over once the conversation behind it is checked, deleted or moved", async () => {
   const lines = (last: string) => [{ task_id: "t", sender_role: "system", body: doubtLine("Texts with Dora") }, { task_id: "t", sender_role: "system", body: last }];
   assert.equal(doubtsIn(lines("Ruth read this.")).size, 1);
-  for (const did of ['checked "Texts with Dora".', 'deleted "Texts with Dora".', 'moved "Texts with Dora" to another client.']) for (const end of ["This is still needed.", "This stands as it was."]) assert.equal(doubtsIn(lines(`Ruth ${did} ${end}`)).size, 0, did);
+  for (const did of ['checked "Texts with Dora".', 'deleted "Texts with Dora".', 'moved "Texts with Dora" to another client.']) for (const end of ["This request is still needed.", "The request has not changed.", "This is still needed.", "This stands as it was."]) assert.equal(doubtsIn(lines(`Ruth ${did} ${end}`)).size, 0, did);
+  // What is stored with the older words counts as before: the User is not asked about it again.
+  for (const end of ["This request is open again.", "This is open again."]) assert.deepEqual([doubtsIn(lines(`Ruth is checking "Texts with Dora" again. ${end}`)).size, doubtsIn(lines(`Ruth is checking "Texts with Dora" again. ${end}`), true).size], [1, 0], end);
   const { second, cleaners } = await connie();
   await user("deleteEvent", { event_id: second });
-  assert.equal(threadOf(cleaners).at(-1), 'Diane deleted "Connie called". This is still needed.');
+  assert.equal(threadOf(cleaners).at(-1), 'Diane deleted "Connie called". This request is still needed.');
   assert.equal((await user("getProject", { project_id: PROJECT })).tasks.find((t: Row) => t.id === cleaners.id).maybe_dropped ?? null, null);
 });
 
@@ -5344,7 +5346,7 @@ test("f1: a promise the VA unticked keeps its ticket and stays, also when a note
     await va("setVerdict", { fact_id, verdict: "declined" });
     assert.deepEqual((await va("setVerdict", { fact_id, verdict: "approved" })).settles, []);
     await send();
-    assert.deepEqual([ticket.status, old.resolved_at, threadOf(ticket).at(-1)], ["received", null, 'Patrick checked "Texts about the changes". This is still needed.']);
+    assert.deepEqual([ticket.status, old.resolved_at, threadOf(ticket).at(-1)], ["received", null, 'Patrick checked "Texts about the changes". This request is still needed.']);
     assert.ok((await va("getProject", { project_id: PROJECT })).facts.some((f: Row) => f.id === old.id));
     // The checker's way: open again, tick it, submit. Then it goes, and is back after another Reopen.
     await va("reopenEvent", { event_id: second });
@@ -5362,7 +5364,7 @@ test("f1: a promise that a note really replaces is cancelled as before, and Reop
     await send();
     assert.deepEqual([ticket.status, !!old.resolved_at], ["cancelled", true], String(listed));
     await va("reopenEvent", { event_id: second });
-    assert.deepEqual([ticket.status, old.resolved_at, threadOf(ticket).at(-1), await ticks()], ["received", null, 'Patrick is checking "Texts about the changes" again. This is open again.', [old.id]]);
+    assert.deepEqual([ticket.status, old.resolved_at, threadOf(ticket).at(-1), await ticks()], ["received", null, 'Patrick is checking "Texts about the changes" again. This request is open again.', [old.id]]);
     // Unticked now, it stays.
     await va("updateEventMeta", { event_id: second, settles: [] });
     await send();

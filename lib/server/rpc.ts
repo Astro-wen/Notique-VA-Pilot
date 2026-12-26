@@ -901,7 +901,7 @@ async function bringBack(projectId: string, noteId: string, said: string): Promi
 
 /** What a thread says when a conversation is open again, and with it the ticket. */
 // The doubts know it, see doubt.ts.
-const openAgain = (p: Profile, title: string) => `${p.name.split(" ")[0]} is checking "${title}" again. This is open again.`;
+const openAgain = (p: Profile, title: string) => `${p.name.split(" ")[0]} is checking "${title}" again. This request is open again.`;
 
 async function systemMessage(taskId: string, body: string) {
   await db().from("task_messages").insert({ task_id: taskId, sender_role: "system", channel: "in_app", body });
@@ -1563,9 +1563,9 @@ type Did = "checked" | "deleted" | "moved";
 const didWith = (p: Profile, title: string, did: Did) => `${p.name.split(" ")[0]} ${did} "${title}"${did === "moved" ? " to another client" : ""}.`;
 
 /** What the thread of a ticket says when a later conversation turns out not to change it. The doubts know both lines, see doubt.ts. */
-const standsAsItWas = (p: Profile, title: string, did: Did = "checked") => `${didWith(p, title, did)} This stands as it was.`;
+const standsAsItWas = (p: Profile, title: string, did: Did = "checked") => `${didWith(p, title, did)} The request has not changed.`;
 
-const stillNeeded = (p: Profile, title: string, did: Did = "checked") => `${didWith(p, title, did)} This is still needed.`;
+const stillNeeded = (p: Profile, title: string, did: Did = "checked") => `${didWith(p, title, did)} This request is still needed.`;
 
 /** Keeps what the product wrote into a ticket, so a later change can tell whether a person has edited it since. va: the words are the VA's. The first one says whose ticket it is: what is deleted of a User finds it when the ticket is gone. */
 const wroteTicket = (t: { id: string; agent_id?: string; title: string; description: string }, va = false) => audit(null, "task.open", "task", t.id, { ...(t.agent_id ? { agent_id: t.agent_id } : {}), title: t.title, description: withoutCorrection(t.description), ...(va ? { va } : {}) });
@@ -5273,7 +5273,7 @@ export const handlers: Record<string, Handler> = {
     }
     if (verdict === "declined") {
       // The ticket goes back to the note before this one, and without one it is withdrawn.
-      await settleNotes(fact.project_id, [fact.id], { said: `${p.name.split(" ")[0]} said that "${event.title}" is not right about this. This stands as it was.` });
+      await settleNotes(fact.project_id, [fact.id], { said: `${p.name.split(" ")[0]} said that "${event.title}" is not right about this. The request has not changed.` });
       const gone = await withdraw(p.name.split(" ")[0], [fact]);
       dismissed.push(...gone.dismissed);
       cancelled = gone.cancelled;
@@ -5347,7 +5347,7 @@ export const handlers: Record<string, Handler> = {
       if (saved.error?.message.includes("EVENT_LOCKED") || (wrote(saved) as { id: string }[]).length === 0) throw new RpcError(NOTE_CHANGED, 409);
       await audit(p, NOT_TRUE_ON_NEW, "fact", fact.id, { statement: fact.statement, before_verdict: fact.verdict, before_verified_by: fact.verified_by ?? null, before_verified_at: fact.verified_at ?? null });
       await untickReplaced(p, event, fact, true);
-      await settleNotes(fact.project_id, [fact.id], { said: `${first} said that "${event.title}" is not right about this. This stands as it was.` });
+      await settleNotes(fact.project_id, [fact.id], { said: `${first} said that "${event.title}" is not right about this. The request has not changed.` });
       return { ok: true, requests: 0 };
     }
     if (args.undo && fact.verdict === "declined") {
