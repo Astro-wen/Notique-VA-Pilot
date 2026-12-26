@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
-import { asDaySaid, askedFor, asNotes, daysInDoubt, endsWithHer, herName, herPurpose, numbersLeftOut, ofClient, onceEach, oneName, onePlace, onlyMissing, onlyPromised, onlySaid, ordersContact, plainly, roomsToFill, saidOn, stillUnsaid, takenOut, toCheck, whichDay, withoutAmount, withoutGuessedNames, withoutGuessedStreets, withoutOnFile, withoutPassing, withoutWeekday, withoutWrongDate, workedOut } from "@/lib/server/certain";
+import { asDaySaid, askedFor, asNotes, daysInDoubt, endsWithHer, herName, herPurpose, numbersLeftOut, ofClient, onceEach, oneName, onePlace, onlyMissing, onlyPromised, onlySaid, ordersContact, plainly, roomsToFill, saidOn, stillUnsaid, takenOut, toCheck, whichDay, withoutAmount, withoutGuessedNames, withoutGuessedStreets, withoutOnFile, withoutPassing, withoutWeekday, withoutWrongDate, workedOut, withoutWrongDays } from "@/lib/server/certain";
 
 // Every first example is what the real model wrote on December 25, 2026, word for word.
 process.env.OPENROUTER_API_KEY = "unit-test";
@@ -823,4 +823,16 @@ test("f61: what waits for the User's yes names the User, and a listing agent is 
   assert.equal(herName("Card wording, which the agent must approve", "June"), "Card wording, which June must approve");
   for (const verb of ["has to approve", "needs to approve", "should approve"]) assert.equal(herName(`The basket total, which the agent ${verb}.`, "June"), `The basket total, which June ${verb}.`);
   for (const same of ["The showing time, which the agent must approve.", "Ask Carla Dunn about the sign, which the agent must approve.", "The listing agent must approve the time."]) assert.equal(herName(same, "June"), same);
+});
+
+test("also-p3a: a point about next Friday names no two days that are no Fridays", () => {
+  const point = "Which Friday is meant by next Friday at noon. Saturday, December 26 could mean either January 2 or January 9. Confirm the date from the offer.";
+  assert.equal(withoutWrongDays(point, "2026-12-26"), "Which Friday is meant by next Friday at noon. Confirm the date from the offer.");
+  for (const same of [
+    point.replace("January 2 or January 9", "January 1 or January 8"),
+    "Confirm the calendar date of next Wednesday.",
+    "Confirm which day next Friday is. The closing is on January 9.",
+    "Next Friday could mean January 2 or January 9.",
+    "Saturday, December 26 could mean either January 2 or January 9.",
+  ]) assert.equal(withoutWrongDays(same, "2026-12-26"), same);
 });

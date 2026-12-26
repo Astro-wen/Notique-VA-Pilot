@@ -55,6 +55,22 @@ export const withoutWrongDate = (text: string, said: string, given: string): str
     return m[0].replace(new RegExp(`,?\\s+(?:${MONTH})\\s.*$`), "");
   });
 
+/**
+ * "Which Friday is meant by next Friday. It could mean either January 2 or January 9." loses the sentence with the days
+ * when none of them is a Friday: the VA would ask about two wrong days. today is the day the point was written.
+ */
+export function withoutWrongDays(point: string, today: string): string {
+  const next = [...new Set([...point.matchAll(new RegExp(`\\bnext\\s+(${DAY})\\b`, "gi"))].map((m) => m[1].toLowerCase()))];
+  if (next.length !== 1) return point;
+  const kept = point.split(/(?<=[.?!])\s+(?=\p{Lu})/u).filter((sentence) => {
+    if (!/\b(?:could|can|may|might|would)\s+(?:either\s+)?(?:mean|be)\b/i.test(sentence)) return true;
+    // One that has its weekday beside it is the day the words were said.
+    const days = [...sentence.matchAll(DATE)].filter((m) => !m[1]).map((m) => daysOf(m, today));
+    return !days.length || days.some((d) => !d.length || d.some((x) => weekday(x).toLowerCase() === next[0]));
+  });
+  return kept.length ? kept.join(" ") : point;
+}
+
 /** "Said on Wednesday, December 17" when the conversation was on Thursday, December 17: the date is certain, so the weekday goes. */
 export function saidOn(text: string, said: string): string {
   return text.replace(new RegExp(`(\\bsaid on )(${DAY}),?\\s+((${MONTH})\\s+(\\d{1,2}))\\b`, "gi"), (all, lead: string, day: string, date: string, month: string, n: string) => {

@@ -32,6 +32,7 @@ import { passwordProblem } from "@/lib/password";
 import { CHECK_KEYS, checksFor } from "@/lib/checks";
 import { BEING_CHECKED, CLOSED, FINISHED_SHOWN, OPEN_CONVERSATION, OPEN_WORK, byFinished, joinTickets } from "@/lib/tickets";
 import { CHECK_FAILED, DRAFT_FAILED, FILE_MISSING, NOT_FINISHED, NOT_SET_UP, NO_SPEECH, NO_TEXT, UNAVAILABLE, UNREADABLE, conversationProblem, draftProblem, logDetail, watchProblem } from "./log";
+import { withoutWrongDays } from "./certain";
 import { askOnRequest, askedFrom, checkinItems, checkinRows, holds, markAsked, toldOn, waitFromQuestion, questionOn, questionToUser, withoutGreeting } from "./checkin";
 import { contactHandlers, projectContacts } from "./contacts";
 import { accountHolds, ownCard } from "./ownCard";
@@ -3313,7 +3314,7 @@ async function writeDraft(task: Task, instructions: string | null, asked?: { by:
       today: longDay(today),
     });
     // Only the run that started last may write, so a slow older run cannot replace a newer draft.
-    const rows = wrote(await db().from("task_drafts").update({ status: "ready", body: out.body, gaps: out.gaps, sources: out.sources, model: out.model, error: null, edited_at: null, edited_by: asked?.by ?? null, updated_at: new Date().toISOString() }).eq("task_id", task.id).eq("updated_at", started).select("task_id")) as { task_id: string }[];
+    const rows = wrote(await db().from("task_drafts").update({ status: "ready", body: out.body, gaps: out.gaps.map((g) => withoutWrongDays(g, today)), sources: out.sources, model: out.model, error: null, edited_at: null, edited_by: asked?.by ?? null, updated_at: new Date().toISOString() }).eq("task_id", task.id).eq("updated_at", started).select("task_id")) as { task_id: string }[];
     if (rows.length) await audit(null, DRAFTED, "task", task.id, { ...basis, changes, read_at: started });
   } catch (err) {
     logDetail(`draft for ticket ${task.id} failed`, err);
