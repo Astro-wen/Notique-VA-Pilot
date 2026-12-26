@@ -72,7 +72,7 @@ const quiet = "border border-transparent group-hover:border-line-strong group-fo
 export function Checkin({ nav }: { nav: VaNav }) {
   const toast = useToast();
   const { me } = useSession();
-  const { data, setData, error, loading, reload } = useLoad(() => rpc<CheckinResult>("vaCheckin", { agent_id: nav.agent.id }), [nav.agent.id]);
+  const { data, setData, error, loading, reload } = useLoad(() => rpc<CheckinResult>("vaCheckin", { agent_id: nav.agent.id }), [nav.agent.id], { refreshMs: 30000 });
   // What the VA wrote. Once they have changed the words, nothing rewrites them: another question is put behind them.
   const [typed, setTyped] = useState("");
   const [touched, setTouched] = useState(false);
@@ -174,6 +174,8 @@ export function Checkin({ nav }: { nav: VaNav }) {
       // Ignore the answer if the VA has switched to another user in the meantime.
       if (current.current !== forUser) return;
       setData(next);
+      // A load that was on its way before this would bring back what was just asked.
+      void reload(true);
       nav.refreshCounts();
       flash("log");
       moveOn(forUser);
@@ -195,6 +197,8 @@ export function Checkin({ nav }: { nav: VaNav }) {
       const next = await rpc<CheckinResult & { delivery: { sent: string[]; failed: string[] } }>("sendCheckin", again("send", { agent_id: forUser, channel: via, ...asked() }));
       if (current.current !== forUser) return;
       setData(next);
+      // A load that was on its way before this would bring back what was just asked.
+      void reload(true);
       nav.refreshCounts();
       setSent(`Sent to ${first} by ${via === "sms" ? "text" : "email"}, ${to}. Logged for today.`);
       flash("sent");
@@ -440,6 +444,8 @@ export function Checkin({ nav }: { nav: VaNav }) {
                   text={() => message}
                   onResult={(ok) => {
                     setCopyFailed(!ok);
+                    // What was copied stays in the box with what it asks, whatever a refresh brings before it is logged.
+                    if (ok) edit(message);
                     // The browser would not copy: the words are selected, ready for the keyboard.
                     if (!ok) area.current?.querySelector("textarea")?.select();
                   }}
