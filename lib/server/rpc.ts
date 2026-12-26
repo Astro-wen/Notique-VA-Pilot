@@ -4132,7 +4132,9 @@ export const handlers: Record<string, Handler> = {
       eventId = event.id;
     }
     if (path) {
-      const usedFile = q(await db().from("files").select("id").eq("path", path).limit(1)) as any[];
+      const usedFile = q(await db().from("files").select("*").eq("path", path).limit(1)) as any[];
+      // A path is made for one upload. From the same person for the same place it is the same file, and only the first answer was lost.
+      if (usedFile[0]?.uploaded_by === p.id && usedFile[0].project_id === project.id && usedFile[0].task_id === taskId) return (await decorateFiles([usedFile[0]]))[0];
       const usedEvent = q(await db().from("events").select("id").or(`audio_path.eq.${path},source_path.eq.${path}`).limit(1)) as any[];
       if (usedFile.length || usedEvent.length) throw new RpcError("That file is already here.");
     }

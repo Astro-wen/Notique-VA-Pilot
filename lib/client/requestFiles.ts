@@ -12,9 +12,6 @@ export type FilesSent = Map<File, { up: Uploaded; done?: boolean }>;
 /** Tells one file from another, for a request that is sent twice: the same words with other files are another request. */
 export const fileMark = (f: File): string => `${f.name} ${f.size} ${f.lastModified}`;
 
-/** What the server says to a file whose first answer was lost on the way. */
-const THERE = "That file is already here.";
-
 /** Why the User cannot send this file, or null. She reads who can help, never formats. */
 export function fileTrouble(file: File, assistant: string | null): string | null {
   if (!uploadProblem(file)) return null;
@@ -35,15 +32,13 @@ export async function addToRequest(task: Pick<Task, "id" | "project_id">, files:
   for (const file of files) {
     if (sent.get(file)?.done) continue;
     at?.(file);
-    const known = sent.get(file)?.up;
     try {
-      const up = known ?? (await use.uploadFile(task.project_id, file));
+      const up = sent.get(file)?.up ?? (await use.uploadFile(task.project_id, file));
       sent.set(file, { up });
       await use.rpc("addFile", { project_id: task.project_id, task_id: task.id, kind: "attachment", name: up.name, path: up.path, size: up.size, mime: up.mime });
       sent.set(file, { up, done: true });
     } catch (err) {
-      if (known && (err as Error).message === THERE) sent.set(file, { up: known, done: true });
-      else missing.push({ file, error: err as Error });
+      missing.push({ file, error: err as Error });
     }
   }
   return missing;

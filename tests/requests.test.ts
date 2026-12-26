@@ -148,8 +148,8 @@ test("trying again sends only what is missing, and never a file twice", async ()
       return { path: `x/${f.name}`, name: f.name, size: f.size, mime: "" };
     },
     rpc: async (_: string, args: Record<string, unknown>) => {
-      // The answer for c is lost once: the server has it, and says so the next time.
-      if (args.name === "c.pdf" && added.includes("c.pdf")) throw new Error("That file is already here.");
+      // The answer for c is lost once: the server has it, and answers with it the next time.
+      if (args.name === "c.pdf" && added.includes("c.pdf")) return;
       added.push(String(args.name));
       if (args.name === "c.pdf") throw new Error("offline");
     },
