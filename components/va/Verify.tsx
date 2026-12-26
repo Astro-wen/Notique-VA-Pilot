@@ -4,7 +4,7 @@ import { useSearchParams } from "next/navigation";
 import { ArrowLeft, Check, CircleHelp, Flag, Loader2, MessageSquare, Pencil, Plus, Quote, RotateCcw, Search, Timer, Trash2, X } from "lucide-react";
 import { rpc } from "@/lib/client/api";
 import { checksFor, isRecorded } from "@/lib/checks";
-import { namesOldAmount } from "@/lib/client/figures";
+import { namesOldAmount, changedFrom } from "@/lib/client/figures";
 import { guessedIn, markedIn, quoted } from "@/lib/client/guessed";
 import { inNoNote, staleIn } from "@/lib/client/summary";
 import { attends } from "@/lib/server/daykind";
@@ -1655,7 +1655,7 @@ export function Verify({ nav, eventId }: { nav: VaNav; eventId: string }) {
                           className={cx("scroll-mb-20 scroll-mt-3 rounded-xl border bg-white p-3.5 transition-shadow lg:scroll-mb-3", focused ? "border-accent shadow-[0_0_0_3px_rgba(75,117,242,0.15)]" : "border-line", done && !editing && f.verdict === "declined" && "opacity-60")}
                         >
                           <div className="mb-2 flex flex-wrap items-center gap-1.5 empty:hidden">
-                            {f.origin === "va" ? <Badge>{addedBy(f)}</Badge> : f.change_type === "changed" && !namesOldAmount(f) ? <Badge tone="warn" className="!whitespace-normal">Changed{f.changed_from ? ` from ${f.changed_from}` : ""}</Badge> : null}
+                            {f.origin === "va" ? <Badge>{addedBy(f)}</Badge> : f.change_type === "changed" && !namesOldAmount(f) ? <Badge tone="warn" className="!whitespace-normal">{f.changed_from ? changedFrom(f.changed_from) : "Changed"}</Badge> : null}
                             {unsure ? <Badge tone="warn">Check closely</Badge> : null}
                             {f.section === "next_steps" && f.tag && (f.tag !== "Other" || f.subject) ? <Badge tone={f.tag === "User" || isRequest(f) ? "accent" : "neutral"}>{f.subject && !isRequest(f) ? `${f.subject} promised` : promiseKind(f.tag, first)}</Badge> : f.tag && f.tag !== "Other" ? <Badge>{f.tag}</Badge> : null}
                             {f.subject && f.section !== "next_steps" && !f.statement.toLowerCase().startsWith(f.subject.toLowerCase()) ? <Badge>{f.subject}</Badge> : null}
