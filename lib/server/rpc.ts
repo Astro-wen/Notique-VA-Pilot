@@ -3594,7 +3594,7 @@ export const handlers: Record<string, Handler> = {
     const unopened = [...new Set([...news.map(placeOf), ...tasks.filter((t) => t.mark).map((t) => `task:${t.id}`)])];
     const empty = !project.is_own && detail.events.length + detail.tasks.length + detail.files.length === 0 && contacts?.length === 0 && (await hasNothing(project.id));
     const events = asUser ? await withSummariesThatHold(detail.events, new Set(facts.filter((f) => f.corrected_from !== undefined).map((f) => f.id)), unread) : detail.events;
-    return { ...detail, events, ...(asUser ? {} : { unopened, last_talk }), ...off, tasks, facts, contacts, empty };
+    return { ...detail, events, ...(asUser ? {} : { unopened, last_talk }), ...off, tasks, facts, ...(detail.userAnswered ? { userAnswered: await withCorrectedFrom(detail.userAnswered) } : {}), contacts, empty };
   },
 
   /* ---------- uploads and files ---------- */

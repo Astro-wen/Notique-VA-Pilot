@@ -42,6 +42,7 @@ export function Latest({
   verifiedBy,
   tz,
   fixes,
+  replies = [],
   changes,
   onCorrect: correct,
 }: {
@@ -54,6 +55,8 @@ export function Latest({
   verifiedBy?: string | null;
   tz: string;
   fixes: Fixes;
+  /** The notes the User answered or corrected, until the VA has settled that. */
+  replies?: Fact[];
   /** The line of the request of a promise that says what changed, by note. */
   changes?: Map<string, string | null>;
   /**
@@ -82,7 +85,7 @@ export function Latest({
   // A note the User corrected, or is correcting, never leaves the list.
   const stays = (f: Fact) => fresh && (!!f.confirmed_by_user || fixes.open === f.id);
   // A promise that names a figure she corrected on another note is among the promises, where that is marked. Until it is checked she can put it right only here.
-  const news = (f: Fact) => correctedParts(f, facts, tz);
+  const news = (f: Fact) => correctedParts(f, [...facts, ...replies], tz);
   const rows = withoutRepeats(
     notes.filter((f) => stays(f) || ((fresh || !news(f)) && f.section !== "questions" && f.section !== "people" && (hasFigures(f.statement) || !!f.follow_up_date))),
     stays,

@@ -372,7 +372,7 @@ export function DealFacts({
                 const canSay = unsettled ? !f.answer?.settled : canSayNotRight(f);
                 const canClose = !f.unverified && !unsettled && OPEN_SECTIONS.includes(f.section);
                 const say = f.section === "next_steps" ? "Mark done" : "Mark resolved";
-                if (!resolveInPlace) return <FactRow key={f.id} fact={f} tz={tz} asUser={asUser} mixed={mixed} change={changes?.get(f.id)} parts={correctedParts(f, facts, tz)} />;
+                if (!resolveInPlace) return <FactRow key={f.id} fact={f} tz={tz} asUser={asUser} mixed={mixed} change={changes?.get(f.id)} parts={correctedParts(f, [...facts, ...replies], tz)} />;
                 return (
                   <AnswerRow key={f.id} answered={answered} row={f}>
                     {(held) => (
@@ -388,7 +388,7 @@ export function DealFacts({
                           sourced={!!one}
                           mixed={mixed}
                           change={changes?.get(f.id)}
-                          parts={correctedParts(f, facts, tz)}
+                          parts={correctedParts(f, [...facts, ...replies], tz)}
                           inside={notRight && canSay ? notRightButton(f, notRight.fixes) : null}
                           lineAction={
                             asUser && canClose ? (

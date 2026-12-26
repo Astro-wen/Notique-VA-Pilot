@@ -84,6 +84,13 @@ test("e22: a promise marks the price and the day that the User corrected on anot
   assert.equal(read({ ...promise, created_at: "2026-12-25T20:00:00Z" }, all), "-");
   assert.equal(read({ ...promise, section: "budget" }, all), "-");
   assert.equal(read(promise, [promise, { ...price, corrected_from: undefined }]), "-");
+  // A correction the VA has not settled yet marks too, also one that follows a settled one. An answer to a question does not.
+  const waits = (n: Fact, text: string, not_right?: "words" | "no"): Fact => ({ ...n, answer: { text, question: null, at: "2026-12-25T20:00:00Z", not_right } });
+  const old = { ...price, statement: price.corrected_from!, corrected_from: undefined, corrected_at: undefined } as Fact;
+  assert.equal(read(promise, [promise, waits(old, price.statement, "words"), closing]), NOW);
+  assert.equal(read(promise, [promise, waits(price, "Leo wants to offer $435,000 for 14 Birch Lane.", "words")]), "Ruth will write the offer for 14 Birch Lane with $450,000 (now $435,000) and closing on Friday, January 29.");
+  for (const n of [waits(old, price.statement), waits(old, "This is not true.", "no")]) assert.equal(read(promise, [promise, n]), "-");
+  assert.ok(profileNote("Leo Marsh", [promise], null, null!, "Ruth", [promise, waits(old, price.statement, "words"), closing]).includes(NOW));
   // Its own older day is marked too, without a new one behind it.
   const start = promise.statement.indexOf("Birch");
   assert.deepEqual(withOldDay(promise.statement, correctedParts(promise, all), { start, end: start + 5 }).filter((p) => p.now !== undefined).map((p) => [p.text, p.now]), [["Birch", ""], ["$450,000", "$440,000"], ["Friday, January 29", "Friday, February 5"]]);

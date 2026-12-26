@@ -4,14 +4,18 @@ import type { Fact } from "@/lib/types";
 import { amountParts, type AmountPart } from "./amounts";
 import { toLocalInput } from "./format";
 
-type Note = Pick<Fact, "section" | "statement"> & Partial<Pick<Fact, "id" | "created_at" | "event_occurred_at" | "corrected_from" | "corrected_at">>;
+type Note = Pick<Fact, "section" | "statement"> & Partial<Pick<Fact, "id" | "created_at" | "event_occurred_at" | "corrected_from" | "corrected_at" | "answer">>;
 
-/** The words of a promise with the figures marked that the User corrected on another of these notes, after the promise was read. Null when there are none, and for any other note. */
+/** The words of a promise with the figures marked that the User corrected on another of these notes, after the promise was read. A correction the VA has not settled yet marks too, as on a ticket. Null when there are none, and for any other note. */
 export function correctedParts(promise: Note, notes: Note[], tz?: string | null): AmountPart[] | null {
   if (promise.section !== "next_steps") return null;
-  const later = notes.filter((n) => n.id !== promise.id && n.corrected_from && n.corrected_at && promise.created_at && Date.parse(n.corrected_at) > Date.parse(promise.created_at));
-  if (!later.length) return null;
-  const changes = later.map((n) => ({ statement: n.statement, before: n.corrected_from!, at: n.corrected_at!, checked: true, by_user: true }));
+  const changes = notes.filter((n) => n.id !== promise.id).flatMap((n) => {
+    const waits = n.answer?.not_right === "words" ? n.answer : null;
+    const [statement, at] = waits ? [waits.text, waits.at] : [n.statement, n.corrected_at];
+    if (!at || !promise.created_at || Date.parse(at) <= Date.parse(promise.created_at)) return [];
+    return [n.corrected_from, waits ? n.statement : null].flatMap((before) => (before ? [{ statement, before, at, checked: true, by_user: true }] : []));
+  });
+  if (!changes.length) return null;
   const parts = amountParts(promise.statement, changes, [], promise.event_occurred_at ? toLocalInput(promise.event_occurred_at, tz).slice(0, 10) : undefined);
   return parts.some((p) => p.now) ? parts : null;
 }

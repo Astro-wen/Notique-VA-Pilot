@@ -589,7 +589,7 @@ export function ProjectView({ nav, projectId, tab, taskId, note }: { nav: VaNav;
                 <p className="mr-auto text-[13px] tabular-nums text-ink-3">{data.lastVerified ? `Last verified ${inSentence(dateTime(data.lastVerified.at, tz, true))} by ${data.lastVerified.by}` : null}</p>
                 {/* The two stay together when the line is too narrow for all three. */}
                 <div className="-ml-3 flex flex-wrap items-center gap-x-2 lg:ml-0">
-                  {copied.length ? <CopyButton variant="ghost" label="Copy deal status" text={() => profileNote(project.client_name, copied, data.lastVerified, tz, first)} /> : null}
+                  {copied.length ? <CopyButton variant="ghost" label="Copy deal status" text={() => profileNote(project.client_name, copied, data.lastVerified, tz, first, [...data.facts, ...replies])} /> : null}
                   <Button size="sm" variant="ghost" icon={<Link2 className="h-3.5 w-3.5" />} onClick={() => setDialog("share")}>
                     Share link
                     {data.shareLink ? <Badge tone="ok">On</Badge> : null}
