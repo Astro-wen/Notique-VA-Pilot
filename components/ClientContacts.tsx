@@ -384,7 +384,7 @@ export function ContactsDialog({ open, onClose, projectId, client, contacts, onC
                   onChange={(e) => set({ value: e.target.value })}
                   onKeyDown={onEnter}
                 />
-                <Input className="min-w-0 flex-1 sm:flex-[2]" aria-label="Name" placeholder="Name (optional)" maxLength={80} autoComplete="off" value={draft[k.kind].person} onChange={(e) => set({ person: e.target.value })} onKeyDown={onEnter} />
+                <Input className="min-w-0 flex-1 sm:flex-[2]" aria-label="Whose is it? (optional)" placeholder="Whose is it? (optional)" maxLength={80} autoComplete="off" value={draft[k.kind].person} onChange={(e) => set({ person: e.target.value })} onKeyDown={onEnter} />
                 {more(k.kind) ? (
                   <Button size="sm" className="!h-9 pointer-coarse:!h-11" busy={adding[k.kind]} onClick={() => add(k.kind)}>
                     Add
