@@ -3681,7 +3681,11 @@ async function buildProject(project: Project, forAgent: boolean, withUnverified 
     // What the user sent that is still being verified, so it shows on the timeline right away.
     pendingList: allEvents
       .filter((e) => (withUnverified ? ["processing", "extracting"] : BEING_CHECKED).includes(e.status))
-      .map((e) => ({ id: e.id, title: e.title, occurred_at: e.occurred_at, source: e.source })),
+      .map((e) => {
+        // A note the User sent is on their page in their own words until it is read.
+        const sent = withUnverified && e.source === "note" ? rawEvents.find((r) => r.id === e.id && r.created_by === project.agent_id)?.raw_text : null;
+        return { id: e.id, title: e.title, occurred_at: e.occurred_at, source: e.source, ...(sent ? { text: sent.slice(0, 300) as string } : {}) };
+      }),
     lastVerified,
     watches,
     // A failed email is not shown to the user, who did not add it and can do nothing about it.

@@ -702,6 +702,7 @@ export function AgentProject({ projectId, preview, onBack, onDeleted, openReques
               <div className="mt-0.5 text-xs tabular-nums text-ink-3 pointer-coarse:text-sm">
                 {cameOn(e, tz)}
               </div>
+              {e.text ? <p className="mt-2 line-clamp-3 whitespace-pre-wrap text-sm text-ink-2 [overflow-wrap:anywhere]">{e.text}</p> : null}
             </Card>
           ))}
           {data.events.length === 0 && !data.pendingList?.length && !data.failedUploads?.length ? (

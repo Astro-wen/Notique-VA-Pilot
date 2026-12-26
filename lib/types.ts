@@ -633,7 +633,7 @@ export interface ProjectDetail {
   files: FileRow[];
   shareLink: ShareLink | null;
   pendingEvents: number;
-  pendingList?: { id: string; title: string; occurred_at: string; source: string }[];
+  pendingList?: { id: string; title: string; occurred_at: string; source: string; /** The words of a note, for the User who sent it. */ text?: string }[];
   /** When the last conversation still being verified is due. */
   pendingDue?: string | null;
   /** Uploads still being transcribed or read. */

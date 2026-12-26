@@ -125,6 +125,19 @@ test("a VA who approves or undoes a corrected note keeps the User's wording", as
   assert.equal((await va("setVerdict", { fact_id: NOTE, verdict: "pending" })).statement, RIGHT);
 });
 
+test("the User reads the words of a note they sent while it is being read, and nobody else does", async () => {
+  Object.assign(tables.events[0], { source: "note", status: "extracting", raw_text: "Inspector is Ray Holcomb, 206-555-0184.", created_by: USER.id });
+  const texts = async (who: typeof user) => ((await who("getProject", { project_id: PROJECT })).pendingList as Row[]).map((e) => e.text);
+  assert.deepEqual([await texts(user), await texts(va)], [["Inspector is Ray Holcomb, 206-555-0184."], [undefined]]);
+  // What the assistant noted, and a transcript, are not repeated.
+  tables.events[0].created_by = VA.id;
+  assert.deepEqual(await texts(user), [undefined]);
+  Object.assign(tables.events[0], { created_by: USER.id, source: "text_upload" });
+  assert.deepEqual(await texts(user), [undefined]);
+  tables.events[0].status = "in_review";
+  assert.deepEqual(await texts(user), []);
+});
+
 test("an old page cannot save over a newer correction by the User", async () => {
   await user("correctFact", { fact_id: NOTE, statement: RIGHT });
   // The page as the VA has it open now: the first correction.
