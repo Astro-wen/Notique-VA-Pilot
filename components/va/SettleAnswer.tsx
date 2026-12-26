@@ -28,7 +28,7 @@ export function SettleAnswer({ fact, tz, checking, busy, onDone, onSaved }: { fa
     setSaving(true);
     setFailed(null);
     try {
-      await rpc("settleAnswer", { fact_id: fact.id, from_statement: fact.statement, ...changes });
+      await rpc("settleAnswer", { fact_id: fact.id, from_statement: fact.statement, answer_at: fact.answer?.at, ...changes });
       await onSaved();
     } catch (err) {
       setFailed((err as Error).message);

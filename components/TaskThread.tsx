@@ -312,7 +312,8 @@ function Thread({ unsentKey, taskId, messages, viewer, otherName = "User", disab
         ))}
         <div ref={endRef} />
       </div>
-      {below}
+      {/* It speaks of what the thread holds, so not while another message is on its way. */}
+      {waiting.length ? null : below}
 
       {disabled ? (
         said ? null : count ? (

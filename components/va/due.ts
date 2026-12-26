@@ -52,7 +52,7 @@ export function ticketDue(task: Task, tz: string, userFirst: string): { group: D
 
 /** The same without a word on who has the next move. */
 export function openDue(task: Task, tz: string, userFirst: string): { group: DueGroup | null; text: string; tone: "bad" | "warn" | "plain" } {
-  if (task.status === "delivered") return { group: null, text: `Delivered ${inSentence(dateTime(task.delivered_at, tz))}`, tone: "plain" };
+  if (task.status === "delivered") return { group: null, text: `${task.no_file ? "Finished" : "Delivered"} ${inSentence(dateTime(task.delivered_at, tz))}`, tone: "plain" };
   if (task.status === "cancelled") return { group: null, text: "Cancelled", tone: "plain" };
   if (task.status === "dismissed") return { group: null, text: "Dismissed", tone: "plain" };
   if (task.status === "suggested") return { group: null, text: `${userFirst} has not sent it yet`, tone: "plain" };

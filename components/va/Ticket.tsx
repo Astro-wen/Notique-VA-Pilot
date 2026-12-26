@@ -400,7 +400,7 @@ export function Ticket({ nav, taskId, onChanged }: { nav: VaNav; taskId: string;
   const promised = promisedDay(task, tz);
   // The time in the field or the one that is saved, when it is after what the User promised the client.
   const tooLate = laterThanPromised(task, tz, picked ?? task.eta);
-  const state = taskState(task.status, "va", first);
+  const state = taskState(task.status, "va", first, task.no_file);
   const client = data.project.client_name;
   // What the first line of the ticket or the line with its conversation says is not said again in the history under it.
   const firstLine = task.description.split("\n")[0].trim();

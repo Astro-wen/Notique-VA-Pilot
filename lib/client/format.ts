@@ -299,9 +299,9 @@ export type StateTone = "neutral" | "accent" | "ok" | "warn" | "bad";
 
 /**
  * What the state of a ticket is called and the tone of its badge, for the person who reads it. `name` is the
- * first name of the other one: the User when the VA reads it, the assistant when the User does.
+ * first name of the other one: the User when the VA reads it, the assistant when the User does. noFile: finished work without a file.
  */
-export function taskState(status: string, viewer: "va" | "user", name?: string | null): { label: string; tone: StateTone } {
+export function taskState(status: string, viewer: "va" | "user", name?: string | null, noFile?: boolean): { label: string; tone: StateTone } {
   const forVa = viewer === "va";
   switch (status) {
     case "suggested":
@@ -313,7 +313,7 @@ export function taskState(status: string, viewer: "va" | "user", name?: string |
     case "waiting":
       return { label: forVa ? `Waiting on ${name || "User"}` : "Needs your answer", tone: "warn" };
     case "delivered":
-      return { label: "Delivered", tone: "ok" };
+      return { label: noFile ? "Finished" : "Delivered", tone: "ok" };
     case "cancelled":
       return { label: "Cancelled", tone: "neutral" };
     case "dismissed":
@@ -406,23 +406,6 @@ export function newestCorrections<T extends { sender_role: string; body: string 
   return messages.filter((m) => !about(m) || last.get(about(m)) === m);
 }
 
-/** Requests that begin with getting something: "Pull comps" asks for comps. */
-const GET = /^(?:get|find|pull|order|request|collect|look up|find out|gather)\s+(?!(?:out|up|whether|if|how|what|which|who|when|where|why|that)\b)(?=\S)/i;
-/** How a thing begins that is surely a thing: "two stagers", "the HOA dues". */
-const THING = "(?:an?|the|some|any|all|more|another|\\d+|one|two|three|four|five|six|seven|eight|nine|ten)\\b";
-/** "Find me two stagers". "Get us approved" stays as it is. */
-const FOR_ME = new RegExp(`^(?:me|us)\\s+(?=${THING})`, "i");
-/** What does not go after "need": a direction, somebody it is for ("her a lender", "Kim the list"), and what may be a second thing to do. */
-const NOT_A_THING = new RegExp(`^(?:back|in|on|off|over|to|through|together|ready|rid|him|her|them|it)\\b|\\b(?:I|me|my|us|we|our|you|your|and|then)\\b|[;,.]\\s`, "i");
-const TO_SOMEBODY = new RegExp(`^\\p{Lu}[\\p{L}']*\\s+${THING}`, "u");
-
-/** The question about a request that may be off: "Still need the HOA fee for Clairmont Rd?" Where the name does not surely fit in it, the name stands under a plain one. */
-export function stillNeed(title: string): { ask: string; title?: string } {
-  const name = title.trim().replace(/[.!]+$/, "");
-  const thing = name.replace(GET, "").replace(FOR_ME, "");
-  return GET.test(name) && !name.endsWith("?") && !NOT_A_THING.test(thing) && !TO_SOMEBODY.test(thing) ? { ask: `Still need ${thing}?` } : { ask: "Still need this?", title: title.trim() };
-}
-
 /** True once the given time has passed. Re-evaluated whenever the screen re-renders after a refresh. */
 export function isPast(iso: string | null | undefined): boolean {
   return !!iso && new Date(iso).getTime() < Date.now();
@@ -472,6 +455,9 @@ function atTime(iso: string, tz?: string | null): string {
   return day === "Today" ? `at ${time}` : `${inSentence(day)} at ${time}`;
 }
 
+/** Under the last message, on either side: "Wade opened this at 3:17 PM." */
+export const openedLine = (name: string, at: string, tz?: string | null): string => `${name} opened this ${atTime(at, tz)}.`;
+
 /** What the VA reads about a notice to the User. Only what is certain: sent or opened, never told or read. */
 export function noticeWords({ state, at, by, who }: Notice, first: string, tz?: string | null): string {
   if (state === "soon") return `${first} gets a notice in a minute or two.`;
@@ -480,7 +466,7 @@ export function noticeWords({ state, at, by, who }: Notice, first: string, tz?: 
   // It leaves on the next morning, so the hour alone names one moment.
   if (state === "held") return `${first} gets a notice at ${new Intl.DateTimeFormat("en-US", { timeZone: safeTz(tz), hour: "numeric", minute: "2-digit" }).format(new Date(at))} ${tzAbbr(tz, new Date(at))}.`;
   const when = atTime(at, tz);
-  if (state === "opened") return `${first} opened this ${when}.`;
+  if (state === "opened") return openedLine(first, at, tz);
   if (state === "hand") return `${who ?? "A VA"} ${by === "email" ? "emailed" : "texted"} ${first} ${when}.`;
   return by === "email" ? `Emailed to ${first} ${when}.` : by === "text" ? `Texted to ${first} ${when}.` : `Notice sent to ${first} ${when}.`;
 }

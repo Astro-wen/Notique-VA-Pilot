@@ -16,7 +16,7 @@ export interface Correction {
 }
 
 /** A note that has a day, or one she can be waiting on: her own promise, or what she asked for. */
-const canHaveDay = (f: Fact) => !!f.follow_up_date || (f.section === "next_steps" && (f.tag === "User" || f.tag === "Request"));
+const canHaveDay = (f: Fact) => !!f.follow_up_date || f.answer?.day !== undefined || (f.section === "next_steps" && (f.tag === "User" || f.tag === "Request"));
 
 export interface Fixes {
   /** The note whose box is open. */

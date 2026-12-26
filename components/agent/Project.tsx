@@ -25,10 +25,11 @@ import { TaskCard, TaskFormDialog, openedFromFiles } from "./TaskCard";
 
 type Tab = "status" | "timeline" | "tasks" | "files";
 
-/** When the work was or will be there. */
+/** When the work was or will be there, or was called off. */
 function taskTime(task: Task, tz: string, vaName: string | null): { text: string; late?: boolean } | null {
   if (task.status === "suggested") return null;
-  if (task.status === "delivered") return { text: `Delivered ${inSentence(dateTime(task.delivered_at, tz))}` };
+  if (task.status === "delivered") return { text: `${task.no_file ? "Finished" : "Delivered"} ${inSentence(dateTime(task.delivered_at, tz))}` };
+  if (task.status === "cancelled") return task.cancelled_at ? { text: `Cancelled ${inSentence(dateTime(task.cancelled_at, tz))}` } : null;
   const due = expectedOpen(task, tz);
   if (due) return { ...due, text: withBack(due.text, task, vaName, tz) };
   if (task.status === "in_progress") return { text: "In progress" };
@@ -279,7 +280,7 @@ function Requests({
         </section>
       </Fold>
       {group(vaName ? `With ${vaName}` : "Your requests", active)}
-      {group("Delivered", delivered)}
+      {group(delivered.every((t) => t.no_file) ? "Finished" : "Delivered", delivered)}
       {/* The same folded row as Finished on home. */}
       {cancelled.length ? (
         <Card className="overflow-hidden">
@@ -522,9 +523,13 @@ export function AgentProject({ projectId, preview, onBack, onDeleted, openReques
 
   const unread =
     !preview && data.failedUploads?.length ? (
-      <p className="text-[13px] text-ink-2 pointer-coarse:text-sm [overflow-wrap:anywhere]">
-        We could not read {data.failedUploads.length === 1 ? `"${data.failedUploads[0].title}"` : `${data.failedUploads.length} conversations`}.{data.failedUploads.some((f) => f.unreadable) ? null : ` ${vaName ?? "We"} will try again.`}
-      </p>
+      <div className="space-y-1.5 text-[13px] text-ink-2 pointer-coarse:text-sm [overflow-wrap:anywhere]">
+        {data.failedUploads.map((f) => (
+          <p key={f.id}>
+            We could not read &quot;{f.title}&quot;. {f.unreadable ? "Add another copy." : `${vaName ?? "We"} will try again.`}
+          </p>
+        ))}
+      </div>
     ) : null;
 
   return (

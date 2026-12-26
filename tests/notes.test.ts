@@ -678,7 +678,7 @@ test("the User and their VA see what a note said before the correction", async (
 
 /* ---------- The time zone of the User ---------- */
 
-test("the User answers once whether the times follow her phone, and either answer is remembered", async () => {
+test("d2: the times follow the phone when the User says so, and only a zone that is kept is never asked about again", async () => {
   const other = { ...person("agent", "Morgan Bailey") };
   const admin = { ...person("admin", "Ada Lin") };
   tables.profiles = [{ ...USER }, { ...VA }, other, admin] as unknown as Row[];
@@ -697,7 +697,7 @@ test("the User answers once whether the times follow her phone, and either answe
   await her("saveMyTimezone", { timezone: "America/Denver", user_id: other.id, id: other.id });
   assert.deepEqual(zones(), ["America/Denver", LA, LA, LA]);
   const answered = await her("me", {});
-  assert.deepEqual([answered.timezone_answered, answered.profile.timezone], [true, "America/Denver"]);
+  assert.deepEqual([answered.timezone_answered, answered.profile.timezone], [false, "America/Denver"]);
   const { actor_id, action, object_type, object_id, detail } = tables.audit_log[0];
   assert.deepEqual({ actor_id, action, object_type, object_id, detail }, { actor_id: USER.id, action: "profile.timezone", object_type: "profile", object_id: USER.id, detail: { timezone: "America/Denver", before: LA } });
 
@@ -706,6 +706,11 @@ test("the User answers once whether the times follow her phone, and either answe
   tables.profiles[2].timezone = "America/Detroit";
   await them("saveMyTimezone", { timezone: "America/Detroit" });
   assert.deepEqual([(await them("me", {})).timezone_answered, zones()[2]], [true, "America/Detroit"]);
+  // The last answer counts, whichever came before.
+  await her("saveMyTimezone", { timezone: "America/Denver" });
+  assert.equal((await her("me", {})).timezone_answered, true);
+  await her("saveMyTimezone", { timezone: LA });
+  assert.equal((await her("me", {})).timezone_answered, false);
 });
 
 test("approving the clear notes in one step leaves out a promise or a request without a day", async () => {
@@ -1611,4 +1616,30 @@ test("d20: a promise without a day does not hide the question about its day from
   // The day is known, so the question is answered.
   promise.follow_up_date = "2026-12-30";
   assert.deepEqual(await listed(), []);
+});
+
+test("d25: until the VA has settled it, the User says again what is right, and Undo brings back what was said before", async () => {
+  const [SAID, FIRST, SECOND] = ["The house has two bedrooms.", "The house has three bedrooms.", "The house has four bedrooms."];
+  Object.assign(note(), { section: "property", tag: null, statement: SAID, verdict: "approved", verified_by: VA.id, verified_at: "2026-12-20T09:00:00Z", follow_up_date: null, suggested_task: null, resolved_at: null, supersedes_id: null });
+  Object.assign(tables.events[0], { status: "submitted", submitted_at: "2026-12-20T09:00:00Z" });
+  tables.tasks = [];
+  const say = (statement?: string, extra: Row = {}) => user("answerFact", { fact_id: NOTE, answer: "not_right", from_statement: SAID, ...(statement ? { statement } : {}), ...extra });
+  const page = async (as: typeof va) => (await as("getProject", { project_id: PROJECT })).userAnswered.map((f: Row) => [f.statement, f.answer.text, f.answer.not_right, f.answer.day]);
+  await say(FIRST, { follow_up_date: "2027-01-08" });
+  const seen = (await va("getProject", { project_id: PROJECT })).userAnswered[0].answer.at;
+  await say(SECOND);
+  // The day she gave before stays with her new words.
+  for (const who of [user, va]) assert.deepEqual(await page(who), [[SAID, SECOND, "words", "2027-01-08"]]);
+  assert.deepEqual([note().statement, note().verdict], [SAID, "insufficient"]);
+  await user("answerFact", { fact_id: NOTE, answer: "undo" });
+  assert.deepEqual(await page(user), [[SAID, FIRST, "words", "2027-01-08"]]);
+  await say();
+  assert.deepEqual(await page(user), [[SAID, "This is not true.", "no", undefined]]);
+  await say(SECOND);
+  // The VA cannot settle words that are not on the screen any more.
+  await assert.rejects(va("settleAnswer", { fact_id: NOTE, from_statement: SAID, statement: FIRST, answer_at: seen }), { status: 409 });
+  await va("settleAnswer", { fact_id: NOTE, from_statement: SAID, statement: SECOND, answer_at: (await va("getProject", { project_id: PROJECT })).userAnswered[0].answer.at });
+  assert.deepEqual([note().statement, note().verdict, await page(user)], [SECOND, "edited", []]);
+  // Settled: what she says about the old words comes too late.
+  await assert.rejects(say(FIRST), { status: 409 });
 });

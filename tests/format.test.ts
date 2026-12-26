@@ -108,6 +108,8 @@ test("one map names the states, for the VA and for the User", () => {
   }
   // Without an assistant nobody is named.
   assert.equal(taskState("received", "user").label, "Sent");
+  // Finished without a file, on either side.
+  for (const viewer of ["va", "user"] as const) assert.deepEqual([taskState("delivered", viewer, "Patrick", true).label, taskState("delivered", viewer, "Patrick").label], ["Finished", "Delivered"]);
 });
 
 test("sources and feedback are named once", () => {

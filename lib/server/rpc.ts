@@ -63,13 +63,14 @@ import { DAY_LINE, afterLine, changeLine, corrected as correctedNote, correction
 import { byVerify, checkBy, datedWork, dayOf, earlyWork, localDay, promisedDay, worklistHandlers, type TicketNote } from "./worklist";
 import { ANSWERED, asNew, firstWords, newMessagesOn, questionIn, type Said } from "./unread";
 import { NOT_YOURS, USER_CLOSED } from "@/lib/words";
-import { FEEDBACK, answersSince, marksOn, newsFrom, placeOf } from "./news";
+import { FEEDBACK, answersSince, keepOpened, knownFromStart, marksOn, newsFrom, placeOf } from "./news";
 import { ESCALATED, LEAD_ANSWER, escalatedBy, leadAnswers } from "./escalation";
 import { sentBy } from "./sentBy";
 import { metDays } from "./cameBack";
 import { lostUsers } from "./lostUsers";
 import { lastWord } from "@/lib/lastWord";
-import { CANCELLED, OPENED, REOPENED, calledOff, firstOpened, givenOn, openedSince, unopenedOn } from "./opened";
+import { withoutFile } from "./done";
+import { CANCELLED, EDITED, OPENED, REOPENED, calledOff, firstOpened, givenOn, lastChanged, openedSince, unopenedOn } from "./opened";
 import { userNoteHandlers } from "./userNotes";
 import { lastTalk, withSummariesThatHold } from "./lastTalk";
 import { firstName, whoActed } from "@/lib/client/who";
@@ -1871,9 +1872,15 @@ async function agentSummaries(p: Profile): Promise<AgentSummary[]> {
   }));
 }
 
-/** The first name of the VA who opened each of these requests first, while it is not started. */
-async function seenBy(tasks: Pick<Task, "id" | "status">[]): Promise<Map<string, string>> {
-  const opened = await firstOpened(tasks.filter((t) => t.status === "received").map((t) => t.id), unread);
+/** The first name of the VA who has opened each of these requests as it is now, while it is not started: since anything on it, or for its client, last changed. */
+async function seenBy(tasks: Task[]): Promise<Map<string, string>> {
+  const sent = tasks.filter((t) => t.status === "received");
+  const ever = await firstOpened(sent.map((t) => t.id), unread);
+  if (ever.size === 0) return new Map();
+  const looked = sent.filter((t) => ever.has(t.id));
+  const [last, changes] = await Promise.all([lastChanged(looked.map((t) => t.id), unread), changesOn(looked)]);
+  for (const t of looked) for (const c of changes.get(t.id) ?? []) last.set(t.id, Math.max(last.get(t.id) ?? 0, Date.parse(c.at)));
+  const opened = await firstOpened(looked.map((t) => t.id), unread, last);
   if (opened.size === 0) return new Map();
   const names = await nameMap([...opened.values()].map((o) => o.by));
   return new Map([...opened].flatMap(([id, o]) => { const name = firstName(names[o.by ?? ""]); return name ? [[id, name] as const] : []; }));
@@ -1900,7 +1907,7 @@ async function projectList(agentId: string, forHer: boolean): Promise<ProjectLis
   const ids = projects.map((p) => p.id);
   const [events, tasks] = await Promise.all([
     everyOf<any>(ids, (part) => db().from("events").select("id,project_id,status,source,occurred_at,settles").in("project_id", part).order("id"), unread),
-    everyOf<any>(ids, (part) => db().from("tasks").select("id,project_id,agent_id,status,agent_feedback,title,description,eta,created_at,assigned_at,delivered_at,origin_fact_id").in("project_id", part).order("id"), unread),
+    everyOf<any>(ids, (part) => db().from("tasks").select("id,project_id,agent_id,status,agent_feedback,title,description,eta,created_at,assigned_at,delivered_at,origin_fact_id,requested_via").in("project_id", part).order("id"), unread),
   ]);
   const going = tasks.filter((t) => ["received", "in_progress"].includes(t.status));
   const settled = new Set<string>(events.filter((e) => ["ready", "in_review"].includes(e.status)).flatMap((e) => e.settles ?? []));
@@ -1950,10 +1957,11 @@ async function waitingOnHer(agentId: string, projects: Project[], tasks: Task[],
   const reviewed = (t: Task) => t.status === "delivered" && !!t.agent_feedback;
   // A question and finished work have a row of their own. One nobody ever sent is no request of hers.
   const quiet = tasks.filter((t) => ["received", "in_progress"].includes(t.status) || reviewed(t) || (t.status === "cancelled" && t.assigned_at));
-  const [asked, unopened, notes] = await Promise.all([
+  const [asked, unopened, notes, bare] = await Promise.all([
     questionsOn(tasks.filter((t) => t.status === "waiting"), agentId),
     unopenedOn(quiet.map((t) => t.id), agentId, unread),
     everyOf<Pick<Fact, "id" | "project_id" | "section" | "statement" | "verified_by" | "created_at">>(submittedIds, (part) => db().from("facts").select("id,project_id,section,statement,verified_by,created_at").in("event_id", part).eq("verdict", "insufficient").is("resolved_at", null).order("id"), unread),
+    withoutFile(tasks, projects.filter((p) => p.is_own).map((p) => p.id), unread),
   ]);
   // Nobody is asked about the notes of a past client.
   const past = new Set(projects.filter((p) => p.archived_at).map((p) => p.id));
@@ -1977,7 +1985,7 @@ async function waitingOnHer(agentId: string, projects: Project[], tasks: Task[],
   for (const { task, message, by: id } of news) if (task.status !== "cancelled" && message) add(task.project_id, { kind: "wrote", id: task.id, text: firstWords(message.body), by: by(id) });
   for (const { task, message, by: id } of news) if (task.status === "cancelled" && !message) add(task.project_id, { kind: "cancelled", id: task.id, text: task.title, by: by(id) });
   const done = tasks.filter((t) => t.status === "delivered" && !t.agent_feedback).map((task) => ({ task, at: task.delivered_at ?? task.created_at }));
-  for (const { task } of done.sort(newest)) add(task.project_id, { kind: "ready", id: task.id, text: task.title });
+  for (const { task } of done.sort(newest)) add(task.project_id, { kind: "ready", id: task.id, text: task.title, ...(bare.has(task.id) ? { no_file: true } : {}) });
   return { waiting, confirm };
 }
 
@@ -1989,10 +1997,11 @@ async function forHerPage(tasks: Task[], project: Project): Promise<{ tasks: Tas
     everyRow((from, to) => db().from("tasks").select("*").eq("project_id", project.id).eq("status", "cancelled").not("assigned_at", "is", null).order("created_at", { ascending: false }).order("id").range(from, to)),
   ]);
   const cancelled = await decorateTasks(off as Task[]);
-  const [names, struck] = await Promise.all([nameMap([...unopened.values()].map((n) => n.by)), struckTitles(cancelled, true)]);
+  const [names, struck, acts] = await Promise.all([nameMap([...unopened.values()].map((n) => n.by)), struckTitles(cancelled, true), logOf([CANCELLED, WITHDRAWN], cancelled.map((t) => t.id))]);
+  const offAt = new Map(acts.map((a) => [a.object_id, a.at]));
   return {
     tasks: tasks.map((t) => (unopened.has(t.id) ? { ...t, wrote: firstName(names[unopened.get(t.id)?.by ?? ""]) } : t)),
-    cancelled: cancelled.map((t) => (struck.has(t.id) ? { ...t, title_parts: struck.get(t.id) } : t)),
+    cancelled: cancelled.map((t) => ({ ...t, ...(struck.has(t.id) ? { title_parts: struck.get(t.id) } : {}), ...(offAt.has(t.id) ? { cancelled_at: offAt.get(t.id) } : {}) })),
   };
 }
 
@@ -2120,9 +2129,10 @@ async function decorateTasks(tasks: Task[]): Promise<Task[]> {
     doubtsOn(tasks.filter((t) => OPEN_WORK.includes(t.status)).map((t) => t.id)),
   ]);
   const [projects, events] = [q(projectRows) as any[], eventRows ? (q(eventRows) as any[]) : []];
-  const [kinds, moved, older, met] = await Promise.all([dayKinds(tasks, promised, unread), movedFrom(tasks, promised), etasOlder(tasks, promised), metDays(tasks, promised, unread)]);
+  const [kinds, moved, older, met, bare] = await Promise.all([dayKinds(tasks, promised, unread), movedFrom(tasks, promised), etasOlder(tasks, promised), metDays(tasks, promised, unread), withoutFile(tasks, projects.filter((p) => p.is_own).map((p) => p.id), unread)]);
   return tasks.map((t) => ({
     ...t,
+    ...(bare.has(t.id) ? { no_file: true } : {}),
     eta_older: older.has(t.id),
     promised: promised.get(t.id)?.day ?? null,
     day_kind: kinds.get(t.id)?.day_kind ?? null,
@@ -3121,7 +3131,9 @@ export const handlers: Record<string, Handler> = {
     let given: string | null = null;
     let ways = {};
     if (p.role === "agent") {
-      answered = (q(await db().from("audit_log").select("at").eq("action", "profile.timezone").eq("object_id", p.id).eq("actor_id", p.id).limit(1)) as { at: string }[]).length > 0;
+      // Only a zone that was kept is an answer for good. One taken over from a phone is asked about again on the next other one.
+      const [zone] = q(await db().from("audit_log").select("detail").eq("action", "profile.timezone").eq("object_id", p.id).eq("actor_id", p.id).order("at", { ascending: false }).limit(1)) as { detail: { timezone?: string; before?: string } | null }[];
+      answered = !!zone && zone.detail?.timezone === zone.detail?.before;
       const hers = await herAssistant(p.id);
       assistant = hers?.name ?? null;
       given = hers && (await newAssistant(p, hers.id, unread)) ? firstName(hers.name) : null;
@@ -3156,7 +3168,7 @@ export const handlers: Record<string, Handler> = {
     return { ok: true };
   },
 
-  /** The User's answer to whether the times follow her phone. Keeping the zone is an answer too, and it is asked only once. */
+  /** The User's answer to whether the times follow her phone. Once the zone is kept, it is not asked again. */
   async saveMyTimezone(ctx, args) {
     const p = me(ctx);
     if (p.role !== "agent") throw new RpcError("This action is only available to Users.", 403);
@@ -4411,8 +4423,10 @@ export const handlers: Record<string, Handler> = {
     if (!fact) throw new RpcError(NOTE_GONE, 404);
     const event = await loadEvent(p, fact.event_id);
     if (event.status !== "submitted") throw new RpcError("This conversation is open again. Settle the note there.", 409);
-    const answered = fact.verdict === "insufficient" && fact.resolved_at && fact.section !== "questions" && !!(await readOnNotes([fact.id], unread)).get(fact.id)?.answer;
-    if (!answered || fact.statement !== args.from_statement || (await newerAccepted([fact])).length) throw new RpcError(NOTE_CHANGED, 409);
+    const said = (await readOnNotes([fact.id], unread)).get(fact.id)?.answer;
+    const answered = fact.verdict === "insufficient" && fact.resolved_at && fact.section !== "questions" && !!said;
+    // The User can put her own words right until now. What the VA had on the screen is what is settled.
+    if (!answered || (args.answer_at !== undefined && args.answer_at !== said.at) || fact.statement !== args.from_statement || (await newerAccepted([fact])).length) throw new RpcError(NOTE_CHANGED, 409);
     const statement = args.statement === undefined ? (fact.statement as string) : str(args.statement, "The wording", 400);
     const held = await dayHeld(fact);
     const day = sentDay(args);
@@ -4454,6 +4468,7 @@ export const handlers: Record<string, Handler> = {
    * are kept beside it. asked: the VA's question her screen showed, or null for none.
    * answer "not_right": a verified note is not right. statement (and follow_up_date) is what is right, without it the note is
    * not true. The note keeps its words and who verified it, and goes back to the VA as one she answered. See settleAnswer.
+   * Until then she can say it again, and the last time counts.
    */
   async answerFact(ctx, args) {
     const p = me(ctx);
@@ -4467,9 +4482,14 @@ export const handlers: Record<string, Handler> = {
     const now = new Date().toISOString();
     const gone = "This was already answered.";
 
-    const [last] = answer === "undo" || answer === "answer" ? (q(await db().from("audit_log").select("actor_id,action,detail,at").in("action", ["fact.answer", "fact.answer_undo"]).eq("object_id", fact.id).order("at", { ascending: false }).limit(1)) as { actor_id: string; action: string; detail: any; at: string }[]) : [];
+    const [last] = ["undo", "answer", "not_right"].includes(answer) ? (q(await db().from("audit_log").select("actor_id,action,detail,at").in("action", ["fact.answer", "fact.answer_undo"]).eq("object_id", fact.id).order("at", { ascending: false }).limit(1)) as { actor_id: string; action: string; detail: any; at: string }[]) : [];
     if (answer === "undo" && last?.action === "fact.answer" && last.detail?.answer === "answer") {
       if (fact.verdict !== "insufficient" || !fact.resolved_at || last.actor_id !== p.id || Date.now() - new Date(last.at).getTime() > 15 * 60 * 1000) throw new RpcError("This answer can no longer be undone.", 409);
+      // What she had said before that stands again.
+      if (last.detail.was) {
+        wrote(await db().from("audit_log").insert({ actor_id: p.id, action: "fact.answer", object_type: "fact", object_id: fact.id, detail: last.detail.was }).select("id"));
+        return { ok: true };
+      }
       const back = wrote(await db().from("facts").update({ resolved_at: null, ...(last.detail.not_right ? { verdict: last.detail.before_verdict } : {}) }).eq("id", fact.id).eq("verdict", "insufficient").not("resolved_at", "is", null).select("id")) as { id: string }[];
       if (back.length === 0) throw new RpcError(gone, 409);
       const resolved = (last.detail.resolved ?? []) as string[];
@@ -4501,6 +4521,18 @@ export const handlers: Record<string, Handler> = {
     }
 
     if (answer === "not_right") {
+      // She says it again, in other words, while the VA has not settled it.
+      const { answer: before, settled } = fact.verdict === "insufficient" && fact.resolved_at ? ((await readOnNotes([fact.id], unread)).get(fact.id) ?? {}) : {};
+      if (before?.not_right && !settled && last?.action === "fact.answer" && last.actor_id === p.id && last.detail?.not_right && fact.statement === args.from_statement) {
+        const was = { ...last.detail, was: undefined };
+        const words = args.statement === undefined ? NOT_TRUE : str(args.statement, "The wording", 400);
+        const day = args.statement === undefined ? undefined : sentDay(args) === undefined ? was.day : sentDay(args);
+        // The VA may settle it at this moment.
+        const open = wrote(await db().from("facts").update({ resolved_at: now }).eq("id", fact.id).eq("verdict", "insufficient").eq("statement", fact.statement).not("resolved_at", "is", null).select("id")) as { id: string }[];
+        if (open.length === 0) throw new RpcError(NOTE_CHANGED, 409);
+        wrote(await db().from("audit_log").insert({ actor_id: p.id, action: "fact.answer", object_type: "fact", object_id: fact.id, detail: { ...was, words, not_right: args.statement === undefined ? "no" : "words", day, was } }).select("id"));
+        return { ok: true };
+      }
       if (!["approved", "edited"].includes(fact.verdict) || fact.resolved_at || !canSayNotRight(fact) || fact.statement !== args.from_statement) throw new RpcError(NOTE_CHANGED, 409);
       const words = args.statement === undefined ? NOT_TRUE : str(args.statement, "The wording", 400);
       const day = args.statement === undefined ? undefined : sentDay(args);
@@ -4771,7 +4803,17 @@ export const handlers: Record<string, Handler> = {
     const by = isStaff(p) ? sentBy(task, acts.findLast((a) => a.action === "task.assign")) : null;
     const sender = by && firstName((await nameMap([by.id]))[by.id]);
     const etaSet = task.eta ? acts.findLast((a) => a.action === "task.eta")?.at : undefined;
-    return { ...(by && sender ? { sent: { name: sender, at: by.at, logged: by.logged } } : {}), ...(etaSet ? { eta_set_at: etaSet } : {}), ...(isStaff(p) && opened ? { va_opened: opened } : {}), ...(isStaff(p) && (await calledOff(task, unread)) ? { can_reopen: true as const } : {}), task: { ...shown, ...(!isStaff(p) && opened && task.status === "received" ? { seen_by: opened.name } : {}), corrected: said, ...(isStaff(p) ? { new_message: asNew(fresh) } : task.status === "waiting" ? { asked_by: names[questionIn(rawMessages as Said[])?.sender_id ?? ""] ?? null } : {}), changed_since, changed_after: after.get(task.id) ?? [] }, ...(isStaff(p) ? { notice: await noticeOn(task, given, rawMessages, unread) } : {}), project, messages, files: await decorateFiles(files), contextEvents: events, ...(after_event_id ? { after_event_id } : {}), ...(draft !== undefined ? { draft } : {}) };
+    // What was written on it, or changed, since a VA last opened it. The page of the client writes down the first opening of
+    // one that can be New. One a VA wrote down has none, so its first is kept here, once there is something to have read.
+    const last = await lastChanged([task.id], unread);
+    const read = first ? (await firstOpened([task.id], unread, last)).get(task.id) : undefined;
+    const logged = !["in_app", "several"].includes(task.requested_via ?? "") && (task.status !== "received" || knownFromStart(task)) && !!last.get(task.id);
+    if (p.role === "va" && (first || logged) && !read && !["suggested", "cancelled", "dismissed"].includes(task.status)) await keepOpened("task", task.id, p, unread).catch(() => {});
+    // Under the last word of the User: that a VA has read it.
+    const word = rawMessages.findLast((m) => m.sender_role !== "system");
+    const reader = !isStaff(p) && read && word?.sender_role === "agent" && word.sender_id ? firstName((await nameMap([read.by]))[read.by ?? ""]) : null;
+    const seen = isStaff(p) ? undefined : (await seenBy([task])).get(task.id);
+    return { ...(reader && read ? { va_read: { name: reader, at: read.at } } : {}), ...(by && sender ? { sent: { name: sender, at: by.at, logged: by.logged } } : {}), ...(etaSet ? { eta_set_at: etaSet } : {}), ...(isStaff(p) && opened ? { va_opened: opened } : {}), ...(isStaff(p) && (await calledOff(task, unread)) ? { can_reopen: true as const } : {}), task: { ...shown, ...(seen ? { seen_by: seen } : {}), corrected: said, ...(isStaff(p) ? { new_message: asNew(fresh) } : task.status === "waiting" ? { asked_by: names[questionIn(rawMessages as Said[])?.sender_id ?? ""] ?? null } : {}), changed_since, changed_after: after.get(task.id) ?? [] }, ...(isStaff(p) ? { notice: await noticeOn(task, given, rawMessages, unread) } : {}), project, messages, files: await decorateFiles(files), contextEvents: events, ...(after_event_id ? { after_event_id } : {}), ...(draft !== undefined ? { draft } : {}) };
   },
 
   /**
@@ -4856,6 +4898,7 @@ export const handlers: Record<string, Handler> = {
     const needed = neededIn(args);
     const hour = needed ? neededTimeIn(args) : undefined;
     let row = Object.keys(patch).length ? (wrote(await db().from("tasks").update(patch).eq("id", task.id).select("*").single()) as Task) : task;
+    if (row.title !== task.title || row.description !== task.description) await audit(p, EDITED, "task", task.id);
     const has = needed === undefined ? null : (await ticketDays([task])).get(task.id)?.day ?? null;
     if (needed !== undefined && needed !== has) {
       const said = withHour(needed && has ? dayChanged(p.name, has, needed) : needed ? daySet(p.name, needed) : dayRemoved(p.name), hour);

@@ -1,7 +1,7 @@
 "use client";
 import { Fragment, useEffect, useRef, useState } from "react";
 import { rpc } from "@/lib/client/api";
-import { MAYBE_DROPPED, changeForUser, changedSinceWords, correctionForTicket, correctionForUser, dateTime, dayName, expectedOpen, hourOf, inSentence, requestParts, taskState } from "@/lib/client/format";
+import { MAYBE_DROPPED, changeForUser, changedSinceWords, correctionForTicket, correctionForUser, dateTime, dayName, expectedOpen, hourOf, inSentence, openedLine, requestParts, taskState } from "@/lib/client/format";
 import { backLine, notStarted, withBack } from "@/lib/client/back";
 import { OPENED_LINE, forHerToRead, originLine } from "@/lib/client/origin";
 import { hourSaid } from "@/lib/server/hour";
@@ -403,7 +403,7 @@ export function TaskCard({ taskId, row, corrected, vaName, tz, preview, onClose,
       </p>
     ) : null;
 
-  const status = task ? taskState(task.status, "user", vaName) : null;
+  const status = task ? taskState(task.status, "user", vaName, task.no_file) : null;
   const files = (data?.files ?? []).filter((f) => !(preview && f.kind === "deliverable" && f.status === "draft"));
   const deliverables = files.filter((f) => f.kind === "deliverable");
   const attachments = files.filter((f) => f.kind !== "deliverable");
@@ -495,6 +495,7 @@ export function TaskCard({ taskId, row, corrected, vaName, tz, preview, onClose,
         tz={tz}
         above={[requestParts(task.description).change ?? [], (task.changed_since ?? []).map((c) => c.statement)].flat()}
         placeholder={answerFirst ? ["Answer", firstName(task.asked_by)].filter(Boolean).join(" ") : ["Message", vaName].filter(Boolean).join(" ")}
+        below={data.va_read ? <p className="mt-1.5 text-right text-xs tabular-nums text-ink-3 pointer-coarse:text-[13px]">{openedLine(data.va_read.name, data.va_read.at, tz)}</p> : null}
         disabled={preview ? "Reply from the ticket." : task.status === "cancelled" ? "This request was cancelled." : null}
         onSent={() => {
           reload(true);

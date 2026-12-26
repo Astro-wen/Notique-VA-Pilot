@@ -690,7 +690,7 @@ export function ProjectView({ nav, projectId, tab, taskId, note }: { nav: VaNav;
                 <Badge tone={t.agent_feedback === "used_as_is" ? "ok" : t.agent_feedback === "not_used" ? "warn" : "neutral"}>{t.agent_feedback ? FEEDBACK_LABEL[t.agent_feedback] : "No answer yet"}</Badge>
               </div>
               <p className="mt-1 text-xs tabular-nums text-ink-3">
-                Delivered {inSentence(dateTime(t.delivered_at, tz))}
+                {t.no_file ? "Finished" : "Delivered"} {inSentence(dateTime(t.delivered_at, tz))}
                 {Number(t.logged_ms) >= 30 * 1000 ? `, ${minutes(Number(t.logged_ms))} logged` : ""}
               </p>
               <div className="mt-2 space-y-2">

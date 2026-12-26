@@ -4016,3 +4016,76 @@ test("d40: only a day that was put on a promise after the submit says that it ca
   await put(null);
   assert.deepEqual(await late(), [[null, false], [other, false]]);
 });
+
+test("d73, d74: the User reads that a VA has seen a request only while nothing changed on it since", async () => {
+  const { id } = (await user("createTask", { project_id: PROJECT, title: "Order the yard sign", description: "For the lawn." })) as Row;
+  const open = async () => {
+    await va("getProject", { project_id: PROJECT });
+    await va("vaOpened", { project_id: PROJECT, place: "task", task_id: id });
+  };
+  const seen = async () => {
+    const home = (await user("listProjects", {}) as unknown as Row[])[0].with_assistant.find((t: Row) => t.id === id);
+    const page = (await user("getProject", { project_id: PROJECT })).tasks.find((t: Row) => t.id === id);
+    const one = await user("getTask", { task_id: id });
+    assert.deepEqual([home.seen_by, page.seen_by], [one.task.seen_by, one.task.seen_by]);
+    return [one.task.seen_by, one.va_read?.name];
+  };
+  const first = VA.name.split(" ")[0];
+  assert.deepEqual(await seen(), [undefined, undefined]);
+  await open();
+  assert.deepEqual(await seen(), [first, undefined]);
+  const changes: [string, () => Promise<unknown>, string | undefined][] = [
+    ["a message", () => user("sendTaskMessage", { task_id: id, body: "Red, please." }), first],
+    ["a day", () => user("updateTask", { task_id: id, needed_by: "2027-01-08" }), first],
+    ["a title", () => user("updateTask", { task_id: id, title: "Order two yard signs" }), first],
+    ["details", () => user("updateTask", { task_id: id, description: "For the lawn and the corner." }), first],
+  ];
+  for (const [what, change, read] of changes) {
+    await change();
+    assert.deepEqual(await seen(), [undefined, undefined], what);
+    // The ticket loads again on the screen of the VA. That is an opening, with nothing New or Changed about it.
+    await va("getTask", { task_id: id });
+    assert.deepEqual(await seen(), [first, read], what);
+  }
+  // Nothing was changed, so nothing is taken back, and what the VA writes takes nothing back either.
+  await user("updateTask", { task_id: id, title: "Order two yard signs" });
+  assert.deepEqual(await seen(), [first, first]);
+  await va("sendTaskMessage", { task_id: id, body: "On it." });
+  assert.deepEqual(await seen(), [first, undefined]);
+  // Once somebody works on it, the line under a new message still tells.
+  Object.assign(tables.tasks.find((t) => t.id === id) as Row, { status: "in_progress" });
+  await user("sendTaskMessage", { task_id: id, body: "Thank you." });
+  assert.deepEqual(await seen(), [undefined, undefined]);
+  await va("getTask", { task_id: id });
+  assert.deepEqual(await seen(), [undefined, first]);
+  assert.ok(!("va_read" in (await va("getTask", { task_id: id }))));
+  // One the VA wrote down is never New. What the User writes on it is read there too.
+  const logged = (await va("createTask", { project_id: PROJECT, title: "Call the painter", requested_via: "text" })) as Row;
+  await user("sendTaskMessage", { task_id: logged.id, body: "After five." });
+  assert.equal((await user("getTask", { task_id: logged.id })).va_read, undefined);
+  await va("getTask", { task_id: logged.id });
+  assert.equal((await user("getTask", { task_id: logged.id })).va_read?.name, first);
+});
+
+test("d5, d49, d6: work finished without a file says so in every list, and a cancelled request when that was", async () => {
+  const many = (await user("createTask", { project_id: PROJECT, title: "Notes about several clients" })) as Row;
+  const sign = (await user("createTask", { project_id: PROJECT, title: "Order the yard sign", needed_by: "2027-01-08" })) as Row;
+  const row = (id: string) => tables.tasks.find((t) => t.id === id) as Row;
+  Object.assign(row(many.id), { requested_via: "several", status: "delivered", delivered_at: new Date((clock += 1000)).toISOString() });
+  Object.assign(row(sign.id), { status: "delivered", delivered_at: new Date((clock += 1000)).toISOString() });
+  const lists = async (id: string) => [
+    (await user("listProjects", {}) as unknown as Row[])[0].waiting.find((r: Row) => r.id === id)?.no_file,
+    (await user("getProject", { project_id: PROJECT })).tasks.find((t: Row) => t.id === id).no_file,
+    (await user("getTask", { task_id: id })).task.no_file,
+    (await va("vaTasks", { agent_id: USER.id }) as unknown as Row[]).find((t) => t.id === id)?.no_file,
+    (await va("getTask", { task_id: id })).task.no_file,
+  ];
+  assert.deepEqual([await lists(many.id), await lists(sign.id)], [Array(5).fill(true), Array(5).fill(undefined)]);
+  tables.files.push({ id: randomUUID(), task_id: many.id, project_id: PROJECT, name: "All.pdf", kind: "deliverable", status: "delivered", created_at: new Date((clock += 1000)).toISOString() });
+  assert.deepEqual(await lists(many.id), Array(5).fill(undefined));
+
+  Object.assign(row(sign.id), { status: "received", delivered_at: null });
+  await user("cancelTask", { task_id: sign.id });
+  const cancelled = (await user("getProject", { project_id: PROJECT })).cancelled.find((t: Row) => t.id === sign.id);
+  assert.equal(cancelled.cancelled_at, tables.audit_log.findLast((a) => a.action === "task.cancel" && a.object_id === sign.id)!.at);
+});

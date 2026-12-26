@@ -29,7 +29,7 @@ export function Waiting({ project, vaName, tz, onRequest, onNotes }: { project: 
   const who = (r: WaitingRow) => whoActed(r.by, vaName);
   const title = (r: WaitingRow) => <RowTitle title={r.text} parts={r.title_parts} />;
   const say = (r: WaitingRow): [React.ReactNode, string?] =>
-    r.kind === "ready" ? [<>Ready: {title(r)}</>] : r.kind === "cancelled" ? [<>{who(r)} cancelled: {title(r)}</>] : [r.kind === "wrote" ? `${who(r)} wrote` : `${who(r)} has a question`, r.text];
+    r.kind === "ready" ? [<>{r.no_file ? "Done" : "Ready"}: {title(r)}</>] : r.kind === "cancelled" ? [<>{who(r)} cancelled: {title(r)}</>] : [r.kind === "wrote" ? `${who(r)} wrote` : `${who(r)} has a question`, r.text];
   // A time that misses the promised day is said here too, so that she can tell her client.
   const late = (r: WaitingRow) => {
     const due = r.request && expectedOpen(r.request, tz);

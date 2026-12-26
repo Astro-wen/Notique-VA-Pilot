@@ -4,7 +4,7 @@
  */
 import { OPEN_WORK } from "@/lib/tickets";
 import type { Task } from "@/lib/types";
-import { everyOf } from "./needed";
+import { NEEDED_BY, everyOf, inParts } from "./needed";
 import { db } from "./supabase";
 import { questionIn, type Said } from "./unread";
 
@@ -121,11 +121,40 @@ export async function openedSince(task: Pick<Task, "id" | "agent_id">, at: strin
   return rows.length ? { at: rows.find((r) => r.actor_id === task.agent_id)?.at ?? null } : null;
 }
 
-/** When a VA first opened each of these tickets, and who, from the record of openings, which starts on December 25, 2026. An admin who looked is left out. */
-export async function firstOpened(taskIds: string[], fail: (error: unknown) => Error): Promise<Map<string, { at: string; by: string | null }>> {
+/** Somebody changed the name or the details of a request. */
+export const EDITED = "task.edit";
+
+/**
+ * When each of these requests last changed for whoever works on it, in milliseconds: what the User or the product wrote
+ * on it, its day, its hour, its words, and a file that was added. Zero for one that is as it was sent.
+ */
+export async function lastChanged(taskIds: string[], fail: (error: unknown) => Error): Promise<Map<string, number>> {
+  const read = await inParts(taskIds, 60, async (ids) => {
+    const [said, acts, files] = await Promise.all([
+      db().from("task_messages").select("task_id,created_at").in("task_id", ids).in("sender_role", ["agent", "system"]).order("created_at", { ascending: false }).limit(1000),
+      db().from("audit_log").select("object_id,at").in("action", [EDITED, NEEDED_BY, "task.follow"]).in("object_id", ids).order("at", { ascending: false }).limit(1000),
+      db().from("files").select("task_id,created_at").in("task_id", ids).eq("kind", "attachment").order("created_at", { ascending: false }).limit(1000),
+    ]);
+    const bad = said.error ?? acts.error ?? files.error;
+    if (bad) throw fail(bad);
+    return [
+      ...((acts.data ?? []) as { object_id: string; at: string }[]).map((r) => [r.object_id, r.at] as const),
+      ...([...(said.data ?? []), ...(files.data ?? [])] as { task_id: string; created_at: string }[]).map((r) => [r.task_id, r.created_at] as const),
+    ];
+  });
+  const last = new Map(taskIds.map((id) => [id, 0]));
+  for (const [id, at] of read) last.set(id, Math.max(last.get(id) ?? 0, Date.parse(at)));
+  return last;
+}
+
+/**
+ * When a VA first opened each of these tickets, and who, from the record of openings, which starts on December 25, 2026.
+ * An admin who looked is left out. after: only an opening later than this counts, by ticket, in milliseconds.
+ */
+export async function firstOpened(taskIds: string[], fail: (error: unknown) => Error, after?: Map<string, number>): Promise<Map<string, { at: string; by: string | null }>> {
   type Row = { object_id: string; actor_id: string | null; at: string };
   const rows = await everyOf<Row>(taskIds, (ids) => db().from("audit_log").select("object_id,actor_id,at").eq("action", "va.opened").eq("object_type", "task").eq("detail->>role", "va").in("object_id", ids).order("at", { ascending: true }).order("id"), fail);
   const first = new Map<string, { at: string; by: string | null }>();
-  for (const r of rows) if (!first.has(r.object_id)) first.set(r.object_id, { at: r.at, by: r.actor_id });
+  for (const r of rows) if (!first.has(r.object_id) && Date.parse(r.at) > (after?.get(r.object_id) ?? 0)) first.set(r.object_id, { at: r.at, by: r.actor_id });
   return first;
 }

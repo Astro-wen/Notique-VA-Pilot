@@ -2,7 +2,8 @@
 import { clientOf } from "@/lib/ownCard";
 import { firstName } from "@/lib/client/who";
 import type { AmountPart } from "@/lib/client/amounts";
-import type { DoneItem, WorkTarget } from "@/lib/types";
+import { SEVERAL } from "@/lib/several";
+import type { DoneItem, Task, WorkTarget } from "@/lib/types";
 import { everyOf, inParts, logRows } from "./needed";
 import { db } from "./supabase";
 
@@ -52,6 +53,18 @@ async function withNames(done: Omit<Finished, "by">[], fail: Fail): Promise<Fini
   });
   const names = new Map(people.map((p) => [p.id, firstName(p.name)]));
   return done.map((d) => ({ ...d, by: names.get(d.actor_id ?? "") ?? null }));
+}
+
+/** The finished tickets among these that carry no file: notes about several clients, and an answer on what is about no client (ownIds: those cards). */
+export async function withoutFile(tasks: Pick<Task, "id" | "status" | "project_id" | "requested_via">[], ownIds: string[], fail: Fail): Promise<Set<string>> {
+  const may = tasks.filter((t) => t.status === "delivered" && (t.requested_via === SEVERAL || ownIds.includes(t.project_id))).map((t) => t.id);
+  const files = await inParts(may, 100, async (ids) => {
+    const res = await db().from("files").select("task_id").in("task_id", ids).eq("kind", "deliverable");
+    if (res.error) throw fail(res.error);
+    return (res.data ?? []) as { task_id: string }[];
+  });
+  const has = new Set(files.map((f) => f.task_id));
+  return new Set(may.filter((id) => !has.has(id)));
 }
 
 /** Both kinds together, as Today lists them for this viewer. */

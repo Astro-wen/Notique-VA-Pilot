@@ -174,6 +174,9 @@ export function FactRow({ fact, tz, action, asUser, userName, sourced, mixed = t
 /** Work the User asked for is done once its ticket is delivered. A promise still has to reach the client. */
 const isDelivered = (f: Fact) => f.tag === "Request" && !!f.work_delivered_at;
 
+/** What she corrects: the note, or what she said herself while her assistant has not settled that. */
+const asSaid = (f: Fact): Fact => (f.answer?.not_right === "words" ? { ...f, statement: f.answer.text, follow_up_date: f.answer.day === undefined ? f.follow_up_date : f.answer.day } : f);
+
 /** How long Undo stays beside what she just said about a note. */
 const UNDO_MS = 8000;
 
@@ -251,8 +254,8 @@ export function DealFacts({
     if (!notRight || busy) return;
     const { fixes, vaName, say, undo } = notRight;
     if (to && to !== "no") {
-      if (fixes.same(fact)) return fixes.stop(fact.id);
-      const missing = fixes.missing(fact);
+      if (fixes.same(asSaid(fact))) return fixes.stop(fact.id);
+      const missing = fixes.missing(asSaid(fact));
       if (missing) return setFailed({ id: fact.id, message: missing });
     }
     const goes = to === "no" && !!fact.unverified;
@@ -312,6 +315,8 @@ export function DealFacts({
               {b.rows.map((f) => {
                 // She answered, and the VA has not approved or edited the note since.
                 const unsettled = !!f.answer && f.verdict === "insufficient";
+                // Until then she can put her own words right.
+                const canSay = canSayNotRight(f) && (!unsettled || !!f.answer?.not_right);
                 const canClose = !f.unverified && !unsettled && OPEN_SECTIONS.includes(f.section);
                 const say = f.section === "next_steps" ? "Mark done" : "Mark resolved";
                 if (!resolveInPlace) return <FactRow key={f.id} fact={f} tz={tz} asUser={asUser} mixed={mixed} change={changes?.get(f.id)} />;
@@ -319,24 +324,26 @@ export function DealFacts({
                   <AnswerRow key={f.id} answered={answered} row={f}>
                     {(held) => (
                       <div id={`note-${f.id}`} className="-mx-2 rounded-lg px-2">
-                        {notRight?.fixes.open === f.id && !unsettled ? (
+                        {notRight?.fixes.open === f.id && canSay ? (
                           <div className="py-3">
                             <p className="mb-2 text-[15px] font-semibold">What is right?</p>
                             <FixNote
-                              fact={f}
+                              fact={asSaid(f)}
                               fixes={notRight.fixes}
                               label="What is right?"
                               busy={busy === `${f.id}:say`}
                               onTyped={() => setFailed(null)}
-                              onSave={() => void tell(f, notRight.fixes.result(f))}
+                              onSave={() => void tell(f, notRight.fixes.result(asSaid(f)))}
                               onCancel={() => {
                                 notRight.fixes.stop(f.id);
                                 setFailed(null);
                               }}
                               beside={
-                                <Button size="sm" variant="ghost" busy={busy === `${f.id}:no`} onClick={() => void tell(f, "no")}>
-                                  Not true
-                                </Button>
+                                f.answer?.not_right === "no" ? null : (
+                                  <Button size="sm" variant="ghost" busy={busy === `${f.id}:no`} onClick={() => void tell(f, "no")}>
+                                    Not true
+                                  </Button>
+                                )
                               }
                             />
                           </div>
@@ -350,7 +357,7 @@ export function DealFacts({
                           mixed={mixed}
                           change={changes?.get(f.id)}
                           inside={
-                            notRight && !unsettled && canSayNotRight(f) ? (
+                            notRight && canSay ? (
                               <Button
                                 variant="ghost"
                                 size="sm"

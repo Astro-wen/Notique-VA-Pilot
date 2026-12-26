@@ -101,7 +101,7 @@ def handle(fn, a):
         ME.update(phone=a["phone"], profile=dict(ME["profile"], name=a["name"]))
         return {"ok": True}
     if fn == "saveMyTimezone":
-        ME.update(timezone_answered=True, profile=dict(ME["profile"], timezone=a["timezone"]))
+        ME.update(timezone_answered=a["timezone"] == ME["profile"]["timezone"], profile=dict(ME["profile"], timezone=a["timezone"]))
         return ME["profile"]
     if fn == "listProjects":
         ts = visible_tasks()
@@ -617,8 +617,9 @@ def main():
         page.reload()
         page.wait_for_selector("text=Dana Whitfield (run test)")
         check("It is not asked again", "Keep Central time" not in text())
-        asks = page.locator("[data-tour='home-waiting'] li", has_text="Still need two house cleaners?")
+        asks = page.locator("[data-tour='home-waiting'] li", has_text="Still need this?")
         asks.first.wait_for()
+        check("d45: the question is always the same, with the name of the request under it", "Still need this?\nFind two house cleaners" in asks.first.inner_text(), asks.first.inner_text())
         check("A request that may be off is a question under Waiting on you", "Find two house cleaners" not in page.locator("[data-tour='home-with']").inner_text() and "Nothing is waiting on you" not in text())
         page.click("button:has-text('Still need it')")
         receipt("Still with VA1.").wait_for()
@@ -783,6 +784,7 @@ def main():
         check("No script errors on the page", not errors, "; ".join(errors)[:300])
         notices(browser, session)
         clients(browser, session)
+        small_words(browser, session)
         her_requests(browser, session)
         browser.close()
     failed = [r for r in RESULTS if not r[1]]
@@ -1305,6 +1307,137 @@ def her_requests(browser, session):
     S.pop("moved")
     S.pop("files")
     ctx.close()
+
+
+def small_words(browser, session):
+    """What her phone says of finished, cancelled, deleted and unreadable things, and what the pages before sign in say."""
+    S.update(fresh_state())
+    before = copy.deepcopy(ME)
+    slow = {"list": False}
+    named = {"name": "Aaron", "phone": "+13105550123", "email": None}
+    state = {}
+    S["tasks"] = [dict(task(1, "delivered", "several", "Notes about several clients"), delivered_at=NOW, no_file=True, agent_feedback="used_as_is"), dict(task(2, "delivered", "in_app", "Find the HOA dues"), delivered_at=NOW, agent_feedback="used_as_is"),
+                  dict(task(3, "cancelled", "in_app", "Order a sign rider"), promised="2026-12-20", needed_by="2026-12-20", cancelled_at=NOW)]
+    S["news"] = [{"kind": "ready", "id": S["tasks"][0]["id"], "text": "Notes about several clients", "no_file": True}, {"kind": "ready", "id": S["tasks"][1]["id"], "text": "Find the HOA dues"}]
+    S["confirm"] = [dict(fact(9, "questions", None, None, "Whether Dana signs is open."), verdict="insufficient", question="Will Dana sign?", asked_by="Wade Cole")]
+    S["facts"] = [dict(fact(5, "needs", "Must have", None, "The home needs three bedrooms."), verdict="insufficient")]
+    S["said"] = {"text": "The home needs four bedroms.", "question": None, "at": NOW, "not_right": "words"}
+    card = {"gone": False}
+
+    def answer(route):
+        body = json.loads(route.request.post_data or "{}")
+        fn, args = body.get("fn"), body.get("args") or {}
+        if fn == "answerFact" and args["answer"] == "not_right":
+            S["calls"].append((fn, args))
+            S["said"] = dict(S["said"], text=args["statement"])
+            data = {"ok": True}
+        else:
+            data = handle(fn, args)
+        if fn == "setupStatus":
+            data = {"needsSetup": state.get("setup", False), "problem": None}
+        if fn == "notiqueContact":
+            data = named
+        if fn == "listProjects":
+            data = [] if card["gone"] else data
+            if slow["list"]:
+                S.setdefault("held", []).append(route)
+                return None
+        if fn == "deleteProject":
+            card["gone"] = slow["list"] = True
+        if fn == "getProject":
+            data["failedUploads"] = [{"id": "u1", "title": "Offer letter.docx", "unreadable": True}, {"id": "u2", "title": "Walk through"}]
+            data["facts"], data["userAnswered"] = [], [dict(S["facts"][0], answer=S["said"])]
+            data["contacts"] = []
+            if state.get("bare"):
+                data.update(empty=True, events=[], userAnswered=[], needsInput=[], tasks=[], cancelled=[], failedUploads=[], pendingEvents=0)
+        if fn == "me" and state.get("out"):
+            return route.fulfill(status=401, content_type="application/json", body=json.dumps({"error": "This account is closed.", "code": "closed"}))
+        route.fulfill(status=200, content_type="application/json", body=json.dumps({"data": data}))
+
+    ctx = browser.new_context(viewport={"width": 390, "height": 844}, is_mobile=True, has_touch=True, timezone_id="America/Los_Angeles")
+    ctx.add_init_script(f"localStorage.setItem('sb-crrrdtqdkocgwrxvxqcd-auth-token', {json.dumps(json.dumps(session))});")
+    page = ctx.new_page()
+    page.clock.set_fixed_time(NOW)
+    page.route("**/api/rpc", answer)
+    # The sign in still holds: it is the account that is closed.
+    page.route("**://*.supabase.co/**", lambda r: r.fulfill(status=200, content_type="application/json", body=json.dumps(session["user"])) if "/auth/v1/user" in r.request.url else r.abort())
+    main = lambda: " ".join(page.inner_text("main").split())
+
+    ME.update(timezone_answered=False, profile=dict(ME["profile"], timezone="America/New_York"))
+    page.goto(f"{BASE}/agent")
+    page.click("button:has-text('Use Pacific time')")
+    page.locator("button:has-text('Use Pacific time')").wait_for(state="detached")
+    ME["profile"]["timezone"] = "America/Chicago"
+    page.goto(f"{BASE}/agent")
+    page.click("button:has-text('Keep Central time')")
+    page.locator("button:has-text('Keep Central time')").wait_for(state="detached")
+    page.goto(f"{BASE}/agent")
+    page.wait_for_selector("[data-tour='home-waiting']")
+    check("d2: after Use it asks again on another clock, and after Keep it does not", "Central time" not in main() and sum(f == "saveMyTimezone" for f, _ in S["calls"]) == 2)
+    check("d5: work finished without a file is done, and a file is ready", "Done: Notes about several clients" in main() and "Ready: Find the HOA dues" in main(), main())
+
+    page.goto(f"{BASE}/agent?project={PID}")
+    page.wait_for_selector("text=We could not read")
+    check("d64: each conversation that could not be read has its name and what to do", 'We could not read "Offer letter.docx". Add another copy.' in main() and 'We could not read "Walk through". VA1 will try again.' in main(), main())
+    page.fill("textarea", "Yes, on Monday.")
+    page.click("button:text-is('Send answer')")
+    page.locator("[role=status]", has_text="Sent to").wait_for()
+    check("d79: an answer goes to the assistant she has now", "Sent to VA1." in main() and "Sent to Wade" not in main(), main())
+
+    page.click("section h3 button")
+    note = page.locator("[id^='note-']", has_text="You said: The home needs four bedroms.")
+    note.locator("button[aria-expanded=false]").click()
+    note.locator("button:text-is('Not right')").click()
+    check("d25: her own words stand in the box", page.locator("[id^='note-'] textarea").input_value() == "The home needs four bedroms.")
+    page.fill("[id^='note-'] textarea", "The home needs four bedrooms.")
+    page.click("[id^='note-'] button:text-is('Save')")
+    page.wait_for_selector("text=You said: The home needs four bedrooms.")
+    sent = last_call("answerFact")
+    check("d25: the note keeps its sentence and gets the new words", sent.get("from_statement") == "The home needs three bedrooms." and sent.get("statement") == "The home needs four bedrooms.", str(sent))
+
+    page.click("[role=tab]:has-text('Requests')")
+    row = lambda name: page.locator("li button", has_text=name).inner_text()
+    check("d5: her list says Finished without a file and Delivered with one", "Finished today at 9:10 AM" in row("several clients") and "Delivered today at 9:10 AM" in row("HOA dues"), main())
+    page.click("button:has-text('Cancelled')")
+    page.locator("li button", has_text="Order a sign rider").wait_for()
+    check("d6: a cancelled request says when, and no promised day", "Cancelled today at 9:10 AM" in row("sign rider") and "Dec 20" not in row("sign rider"), row("sign rider"))
+
+    state["bare"] = True
+    page.goto(f"{BASE}/agent")
+    page.locator("[data-tour='project-list'] button", has_text="Dana Whitfield").click()
+    page.click("[aria-label='Edit client']")
+    page.click("button:text-is('Delete client')")
+    page.click("[data-modal] button:text-is('Delete')")
+    page.wait_for_url(f"{BASE}/agent")
+    page.wait_for_timeout(600)
+    check("d46: a deleted client is gone from home before the list is loaded again", "held" in S and "Dana Whitfield" not in main() and "Notes about several clients" not in main(), main())
+    slow["list"] = False
+    for route in S.pop("held"):
+        route.abort()
+
+    state["out"] = True
+    page.goto(f"{BASE}/login")
+    page.wait_for_selector("text=This account is closed.")
+    page.wait_for_selector("a[href='tel:+13105550123']")
+    check("d10: a closed account says whom to ask once, with links", main().count("(310) 555 0123") == 1 and "Forgot your password?" not in main() and page.locator("[role=alert] a[href='sms:+13105550123']").count() == 1, main())
+
+    state.clear()
+    state["setup"] = True
+    page.goto(f"{BASE}/setup")
+    page.wait_for_selector("button:has-text('Create admin account')")
+    page.locator("input").nth(0).fill("Ada")
+    page.fill("input[type=email]", "ada@example.com")
+    page.fill("input[type=password]", "abcde")
+    page.click("button:has-text('Create admin account')")
+    page.wait_for_selector("text=Use at least 8 characters.")
+    check("d9: a short password is said under its field, and nothing is sent", page.evaluate("document.querySelector('form').noValidate") and last_call("setupAdmin") is None and "Enter a" not in main(), main())
+    page.fill("input[type=password]", "abcdefgh")
+    check("d9: the line goes once the password is long enough", "Use at least" not in main(), main())
+    for k in ("news", "said"):
+        S.pop(k)
+    ctx.close()
+    ME.clear()
+    ME.update(before)
 
 
 if __name__ == "__main__":

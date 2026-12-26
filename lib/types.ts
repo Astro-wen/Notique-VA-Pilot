@@ -338,11 +338,15 @@ export interface Task {
   changed_after?: ChangedSince[];
   /** getTask only: what the note this was opened from said then and says now, when the User corrected it or a later conversation made the promise anew. The ticket keeps its own words. */
   corrected?: { before: string; statement: string; /** The day the request has now. */ day?: string | null } | null;
+  /** Finished work that carries no file, so nothing is ready to take. */
+  no_file?: boolean;
+  /** To the User, on a cancelled request: when that was. */
+  cancelled_at?: string;
   /** To the User, while it waits for her answer: who asked. Null when that person is not known any more. */
   asked_by?: string | null;
   /** In lists, only where an amount or a day in the title has a new one: the title in parts, struck as the opened request strikes it. */
   title_parts?: AmountPart[];
-  /** To the User, while nobody has started: the first name of the VA who opened it first. */
+  /** To the User, while nobody has started: the first name of a VA who opened it since it last changed. */
   seen_by?: string;
   /** On her client page, while it waits for her answer: what was asked, in one line, as on home. */
   question?: string;
@@ -446,7 +450,7 @@ export interface MeResult {
   assistant_email?: string | null;
   /** For users: the first name of an assistant who took over since they were last here, until they say they have read it. */
   new_assistant?: string;
-  /** For users: whether they have said which time zone their times are shown in. False for everyone else. */
+  /** For users: whether they kept their time zone when their phone was on another one. Then nothing asks again. False for everyone else. */
   timezone_answered: boolean;
   /** Whether a mailbox can be connected on this site. Without one, no screen speaks of email. */
   mail: boolean;
@@ -666,6 +670,8 @@ export interface WaitingRow {
   request?: NonNullable<ProjectListItem["with_assistant"]>[number];
   /** On finished work: something about the client changed since it was delivered. */
   changed?: boolean;
+  /** As on a Task. */
+  no_file?: boolean;
 }
 
 /** AI first draft of a ticket's deliverable. Staff only. */
@@ -806,6 +812,8 @@ export interface TaskDetail {
   contextEvents: { id: string; title: string; occurred_at: string }[];
   /** For staff: the later conversation that the first line of the ticket names. */
   after_event_id?: string;
+  /** For the User, where the last word is hers: the VA who opened it since, and when. */
+  va_read?: { name: string; at: string };
   /** For staff: the VA who opened it first, and when. Not there while no VA has. */
   va_opened?: { name: string; at: string };
   /** For staff: who sent it, or with logged the VA who wrote it down for the User, and when. Not there when nobody did. */
