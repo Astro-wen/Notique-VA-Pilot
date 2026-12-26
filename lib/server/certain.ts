@@ -474,7 +474,9 @@ export function herName(text: string, first: string | null | undefined, around =
   text = text.replace(/\b(until|unless) the agent(?=\s+(?:(?:has|can)\s+)?(?:fill|suppl)(?:s|ed|y|ies|ied)?\b)/g, `$1 ${first}`);
   // What the model calls "the agent's notes" is what it was given, and that is hers.
   if (OTHERS.test(around)) return text;
-  text = text.replace(/\b[Tt]he agent(?=['’]s\s+notes\b)/g, first);
+  text = text.replace(/\b[Tt]he agent(?=['’]s\s+(?:own\s+)?(?:notes|calendar|files?|records)\b)/g, first);
+  // "Note expected ranges if the agent wants them", and not "ask Carla if the agent wants to see it".
+  text = text.replace(/\bif the agent(?=\s+wants\b)/g, (all, at: number) => (/\b(?:ask|check|confirm|find\s+out|see|know)s?\b/i.test(text.slice(0, at).split(/[.!?;,\n]/).at(-1) as string) ? all : `if ${first}`));
   // "So the agent can see how the five were chosen": the work is done for her, beside a listing too. Not "Ask Carla for it so the agent can review it", and not a visit to the home.
   text = text.replace(/\b(so(?:\s+that)?) the agent(?=\s+can\s+(?:send|review|see(?!\s+(?:it|(?:(?:the|her|his|their)\s+)?(?:\d|(?:home|house|condo|unit|property|place|townhouse)\b))))\b)/g, (all, so: string, at: number) => {
     const before = text.slice(0, at).split(/[.!?;\n]/).at(-1) as string;
@@ -490,7 +492,7 @@ export function herName(text: string, first: string | null | undefined, around =
     // "Carla Dunn has the keys. The agent will call", "Ask Carla for a time so the agent can show it": then it may be Carla.
     .replace(she, (all, t: string, at: number) => ((t === "T" ? /(?<!\d\s)\b\p{Lu}\p{Ll}+\s+\p{Lu}\p{Ll}+/u : /\b[Aa]sks?\s+\p{Lu}[^.!?]*$/u).test(text.slice(0, at)) ? all : first))
     // "Confirm the $340,000 price ceiling with the agent", and never what the listing agent has: a time for a showing, the lockbox, whether the home is still for sale.
-    .replace(new RegExp(`((?:^|[.;,]\\s+|\\b(?:and|then)\\s+)(?:confirm|check|verify|review|discuss)\\s+(?:(?:(?!${ABOUT_A_HOME})[^.;])+?\\s)??with\\s+)the agent(?=\\s*(?:[.,;)]|$)|\\s+(?:the|her|his|(?:that|which)(?!\\s+${SELLS})|whether|what|when|before|after|by|so|if|unless|until|first|again|and\\s+then|because|since|about)\\b(?![^.;]*${ABOUT_A_HOME}))`, "gi"), (_, lead: string) => lead + first);
+    .replace(new RegExp(`((?:^|[.;,]\\s+|\\b(?:and|then)\\s+)(?:confirm|check|verify|review|discuss)\\s+(?:(?:(?!${ABOUT_A_HOME})[^.;])+?\\s)??with\\s+)the agent(?=\\s*(?:[.,;)]|$)|\\s+(?:the|her|his|(?:that|which)(?!\\s+${SELLS})|whether|what|when|before|after|by|or|so|if|unless|until|first|again|and\\s+then|because|since|about)\\b(?![^.;]*${ABOUT_A_HOME}))`, "gi"), (_, lead: string) => lead + first);
 }
 
 /** The line of a draft that says what it is for names her. Every other line of a draft can be a letter to somebody else. */

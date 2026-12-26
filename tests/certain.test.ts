@@ -303,8 +303,19 @@ test("she is called by her name, and somebody else's agent is not her", () => {
   assert.equal(herName("The search area is not known yet. The agent needs to supply it before listings are searched.", "Marian"), "The search area is not known yet. Marian needs to supply it before listings are searched.");
   assert.equal(herName("Confirm with the agent the spring listing month Harlan wants before the bracketed timing is filled in (the spring timeline is unverified).", "Marian"), "Confirm with Marian the spring listing month Harlan wants before the bracketed timing is filled in (the spring timeline is unverified).");
   assert.equal(herName("If no document mentions the washer, write that in each of the three rows so the agent knows the answer is not in the paperwork.", "Marian"), "If no document mentions the washer, write that in each of the three rows so Marian knows the answer is not in the paperwork.");
+  assert.equal(herName("so the checklist can note expected ranges if the agent wants them.", "Joyce"), "so the checklist can note expected ranges if Joyce wants them.");
+  assert.equal(herName("Confirm the inspector's name, if the agent wants it in the message to Nell.", "Joyce"), "Confirm the inspector's name, if Joyce wants it in the message to Nell.");
+  assert.equal(herName("The time of the visit, from the agent's calendar.", "Ruth"), "The time of the visit, from Ruth's calendar.");
+  assert.equal(herName("The commission rate, from the agent's own records.", "Ruth"), "The commission rate, from Ruth's own records.");
+  assert.equal(herName("Confirm the 2022 kitchen date with the agent or the seller's records.", "Diane"), "Confirm the 2022 kitchen date with Diane or the seller's records.");
   for (const same of [
     "Confirm with the agent whether the showing is still on.",
+    "Confirm the kitchen date with the agent or the listing office.",
+    "The time of the visit, from the listing agent's calendar.",
+    "Ask the lender if the agent wants the letter.",
+    "Ask Carla Dunn if the agent wants to see it first.",
+    "Confirm the dues of 12 Elm St with the agent or the county records.",
+    "The insurance agent quoted $1,900, see the agent's file.",
     "Ask whether the agent will share the comps.",
     "Write to the agent for 12 Elm St.",
     "The listing agent can send it.",
