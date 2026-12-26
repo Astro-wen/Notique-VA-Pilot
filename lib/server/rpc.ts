@@ -2950,9 +2950,9 @@ async function awayOn(task: Task, promise: Awaited<ReturnType<typeof promiseOf>>
   const left = (n: DatedNote, day: string) => moved.some((m) => m.note === n.id && m.from === day);
   const standing = (c: CorrectedAway & { by?: ChangedSince }) => notes.filter((n) => (n.stands || (n.kept && n.by_hand === c.was)) && (n.id !== note?.id || promised(c)) && [...daysIn(n, n.created_at), n.by_hand].includes(c.was as string) && !left(n, c.was as string) && !repeats(n, c) && !outdated(n, c));
   // The other things that have this day. Null when one of them may be the same thing: then nothing is said of it.
-  const apart = (c: CorrectedAway & { by?: ChangedSince }): Pick<CorrectedAway, "of" | "but" | "also"> | null => {
+  const apart = (c: CorrectedAway & { by?: ChangedSince }, except?: string): Pick<CorrectedAway, "of" | "but" | "also"> | null => {
     const day = c.was as string;
-    const on = standing(c);
+    const on = standing(c).filter((n) => n.id !== except);
     if (on.length === 0) return {};
     // A newer conversation often keeps only "December 29" of what stood before: that was the day of what its own sentence speaks of.
     const come = saidDays(c.by?.statement ?? "", today) ?? [];
@@ -2976,12 +2976,18 @@ async function awayOn(task: Task, promise: Awaited<ReturnType<typeof promiseOf>>
     .map(({ was, now, said, newer, of, but, also }) => ({ was, now, said, ...(newer ? { newer } : {}), ...(of ? { of, but, ...(also?.length ? { also } : {}) } : {}) }));
   // Of a note the VA removed because the User said that it is not true.
   const gone = changes.flatMap((c) => (c.checked && c.away) || []).filter((c, i, all) => c.was !== day && !corrected.some((x) => x.was === c.was) && all.findIndex((x) => x.was === c.was) === i);
+  // The promise of this very request gives up its older day where the marks of the request strike it in its sentence as well.
+  const given = note && promise.said?.by_hand ? asItStands(amountParts(note.statement, [], [promise.said], today, { ...task, title: undefined })) : null;
   const byHand = movedDaysOf(task, promise.said, moved, today).filter((c) => c.was !== day && !corrected.some((x) => x.was === c.was) && !stillThere(news, [c]).length).flatMap((c) => {
-    const things = apart(c);
+    const things = apart(c, !c.of && given !== null && !stillThere(given, [c]).length ? note?.id : undefined);
     if (!things?.of) return things ? [c] : [];
     // Beside another promise that has this day, only what surely speaks of the one that moved.
     const of = c.of ?? ownThings(c.said).filter((w) => things.of?.includes(w));
     return of.length ? [{ ...c, of, but: things.but }] : [];
+  }).map((c, _, all) => {
+    // Beside another promise that left the same day, each is told only of its own thing.
+    const theirs = c.of ? [] : all.filter((x) => x.was === c.was).flatMap((x) => x.of ?? []);
+    return theirs.length && note ? { ...c, of: ownThings(note.statement).filter((w) => !theirs.includes(w)), but: theirs } : c;
   });
   // The older deadline of another promise. One that was moved by hand since has the day it was given then.
   const deadlines = dues.flatMap(({ note: id, ...c }) => {

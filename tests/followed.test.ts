@@ -6108,3 +6108,31 @@ stillDay("h12: a sentence about the stager who comes the day before the photos i
     `The stager comes on Tuesday, December 29, the day before the photos, ${D}.`,
   ]) assert.deepEqual(await toldOf(ticket.id, old), PHOTO_LINE, old);
 });
+
+stillDay("I1 g7: a draft that keeps the older day of its own promise is told, also when the promise says it inside another sentence", async () => {
+  const FORMS = { ...PLUMBERS, statement: "Diane will write an email to Dana Price saying that Connie's signed tax forms will reach Dana from Diane by Monday, December 28 at 3 PM.", suggested_task: { title: "Draft the email to the lender about the tax forms", description: "Address the email to Dana Price. Say that Connie's signed tax forms will reach Dana from Diane by Monday, December 28 at 3 PM.", category: "Follow-up draft" } };
+  const run = async (promise: Row, others: Row[] = []) => {
+    clean();
+    await submit(await add(user, "Call", "text_upload", [promise, ...others]));
+    const ticket = tables.tasks.find((t) => t.title === promise.suggested_task.title) as Row;
+    answer = { draft: "Hello.", gaps: [] };
+    await redraft(ticket.id);
+    const says = "Connie's signed tax forms will reach you from me by Monday, December 28 at 3 PM.";
+    assert.deepEqual(await toldOf(ticket.id, says), []);
+    await user("updateTask", { task_id: ticket.id, needed_by: "2026-12-30", needed_time: "11:00" });
+    return (body = says) => toldOf(ticket.id, body);
+  };
+  const told = await run(FORMS);
+  assert.deepEqual(await told(), [["Monday, December 28", NEW_DAY, "Diane"]]);
+  assert.deepEqual(await told(`Connie's signed tax forms will reach you from me by ${NEW_DAY} at 11 AM.`), []);
+  // Another promise that left the same day for another one: each sentence is told the day of its own thing.
+  const two = await run(FORMS, [PLUMBERS]);
+  await user("updateTask", { task_id: (tables.tasks.find((t) => t.title === PLUMBERS.suggested_task.title) as Row).id, needed_by: "2026-12-31" });
+  assert.deepEqual(await two("I will send you the names of three plumbers by Monday, December 28."), [["Monday, December 28", "Thursday, December 31", "Diane"]]);
+  assert.deepEqual(await two(), [["Monday, December 28", NEW_DAY, "Diane"]]);
+  // Somebody else's deadline in the promise stays, and so does the day of another promise.
+  const offer = await run({ ...FORMS, statement: "Diane will tell Connie by Monday, December 28 that the offer expires by Monday, December 28.", suggested_task: { ...FORMS.suggested_task, description: "Say that the offer expires by Monday, December 28. Diane will review and send it by Monday, December 28." } });
+  assert.deepEqual(await offer("The offer expires by Monday, December 28."), []);
+  const beside = await run(FORMS, [{ ...thatDay("Diane will bring the lamps to the house on Monday, December 28."), follow_up_date: "2026-12-28" }]);
+  assert.deepEqual(await beside("I will bring the lamps to the house on Monday, December 28."), []);
+});
