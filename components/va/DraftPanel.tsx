@@ -475,7 +475,7 @@ export function DraftPanel({ taskId, title, deliverables, next, draft, changes, 
         area?.setSelectionRange(notes[0][0], notes[0][1]);
         if (area) showGap(area, notes[0][1]);
       }
-      return fail(notes.length === 1 ? "Fill in the [ADD: ...] note first." : `Fill in the ${notes.length} [ADD: ...] notes first.`);
+      return fail(notes.length === 1 ? "Fill in the blank in brackets first." : `Fill in the ${notes.length} blanks in brackets first.`);
     }
     setBusy("save");
     try {

@@ -86,7 +86,7 @@ const FOR_VA: Topic[] = [
   {
     title: "Tickets",
     questions: [
-      ["Can I send the first draft as it is?", "No. Fill in every [ADD: ...] and check each fact."],
+      ["Can I send the first draft as it is?", "No. Fill in every blank in brackets and check each fact."],
       ["The User answered me by text.", "Open the ticket and log what they said."],
       ["The User asked for something by text, email or phone.", "Open Tickets and log the request."],
       ["Can I contact a client, a lender or another agent?", "No. You prepare, and the User sends."],
