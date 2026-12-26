@@ -2505,7 +2505,7 @@ test("a ticket nobody gave an ETA can be asked about and delivered, and no ETA i
   comps.status = "received";
   await assert.rejects(va("deliverTask", { task_id: comps.id }), /Add a file or a link/);
   const file = (name: string) => tables.files.push({ id: randomUUID(), task_id: comps.id, project_id: PROJECT, name, kind: "deliverable", status: "draft", created_at: "2026-12-24T22:00:00.000Z" });
-  file("Sales");
+  file("Sales list");
   await va("deliverTask", { task_id: comps.id });
   // The messages of these tests run ahead of the clock.
   comps.delivered_at = new Date((clock += 1000)).toISOString();
@@ -2537,7 +2537,7 @@ test("the ticket says that she got no notice until she has opened the request", 
   assert.deepEqual([comps.status, (await said()).words.split(":")[0]], ["waiting", "Patrick needs your answer"]);
   await user("sendTaskMessage", { task_id: comps.id, body: "Any three." });
   assert.equal(await said(), null);
-  tables.files.push({ id: randomUUID(), task_id: comps.id, project_id: PROJECT, name: "Sales", kind: "deliverable", status: "draft", created_at: "2026-12-24T22:00:00.000Z" });
+  tables.files.push({ id: randomUUID(), task_id: comps.id, project_id: PROJECT, name: "Sales list", kind: "deliverable", status: "draft", created_at: "2026-12-24T22:00:00.000Z" });
   await va("deliverTask", { task_id: comps.id });
   // The tables here run ahead of the clock the server reads.
   comps.delivered_at = new Date((clock += 1000)).toISOString();
