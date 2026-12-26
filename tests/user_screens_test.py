@@ -787,6 +787,7 @@ def main():
         clients(browser, session)
         small_words(browser, session)
         her_requests(browser, session)
+        staff_look(browser, session)
         browser.close()
     failed = [r for r in RESULTS if not r[1]]
     print(f"\n{len(RESULTS) - len(failed)} of {len(RESULTS)} passed")
@@ -1481,6 +1482,79 @@ def small_words(browser, session):
     check("d9: the line goes once the password is long enough", "Use at least" not in main(), main())
     for k in ("news", "said"):
         S.pop(k)
+    ctx.close()
+    ME.clear()
+    ME.update(before)
+
+
+def staff_look(browser, session):
+    """What staff see of the home of a User: the same page, and nothing on it that changes anything."""
+    before = copy.deepcopy(ME)
+    S.update(fresh_state())
+    S["tasks"][0]["maybe_dropped"] = "Call with Dana"
+    errors = []
+
+    def answer(route):
+        body = json.loads(route.request.post_data or "{}")
+        fn, args = body.get("fn"), body.get("args") or {}
+        data = handle(fn, args)
+        if fn == "previewHome":
+            data = {"timezone": "America/Los_Angeles", "assistant": "VA1 Reyes", "new_assistant": "VA1", "projects": handle("listProjects", {})}
+        if fn == "vaMessages":
+            data = {"waiting": 0}
+        route.fulfill(status=200, content_type="application/json", body=json.dumps({"data": data}))
+
+    def opened(**more):
+        ctx = browser.new_context(timezone_id="America/Los_Angeles", **more)
+        ctx.add_init_script(f"localStorage.setItem('sb-crrrdtqdkocgwrxvxqcd-auth-token', {json.dumps(json.dumps(session))});")
+        page = ctx.new_page()
+        page.on("pageerror", lambda e: errors.append(str(e)))
+        page.clock.set_fixed_time(NOW)
+        page.route("**/api/rpc", answer)
+        page.route("**://*.supabase.co/**", lambda r: r.abort())
+        return ctx, page
+
+    words = lambda el: " ".join(el.inner_text().split())
+    ME.update(new_assistant="VA1", timezone_answered=True)
+    ctx, page = opened(viewport={"width": 390, "height": 844}, is_mobile=True, has_touch=True)
+    page.goto(f"{BASE}/agent")
+    page.wait_for_selector("text=With VA1")
+    hers = words(page.locator("main"))
+    ctx.close()
+
+    ME.pop("new_assistant")
+    ME.update(profile=dict(ME["profile"], name="Patrick Reyes", role="va"), agents=[{"id": UID, "name": "Jarvis Lin", "company": None, "timezone": "America/Los_Angeles", "pending_events": 0}], assistant=None)
+    # As wide as a phone, so that the lines break as on the phone.
+    ctx, page = opened(viewport={"width": 390, "height": 844}, is_mobile=True, has_touch=True)
+    page.goto(f"{BASE}/va?view=preview&agent={UID}&id={PID}&task={S['tasks'][1]['id']}&tab=tickets")
+    page.locator("main button", has_text="All clients").wait_for()
+    # The tips of a first visit lie over the page.
+    page.wait_for_timeout(500)
+    while page.locator("button:text-is('Got it')").count():
+        page.locator("button:text-is('Got it')").first.click()
+        page.wait_for_timeout(300)
+    page.locator("main button", has_text="All clients").click()
+    page.wait_for_selector("text=With VA1")
+    frame = page.locator("main div.border-line-strong").first
+    for press in ("Got it", "Add conversation", "Still need it", "Cancel request", "New request", "New client"):
+        check(f"A26: the home that staff see has no {press}", press in hers and frame.locator(f"button:text-is('{press}')").count() == 0)
+        hers = hers.replace(press, "")
+    check("A26: apart from the buttons it is word for word what the User reads", words(frame) == " ".join(hers.split()), f"{words(frame)} | {hers}")
+    check("A26: it says whose home it is, and leads back to the ticket", page.get_by_text("What Jarvis sees").count() == 1 and page.locator("button:text-is('Back to ticket')").count() == 1)
+    reads = {"getProject", "getTask", "previewHome", "listProjects", "me", "userNote", "vaCounts", "vaMessages", "notiqueContact"}
+    S["calls"].clear()
+    frame.locator("button", has_text="Build the Tustin and Irvine shortlist").click()
+    page.wait_for_selector("[role=dialog]")
+    page.wait_for_timeout(500)
+    check("A26: a request opened there is asked for as a look", last_call("getTask") == {"task_id": S["tasks"][1]["id"], "as_agent": True}, str(last_call("getTask")))
+    page.keyboard.press("Escape")
+    page.wait_for_url(lambda u: "request=" not in u)
+    page.locator("main button", has_text="All clients").click()
+    page.locator("[data-tour='project-list'] button", has_text="Dana Whitfield").click()
+    page.wait_for_selector("[role=tab]:has-text('Deal status')")
+    check("A26: a client opens the page that staff knew before", f"id={PID}" in page.url and "task=" in page.url, page.url)
+    check("A26: looking only reads", {f for f, _ in S["calls"]} <= reads, str(S["calls"]))
+    check("No script errors where staff look", not errors, "; ".join(errors)[:300])
     ctx.close()
     ME.clear()
     ME.update(before)

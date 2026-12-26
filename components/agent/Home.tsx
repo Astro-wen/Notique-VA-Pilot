@@ -1,0 +1,183 @@
+"use client";
+import { useState } from "react";
+import { ChevronRight, Plus } from "lucide-react";
+import { notStarted, withBack } from "@/lib/client/back";
+import { dueOrder, expected } from "@/lib/client/format";
+import { OWN_CARD, clientsOnly } from "@/lib/ownCard";
+import type { ProjectListItem, Task } from "@/lib/types";
+import { RowTitle } from "../Amounts";
+import { useAnswered } from "../InPlace";
+import { Button, Card, Fold, SectionTitle, cx } from "../ui";
+import { Clients } from "./Clients";
+import { ComingUp } from "./ComingUp";
+import { Finished } from "./Finished";
+import { NewAssistantCard } from "./NewAssistant";
+import { NoticesCard } from "./Notices";
+import { StillNeeded, type Doubt } from "./StillNeeded";
+import { Waiting, waitingClients } from "./Waiting";
+import { ZoneCard } from "./ZoneCard";
+
+/** Requests shown before "Show all". */
+const WITH_SHOWN = 3;
+
+const row = "btn flex w-full items-center gap-3 px-4 py-3 text-left hover:bg-page";
+
+/** What home shows of these clients. The page holds it, so what was answered or opened there stays so after a look at a client. */
+export function useHome(projects: ProjectListItem[] | null, tz: string | undefined, /** Requests sent on this visit, newest first. */ sent: string[] = []) {
+  const [allWith, setAllWith] = useState(false);
+  const waiting = waitingClients(projects ?? []);
+  const place = (id: string) => (sent.includes(id) ? sent.indexOf(id) : sent.length);
+  const requests = (projects ?? []).flatMap((p) => (p.with_assistant ?? []).map((t) => ({ ...t, project_id: p.id, client: p.is_own ? "" : p.client_name }))).sort((a, b) => place(a.id) - place(b.id) || dueOrder(a, tz).localeCompare(dueOrder(b, tz)));
+  // What she has not opened yet stands above, and joins the others once she did.
+  const news = new Set(waiting.flatMap((p) => (p.waiting ?? []).map((r) => r.id)));
+  // One that may be off is a question to her, so it is asked above and joins the others once she keeps it.
+  const doubts = useAnswered<Doubt>(requests.filter((t) => t.maybe_dropped).map(({ id, title, status, maybe_dropped, client, project_id }) => ({ id, title, status, after: maybe_dropped, client, project_id })));
+  const asked = new Set(doubts.open.map((d) => d.id));
+  const withVa = requests.filter((t) => !asked.has(t.id) && !news.has(t.id));
+  const withShown = allWith || withVa.length <= WITH_SHOWN + 1 ? withVa : withVa.slice(0, WITH_SHOWN);
+  return { waiting, doubts, withVa, withShown, showAll: () => setAllWith(true) };
+}
+
+/** The home of the User. Without `acts` it is staff who look at it: the same page, with nothing that changes anything. */
+export function Home({
+  projects,
+  home,
+  va,
+  tz,
+  sent = [],
+  newAssistant,
+  acts,
+  onOpen,
+  onChanged,
+}: {
+  projects: ProjectListItem[];
+  home: ReturnType<typeof useHome>;
+  /** Her assistant's first name. */
+  va: string | null;
+  tz?: string;
+  sent?: string[];
+  /** For staff: the assistant who is news to her. She reads it from her own session. */
+  newAssistant?: string;
+  acts?: { addConversation: () => void; newRequest: () => void; newClient: () => void };
+  /** Opens a client, at a request or at a note. */
+  onOpen: (projectId: string, at?: { request: string } | { show: string }) => void;
+  onChanged: () => Promise<unknown>;
+}) {
+  const preview = !acts;
+  const own = projects.find((p) => p.is_own);
+  const { waiting, doubts, withVa, withShown } = home;
+  return (
+    <>
+      <NewAssistantCard shown={preview ? { name: newAssistant } : undefined} />
+      {/* What a phone asks about itself is known on that phone alone. */}
+      {preview ? null : <ZoneCard />}
+      {/* The one thing the user comes to do is at the top. Below it the heading is followed by what waits. */}
+      {projects.length === 0 ? <h1 className="mb-3 text-xl font-semibold">{va ? `Tell ${va} about a client` : "Start with your first client"}</h1> : null}
+      {acts ? (
+        <div className="flex flex-wrap gap-2">
+          <Button data-tour="add-conversation" variant="primary" size="lg" className="grow sm:grow-0" icon={<Plus className="h-4 w-4" />} onClick={acts.addConversation}>
+            Add conversation
+          </Button>
+          {projects.length === 0 ? (
+            <Button size="lg" onClick={acts.newRequest}>
+              New request
+            </Button>
+          ) : null}
+        </div>
+      ) : null}
+      {projects.length ? <h1 className={cx("text-xl font-semibold", acts && "mt-5")}>{waiting.length || doubts.open.length ? "Waiting on you" : "Nothing is waiting on you"}</h1> : null}
+      {projects.length ? (
+        <>
+          <Fold as="div" open={!!waiting.length || doubts.live} onGone={doubts.sweep}>
+            <Card className="mt-3 overflow-hidden" data-tour="home-waiting">
+              <ul className="divide-y divide-line">
+                {waiting.map((p) => (
+                  <Waiting key={p.id} project={p} vaName={va} tz={tz} onRequest={(id) => onOpen(p.id, { request: id })} onNotes={(id) => onOpen(p.id, { show: id ?? "notes" })} />
+                ))}
+                <StillNeeded answered={doubts} vaName={va} className="px-4" preview={preview} onOpen={(d) => onOpen(d.project_id ?? "", { request: d.id })} onChanged={onChanged} />
+              </ul>
+            </Card>
+          </Fold>
+
+          <ComingUp projects={projects} tz={tz} onOpen={(project, note) => onOpen(project, { show: note })} />
+
+          {preview ? null : <NoticesCard />}
+
+          {/* Everything the assistant has, across clients, soonest first. */}
+          <section className="mt-7" data-tour="home-with">
+            <SectionTitle
+              right={
+                acts ? (
+                  <Button size="sm" onClick={acts.newRequest}>
+                    New request
+                  </Button>
+                ) : null
+              }
+            >
+              {va ? `With ${va}` : "Your requests"}
+            </SectionTitle>
+            {!va ? <p className="mt-1 text-[13px] text-ink-2 pointer-coarse:text-sm">You do not have an assistant yet.</p> : null}
+            {withVa.length ? (
+              <Card className="mt-2 overflow-hidden">
+                <ul className="divide-y divide-line">
+                  {withShown.map((t) => {
+                    const when = expected(t, tz);
+                    return (
+                    <Fold as="li" key={t.id} open enter={sent.includes(t.id)}>
+                      <button className={row} onClick={() => onOpen(t.project_id, { request: t.id })}>
+                        <span className="min-w-0 flex-1">
+                          <span className="block text-sm font-medium pointer-coarse:text-[15px]"><RowTitle title={t.title} parts={t.title_parts} /></span>
+                          {/* On the phone the day has a line of its own. */}
+                          <span className="mt-0.5 block text-[13px] tabular-nums text-ink-2 pointer-coarse:text-sm">
+                            {t.client ? (
+                              <span className="block sm:inline">
+                                {t.client}
+                                <span className="hidden sm:inline">, </span>
+                              </span>
+                            ) : null}
+                            <span className={cx("block first-letter:uppercase", t.client && "sm:inline", when?.late && "text-warn")}>{when ? withBack(when.text[0].toLowerCase() + when.text.slice(1), { ...t, eta: t.eta, status: t.status as Task["status"] }, va, tz) : t.status === "in_progress" ? "in progress" : t.seen_by ? notStarted(t) : "not started yet"}</span>
+                          </span>
+                        </span>
+                        <ChevronRight className="h-4 w-4 shrink-0 text-ink-3" aria-hidden />
+                      </button>
+                    </Fold>
+                    );
+                  })}
+                </ul>
+                {withShown.length < withVa.length ? (
+                  <div className="border-t border-line px-4 py-1.5">
+                    <Button variant="link" size="sm" onClick={home.showAll}>
+                      Show all {withVa.length}
+                    </Button>
+                  </div>
+                ) : null}
+              </Card>
+            ) : null}
+            <Finished projects={projects} tz={tz} onOpen={(project, request) => onOpen(project, { request })} />
+            {/* What is finished there has no other way in. */}
+            {own ? (
+              <Button variant="link" size="sm" className="mt-3" onClick={() => onOpen(own.id)}>
+                {OWN_CARD}
+              </Button>
+            ) : null}
+          </section>
+
+          <section className="mt-7">
+            <SectionTitle
+              right={
+                acts ? (
+                  <Button size="sm" onClick={acts.newClient}>
+                    New client
+                  </Button>
+                ) : null
+              }
+            >
+              All clients
+            </SectionTitle>
+            <Clients clients={clientsOnly(projects)} tz={tz} onOpen={(id) => onOpen(id)} />
+          </section>
+        </>
+      ) : null}
+    </>
+  );
+}

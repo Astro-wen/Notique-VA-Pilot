@@ -5858,3 +5858,55 @@ stillDay("g4 g8: the day given by hand to a promise the VA kept beside a newer n
   assert.deepEqual(await toldOf(other.id, "The inspection is on Thursday, December 31 at 1 PM. I will email you a list of three plumbers by Wednesday, December 30."), []);
   assert.deepEqual(await toldOf(other.id, "The inspection is on Wednesday, December 30."), PHOTO_LINE);
 });
+
+/* ---------- What staff see of the User's home ---------- */
+
+test("A26: staff read the home of a User as it is on the phone, and looking leaves no trace", async () => {
+  Object.assign(tables, { notifications: [], push_devices: [] });
+  const sent = async (title: string) => ((await user("createTask", { project_id: PROJECT, title })) as Row).id as string;
+  const [asked, wrote, done, off, waits] = [await sent("Find a stager"), await sent("Call the roofer"), await sent("Write the listing text"), await sent("Order a sign"), await sent("Measure the porch")];
+  await va("sendTaskMessage", { task_id: asked, body: "Which room first?", ask: true });
+  await va("sendTaskMessage", { task_id: wrote, body: "The roofer comes on Monday." });
+  await va("addFile", { project_id: PROJECT, task_id: done, kind: "deliverable", name: "Text", url: "https://example.com/text" });
+  await va("deliverTask", { task_id: done });
+  await va("cancelTask", { task_id: off, reason: "The old one still stands." });
+  (USER as unknown as Row).onboarded_at = "2026-12-01T00:00:00Z";
+  tables.audit_log.push({ id: randomUUID(), at: "2026-12-24T00:00:00Z", action: "assistant.changed", object_type: "profile", object_id: USER.id, actor_id: null, detail: { va: VA.id, former: randomUUID() } });
+
+  const boss = person("admin", "Lena Park");
+  const kim = person("va", "Kim Doe");
+  tables.profiles.push(boss as unknown as Row, kim as unknown as Row);
+  const phone = async () => ({ me: await user("me", {}), projects: await user("listProjects", {}) });
+  const before = await phone();
+  const kept = JSON.stringify(tables);
+  for (const looker of [va, as(boss)]) {
+    const home = await looker("previewHome", { agent_id: USER.id });
+    assert.deepEqual(home, { timezone: "America/Phoenix", assistant: "Patrick Hale", new_assistant: "Patrick", projects: before.projects });
+    assert.deepEqual((home.projects as Row[])[0].waiting.map((w: Row) => w.kind).sort(), ["cancelled", "question", "ready", "wrote"]);
+    await looker("getProject", { project_id: PROJECT, as_agent: true });
+    // Every request opened from there: read by nobody, no first draft begun, and the User is not told that the assistant saw it.
+    for (const id of [asked, wrote, done, off, waits]) await looker("getTask", { task_id: id, as_agent: true });
+  }
+  assert.equal(JSON.stringify(tables), kept);
+  assert.deepEqual(await phone(), before);
+
+  // Only who serves the User, and only the home of a User.
+  await assert.rejects(as(kim)("previewHome", { agent_id: USER.id }), { status: 403 });
+  await assert.rejects(user("previewHome", { agent_id: USER.id }), { status: 403 });
+  await assert.rejects(as(boss)("previewHome", { agent_id: VA.id }), { status: 404 });
+  await assert.rejects(as(boss)("previewHome", { agent_id: "x" }), { status: 404 });
+  (USER as unknown as Row).closed_at = "2026-12-25T00:00:00Z";
+  await assert.rejects(as(boss)("previewHome", { agent_id: USER.id }), { status: 403 });
+  delete (USER as unknown as Row).closed_at;
+  delete (USER as unknown as Row).onboarded_at;
+
+  // What the home asks the User is answered by nobody else.
+  const now = JSON.stringify(tables);
+  for (const looker of [va, as(boss)]) for (const [name, args] of [["seenAssistant", {}], ["keepTask", { task_id: waits }], ["saveMyTimezone", { timezone: "America/Denver" }], ["answerFact", { fact_id: randomUUID(), answer: "yes" }], ["correctFact", { fact_id: randomUUID() }], ["savePushDevice", {}]] as const) await assert.rejects(looker(name, args), { status: 403 }, name);
+  assert.equal(JSON.stringify(tables), now);
+
+  // The ticket itself, opened by the VA to work on it, does what it did.
+  await va("getTask", { task_id: waits });
+  assert.ok(tables.task_drafts.length && tables.task_drafts.every((d) => d.task_id === waits));
+  assert.equal((await user("listProjects", {}) as unknown as Row[])[0].with_assistant.find((t: Row) => t.id === waits).seen_by, "Patrick");
+});

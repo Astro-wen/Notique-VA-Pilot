@@ -331,7 +331,7 @@ function clientFirst(name: string): string {
 export function TaskCard({ taskId, row, corrected, vaName, tz, preview, onClose, onChanged, onSettled }: { taskId: string | null; row?: Task | null; /** The note it came from, when the User corrected it. */ corrected?: Correction[]; /** Her assistant's first name. */ vaName: string | null; tz: string; preview?: boolean; onClose: () => void; onChanged: () => void; onSettled?: (id: string, text: string, undo?: () => Promise<unknown>) => void }) {
   const toast = useToast();
   const { me } = useSession();
-  const { data: loaded, error, loading, reload } = useLoad(() => (taskId ? rpc<TaskDetail>("getTask", { task_id: taskId }) : Promise.resolve(null)), [taskId], { refreshMs: taskId ? 15000 : undefined });
+  const { data: loaded, error, loading, reload } = useLoad(() => (taskId ? rpc<TaskDetail>("getTask", { task_id: taskId, ...(preview ? { as_agent: true } : {}) }) : Promise.resolve(null)), [taskId], { refreshMs: taskId ? 15000 : undefined });
   const [edit, setEdit] = useState(false);
   const [confirmCancel, setConfirmCancel] = useState(false);
   const [revision, setRevision] = useState<string | null>(null);

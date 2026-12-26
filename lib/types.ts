@@ -671,6 +671,14 @@ export interface ProjectListItem extends Project {
   last_activity: string | null;
 }
 
+/** What the home of a User shows, for staff who look at it. The names as in MeResult. */
+export interface HomePreview {
+  timezone: string;
+  assistant: string | null;
+  new_assistant?: string;
+  projects: ProjectListItem[];
+}
+
 /** A note that names a day. day is YYYY-MM-DD. */
 export interface ComingUp {
   id: string;

@@ -2,7 +2,7 @@
 import { useEffect, useRef, useState } from "react";
 import { ApiError, rpc } from "@/lib/client/api";
 import { AnswerRow, type Answered } from "../InPlace";
-import { Button } from "../ui";
+import { Button, cx } from "../ui";
 import { CancelRequestDialog } from "./TaskCard";
 
 export interface Doubt {
@@ -106,7 +106,7 @@ export function StillNeeded({ answered, vaName, className, preview, onOpen, onCh
 
   if (preview)
     return answered.list.map((d) => (
-      <li key={d.id} className="py-3">
+      <li key={d.id} className={cx("py-3", className)}>
         <Question doubt={d} />
       </li>
     ));

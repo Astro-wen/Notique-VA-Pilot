@@ -354,7 +354,7 @@ export function Console() {
           ) : view === "project" ? (
             <ProjectView nav={nav} projectId={params.get("id") ?? ""} tab={params.get("tab") ?? "tickets"} taskId={params.get("task")} note={params.get("note")} />
           ) : view === "preview" ? (
-            <AgentPreview nav={nav} projectId={params.get("id") ?? ""} />
+            <AgentPreview nav={nav} />
           ) : view === "tasks" ? (
             <TasksView nav={nav} />
           ) : view === "checkin" ? (

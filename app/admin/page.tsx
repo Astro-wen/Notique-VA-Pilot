@@ -1,6 +1,7 @@
 "use client";
 import { useEffect, useId, useState } from "react";
 import Link from "next/link";
+import { useRouter } from "next/navigation";
 import { Check, Copy, Plus } from "lucide-react";
 import { rpc } from "@/lib/client/api";
 import { newPassword, passwordProblem } from "@/lib/password";
@@ -586,6 +587,7 @@ const NAME_COL = "sticky left-0 z-10 min-w-28 max-w-[40vw] bg-white shadow-[inse
 
 function AdminPage() {
   const { me, refresh } = useSession();
+  const router = useRouter();
   const { data, setData, error, loading, reload } = useLoad(() => rpc<AdminUser[]>("adminListUsers"), []);
   const reach = useLoad(() => rpc<Reach>("reachStatus"), []);
   const add = useDialog<Role>();
@@ -653,9 +655,15 @@ function AdminPage() {
     void reload(true).then(() => setLeaving((l) => l.filter((x) => x !== id)));
   }
 
+  async function look(u: AdminUser) {
+    // The console knows only the Users of the session, and this one may have been added on this page.
+    if (!me?.agents.some((a) => a.id === u.id)) await refresh();
+    router.push(`/va?view=preview&agent=${u.id}`);
+  }
+
   const actions = (u: AdminUser) => (
     // Reset password has a column of its own, so Edit stands under Edit where there is none.
-    <div className="-ml-2 flex items-center lg:ml-0 lg:grid lg:grid-cols-[auto_minmax(7.25rem,max-content)] lg:justify-end lg:justify-items-end">
+    <div className="-ml-2 flex flex-wrap items-center lg:ml-0 lg:grid lg:grid-cols-[auto_minmax(7.25rem,max-content)] lg:justify-end lg:justify-items-end">
       <Button size="sm" variant="ghost" className="!px-2 pointer-coarse:!h-11" aria-label={`Edit ${u.name}`} onClick={() => edit.show(u)}>
         Edit
       </Button>
@@ -665,6 +673,11 @@ function AdminPage() {
           Reset password
         </Button>
       )}
+      {u.role === "agent" ? (
+        <Button size="sm" variant="ghost" className="!px-2 pointer-coarse:!h-11 lg:col-span-2" onClick={() => void look(u)}>
+          What {first(u.name)} sees
+        </Button>
+      ) : null}
     </div>
   );
 

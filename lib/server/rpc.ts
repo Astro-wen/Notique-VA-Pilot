@@ -97,6 +97,7 @@ import type {
   EventDetail,
   OpenItem,
   EventRow,
+  HomePreview,
   EventSource,
   Evidence,
   Fact,
@@ -367,6 +368,12 @@ async function nameMap(ids: (string | null | undefined)[]): Promise<Record<strin
 async function herAssistant(agentId: string): Promise<{ id: string; name: string | null } | null> {
   const [id] = vasInOrder(q(await db().from("assignments").select("va_id,created_at").eq("agent_id", agentId)) as Assignment[]);
   return id ? { id, name: (await nameMap([id]))[id] ?? null } : null;
+}
+
+/** The assistant of a User as her home names them, and the first name of one who is news to her. */
+async function assistantOnHome(user: Profile) {
+  const hers = await herAssistant(user.id);
+  return { id: hers?.id ?? null, name: hers?.name ?? null, given: hers && (await newAssistant(user, hers.id, unread)) ? firstName(hers.name) : null };
 }
 
 /** Tells the User that she has another assistant than before. The first one she gets is no news, and neither is none. */
@@ -3568,10 +3575,10 @@ export const handlers: Record<string, Handler> = {
       // Only a zone that was kept is an answer for good. One taken over from a phone is asked about again on the next other one.
       const [zone] = q(await db().from("audit_log").select("detail").eq("action", "profile.timezone").eq("object_id", p.id).eq("actor_id", p.id).order("at", { ascending: false }).limit(1)) as { detail: { timezone?: string; before?: string } | null }[];
       answered = !!zone && zone.detail?.timezone === zone.detail?.before;
-      const hers = await herAssistant(p.id);
-      assistant = hers?.name ?? null;
-      given = hers && (await newAssistant(p, hers.id, unread)) ? firstName(hers.name) : null;
-      ways = await waysFor(p.id, hers?.id ?? null);
+      const hers = await assistantOnHome(p);
+      assistant = hers.name;
+      given = hers.given;
+      ways = await waysFor(p.id, hers.id);
     }
     const agents = await agentSummaries(p);
     return { profile: p, agents, ...(p.role === "va" ? await lostUsers(p.id, agents.map((a) => a.id), unread) : {}), assistant, ...(given ? { new_assistant: given } : {}), ...ways, timezone_answered: answered, mail: practiceMailAllowed(), ...(p.role === "agent" ? { push_key: pushKey(), notices: await noticeWays(p.id).catch(() => ({ phone: 0, email: false, text: false })) } : {}) };
@@ -3836,6 +3843,17 @@ export const handlers: Record<string, Handler> = {
     const agentId = p.role === "agent" ? p.id : str(args.agent_id, "User");
     await assertAgentAccess(p, agentId);
     return projectList(agentId, p.role === "agent");
+  },
+
+  /** For staff who look at what a User sees: what her home reads. It writes nothing. */
+  async previewHome(ctx, args): Promise<HomePreview> {
+    const p = staff(ctx);
+    const agentId = uid(args.agent_id, "User");
+    await assertAgentAccess(p, agentId);
+    const user = q(await db().from("profiles").select("*").eq("id", agentId).eq("role", "agent").maybeSingle()) as Profile | null;
+    if (!user) throw new RpcError("User not found.", 404);
+    const [hers, projects] = await Promise.all([assistantOnHome(user), projectList(user.id, true)]);
+    return { timezone: user.timezone, assistant: hers.name, ...(hers.given ? { new_assistant: hers.given } : {}), projects };
   },
 
   async createProject(ctx, args): Promise<Project> {
@@ -5242,6 +5260,8 @@ export const handlers: Record<string, Handler> = {
   async getTask(ctx, args): Promise<TaskDetail> {
     const p = me(ctx);
     const task = await loadTask(p, args.task_id);
+    // Staff who look at what the User sees do not work on the ticket: no first draft, and nobody has opened it.
+    const looks = isStaff(p) && args.as_agent === true;
     if (p.role === "agent" && task.status === "dismissed") throw new RpcError("This request no longer exists.", 404);
     const project = q(await db().from("projects").select("*").eq("id", task.project_id).single()) as Project;
     const rawMessages = await withAsks(q(await db().from("task_messages").select("*").eq("task_id", task.id).order("created_at")) as TaskMessage[], unread);
@@ -5259,7 +5279,7 @@ export const handlers: Record<string, Handler> = {
     const events = q(await db().from("events").select("id,title,occurred_at").eq("project_id", task.project_id).eq("status", "submitted").order("occurred_at", { ascending: false }).limit(6)) as any[];
     // Its draft starts with the first opening, which leaves the page nothing New to write down. So that is kept here.
     let begun = false;
-    let draft = isStaff(p) && task.requested_via !== SEVERAL ? await loadDraft(task.id, p.id) : undefined;
+    let draft = isStaff(p) && !looks && task.requested_via !== SEVERAL ? await loadDraft(task.id, p.id) : undefined;
     // The AI writes the first draft when the VA first opens the ticket, not when the ticket is created,
     // so no draft is paid for on a ticket that gets cancelled first. The insert is the claim: only one opener starts it.
     if (draft === null && OPEN_WORK.includes(task.status) && !noDraft(task.requested_via)) {
@@ -5302,7 +5322,7 @@ export const handlers: Record<string, Handler> = {
     const serves = await servesNow(task.agent_id);
     const read = first ? (await firstOpened([task.id], unread, serves, last)).get(task.id) : undefined;
     const logged = !["in_app", "several"].includes(task.requested_via ?? "") && (task.status !== "received" || knownFromStart(task)) && !!last.get(task.id);
-    if (p.role === "va" && (first || begun || logged) && !read && !["suggested", "cancelled", "dismissed"].includes(task.status)) await keepOpened("task", task.id, p, unread).catch(() => {});
+    if (p.role === "va" && !looks && (first || begun || logged) && !read && !["suggested", "cancelled", "dismissed"].includes(task.status)) await keepOpened("task", task.id, p, unread).catch(() => {});
     // Under the last word of the User: when a VA first opened it after that, until the work is delivered.
     const word = rawMessages.findLast((m) => m.sender_role !== "system");
     const heard = !isStaff(p) && first && task.status !== "delivered" && word?.sender_role === "agent" && word.sender_id ? (await firstOpened([task.id], unread, serves, new Map([[task.id, Date.parse(word.created_at)]]))).get(task.id) : undefined;
