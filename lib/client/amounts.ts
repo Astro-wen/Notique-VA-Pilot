@@ -125,7 +125,7 @@ function ofAnotherHouse(text: string, start: number, end: number, said: string, 
   if (own && /\bsellers?\s+of\b.*\b(?:take|accept)\s+$/i.test(front)) return true;
   if (priceOfHouse(text, start, end)) return !(own && /\bannounce\s+(?:the|an|our)\s+open\s+house\b/i.test(front));
   const clause = clauseAt(text.replace(/\bwith\b/gi, "  at"), start, end);
-  return !own && LIMIT.test(said) && !LIMIT.test(clause) && !KINDS.some(([of, by]) => of.test(clause) && by.test(said));
+  return !own && LIMIT.test(said) && !/\b(?:ceiling|top\s+price)\b/i.test(clause) && !KINDS.some(([of, by]) => of.test(clause) && by.test(said));
 }
 
 /** Whether a changed promise only repeats the older amount of this change, which came after the promise was made. Deal status strikes it there. */
