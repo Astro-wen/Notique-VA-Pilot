@@ -1345,6 +1345,66 @@ async function main() {
       await wrote(admin.from("projects").delete().eq("id", client.id));
     });
 
+    await step(37, "What is sent again after a lost answer is there once, however long the wait", async (check) => {
+      const client = await call(user, "createProject", { client_name: "Vera Lindqvist" });
+      const of = (table, column, value) => allRows(() => admin.from(table).select("*").eq(column, value).order("id"));
+      const later = async (table, id) => {
+        const res = await admin.from(table).update({ created_at: new Date(Date.now() - 3600000).toISOString() }).eq("id", id);
+        if (res.error) throw new Error(res.error.message);
+      };
+      const [askId, noteId, sayId, questionId, linkId, tryId] = Array.from({ length: 6 }, () => randomUUID());
+
+      const ask = { id: askId, project_id: client.id, title: "Order two lockboxes", needed_by: "2027-06-15" };
+      // Both at the same moment, and once more an hour later.
+      const both = await Promise.all([call(user, "createTask", ask), call(user, "createTask", ask)]);
+      await later("tasks", askId);
+      const again = await call(user, "createTask", ask);
+      const days = (await of("audit_log", "object_id", askId)).filter((r) => r.action === "task.create").length;
+      check("one request, with its day", () => assert.deepEqual([both.map((t) => t.id), again.id, again.promised, days], [[askId, askId], askId, "2027-06-15", 1]));
+      await call(user, "createTask", { ...ask, id: randomUUID(), title: "Order three lockboxes" });
+      const requests = (await of("tasks", "project_id", client.id)).length;
+      check("other words are another request", () => assert.equal(requests, 2));
+
+      const reads = (await standin.calls()).length;
+      const note = { id: noteId, project_id: client.id, title: "Note about Vera Lindqvist", source: "note", text: "Vera is happy with the photographs of the garden." };
+      await call(user, "createEvent", note);
+      await later("events", noteId);
+      const second = await call(user, "createEvent", note);
+      for (let i = 0; i < 80 && ["processing", "extracting"].includes((await of("events", "id", noteId))[0].status); i += 1) await sleep(100);
+      const [notes, read] = [(await of("events", "project_id", client.id)).length, (await standin.calls()).slice(reads).filter((c) => JSON.stringify(c).includes("photographs of the garden")).length];
+      check("one conversation, read once", () => assert.deepEqual([second.id, notes, read <= 1], [noteId, 1, true], `${read} reads`));
+      const foreign = await rpc(va, "createEvent", { ...note, text: "Something the VA heard about the garden." });
+      check("the id of somebody else's conversation gives nothing away", () => assert.equal(refusal(foreign), "500 That was not saved. Try again."));
+
+      const say = { id: sayId, task_id: askId, body: "For the front door and the garage." };
+      const question = { id: questionId, task_id: askId, body: "Which color?", ask: true };
+      for (let i = 0; i < 2; i += 1) {
+        await call(user, "sendTaskMessage", say);
+        await call(va, "sendTaskMessage", question);
+      }
+      const said = (await of("task_messages", "task_id", askId)).filter((m) => m.sender_role !== "system").map((m) => m.body).sort();
+      const asked = (await of("audit_log", "object_id", askId)).filter((r) => r.action === "task.ask").length;
+      check("one message and one question, asked once", () => assert.deepEqual([said, asked], [["For the front door and the garage.", "Which color?"], 1]));
+
+      const upload = await call(user, "createUpload", { project_id: client.id, name: "door.jpg" });
+      const file = { project_id: client.id, kind: "project", name: "door.jpg", path: upload.path };
+      const first = await call(user, "addFile", file);
+      const same = await call(user, "addFile", file);
+      const link = { id: linkId, project_id: client.id, kind: "project", name: "Colors", url: "https://example.com/colors" };
+      await call(user, "addFile", link);
+      await call(user, "addFile", link);
+      const taken = await rpc(va, "addFile", file);
+      const files = (await of("files", "project_id", client.id)).length;
+      check("one file and one link, and the upload of somebody else is refused", () => assert.deepEqual([same.id, files, refusal(taken)], [first.id, 2, "400 That file is already here."]));
+
+      const mine = (rows) => rows.filter((r) => r.action === "checkin.sent" && r.detail?.try === tryId).length;
+      for (let i = 0; i < 2; i += 1) await call(va, "logCheckin", { id: tryId, agent_id: user.id, channel: "text", asked: [] });
+      const logged = mine(await of("audit_log", "object_id", user.id));
+      check("one check-in", () => assert.equal(logged, 1));
+      const cleared = await admin.from("projects").delete().eq("id", client.id);
+      if (cleared.error) throw new Error(cleared.error.message);
+    });
+
     await step(36, "Somebody leaves: closed everywhere, open again as before, a copy, then nothing is left and nobody else lost a row", async (check) => {
       const set = await makePeople(admin, "America/Los_Angeles");
       const { user: ruth, va: tess, other: boss } = set;
