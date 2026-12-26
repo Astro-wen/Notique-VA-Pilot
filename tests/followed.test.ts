@@ -1148,7 +1148,7 @@ test("move: to a new client by name, and only to another client of the same User
   const elsewhere = randomUUID();
   tables.projects.push({ id: elsewhere, agent_id: randomUUID(), client_name: "Not hers", archived_at: null });
   const before = snapshot();
-  await assert.rejects(user("moveEvent", { event_id: event, project_id: elsewhere }), { message: "You do not have access to this User." });
+  await assert.rejects(user("moveEvent", { event_id: event, project_id: elsewhere }), { message: "This is not on your list.", status: 403 });
   await assert.rejects(user("moveEvent", { event_id: event, project_id: PROJECT }), { message: "Choose another client." });
   await assert.rejects(user("moveEvent", { event_id: event }), { status: 400 });
   // The VA serves both Users, and still a client of one never takes a conversation of the other.

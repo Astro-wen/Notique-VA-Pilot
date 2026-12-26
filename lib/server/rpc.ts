@@ -284,7 +284,7 @@ function enoughText(text: string): boolean {
 
 async function assertAgentAccess(p: Profile, agentId: string): Promise<void> {
   if (p.role === "agent") {
-    if (p.id !== agentId) throw new RpcError("You do not have access to this User.", 403);
+    if (p.id !== agentId) throw new RpcError("This is not on your list.", 403);
     return;
   }
   // Also for an admin, who opens the account again to work in it.
