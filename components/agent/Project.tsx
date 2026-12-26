@@ -750,6 +750,9 @@ export function AgentProject({ projectId, preview, onBack, onDeleted, openReques
                         <Button variant="link" size="sm" aria-expanded={open} onClick={() => setOpenEvent(open ? null : e.id)}>
                           {open ? "Hide notes" : `Show ${facts.length === 1 ? "1 note" : `${facts.length} notes`}`}
                         </Button>
+                      ) : e.status !== "submitted" ? (
+                        // A question can still come once it is checked.
+                        <span />
                       ) : (
                         <p className="text-[13px] text-ink-3 pointer-coarse:text-sm">No new notes.</p>
                       )}

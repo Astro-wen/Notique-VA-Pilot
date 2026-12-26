@@ -3590,7 +3590,9 @@ async function buildProject(project: Project, forAgent: boolean, withUnverified 
       const again = answeredOf(answeredAgain.map((r) => ({ ...r, evidence: r.evidence ?? [], confidence: null, ai_statement: null, verified_by_name: null, event_title: unchecked.find((e) => e.id === r.event_id)?.title, event_occurred_at: unchecked.find((e) => e.id === r.event_id)?.occurred_at }) as Fact), on, forAgent);
       userAnswered = byAnswer([...userAnswered, ...again]);
     }
-    const drafts: Fact[] = uncheckedRows.filter((r) => !r.resolved_at && r.verdict !== "insufficient").map((r) => {
+    // A question nobody has checked may be one that nobody asked. The User reads it once the VA has, and the one it replaces stays until then.
+    const guessed = (r: any) => forAgent && r.section === "questions" && r.verified_by !== project.agent_id;
+    const drafts: Fact[] = uncheckedRows.filter((r) => !r.resolved_at && r.verdict !== "insufficient" && !guessed(r)).map((r) => {
       const ev = unchecked.find((e) => e.id === r.event_id);
       const speakers = (ev?.speaker_map ?? {}) as Record<string, string>;
       const confirmed = !!r.verified_by && r.verified_by === project.agent_id;

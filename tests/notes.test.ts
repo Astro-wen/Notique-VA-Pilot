@@ -138,6 +138,24 @@ test("the User reads the words of a note they sent while it is being read, and n
   assert.deepEqual(await texts(user), []);
 });
 
+test("a question the User has not been asked is on their page only once the assistant has checked it", async () => {
+  const old = { ...note(), id: randomUUID(), event_id: randomUUID(), section: "questions", tag: null, statement: "How will Dana pay?", verdict: "approved", follow_up_date: null };
+  tables.events.push({ ...tables.events[0], id: old.event_id, status: "submitted", occurred_at: "2026-12-20T04:00:00Z", submitted_at: "2026-12-20T05:00:00Z", submitted_by: VA.id });
+  tables.facts.push(old);
+  const asks = { ...note(), id: randomUUID(), section: "questions", tag: null, statement: "Does the purchase depend on the sale?", supersedes_id: old.id, follow_up_date: null };
+  tables.facts.push(asks);
+  const questions = async (who: typeof user, as = {}) => ((await who("getProject", { project_id: PROJECT, ...as })).facts as Row[]).filter((f) => f.section === "questions").map((f) => f.statement);
+  assert.deepEqual([await questions(user), await questions(va, { as_agent: true })], [[old.statement], [old.statement]]);
+  const page = await va("getEvent", { event_id: EVENT });
+  assert.ok((page.facts as Row[]).some((f) => f.id === asks.id));
+  // The User's own wording is no guess.
+  tables.facts[2].verified_by = USER.id;
+  assert.deepEqual(await questions(user), [asks.statement]);
+  Object.assign(tables.facts[2], { verified_by: VA.id, verdict: "approved" });
+  Object.assign(tables.events[0], { status: "submitted", submitted_at: "2026-12-24T05:00:00Z", submitted_by: VA.id });
+  assert.ok((await questions(user)).includes(asks.statement));
+});
+
 test("an old page cannot save over a newer correction by the User", async () => {
   await user("correctFact", { fact_id: NOTE, statement: RIGHT });
   // The page as the VA has it open now: the first correction.

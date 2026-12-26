@@ -75,7 +75,7 @@ const FOR_VA: Topic[] = [
     title: "Checking notes",
     questions: [
       ["When is a conversation due?", "9:00 AM the next business day, in the User's time zone."],
-      ["What does the User see before I submit?", "Every note, and that you have not checked them yet. Fix or decline wrong ones first."],
+      ["What does the User see before I submit?", "Every note except the open questions, and that you have not checked them yet. Fix or decline wrong ones first."],
       ["When do I decline, and when do I ask the User?", "Decline a note that is wrong. Ask the User when it might be true but nobody said it."],
       ["Why can I not approve some notes as they are?", "They need better wording. Choose Edit and approve."],
       ["What do I tick under Did this settle or change anything earlier?", "Each earlier note that is answered or no longer true."],
