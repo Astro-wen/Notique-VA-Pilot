@@ -643,7 +643,7 @@ export interface ProjectDetail {
   /** Null when the watches table has not been created yet. */
   watches: Watch[] | null;
   /** Uploads that could not be read. Shown so they do not silently disappear. */
-  failedUploads?: { id: string; title: string; /** The file itself is broken, so trying again cannot help. */ unreadable?: true }[];
+  failedUploads?: { id: string; title: string; /** The file itself is broken, so trying again cannot help. */ unreadable?: true; /** The User added it, so only the User can take it away. */ by_user?: true }[];
   /** Email addresses and phone numbers on this card. Null when the contacts table has not been created yet. */
   contacts?: ClientContact[] | null;
   /** Nothing hangs on this client, so it can be deleted. */
@@ -696,11 +696,11 @@ export interface ComingUp {
 
 /**
  * One thing that waits on the User: a question on a request, one on a note, a message, work that was taken back or a
- * cancelled request she has not opened yet, or finished work. text is what was asked or written, or else the title of the request.
+ * cancelled request she has not opened yet, a conversation of hers that nobody can read, or finished work. text is what was asked or written, or else the title of the request.
  */
 export interface WaitingRow {
-  kind: "question" | "note" | "wrote" | "taken_back" | "cancelled" | "ready";
-  /** The request, or the note. */
+  kind: "question" | "note" | "wrote" | "taken_back" | "cancelled" | "unread" | "ready";
+  /** The request, the note or the conversation. */
   id: string;
   text: string;
   /** Not on finished work: the first name of who asked, wrote, cancelled or took back. Null when that person is not known any more. */

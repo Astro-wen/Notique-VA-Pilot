@@ -348,6 +348,8 @@ export function AgentProject({ projectId, preview, onBack, onDeleted, openReques
   const [deleting, setDeleting] = useState(false);
   const toast = useToast();
   const [misfiled, setMisfiled] = useState<EventRow | null>(null);
+  // One that nobody could read, which she takes away.
+  const [dropping, setDropping] = useState<string | null>(null);
   // A conversation that was moved or deleted folds away before the list drops it.
   const [leftId, setLeftId] = useState<string | null>(null);
   const left = (id: string, said: string) => {
@@ -590,9 +592,21 @@ export function AgentProject({ projectId, preview, onBack, onDeleted, openReques
     !preview && data.failedUploads?.length ? (
       <div className="space-y-1.5 text-[13px] text-ink-2 pointer-coarse:text-sm [overflow-wrap:anywhere]">
         {data.failedUploads.map((f) => (
-          <p key={f.id}>
-            We could not read &quot;{f.title}&quot;. {f.unreadable ? "Add another copy." : `${vaName ?? "We"} will try again.`}
-          </p>
+          <div key={f.id} id={`note-${f.id}`} className="rounded-lg">
+            <p>
+              We could not read &quot;{f.title}&quot;.{f.unreadable ? (f.by_user ? null : " Add another copy.") : ` ${vaName ?? "We"} will try again.`}
+            </p>
+            {f.unreadable && f.by_user ? (
+              <div className="mt-1.5 flex gap-2">
+                <Button size="sm" onClick={() => setAdd(true)}>
+                  Add again
+                </Button>
+                <Button size="sm" variant="ghost" onClick={() => setDropping(f.id)}>
+                  Remove
+                </Button>
+              </div>
+            ) : null}
+          </div>
         ))}
       </div>
     ) : null;
@@ -871,6 +885,19 @@ export function AgentProject({ projectId, preview, onBack, onDeleted, openReques
         onSettled={(id, text, undo) => setSettled({ id, text, undo })}
       />
       <WrongClientDialog event={misfiled} canDelete={!!misfiled?.by_user} checker={vaName} onClose={() => setMisfiled(null)} onMoved={(e, client) => left(e.id, `Moved to ${client}.`)} onDeleted={(e) => left(e.id, "Conversation deleted.")} />
+      <WrongClientDialog
+        event={dropping ? { id: dropping, project_id: projectId, agent_id: data.agent.id } : null}
+        canDelete
+        deleting
+        checker={vaName}
+        onClose={() => setDropping(null)}
+        onMoved={() => {}}
+        onDeleted={() => {
+          setDropping(null);
+          toast("Conversation deleted.");
+          void reload(true);
+        }}
+      />
       {!preview && data.contacts ? <ContactsDialog open={contactsOpen} onClose={() => setContactsOpen(false)} projectId={projectId} client={data.project.client_name} contacts={data.contacts} onChanged={() => reload(true)} onRename={rename} past={({ busy, settle, none }) => (
         <PastButton
           client={data.project}

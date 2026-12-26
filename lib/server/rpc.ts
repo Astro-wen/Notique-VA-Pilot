@@ -2107,7 +2107,7 @@ async function projectList(agentId: string, forHer: boolean): Promise<ProjectLis
   if (projects.length === 0) return [];
   const ids = projects.map((p) => p.id);
   const [events, stored] = await Promise.all([
-    everyOf<any>(ids, (part) => db().from("events").select("id,project_id,title,status,source,occurred_at,created_at,settles").in("project_id", part).order("id"), unread),
+    everyOf<any>(ids, (part) => db().from("events").select("id,project_id,title,status,source,occurred_at,created_at,settles,error,source_path,audio_path,created_by").in("project_id", part).order("id"), unread),
     everyOf<any>(ids, (part) => db().from("tasks").select("id,project_id,agent_id,status,agent_feedback,title,description,eta,created_at,assigned_at,delivered_at,origin_fact_id,requested_via").in("project_id", part).order("id"), unread),
   ]);
   const tasks = forHer ? await asWaiting(stored, unread) : stored;
@@ -2120,6 +2120,11 @@ async function projectList(agentId: string, forHer: boolean): Promise<ProjectLis
     forHer ? changesOn(tasks.filter(unused), changedAfterForUser) : null,
     forHer ? comingFor(agentId, projects.filter((p) => !p.is_own && !p.archived_at).map((p) => p.id), settled) : [],
   ]);
+  // What she handed in and nobody can read is lost until she adds it again.
+  if (hers) for (const p of projects.filter((x) => !x.archived_at)) {
+    const lost = stillUnread(events.filter((e) => e.project_id === p.id)).filter((e) => e.source !== "email" && e.created_by === agentId && triedInVain(e));
+    if (lost.length) hers.waiting.set(p.id, [...(hers.waiting.get(p.id) ?? []), ...lost.map((e): WaitingRow => ({ kind: "unread", id: e.id, text: e.title }))]);
+  }
   const finished = hers ? await finishedFor(tasks, new Set([...hers.waiting.values()].flat().map((r) => r.id))) : new Map<string, NonNullable<ProjectListItem["finished"]>>();
   const [kinds, moved, older, seen, met] = await Promise.all([dayKinds(tasks, promised, unread), movedFrom(tasks, promised), etasOlder(tasks, promised), forHer ? seenBy(going) : new Map<string, string>(), metDays(tasks, promised, unread)]);
   // The rows she reads the title of.
@@ -3693,7 +3698,7 @@ async function buildProject(project: Project, forAgent: boolean, withUnverified 
     lastVerified,
     watches,
     // A failed email is not shown to the user, who did not add it and can do nothing about it.
-    failedUploads: stillUnread(rawEvents).filter((e) => !(forAgent && e.source === "email")).map((e) => ({ id: e.id as string, title: e.title as string, ...(triedInVain(e) ? { unreadable: true as const } : {}) })),
+    failedUploads: stillUnread(rawEvents).filter((e) => !(forAgent && e.source === "email")).map((e) => ({ id: e.id as string, title: e.title as string, ...(triedInVain(e) ? { unreadable: true as const } : {}), ...(forAgent && e.created_by === project.agent_id ? { by_user: true as const } : {}) })),
   };
 }
 

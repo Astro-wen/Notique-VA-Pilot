@@ -6998,3 +6998,28 @@ stillDay("es-es-2: work that was taken back stands on home until the User has op
   await open();
   assert.deepEqual(await kinds(), []);
 });
+
+test("eu-F4: a file of hers that nobody can read waits on home until it is added again or removed", async () => {
+  const at = (minute: number) => new Date(Date.parse("2026-12-26T02:00:00Z") + minute * 60000).toISOString();
+  const talkOf = (title: string, more: Row = {}) => {
+    const row: Row = { id: randomUUID(), project_id: PROJECT, agent_id: USER.id, created_by: USER.id, title, source: "transcript_upload", status: "failed", event_type: "call", audio_path: null, source_path: "a/x.docx", occurred_at: at(1), created_at: at(1), error: "This file could not be read.", settles: [], ...more };
+    tables.events.push(row);
+    return row;
+  };
+  const waits = async () => (await onHome()).filter((w) => w.kind === "unread").map((w) => [w.id, w.text]);
+  const hers = talkOf("broken");
+  // Of the VA, one that is read again by itself, and an email.
+  const [other] = [talkOf("From Patrick", { created_by: VA.id }), talkOf("Walk", { error: "Reading was not finished." }), talkOf("Mail", { source: "email" })];
+  assert.deepEqual(await waits(), [[hers.id, "broken"]]);
+  assert.deepEqual((await user("getProject", { project_id: PROJECT })).failedUploads.filter((f: Row) => f.by_user && f.unreadable).map((f: Row) => f.id), [hers.id]);
+  tables.projects[0].archived_at = at(5);
+  assert.deepEqual(await waits(), []);
+  tables.projects[0].archived_at = null;
+  // Added again under its name, and that one gone.
+  const again = talkOf("broken", { status: "ready", error: null, created_at: at(2) });
+  assert.deepEqual(await waits(), []);
+  tables.events = tables.events.filter((e) => e !== again);
+  await assert.rejects(user("deleteEvent", { event_id: other.id }), /Ask Patrick to delete it/);
+  await user("deleteEvent", { event_id: hers.id });
+  assert.deepEqual(await waits(), []);
+});

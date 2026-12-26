@@ -1442,7 +1442,7 @@ def small_words(browser, session):
         if fn == "deleteProject":
             card["gone"] = slow["list"] = True
         if fn == "getProject":
-            data["failedUploads"] = [{"id": "u1", "title": "Offer letter.docx", "unreadable": True}, {"id": "u2", "title": "Walk through"}]
+            data["failedUploads"] = [{"id": "u1", "title": "Offer letter.docx", "unreadable": True}, {"id": "u2", "title": "Walk through"}, {"id": "u3", "title": "broken.docx", "unreadable": True, "by_user": True}]
             data["facts"], data["userAnswered"] = ([], [dict(S["facts"][0], answer=S["said"])]) if S["said"] else ([dict(S["facts"][0], verdict="approved")], [])
             data["contacts"] = []
             if state.get("bare"):
@@ -1478,6 +1478,12 @@ def small_words(browser, session):
     page.goto(f"{BASE}/agent?project={PID}")
     page.wait_for_selector("text=We could not read")
     check("d64: each conversation that could not be read has its name and what to do", 'We could not read "Offer letter.docx". Add another copy.' in main() and 'We could not read "Walk through". VA1 will try again.' in main(), main())
+    mine = page.locator("#note-u3")
+    check("eu-F4: one she added herself can be added again or removed", 'We could not read "broken.docx".' in mine.inner_text() and "Add another copy" not in mine.inner_text() and mine.locator("button").all_inner_texts() == ["Add again", "Remove"] and page.locator("#note-u1 button").count() == 0, mine.inner_text())
+    mine.locator("button:text-is('Remove')").click()
+    page.click("[data-modal] button:text-is('Delete')")
+    page.locator("[data-modal]").wait_for(state="detached")
+    check("eu-F4: Remove deletes that conversation", (last_call("deleteEvent") or {}).get("event_id") == "u3", str(last_call("deleteEvent")))
     page.fill("textarea", "Yes, on Monday.")
     page.click("button:text-is('Send answer')")
     page.locator("[role=status]", has_text="Sent to").wait_for()

@@ -62,6 +62,8 @@ export function Clients({ clients, va, tz, onOpen }: { clients: ProjectListItem[
 
 function Row({ client: p, va, tz, marked, onOpen }: { client: ProjectListItem; va: string | null; tz?: string; marked: boolean; onOpen: () => void }) {
   const small = "mt-0.5 block text-[13px] tabular-nums text-ink-3 pointer-coarse:text-sm";
+  // What waits on her is said above.
+  const failed = (p.failed_events ?? 0) - (p.waiting ?? []).filter((r) => r.kind === "unread").length;
   return (
     <li>
       <button className="btn flex w-full items-center gap-3 px-4 py-3 text-left hover:bg-page" onClick={onOpen}>
@@ -69,7 +71,7 @@ function Row({ client: p, va, tz, marked, onOpen }: { client: ProjectListItem; v
           <span className="block [overflow-wrap:anywhere] text-sm font-medium pointer-coarse:text-[15px]">{p.client_name}</span>
           {marked ? <span className={small}>Past client</span> : null}
           <span className={small}>{p.last_activity ? `Last conversation ${agoWords(p.last_activity, tz)}` : "No conversations yet"}</span>
-          {p.failed_events ? <span className={small}>Could not read {p.failed_events === 1 ? "a conversation" : `${p.failed_events} conversations`}</span> : null}
+          {failed > 0 ? <span className={small}>Could not read {failed === 1 ? "a conversation" : `${failed} conversations`}</span> : null}
           {p.suggested ? <span className="mt-0.5 block text-[13px] tabular-nums text-accent pointer-coarse:text-sm">{offers(p.suggested, va)}</span> : null}
         </span>
         <ChevronRight className="h-4 w-4 shrink-0 text-ink-3" aria-hidden />
