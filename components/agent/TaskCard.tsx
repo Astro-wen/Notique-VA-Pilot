@@ -545,12 +545,15 @@ export function TaskCard({ taskId, atAddress, row, corrected, vaName, tz, previe
   // What should change, and where those words wait on the device until they are sent.
   const [revision, setRevision] = useState<{ words: string; kept: string } | null>(null);
   const [showEarlier, setShowEarlier] = useState(false);
+  // The newest message when this was opened, null for none.
+  const [before, setBefore] = useState<string | null>();
   const [busy, setBusy] = useState<string | null>(null);
   // What went wrong, and which action it belongs to, so it shows beside that action.
   const [problem, setProblem] = useState<{ key: string; message: string } | null>(null);
   useEffect(() => {
     setProblem(null);
     setShowEarlier(false);
+    setBefore(undefined);
   }, [taskId]);
   // For a moment after the switch to another request, the last one is still loaded.
   const data = loaded && loaded.task.id === taskId ? loaded : null;
@@ -739,9 +742,13 @@ export function TaskCard({ taskId, atAddress, row, corrected, vaName, tz, previe
     </div>
   ) : null;
 
-  // A message does not open finished work again. Right under one, the way that does.
+  // A message does not open finished work again. Right under one written in this visit, the way that does.
   const lastSaid = data?.messages.findLast((m) => m.sender_role !== "system");
-  const onFinished = !preview && delivered && rounds?.latest.length && task?.delivered_at && lastSaid?.sender_id === reader && Date.parse(lastSaid.created_at) > Date.parse(task.delivered_at) ? lastSaid : null;
+  const onFinished = !preview && delivered && rounds?.latest.length && task?.delivered_at && lastSaid?.sender_id === reader && Date.parse(lastSaid.created_at) > Date.parse(task.delivered_at) && before !== undefined && lastSaid.id !== before ? lastSaid : null;
+  const newestSaid = data ? (lastSaid?.id ?? null) : undefined;
+  useEffect(() => {
+    if (newestSaid !== undefined) setBefore((id) => (id === undefined ? newestSaid : id));
+  }, [newestSaid]);
 
   const thread =
     task && data && !suggested ? (
@@ -758,7 +765,7 @@ export function TaskCard({ taskId, atAddress, row, corrected, vaName, tz, previe
         placeholder={[answerFirst ? "Answer" : "Message", vaName].filter(Boolean).join(" ")}
         below={onFinished ? (
           <p className="mt-1.5 flex flex-wrap items-center justify-end gap-x-2 text-[13px] text-ink-2 pointer-coarse:text-sm">
-            Finished work stays as it is.
+            Need this changed?
             <Button variant="link" size="sm" className="pointer-coarse:!h-11" onClick={() => askForChanges(onFinished)}>
               Ask for changes
             </Button>
