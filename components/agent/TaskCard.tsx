@@ -499,7 +499,7 @@ function clientFirst(name: string): string {
  * `onSettled` is told when a suggestion was sent or dismissed here. The card is closed by then, and the list
  * puts the line (and Undo) where the row was, then loads itself again.
  */
-export function TaskCard({ taskId, row, corrected, vaName, tz, preview, user, onClose, onChanged, onSettled }: { taskId: string | null; row?: Task | null; /** The note it came from, when the User corrected it. */ corrected?: Correction[]; /** Her assistant's first name. */ vaName: string | null; tz: string; preview?: boolean; /** The name of the User whose request it is. */ user: string; onClose: () => void; onChanged: () => void; onSettled?: (id: string, text: string, undo?: () => Promise<unknown>) => void }) {
+export function TaskCard({ taskId, atAddress, row, corrected, vaName, tz, preview, user, onClose, onChanged, onSettled }: { taskId: string | null; /** The address of the page opened it. */ atAddress?: boolean; row?: Task | null; /** The note it came from, when the User corrected it. */ corrected?: Correction[]; /** Her assistant's first name. */ vaName: string | null; tz: string; preview?: boolean; /** The name of the User whose request it is. */ user: string; onClose: () => void; onChanged: () => void; onSettled?: (id: string, text: string, undo?: () => Promise<unknown>) => void }) {
   const toast = useToast();
   const { me } = useSession();
   const { data: loaded, error, loading, reload } = useLoad(() => (taskId ? rpc<TaskDetail>("getTask", { task_id: taskId, ...(preview ? { as_agent: true } : {}) }) : Promise.resolve(null)), [taskId], { refreshMs: taskId ? 15000 : undefined });
@@ -733,7 +733,7 @@ export function TaskCard({ taskId, row, corrected, vaName, tz, preview, user, on
   const title = task ? <span className="block pr-3 [overflow-wrap:anywhere]">{amounts(task.title)}</span> : "Request";
 
   return (
-    <Modal open={!!taskId} onClose={onClose} title={title} wide>
+    <Modal open={!!taskId} onClose={onClose} title={title} atAddress={atAddress} wide>
       {error && !data ? <ErrorNote message={error} onRetry={() => reload()} /> : null}
       {loading && !task ? <Spinner /> : null}
       {task && status ? (

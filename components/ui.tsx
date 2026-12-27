@@ -441,8 +441,8 @@ export function isTyping(target: EventTarget | null = typeof document === "undef
   return ["TEXTAREA", "SELECT"].includes(el.tagName) || el.isContentEditable;
 }
 
-/* Phone Back button guard. A dialog with typed text gets its own history entry, so Back asks before
-   throwing the text away instead of leaving the page. Only the top dialog answers. */
+/* Phone Back button guard. Every open dialog has its own history entry, so Back closes it instead of leaving the
+   page, and asks first where typed text would be thrown away. Only the top dialog answers. */
 const backGuards: { id: number; onBack: () => void; hasText: () => boolean }[] = [];
 
 /** True while the dialog still holds words the user typed. Sent or cleared text does not count. */
@@ -460,21 +460,28 @@ let guardSeq = 0;
 /*
  * History bookkeeping. A dialog closed by its own buttons leaves its history entry behind (going back
  * there could undo a navigation its Save just started). Those leftovers are marked notiqueDead, and Back
- * steps over them, so one press still leaves the page.
+ * steps over them, so one press still leaves the page. The next dialog opened there takes the leftover, so
+ * a page has at most one.
  */
 let mirror: { state: Record<string, unknown> | null; href: string } | null = null;
-let chase: { mode: "leave"; href: string } | { mode: "skipDead" } | null = null;
+let chase: { mode: "leave"; href: string } | { mode: "skipDead" } | { mode: "own"; then: () => void } | null = null;
+/** The address the page was loaded at, until the person goes to another one. */
+let loadedAt: string | null = null;
+/** An entry of a dialog that is not open any more: closed by its own buttons, or from before the page was loaded again. */
+const leftover = (state: Record<string, unknown> | null | undefined): boolean => !!state && (!!state.notiqueDead || (state.notiqueModal !== undefined && !backGuards.some((g) => g.id === state.notiqueModal)));
 let trackerInstalled = false;
 function installTracker() {
   if (trackerInstalled || typeof window === "undefined") return;
   trackerInstalled = true;
   mirror = { state: window.history.state, href: window.location.href };
+  loadedAt = window.location.href;
   // Only real navigations move the mirror. Next.js rewrites the landed entry with replaceState while
   // handling Back, and counting that would make the entry just arrived at look like the one just left.
   const original = window.history.pushState.bind(window.history);
   window.history.pushState = function (data: unknown, unused: string, url?: string | URL | null) {
     original(data, unused, url);
     mirror = { state: window.history.state, href: window.location.href };
+    if (window.location.href !== loadedAt) loadedAt = null;
   };
   // Capture, so this runs before the router's own Back handling.
   window.addEventListener("popstate", handlePopState, true);
@@ -482,15 +489,18 @@ function installTracker() {
 function handlePopState() {
   const departed = mirror;
   mirror = { state: window.history.state, href: window.location.href };
+  if (window.location.href !== loadedAt) loadedAt = null;
   const top = backGuards[backGuards.length - 1];
   if (top) {
     chase = null;
     top.onBack();
     return;
   }
-  if (chase?.mode === "skipDead") {
-    if (window.history.state?.notiqueDead) return window.history.back();
+  if (chase?.mode === "skipDead" || chase?.mode === "own") {
+    if (leftover(window.history.state)) return window.history.back();
+    const then = chase.mode === "own" ? chase.then : null;
     chase = null;
+    then?.();
     return;
   }
   if (chase?.mode === "leave") {
@@ -499,15 +509,45 @@ function handlePopState() {
     return;
   }
   // Back pressed while sitting on a leftover entry means "leave this page": keep going past this page.
-  if (departed?.state?.notiqueDead && window.location.href === departed.href) {
+  if (leftover(departed?.state) && departed && window.location.href === departed.href) {
     chase = { mode: "leave", href: departed.href };
     return window.history.back();
   }
   // Coming back from another page onto a leftover entry: step over it to the real one.
-  if (window.history.state?.notiqueDead) {
+  if (leftover(window.history.state)) {
     chase = { mode: "skipDead" };
     window.history.back();
   }
+}
+/** Gives a dialog its entry, unless it stands on it already. A leftover is taken over, so the history does not grow with every dialog. */
+function standOn(id: number) {
+  const now = window.history.state as Record<string, unknown> | null;
+  if (now?.notiqueModal === id) return;
+  const next = { ...(now ?? {}), notiqueModal: id, notiqueDead: undefined };
+  if (!leftover(now)) return window.history.pushState(next, "", window.location.href);
+  window.history.replaceState(next, "", window.location.href);
+  mirror = { state: window.history.state, href: window.location.href };
+}
+function addGuard(guard: (typeof backGuards)[number]) {
+  installTracker();
+  standOn(guard.id);
+  if (backGuards.length === 0) window.addEventListener("beforeunload", handleBeforeUnload);
+  backGuards.push(guard);
+}
+function dropGuard(id: number) {
+  const at = backGuards.findIndex((g) => g.id === id);
+  if (at >= 0) backGuards.splice(at, 1);
+  if (backGuards.length === 0) window.removeEventListener("beforeunload", handleBeforeUnload);
+  retireEntry(id);
+}
+/** For a dialog that closes with a change of the address: first off the entries that closed dialogs left, or the old address would stay under the new one. */
+export function onOwnEntry(then: () => void) {
+  // By then the dialog is closed.
+  window.setTimeout(() => {
+    if (!leftover(window.history.state)) return then();
+    chase = { mode: "own", then };
+    window.history.back();
+  }, 0);
 }
 /** Turns this dialog's entry, if it is still the current one, into a leftover that Back steps over. */
 function retireEntry(id: number) {
@@ -534,49 +574,16 @@ export function useBackGuard(active: boolean, onBlocked: () => void) {
   });
   useEffect(() => {
     if (!active || typeof window === "undefined") return;
-    installTracker();
     const id = ++guardSeq;
-    window.history.pushState({ ...(window.history.state ?? {}), notiqueModal: id, notiqueDead: undefined }, "", window.location.href);
-    if (backGuards.length === 0) window.addEventListener("beforeunload", handleBeforeUnload);
-    backGuards.push({
+    addGuard({
       id,
       hasText: () => true,
       onBack: () => {
-        window.history.pushState({ ...(window.history.state ?? {}), notiqueModal: id, notiqueDead: undefined }, "", window.location.href);
+        standOn(id);
         blocked.current();
       },
     });
-    return () => {
-      const at = backGuards.findIndex((g) => g.id === id);
-      if (at >= 0) backGuards.splice(at, 1);
-      if (backGuards.length === 0) window.removeEventListener("beforeunload", handleBeforeUnload);
-      retireEntry(id);
-    };
-  }, [active]);
-}
-
-/**
- * While `active`, the browser's Back (or a swipe) calls `onBack` once instead of leaving the page, for a sheet that was
- * opened on top of it. Words typed inside are the dialog's own to guard.
- */
-export function useBackCloses(active: boolean, onBack: () => void) {
-  const close = useRef(onBack);
-  useEffect(() => {
-    close.current = onBack;
-  });
-  useEffect(() => {
-    if (!active || typeof window === "undefined") return;
-    installTracker();
-    const id = ++guardSeq;
-    window.history.pushState({ ...(window.history.state ?? {}), notiqueModal: id, notiqueDead: undefined }, "", window.location.href);
-    if (backGuards.length === 0) window.addEventListener("beforeunload", handleBeforeUnload);
-    backGuards.push({ id, hasText: () => false, onBack: () => close.current() });
-    return () => {
-      const at = backGuards.findIndex((g) => g.id === id);
-      if (at >= 0) backGuards.splice(at, 1);
-      if (backGuards.length === 0) window.removeEventListener("beforeunload", handleBeforeUnload);
-      retireEntry(id);
-    };
+    return () => dropGuard(id);
   }, [active]);
 }
 
@@ -585,7 +592,11 @@ function dialogExitMs(): number {
   return motionMs(window.matchMedia("(min-width: 40rem)").matches ? "--motion-overlay-exit" : "--motion-sheet-exit");
 }
 
-export function Modal({ open, onClose, title, children, footer, wide }: { open: boolean; onClose: () => void; title: React.ReactNode; children: React.ReactNode; footer?: React.ReactNode; wide?: boolean }) {
+/**
+ * `losing` is what Back asks when something other than typed words would be lost. `atAddress` is a dialog that the address of
+ * the page opened: Back goes to where the person came from, and that closes it.
+ */
+export function Modal({ open, onClose, title, children, footer, wide, losing, atAddress }: { open: boolean; onClose: () => void; title: React.ReactNode; children: React.ReactNode; footer?: React.ReactNode; wide?: boolean; losing?: string; atAddress?: boolean }) {
   // The dialog stays on screen while it leaves. For everything else it is closed from the moment `open` turns false.
   const { mounted, closing } = usePresence(open, dialogExitMs);
   const shown = useKept(open, { title, children, footer, wide });
@@ -600,42 +611,56 @@ export function Modal({ open, onClose, title, children, footer, wide }: { open: 
   const ref = useRef<HTMLDivElement>(null);
   const closeRef = useRef(onClose);
   closeRef.current = onClose;
+  const about = useRef({ losing, atAddress });
+  about.current = { losing, atAddress };
   const dirty = useRef(false);
   const guardId = useRef(0);
   // The second click of a double click on the button that opened this dialog lands on the backdrop.
   const openedAt = useRef(0);
   const [askDiscard, setAskDiscard] = useState(false);
-  const markDirty = (e: React.FormEvent) => {
-    // Typing in a dialog opened on top of this one belongs to that dialog.
-    if ((e.target as HTMLElement).closest("[data-modal]") !== ref.current?.closest("[data-modal]")) return;
-    if (dirty.current) return;
-    dirty.current = true;
-    if (typeof window === "undefined" || guardId.current) return;
-    installTracker();
+  const [backed, setBacked] = useState(0);
+  const loses = () => !!about.current.losing || (dirty.current && hasTypedText(ref.current));
+  const guard = () => {
+    if (guardId.current) return;
     const id = ++guardSeq;
     guardId.current = id;
-    window.history.pushState({ ...(window.history.state ?? {}), notiqueModal: id, notiqueDead: undefined }, "", window.location.href);
-    if (backGuards.length === 0) window.addEventListener("beforeunload", handleBeforeUnload);
-    backGuards.push({
+    addGuard({
       id,
-      hasText: () => hasTypedText(ref.current),
+      hasText: loses,
       onBack: () => {
-        // Nothing left to lose (the message was sent, or the fields were emptied): just close.
-        if (!hasTypedText(ref.current)) {
+        if (!loses()) {
           closeRef.current();
+          setBacked((n) => n + 1);
           return;
         }
-        // Back already left the dialog's entry. Put it back and ask, so nothing typed is lost by accident.
-        window.history.pushState({ ...(window.history.state ?? {}), notiqueModal: id, notiqueDead: undefined }, "", window.location.href);
+        // Back already left the dialog's entry. Put it back and ask, so nothing is lost by accident.
+        standOn(id);
         setAskDiscard(true);
       },
     });
+  };
+  // One that cannot close now, while something is being sent, takes its entry again, or the next Back would leave the page.
+  useEffect(() => {
+    if (backed && guardId.current) standOn(guardId.current);
+  }, [backed]);
+  // The file it asked about was taken out meanwhile.
+  useEffect(() => {
+    if (!losing) setAskDiscard(false);
+  }, [losing]);
+  // After a reload the page may stand on a leftover, and one Back has to step over it.
+  useEffect(installTracker, []);
+  const markDirty = (e: React.FormEvent) => {
+    // Typing in a dialog opened on top of this one belongs to that dialog.
+    if ((e.target as HTMLElement).closest("[data-modal]") !== ref.current?.closest("[data-modal]")) return;
+    dirty.current = true;
+    guard();
   };
   useEffect(() => {
     if (!open) return;
     openedAt.current = Date.now();
     dirty.current = false;
     setAskDiscard(false);
+    if (!about.current.atAddress || loadedAt === window.location.href) guard();
     const onKey = (e: KeyboardEvent) => {
       if (e.key !== "Escape") return;
       // Escape while an input method is composing (Chinese, Japanese, Korean) cancels the candidate, not the dialog.
@@ -659,12 +684,9 @@ export function Modal({ open, onClose, title, children, footer, wide }: { open: 
       const id = guardId.current;
       if (id) {
         guardId.current = 0;
-        const at = backGuards.findIndex((g) => g.id === id);
-        if (at >= 0) backGuards.splice(at, 1);
-        if (backGuards.length === 0) window.removeEventListener("beforeunload", handleBeforeUnload);
         // Going back here could undo a navigation the dialog's own Save just started, so the entry
         // stays and is marked as a leftover that Back steps over.
-        retireEntry(id);
+        dropGuard(id);
       }
     };
   }, [open]);
@@ -676,7 +698,7 @@ export function Modal({ open, onClose, title, children, footer, wide }: { open: 
       data-modal={closing ? undefined : true}
       data-closing={closing || undefined}
       inert={closing}
-      onMouseDown={(e) => e.target === e.currentTarget && Date.now() - openedAt.current > 400 && (!dirty.current || !hasTypedText(ref.current)) && onClose()}
+      onMouseDown={(e) => e.target === e.currentTarget && Date.now() - openedAt.current > 400 && !loses() && onClose()}
     >
       <div ref={ref} tabIndex={-1} onInput={markDirty} role="dialog" aria-modal="true" aria-labelledby={titleId} className={cx("dialog-panel flex max-h-[92vh] w-full flex-col rounded-t-2xl bg-white shadow-xl outline-none sm:rounded-xl", shown.wide ? "sm:max-w-2xl" : "sm:max-w-md")}>
         <div className="flex items-center justify-between border-b border-line px-5 py-3.5">
@@ -689,7 +711,7 @@ export function Modal({ open, onClose, title, children, footer, wide }: { open: 
         </div>
         {askDiscard ? (
           <div className="flex flex-wrap items-center gap-2 border-b border-line bg-warn-soft px-5 py-2.5 text-[13px] text-warn">
-            <span className="flex-1">Leave without saving? What you typed here will be lost.</span>
+            <span className="flex-1">{losing ?? "Leave without saving? What you typed here will be lost."}</span>
             <button type="button" className="btn rounded-sm font-semibold underline underline-offset-2" onClick={() => setAskDiscard(false)}>
               Keep editing
             </button>

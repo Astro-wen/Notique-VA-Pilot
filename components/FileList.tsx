@@ -7,7 +7,7 @@ import { dateTime, fileSize, inSentence } from "@/lib/client/format";
 import { fileMark } from "@/lib/client/requestFiles";
 import { firstName, tooBigFor } from "@/lib/client/who";
 import type { FileRow } from "@/lib/types";
-import { Badge, Button, Field, Fold, IconButton, Input, Modal, composing, cx, useBackCloses, useToast } from "./ui";
+import { Badge, Button, Field, Fold, IconButton, Input, Modal, composing, cx, useToast } from "./ui";
 import { CHANGED_AFTER } from "./ChangedAfter";
 import { useSession } from "./Session";
 import { useHeld } from "./va/live";
@@ -41,7 +41,6 @@ export function FileItem({ file, canDelete, onDeleted, tz, plain, listed, unname
   const [back, setBack] = useState(false);
   // A short text is read here, not in a bare page of the browser.
   const [reading, setReading] = useState(false);
-  useBackCloses(reading, () => setReading(false));
   const deleted = useRef(onDeleted);
   useEffect(() => {
     deleted.current = onDeleted;

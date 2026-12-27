@@ -20,7 +20,7 @@ import { AnswerRow, useAnswered } from "../InPlace";
 import { useFixes, type Correction } from "./FixNote";
 import { Latest, Summary } from "./Latest";
 import { AddFile, FileItem, fileTitle } from "../FileList";
-import { Badge, Button, Card, Empty, ErrorNote, Fold, IconButton, SectionTitle, Spinner, Tabs, cx, useBackCloses, useLoad, useToast } from "../ui";
+import { Badge, Button, Card, Empty, ErrorNote, Fold, IconButton, SectionTitle, Spinner, Tabs, cx, onOwnEntry, useLoad, useToast } from "../ui";
 import { WrongClientDialog } from "../WrongClient";
 import { Unsaved, askFor, useUnsaved, type UnsavedWords } from "./Unsaved";
 import { StillNeeded, type Doubt } from "./StillNeeded";
@@ -492,10 +492,8 @@ export function AgentProject({ projectId, preview, onBack, onDeleted, onMove, op
 
   const closeTask = () => {
     setTaskId(null);
-    if (openRequest) onRequestClosed?.();
+    if (openRequest && onRequestClosed) onOwnEntry(onRequestClosed);
   };
-  // Opened from this page: Back closes it and stays here. One that home opened goes back to home.
-  useBackCloses(!!taskId && taskId !== openRequest, closeTask);
 
   const pendingCount = data?.processingEvents ?? 0;
   useEffect(() => {
@@ -981,6 +979,8 @@ export function AgentProject({ projectId, preview, onBack, onDeleted, onMove, op
 
       <TaskCard
         taskId={taskId}
+        // One that home opened goes back to home.
+        atAddress={taskId === openRequest}
         row={openTask}
         corrected={correctedNote(openTask)}
         vaName={vaName}
