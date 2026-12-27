@@ -379,3 +379,11 @@ test("g11: to be at the thing is work for its day, whatever place or person stan
     "Ruth will remind Walt to be at the title company for the closing on January 15.",
   ]) assert.ok(is(statement), statement);
 });
+
+test("ed2-8: the closing day an offer names is not the day it has to be written", () => {
+  for (const s of ["Judith will write the offer for 14 Birch Lane at $450,000 with closing on January 29.", "Ruth will write the offer for 14 Birch Lane with $450,000 and closing on Friday, January 29.", "Ruth will write an offer closing on January 29.", "Ruth will write the offer at $450,000, closing by January 29.", "Ruth will write the offer with a closing date of January 29."]) assert.ok(dayOfAnEvent(s, "2027-01-29"), s);
+  // Its own day stays, also beside the closing, and so does the day Ruth is at the closing.
+  assert.equal(withoutThingsDays("Ruth will send the offer by Monday, December 28 with closing on January 29.").replace(/\s+/g, " "), "Ruth will send the offer by Monday, December 28 with closing on .");
+  assert.equal(dayOfAnEvent("Ruth will send the offer by Monday, December 28 with closing on January 29.", "2026-12-28"), false);
+  for (const s of ["Ruth will be at closing on January 29.", "Ruth will schedule the walk-through and closing on January 29.", "Ruth will meet Walt at the title company for the closing on January 29.", "Ruth will send the closing checklist on January 29.", "Ruth will send the offer on January 29."]) assert.equal(dayOfAnEvent(s, "2027-01-29"), false, s);
+});
