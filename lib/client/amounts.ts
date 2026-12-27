@@ -7,7 +7,7 @@ import { olderDayMarks } from "./otherDay";
 import { bareYears, ownThings, thingsIn } from "./years";
 
 /** $615,000   $1.2 million   $615K   $1.2 mil */
-const AMOUNT = /\$\s?\d{1,3}(?:\.\d+)?\s?(?:[mM]ill?|[mM]{2})\b|\$\s?(?:\d{1,3}(?:,\d{3})+|\d+)(?:\.\d+)?(?:\s?(?:million|thousand)\b|\s?[kKmM]\b)?/g;
+const AMOUNT = /\$\s?\d{1,3}(?:\.\d+)?\s?(?:[mM][iI][lL][lL]?|[mM]{2})\b|\$\s?(?:\d{1,3}(?:,\d{3})+|\d+)(?:\.\d+)?(?:\s?(?:[mM]illion|MILLION|[tT]housand)\b|\s?[kKmM]\b)?/g;
 
 /** The same number for "$615,000" and "$615K". */
 function worth(amount: string): number {

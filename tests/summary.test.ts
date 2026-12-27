@@ -262,6 +262,10 @@ test("hd2-2: a small number that stands for something else does not hide a chang
   for (const [before, statement] of [[CREDIT, "The sellers give a 5000 roof credit."], ["The dues are $450 a month.", "The dues are 450 a month."], ["The credit is $5,000 and the fee is $300.", "The credit is 5000 and the fee is $300."]]) assert.deepEqual(away(before, statement), [], statement);
 });
 
+test("re-8: a million in large letters is read whole", () => {
+  for (const typed of ["$1.2MIL", "$1.2 Mil", "$1.2 Million", "$1.2 MILLION"]) assert.equal(correctedAway("The list price is $1.1 million.", `The list price is ${typed}.`, DAY)[0].now, typed);
+});
+
 test("es2-1: what is struck in the note is not said any more", () => {
   const WAS = "27 Fernwood Lane is to be listed at $640,000.";
   const fixed = fact(WAS.replace("640", "645"), WAS);
