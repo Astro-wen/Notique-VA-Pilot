@@ -17,8 +17,8 @@ const WHICH = new RegExp(`,\\s+which\\s+(?:(?:is|are)\\s+${UNSURE}|(?:has|have)\
 const ONLY_THAT = new RegExp(`[.;]\\s+(?:(?:This|It|They|Both|These|All)(?:\\s+(?:fact|plan|detail|date))?\\s+(?:(?:is|are)\\s+(?:${UNSURE}|an\\s+unverified\\s+next\\s+step)|(?:comes?|came)\\s+from\\s+(?:an\\s+)?${NOTES})|The\\s+(?:facts|notes|profile)\\s+(?:lists?|marks?)\\s+(?:it|them|this(?:\\s+\\p{Ll}+)?)\\s+(?:as\\s+)?unverified)(?=[.]|$)`, "giu");
 /** "The profile marks it unverified, though Tom reportedly confirmed it." */
 const MARKED = /[.;]\s+The\s+(?:facts|notes?|profile)\s+(?:lists?|marks?)\s+(?:it|them|this)\s+(?:as\s+)?unverified,\s+(?:(?:even\s+)?though|although|but)\s+[^.;]*\bconfirmed\s+(?:it|them|this)(?=[.]|$)/gi;
-/** "The unverified search details". A review or a source on the web is unverified by itself. */
-const THE_UNVERIFIED = /\b(the)\s+unverified\s+(?=\p{Ll})(?!(?:and|or|but)\b|(?:\p{L}+\s+)?(?:reviews?|sources?|listings?|claims?|contractors?|licen[cs]es?)\b)/giu;
+/** "The unverified search details". A review or a source on the web is unverified by itself, and "Do not state the unverified size" is a warning. */
+const THE_UNVERIFIED = /(?<=(?:^|[.;]\s+)(?:Confirm|Check|Verify)\s+)\b(the)\s+unverified\s+(?=\p{Ll})(?!(?:and|or|but)\b|(?:\p{L}+\s+)?(?:reviews?|sources?|listings?|claims?|contractors?|licen[cs]es?)\b)/giu;
 const NEEDS = new RegExp(`\\s+(?:is|are)\\s+${UNSURE}\\s+and(?=\\s+needs?\\s)`, "gi");
 const IS_UNSURE = new RegExp(`\\b(is|are)\\s+${UNSURE}(?:\\s+in\\s+the\\s+(?:client['’]s\\s+)?notes)?`, "gi");
 

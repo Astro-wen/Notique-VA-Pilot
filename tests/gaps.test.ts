@@ -165,6 +165,8 @@ test("ec-1 ec-3: a line says what to check, and not that its notes were unverifi
     "This is unverified by the county.",
     "Confirm the lot size, which has not been verified by the county.",
     "Leave out the unverified reviews of each mover.",
+    "Do not state the unverified square footage.",
+    "Say that the unverified amount is a guess.",
     "The profile marks it unverified, though Tom confirmed it.",
     "Unverified",
   ]) assert.equal(toConfirm(line), line);
