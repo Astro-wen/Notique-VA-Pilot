@@ -1575,6 +1575,106 @@ test("hm3-1: moved to a client whose newer conversation says otherwise, the olde
   assert.deepEqual(await readsNow(), ["Connie's budget is $550,000."]);
 });
 
+/** A conversation that was added first and is read last: its text came earlier, but the first read failed or its recording was still being written out. */
+async function readLast(at: string, facts: (later: string) => Row[], between: () => Promise<string>, settles: (later: string) => string[] = () => []): Promise<[string, string]> {
+  const first = randomUUID();
+  tables.events.push({ id: first, project_id: PROJECT, agent_id: USER.id, created_by: USER.id, title: "Morning", source: "transcript_upload", event_type: "call", status: "failed", audio_path: "a/x.m4a", source_path: null, raw_text: null, error: "x", occurred_at: at, created_at: new Date((clock += 1000)).toISOString(), status_changed_at: at });
+  tables.transcript_lines.push({ id: randomUUID(), event_id: first, idx: 0, start_ms: 0, speaker: "Connie", text: "Some words that are long enough to be read." });
+  const later = await between();
+  answer = { summary: "A summary.", settles: settles(later), speakers: {}, facts: facts(later).map((f) => ({ lines: [1], confidence: 0.9, change_type: "new", ...f })) };
+  await va("retryEvent", { event_id: first });
+  for (let i = 0; i < 200 && !tables.audit_log.some((a) => a.action === "event.extract" && a.object_id === first); i += 1) await new Promise((r) => setTimeout(r, 5));
+  assert.equal(tables.events.find((e) => e.id === first)?.status, "ready");
+  return [first, later];
+}
+// Two that were said "Yesterday" have the same hour, and an hour that was typed can be any.
+const SAME_DAY = [["earlier by the clock", "2026-12-26T09:00:00-07:00"], ["at the same hour", DEC26], ["later by the clock", "2026-12-26T18:00:00-07:00"]] as const;
+
+for (const [how, at] of SAME_DAY) for (const order of ["first", "last"]) {
+  test(`hm4-1 ep4-1: of two talks of one day the one that was added later stands, ${how}, whose own is checked ${order}`, async () => {
+    const [a, b] = await readLast(at, (later) => [budget("$560,000", factOf(later), "$615,000"), { section: "timeline", tag: "Inspection", statement: "The inspection is on Thursday, January 7.", supersedes_id: factOf(later, 1).id, change_type: "changed", changed_from: "January 12" }], () => add(user, "Afternoon", "text_upload", [budget("$615,000"), { section: "timeline", tag: "Inspection", statement: "The inspection is on Tuesday, January 12." }], [], TALK, DEC26), (later) => [factOf(later).id]);
+    const right = ["Connie's budget is $615,000.", "The inspection is on Tuesday, January 12."];
+    assert.deepEqual([factOf(a).supersedes_id, factOf(a).changed_from, factOf(b).supersedes_id, factOf(b, 1).supersedes_id], [null, null, factOf(a).id, factOf(a, 1).id]);
+    assert.deepEqual((await readsNow()).sort(), right);
+    // Nothing of the later talk is offered as something earlier that this one settles, checked or not.
+    assert.deepEqual((await va("getEvent", { event_id: a })).openItems, []);
+    for (const e of order === "first" ? [a, b] : [b, a]) await submit(e);
+    assert.deepEqual([(await readsNow()).sort(), (await readsNow(va)).sort()], [right, right]);
+    assert.deepEqual((await va("getEvent", { event_id: a })).openItems, []);
+  });
+}
+
+test("hm4-1 ep4-1: the first of two talks of one day settles no question of the second, whatever the clock says", async () => {
+  for (const [, at] of SAME_DAY) {
+    for (const k of ["events", "facts", "audit_log", "transcript_lines"]) tables[k] = [];
+    const [a, b] = await readLast(at, () => [budget("$500,000")], async () => {
+      const e = await add(user, "Afternoon", "text_upload", [{ section: "questions", statement: "What can Connie spend at the most?" }], [], TALK, DEC26);
+      await submit(e);
+      return e;
+    }, (later) => [factOf(later).id]);
+    const seen = await va("getEvent", { event_id: a });
+    assert.deepEqual([seen.event.settles ?? [], seen.openItems], [[], []]);
+    await submit(a);
+    assert.equal(factOf(b).resolved_at, null);
+  }
+});
+
+test("hm4-1 ep4-1: one day apart the day decides, whichever was added first", async () => {
+  const [a, b] = await readLast(DEC23, (later) => [budget("$560,000", factOf(later), "$615,000")], () => add(user, "Afternoon", "text_upload", [budget("$615,000")], [], TALK, DEC26));
+  assert.deepEqual([factOf(a).supersedes_id, factOf(b).supersedes_id, await readsNow()], [null, factOf(a).id, ["Connie's budget is $615,000."]]);
+  for (const k of ["events", "facts", "audit_log", "transcript_lines"]) tables[k] = [];
+  // Added first and said a day later: it is the newer one.
+  const [c, d] = await readLast(DEC26, (later) => [budget("$615,000", factOf(later), "$560,000")], () => add(user, "Afternoon", "text_upload", [budget("$560,000")], [], TALK, DEC23));
+  assert.deepEqual([factOf(c).supersedes_id, factOf(c).changed_from, factOf(d).supersedes_id, await readsNow()], [factOf(d).id, "$560,000", null, ["Connie's budget is $615,000."]]);
+});
+
+test("hm4-1 ep4-1: the day is the one of the User, also over midnight in London", async () => {
+  // In Phoenix the 25th in the evening and the 26th in the morning, in London both the 26th.
+  const [c, d] = await readLast("2026-12-26T08:00:00-07:00", (later) => [budget("$615,000", factOf(later), "$560,000")], () => add(user, "Evening", "text_upload", [budget("$560,000")], [], TALK, "2026-12-25T19:00:00-07:00"));
+  assert.deepEqual([factOf(c).supersedes_id, factOf(d).supersedes_id, await readsNow()], [factOf(d).id, null, ["Connie's budget is $615,000."]]);
+});
+
+for (const [how, at] of SAME_DAY) test(`hm4-1 ep4-1: three talks of one day stand in the order they were added, the middle or the first one read last, ${how}`, async () => {
+  const chain = (id: string) => {
+    const all: string[] = [];
+    for (let on: string | null = id; on; on = tables.facts.find((f) => f.id === on)?.supersedes_id ?? null) all.push(/\d+/.exec(tables.facts.find((f) => f.id === on)?.statement)![0]);
+    return all;
+  };
+  const one = await add(user, "One", "text_upload", [budget("$480,000")], [], TALK, DEC26);
+  const [, three] = await readLast(at, (later) => [budget("$500,000", factOf(later), "$550,000")], () => add(user, "Three", "text_upload", [budget("$550,000", factOf(one), "$480,000")], [], TALK, DEC26));
+  assert.deepEqual([chain(factOf(three).id), await readsNow()], [["550", "500", "480"], ["Connie's budget is $550,000."]]);
+  for (const e of tables.events.map((x) => x.id)) await submit(e);
+  assert.deepEqual(await readsNow(), ["Connie's budget is $550,000."]);
+  for (const k of ["events", "facts", "audit_log", "transcript_lines"]) tables[k] = [];
+  const [, last] = await readLast(at, (later) => [budget("$480,000", factOf(later), "$550,000")], async () => {
+    const two = await add(user, "Two", "text_upload", [budget("$500,000")], [], TALK, DEC26);
+    return add(user, "Three", "text_upload", [budget("$550,000", factOf(two), "$500,000")], [], TALK, DEC26);
+  });
+  assert.deepEqual([chain(factOf(last).id), await readsNow()], [["550", "500", "480"], ["Connie's budget is $550,000."]]);
+});
+
+for (const [how, at] of SAME_DAY) for (const tied of ["tied by the model", "tied by nothing but its words"]) test(`hm4-1 ep4-1: a promise of one day that has its request keeps it when the earlier talk is read last, ${how}, ${tied}`, async () => {
+  const [a, b] = await readLast(at, (later) => [sales(...WED, tied === "tied by the model" ? { supersedes_id: factOf(later).id, change_type: "changed" } : {})], () => add(user, "Afternoon", "text_upload", [sales(...THU)], [], TALK, DEC26));
+  const [ticket] = tables.tasks;
+  // By the clock the other one is the older already, and without a tie both stand as they did.
+  if (tied !== "tied by the model" && at !== DEC26 && how === "earlier by the clock") return assert.equal(tables.tasks.length, 2);
+  const thu = [["received", "Diane will send Connie the sales by Thursday, December 31.", "2026-12-31", "Three sales by Thursday, December 31."]];
+  assert.deepEqual([factOf(b).supersedes_id, await requests(), threadOf(ticket).length], [factOf(a).id, thu, 1]);
+  // Whatever a person does to the later one, the request stays there as long as it stands.
+  await submit(a);
+  assert.deepEqual(await requests(), thu);
+  await submit(b);
+  assert.deepEqual([await requests(), await readsNow()], [thu, ["Diane will send Connie the sales by Thursday, December 31."]]);
+  await va("reopenEvent", { event_id: b });
+  await submit(b);
+  assert.deepEqual(await requests(), thu);
+  await va("updateTask", { task_id: ticket.id, needed_by: "2027-01-04" });
+  assert.deepEqual((await requests()).map((r: Row) => [r[1], r[2]]), [[thu[0][1], "2027-01-04"]]);
+  // It falls: the request goes to the earlier one.
+  await va("deleteEvent", { event_id: b });
+  assert.deepEqual([tables.tasks.length, ticket.origin_fact_id], [1, factOf(a).id]);
+});
+
 test("hm3-3: a recording that is not written out after two hours has failed, whoever looks", async () => {
   const { reconcileEvents } = await import("@/lib/server/rpc");
   process.env.ASSEMBLYAI_API_KEY = "standin";
