@@ -565,10 +565,10 @@ function changesIn(task: AnyTask, notes: ChangeNote[], steps: Map<string, WordSt
   return kept;
 }
 
-const shown = (changes: Found[]): ChangedSince[] =>
+const shown = (changes: Found[], most = MOST): ChangedSince[] =>
   changes
     .sort(newest)
-    .slice(0, MOST)
+    .slice(0, most)
     .map((c) => ({ statement: c.say ?? c.note.statement, before: c.before, at: c.at, checked: c.note.checked, by_user: c.byUser, ...(c.answered ? { answered: true as const } : {}), ...(c.note.event_title ? { event_title: c.note.event_title } : {}), ...(c.older_day ? { older_day: c.older_day } : {}), ...(c.byUser && c.earlier ? { earlier: c.earlier } : {}), ...awayWith(c), ...(c.note.denied && c.say ? { not_true: true as const } : {}), ...(c.note.section === PROMISES && !c.say ? { promised_at: c.note.created_at } : {}) }));
 
 /** The amounts and the days of a note that is no longer true, as a request must no longer say them. */
@@ -596,6 +596,11 @@ export function changedSince(task: AnyTask, notes: ChangeNote[], steps: Map<stri
   const says = ownWords(task);
   const kept = changesIn(task, notes, steps, Date.parse(task.created_at), to).filter((c) => (!c.early || namesFigure(says, c)) && !elsewhere(request, c.note, c.before) && (namesOld(says, c, task.created_at) || shares(request, c.note, c.before, names, places)));
   return shown(withOtherDays({ ...task, text: null }, notes, kept, Date.parse(task.created_at), to, names[0], names[1]));
+}
+
+/** All that changed for the client since a draft of this open ticket was written, whether or not it seems to touch the work. The ticket's own promise has its words on top. */
+export function changedAll(task: AnyTask, notes: ChangeNote[], steps: Map<string, WordStep[]>): ChangedSince[] {
+  return shown(changesIn(task, notes, steps, Date.parse(task.created_at), Infinity).filter((c) => !c.early && c.note.id !== task.origin_fact_id), Infinity);
 }
 
 /** The older deadline of another promise, and the note that gives it a new one. */

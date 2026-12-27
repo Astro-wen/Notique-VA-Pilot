@@ -5163,6 +5163,22 @@ stillDay("also-p6: what comes up leaves out a note about a person whose day move
   assert.deepEqual((await va("vaWorklist", {})).groups.flatMap((g: Row) => g.items).filter((i: Row) => i.kind === "note").map((i: Row) => i.title).sort(), all);
 });
 
+stillDay("R9 also-p6: every note that changed after a draft was written is told once before the work goes out, also a right day with the older hour", async () => {
+  const roof: Row = { section: "properties", tag: "Detail", subject: "9 Elm Way", statement: "The furnace is from 2016." };
+  const now = "The home inspection is on Tuesday, January 5 at 2 PM.";
+  await movedIn([CHECKUP, roof], [[CHECKUP, now], [roof, "The furnace was replaced in 2019."]], "Write an email to Connie with an update");
+  const [task] = tables.tasks;
+  const list = async () => { const t = await va("getTask", { task_id: task.id }); return [t.task.changed_since.map((c: Row) => c.statement), (t.draft.changed ?? []).map((c: Row) => c.statement).sort()]; };
+  assert.deepEqual(await list(), [[], [now, "The furnace was replaced in 2019."].sort()]);
+  // Listed on the ticket already, it is not said twice.
+  task.title = "Write an email to Connie about the home inspection";
+  assert.deepEqual(await list(), [[now], ["The furnace was replaced in 2019."]]);
+  // The User never gets it, and a draft written again knows them.
+  assert.equal((await user("getTask", { task_id: task.id })).draft, undefined);
+  await redraft(task.id);
+  assert.deepEqual((await list())[1], []);
+});
+
 const CHECKLIST = { section: "next_steps", tag: "User", subject: "Diane", statement: "Diane will send Connie a checklist for the photo visit on Thursday, January 7 at 9 AM, by Wednesday, December 30.", follow_up_date: "2026-12-30", suggested_task: { title: "Write the checklist for the photo visit", description: "What to clear away for the photo visit on Thursday, January 7 at 9 AM. Send it to Connie by Wednesday, December 30.", category: "Document prep" } };
 stillDay("f25: a promise made anew with another day for the thing it is for strikes the old one in the instruction and names it in the draft", async () => {
   const first = await add(user, "First call", "text_upload", [CHECKLIST]);

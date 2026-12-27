@@ -343,6 +343,8 @@ export function DraftPanel({ taskId, title, deliverables, next, draft, changes, 
   // The words of the User come first, whoever wrote the older ones into the draft.
   const away = (draft?.corrected_away ?? []).map((c) => ({ ...c, found: stillThere(text, [c])[0]?.is ?? null }));
   const old = away.filter((c) => c.found);
+  /** The other notes that changed after the draft was written, whether or not it names them. */
+  const others = draft?.changed ?? [];
   // He or she where nobody said it. The line keeps its words while it folds away.
   const guessed = (draft?.guessed ?? []).filter((w) => markedIn(text, [w]).some((p) => p.guess));
   const guessedLine = useRef("");
@@ -567,8 +569,8 @@ export function DraftPanel({ taskId, title, deliverables, next, draft, changes, 
               <span className="tabular-nums">{`Last changed by ${draft.changed_by} ${inSentence(dateTime(version, tz)).replace(/, (?=\d+:)/, " at ")}.`}</span>
             ) : null}
           </div>
-          {!writing && (draft?.status === "ready" || old.length + days.length + guessed.length > 0) ? (
-            <Fold open={old.length + days.length + guessed.length + toCheck.length > 0}>
+          {!writing && (draft?.status === "ready" || old.length + days.length + guessed.length + others.length > 0) ? (
+            <Fold open={old.length + days.length + guessed.length + others.length + toCheck.length > 0}>
               <div className="pt-2">
                 <div className="rounded-lg bg-warn-soft px-3 py-2 text-[13px] text-ink-2">
                   <div className="mb-1 font-medium text-ink">Check before you deliver</div>
@@ -580,6 +582,12 @@ export function DraftPanel({ taskId, title, deliverables, next, draft, changes, 
                     ))}
                     {days.map((d) => (
                       <li key={d} className={cx(point, "font-medium text-ink")}>{`The draft says ${d}`}</li>
+                    ))}
+                    {others.map((c) => (
+                      <li key={`${c.at} ${c.statement}`} className={cx(point, "text-ink")}>
+                        Changed since this draft: {c.statement}
+                        {c.by_user || !c.checked ? <span className="ml-1.5 whitespace-nowrap text-xs text-ink-3">{c.answered ? `From ${userFirst}'s answer` : c.by_user ? `Corrected by ${userFirst}` : "Not checked yet"}</span> : null}
+                      </li>
                     ))}
                     {draft?.guessed?.length ? (
                       <Fold as="li" open={guessed.length > 0}>

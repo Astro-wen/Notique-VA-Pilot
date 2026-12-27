@@ -738,6 +738,8 @@ export interface TaskDraft {
   request_changed?: boolean;
   /** getTask only: the amounts and days of this request that the User corrected. The ones the draft still says are named beside it. */
   corrected_away?: CorrectedAway[];
+  /** Every other note of the client that changed after this draft was written, and that the ticket does not list already. */
+  changed?: ChangedSince[];
   /** getTask only: he, him, his or she, her, hers in the draft, where nobody said that the person is a man or a woman. */
   guessed?: string[];
 }

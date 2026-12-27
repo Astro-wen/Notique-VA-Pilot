@@ -52,7 +52,7 @@ import { clockTime } from "./mail/dates";
 import { mailHandlers } from "./mail/handlers";
 import { doubtLine, doubtsOn, keepLine, keptByUser, type Kept } from "./doubt";
 import { mayMove, olderDay } from "@/lib/client/otherDay";
-import { WORDS, changedAfter, changedAfterForUser, changedSince, dueMoved, maybePlace, placesIn, sameFigures, stepsIn, stillStands, unused, withoutLeftDay, wordSteps, type ChangeNote, type ChangeTask, type DueMoved, type WordStep } from "./changes";
+import { WORDS, changedAfter, changedAfterForUser, changedAll, changedSince, dueMoved, maybePlace, placesIn, sameFigures, stepsIn, stillStands, unused, withoutLeftDay, wordSteps, type ChangeNote, type ChangeTask, type DueMoved, type WordStep } from "./changes";
 import { attends, namesDay } from "./daykind";
 import { endedWords } from "./endedWords";
 import { alsoOf, anotherOne, eachOfItsOwn, otherThing, personParts, saysNothingOf, sentenceNow, thingMoved, thingOf, withoutRepeated, wordsOf, type DayThing } from "./movedPromise";
@@ -2780,7 +2780,7 @@ async function basisOf(task: Task): Promise<Basis> {
 }
 
 /** What changed for the client since that moment, by the rule that lists it on the ticket. A price that went and came back since the ticket was opened is a change for a draft written in between. */
-const changesFrom = async (task: Task, since: string): Promise<ChangedSince[]> => (await changesOn([{ ...task, created_at: since }])).get(task.id) ?? [];
+const changesFrom = async (task: Task, since: string, by = changedSince): Promise<ChangedSince[]> => (await changesOn([{ ...task, created_at: since }], by)).get(task.id) ?? [];
 
 /** When this draft was read from what was known. What a VA wrote on it since does not count: older words may still stand in it. */
 async function draftedAt(draft: TaskDraft): Promise<string> {
@@ -5459,8 +5459,12 @@ export const handlers: Record<string, Handler> = {
       // What the draft rests on: the request, what changed for the client, and the days it names.
       const request_changed = await changedSinceDraft(task, { title: task.title, description: task.description, day: shown.promised ?? null, note: note?.statement ?? null }, draft.body);
       const { timezone } = q(await db().from("profiles").select("timezone").eq("id", task.agent_id).single()) as { timezone: string };
-      const corrected_away = await awayOn(shown, promise, moved, dated ?? [], [...changed_since, ...(await changesFrom(task, await draftedAt(draft)))], dues, userDay(new Date(), timezone));
-      draft = { ...draft, corrected_away, request_changed, guessed: await guessedInDraft(task, draft.body, rawMessages, note) };
+      // Whether or not it can be told that the draft names it, each of them is to be looked at before the work goes out.
+      const all: ChangedSince[] = [];
+      const since = await changesFrom(task, await draftedAt(draft), (...of) => { all.push(...changedAll(of[0], of[1], of[2])); return changedSince(...of); });
+      const unlisted = all.filter((c) => c.statement !== note?.statement && !changed_since.some((x) => x.statement === c.statement));
+      const corrected_away = await awayOn(shown, promise, moved, dated ?? [], [...changed_since, ...since], dues, userDay(new Date(), timezone));
+      draft = { ...draft, corrected_away, ...(unlisted.length ? { changed: unlisted } : {}), request_changed, guessed: await guessedInDraft(task, draft.body, rawMessages, note) };
     }
     // The first line names a later conversation. Its title there is cut and has no double quotes, see afterLine.
     const [later] = works && note && note.event_id !== task.origin_event_id && /^After "/.test(task.description) ? (q(await db().from("events").select("id,title").eq("id", note.event_id)) as { id: string; title: string }[]) : [];
