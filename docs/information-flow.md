@@ -58,7 +58,7 @@ A newer conversation retires the older notes it replaces. The AI reads the new c
 
 | Item | Today | Next |
 | --- | --- | --- |
-| New notes | Visible at once, marked Unverified | Same |
+| New notes | Visible at once. The page says "Not checked yet" | Same |
 | Numbers and dates | Shown under the newest conversation. The User fixes one in place | Same |
 | Notes the VA could not settle | Yes, fix or not true. A question gets an answer in the User's own words | Same |
 | Something the User promised a client | Ticket opens by itself, up to 6 per conversation. The User can cancel | See decision 1 |
