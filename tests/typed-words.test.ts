@@ -17,3 +17,8 @@ test("hu2-09: a day that was only picked is not lost either", () => {
   assert.equal(typedWords({ text: note.statement, day: "" }, note, "2026-12-27"), "No day");
   assert.equal(typedWords({ text: note.statement, day: "2027-01-02" }, note, "2026-12-27"), "");
 });
+
+test("hu2-09: an emptied box holds no words to hand over", () => {
+  assert.equal(typedWords({ text: " ", day: "" }, note, "2026-12-27"), "");
+  assert.equal(typedWords({ text: "", day: "2027-01-02" }, note, "2026-12-27"), "");
+});

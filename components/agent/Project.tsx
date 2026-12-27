@@ -22,6 +22,7 @@ import { Latest, Summary } from "./Latest";
 import { AddFile, FileItem, fileTitle } from "../FileList";
 import { Badge, Button, Card, Empty, ErrorNote, Fold, IconButton, SectionTitle, Spinner, Tabs, cx, useBackCloses, useLoad, useToast } from "../ui";
 import { WrongClientDialog } from "../WrongClient";
+import { Unsaved, askFor, useUnsaved, type UnsavedWords } from "./Unsaved";
 import { StillNeeded, type Doubt } from "./StillNeeded";
 import { FilesNotThrough } from "./RequestFiles";
 import { TaskCard, TaskFormDialog, openedFromFiles } from "./TaskCard";
@@ -361,6 +362,8 @@ export function AgentProject({ projectId, preview, onBack, onDeleted, onMove, op
   const [taskId, setTaskId] = useState<string | null>(openRequest ?? null);
   // What the new request says when it opens. Null while none is being written.
   const [newTask, setNewTask] = useState<string | null>(null);
+  // It asks with words about a note that could not be saved. Once it is sent, those are done.
+  const [asking, setAsking] = useState<UnsavedWords | null>(null);
   const [add, setAdd] = useState(false);
   const [openEvent, setOpenEvent] = useState<string | null>(null);
   const [contactsOpen, setContactsOpen] = useState(false);
@@ -394,52 +397,81 @@ export function AgentProject({ projectId, preview, onBack, onDeleted, onMove, op
   const answers = useFixes(`${projectId}.confirm`, data?.agent.timezone);
   const rights = useFixes(`${projectId}.right`, data?.agent.timezone);
 
+  const unsaved = useUnsaved(projectId);
+
   // The assistant went on with the conversation while she was fixing a note of it. The box that fixes an unchecked note goes with that.
   // Her words move to where the note is asked about now, or into Not right on it. Of a note that is off the page while somebody
-  // checks its conversation they are kept until it is back. One line says that they are not saved, and where they are.
-  const fixing = useRef<Fact | null>(null);
-  const waits = useRef<string | null>(null);
-  const [handed, setHanded] = useState<{ id: string; text: string } | null>(null);
+  // checks its conversation they are kept until it is back. This holds for every note she began, not only for the one whose box is open.
+  // Only one box opens, and none while she writes in another: the words that find no box stand on their own at the top of Deal status.
+  const fixing = useRef(new Map<string, Fact>());
+  // Whose words wait for their note. Words from an earlier visit do too, and that was said then.
+  const waits = useRef<Set<string> | null>(null);
+  waits.current ??= new Set(fixes.begun.filter((id) => fixes.words(id)));
+  const [handed, setHanded] = useState<{ words: Record<string, string>; look: boolean } | null>(null);
   useEffect(() => {
-    const id = fixes.open;
-    if (!data || !id) return;
-    const note = [...data.facts, ...(data.historyFacts ?? []), ...(data.needsInput ?? []), ...(data.userAnswered ?? [])].find((f) => f.id === id);
-    if (note?.unverified) {
-      fixing.current = note;
-      waits.current = null;
-      return;
-    }
+    const away = waits.current;
+    if (!data || preview || !away) return;
     const assistant = firstName(data.va?.name);
     const today = toLocalInput(null, data.agent.timezone).slice(0, 10);
-    const before = fixing.current?.id === id ? fixing.current : null;
-    if (!note) {
-      const words = before ? !fixes.same(before) && typedWords(fixes.of(before), before, today) : fixes.words(id);
-      const at = data.events.find((e) => (!before || e.id === before.event_id) && ["ready", "in_review", "escalated"].includes(e.status));
-      if (words && at) {
-        // Said once. After the page was loaded anew it is known already.
-        if (before && waits.current !== id) toast(`Not saved yet. ${(at.status !== "escalated" && assistant) || "Notique"} is checking this conversation. Your words are kept.`, { tone: "error" });
-        waits.current = id;
-        return;
+    const notes = new Map([...data.facts, ...(data.historyFacts ?? []), ...(data.needsInput ?? []), ...(data.userAnswered ?? [])].map((f) => [f.id, f]));
+    // The box she can write in at this moment. One whose note is off the page is not drawn.
+    let box = fixes.open && notes.has(fixes.open) ? fixes.open : null;
+    const elsewhere = [answers, rights].some((x) => x.open && x.begun.includes(x.open) && notes.has(x.open));
+    let alone = false;
+    for (const id of new Set([...(fixes.open ? [fixes.open] : []), ...fixes.begun])) {
+      const note = notes.get(id);
+      if (note?.unverified) {
+        fixing.current.set(id, note);
+        if (away.has(id) && !box && !elsewhere) {
+          fixes.start(id);
+          box = id;
+        }
+        if (box === id) away.delete(id);
+        continue;
       }
-      fixing.current = null;
+      const before = fixing.current.get(id);
+      if (!note) {
+        const words = before ? !fixes.same(before) && typedWords(fixes.of(before), before, today) : fixes.words(id);
+        const at = data.events.find((e) => (!before || e.id === before.event_id) && ["ready", "in_review", "escalated"].includes(e.status));
+        if (words && at) {
+          if (!away.has(id)) toast(`Not saved yet. ${(at.status !== "escalated" && assistant) || "Notique"} is checking this conversation. Your words are kept.`, { tone: "error" });
+          away.add(id);
+          continue;
+        }
+        if (words) {
+          unsaved.add({ id, words, said: before?.statement ?? null, gone: true });
+          alone = true;
+        }
+      }
+      fixing.current.delete(id);
+      away.delete(id);
       fixes.stop(id);
-      if (words) toast(`Not saved: "${words}" This note no longer exists.`, { tone: "error" });
-      return;
+      if (box === id) box = null;
+      if (!note || fixes.same(note)) continue;
+      const typed = fixes.of(note);
+      const words = typedWords(typed, note, today);
+      if (!words) continue;
+      const asks = data.needsInput?.includes(note);
+      const free = !elsewhere && !box;
+      if (asks && wantsWords(note, note.question)) {
+        keepAnswer(id, words);
+        setHanded((h) => ({ words: { ...h?.words, [id]: words }, look: h?.look || free }));
+        box ??= id;
+      } else if (free && asks) {
+        answers.take(note, typed);
+        box = id;
+      } else if (free && data.facts.includes(note) && canSayNotRight(note)) {
+        rights.take(note, typed);
+        box = id;
+      } else {
+        unsaved.add({ id, words, said: note.statement, gone: false });
+        alone = true;
+        continue;
+      }
+      const who = firstName(asks ? (note.asker_left ? null : note.asked_by) : note.verified_by_name) ?? assistant ?? "Notique";
+      toast(`Not saved, because ${who} ${asks ? "has a question about" : "just checked"} this note. Your words are still in the box.`, { tone: "error" });
     }
-    fixing.current = null;
-    fixes.stop(id);
-    if (fixes.same(note)) return;
-    const typed = fixes.of(note);
-    const words = typedWords(typed, note, today);
-    const asks = data.needsInput?.includes(note);
-    if (asks && wantsWords(note, note.question)) {
-      keepAnswer(id, words);
-      setHanded({ id, text: words });
-    } else if (asks) answers.take(note, typed);
-    else if (data.facts.includes(note) && canSayNotRight(note)) rights.take(note, typed);
-    else return toast(`Not saved: "${words}" This note was just checked.${assistant ? ` Ask ${assistant} to change it.` : ""}`, { tone: "error" });
-    const who = firstName(asks ? (note.asker_left ? null : note.asked_by) : note.verified_by_name) ?? assistant ?? "Notique";
-    toast(`Not saved, because ${who} ${asks ? "has a question about" : "just checked"} this note. Your words are still in the box.`, { tone: "error" });
+    if (alone) toast("Not saved. Your words are at the top of Deal status.", { tone: "error" });
     // Only when the page has something new, or another box opens.
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [data, fixes.open]);
@@ -746,6 +778,17 @@ export function AgentProject({ projectId, preview, onBack, onDeleted, onMove, op
 
       {at === "status" ? (
         <div className="mt-4 space-y-4">
+          {preview ? null : (
+            <Unsaved
+              list={unsaved.list}
+              vaName={vaName}
+              onAsk={(one) => {
+                setAsking(one);
+                setNewTask(askFor(one).title);
+              }}
+              onDrop={unsaved.drop}
+            />
+          )}
           <ConfirmItems items={toConfirm} vaName={vaName} tz={tz} fixes={answers} lead={!waiting.length && !toReview.length} preview={preview} handed={handed} onHanded={() => setHanded(null)} onChanged={() => reload(true)} />
           {/* Without any notes yet, the empty page below says the same. */}
           {reading > 0 && hasNotes ? (
@@ -980,11 +1023,16 @@ export function AgentProject({ projectId, preview, onBack, onDeleted, onMove, op
       <DeleteClientDialog client={data.project} open={deleting} onClose={() => setDeleting(false)} onDeleted={() => onDeleted?.()} />
       <TaskFormDialog
         open={newTask !== null}
-        onClose={() => setNewTask(null)}
+        onClose={() => {
+          setNewTask(null);
+          setAsking(null);
+        }}
         projectId={projectId}
         start={newTask ?? undefined}
+        details={asking ? askFor(asking).details : undefined}
         update={update}
         onSaved={(t) => {
+          if (asking) unsaved.drop(asking);
           reload(true);
           setTab("tasks");
           setTaskId(t.id);

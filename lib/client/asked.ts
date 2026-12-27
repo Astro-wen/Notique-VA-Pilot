@@ -24,8 +24,9 @@ export const dropsDay = (note: Pick<Fact, "section" | "statement" | "follow_up_d
 /** She answered a question, and the VA has not settled the note yet. Then it is her answer that she can put right, not the note. */
 export const isAnswer = (note: Pick<Fact, "verdict" | "answer">) => note.verdict === "insufficient" && !!note.answer && !note.answer.not_right;
 
-/** What she typed about a note as one line, for a place that has no field for the day: her sentence where she changed it, and the day she picked where the sentence does not name it. today: the day she typed it. */
+/** What she typed about a note as one line, for a place that has no field for the day: her sentence where she changed it, and the day she picked where the sentence does not name it. An emptied box says nothing. today: the day she typed it. */
 export function typedWords(typed: Pick<Fix, "text" | "day">, note: Pick<Fact, "statement" | "follow_up_date">, today: string): string {
+  if (!typed.text.trim() && !typed.day) return "";
   const text = typed.text.trim() === note.statement.trim() ? "" : typed.text.trim();
   if (typed.day === (note.follow_up_date ?? "") || (text && (!typed.day || namesDay(text, typed.day, today)))) return text;
   return [text, typed.day ? dayName(typed.day) : "No day"].filter(Boolean).join(" ");

@@ -33,7 +33,7 @@ const FILING_NOTE = /^(Proof of request|Screenshot of the request)$/i;
 /** A heading inside the card: plain words, one size down from the title. */
 const label = "text-[13px] font-semibold text-ink-2 pointer-coarse:text-sm";
 
-export function TaskFormDialog({ open, onClose, projectId, task, start, update, onSaved, projects }: { open: boolean; onClose: () => void; projectId: string; task?: Task | null; /** What a new request says when it opens. */ start?: string; /** On a client's page: the words that ask for an update, offered while nothing is typed. */ update?: string; onSaved: (task: Task) => void; projects?: { id: string; client_name: string; is_own?: boolean }[] }) {
+export function TaskFormDialog({ open, onClose, projectId, task, start, details: startDetails = "", update, onSaved, projects }: { open: boolean; onClose: () => void; projectId: string; task?: Task | null; /** What a new request says when it opens. */ start?: string; /** What its details say then. */ details?: string; /** On a client's page: the words that ask for an update, offered while nothing is typed. */ update?: string; onSaved: (task: Task) => void; projects?: { id: string; client_name: string; is_own?: boolean }[] }) {
   const toast = useToast();
   const { me } = useSession();
   const assistant = firstName(me?.assistant);
@@ -93,7 +93,7 @@ export function TaskFormDialog({ open, onClose, projectId, task, start, update, 
     // With one client there is nothing to choose, and with none it is about no client.
     setPid(projectId || (clients.length === 1 ? clients[0].id : clients.length ? "" : NONE));
     setTitle(task?.title ?? start ?? "");
-    setDescription(correctionForUser(task?.description ?? "", me?.profile.name));
+    setDescription(task ? correctionForUser(task.description, me?.profile.name) : startDetails);
     const day = task?.promised ?? "";
     const at = (task && timed && hourOf(task.day_time)) || "";
     setBegan({ day, hour: at });
@@ -128,11 +128,11 @@ export function TaskFormDialog({ open, onClose, projectId, task, start, update, 
     }
     if (!open || task || made) return;
     // The words it opened with are not typed, so alone they are not kept.
-    const typed = title.trim() !== (start ?? "").trim() || !!description.trim() || !!(start && needed);
+    const typed = title.trim() !== (start ?? "").trim() || description.trim() !== startDetails.trim() || !!(start && needed);
     if (typed && (title.trim() || description.trim())) keepDraft();
     else dropDraft();
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [open, task, start, made, scope, pid, title, description, needed, hour]);
+  }, [open, task, start, startDetails, made, scope, pid, title, description, needed, hour]);
   function keepDraft() {
     writeRequestDraft(scope, { pid, title, description, needed, hour, tried: tried.current });
   }

@@ -13,11 +13,11 @@ import { FixNote, type Correction, type Fixes } from "./FixNote";
 
 const isQuestion = (f: Fact) => wantsWords(f, f.question);
 
-/* What she is writing survives a look at another page. It is kept for the session, by note. */
+/* What she is writing survives a look at another page. It is kept on the device, by note. */
 const KEPT = "notique.answers";
 function readKept(): Record<string, string> {
   try {
-    return (JSON.parse(window.sessionStorage.getItem(KEPT) ?? "null") as Record<string, string> | null) ?? {};
+    return (JSON.parse(window.localStorage.getItem(KEPT) ?? "null") as Record<string, string> | null) ?? {};
   } catch {
     return {};
   }
@@ -28,7 +28,8 @@ export function keep(id: string, text: string) {
     const all = readKept();
     if (text) all[id] = text;
     else delete all[id];
-    window.sessionStorage.setItem(KEPT, JSON.stringify(all));
+    if (Object.keys(all).length) window.localStorage.setItem(KEPT, JSON.stringify(all));
+    else window.localStorage.removeItem(KEPT);
   } catch {
     /* Storage can be full or switched off. Then the words last as long as the page. */
   }
@@ -70,7 +71,7 @@ function AnswerBox({ label, value, invalid, onChange, onSend }: { label: string;
  * One that is a question is answered in her own words.
  * With `lead` the first "Send answer" is the one dark button of the page. Without it something above comes first.
  */
-export function ConfirmItems({ items, vaName, tz, fixes, lead, preview, handed, onHanded, onChanged }: { items: Fact[]; /** Words she typed about one of these before it became a question. They go into its box, which then tells that it has them. */ handed?: { id: string; text: string } | null; onHanded?: () => void; /** Her assistant's first name. */ vaName: string | null; tz: string; fixes: Fixes; lead?: boolean; preview?: boolean; onChanged: () => Promise<unknown> | void }) {
+export function ConfirmItems({ items, vaName, tz, fixes, lead, preview, handed, onHanded, onChanged }: { items: Fact[]; /** Words she typed about one of these before it became a question. They go into its box, which then tells that it has them. look: she writes nothing else, so the page goes there. */ handed?: { words: Record<string, string>; look: boolean } | null; onHanded?: () => void; /** Her assistant's first name. */ vaName: string | null; tz: string; fixes: Fixes; lead?: boolean; preview?: boolean; onChanged: () => Promise<unknown> | void }) {
   const answered = useAnswered(items);
   const [busy, setBusy] = useState<string | null>(null);
   const [errors, setErrors] = useState<Record<string, string>>({});
@@ -78,9 +79,9 @@ export function ConfirmItems({ items, vaName, tz, fixes, lead, preview, handed, 
   const [words, setWords] = useState(readKept);
   useEffect(() => {
     if (!handed) return;
-    setWords((w) => ({ ...w, [handed.id]: handed.text }));
+    setWords((w) => ({ ...w, ...handed.words }));
     onHanded?.();
-    document.getElementById("to-confirm")?.scrollIntoView({ block: "start", behavior: window.matchMedia("(prefers-reduced-motion: reduce)").matches ? "auto" : "smooth" });
+    if (handed.look) document.getElementById("to-confirm")?.scrollIntoView({ block: "start", behavior: window.matchMedia("(prefers-reduced-motion: reduce)").matches ? "auto" : "smooth" });
     // Once for each time words are handed over.
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [handed]);
