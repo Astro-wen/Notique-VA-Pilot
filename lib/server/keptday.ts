@@ -278,6 +278,9 @@ const GREETS = /\b(?:see|talk\s+to|meet|catch)\s+you\b|\b(?:have|enjoy)\s+(?:a|y
 /** Words that do not say which work a line is about. */
 const SAYS_LITTLE = /^(?:i|i['\u2019]\w+|you|you['\u2019]\w+|we|we['\u2019]\w+|he|she|it|it['\u2019]\w+|they|them|that|that['\u2019]s|this|these|those|me|my|your|our|his|her|their|him|us|and|or|but|so|also|then|only|just|to|of|for|with|in|near|from|up|out|off|back|down|if|as|will|would|can|could|can['\u2019]t|won['\u2019]t|don['\u2019]t|not|no|yes|into|onto|about|put|write|ok|okay|sure|well|actually|maybe|probably|really|please|thanks|thank|got|is|are|be|was|have|has|had|do|did|get|give|send|email|text|call|make|take|takes|let|let['\u2019]?s|say|see|need|needs|want|know|find|pull|share|show|finish|some|any|all|more|few|bit|little|lot|other|another|one|ones|two|three|four|five|six|seven|eight|nine|ten|\d+|things?|works?|stuff|rest|list|lists|shortlist|info|information|details|day|days|date|dates|time|times|week|weeks|month|months|hours?|deadline|longer|late|later|early|earlier|soon|sooner|first|last|next|new|same|day)$/;
 
+/** Write, and what stands behind it. */
+const WRITES = /\bwrit(?:e|ing)\b([^]*)/i;
+
 /** Whether the promise keeps the day it had. */
 export function keepsDay(old: { statement: string; day: string }, note: { statement: string } & Heard): boolean {
   if (note.condition || !sameTimes(withoutThingsDays(note.statement), old.statement, old.day)) return false;
@@ -292,6 +295,12 @@ export function keepsDay(old: { statement: string; day: string }, note: { statem
   const weekday = new RegExp(`(?<!\\bnext\\s+)\\b${longDay(old.day).split(",")[0]}\\b(?!,?\\s+(?:${MONTHS}|\\d))`, "gi");
   // To name the day it has is to name no other one: "Friday at noon still works".
   const bare = (s: string) => (/\b(?:not|no)\b|n['\u2019]t\b/i.test(s) ? s : besides(s, old.statement, old.day).replace(weekday, " "));
+  /** "I will write on Thursday" is about a promise to write. With something else behind write, "February 5 into the offer", or "in" and "down", it is not. */
+  const onlyWrites = (s: string) => {
+    const behind = [old.statement, note.statement].some((x) => WRITES.test(x)) ? WRITES.exec(bare(s))?.[1] : undefined;
+    const what = behind?.replace(new RegExp(TIMES, "gi"), " ").replace(/\b(?:morning|afternoon|evening|night)\b/gi, " ").split(/\b(?:when|once|after|before|because|since|if|so|and|but)\b|[,;.!?]/i)[0];
+    return what !== undefined && !words(what).length && !/\b(?:in|down)\s*$/i.test(what);
+  };
   /** The sentences of a line that can be about this promise. "It will be Monday" is about what the sentence before it was. */
   const mine = (line: string, following: string | null = null): string[] => about(line, !!following && about(following).elsewhere).mine;
   const about = (line: string, after = false): { mine: string[]; elsewhere: boolean } => {
@@ -301,7 +310,7 @@ export function keepsDay(old: { statement: string; day: string }, note: { statem
       const events = (s.match(HAS_ITS_DAY) ?? []).filter((event) => !gets(event));
       if (events.length && !events.some(own) && (!SHE.test(s) || ARRANGES.test(s))) return true;
       const what = words(s.replace(new RegExp(MOVED.source, "gi"), " "));
-      return what.length > 0 && !shares(s) && (/^(?:(?:and|but|also|so),?\s+)?(?:the|my|your|our|his|her|their)\s/i.test(s) || TAKES_ON.test(s));
+      return what.length > 0 && !shares(s) && !onlyWrites(s) && (/^(?:(?:and|but|also|so),?\s+)?(?:the|my|your|our|his|her|their)\s/i.test(s) || TAKES_ON.test(s));
     };
     let elsewhere = after;
     const mine = line.split(/(?<=[.!?])\s+|\n+/).filter((s) => {
@@ -315,7 +324,7 @@ export function keepsDay(old: { statement: string; day: string }, note: { statem
   const moves = (line: string, following: string | null = null) => mine(line, following).some((s) => MOVED.test(s) || (names(bare(s)) && !GOODBYE.test(s.trim()) && (!note.others?.includes(line) || ASKS.test(s))));
   return (
     !note.said.some((line, i) => moves(line, i ? note.said[i - 1] : note.before[0])) && !note.before.some((line) => moves(line)) && !note.around.some((line) => mine(line).some((s) => MOVED.test(s))) &&
-    !(note.next ?? []).some(({ line, to }) => mine(line, to).some((s) => names(bare(s)) && !GREETS.test(s) && !SECOND.test(s) && (shares(s) || POINTS_BACK.test(s))))
+    !(note.next ?? []).some(({ line, to }) => mine(line, to).some((s) => names(bare(s)) && !GREETS.test(s) && !SECOND.test(s) && (shares(s) || POINTS_BACK.test(s) || onlyWrites(s))))
   );
 }
 

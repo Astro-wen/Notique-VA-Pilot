@@ -2218,6 +2218,18 @@ test("ed2-7: the ticket keeps the day of a promise that a later talk only repeat
   }
 });
 
+test("ed2-7: a promise to write loses its day once the User says another one", async () => {
+  const mail = { section: "next_steps", tag: "User", subject: "Diane", statement: "Diane will write to the lender about the $20,000 gift by Tuesday, December 29.", follow_up_date: "2026-12-29" as string | null, suggested_task: { title: "Draft the letter to the lender", description: "Say that the gift is $20,000.", category: "Follow-up draft" } };
+  for (const [last, day] of [["I will write on Thursday, not Tuesday.", null], ["I will write to him on Thursday.", null], ["I will write February 5 into the offer.", "2026-12-29"]] as const) {
+    clean();
+    const first = await add(user, "First talk", "text_upload", [mail], [], "Diane: I will write to the lender about that by Tuesday, December 29.");
+    await submit(first);
+    const second = await add(user, "Second talk", "text_upload", [{ ...mail, lines: [2], follow_up_date: null, supersedes_id: factOf(first).id, change_type: "changed", statement: "Diane will write to the lender about the $30,000 gift." }], [factOf(first).id], `Connie: It is $30,000 now, not $20,000.\nDiane: Good to know. I will write to the lender about the $30,000.\nConnie: Thank you.\nDiane: ${last}`);
+    await submit(second);
+    assert.deepEqual((await va("getProject", { project_id: PROJECT })).tasks.map((t: Row) => t.promised), [day], last);
+  }
+});
+
 test("ub2s-1: what could be prepared for a visit is only suggested, and an errand opens its work", async () => {
   const packet = { title: "Prepare the seller disclosure packet", description: "For the visit.", category: "Document prep" };
   for (const [statement, status] of [

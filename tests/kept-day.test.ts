@@ -30,6 +30,15 @@ test("ed2-7: a promise that is only repeated keeps its day, whatever day the nex
   assert.ok(!said("Judith: I will put that into the email to the lender on Wednesday."));
 });
 
+test("ed2-7: the User's own line moves a promise to write, though write alone ties no line to other work", () => {
+  const said = (before: string, after: string, line: string) => keepsDay({ statement: before, day: "2026-12-29" }, { statement: after, condition: null, ...heardAbout(["Rhea: It is $30,000 now.", `Judith: ${after.replace("Judith will", "I will")}`, "Rhea: Thank you.", `Judith: ${line}`].map((l) => ({ speaker: l.split(": ")[0], text: l.slice(l.indexOf(": ") + 2) })), [1], "Judith Payne", "Rhea Colton") });
+  const [writes, emails] = ["write to", "email"].map((w) => [`Judith will ${w} the lender about the $20,000 gift by Tuesday, December 29.`, `Judith will ${w} the lender about the $30,000 gift.`]);
+  for (const line of ["I will write on Thursday, not Tuesday.", "I will write to him on Thursday.", "I will write on Thursday.", "I plan to write Thursday.", "I will write by Wednesday, December 30.", "I'll do the writing on Thursday.", "I am going to write on Thursday morning.", "I will write on Thursday when I am back in the office."]) assert.ok(!said(writes[0], writes[1], line), line);
+  for (const line of ["I will write February 5 into the offer.", "I will write February 5 in.", "I will write February 5 down.", "I will write Dale on Thursday.", "I will write the listing description on Thursday.", "I will write on Tuesday.", "I will write soon."]) assert.ok(said(writes[0], writes[1], line), line);
+  // Of a promise to email it says nothing.
+  assert.ok(said(emails[0], emails[1], "I will write February 5 into the offer."));
+});
+
 test("a day that is moved, called off, left open or said anew does not stay", () => {
   for (const statement of [
     "Barbara will email Dale four homes with a garage after the holidays.",
