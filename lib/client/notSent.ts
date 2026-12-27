@@ -55,10 +55,10 @@ const sameClient = (a: Pick<NotSent, "pid" | "client">, b: Pick<NotSent, "pid" |
 
 /**
  * What is left of an earlier try beside what goes now. `again` is the line whose "Add again" was pressed: whatever goes now
- * takes the place of one there. Elsewhere it has to be the same file for the same client.
+ * takes the place of one there. Elsewhere it has to be the same file for the same client, sent as whatever kind.
  */
 function leftBeside(mark: NotSent, now: Omit<NotSent, "at">, again?: string): NotSent["left"] {
-  if (mark.id === now.id || mark.kind !== now.kind) return mark.left;
+  if (mark.id === now.id) return mark.left;
   if (mark.id === again) {
     const names = stillLeft({ left: mark.left.map(({ name }) => ({ name })), here: [] }, now.left.map((l, i) => ({ name: l.name, path: `${i}`, uploaded_role: "agent" })));
     return names.map((name) => ({ name, size: mark.left.find((l) => name && l.name === name)?.size }));

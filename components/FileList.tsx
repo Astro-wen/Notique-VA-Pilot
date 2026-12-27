@@ -6,6 +6,7 @@ import { addedAgain, addedGoing, addedHere, didNotGo, keepAdded } from "@/lib/cl
 import { shareOf } from "@/lib/client/finished";
 import { dateTime, fileSize, inSentence } from "@/lib/client/format";
 import { useKeepOpen } from "@/lib/client/keepOpen";
+import { takeOver } from "@/lib/client/notSent";
 import { fileMark } from "@/lib/client/requestFiles";
 import { Dropped, sendFileOnce } from "@/lib/client/upload";
 import { firstName, tooBigFor } from "@/lib/client/who";
@@ -193,6 +194,8 @@ export function AddFile({ projectId, taskId, kind, onAdded, allowLink, label, ti
           addedGoing(id, false);
           addedHere(kept.user, kept.task, id, file.name, fileMark(file));
         }
+        // It is with the client now, so an earlier try in Add conversation is not told as missing any more.
+        if (!taskId) takeOver({ id: "", user: me?.profile.id ?? "", kind: "files", pid: projectId, client: "", left: [{ name: file.name, size: file.size }] });
         added += 1;
       }
       if (list.length > MOST) setFileError(`Up to ${MOST} at a time. Add the rest now.`);

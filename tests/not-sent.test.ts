@@ -118,13 +118,19 @@ test("hu3-02: added again, the new try stands for the old one, and stopped by ha
   // Without "Add again" it has to be the same file for the same client.
   assert.equal(takeOver(again).length, 0);
   assert.equal(takeOver(mark({ id: "n", pid: "q", client: "Edith Marlow" })).length, 0);
-  assert.equal(takeOver(mark({ id: "n", kind: "files" })).length, 0);
   assert.equal(takeOver(mark({ id: "n", user: "v" }), "m").length, 0);
   assert.equal(takeOver(mark({ id: "n" })).length, 1);
   // Its client was not made yet when the page went away.
   keepNotSent(mark({ pid: "", client: "irma stone " }));
   assert.equal(takeOver(mark({ id: "n" })).length, 1);
   assert.equal(kept.size, 0);
+});
+
+test("beside-2: the same file sent as another kind for the same client ends the line, another file or client does not", () => {
+  keepNotSent(mark());
+  const files = (over: Partial<NotSent> = {}) => takeOver(mark({ id: "", kind: "files", client: "", ...over })).length;
+  assert.deepEqual([files({ pid: "q" }), files({ left: [{ name: "meeting.m4a", size: 10 }] }), files({ left: [{ name: "a.jpg", size: 9 }] })], [0, 0, 0]);
+  assert.deepEqual([files(), kept.size], [1, 0]);
 });
 
 test("hu3-02: of three photos one added again leaves two", async () => {
