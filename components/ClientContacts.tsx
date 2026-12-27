@@ -318,6 +318,8 @@ export function ContactsDialog({ open, onClose, projectId, client, contacts, onC
     let saved = true;
     for (const k of typed) saved = saved && (await add(k.kind));
     if (saved) await Promise.race([shownBehind.current, new Promise((over) => window.setTimeout(over, BEHIND_MS))]);
+    // A name typed before the client was chosen belongs to nobody then. It does not come back in the next window.
+    if (saved && !other) setPerson("");
     setClosing(false);
     return saved;
   }
@@ -417,7 +419,8 @@ export function ContactsDialog({ open, onClose, projectId, client, contacts, onC
                   onKeyDown={(e) => {
                     if (e.key !== "Enter" || composing(e)) return;
                     e.preventDefault();
-                    void done();
+                    if (person.trim()) void done();
+                    else ask("name");
                   }}
                 />
               </Field>
