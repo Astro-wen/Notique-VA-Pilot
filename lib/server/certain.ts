@@ -272,11 +272,14 @@ const MY_OWN = /(?:\bmy\s+(?:(?:new|own|direct|personal|work|business|office|hom
 /** Words that begin a sentence with a capital and name nobody: "Call Teri Vance", "Inspector is Ray Holcomb". */
 const OPENS = /^(?:we|you|he|she|they|it|this|that|these|here|there|her|his|their|the|an?|yes|yeah|yep|no|ok|okay|sure|good|great|perfect|thanks|thank|please|so|also|and|but|then|for|if|when|call|phone|text|email|ask|try|use|contact|reach|talk|speak|write|save|add|get|got|have|found|meet|hire|hired|loan|new|lender|inspector|agent|broker|photographer|contractor|roofer|plumber|electrician|stager|appraiser|attorney|lawyer|realtor|banker|escrow|title|listing|seller|buyer|husband|wife|brother|sister)$/i;
 /** The number could be somebody else's: "took over from", "he works with". Not "I'm working with". */
-const ANOTHER = /\b(?:from|replac\w+|assistant\s+(?:of|to)|(?:works|worked|is\s+working|['’]s\s+working|covers|covering)\s+(?:with|for|alongside)|(?:he|she|they)(?!\s+(?:is|are)\s*$|['’](?:s|re)\s*$))\b/i;
+const ANOTHER = /\b(?:from|replac\w+|(?:took|takes?|taking|taken)\s+over|(?:fill(?:s|ed|ing)?|stand(?:s|ing)?|stepp?(?:s|ed|ing)?)\s+in|instead\s+of|assistant\s+(?:of|to)|(?:wife|husband|spouse|partner|assistant|boss|son|daughter|brother|sister|mother|father|friend|neighbou?r|colleague)\s+(?:of|for)|(?:works|worked|is\s+working|['’]s\s+working|covers|covering)\s+(?:with|for|alongside)|(?:he|she|they)(?!\s+(?:is|are)\s*$|['’](?:s|re)\s*$))\b/i;
+/** Words behind a number that give it to somebody else: "is Omar's number", ", ask for Omar", " (Omar's cell)". */
+const NOT_THEIRS = /^\)?\s+(?:is|was)\b|^.*?(?:(?<!\p{L})(?!(?:That|It|She|He|Here|There)['’])\p{Lu}[\p{L}-]*['’]s?(?!\p{L})(?=\s*(?:[).,;!?]|$)|(?:\s+\p{Ll}+)?\s+(?:cell|number|phone|mobile|line|office|desk)\b)|\bask\s+for\b)/u;
 /** Whether the words in front of a name hold somebody else who could own the number behind it. user is the first name of the User, who may be spoken to: "Hi Joan, call Teri Vance". */
 function somebodyElse(ahead: string, user: string | undefined): boolean {
   const text = ahead.replace(/^\W*(?:(?:hi|hey|hello|dear|thanks|thank you)\s+)?(\p{Lu}[\p{L}'’-]*)\s*,/iu, (all, name: string) => (name === user ? "" : all)).trim();
-  return ANOTHER.test(text) || [...text.matchAll(/(?<![\p{L}\d])\p{Lu}[\p{L}-]*/gu)].some((m) => !/^(?:I|Dr|Mrs?|Ms)$/.test(m[0]) && (/[\p{L}\d]/u.test(text.slice(0, m.index)) || !OPENS.test(m[0])));
+  // "The new lender for Gail Moreno", "sits beside Gail Moreno", and not "ask for" or "the number for".
+  return ANOTHER.test(text) || /\p{L}\s+(?:of|for|after|beside|behind|under)$/iu.test(text) && !/\b(?:ask(?:ing)?|looking|number|cell|phone|mobile|line|extension|contact|info|details|card)\s+(?:of|for)$/i.test(text) || [...text.matchAll(/(?<![\p{L}\d])\p{Lu}[\p{L}-]*/gu)].some((m) => !/^(?:I|Dr|Mrs?|Ms)$/.test(m[0]) && (/[\p{L}\d]/u.test(text.slice(0, m.index)) || !OPENS.test(m[0])));
 }
 
 /**
@@ -303,7 +306,7 @@ export function numbersLeftOut(people: { subject: string | null; statement: stri
         const name = about.length === 1 ? nameOf(about[0]) : null;
         const direct = name &&
           new RegExp(`(?<!\\p{L})${esc(name)}(?:\\s+\\p{Lu}[\\p{L}'’-]+){0,2}(?:['’]s\\s+(?:new\\s+)?(?:cell|number|phone|mobile)(?:\\s+number)?\\s+is)?(?:\\s+at\\s+(?:the\\s+)?\\p{Lu}[\\p{L}'’-]+(?:\\s+\\p{Lu}[\\p{L}'’-]+){0,3})?[,:]?\\s*\\(?$`, "u").exec(before);
-        const theirs = direct && !somebodyElse(before.slice(0, direct.index), first) && !/^\)?\s+(?:is|was)\b/.test(sentence.slice(at + number.length)) && found.length === 1 && !people[about[0]].statement.match(PHONE) && !/\b(?:not|and|or|instead|old|my|me|our|was)\b/i.test(before);
+        const theirs = direct && !somebodyElse(before.slice(0, direct.index), first) && !NOT_THEIRS.test(sentence.slice(at + number.length)) && found.length === 1 && !people[about[0]].statement.match(PHONE) && !/\b(?:not|and|or|instead|old|my|me|our|was)\b/i.test(before);
         for (const i of about) if (out.get(i) !== null) out.set(i, theirs && !out.has(i) ? `Phone ${number}.` : null);
       }
     }
