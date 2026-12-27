@@ -75,6 +75,8 @@ const dayTellsOf = (words: string) => thingsIn(withoutPlaces(words)).filter((w) 
 /** What makes another matter of a day when only the summary says it: "cannot be on", "the report of the inspection", "will send the photos". In "the checklist before the photo visit on" the day is still that of the visit. */
 const STILL_ITS_DAY = "(?![^]*\\b(?:before|for|about|confirm\\p{L}*|that|when)\\b)";
 const ANOTHER_MATTER = [/\b(?:not|no|never|cannot|unless|if|until|instead)\b|n['\u2019]t\b/iu, new RegExp(`\\b(?:reports?|results?|invoices?|bills?|cop(?:y|ies)|ready|paid|pays?|costs?|fees?|contingency|deadline|sends?|sent|emails?|emailed|delivers?|delivered|uploads?|shares?|gets?|texts?|mails?)\\b${STILL_ITS_DAY}`, "iu")];
+/** An amount that a text denies or only weighs: "cannot be", "advised against", "if the list price is". */
+const ONLY_WEIGHED = /\b(?:not|no(?!\s+(?:more|less|lower|higher)\s+than)|never|cannot|unless|if|until|against|refus\w*|reject\w*|whether|would|could|may|might|too)\b|n['\u2019]t\b/i;
 const namesOf = (words: string) => namesIn(withoutPlaces(words)).flatMap((n) => n.split(/\s+/)).filter((n) => !NO_NAME.has(n));
 /** Whose it is: "Dana's budget", "Marcus has a budget". */
 const whose = (words: string) => [...words.matchAll(/(\p{Lu}[\p{L}-]+)(?=['\u2019]s\b|\s+has\b)/gu)].map((m) => m[1]);
@@ -183,6 +185,7 @@ function placesOf(text: string, before: string, c: CorrectedAway, read: string):
       const [things, those] = [mine, part].map((x) => dayTellsOf(closing(x)));
       return !ANOTHER_MATTER.some((w) => w.test(part) && !w.test(before)) && !(lacks(things, those) && lacks(those, things)) && !noneShared(whose(mine), whose(part)) && [said, closing(said)].some((x) => !anotherOne(x, thingOf(closing(text), c.was as string, read), undefined, before, c.said));
     }
+    if (ONLY_WEIGHED.test(part) && !ONLY_WEIGHED.test(before)) return false;
     // "They cut the list price by $20,000" is no price.
     if (/\bby\s+$/i.test(text.slice(0, p.start)) !== /\bby\s+$/i.test(before.slice(0, own?.start))) return false;
     return !lacks(kindsIn(mine).map(String), kindsIn(part).map(String)) && !lacks(kindsIn(part).map(String), kindsIn(mine).map(String)) && !noneShared(namesOf(before), namesOf(part));

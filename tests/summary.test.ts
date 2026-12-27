@@ -389,6 +389,12 @@ test("ra3-3 (R36): one day behind two promises has the line in other wordings to
   for (const said of [`Walter will send comps by ${J5} and will call the lender by`, "Walter sent comps. Walter will call the lender by"]) assert.deepEqual(seen([`${said} ${J4}.`, COMPS, J4, J6, LENDER])[0], [[], false], said);
 });
 
+test("d1g beside 2: an amount that the summary denies or only weighs is not struck", () => {
+  for (const said of [`The list price cannot be ${P}.`, `They will not list at ${P}.`, `Walter advised against listing at ${P}.`, `If the list price is ${P}, they net $560,000.`, `Walter will ask whether the list price can be ${P}.`]) assert.deepEqual(seen([said, `The list price is ${P}.`, P, Q])[0], LINE, said);
+  // The other way: the corrected note says it with the same words, and "instead of" only names the older one.
+  for (const [said, before] of [[`They will not go under ${P}.`, `They will not go under ${P}.`], [`They will list at ${P} instead of $650,000.`, `The list price is ${P}.`], [`They will spend no more than ${P}.`, `They can spend no more than ${P}.`]]) assert.deepEqual(seen([said, before, P, Q])[0], [[`${P} > ${Q}`], false], said);
+});
+
 test("ed3-3 (R36): a day and its hour are struck together, or nothing is", () => {
   const IS = "The home inspection is on";
   const moved = (from: string, to: string) => fact(`${IS} ${to}.`, `${IS} ${from}.`);
