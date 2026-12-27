@@ -5598,9 +5598,47 @@ stillDay("also-p6: what comes up leaves out a note about a person whose day move
   const now = "The home inspection is on Thursday, December 31 at 2 PM.";
   await movedIn([check, RULE, GRACE, KEYS, HOME], [[check, now]]);
   (tables.facts.find((f) => f.statement === now) as Row).follow_up_date = "2026-12-31";
-  const all = [now, GRACE.statement, KEYS.statement.replace("Tuesday, December 29 at 10 AM", "Thursday, December 31 at 2 PM"), HOME.statement].sort();
+  const all = [now, GRACE.statement, KEYS.statement.replace("Tuesday, December 29 at 10 AM", "Thursday, December 31 at 2 PM")].sort();
   assert.deepEqual((await herCard()).coming.map((c: Row) => c.text).sort(), all);
   assert.deepEqual((await va("vaWorklist", {})).groups.flatMap((g: Row) => g.items).filter((i: Row) => i.kind === "note").map((i: Row) => i.title).sort(), all);
+});
+
+/** What comes up on home and on the VA's Today, day by day, after the thing of the first note got another day. */
+async function comesUp(thing: Row, now: string, day: string, promise: Row, hand?: (id: string) => Promise<unknown>) {
+  await movedIn([thing, promise], [[thing, now]]);
+  (tables.facts.find((f) => f.statement === now) as Row).follow_up_date = day;
+  await hand?.((tables.facts.find((f) => f.statement === promise.statement) as Row).id);
+  const hers = (await herCard()).coming.filter((c: Row) => c.text !== now).map((c: Row) => `${c.day} ${c.text}`);
+  const vas = (await va("vaWorklist", {})).groups.flatMap((g: Row) => g.items).filter((i: Row) => i.kind === "note" && i.title !== now).map((i: Row) => `${i.when} ${i.title}`);
+  return [hers, vas];
+}
+const MONDAYS: Row = { section: "timeline", tag: "Milestone", statement: "The home inspection is on Monday, December 28 at 10 AM.", follow_up_date: "2026-12-28" };
+const HER_WORD: Row = { section: "next_steps", tag: "User", subject: "Diane", statement: "" };
+stillDay("rf-2: a promise with two days comes up under a day that its sentence still names", async () => {
+  const [far, soon] = ["The home inspection is on Thursday, January 7 at 2 PM.", "The home inspection is on Sunday, December 27 at 2 PM."];
+  const statement = "Diane will attend the home inspection on Monday, December 28 at 10 AM, and meet the painter on Wednesday, December 30.";
+  const says = (day: string) => statement.replace("Monday, December 28 at 10 AM", day);
+  // With no day of its own, and with the older one as its follow-up date.
+  for (const follow_up_date of [null, "2026-12-28"]) {
+    assert.deepEqual(await comesUp(MONDAYS, far, "2027-01-07", { ...HER_WORD, statement, follow_up_date }), [[`2026-12-30 ${says("Thursday, January 7 at 2 PM")}`], [`Wed, Dec 30 ${says("Thursday, January 7 at 2 PM")}`]]);
+    assert.deepEqual(await comesUp(MONDAYS, soon, "2026-12-27", { ...HER_WORD, statement, follow_up_date }), [[`2026-12-27 ${says("Sunday, December 27 at 2 PM")}`], [`Sun, Dec 27 ${says("Sunday, December 27 at 2 PM")}`]]);
+  }
+  // A follow-up date of its own stays.
+  const [[hers]] = await comesUp(MONDAYS, far, "2027-01-07", { ...HER_WORD, statement, follow_up_date: "2026-12-30" });
+  assert.ok(hers.startsWith("2026-12-30 "), hers);
+});
+stillDay("re-5: an appointment whose only day moved leaves the list, and a promise of work goes with the thing", async () => {
+  const now = "The home inspection is on Thursday, December 31 at 2 PM.";
+  for (const follow_up_date of [null, "2026-12-28"]) {
+    for (const statement of ["Diane will meet Dale at the house for the home inspection on Monday, December 28 at 10 AM.", "Diane will be home for the home inspection on Monday, December 28 at 10 AM."]) assert.deepEqual(await comesUp(MONDAYS, now, "2026-12-31", { ...HER_WORD, statement, follow_up_date }), [[], []], statement);
+    // Nothing else would say that the keys are due.
+    const keys = "Diane will bring the keys for the home inspection on Thursday, December 31 at 2 PM.";
+    assert.deepEqual(await comesUp(MONDAYS, now, "2026-12-31", { ...HER_WORD, statement: keys.replace("Thursday, December 31 at 2 PM", "Monday, December 28 at 10 AM"), follow_up_date }), [[`2026-12-31 ${keys}`], [`Thu, Dec 31 ${keys}`]]);
+  }
+  // Another inspection, and only another hour on the same day: the appointment stays.
+  const meets = "Diane will meet Dale for the home inspection on Monday, December 28 at 10 AM.";
+  assert.deepEqual((await comesUp({ ...MONDAYS, statement: "The septic inspection is on Monday, December 28 at 10 AM." }, "The septic inspection is on Thursday, December 31 at 2 PM.", "2026-12-31", { ...HER_WORD, statement: meets, follow_up_date: "2026-12-28" }))[0], [`2026-12-28 ${meets}`]);
+  assert.deepEqual((await comesUp(MONDAYS, "The home inspection is on Monday, December 28 at 2 PM.", "2026-12-28", { ...HER_WORD, statement: meets, follow_up_date: "2026-12-28" }))[0].map((x: string) => x.slice(0, 10)), ["2026-12-28"]);
 });
 
 stillDay("R9 also-p6: every note that changed after a draft was written is told once before the work goes out, also a right day with the older hour", async () => {

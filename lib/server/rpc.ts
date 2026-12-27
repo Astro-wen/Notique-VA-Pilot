@@ -3242,7 +3242,7 @@ async function struckForAll(projectId: string, ...args: Parameters<typeof struck
   return struck;
 }
 
-/** The sentences of the promises among these notes that name an older amount or day, as Copy deal status writes them, for the days that come up. Empty for a note about a person whose own day is over: the note that moved it has the new one. */
+/** The sentences of the promises among these notes that name an older amount or day, as Copy deal status writes them, for the days that come up (noteDay). Empty for a note about a person whose own day is over: the note that moved it has the new one. */
 async function promisesNow(notes: { id: string; section: string; statement: string; verdict: string }[]): Promise<Map<string, string>> {
   const ids = notes.filter((n) => ["next_steps", "people"].includes(n.section) && n.verdict !== "insufficient" && hasFigures(n.statement)).map((n) => n.id);
   if (ids.length === 0) return new Map();
@@ -3253,13 +3253,7 @@ async function promisesNow(notes: { id: string; section: string; statement: stri
   ]);
   const zones = await inParts(Array.from(new Set(facts.map((f) => f.events.agent_id))), 100, async (part) => q(await db().from("profiles").select("id,timezone").in("id", part)) as { id: string; timezone: string }[]);
   const struck = await struckPromises(facts.map((f) => ({ ...f, event_occurred_at: f.events.occurred_at })), tasks, (f) => ({ agent_id: (f as Row).events.agent_id, tz: zones.find((z) => z.id === (f as Row).events.agent_id)!.timezone }));
-  return new Map([...struck].flatMap(([id, parts]): [string, string][] => {
-    const n = facts.find((f) => f.id === id)!;
-    if (n.section === "people") return [[id, ""]];
-    // A promise that names no other day comes up by that one, so the list says it as it was said.
-    const days = saidDays(n.statement, userDay(new Date(n.events.occurred_at), "UTC")) ?? [];
-    return days.length === 1 && parts.some((p) => p.now && p.text === n.statement.slice(days[0].start, days[0].end)) ? [] : [[id, asNow(parts)]];
-  }));
+  return new Map([...struck].map(([id, parts]): [string, string] => [id, facts.find((f) => f.id === id)!.section === "people" ? "" : asNow(parts)]));
 }
 
 /** The same for rows of the VA's Today, which hold less of a ticket than the opened one needs. */

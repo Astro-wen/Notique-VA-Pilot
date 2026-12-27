@@ -5,6 +5,7 @@ import { checkinItems, checkinRows } from "./checkin";
 import { openOnly } from "./closed";
 import { clockTime, localParts, zonedInstant } from "./mail/dates";
 import { nextWorkDay } from "./time";
+import { attends, namesDay } from "./daykind";
 import { doubtsOn } from "./doubt";
 import { MOST, dayKinds, daysSet, inParts, logRows, ofUsers, ticketDay } from "./needed";
 import { olderEtas } from "./ticketBasis";
@@ -134,8 +135,10 @@ export interface NoteIn {
   agent_id: string;
   section: string;
   statement: string;
-  /** What the row says of a promise that names an older amount. */
+  /** What the row says of a promise that names an older amount or day. Its day is read from this sentence. */
   as_now?: string;
+  /** Somebody gave its suggested ticket the day in follow_up_date. */
+  day_set?: boolean;
   follow_up_date: string | null;
   /** When the conversation the note came from took place. */
   said_at: string;
@@ -567,21 +570,28 @@ export function placeCheckin(count: number, last: Date | null, now: Date, tz: st
  * A note with an open ticket is left to the ticket, and one whose ticket was delivered is done.
  * A day that has passed is not coming up, so it is not listed.
  * What the User typed over a checked note is read as the Day field beside it reads it (oneDay), from the day it was typed.
+ * A promise that names a day another note moved since is read as it stands now, also where the older day was its follow-up date.
+ * Where that was its only day and somebody is only there with the thing, it does not come up: the note that moved the thing does.
  */
 export function noteDay(n: NoteIn, now: Date, tz: string): number | null {
   if (n.tickets.some((s) => OPEN_WORK.includes(s) || s === "delivered")) return null;
   const today = localDay(now, tz);
   const near = (day: number) => day >= today && day - today <= SOON_DAYS;
   const dated = dayOf(n.follow_up_date);
-  if (dated !== null) return near(dated) ? dated : null;
-  if (!DAY_SECTIONS.includes(n.section) || (n.section === "next_steps" && (n.day_off || /\b(?:whether|if)\b/i.test(n.statement)))) return null;
+  const statement = n.as_now ?? n.statement;
+  /** The sentence names this day no more. */
+  const left = (day: number) => [n.statement, statement].map((text) => namesDay(text, new Date(day * DAY_MS).toISOString().slice(0, 10))).join() === "true,false";
+  const over = dated !== null && !n.day_set && left(dated);
+  if (dated !== null && !over) return near(dated) ? dated : null;
+  if (!DAY_SECTIONS.includes(n.section) || (n.section === "next_steps" && (n.day_off || /\b(?:whether|if)\b/i.test(statement)))) return null;
   const said = new Date(n.said_at);
   if (Number.isNaN(said.getTime())) return null;
+  if (statement !== n.statement && !namesMore(n.statement) && onlyThere(n.statement) && (over || datesInText(n.statement, localParts(said, tz)).some(left))) return null;
   if (n.said) {
     const day = saidDay(n, tz);
     return day !== null && near(day) ? day : null;
   }
-  const words = n.typed ? writtenDates(n.statement, OF_A_DAY.includes(n.section)) : n.statement;
+  const words = n.typed ? writtenDates(statement, OF_A_DAY.includes(n.section)) : statement;
   // "The closing moved from December 28 to January 15" names two days, and which one counts is not for us to guess.
   if ([...NO_ONE_DAY, ...(n.section === "timeline" ? [] : NOT_AHEAD)].some((not) => not.test(words))) return null;
   // Two things on two days: the nearest one that is not over.
@@ -589,6 +599,9 @@ export function noteDay(n: NoteIn, now: Date, tz: string): number | null {
   const day = Math.min(...days.filter((d) => d >= today));
   return near(day) ? day : null;
 }
+
+/** Whether somebody only is at the thing the sentence names: "Diane will meet Dale for the inspection", "Connie will be home for it". No work is lost without it. */
+const onlyThere = (statement: string) => attends(statement) || (/^[^.!?;,]*?\swill\s+(?:also\s+)?be\s+(?:there|at|home|present)\b/.test(statement) && !/\b(?:and|with|then)\b|;|,\s+(?!\p{Lu}|\d|at\b)/u.test(statement));
 
 /** The one day that a correction of the User names, as its words read. */
 const saidDay = (n: Pick<NoteIn, "statement" | "section" | "had_day" | "said_at">, tz: string) => dayOf(oneDay(n.statement, new Date(localDay(new Date(n.said_at), tz) * DAY_MS).toISOString().slice(0, 10), n.had_day || OF_A_DAY.includes(n.section)));
@@ -1045,7 +1058,7 @@ export function worklistHandlers(kit: ServerKit, changesOn: (tasks: ChangeTask[]
         const heard = Array.isArray(events) ? events[0] : events;
         const set = moved.has(suggested(tasks));
         if (set) n.follow_up_date = moved.get(suggested(tasks)) ?? null;
-        return heard && !replaced.has(n.id) && said.get(n.id) !== "" ? [{ ...n, agent_id: heard.agent_id, said_at: said_at ?? heard.occurred_at, said: !!said_at, asked: verdict === "insufficient", typed: !!said_at || verdict === "edited" || verified_by === heard.agent_id, day_off: set && !n.follow_up_date, as_now: said.get(n.id), tickets: (tasks ?? []).map((t) => t.status) }] : [];
+        return heard && !replaced.has(n.id) && said.get(n.id) !== "" ? [{ ...n, agent_id: heard.agent_id, said_at: said_at ?? heard.occurred_at, said: !!said_at, asked: verdict === "insufficient", typed: !!said_at || verdict === "edited" || verified_by === heard.agent_id, day_off: set && !n.follow_up_date, day_set: set, as_now: said.get(n.id), tickets: (tasks ?? []).map((t) => t.status) }] : [];
       });
 
       // The last thing that happened on each client, from three bounded reads.
