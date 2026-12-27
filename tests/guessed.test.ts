@@ -20,13 +20,22 @@ test("d15: one word of the group in the conversation and nothing of that group i
   assert.deepEqual(guessedIn("Lou said that hers is ready.", talk("Hugo: Lou told me: 'That is HERS.'")), []);
 });
 
+test("va12j-7: her or his is no guess where the one the note is about said my", () => {
+  const judith = talk("Lorna: Will you move closer to family?", "Judith Marlowe: Yes, to my sister’s in Tulsa. My older brother stays, and my desk goes.");
+  for (const text of ["Judith is moving to her sister's home in Tulsa.", "Judith is moving to Tulsa and her sister.", "Judith said that her brother stays."]) assert.deepEqual(guessedIn(text, judith), [], text);
+  // Not of another thing, of somebody else, as "she", or where the User or nobody said "my".
+  for (const [text, words] of [["Judith is selling her house.", ["her"]], ["Judith will introduce Lorna to Renee and her sister.", ["her"]], ["Judith takes her desk, so she needs boxes.", ["she"]], ["Lorna will email her sister.", ["her"]], ["Judith wants to stay with Renee and her sister.", ["her"]], ["Lorna will call her and the sister.", ["her"]], ["Her sister has a home in Tulsa.", ["her"]]] as const) assert.deepEqual(guessedIn(text, judith), words, text);
+  assert.deepEqual(guessedIn("Judith is moving to her sister's home.", talk("Lorna: My sister is in Tulsa, and yours is too.", "Judith: Yes.")), ["her"]);
+  assert.deepEqual(guessedIn("Judith says the shed is hers.", talk("Judith: The shed is mine.")), []);
+});
+
 test("d82: a brother in the conversation may be he, but never the one whose brother it is", () => {
-  const lou = talk("Lou: My brother Glen also owns the house.");
+  const lou = talk("Hugo: Your brother Glen also owns the house.", "Lou: Yes.");
   assert.deepEqual(guessedIn("His brother Glen also owns the house", lou), ["his"]);
   assert.deepEqual(guessedIn("Lou co-owns the house with his older brother Glen.", lou), ["his"]);
   assert.deepEqual(guessedIn("Glen, Lou's brother, owns the house too, so he has to sign.", lou), []);
   assert.deepEqual(guessedIn("Write it so he can read it before signing.", lou), ["he"]);
-  assert.deepEqual(guessedIn("Casey asks her husband Walt.", talk("Casey: I ask my husband Walt.")), ["her"]);
+  assert.deepEqual(guessedIn("Casey asks her husband Walt.", talk("Hugo: Ask your husband Walt.", "Casey: I will.")), ["her"]);
   assert.deepEqual(guessedIn("Mrs. Dent wants her keys.", talk("Mrs. Dent: I want the keys.")), []);
 });
 
