@@ -422,6 +422,7 @@ export function Ticket({ nav, taskId, onChanged }: { nav: VaNav; taskId: string;
     setFail(null);
     setTypedMinutes(null);
     toast("This ticket was already delivered.");
+    tellLists.current();
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [overtaken]);
 
