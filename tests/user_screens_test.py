@@ -1862,11 +1862,13 @@ def one_client(browser, session):
     S["facts"] = [f for f in S["facts"] if f["event_id"] != "e-lone"]
     S["earlier"] = []
     page_of["pendingList"] = [{"id": "sent", "title": "Note", "occurred_at": NOW, "source": "note", "text": "Inspector is Ray Holcomb, 206-555-0184."}]
+    page_of["pendingEvents"] = 1 + sum(e["status"] in ("ready", "in_review") for e in handle("getProject", {"project_id": PID})["events"])
     opened()
+    check("uc2j-6: Deal status shows the words of a note being read", "Reading your new conversation. The notes show here in a few minutes. Inspector is Ray Holcomb, 206-555-0184." in main(), main())
     tab("Conversations")
     page.wait_for_selector("text=Being read")
     check("ucj-4: a note being read shows its words", "Inspector is Ray Holcomb, 206-555-0184." in main(), main())
-    del page_of["pendingList"]
+    del page_of["pendingList"], page_of["pendingEvents"]
 
     # Past clients
     opened()

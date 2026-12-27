@@ -541,6 +541,9 @@ export function AgentProject({ projectId, preview, onBack, onDeleted, onMove, op
   };
   // Conversations that arrived and are not notes yet.
   const reading = data.pendingEvents - data.events.filter((e) => e.status === "ready" || e.status === "in_review").length;
+  const hasNotes = data.facts.length > 0 || !!data.userAnswered?.length;
+  // Her own words while a note is being read, so it is plain on this tab too that they were kept.
+  const beingRead = data.pendingList?.map((e) => (e.text ? <p key={e.id} className="mt-1.5 line-clamp-3 whitespace-pre-wrap text-left text-ink-2 [overflow-wrap:anywhere]">{e.text}</p> : null));
   // What waits on the user in other places. Notes to confirm are answered right below, so they are not repeated here.
   const attention: { text: string; asks?: string; action: string; go: () => void; primary?: boolean }[] = [];
   const toConfirm = [...(data.needsInput ?? [])].sort((a, b) => Number(b.id === show) - Number(a.id === show));
@@ -696,10 +699,13 @@ export function AgentProject({ projectId, preview, onBack, onDeleted, onMove, op
         <div className="mt-4 space-y-4">
           <ConfirmItems items={toConfirm} vaName={vaName} tz={tz} fixes={answers} lead={!waiting.length && !toReview.length} preview={preview} onChanged={() => reload(true)} />
           {/* Without any notes yet, the empty page below says the same. */}
-          {reading > 0 && data.facts.length ? (
+          {reading > 0 && hasNotes ? (
             <div className="flex items-start gap-2 rounded-xl bg-accent-soft px-3.5 py-2.5 text-[13px] text-[#2f55cc] pointer-coarse:text-sm">
               <Clock className="mt-0.5 h-4 w-4 shrink-0" aria-hidden />
-              <span>{reading === 1 ? "Reading your new conversation." : `Reading ${reading} new conversations.`} The notes show here in a few minutes.</span>
+              <div className="min-w-0">
+                <p>{reading === 1 ? "Reading your new conversation." : `Reading ${reading} new conversations.`} The notes show here in a few minutes.</p>
+                {beingRead}
+              </div>
             </div>
           ) : null}
           {unread}
@@ -745,13 +751,13 @@ export function AgentProject({ projectId, preview, onBack, onDeleted, onMove, op
               </ul>
             </Card>
           ) : null}
-          {data.facts.length === 0 && !data.userAnswered?.length ? (
+          {!hasNotes ? (
             (toConfirm.length || data.failedUploads?.length || data.events.some((e) => e.status !== "escalated")) && reading <= 0 ? null : (
               <Card>
                 <Empty
                   icon={<FileText className="h-5 w-5" />}
                   title={reading > 1 ? `Reading ${reading} conversations` : reading === 1 ? "Reading your conversation" : data.events.length ? "Notique is checking your conversation" : "No conversations yet"}
-                  body={reading > 0 ? "The notes show here in a few minutes." : undefined}
+                  body={reading > 0 ? <>The notes show here in a few minutes.{beingRead}</> : undefined}
                 />
               </Card>
             )
