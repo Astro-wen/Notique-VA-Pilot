@@ -1,6 +1,7 @@
 /* A promise keeps its words when a price changes, or when another note of the client gives a day anew. The older one is marked in it as on its ticket, with the new one behind it. Nothing stored changes. */
 import type { ChangedSince, Fact } from "@/lib/types";
 import { amountParts, type AmountPart } from "./amounts";
+import { saidDays } from "./figures";
 import { toLocalInput } from "./format";
 
 /**
@@ -41,6 +42,25 @@ export function withDayNow(statement: string, now: string, old: { start: number;
     return withOldDay(statement, parts, { start, end }).map((p) => (p.now === "" && p.text === statement.slice(start, end) ? { ...p, now: day } : p));
   }
   return null;
+}
+
+/**
+ * The parts of a promise without the mark on the day that somebody moved by hand since, so that the day set by hand takes its place.
+ * The mark stays where a change that is newer than the hand gave the day. read: the day the words were written on.
+ */
+export function withoutOlderDay(statement: string, parts: AmountPart[], hand: { from: string; to: string; at: string }, changes: ChangedSince[], read: string): AmountPart[] {
+  const [d, second] = (saidDays(statement, read) ?? []).filter((x) => x.day === hand.from);
+  let at = 0;
+  const on = parts.findIndex((p) => (at += p.text.length) > (d?.start ?? Infinity));
+  const now = parts[on]?.now;
+  if (!d || second || !now) return parts;
+  const given = saidDays(now, read)?.[0]?.day;
+  // The same day set by hand: the note has its hour as well.
+  if (given === hand.to) return parts;
+  // The day is one of the change only where its sentence writes it. In doubt the note keeps its say.
+  const by = changes.filter((c) => (saidDays(c.statement, c.at.slice(0, 10)) ?? []).some((x) => x.day === given)).map((c) => Date.parse(c.at));
+  if (!given || !by.length || Math.max(...by) >= Date.parse(hand.at)) return parts;
+  return parts.map((p, i) => (i === on ? { text: p.text } : p)).reduce<AmountPart[]>((all, p) => (p.now === undefined && all.length && all[all.length - 1].now === undefined ? [...all.slice(0, -1), { text: all[all.length - 1].text + p.text }] : [...all, p]), []);
 }
 
 /** As plain text, with what stands now in the place of what is struck. */

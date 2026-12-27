@@ -63,7 +63,7 @@ import { dayOfAnEvent, hasItAlready, heardAbout, keepsDay, objectOf, secondJob, 
 import { BY_HAND, NEEDED_BY, actsIn, chainOf, dayKinds, daysSet, everyOf, hangsOn, inParts, logRows, noteKinds, ticketDay, type Act, type LogRow, type PromiseRow, type TicketDay } from "./needed";
 import { isPast, missesDay, newestCorrections } from "@/lib/client/format";
 import { amountParts, asItStands, correctedAway, repeatsOlder, sameElsewhere, stillThere, type AmountPart, type Correction as DayCorrection, type CorrectedAway } from "@/lib/client/amounts";
-import { asNow, promiseParts, withDayNow } from "@/lib/client/promises";
+import { asNow, promiseParts, withDayNow, withoutOlderDay } from "@/lib/client/promises";
 import { hasFigures, saidDays, saysAgain } from "@/lib/client/figures";
 import { bareYears, ownThings, thingsIn, yearReplaced } from "@/lib/client/years";
 import { DAY_LINE, afterLine, changeLine, corrected as correctedNote, correctionIn, correctionLine, cutTitle, cutWords, dayChanged, dayRemoved, daySet, kept, lineForDraft, longDay, sameWork, titleFrom, withCorrection, withoutCorrection, type Changed } from "./work";
@@ -3211,8 +3211,11 @@ async function struckTitles(tasks: Task[], forHer: boolean): Promise<Map<string,
   }));
 }
 
-/** The open promises and the notes about a person among these that name an older amount or day, in parts, from the changes that strike it in their ticket. One without a ticket is read as one that asks for it. */
-async function struckPromises(facts: Fact[], tasks: Pick<Task, "id" | "title" | "description" | "status" | "origin_fact_id">[], of: (fact: Fact) => { agent_id: string; tz: string }): Promise<Map<string, AmountPart[]>> {
+/**
+ * The open promises and the notes about a person among these that name an older amount or day, in parts, from the changes that strike it in their ticket. One without a ticket is read as one that asks for it.
+ * A day that somebody moved by hand after the change is not struck here: the later act counts. moved: the promises moved by hand, where they are known already.
+ */
+async function struckPromises(facts: Fact[], tasks: Pick<Task, "id" | "title" | "description" | "status" | "origin_fact_id">[], of: (fact: Fact) => { agent_id: string; tz: string }, moved?: Promise<MovedPromise[]>): Promise<Map<string, AmountPart[]>> {
   const named = facts.filter((f) => ["next_steps", "people"].includes(f.section) && hasFigures(f.statement));
   const asked = named.map((f): ChangeTask => {
     const ticket = tasks.find((t) => t.origin_fact_id === f.id && !["cancelled", "dismissed"].includes(t.status));
@@ -3220,19 +3223,31 @@ async function struckPromises(facts: Fact[], tasks: Pick<Task, "id" | "title" | 
     return { id: ticket?.id ?? f.id, project_id: f.project_id, agent_id: of(f).agent_id, title: ticket?.title ?? f.statement, description: ticket?.description ?? "", status: "received", created_at: f.created_at, delivered_at: null, origin_fact_id: f.id };
   });
   const changes = await changesOn(asked);
-  return new Map(named.flatMap((f, i) => {
+  const struck = named.flatMap((f, i) => {
     const [found, { tz }] = [changes.get(asked[i].id) ?? [], of(f)];
     const read = userDay(new Date(f.event_occurred_at ?? f.created_at), tz);
     // Either note can name the day it moved from. Only the one it gives counts.
     const parts = f.section === "people" ? personParts(f.statement, read, found) : promiseParts(f, ofItsThings(f.statement, read, found).map((c) => ({ ...c, statement: withoutLeftDay(c.statement), before: c.before && withoutLeftDay(c.before) })), tz) ?? (LETS_IN.test(f.statement) ? personParts(f.statement, read, found) : null);
-    return parts ? [[f.id, parts] as const] : [];
+    return parts ? [{ f, parts, found, read }] : [];
+  });
+  const hands = await (moved ?? Promise.all(Array.from(new Set(struck.filter((x) => x.f.section === "next_steps").map((x) => x.f.project_id))).map((id) => movedPromises(id))).then((all) => all.flat()));
+  return new Map(struck.flatMap(({ f, parts, found, read }) => {
+    const hand = hands.find((m) => m.note === f.id && m.statement === f.statement);
+    const left = hand ? withoutOlderDay(f.statement, parts, hand, found, read) : parts;
+    return left.some((p) => p.now) ? [[f.id, left] as const] : [];
   }));
 }
 
 /** The same with the older day of each promise that somebody gave another one by hand: for the assistant, the copy and the shared page. The User's own page marks that by itself. */
 async function struckForAll(projectId: string, ...args: Parameters<typeof struckPromises>): Promise<Map<string, AmountPart[]>> {
   const [facts, , of] = args;
-  const [struck, moved] = await Promise.all([struckPromises(...args), movedPromises(projectId)]);
+  const known = movedPromises(projectId);
+  const [struck, moved] = await Promise.all([struckPromises(facts, args[1], of, known), known]);
+  return withHandDays(struck, moved, facts, of);
+}
+
+/** Puts the day that somebody gave each of these promises by hand behind the older one. */
+function withHandDays(struck: Map<string, AmountPart[]>, moved: MovedPromise[], facts: Fact[], of: (fact: Fact) => { tz: string }): Map<string, AmountPart[]> {
   for (const m of moved) {
     const f = facts.find((x) => x.id === m.note && x.statement === m.statement);
     const [d, second] = f ? (saidDays(f.statement, userDay(new Date(f.event_occurred_at ?? f.created_at), of(f).tz)) ?? []).filter((x) => x.day === m.from) : [];
@@ -3252,7 +3267,12 @@ async function promisesNow(notes: { id: string; section: string; statement: stri
     inParts(ids, 100, async (part) => q(await db().from("tasks").select("id,title,description,status,origin_fact_id").in("origin_fact_id", part).order("id")) as Task[]),
   ]);
   const zones = await inParts(Array.from(new Set(facts.map((f) => f.events.agent_id))), 100, async (part) => q(await db().from("profiles").select("id,timezone").in("id", part)) as { id: string; timezone: string }[]);
-  const struck = await struckPromises(facts.map((f) => ({ ...f, event_occurred_at: f.events.occurred_at })), tasks, (f) => ({ agent_id: (f as Row).events.agent_id, tz: zones.find((z) => z.id === (f as Row).events.agent_id)!.timezone }));
+  const heard = facts.map((f) => ({ ...f, event_occurred_at: f.events.occurred_at }));
+  const of = (f: Fact) => ({ agent_id: (f as Row).events.agent_id, tz: zones.find((z) => z.id === (f as Row).events.agent_id)!.timezone });
+  // A suggestion that somebody gave a day comes up under it, so its promise says that day.
+  const set = await daysSet(tasks.filter((t) => t.status === "suggested").map((t) => t.id), unread);
+  const known = (await Promise.all(Array.from(new Set(tasks.flatMap((t) => (set.has(t.id) ? facts.filter((f) => f.id === t.origin_fact_id).map((f) => f.project_id) : [])))).map((id) => movedPromises(id)))).flat();
+  const struck = withHandDays(await struckPromises(heard, tasks, of), known, heard, of);
   return new Map([...struck].map(([id, parts]): [string, string] => [id, facts.find((f) => f.id === id)!.section === "people" ? "" : asNow(parts)]));
 }
 

@@ -5641,6 +5641,45 @@ stillDay("re-5: an appointment whose only day moved leaves the list, and a promi
   assert.deepEqual((await comesUp(MONDAYS, "The home inspection is on Monday, December 28 at 2 PM.", "2026-12-28", { ...HER_WORD, statement: meets, follow_up_date: "2026-12-28" }))[0].map((x: string) => x.slice(0, 10)), ["2026-12-28"]);
 });
 
+stillDay("re-6: a day set by hand after another note moved it is the day Deal status, the User's page, the shared page and the lists give", async () => {
+  const thing: Row = { section: "timeline", tag: "Milestone", statement: "The home inspection is on Tuesday, January 5 at 9 AM." };
+  const promise: Row = { ...HER_WORD, statement: "Diane will meet Dale for the home inspection on Tuesday, January 5 at 9 AM.", follow_up_date: "2027-01-05", suggested_task: { title: "Prepare the questions for Dale", description: "For the inspection.", category: "Research" } };
+  const tick = () => { clock += 60000; mock.timers.setTime(clock); };
+  const moves = async (from: string, to: string) => { tick(); await submit(await add(user, "A call", "text_upload", [{ ...thing, statement: to, supersedes_id: (tables.facts.find((f) => f.statement === from) as Row).id, change_type: "changed" }])); tick(); };
+  const set = async (needed_by: string) => { tick(); await user("updateTask", { task_id: tables.tasks[0].id, needed_by }); tick(); };
+  const start = async () => { clean(); await submit(await add(user, "First call", "text_upload", [thing, promise])); };
+  const reads = async () => {
+    const row = async (who: typeof user) => { const f = (await who("getProject", { project_id: PROJECT })).facts.find((x: Row) => x.statement === promise.statement); return [f.follow_up_date, (f.statement_parts ?? []).filter((p: Row) => p.now).map((p: Row) => p.now).join()]; };
+    const { token } = await va("createShareLink", { project_id: PROJECT });
+    return [await row(va), await row(user), (await as(USER)("shareView", { token })).facts.map((f: Row) => f.statement).find((s: string) => s.startsWith("Diane will meet")).replace("Diane will meet Dale for the home inspection on ", "")];
+  };
+  const [friday, monday] = ["The home inspection is on Friday, January 8 at 2 PM.", "The home inspection is on Monday, January 18 at 1 PM."];
+  // The User's own page strikes the older day by itself and has the new one under it.
+  // On the lists it stands under the day it has, with that day in its words.
+  const lists = async () => [(await herCard()).coming, (await va("vaWorklist", {})).groups.flatMap((g: Row) => g.items)].map((all) => all.map((x: Row) => x.text ?? x.title).filter((s: string) => /^Diane will meet/.test(s)));
+  const hand = [["2027-01-11", "Monday, January 11"], ["2027-01-11", ""], "Monday, January 11."];
+  await start();
+  await moves(thing.statement, friday);
+  await set("2027-01-08");
+  assert.equal((await reads())[2], "Friday, January 8 at 2 PM.");
+  await set("2027-01-11");
+  assert.deepEqual(await reads(), hand);
+  mock.timers.setTime((clock = Date.parse("2027-01-05T17:00:00Z")));
+  const words = promise.statement.replace("Tuesday, January 5 at 9 AM", "Monday, January 11");
+  assert.deepEqual(await lists(), [[words], [words]]);
+  // A note that is newer than the hand has the last word.
+  await moves(friday, monday);
+  assert.deepEqual((await reads())[2], "Monday, January 18 at 1 PM.");
+  await start();
+  await set("2027-01-11");
+  await moves(thing.statement, friday);
+  assert.deepEqual((await reads())[2], "Friday, January 8 at 2 PM.");
+  // Without the other note it is as it was.
+  await start();
+  await set("2027-01-11");
+  assert.deepEqual(await reads(), hand);
+});
+
 stillDay("R9 also-p6: every note that changed after a draft was written is told once before the work goes out, also a right day with the older hour", async () => {
   const roof: Row = { section: "properties", tag: "Detail", subject: "9 Elm Way", statement: "The furnace is from 2016." };
   const now = "The home inspection is on Tuesday, January 5 at 2 PM.";
