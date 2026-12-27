@@ -907,6 +907,7 @@ export function Ticket({ nav, taskId, onChanged }: { nav: VaNav; taskId: string;
               messages={history}
               viewer="va"
               request={task}
+              struck={(line) => <Amounts text={line} changes={changed} corrected={corrected} hand={task} />}
               otherName={first}
               tz={tz}
               canAsk={open}

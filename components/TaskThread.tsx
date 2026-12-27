@@ -47,6 +47,8 @@ interface Props {
   below?: React.ReactNode;
   /** The request, for the line that says its day was moved. */
   request?: { only_needed?: boolean };
+  /** A line that quotes a newer note, with what has changed since struck in it as in the words of the request. */
+  struck?: (line: string) => React.ReactNode;
   /** Staff look at the User's own page: who reads it there, and the first name of the assistant. Nothing can be written. */
   look?: { user: string; assistant: string | null };
 }
@@ -165,7 +167,7 @@ export function TaskThread(props: Props) {
   return <Thread key={key} unsentKey={key} {...props} />;
 }
 
-function Thread({ unsentKey, taskId, messages, viewer, otherName = "User", disabled, canAsk, onSent, tz, placeholder, above, below, request, look }: Props & { unsentKey: string }) {
+function Thread({ unsentKey, taskId, messages, viewer, otherName = "User", disabled, canAsk, onSent, tz, placeholder, above, below, request, struck, look }: Props & { unsentKey: string }) {
   const { me } = useSession();
   const toast = useToast();
   const rootRef = useRef<HTMLDivElement>(null);
@@ -336,7 +338,7 @@ function Thread({ unsentKey, taskId, messages, viewer, otherName = "User", disab
             return (
               <div key={m.id} className="space-y-2">
                 <div className="text-center text-xs text-ink-3 pointer-coarse:text-[13px]">
-                  {off?.line ?? dayNeededBy(asYou(m.body), request)} <span className="whitespace-nowrap tabular-nums">{at}</span>
+                  {off?.line ?? (struck && /^After "[^"\n]+": /.test(m.body) ? struck(asYou(m.body)) : dayNeededBy(asYou(m.body), request))} <span className="whitespace-nowrap tabular-nums">{at}</span>
                 </div>
                 {off ? <Bubble mine={false}>{off.reason}</Bubble> : null}
               </div>

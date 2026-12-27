@@ -601,6 +601,7 @@ export function TaskCard({ taskId, row, corrected, vaName, tz, preview, user, on
         viewer="agent"
         look={preview ? { user, assistant: vaName } : undefined}
         request={task}
+        struck={amounts}
         tz={tz}
         above={[requestParts(task.description).change ?? [], (task.changed_since ?? []).map((c) => c.statement)].flat()}
         placeholder={[answerFirst ? "Answer" : "Message", vaName].filter(Boolean).join(" ")}
