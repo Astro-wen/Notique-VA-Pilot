@@ -59,6 +59,14 @@ function partAround(text: string, start: number, end: number): string {
 /** In front of an amount or a day that the text itself calls the older one: "moved from January 5". */
 const WAS_BEFORE = /\b(?:from|instead of|not|off|was|were)\s+$/i;
 
+/** "Nora closes on", "The sale closed by", "They will close escrow on" tell of the closing. */
+const CLOSES = /\bclos(?:es?|ed)\b(?=\s+(?:escrow\s+|the\s+(?:sale|deal|purchase)\s+)?(?:on|by|before)\s)/gi;
+/** Who or what closes, where that is a closing. A bank, an office or an offer window that closes on a day is another matter, and so is what "is closed". */
+const closing = (text: string) => text.replace(CLOSES, (word, at: number) => {
+  const front = text.slice(0, at).split(/[,;.]\s|\b(?:and|but|while|whether|if|that|when|until|because|so)\s/).at(-1)!;
+  return /\b(?:is|are|be|been|was|were)\s+$/i.test(front) || thingsIn(front.replace(/\b(?:sale|deal|purchase|escrow|condo|townhouse|property|quick|fast|buyers?|able|hopes?|hoping|plans?|planning|ready|expects?|expected|scheduled|set)\b/gi, " ")).length ? word : "closing";
+});
+
 type Place = { start: number; end: number; about: "same" | "other" | "unsure" };
 /** Where a text says what a correction took out of a sentence, and whether it says it of the same thing there. */
 function placesOf(text: string, before: string, c: CorrectedAway, read: string): Place[] {
@@ -69,7 +77,7 @@ function placesOf(text: string, before: string, c: CorrectedAway, read: string):
   const about = (p: { start: number; end: number; another: boolean }): Place["about"] => {
     if (elsewhere || p.another) return "other";
     if (typeof c.was === "string") {
-      const thing = (words: string) => thingOf(words.replace(/\bclos(?:es?|ed)\b/gi, "closing"), c.was as string, read);
+      const thing = (words: string) => thingOf(closing(words), c.was as string, read);
       const [mine, theirs] = [thing(before), thing(text)];
       if (!mine?.word || !theirs?.word) return "unsure";
       // Of a sentence with several parts the one the day stands in says whose it is: "After the inspection, Colleen will send the net sheet on".

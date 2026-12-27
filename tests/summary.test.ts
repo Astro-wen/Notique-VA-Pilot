@@ -207,6 +207,15 @@ test("ra-1: an older day or amount that stays plain in the summary has the line"
   assert.deepEqual(now(`The home inspection is on ${J5}.`, fact("Judith will send the net sheet by Friday, January 8.", `Judith will send the net sheet by ${J5}.`), fact(`The home inspection is on ${J5} at 9 AM.`, undefined, { verdict: "declined" })), LINE);
 });
 
+test("ra-1: what a bank or an office does on a day is not the closing", () => {
+  const closing = fact(`The closing is on ${J5}.`, `The closing is on ${J4}.`);
+  assert.deepEqual(now(`The bank is closed on ${J4}.`, closing, fact(`The bank is closed on ${J4}.`)), [[], false]);
+  for (const said of ["The bank is closed on", "The offer window closes on", "The office on Main Street closes on", "Dana wants to see a home close to work on", "Her close friend arrives on"]) assert.deepEqual(now(`${said} ${J4}.`, closing), LINE, said);
+  for (const said of ["They close on", "Nora wants to close by", "The sale of 14 Birch Court closes on", "They hope to close escrow on", "Leo wants to offer $450,000 for 14 Birch Lane and close on", "Ruth will ask whether they can close by"]) assert.deepEqual(now(`${said} ${J4}.`, closing), [[`${J4} > ${J5}`], false], said);
+  const bank = fact(`The bank is closed on ${J4}.`);
+  assert.equal(stillSays(bank, [closing, bank], DAY), null);
+});
+
 test("es2-1: what is struck in the note is not said any more", () => {
   const WAS = "27 Fernwood Lane is to be listed at $640,000.";
   const fixed = fact(WAS.replace("640", "645"), WAS);
