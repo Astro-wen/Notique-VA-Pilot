@@ -359,10 +359,22 @@ const MOVED_THING = "(?:\\s+(?:the|their|her|his)\\s+(?:[a-z-]+\\s+){0,2}(?:clos
 const MOVED_TO = new RegExp(`(\\b(?:moved|rescheduled|pushed|changed)${MOVED_THING}(?:\\s+(?:back|up|out))?)\\s+from\\s+${WITH_HOUR},?(?=\\s+to\\s+${WITH_HOUR}(?![\\w/:]))`);
 const IN_PLACE_OF = new RegExp(`(\\bon\\s+${WITH_HOUR}),?\\s+instead\\s+of\\s+(?:on\\s+)?${WITH_HOUR}(?![\\w/:])`);
 /** Nobody has settled the other day: it is only wanted, asked for or possible. */
-const MAYBE = "may|maybe|might|could|would|should|perhaps|possibl[ey]|probably|likely|if|whether|unless|until|wants?|wanted|asks?|asked|asking|prefers?|preferred|propos\\w+|suggest\\w*|requests|requested|offered|hop(?:es?|ed|ing)|tr(?:y|ies|ied|ying) to|thinks?|thought|believes?|guess\\w*|sure|seems?|tentativ\\w*|pending|subject to|await\\w*|unclear|unknown|in case|refus\\w*|declin\\w*|reject\\w*|consider\\w*|discuss\\w*|talk(?:s|ed|ing)? about";
+const MAYBE = "may|maybe|almost|nearly|requires?|might|could|would|should|perhaps|possibl[ey]|probably|likely|if|whether|unless|until|wants?|wanted|asks?|asked|asking|prefers?|preferred|propos\\w+|suggest\\w*|requests|requested|offered|hop(?:es?|ed|ing)|tr(?:y|ies|ied|ying) to|thinks?|thought|believes?|guess\\w*|sure|seems?|tentativ\\w*|pending|subject to|await\\w*|unclear|unknown|in case|refus\\w*|declin\\w*|reject\\w*|consider\\w*|discuss\\w*|talk(?:s|ed|ing)? about";
 const UNSURE = new RegExp(`[?]|\\b(?:${MAYBE})\\b`, "i");
 /** The same, or the new day is only passed on, taken back or not so. */
 const NOT_SETTLED = new RegExp(`${UNSURE.source}|\\b(?:not|never|cannot|can|once|or|nor|needs?|plan(?:s|ned) to|wait\\w*|still|to be|tell|let|remind|inform|notify|confirm|check|then|again|back to|back on|wrong|mistake|nobody|no one|neither|without)\\b|n['\u2019]t\\b`, "i");
+
+/** "The home inspection at 62 Quarry Lane", "Ruth": one thing or person and where it is, with no verb and no second thing. */
+const PLACED = "(?:\\s+(?:at|of|for|with)(?:\\s+(?:the\\s+)?(?:[A-Z0-9#][\\w.#'\u2019-]*|home|house|property|condo)){1,5})?";
+const ONE_THING = `\\s*(?:(?:[Tt]he|[Tt]heir|[Hh]er|[Hh]is|[Aa]n?|[\\w-]+['\u2019]s?)\\s+)?(?:(?!(?:the|an?|their|her|his|its?|this|that|which|who|to|be|gets?|getting|got|must|will|has|have|had|is|are|was|were)\\b)[\\w-]+\\s*){1,4}${PLACED}`;
+/** Nothing stands in front of the move but the thing itself: "was moved", not "must be moved" or "will get it moved". */
+const ONLY_MOVED = new RegExp(`^${ONE_THING}(?:\\s+(?:is|are|was|were|has|have|had|been|now|just))*\\s*$`);
+const ONLY_ON = new RegExp(`^${ONE_THING}\\s+(?:is|are|is now|are now|will be|takes place|is set|is scheduled|is booked)\\s*$`);
+/** Nothing follows the days but an hour, a place and what somebody will do: "and Dale will bring the keys". Anything else may take the day back: "and is on hold", "and later to Monday". */
+const ONLY_HOURS = `(?:\\s+[A-Z]{2,3}T)?(?:,?\\s+(?:from|between)\\s+${HOUR}\\s+(?:to|and)\\s+${HOUR})?${PLACED}(?:,?\\s+(?:and|so)\\s+[A-Z][\\w'\u2019-]+\\s+will\\s(?!.*\\b(?:mov|chang|push|reschedul|postpon|it\\b)).*)?[\\s.]*$`;
+const [TO_THE_DAY, AFTER_BOTH] = [new RegExp(`^\\s+to\\s+${WITH_HOUR}${ONLY_HOURS}`), new RegExp(`^${ONLY_HOURS}`)];
+/** An offer or a draft that moves a day has not moved it. */
+const ON_PAPER = /\b(?:counter\w*|offers?|drafts?|contracts?|requests?|addend\w+|amendments?)\b/i;
 
 /** The sentence without the day it left, where it says for certain that a thing moved from one day to another and names no third. Null for any other. */
 export function withoutDayLeft(text: string): string | null {
@@ -371,11 +383,12 @@ export function withoutDayLeft(text: string): string | null {
   if (!m || !day || (moved && other)) return null;
   const key = (d: RegExpMatchArray) => `${d[1].slice(0, 3)} ${Number(d[2])}`;
   // Why it moved may name the day it left once more, or say who could not come.
-  const [front, behind] = [text.slice(0, m.index), text.slice(m.index + m[0].length).replace(/,?\s+because\s(?:[^.;,]|(?<=day),(?=\s+[A-Z][a-z]+\.?\s+\d))*/, "")];
+  const [front, behind] = [text.slice(0, m.index), text.slice(m.index + m[0].length).replace(/,?\s+(?:because|since)\s(?:(?!\sand\s+(?:it|is|was|then|now|later)\b)[^.;,]|(?<=day),(?=\s+[A-Z][a-z]+\.?\s+\d))*/, "")];
   const said = `${front}${m[1]}${behind}`;
   const [left] = [...day.matchAll(WRITTEN_DATE)].map(key);
   const [all, now] = [text, said].map((t) => new Set([...t.matchAll(WRITTEN_DATE)].map(key)));
   if (all.size !== 2 || now.size !== 1 || now.has(left) || namesMore(said) || namesMore(day) || NOT_SETTLED.test(`${front} ${behind}`.replace(WRITTEN_DATE, " "))) return null;
+  if (!(moved ? ONLY_MOVED.test(front) && TO_THE_DAY.test(behind) : ONLY_ON.test(front) && AFTER_BOTH.test(behind)) || (moved && /\s(?:the|their|her|his)\s/.test(m[1]) && ON_PAPER.test(front))) return null;
   return said;
 }
 

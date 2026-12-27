@@ -423,6 +423,8 @@ test("rf3-1: a note that says a thing moved from one day to another, or is on on
     "The photos were rescheduled from December 29 to December 31 because Dale cannot make Tuesday, December 29.",
     "Ruth changed the inspection from December 29, 2026 to December 31, 2026.",
     "The home inspection is on Thursday, December 31 at 2 PM instead of Tuesday, December 29.",
+    "The offer deadline was pushed out from Tuesday, December 29 to Thursday, December 31 at 5 PM PST.",
+    "The home inspection moved from December 29 to December 31 at 2 PM, and Dale will bring the report.",
   ]) for (const section of ["timeline", "decisions"]) assert.equal(on(statement, { section }), NEW_YEAR, statement);
   assert.equal(on("the closing moved from december 29 to january 2", { typed: true }), SECOND);
   // The day it left never counts, also when the new one is too far ahead.
@@ -442,6 +444,17 @@ test("rf3-1: a note that says a thing moved from one day to another, or is on on
     "Connie moved out, and the painters work from December 29 to December 31.",
     "Connie moved from Dallas on December 29 to look at homes on December 31.",
     "The closing is December 31 instead of December 29.",
+    // Only due, wanted or on paper, and what is said behind it may take it back.
+    "The lender recommends that the closing be moved from December 29 to December 31.",
+    "The closing must be moved from December 29 to December 31.",
+    "Ruth will get the closing moved from December 29 to December 31.",
+    "The buyer's agent made a request to have the closing moved from December 29 to December 31.",
+    "The seller's counter moved the closing from December 29 to December 31.",
+    "The contract has the closing on December 31 instead of December 29, which is an error.",
+    "The closing moved from December 29 to December 31 and is on hold.",
+    "The closing moved from December 29 to December 31, and later to Monday.",
+    "The closing moved from December 29 to December 31, and Dale will move it once more.",
+    "The closing that moved from December 29 to December 31 is off.",
   ]) assert.equal(on(statement), null, statement);
 });
 
