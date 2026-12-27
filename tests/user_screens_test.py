@@ -101,7 +101,7 @@ def handle(fn, a):
         ME.update(phone=a.get("phone", ME.get("phone")), profile=dict(ME["profile"], name=a["name"]))
         return {"ok": True}
     if fn == "saveMyTimezone":
-        ME.update(timezone_answered=a["timezone"] == ME["profile"]["timezone"], profile=dict(ME["profile"], timezone=a["timezone"]))
+        ME.update(timezone_answered=a.get("chosen", False) or a["timezone"] == ME["profile"]["timezone"], profile=dict(ME["profile"], timezone=a["timezone"]))
         return ME["profile"]
     if fn == "listProjects":
         ts = visible_tasks()
@@ -796,13 +796,14 @@ def main():
         check("She saves her name and her number", last_call("updateMe") == {"name": "Jarvis Lin", "phone": "310 555 0188"}, str(last_call("updateMe")))
         zones = lambda: [a["timezone"] for f, a in S["calls"] if f == "saveMyTimezone"]
         before = zones()
-        for zone, sent in [("America/New_York", ["America/New_York"]), ("America/New_York", ["America/New_York"]), ("America/Los_Angeles", ["America/New_York", "America/Los_Angeles"])]:
-            page.wait_for_selector("text=Saved.", state="detached")
+        for zone, sent, line in [("America/New_York", ["America/New_York"], "Times now show in Eastern time."), ("America/New_York", ["America/New_York"], "Saved."), ("America/Los_Angeles", ["America/New_York", "America/Los_Angeles"], "Times now show in Pacific time.")]:
+            page.wait_for_selector(f"text={line}", state="detached", timeout=15000)
             page.click("[aria-label='Account menu']")
             page.click("[role=menuitem]:has-text('Your details')")
             page.locator("[data-modal] select").select_option(zone)
             page.click("[data-modal] button:text-is('Save')")
-            page.wait_for_selector("text=Saved.")
+            page.wait_for_selector(f"text={line}")
+            check(f"ud2j-5: {zone} is an answer when this computer is elsewhere", last_call("saveMyTimezone").get("chosen") is (True if len(sent) == 1 else None), str(last_call("saveMyTimezone")))
             check(f"udj-2: she changes her time zone, and one that stays is not sent ({zone}, {len(sent)})", zones()[len(before):] == sent, str(zones()))
 
         # 11. A request about no client, with an hour and a file that does not go through, and one note about several clients

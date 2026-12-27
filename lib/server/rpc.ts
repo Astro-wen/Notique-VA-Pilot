@@ -3896,8 +3896,8 @@ export const handlers: Record<string, Handler> = {
     let ways = {};
     if (p.role === "agent") {
       // Only a zone that was kept is an answer for good. One taken over from a phone is asked about again on the next other one.
-      const [zone] = q(await db().from("audit_log").select("detail").eq("action", "profile.timezone").eq("object_id", p.id).eq("actor_id", p.id).order("at", { ascending: false }).limit(1)) as { detail: { timezone?: string; before?: string } | null }[];
-      answered = !!zone && zone.detail?.timezone === zone.detail?.before;
+      const [zone] = q(await db().from("audit_log").select("detail").eq("action", "profile.timezone").eq("object_id", p.id).eq("actor_id", p.id).order("at", { ascending: false }).limit(1)) as { detail: { timezone?: string; before?: string; chosen?: boolean } | null }[];
+      answered = !!zone && (zone.detail?.chosen === true || zone.detail?.timezone === zone.detail?.before);
       const hers = await assistantOnHome(p);
       assistant = hers.name;
       given = hers.given;
@@ -3932,7 +3932,7 @@ export const handlers: Record<string, Handler> = {
     return { ok: true };
   },
 
-  /** The User's answer to whether the times follow her phone. Once the zone is kept, it is not asked again. */
+  /** The User's answer to whether the times follow her phone. Once the zone is kept, it is not asked again. chosen: she picked it herself while her phone was in another one, which says as much. */
   async saveMyTimezone(ctx, args) {
     const p = me(ctx);
     if (p.role !== "agent") throw new RpcError("This action is only available to Users.", 403);
@@ -3941,7 +3941,7 @@ export const handlers: Record<string, Handler> = {
     if (next !== p.timezone && !ZONES.some(([id]) => id === next)) throw new RpcError("Choose a time zone from the list.");
     if (next !== p.timezone) wrote(await db().from("profiles").update({ timezone: next }).eq("id", p.id).select("id"));
     // This row is the answer, so a failed write must not pass for one.
-    wrote(await db().from("audit_log").insert({ actor_id: p.id, action: "profile.timezone", object_type: "profile", object_id: p.id, detail: { timezone: next, before: p.timezone } }));
+    wrote(await db().from("audit_log").insert({ actor_id: p.id, action: "profile.timezone", object_type: "profile", object_id: p.id, detail: { timezone: next, before: p.timezone, ...(args.chosen === true ? { chosen: true } : {}) } }));
     return { ok: true };
   },
 

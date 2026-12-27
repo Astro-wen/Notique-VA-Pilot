@@ -776,6 +776,11 @@ test("d2: the times follow the phone when the User says so, and only a zone that
   assert.equal((await her("me", {})).timezone_answered, true);
   await her("saveMyTimezone", { timezone: LA });
   assert.equal((await her("me", {})).timezone_answered, false);
+  // ud2j-5: picked in Your details while the phone is elsewhere, it is an answer, until the next one.
+  await her("saveMyTimezone", { timezone: "America/New_York", chosen: true });
+  assert.equal((await her("me", {})).timezone_answered, true);
+  await her("saveMyTimezone", { timezone: LA, chosen: "yes" });
+  assert.equal((await her("me", {})).timezone_answered, false);
 });
 
 test("approving the clear notes in one step leaves out a promise or a request without a day", async () => {

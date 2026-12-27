@@ -3,7 +3,7 @@ import { useId, useState } from "react";
 import { createPortal } from "react-dom";
 import { rpc } from "@/lib/client/api";
 import { phoneText } from "@/lib/client/format";
-import { ZONES, zoneName } from "@/lib/client/zones";
+import { otherZone, ZONES, zoneName } from "@/lib/client/zones";
 import { useContact } from "./AskContact";
 import { useSession } from "./Session";
 import { Button, composing, ErrorNote, Field, Input, Modal, Select, useToast } from "./ui";
@@ -29,10 +29,11 @@ function Form({ id, onBusy, onClose }: { id: string; onBusy: (busy: boolean) => 
     setFailed(null);
     try {
       await rpc("updateMe", { name, ...(phone.trim() !== phoneBefore ? { phone } : {}) });
-      if (timezone !== zoneBefore) await rpc("saveMyTimezone", { timezone });
+      // Chosen here with this phone in another zone, it is an answer: home does not ask about that zone again.
+      if (timezone !== zoneBefore) await rpc("saveMyTimezone", { timezone, ...(otherZone(timezone, Intl.DateTimeFormat().resolvedOptions().timeZone) ? { chosen: true } : {}) });
       await refresh();
       onClose();
-      toast("Saved.");
+      toast(timezone !== zoneBefore ? `Times now show in ${zoneName(timezone)}.` : "Saved.");
     } catch (err) {
       setFailed((err as Error).message);
     } finally {
