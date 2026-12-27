@@ -59,7 +59,7 @@ test("a slip, and a text or a recording that is turned down by itself, read as b
   assert.equal(await said(poll), JSON.stringify({ status: "error", error: "audio_url is not valid" }));
   for (const status of [429, 500]) {
     answer = sound(status, "later");
-    assert.equal(await said(poll), JSON.stringify({ status: "processing" }));
+    assert.equal(await said(poll), JSON.stringify({ status: "processing", unanswered: true }));
   }
 });
 

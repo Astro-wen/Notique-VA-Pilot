@@ -266,6 +266,8 @@ export async function deleteTranscription(id: string): Promise<void> {
 }
 
 export interface SttResult {
+  /** The service did not answer, so this is only a guess. */
+  unanswered?: true;
   status: "queued" | "processing" | "completed" | "error";
   error?: string;
   lines?: RawLine[];
@@ -277,10 +279,10 @@ export async function getTranscription(id: string): Promise<SttResult> {
   try {
     res = await fetch(`${AAI}/transcript/${id}`, { headers: { authorization: aaiKey() }, signal: AbortSignal.timeout(20000) });
   } catch {
-    return { status: "processing" }; // Network blip. Try again on the next poll.
+    return { status: "processing", unanswered: true }; // Network blip. Try again on the next poll.
   }
   const body = await res.json().catch(() => ({}));
-  if (res.status === 429 || res.status >= 500) return { status: "processing" };
+  if (res.status === 429 || res.status >= 500) return { status: "processing", unanswered: true };
   if (refused(res.status, body.error)) throw failed("transcription", `${res.status} ${body.error ?? res.statusText}`, STOPPED);
   if (!res.ok) return { status: "error", error: body.error ?? res.statusText };
   if (body.status === "error") return { status: "error", error: body.error ?? "Transcription failed" };

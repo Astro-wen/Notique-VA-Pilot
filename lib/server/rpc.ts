@@ -1078,11 +1078,12 @@ async function setEventStatus(id: string, status: string, extra: Record<string, 
   wrote(await db().from("events").update({ status, status_changed_at: new Date().toISOString(), ...extra }).eq("id", id).select("id"));
 }
 
-async function failEvent(id: string, err: unknown, from = ["processing", "extracting"]) {
+async function failEvent(id: string, err: unknown, /** Only while this try at writing the recording out is still the one under way. */ sttId?: string) {
   logDetail(`conversation ${id} failed`, err);
   const message = err instanceof PipelineError ? conversationProblem(err.message) : NOT_FINISHED;
   // Only work that is still in flight can fail. A late error from a second worker must not undo a finished event.
-  wrote(await db().from("events").update({ status: "failed", status_changed_at: new Date().toISOString(), error: message }).eq("id", id).in("status", from).select("id"));
+  const write = db().from("events").update({ status: "failed", status_changed_at: new Date().toISOString(), error: message }).eq("id", id);
+  wrote(await (sttId ? write.eq("status", "processing").eq("stt_id", sttId) : write.in("status", ["processing", "extracting"])).select("id"));
 }
 
 async function insertLines(eventId: string, lines: RawLine[]) {
@@ -1907,16 +1908,22 @@ async function advanceEvent(event: any): Promise<void> {
     return;
   }
   if (event.status === "processing" && event.stt_id) {
-    const stt = await getTranscription(event.stt_id);
+    const late = Date.now() - new Date(event.status_changed_at).getTime() > TRANSCRIPT_MS;
+    let stt = await getTranscription(event.stt_id);
+    // One short trouble of the service does not fail a recording that is finished there.
+    if (late && stt.unanswered) {
+      await new Promise((resolve) => setTimeout(resolve, 1500));
+      stt = await getTranscription(event.stt_id);
+    }
     if (stt.status === "error") {
       // Another copy can help, and so can another try: the service says this of some of its own trouble as well.
       const silent = /not appear to contain audio|no spoken audio/i.test(stt.error ?? "");
-      await failEvent(event.id, silent ? new PipelineError(NO_SPEECH) : new Error(`the transcription failed: ${stt.error ?? "no detail"}`));
+      await failEvent(event.id, silent ? new PipelineError(NO_SPEECH) : new Error(`the transcription failed: ${stt.error ?? "no detail"}`), event.stt_id);
       return;
     }
     if (stt.status !== "completed") {
       // Not one that another page has just found finished.
-      if (Date.now() - new Date(event.status_changed_at).getTime() > TRANSCRIPT_MS) await failEvent(event.id, new Error("the transcription did not finish within two hours"), ["processing"]);
+      if (late) await failEvent(event.id, new Error("the transcription did not finish within two hours"), event.stt_id);
       return;
     }
     const claimed = wrote(

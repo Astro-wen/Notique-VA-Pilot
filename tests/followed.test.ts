@@ -1586,10 +1586,65 @@ test("hm3-3: a recording that is not written out after two hours has failed, who
       const row: Row = { id: randomUUID(), project_id: PROJECT, agent_id: USER.id, created_by: USER.id, title: "Call", source: "recording", event_type: "meeting", status: "processing", stt_id: "rec1", audio_path: "a/x.m4a", source_path: null, raw_text: null, error: null, occurred_at: hours(age), created_at: hours(age), status_changed_at: hours(age) };
       tables.events = [row];
       await look(row.id);
-      assert.deepEqual([row.status, row.error, wroteOut.asked.length], [now, now === "failed" ? "We could not read this conversation." : null, 1], `${who} ${status} ${age}`);
+      assert.deepEqual([row.status, row.error, wroteOut.asked.length], [now, now === "failed" ? "We could not read this conversation." : null, now === "failed" && status === 503 ? 2 : 1], `${who} ${status} ${age}`);
     }
   } finally {
     wroteOut = { asked: [], status: 200 };
+  }
+});
+
+test("hm3-3: one short trouble of the service, and a slow look at the try before, fail no recording", async () => {
+  const { reconcileEvents } = await import("@/lib/server/rpc");
+  process.env.ASSEMBLYAI_API_KEY = "standin";
+  const inner = globalThis.fetch;
+  let service: (init?: RequestInit) => Response | Promise<Response> = () => Response.json({});
+  globalThis.fetch = async (input, init) => {
+    const url = String(input instanceof Request ? input.url : input);
+    if (url.includes("/storage/v1/object/sign/")) return Response.json({ signedURL: "/object/sign/x?token=t" });
+    return url.includes("assemblyai") ? service(init) : inner(input, init);
+  };
+  const recording = (): Row => {
+    const at = new Date(Date.now() - 3 * 3600 * 1000).toISOString();
+    const row: Row = { id: randomUUID(), project_id: PROJECT, agent_id: USER.id, created_by: USER.id, title: "Call", source: "recording", event_type: "meeting", status: "processing", stt_id: "rec1", audio_path: "a/x.m4a", source_path: null, raw_text: null, error: null, occurred_at: at, created_at: at, status_changed_at: at };
+    tables.events = [row];
+    return row;
+  };
+  try {
+    answer = { summary: "A summary.", settles: [], speakers: {}, facts: [] };
+    const finished = () => Response.json({ status: "completed", audio_duration: 60, utterances: [{ start: 0, speaker: "A", text: "We will meet on Monday at noon at the house." }] });
+    for (const trouble of [429, 503, 0]) for (const look of [() => user("pollProject", { project_id: PROJECT }), () => reconcileEvents()]) {
+      const row = recording();
+      let n = 0;
+      service = () => {
+        if (n++) return finished();
+        if (!trouble) throw new Error("cut off");
+        return Response.json({}, { status: trouble });
+      };
+      await look();
+      for (let i = 0; i < 200 && row.status !== "ready"; i += 1) await new Promise((r) => setTimeout(r, 5));
+      assert.deepEqual([row.status, row.error, n], ["ready", null, 2], String(trouble));
+    }
+    for (const last of [{ status: "processing" }, { status: "error", error: "x" }]) {
+      const row = recording();
+      let [go, n] = [() => {}, 0];
+      const gate = new Promise<void>((r) => (go = r));
+      service = async (init) => {
+        if (init?.method === "POST") return Response.json({ id: "rec2" });
+        if (n++) return Response.json({ status: "processing" });
+        await gate;
+        return Response.json(last);
+      };
+      const slow = user("pollProject", { project_id: PROJECT });
+      for (let i = 0; i < 200 && !n; i += 1) await new Promise((r) => setTimeout(r, 5));
+      await va("pollEvents", { event_ids: [row.id] });
+      assert.equal(row.status, "failed");
+      await va("retryEvent", { event_id: row.id });
+      go();
+      await slow;
+      assert.deepEqual([row.status, row.stt_id, row.error], ["processing", "rec2", null], last.status);
+    }
+  } finally {
+    globalThis.fetch = inner;
   }
 });
 
