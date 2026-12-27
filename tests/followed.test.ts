@@ -5581,6 +5581,31 @@ stillDay("ed3-4: the shared page and the copy give one moved appointment one day
   assert.ok(!/9 AM/.test(profileNote("Connie", (await va("getProject", { project_id: PROJECT })).facts, null)));
 });
 
+stillDay("re3-3: the older list price that stands as an offer is told only where the draft says it of the list price", async () => {
+  const D = (statement: string): Row => ({ section: "decisions", tag: "Decision", statement });
+  const price = D("The list price of 9 Elm Way is $615,000.");
+  const over = async (body: string) => {
+    const id = tables.tasks[0].id;
+    await toldOf(id, body);
+    (tables.task_drafts.find((d) => d.task_id === id) as Row).body = body;
+    const told = (await toldOf(id, body)).map((c: unknown[]) => c[1]);
+    return [told, ((await va("getTask", { task_id: id })).draft.changed ?? []).map((c: Row) => c.statement)];
+  };
+  for (const now of ["The list price of 9 Elm Way is $625,000.", "The list price of 9 Elm Way is $625,000 instead of $615,000.", "The list price of 9 Elm Way was raised from $615,000 to $625,000."]) {
+    for (const other of ["The buyers offered $615,000.", "The seller's floor is $615,000.", "The lowest offer the sellers take is $615,000."]) {
+      await movedIn([price, D(other)], [[price, now]]);
+      assert.deepEqual(await over(`${other} The list price is $625,000 now.`), [[], [now]], `${now} ${other}`);
+      // A draft that is wrong keeps the clear line.
+      assert.deepEqual(await over("The list price is $615,000."), [["$625,000"], []], `${now} ${other}`);
+    }
+    await movedIn([price], [[price, now]]);
+    assert.deepEqual(await over("We list the house at $615,000."), [["$625,000"], []], now);
+  }
+  const budget: Row = { section: "budget", tag: "Budget", statement: "The budget is $600,000." };
+  await movedIn([budget, D("The condo on Fern Street is listed at $600,000.")], [[budget, "The budget is $650,000."]]);
+  assert.deepEqual([await over("Your budget is $600,000."), await over("The condo on Fern Street is listed at $600,000.")], [[["$650,000"], []], [[], ["The budget is $650,000."]]]);
+});
+
 stillDay("ed2-2 re-7: a draft that still names the older day is never without a line over it", async () => {
   const O: Row = { section: "timeline", tag: "Milestone", statement: "The home inspection at 62 Quarry Lane is on Tuesday, January 5 at 9 AM." };
   const W = (statement: string): Row => ({ section: "next_steps", tag: "User", statement, follow_up_date: "2027-01-05" });

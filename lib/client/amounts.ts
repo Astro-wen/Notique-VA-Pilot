@@ -647,6 +647,8 @@ export interface CorrectedAway {
   noted?: true;
   /** Other houses that a note which stands gives this very amount. A sentence that names only them does not count. */
   houses?: House[];
+  /** What an older amount was, where a note which stands gives it to something else: an older list price that is also an offer. Only a clause that speaks of this and of no other figure counts. */
+  shared?: string;
   /** It was the deadline of another promise. Only a sentence that promises this thing, with every word of it, by that day counts. */
   due?: true;
 }
@@ -778,10 +780,14 @@ function atOneOf(text: string, at: number, c: CorrectedAway): boolean {
 /** Whether a text itself says that this amount is the older one. */
 const leftIn = (text: string, at: number) => [...text.matchAll(LEFT_AMOUNT)].some((m) => at > m.index && at < m.index + m[0].length);
 
+const ONE_FIGURE: Record<string, RegExp> = { list: /\b(?:list(?:ed|ing|s)?|asking|priced?)\b/i, budget: /\b(?:budget|ceiling|afford|spend)\b/i, offer: /\boffer(?:s|ed|ing)?\b/i };
+/** Whether a clause speaks of this kind of figure and of nothing else that has a price. */
+const ofOneFigure = (clause: string, kind: string) => !!ONE_FIGURE[kind]?.test(clause) && !Object.entries(ONE_FIGURE).some(([other, says]) => other !== kind && says.test(clause)) && !/\b(?:counter|floor|lowest|apprais|sold|paid|below|least|less|loan|owe|payoff)\w*/i.test(clause);
+
 /** Those of them that a text still holds. is: as the text writes it. */
 export function stillThere(text: string, away: CorrectedAway[] | undefined): (CorrectedAway & { is: string })[] {
   return (away ?? []).flatMap((c) => {
-    const found = typeof c.was === "string" ? (c.was.length === 4 ? bareYears(text).filter((y) => y.year === c.was).map((y) => [y.start, y.year] as const) : [...text.matchAll(dayForm(c.was))].map((m) => [m.index, m[0]] as const)).find(([at, is]) => ofIt(text, at, at + is.length, c))?.[1] : [...text.matchAll(TYPED)].find((m) => worth(m[0]) === c.was && !leftIn(text, m.index) && !atOneOf(text, m.index, c) && !anotherFigure(clauseAt(text, m.index, m.index + m[0].length), c.said) && !(c.noted && priceElsewhere(text, m.index, m.index + m[0].length, c.said)))?.[0];
+    const found = typeof c.was === "string" ? (c.was.length === 4 ? bareYears(text).filter((y) => y.year === c.was).map((y) => [y.start, y.year] as const) : [...text.matchAll(dayForm(c.was))].map((m) => [m.index, m[0]] as const)).find(([at, is]) => ofIt(text, at, at + is.length, c))?.[1] : [...text.matchAll(TYPED)].find((m) => worth(m[0]) === c.was && !leftIn(text, m.index) && !atOneOf(text, m.index, c) && (!c.shared || ofOneFigure(clauseAt(text, m.index, m.index + m[0].length), c.shared)) && !anotherFigure(clauseAt(text, m.index, m.index + m[0].length), c.said) && !(c.noted && priceElsewhere(text, m.index, m.index + m[0].length, c.said)))?.[0];
     return found ? [{ ...c, is: found }] : [];
   });
 }

@@ -580,6 +580,11 @@ function awayWith(c: Found): Pick<ChangedSince, "away"> {
   return away.length ? { away } : {};
 }
 
+/** Whether a sentence surely or possibly speaks of another figure than a change does: an offer beside a list price. In two sentences that both name no kind nobody can tell. */
+export const otherFigure = (sentence: string, change: string[]): boolean => figureOf(sentence) !== kindOfChange(change);
+/** The kind of figure a change is about, by the first of its sentences that tells. */
+export const kindOfChange = (change: string[]) => change.map(figureOf).find((k) => k) ?? null;
+
 /** Whether another note that stands still says what this one took away: the same day, or the amount as the same kind of figure. A promise only repeats what was agreed. */
 export function stillStands(away: CorrectedAway, notes: { section: string; statement: string }[]): boolean {
   const kind = figureOf(away.said);
