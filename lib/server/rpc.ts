@@ -2101,6 +2101,17 @@ async function finishedFor(tasks: Task[], standing: Set<string>): Promise<Map<st
   return found;
 }
 
+/** The notes among these conversations, typed since a client was last spoken to, that only name a person: the client's page of the User passes over them for its latest conversation. One that is still being read says nothing yet. */
+async function onlyPeople(events: { id: string; project_id: string; source: string; status: string; occurred_at: string }[]): Promise<Set<string>> {
+  const talks = new Map<string, string>();
+  for (const e of events) if (e.source !== "note" && e.occurred_at > (talks.get(e.project_id) ?? "")) talks.set(e.project_id, e.occurred_at);
+  const typed = events.filter((e) => e.source === "note" && talks.has(e.project_id) && e.occurred_at > (talks.get(e.project_id) as string));
+  const facts = await everyOf<{ event_id: string; section: string; verdict: string }>(typed.map((e) => e.id), (part) => db().from("facts").select("event_id,section,verdict").in("event_id", part).neq("verdict", "declined").order("id"), unread);
+  // A question that nobody has checked is not on that page.
+  const said = facts.filter((f) => f.section !== "questions" || f.verdict !== "pending");
+  return new Set(typed.filter((e) => ["processing", "extracting"].includes(e.status) || (said.some((f) => f.event_id === e.id) && said.every((f) => f.event_id !== e.id || f.section === "people"))).map((e) => e.id));
+}
+
 /** Every client, the past ones too: the lists set those apart by archived_at. forHer: the User reads it herself, so it also says what waits on her, what comes up and what was finished. */
 async function projectList(agentId: string, forHer: boolean): Promise<ProjectListItem[]> {
   const projects = (await everyRow((from, to) => db().from("projects").select("*").eq("agent_id", agentId).order("created_at", { ascending: false }).order("id").range(from, to))) as Project[];
@@ -2113,12 +2124,13 @@ async function projectList(agentId: string, forHer: boolean): Promise<ProjectLis
   const tasks = forHer ? await asWaiting(stored, unread) : stored;
   const going = tasks.filter((t) => ["received", "in_progress"].includes(t.status));
   const settled = new Set<string>(events.filter((e) => ["ready", "in_review"].includes(e.status)).flatMap((e) => e.settles ?? []));
-  const [promised, doubts, hers, after, coming] = await Promise.all([
+  const [promised, doubts, hers, after, coming, passed] = await Promise.all([
     ticketDays(tasks.filter((t) => OPEN_WORK.includes(t.status))),
     doubtsOn(going.map((t) => t.id), forHer),
     forHer ? waitingOnHer(agentId, projects, tasks, events.filter((e) => e.status === "submitted").map((e) => e.id)) : null,
     forHer ? changesOn(tasks.filter(unused), changedAfterForUser) : null,
     forHer ? comingFor(agentId, projects.filter((p) => !p.is_own && !p.archived_at).map((p) => p.id), settled) : [],
+    forHer ? onlyPeople(events) : new Set<string>(),
   ]);
   // What she handed in and nobody can read is lost until she adds it again.
   if (hers) for (const p of projects.filter((x) => !x.archived_at)) {
@@ -2133,7 +2145,7 @@ async function projectList(agentId: string, forHer: boolean): Promise<ProjectLis
   const row = (t: Task) => ({ id: t.id, title: t.title, eta: t.eta ?? null, status: t.status, promised: promised.get(t.id)?.day ?? null, day_kind: kinds.get(t.id)?.day_kind ?? null, day_time: kinds.get(t.id)?.day_time ?? null, day_moved: moved.has(t.id), day_met: met.has(t.id), eta_older: older.has(t.id), is_request: promised.get(t.id)?.request ?? false, description: String(t.description ?? "").split("\n")[0], maybe_dropped: doubts.get(t.id) ?? null, title_parts: struck.get(t.id), ...(seen.has(t.id) ? { seen_by: seen.get(t.id) } : {}) });
   return projects.map((p) => {
     const ev = events.filter((e) => e.project_id === p.id);
-    const last = ev.map((e) => e.occurred_at).sort().pop() ?? null;
+    const last = ev.filter((e) => !passed.has(e.id)).map((e) => e.occurred_at).sort().pop() ?? null;
     return {
       ...p,
       event_count: ev.filter((e) => e.status === "submitted").length,

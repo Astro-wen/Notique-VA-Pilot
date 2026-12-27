@@ -2236,6 +2236,29 @@ test("ub2s-1: what could be prepared for a visit is only suggested, and an erran
   assert.deepEqual(tables.tasks.map((t) => t.status), ["received"]);
 });
 
+test("uc2j-7: a note with only a person and a number is not the last conversation in the User's list", async () => {
+  const at = (event: string, occurred_at: string) => Object.assign(tables.events.find((e) => e.id === event) as Row, { occurred_at });
+  const last = async (who = user) => (await who("listProjects", who === va ? { agent_id: USER.id } : {}) as unknown as Row[])[0].last_activity;
+  const DALE = { section: "people", tag: "Vendor", subject: "Dale Voss", statement: "Dale Voss is the inspector, at 206 555 0142." };
+  // The only thing there is counts, as on the client's page.
+  const only = await add(user, "Dale", "note", [DALE]);
+  at(only, "2026-12-20T18:00:00Z");
+  assert.equal(await last(), "2026-12-20T18:00:00Z");
+  const call = await add(user, "Call", "text_upload", [{ section: "timeline", tag: "Other", statement: "The photos are on Monday, December 28." }]);
+  at(call, "2026-12-24T18:00:00Z");
+  const typed = await add(user, "Dale's number", "note", [DALE]);
+  at(typed, "2026-12-26T18:00:00Z");
+  assert.deepEqual([await last(), await last(va)], ["2026-12-24T18:00:00Z", "2026-12-26T18:00:00Z"]);
+  await submit(typed);
+  assert.equal(await last(), "2026-12-24T18:00:00Z");
+  // One that says something of the deal counts, and so does a call that only names a person.
+  tables.facts.push({ ...factOf(typed), id: randomUUID(), section: "timeline", statement: "The inspection is on Monday." });
+  assert.equal(await last(), "2026-12-26T18:00:00Z");
+  tables.facts.pop();
+  Object.assign(tables.events.find((e) => e.id === typed) as Row, { source: "text_upload" });
+  assert.equal(await last(), "2026-12-26T18:00:00Z");
+});
+
 test("vp-1: Ruth has the new day for the letter, and the letter keeps January 4", async () => {
   const letter = { ...COMPS, statement: "Diane will send the stager a letter saying the photos are on Thursday, January 14, by Monday, January 4.", follow_up_date: "2027-01-04" as string | null, suggested_task: { title: "Draft the letter to the stager confirming the photo date", description: "", category: "Follow-up draft" } };
   for (const [reply, day] of [["Thanks, I have the new day for the letter to the stager.", "2027-01-04"], ["Ok, I will tell the stager January 19 in the letter.", "2027-01-04"], ["I need until Wednesday for the letter.", null]]) {
