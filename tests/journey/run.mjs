@@ -321,7 +321,11 @@ async function main() {
     if (await clear.isVisible()) {
       const before = await pending.count();
       await press(desk, clear);
-      await press(desk, desk.getByRole("button", { name: /^Approve \d+ notes?$/ }));
+      const approveAll = desk.getByRole("button", { name: /^Approve \d+ notes?$/ });
+      await approveAll.waitFor();
+      // The window takes no click for a moment after it opens either, so that a double click approves nothing unread. A person reads the list first.
+      await sleep(500);
+      await press(desk, approveAll);
       await until("the clear notes are approved", SOON, async () => (await pending.count()) < before);
     }
     for (let rest = await pending.count(); rest > 0; rest = await pending.count()) {
