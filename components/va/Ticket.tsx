@@ -291,6 +291,8 @@ function useFieldStays(root: React.RefObject<HTMLElement | null>, moving: React.
     const box = root.current;
     if (!ready || !box) return;
     let top: number | null = null;
+    // Where the page stood when the field was last put back. The event of that scroll comes a frame later, when what opens above has already grown again.
+    let put = -1;
     const look = () => {
       const el = messageField();
       const at = el && el === document.activeElement ? el.getBoundingClientRect().top : null;
@@ -301,18 +303,23 @@ function useFieldStays(root: React.RefObject<HTMLElement | null>, moving: React.
       if (el && top !== null && el === document.activeElement && Date.now() > moving.current) {
         const by = el.getBoundingClientRect().top - top;
         if (Math.abs(by) >= 1) window.scrollBy({ top: by, behavior: "instant" });
-      }
-      look();
+      } else look();
+      put = window.scrollY;
     });
+    const scrolled = () => {
+      if (window.scrollY === put) return;
+      put = -1;
+      look();
+    };
     grown.observe(box);
     look();
     box.addEventListener("focusin", look);
-    window.addEventListener("scroll", look, { passive: true });
+    window.addEventListener("scroll", scrolled, { passive: true });
     window.addEventListener("resize", look);
     return () => {
       grown.disconnect();
       box.removeEventListener("focusin", look);
-      window.removeEventListener("scroll", look);
+      window.removeEventListener("scroll", scrolled);
       window.removeEventListener("resize", look);
     };
   }, [root, moving, ready]);
