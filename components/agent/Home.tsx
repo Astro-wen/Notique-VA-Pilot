@@ -10,7 +10,7 @@ import { RowTitle } from "../Amounts";
 import { useAnswered } from "../InPlace";
 import { useSession } from "../Session";
 import { Button, Card, Fold, SectionTitle, cx } from "../ui";
-import { Clients } from "./Clients";
+import { Clients, Offers, offering } from "./Clients";
 import { ComingUp } from "./ComingUp";
 import { Finished } from "./Finished";
 import { NewAssistantCard } from "./NewAssistant";
@@ -71,6 +71,16 @@ export function Home({
   const preview = !acts;
   const own = projects.find((p) => p.is_own);
   const { waiting, doubts, withVa, withShown } = home;
+  const calm = !waiting.length && !doubts.open.length;
+  // With nothing waiting, what the assistant offers is the next thing to read, so it stands up here and not on the rows of the clients.
+  const offered = calm ? offering(projects) : [];
+  // A heading with nothing under it is not drawn.
+  const nothingWith = !!va && !withVa.length && !own && !projects.some((p) => p.finished?.length);
+  const newRequest = acts ? (
+    <Button size="sm" onClick={acts.newRequest}>
+      New request
+    </Button>
+  ) : null;
   return (
     <>
       <NewAssistantCard shown={preview ? { name: newAssistant } : undefined} />
@@ -90,7 +100,7 @@ export function Home({
           ) : null}
         </div>
       ) : null}
-      {projects.length ? <h1 className={cx("text-xl font-semibold", acts && "mt-5")}>{waiting.length || doubts.open.length ? "Waiting on you" : "Nothing is waiting on you"}</h1> : null}
+      {projects.length ? <h1 className={cx("text-xl font-semibold", acts && "mt-5")}>{calm ? "Nothing is waiting on you" : "Waiting on you"}</h1> : null}
       {projects.length ? (
         <>
           <Fold as="div" open={!!waiting.length || doubts.live} onGone={doubts.sweep}>
@@ -104,23 +114,19 @@ export function Home({
             </Card>
           </Fold>
 
+          {offered.length ? <Offers clients={offered} va={va} onOpen={(id) => onOpen(id)} /> : null}
+
           <ComingUp projects={projects} tz={tz} onOpen={(project, note) => onOpen(project, { show: note })} />
 
           {preview ? null : <NoticesCard />}
 
           {/* Everything the assistant has, across clients, soonest first. */}
-          <section className="mt-7" data-tour="home-with">
-            <SectionTitle
-              right={
-                acts ? (
-                  <Button size="sm" onClick={acts.newRequest}>
-                    New request
-                  </Button>
-                ) : null
-              }
-            >
-              {!va ? "Your requests" : withVa.length || projects.some((p) => p.finished?.length) ? `With ${va}` : "Requests"}
-            </SectionTitle>
+          {nothingWith && preview ? null : <section className="mt-7" data-tour="home-with">
+            {nothingWith ? newRequest : (
+              <SectionTitle right={newRequest}>
+                {!va ? "Your requests" : withVa.length || projects.some((p) => p.finished?.length) ? `With ${va}` : "Requests"}
+              </SectionTitle>
+            )}
             {!va ? <p className="mt-1 text-[13px] text-ink-2 pointer-coarse:text-sm">You do not have an assistant yet.</p> : null}
             {withVa.length ? (
               <Card className="mt-2 overflow-hidden">
@@ -166,7 +172,7 @@ export function Home({
                 {OWN_CARD}
               </Button>
             ) : null}
-          </section>
+          </section>}
 
           <section className="mt-7">
             <SectionTitle
@@ -180,7 +186,7 @@ export function Home({
             >
               All clients
             </SectionTitle>
-            <Clients clients={clientsOnly(projects)} va={va} tz={tz} onOpen={(id) => onOpen(id)} />
+            <Clients clients={clientsOnly(projects)} offered={offered} va={va} tz={tz} onOpen={(id) => onOpen(id)} />
           </section>
         </>
       ) : null}

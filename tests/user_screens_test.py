@@ -1163,6 +1163,7 @@ def clients(browser, session):
     names = ["Walt Jensen", "Nora Beck", "Lena Duarte", "Irene Sato", "Hugo Marchetti", "Emil Fontaine", "Dora Lindqvist", "Ben Okafor", "Adele Novak", "Kim Aoki", "Olga Ruiz"]
     rows = [dict(PROJECT, id=f"c{i}", client_name=n, event_count=1, pending_events=0, open_tasks=0, waiting=[], with_assistant=[], failed_events=0, to_confirm=0, last_activity=NOW, coming=[], finished=[]) for i, n in enumerate(names)]
     rows.append(dict(rows[0], id="old", client_name="Jonas Pike", archived_at=NOW, suggested=1))
+    rows[2]["suggested"] = 2
     days = ["2026-12-14", "2026-12-15", "2026-12-17", "2026-12-18", "2026-12-19", "2026-12-21"]
     rows[0]["coming"] = [{"id": "f0000004-0000-4000-8000-000000000004" if i == 1 else f"n{i}", "day": d, "text": f"Something on day {i}.", "unverified": i == 2} for i, d in enumerate(days)]
     rows[1]["finished"] = [{"id": "d1", "title": "Pull the tax record", "delivered_at": "2026-12-10T18:00:00Z", "by": "Toby"}]
@@ -1207,6 +1208,8 @@ def clients(browser, session):
         page.locator("button:text-is('Got it'), button:text-is('Skip')").first.click()
         page.wait_for_timeout(300)
 
+    top = page.locator("[data-tour='home-offers']")
+    check("ud2j-3: with nothing waiting an offer stands right under the heading, once, and one on a past client does not", " ".join(top.inner_text().split()) == "Lena Duarte VA1 can do 2 things for you" and main().count("can do 2 things") == 1 and page.locator("h1").bounding_box()["y"] < top.bounding_box()["y"] < page.locator("h2").first.bounding_box()["y"], main()[:300])
     soon = page.locator("section", has=page.locator("h2:text-is('Coming up')"))
     said = " ".join(soon.inner_text().split())
     check("Coming up has five days, the first ones by name", all(w in said for w in ("Today Walt Jensen Something on day 0.", "Tomorrow Walt Jensen", "Thu, Dec 17 Walt Jensen Something on day 2. Not checked yet", "Show all 6")) and "day 5" not in said, said)
@@ -1287,6 +1290,10 @@ def clients(browser, session):
     page.wait_for_selector("[data-tour='project-list']")
     page.wait_for_url(f"{BASE}/agent")
     check("Deleted, she is back on her list", last_call("deleteProject") == {"project_id": "c0"} and page.url == f"{BASE}/agent", page.url)
+    rows[1]["finished"] = []
+    page.reload()
+    page.wait_for_selector("[data-tour='project-list']")
+    check("ub2j-2: with no request there is the button and no heading over nothing", page.locator("[data-tour='home-with']").inner_text().strip() == "New request" and page.locator("h2:text-is('Requests')").count() == 0, page.locator("[data-tour='home-with']").inner_text())
     page.go_back()
     page.wait_for_timeout(800)
     check("Back does not lead to the client that is gone", page.url == f"{BASE}/agent" and page.locator("[data-tour='project-list']").count() == 1, page.url)
