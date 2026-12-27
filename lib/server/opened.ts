@@ -56,7 +56,8 @@ function unopenedIn(said: Said[], acts: Act[], userId: string): Map<string, Unop
   const last = new Map<string, Said>();
   for (const m of said) if (m.sender_role !== "system" && !(Date.parse(m.created_at) <= Date.parse(last.get(m.task_id)?.created_at ?? ""))) last.set(m.task_id, m);
   for (const [id, a] of taken) if (a.at >= KNOWN_FROM && Date.parse(a.at) > (looked.get(id) ?? 0)) found.set(id, { message: null, taken: true, at: a.at, by: a.actor_id });
-  for (const [id, m] of last) if (m.sender_role === "va" && m.created_at >= KNOWN_FROM && Date.parse(m.created_at) > (read.get(id) ?? 0)) found.set(id, { message: m, at: m.created_at, by: m.sender_id });
+  // Words written before the work was taken back say less than that it was.
+  for (const [id, m] of last) if (m.sender_role === "va" && m.created_at >= KNOWN_FROM && Date.parse(m.created_at) > (read.get(id) ?? 0) && !(Date.parse(found.get(id)?.at ?? "") > Date.parse(m.created_at))) found.set(id, { message: m, at: m.created_at, by: m.sender_id });
   for (const [id, a] of off) if (a.actor_id !== userId && a.at >= KNOWN_FROM && Date.parse(a.at) > Math.max(seenCancelled.get(id) ?? 0, back.get(id) ?? 0)) found.set(id, { message: null, at: a.at, by: a.actor_id });
   return found;
 }

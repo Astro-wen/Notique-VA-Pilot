@@ -7551,6 +7551,29 @@ stillDay("es-es-2: work that was taken back stands on home until the User has op
   assert.deepEqual(await kinds(), []);
 });
 
+stillDay("hn2-4: that the work was taken back is said also when an older message was never opened", async () => {
+  const task = await user("createTask", { project_id: PROJECT, title: "Make a flyer" });
+  const row = tables.tasks.find((t) => t.id === task.id) as Row;
+  const tick = () => { clock += 60000; mock.timers.setTime(clock); };
+  const home = async () => (await onHome()).filter((w) => w.id === task.id).map((w) => w.kind);
+  tick();
+  await va("sendTaskMessage", { task_id: task.id, body: "I start on this now." });
+  assert.deepEqual(await home(), ["wrote"]);
+  const file = { id: randomUUID(), project_id: PROJECT, task_id: task.id, kind: "deliverable", status: "delivered", name: "Flyer.pdf", path: null, url: "https://example.com", uploaded_by: VA.id, uploaded_role: "va", created_at: new Date(clock).toISOString() };
+  tables.files.push(file);
+  row.status = "in_progress";
+  tick();
+  await va("deleteFile", { file_id: file.id });
+  assert.deepEqual(await home(), ["taken_back"]);
+  // Words written after it are the newer thing, and opening it ends both.
+  tick();
+  await va("sendTaskMessage", { task_id: task.id, body: "The new one comes today." });
+  assert.deepEqual(await home(), ["wrote"]);
+  tick();
+  await user("getTask", { task_id: task.id });
+  assert.deepEqual(await home(), []);
+});
+
 test("eu-F4: a file of hers that nobody can read waits on home until it is added again or removed", async () => {
   const at = (minute: number) => new Date(Date.parse("2026-12-26T02:00:00Z") + minute * 60000).toISOString();
   const talkOf = (title: string, more: Row = {}) => {
