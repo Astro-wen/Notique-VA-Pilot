@@ -373,6 +373,8 @@ export function Verify({ nav, eventId }: { nav: VaNav; eventId: string }) {
   // The same for the note being edited, as it was when the edit began.
   // day: the one the form was filled with. When the note has another one by the time the kept words come back, the note's counts.
   const editing = useRef<(Seen & { id: string; day: string | null }) | null>(null);
+  // The decisions of this window whose answer never came. Each may have reached the server.
+  const lost = useRef<Record<string, Verdict[]>>({});
   // What the VA was told a note says now, after a save that was refused. The next save is made on that.
   const told = useRef<Record<string, Seen>>({});
   // The note whose edit form is open, known to a save that fails after the VA has gone on to another note.
@@ -775,7 +777,17 @@ export function Verify({ nav, eventId }: { nav: VaNav; eventId: string }) {
         // What was ticked by hand a moment ago reaches the server first.
         await settleQueue.current;
         const ticked = settlesRef.current;
-        const { settles, ...saved } = await rpc<Fact & { settles?: string[] }>("setVerdict", { fact_id: fact.id, verdict, from: before.verdict, ...(seen.current[fact.id] ?? seenOf(before)), ...extra });
+        const made = { ...(seen.current[fact.id] ?? seenOf(before)), ...extra };
+        const send = (from: Verdict) => rpc<Fact & { settles?: string[] }>("setVerdict", { fact_id: fact.id, verdict, ...made, from });
+        const { settles, ...saved } = await send(before.verdict).catch(async (err) => {
+          // This VA's own press got through though its answer was lost, and nothing else changed: the new decision is made on that one.
+          const sent = lost.current[fact.id];
+          if (err.status !== 409 || !sent) throw err;
+          const now = (await rpc<EventDetail>("getEvent", { event_id: eventId })).facts.find((f) => f.id === fact.id);
+          if (!now || now.verified_by !== myId || !sent.includes(now.verdict) || now.statement !== before.statement || now.statement !== made.from_statement || (now.follow_up_date ?? null) !== made.from_follow_up_date) throw err;
+          return send(now.verdict);
+        });
+        delete lost.current[fact.id];
         // A declined note answers nothing, so the server has unticked the note it replaced. What the VA ticked meanwhile stands.
         if (settles) setDetail((d) => (d ? { ...d, event: { ...d.event, settles: withTicks(settlesAfter(d.event.settles ?? [], ticked, settles)) } } : d));
         if (event && isCorrectedBy(saved, event.agent_id)) corrected.current[saved.id] = saved.statement;
@@ -786,6 +798,7 @@ export function Verify({ nav, eventId }: { nav: VaNav; eventId: string }) {
         if (openEditId.current !== saved.id) dropEdit(typist, saved.id);
         return true;
       } catch (err) {
+        if ((err as { status?: number }).status === 0) lost.current[fact.id] = [...(lost.current[fact.id] ?? []), verdict];
         patchFact(before);
         setFocusId(fact.id);
         say(fact.id, (err as Error).message);
