@@ -27,6 +27,8 @@ export interface ChangeTask {
   origin_fact_id?: string | null;
   /** Its first draft, or the text it was delivered with. Null when there is none, or when the work is a file nobody here reads. */
   text?: string | null;
+  /** The words of a delivered file that can hold a day or an amount in a form nobody here reads. It is a work without a text, and only who somebody is or a phone number is looked for in it. */
+  file_words?: string | null;
   /** What the promise behind it says now. */
   promise?: string | null;
   /** The day of the conversation it was opened from, or the day it was written down without one. YYYY-MM-DD. */
@@ -845,7 +847,7 @@ function partsWithDays(text: string, said: string[], dates: string[], known: Set
 /** When something is, in any way: also "on weekdays", "in the fall", "any time". */
 const TELLS_WHEN = /\b(?:weekdays?|weekends?|any\s?time|any\s+day|every\s+day|daily|spring|summer|fall|autumn|winter|year)\b/i;
 const namesWhen = (text: string) => namesDay(text) || TELLS_WHEN.test(text);
-const EMAIL = /[\w.+-]+@[\w-]+(?:\.[\w-]+)+/g;
+const EMAIL = /(?<![\w.+-])[\w.+-]+@[\w-]+(?:\.[\w-]+)+/g;
 const emailsIn = (text: string) => (text.match(EMAIL) ?? []).map((x) => x.toLowerCase());
 const STREET_WORDS: Record<string, string> = { street: "st", avenue: "ave", court: "ct", road: "rd", drive: "dr", lane: "ln", place: "pl", boulevard: "blvd", terrace: "ter", circle: "cir", parkway: "pkwy", highway: "hwy" };
 /** The streets of a text with their street word: "14 Elm Court" is not "14 Elm Lane", "Ave" and "Avenue" are one. */
@@ -1039,10 +1041,27 @@ function afterDelivery(forUser: boolean, task: AnyTask, notes: ChangeNote[], ste
   const touches = (c: Found) => !used || (!elsewhere(request, c.note, c.before) && shares(request, c.note, c.before, names, places, true));
   const written = task.delivered_at.slice(0, 10);
   // Who somebody is, or a phone number, is told only where the text is known to hold the older one.
-  const holds = (c: Found) => !!task.text && holdsTrace(task.text, c, names, written);
-  const kept = changesIn(task, notes, steps, from, Infinity, true).filter((c) => (c.note.section === "people" ? !c.early && holds(c) : (!c.early || namesFigure(says, c) || inFile(c)) && (namesOld(says, c, task.created_at) || (!apart(c) && touches(c)))));
+  const holds = (c: Found, text = task.text) => !!text && holdsTrace(text, c, names, written);
+  const kept = changesIn(task, notes, steps, from, Infinity, true).filter((c) => (c.note.section === "people" ? !c.early && holds(c, task.text || task.file_words) : (!c.early || namesFigure(says, c) || inFile(c)) && (namesOld(says, c, task.created_at) || (!apart(c) && touches(c)))));
   return shown(withOtherDays(task, notes, kept, from, Infinity, names[0], names[1]).filter((c) => !forUser || !task.text || holds(c)));
 }
+
+const MONTH_IN_FILE = `(?:${MONTH_NAMES.map((m) => `${m}|${m.slice(0, 3)}`).join("|")}|Sept)`;
+const SMALL_MONTH = MONTH_IN_FILE.toLowerCase().replace(/\b(?:march|mar|may)\|/g, "");
+/** What a day or an amount can look like in a file without the check above reading it: a table with tabs or lines, "2027-01-05", "5-Jan", "1-5-2027", "Jan-05", "JANUARY", "late Jan", "the fifth", "615000.00", ",615000", "1.2 mil". */
+const NOT_READ = [
+  /\S[^\S\n]*[\t|]/, /(?<!\d)\d{4}[-/.]\d{1,2}[-/.]\d{1,2}(?!\d)/, /(?<![\d.-])\d{1,2}([-.])\d{1,2}\1\d{2,4}(?!\d)/, /(?<![\d$.,/-])\d{1,2}-\d{1,2}(?![\d-])(?!\s*\p{L})/u,
+  new RegExp(`\\d(?:st|nd|rd|th)?(?:\\s*(?:of\\s+)?|[./-])${MONTH_IN_FILE}\\b|\\b${MONTH_IN_FILE}[/-]?\\d|\\b(?:${MONTH_NAMES.map((m) => m.slice(0, 3)).filter((m) => m !== "May").join("|")}|Sept)\\b(?!\\.?\\s*\\d)`),
+  new RegExp(`\\b(?:${MONTH_IN_FILE.toUpperCase().replace("MAY|MAY|", "")}|${SMALL_MONTH})\\b`),
+  /\b(?:fourth|fifth|sixth|seventh|eighth|ninth|tenth|eleventh|twelfth|thirteenth|\w+teenth|twentieth|thirtieth|(?:twenty|thirty)-\w+(?:st|nd|rd|th))\b/i,
+  /\d\.\d{3}(?![.\d])/, /\d{3}\.\d{2}(?!\d)/, /,\d{4,}/, /\d\s?(?:mil|mln|mm|m)\b/i,
+];
+/** How much of a file is read: as much as a text written in the app can have. */
+export const FILE_WORDS = 20000;
+/** Whether a file can be read here at all in a moment: not a picture inside a text, or one long line of signs. */
+export const readable = (text: string): boolean => text.length <= FILE_WORDS && !/\S{200}|[^\S\n]{200}/.test(text);
+/** Whether every day and amount in a file is surely in a form the check above reads. If not, nobody knows what the file says. */
+export const surelyRead = (text: string): boolean => !NOT_READ.some((form) => form.test(text));
 
 /** Whether anything at all changed after delivery. Only then what a delivered file says has to be read. */
 export const anyAfter = (task: AnyTask, notes: ChangeNote[], steps: Map<string, WordStep[]>): boolean => !!task.delivered_at && changesIn(task, notes, steps, Date.parse(task.delivered_at), Infinity, true).length > 0;

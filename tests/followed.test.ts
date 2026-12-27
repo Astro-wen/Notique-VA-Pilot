@@ -6589,6 +6589,41 @@ stillDay("g13: the words of finished work are those of its newest version, howev
   for (const [i, told] of [true, true, false, true].entries()) assert.deepEqual([await changesOnIt(works[i]), await marksOnFiles(works[i])], told ? [[CEDAR_SATURDAY.statement], [true]] : [[], [false]], String(i));
 });
 
+stillDay("re3-1 eu3-F3: a delivered file is quiet only where all it says is surely read, and a table or a long one is told as before", async () => {
+  const first = await add(user, "First call", "text_upload", [CEDAR_THURSDAY]);
+  await submit(first);
+  const real = globalThis.fetch;
+  const stored = new Map<string, string>();
+  const read: string[] = [];
+  globalThis.fetch = async (input, init) => {
+    const path = decodeURIComponent(new URL(input instanceof Request ? input.url : String(input)).pathname);
+    const at = [...stored.keys()].find((x) => path.startsWith("/storage/") && path.endsWith(x));
+    if (at) read.push(at);
+    return at ? new Response(stored.get(at)) : real(input, init);
+  };
+  try {
+    const file = (name: string, text: string) => {
+      const { task } = deliveredTexts("Another draft.");
+      const row = tables.files.find((f) => f.task_id === task.id) as Row;
+      Object.assign(row, { name, path: `x/y/${randomUUID()}-${name}`, size: text.length });
+      stored.set(row.path, text);
+      return { task, path: row.path as string };
+    };
+    const told = [
+      file("dates.csv", "Item,Date\nInspection,2026-12-31\n"), file("dates.txt", "Inspection 2026-12-31"), file("table.md", "| Inspection | 12/31 |"), file("late.txt", "INSPECTION IN DECEMBER"),
+      file("say.txt", "See you at the inspection on Thursday at 9."), file("homes.csv", "Address,City\n9 Elm Way,Tacoma\n"), file("picture.md", `Hello ${"Qm9v".repeat(3000)}`), file("long.txt", "Welcome to the house. ".repeat(2000)),
+    ];
+    const quiet = [file("listing.txt", "Welcome to a bright home with a big yard and 2.5 baths.\nPrice: $640,000"), file("list.md", "Trust sale checklist\n\n- [ ] Title report\n- [ ] Keys")];
+    await submit(await add(user, "Second call", "text_upload", [{ ...CEDAR_SATURDAY, supersedes_id: factOf(first).id }]));
+    for (const { task, path } of told) assert.deepEqual([await changesOnIt(task), await marksOnFiles(task)], [[CEDAR_SATURDAY.statement], [true]], path);
+    for (const { task, path } of quiet) assert.deepEqual([await changesOnIt(task), await marksOnFiles(task)], [[], [false]], path);
+    // A long one is not even fetched.
+    assert.ok(!read.some((x) => x.endsWith("long.txt")) && read.some((x) => x.endsWith("listing.txt")));
+  } finally {
+    globalThis.fetch = real;
+  }
+});
+
 stillDay("g22: work that is sent back keeps the state its row in Files had, until the new version comes", async () => {
   const first = await add(user, "First call", "text_upload", [CEDAR_THURSDAY]);
   await submit(first);

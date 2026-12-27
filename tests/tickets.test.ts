@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
-import { changedAfter, changedAfterForUser, changedSince, placesIn, stillStands, type ChangeNote, type WordStep, wordSteps } from "@/lib/server/changes";
+import { changedAfter, changedAfterForUser, changedSince, placesIn, stillStands, surelyRead, type ChangeNote, type WordStep, wordSteps } from "@/lib/server/changes";
 import { doubtLine, doubtsIn, keepLine } from "@/lib/server/doubt";
 import { NEEDED_BY, actsIn, hangsOn, ticketDay, type Act, type ChainNote, type LogRow } from "@/lib/server/needed";
 import { amountParts } from "@/lib/client/amounts";
@@ -806,6 +806,15 @@ test("R35 re3-1: an older address counts in capitals and in small letters, and a
   assert.equal(markedWith(["properties", "The house is at 501 5th Avenue.", "The house is at 501 6th Avenue."], "501 5TH AVE"), 1);
   for (const text of ["14 ELM LANE", "16 ELM COURT", "114 ELM COURT", "14 OAK COURT", "2 keys are at the court"]) assert.equal(markedWith(court, text), 0, text);
   assert.equal(markedWith([court[0], court[1], "The house is on 14 Elm Ct in Tacoma."], "14 ELM COURT"), 0);
+});
+
+test("R35 re3-1: a file with a day or an amount in a form that is not read here counts as unread, and is asked only for a person or a number", () => {
+  for (const text of ["Home inspection 2027-01-05", "Inspection 5-Jan-27", "Jan-05", "1-5-2027", "01.05.2027", "| Home inspection | Jan 5 |", "Closing in JANUARY", "we close in january", "Closing late Jan.", "The inspection is on the fifth", "5 January", "Total 615000.00", "List price,615000", "Homes up to 1.2 mil"]) assert.equal(surelyRead(text), false, text);
+  for (const text of ["Welcome to 9 Elm Way, a bright home with three bedrooms and 2.5 baths.\nPrice: $640,000\nBuilt in 1987. Call 206.555.0142 or 206-555-0142.", "The inspection is on Tuesday, January 5 at 9 AM. You may call me in 3-4 weeks.", "Decide by May 12. December 20, 2026", "- [ ] Keys (2)\n1. Sign"]) assert.equal(surelyRead(text), true, text);
+  const work = (file_words: string, section: string, before: string, now: string) => changedAfterForUser(task({ status: "delivered", delivered_at: at(20), title: "Contacts", description: "", text: null, file_words }), moves(section, before, now), new Map()).length;
+  const phone = ["people", "Dale Voss is the home inspector. The number is 206 555 0142.", "Dale Voss is the home inspector. The number is 206 555 0177."] as const;
+  assert.deepEqual([work("Dale,206 555 0142", ...phone), work("Dale,206 555 0199", ...phone)], [1, 0]);
+  assert.equal(work("Inspection,2027-01-05", "timeline", "The home inspection is on Tuesday, January 5 at 9 AM.", "The home inspection is on Friday, January 8 at 2 PM."), 1);
 });
 
 test("d66: what the User says is not true is told at once, and its figures go once the VA has removed it", () => {
