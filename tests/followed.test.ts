@@ -5428,6 +5428,17 @@ stillDay("ed2-2 re-7: a draft that still names the older day is never without a 
   }
 });
 
+stillDay("ed2-4: the draft is told of the older price where the newer note names it too", async () => {
+  const P: Row = { section: "decisions", tag: "Decision", statement: "62 Quarry Lane will be listed at $615,000." };
+  for (const end of [".", " instead of $615,000, after Connie looked at the new sales.", ", not $615,000."]) {
+    await movedIn([P], [[P, `62 Quarry Lane will be listed at $619,000${end}`]]);
+    const id = tables.tasks[0].id;
+    (tables.task_drafts.find((d) => d.task_id === id) as Row).body = "The home will be listed at $615,000.";
+    assert.deepEqual((await toldOf(id, "The home will be listed at $615,000.")).map((c: unknown[]) => c[1]), ["$619,000"], end);
+    assert.deepEqual(await toldOf(id, `The home will be listed at $619,000${end}`), [], end);
+  }
+});
+
 stillDay("ed2-3: one day for one inspection, also where the newer note names the day it moved from", async () => {
   const check: Row = { ...CHECKUP, statement: "The home inspection at 62 Quarry Lane is on Tuesday, January 5 at 9 AM." };
   const be: Row = { section: "next_steps", tag: "User", statement: "Diane will be at 62 Quarry Lane for the home inspection on Tuesday, January 5 at 9 AM." };

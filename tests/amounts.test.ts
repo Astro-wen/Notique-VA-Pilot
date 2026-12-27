@@ -824,6 +824,21 @@ test("k4: a changed list price without an address strikes the older one in the w
   assert.equal(read("Ask whether the seller of 12 Cedar Lane would take $489,000.", change("Connie wants to offer $489,000.", "Connie wants to offer $479,000.")), "Ask whether the seller of 12 Cedar Lane would take ~$489,000~$479,000.");
 });
 
+test("ed2-4: the older amount goes where the newer note names it too", () => {
+  const before = "48 Alder Lane will be listed at $615,000.";
+  const net = "Estimate the net proceeds at the $615,000 list price.";
+  const look = (statement: string) => [
+    correctedAway(before, statement, "2026-12-24").map((c) => c.now),
+    stillThere("The home will be listed at $615,000.", correctedAway(before, statement, "2026-12-24")).length,
+    stillThere(statement, correctedAway(before, "48 Alder Lane will be listed at $619,000.", "2026-12-24")).length,
+    amountParts(net, [{ before, statement, at: "2026-12-24T10:00:00Z", checked: true, by_user: false }]).filter((p) => p.now).map((p) => `${p.text}~${p.now}`),
+  ];
+  for (const now of ["48 Alder Lane will be listed at $619,000.", "48 Alder Lane will be listed at $619,000 instead of $615,000, after Judith looked at the new sales.", "The list price of 48 Alder Lane changed from $615,000 to $619,000.", "48 Alder Lane will be listed at $619,000, not $615,000.", "48 Alder Lane will not be listed at $615,000 but at $619,000.", "The list price is $619,000, up from $615,000.", "The list price is $619,000 (was $615,000)."])
+    assert.deepEqual(look(now), [["$619,000"], 1, 0, ["$615,000~$619,000"]], now);
+  // Here the older amount still stands.
+  for (const now of ["The list price is between $615,000 and $619,000.", "The list price will be from $615,000 to $619,000.", "48 Alder Lane is listed at $619,000 and will not go below $615,000."]) assert.deepEqual([look(now)[0], look(now)[1], look(now)[3]], [[], 0, []], now);
+});
+
 test("k5: a draft that gives the older amount to another house gets no line, and one that gives it to the client's own keeps it", () => {
   const line = (body: string, before: string, statement: string, noted = true) => stillThere(body, correctedAway(before, statement, "2026-12-26").map((c) => ({ ...c, newer: true as const, ...(noted ? { noted: true as const } : {}) }))).length;
   const budget = ["Dana's budget is up to $600,000.", "Dana's budget is up to $650,000."] as const;

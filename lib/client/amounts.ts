@@ -18,6 +18,10 @@ function worth(amount: string): number {
 /** Each amount of a text where it stands, also one typed without its sign: "a top budget of 640,000". */
 const amountsAt = (text: string) => [...[...text.matchAll(AMOUNT)].map((m) => ({ text: m[0], index: m.index })), ...bareAmounts(text)].sort((a, b) => a.index - b.index);
 
+/** The amount a sentence says it left: "at $619,000 instead of $615,000", "raised from $615,000 to $619,000", "$619,000, not $615,000". */
+const LEFT_AMOUNT = new RegExp(`,?\\s+(?:(?:instead\\s+of|rather\\s+than|(?:up|down)\\s+from|(?:is|was|were|will\\s+be)?\\s*(?:not|no\\s+longer)(?:\\s+(?:be\\s+)?(?:listed|priced))?(?:\\s+(?:at|for))?)\\s+(?:about\\s+)?(?:${AMOUNT.source})|\\((?:it\\s+)?(?:was|previously|formerly)\\s+(?:${AMOUNT.source})\\)|(?<=\\b(?:change[sd]?|move[sd]?|went|goes|raise[sd]?|lower(?:ed|s)?|drop(?:s|ped)?|cut|reduce[sd]?|increase[sd]?|r[oi]se[sn]?|fell|falls?|corrected|adjusted|updated|revised|switched)(?:\\s+(?:up|down|over))?\\s+)from\\s+(?:about\\s+)?(?:${AMOUNT.source})(?=\\s+(?:up\\s+|down\\s+)?to\\s))`, "g");
+const withoutLeftAmount = (text: string) => text.replace(LEFT_AMOUNT, " ");
+
 /** The amounts a text names, each once, by what they are worth. */
 const amounts = (text: string) => new Map(amountsAt(text).map((m) => [worth(m.text), m.text]));
 
@@ -54,7 +58,7 @@ function replaced(changes: ChangedSince[]): Map<number, { now: string; said: str
   for (const change of changes) {
     if (!change.before) continue;
     const before = amounts(change.before);
-    const now = amounts(change.statement);
+    const now = amounts(withoutLeftAmount(change.statement));
     const gone = [...before.keys()].filter((a) => !now.has(a));
     const come = [...now].filter(([a]) => !before.has(a));
     if (gone.length !== 1 || come.length !== 1) continue;
@@ -78,7 +82,8 @@ function typedSmall(before: string, statement: string): number[] {
 }
 
 /** The amounts her correction took out of a sentence, each with the one that stands in its place. Null when that is not certain. */
-function takenOut(before: string, statement: string): Map<number, string | null> {
+function takenOut(before: string, newer: string): Map<number, string | null> {
+  const statement = withoutLeftAmount(newer);
   const [was, is] = [before, statement].map((t) => [...t.matchAll(TYPED)].map((m) => m[0]));
   const rest = (t: string) => t.replace(TYPED, "#").replace(/\s+/g, " ").trim();
   const inPlace = was.length === is.length && rest(before) === rest(statement);
@@ -150,7 +155,7 @@ function amountMarks(text: string, changes: ChangedSince[], own: Correction[]): 
   for (const c of own)
     for (const [was, now] of takenOut(c.before ?? "", c.statement)) {
       const other = hers.get(was);
-      const sure = now && (!other || worth(other.now) === worth(now)) && !changes.some((x) => amounts(x.statement).has(was));
+      const sure = now && (!other || worth(other.now) === worth(now)) && !changes.some((x) => amounts(withoutLeftAmount(x.statement)).has(was));
       hers.set(was, sure && other !== null ? { now, said: `${c.before} ${c.statement}` } : null);
     }
   if (!news.size && !hers.size) return [];
@@ -163,7 +168,8 @@ function amountMarks(text: string, changes: ChangedSince[], own: Correction[]): 
     if (amounts(sentenceAt(text, start)).has(worth(change.now))) return [];
     if (ofAnotherHouse(text, start, end, change.said, !!mine)) return [];
     const clause = clauseAt(text, start, end);
-    if (PAST.test(clause) || (mine ? anotherFigure(clause, change.said) : KINDS.some(([here, there]) => here.test(clause) && !there.test(change.said)))) return [];
+    // "The net proceeds at the $615,000 list price" says itself which figure it is.
+    if (PAST.test(clause) || (mine ? anotherFigure(clause, change.said) : !(LISTED.test(change.said) && /^\s+(?:list|asking)\s+price\b/i.test(text.slice(end))) && KINDS.some(([here, there]) => here.test(clause) && !there.test(change.said)))) return [];
     return [{ start, end, now: change.now }];
   });
 }
@@ -737,10 +743,13 @@ function priceElsewhere(text: string, start: number, end: number, said: string):
   return housesIn(before.slice(sentenceStart(before.slice(0, -1)))).length === 1;
 }
 
+/** Whether a text itself says that this amount is the older one. */
+const leftIn = (text: string, at: number) => [...text.matchAll(LEFT_AMOUNT)].some((m) => at > m.index && at < m.index + m[0].length);
+
 /** Those of them that a text still holds. is: as the text writes it. */
 export function stillThere(text: string, away: CorrectedAway[] | undefined): (CorrectedAway & { is: string })[] {
   return (away ?? []).flatMap((c) => {
-    const found = typeof c.was === "string" ? (c.was.length === 4 ? bareYears(text).filter((y) => y.year === c.was).map((y) => [y.start, y.year] as const) : [...text.matchAll(dayForm(c.was))].map((m) => [m.index, m[0]] as const)).find(([at, is]) => ofIt(text, at, at + is.length, c))?.[1] : [...text.matchAll(TYPED)].find((m) => worth(m[0]) === c.was && !anotherFigure(clauseAt(text, m.index, m.index + m[0].length), c.said) && !(c.noted && priceElsewhere(text, m.index, m.index + m[0].length, c.said)))?.[0];
+    const found = typeof c.was === "string" ? (c.was.length === 4 ? bareYears(text).filter((y) => y.year === c.was).map((y) => [y.start, y.year] as const) : [...text.matchAll(dayForm(c.was))].map((m) => [m.index, m[0]] as const)).find(([at, is]) => ofIt(text, at, at + is.length, c))?.[1] : [...text.matchAll(TYPED)].find((m) => worth(m[0]) === c.was && !leftIn(text, m.index) && !anotherFigure(clauseAt(text, m.index, m.index + m[0].length), c.said) && !(c.noted && priceElsewhere(text, m.index, m.index + m[0].length, c.said)))?.[0];
     return found ? [{ ...c, is: found }] : [];
   });
 }
