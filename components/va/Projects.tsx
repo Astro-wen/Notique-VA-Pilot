@@ -1,5 +1,6 @@
 "use client";
 import { useEffect, useState } from "react";
+import Link from "next/link";
 import { ArrowLeft, ChevronRight, Eye, FolderKanban, Link2, Pencil, Plus } from "lucide-react";
 import { rpc } from "@/lib/client/api";
 import { NOT_YOURS } from "@/lib/words";
@@ -17,6 +18,7 @@ import { DeleteClientDialog, PastButton, PastLine } from "../PastClient";
 import { profileNote } from "../dealNote";
 import { AddFile, FileItem } from "../FileList";
 import { AnswerRow, useAnswered } from "../InPlace";
+import { useSession } from "../Session";
 import { Badge, Button, Card, Empty, ErrorNote, Field, Fold, IconButton, Input, Modal, PageHeader, SectionTitle, Select, Spinner, Tabs, composing, cx, useLoad, useToast, type Tone } from "../ui";
 import { SettleAnswer } from "./SettleAnswer";
 import type { VaNav } from "./Console";
@@ -33,7 +35,12 @@ function eventState(status: EventRow["status"]): { label: string; tone: Tone } {
   return { label: "Preparing", tone: "neutral" };
 }
 
-function ProjectDialog({ open, onClose, agentId, project, empty, onSaved, onDelete }: { open: boolean; onClose: () => void; agentId: string; project?: Project; /** Nothing hangs on the client, so it can be deleted. */ empty?: boolean; onSaved: (p: Pick<Project, "id">) => unknown; onDelete?: () => void }) {
+function ProjectDialog({ open, onClose, agent, project, empty, onSaved, onDelete }: { open: boolean; onClose: () => void; /** The User chosen in the header. */ agent: { id: string; name: string }; project?: Project; /** Nothing hangs on the client, so it can be deleted. */ empty?: boolean; onSaved: (p: Pick<Project, "id">, agentId: string) => unknown; onDelete?: () => void }) {
+  const { me } = useSession();
+  // The User in the header is nobody's choice for an admin, who opens every User. So a new client asks for it there.
+  const asks = !project && me?.profile.role === "admin";
+  const [chosen, setChosen] = useState("");
+  const owner = asks ? chosen : agent.id;
   const [name, setName] = useState("");
   const [missing, setMissing] = useState(false);
   const [failed, setFailed] = useState<string | null>(null);
@@ -44,6 +51,7 @@ function ProjectDialog({ open, onClose, agentId, project, empty, onSaved, onDele
   const [busy, setBusy] = useState(false);
   useEffect(() => {
     if (!open) return;
+    setChosen("");
     setName(project?.client_name ?? "");
     setDeal(project && project.deal_type !== "other" ? project.deal_type : "");
     setArea(project?.area ?? "");
@@ -55,15 +63,15 @@ function ProjectDialog({ open, onClose, agentId, project, empty, onSaved, onDele
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [open, project?.id]);
   async function save(past = false) {
-    if (!name.trim()) return setMissing(true);
+    if (!name.trim() || !owner) return setMissing(true);
     if (busy) return;
     setBusy(true);
     setFailed(null);
     try {
       // Left at "Choose", an edit says nothing about it, so an answer the User gave meanwhile stays.
       const args = { client_name: name, deal_type: deal || (project ? undefined : "other"), area, budget, ...(past ? { archive: true } : {}) };
-      const saved = project ? await rpc<Project>("updateProject", { project_id: project.id, ...args }) : await rpc<Project>("createProject", { agent_id: agentId, ...args });
-      await onSaved(saved);
+      const saved = project ? await rpc<Project>("updateProject", { project_id: project.id, ...args }) : await rpc<Project>("createProject", { agent_id: owner, ...args });
+      await onSaved(saved, owner);
       onClose();
     } catch (err) {
       const same = takenBy(err);
@@ -77,7 +85,7 @@ function ProjectDialog({ open, onClose, agentId, project, empty, onSaved, onDele
     <Modal
       open={open}
       onClose={onClose}
-      title={project ? "Edit client" : "New client"}
+      title={project ? "Edit client" : asks ? "New client" : `New client for ${agent.name}`}
       footer={
         <>
           {project ? <PastButton client={project} empty={empty} disabled={busy} onPast={() => save(true)} onDelete={() => onDelete?.()} /> : null}
@@ -94,6 +102,29 @@ function ProjectDialog({ open, onClose, agentId, project, empty, onSaved, onDele
           if (e.key === "Enter" && !composing(e) && (e.target as HTMLElement).tagName === "INPUT") void save();
         }}
       >
+        {asks ? (
+          <div>
+            <Field label="Whose client is this?" error={missing && !chosen ? "Choose a User." : null}>
+              <Select
+                value={chosen}
+                onChange={(e) => {
+                  setChosen(e.target.value);
+                  setTaken(null);
+                }}
+              >
+                <option value="">Choose</option>
+                {me.agents.map((a) => (
+                  <option key={a.id} value={a.id}>
+                    {a.name}
+                  </option>
+                ))}
+              </Select>
+            </Field>
+            <Link href="/admin" className="mt-1.5 inline-block text-[13px] font-medium text-accent hover:underline pointer-coarse:py-2">
+              Add a User
+            </Link>
+          </div>
+        ) : null}
         <div>
           <Field label="Client name" error={missing && !name.trim() ? "Enter the client name." : null}>
             <Input
@@ -110,7 +141,7 @@ function ProjectDialog({ open, onClose, agentId, project, empty, onSaved, onDele
             taken={taken}
             verb="Open"
             onPick={(c) => {
-              void onSaved(c);
+              void onSaved(c, owner);
               onClose();
             }}
           />
@@ -204,7 +235,15 @@ export function ProjectList({ nav }: { nav: VaNav }) {
           ) : null}
         </>
       )}
-      <ProjectDialog open={create} onClose={() => setCreate(false)} agentId={nav.agent.id} onSaved={(p) => nav.go("project", { id: p.id })} />
+      <ProjectDialog
+        open={create}
+        onClose={() => setCreate(false)}
+        agent={nav.agent}
+        onSaved={(p, owner) => {
+          nav.serve(owner);
+          nav.go("project", { id: p.id, agent: owner });
+        }}
+      />
     </div>
   );
 }
@@ -766,7 +805,7 @@ export function ProjectView({ nav, projectId, tab, taskId, note }: { nav: VaNav;
         </Card>
       ) : null}
 
-      <ProjectDialog open={dialog === "edit"} onClose={() => setDialog(null)} agentId={nav.agent.id} project={project} empty={data.empty} onSaved={() => reload(true)} onDelete={() => setDialog("delete")} />
+      <ProjectDialog open={dialog === "edit"} onClose={() => setDialog(null)} agent={nav.agent} project={project} empty={data.empty} onSaved={() => reload(true)} onDelete={() => setDialog("delete")} />
       <DeleteClientDialog client={project} open={dialog === "delete"} onClose={() => setDialog(null)} onDeleted={() => nav.go("projects")} />
       <ShareDialog open={dialog === "share"} onClose={() => setDialog(null)} projectId={projectId} link={data.shareLink} userFirst={first} tz={tz} onChanged={() => reload(true)} />
       {data.contacts ? <ContactsDialog open={dialog === "contacts"} onClose={() => setDialog(null)} projectId={projectId} client={project.client_name} contacts={data.contacts} onChanged={() => reload(true)} /> : null}
