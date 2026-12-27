@@ -1557,23 +1557,28 @@ async function standAgain(eventId: string, fact: { id: string; supersedes_id: st
 /**
  * A note the VA declines answers nothing, so the earlier notes it replaces are unticked under "Did this settle or
  * change anything earlier?". The VA can tick them again. Taking the decline back ticks what it had unticked.
+ * answered: a question the VA declines was answered already, and so was the older question it replaces. That one is ticked.
  * Answers what is ticked now.
  */
-async function untickReplaced(p: Profile, event: { id: string; settles?: unknown }, fact: { id: string; supersedes_id: string | null }, declined: boolean): Promise<string[]> {
+async function untickReplaced(p: Profile, event: { id: string; settles?: unknown }, fact: { id: string; supersedes_id: string | null }, declined: boolean, answered = false): Promise<string[]> {
   const ticked = (Array.isArray(event.settles) ? event.settles : []) as string[];
   let next = ticked;
   if (declined) {
     // Another note of this conversation may replace the same one.
     const others = (await everyRow((from, to) => db().from("facts").select("supersedes_id").eq("event_id", event.id).neq("id", fact.id).neq("verdict", "declined").not("supersedes_id", "is", null).order("id").range(from, to))) as { supersedes_id: string }[];
     const kept = new Set(others.map((f) => f.supersedes_id));
-    const off = (await earlierNotes([fact])).filter((id) => ticked.includes(id) && !kept.has(id));
-    next = ticked.filter((id) => !off.includes(id));
+    const earlier = await earlierNotes([fact]);
+    // What the VA took off by hand stays open.
+    const [items, byHand] = answered && earlier.length ? [await openItemsFor(event), await untickedOn(event.id)] : [[], new Set<string>()];
+    const closed = items.filter((i) => i.section === "questions" && earlier.includes(i.id) && !byHand.has(i.id)).map((i) => i.id);
+    const off = earlier.filter((id) => ticked.includes(id) && !kept.has(id) && !closed.includes(id));
+    next = [...ticked.filter((id) => !off.includes(id)), ...closed.filter((id) => !ticked.includes(id))];
     await audit(p, "fact.untick", "fact", fact.id, { ids: off });
   } else {
     const [last] = q(await db().from("audit_log").select("detail").eq("action", "fact.untick").eq("object_id", fact.id).order("at", { ascending: false }).limit(1)) as { detail: { ids?: string[] } | null }[];
     next = [...ticked, ...(last?.detail?.ids ?? []).filter((id) => !ticked.includes(id))];
   }
-  if (next.length !== ticked.length) wrote(await db().from("events").update({ settles: next }).eq("id", event.id).in("status", ["ready", "in_review"]).select("id"));
+  if (next.join() !== ticked.join()) wrote(await db().from("events").update({ settles: next }).eq("id", event.id).in("status", ["ready", "in_review"]).select("id"));
   return next;
 }
 
@@ -5146,7 +5151,7 @@ export const handlers: Record<string, Handler> = {
     const words = { project_id: fact.project_id, before_statement: fact.statement };
     if (turned) await audit(p, "fact.words", "fact", fact.id, fell ? { ...words, statement: null } : { ...words, undo: true });
     if (row.statement !== fact.statement) await audit(p, "fact.words", "fact", fact.id, { ...words, statement: row.statement });
-    const settles = turned ? await untickReplaced(p, event, fact, fell) : ((event.settles ?? []) as string[]);
+    const settles = turned ? await untickReplaced(p, event, fact, fell, fact.section === "questions") : ((event.settles ?? []) as string[]);
     // Not when a later conversation has closed it, or the VA took its work off.
     if (turned && !fell && !row.resolved_at && row.suggested_task) await bringBack(event.project_id, fact.id, openAgain(p, event.title));
     if (turned || verdict === "pending" || (byHand !== undefined && byHand !== held)) {

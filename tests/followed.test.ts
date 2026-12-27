@@ -8467,3 +8467,38 @@ test("hm2-3: a recording without speech and a screenshot without text ask the Us
   const queue = await va("vaQueue", { agent_id: USER.id });
   assert.deepEqual([silent, picture, slip].map((row) => "no_retry" in (queue.processing as Row[]).find((e) => e.id === row.id)!), [false, false, false]);
 });
+
+test("es3-2: a question that was answered already closes the older one it replaces", async () => {
+  const OLD = { section: "questions", statement: "Is the porch fixed before the photographer comes on Tuesday, January 5 at 1 PM?" };
+  const NEW = { section: "questions", statement: "Is the porch fixed before the photographer comes on Thursday, January 7 at 1 PM?" };
+  const asks = async (over: Row = {}) => {
+    clean();
+    const first = await add(user, "First meeting", "text_upload", [OLD]);
+    await submit(first);
+    const old = factOf(first);
+    const second = await add(user, "Connie called", "text_upload", [{ ...NEW, ...over, supersedes_id: old.id }]);
+    return { old, second, note: factOf(second), ticked: async () => ((await va("getEvent", { event_id: second })).event.settles as string[]).includes(old.id) };
+  };
+  const { old, second, note, ticked } = await asks();
+  const saved = await va("setVerdict", { fact_id: note.id, verdict: "declined", from: "pending" });
+  assert.deepEqual([saved.settles, await ticked()], [[old.id], true]);
+  // The same press once more, and the way back and forth.
+  assert.deepEqual((await va("setVerdict", { fact_id: note.id, verdict: "declined", from: "pending" })).settles, [old.id]);
+  await va("setVerdict", { fact_id: note.id, verdict: "pending" });
+  await va("setVerdict", { fact_id: note.id, verdict: "declined" });
+  await submit(second, [note.id]);
+  assert.ok(old.resolved_at);
+
+  // The VA took the older one off the list by hand before: it stays open.
+  const kept = await asks();
+  await va("updateEventMeta", { event_id: kept.second, tick: kept.old.id, on: false });
+  await va("setVerdict", { fact_id: kept.note.id, verdict: "declined" });
+  assert.equal(await kept.ticked(), false);
+  await submit(kept.second, [kept.note.id]);
+  assert.equal(kept.old.resolved_at, null);
+
+  // A note that is no question and is declined still answers nothing.
+  const other = await asks({ section: "risks", statement: "The porch may not be fixed before Thursday, January 7." });
+  await va("setVerdict", { fact_id: other.note.id, verdict: "declined" });
+  assert.equal(await other.ticked(), false);
+});
