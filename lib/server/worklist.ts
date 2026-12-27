@@ -413,9 +413,14 @@ export function moveInDoubt(text: string): boolean {
   const m = moveIn(text);
   return !!m && (m.asks || MOVE_IN_DOUBT.test(m.clause) || /\b(?:if|unless|whether|once)\b/i.test(m.front) || MOVE_TAKEN_BACK.test(m.behind));
 }
+/** "Dale cannot come on Tuesday and moved the inspection to": the doubt in front is why it moved, not whether it did. */
+const DID_MOVE_IT = /^(?:moved|rescheduled|pushed|changed|postponed)\s+(?:the|their|his|her)\b/;
+/** In front of it, words that doubt the move as well: "may have called and moved the inspection to". */
+const DOUBTS_BOTH = /\b(?:if|unless|whether|maybe|perhaps|possibl[ey]|probably|likely|almost|nearly|thinks?|believes?|guess\w*|seems?|(?:may|might|could|would|should|must)(?:n['\u2019]t|\s+not)?\s+have)\b/i;
 /** Whether the move is only recommended, wanted, asked for or possible, so the older day still stands. "Since Dale cannot come the inspection moved" says why it did. */
 export function notMovedYet(text: string): boolean {
   const m = moveIn(text);
+  if (m && !m.asks && /\band\s+$/.test(m.clause) && DID_MOVE_IT.test(m.behind) && !DOUBTS_BOTH.test(m.clause) && !MOVE_TAKEN_BACK.test(m.behind)) return false;
   return !!m && (m.asks || (NOT_MOVED.test(m.clause) && !/^\s*(?:since|because|as|after|when)\b/i.test(m.clause)));
 }
 

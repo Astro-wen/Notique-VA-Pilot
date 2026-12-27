@@ -6429,6 +6429,21 @@ stillDay("rf3-1: a move that is only recommended or possible strikes no day on t
   for (const now of [`The home inspection had to be moved from ${A} to ${B}.`, `Since Dale cannot make it the home inspection moved from ${A} to ${B}.`, `Dale asked for a new day, and the home inspection moved from ${A} to ${B}.`]) assert.deepEqual(await struck(now), [true, false], now);
 });
 
+stillDay("re4-2: a note that says why somebody could not come and moved the inspection strikes the older day, and a move that is still open does not", async () => {
+  const [A, B] = ["Monday, December 28", "Thursday, December 31 at 2 PM"];
+  const promise: Row = { ...HER_WORD, statement: `Diane will meet Dale for the home inspection on ${A} at 10 AM.`, follow_up_date: "2026-12-28" };
+  const reads = async (now: string) => {
+    await movedIn([MONDAYS, promise], [[MONDAYS, now]]);
+    const { token } = await va("createShareLink", { project_id: PROJECT });
+    const shared = (await as(USER)("shareView", { token })).facts.map((f: Row) => f.statement).find((s: string) => s.startsWith("Diane will meet"));
+    return [shared.replace("Diane will meet Dale for the home inspection on ", ""), (await herCard()).coming.some((c: Row) => c.day === "2026-12-28")];
+  };
+  for (const now of [`Dale cannot come on Monday and moved the home inspection to ${B}.`, `Dale could not get there on Monday and moved the home inspection to ${B}.`, `The sellers can't be out on Monday and rescheduled the home inspection to ${B}.`, `Connie wanted a later day and moved the home inspection to ${B}.`, `Connie needs to be at work and pushed the home inspection to ${B}.`]) assert.deepEqual(await reads(now), [`${B}.`, false], now);
+  const open = [`Dale cannot come and wants to move the home inspection to ${B}.`, `The home inspection needs to be moved to ${B}.`, `The home inspection cannot stay on Monday and must be cancelled and moved to ${B}.`, `Dale has not agreed and Connie asked to have the home inspection moved to ${B}.`];
+  const unsure = [`Dale may have called the sellers and moved the home inspection to ${B}.`, `Connie thinks Dale called and moved the home inspection to ${B}.`, `Dale cannot come and moved the home inspection to ${B}, if Connie agrees.`, `Did Dale say Monday cannot work and moved the home inspection to ${B}?`];
+  for (const now of [...open, ...unsure]) assert.deepEqual(await reads(now), [`${A} at 10 AM.`, true], now);
+});
+
 stillDay("re-6: a day set by hand after another note moved it is the day Deal status, the User's page, the shared page and the lists give", async () => {
   const thing: Row = { section: "timeline", tag: "Milestone", statement: "The home inspection is on Tuesday, January 5 at 9 AM." };
   const promise: Row = { ...HER_WORD, statement: "Diane will meet Dale for the home inspection on Tuesday, January 5 at 9 AM.", follow_up_date: "2027-01-05", suggested_task: { title: "Prepare the questions for Dale", description: "For the inspection.", category: "Research" } };
