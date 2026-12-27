@@ -764,9 +764,10 @@ export function TaskCard({ taskId, atAddress, row, corrected, vaName, tz, previe
     </div>
   ) : null;
 
-  // A message does not open finished work again. Right under one written in this visit, the way that does. A thank you asks for nothing.
+  // A message does not open finished work again. Right under one written in this visit, the way that does. A thank you asks for nothing, and takes nothing back that was written before it.
   const lastSaid = data?.messages.findLast((m) => m.sender_role !== "system");
-  const onFinished = !preview && delivered && rounds?.latest.length && task?.delivered_at && lastSaid?.sender_id === reader && Date.parse(lastSaid.created_at) > Date.parse(task.delivered_at) && before !== undefined && lastSaid.id !== before && !onlyThanks(lastSaid.body, vaName) ? lastSaid : null;
+  const asked = data?.messages.findLast((m) => m.sender_role !== "system" && (m.id === before || m.sender_id !== reader || !onlyThanks(m.body, vaName)));
+  const onFinished = !preview && delivered && rounds?.latest.length && task?.delivered_at && asked?.sender_id === reader && Date.parse(asked.created_at) > Date.parse(task.delivered_at) && before !== undefined && asked.id !== before ? asked : null;
   const newestSaid = data ? (lastSaid?.id ?? null) : undefined;
   useEffect(() => {
     if (newestSaid !== undefined) setBefore((id) => (id === undefined ? newestSaid : id));

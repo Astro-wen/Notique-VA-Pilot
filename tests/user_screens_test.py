@@ -1455,8 +1455,13 @@ def her_requests(browser, session):
         data = handle(fn, args)
         if fn == "getTask":
             data["files"] = [f for f in S["files"] if f["task_id"] == args["task_id"]]
+            data["messages"] = [m for m in S.get("said", []) if m["task_id"] == args["task_id"]]
             if data["task"].pop("wrote", None):
                 next(t for t in S["tasks"] if t["id"] == args["task_id"]).pop("wrote")
+        if fn == "sendTaskMessage":
+            said = S.setdefault("said", [])
+            data = {"id": args.get("id") or f"said{len(said)}", "task_id": args["task_id"], "sender_id": UID, "sender_role": "agent", "body": args["body"], "created_at": f"2026-12-15T23:{len(said):02d}:00+00:00"}
+            said.append(data)
         if fn == "fileUrl":
             data = {"url": f"{BASE}/made-up.txt"}
         if fn == "createUpload":
@@ -1501,6 +1506,22 @@ def her_requests(browser, session):
     page.click("button:has-text('Send to Dana')")
     page.wait_for_function("window.shared.length")
     check("c4: the subject of an email is the title of what is shared", page.evaluate("window.shared") == [{"title": "Lender contact", "text": "Hi Dana,\n\nPriya can call you."}], str(page.evaluate("window.shared")))
+    # eu4-F3: a thank you asks for nothing, and takes nothing back that was asked before it
+    offered = lambda: page.locator("[data-modal] p:has-text('Need this changed?')")
+    for words, there in (("Thank you", 0), ("The day is wrong, please make it Monday", 1), ("Thank you", 1)):
+        page.locator("[data-modal] textarea").last.fill(words)
+        page.locator("[data-modal] button:text-is('Send')").last.click()
+        page.wait_for_selector(f"[data-modal] >> text={words}")
+        page.wait_for_timeout(1000)
+        check(f"eu4-F3: after {len(S['said'])} messages the way to ask for changes {'stands' if there else 'does not stand'} under them", offered().count() == there, page.inner_text("[data-modal]"))
+    offered().locator("button").click()
+    page.wait_for_selector("text=What should change?")
+    check("eu4-F3: and it starts from the words of the change", page.locator("[data-modal] textarea").last.input_value() == "The day is wrong, please make it Monday")
+    page.locator("[data-modal] button:text-is('Cancel')").last.click()
+    page.reload()
+    page.wait_for_selector("[data-modal] >> text=Priya can call you.")
+    check("eu4-F3: opened again, it does not stand there", offered().count() == 0)
+    S.pop("said")
     page.goto(f"{BASE}/agent?project={PID}")
     page.click("[role=tab]:has-text('Files')")
     page.wait_for_selector("text=Lender email")
