@@ -150,8 +150,8 @@ const UP_TO_ITS_DAY = `(?:\\s+(?:day|date|time))?${PLACE}(?:,?\\s+(?:which|that)
 const BESIDE = new RegExp(`(?:\\b(and|with|about|of|(?<!\\bin\\s+time\\s+)for|from|including|plus|that|whether|if|when)|(,)|\\b((?:re)?confirm(?:ing)?|check(?:ing)?|cancel(?:l?ing)?|mention(?:ing)?|explain(?:ing)?|announc(?:e|ing)|stating|noting)(?=\\s+(?!an?\\b))|\\b(to|at)|\\b(?:to|(and))\\s+(attend|join|host|hold))\\s+${DET}\\s+(?<thing>${THE_THING})(?:${UP_TO_ITS_DAY})$`, "iu");
 /** "That the photo visit for 41 Quail Ridge is now". Not what she gets moved or booked, whose day is the one of the work. */
 const IT_IS_ON = new RegExp(`(?<!\\b(?:get|gets|getting|have|having)\\s+(?:(?:the|a|an|her|his|their)\\s+)?(?:[\\p{L}-]+\\s+){0,2}?)${HAS_ITS_DAY.source}${PLACE}\\s+(?:(?:now|is|are|was|were|will|be|has|have|been|got|moved|changed|pushed|set|scheduled|booked)\\s+)+(?:on|to|for|at|by|until|back|up|out|off)?\\s*$`, "iu");
-/** What an offer says of its closing: "with $450,000 and closing on", "with closing by". Not "will be at closing on". */
-const ITS_CLOSING = /(?:\b(?:with|and|offer|contract|agreement)|,)\s+(?:an?\s+)?closing\s+(?:(?:date|day)\s+)?(?:(?:on|by|of|for)\s+)?$/i;
+/** What an offer says of its closing: "with $450,000 and closing on", "with closing by". Not "will be at closing on", "will attend the signing and closing on". */
+const ITS_CLOSING = /(?:\b(?:(?:offer|counter|contract|agreement)\b[^.;]*\bwith|offer|contract|agreement)|\b(?:offer|contract|agreement)\b(?![^.;]*\b(?:attend|be|sign|signing|bring|handle|walk-through|paperwork)\b)[^.;]*(?:\$\d|\bwith\s)[^.;]*(?:,|\band))\s+(?:an?\s+)?closing\s+(?:(?:date|day)\s+)?(?:(?:on|by|of|for)\s+)?$/i;
 /** The start of a piece of work: "Ruth will", "and", "have Patrick". */
 const TO_DO = "(?:\\bwill|['\u2019]ll|\\bgoing\\s+to|\\b(?:agreed|promised|offered|plans|wants)\\s+to|\\band|\\bthen|,|\\b(?:have|let)\\s+\\p{Lu}[\\p{L}-]+|\\bget\\s+\\p{Lu}[\\p{L}-]+\\s+to)\\s+(?:(?:also|then|still|now)\\s+)*";
 /** Work that is to be at the thing. */
