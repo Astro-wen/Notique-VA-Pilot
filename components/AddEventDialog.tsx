@@ -1,14 +1,14 @@
 "use client";
 import { useEffect, useId, useRef, useState } from "react";
 import { AlertCircle, Check, ChevronRight, FileAudio, FileText, MessageSquareText, NotebookPen, Paperclip, Trash2, Upload } from "lucide-react";
-import { ANSWER_KEY, DRAFT_KEY, readDraft, writeDraft, type AddKind } from "@/lib/client/addDraft";
+import { ANSWER_KEY, DRAFT_KEY, adoptDraft, readDraft, writeDraft, type AddKind } from "@/lib/client/addDraft";
 import { ApiError, MAX_UPLOAD_MB, SEND_MS, rpc, uploadProblem } from "@/lib/client/api";
 import { byWhen, fileSize, fromLocalInput, toLocalInput, tzAbbr } from "@/lib/client/format";
 import { firstName, tooBigFor } from "@/lib/client/who";
 import { NONE } from "@/lib/ownCard";
 import { longDay } from "@/lib/server/work";
 import { filesGoing, keepFilesLeft } from "@/lib/client/filesLeft";
-import { dropNotSent, keepNotSent, onItsWay, takeOver, withoutArrived, type NotSent } from "@/lib/client/notSent";
+import { dropNotSent, keepNotSent, onItsWay, marksOf, takeOver, withoutArrived, wordsUnder, type NotSent } from "@/lib/client/notSent";
 import { fileMark } from "@/lib/client/requestFiles";
 import { sameTry, type Try } from "@/lib/client/tries";
 import { Dropped, sendFile, stopped, type Uploaded } from "@/lib/client/upload";
@@ -139,7 +139,7 @@ export function AddEventDialog({ open, onClose, projects, agentId, defaultProjec
   const known = user && defaultProjectId ? (projects.find((p) => p.id === defaultProjectId)?.client_name ?? null) : null;
   // Only somebody can take one note apart, so it is offered where there is an assistant.
   const canSeveral = user && !known && !!assistant && !!onSeveral;
-  const scope = [me?.profile.id ?? "", agentId ?? "", defaultProjectId ?? "", user ? "user" : answer ? `answer:${answer.question}` : "staff", ...(again ? [`again:${again.id}`] : [])].join(":");
+  const scope = [me?.profile.id ?? "", agentId ?? "", defaultProjectId ?? "", user ? "user" : answer ? `answer:${answer.question}` : "staff", ...(again ? [`again:${wordsUnder(again)}`] : [])].join(":");
   const slot = answer ? ANSWER_KEY : DRAFT_KEY;
   const start = answer ? `${answer.question}\n${answer.name}: ` : "";
 
@@ -233,7 +233,7 @@ export function AddEventDialog({ open, onClose, projects, agentId, defaultProjec
       setNewClient(again.pid ? "" : again.client);
     }
     // Words left unsent when the page went away come back.
-    const draft = readDraft(slot, scope);
+    const draft = user && !again ? adoptDraft(slot, scope, marksOf(me?.profile.id ?? "").map(wordsUnder)) : readDraft(slot, scope);
     hasDraft.current = !!draft;
     if (draft) {
       setKind(draft.kind);
@@ -416,7 +416,7 @@ export function AddEventDialog({ open, onClose, projects, agentId, defaultProjec
       if (!watch || told) return;
       place = pid;
       const { id, asked, task } = watch;
-      const now = { id, user: uid, kind, pid, client: several ? "" : client, left: left(), asked, task };
+      const now = { id, user: uid, kind, pid, client: several ? "" : client, left: left(), asked, task, ...(again ? { words: wordsUnder(again) } : {}) };
       if (!way.end) {
         way.end = onItsWay(id);
         watch.took.forEach(keepNotSent);

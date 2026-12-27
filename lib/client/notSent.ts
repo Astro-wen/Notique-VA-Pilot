@@ -25,6 +25,8 @@ export interface NotSent {
   asked?: number;
   /** The request that notes about several clients become. Once it is made, it says itself what is missing on it. */
   task?: string;
+  /** Added again: the first line of all, under which the words typed there are kept. */
+  words?: string;
   at: number;
 }
 
@@ -49,6 +51,9 @@ function store(marks: NotSent[]) {
 export const marksOf = (user: string): NotSent[] => all().filter((x) => x.user === user);
 export const keepNotSent = (mark: Omit<NotSent, "at">) => store([...all().filter((x) => x.id !== mark.id), { ...mark, at: Date.now() }]);
 export const dropNotSent = (id: string) => store(all().filter((x) => x.id !== id));
+
+/** The line under which the words typed with its "Add again" are kept. */
+export const wordsUnder = (mark: Pick<NotSent, "id" | "words">) => mark.words ?? mark.id;
 
 /** One that was not made yet when the page went away is known by its name only. */
 const sameClient = (a: Pick<NotSent, "pid" | "client">, b: Pick<NotSent, "pid" | "client">) => (a.pid && b.pid ? a.pid === b.pid : a.client.trim().toLowerCase() === b.client.trim().toLowerCase());

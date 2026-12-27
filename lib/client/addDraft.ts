@@ -55,6 +55,24 @@ function allDrafts(key: string): Drafts {
 
 export const readDraft = (key: string, scope: string): Draft | null => allDrafts(key)[scope] ?? null;
 
+/**
+ * Words typed under "Add again" whose line is gone, removed or told under a new try, wait at the place itself, once nothing
+ * typed there is in the way. `lines` are those that still stand: their words come back with them.
+ */
+export function adoptDraft(key: string, scope: string, lines: string[]): Draft | null {
+  const drafts = allDrafts(key);
+  if (drafts[scope]) return drafts[scope];
+  const under = `${scope}:again:`;
+  const lost = Object.keys(drafts)
+    .filter((k) => k.startsWith(under) && !lines.includes(k.slice(under.length)))
+    .sort((a, b) => drafts[b].at - drafts[a].at)[0];
+  if (!lost) return null;
+  const draft = { ...drafts[lost], scope };
+  delete drafts[lost];
+  store(key, { ...drafts, [scope]: draft });
+  return draft;
+}
+
 /** Null when it was sent, cancelled or emptied. What was typed elsewhere stays. */
 export function writeDraft(key: string, scope: string, draft: Omit<Draft, "at" | "scope"> | null) {
   const drafts = allDrafts(key);

@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import { beforeEach, mock, test } from "node:test";
-import { ANSWER_KEY, DRAFT_KEY, readDraft, writeDraft } from "@/lib/client/addDraft";
+import { ANSWER_KEY, DRAFT_KEY, adoptDraft, readDraft, writeDraft } from "@/lib/client/addDraft";
 
 const kept = new Map<string, string>();
 Object.assign(globalThis, { window: { localStorage: { getItem: (k: string) => kept.get(k) ?? null, setItem: (k: string, v: string) => void kept.set(k, v), removeItem: (k: string) => void kept.delete(k) } } });
@@ -54,6 +54,22 @@ test("hu3-03: each goes after its own three days, and a broken store is nothing"
   assert.equal(readDraft(DRAFT_KEY, HOME), null);
   writeDraft(DRAFT_KEY, HOME, typed);
   assert.equal(readDraft(DRAFT_KEY, HOME)?.text, typed.text);
+});
+
+test("beside-1: words typed under Add again come back at the place once their line is gone, and nothing takes the place of another", () => {
+  const open = (lines: string[] = [], scope = HOME) => adoptDraft(DRAFT_KEY, scope, lines)?.text;
+  writeDraft(DRAFT_KEY, `${HOME}:again:m`, typed);
+  // The line stands, or it was another place.
+  assert.deepEqual([open(["m"]), open([], PAGE), open([], "u2:::user")], [undefined, undefined, undefined]);
+  // Something else is typed there: both stay.
+  writeDraft(DRAFT_KEY, HOME, { ...typed, text: "Another note" });
+  assert.equal(open(), "Another note");
+  assert.equal(readDraft(DRAFT_KEY, `${HOME}:again:m`)?.text, typed.text);
+  writeDraft(DRAFT_KEY, HOME, null);
+  assert.deepEqual([open(), open()], [typed.text, typed.text]);
+  assert.equal(readDraft(DRAFT_KEY, `${HOME}:again:m`), null);
+  writeDraft(DRAFT_KEY, HOME, null);
+  assert.equal(kept.size, 0);
 });
 
 test("ua3j-4: a client that stood in the form on home by itself is not taken for a choice", () => {
