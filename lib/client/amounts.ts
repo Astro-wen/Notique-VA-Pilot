@@ -19,7 +19,7 @@ function worth(amount: string): number {
 const amountsAt = (text: string) => [...[...text.matchAll(AMOUNT)].map((m) => ({ text: m[0], index: m.index })), ...bareAmounts(text)].sort((a, b) => a.index - b.index);
 
 /** The amount a sentence says it left: "at $619,000 instead of $615,000", "raised from $615,000 to $619,000", "$619,000, not $615,000". */
-const LEFT_AMOUNT = new RegExp(`,?\\s+(?:(?:instead\\s+of|rather\\s+than|(?:up|down)\\s+from|(?:is|was|were|will\\s+be)?\\s*(?:not|no\\s+longer)(?:\\s+(?:be\\s+)?(?:listed|priced))?(?:\\s+(?:at|for))?)\\s+(?:about\\s+)?(?:${AMOUNT.source})|\\((?:it\\s+)?(?:was|previously|formerly)\\s+(?:${AMOUNT.source})\\)|(?<=\\b(?:change[sd]?|move[sd]?|went|goes|raise[sd]?|lower(?:ed|s)?|drop(?:s|ped)?|cut|reduce[sd]?|increase[sd]?|r[oi]se[sn]?|fell|falls?|corrected|adjusted|updated|revised|switched)(?:\\s+(?:up|down|over))?\\s+)from\\s+(?:about\\s+)?(?:${AMOUNT.source})(?=\\s+(?:up\\s+|down\\s+)?to\\s))`, "g");
+const LEFT_AMOUNT = new RegExp(`,?\\s+(?:(?:instead\\s+of|rather\\s+than|(?:up|down)\\s+from|(?:is|was|were|will\\s+be)?\\s*(?:not|no\\s+longer)(?:\\s+(?:be\\s+)?(?:listed|priced))?(?:\\s+(?:at|for))?)\\s+(?:(?:at|for)\\s+)?(?:the\\s+)?(?:about\\s+)?(?:${AMOUNT.source})|\\((?:it\\s+)?(?:was|previously|formerly)\\s+(?:${AMOUNT.source})\\)|(?<=\\b(?:change[sd]?|move[sd]?|went|goes|raise[sd]?|lower(?:ed|s)?|drop(?:s|ped)?|cut|reduce[sd]?|increase[sd]?|r[oi]se[sn]?|fell|falls?|corrected|adjusted|updated|revised|switched)(?:\\s+(?:up|down|over))?\\s+)from\\s+(?:about\\s+)?(?:${AMOUNT.source})(?=\\s+(?:up\\s+|down\\s+)?to\\s))`, "g");
 const withoutLeftAmount = (text: string) => text.replace(LEFT_AMOUNT, " ");
 
 /** The amounts a text names, each once, by what they are worth. */
@@ -57,7 +57,7 @@ function replaced(changes: ChangedSince[]): Map<number, { now: string; said: str
   const found = new Map<number, { now: string; said: string }>();
   for (const change of changes) {
     if (!change.before) continue;
-    const before = amounts(change.before);
+    const before = amounts(withoutLeftAmount(change.before));
     const now = amounts(withoutLeftAmount(change.statement));
     const gone = [...before.keys()].filter((a) => !now.has(a));
     const come = [...now].filter(([a]) => !before.has(a));
@@ -84,14 +84,16 @@ function typedSmall(before: string, statement: string): number[] {
 /** The amounts her correction took out of a sentence, each with the one that stands in its place. Null when that is not certain. */
 function takenOut(before: string, newer: string): Map<number, string | null> {
   const statement = withoutLeftAmount(newer);
-  const [was, is] = [before, statement].map((t) => [...t.matchAll(TYPED)].map((m) => m[0]));
+  // The older one can name the amount it left in its turn. That one is gone too, but no new one took its own place.
+  const older = withoutLeftAmount(before);
+  const [was, is] = [older, statement].map((t) => [...t.matchAll(TYPED)].map((m) => m[0]));
   const rest = (t: string) => t.replace(TYPED, "#").replace(/\s+/g, " ").trim();
-  const inPlace = was.length === is.length && rest(before) === rest(statement);
+  const inPlace = was.length === is.length && rest(older) === rest(statement);
   // Where as many amounts with a sign stand as before, a small number is something else: "a $6,000 credit instead of 5000".
   const now = new Set([...is.map(worth), ...typedShort(statement), ...(is.length < was.length ? typedSmall(before, statement) : [])]);
-  const gone = [...amounts(before).keys()].filter((a) => !now.has(a));
+  const [gone, left] = [older, before].map((t) => [...amounts(t).keys()].filter((a) => !now.has(a)));
   const come = [...amounts(statement)].filter(([a]) => !was.some((x) => worth(x) === a));
-  return new Map(gone.map((a) => [a, inPlace ? is[was.findIndex((x) => worth(x) === a)] : gone.length === 1 && come.length === 1 ? come[0][1] : null]));
+  return new Map(left.map((a) => [a, !gone.includes(a) ? null : inPlace ? is[was.findIndex((x) => worth(x) === a)] : gone.length === 1 && come.length === 1 ? come[0][1] : null]));
 }
 
 const LISTED = /\b(?:list(?:ed|ing)?\s+(?:price|at|for)|asking)\b/i;

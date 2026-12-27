@@ -833,8 +833,15 @@ test("ed2-4: the older amount goes where the newer note names it too", () => {
     stillThere(statement, correctedAway(before, "48 Alder Lane will be listed at $619,000.", "2026-12-24")).length,
     amountParts(net, [{ before, statement, at: "2026-12-24T10:00:00Z", checked: true, by_user: false }]).filter((p) => p.now).map((p) => `${p.text}~${p.now}`),
   ];
-  for (const now of ["48 Alder Lane will be listed at $619,000.", "48 Alder Lane will be listed at $619,000 instead of $615,000, after Judith looked at the new sales.", "The list price of 48 Alder Lane changed from $615,000 to $619,000.", "48 Alder Lane will be listed at $619,000, not $615,000.", "48 Alder Lane will not be listed at $615,000 but at $619,000.", "The list price is $619,000, up from $615,000.", "The list price is $619,000 (was $615,000)."])
+  for (const now of ["48 Alder Lane will be listed at $619,000.", "48 Alder Lane will be listed at $619,000 instead of $615,000, after Judith looked at the new sales.", "The list price of 48 Alder Lane changed from $615,000 to $619,000.", "48 Alder Lane will be listed at $619,000, not $615,000.", "48 Alder Lane will not be listed at $615,000 but at $619,000.", "The list price is $619,000, up from $615,000.", "The list price is $619,000 (was $615,000).", "48 Alder Lane will be listed at $619,000 instead of the $615,000 first planned.", "48 Alder Lane will be listed at $619,000 instead of at $615,000."])
     assert.deepEqual(look(now), [["$619,000"], 1, 0, ["$615,000~$619,000"]], now);
+  // The price changed a second time, and the note in between names the first one.
+  const between = "48 Alder Lane will be listed at $619,000 instead of $615,000.";
+  for (const now of ["48 Alder Lane will be listed at $625,000.", "48 Alder Lane will be listed at $625,000 instead of $619,000."]) {
+    assert.deepEqual(correctedAway(between, now, "2026-12-24").map((c) => [c.was, c.now]).sort(), [[61500000, null], [61900000, "$625,000"]], now);
+    assert.deepEqual(amountParts(net.replace("$615,000", "$619,000"), [{ before: between, statement: now, at: "2026-12-24T10:00:00Z", checked: true, by_user: false }]).filter((p) => p.now).map((p) => `${p.text}~${p.now}`), ["$619,000~$625,000"], now);
+  }
+  assert.deepEqual(correctedAway(between, "48 Alder Lane will be listed at $615,000, not $619,000.", "2026-12-24").map((c) => [c.was, c.now]), [[61900000, "$615,000"]]);
   // Here the older amount still stands.
   for (const now of ["The list price is between $615,000 and $619,000.", "The list price will be from $615,000 to $619,000.", "48 Alder Lane is listed at $619,000 and will not go below $615,000."]) assert.deepEqual([look(now)[0], look(now)[1], look(now)[3]], [[], 0, []], now);
 });
