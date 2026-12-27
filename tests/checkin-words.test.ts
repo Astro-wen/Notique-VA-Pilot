@@ -104,6 +104,16 @@ test("hv3-2: held words whose question has left the list are said to be settled,
   assert.equal(over("", [], [HOA]), false);
 });
 
+test("hv3-1: held words are settled too when the User answered them and another question stands on the same ticket", () => {
+  const over = (was: CheckinItem, now: CheckinItem) => nothingOpen(compose([was], "Morgan", "Patrick"), [was], [now], "Morgan", "Patrick");
+  const anew = 'A question about "Compare two rates" for Nora Blake: which bank?';
+  assert.equal(over(RATE, { ...RATE, ask: anew, here_today: true }), true);
+  // One more question before the User answered, the same question again, and one that was new today already: nothing is said.
+  assert.equal(over(RATE, { ...RATE, ask: anew }), false);
+  assert.equal(over(RATE, { ...RATE, here_today: true }), false);
+  assert.equal(over({ ...RATE, here_today: true }, { ...RATE, ask: anew, here_today: true }), false);
+});
+
 test("va33-F2: the line names the step by what is on file, and the address opens a mail with the message in it", () => {
   assert.equal(sendStep("Janet", false, true), "Email this to Janet, then log it.");
   assert.equal(sendStep("Janet", true, false), "Text this to Janet, then log it.");

@@ -110,9 +110,12 @@ export function withoutLine(text: string, item: CheckinItem): string {
   return numbered(lines).lines.join("\n");
 }
 
-/** Whether everything that the ready words ask has left the list: they were answered, or settled another way. Words the VA wrote themselves are not judged. */
+/** Whether the User answered what was asked and has another question there since: it reached them today, and the one in the words did not. A sentence that only reads differently may still ask the same. */
+const askedAnew = (was: CheckinItem, now: CheckinItem) => !!now.here_today && !was.here_today && askLine(now) !== askLine(was);
+
+/** Whether everything that the ready words ask has left the list, or gave way to another question on the same ticket: they were answered, or settled another way. Words the VA wrote themselves are not judged. */
 export const nothingOpen = (message: string, asked: CheckinItem[], live: CheckinItem[], userFirst: string, mine: string): boolean =>
-  asked.length > 0 && message === compose(asked, userFirst, mine) && !asked.some((it) => live.some((l) => keyOf(l) === keyOf(it)));
+  asked.length > 0 && message === compose(asked, userFirst, mine) && !asked.some((it) => live.some((l) => keyOf(l) === keyOf(it) && !askedAnew(it, l)));
 
 /** What the message asked when the VA wrote down the answer to it, and when that was. */
 export interface Heard {
