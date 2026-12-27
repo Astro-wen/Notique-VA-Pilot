@@ -125,6 +125,18 @@ const onlyWhen = (front: string, word: string) => new RegExp(`\\b(?:after|before
 /** In front of a day that only ends the time for a thing: "by", "by 5 PM on". What has to close by a day does not close on it. */
 const DEADLINE = /\b(?:by|due|until|no\s+later\s+than)\s+(?:(?:on|the\s+end\s+of|noon|midnight|\d{1,2}(?::\d\d)?(?:\s?[ap]\.?m\.?)?),?\s+)*$/i;
 
+/** In front of a day that is only a limit: "has to happen before". */
+const LIMIT = /\b(before|after|since|through)\s+(?:(?:on|noon|midnight|\d{1,2}(?::\d\d)?(?:\s?[ap]\.?m\.?)?),?\s+)*$/i;
+/** Whether a day is one of two, or another day is counted from it: "on Monday, January 4 or", "two days before the photos". */
+const loose = (text: string, p: { start: number; end: number }) => {
+  const front = text.slice(0, p.start).split(/[.;!?]\s/).at(-1)!;
+  const behind = text.slice(p.end).split(/[.;!?](?=\s|$)/)[0];
+  const date = `(?:\\p{L}+day\\b|(?:${MONTHS})[a-z]*\\.?\\s+\\d)`;
+  return /\b(?:(?:or|either|between)|(?<=\b\d{1,2}(?:st|nd|rd|th)?,?\s+)and)\s+(?:on\s+)?$/i.test(front)
+    || new RegExp(`^(?:,?\\s+|[^,]*\\b)or\\b|^,?\\s+(?:and|to|through|until)\\s+(?:on\\s+)?${date}|\\bat\\s+the\\s+(?:earliest|latest)\\b`, "iu").test(behind)
+    || [front, behind].some((t) => /\b(?:days?|weeks?|right|just|shortly)\s+(?:before|after|earlier|later|ahead)\b|\bahead\s+of\b/i.test(t));
+};
+
 /** shared: it is said once for this thing and for another one. apart: it is most likely of another one of the same kind. sure: nothing around it speaks against the same. */
 type Place = { start: number; end: number; about: "same" | "other" | "unsure" | "shared" | "apart"; sure: boolean };
 /** Where a text says what a correction took out of a sentence, and whether it says it of the same thing there. */
@@ -182,6 +194,7 @@ function placesOf(text: string, before: string, c: CorrectedAway, read: string):
     const said = part.replace(/^\s*\p{Lu}[\p{L}-]*/u, (w) => (c.said.toLowerCase().includes(w.trim().toLowerCase()) ? w.toLowerCase() : w));
     const mine = own ? partAround(before, own.start, own.end) : "";
     if (typeof c.was === "string") {
+      if (!own || LIMIT.exec(text.slice(0, p.start))?.[1].toLowerCase() !== LIMIT.exec(before.slice(0, own.start))?.[1].toLowerCase() || (loose(text, p) && !loose(before, own))) return false;
       const [things, those] = [mine, part].map((x) => dayTellsOf(closing(x)));
       return !ANOTHER_MATTER.some((w) => w.test(part) && !w.test(before)) && !(lacks(things, those) && lacks(those, things)) && !noneShared(whose(mine), whose(part)) && [said, closing(said)].some((x) => !anotherOne(x, thingOf(closing(text), c.was as string, read), undefined, before, c.said));
     }

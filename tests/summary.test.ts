@@ -395,6 +395,13 @@ test("d1g beside 2: an amount that the summary denies or only weighs is not stru
   for (const [said, before] of [[`They will not go under ${P}.`, `They will not go under ${P}.`], [`They will list at ${P} instead of $650,000.`, `The list price is ${P}.`], [`They will spend no more than ${P}.`, `They can spend no more than ${P}.`]]) assert.deepEqual(seen([said, before, P, Q])[0], [[`${P} > ${Q}`], false], said);
 });
 
+test("d1g beside 3: a day that is only a limit, one of two, or counted from is not struck", () => {
+  const IS = `The inspection is on ${J4}`;
+  for (const said of [`The inspection has to happen before ${J4}.`, `The inspection must be after ${J4}.`, `The inspection has to happen before 5 PM on ${J4}.`, `${IS} or ${J5}.`, `${IS} or later.`, `The inspection is on ${J5} or ${J4}.`, `The inspection is on ${J5} and ${J4}.`, `${IS} and ${J5}.`, `${IS}, two days before the photos on ${J6}.`, `The inspection is two days before the photos, on ${J4}.`]) assert.deepEqual(seen([said, `${IS}.`, J4, "Friday, January 8"])[0], LINE, said);
+  // The other way: what stands behind the day says nothing of it.
+  for (const said of [`${IS}, and Dana or Paul will be home.`, `${IS}, and the photos are on ${J6}.`]) assert.deepEqual(seen([said, `${IS}.`, J4, "Friday, January 8"])[0], [[`${J4} > Friday, January 8`], false], said);
+});
+
 test("ed3-3 (R36): a day and its hour are struck together, or nothing is", () => {
   const IS = "The home inspection is on";
   const moved = (from: string, to: string) => fact(`${IS} ${to}.`, `${IS} ${from}.`);
