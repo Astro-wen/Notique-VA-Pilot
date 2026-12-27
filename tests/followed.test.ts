@@ -6534,7 +6534,7 @@ test("hv2-3: two VAs who tick earlier notes on one conversation keep each other'
 
 test("hv2-5: the same press once more after a lost answer is saved, and a press on what somebody else decided is refused", async () => {
   const PROMISE = { section: "next_steps", tag: "User", subject: "Diane", statement: "Diane will send the comps.", follow_up_date: "2027-01-05", suggested_task: { title: "Send the comps", description: "Three.", category: "Research" } };
-  const event = await add(user, "Call", "text_upload", [PROMISE, { section: "budget", statement: "List at $500,000." }]);
+  await add(user, "Call", "text_upload", [PROMISE, { section: "budget", statement: "List at $500,000." }]);
   const [promise, budget] = ["next_steps", "budget"].map((k) => tables.facts.find((f) => f.section === k) as Row);
   const twice = async (args: Row) => {
     const first = await va("setVerdict", args);
