@@ -18,6 +18,18 @@ test("a detail changes no day", () => {
   for (const line of ["Connie told me today they all need a garage.", "We don't need the pool, only a garage.", "Don't worry, all of them will have a garage.", "Our house was 30 days on the market."]) assert.ok(keeps(PLAIN, [line], [line]), line);
 });
 
+test("ed2-7: a promise that is only repeated keeps its day, whatever day the next line gives to other work", () => {
+  const old = { statement: "Judith will email the lender about Rhea's father's $20,000 down payment gift by Tuesday, December 29.", day: "2026-12-29" };
+  const said = (...lines: string[]) => keepsDay(old, { statement: "Judith will put the $30,000 down payment gift into the email to the lender.", condition: null, ...heardAbout(["Rhea: And my father talked to his bank. It is $30,000 now, not $20,000.", ...lines].map((l) => ({ speaker: l.split(": ")[0], text: l.slice(l.indexOf(": ") + 2) })), [1], "Judith Payne", "Rhea Colton") });
+  const PUT = "Judith: Good to know. I will put that into the email to the lender.";
+  assert.ok(said(PUT));
+  assert.ok(said(PUT, "Rhea: And can we close on February 5 instead of January 29?", "Judith: Yes, I will write February 5 into the offer."));
+  assert.ok(said(PUT, "Rhea: And the sign?", "Judith: I will put the sign up on Friday."));
+  // Her own words for this promise still move it.
+  for (const line of ["I will send it on Wednesday.", "I will write the lender on Wednesday.", "I will write it on Wednesday."]) assert.ok(!said(PUT, "Rhea: Thank you.", `Judith: ${line}`), line);
+  assert.ok(!said("Judith: I will put that into the email to the lender on Wednesday."));
+});
+
 test("a day that is moved, called off, left open or said anew does not stay", () => {
   for (const statement of [
     "Barbara will email Dale four homes with a garage after the holidays.",

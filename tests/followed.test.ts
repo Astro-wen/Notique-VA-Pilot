@@ -2177,6 +2177,23 @@ test("linked by the model: a place that an earlier note of the promise named is 
   assert.deepEqual([tables.tasks.length, factOf(third).supersedes_id, factOf(third).follow_up_date], [1, factOf(second).id, "2026-12-29"]);
 });
 
+test("ed2-7: the ticket keeps the day of a promise that a later talk only repeats", async () => {
+  const mail = { section: "next_steps", tag: "User", subject: "Diane", statement: "Diane will email the lender about the $20,000 down payment gift by Tuesday, December 29.", follow_up_date: "2026-12-29" as string | null, suggested_task: { title: "Draft the email to the lender about the down payment gift", description: "Say that the gift is $20,000.", category: "Follow-up draft" } };
+  for (const [last, day] of [["I will write February 5 into the offer.", "2026-12-29"], ["And I will send it on Thursday instead.", null]] as const) {
+    clean();
+    const first = await add(user, "First talk", "text_upload", [mail], [], "Diane: I will send the lender an email about that by Tuesday, December 29.");
+    await submit(first);
+    const second = await add(user, "Second talk", "text_upload", [{ ...mail, lines: [2], follow_up_date: null, supersedes_id: factOf(first).id, change_type: "changed", statement: "Diane will put the $30,000 down payment gift into the email to the lender." }], [factOf(first).id], `Connie: It is $30,000 now, not $20,000.\nDiane: Good to know. I will put that into the email to the lender.\nConnie: Thank you.\nDiane: ${last}`);
+    await submit(second);
+    const { tasks } = await va("getProject", { project_id: PROJECT });
+    assert.deepEqual(tasks.map((t: Row) => t.promised), [day], last);
+    // Checked again, nothing changes.
+    await va("reopenEvent", { event_id: second });
+    await submit(second);
+    assert.deepEqual((await va("getProject", { project_id: PROJECT })).tasks.map((t: Row) => t.promised), [day], last);
+  }
+});
+
 test("vp-1: Ruth has the new day for the letter, and the letter keeps January 4", async () => {
   const letter = { ...COMPS, statement: "Diane will send the stager a letter saying the photos are on Thursday, January 14, by Monday, January 4.", follow_up_date: "2027-01-04" as string | null, suggested_task: { title: "Draft the letter to the stager confirming the photo date", description: "", category: "Follow-up draft" } };
   for (const [reply, day] of [["Thanks, I have the new day for the letter to the stager.", "2027-01-04"], ["Ok, I will tell the stager January 19 in the letter.", "2027-01-04"], ["I need until Wednesday for the letter.", null]]) {
