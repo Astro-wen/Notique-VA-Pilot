@@ -5945,6 +5945,8 @@ export const handlers: Record<string, Handler> = {
     const without = several || answered;
     // What the User sent back for changes is not delivered a second time.
     if (!without && !files.some((f) => f.status === "draft")) throw new RpcError(files.length ? "Add the new version before you deliver this." : last === "asked" ? `${firstName((await nameMap([task.agent_id]))[task.agent_id]) ?? "The User"} has not answered your question yet.` : own ? "Write a message, or add a file or a link, before you finish this." : "Add a file or a link before you deliver this.");
+    // Read before anything changes: a try that fails here leaves the ticket as it was, and once the files are out nothing stands before the notice.
+    const upTo = await readTo(task.id, args);
     // Close the ticket first, on the state we read. Files are published only if that worked.
     const closed = wrote(
       await db().from("tasks").update({ status: "delivered", delivered_at: new Date().toISOString(), agent_feedback: null, ...pauseTimerPatch(task) }).eq("id", task.id).eq("status", task.status).select("*"),
@@ -5976,7 +5978,7 @@ export const handlers: Record<string, Handler> = {
       }
     }
     await systemMessage(task.id, several ? partsPut(p.name.split(" ")[0]) : answered && sent === 0 ? finishedLine(p.name.split(" ")[0]) : `${p.name} delivered ${sent === 1 ? "the work" : `${sent} items`}.`);
-    await audit(p, "task.deliver", "task", task.id, { files: sent, ...(await readTo(task.id, args)) });
+    await audit(p, "task.deliver", "task", task.id, { files: sent, ...upTo });
     await notify({ agent_id: task.agent_id, kind: "delivered", by: p.id, task_id: task.id });
     return (await decorateTasks([row]))[0];
   },

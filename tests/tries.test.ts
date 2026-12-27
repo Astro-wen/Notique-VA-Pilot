@@ -374,6 +374,21 @@ test("hn2-1: a ticket that was closed and whose files stayed behind is finished 
   await assert.rejects(as(grace, "deliverTask", { task_id: request }), { status: 409, message: "This ticket was already cancelled." });
 });
 
+test("hn2-1: a delivery that cannot read the last message on the screen changes nothing, and the next press tells the User", async () => {
+  phone();
+  rows("tasks")[0].status = "in_progress";
+  rows("files").push(draft());
+  const seen = randomUUID();
+  rows("task_messages").push({ id: seen, task_id: request, sender_role: "agent", sender_id: ruth.id, body: "The white one.", created_at: "2026-12-20T11:00:00Z" });
+  const deliver = () => as(grace, "deliverTask", { task_id: request, seen });
+  broken = [{ table: "task_messages", method: "GET" }];
+  await assert.rejects(deliver(), { status: 500 });
+  assert.deepEqual([rows("tasks")[0].status, rows("files")[0].status, queued("delivered")], ["in_progress", "draft", 0]);
+  assert.equal((await deliver()).status, "delivered");
+  const log = rows("audit_log").filter((r) => r.action === "task.deliver").map((r) => r.detail);
+  assert.deepEqual([rows("files")[0].status, queued("delivered"), log], ["delivered", 1, [{ files: 1, up_to: "2026-12-20T11:00:00Z" }]]);
+});
+
 test("hn2-1: two at the same moment deliver once, and a file removed in that moment opens the ticket again", async () => {
   phone();
   rows("tasks")[0].status = "in_progress";
