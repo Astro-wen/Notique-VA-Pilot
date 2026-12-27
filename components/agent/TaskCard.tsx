@@ -9,6 +9,7 @@ import { hourSaid } from "@/lib/server/hour";
 import { DETAILS_MAX, dropSent, readRequestDraft, splitRequest, tryOf, withRest, writeRequestDraft } from "@/lib/client/requestDraft";
 import { addToRequest, fileMark, filesLeft, notThrough, type FilesSent } from "@/lib/client/requestFiles";
 import { addedLeft, didNotGo, filesGoing, keepAdded, keepFilesLeft, readFilesLeft, stillLeft } from "@/lib/client/filesLeft";
+import { usedByOpening } from "@/lib/client/finished";
 import { useKeepOpen } from "@/lib/client/keepOpen";
 import { sameTry, type Try } from "@/lib/client/tries";
 import { firstName, sendTo, sentTo } from "@/lib/client/who";
@@ -492,8 +493,7 @@ export function TaskFormDialog({ open, onClose, projectId, task, start, details:
 /** She opened finished work from the list of files. It counts as used as it does inside the request: only the latest delivery does. */
 export async function openedFromFiles(file: FileRow): Promise<void> {
   const detail = await rpc<TaskDetail>("getTask", { task_id: file.task_id });
-  const { status, agent_feedback } = detail.task;
-  if (status !== "delivered" || agent_feedback === "used_as_is" || agent_feedback === "edited") return;
+  if (!usedByOpening(detail.task)) return;
   if (!deliveryRounds(detail, detail.files.filter((f) => f.kind === "deliverable")).latest.some((f) => f.id === file.id)) return;
   await rpc("setTaskFeedback", { task_id: file.task_id, feedback: "used_as_is" }, { keepalive: true });
 }

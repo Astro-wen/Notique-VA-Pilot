@@ -1,3 +1,4 @@
+import type { Task } from "@/lib/types";
 import { hasFigures } from "./figures";
 
 /** Finished work as the User takes it: what the phone's share sheet gets, and whether a file is named as its request. */
@@ -11,6 +12,9 @@ export function shareOf(text: string): { title?: string; text: string } {
   const title = m[1].trim();
   return title ? { title, text: rest } : { text: rest };
 }
+
+/** Whether opening this work from Files makes it used. What the User answered about it stays until the User changes it: "I will not use this" too. */
+export const usedByOpening = (t: Pick<Task, "status" | "agent_feedback">): boolean => t.status === "delivered" && !["used_as_is", "edited", "not_used"].includes(t.agent_feedback ?? "");
 
 /** The most the name of a text saved in the app holds, as the server cuts it. */
 export const NAME_MAX = 100;

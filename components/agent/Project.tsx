@@ -5,7 +5,7 @@ import { ApiError, rpc } from "@/lib/client/api";
 import { canSayNotRight, isAnswer, typedWords, wantsWords } from "@/lib/client/asked";
 import { MAYBE_DROPPED, SOURCE_LABEL, dateOnly, dateTime, dueOrder, expectedOpen, inSentence, projectLine, requestParts, toLocalInput } from "@/lib/client/format";
 import { notStarted, withBack } from "@/lib/client/back";
-import { namedAs } from "@/lib/client/finished";
+import { namedAs, usedByOpening } from "@/lib/client/finished";
 import { firstName, offers, sendTo, sentTo, whoActed } from "@/lib/client/who";
 import { OPEN_WORK } from "@/lib/tickets";
 import type { EventRow, Fact, FileRow, Project, ProjectDetail, Task } from "@/lib/types";
@@ -670,7 +670,7 @@ export function AgentProject({ projectId, preview, onBack, onDeleted, onMove, op
   // Finished work she opens on Files is used, as it is inside its request.
   const opened = async (file: FileRow) => {
     const of = data.tasks.find((t) => t.id === file.task_id);
-    if (of?.status !== "delivered" || of.agent_feedback === "used_as_is" || of.agent_feedback === "edited") return;
+    if (!of || !usedByOpening(of)) return;
     try {
       await openedFromFiles(file);
       await reload(true);

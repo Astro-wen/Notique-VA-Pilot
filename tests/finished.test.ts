@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
-import { asThing, expectedWork, namedAs, shareOf } from "@/lib/client/finished";
+import { asThing, expectedWork, namedAs, shareOf, usedByOpening } from "@/lib/client/finished";
 import { dateTime } from "@/lib/client/format";
 
 test("c4: an email goes to the share sheet with its subject as the title, any other text as it is", () => {
@@ -48,4 +48,12 @@ test("ub2j-4: the line under a question names the work that is expected", () => 
   for (const title of ["Prepare the paperwork for the closing tomorrow", "Create a list of open houses this weekend"]) assert.equal(expectedWork(title, "Expected today at 2:00 PM"), "Finished work expected today at 2:00 PM");
   // The day of a promise says itself whose it is.
   for (const line of ["Promised for Thu, Dec 17", "Needed by Sun, Dec 27", "Now promised for Thu, Dec 17"]) assert.equal(expectedWork("Prepare the net sheet", line), line);
+});
+
+test("eu3-F1: opened from Files, finished work counts as used only while the User has said nothing about it", () => {
+  assert.equal(usedByOpening({ status: "delivered", agent_feedback: null }), true);
+  for (const agent_feedback of ["not_used", "used_as_is", "edited"] as const) assert.equal(usedByOpening({ status: "delivered", agent_feedback }), false, agent_feedback);
+  // Changes were asked for and the new version is here.
+  assert.equal(usedByOpening({ status: "delivered", agent_feedback: "revision_requested" }), true);
+  assert.equal(usedByOpening({ status: "in_progress", agent_feedback: null }), false);
 });
