@@ -6563,6 +6563,36 @@ stillDay("re4-2: a note that says why somebody could not come and moved the insp
   for (const now of [...open, ...unsure]) assert.deepEqual(await reads(now), [`${A} at 10 AM.`, true], now);
 });
 
+stillDay("re4-1 re4-2 re4-3: finished work is marked and the promise struck by the same note where a visit moved to another day and hour", async () => {
+  const [A, B] = ["Tuesday, January 5 at 9 AM", "Friday, January 8 at 2 PM"];
+  const C = "Closing\nFriday, January 29";
+  const reads = async (name: string, who: string, now: string, body: string) => {
+    clean();
+    const [visit, promise]: Row[] = [{ ...CHECKUP, statement: `The ${name} is on ${A}.` }, { ...HER_WORD, statement: `Diane will meet ${who} for the ${name} on ${A}.`, follow_up_date: "2027-01-05" }];
+    await submit(await add(user, "First call", "text_upload", [visit, promise]));
+    const { id } = await user("createTask", { project_id: PROJECT, title: "Write the schedule of dates", description: "For Connie." });
+    answer = { draft: body, gaps: [] };
+    await va("redraftTask", { task_id: id });
+    tables.files.push({ id: randomUUID(), task_id: id, project_id: PROJECT, name: "Dates", path: `a/b/c-text-${createHash("sha256").update(body).digest("hex").slice(0, 12)}-deliverable.txt`, kind: "deliverable", status: "draft", created_at: "2026-12-24T22:00:00.000Z" });
+    await va("deliverTask", { task_id: id });
+    (tables.tasks.find((t) => t.id === id) as Row).delivered_at = new Date((clock += 1000)).toISOString();
+    await submit(await add(user, "Second call", "text_upload", [{ ...visit, statement: now, supersedes_id: (tables.facts.find((f) => f.statement === visit.statement) as Row).id, change_type: "changed" }]));
+    const marks = (await user("getTask", { task_id: id })).task.changed_after.map((c: Row) => c.statement);
+    return [marks, await struckNotes()];
+  };
+  for (const [name, who] of [["home inspection", "Dale"], ["final walkthrough", "the contractor"]]) {
+    const struck = [`Diane will meet ${who} for the ${name} on ~${A}~${B}.`];
+    const lines = `The ${name}\nTuesday, January 5\n9:00 AM\n\n${C}`;
+    for (const now of [`The ${name} is on ${B}.`, `Dale cannot come on Tuesday and moved the ${name} to ${B}.`]) {
+      assert.deepEqual(await reads(name, who, now, lines), [[now], struck], now);
+      assert.deepEqual(await reads(name, who, now, C), [[], struck], now);
+    }
+    // Nobody agreed to it yet: the mark only shows the note, and the promise keeps its day.
+    const open = `Dale cannot come on Tuesday and moved the ${name} to ${B}, but Connie has not agreed yet.`;
+    assert.deepEqual(await reads(name, who, open, lines), [[open], []], open);
+  }
+});
+
 stillDay("re-6: a day set by hand after another note moved it is the day Deal status, the User's page, the shared page and the lists give", async () => {
   const thing: Row = { section: "timeline", tag: "Milestone", statement: "The home inspection is on Tuesday, January 5 at 9 AM." };
   const promise: Row = { ...HER_WORD, statement: "Diane will meet Dale for the home inspection on Tuesday, January 5 at 9 AM.", follow_up_date: "2027-01-05", suggested_task: { title: "Prepare the questions for Dale", description: "For the inspection.", category: "Research" } };
