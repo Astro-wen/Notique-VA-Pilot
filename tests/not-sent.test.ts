@@ -2,7 +2,7 @@ import assert from "node:assert/strict";
 import { beforeEach, mock, test } from "node:test";
 import { SEND_MS } from "@/lib/client/api";
 import { didNotGo } from "@/lib/client/filesLeft";
-import { dropNotSent, keepNotSent, marksOf, notArrived, onItsWay, takeOver, type NotSent } from "@/lib/client/notSent";
+import { dropNotSent, keepNotSent, marksOf, notArrived, onItsWay, takeOver, withoutArrived, type NotSent } from "@/lib/client/notSent";
 
 const kept = new Map<string, string>();
 Object.assign(globalThis, {
@@ -136,6 +136,22 @@ test("hu3-02: of three photos one added again leaves two", async () => {
   takeOver(mark({ id: "n", kind: "files", left: [{ name: "IMG_7.jpg", size: 6 }] }), "m");
   assert.deepEqual(names(await notArrived("u", server())), [[""]]);
 });
+
+for (const again of ["m", undefined])
+  test(`hu3-02: added again${again ? "" : " with the plain button"} and stopped by hand, what arrived is not told, and counts once`, () => {
+    const f = (name: string) => ({ name, size: 5 });
+    keepNotSent(mark({ kind: "files", left: [f("1.jpg"), f("2.jpg"), f("3.jpg")] }));
+    const now = (...files: string[]) => mark({ id: "n", kind: "files", left: files.map(f) });
+    let took = withoutArrived(takeOver(now("1.jpg", "2.jpg"), again), now("1.jpg"), again);
+    took.forEach(keepNotSent);
+    assert.deepEqual(names(marksOf("u")), [["2.jpg", "3.jpg"]]);
+    // Sent once more in the same window.
+    took = takeOver(now("2.jpg"), again);
+    assert.deepEqual(names(marksOf("u")), [["3.jpg"]]);
+    assert.deepEqual(names(withoutArrived(took, now("2.jpg"), again)), [["3.jpg"]]);
+    // All of them there: nothing comes back.
+    assert.deepEqual(withoutArrived(withoutArrived(took, now("3.jpg"), again), now("2.jpg"), again), []);
+  });
 
 test("hu3-02: it is kept for two weeks, and a broken store is nothing", async () => {
   mock.timers.enable({ apis: ["Date"], now: Date.now() });

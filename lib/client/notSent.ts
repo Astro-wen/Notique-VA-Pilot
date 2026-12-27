@@ -54,19 +54,29 @@ export const dropNotSent = (id: string) => store(all().filter((x) => x.id !== id
 const sameClient = (a: Pick<NotSent, "pid" | "client">, b: Pick<NotSent, "pid" | "client">) => (a.pid && b.pid ? a.pid === b.pid : a.client.trim().toLowerCase() === b.client.trim().toLowerCase());
 
 /**
- * The files of an earlier try that go again now are told under the new one. `again` is the line whose "Add again" was pressed:
- * whatever goes now takes the place of one there. Elsewhere it has to be the same file for the same client.
+ * What is left of an earlier try beside what goes now. `again` is the line whose "Add again" was pressed: whatever goes now
+ * takes the place of one there. Elsewhere it has to be the same file for the same client.
+ */
+function leftBeside(mark: NotSent, now: Omit<NotSent, "at">, again?: string): NotSent["left"] {
+  if (mark.id === now.id || mark.kind !== now.kind) return mark.left;
+  if (mark.id === again) {
+    const names = stillLeft({ left: mark.left.map(({ name }) => ({ name })), here: [] }, now.left.map((l, i) => ({ name: l.name, path: `${i}`, uploaded_role: "agent" })));
+    return names.map((name) => ({ name, size: mark.left.find((l) => name && l.name === name)?.size }));
+  }
+  return sameClient(mark, now) ? mark.left.filter((l) => !l.name || !now.left.some((x) => x.name === l.name && x.size === l.size)) : mark.left;
+}
+
+/** The marks that a try took the place of, without what arrived in it: stopped by hand, only the rest comes back. */
+export const withoutArrived = (took: NotSent[], arrived: Omit<NotSent, "at">, again?: string): NotSent[] => took.map((mark) => ({ ...mark, left: leftBeside(mark, arrived, again) })).filter((mark) => mark.left.length);
+
+/**
+ * The files of an earlier try that go again now are told under the new one.
  * Answers the marks as they stood, for when the new try is stopped by hand.
  */
 export function takeOver(now: Omit<NotSent, "at">, again?: string): NotSent[] {
   const changed: NotSent[] = [];
   for (const mark of marksOf(now.user)) {
-    if (mark.id === now.id || mark.kind !== now.kind) continue;
-    let left = mark.left;
-    if (mark.id === again) {
-      const names = stillLeft({ left: left.map(({ name }) => ({ name })), here: [] }, now.left.map((l, i) => ({ name: l.name, path: `${i}`, uploaded_role: "agent" })));
-      left = names.map((name) => ({ name, size: left.find((l) => name && l.name === name)?.size }));
-    } else if (sameClient(mark, now)) left = left.filter((l) => !l.name || !now.left.some((x) => x.name === l.name && x.size === l.size));
+    const left = leftBeside(mark, now, again);
     if (left.length === mark.left.length) continue;
     changed.push(mark);
     if (left.length) keepNotSent({ ...mark, left });

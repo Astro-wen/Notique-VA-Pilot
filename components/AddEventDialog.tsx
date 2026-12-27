@@ -8,7 +8,7 @@ import { firstName, tooBigFor } from "@/lib/client/who";
 import { NONE } from "@/lib/ownCard";
 import { longDay } from "@/lib/server/work";
 import { filesGoing, keepFilesLeft } from "@/lib/client/filesLeft";
-import { dropNotSent, keepNotSent, onItsWay, takeOver, type NotSent } from "@/lib/client/notSent";
+import { dropNotSent, keepNotSent, onItsWay, takeOver, withoutArrived, type NotSent } from "@/lib/client/notSent";
 import { fileMark } from "@/lib/client/requestFiles";
 import { sameTry, type Try } from "@/lib/client/tries";
 import { Dropped, sendFile, stopped, type Uploaded } from "@/lib/client/upload";
@@ -420,8 +420,7 @@ export function AddEventDialog({ open, onClose, projects, agentId, defaultProjec
       if (!way.end) {
         way.end = onItsWay(id);
         watch.took.forEach(keepNotSent);
-        // What arrived in an earlier try of this sitting took a place as well.
-        watch.took = takeOver({ ...now, left: [...now.left, ...[...sent.current.filed].map(({ name, size }) => ({ name, size }))] }, again?.id);
+        watch.took = takeOver(now, again?.id);
       }
       keepNotSent(now);
     };
@@ -496,6 +495,7 @@ export function AddEventDialog({ open, onClose, projects, agentId, defaultProjec
           keep(pid);
           await steady(() => rpc("addFile", { project_id: pid, kind: "project", name: up.name, path: up.path, size: up.size, mime: up.mime, note: title.trim() || undefined }));
           sent.current.filed.add(file);
+          if (watch) watch.took = withoutArrived(watch.took, { id: watch.id, user: uid, kind, pid, client, left: [{ name: file.name, size: file.size }] }, again?.id);
           keep(pid);
         }
       }
@@ -512,7 +512,10 @@ export function AddEventDialog({ open, onClose, projects, agentId, defaultProjec
         keepOn(sent.current.task?.id ?? next.id);
         const task = (sent.current.task ??= await steady(() => rpc<Task>("createTask", { id: next.id, ...ask }, { limitMs: SEND_MS })));
         keepOn(task.id);
-        if (watch) dropNotSent(watch.id);
+        if (watch) {
+          dropNotSent(watch.id);
+          watch.took = [];
+        }
         told = true;
         for (let i = 0; i < going.length; i += 1) {
           if (sent.current.filed.has(going[i])) continue;
@@ -568,7 +571,9 @@ export function AddEventDialog({ open, onClose, projects, agentId, defaultProjec
       setPhase("form");
       // Stopped by hand: back to the form with everything in place, and nothing to explain.
       if (stop.signal.aborted) {
-        if (watch) {
+        // With the answer to the last call missing, only the server knows what arrived. The mark of this try asks it.
+        const unsure = watch?.asked && watch.took.length && left().some((l) => l.path);
+        if (watch && !unsure) {
           dropNotSent(watch.id);
           watch.took.forEach(keepNotSent);
           watch.took = [];
