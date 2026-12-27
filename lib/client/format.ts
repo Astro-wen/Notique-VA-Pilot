@@ -485,7 +485,7 @@ export const openedLine = (name: string, at: string, tz?: string | null): string
 export function noticeWords({ state, at, by, who, words }: Notice, first: string, tz?: string | null): string {
   if (state === "soon") return `${first} gets a notice in a minute or two.`;
   if (state === "due") return `${first} gets a notice soon.`;
-  if (!at || state === "none") return `${first} will see this on opening Notique.${words ? " If it is urgent, send a text." : ""}`;
+  if (!at || state === "none") return `${first} will see this in Notique.${words ? " If it is urgent, send a text." : ""}`;
   // It leaves on the next morning, so the hour alone names one moment.
   if (state === "held") return `${first} gets a notice at ${new Intl.DateTimeFormat("en-US", { timeZone: safeTz(tz), hour: "numeric", minute: "2-digit" }).format(new Date(at))} ${tzAbbr(tz, new Date(at))}.`;
   const when = atTime(at, tz);

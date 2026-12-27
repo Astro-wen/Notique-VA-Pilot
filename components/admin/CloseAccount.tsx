@@ -110,7 +110,7 @@ export function CloseDialog({ open, onClose, user, people, closed = false, onClo
     try {
       await rpc(deleting ? "adminDeleteUser" : "adminSetClosed", { user_id: user.id, ...successor, ...(deleting ? { confirm: typed } : { closed: true }) });
       if (deleting) {
-        toast(isUser ? `Everything of ${name} is deleted.` : `${name} is deleted.`);
+        toast(isUser ? `${name} and everything in the account are deleted.` : `${name} is deleted.`);
         onDeleted(user.id);
       } else {
         toast(`${first(user.name)}'s account is closed.`);
@@ -134,7 +134,7 @@ export function CloseDialog({ open, onClose, user, people, closed = false, onClo
       <Modal
         open={open}
         onClose={onClose}
-        title={isUser ? `Delete everything of ${name}?` : `Delete ${name}?`}
+        title={isUser ? `Delete ${name} and everything in the account?` : `Delete ${name}?`}
         footer={
           <>
             <Button onClick={onClose}>Cancel</Button>

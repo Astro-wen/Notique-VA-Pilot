@@ -42,7 +42,7 @@ export const onApplePhone = () => /iPhone|iPad|iPod/.test(navigator.userAgent) |
 /** How she puts Notique on her home screen. On an iPhone, Safari 26 and later keeps Share behind a menu button. Its number stands after "Version/", the one of iOS no longer moves. */
 export const shareStep = () => (/iPhone/.test(navigator.userAgent) && Number(/Version\/(\d+)/.exec(navigator.userAgent)?.[1]) >= 26 ? "Tap the menu button in Safari, then Share, then Add to Home Screen." : "Tap Share, then Add to Home Screen.");
 /** There is no button to look for until then, and it comes by itself. */
-const BACK_HERE = "Come back to this window. The button Turn on notices shows here once notices are allowed.";
+const BACK_HERE = "Come back here and choose Turn on notices.";
 /** How she lets Notique show notices again after a no, by what she holds. */
 export function allowSteps(): string[] {
   if (onApplePhone()) return ["Open Settings, then Notifications.", "Tap Notique and turn on Allow Notifications.", BACK_HERE];

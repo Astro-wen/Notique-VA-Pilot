@@ -82,7 +82,7 @@ export function Contact() {
           <Card className="mt-2 p-4">
             <Fields saved={data} />
           </Card>
-          <p className="mt-2 px-1 text-[13px] text-ink-2">Shown on the sign in page and in Help. The email only when there is no number.</p>
+          <p className="mt-2 px-1 text-[13px] text-ink-2">Shown on the sign in page and in Help. The email shows only when there is no number.</p>
         </>
       )}
     </>

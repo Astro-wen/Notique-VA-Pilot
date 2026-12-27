@@ -114,7 +114,7 @@ interface KeptSummary {
 }
 
 /** Said when somebody else changed the day of a note while it was being edited. */
-const dayNow = (day: string | null) => (day ? `The follow up is now ${dayName(day)}.` : "The follow up date was removed.");
+const dayNow = (day: string | null) => (day ? `The follow-up is now ${dayName(day)}.` : "The follow-up date was removed.");
 
 const plural = (n: number, one: string, many = `${one}s`) => `${n} ${n === 1 ? one : many}`;
 
