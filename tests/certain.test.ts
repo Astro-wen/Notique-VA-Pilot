@@ -179,6 +179,12 @@ test("rdv-1: a phone number in brackets is one", () => {
   assert.deepEqual(left("I'm working with Howard Lim ((206) 555-0168).", "Howard Lim", "Howard Lim: Denise's lender."), [[0, "Phone (206) 555-0168."]]);
 });
 
+test("rd-2: a number is nobody's for certain when somebody else is named before", () => {
+  const left = (text: string) => [...new Map(numbersLeftOut([{ subject: "Paul Reyes", statement: "Paul Reyes is the inspector.", lineIdx: [0] }], [{ speaker: "Dana", text }], ["Paul Reyes is the inspector."], "Joan Hart"))][0][1];
+  for (const text of ["Ken took over from Paul Reyes, 206-555-0190.", "ken took over from Paul Reyes, 206-555-0190.", "Ken works with Paul Reyes, 206-555-0190", "Ken replaced Paul Reyes, 206-555-0190.", "Ken works alongside Paul Reyes, 206-555-0190.", "Call Ken, he works with Paul Reyes, 206-555-0190.", "He covers for Paul Reyes, 206-555-0190.", "Ken took over from Dr. Paul Reyes, 206-555-0190.", "Joan took over from Paul Reyes, 206-555-0190.", "Paul Reyes, 206-555-0190 is Ken's cell."]) assert.equal(left(text), null, text);
+  for (const text of ["Almost. I'm working with Paul Reyes at Cascade Credit Union, 206-555-0190.", "Paul Reyes, 206-555-0190.", "Inspector is Paul Reyes, 206-555-0190. Call before noon.", "Call Paul Reyes, 206-555-0190", "For the inspection I use Paul Reyes, 206-555-0190.", "Hi Joan, the inspector is Paul Reyes, 206-555-0190.", "He is Paul Reyes, 206-555-0190.", "We talked to Paul Reyes (206-555-0190)."]) assert.equal(left(text), "Phone 206-555-0190.", text);
+});
+
 test("a promise filed under the client's own name is the client's", () => {
   assert.ok(ofClient("Desmond", "Desmond Avery", "Marian"));
   assert.ok(ofClient("June", "Hollis and June Barrett", "Marian"));

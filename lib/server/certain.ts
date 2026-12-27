@@ -158,10 +158,20 @@ const digits = (text: string) => text.replace(/\D/g, "").slice(-10);
 /** The phone numbers in a text, as they stand there and where. The one place that tells what a phone number is. */
 export const phonesIn = (text: string) => [...text.matchAll(PHONE)].filter((m) => !NO_PHONE.test(text.slice(0, m.index))).map((m) => ({ number: m[0], at: m.index }));
 
+/** Words that begin a sentence with a capital and name nobody: "Call Teri Vance", "Inspector is Ray Holcomb". */
+const OPENS = /^(?:we|you|he|she|they|it|this|that|these|here|there|her|his|their|the|an?|yes|yeah|yep|no|ok|okay|sure|good|great|perfect|thanks|thank|please|so|also|and|but|then|for|if|when|call|phone|text|email|ask|try|use|contact|reach|talk|speak|write|save|add|get|got|have|found|meet|hire|hired|loan|new|lender|inspector|agent|broker|photographer|contractor|roofer|plumber|electrician|stager|appraiser|attorney|lawyer|realtor|banker|escrow|title|listing|seller|buyer|husband|wife|brother|sister)$/i;
+/** The number could be somebody else's: "took over from", "he works with". Not "I'm working with". */
+const ANOTHER = /\b(?:from|replac\w+|assistant\s+(?:of|to)|(?:works|worked|is\s+working|['’]s\s+working|covers|covering)\s+(?:with|for|alongside)|(?:he|she|they)(?!\s+(?:is|are)\s*$|['’](?:s|re)\s*$))\b/i;
+/** Whether the words in front of a name hold somebody else who could own the number behind it. user is the first name of the User, who may be spoken to: "Hi Joan, call Teri Vance". */
+function somebodyElse(ahead: string, user: string | undefined): boolean {
+  const text = ahead.replace(/^\W*(?:(?:hi|hey|hello|dear|thanks|thank you)\s+)?(\p{Lu}[\p{L}'’-]*)\s*,/iu, (all, name: string) => (name === user ? "" : all)).trim();
+  return ANOTHER.test(text) || [...text.matchAll(/(?<![\p{L}\d])\p{Lu}[\p{L}-]*/gu)].some((m) => !/^(?:I|Dr|Mrs?|Ms)$/.test(m[0]) && (/[\p{L}\d]/u.test(text.slice(0, m.index)) || !OPENS.test(m[0])));
+}
+
 /**
  * The phone numbers in the lines that notes about people cite and that stand in no note, all being every note there is.
  * By the place of the note in people: the sentence to put behind it, "Phone 206-555-0172.", where the number stands directly
- * behind that person's name, "Teri Vance at Cascade Credit Union, 206-555-0172". Else null: somebody has to look whose it is.
+ * behind that person's name, "Teri Vance at Cascade Credit Union, 206-555-0172", and nobody else is named before. Else null: somebody has to look whose it is.
  * What the User says of their own number is left out.
  */
 export function numbersLeftOut(people: { subject: string | null; statement: string; lineIdx: number[] }[], lines: { speaker: string; text: string }[], all: string[], user: string | null | undefined): Map<number, string | null> {
@@ -174,14 +184,15 @@ export function numbersLeftOut(people: { subject: string | null; statement: stri
     if (!cites.length) continue;
     const isNamed = (i: number) => !!nameOf(i) && new RegExp(`(?<!\\p{L})${esc(nameOf(i)!)}(?!\\p{L})`, "u").test(line.text);
     const about = cites.some(isNamed) ? cites.filter(isNamed) : cites;
-    for (const sentence of line.text.split(/(?<=[.!?])\s+/)) {
+    for (const sentence of line.text.split(/(?<=[.!?])(?<!\b(?:Dr|Mrs?|Ms)\.)\s+/)) {
       const found = phonesIn(sentence);
       for (const { number, at } of found) {
         const before = sentence.slice(0, at);
         if (known.has(digits(number)) || ([first, "Me"].includes(line.speaker.trim().split(/\s+/)[0]) && /\bm[ey]\b/i.test(before))) continue;
         const name = about.length === 1 ? nameOf(about[0]) : null;
-        const theirs = name && found.length === 1 && !people[about[0]].statement.match(PHONE) && !/\b(?:not|and|or|instead|old|my|our|was)\b/i.test(before) &&
-          new RegExp(`(?<!\\p{L})${esc(name)}(?:\\s+\\p{Lu}[\\p{L}'’-]+){0,2}(?:['’]s\\s+(?:new\\s+)?(?:cell|number|phone|mobile)(?:\\s+number)?\\s+is)?(?:\\s+at\\s+(?:the\\s+)?\\p{Lu}[\\p{L}'’-]+(?:\\s+\\p{Lu}[\\p{L}'’-]+){0,3})?[,:]?\\s*\\(?$`, "u").test(before);
+        const direct = name &&
+          new RegExp(`(?<!\\p{L})${esc(name)}(?:\\s+\\p{Lu}[\\p{L}'’-]+){0,2}(?:['’]s\\s+(?:new\\s+)?(?:cell|number|phone|mobile)(?:\\s+number)?\\s+is)?(?:\\s+at\\s+(?:the\\s+)?\\p{Lu}[\\p{L}'’-]+(?:\\s+\\p{Lu}[\\p{L}'’-]+){0,3})?[,:]?\\s*\\(?$`, "u").exec(before);
+        const theirs = direct && !somebodyElse(before.slice(0, direct.index), first) && !/^\)?\s+(?:is|was)\b/.test(sentence.slice(at + number.length)) && found.length === 1 && !people[about[0]].statement.match(PHONE) && !/\b(?:not|and|or|instead|old|my|our|was)\b/i.test(before);
         for (const i of about) if (out.get(i) !== null) out.set(i, theirs && !out.has(i) ? `Phone ${number}.` : null);
       }
     }
