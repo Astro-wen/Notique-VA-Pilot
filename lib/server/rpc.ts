@@ -3646,8 +3646,14 @@ async function buildProject(project: Project, forAgent: boolean, withUnverified 
         event_occurred_at: ev?.occurred_at,
       } as Fact;
     });
+    // What a question that is not shown replaces, by conversation. The read calls that settled as well.
+    const unseen = new Map(uncheckedRows.filter((r) => !r.resolved_at && guessed(r)).map((r) => [r.id as string, r]));
+    const before = (r: any): string[] => { const ids: string[] = []; for (let id = r.supersedes_id; id && !ids.includes(id); id = unseen.get(id)?.supersedes_id) ids.push(id); return ids; };
+    const waits = new Set([...unseen.values()].flatMap((r) => before(r).map((id) => `${r.event_id} ${id}`)));
     // A new note that updates an older one takes its place, so the user never reads two versions side by side.
-    const replaced = new Set<string>([...drafts.map((f) => f.supersedes_id).filter(Boolean), ...rawEvents.filter((e) => e.status === "ready" || e.status === "in_review").flatMap((e) => (Array.isArray(e.settles) ? e.settles : []))]);
+    const replaced = new Set<string>([...drafts.map((f) => f.supersedes_id as string).filter(Boolean), ...rawEvents.filter((e) => e.status === "ready" || e.status === "in_review").flatMap((e) => ((Array.isArray(e.settles) ? e.settles : []) as string[]).filter((id) => !waits.has(`${e.id} ${id}`)))]);
+    // Once it is answered itself, nothing waits for it any more.
+    for (const r of unseen.values()) if (replaced.has(r.id)) for (const id of before(r)) replaced.add(id);
     facts = [...drafts.filter((f) => !replaced.has(f.id)).sort((a, b) => (b.event_occurred_at ?? "").localeCompare(a.event_occurred_at ?? "")), ...facts.filter((f) => !replaced.has(f.id))];
   }
 

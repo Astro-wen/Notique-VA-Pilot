@@ -5680,6 +5680,31 @@ stillDay("re-6: a day set by hand after another note moved it is the day Deal st
   assert.deepEqual(await reads(), hand);
 });
 
+const ASKS: Row = { section: "questions", tag: "Open", statement: "Which day can Connie show the house?" };
+const ASKS_AGAIN: Row = { ...ASKS, statement: "Which day in January can Connie show the house?", change_type: "changed" };
+const read = async () => { const d = await user("getProject", { project_id: PROJECT }); return [...d.facts, ...(d.needsInput ?? [])].map((f: Row) => f.statement).sort(); };
+stillDay("rf-1: a checked question stays on the User's page until the VA has checked the one that replaces it", async () => {
+  const first = await add(user, "First call", "text_upload", [ASKS, ASKED]);
+  await submit(first);
+  const [old, other] = [factOf(first), factOf(first, 1)].sort((a) => (a.section === "questions" ? -1 : 1));
+  // The read calls what a note replaces settled too.
+  const second = await add(user, "Second call", "text_upload", [{ ...ASKS_AGAIN, supersedes_id: old.id }], [old.id, other.id]);
+  assert.deepEqual((tables.events.find((e) => e.id === second) as Row).settles, [old.id, other.id]);
+  // What the conversation settled besides is gone.
+  assert.deepEqual(await read(), [ASKS.statement]);
+  // A third one, not checked either, asks it once more.
+  const third = await add(user, "Third call", "text_upload", [{ ...ASKS_AGAIN, statement: "Which week can Connie show the house?", supersedes_id: factOf(second).id }], [old.id]);
+  assert.deepEqual(await read(), [ASKS.statement]);
+  tables.events.splice(tables.events.findIndex((e) => e.id === third), 1);
+  tables.facts.splice(tables.facts.findIndex((f) => f.event_id === third), 1);
+  // One that is really answered goes at once, by the newer question that nobody has seen.
+  const answered = await add(user, "Fourth call", "text_upload", [{ section: "decisions", tag: "Decision", statement: "Connie will show the house in January.", supersedes_id: factOf(second).id, change_type: "changed" }], [factOf(second).id]);
+  assert.deepEqual(await read(), ["Connie will show the house in January."]);
+  tables.events.splice(tables.events.findIndex((e) => e.id === answered), 1);
+  tables.facts.splice(tables.facts.findIndex((f) => f.event_id === answered), 1);
+  await submit(second);
+  assert.deepEqual(await read(), [ASKS_AGAIN.statement]);
+});
 stillDay("R9 also-p6: every note that changed after a draft was written is told once before the work goes out, also a right day with the older hour", async () => {
   const roof: Row = { section: "properties", tag: "Detail", subject: "9 Elm Way", statement: "The furnace is from 2016." };
   const now = "The home inspection is on Tuesday, January 5 at 2 PM.";
