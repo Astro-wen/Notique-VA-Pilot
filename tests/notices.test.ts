@@ -704,7 +704,7 @@ test("the daily job names the step that failed, does the others, and writes it d
   assert.deepEqual([(await run()).ok, tables.job_runs[0].name, tables.job_runs[0].failed], [true, "daily", []]);
   delete tables.contact_prefs;
   const body = await run();
-  assert.deepEqual([body.ok, body.failed, body.watches], [false, ["briefs"], { checked: 0, met: 0, skipped: 0 }]);
+  assert.deepEqual([body.ok, body.failed, body.watches], [false, ["briefs"], { checked: 0, met: 0, skipped: 0, failed: 0 }]);
   assert.deepEqual(tables.job_runs.map((r) => r.failed), [["briefs"]]);
   assert.ok(logged.some((l) => l.startsWith("daily job, briefs: ")));
 });

@@ -2518,13 +2518,14 @@ const WATCH_MS = 230000;
  * Daily job: checks every active watch that has not been checked in the last 20 hours. ends: when the job is cut off.
  * A watch that is cut off is lost for the day, or stays met without a ticket, so none starts that could be.
  */
-export async function runDueWatches(ends: number): Promise<{ checked: number; met: number; skipped: number }> {
+export async function runDueWatches(ends: number): Promise<{ checked: number; met: number; skipped: number; /** Of the checked ones, those whose check did not work. */ failed: number }> {
   const cutoff = new Date(Date.now() - 20 * 3600 * 1000).toISOString();
   const res = await ofOpenUsers(db().from("watches").select("*,profiles!watches_agent_id_fkey!inner(closed_at)").eq("status", "active")).or(`last_checked_at.is.null,last_checked_at.lt.${cutoff}`).order("last_checked_at", { ascending: true, nullsFirst: true }).limit(60);
   if (res.error) throw watchesMissing(res.error);
   const rows = (res.data ?? []) as Watch[];
   let checked = 0;
   let met = 0;
+  let failed = 0;
   for (const w of rows) {
     if (ends - Date.now() < WATCH_MS) break;
     // Claim before the paid search, so overlapping runs do not check the same watch twice.
@@ -2535,8 +2536,9 @@ export async function runDueWatches(ends: number): Promise<{ checked: number; me
     const after = await runWatch(w, null).catch(() => null);
     checked += 1;
     if (after?.status === "met") met += 1;
+    if (!after || after.last_result?.error) failed += 1;
   }
-  return { checked, met, skipped: rows.length - checked };
+  return { checked, met, skipped: rows.length - checked, failed };
 }
 
 /** Daily job: moves along uploads that nobody was watching, so a finished transcription is not left waiting for someone to open a page. */

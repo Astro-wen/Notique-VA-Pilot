@@ -2181,10 +2181,28 @@ test("L6: no check of a watch starts that the end of the daily job could cut off
   const watch = { id: randomUUID(), project_id: PROJECT, agent_id: USER.id, condition: "The rate falls under 6 percent", status: "active", last_checked_at: null, last_result: null, task_id: null, created_at: "2026-12-01T00:00:00Z" };
   answer = { met: false, summary: "Not yet.", sources: [] };
   tables.watches = [{ ...watch }];
-  assert.deepEqual(await runDueWatches(Date.now() + 229000), { checked: 0, met: 0, skipped: 1 });
+  assert.deepEqual(await runDueWatches(Date.now() + 229000), { checked: 0, met: 0, skipped: 1, failed: 0 });
   assert.equal(tables.watches[0].last_checked_at, null);
-  assert.deepEqual(await runDueWatches(Date.now() + 235000), { checked: 1, met: 0, skipped: 0 });
+  assert.deepEqual(await runDueWatches(Date.now() + 235000), { checked: 1, met: 0, skipped: 0, failed: 0 });
   assert.ok(tables.watches[0].last_checked_at);
+});
+
+test("the daily job says that watches did not work when every check failed, and not for one", async () => {
+  const { GET } = await import("@/app/api/cron/daily/route");
+  process.env.CRON_SECRET = "unit-test-secret";
+  const run = async () => (await GET(new Request("http://app.invalid/api/cron/daily", { headers: { authorization: "Bearer unit-test-secret" } }))).json();
+  const watch = (condition: string) => ({ id: randomUUID(), project_id: PROJECT, agent_id: USER.id, condition, status: "active", last_checked_at: null, last_result: null, task_id: null, created_at: "2026-12-01T00:00:00Z" });
+  // An answer without a summary is no answer.
+  answer = {};
+  tables.job_runs = [];
+  tables.watches = [watch("The rate falls"), watch("The permit comes")];
+  const body = await run();
+  assert.deepEqual([body.failed, body.watches], [["watches"], { checked: 2, met: 0, skipped: 0, failed: 2 }]);
+  // One of them has nobody to ask for, so only that one fails.
+  answer = { met: false, summary: "Not yet.", sources: [] };
+  tables.watches = [watch("The rate falls"), { ...watch("The permit comes"), agent_id: randomUUID() }];
+  const next = await run();
+  assert.deepEqual([next.failed, next.watches], [[], { checked: 2, met: 0, skipped: 0, failed: 1 }]);
 });
 
 /* ---------- What a ticket picks up ---------- */
