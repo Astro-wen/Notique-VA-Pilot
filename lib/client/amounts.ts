@@ -67,12 +67,15 @@ function replaced(changes: ChangedSince[]): Map<number, { now: string; said: str
 /** An amount as she may type it: "$612,000", "612,000" or "612k". */
 const TYPED = new RegExp(`${AMOUNT.source}|\\b\\d{1,3}(?:,\\d{3})+\\b|\\b\\d+\\s?[kK]\\b`, "g");
 
+/** What the User types on a phone, "1.3M", "1.3 mil", "640 thousand" and "640000", is worth. It only tells that an amount was not taken out. */
+const typedShort = (text: string) => [...text.matchAll(/(?<![\d.,])(\d+(?:\.\d+)?)\s?(mm?|mil|million|k|thousand)\b|(?<![\d.,$])(\d{5,})\b(?![.,]\d)/gi)].map((m) => Math.round(parseFloat(m[1] ?? m[3]) * (!m[2] ? 1 : /^m/i.test(m[2]) ? 1e6 : 1e3) * 100));
+
 /** The amounts her correction took out of a sentence, each with the one that stands in its place. Null when that is not certain. */
 function takenOut(before: string, statement: string): Map<number, string | null> {
   const [was, is] = [before, statement].map((t) => [...t.matchAll(TYPED)].map((m) => m[0]));
   const rest = (t: string) => t.replace(TYPED, "#").replace(/\s+/g, " ").trim();
   const inPlace = was.length === is.length && rest(before) === rest(statement);
-  const now = new Set(is.map(worth));
+  const now = new Set([...is.map(worth), ...typedShort(statement)]);
   const gone = [...amounts(before).keys()].filter((a) => !now.has(a));
   const come = [...amounts(statement)].filter(([a]) => !was.some((x) => worth(x) === a));
   return new Map(gone.map((a) => [a, inPlace ? is[was.findIndex((x) => worth(x) === a)] : gone.length === 1 && come.length === 1 ? come[0][1] : null]));

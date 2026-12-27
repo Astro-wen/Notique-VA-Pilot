@@ -37,6 +37,18 @@ test("es-es-3: a price that the User corrected twice strikes the one in between 
   assert.equal(read("Send the $629,000 figure", doris, change("Lou lists 22 Garnet Lane at $650,000.", "Lou lists 22 Garnet Lane at $629,000.")), "Send the $629,000 figure");
 });
 
+test("hd-3: a price typed in another form was not taken out, and one that changed was", () => {
+  const out = (before: string, statement: string, draft = before) => stillThere(draft, correctedAway(before, statement, "2026-12-24")).map((c) => [c.is, c.now]);
+  const budget = "Budget is $1.1 million, with a maximum of $1.15 million.";
+  for (const now of ["Budget is 1.1 million, 1.15M at the very most.", "Budget is 1.1 mil, 1.15 mm at most.", "Budget is $1.1 mil, 1150000 at most."]) assert.deepEqual(out(budget, now), [], now);
+  assert.deepEqual(out("The most they will pay is $640,000.", "The most they will pay is 640000, all cash."), []);
+  assert.deepEqual(out("The most they will pay is $640,000.", "The most they will pay is 640 thousand."), []);
+  assert.deepEqual(out("The most they will pay is $1.2 million.", "The most they will pay is 1.3 million."), [["$1.2 million", null]]);
+  // Minutes and months are no amounts.
+  assert.deepEqual(out("They pay $3 million.", "They come in 3 minutes."), [["$3 million", null]]);
+  assert.deepEqual(out("They pay $12 million.", "The lease runs 12 months."), [["$12 million", null]]);
+});
+
 test("a match that is not certain marks nothing", () => {
   const same = (text: string, ...changes: ChangedSince[]) => assert.equal(read(text, ...changes), text);
   // Two amounts differ, or none.
