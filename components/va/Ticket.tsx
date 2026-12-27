@@ -337,6 +337,8 @@ export function Ticket({ nav, taskId, onChanged }: { nav: VaNav; taskId: string;
   const [confirm, setConfirm] = useState<"deliver" | "cancel" | null>(null);
   // The newest message when the dialog to deliver was opened. What came since is not answered by the delivery, and shows in the dialog.
   const [seenAtOpen, setSeenAtOpen] = useState<string | null>(null);
+  // The dialog was opened by Done on a request that words had answered.
+  const [doneByWords, setDoneByWords] = useState(false);
   // Why the ticket is cancelled, for the User. A press without it says so on the field.
   const [reason, setReason] = useState("");
   const [noReason, setNoReason] = useState(false);
@@ -390,6 +392,23 @@ export function Ticket({ nav, taskId, onChanged }: { nav: VaNav; taskId: string;
   const root = useRef<HTMLDivElement>(null);
   const moving = useRef(0);
   useFieldStays(root, moving, loaded);
+
+  // Those words are no longer the last ones, so there is nothing to finish: the dialog closes, and the hand is at the new message. A ticket that is closed already is another matter.
+  const reopened = !!task && confirm === "deliver" && doneByWords && busy === null && OPEN_WORK.includes(task.status) && lastWord(task.status, data.messages) !== "answer" && !data.files.some((f) => f.kind === "deliverable");
+  const thenReply = useRef(false);
+  useEffect(() => {
+    if (!reopened) return;
+    thenReply.current = true;
+    setConfirm(null);
+    if (lastWord(task.status, data.messages) === null) toast(`${first} wrote a new message.`);
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [reopened]);
+  useEffect(() => {
+    // After the dialog has given the focus back.
+    if (confirm !== null || !thenReply.current) return;
+    thenReply.current = false;
+    reply();
+  }, [confirm]);
 
   const etaDirty = useRef(false);
   useEffect(() => {
@@ -995,6 +1014,7 @@ export function Ticket({ nav, taskId, onChanged }: { nav: VaNav; taskId: string;
               setAskTime(false);
               setFail(null);
               setSeenAtOpen(seen);
+              setDoneByWords(answered);
               setConfirm("deliver");
             }}>
             {noFile ? "Done" : `Deliver to ${first}`}
