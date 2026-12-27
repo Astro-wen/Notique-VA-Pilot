@@ -9,6 +9,8 @@ import { Button, Field, IconButton, Input, Modal, composing, useToast } from "./
 
 /** A removal goes to the server once the line with Undo has left. That line stays for 8 seconds, see InPlace. */
 const REMOVE_MS = 8050;
+/** How long a window that has saved waits for the page behind it. A page that does not answer holds nobody. */
+const BEHIND_MS = 3000;
 
 const KINDS: { kind: ContactKind; label: string; field: string; placeholder: string; inputMode: "email" | "tel" }[] = [
   { kind: "email", label: "Email", field: "Email address", placeholder: "name@example.com", inputMode: "email" },
@@ -143,7 +145,7 @@ export function ContactsDialog({ open, onClose, projectId, client, contacts, onC
   const page = useRef(contacts);
   page.current = contacts;
   const saving = useRef<Partial<Record<ContactKind, Promise<boolean>>>>({});
-  // Done waits for this, so the page behind never still says there is no number.
+  // Done waits for this a moment, so the page behind does not still say there is no number.
   const shownBehind = useRef<Promise<unknown>>(Promise.resolve());
 
   // Before the window is seen, so it never shows the other title first.
@@ -276,7 +278,7 @@ export function ContactsDialog({ open, onClose, projectId, client, contacts, onC
     setClosing(true);
     let saved = true;
     for (const k of typed) saved = saved && (await add(k.kind));
-    if (saved) await shownBehind.current;
+    if (saved) await Promise.race([shownBehind.current, new Promise((over) => window.setTimeout(over, BEHIND_MS))]);
     setClosing(false);
     return saved;
   }

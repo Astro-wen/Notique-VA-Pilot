@@ -1675,7 +1675,7 @@ def one_client(browser, session):
     S["confirm"] = []
     S["facts"] += [dict(fact(8, "people", None, "Ray", "Ray Holcomb is the inspector, 206-555-0184."), id="ray")]
     page_of = {}  # what getProject says beside the usual
-    slow, refuse = [], []
+    slow, refuse, hang, held = [], [], [], []
 
     def answer(route):
         body = json.loads(route.request.post_data or "{}")
@@ -1690,13 +1690,15 @@ def one_client(browser, session):
         elif fn == "addClientContact":
             S["calls"].append((fn, args))
             page_of["contacts"] = [{"id": "k1", "project_id": PID, "kind": args["kind"], "value": "+12065550184", "person": args["person"]}]
-            slow.append(1)
+            slow.append(1) if not hang else None
             data = page_of["contacts"]
         else:
             data = handle(fn, args)
         if fn == "updateProject" and "archive" in args:
             page_of["archived_at"] = NOW if args["archive"] else None
         if fn == "getProject":
+            if hang:
+                return held.append(route)
             if slow:
                 slow.clear()
                 time.sleep(0.8)
@@ -1792,6 +1794,18 @@ def one_client(browser, session):
     check("uc2j-2: the next contact is added the same way", page.locator("[data-modal] h2").inner_text() == "Add contact" and "Ray Holcomb" in page.inner_text("[data-modal]"), page.inner_text("[data-modal]"))
     page.click("[data-modal] button[aria-label='Close']")
     page.wait_for_selector("[data-modal]", state="detached")
+
+    page_of["contacts"] = []
+    opened()
+    page.click("button:text-is('Add contact')")
+    page.fill("[data-modal] [aria-label='Phone number']", "206 555 0184")
+    hang.append(1)
+    page.click("[data-modal] button:text-is('Save')")
+    page.wait_for_selector("[data-modal]", state="detached", timeout=6000)
+    check("hu2-07: a page behind that does not answer keeps the window for a moment only", calls("addClientContact") == 2)
+    hang.clear()
+    for route in held:
+        route.abort()
 
     # Only a person in a note
     lone = dict(event("e-lone", "Note about the inspector", "ready"), source="note", summary="The note names the inspector.", occurred_at="2026-12-14T17:20:00+00:00")
