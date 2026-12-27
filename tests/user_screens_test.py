@@ -1030,7 +1030,7 @@ def notices(browser, session):
     page.goto(f"{BASE}/agent")
     page.wait_for_selector("[data-tour='project-list']")
     check("Turned off in the phone's settings there is no card, and the window says so", page.locator(CARD).count() == 0 and window(page) == "Notices are turned off in this phone's settings." and page.locator("[data-modal] button:has-text('Turn')").count() == 0)
-    check("udj-1: and it names the steps to allow them again", page.locator("[data-modal] li").all_inner_texts() == ["Find the web address at the top of the screen, outside Notique. Tap the icon to the left of it.", "Tap Permissions, then Notifications, and allow them.", "Come back here and choose Turn on notices."] and "Get a notice on this phone when there is a question or finished work." in page.inner_text("[data-modal]"))
+    check("udj-1: and it names the steps to allow them again", page.locator("[data-modal] li").all_inner_texts() == ["Find the web address at the top of the screen, outside Notique. Tap the icon to the left of it.", "Tap Permissions, then Notifications, and allow them.", "Come back here. The button Turn on notices is then in this window."] and "Get a notice on this phone when there is a question or finished work." in page.inner_text("[data-modal]"))
     check("ud3j-1: with nobody named at Notique it names nobody", "Does that not work?" not in page.inner_text("[data-modal]"))
     S["contact"] = {"name": "Aaron", "phone": "+12065550199", "email": None}
     page.reload()
