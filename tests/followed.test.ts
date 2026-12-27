@@ -1473,6 +1473,24 @@ test("hm3-1: moved to a client whose newer conversation says otherwise, the olde
   assert.deepEqual(await readsNow(), ["Connie's budget is $550,000."]);
 });
 
+test("hm3-3: a recording that is not written out after two hours has failed, whoever looks", async () => {
+  const { reconcileEvents } = await import("@/lib/server/rpc");
+  process.env.ASSEMBLYAI_API_KEY = "standin";
+  const hours = (n: number) => new Date(Date.now() - n * 3600 * 1000).toISOString();
+  const ways: [string, (id: string) => Promise<unknown>][] = [["VA", (id) => va("pollEvents", { event_ids: [id] })], ["User", () => user("pollProject", { project_id: PROJECT })], ["daily job", () => reconcileEvents()]];
+  try {
+    for (const [who, look] of ways) for (const status of [200, 503]) for (const [age, now] of [[1.9, "processing"], [2.1, "failed"], [30, "failed"]] as const) {
+      wroteOut = { asked: [], status };
+      const row: Row = { id: randomUUID(), project_id: PROJECT, agent_id: USER.id, created_by: USER.id, title: "Call", source: "recording", event_type: "meeting", status: "processing", stt_id: "rec1", audio_path: "a/x.m4a", source_path: null, raw_text: null, error: null, occurred_at: hours(age), created_at: hours(age), status_changed_at: hours(age) };
+      tables.events = [row];
+      await look(row.id);
+      assert.deepEqual([row.status, row.error, wroteOut.asked.length], [now, now === "failed" ? "We could not read this conversation." : null, 1], `${who} ${status} ${age}`);
+    }
+  } finally {
+    wroteOut = { asked: [], status: 200 };
+  }
+});
+
 test("move: a doubt it had raised is over, and one that is read or held by the VA waits", async () => {
   gil();
   const { second, cleaners } = await connie();

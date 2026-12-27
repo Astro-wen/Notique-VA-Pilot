@@ -1060,11 +1060,11 @@ async function setEventStatus(id: string, status: string, extra: Record<string, 
   wrote(await db().from("events").update({ status, status_changed_at: new Date().toISOString(), ...extra }).eq("id", id).select("id"));
 }
 
-async function failEvent(id: string, err: unknown) {
+async function failEvent(id: string, err: unknown, from = ["processing", "extracting"]) {
   logDetail(`conversation ${id} failed`, err);
   const message = err instanceof PipelineError ? conversationProblem(err.message) : NOT_FINISHED;
   // Only work that is still in flight can fail. A late error from a second worker must not undo a finished event.
-  wrote(await db().from("events").update({ status: "failed", status_changed_at: new Date().toISOString(), error: message }).eq("id", id).in("status", ["processing", "extracting"]).select("id"));
+  wrote(await db().from("events").update({ status: "failed", status_changed_at: new Date().toISOString(), error: message }).eq("id", id).in("status", from).select("id"));
 }
 
 async function insertLines(eventId: string, lines: RawLine[]) {
@@ -1859,6 +1859,9 @@ async function startAudio(eventId: string, audioPath: string) {
   await setEventStatus(eventId, "processing", { stt_id: sttId, error: null });
 }
 
+/** A recording that is still being written out after this long is not coming back. Then it can be tried again. */
+const TRANSCRIPT_MS = 2 * 3600 * 1000;
+
 /** Moves a processing event forward if the transcription has finished. */
 async function advanceEvent(event: any): Promise<void> {
   if (event.status === "processing" && !event.stt_id) {
@@ -1875,7 +1878,11 @@ async function advanceEvent(event: any): Promise<void> {
       await failEvent(event.id, silent ? new PipelineError(NO_SPEECH) : new Error(`the transcription failed: ${stt.error ?? "no detail"}`));
       return;
     }
-    if (stt.status !== "completed") return;
+    if (stt.status !== "completed") {
+      // Not one that another page has just found finished.
+      if (Date.now() - new Date(event.status_changed_at).getTime() > TRANSCRIPT_MS) await failEvent(event.id, new Error("the transcription did not finish within two hours"), ["processing"]);
+      return;
+    }
     const claimed = wrote(
       await db()
         .from("events")
@@ -2709,12 +2716,7 @@ export async function reconcileEvents(): Promise<{ advanced: number }> {
   for (const event of rows) {
     if (Date.now() - started > 120000) break;
     try {
-      // A recording that has been processing for more than a day is not coming back. Fail it so Retry can pick it up.
-      if (event.status === "processing" && Date.now() - new Date(event.status_changed_at).getTime() > 24 * 3600 * 1000) {
-        await failEvent(event.id, new Error("the transcription did not finish within a day"));
-      } else {
-        await advanceEvent(event);
-      }
+      await advanceEvent(event);
       advanced += 1;
     } catch (err) {
       await failEvent(event.id, err).catch(() => {});
