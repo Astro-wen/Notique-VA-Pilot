@@ -1,6 +1,7 @@
 /* Words typed into Add conversation are kept on the device until they are sent, so a reload or a phone that
    drops the page does not lose them. A chosen file cannot be kept that way. */
 
+import { SEVERAL } from "@/lib/several";
 import type { Try } from "./tries";
 
 export type AddKind = "audio" | "transcript" | "texts" | "note" | "files";
@@ -35,12 +36,15 @@ function store(key: string, drafts: Drafts) {
     /* Storage can be full or switched off. The dialog works without it. */
   }
 }
+/** At that time the only client of a User stood there from the start on home, and nobody can say whether it was meant. */
+const chosen = (old: Draft): Draft => (old.scope.endsWith("::user") && old.projectId !== "new" && old.projectId !== SEVERAL ? { ...old, projectId: "" } : old);
+
 /** Every draft by the place it was typed in, so that none takes the place of another. */
 function allDrafts(key: string): Drafts {
   try {
     const kept = JSON.parse(window.localStorage.getItem(key) ?? "null") as Drafts | Draft | null;
     // Before there was one for each place, the one draft stood here alone.
-    const drafts = kept && typeof kept.scope === "string" ? { [kept.scope]: kept as Draft } : ((kept ?? {}) as Drafts);
+    const drafts = kept && typeof kept.scope === "string" ? { [kept.scope]: chosen(kept as Draft) } : ((kept ?? {}) as Drafts);
     const good = Object.entries(drafts).filter(([, d]) => typeof d?.text === "string" && !!d.text.trim() && Date.now() - d.at <= DRAFT_MS);
     if (good.length < Object.keys(drafts).length) store(key, Object.fromEntries(good));
     return Object.fromEntries(good);

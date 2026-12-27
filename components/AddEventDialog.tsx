@@ -197,8 +197,8 @@ export function AddEventDialog({ open, onClose, projects, agentId, defaultProjec
   function reset(keepClient: boolean) {
     setKind(firstKind);
     if (!keepClient) {
-      // The User with one client means that client. The VA says whose notes these are.
-      setProjectId(defaultProjectId ?? (projects.length === 0 ? "new" : user && projects.length === 1 ? projects[0].id : ""));
+      // Also with one client the note can be about a new one, so whose notes these are is always said.
+      setProjectId(defaultProjectId ?? (projects.length === 0 ? "new" : ""));
       setMade(null);
     }
     setNewClient("");

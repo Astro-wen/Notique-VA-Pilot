@@ -55,3 +55,14 @@ test("hu3-03: each goes after its own three days, and a broken store is nothing"
   writeDraft(DRAFT_KEY, HOME, typed);
   assert.equal(readDraft(DRAFT_KEY, HOME)?.text, typed.text);
 });
+
+test("ua3j-4: a client that stood in the form on home by itself is not taken for a choice", () => {
+  const old = (scope: string, projectId: string) => {
+    kept.set(DRAFT_KEY, JSON.stringify({ ...typed, projectId, scope, at: Date.now() }));
+    return readDraft(DRAFT_KEY, scope)?.projectId;
+  };
+  assert.deepEqual([old(HOME, "p1"), old(HOME, "new"), old(HOME, "several"), old(PAGE, "p1"), old("va:a1::staff", "p1")], ["", "new", "several", "p1", "p1"]);
+  // One that is chosen now stays.
+  writeDraft(DRAFT_KEY, HOME, { ...typed, projectId: "p1" });
+  assert.equal(readDraft(DRAFT_KEY, HOME)?.projectId, "p1");
+});
