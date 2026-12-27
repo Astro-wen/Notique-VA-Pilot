@@ -109,3 +109,24 @@ export function withoutLine(text: string, item: CheckinItem): string {
   });
   return numbered(lines).lines.join("\n");
 }
+
+/** What the message asked when the VA wrote down the answer to it, and when that was. */
+export interface Heard {
+  items: CheckinItem[];
+  at: number;
+}
+/** An answer that was written down longer ago than this may come from another call than the one that is logged. */
+const SAME_CALL_MS = 2 * 60 * 1000;
+
+/**
+ * The VA wrote down the answer to an item before saying how it was asked. picked: what the message asked then. One that was
+ * asked before may have been answered to that earlier message, so it is not taken for asked now.
+ */
+export function heardWith(last: Heard | null, item: CheckinItem, picked: CheckinItem[], at = Date.now()): Heard | null {
+  if (item.asked_at || !picked.some((it) => keyOf(it) === keyOf(item))) return last;
+  const before = heardOn(last, at) ?? [];
+  return { items: [...before, ...picked.filter((it) => !before.some((b) => keyOf(b) === keyOf(it)))].slice(-MOST_ASKED), at };
+}
+
+/** What was asked on the call that the VA now says they made. Null when nothing was answered just before. */
+export const heardOn = (last: Heard | null, at = Date.now()): CheckinItem[] | null => (last && at - last.at <= SAME_CALL_MS ? last.items : null);

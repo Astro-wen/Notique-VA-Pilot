@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
-import { asksIn, compose, firstToAsk, keyOf, toAsk, withLine, withoutLine } from "@/components/va/checkinWords";
+import { asksIn, compose, firstToAsk, heardOn, heardWith, keyOf, toAsk, withLine, withoutLine } from "@/components/va/checkinWords";
 import { askAboutNote, askedFrom, hereToday, questionToUser, reachedAt, waitFromQuestion, saysWho } from "@/lib/server/checkin";
 import { askWith } from "@/lib/server/questions";
 import type { CheckinItem } from "@/lib/types";
@@ -90,6 +90,23 @@ test("hv2-2: a question that was answered during the call is still what the word
   // Nobody answered: it is asked once, and nothing is asked that was not picked.
   assert.deepEqual(ids(asksIn(said, [SHED], took)), [SHED.id]);
   assert.deepEqual(ids(asksIn(said, [SHED], null)), [SHED.id]);
+});
+
+test("rc3-1: said to be a call right after its answer was written down, the message is the one that was asked", () => {
+  const [a, b, c] = ["a", "b", "c"].map((id) => ({ ...HOA, id })) as CheckinItem[];
+  const at = Date.parse("2026-12-24T18:00:00Z");
+  const ids = (items: CheckinItem[] | null) => items?.map((i) => i.id) ?? null;
+  const one = heardWith(null, a, [a], at);
+  assert.deepEqual(ids(heardOn(one, at + 40_000)), ["a"]);
+  // Two answered on one call, one after the other, and a message that asked both.
+  assert.deepEqual(ids(heardOn(heardWith(one, b, [b], at + 60_000), at + 90_000)), ["a", "b"]);
+  assert.deepEqual(ids(heardOn(heardWith(heardWith(null, a, [a, b], at), b, [b], at), at)), ["a", "b"]);
+  // The other direction: asked days ago, so it may be the answer to that message. Another row than the one in the message. An answer from a while ago. No answer.
+  assert.equal(heardWith(null, { ...a, asked_at: "2026-12-23T18:00:00Z" }, [{ ...a, asked_at: "2026-12-23T18:00:00Z" }], at), null);
+  assert.equal(heardWith(null, c, [a], at), null);
+  assert.equal(heardOn(one, at + 5 * 60_000), null);
+  assert.deepEqual(ids(heardOn(heardWith(one, b, [b], at + 5 * 60_000), at + 5 * 60_000)), ["b"]);
+  assert.equal(heardOn(null, at), null);
 });
 
 test("a question waits from the VA's first message since the User last wrote, in the User's days", () => {

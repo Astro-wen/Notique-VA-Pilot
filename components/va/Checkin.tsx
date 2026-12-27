@@ -10,7 +10,7 @@ import { useSession } from "../Session";
 import { useGrow } from "../TaskThread";
 import { Badge, Button, Card, Empty, ErrorNote, Fold, PageHeader, SectionTitle, Select, Spinner, Textarea, cx, useLoad, useToast } from "../ui";
 import { AnsweredNote } from "./AnsweredNote";
-import { MOST_ASKED, asksIn, compose, keyOf, toAsk, withLine, withoutLine, type TookUp } from "./checkinWords";
+import { MOST_ASKED, asksIn, compose, heardOn, heardWith, keyOf, toAsk, withLine, withoutLine, type Heard, type TookUp } from "./checkinWords";
 import type { VaNav } from "./Console";
 import { CopyButton, Swap, heading, rowHSmall, useFlash } from "./ticketBits";
 
@@ -101,6 +101,11 @@ export function Checkin({ nav }: { nav: VaNav }) {
   const tried = useRef<Try | null>(null);
   // What the words in the box ask, as they stood when the VA took them up. A question that is answered during the call was asked all the same.
   const took = useRef<TookUp | null>(null);
+  // What the message asked when its answer was written down. Said to be a call right after, that is what was asked on it.
+  const heard = useRef<Heard | null>(null);
+  // The User the words on this page belong to.
+  const whose = useRef<string | null>(null);
+  const holdNow = useRef(() => {});
   // The question that stands in the message by itself.
   const shown = useRef<string | null>(null);
   const area = useRef<HTMLDivElement>(null);
@@ -124,8 +129,15 @@ export function Checkin({ nav }: { nav: VaNav }) {
 
   useGrow(area, data ? message : "", 420);
 
+  // The way stays chosen after a check-in, so the next question is held as soon as it stands in the box. This stands before the effect that names the User: right after a change of User the words are still the old ones.
+  useEffect(() => {
+    if (whose.current === nav.agent.id && how !== null && !touched && message.trim()) holdNow.current();
+  }, [nav.agent.id, how, touched, message]);
+
   // A new User starts clean, or with what was being written for them earlier today.
   useEffect(() => {
+    whose.current = nav.agent.id;
+    heard.current = null;
     const kept = readDraft(nav.agent.id);
     setTouched(typeof kept?.text === "string");
     setTyped(kept?.text ?? "");
@@ -149,12 +161,13 @@ export function Checkin({ nav }: { nav: VaNav }) {
   const asked = () => (took.current?.message === message ? took.current.items : picked);
 
   /** The words in the box, what they ask, and how they go, kept for a look elsewhere and back. */
-  function keep(text: string, items: CheckinItem[], way: string | null) {
+  function keep(text: string, items: CheckinItem[], way: string | null, keys = pickedKeys) {
+    heard.current = null;
     took.current = { message: text, items };
     setTouched(true);
     setTyped(text);
-    setAsks(pickedKeys);
-    keepDraft(nav.agent.id, { text, asks: pickedKeys, how: way, tried: tried.current, took: items });
+    setAsks(keys);
+    keepDraft(nav.agent.id, { text, asks: keys, how: way, tried: tried.current, took: items });
   }
 
   function edit(next: string) {
@@ -168,8 +181,19 @@ export function Checkin({ nav }: { nav: VaNav }) {
     else keepDraft(nav.agent.id, { text: touched ? typed : null, asks, how: way, tried: tried.current });
   }
 
+  holdNow.current = () => hold();
+
+  /** The VA says how the words went out. A call whose answer was written down first asked what stood in the message then. */
+  function went(way: string) {
+    setHow(way);
+    const said = way === "call" && !touched ? heardOn(heard.current) : null;
+    if (said) keep(compose(said, first, mine), said, way, said.map(keyOf));
+    else hold(way);
+  }
+
   /** Puts this item in the message as well, or takes it out. Words the VA wrote stay. */
   function choose(item: CheckinItem, into: boolean) {
+    heard.current = null;
     const key = keyOf(item);
     const next = into ? [...picked, item] : picked.filter((it) => keyOf(it) !== key);
     // Words the VA has not changed are put together anew, also while they are held.
@@ -189,6 +213,7 @@ export function Checkin({ nav }: { nav: VaNav }) {
   /** What the message asked is on record. The next item is up, and its message is ready. */
   function moveOn(forUser: string) {
     tried.current = null;
+    heard.current = null;
     shown.current = null;
     took.current = null;
     setTouched(false);
@@ -257,15 +282,18 @@ export function Checkin({ nav }: { nav: VaNav }) {
     setBusy(key + fn);
     setFail(null);
     const left = fn === "dismissTask";
+    const forUser = nav.agent.id;
     if (left) answered.hold(item);
     try {
       await rpc(fn, { task_id: item.task_id, requested_via: channel });
+      if (!touched && current.current === forUser) heard.current = heardWith(heard.current, item, picked);
       if (!left) setLeaving((keys) => [...keys, key]);
       nav.refreshCounts();
       if (fn === "assignTask") toast("Ticket opened.", { action: { label: "Open it", run: () => nav.go("project", { id: item.project_id, tab: "tickets", from: "checkin", task: item.task_id ?? undefined }) } });
       else {
         answered.settle(item.id, `Left with ${first}.`, async () => {
           await rpc("dismissTask", { task_id: item.task_id, undo: true });
+          heard.current = null;
           await reload(true);
           nav.refreshCounts();
         });
@@ -508,10 +536,7 @@ export function Checkin({ nav }: { nav: VaNav }) {
                   aria-label="How you sent it"
                   className={cx(rowHSmall, "!w-auto")}
                   value={channel}
-                  onChange={(e) => {
-                    setHow(e.target.value);
-                    hold(e.target.value);
-                  }}
+                  onChange={(e) => went(e.target.value)}
                 >
                   <option value="text">I sent it by text</option>
                   <option value="email">I sent it by email</option>
