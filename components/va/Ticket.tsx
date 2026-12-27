@@ -6,7 +6,7 @@ import { CHANNEL_LABEL, FEEDBACK_LABEL, clock, dateOnly, dateTime, fromLocalInpu
 import { deliveryRounds, earlierLabel } from "@/lib/client/rounds";
 import { REASON_MAX } from "@/lib/cancelled";
 import { SEVERAL } from "@/lib/several";
-import { lastWord } from "@/lib/lastWord";
+import { lastWord, questionIn } from "@/lib/lastWord";
 import { NONE, NO_CLIENT } from "@/lib/ownCard";
 import { CLOSED, OPEN_WORK, RUN_KEPT_MS } from "@/lib/tickets";
 import { sameTry, type Try } from "@/lib/client/tries";
@@ -916,6 +916,7 @@ export function Ticket({ nav, taskId, onChanged }: { nav: VaNav; taskId: string;
               otherName={first}
               tz={tz}
               canAsk={open}
+              waitsOn={task.status === "waiting" ? questionIn(data.messages)?.id : null}
               disabled={task.status === "cancelled" ? "This ticket was cancelled." : null}
               below={data.notice && data.notice.kind !== "delivered" ? <div className={cx("mt-1.5 flex flex-col", ["question", "message"].includes(data.notice.kind) ? "items-end" : "items-center")}>{noticeLine}<Failed fail={fail} keys={["told"]} /></div> : null}
               onSent={() => {

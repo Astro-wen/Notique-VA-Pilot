@@ -43,6 +43,8 @@ interface Props {
   placeholder?: string;
   /** What already stands above, as the ticket keeps it: the line that says what changed, and for the user every change listed under the request. The thread does not say it again. */
   above?: string | string[] | null;
+  /** For the VA: the message whose answer the ticket waits for, by id. */
+  waitsOn?: string | null;
   /** Stands right under the last message. */
   below?: React.ReactNode;
   /** The request, for the line that says its day was moved. */
@@ -167,7 +169,7 @@ export function TaskThread(props: Props) {
   return <Thread key={key} unsentKey={key} {...props} />;
 }
 
-function Thread({ unsentKey, taskId, messages, viewer, otherName = "User", disabled, canAsk, onSent, tz, placeholder, above, below, request, struck, look }: Props & { unsentKey: string }) {
+function Thread({ unsentKey, taskId, messages, viewer, otherName = "User", disabled, canAsk, onSent, tz, placeholder, above, waitsOn, below, request, struck, look }: Props & { unsentKey: string }) {
   const { me } = useSession();
   const toast = useToast();
   const rootRef = useRef<HTMLDivElement>(null);
@@ -350,8 +352,9 @@ function Thread({ unsentKey, taskId, messages, viewer, otherName = "User", disab
           const via = m.channel === "call" ? "phone" : (CHANNEL_LABEL[m.channel]?.toLowerCase() ?? m.channel);
           // Another VA who wrote on this ticket is named to the one who reads it now, and to the User every one is.
           const who = logged ? (viewer === "va" ? `${otherName}, logged from ${via}, ` : `By ${via}, noted by ${assistant ? "your assistant" : "Notique"}, `) : mine ? (viewer === "va" && m.sender_id !== me?.profile.id && m.sender_name ? `${m.sender_name.split(" ")[0]}, ` : "") : `${flow ? whoActed(m.sender_name, assistant) : (m.sender_name?.split(" ")[0] ?? otherName)}, `;
+          const when = who ? `${who}${inSentence(at)}` : at;
           return (
-            <Bubble key={m.id} mine={mine} meta={who ? `${who}${inSentence(at)}` : at}>
+            <Bubble key={m.id} mine={mine} meta={m.id === waitsOn ? <>{when}<span className="ml-2 font-medium text-warn">The ticket waits for {otherName}&apos;s answer.</span></> : when}>
               <Linked text={m.body} dark={mine} />
             </Bubble>
           );
