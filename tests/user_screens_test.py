@@ -300,7 +300,7 @@ def main():
         check("The request tells the change once, and marks what nobody checked", sheet.count("changed the day") == 1 and "You changed the day from" in sheet and sheet.count("Not checked yet") == 1, sheet)
         check("A change she corrected herself says so", sheet.count("Corrected by you") == 1, sheet)
         check("An amount in the name that changed since is struck through, with the new one behind it", page.locator("[data-modal] h2 s").all_inner_texts() == ["$790,000"] and "up to $790,000 $815,000" in sheet, sheet)
-        check("The request says where it came from, and not what was written for the assistant", sheet.count('You promised this in "Texts: add Irvine to the list".') == 1 and "Details for" not in sheet, sheet)
+        check("The request says where it came from, and not what was written for the assistant", sheet.count('From a promise you made in "Texts: add Irvine to the list".') == 1 and "Details for" not in sheet, sheet)
         was, late = dict(moved), {"statement": "Dana can pay $830,000.", "before": "Dana can pay $815,000.", "at": NOW, "checked": True, "by_user": False}
         moved.update(status="delivered", delivered_at=NOW, changed_after=[late])
         page.reload()
